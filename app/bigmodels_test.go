@@ -27,12 +27,12 @@ type fakeSSD struct {
 
 	mu       sync.Mutex
 	why      string
-	readied  int
 	measured []string      // the files it measured for
 	takes    time.Duration // how long a measuring takes
 	fails    error         // and what comes of it
 	tried    int
 	speed    float64 // what it has measured, in GB a second (0: nothing yet)
+	late     int     // so many times it's asked for that before it knows: it looks it up first
 	forgot   []string
 	facts    map[string]ssdFacts // by a file's name
 }
@@ -48,12 +48,7 @@ func newFakeSSD(t *testing.T, dir string) *fakeSSD {
 
 func (s *fakeSSD) WhyNot() string { s.mu.Lock(); defer s.mu.Unlock(); return s.why }
 
-func (s *fakeSSD) Ready(ctx context.Context, say func(string)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.readied++
-	return ctx.Err()
-}
+func (s *fakeSSD) Ready(ctx context.Context, say func(string)) error { return ctx.Err() }
 
 func (s *fakeSSD) Facts(_ context.Context, first string) (ssdFacts, error) {
 	s.mu.Lock()
@@ -83,7 +78,15 @@ func (s *fakeSSD) Measure(ctx context.Context, first string, say func(string)) e
 	return nil
 }
 
-func (s *fakeSSD) DriveSpeed(string) float64 { s.mu.Lock(); defer s.mu.Unlock(); return s.speed }
+func (s *fakeSSD) DriveSpeed(string) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.late--; s.late >= 0 {
+		return 0
+	}
+	return s.speed
+}
+
 func (s *fakeSSD) Forget(first string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -724,19 +727,35 @@ func TestABigModelIsMeasuredInPeace(t *testing.T) {
 	if err := a.engines.Start(context.Background(), "first-1b", func(s string) { said = append(said, s) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(ssd.measured) != 1 || !slices.Contains(said, bigMeasuring) || !slices.Contains(said, "Starting First 1B from this computer's drive…") {
-		t.Errorf("its first start: measured %q, said %q", ssd.measured, said)
+	if ssd.tried != 1 || !slices.Contains(said, "Starting First 1B from this computer's drive…") { // InferSSD sees to it itself then
+		t.Errorf("its first start: measured %d times, said %q", ssd.tried, said)
 	}
 	// While an engine runs, the next one that comes isn't measured for at all.
-	ssd.mu.Lock()
-	ssd.speed = 0
-	ssd.mu.Unlock()
 	if err := a.bigs.Download("second-2b", ""); err != nil {
 		t.Fatal(err)
 	}
 	bigUntil(t, a, "second-2b", "ready", isState("ready"))
-	if len(ssd.measured) != 1 {
-		t.Errorf("measured beside a running engine: %q", ssd.measured)
+	if ssd.tried != 1 {
+		t.Errorf("measured beside a running engine: %d times", ssd.tried)
+	}
+	a.engines.StopAll()
+	// Nor is it measured twice, though InferSSD has to look up first that it was.
+	if _, err := a.bigs.Remove("second-2b"); err != nil {
+		t.Fatal(err)
+	}
+	ssd.mu.Lock()
+	ssd.speed, ssd.late = 7, 0
+	ssd.mu.Unlock()
+	if err := a.bigs.Download("second-2b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "second-2b", "on its way", func(r BigRow) bool { return r.State != "" })
+	ssd.mu.Lock()
+	ssd.late = 3
+	ssd.mu.Unlock()
+	bigUntil(t, a, "second-2b", "ready", isState("ready"))
+	if ssd.tried != 1 {
+		t.Errorf("measured though it was before: %d times", ssd.tried)
 	}
 }
 
@@ -1161,18 +1180,18 @@ func TestSkippingTheMeasuring(t *testing.T) {
 	if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); !r.Engine {
 		t.Errorf("%+v", r)
 	}
-	// It can't be measured: it starts without, and the next start doesn't try again.
+	// One that can't be measured is here all the same.
+	if _, err := a.bigs.Remove("made-up-35b"); err != nil {
+		t.Fatal(err)
+	}
 	ssd.mu.Lock()
 	ssd.takes, ssd.fails, ssd.tried = 0, errors.New("made up"), 0
 	ssd.mu.Unlock()
-	for range 2 {
-		if err := a.engines.Start(context.Background(), "made-up-35b", nil); err != nil {
-			t.Fatal(err)
-		}
-		a.engines.Stop("made-up-35b")
+	if err := a.bigs.Download("made-up-35b", ""); err != nil {
+		t.Fatal(err)
 	}
-	if ssd.tried != 1 {
-		t.Errorf("measured %d times", ssd.tried)
+	if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); !r.Engine || ssd.tried != 1 {
+		t.Errorf("tried %d times: %+v", ssd.tried, r)
 	}
 }
 

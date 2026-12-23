@@ -16,7 +16,8 @@ const bigGB = (n) => { // a tenth of a GB shows a download moving
   return v >= 100 ? `${Math.round(v)} GB` : v >= 1 ? `${v.toFixed(1)} GB` : `${Math.max(1, Math.round(v * 1000))} MB`;
 };
 const bigRate = (v) => (v >= 1e9 ? `${(v / 1e9).toFixed(1)} GB/s` : v >= 1e7 ? `${Math.round(v / 1e6)} MB/s` : v >= 1e6 ? `${(v / 1e6).toFixed(1)} MB/s` : `${Math.max(1, Math.round(v / 1e3))} KB/s`);
-const bigMac = () => ((S && S.device && S.device.info) || {}).os === "macOS";
+const bigOS = () => ((S && S.device && S.device.info) || {}).os || "";
+const bigMac = () => bigOS() === "macOS";
 const bigWhere = (r) => r.drive || "this computer's drive";
 const bigComing = (r) => ["waiting", "drive", "getting", "checking", "readying"].includes(r.state);
 
@@ -81,10 +82,12 @@ function renderBigModels() {
   if (!box) return;
   const cards = ((S && S.big_models) || {}).cards || [], why = bigCant();
   setProp($("#bigs-wrap"), "hidden", !cards.length);
+  setProp($("#bigs-brings"), "hidden", !!why || bigOS() === "Linux"); // there it's the one the person installed
   setText($("#bigs-why"), why);
   setProp($("#bigs-why"), "hidden", !why);
   setHTML(box, cards.map((c) => bigCard(c, bigRows().find((r) => r.offer === c.id), !!why)).join(""));
   setProp($("#big-form"), "hidden", !!why);
+  setProp($("#big-path"), "placeholder", `e.g. ${{ Windows: "D:\\Models\\a-model.gguf", Linux: "/home/you/models/a-model.gguf" }[bigOS()] || "/Volumes/Fast/Models/a-model.gguf"}`);
   bigPaint(box);
   renderBigLook();
   bigModelsEnded();

@@ -556,9 +556,23 @@ func (b *BigModels) wantedElsewhere() func() bool {
 // quiet says whether nothing else is going on here: no reply, no job, no engine that's up.
 func (b *BigModels) quiet() bool { return !b.app.engines.AnyRunning() && len(b.app.inTheWay()) == 0 }
 
+// measured says whether InferSSD knows the drive a model is on. It may have to look that up first, which takes it a
+// second or two (DriveSpeed).
+func (b *BigModels) measured(ctx context.Context, first string) bool {
+	for range 5 {
+		if b.app.ssd.DriveSpeed(first) > 0 {
+			return true
+		}
+		if rest(ctx, bigGlance) != nil {
+			break
+		}
+	}
+	return false
+}
+
 // getReady does what can be done before the first message: InferSSD is put in its place, and learns how fast this
-// computer and the drive are when nothing else is going on. Neither has to work now, since the first start does it
-// again (beforeStart); anything that wants the computer ends it.
+// computer and the drive are when nothing else is going on. Neither has to work now, since the model's first start does
+// what's missing of it; anything that wants the computer ends it.
 func (b *BigModels) getReady(ctx context.Context, r *bigRun) {
 	m := b.find(r.id)
 	if m == nil || b.whyNot() != "" {
@@ -576,7 +590,7 @@ func (b *BigModels) getReady(ctx context.Context, r *bigRun) {
 		}
 		return
 	}
-	if b.app.ssd.DriveSpeed(m.first()) > 0 || !b.quiet() {
+	if b.measured(ctx, m.first()) || !b.quiet() || ctx.Err() != nil {
 		return
 	}
 	r.at("measure", bigMeasuring)

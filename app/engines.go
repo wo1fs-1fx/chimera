@@ -2264,17 +2264,12 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			status(s)
 		}
 	}
-	m.app.bigsOf().stepAside() // a measuring for a big model, if one is under way
-	if spec.Installed {
-		if portBusy(spec.Port) { // whatever that is, it isn't this one's server: only Chimera starts it
-			spec.Port = m.app.bigs.newPort(spec.ID)
-			m.mu.Lock()
-			e.spec.Port = spec.Port
-			m.mu.Unlock()
-		}
-		if err := m.app.bigs.programReady(ctx, say); err != nil {
-			return err
-		}
+	m.app.bigsOf().stepAside()                 // a measuring for a big model, if one is under way
+	if spec.Installed && portBusy(spec.Port) { // whatever that is, it isn't this one's server: only Chimera starts it
+		spec.Port = m.app.bigs.newPort(spec.ID)
+		m.mu.Lock()
+		e.spec.Port = spec.Port
+		m.mu.Unlock()
 	}
 	if portBusy(spec.Port) {
 		// Something already answers there: use it if it's a healthy server, but it isn't ours to stop.
@@ -2367,9 +2362,6 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)
-	}
-	if spec.Installed {
-		m.app.bigs.measureFirst(ctx, model, say)
 	}
 	if ctx.Err() != nil { // called off before its server started
 		return ctx.Err()

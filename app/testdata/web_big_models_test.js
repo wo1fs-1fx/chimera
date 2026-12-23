@@ -52,7 +52,13 @@ ok(words(cards(h)[3]).includes("DeepSeek V4.1 Flash") && words(cards(h)[3]).incl
 ok(/^Qwen 3\.8 Flash Next Writes code, games and long answers, and sees your pictures\. Takes 79 GB on your drive and up to 12 GB of memory while it runs, and writes about 12 words a second here\. Released Aug 2026 · Qwen Community License 1\.0 Free to use, also at work\./.test(words(cards(h)[0]).replace(/^"?\s*>\s*/, "")), `the first one's words: ${words(cards(h)[0])}`);
 ok(cards(h)[0].includes('href="https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"') && cards(h)[0].includes('rel="noopener"'), "its page on Hugging Face");
 ok(!/set up by hand|by hand/i.test(h) && !h.includes("undefined") && !h.includes("NaN"), "nothing to set up by hand, nothing missing");
-ok(!els["#big-form"].hidden && els["#bigs-why"].hidden && !els["#bigs-wrap"].hidden, "the form is there, and no reason against");
+ok(!els["#big-form"].hidden && els["#bigs-why"].hidden && !els["#bigs-wrap"].hidden && !els["#bigs-brings"].hidden, "the form is there, and no reason against");
+eq(els["#big-path"].placeholder, "e.g. /Volumes/Fast/Models/a-model.gguf", "a file's place on a Mac");
+for (const [os, want] of [["Windows", "e.g. D:\\Models\\a-model.gguf"], ["Linux", "e.g. /home/you/models/a-model.gguf"]]) {
+  page.setS({ big_models: real.mac24, big_rows: [], engines: [], device: { info: { os } } });
+  page.renderBigModels();
+  eq([els["#big-path"].placeholder, els["#bigs-brings"].hidden], [want, os === "Linux"], `and on ${os}, where Chimera ${os === "Linux" ? "doesn't bring" : "gets"} the program`);
+}
 
 h = draw(real.mac96);
 ok(cards(h)[0].includes("bartowski/Qwen3.8-Flash-Next-GGUF") && words(cards(h)[0]).includes("Takes 101 GB"), "the big build from 96 GB on");
@@ -65,7 +71,7 @@ ok(cards(h).findIndex((c) => c.startsWith(" dim")) === cards(h).length - big.len
 h = draw(real.cant);
 ok(cards(h).length === 4 && cards(h).every((c) => c.startsWith(" dim")) && !h.includes("<button") && !h.includes("tokens/s"), "where none can run they stand dimmed, with nothing to press");
 eq(els["#bigs-why"].textContent, "Not on this computer: needs macOS 15 or newer.", "and the reason");
-ok(!h.includes("macOS 15") && !els["#bigs-why"].hidden && els["#big-form"].hidden, "said once, and no form");
+ok(!h.includes("macOS 15") && !els["#bigs-why"].hidden && els["#big-form"].hidden && els["#bigs-brings"].hidden, "said once, and no form, nor that Chimera brings what's missing");
 draw({ ...real.cant, why_not: "This build of Chimera came without InferSSD, the program that runs these models." });
 eq(els["#bigs-why"].textContent, "This build of Chimera came without InferSSD, the program that runs these models.", "a reason that's a sentence already");
 
