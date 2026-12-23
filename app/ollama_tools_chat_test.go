@@ -215,7 +215,7 @@ func TestStoppingAReplyInTheMiddleOfAChange(t *testing.T) {
 		t.Errorf("the next turn wasn't told: %s", shortened1500(mustJSON(reqs)))
 	}
 	if canFence() {
-		_, r = stopped("run_command", `{"command":"touch made.txt; echo half; sleep 60"}`, func() bool { return there("made.txt") })
+		_, r = stopped("run_command", `{"command":"echo half; touch made.txt; sleep 60"}`, func() bool { return there("made.txt") })
 		if len(r.Rounds) != 1 || len(r.Rounds[0].Calls) != 1 {
 			t.Fatalf("a command: %s", mustJSON(r))
 		}

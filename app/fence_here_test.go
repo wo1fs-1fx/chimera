@@ -27,7 +27,8 @@ func linuxFences(t *testing.T, names ...string) (dir string, starts func(name st
 		}
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	system, says := sandboxOS, appArmorSays
+	system, says, tryFor := sandboxOS, appArmorSays, fenceTryFor
+	fenceTryFor = time.Minute // (a stand-in's first start takes a while when much goes on)
 	forget := func() {
 		for _, f := range []*fenceTry{tryBwrap, tryUnshare} {
 			f.mu.Lock()
@@ -37,7 +38,7 @@ func linuxFences(t *testing.T, names ...string) (dir string, starts func(name st
 	}
 	forget()
 	sandboxOS, appArmorSays = "linux", filepath.Join(dir, "apparmor")
-	t.Cleanup(func() { sandboxOS, appArmorSays = system, says; forget() })
+	t.Cleanup(func() { sandboxOS, appArmorSays, fenceTryFor = system, says, tryFor; forget() })
 	return dir, func(name string) int {
 		b, _ := os.ReadFile(filepath.Join(dir, name+".log"))
 		return strings.Count(string(b), "\n")
