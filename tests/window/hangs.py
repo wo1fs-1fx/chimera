@@ -1,7 +1,7 @@
 """A program behind Chimera's window that hangs, can't start, is slow to start or to stop, or says its last word late; a data
-folder that can't be made; the window's place; macOS's messages, and a clipboard that takes its time; and the picks of an older
+folder that can't be made; the window's place; macOS's messages, and a clipboard that takes its time; files that can't be saved; and the picks of an older
 Chimera's page, which are in a browser. Parts of window_test.py, which runs them."""
-import json, os, struct, subprocess, sys, threading, time, urllib.request, zlib
+import json, os, shutil, struct, subprocess, sys, threading, time, urllib.request, zlib
 from window_test import alive, bundle_id, check, forget, made_up, print_, test_bundle, wait
 
 # Stands in for Chimera's program: it does what the file named in PLAY says, a line for each start.
@@ -18,7 +18,9 @@ def say(**m): sys.stdout.write('CHIMERA ' + json.dumps(m) + '\\n'); sys.stdout.f
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); }</script>'
-        self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html'); self.end_headers(); self.wfile.write(b)
+        self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html')
+        if self.path == '/cut.bin': self.send_header('Content-Disposition', 'attachment'); self.send_header('Content-Length', '1000')  # and it's cut off
+        self.end_headers(); self.wfile.write(b)
     do_POST = do_GET
     def log_message(self, *a): pass
 if word == 'stuck':  # it can't start, and ends; the number of a copy that's in its way, or 0
@@ -279,6 +281,28 @@ def messages_and_the_clipboard(start, port, url, work, bundle, old):
         forget(b)
 
 
+def files_that_cannot_be_saved(start, port, url, work, bundle, old):
+    print_("Files that can't be saved, or not at once")
+    b, run = stand_in(start, port, work, bundle, 'mac')
+    try:
+        a = run('saves', 'runs 0')
+        shown(a); wait('the page', lambda: a.js('return document.title') == 'Chimera')
+        saved, note = a.home + '/Downloads', lambda: a.ask('note').get('words')
+        save = lambda href, name: a.js(f"const l = document.createElement('a'); l.href = {href}; l.download = '{name}'; document.body.append(l); l.click(); l.remove(); return 1")
+        shutil.rmtree(saved)
+        save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
+        check('without a Downloads folder one is made', wait('it', lambda: os.path.exists(saved + '/note.txt') and open(saved + '/note.txt').read() == 'hello') is True and note() == ['Saved note.txt'], note())
+        save("'/cut.bin'", 'cut.bin')
+        said = wait('the words', lambda: (lambda n: n if n != ['Saved note.txt'] else None)(note()))
+        check("a file that's cut off doesn't stay as if it were whole", (said or [''])[0].startswith("cut.bin couldn't be saved: ") and os.listdir(saved) == ['note.txt'], (said, os.listdir(saved)))
+        shutil.rmtree(saved); os.symlink('/Volumes/a drive that is away', saved)
+        save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
+        check("a folder on a drive that's away is said to be", wait('the words', lambda: note() == ["note.txt couldn't be saved: the Downloads folder isn't there"]) is True, note())
+        a.quit()
+    finally:
+        forget(b)
+
+
 def a_folder_that_cannot_be(start, port, url, work, bundle, old):
     print_("A data folder that can't be made")
     file = work + '/nofolder'
@@ -324,4 +348,4 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     check('and offers nothing any more', line(a) == [] and a.js('return view') == 'library', line(a))
 
 
-PARTS = [a_program_that_hangs, messages_and_the_clipboard, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]
+PARTS = [a_program_that_hangs, messages_and_the_clipboard, files_that_cannot_be_saved, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]
