@@ -333,6 +333,17 @@ has(connectors(setTwelve, onSet(11, sixteen)), ["It started with 16 tools: updat
 has(connectors(setTwelve, onSet(10, sixteen)), ["updating it adds check_site, lets check_page click, type and press keys on a page. "], "a set 10 chat too");
 h = connectors(setTwelve, onSet(12, seventeen));
 check(!h.includes('data-rail-act="update"') && rowOf(h, "check_site").includes("walks through every page of a site at every size") && h.includes("Its tools · 17"), "a set 12 chat is up to date");
+check(h.includes("Only inside the chat's folder (it has none yet). What it writes there replaces the file; Chimera keeps the old version."), `a set 12 chat's tools stay in its folder: ${h.slice(-900)}`);
+
+// Tool set 13 (Dec 22, night): its tools work past the folder once you say yes, and a chat has those that could
+// work when it began, so an older chat is offered it by the set's number even when a new one would have fewer.
+const basics = ["list_files", "read_file", "search_files", "look_at", "write_file", "edit_file", "run_script", "web_search", "read_url"], setThirteen = { ...setTwelve, tool_names: basics, tool_set: 13 };
+has(connectors(setThirteen, onSet(12, seventeen)), ["Its tools stay in its folder: updating it lets them work elsewhere on this computer, once you say yes. ", 'data-rail-act="update"'], "a set 12 chat, with a set 13 engine");
+has(connectors(setThirteen, onSet(10, sixteen)), ["Its check_page can only look at a page: updating it lets check_page click, type and hold keys on one"], "a set 10 chat's own reason first");
+h = connectors(setThirteen, onSet(13, [...basics, "convert_file", "paint_box"]));
+check(!h.includes('data-rail-act="update"') && h.includes("In the chat's folder (it has none yet). Anywhere else on this computer it asks you first. What it writes replaces the file; Chimera keeps the old version."), `a set 13 chat: ${h.slice(-900)}`);
+check(rowOf(h, "list_files").includes("lists folders, and finds files by name") && rowOf(h, "convert_file").includes("in another format or size") && rowOf(h, "paint_box").includes("one of your apps"), "its tools, an app's too");
+has(connectors(setThirteen, onSet(13, basics.slice(0, 7))), ["It started with 7 tools: updating it adds web_search and read_url. "], "one that began without the web");
 
 // ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
 // Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and
@@ -391,6 +402,16 @@ check((rows["turn/f….webp"] || {}).how === "72 files, first shown", `a numbere
 rows = railRows([{ role: "user", attached: ["IMG_1234.HEIC", "IMG_1240.HEIC", "IMG_1251.HEIC"].map((p, i) => pic(p, i + 1, "abc"[i])) }]);
 check((rows["IMG_….HEIC"] || {}).how === "3 files, all shown" && rows["IMG_….HEIC"].pic === `/api/files/c1/${sum("a")}`, `photos a browser can't show, the first one it was shown standing for them: ${JSON.stringify(rows)}`);
 check(railRows([{ role: "user", attached: [pic("a.png", 1, "a"), pic("b.png")] }])["a.png"].how === "1000 bytes, shown", "a picture on its own: as before");
+// What tool set 13's calls leave: a file read past the folder by its path, one made or downloaded, code that was
+// run by the file it's kept in; what only did something isn't a file it has seen.
+{
+  const did = (name, args, more = {}) => ({ name, args, shown: name, result: "ok", ...more });
+  rows = railRows([{ role: "assistant", rounds: [{ calls: [did("read_file", { path: "~/Downloads/lease.pdf" }), did("list_files", { path: "~", name: "deed" }), did("convert_file", { path: "a.mov", save_as: "a.mp4" }),
+    did("download_file", { url: "https://example.com/x.zip" }), did("run_script", { code: "print(1)" }, { file: "runs/script-1.py" }), did("run_command", { command: "npm test" }), did("computer", { do: "info" }),
+    did("organize_files", { changes: [] }), did("paint_box", {})] }] }]);
+  const html = doms["#rail-files"]._html, all = [...html.matchAll(/<bdi>([^<]*)<\/bdi><\/span><span class="how">([^<]*)<\/span>/g)].map((m) => `${m[1]}: ${m[2]}`).sort();
+  check(JSON.stringify(all) === JSON.stringify(["a.mp4: made", "https://example.com/x.zip: downloaded", "runs/script-1.py: ran", "~/Downloads/lease.pdf: read", "“deed” in ~: searched"]), `what its calls left: ${JSON.stringify(all)}`);
+}
 railList = [];
 
 // ---------- the pictures being attached: their sizes, read as Chimera reads them ----------

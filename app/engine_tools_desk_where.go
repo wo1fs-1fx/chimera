@@ -637,7 +637,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			need.What = real // a file right in the home folder or at a disk's top: it alone
 		}
 		if !slices.ContainsFunc(given, func(g Grant) bool { return g.covers(need) }) {
-			how, err := ts.allow(ctx, need, ts.question(need, real, pl.missing, w))
+			ask := ts.question(need, real, pl.missing, w)
+			need.Words = upperFirst(ask.Chat) // for the list in Settings
+			how, err := ts.allow(ctx, need, ask)
 			if err != nil {
 				return pl, err
 			}

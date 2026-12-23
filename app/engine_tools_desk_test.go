@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -581,8 +582,8 @@ func TestAChatThatReadTheWebAsksAgain(t *testing.T) {
 	b := newDeskBench(t)
 	b.answer = "always"
 	b.call("read_file", `{"path": "~/Downloads/lease.txt"}`)
-	if len(b.a.grants.List()) != 1 {
-		t.Fatalf("always: %+v", b.a.grants.List())
+	if g := b.a.grants.List(); len(g) != 1 || g[0].What != filepath.Join(b.home, "Downloads") || g[0].Words != "Reading what's in ~/Downloads" {
+		t.Fatalf("always: %+v", g)
 	}
 	b.answer = "no"
 	if _, _, bad, asked := b.call("read_file", `{"path": "~/Downloads/lease.txt"}`); bad || len(asked) != 0 {
@@ -844,4 +845,17 @@ func TestActionsAreKeptWithinTheirSize(t *testing.T) {
 	if st, err := os.Stat(p); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("others may read it: %v", st.Mode())
 	}
+}
+
+// What was always allowed is listed in Settings, each with Take back.
+func TestThePageListsWhatWasAllowed(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_allowed_test.js"), filepath.Join("web", "allowed.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
