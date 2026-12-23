@@ -105,8 +105,15 @@ enum TestLine {
         case "reopen":
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             answer(["ok": true])
-        case "page-process":  // its pid, for the test to stop
-            answer(["value": main.page.value(forKey: "_webProcessIdentifier") ?? 0])
+        case "processes":  // the pids of what WebKit runs for the page
+            answer(["page": main.page.value(forKey: "_webProcessIdentifier") ?? 0, "gpu": main.page.value(forKey: "_gpuProcessIdentifier") ?? 0,
+                    "network": main.page.configuration.websiteDataStore.value(forKey: "_networkProcessIdentifier") ?? 0])
+        case "seen":  // the page counts as seen though other windows cover this one ("on"), or as it really is ("off")
+            let set = Selector(("_setWindowOcclusionDetectionEnabled:"))
+            if let m = main.page.method(for: set) {
+                unsafeBitCast(m, to: (@convention(c) (NSObject, Selector, Bool) -> Void).self)(main.page, set, rest != "on")
+            }
+            answer(["ok": true])
         default:
             answer(["error": "no such word: \(word)"])
         }

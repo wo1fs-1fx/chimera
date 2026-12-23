@@ -270,7 +270,7 @@ def the_page(start, base, url, work, bundle, old):
     a.ask('reopen')
     check('the Dock brings it back', wait('it back', lambda: a.ask('windows')['shown']) is True and wait('the program told', lambda: not get(base, '/api/work').get('hidden')) is True)
     a.js('window.before = 1')
-    os.kill(a.ask('page-process')['value'], signal.SIGKILL)
+    os.kill(a.ask('processes')['page'], signal.SIGKILL)
     check('a page that crashes comes back', wait('it back', lambda: a.js("return typeof S !== 'undefined' && S && S.version ? String(window.before) : ''") == 'undefined', 15) is True)
 
     print_('A program that stops by itself')
