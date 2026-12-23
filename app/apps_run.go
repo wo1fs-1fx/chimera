@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -73,7 +74,9 @@ func (c *appCall) do(ctx context.Context, a *appAction) appSaid {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	r := &appRun{c: c, a: a, dir: dir, out: filepath.Join(dir, "out"), tmp: filepath.Join(dir, "tmp"), keep: filepath.Join(app.dataDir, "app-files", c.card.ID)}
+	own := *c // its files may be others for this run (ownFiles)
+	own.vals = maps.Clone(c.vals)
+	r := &appRun{c: &own, a: a, dir: dir, out: filepath.Join(dir, "out"), tmp: filepath.Join(dir, "tmp"), keep: filepath.Join(app.dataDir, "app-files", c.card.ID)}
 	for _, d := range []string{r.out, r.tmp, r.keep} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			done()
@@ -106,13 +109,17 @@ type appRun struct {
 	dir  string // the run's own folder
 	out  string // where what it makes goes
 	tmp  string
-	keep string // kept for the app between calls
+	keep string            // kept for the app between calls
+	own  map[string]string // the copies it gets of the files it's given, and what those are called
 }
 
 func (r *appRun) run(ctx context.Context) appSaid {
 	c, app := r.c, r.c.ts.app
 	prog, why := r.program()
 	if why != "" {
+		return appSaid{say: why}
+	}
+	if why := r.ownFiles(ctx); why != "" {
 		return appSaid{say: why}
 	}
 	args, why := r.args()
@@ -286,6 +293,89 @@ func (l *statusLine) end() {
 }
 
 // ---------- what's started ----------
+
+// ownFiles sees to it that a program gets the very files the call named, which are those the person said yes to. That
+// can be an hour ago by now, and a program left running in the chat's folder can have put another in one's place since,
+// or a link to one it may not read itself. A program that sends what it's given, and one that no fence keeps from where
+// a link leads (a Mac's does), gets copies of its own. What changes the person's work or opens a window may need the file
+// where it is after the call, so there it's looked at once more.
+func (r *appRun) ownFiles(ctx context.Context) (why string) {
+	if r.a.Effect != appSends && r.c.card.Fence != nil && runtime.GOOS == "darwin" && canSandbox() {
+		return ""
+	}
+	slow := time.AfterFunc(time.Second, func() { r.say("copying the files for it first", -1) })
+	defer slow.Stop()
+	to := map[string]string{}
+	r.own = map[string]string{}
+	for k, v := range r.c.vals {
+		if len(v.files) == 0 || !r.a.takes(k) {
+			continue
+		}
+		for _, f := range v.files {
+			if to[f.full] != "" {
+				continue
+			}
+			own, err := r.ownFile(ctx, f, len(to)+1)
+			if err != nil {
+				nothing := map[bool]string{true: "nothing was sent", false: "nothing was done"}[r.a.Effect == appSends]
+				switch {
+				case ctx.Err() != nil:
+					return "the person stopped it."
+				case errors.Is(err, errElsewhere), errors.Is(err, errSavedMeanwhile):
+					return fmt.Sprintf("`%s` isn't the file it was when you named it: something has changed it since, so %s. Call this again if it's still wanted.", f.name, nothing)
+				}
+				return fmt.Sprintf("`%s` can't be used: %s, so %s.", f.name, osWords(err), nothing)
+			}
+			to[f.full] = own
+			if own != f.full {
+				r.own[own] = f.name
+			}
+		}
+		r.c.vals[k] = v.at(r.c.card.param(k), to)
+	}
+	return ""
+}
+
+// ownFile is where the program finds a file: a copy of it, the nth, or the file itself once it's known to be that still.
+// The files a 3D model names stay where it says they are.
+func (r *appRun) ownFile(ctx context.Context, f appFile, n int) (string, error) {
+	stays, dir := r.a.Effect == appChanges || r.a.Effect == appOpens, filepath.Join(r.dir, "in", fmt.Sprint(n))
+	take := func(full, name string, is *fileNote) error {
+		in, err := openReal(full)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		still := func() error {
+			if st, err := in.Stat(); err != nil || is != nil && !is.same(st) {
+				return errSavedMeanwhile
+			}
+			return nil
+		}
+		if err := still(); err != nil || stays {
+			return err
+		}
+		to := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+		return errors.Join(ownCopyOf(ctx, in, to), still())
+	}
+	name := filepath.Base(f.full)
+	if err := take(f.full, name, &f.is); err != nil {
+		return "", err
+	}
+	for _, b := range f.beside {
+		b = filepath.FromSlash(b)
+		if err := take(filepath.Join(filepath.Dir(f.full), b), b, nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	if stays {
+		return f.full, nil
+	}
+	return filepath.Join(dir, name), nil
+}
 
 // program is what a call starts.
 func (r *appRun) program() (prog, why string) {
@@ -765,6 +855,9 @@ func doneLines(s string) string {
 // tidy takes this run's own folders and the long way to the chat's out of what a program says, so a model reads
 // the names it works with.
 func (r *appRun) tidy(s string) string {
+	for own, name := range r.own {
+		s = strings.ReplaceAll(s, own, name)
+	}
 	for _, d := range []string{filepath.Join(r.out, appLooks), r.out, r.tmp, r.dir} {
 		s = hidePaths(s, d)
 		s = strings.ReplaceAll(s, d, "its folder")

@@ -35,6 +35,9 @@ func (r *appRun) fenced(prog string, args []string) (argv []string, drop func(),
 	writes = append(writes, pluginReadPaths(r.c.card.ID, r.places(f.Write), app.dataDir, "")...)
 	for _, v := range r.c.vals {
 		for _, file := range v.files {
+			if r.own[file.full] != "" { // a copy, in the run's own folder
+				continue
+			}
 			reads = append(reads, file.full)
 			for _, b := range file.beside {
 				reads = append(reads, filepath.Join(filepath.Dir(file.full), filepath.FromSlash(b)))

@@ -8,12 +8,15 @@ package main
 // putting text on the clipboard (the chat says what). Opening things and bringing an app forward once a chat. The
 // clipboard and the screen each time, with what the model would get in the question: the start of the text, or the
 // picture. A link the model wrote itself, one for an app of its own (zoommtg:, slack:) and, once the chat has read
-// the web, every link and page is asked about each time, since opening one sends it out from the person's browser.
+// the web, every link is asked about each time, since opening one sends it out from the person's browser. Once it has
+// read the web or anything past its folder, whose words may have steered the model, so is what it puts on the clipboard,
+// and every file but those that fetch nothing as they open.
 //
 // Nothing here starts a program that isn't an installed app: not one that was downloaded, a script, a disk image
 // or a shortcut to one, whatever it's called.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -270,8 +273,33 @@ func (ts *toolSet) ownServer(link string) bool {
 	})
 }
 
-// pageEnds are pages a browser would open: what they hold can go out from there.
-var pageEnds = regexp.MustCompile(`(?i)\.(html?|xhtml|xht|shtml|mhtml?|webarchive|svgz?)$`)
+var (
+	// pageEnds are pages a browser would open: what they hold can go out from there.
+	pageEnds = regexp.MustCompile(`(?i)\.(html?|xhtml|xht|shtml|mhtml?|webarchive|svgz?)$`)
+	// mediaEnds are pictures, sounds and films, and mediaHeads how they begin (a film, and a HEIC picture, with ftyp after
+	// four bytes).
+	mediaEnds  = regexp.MustCompile(`(?i)\.(png|jpe?g|webp|gif|heic|tiff?|bmp|mp3|m4a|wav|aiff?|flac|ogg|mp4|m4v|mov|mkv|avi|webm)$`)
+	mediaHeads = []string{"\x89PNG", "\xff\xd8\xff", "GIF8", "BM", "II*\x00", "MM\x00*", "RIFF", "FORM", "OggS", "fLaC", "ID3", "\xff\xfb", "\xff\xfa", "\xff\xf3", "\xff\xf2", "\x1aE\xdf\xa3"}
+	// packEnds are folders that open as one document.
+	packEnds = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*$`)
+)
+
+// mayFetch says whether opening something may load what it names from the internet, which can give away what's in it: a
+// page its pictures, a playlist its songs, a letter or a document what it links. Plain text, pictures, sounds, films and
+// plain folders don't; a playlist called song.mp3 is one still.
+func mayFetch(full string, st os.FileInfo) bool {
+	if st.IsDir() {
+		return packEnds.MatchString(full)
+	}
+	head := readHead(full, 512)
+	switch ext := strings.ToLower(filepath.Ext(full)); {
+	case ext == ".txt" || ext == ".log":
+		return !strings.HasPrefix(sniffMIME("", head), "text/plain")
+	case mediaEnds.MatchString(full):
+		return !(len(head) > 8 && string(head[4:8]) == "ftyp") && !slices.ContainsFunc(mediaHeads, func(s string) bool { return bytes.HasPrefix(head, []byte(s)) })
+	}
+	return true
+}
 
 func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (string, string, bool) {
 	pl, err := ts.reach(ctx, given, wants{kind: "read", does: "open it", dir: true, names: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // asked below, as opening it
@@ -298,9 +326,13 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 		return fmt.Sprintf("Not opened: `%s` %s, and opening it would run it. Nothing a tool opens runs a program: tell the person it's there, and that they open it themselves if they trust it.", pl.name, why), "Didn't open " + shownPath(pl.name, false) + ": it would run", true
 	}
 	need, lines := mayOpen, []string{tellPath(full)}
-	if ts.webRead() && pageEnds.MatchString(base) {
+	if ts.holdsPages() && mayFetch(full, st) {
 		need.Kind = ""
-		lines = append(lines, "This chat has read pages from the web, and in your browser this page can send what's in it anywhere: the chat shows it too, held to its folder.")
+		does := "the app that opens this file may load what it names from the internet, which can give away what's in it."
+		if pageEnds.MatchString(base) {
+			does = "in your browser this page can send what's in it anywhere: the chat shows it too, held to its folder."
+		}
+		lines = append(lines, "This chat has read "+ts.hasRead("pages from the web")+", and "+does)
 	}
 	title := askName(base)
 	if st.IsDir() {
@@ -457,13 +489,13 @@ func (ts *toolSet) deskCopy(ctx context.Context, d desk, text string) (string, s
 		return fmt.Sprintf("That's %s characters, over the %s the clipboard takes here. Write it to a file.", fmtNum(n), fmtNum(copyMax)), "Couldn't copy that much", true
 	}
 	how := ""
-	if ts.webRead() { // a page may have thought it up, for a terminal say: the person sees it before it lies there to be pasted
+	if ts.holdsPages() { // a page or a file may have thought it up, for a terminal say: the person sees it before it lies there to be pasted
 		if ts.nobodyThere() {
 			return "Nothing was copied: it needs the person's yes, and nobody is there to ask. Write it in your answer instead.", "Couldn't copy: nobody was there to ask", true
 		}
 		var err error
 		if how, err = ts.allowOne(ctx, "copy “"+shortLine(text, 60)+"”", Grant{Kind: "copy", What: "to the clipboard"}, Ask{Title: fmt.Sprintf("Let %s put this on your clipboard?", ts.whoAsks()), Code: text, Yes: "Allow once",
-			Lines: []string{"This chat has read the web, so look it over before you paste it anywhere."}}); err != nil {
+			Lines: []string{"This chat has read " + ts.hasRead("the web") + ", so look it over before you paste it anywhere."}}); err != nil {
 			return err.Error(), "Didn't copy that" + whyShown(err), true
 		}
 	}

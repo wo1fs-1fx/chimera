@@ -185,29 +185,43 @@ func ownCopy(ctx context.Context, from, to string) error {
 		return err
 	}
 	defer in.Close()
+	if err = ownCopyOf(ctx, in, to); err == nil {
+		err = os.Chmod(to, 0o600)
+	}
+	return err
+}
+
+// ownCopyOf is ownCopy of a file that's open, with its dates and who may open it.
+func ownCopyOf(ctx context.Context, in *os.File, to string) error {
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
 	dir, err := heldAsItIs(filepath.Dir(to))
 	if err != nil {
 		return err
 	}
 	defer dir.close()
 	name := filepath.Base(to)
-	if cloneFile(in, dir, name) == nil {
+	if !inCloudOnly(st) && cloneFile(in, dir, name) == nil {
 		unlock(dir, name)
-		return os.Chmod(to, 0o600)
+		return nil
 	}
-	if st, err := in.Stat(); err != nil {
-		return err
-	} else if st.Size() > roomOn(dir.dir) {
+	if st.Size() > roomOn(dir.dir) {
 		return fmt.Errorf("there isn't room on this computer's disk to work on it (%s free)", humanBytes(diskFreeBytes(dir.dir)))
 	}
 	out, err := dir.create(name, 0o600)
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(copyBytes(ctx, out, in), out.Close()); err != nil {
+	if err = copyBytes(ctx, out, in); err == nil {
+		likeIt(in, out, st, st.Mode().Perm())
+	}
+	if err = errors.Join(err, out.Close()); err != nil {
 		_ = dir.remove(name)
 		return err
 	}
+	dated(to, st.ModTime())
 	return nil
 }
 
