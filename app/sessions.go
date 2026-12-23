@@ -184,6 +184,9 @@ type Session struct {
 	// it compacted first (sinceCompacted, compact.go). 0: off. The user's ask, Dec 22 2026; until then
 	// "auto_compact" had it done before every reply.
 	CompactEvery int `json:"compact_every,omitempty"`
+	// ToolsOn: "Let it use this computer" is on for this chat (Session → Connectors): a model in this computer's
+	// Ollama that can has tools in it (ollama_tools_chat.go).
+	ToolsOn bool `json:"tools_on,omitempty"`
 	// Allowed is what the person said its model may do past its folder without being asked again (permit.go).
 	Allowed []Grant `json:"allowed,omitempty"`
 }

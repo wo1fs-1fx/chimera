@@ -173,7 +173,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			Docs    *[]string `json:"docs"`     // the collections it answers from (docs_chat.go); [] for none
 			Web     *bool     `json:"web"`      // its messages searched for on the web when they need it (web_chat.go), or not
 			// Auto compact: after how many of your messages it's compacted; 0 off (Session.CompactEvery)
-			CompactEvery *int `json:"compact_every"`
+			CompactEvery *int  `json:"compact_every"`
+			ToolsOn      *bool `json:"tools_on"` // tools for a model in Ollama here, or not (Session.ToolsOn)
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -218,6 +219,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 			if req.CompactEvery != nil {
 				s.CompactEvery = compactEveryOK(*req.CompactEvery)
+			}
+			if req.ToolsOn != nil {
+				if s.ToolsOn = *req.ToolsOn; !s.ToolsOn {
+					s.Start.dropTools()
+				}
 			}
 		})
 		if err != nil {

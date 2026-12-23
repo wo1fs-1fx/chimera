@@ -1,0 +1,625 @@
+package main
+
+// What small models get wrong with tools, for the models in Ollama that have them (ollama_tools.go). Most people's
+// local model has 4 to 14 billion parameters, and in the trials of Dec 22 2026 one of 4 sent the same wrong
+// edit_file six times, gave an empty reply after a call Ollama threw away, and would have gone on for ever. So that
+// a reply still ends well: a call written into its words is taken for the call it is (writtenCalls), one asked for
+// again with nothing changed since isn't run again, an empty reply is asked for once more, one that's going in
+// circles is asked for its last word without tools, and a chat Ollama says is too long goes once more, shorter.
+// Wrong names and values in a call's arguments are read as they were meant for every model (readArgs).
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const (
+	loopRounds  = 60 // the most rounds one reply goes
+	loopNowhere = 3  // rounds in a row whose calls came to nothing new
+	loopErrors  = 6  // rounds in a row in which every call went wrong
+)
+
+// ollamaLoop watches one reply. An engine's has none (nil), and every method of that does nothing.
+type ollamaLoop struct {
+	name    string
+	past    map[string]pastCall // the calls it made, by tool and arguments
+	changes int                 // how often something was changed or taken out of what it sees since
+	rounds  int
+	nowhere int
+	errors  int
+	fresh   bool   // this round had a call that was run
+	good    bool   // and one that went well
+	last    bool   // it was asked for its last word: no more tools
+	why     string // for the person: why it was
+	cutAt   int    // how many rounds there were when what's sent was last cut
+}
+
+type pastCall struct {
+	at     int // changes when it was made
+	times  int
+	failed bool
+	said   string // what was wrong with it
+}
+
+func newOllamaLoop(spec EngineSpec) *ollamaLoop {
+	if spec.Ollama == nil {
+		return nil
+	}
+	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1}
+}
+
+// ---------- the same call again ----------
+
+func callKey(c engineCall) string {
+	var v any
+	if json.Unmarshal(c.args, &v) != nil {
+		return c.name + " " + string(c.args)
+	}
+	b, _ := json.Marshal(v) // its keys in one order
+	return c.name + " " + string(b)
+}
+
+// repeatsFine is how many times a call may be made with the same arguments and nothing changed meanwhile: what the
+// screen, the clipboard or a running program says changes by itself.
+func repeatsFine(tool string) int {
+	switch tool {
+	case "computer", "run_command":
+		return 3
+	}
+	return 1
+}
+
+// again gives what a call made before comes to when it isn't run once more.
+func (l *ollamaLoop) again(c engineCall) (ToolCall, bool) {
+	if l == nil {
+		return ToolCall{}, false
+	}
+	p, was := l.past[callKey(c)]
+	if !was || p.at != l.changes || p.times < repeatsFine(c.name) {
+		return ToolCall{}, false
+	}
+	p.times++
+	l.past[callKey(c)] = p
+	out := ToolCall{ID: c.id, Name: c.name, Args: c.args, Error: true, Shown: "Asked for " + c.name + " again, just as before: not run"}
+	if p.failed {
+		out.Result = "Not run: you made this very call before and it went wrong. It said: " + shortLine(p.said, 400) +
+			"\nChange the call, try another way, or tell the person what you couldn't do."
+		return out, true
+	}
+	out.Result = "Not run: you made this very call before in this reply, and nothing has changed since. What it gave is above: use that, and answer the person."
+	return out, true
+}
+
+// did notes a call that was run.
+func (l *ollamaLoop) did(c ToolCall) {
+	if l == nil {
+		return
+	}
+	l.fresh = l.fresh || !strings.HasPrefix(c.Shown, notATool) && !strings.HasPrefix(c.Shown, "Not run:")
+	k := callKey(engineCall{name: c.Name, args: c.Args})
+	p := l.past[k]
+	if p.at != l.changes {
+		p.times = 0
+	}
+	if !c.Error {
+		l.good = true
+		if changesThings(c.Name) {
+			l.changes++ // what it read before may read otherwise now
+		}
+	}
+	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result}
+}
+
+// notATool begins the page's line for a call to a tool that isn't there, or isn't in the chat (toolSet.runOne).
+const notATool = "Asked for a tool "
+
+// changesThings says whether a call that went well may have changed what another one gives.
+func changesThings(tool string) bool {
+	switch tool {
+	case "list_files", "read_file", "search_files", "look_at", "check_page", "check_site", "web_search", "read_url", "read_skill":
+		return false
+	}
+	return true
+}
+
+// forget has every call be new again: what they gave was taken out of what the model sees.
+func (l *ollamaLoop) forget() {
+	if l != nil {
+		l.changes++
+	}
+}
+
+// ---------- a reply that goes in circles ----------
+
+// lastWordMark begins the line that asks a reply for its last word. The page knows it by its start (roundHTML).
+const lastWordMark = "[Chimera: no more tools in this reply"
+
+// after is told of each round of calls, and gives the line that ends the reply when it's getting nowhere ("" when it
+// may go on).
+func (l *ollamaLoop) after() string {
+	if l == nil {
+		return ""
+	}
+	l.rounds++
+	if l.fresh {
+		l.nowhere = 0
+	} else {
+		l.nowhere++
+	}
+	if l.good {
+		l.errors = 0
+	} else {
+		l.errors++
+	}
+	l.fresh, l.good = false, false
+	told := ""
+	switch {
+	case l.last:
+		return ""
+	case l.nowhere >= loopNowhere:
+		l.why, told = l.name+" kept asking for the same things again", "you kept asking for the same things again"
+	case l.errors >= loopErrors:
+		l.why = fmt.Sprintf("The last %d things %s tried all went wrong", loopErrors, l.name)
+		told = fmt.Sprintf("the last %d things you tried all went wrong", loopErrors)
+	case l.rounds >= loopRounds:
+		l.why = fmt.Sprintf("%s had gone back to its tools %d times", l.name, loopRounds)
+		told = fmt.Sprintf("you've gone back to them %d times", loopRounds)
+	default:
+		return ""
+	}
+	l.last = true
+	return lastWordMark + ": " + told + ". Answer the person now, in words. Say what you found or did, and say plainly what you couldn't do. Don't say anything was done unless a result above says it was.]"
+}
+
+// over says whether the reply was asked for its last word.
+func (l *ollamaLoop) over() bool { return l != nil && l.last }
+
+// notes are the reply's notes as it ends: that it was asked for its last word, and why its last request (part) was
+// cut off, if it was. most is the longest reply set in Settings, and written the tokens this one took.
+func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
+	if l == nil {
+		return nil
+	}
+	var out []string
+	if l.last {
+		out = append(out, l.why+", so Chimera had it stop and answer with what it had. Look at what it did before you count on it.")
+	}
+	if part.finish == "length" && part.prompt+part.completion > 0 {
+		words, thought := strings.TrimSpace(part.content) != "", strings.TrimSpace(part.thinking) != ""
+		if !words && !thought { // a call that's cut off is thrown away, without a word
+			out = append(out, l.name+" ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps.")
+		} else {
+			out = append(out, cutNote(!words, most, written))
+		}
+	}
+	return out
+}
+
+// ---------- an empty reply ----------
+
+// emptyMark begins the line that asks for a reply again that came back empty. The page knows it by its start.
+const (
+	emptyMark = "[Chimera: your reply was empty"
+	emptyNote = "Its reply came back empty, so Chimera asked it once more."
+)
+
+// emptyLine asks for a reply that came back with no words, no thinking and no call. Ollama throws a call away when
+// the model's template is a plain one and the tool isn't in the chat, without a word, so the tools there are go
+// with it.
+func emptyLine(names []string) string {
+	return emptyMark + ": if you called something, it isn't one of your tools. They are " + andList(names) + ". Call one of those, or answer the person in words.]"
+}
+
+// ---------- a chat too long for its window ----------
+
+// mayCut says whether what's sent may be cut once more after Ollama refused it: once for each round there is, since
+// each may bring a long result.
+func (l *ollamaLoop) mayCut(rounds int) bool {
+	if l == nil || l.cutAt == rounds {
+		return false
+	}
+	l.cutAt = rounds
+	return true
+}
+
+// cutNewest is rounds with what the newest one's calls gave cut to a third, for a window that's fuller than Chimera
+// counted (a table of figures takes a token for each digit). It gives about how many tokens that saves.
+func cutNewest(rounds []ToolRound) ([]ToolRound, int) {
+	if len(rounds) == 0 {
+		return rounds, 0
+	}
+	out := slices.Clone(rounds)
+	last := out[len(out)-1]
+	last.Calls = slices.Clone(last.Calls)
+	saved := 0
+	for i, c := range last.Calls {
+		if len(c.Result) <= 2*compactKeep {
+			continue
+		}
+		short := cutAtLine(c.Result, len(c.Result)/3) + "\n[Chimera: cut here: it didn't fit in your window. Ask for less at a time.]"
+		saved += estimateTokens(c.Result) - estimateTokens(short)
+		last.Calls[i].Result = short
+	}
+	out[len(out)-1] = last
+	return out, max(saved, 0)
+}
+
+// cutAtLine is the first most bytes of s, to the end of a line when there's one near.
+func cutAtLine(s string, most int) string {
+	if len(s) <= most {
+		return s
+	}
+	cut := s[:most]
+	if i := strings.LastIndex(cut, "\n"); i > most/2 {
+		cut = cut[:i]
+	}
+	return strings.ToValidUTF8(cut, "")
+}
+
+// ---------- calls written into the words ----------
+
+// toolNamed is the tool a model meant by a name: one of names, however it's spelled ("readFile", "read-file",
+// "functions.read_file"), else the name as it is.
+func toolNamed(name string, names []string) string {
+	name = strings.TrimSpace(name)
+	if slices.Contains(names, name) {
+		return name
+	}
+	bare := name
+	if i := strings.LastIndexAny(bare, ".:/"); i >= 0 && i < len(bare)-1 {
+		bare = bare[i+1:]
+	}
+	fold := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	for _, n := range names {
+		if fold(n) == fold(bare) {
+			return n
+		}
+	}
+	return name
+}
+
+// callOpeners are the ways models begin a call they write out: each server's own marks, which end up among the words
+// when the model gets one of them wrong, or when Ollama has a plain template for it.
+var callOpeners = []struct {
+	re   *regexp.Regexp
+	read func(rest string, m []string) (name string, args json.RawMessage, n int)
+}{
+	// <tool_call>{"name": "read_file", "arguments": {…}}</tool_call>, and the same with other marks round it
+	{regexp.MustCompile(`(?:<\|?/?tool_calls?(?:_begin|_start)?\|?>|\[/?TOOL_CALLS?\]|<\|python_tag\|>)\s*\[?\s*(\{)`), readJSONCall},
+	// <function=read_file><parameter=path>notes.txt</parameter></function>, or with JSON inside
+	{regexp.MustCompile(`<function=["']?([\w.:/-]+)["']?>\s*`), readTagCall},
+	// <invoke name="read_file"><parameter name="path">notes.txt</parameter></invoke>
+	{regexp.MustCompile(`<invoke name=["']([\w.:/-]+)["']>\s*`), readTagCall},
+	// [TOOL_CALLS]read_file[ARGS]{…}, <|tool_call>call:read_file{path:<|"|>notes.txt<|"|>}<tool_call|>, functions.read_file:0{…},
+	// <|channel|>commentary to=functions.read_file <|constrain|>json<|message|>{…}
+	{regexp.MustCompile(`(?:\[TOOL_CALLS?\]|<\|tool_call>\s*call:|<\|tool_call_begin\|>\s*(?:functions\.)?|\bto=functions\.|\bfunctions\.)([\w-]+)(?::\d+)?(?:\s*(?:\[ARGS\]|\[CALL_ID\]\w+|<\|[\w]+\|>|json))*\s*(\{)`), readNamedCall},
+	// Action: read_file, then Action Input: {…}
+	{regexp.MustCompile(`(?m)^\s*Action:\s*([\w-]+)\s*\n\s*Action Input:\s*`), readActionCall},
+}
+
+// callClosers are marks left behind once a call is taken out of the words.
+var callClosers = regexp.MustCompile(`</?tool_calls?>|<\|?/?tool_calls?\|?>|<\|tool_calls?(?:_section)?_(?:begin|end)\|>|<\|tool_call_argument_begin\|>|\[/?TOOL_CALLS?\]|</function(?:_calls)?>|<function_calls>|<\|(?:call|eom_id|eot_id|python_tag)\|>|<\|"\|>`)
+
+// writtenCalls finds the calls a model wrote into its words instead of making, and gives them with the words that are
+// left. names are the chat's tools. A call is one when it's written with a call's marks, or when it's the last thing
+// in a reply with no other code block (writtenLast); not when quoted says the chat already holds that text, since a
+// model may show what it read in a file or on a page.
+func writtenCalls(words string, names []string, quoted func(string) bool) ([]engineCall, string) {
+	if !strings.ContainsAny(words, "{<(") {
+		return nil, words
+	}
+	var calls []engineCall
+	rest := words
+	for range 20 {
+		at, end := -1, 0
+		var call engineCall
+		for _, o := range callOpeners {
+			for _, m := range o.re.FindAllStringSubmatchIndex(rest, -1) {
+				if at >= 0 && m[0] >= at {
+					break
+				}
+				sub := make([]string, len(m)/2)
+				for i := range sub {
+					if m[2*i] >= 0 {
+						sub[i] = rest[m[2*i]:m[2*i+1]]
+					}
+				}
+				from := m[1]
+				if sub[len(sub)-1] == "{" { // the arguments, or the whole call, begin with the last thing matched
+					from--
+				}
+				name, args, n := o.read(rest[from:], sub)
+				if name == "" {
+					continue
+				}
+				name = toolNamed(name, names)
+				if !slices.Contains(names, name) && (insideFence(rest, m[0]) || strings.TrimSpace(callClosers.ReplaceAllString(rest[from+n:], "")) != "") {
+					continue // a tool there isn't, in an example or in the middle of the words
+				}
+				if quoted != nil && quoted(rest[m[0]:from+n]) {
+					continue
+				}
+				at, end, call = m[0], from+n, engineCall{name: name, args: args}
+				break
+			}
+		}
+		if at < 0 {
+			break
+		}
+		calls = append(calls, call)
+		rest = rest[:at] + rest[end:]
+	}
+	if len(calls) == 0 {
+		if call, left, piece, ok := writtenLast(words, names); ok && (quoted == nil || !quoted(piece)) {
+			return []engineCall{call}, left
+		}
+		return nil, words
+	}
+	rest = emptyFences.ReplaceAllString(callClosers.ReplaceAllString(rest, ""), "")
+	return calls, strings.TrimSpace(rest)
+}
+
+// emptyFences is a code block with nothing left in it.
+var emptyFences = regexp.MustCompile("(?m)^[ \t]*```[\\w]*[ \t]*\\n\\s*```[ \t]*$")
+
+// insideFence says whether a place in the words is inside a code block.
+func insideFence(s string, at int) bool {
+	return strings.Count(s[:at], "```")%2 == 1
+}
+
+// readJSONCall reads {"name": …, "arguments": {…}}.
+func readJSONCall(rest string, _ []string) (string, json.RawMessage, int) {
+	dec := json.NewDecoder(strings.NewReader(rest))
+	var raw json.RawMessage
+	if dec.Decode(&raw) != nil {
+		return "", nil, 0
+	}
+	name, args, ok := namedCall(raw)
+	if !ok {
+		return "", nil, 0
+	}
+	return name, args, int(dec.InputOffset())
+}
+
+// namedCall reads a call written as one JSON object, in the shapes models give it.
+func namedCall(raw json.RawMessage) (string, json.RawMessage, bool) {
+	var c struct {
+		Name       string          `json:"name"`
+		Tool       string          `json:"tool"`
+		ToolName   string          `json:"tool_name"`
+		Function   json.RawMessage `json:"function"`
+		Arguments  json.RawMessage `json:"arguments"`
+		Parameters json.RawMessage `json:"parameters"`
+		Args       json.RawMessage `json:"args"`
+		Input      json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return "", nil, false
+	}
+	name := firstOf(c.Name, c.ToolName, c.Tool)
+	if name == "" && len(c.Function) > 0 { // {"function": "read_file", "arguments": …} or {"function": {"name": …}}
+		if json.Unmarshal(c.Function, &name) != nil {
+			return namedCall(c.Function)
+		}
+	}
+	for _, a := range []json.RawMessage{c.Arguments, c.Parameters, c.Args, c.Input} {
+		if len(a) == 0 || string(a) == "null" {
+			continue
+		}
+		var o map[string]any
+		if s := argsText(a); json.Unmarshal([]byte(s), &o) == nil {
+			return name, callArgs(s), name != ""
+		}
+	}
+	return "", nil, false
+}
+
+var paramRe = regexp.MustCompile(`(?s)^\s*<parameter(?:=| name=)["']?([\w-]+)["']?(?: string="(?:true|false)")?>(.*?)</parameter>`)
+
+// readTagCall reads what follows <function=name>: its parameters, each in tags of its own, or JSON.
+func readTagCall(rest string, m []string) (string, json.RawMessage, int) {
+	if strings.HasPrefix(rest, "{") {
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var o map[string]json.RawMessage
+		if dec.Decode(&o) != nil {
+			return "", nil, 0
+		}
+		b, _ := json.Marshal(o)
+		return m[1], b, int(dec.InputOffset())
+	}
+	args := map[string]json.RawMessage{}
+	n := 0
+	for {
+		p := paramRe.FindStringSubmatch(rest[n:])
+		if p == nil {
+			break
+		}
+		args[p[1]] = paramValue(p[2])
+		n += len(p[0])
+	}
+	if !strings.Contains(rest[n:], "</function>") && !strings.Contains(rest[n:], "</invoke>") {
+		return "", nil, 0 // it was cut off
+	}
+	b, _ := json.Marshal(args)
+	return m[1], b, n + strings.Index(rest[n:], ">") + 1
+}
+
+// paramValue is a parameter's words as JSON: a list or an object when that's what they are, else a string, without
+// the line breaks the tags stand on.
+func paramValue(s string) json.RawMessage {
+	s = strings.TrimSuffix(strings.TrimPrefix(s, "\n"), "\n")
+	if t := strings.TrimSpace(s); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+		if json.Valid([]byte(t)) {
+			return json.RawMessage(t)
+		}
+	}
+	return jsonString(s)
+}
+
+// readNamedCall reads a call whose name went before its arguments: JSON, or Gemma's own form of it, whose quotes are
+// marks (<|"|>) and whose keys have none.
+func readNamedCall(rest string, m []string) (string, json.RawMessage, int) {
+	dec := json.NewDecoder(strings.NewReader(rest))
+	var o map[string]json.RawMessage
+	if dec.Decode(&o) == nil {
+		b, _ := json.Marshal(o)
+		return m[1], b, int(dec.InputOffset())
+	}
+	const quote = `<|"|>`
+	end := strings.Index(rest, "}<tool_call|>")
+	if end < 0 || !strings.Contains(rest, quote) {
+		return "", nil, 0
+	}
+	var b strings.Builder
+	for i, part := range strings.Split(rest[:end+1], quote) {
+		if i%2 == 1 {
+			b.Write(jsonString(part))
+			continue
+		}
+		b.WriteString(bareKeys.ReplaceAllString(part, `$1"$2":`))
+	}
+	if json.Unmarshal([]byte(b.String()), &o) != nil {
+		return "", nil, 0
+	}
+	return m[1], callArgs(b.String()), end + 1
+}
+
+var bareKeys = regexp.MustCompile(`([{,]\s*)([A-Za-z_]\w*)\s*:`)
+
+// readActionCall reads what follows "Action Input:": JSON, or a line of words.
+func readActionCall(rest string, m []string) (string, json.RawMessage, int) {
+	if strings.HasPrefix(rest, "{") {
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var o map[string]json.RawMessage
+		if dec.Decode(&o) != nil {
+			return "", nil, 0
+		}
+		b, _ := json.Marshal(o)
+		return m[1], b, int(dec.InputOffset())
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	return m[1], jsonString(strings.TrimSpace(line)), len(line) // readArgs reads bare words as the one thing it needs
+}
+
+var (
+	lastFenceRe = regexp.MustCompile("(?s)```([\\w-]*)[ \t]*\\n(.*?)\\n?[ \t]*(?:```)?\\s*$")
+	pyCallRe    = regexp.MustCompile(`(?s)^\s*(?:print\()?\s*(?:default_api\.|functions\.)?([A-Za-z_]\w*)\((.*?)\)\)?\s*$`)
+	pyArgRe     = regexp.MustCompile(`(?s)^\s*([A-Za-z_]\w*)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?|True|False|None)\s*(?:,|$)`)
+)
+
+// writtenLast finds a call that has no marks: JSON that names one of the chat's tools and gives its arguments, or a
+// tool_code block with a call as Python writes one, as the last thing of a reply that has no other code block. It
+// gives the words before it, and the call as it was written.
+func writtenLast(words string, names []string) (call engineCall, before, body string, ok bool) {
+	lang := ""
+	switch strings.Count(words, "```") {
+	case 0:
+		i := strings.Index(words, "{") // the words before it hold no brace
+		if i < 0 {
+			return call, "", "", false
+		}
+		if j := strings.LastIndex(words[:i], "["); j >= 0 && strings.TrimSpace(words[j+1:i]) == "" {
+			i = j
+		}
+		before, body = words[:i], strings.TrimSpace(words[i:])
+	case 1, 2:
+		m := lastFenceRe.FindStringSubmatchIndex(words)
+		if m == nil {
+			return call, "", "", false
+		}
+		before, lang, body = words[:m[0]], strings.ToLower(words[m[2]:m[3]]), strings.TrimSpace(words[m[4]:m[5]])
+	default:
+		return call, "", "", false
+	}
+	before = strings.TrimSpace(before)
+	if strings.HasPrefix(body, "[") { // a list of one
+		var list []json.RawMessage
+		if json.Unmarshal([]byte(body), &list) != nil || len(list) != 1 {
+			return call, "", "", false
+		}
+		body = string(list[0])
+	}
+	if strings.HasPrefix(body, "{") {
+		name, args, n := readJSONCall(body, nil)
+		call = engineCall{name: toolNamed(name, names), args: args}
+		return call, before, body, slices.Contains(names, call.name) && strings.TrimSpace(body[n:]) == ""
+	}
+	if m := pyCallRe.FindStringSubmatch(body); m != nil && (lang == "tool_code" || lang == "tool_call") {
+		call.name = toolNamed(m[1], names)
+		call.args, ok = pythonArgs(m[2])
+		return call, before, body, ok && slices.Contains(names, call.name)
+	}
+	return call, "", "", false
+}
+
+// pythonArgs reads path="notes.txt", max_lines=40 as JSON.
+func pythonArgs(s string) (json.RawMessage, bool) {
+	args := map[string]any{}
+	for strings.TrimSpace(s) != "" {
+		m := pyArgRe.FindStringSubmatch(s)
+		if m == nil {
+			return nil, false
+		}
+		switch v := m[2]; {
+		case v == "True", v == "False":
+			args[m[1]] = v == "True"
+		case v == "None":
+		case v[0] == '"' || v[0] == '\'':
+			args[m[1]] = pythonString(v)
+		default:
+			args[m[1]] = json.Number(v)
+		}
+		s = s[len(m[0]):]
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(args)
+	return json.RawMessage(bytes.TrimSpace(b.Bytes())), true
+}
+
+// pythonString is a Python string's words.
+func pythonString(v string) string {
+	in := v[1 : len(v)-1]
+	if v[0] == '\'' {
+		in = strings.ReplaceAll(strings.ReplaceAll(in, `\'`, `'`), `"`, `\"`)
+	}
+	if s, err := strconv.Unquote(`"` + strings.ReplaceAll(in, "\n", `\n`) + `"`); err == nil {
+		return s
+	}
+	return in
+}
+
+// quotedIn says of a piece of a reply whether the chat it answers already holds it, apart from its spaces: a model
+// showing what a file or a page says isn't calling anything.
+func quotedIn(req map[string]any) func(string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	var held []string
+	return func(piece string) bool {
+		if held == nil {
+			held = []string{}
+			msgs, _ := req["messages"].([]map[string]any)
+			for _, m := range msgs {
+				if role, _ := m["role"].(string); role == "user" || role == "tool" {
+					s, _ := m["content"].(string)
+					held = append(held, squeeze(s))
+				}
+			}
+		}
+		p := squeeze(piece)
+		return p != "" && slices.ContainsFunc(held, func(s string) bool { return strings.Contains(s, p) })
+	}
+}

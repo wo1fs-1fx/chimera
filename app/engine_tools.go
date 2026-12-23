@@ -472,6 +472,8 @@ type toolSet struct {
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
+	// noWeb: the chat is kept off the web (engineRun.NoWeb).
+	noWeb bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -716,6 +718,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 				"Asked for a tool this chat doesn't have: " + name, true
 		}
 		return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
+	}
+	if ts.noWeb && webTool(name) { // kept off the web since it began (ollama_tools_chat.go)
+		return ts.offTheWeb(name)
 	}
 	if card, ok := ts.kit().card(name); ok { // one of the person's apps (engine_tools_apps.go)
 		return ts.appTool(ctx, card, args)

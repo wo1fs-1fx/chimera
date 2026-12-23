@@ -119,6 +119,7 @@ type generation struct {
 		makers       []makerNow
 	}
 	pics       *attachPrep  // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
+	tools      *toolJob     // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
 	drawn      string       // the words a Head that can only draw got for the picture above (picture_above.go)
 	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
@@ -192,6 +193,8 @@ type chatReq struct {
 	NoWeb   bool     `json:"no_web,omitempty"` // and no_web to keep its messages off the web (web_chat.go)
 	// CompactEvery: and Auto compact, on from its start (Session.CompactEvery).
 	CompactEvery int `json:"compact_every,omitempty"`
+	// ToolsOn: and tools for a model in Ollama here (Session.ToolsOn).
+	ToolsOn bool `json:"tools_on,omitempty"`
 	// Edits: the message is a change to the page the chat has (Change it under a page), to be
 	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
 	Edits bool `json:"edits,omitempty"`
@@ -246,10 +249,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		for _, at := range req.Attachments {
 			pictures = pictures && pictureFile(at.Path)
 		}
+		anyFile := isEngine || (!pictures || len(req.Attachments) > ollamaPicturesMax) && g.takesFiles(req)
 		switch {
-		case !isEngine && !pictures:
+		case !anyFile && !pictures:
 			return nil, errors.New("pictures go with a message to any model; other files go to this computer's own models (like DeepSeek): pick one in Model")
-		case !isEngine && len(req.Attachments) > ollamaPicturesMax:
+		case !anyFile && len(req.Attachments) > ollamaPicturesMax:
 			return nil, fmt.Errorf("send up to %d pictures with one message", ollamaPicturesMax)
 		case len(req.Images) > 0:
 			return nil, errors.New("send the picture as one of the files")
@@ -304,6 +308,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.Docs = g.app.docs.validIDs(req.Docs)
 		sess.NoWeb = req.NoWeb
 		sess.CompactEvery = compactEveryOK(req.CompactEvery)
+		sess.ToolsOn = req.ToolsOn
 	}
 	for _, m := range sess.Messages {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
@@ -375,13 +380,20 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	now := time.Now()
+	// A model in Ollama here with its tools, in a chat that has them on (ollama_tools_chat.go).
+	toolModel, withTools := g.app.toolsFor(sess, req, text, kept, called)
+	filesFor := engine
+	if withTools {
+		filesFor = ollamaEngine + toolModel.Name
+		g.app.startOlder(sess, now)
+	}
 	user := SessionMessage{Role: "user", Content: text, At: userAt,
 		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
 	}
 	if len(req.Attachments) > 0 {
-		if err := g.attach(sess, &user, req.Attachments, engine); err != nil {
+		if err := g.attach(sess, &user, req.Attachments, filesFor); err != nil {
 			return nil, err
 		}
 	}
@@ -519,6 +531,15 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		// Its reply isn't edits put into the page: a change asks for the whole page (page_edit.go).
 		user.EditLine = wholePageLine(text, changeAsked)
+	} else if withTools {
+		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
+		if req.Regenerate {
+			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
+			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries
+		}
+		if len(called) > 0 && user.SkillLine == "" {
+			skills = g.app.calledJob(sess, text, req, called)
+		}
 	} else {
 		// A change asked for to the page the chat has (Ask it to fix that, Change it, or such a
 		// message answered again or changed) is answered with edits to the page as the model is
@@ -676,7 +697,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
 	compactFirst := func() {
-		if req.Compact {
+		if req.Compact && gen.tools == nil {
 			history = g.compactFirst(gen, req, history, pageChange, sent, auto)
 		}
 	}
@@ -1372,6 +1393,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		cancel()
 	}
 	gen.mu.Unlock()
+	if gen.tools != nil { // the model picked for it as the message was taken
+		req.Model, req.Here, req.Target = gen.tools.model, true, ""
+	}
 	// Pictures (ollama_pictures.go): those attached to this message are readied once, as copies
 	// for a model that sees or a vision model's lines for one that doesn't; then the chat's go
 	// with it as Ollama takes them, or a line in their place. The visual memory's pictures go only
@@ -1387,7 +1411,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	if pics != nil {
 		pics.show, pics.describe, pics.to = route.sees, !route.sees, route.model
-		note, files := g.prepAttachments(ctx, gen, "", *pics)
+		note, files := g.prepAttachments(ctx, gen, gen.toolEngine(), *pics)
 		if note != "" && len(history) > 0 {
 			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
 		}
@@ -1397,7 +1421,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		if route.why != "" && ctx.Err() == nil {
 			gen.addNote(picturesAsWords(route.why, files))
 		}
-	} else if route.why != "" && hasChatPictures(history) {
+	} else if route.why != "" && hasChatPictures(history) && gen.tools == nil {
 		gen.addNote("The chat's earlier pictures didn't go with it: " + route.why + ".")
 	}
 	if ctx.Err() != nil {
@@ -1413,6 +1437,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		history, docHits = g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
 		history, webHits = g.applyWeb(ctx, gen, history, req)  // and the web (web_chat.go), numbered after them
 		docHits += webHits
+		if gen.tools != nil && webHits > 0 { // its tools ask as in any chat that has read the web
+			gen.tools.run.ReadWeb = true
+		}
 	}
 	if ctx.Err() != nil {
 		gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -1432,7 +1459,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// in the window the chat's other replies have, so the model isn't loaded again for them.
 	cfg := g.app.config()
 	picTokens := 0
-	if hasChatPictures(history) {
+	if hasChatPictures(history) && gen.tools == nil {
 		history, picTokens = ollamaPictures(history, newPicLoader(g.app.picturesOf(gen.sessionID)), route.sees)
 	}
 	need := historyTokens(history) + 2048 + room + picTokens
@@ -1455,8 +1482,13 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	ask := func(r submitReq, local bool, emit func(genEvent)) genEvent {
 		return g.promptOn(ctx, gen, r, local, emit)
 	}
-	final := ask(sreq, req.Offline || req.Here && req.Model != "" || route.local && stepImages(history), emit)
-	final = g.pickUp(ctx, gen, sreq, final, emit, ask) // a reply that filled its window while still thinking goes on
+	var final genEvent
+	if gen.tools != nil { // in rounds, with its tools
+		final = g.runTools(ctx, gen, history, emit)
+	} else {
+		final = ask(sreq, req.Offline || req.Here && req.Model != "" || route.local && stepImages(history), emit)
+		final = g.pickUp(ctx, gen, sreq, final, emit, ask) // a reply that filled its window while still thinking goes on
+	}
 	gen.mu.Lock()
 	gen.stepOver = true
 	gen.mu.Unlock()
@@ -1529,7 +1561,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			gen.addNote(docsCiteNote(unknown, docHits))
 		}
 	}
-	if final.Type == "done" && final.DoneReason == "length" && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
+	if final.Type == "done" && final.DoneReason == "length" && gen.tools == nil && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
 		content, _, _ := gen.Snapshot()
 		gen.addNote(cutNote(strings.TrimSpace(content) == "", cfg.ReplyMax, final.Tokens))
 	}
