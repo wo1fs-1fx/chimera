@@ -4399,6 +4399,7 @@ function liveMessage(el) {
         case "plugin": m.plugin = ev.plugin; m.model = ev.model; m._runner = `Using ${ev.model}…`; break;
         case "assigned":
           m.device = ev.device_name; m.owner = ev.owner; m.model = ev.model; m.local = ev.local;
+          if (m._gaveUp) { m.note = `Moved to another device: ${m._gaveUp}`; m._gaveUp = ""; }
           if (m.plugin) m._runner = ev.local ? `Running ${ev.model} here…` : `Running ${ev.model} on ${deviceLabel(ev.device_name, ev.owner)}…`;
           else m._runner = ev.local ? `Writing here with ${ev.model}…` : `Writing on ${deviceLabel(ev.device_name, ev.owner)} with ${ev.model}…`;
           break;
@@ -4450,7 +4451,7 @@ function liveMessage(el) {
         case "page_check": m.page_check = ev.page_check || null; break;
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "vmc": vmcEvent(el, m, ev); break; // the round of the visual memory its work became (vmc_chat.go)
-        case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
+        case "requeued": m.content = ""; m.thinking = ""; m._gaveUp = ev.reason; m._runner = `${String(ev.reason).replace(/\.$/, "")}. Finding another device…`; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : ""; m._phase = "";
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",
