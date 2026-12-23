@@ -5,10 +5,7 @@ package main
 // ComfyUI (images, video, 3D meshes, audio), ffmpeg, Whisper and Python.
 
 import (
-	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +36,7 @@ type ToolScanner struct {
 	plugins map[string]*installedPlugin // plugins installed here (see plugins.go)
 	last    time.Time
 	kick    chan struct{}
+	comfy   comfySeen // only the scan's own
 }
 
 func NewToolScanner(app *App) *ToolScanner {
@@ -58,7 +56,7 @@ func (t *ToolScanner) loop() {
 		select {
 		case <-t.app.quit:
 			return
-		case <-time.After(60 * time.Second):
+		case <-time.After(t.rest()): // tools_pace.go
 		case <-t.kick:
 		}
 	}
@@ -69,8 +67,9 @@ func (t *ToolScanner) scan() {
 	if p, v := findBlender(); p != "" {
 		found["blender"] = ToolInfo{ID: "blender", Name: "Blender", Have: true, Via: v, Path: p, Version: v}
 	}
-	for id, info := range scanComfy() {
-		found[id] = info
+	info, here, came := t.comfy.look()
+	if here {
+		found["comfyui"] = info
 	}
 	if p := findBinary([]string{"ffmpeg"}, []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"}); p != "" {
 		found["ffmpeg"] = ToolInfo{ID: "ffmpeg", Name: "ffmpeg", Have: true, Via: filepath.Base(p), Path: p}
@@ -83,20 +82,24 @@ func (t *ToolScanner) scan() {
 	}
 	if p := findPython(); p != "" {
 		found["python"] = ToolInfo{ID: "python", Name: "Python", Have: true, Via: p, Path: p,
-			Version: strings.TrimSpace(runOut(5*time.Second, p, "--version"))}
+			Version: programSays(5*time.Second, p, "--version")}
 	}
 	t.mu.Lock()
 	changed := len(found) != len(t.ext)
 	for k, v := range found {
-		if old, ok := t.ext[k]; !ok || old.Via != v.Via {
+		if old, ok := t.ext[k]; !ok || old.Via != v.Via || old.Note != v.Note {
 			changed = true
 		}
+	}
+	for _, id := range []string{"python", "blender"} {
+		came = came || found[id].Path != "" && found[id].Path+found[id].Version != t.ext[id].Path+t.ext[id].Version
 	}
 	t.ext = found
 	t.last = time.Now()
 	t.mu.Unlock()
-	// Plugins last: their probes use the Python and Blender found above.
-	plugins := t.scanPlugins()
+	// Plugins last: their probes use the Python and Blender found above, and one that couldn't
+	// run is asked again when one of those, or ComfyUI, has come.
+	plugins := t.scanPlugins(came)
 	t.mu.Lock()
 	if len(plugins) != len(t.plugins) {
 		changed = true
@@ -193,7 +196,7 @@ func (t *ToolScanner) refreshPython() {
 	}
 	if p := findPython(); p != "" {
 		t.mu.Lock()
-		t.ext["python"] = ToolInfo{ID: "python", Name: "Python", Have: true, Via: p, Path: p, Version: strings.TrimSpace(runOut(5*time.Second, p, "--version"))}
+		t.ext["python"] = ToolInfo{ID: "python", Name: "Python", Have: true, Via: p, Path: p, Version: programSays(5*time.Second, p, "--version")}
 		t.mu.Unlock()
 	}
 }
@@ -448,12 +451,12 @@ func findPython() string {
 	switch runtime.GOOS {
 	case "darwin":
 		cands = []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3"}
-		if runOut(3*time.Second, "xcode-select", "-p") != "" {
+		if developerTools() {
 			cands = append(cands, "/usr/bin/python3") // only real when the developer tools are installed
 		}
 	case "windows":
 		if p, err := exec.LookPath("py"); err == nil {
-			if strings.HasPrefix(runOut(5*time.Second, p, "-3", "--version"), "Python 3") {
+			if strings.HasPrefix(programSays(5*time.Second, p, "-3", "--version"), "Python 3") {
 				return p
 			}
 		}
@@ -481,37 +484,15 @@ func findPython() string {
 		} else if !fileExists(c) {
 			continue
 		}
-		if strings.HasPrefix(runOut(5*time.Second, p, "--version"), "Python 3") {
+		if strings.HasPrefix(programSays(5*time.Second, p, "--version"), "Python 3") {
 			return p
 		}
 	}
 	return ""
 }
 
-// scanComfy looks for a running ComfyUI and guesses what it can make from its nodes.
-func scanComfy() map[string]ToolInfo {
-	out := map[string]ToolInfo{}
-	c := http.Client{Timeout: 1500 * time.Millisecond, Transport: sharedTransport}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8188/system_stats", nil)
-	resp, err := c.Do(req)
-	if err != nil {
-		return out
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return out
-	}
-	req2, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8188/object_info", nil)
-	c.Timeout = 4 * time.Second
-	resp2, err := c.Do(req2)
-	var nodes map[string]json.RawMessage
-	if err == nil {
-		b, _ := io.ReadAll(io.LimitReader(resp2.Body, 64<<20))
-		resp2.Body.Close()
-		_ = json.Unmarshal(b, &nodes)
-	}
+// comfyInfo guesses what a running ComfyUI can make from its nodes.
+func comfyInfo(nodes map[string]json.RawMessage) ToolInfo {
 	var can []string
 	has := func(words ...string) bool {
 		for name := range nodes {
@@ -536,6 +517,5 @@ func scanComfy() map[string]ToolInfo {
 	if has("stableaudio", "acestep", "emptylatentaudio", "saveaudio") {
 		can = append(can, "audio")
 	}
-	out["comfyui"] = ToolInfo{ID: "comfyui", Name: "ComfyUI", Have: true, Via: "running on port 8188", Note: strings.Join(can, ", ")}
-	return out
+	return ToolInfo{ID: "comfyui", Name: "ComfyUI", Have: true, Via: "running on port 8188", Note: strings.Join(can, ", ")}
 }
