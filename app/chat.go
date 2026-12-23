@@ -727,10 +727,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
 	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
-	// Head the last time has it readied now: no model was shown it, or told what it shows.
+	// Head the last time has it readied now (picturesAgain): no model was shown it, or told what it shows.
 	onePicture := len(user.Attached) == 1 && pictureFile(user.Attached[0].Path)
-	fromHead := (req.Regenerate || req.EditAt != nil) && onePicture && user.Attached[0].Seen.Sum == "" && user.Attached[0].Shows == ""
-	if !isEngine && (len(req.Attachments) > 0 || fromHead) {
+	if !isEngine && len(req.Attachments) > 0 {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe

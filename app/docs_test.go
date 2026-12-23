@@ -385,6 +385,7 @@ var docCiteCases = []struct{ text, cited, unknown string }{
 	{"Steps [2-4].", "[2 3 4]", "[]"},
 	{"A [link](x) and [1](http://a).", "[]", "[]"},
 	{"Per [12].", "[]", "[12]"},
+	{"It starts at a[0], ends at a[12], and [0] is the first. It's 330 m tall[1], as the guide says[ 2].", "[1]", "[]"}, // an index in its own words
 	{"Fixed, per [1].\n\n```js\nconst BAYER = [\n  [0, 8, 2, 10, 1, 9, 3, 11],\n];\nlet v = row[2] + col[3];\n```\nAnd [2].", "[1 2]", "[]"},
 	{"Per [3]:\n\n~~~\nx = a[1]; y = b[9];\n~~~\n", "[3]", "[]"},
 	{"Per [2]:\n\n````md\n```\nnot its end [4]\n```\n````\n", "[2]", "[]"},
