@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "chimerafx",
+  "name": "chimeraFX",
+  "what": "film looks for pictures",
+  "find": {"mac": {"bundle": ["io.github.wo1fs-1fx.chimerafx.studio"], "paths": ["{applications}/ChimeraFX Studio.app"]}},
+  "program": "{node}",
+  "node": 20,
+  "needs": [{"path": "{app}/Contents/Resources/chimerafx/craft/render.mjs", "why": "Its engine isn't in it: it may be an older version."}],
+  "fence": {},
+  "run": ["{card}/chimerafx.mjs"],
+  "seconds": 120,
+  "params": [
+    {"name": "picture", "type": "file", "ends": ["png", "jpg", "jpeg", "tif", "tiff"], "also": ["image", "photo"]},
+    {"name": "look", "what": "Names, with amounts if you like: \"golden hour, film grain 30%\".", "also": ["looks", "effect", "effects", "style"]},
+    {"name": "save_as", "type": "new_file", "ends": ["png", "jpg", "jpeg", "tif", "tiff"]}
+  ],
+  "actions": [
+    {"name": "looks", "what": "the names of its looks and tools, or with look what one can be set to", "effect": "tells", "may": ["look"], "also": ["list", "list_looks", "help"]},
+    {"name": "apply", "what": "a new picture with a look on it", "effect": "makes", "needs": ["picture", "look"], "may": ["save_as"], "also": ["apply_look", "edit"], "new": "{picture}-look.png"}
+  ]
+}

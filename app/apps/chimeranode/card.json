@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "chimeranode",
+  "name": "chimeraNODE",
+  "what": "spreadsheets as boards of linked cards",
+  "own": "boards",
+  "find": {"mac": {"bundle": ["engineering.chimera.node"], "paths": ["{applications}/chimeraNODE.app"]}},
+  "program": "{app}/Contents/Helpers/chimeranode",
+  "home": "person",
+  "fence": {
+    "read": ["~/Library/Application Support/chimeraNODE"],
+    "write": ["~/Library/Application Support/chimeraNODE"],
+    "net": "this computer"
+  },
+  "run": ["apply", "-", "--json", "--agent", "{model}"],
+  "answer": {"ok": "ok", "say": "message", "notes": "warnings"},
+  "seconds": 60,
+  "params": [
+    {"name": "board", "what": "Its title.", "also": ["board_id", "board_name"]},
+    {"name": "title", "what": "create: what it's about.", "also": ["name"]},
+    {"name": "cards", "type": "list", "also": ["nodes", "items"], "paths": ["file", "image", "src", "path", "photo", "picture"],
+      "what": "add: objects with id (a short name for formulas), kind (value, note, table, source, group), title, and what fits: input (a number, or a formula like \"=fuel + hotel\"), body, columns and rows, url, group, links [{\"to\":\"id\"}]. To change a card: its id and only what changes."}
+  ],
+  "actions": [
+    {"name": "read", "what": "a board with its results, or without board the list", "effect": "reads", "may": ["board"], "also": ["list", "boards"],
+      "send": [{"if": "board", "op": "read_board", "board": "{board}"}, {"if": "!board", "op": "list_boards"}]},
+    {"name": "create", "what": "a new, empty board", "effect": "changes", "needs": ["title"], "ask": "make a new board, {title},", "yes": "Make it",
+      "send": {"op": "create_board", "title": "{title}"}, "next": "Fill it with add."},
+    {"name": "add", "what": "put cards on a board, or change them", "effect": "changes", "needs": ["board", "cards"], "also": ["update", "edit", "change"], "ask": "put {cards} on the board {board}", "yes": "Put them there",
+      "send": {"op": "batch", "board": "{board}", "ops": [{"op": "add", "nodes": "{cards}"}, {"op": "tidy"}, {"op": "read_board"}]}, "fix": "For a new topic, call create first."},
+    {"name": "picture", "what": "a board as a PNG", "effect": "reads", "needs": ["board"], "also": ["render", "image"], "new": "{board}.png",
+      "send": {"op": "render", "board": "{board}", "path": "{new}", "max_side": 2000}}
+  ]
+}

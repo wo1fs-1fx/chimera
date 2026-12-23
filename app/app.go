@@ -63,6 +63,7 @@ type App struct {
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
+	apps          *AppStore      // the person's other apps a model may use as tools (apps.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -133,6 +134,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
 	a.grants = NewGrantStore(dataDir)
+	a.apps = NewAppStore(a, dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -174,6 +176,7 @@ func (a *App) Start() {
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
+	a.apps.Start() // the person's other apps, for the tools a chat starts with (apps.go)
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
 	a.skills.installBuiltins()

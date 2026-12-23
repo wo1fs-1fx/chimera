@@ -74,6 +74,7 @@ func main() {
 	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
 	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays the page in a chat's reply, print what broke, and exit")
 	walkSiteFlag := flags.String("walk-site", "", "walk through a folder's pages (or one page) the way a model's check_site does, print what's wrong with them, and exit")
+	tryApp := flags.String("try-app", "", "call an app's tool once as a model does, with its questions in the terminal, and exit: an app's id or a folder with a card.json, then the call's JSON; new files go in the folder you're in")
 	shellKind := flags.String("shell", "", "for Chimera's own window program: it starts this one with its standard input and output held, and is told where the interface is (shell.go)")
 	again := flags.Bool("again", false, "with --shell: this start takes the place of one that stopped by itself, and goes on as it was")
 	_ = flags.Parse(args)
@@ -137,6 +138,9 @@ func main() {
 	}
 	if *turntable != "" {
 		os.Exit(runTurntableCLI(dir, *turntable))
+	}
+	if *tryApp != "" {
+		os.Exit(runTryAppCLI(dir, *tryApp, flags.Args()))
 	}
 	if *drivesList {
 		os.Exit(runDrivesCLI(dir))
