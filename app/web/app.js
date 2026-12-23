@@ -3566,9 +3566,10 @@ function askAnswer(text) {
   return nl < 0 ? "" : text.slice(nl + 2);
 }
 
-// askWho is who an ask_computer call went to, from its line ("Asked FX4's qwen4: …").
+// askWho is who an ask_computer call went to, from its line ("Asked FX4's qwen4: …"); nobody, when the chat has
+// no such tool ("Asked for a tool this chat doesn't have: ask_computer").
 function askWho(c) {
-  const who = (c.shown || "").match(/^Asked (.+?): /);
+  const who = (c.shown || "").match(/^Asked (?!for a tool )(.+?): /);
   const w = who ? who[1] : helperArgs(c).computer || "another computer", ap = w.indexOf("'s ");
   return { who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "" };
 }
@@ -5281,7 +5282,7 @@ function railFiles() {
       const a = c.args || {};
       if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
-      if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
+      if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked (for a tool .*)?/, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
       for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
