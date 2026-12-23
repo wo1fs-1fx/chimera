@@ -418,6 +418,29 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	}
 }
 
+// The page's view of these tools is kept a while, but not past a switch in Settings.
+func TestTheToolsViewIsKept(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	view := func() *OllamaToolsView { return a.ollamaToolsView(a.annotate(a.ollama.State().Models)) }
+	on := view()
+	if !slices.Contains(on.Names, "web_search") || on.Tokens == 0 || on.NoteTokens <= on.Tokens || on.Set != toolSetVersion || !slices.Contains(on.SeeNames, "look_at") {
+		t.Fatalf("the view: %s", mustJSON(on))
+	}
+	at := a.toolsNow.at
+	if view(); a.toolsNow.at != at {
+		t.Error("it was worked out again at once")
+	}
+	a.updateConfig(func(c *Config) { c.WebOff = true })
+	if off := view(); slices.Contains(off.Names, "web_search") || off.Tokens >= on.Tokens {
+		t.Errorf("with the web switched off: %v", off.Names)
+	}
+	a.toolsNow.at = time.Now().Add(-2 * deskCanKeep)
+	if view(); time.Since(a.toolsNow.at) > deskCanKeep {
+		t.Error("it was never worked out again")
+	}
+}
+
 // What the page is told of these tools goes with every state, several times a second while a reply is written.
 func BenchmarkTheToolsView(b *testing.B) {
 	b.Setenv("HOME", b.TempDir())

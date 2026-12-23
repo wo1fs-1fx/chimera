@@ -519,6 +519,7 @@ func TestAReplyThatAnswersBeforeDoingIt(t *testing.T) {
 		claims       string // once a call went wrong
 	}{
 		{"Remind me to call Sam at 17:30", "I will remind you to call Sam at 17:30. This reminder has been set successfully.", true, claimedDone},
+		{"Remind me to call Sam at 17:30", "Sure! I'll remind you at 17:30.", true, claimedDone},
 		{"Remind me to call Sam at 17:30", "At what time on which day?", false, ""},
 		{"Remind me to call Sam at 17:30", "I couldn't set the reminder: it needs a time.", true, ""},
 		{"Open the calculator", "The calculator is open now.", true, claimedDone},
@@ -717,5 +718,36 @@ func TestThePageKnowsWhatItWasTold(t *testing.T) {
 		if !strings.HasPrefix(line, mark) || !strings.HasSuffix(line, "]") {
 			t.Errorf("%q begins %q", mark, line)
 		}
+	}
+}
+
+// A look at what changes by itself may be made again, a reminder or a message isn't made twice.
+func TestWhatMayBeCalledAgain(t *testing.T) {
+	for args, want := range map[string]int{`{"do": "paste"}`: 3, `{"do": "clipboard"}`: 3, `{"do": "running"}`: 3, `{"do": "info"}`: 3, `{"do": "screenshot"}`: 3, `{"do": "remind", "what": "call Sam", "at": "17:30"}`: 1, `{"do": "notify", "what": "Done"}`: 1, `{"do": "open", "what": "Safari"}`: 1, `{"do": "copy", "what": "x"}`: 1} {
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "")
+		c, times := engineCall{name: "computer", args: json.RawMessage(args)}, 0
+		for ; times < 5; times++ {
+			if _, same := l.again(c); same {
+				break
+			}
+			l.did(ToolCall{Name: c.name, Args: c.args})
+		}
+		if times != want {
+			t.Errorf("%s was called %d times", args, times)
+		}
+		if looks := want == 3; (l.made == 0) != looks || (l.saw > 0) != looks {
+			t.Errorf("%s counts as a change %d times, as a look %d times", args, l.made, l.saw)
+		}
+	}
+	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "")
+	run := engineCall{name: "run_command", args: json.RawMessage(`{"command": "npm test"}`)}
+	for range 3 {
+		if _, same := l.again(run); same {
+			t.Error("a command wasn't run again")
+		}
+		l.did(ToolCall{Name: run.name, Args: run.args, Error: true})
+	}
+	if _, same := l.again(run); !same {
+		t.Error("the same command a fourth time, with nothing changed")
 	}
 }
