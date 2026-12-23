@@ -856,17 +856,41 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 ## Updating
 
-**Put the same version on all your computers** (1.2.0 now), the host first. **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
+Put the same version on all your computers (1.3.0 now). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
-Opening a newer Chimera replaces the older one that's still running. To check it worked, look beside the logo at the top left: it shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
+### From one computer to all the others
+
+From 1.3.0 on, the computer that hosts your network can put a newer Chimera on the others. Nobody has to carry files around:
+
+1. **Give the host the update.** That's the `Chimera-update.zip` that comes with a build (or the `update` folder beside it), for every system at once. On a Mac, in Terminal:
+
+   ```bash
+   /Applications/Chimera.app/Contents/MacOS/chimera --add-update ~/Downloads/Chimera-update.zip
+   ```
+
+2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
+4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so.
+
+A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
+
+### By hand
+
+Opening a newer Chimera replaces the older one that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3.0, since it can't take updates yet: its row says to update it by hand once. Start with the host, because that's where work is matched to computers.
+
+To check that it worked, look beside the logo at the top left. It shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 
 ## For developers
 
-`build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_icons.py chimera_icon.png` (needs Pillow). The interface's pixel icons, lights and small animations (`app/web/icons.js`, part of `app/web/pixels.css` and `app/web/icons/px-*.png`) come from `app/packaging/make_pixels.py`.
+`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) to put into the Mac app; `OLLAMA=no` leaves it out.
+
+**Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating).
+
+To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_icons.py chimera_icon.png` (needs Pillow). The interface's pixel icons, lights and small animations (`app/web/icons.js`, part of `app/web/pixels.css` and `app/web/icons/px-*.png`) come from `app/packaging/make_pixels.py`.
 
 | Folder | What's in it |
 |---|---|
-| [`app/`](../app/) | The app: one Go program, with its interface embedded. Start with [app/README.md](../app/README.md). |
+| [`app/`](../app/) | The app: one Go program with its interface embedded, and the small programs that draw its window on a Mac and on Linux (`app/window/`). Start with [app/README.md](../app/README.md). |
 | [`heads/`](../heads/) | Reference Heads and the [guide to making your own](../heads/MAKE-A-HEAD.md). |
 | [`hydra1/`](../hydra1/) | How long tasks and the helper model work. |
 | [`helper-model/`](../helper-model/) | Training, evaluation and results for Hydra 1.0. |
