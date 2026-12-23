@@ -136,6 +136,7 @@ class Copy:
             os.makedirs(d)
         self.write("config.json", {"owner": "Alex", "device_name": "Test Mac", "setup_done": True, "auto_start_ollama": False, "web_off": True,
                                    "phone_port": self.port + 2, "app_window": False})
+        self.write("page-settings.json", {"settings": {}})  # else the line that offers to bring a browser's picks (bring.js) comes in over the page a second or two after it opens
         self.write("grants.json", [{"kind": "run", "what": w, "words": "Run %s commands" % w, "at": "2026-12-01T10:00:00Z"} for w in ("python3", "node")])
         day = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - n * 86400))
         long = "\n\n".join("Paragraph %d of a long answer, with enough words in it to take up a line or two of the window it's shown in." % i for i in range(1, 9))
