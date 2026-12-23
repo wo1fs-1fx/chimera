@@ -384,6 +384,17 @@ except OSError:
 		t.Fatalf("the status line said %v", said)
 	}
 
+	// Nowhere to copy to: what didn't come back says why in words.
+	write("note.py", "open('note.txt', 'w').write('x')\n")
+	if os.Getuid() != 0 {
+		os.Chmod(filepath.Join(folder, "runs"), 0o500)
+		res, _, _ = toolCall(t, ts, "run_script", `{"path": "note.py"}`)
+		os.Chmod(filepath.Join(folder, "runs"), 0o755)
+		if !strings.Contains(res, "Not copied: `note.txt` (its permissions don't let Chimera at it).") {
+			t.Fatalf("nothing can be written: %s", res)
+		}
+	}
+
 	// A crash: where it is in the script, and the line.
 	write("bad.py", "x = 1\nprint('before')\nprint(undefined_name)\n")
 	res, shown, bad = toolCall(t, ts, "run_script", `{"path": "bad.py"}`)
