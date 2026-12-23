@@ -7,9 +7,9 @@ It builds a few Chimeras with made-up build times and a key made for this run, s
 network (each on a data folder, home folder and ports of its own) and has them update: one that's writing a
 reply and lending, then all of them with the host last, while the host is killed in the middle of a download
 and another computer is off; then a new build that crashes, one that hangs, the power going while one that's no
-good is being tried, and one whose finisher is killed.
+good is being tried, one whose finisher is killed, and one during which Chimera is opened again.
 A 1.2.0 is in the network too: --old, or built from the commit it was released with. Needs Go. Safe beside a
-running Chimera. About a minute and a half."""
+running Chimera. About two minutes."""
 import argparse, hashlib, http.client, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -145,13 +145,25 @@ class Computer:
         computers.append(self)
         self.start()
 
-    def start(self):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CHIMERA_")}
+    def open(self):
+        """Starts its Chimera. One that runs already is shown then: in a browser, which SHOWS stands in for."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CHIMERA_") and k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         env.update(HOME=self.home, CHIMERA_NO_AUTOPOOL="1", CHIMERA_TEST_QUIET="1", CHIMERA_TEST_UPDATE_SECONDS=SECONDS,
-                   CHIMERA_SYSINFO=os.path.join(WORK, "sysinfo.json"), CHIMERA_CHROME="/nowhere")
-        self.p = subprocess.Popen([self.program] + self.args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        threading.Thread(target=self.p.wait, daemon=True).start()
+                   CHIMERA_SYSINFO=os.path.join(WORK, "sysinfo.json"), CHIMERA_CHROME="/nowhere", PATH=SHOWS + os.pathsep + env["PATH"])
+        p = subprocess.Popen([self.program] + self.args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        threading.Thread(target=p.wait, daemon=True).start()
+        return p
+
+    def start(self):
+        self.p = self.open()
         return wait(f"{self.name} starts", lambda: self.get("/api/ping"))
+
+    def shown(self):
+        try:
+            with open(os.path.join(self.home, "shown")) as f:
+                return f.read()
+        except OSError:
+            return ""
 
     def call(self, method, path, body=None, secs=10):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", None if body is None else json.dumps(body).encode(),
@@ -263,6 +275,11 @@ def main():
     lap = lambda what: print(f"\n{what}  ({time.time() - t0:.0f} s)", flush=True)
     with open(os.path.join(WORK, "sysinfo.json"), "w") as f:
         json.dump({"os": "Linux", "os_version": "test", "arch": "amd64", "chip": "Test CPU", "ram_gb": 64, "cores": 8, "gpus": [{"name": "NVIDIA RTX test", "vram_gb": 24}]}, f)
+    os.makedirs(SHOWS)
+    for name in ("open", "xdg-open", "google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"):
+        with open(os.path.join(SHOWS, name), "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> "$HOME/shown"\n')
+        os.chmod(os.path.join(SHOWS, name), 0o755)
 
     lap("The builds")
     TOOL, KEY = build("tool", "", ""), os.path.join(BUILDS, "key.txt")
@@ -448,6 +465,19 @@ def main():
     wait("FX1 is on the last one all the same", lambda: fx1.built() == LAST)
     check("and it's the one in its place", sha(fx1.program) == sha(PROGRAMS["last"]))
 
+    lap("Chimera is opened again just as it restarts")
+    before = fx4.ping()["pid"]
+    host.post("/api/updates/send", {"devices": [fx4.id]})
+    again = None
+    if at_step(fx4, LAST, ("stop",)):
+        os.kill(before, signal.SIGSTOP)  # (it can end faster than the other one starts)
+        again = fx4.open()
+        time.sleep(1.5)
+        os.kill(before, signal.SIGCONT)
+    wait("FX4 is on the last one", lambda: fx4.built() == LAST)
+    check("the one that was opened shows that one, and has ended", again and wait("it", lambda: f"http://127.0.0.1:{fx4.port}/" in fx4.shown() and again.poll() == 0), (fx4.shown(), again and again.poll()))
+    check("and the host hears that all went well", wait("its row", lambda: host.row(fx4).get("words") == "Updated"), host.row(fx4))
+
     lap("What's left")
     keeps = [d for d in os.listdir(os.path.join(host.data, "updates")) if re.match(r"\d{8}T\d{6}Z$", d)]
     check("the host keeps two updates", len(keeps) == 2, keeps)
@@ -491,7 +521,7 @@ if __name__ == "__main__":
     WORK = os.path.join(os.path.realpath(os.path.abspath(ARGS.folder)), "updates-it")
     if os.path.isdir(WORK):
         shutil.rmtree(WORK)
-    BUILDS = os.path.join(WORK, "builds")
+    BUILDS, SHOWS = os.path.join(WORK, "builds"), os.path.join(WORK, "shows")
     os.makedirs(BUILDS)
     t0 = time.time()
     try:

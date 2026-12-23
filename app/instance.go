@@ -306,11 +306,11 @@ var errFolderHeld = errors.New("another copy of Chimera has this data folder ope
 // cuts it off, "leave" leaves it running, and "" has claimFolder look again, until the copy is free.
 // With no ask it's replaced at once, as always.
 func claimFolder(dir string, uiPort int, ask func(runningCopy, []string) string) (*claimed, *runningCopy, error) {
-	took := ""
+	took, takenBack := "", false
 	deadline := time.Now().Add(takeOverWait)
 	for {
 		if c, ok := findRunning(dir, uiPort); ok && !c.Ending {
-			if !c.olderThan(Version, builtAt()) && !c.Alone {
+			if takenBack || !c.olderThan(Version, builtAt()) && !c.Alone {
 				return nil, &c, nil
 			}
 			if ask != nil {
@@ -329,6 +329,15 @@ func claimFolder(dir string, uiPort int, ask func(runningCopy, []string) string)
 			}
 			took = c.name()
 			deadline = time.Now().Add(takeOverWait)
+		}
+		waits, back := swapHere(dir) // an update is putting another build in place: that one is shown
+		takenBack = takenBack || back
+		if waits && time.Now().Before(deadline) {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		if back {
+			return nil, nil, errFolderHeld
 		}
 		unlock, ok := lockFolder(runLockPath(dir))
 		if ok {

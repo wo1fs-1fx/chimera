@@ -509,7 +509,12 @@ func TestAChimeraRunsWhateverHappensToTheFinisher(t *testing.T) {
 	}
 	// Its first part starts the second again and again, and that one stops each time: here it's this test's own
 	// program, which knows no --finish-update.
-	if code := runFinishUpdate(r.file, false); code != 1 {
+	unlock, _ := lockFolder(runLockPath(r.Data)) // going back waits for this
+	ends := make(chan int, 1)
+	go func() { ends <- runFinishUpdate(r.file, false) }()
+	eventually(t, "it's written down that it goes back", func() bool { p, err := readSwapPlan(r.file); return err == nil && p.Step == stepBack })
+	unlock()
+	if code := <-ends; code != 1 {
 		t.Errorf("it ends with %d", code)
 	}
 	r.is("old", stampA, "")
