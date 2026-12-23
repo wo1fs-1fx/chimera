@@ -16,6 +16,9 @@ func TestNumbersWithADecimalComma(t *testing.T) {
 	if got := said("What,Cost\nFuel,\"45,20\"\nParts,\"3,10\"\nTotal,=SUM(B2:B3)\n"); got != "Its formula worked out: B4 =SUM(B2:B3) gives 48.30" {
 		t.Errorf("in CSV: %s", got)
 	}
+	if got := said("Tag,Betrag\n22.12.2026,\"45,20\"\n23.12.2026,\"3,10\"\nAlles,=SUM(B2:B3)\n"); got != "Its formula worked out: B4 =SUM(B2:B3) gives 48.30" { // a date's points say nothing
+		t.Errorf("beside dates: %s", got)
+	}
 	// Beside numbers with a point it could be anything: it stays as it's written, and is told.
 	mixed := "# In\n\n| Who | Amount |\n|---|---|\n| Sam | $1,200.50 |\n| All | =SUM(B2:B2) |\n\n# Out\n\n| What | Amount |\n|---|---|\n| Fuel | 45,20 |\n| All | =SUM(B2:B2) |\n"
 	if got := said(mixed); !strings.HasPrefix(got, "Out B2 holds words, “45,20”, which formulas pass over: write only the number there, and its unit in the column's name | ") {

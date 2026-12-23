@@ -53,7 +53,7 @@ func TestASavedPageIsReadAsItsWords(t *testing.T) {
 		}
 	}
 	// As they are: a small page, one that says next to nothing, and any for a chat from before.
-	b.put("Downloads/small.html", "<h1>Small</h1><script>x()</script>")
+	b.put("Downloads/small.html", "<script>x()</script><h1>Small</h1><p>"+strings.Repeat("words ", 120)+"</p><script>"+strings.Repeat("y();\n", 600)+"</script>")
 	b.put("Downloads/app.html", "<h1>App</h1><script>"+strings.Repeat("run();\n", 5000)+"</script>")
 	for name, want := range map[string]string{"small.html": "<script>x()</script>", "app.html": "<h1>App</h1><script>run();"} {
 		if res, _, _, _ = b.call("read_file", `{"path": "~/Downloads/`+name+`"}`); !strings.Contains(res, want) {

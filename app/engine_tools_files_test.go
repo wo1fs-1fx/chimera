@@ -355,9 +355,9 @@ func TestWhereAChangeGoes(t *testing.T) {
 	// A pattern sees what the changes before it do.
 	b.put(chat+"day/1.txt", "1")
 	b.put(chat+"day/2.txt", "2")
-	do(`[{"do": "move", "path": "day/1.txt", "to": "kept/"}, {"do": "copy", "path": "day/*.txt", "to": "two/"}, {"do": "zip", "path": "kept/*.txt", "to": "kept.zip"}]`)
-	if b.have(chat+"two", "2.txt"); b.read(chat+"kept.zip") == "" {
-		t.Error("a pattern over what a change before it moved")
+	res := do(`[{"do": "move", "path": "day/1.txt", "to": "kept/"}, {"do": "copy", "path": "day/*.txt", "to": "two/"}, {"do": "zip", "path": "kept/*.txt", "to": "kept.zip"}]`)
+	if b.have(chat+"two", "2.txt"); b.read(chat+"kept.zip") == "" || strings.Contains(res, "any more") {
+		t.Errorf("a pattern over what a change before it moved: %s", res)
 	}
 	// Room is looked at first.
 	p := &filePlan{oneAsk: oneAsk{ts: b.ts}, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
