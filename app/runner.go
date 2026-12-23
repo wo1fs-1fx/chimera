@@ -821,6 +821,10 @@ const macOthersShut = `
 (allow process-info-pidinfo (target same-sandbox))
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))`
 
+// macFontWindow is what puts macOS's "needs to download the font" window on the person's screen: a document that names one
+// of a few old Chinese, Japanese or Korean fonts would bring it up, and what reads it would wait for an answer.
+const macFontWindow = `(global-name "com.apple.FontRegistry.FontRegistryUIAgent")`
+
 // macScriptProfile is the macOS sandbox for a script run with the program name
 // in the throwaway folder dir: no network; the home folder, other volumes and other programs'
 // temporary files (macHidden) unreadable; writes only to dir (and the rw folders); no other programs, no new processes, no
@@ -872,7 +876,7 @@ func macScriptProfile(name, dir string, rw ...string) string {
 (deny file-write*)
 (allow file-write* (subpath %s)%s (literal "/dev/null") (regex #"^/dev/tty") (regex #"^/dev/fd/"))
 (deny appleevent-send)
-(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.sysmond"))`+macOthersShut+`
+(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.sysmond") `+macFontWindow+`)`+macOthersShut+`
 (deny signal)
 (allow signal (target self))
 (deny process-fork)

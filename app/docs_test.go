@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,6 +163,93 @@ func wordFileOf(paragraphs ...string) string {
 	fmt.Fprintf(f, `<w:document><w:body><w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p></w:body></w:document>`, strings.Join(paragraphs, `</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">`))
 	zw.Close()
 	return b.String()
+}
+
+// Every word of a Word file is in a passage, once: a contract's clauses are often paragraphs in its headings' styles, and
+// a heading may have next to nothing under it.
+func TestDocsKeepAContractsClauses(t *testing.T) {
+	styled := func(style, words string) string {
+		return `<w:p><w:pPr><w:pStyle w:val="` + style + `"/></w:pPr><w:r><w:t>` + words + `</w:t></w:r></w:p>`
+	}
+	lets := "The Landlord lets to the Tenant the yard at 12 Orchard Lane, Springfield, with its shed and gate, for storing machines and for nothing else."
+	doc := styled("Heading1", "Lease") + styled("Heading2", "Premises") + styled("Heading3", lets) + styled("Heading3", "The gate is kept locked at night.") +
+		styled("Heading2", "Shopping") + styled("Normal", "Milk") + styled("Heading2", "Ending it") + styled("Normal", "Either party may end it with a month's notice in writing.") + styled("Heading1", "Signatures")
+	at := filepath.Join(t.TempDir(), "lease.docx")
+	if err := os.WriteFile(at, wordWith(t, doc, "", `<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/></w:style>`, "", nil), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := readDocFile(context.Background(), at, t.TempDir())
+	if err != nil || len(pages) != 1 {
+		t.Fatal(pages, err)
+	}
+	var got []string
+	for _, p := range docPassages(at, "lease.docx", pages[0]) {
+		got = append(got, fmt.Sprintf("%d+%d %s: %s", p.Line, p.Lines, p.Heading, p.Text))
+	}
+	want := []string{
+		"3+1 Lease › Premises: " + lets,
+		"4+1 Lease › Premises › The gate is kept locked at night.: The gate is kept locked at night.",
+		"5+2 Lease › Shopping: Shopping\nMilk",
+		"8+1 Lease › Ending it: Either party may end it with a month's notice in writing.",
+		"9+1 Signatures: Signatures",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Markdown's headings stay headings, and a stray word stays out, as before.
+	if ps := docPassages("/a.md", "a.md", docPage{Text: "# Lease\n\n## Shopping\n\nMilk\n\n## " + lets + "\n"}); len(ps) != 0 {
+		t.Errorf("Markdown: %+v", ps)
+	}
+}
+
+// Text and tables as older Windows programs save them are read, as read_file reads them. What isn't text stays out.
+func TestDocsReadOlderLetters(t *testing.T) {
+	dir := t.TempDir()
+	for name, f := range map[string][2]string{
+		"clients.csv": {"Name;City\r\nJos\xe9 M\xfcller;K\xf6ln\r\n", "Name;City\nJosé Müller;Köln\n"},
+		"notes.txt":   {"\xff\xfeH\x00\xe9\x00\n\x00", "Hé\n"},
+		"old.html":    {"<h1>Caf\xe9</h1><p>Open daily</p>", "# Café\n\nOpen daily"},
+		"data.txt":    {"a\x00b\x01\x02\xff", ""},
+	} {
+		at := filepath.Join(dir, name)
+		if err := os.WriteFile(at, []byte(f[0]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pages, err := readDocFile(context.Background(), at, dir)
+		if f[1] == "" {
+			if err == nil {
+				t.Errorf("%s: read as %q", name, pages[0].Text)
+			}
+		} else if err != nil || pages[0].Text != f[1] {
+			t.Errorf("%s: %+v, %v", name, pages, err)
+		}
+	}
+}
+
+// A document that names a font this Mac could download never brings up macOS's window that offers it: what reads one is
+// in a fence that can't ask for it. (Looked at only: one that asked would put the window on this Mac's screen.)
+func TestNoDocumentOffersAFont(t *testing.T) {
+	const shut = `(global-name "com.apple.FontRegistry.FontRegistryUIAgent")`
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.rtf")
+	cmd := textutilWords(context.Background(), dir, in)
+	if a := cmd.Args; a[0] != "/usr/bin/sandbox-exec" || a[2] != macConvertProfile("/usr/bin/textutil", dir) || !strings.Contains(a[2], shut) {
+		t.Errorf("Docs reads one with %q", a)
+	}
+	for what, profile := range map[string]string{"a script": macScriptProfile("/usr/bin/python3", dir), "a Head": macPluginSandboxProfile("/usr/bin/python3", nil, []string{dir}, nil, pluginNet{})} {
+		if i := strings.Index(profile, shut); i < 0 || !strings.HasPrefix(profile[strings.LastIndex(profile[:i], "\n")+1:], "(deny mach-lookup ") {
+			t.Errorf("%s: %s", what, profile)
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if err := os.WriteFile(in, []byte(`{\rtf1\ansi{\fonttbl{\f0 Helvetica;}}\f0 Dear Sam\par}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.Output(); err != nil || string(out) != "Dear Sam\n" {
+		t.Errorf("read in the fence: %q, %v", out, err)
+	}
 }
 
 // Files are read by their kind and cut into passages under their headings, with their lines.

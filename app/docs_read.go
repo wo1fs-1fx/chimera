@@ -47,6 +47,7 @@ type docPassage struct {
 type docPage struct {
 	Page int
 	Text string
+	Word bool // a Word file's, whose headings may be its paragraphs: a contract's clauses
 }
 
 var (
@@ -118,7 +119,7 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 		if strings.TrimSpace(t) == "" {
 			return nil, errors.New("no words in it")
 		}
-		return []docPage{{Text: t}}, nil
+		return []docPage{{Text: t, Word: true}}, nil
 	case "textutil":
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
@@ -127,14 +128,14 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 			return nil, err
 		}
 		defer os.RemoveAll(dir)
-		if path, err = forProgram(cctx, path, dir); err != nil {
+		in := filepath.Join(dir, "in"+strings.ToLower(filepath.Ext(path)))
+		if err := ownCopy(cctx, path, in); err != nil {
 			return nil, err
 		}
-		if err := fitForPrograms(cctx, path); err != nil {
+		if err := fitForPrograms(cctx, in); err != nil {
 			return nil, err
 		}
-		// -noload: what the file names on the web isn't asked for, which would tell whoever wrote it.
-		out, err := exec.CommandContext(cctx, "/usr/bin/textutil", "-noload", "-convert", "txt", "-stdout", path).Output()
+		out, err := textutilWords(cctx, dir, in).Output()
 		if err != nil {
 			return nil, errors.New("textutil couldn't read it")
 		}
@@ -146,7 +147,11 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
-		return nil, errors.New("not text")
+		words, as := olderText(path, int64(len(b)), b) // as older programs write it, a table saved on Windows say
+		if as == "" {
+			return nil, errors.New("not text")
+		}
+		b = []byte(words)
 	}
 	t := string(b)
 	if kind == "web" {
@@ -156,6 +161,16 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 		t = rstText(t)
 	}
 	return []docPage{{Text: t}}, nil
+}
+
+// textutilWords has the Mac's own converter give a document's words. -noload: what the file names on the web isn't asked
+// for, which would tell whoever wrote it. In the converters' fence it can't have macOS offer a font the file names for
+// download either, in a window on the person's screen.
+func textutilWords(ctx context.Context, dir, in string) *exec.Cmd {
+	const tool = "/usr/bin/textutil"
+	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", macConvertProfile(tool, dir), tool, "-noload", "-convert", "txt", "-stdout", in)
+	cmd.Dir, cmd.Env = dir, []string{"HOME=" + dir, "TMPDIR=" + dir, "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"}
+	return cmd
 }
 
 var (
@@ -287,7 +302,8 @@ func ruleLine(l string) bool {
 // docPassages cuts a page of text into passages: a heading (Markdown's #, or a
 // reStructuredText title underlined with = - ~ and the like) starts a new one, paragraphs
 // gather up to about docPassageGoal characters, and a longer paragraph is cut at its
-// sentences.
+// sentences. Of a Word file nothing is left out: paragraphs in its headings' styles are paragraphs, and a heading with
+// nothing under it is a passage.
 func docPassages(path, name string, pg docPage) []docPassage {
 	lines := strings.Split(strings.ReplaceAll(pg.Text, "\r\n", "\n"), "\n")
 	var out []docPassage
@@ -295,28 +311,45 @@ func docPassages(path, name string, pg docPage) []docPassage {
 	var rstLevels []byte
 	var buf []string
 	start, n := 0, 0
+	title, at := "", 0 // of a Word file: the heading no passage tells of yet, and its line
 	flush := func() {
 		text := strings.TrimSpace(strings.Join(buf, "\n"))
 		buf = buf[:0]
 		if len([]rune(text)) < 24 && !strings.ContainsAny(text, "0123456789") { // a stray word or two
-			return
+			if text = strings.TrimSpace(title + "\n" + text); text == "" || !pg.Word {
+				return
+			}
+			if title != "" {
+				start, n = at, n+1
+			}
 		}
+		title = ""
 		out = append(out, docPassage{Path: path, Name: name, Page: pg.Page, Heading: strings.Join(nonEmpty(heads), " › "), Line: start + 1, Lines: n, Text: text})
 	}
-	setHead := func(level int, title string) {
+	setHead := func(level, line int, head string) {
+		if pg.Word && len(buf) == 0 && level > len(heads) {
+			title = "" // what's under it names it
+		}
 		flush()
 		for len(heads) < level {
 			heads = append(heads, "")
 		}
-		heads = append(heads[:level-1], strings.TrimSpace(title))
+		heads = append(heads[:level-1], strings.TrimSpace(head))
+		if pg.Word {
+			title, at, n = heads[level-1], line, 0
+		}
 	}
 	size := 0
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimRight(lines[i], " \t")
 		if m := mdHeadRe.FindStringSubmatch(l); m != nil && pg.Page == 0 {
-			setHead(len(m[1]), m[2])
-			size = 0
-			continue
+			if n := len([]rune(m[2])); pg.Word && (n > 80 || n > 40 && strings.HasSuffix(m[2], ".")) {
+				l = m[2] // a paragraph
+			} else {
+				setHead(len(m[1]), i, m[2])
+				size = 0
+				continue
+			}
 		}
 		// reStructuredText: a title with a line of one repeated mark under it (and maybe over it).
 		if i+1 < len(lines) && strings.TrimSpace(l) != "" && !ruleLine(l) && ruleLine(lines[i+1]) && len([]rune(strings.TrimSpace(l))) <= 100 && pg.Page == 0 {
@@ -329,7 +362,7 @@ func docPassages(path, name string, pg docPage) []docPassage {
 			if len(buf) > 0 && ruleLine(buf[len(buf)-1]) { // an overline belongs to this title
 				buf = buf[:len(buf)-1]
 			}
-			setHead(lvl+1, l)
+			setHead(lvl+1, i, l)
 			size = 0
 			i++
 			continue
