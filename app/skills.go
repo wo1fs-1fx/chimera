@@ -125,6 +125,7 @@ type SkillStore struct {
 	st       skillState
 	cache    []*Skill
 	cacheAt  time.Time
+	reads    map[string]*skillRead // each folder as it was last read (skills_cache.go)
 	checking map[string]bool
 	queued   map[string]bool
 	queue    chan string
@@ -293,7 +294,11 @@ func unquoteYAML(v string) string {
 
 // readSkillDir reads a skill's folder: its SKILL.md and the list of its files (hidden
 // files and links left out), with a hash of all of it.
-func readSkillDir(dir string) (*Skill, error) {
+func readSkillDir(dir string) (*Skill, error) { return readSkillDirMarked(dir, nil) }
+
+// readSkillDirMarked is readSkillDir, telling mark (when given) each file and folder it reads as
+// it is just before (skills_cache.go).
+func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill, error) {
 	md, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		return nil, errors.New("it has no SKILL.md")
@@ -325,7 +330,7 @@ func readSkillDir(dir string) (*Skill, error) {
 	} else if name != filepath.Base(dir) {
 		sk.Problem = fmt.Sprintf("its SKILL.md names it %q, but its folder is %q", name, filepath.Base(dir))
 	}
-	files, hash, ferr := skillFiles(os.DirFS(dir))
+	files, hash, ferr := skillFilesMarked(os.DirFS(dir), mark)
 	sk.Files, sk.Hash = files, hash
 	if ferr != nil && sk.Problem == "" {
 		sk.Problem = ferr.Error()
@@ -337,7 +342,9 @@ func readSkillDir(dir string) (*Skill, error) {
 }
 
 // skillFiles lists a skill's files (regular, not hidden) and hashes their paths and bytes.
-func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
+func skillFiles(fsys fs.FS) ([]SkillFile, string, error) { return skillFilesMarked(fsys, nil) }
+
+func skillFilesMarked(fsys fs.FS, mark func(p string, fi fs.FileInfo)) ([]SkillFile, string, error) {
 	var files []SkillFile
 	var problem error
 	h := sha256.New()
@@ -350,6 +357,11 @@ func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if mark != nil && d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				mark(p, info)
+			}
 		}
 		if d.IsDir() || !d.Type().IsRegular() {
 			return nil
@@ -366,6 +378,9 @@ func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
 		}
 		if info.Size() > skillFileMax && p != "SKILL.md" && problem == nil {
 			problem = fmt.Errorf("%s is %s, over the %s a skill's file may be", p, humanBytes(info.Size()), humanBytes(skillFileMax))
+		}
+		if mark != nil {
+			mark(p, info)
 		}
 		files = append(files, SkillFile{Path: p, Bytes: info.Size()})
 		f, err := fsys.Open(p)
@@ -529,16 +544,20 @@ func (s *SkillStore) listLocked() []Skill {
 	if s.cache == nil || time.Since(s.cacheAt) > skillListFresh {
 		s.cache = nil
 		entries, _ := os.ReadDir(s.dir)
+		reads := map[string]*skillRead{}
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
-			sk, err := readSkillDir(filepath.Join(s.dir, e.Name()))
+			dir := filepath.Join(s.dir, e.Name())
+			r, err := s.readSkill(dir)
 			if err != nil {
 				continue // a folder without SKILL.md isn't a skill
 			}
-			s.cache = append(s.cache, sk)
+			reads[dir] = r
+			s.cache = append(s.cache, r.sk)
 		}
+		s.reads = reads
 		sort.Slice(s.cache, func(i, j int) bool { return s.cache[i].Name < s.cache[j].Name })
 		s.cacheAt = time.Now()
 	}
