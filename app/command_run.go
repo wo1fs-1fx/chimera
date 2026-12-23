@@ -60,6 +60,9 @@ type cmdRun struct {
 
 type closer interface{ Close() error }
 
+// commandGroups are the groups of programs the commands that run are in, each by the number of its first.
+var commandGroups sync.Map
+
 // startCommand starts line in the fence's folder. online gives it the internet, through a way out of its own. The
 // fence's temporary folder and doors are made here, and go when the command is stopped or ends.
 func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, error) {
@@ -87,7 +90,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 			}
 			f.proxy = r.web.port()
 		}
-		if runtime.GOOS == "linux" { // it has a network of its own: Chimera's program keeps the door in there
+		if sandboxOS == "linux" { // it has a network of its own: Chimera's program keeps the door in there
 			f.door = filepath.Join(f.tmp, "door")
 			if err := os.Mkdir(f.door, 0o700); err != nil {
 				return nil, err
@@ -130,6 +133,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		return nil, err
 	}
 	ok = true
+	commandGroups.Store(strconv.Itoa(cmd.Process.Pid), r.id)
 	r.watch, r.mem = startWatchdog(cmd, ""), watchMemory(cmd)
 	go func() {
 		buf := make([]byte, 32<<10)
@@ -149,9 +153,23 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 			r.exit = s.ExitCode()
 		}
 		r.ended, r.tooBig = time.Now(), r.mem.stop()
+		if at := r.wentOn(); !at.IsZero() {
+			r.exit, r.ended = 0, at
+		}
 		close(r.exited)
 	}()
 	return r, nil
+}
+
+// wentOn is when the shell in a fence ended and something it started in the background went on there; else nothing.
+// (Elsewhere that's seen by exited, and by what's still there: groupThere.)
+func (r *cmdRun) wentOn() (at time.Time) {
+	if r.fence.door != "" {
+		if st, err := os.Lstat(filepath.Join(r.fence.door, shellGone)); err == nil {
+			at = st.ModTime()
+		}
+	}
+	return at
 }
 
 // tidy takes away what was made for it.
@@ -184,6 +202,7 @@ func (r *cmdRun) stop() {
 			}
 			killTree(r.cmd)
 		}
+		commandGroups.Delete(strconv.Itoa(r.cmd.Process.Pid))
 		stopStrays(r) // what left its group
 		select {      // the last it had to say
 		case <-r.silent:
@@ -196,10 +215,11 @@ func (r *cmdRun) stop() {
 	<-r.stopped
 }
 
+// over says whether it has ended, and what it started in the background too.
 func (r *cmdRun) over() bool {
 	select {
 	case <-r.exited:
-		return true
+		return !groupThere(r.cmd)
 	default:
 		return false
 	}
@@ -239,6 +259,9 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 			}
 			gone = time.Now()
 		case <-t.C:
+			if exited != nil && !r.wentOn().IsZero() {
+				exited, gone = nil, time.Now()
+			}
 		}
 		if tick != nil {
 			tick()
@@ -258,13 +281,13 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 				return cmdLeft
 			}
 		}
-		if !gone.IsZero() && r.port == 0 && (!groupThere(r.cmd) || time.Since(gone) > commandGrace) {
+		if !gone.IsZero() && (r.port == 0 || r.tests) && (!groupThere(r.cmd) || time.Since(gone) > commandGrace) {
 			r.stop()
 			return cmdEnded
 		}
 		if time.Now().After(until) {
 			if r.port == 0 { // a server that didn't say where it is
-				r.port = r.serves(groupPorts(r.cmd))
+				r.port = r.serves(r.groupPorts())
 			}
 			if r.port > 0 && (r.wide || !answersWide(r.port)) {
 				return cmdLeft
@@ -313,12 +336,16 @@ func splitPort(addr string) (host string, port int, err error) {
 	return addr[:i], port, err
 }
 
-// groupPorts are the ports a command's programs listen on (a Mac's own list; elsewhere none).
-func groupPorts(cmd *exec.Cmd) (out []int) {
-	if runtime.GOOS != "darwin" || cmd.Process == nil {
-		return nil
+// groupPorts are the ports its programs listen on, as the computer lists them.
+func (r *cmdRun) groupPorts() (out []int) {
+	switch commandOS {
+	case "linux":
+		return procGroupPorts(r.cmd.Process.Pid, r.fence.door != "")
+	case "windows":
+		its := jobPrograms(r.cmd)
+		return netstatPorts(func(pid string) bool { return slices.Contains(its, pid) })
 	}
-	for _, l := range strings.Split(runOut(4*time.Second, "/usr/sbin/lsof", "-nP", "-a", "-g", strconv.Itoa(cmd.Process.Pid), "-iTCP", "-sTCP:LISTEN", "-Fn"), "\n") {
+	for _, l := range strings.Split(runOut(4*time.Second, "/usr/sbin/lsof", "-nP", "-a", "-g", strconv.Itoa(r.cmd.Process.Pid), "-iTCP", "-sTCP:LISTEN", "-Fn"), "\n") {
 		if n, ok := strings.CutPrefix(l, "n"); ok {
 			if _, p, err := splitPort(n); err == nil && !slices.Contains(out, p) {
 				out = append(out, p)

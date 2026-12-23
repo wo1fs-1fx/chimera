@@ -875,7 +875,7 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 		printed = "What it printed since:\n```\n" + out + "\n```"
 	}
 	tick := "`" + shortLine(l.line, 80) + "`"
-	if l.run.over() && !groupThere(l.run.cmd) {
+	if l.run.over() {
 		ts.app.commands.forget(l)
 		ts.app.notify()
 		if ts.app.commands.wasUnused(l) {

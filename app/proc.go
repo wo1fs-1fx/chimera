@@ -15,13 +15,16 @@ import (
 
 var procDir = "/proc" // tests have one of their own
 
-// procPorts are the ports something listens on in the network a program is in ("self": Chimera's own).
-func procPorts(of string) (out []int) {
+// procPorts are the ports something listens on in the network a program is in ("self": Chimera's own). With sockets
+// (/proc/<number>/fd) only those of these programs count.
+func procPorts(of string, sockets map[string]bool) (out []int) {
 	for _, name := range []string{"tcp", "tcp6"} {
 		b, _ := os.ReadFile(filepath.Join(procDir, of, "net", name))
 		for _, l := range strings.Split(string(b), "\n") {
-			f := strings.Fields(l) // 0: 0100007F:1F90 00000000:0000 0A …: its number, this end, the other end, and what it does (0A: it listens)
-			if len(f) < 4 || f[3] != "0A" {
+			// 0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 31230 …: its number, this end, the
+			// other end, what it does (0A: it listens), and at the end the socket's own number.
+			f := strings.Fields(l)
+			if len(f) < 10 || f[3] != "0A" || sockets != nil && !sockets["socket:["+f[9]+"]"] {
 				continue
 			}
 			p, err := strconv.ParseUint(f[1][strings.LastIndexByte(f[1], ':')+1:], 16, 16)
@@ -33,9 +36,59 @@ func procPorts(of string) (out []int) {
 	return out
 }
 
-// procTicks is how long each program has worked since it started, in hundredths of a second, and its name.
-func procTicks() map[int]procWork {
-	out := map[int]procWork{}
+// procGroupPorts are the ports a command's programs listen on: group is the number of its first. In its fence they have
+// a network of their own, and what the first one started is in there.
+func procGroupPorts(group int, fenced bool) (out []int) {
+	its := map[string]bool{}
+	for pid, s := range procStats() {
+		at := strconv.Itoa(pid)
+		switch {
+		case fenced && s.parent == group:
+			out = append(out, procPorts(at, nil)...)
+		case !fenced && s.group == group:
+			open, _ := os.ReadDir(filepath.Join(procDir, at, "fd"))
+			for _, o := range open {
+				if to, err := os.Readlink(filepath.Join(procDir, at, "fd", o.Name())); err == nil {
+					its[to] = true
+				}
+			}
+		}
+	}
+	if len(its) > 0 {
+		out = procPorts("self", its)
+	}
+	return out
+}
+
+// procGoesOn says whether anything else is in the group of programs this one is in. The first program there is, inside a
+// fence, the fence's own.
+func procGoesOn() bool {
+	all := procStats()
+	me := all[os.Getpid()]
+	for pid, s := range all {
+		if pid != 1 && pid != os.Getpid() && me.group > 0 && s.group == me.group {
+			return true
+		}
+	}
+	return false
+}
+
+// procStarted are the programs that were started with this in their environment. (Nobody can read another person's.)
+func procStarted(with string) (pids []int) {
+	entries, _ := os.ReadDir(procDir)
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil && pid != os.Getpid() {
+			if b, _ := os.ReadFile(filepath.Join(procDir, e.Name(), "environ")); slices.Contains(strings.Split(string(b), "\x00"), with) {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return pids
+}
+
+// procStats are all programs, by their numbers.
+func procStats() map[int]procStat {
+	out := map[int]procStat{}
 	entries, _ := os.ReadDir(procDir)
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -51,16 +104,21 @@ func procTicks() map[int]procWork {
 		if len(f) < 13 {
 			continue
 		}
+		s := procStat{name: string(b[from+1 : to])}
+		s.parent, _ = strconv.Atoi(f[1])
+		s.group, _ = strconv.Atoi(f[2])
 		own, _ := strconv.ParseUint(f[11], 10, 64)
 		forIt, _ := strconv.ParseUint(f[12], 10, 64) // what the system did for it
-		out[pid] = procWork{string(b[from+1 : to]), own + forIt}
+		s.ticks = own + forIt
+		out[pid] = s
 	}
 	return out
 }
 
-type procWork struct {
-	name  string
-	ticks uint64
+type procStat struct {
+	name          string
+	parent, group int
+	ticks         uint64 // how long it has worked since it started, in hundredths of a second
 }
 
 // procPause is the time between two looks at that. (Tests have none.)
@@ -77,13 +135,13 @@ var procPause = func(ctx context.Context) time.Duration {
 // 100 is one core. (Linux's ps gives a program's share of all the time since it started: one that began a week ago and
 // fills the processor now would come last.)
 func procBusy(ctx context.Context) string {
-	was := procTicks()
+	was := procStats()
 	if len(was) == 0 {
 		return ""
 	}
 	over := procPause(ctx).Seconds()
 	var lines []string
-	for pid, now := range procTicks() {
+	for pid, now := range procStats() {
 		if n := now.ticks - min(now.ticks, was[pid].ticks); n > 0 && over > 0 {
 			lines = append(lines, fmt.Sprintf("%.1f %s", float64(n)/over, now.name))
 		}
