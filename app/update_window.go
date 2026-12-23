@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-type windowSays struct {
+// closeSays is what the window says to that.
+type closeSays struct {
 	Lost  string  `json:"lost"`  // in words, "" for nothing
 	Front bool    `json:"front"` // it's in front of everything else
 	Full  bool    `json:"full"`  // it fills the screen
@@ -19,9 +20,9 @@ type windowSays struct {
 
 // askUpdate asks the window: ok is false when it doesn't answer in time. Without a window there's nothing
 // to lose.
-func (s *shellLine) askUpdate(most time.Duration) (says windowSays, ok bool) {
+func (s *shellLine) askUpdate(most time.Duration) (says closeSays, ok bool) {
 	if s.kindNow() == "" {
-		return windowSays{}, true
+		return closeSays{}, true
 	}
 	ch := make(chan string, 1)
 	s.mu.Lock()
@@ -33,16 +34,16 @@ func (s *shellLine) askUpdate(most time.Duration) (says windowSays, ok bool) {
 		s.mu.Unlock()
 	}()
 	if !s.say(shellSays{Type: "updating"}) {
-		return windowSays{}, s.kindNow() == ""
+		return closeSays{}, s.kindNow() == ""
 	}
 	select {
 	case words := <-ch:
 		err := json.Unmarshal([]byte(words), &says)
 		return says, err == nil
 	case <-s.lost: // it has ended meanwhile
-		return windowSays{}, true
+		return closeSays{}, true
 	case <-time.After(most):
-		return windowSays{}, false
+		return closeSays{}, false
 	}
 }
 
