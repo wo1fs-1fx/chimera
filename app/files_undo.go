@@ -55,9 +55,7 @@ var undoMu sync.Mutex // one at a time reads, writes and undoes them
 func (a *App) undos() *undoStore { return &undoStore{filepath.Join(a.dataDir, "file-undo.json")} }
 
 func (s *undoStore) loadLocked() (list []fileUndo) {
-	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, &list)
-	}
+	readKept(s.path, &list)
 	return list
 }
 

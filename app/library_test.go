@@ -86,7 +86,7 @@ func TestTheHostsWordOnAnEntryStands(t *testing.T) {
 	}
 }
 
-// The lists of the Library and of the 3D editor, each cut short as the computer went down: the next save writes over them, so a copy is kept.
+// The lists of the Library, of the 3D editor and of what can be undone, each cut short as the computer went down: the next save writes over them, so a copy is kept.
 func TestAListThatCantBeReadIsKept(t *testing.T) {
 	data := t.TempDir()
 	cut := []byte("[{\"id\": \"knight-1\", \"name\": \"kni\x00\x00\x00")
@@ -131,6 +131,11 @@ func TestAListThatCantBeReadIsKept(t *testing.T) {
 		},
 		"grants.json": func() {
 			if err := NewGrantStore(data).Add(Grant{Kind: "folder", What: "/x"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"file-undo.json": func() {
+			if err := a.undos().keep(fileUndo{ID: "1"}); err != nil {
 				t.Fatal(err)
 			}
 		},

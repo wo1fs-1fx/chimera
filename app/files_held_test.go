@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,6 +172,7 @@ func TestNoToolOpensAFileThroughALink(t *testing.T) {
 			}
 		}
 		b.ts.opened = true
+		before := workedNow()
 		res, _, bad, asked := b.call(tool, args)
 		openPlace = open
 		if len(asked) != 1 || strings.Contains(res, "secret") || strings.Contains(res, "id_rsa") || !bad && tool != "search_files" {
@@ -180,11 +182,16 @@ func TestNoToolOpensAFileThroughALink(t *testing.T) {
 		if b.read("Documents/work was/config") != "Host of mine\n" {
 			t.Errorf("%s changed the folder that was there", tool)
 		}
-		if worked.RLock(); len(worked.in) > 0 {
-			t.Errorf("%s is over, and still works in %v", tool, worked.in)
+		if after := workedNow(); !maps.Equal(after, before) {
+			t.Errorf("%s is over, and still works in %v", tool, after)
 		}
-		worked.RUnlock()
 	}
+}
+
+func workedNow() map[string]int {
+	worked.RLock()
+	defer worked.RUnlock()
+	return maps.Clone(worked.in)
 }
 
 // swaps has a folder in the chat's folder and a link to a closed place take turns under one name, until it's stopped.
