@@ -240,7 +240,7 @@ def the_page(start, base, url, work, bundle, old):
     v = wait('the logo', lambda: fine(a.js(moves)), 4) or a.js(moves)
     check('the logo moves, or waits while something covers the window', fine(v) is not None, v)
     w = a.ask('windows')
-    check('one window, with a Dock icon', len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 0, w)
+    check("one window, and nothing in this Mac's Dock (main.swift)", len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 1, w)
 
     print_("The page's dialogs")
     a.js("setTimeout(() => { window.r = confirm(\"Delete this chat? It can't be undone.\"); }, 0)")

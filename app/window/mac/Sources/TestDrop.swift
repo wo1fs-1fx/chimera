@@ -72,7 +72,7 @@ final class TestDrag: NSObject, @preconcurrency NSDraggingInfo {
     private static var begun = 0
 
     static func quiet() {
-        let old = Selector(("dragImage:at:offset:event:pasteboard:source:slideBack:"))
+        let old = NSSelectorFromString("dragImage:at:offset:event:pasteboard:source:slideBack:")
         for c: AnyClass in [NSView.self, NSWindow.self] {
             guard let m = class_getInstanceMethod(c, old) else { continue }
             let mine: @convention(block) (AnyObject, NSImage?, NSPoint, NSSize, NSEvent?, NSPasteboard, AnyObject?, Bool) -> Void = { _, _, _, _, _, _, _, _ in MainActor.assumeIsolated { begun += 1 } }
@@ -104,7 +104,7 @@ final class TestDrag: NSObject, @preconcurrency NSDraggingInfo {
         later(0.8) {
             if begun == was { send(.leftMouseUp, 40); return done(false) }  // nothing there can be dragged
             letGo(view, n[2], n[3], own, view) { took in
-                let ended = Selector(("draggedImage:endedAt:operation:"))
+                let ended = NSSelectorFromString("draggedImage:endedAt:operation:")
                 if view.responds(to: ended), let m = view.method(for: ended) {
                     unsafeBitCast(m, to: (@convention(c) (NSObject, Selector, NSImage?, NSPoint, UInt) -> Void).self)(view, ended, NSImage(), window.convertPoint(toScreen: place(n[2], n[3], view)), took ? NSDragOperation.move.rawValue : 0)
                 }
