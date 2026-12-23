@@ -84,6 +84,12 @@ func TestWhatSmallModelsMean(t *testing.T) {
 	if !bad || !strings.Contains(res, "This chat's folder holds ") || !strings.Contains(res, "`old/house.png`") || !strings.Contains(res, "`sea.png`") || !strings.HasSuffix(res, "with a change for each file that's meant, by its name, all with the same to.]") {
 		t.Errorf("a word for the pictures: %s", res)
 	}
+	// Not when they spoke of files in the model's example: it's told that there's no such file, and not sent to theirs.
+	b.ts.newest = "Rename the files in your example to something shorter"
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "rename", "path": "quarterly-report.txt", "to": "report.txt"}]}`); !bad || !strings.Contains(res, "There's no `quarterly-report.txt`") || strings.Contains(res, "again now") {
+		t.Errorf("a file of its own example: %s", res)
+	}
+	b.ts.newest = "Delete readme.md"
 	if res, _, _, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "~/Downloads/none.txt"}]}`); strings.Contains(res, "This chat's folder holds") {
 		t.Errorf("somewhere else: %s", res)
 	}

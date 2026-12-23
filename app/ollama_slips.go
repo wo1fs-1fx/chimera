@@ -45,6 +45,7 @@ type ollamaLoop struct {
 	does    plainAsk // the call that does what they plainly asked for (whatsAskedFor)
 	moves   bool     // files are to be moved, renamed or thrown away
 	wants   bool     // something is to be changed (asksForChange)
+	madeUp  bool     // it's about files that are made up, and asks for nothing here
 	made    int      // calls that went well and changed something, a script's runs aside
 	ran     int      // scripts that ran to their end: they work on a copy
 	saw     int      // calls that went well and showed it something
@@ -83,10 +84,12 @@ func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	if spec.Ollama == nil {
 		return nil
 	}
-	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"),
+	l := &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"),
 		does:  whatsAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) }),
 		moves: strings.HasSuffix(callAskedFor(asked, func(string) bool { return true }), "organize_files"),
 		wants: asksForChange(asked)}
+	l.madeUp = ofMadeUp(asked) && l.does.call == "" && !l.wants
+	return l
 }
 
 // ---------- the same call again ----------
@@ -512,7 +515,7 @@ var (
 // tool changed anything in it: small models say "The file has been renamed" when they have no way to rename it, or tell
 // of an edit they never made. "" when they say no such thing.
 func (l *ollamaLoop) claimsMore(words string) string {
-	if l == nil || l.made > 0 {
+	if l == nil || l.made > 0 || l.madeUp { // "I've renamed the files in the example" is true
 		return ""
 	}
 	if verb := l.saysChanged(words); verb != "" {

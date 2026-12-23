@@ -161,7 +161,7 @@ var (
 // asksForTools says whether a message plainly asks for something on this computer that one of the chat's tools (has)
 // could do.
 func asksForTools(text string, has func(string) bool) bool {
-	s := notQuoted(askText(text))
+	s := notInChat(notQuoted(askText(text)))
 	if s == "" || howToAsk.MatchString(s) {
 		return false
 	}
@@ -199,7 +199,7 @@ var (
 
 // whatsAskedFor is the call that does what a message asks for beyond doubt (ollama_asked.go).
 func whatsAskedFor(text string, has func(string) bool) plainAsk {
-	s := askText(text)
+	s := notInChat(askText(text))
 	if s == "" || howToAsk.MatchString(s) {
 		return plainAsk{}
 	}

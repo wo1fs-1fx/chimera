@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -471,6 +472,12 @@ var ordinaryAnswers = [][2]string{
 	{"Can you improve this sentence: The file was opened by me.", "I opened the file. I made it active, and it's two words shorter."},
 	{"Give me three taglines for an archive service", "1. Never lost again.\n2. Your files were made to last.\n3. Moved, not misplaced."},
 	{"What did you change in the poem?", "I replaced the last word, and I removed one comma."},
+	// Files in the model's own example, which it changes in words.
+	{"Rename the files in your example to something shorter", "Here it is with shorter names:\n- report.txt\n- notes.txt"},
+	{"Rename the files in your example to something shorter", "I've renamed the files in the example: report.txt and notes.txt."},
+	{"Delete the folders in that tree that are empty", "Done. The empty folders were deleted, so src, public and tests are left."},
+	{"Rename the images folder in your structure to assets", "Sure! The folder is now called assets:\n```\nsite/\n  assets/\n```"},
+	{"Rename the files in the exercise", "The files have been renamed to a.txt, b.txt and c.txt, so the task is easier to follow."},
 	{"Rewrite that in the past tense", "He opened the folder, moved the files and deleted the rest."},
 	{"What's the plot of The Da Vinci Code?", "A curator is killed in the Louvre, and a symbol was left beside him. The documents that were hidden by a secret order are at the heart of it."},
 	{"Summarize the news about the leak", "A folder of 200 pages was copied and handed to a newspaper. The files were published in part last week."},
@@ -859,6 +866,9 @@ func TestWhatIsAskedToBeChanged(t *testing.T) {
 		"Change the second paragraph":                         false, // of what's in the chat, it may be
 		"Sort the list you gave me by year":                   false,
 		"Add the function you wrote to main.py":               true,
+		"Rename the files in your example":                    false,
+		"Delete the folders in that tree that are empty":      false,
+		"Put the names in your example into names.txt":        true,
 	} {
 		if asksForChange(s) != want {
 			t.Errorf("%q asks for a change: %v", s, !want)
@@ -902,6 +912,26 @@ func TestOrdinaryAnswersAreLeftAlone(t *testing.T) {
 	for _, said := range []string{"Those are your only copies, so I'd leave them.", "They can't be brought back once the Trash is emptied.", "The old ones are IMG_1.jpg to IMG_9.jpg.", "Okay, but they're gone for good once the Trash is emptied."} {
 		if newOllamaLoop(spec, "Delete the old photos in this folder", deskShortNames...).tooSoon(said) {
 			t.Errorf("told to throw them away after %q", said)
+		}
+	}
+}
+
+// Asked to rename the files in its own example, a model that does so in words isn't told to call something: the only
+// files there are the person's.
+func TestFilesInAnExampleAreLeftAlone(t *testing.T) {
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"holiday-letter-final.txt": "Dear Sam"})
+	o.next(toolsSay("A project often looks like this:\n- quarterly-report-final.txt\n- meeting-notes-january.txt"))
+	sess, _ := send(chatReq{Message: "Give me an example of a folder with two text files", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	for asked, said := range map[string]string{
+		"Rename the files in your example to something shorter": "Here it is with shorter names:\n- report.txt\n- notes.txt",
+		"Rename the files in that example back":                 "I've renamed the files in the example: quarterly-report-final.txt and meeting-notes-january.txt.",
+	} {
+		o.next(toolsSay(said), callsTool("organize_files", `{"changes": [{"do": "rename", "path": "holiday-letter-final.txt", "to": "letter.txt"}]}`), toolsSay("Done."))
+		_, reply := send(chatReq{SessionID: sess.ID, Message: asked, Model: "tiny:4b", Here: true, ToolsOn: true})
+		if _, _, left := o.got(); left != 2 || reply.Content != said || len(reply.Rounds) != 0 || !fileExists(filepath.Join(folder, "holiday-letter-final.txt")) {
+			t.Errorf("%s: %d left, %s", asked, left, mustJSON(reply))
 		}
 	}
 }

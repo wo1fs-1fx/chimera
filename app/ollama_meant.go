@@ -182,7 +182,7 @@ func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, res
 		}
 	case "organize_files":
 		asks, bad := readChanges(a.Changes)
-		if bad != "" || !strings.Contains(result, "There's no `") || !slices.ContainsFunc(asks, func(x fileAsk) bool { return fullPath(tidyPath(x.path)) == "" }) {
+		if bad != "" || ofMadeUp(ts.newest) || !strings.Contains(result, "There's no `") || !slices.ContainsFunc(asks, func(x fileAsk) bool { return fullPath(tidyPath(x.path)) == "" }) {
 			break
 		}
 		holds := ts.filesHere(ctx)

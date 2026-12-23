@@ -194,6 +194,25 @@ var (
 		"put the photos in two columns and move the videos below them",
 	}
 
+	// A fifth: files that aren't here, though the words are the same.
+	needsNoToolsFive = []string{
+		"Rename the files in your example to something shorter",
+		"Delete the folders in that tree that are empty",
+		"Rename the images folder in your structure to assets",
+		"Rename the files in the exercise",
+		"Rename report.txt in your example to summary.txt",
+		"please rename all the files in your last example so they start with a number",
+		"Rename the files in your example folder to something shorter",
+		"Delete the photos from your second example",
+		"Sort the files in this diagram by name",
+		"Move all the pictures inside that made-up project structure into one folder",
+		"Resize the pictures in your example to 200 pixels",
+		"Delete the files in your table that are over 1 GB",
+		"Sort the files in your answer by size",
+		"Rename the files in that example back",
+		"Shorten the names of the files in your structure a bit, then rename the folders in your structure likewise",
+	}
+
 	needsNoToolsThree = []string{
 		"good morning",
 		"write a haiku about a folder full of memories",
@@ -221,7 +240,7 @@ var (
 // The page offers tools under a message whose words need them, and stays quiet under one whose don't.
 func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
 	all := func(string) bool { return true }
-	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree, needsToolsFour}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour}} {
+	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree, needsToolsFour}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour, needsNoToolsFive}} {
 		for i, l := range lists {
 			for _, s := range l {
 				for _, said := range []string{s, strings.ToUpper(s), strings.ReplaceAll(s, "'", "’")} {
@@ -291,15 +310,22 @@ func TestTheCallThatDoesWhatsAskedFor(t *testing.T) {
 		"save this as a PDF":                                  `write_file with a path that ends in ".pdf"`,
 		"download the video from https://example.com/v/123":   "download_file",
 		"find my lease and tell me when it ends":              "", // looked for first
-		"write a poem about my desktop computer":              "",
-		"what should I put in my documents for a visa?":       "",
+		// Files that are here, beside an example.
+		"Rename the files in this folder like the ones in your example":                           "list_files to see what's there, and then organize_files",
+		"Rename the files in your example, and then rename all the photos in this folder by date": "list_files to see what's there, and then organize_files",
+		"Delete the old photos in the examples folder":                                            "list_files to see what's there, and then organize_files",
+		"Rename all the files in this sample project by date":                                     "list_files to see what's there, and then organize_files",
+		"Organize my photos in the same structure as the videos":                                  "list_files to see what's there, and then organize_files",
+		"Make a Word document from the names in your example":                                     `write_file with a path that ends in ".docx"`,
+		"write a poem about my desktop computer":                                                  "",
+		"what should I put in my documents for a visa?":                                           "",
 		"hi": "",
 	} {
 		if got := callAskedFor(s, all); got != want {
 			t.Errorf("%q: %q, want %q", s, got, want)
 		}
 	}
-	for _, l := range [][]string{needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour} {
+	for _, l := range [][]string{needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour, needsNoToolsFive} {
 		for _, s := range l {
 			if got := callAskedFor(s, all); got != "" {
 				t.Errorf("%q: told to call %s", s, got)
