@@ -66,12 +66,14 @@ var assetToolSpecsPC = []assetToolSpec{
 	{ID: "zimage", Name: "Z-Image Turbo pictures", Head: "zimage-win", SizeGB: 40, From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 		What:    "Draws pictures from words, and new versions of a picture: game props, plants, ground and sky, and characters' drawings. diffusers and its model, on this PC's NVIDIA card.",
 		License: "Z-Image Turbo is under the Apache 2.0 licence."},
+	editSpecPC,
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-win", SizeGB: 15, From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own, on this PC's NVIDIA card; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
 	trellisSpecPC,
 	rigSpec,
 	scenesSpec,
+	songsSpecPC,
 	blenderSpec,
 	rembgSpec, // the background remover, as on a Mac
 }

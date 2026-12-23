@@ -1,0 +1,19 @@
+{
+  "model": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux-2-klein-4b.safetensors", "weight_dtype": "default"}},
+  "reader": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"}},
+  "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
+  "picture": {"class_type": "LoadImage", "inputs": {"image": "{{image}}"}},
+  "words": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{words}}", "clip": ["reader", 0]}},
+  "nothing": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["words", 0]}},
+  "seen": {"class_type": "VAEEncode", "inputs": {"pixels": ["picture", 0], "vae": ["vae", 0]}},
+  "with": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["words", 0], "latent": ["seen", 0]}},
+  "without": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["nothing", 0], "latent": ["seen", 0]}},
+  "guide": {"class_type": "CFGGuider", "inputs": {"model": ["model", 0], "positive": ["with", 0], "negative": ["without", 0], "cfg": 1.0}},
+  "empty": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": "{{width}}", "height": "{{height}}", "batch_size": 1}},
+  "steps": {"class_type": "Flux2Scheduler", "inputs": {"steps": "{{steps}}", "width": "{{width}}", "height": "{{height}}"}},
+  "way": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+  "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": "{{seed}}"}},
+  "change": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["noise", 0], "guider": ["guide", 0], "sampler": ["way", 0], "sigmas": ["steps", 0], "latent_image": ["empty", 0]}},
+  "pixels": {"class_type": "VAEDecode", "inputs": {"samples": ["change", 0], "vae": ["vae", 0]}},
+  "changed": {"class_type": "SaveImage", "inputs": {"filename_prefix": "{{prefix}}", "images": ["pixels", 0]}}
+}

@@ -120,10 +120,10 @@ var trellisSpecPC = assetToolSpec{ID: "trellis", Name: trellisSpec.Name, Head: t
 	From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 	What: trellisWhat + " A few minutes a model on a card with 16 GB.", License: comfyLicense}
 
-// comfyWhyNot says why the two rows can't be installed on this computer ("" when they can): PyTorch's builds for a Mac
+// comfyWhyNot says why the rows on ComfyUI can't be installed on this computer ("" when they can): PyTorch's builds for a Mac
 // want macOS 14.
 func (a *App) comfyWhyNot(id string) string {
-	if id != "trellis" && id != "scenes" || !strings.HasPrefix(assetPlatform, "darwin/") {
+	if comfyModels[id] == nil || !strings.HasPrefix(assetPlatform, "darwin/") {
 		return ""
 	}
 	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
@@ -179,13 +179,13 @@ func comfyPackagesThere(dir string) bool {
 	return err == nil && strings.TrimSpace(string(b)) == comfyLockSum() && fileExists(pcVenvPython(dir))
 }
 
-// comfyNeed is what one of the two rows would still add.
+// comfyNeed is what one of the rows would still add.
 func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 	var n toolNeed
 	if id == "scenes" && a.ownHead("room-3d") {
 		return n // the person's own, on a ComfyUI of theirs: nothing here is for it
 	}
-	if id == "trellis" {
+	if id != "scenes" { // which build on the first row
 		if !comfyCodeThere(p.comfy) {
 			n.parts, n.room = append(n.parts, "ComfyUI"), n.room+60_000_000
 		}
@@ -294,13 +294,13 @@ func macPythons() []string {
 	return out
 }
 
-// installComfy is the install of either row.
+// installComfy is the install of any of the rows on ComfyUI.
 func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPaths, r *assetJobRun) error {
 	c, fresh := t.app.comfy, false
 	if c == nil {
 		return errors.New("this Chimera can't start its own ComfyUI")
 	}
-	if id == "trellis" {
+	if id != "scenes" {
 		var err error
 		if fresh, err = t.installComfyItself(ctx, p, r); err != nil {
 			return err
@@ -318,7 +318,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	}
 	defer resume()
 	t.setPhase(r, "Starting ComfyUI once to check it (the first start can take a few minutes)")
-	nodes := comfyClasses("trellis-3d", "room-3d")
+	nodes := comfyClasses("trellis-3d", "room-3d", "picture-edit", "songs")
 	if !assetOnPC() {
 		nodes = append(nodes, "ChimeraMPSConv3dFix")
 	}
