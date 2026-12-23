@@ -307,6 +307,10 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 	if err != nil {
 		return err.Error(), "Didn't open " + shownPath(pl.name, st.IsDir()) + whyShown(err), true
 	}
+	if pl.outside && st.Mode().IsRegular() && holdsKey(full) { // looked at once there's a yes: macOS may ask as it's read
+		err := ts.staysClosed(pl.name, "it holds a private key", false)
+		return err.Error(), "Couldn't open " + shownPath(pl.name, false) + whyShown(err), true
+	}
 	if st, err = os.Stat(full); err == nil && d.runsWhenOpened(full, st) != "" { // it was changed while the question stood
 		err = errors.New("it isn't the file it was any more")
 	}
