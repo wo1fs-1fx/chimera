@@ -229,6 +229,15 @@ func TestWhatAnUpdateIsWaitingForOutlivesTheHost(t *testing.T) {
 	if h.updatesGoing() != 0 {
 		t.Error("the host waits for a computer that's asleep")
 	}
+	// But it may be in the middle of fetching it: nobody knows until everyone has had the time to say.
+	h.SetUpdates("host", newUpdateStore(t.TempDir()), nil, nil, nil)
+	if h.updatesGoing() != 1 {
+		t.Error("restarted in the middle of Update all, the host goes before the others")
+	}
+	h.upd.since = time.Now().Add(-offlineAfter)
+	if h.updatesGoing() != 0 {
+		t.Error("the host goes on waiting for a computer that's asleep")
+	}
 
 	// Nobody waits for it for ever.
 	d.Upd.Order.At = time.Now().Add(-updateOrderLife + time.Minute)

@@ -121,6 +121,7 @@ type hubUpdates struct {
 	may     func(updateManifest) error // whether the host takes an update another computer offers
 	ready   func() *updatePackage      // the update the host has for the network's computers
 	changed func()
+	since   time.Time // when the host took them up: it hasn't heard from every computer yet
 
 	sending map[string]*updateSend // the computers it's sending a file to now
 	offer   *updateIn              // one coming in from another computer
@@ -134,7 +135,7 @@ type updateSend struct{ stop func() }
 // offers nothing.
 func (h *Hub) SetUpdates(self string, store *updateStore, ready func() *updatePackage, may func(updateManifest) error, changed func()) {
 	h.mu.Lock()
-	h.upd = hubUpdates{self: self, store: store, ready: ready, may: may, changed: changed, sending: map[string]*updateSend{}}
+	h.upd = hubUpdates{self: self, store: store, ready: ready, may: may, changed: changed, since: time.Now(), sending: map[string]*updateSend{}}
 	h.mu.Unlock()
 }
 
@@ -345,7 +346,8 @@ func (h *Hub) updatesGoing() int {
 		if u.Status != nil {
 			state = u.Status.State
 		}
-		online := h.onlineLocked(d)
+		// (One that hasn't said a word since the host was started again may be in the middle of it all the same.)
+		online := h.onlineLocked(d) || d.lastSeen.IsZero() && time.Since(h.upd.since) < offlineAfter
 		switch {
 		case online && u.Order != nil && (u.Status == nil || u.Status.Order != u.Order.ID):
 			n++ // it gets its order with its next heartbeat
