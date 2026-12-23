@@ -962,7 +962,7 @@ To check that it worked, look beside the logo at the top left. It shows the vers
 
 ## For developers
 
-`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) to put into the Mac app; `OLLAMA=no` leaves it out.
+`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) and InferSSD (28 MB) to put into the Mac app; `OLLAMA=no` and `INFERSSD=no` leave them out.
 
 **Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating).
 
