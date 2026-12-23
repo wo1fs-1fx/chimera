@@ -370,3 +370,42 @@ func TestAnUpdateHeldByAnOlderHost(t *testing.T) {
 		t.Errorf("the host doesn't see that FX2 updates itself: %+v", row)
 	}
 }
+
+// What the page draws of it, from what's really sent (testdata/web_updates_test.js).
+func TestThePageShowsWhichComputersNeedAnUpdate(t *testing.T) {
+	ready := updateOf(stampB)
+	ready.Version = "1.3.1"
+	row := func(st *UpdateStatus, version, built string, can, online, mine, host bool) updateRow {
+		r, ok := updateRowOf(st, version, built, "", can, online, mine, host, &ready)
+		if !ok {
+			t.Fatalf("no row for %+v %s %s", st, version, built)
+		}
+		return r
+	}
+	older := func(online, mine, host bool) updateRow { return row(nil, "1.3.0", stampA, true, online, mine, host) }
+	going := func(done int64) UpdatesView {
+		me := row(&UpdateStatus{State: updWaiting, Waiting: []string{"the other computers go first"}}, "1.3.0", stampA, true, true, true, true)
+		return UpdatesView{On: true, Takes: true, Ready: &updateReady{Version: "1.3.1", Built: stampB}, Mine: &me, Rows: map[string]updateRow{"me": me,
+			"a": row(&UpdateStatus{Built: stampB, State: updDownloading, Done: done, Total: 100}, "1.3.0", stampA, true, true, false, true),
+			"b": row(&UpdateStatus{Built: stampB, State: updAsked}, "1.3.0", stampA, true, false, false, true)}}
+	}
+	mine, member := older(true, true, true), older(true, true, false)
+	reply := row(&UpdateStatus{State: updWaiting, Waiting: []string{"a reply is being written"}}, "1.3.0", stampA, true, true, true, false)
+	new := &updateReady{Version: "1.3.1", Built: stampB}
+	pageAgrees(t, "web_updates_test.js", map[string]UpdatesView{
+		"nothing":  {On: true, Takes: true},
+		"no_key":   {On: true, No: "it was built without an update key"},
+		"cant":     {On: true, Takes: true, No: "/opt/chimera can't be written to"},
+		"off":      {Takes: true},
+		"going":    going(42),
+		"going_on": going(43),
+		"ready": {On: true, Takes: true, Ready: new, Mine: &mine, All: 3, Rows: map[string]updateRow{
+			"me": mine, "a": older(true, false, true), "b": older(false, false, true), "old": row(nil, "1.2.0", "", false, true, false, true)}},
+		"failed": {On: true, Takes: true, Ready: new, All: 1, Rows: map[string]updateRow{
+			"a": row(&UpdateStatus{Built: stampB, State: updFailed, Error: "no room."}, "1.3.0", stampA, true, true, false, true),
+			"b": row(&UpdateStatus{Built: stampB, State: updUpdated}, "1.3.1", stampB, true, true, false, true)}},
+		"member":        {On: true, Takes: true, Ready: new, Mine: &member, Rows: map[string]updateRow{"me": member, "a": older(true, false, false)}},
+		"alone":         {On: true, Takes: true, Ready: new, Mine: &member},
+		"alone_waiting": {On: true, Takes: true, Ready: new, Mine: &reply},
+	})
+}
