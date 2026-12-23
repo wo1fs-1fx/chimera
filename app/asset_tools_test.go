@@ -1027,3 +1027,34 @@ func TestChimerasOwnHeadsAreKeptUpToDate(t *testing.T) {
 		t.Error("a cache or a hidden file counted as a change")
 	}
 }
+
+// A disk in use has a little more or less room at every look. The page isn't told of that: its whole
+// state would go to it again each time, for a figure that shows the same.
+func TestTheRoomOnADiskIsToldAsItsShown(t *testing.T) {
+	for _, c := range []struct{ last, free, want int64 }{
+		{0, 268_253_495_296, 268_000_000_000},
+		{268_000_000_000, 268_757_599_488, 268_000_000_000},
+		{268_000_000_000, 267_300_000_000, 268_000_000_000},
+		{268_000_000_000, 269_100_000_000, 269_000_000_000},
+		{36_000_000_000, 36_070_000_000, 36_000_000_000},
+		{36_000_000_000, 35_840_000_000, 35_800_000_000},
+		{100_000_000_000, 99_960_000_000, 100_000_000_000},
+		{900_000_000, 899_400_000, 900_000_000},
+		{900_000_000, 850_700_000, 851_000_000},
+		{0, 0, 0},
+	} {
+		if got := freeAsShown(c.last, c.free); got != c.want {
+			t.Errorf("%d after %d: told %d, want %d", c.free, c.last, got, c.want)
+		}
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.assetTools.freeShown = freeSpace(homeDir()) - 5e5 // as it was a moment ago
+	if a.assetTools.freeShown < 1e9 {
+		t.Skip("no room here to tell of")
+	}
+	was := a.assetTools.freeShown
+	a.assetTools.Views()
+	if a.assetTools.freeShown != was {
+		t.Errorf("half a megabyte more is told: %d, then %d", was, a.assetTools.freeShown)
+	}
+}

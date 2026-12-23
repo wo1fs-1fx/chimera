@@ -7,7 +7,7 @@ member reaches the hub through a counter of bytes. Then it measures twice: with 
 host (its stream is read, as a page does), and with the window put away.
 
   python3 tests/power/idle.py <chimera binary> <empty or new work folder> [--members 4] [--seconds 60]
-          [--settle 45] [--port 21400] [--member-binary <an older build>] [--skills] [--json <file>]
+          [--settle 45] [--port 21400] [--member-binary <an older build>] [--alone] [--changes] [--json <file>]
 
 For each program: how much of one processor core it used (its own work, and that of the programs it
 started), how many programs it started a minute, how often it woke the processor a second, and the
@@ -201,12 +201,24 @@ def own_address():
     return got
 
 
+def differ(a, b, at=""):
+    """Where two of the page's states differ, by their names (lists without their places)."""
+    if a == b:
+        return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [d for k in set(a) | set(b) for d in differ(a.get(k), b.get(k), (at + "." + k).strip("."))]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [d for x, y in zip(a, b) for d in differ(x, y, at + "[]")]
+    return [at]
+
+
 class Window(threading.Thread):
     """A window open on a computer: its stream, read as a page reads it."""
 
-    def __init__(self, port):
+    def __init__(self, port, changes=False):
         super().__init__(daemon=True)
         self.bytes, self.events = 0, 0
+        self.changes, self.last, self.counting = {} if changes else None, None, False
         self.c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         self.c.request("GET", "/api/stream")
         self.r = self.c.getresponse()
@@ -220,6 +232,12 @@ class Window(threading.Thread):
                 self.bytes += len(line)
                 if line.startswith(b"event:"):
                     self.events += 1
+                elif self.changes is not None and line.startswith(b"data:"):
+                    s = json.loads(line[5:])
+                    if self.counting:
+                        for k in set(differ(self.last, s)):
+                            self.changes[k] = self.changes.get(k, 0) + 1
+                    self.last = s
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -259,6 +277,8 @@ def measure(label, hosts, counters, window, seconds):
     if window:
         rows["window"] = {"kb_a_minute": (window.bytes - w0[0]) * 60 / took / 1024, "events_a_minute": (window.events - w0[1]) * 60 / took}
         print("  window    %7.0f KB a minute, %.0f events" % (rows["window"]["kb_a_minute"], rows["window"]["events_a_minute"]))
+        for k, n in sorted((window.changes or {}).items(), key=lambda kn: -kn[1]):
+            print("     %3d of them changed %s" % (n, k))
     return rows
 
 
@@ -272,8 +292,12 @@ def main():
     ap.add_argument("--settle", type=int, default=45)
     ap.add_argument("--port", type=int, default=21400)
     ap.add_argument("--real-member", action="store_true", help="the first member reads this Mac's own load too")
+    ap.add_argument("--alone", action="store_true", help="one computer, in no network and not lending")
+    ap.add_argument("--changes", action="store_true", help="say which parts of the page's state changed")
     ap.add_argument("--json", default="")
     o = ap.parse_args()
+    if o.alone:
+        o.members = 0
     work, binary = os.path.abspath(o.work), os.path.abspath(o.binary)
     member_binary = os.path.abspath(o.member_binary) if o.member_binary else binary
     os.makedirs(work, exist_ok=True)
@@ -308,9 +332,11 @@ def main():
             wait_for(lambda: api(ui(i), "GET", "/api/ping")[0] == 200, "computer %d" % i)
             wait_for(lambda: api(ui(i), "GET", "/api/state")[1]["ollama"].get("models"), "its model", 60)
         api(ui(0), "POST", "/api/settings", {"auto_join": False, "owner": "Alex", "setup_done": True})
-        st, hv = api(ui(0), "POST", "/api/network/host", {"enabled": True, "owner": "Alex", "device_name": "Host", "name": "Acme"})
-        if st != 200:
-            raise RuntimeError("hosting failed: %s" % hv)
+        hv = {}
+        if not o.alone:
+            st, hv = api(ui(0), "POST", "/api/network/host", {"enabled": True, "owner": "Alex", "device_name": "Host", "name": "Acme"})
+            if st != 200:
+                raise RuntimeError("hosting failed: %s" % hv)
         here = own_address()
         for i in range(1, o.members + 1):
             c = Counter((here, count + i), (here, hub))
@@ -319,18 +345,20 @@ def main():
             st, r = api(ui(i), "POST", "/api/network/join", {"address": "%s:%d" % (here, count + i), "invite": hv["invite"], "owner": "Alex", "device_name": "Computer %d" % i})
             if st != 200:
                 raise RuntimeError("joining failed: %s" % r)
-        for i in range(o.members + 1):
+        for i in range(0 if o.alone else o.members + 1):
             st, r = api(ui(i), "POST", "/api/connect")
             if st != 200:
                 raise RuntimeError("lending failed: %s" % r)
-        wait_for(lambda: len([d for d in api(ui(0), "GET", "/api/state")[1]["network"]["devices"] if d.get("lending")]) == o.members + 1, "everyone lending", 90)
+        if not o.alone:
+            wait_for(lambda: len([d for d in api(ui(0), "GET", "/api/state")[1]["network"]["devices"] if d.get("lending")]) == o.members + 1, "everyone lending", 90)
         print("up; %d s to settle" % o.settle, flush=True)
         time.sleep(o.settle)
         chimeras = [(l, p) for l, p in procs if not l.startswith("ollama")]
-        window = Window(ui(0))
+        window = Window(ui(0), o.changes)
         window.start()
         time.sleep(5)
-        out["window"] = measure("A window open on the host", chimeras, counters, window, o.seconds)
+        window.counting = True
+        out["window"] = measure("A window open" if o.alone else "A window open on the host", chimeras, counters, window, o.seconds)
         window.close()
         time.sleep(15)
         out["away"] = measure("No window anywhere", chimeras, counters, None, o.seconds)
