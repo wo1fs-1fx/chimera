@@ -207,9 +207,20 @@ func TestAnOlderOllamaKeepsTheModelsMadeHere(t *testing.T) {
 		t.Errorf("Chimera's own can't read them now: %s", why)
 	}
 	for _, bad := range []string{"", "x", "{}", `{"mediaType":"application/vnd.ollama.manifest.list.v2+json","manifests":[]}`, strings.Replace(pulled, `"layers":[`, `"layers":[],"was":[`, 1)} {
-		if out, ok := olderManifest([]byte(bad)); ok {
+		if out, ok := olderManifest(s.dir, []byte(bad)); ok {
 			t.Errorf("%q is written down as %s", bad, out)
 		}
+	}
+
+	// One that comes for several programs, copied (ollama cp) and then removed under its own name: two of its three are here.
+	one, two := s.blob(manifestOf(s.blob("config 6"), s.blob("weights 6"))), s.blob(manifestOf(s.blob("config 7"), s.blob("weights 7")))
+	s.link("ollama.com/library/copied/4b", `{"schemaVersion":2,"mediaType":"application/vnd.ollama.manifest.list.v2+json","manifests":[{"digest":"sha256:`+strings.Repeat("0", 64)+`"},{"digest":"`+one+`","runner":"ggml"},{"digest":"`+two+`","runner":"mlx"}]}`)
+	if n, gone := keepForOlder(s.dir), s.olderTidies(); n != 1 || len(gone) != 0 {
+		t.Errorf("a copied one: %d written down, an older one deletes %v", n, gone)
+	}
+	b, _ = os.ReadFile(filepath.Join(s.dir, "manifests/registry.ollama.ai/library/copied/4b"))
+	if !strings.Contains(string(b), `"config":{"digest":"`+s.blob("config 6")) || strings.Count(string(b), "ollama.image.model") != 2 {
+		t.Errorf("an older one is told of another model than the first, or more than that one's config and weights: %s", b)
 	}
 
 	// Chimera sees to it while its own runs, and once more before that goes.
