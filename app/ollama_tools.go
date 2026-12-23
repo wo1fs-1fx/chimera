@@ -79,11 +79,11 @@ func toolsWindow(m ModelInfo) int {
 
 // noTools is why a model in Ollama can't have tools ("" when it can), in words that go after its name.
 func noTools(m ModelInfo) string {
-	switch w := toolsWindow(m); {
+	switch w, where := toolsWindow(m), firstOf(m.Remote, m.Away); {
 	case !m.ForChat() || !m.HasCap("tools"):
 		return "can't use tools"
-	case m.Remote != "":
-		return "runs on " + m.Remote + ", so it can't have this computer's tools"
+	case where != "":
+		return "runs on " + where + ", so it can't have this computer's tools"
 	case w < toolsLeast && w > 0:
 		return fmt.Sprintf("holds %s tokens on this computer, too few for tools (it takes %s)", fmtK(w), fmtK(toolsLeast))
 	case w <= 0:
