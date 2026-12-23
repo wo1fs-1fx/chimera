@@ -1297,7 +1297,9 @@ func (gen *generation) emit(ev genEvent) {
 	case "plugin":
 		gen.plugin, gen.pluginName = ev.Plugin, ev.Model
 	case "status":
-		gen.statusMsg, gen.fraction, gen.statusPh = ev.Reason, ev.Fraction, ev.Phase
+		if ev.Ask == nil { // askStatus isn't what the reply does
+			gen.statusMsg, gen.fraction, gen.statusPh = ev.Reason, ev.Fraction, ev.Phase
+		}
 	case "assets":
 		gen.assetsMsg, gen.assetsFrac = ev.Reason, ev.Fraction
 	case "jobs":
@@ -1368,7 +1370,7 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 		replay = append(replay, genEvent{Type: "makers", GenID: gen.id, Makers: gen.helpers.makers})
 	}
 	if gen.ask != nil && gen.final == nil {
-		replay = append(replay, genEvent{Type: "ask", GenID: gen.id, Ask: &gen.ask.ask})
+		replay = append(replay, askStatus(&gen.ask.ask), genEvent{Type: "ask", GenID: gen.id, Ask: &gen.ask.ask})
 	}
 	if gen.content.Len() > 0 || gen.thinking.Len() > 0 {
 		d := genEvent{Type: "delta", GenID: gen.id, Content: gen.content.String(), Thinking: gen.thinking.String()}
