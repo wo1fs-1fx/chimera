@@ -1,7 +1,7 @@
 """Pages in chats, in Chimera's own window: one that never ends or keeps asking, keys and music in a game, links, files,
 windows beside Chimera's, and the right-click menu. Parts of window_test.py, which runs them."""
-import base64, json, os, struct, time
-from window_test import check, end_now, get, print_, wait
+import base64, http.server, json, os, struct, threading, time
+from window_test import alive, check, end_now, get, print_, wait
 
 # A page tells the test things through Chimera's page: SAY in it, and hear() here.
 SAY = "const say = (t) => parent.postMessage('SAID ' + t, '*'); setInterval(() => say('alive'), 300);"
@@ -138,6 +138,11 @@ def on_the_whole_screen(start, port, url, work, bundle, old):
     check('one that hangs for a while is asked about, till it answers again', up and asked is True and wait('it gone', lambda: not a.ask('parts').get('asked') and not a.ask('dialog')['open'] and answers(a), 12) is True, (up, asked, a.ask('parts'), a.ask('dialog')))
     a.ask('key 53 ESC'); wait('it back', home)
     up = fills()
+    a.ask('key 53 ESC'); time.sleep(.2)
+    a.ask('close'); time.sleep(1.5)
+    check('Esc, and the window closed right after it: it stays closed', up and a.ask('windows')['shown'] is False and get(port, '/api/work').get('hidden') is True, (up, a.ask('windows')))
+    a.ask('reopen'); a.ask('front'); time.sleep(.5)
+    up = fills()
     a.ask('key 7 x')
     d = a.dialog(20)
     check('when it hangs, the question comes over it', up and "Chimera's window isn't answering" in d['words'] and a.ask('parts').get('asked') is True, (up, d, a.ask('parts')))
@@ -181,11 +186,45 @@ def one_that_hangs_unseen(start, port, url, work, bundle, old):
     a.ask('close'); time.sleep(11)
     check('one that answers is left alone', a.ask('processes')['page'] == pid)
     a.ask('reopen'); time.sleep(.5)
-    a.js("document.querySelector('#messages iframe').contentWindow.postMessage('go', '*'); return 1"); time.sleep(.5)
+    a.js("const f = document.querySelector('#messages iframe').contentWindow; setTimeout(() => f.postMessage('go', '*'), 200); return 1"); time.sleep(.7)
     a.ask('close')
     check("one that doesn't is ended, so nothing keeps the processor busy", wait('another process', lambda: a.ask('processes')['page'] not in (0, pid), 16) is True, a.ask('processes'))
     a.ask('reopen')
     check('and Chimera is there when the window comes back', wait('Chimera', lambda: answers(a), 12) is True and frames(a) == 0 and a.js('return chimeraApp.held') == 'stuck', frames(a))
+
+
+def one_that_hangs_out_of_sight(start, port, url, work, bundle, old):
+    """WebKit stops looking at a page that nobody can see, and says that it answers."""
+    print_('A page that hangs while the window is out of sight for a moment')
+    seed(work + '/covered', 'An endless page', page(f"<h1>Later</h1><script>addEventListener('message', (e) => {{ const end = Date.now() + 1000 * e.data; while (Date.now() < end) {{}} }}); {SAY}</script>"))
+    a = start('covered', port)
+    a.ready(); a.ask('front')
+
+    def busy(secs):
+        if not frames(a): a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+        a.js(LISTEN); shows(a)
+        a.js(f"const f = document.querySelector('#messages iframe').contentWindow; setTimeout(() => f.postMessage({secs}, '*'), 200); return 1"); time.sleep(.7)
+        a.ask('click 700 850')
+    asks = lambda d: "Chimera's window isn't answering" in d['words']
+    marked = lambda: os.path.exists(work + '/covered/window-waits')
+    for what, away, back in (('with another window over it', 'cover on', 'cover off'), ('hidden with ⌘H', 'hide on', 'hide off'), ('closed, and opened again', 'close', 'reopen')):
+        busy(9999); time.sleep(1.5)
+        a.ask(away); time.sleep(4)
+        a.ask(back)
+        d = a.dialog(12)
+        ok = asks(d) and marked()
+        if away != 'close':  # and with the question on it
+            a.ask(away); time.sleep(1.5)
+            a.ask(back); time.sleep(.5)
+            ok = ok and asks(a.ask('dialog')) and marked()
+        check(what, ok, (d, a.ask('dialog'), marked()))
+        a.ask('press Stop It')
+        wait('Chimera again', lambda: answers(a), 12); time.sleep(.5)
+    busy(5.5); time.sleep(.5)
+    a.ask('cover on'); time.sleep(.5)
+    a.ask('cover off')
+    asked = wait('a question', lambda: a.ask('dialog')['open'], 9)
+    check("one that answers again after a while isn't asked about", asked is None and answers(a) and not marked(), (asked, a.ask('dialog'), marked()))
 
 
 def one_that_ends_its_process(start, port, url, work, bundle, old):
@@ -207,7 +246,8 @@ def one_that_ends_its_process(start, port, url, work, bundle, old):
 
 def windows_beside_it(start, port, url, work, bundle, old):
     print_("Windows beside Chimera's, whose pages end")
-    seed(work + '/beside', 'Pears', page('<h1>Twelve pears</h1><script>addEventListener("keydown", (e) => { while (e.key === "x"); })</script>', 'Pears'))
+    seed(work + '/beside', 'Pears', page("""<h1>Twelve pears</h1><script>addEventListener("keydown", (e) => { while (e.key === "x");
+      if (e.key === "b") location.href = "https://example.com/button"; if (e.key === "l") setTimeout(() => { location.href = "https://example.com/later"; }, 2500); })</script>""", 'Pears'))
     a = start('beside', port)
     a.ready(); a.ask('seen on')
     wait('the page', lambda: frames(a) == 1)
@@ -223,6 +263,11 @@ def windows_beside_it(start, port, url, work, bundle, old):
     a.ask('menu View > Zoom In'); a.ask('menu Edit > Find > Find…'); a.ask('menu File > Print…')
     w = wait('its line', lambda: (lambda x: x if x['finds'] else None)(one(pears))) or one(pears)
     check('zoom, find and print are for the window in front', w['zoom'] == 1.1 and w['finds'] and a.js('return innerWidth') == wide and one(picture)['zoom'] == 1 and not one(picture)['finds'] and a.outside == ['the printer: Pears'], (w, a.outside))
+
+    a.outside.clear(); a.ask('front second'); a.ask('key 11 b')
+    check('a button in one opens a website outside, as a link does', wait('it', lambda: a.outside == ['https://example.com/button']) is True, a.outside)
+    a.outside.clear(); a.ask('key 37 l'); time.sleep(3.2)
+    check("but not by itself, later", a.outside == [] and one(pears)['holds'] == 'Pears | Twelve pears', (a.outside, one(pears)))
 
     def end(number):
         pid = one(number).get('pid')
@@ -242,6 +287,26 @@ def windows_beside_it(start, port, url, work, bundle, old):
     end(picture)
     check('a picture that ends twice in a minute asks too', wait('the words', lambda: one(picture)['words'][:1] == ['This page stopped']), one(picture))
     check("Chimera's own window goes on, or is back", wait('it', lambda: answers(a), 12))
+
+    def close_one_that_hangs():
+        """The newest; its process, and whether that was Chimera's own page's too."""
+        a.ask('front second')
+        pid, own = max(a.ask('seconds')['windows'], key=lambda x: x['number'])['pid'], a.ask('processes')['page']
+        a.ask('key 7 x'); time.sleep(.5)
+        a.ask('command 13 w')
+        return pid, pid == own
+    a.js("const p = document.querySelector('#messages .preview-bar a'); if (!p) document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+    wait('the page', lambda: frames(a) == 1); n = len(a.ask('seconds')['windows'])
+    a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
+    wait('another', lambda: (lambda w: len(w) == n + 1 and w[-1]['pid'] and any(x['holds'] == 'Pears | Twelve pears' and x['number'] != pears for x in w))(a.ask('seconds').get('windows', [])))
+    ways = {}
+    for _ in range(2):
+        pid, own = close_one_that_hangs()
+        ways[own] = (wait("Chimera's window asking", lambda: "Chimera's window isn't answering" in a.ask('dialog').get('words', []), 9) and a.ask('press Stop It') and wait('Chimera again', lambda: answers(a), 12)
+                     if own else wait('its process gone', lambda: not alive(pid), 8) and answers(a))
+        if own: time.sleep(.5)
+    check("closed while it hangs, it's over, and keeps nothing busy", ways.get(False) is True and ways.get(True, True) is True, ways)
+    if True not in ways: print_("  --   one in the process of Chimera's own page: not tried, WebKit gave each its own")
 
 
 def one_that_keeps_asking(start, port, url, work, bundle, old):
@@ -287,6 +352,24 @@ def one_that_keeps_asking(start, port, url, work, bundle, old):
     check("a question of Chimera's own wants its answer before a Reload", still['open'] and wait('the answer', lambda: a.js('return window.r') is False) is True and a.js('return window.mine') == 1, still)
     a.js("setTimeout(() => { window.r = confirm('Delete this chat?') }, 0); return 1"); a.dialog()
     check('and quitting goes on without it', a.quit(15) == 0 and not os.path.exists(work + '/asking/window-waits'))
+
+
+def one_with_a_page_in_it(start, port, url, work, bundle, old):
+    """An editor with a preview, say: every such frame has the one address about:srcdoc."""
+    print_('A page in a chat with a page of its own in it')
+    seed(work + '/inner', 'An editor', page(f"""<h1>Editor</h1><div id="out"></div><script>{SAY}
+      addEventListener('message', (e) => {{ if (String(e.data).startsWith('got')) return say(e.data); if (e.data !== 'run') return;
+        out.innerHTML = ''; const f = document.createElement('iframe'); f.srcdoc = '<script>parent.postMessage("got " + confirm("Shall I?"), "*")<' + '/script>'; out.append(f); }});</script>"""))
+    a = start('inner', port)
+    a.ready(); a.ask('seen on'); a.js(LISTEN); shows(a)
+    go = lambda: a.js("document.querySelector('#messages iframe').contentWindow.postMessage('run', '*'); return 1")
+    go(); d = a.dialog(); a.ask('press OK')
+    check('it asks', 'Shall I?' in d['words'] and 'got true' in hear(a, 'got'), d)
+    go(); d = a.dialog(); a.ask('press Stop This Page')
+    ok = wait('Chimera again', lambda: answers(a) and frames(a) == 0, 15); time.sleep(1)
+    a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1"); a.js(LISTEN); shows(a)
+    go(); d2 = a.dialog(); a.ask('press OK')
+    check('stopped, and shown again by a click, it asks again', 'Stop This Page' in d['buttons'] and ok and 'Shall I?' in d2['words'] and 'got true' in hear(a, 'got'), (d, ok, d2))
 
 
 # Ten seconds of nothing, as a WAV file: these tests are never heard.
@@ -368,7 +451,9 @@ def links_and_files(start, port, url, work, bundle, old):
     acts = {
         'mail': "const a = document.createElement('a'); a.href = 'mailto:someone@example.com'; document.body.append(a); a.click()",
         'call': "const a = document.createElement('a'); a.href = 'tel:+15550100'; document.body.append(a); a.click()",
-        'script': "location.href = 'mailto:nobody@example.com'",
+        'script': "setTimeout(() => { location.href = 'mailto:nobody@example.com'; }, 2000)",
+        'button': "location.href = 'mailto:button@example.com'",
+        'form': "const f = document.createElement('form'); f.action = 'mailto:form@example.com'; document.body.append(f); f.submit()",
         'made': "window.open(URL.createObjectURL(new Blob(['<title>An invoice</title><h1>12 pears</h1>'], { type: 'text/html' })))",
         'many': "for (let i = 0; i < 12; i++) window.open('https://example.com/' + i)",
         'three': "for (const n of ['one', 'two', 'three']) { %s document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(a.href); }" % save,
@@ -390,7 +475,11 @@ def links_and_files(start, port, url, work, bundle, old):
     check('a contact link opens the mail program', wait('it', lambda: a.outside == ['mailto:someone@example.com']) is True, a.outside)
     press('call')
     check('and one to call someone the phone', wait('it', lambda: a.outside == ['tel:+15550100']) is True, a.outside)
-    press('script'); time.sleep(.6)
+    press('button')
+    ok = wait('it', lambda: a.outside == ['mailto:button@example.com'])
+    press('form')
+    check('and so do a button and a form', ok is True and wait('it', lambda: len(a.outside) == 1 and a.outside[0].startswith('mailto:form@example.com')) is True, a.outside)
+    press('script'); time.sleep(3)
     check("a page can't do that by itself", a.outside == [], a.outside)
     press('made')
     w = wait('the window', lambda: (lambda w: w if w and w[0]['holds'].startswith('An invoice') else None)(a.ask('seconds').get('windows')))
@@ -419,6 +508,18 @@ def links_and_files(start, port, url, work, bundle, old):
         choose(where, what)
         check(what, wait('the file', lambda: os.listdir(files) == [name] and open(f'{files}/{name}', 'rb').read(4) == b'\x89PNG') is True and wait('the word', lambda: a.ask('note').get('words') == ['Saved ' + name]) is True, (os.listdir(files), a.ask('note')))
         for x in os.listdir(files): os.remove(f'{files}/{x}')
+    class No(http.server.BaseHTTPRequestHandler):  # a website that wants a sign-in first
+        def log_message(self, *x): pass
+        def do_GET(self): self.send_response(403); self.send_header('Content-Length', '0'); self.end_headers()
+    site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), No)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        a.js(f"document.querySelector('#file').href = 'http://127.0.0.1:{site.server_port}/manual.pdf'; return 1")
+        choose('#file', 'Download Linked File')
+        check('a website that refuses a file is named', wait('the word', lambda: a.ask('note').get('words') == ["manual.pdf couldn't be saved: 127.0.0.1 answered with error 403"]) is True and os.listdir(files) == [], a.ask('note'))
+        a.js("document.querySelector('#file').href = '/icons/px-defrag.png'; return 1")
+    finally:
+        site.shutdown(); site.server_close()
     choose('#web', 'Open Link')
     check('Open Link on another site opens it outside', wait('it', lambda: a.outside == ['https://example.com/x']) is True, a.outside)
     n = len(a.ask('seconds')['windows'])
@@ -434,4 +535,18 @@ def links_and_files(start, port, url, work, bundle, old):
     check("on one of Chimera's own, it opens beside Chimera's page", len(w) == n + 1 and any(x['url'].endswith('/px-defrag.png') for x in w) and a.js("return !!document.querySelector('#mine')") is True, w)
 
 
-PARTS = [one_that_never_ends, one_that_keeps_asking, links_and_files, a_game, one_that_ends_its_process, windows_beside_it, on_the_whole_screen, one_that_hangs_unseen]
+def one_that_saves_by_itself(start, port, url, work, bundle, old):
+    print_('A page in a chat that saves a file again and again')
+    seed(work + '/saves-on', 'Autosave', page(f"""<h1>Autosave</h1><script>{SAY} let n = 0;
+      setInterval(() => {{ const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['save ' + n++])); l.download = 'save.txt'; l.click(); }}, 200);</script>"""))
+    a = start('saves-on', port)
+    a.ready(); a.ask('seen on'); a.ask('front'); a.js(LISTEN)
+    r, files = shows(a), a.home + '/Downloads'
+    time.sleep(2.5)
+    n = len(os.listdir(files))
+    a.ask(f'click {r[0] + 60} {r[1] + 30}'); time.sleep(2)
+    check("it can't fill the Downloads folder by itself, and goes on once someone clicks in it", n == 3 and len(os.listdir(files)) > 6, (n, len(os.listdir(files))))
+
+
+PARTS = [one_that_never_ends, one_that_keeps_asking, one_that_hangs_out_of_sight, links_and_files, a_game, one_that_ends_its_process, windows_beside_it, on_the_whole_screen, one_that_hangs_unseen,
+         one_with_a_page_in_it, one_that_saves_by_itself]

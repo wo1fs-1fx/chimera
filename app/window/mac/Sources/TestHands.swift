@@ -110,6 +110,7 @@ enum TestHands {
 @MainActor
 enum TestScreen {
     nonisolated(unsafe) private static var filled: Set<ObjectIdentifier> = []
+    private static var changing: Set<ObjectIdentifier> = []  // macOS takes no other word about a window meanwhile
     private static weak var behind: NSWindow?  // the window that was in front before a part of its page filled the screen
 
     static func quiet() {
@@ -119,8 +120,12 @@ enum TestScreen {
             class_replaceMethod(c, Selector((name)), imp_implementationWithBlock(mine), "v@:@")
         }
         func soon(_ w: NSWindow, _ on: Bool) {
+            guard changing.insert(ObjectIdentifier(w)).inserted else { return }
+            let will = Notification(name: on ? NSWindow.willEnterFullScreenNotification : NSWindow.willExitFullScreenNotification, object: w)
+            if on { w.delegate?.windowWillEnterFullScreen?(will) } else { w.delegate?.windowWillExitFullScreen?(will) }
             RunLoop.main.add(Timer(timeInterval: 0.5, repeats: false) { _ in
                 MainActor.assumeIsolated {
+                    changing.remove(ObjectIdentifier(w))
                     if on { filled.insert(ObjectIdentifier(w)) } else { filled.remove(ObjectIdentifier(w)) }
                     let say = Notification(name: on ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification, object: w)
                     if on { w.delegate?.windowDidEnterFullScreen?(say) } else { w.delegate?.windowDidExitFullScreen?(say) }

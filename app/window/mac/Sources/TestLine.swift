@@ -43,7 +43,11 @@ enum TestLine {
         view.subviews.forEach { read($0, &buttons, &words) }
     }
 
-    private static func dialog(_ main: MainWindow) -> NSWindow? { main.window?.attachedSheet ?? main.page.window?.attachedSheet ?? NSApp.modalWindow }
+    private static func dialog(_ main: MainWindow) -> NSWindow? {
+        main.window?.attachedSheet ?? main.page.window?.attachedSheet ?? NSApp.modalWindow ?? seconds.compactMap { $0.window.attachedSheet }.first
+    }
+
+    private static var over: NSWindow?  // the other window over Chimera's
 
     /// The windows a page opened beside Chimera's, and what each shows of its own in its page's place.
     private static var seconds: [(window: NSWindow, view: WKWebView)] {
@@ -138,6 +142,23 @@ enum TestLine {
         case "processes":  // the pids of what WebKit runs for the page
             answer(["page": main.page.value(forKey: "_webProcessIdentifier") ?? 0, "gpu": main.page.value(forKey: "_gpuProcessIdentifier") ?? 0,
                     "network": main.page.configuration.websiteDataStore.value(forKey: "_networkProcessIdentifier") ?? 0])
+        case "cover":  // another window over Chimera's ("on"), as far behind what's on the screen, or none ("off")
+            over?.orderOut(nil)
+            if rest == "on", let window = main.window {
+                let w = over ?? NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+                over = w
+                w.isReleasedWhenClosed = false
+                w.backgroundColor = .black
+                (w.level, w.collectionBehavior) = (window.level, window.collectionBehavior)
+                w.setFrame(window.frame.insetBy(dx: -60, dy: -60), display: true)
+                w.order(.above, relativeTo: window.windowNumber)
+            }
+            answer(["ok": true])
+        case "hide":  // as ⌘H does ("on"), and back ("off")
+            if rest == "on" { NSApp.hide(nil) } else { NSApp.unhideWithoutActivation() }
+            answer(["ok": true])
+        case "sound":  // whether what plays in the page may be heard
+            main.page.requestMediaPlaybackState { answer(["held": $0 == .suspended]) }
         case "seen":  // the page counts as seen though other windows cover this one ("on"), or as it really is ("off")
             let set = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let m = main.page.method(for: set) {

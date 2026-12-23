@@ -19,8 +19,10 @@ final class Downloads: NSObject, WKDownloadDelegate {
       if (self.origin !== "null") return;
       const press = HTMLElement.prototype.click, say = EventTarget.prototype.dispatchEvent, letGo = URL.revokeObjectURL, gap = 150;
       const waiting = new Map(); // the address of a file whose turn is still to come: whether the page let go of it meanwhile
-      let free = 0;
+      let free = 0, left = 3; // so many by itself: one that saves again and again would fill the folder. A click or a key in it lets it go on.
+      for (const by of ["pointerdown", "keydown"]) addEventListener(by, (e) => { if (e.isTrusted) left = 200; }, true);
       const mayGo = (link) => {
+        if (left-- <= 0) return false;
         const now = performance.now(), at = Math.max(now, free);
         free = at + gap;
         if (at === now) return true;
@@ -43,9 +45,21 @@ final class Downloads: NSObject, WKDownloadDelegate {
 
     private weak var host: PageHost?
     private var file: URL?
+    private let it: WKDownload
+
+    private init(_ it: WKDownload) { self.it = it }
+
+    /// Chimera quits: what's still coming is given up, and the part that came goes, since it looks like the whole file.
+    static func dropAll() {
+        for d in going.values {
+            d.it.cancel { _ in }
+            if let file = d.file { try? FileManager.default.removeItem(at: file) }
+        }
+        going = [:]
+    }
 
     static func take(_ download: WKDownload, from host: PageHost) {
-        let d = Downloads()
+        let d = Downloads(download)
         d.host = host
         going[ObjectIdentifier(download)] = d
         download.delegate = d
@@ -57,7 +71,8 @@ final class Downloads: NSObject, WKDownloadDelegate {
         if let answer = response as? HTTPURLResponse, answer.statusCode >= 400 {
             Downloads.going[ObjectIdentifier(download)] = nil
             Log.note("a download came to nothing: status \(answer.statusCode)")
-            let why = [404, 410].contains(answer.statusCode) ? "it isn't there any more" : "Chimera answered with error \(answer.statusCode)"
+            let ours = answer.url.map { Local.isOurs($0, port: host?.port ?? 0) } ?? true
+            let why = [404, 410].contains(answer.statusCode) ? "it isn't there any more" : "\(ours ? "Chimera" : answer.url?.host ?? "the website") answered with error \(answer.statusCode)"
             // (The name it was given may be one for the server's words: robot.glb.txt.)
             let asked = download.originalRequest?.url?.lastPathComponent ?? ""
             let name = asked.contains(".") && suggestedFilename.hasPrefix(asked) ? asked : suggestedFilename

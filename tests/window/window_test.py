@@ -336,7 +336,12 @@ def the_page(start, base, url, work, bundle, old):
     end_now(pid)
     wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: get(base, '/api/work').get('hidden'), 3)
     check('a window that was put away stays there', a.ask('windows')['shown'] is False and get(base, '/api/work').get('hidden') is True, (a.ask('windows')['shown'], get(base, '/api/work')))
-    a.ask('reopen')
+    a.ask('reopen'); a.ask('hide on'); time.sleep(.3)
+    pid = a.run()['pid']
+    end_now(pid)
+    wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: _try(lambda: get(base, '/api/ping'))); time.sleep(1)
+    a.ask('hide off'); time.sleep(.3)
+    check("one that was only hidden with ⌘H doesn't count as put away", get(base, '/api/work').get('hidden') is not True and a.ask('sound')['held'] is False and a.ask('windows')['shown'], (get(base, '/api/work'), a.ask('sound'), a.ask('windows')))
 
     print_('Quitting')
     b = subprocess.run([bundle + '/Contents/MacOS/ChimeraApp', '--data-dir', a.data, '--ui-port', str(base)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, env=made_up(a.home))
@@ -364,6 +369,10 @@ def in_the_middle(start, base, url, work, bundle, old):
     d = c.dialog()
     check("with the window closed it doesn't offer to close it", sorted(d['buttons']) == ['Cancel', 'Quit'] and not c.ask('windows')['shown'], d)
     c.ask('press Cancel'); c.ask('reopen')
+    c.js("setTimeout(() => { const end = Date.now() + 5000; while (Date.now() < end); }, 50); return 1"); time.sleep(.3)
+    c.ask('menu Chimera > Quit Chimera'); c.dialog(10); c.ask('press Cancel')
+    wait('the page', lambda: c.js('return 1', 1) == 1); time.sleep(.3)
+    check("a page that's only busy for a moment is shown at the next start as always", not os.path.exists(c.data + '/window-waits'))
     check('and Cancel keeps it', c.p.poll() is None and get(base, '/api/work')['items'] and not c.ask('dialog').get('open'))
     # Its program is too busy to say what it's in the middle of (a Mac short of memory): it's asked all the same.
     pid = c.run()['pid']

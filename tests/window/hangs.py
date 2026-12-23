@@ -6,8 +6,9 @@ from window_test import alive, bundle_id, check, forget, made_up, print_, test_b
 
 # Stands in for Chimera's program: it does what the file named in PLAY says, a line for each start.
 STAND_IN = '''#!%s
-import json, os, sys, threading, time
+import base64, json, os, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+SOUND = b'data:audio/wav;base64,' + base64.b64encode(b'RIFF' + struct.pack('<I', 8036) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 8000, 8000, 1, 8) + b'data' + struct.pack('<I', 8000) + bytes([128]) * 8000)  # a second of nothing
 plays = open(os.environ['PLAY']).read().splitlines()
 seen = os.environ['PLAY'] + '.seen'
 n = len(open(seen).read().splitlines()) if os.path.exists(seen) else 0
@@ -17,9 +18,15 @@ port = int(sys.argv[sys.argv.index('--ui-port') + 1])
 def say(**m): sys.stdout.write('CHIMERA ' + json.dumps(m) + '\\n'); sys.stdout.flush()
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
-        b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); }</script>'
+        if self.path == '/slow.bin':  # it comes for as long as it's wanted
+            self.send_response(200); self.send_header('Content-Disposition', 'attachment'); self.send_header('Content-Length', '90000000'); self.end_headers()
+            try:
+                while True: self.wfile.write(b'0' * 100000); time.sleep(.1)
+            except OSError: return
+        if self.path == '/api/work': time.sleep(float(os.environ.get('SLOW_WORK') or 0))
+        b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<audio src="' + SOUND + b'"></audio><script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); if (e.key === "t") setTimeout(() => alert("Tea is ready"), 1500); }</script>'
         self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html')
-        if self.path == '/cut.bin': self.send_header('Content-Disposition', 'attachment'); self.send_header('Content-Length', '1000')  # and it's cut off
+        if self.path == '/cut.bin': self.send_header('Content-Disposition', 'attachment'); self.send_header('Content-Length', '90000')  # and it's cut off
         self.end_headers(); self.wfile.write(b)
     do_POST = do_GET
     def log_message(self, *a): pass
@@ -32,10 +39,12 @@ if word == 'late':  # it ends at once, and its last word comes a moment after th
         time.sleep(float(rest)); say(type='other', port=port, name='Chimera')
     os._exit(0)
 if word == 'waiting': say(type='waiting')
-if word in ('runs', 'behind', 'deaf'):  # and takes that long to stop
+if word in ('runs', 'behind', 'deaf', 'asked'):  # and takes that long to stop
     s = ThreadingHTTPServer(('127.0.0.1', port), Page)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     say(type='ready', port=port, pid=os.getpid(), **({'behind': True, 'full': True} if word == 'behind' else {}))
+if word == 'asked':  # the page's Quit Chimera was pressed
+    time.sleep(2); say(type='quitting', why='asked'); time.sleep(float(rest)); os._exit(0)
 if word == 'deaf':  # it asks for things, and never reads what it's told
     for i in range(400): say(type='desk', id=i, why='apps')
     while os.getppid() > 1: time.sleep(.5)
@@ -130,6 +139,24 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         check("it's ended, so the next start has its place", a.quit(15) == 0 and wait('it gone', lambda: not alive(pid), 3) is True, (round(time.time() - t, 1), alive(pid)))
         if alive(pid): os.kill(pid, 9)
 
+        print_('Quit Chimera in Settings, with something that takes its time to stop')
+        a = run('asked', 'asked 5')
+        shown(a)
+        gone = wait('the window away', lambda: a.ask('windows').get('shown') is False)
+        check("the window goes at once, and the app once that's done", gone is True and a.p.poll() is None and a.ended(12) == 0, (gone, a.p.poll()))
+        a = run('asked2', 'asked 600')
+        a.ask('patience 2'); shown(a)
+        pid = a.started()[0]
+        check("and with something that never stops it's ended", a.ended(12) == 0 and wait('it gone', lambda: not alive(pid), 3) is True)
+        if alive(pid): os.kill(pid, 9)
+
+        print_('The Mac logs out just as someone quits')
+        a = run('both', 'runs 1', SLOW_WORK='2.5')
+        shown(a); time.sleep(.5)
+        a.ask('menu Chimera > Quit Chimera'); time.sleep(.5)
+        a.ask('logout')
+        check('no question holds it up', a.ended(8) == 0, (a.p.poll(), a.ask('dialog', 1)))
+
         print_('Quitting from full screen')
         a = run('full', 'runs 2.5')
         shown(a); a.ask('full')
@@ -144,6 +171,16 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         shown(a); a.ask('full'); wait('full screen', lambda: a.ask('windows').get('full'))
         a.ask('close')
         check('closing the window does the same', wait('it away', lambda: (lambda w: w['shown'] is False and w['full'] is False)(a.ask('windows'))) is True)
+        a.quit()
+        a = run('full4', 'runs')
+        shown(a); a.ask('full'); time.sleep(.2)
+        a.ask('close')
+        there = a.ask('windows')['shown']
+        check('also while it still grows into it', wait('it away', lambda: (lambda w: w['shown'] is False and w['full'] is False)(a.ask('windows')), 4) is True, (there, a.ask('windows')))
+        a.ask('reopen'); time.sleep(1.2)
+        w = a.ask('windows')
+        a.ask('full'); full = wait('full screen', lambda: a.ask('windows').get('full'))
+        check('and it can be opened and fill the screen again', w['shown'] and w['full'] is False and full is True, (w, full))
         a.quit()
         a = run('full3', 'runs 4')
         shown(a); a.ask('seen on'); a.ask('front'); wait('its page', lambda: a.js('return document.title') == 'Chimera')
@@ -257,7 +294,16 @@ def messages_and_the_clipboard(start, port, url, work, bundle, old):
         gone = wait('the window away', lambda: a.ask('windows').get('shown') is False)
         a.ask('message'); time.sleep(.5)
         check('a click on a message brings no window back', gone and a.ask('windows').get('shown') is False, a.ask('windows'))
+        a.ask('menu File > New Chat'); a.ask('menu Chimera > Settings…'); a.ask('menu Edit > Find > Find…'); time.sleep(.3)
+        check('nor does a menu', a.ask('windows').get('shown') is False, a.ask('windows'))
+        check('and what plays stops', a.ask('sound').get('held') is True)
         check('and it ends', a.ended(10) == 0)
+
+        a = run('tea', 'runs 4')
+        shown(a); a.ask('front'); wait('its page', lambda: a.js('return document.title') == 'Chimera')
+        a.ask('key 17 t')
+        a.ask('menu Chimera > Quit Chimera'); time.sleep(2.5)
+        check("nor does a page's own question", a.p.poll() is None and a.ask('windows').get('shown') is False and not a.ask('dialog')['open'] and a.ended(10) == 0, (a.p.poll(), a.ask('windows', 1)))
 
         print_("A program that doesn't read what it's told")
         a = run('deaf', 'deaf')
@@ -291,10 +337,21 @@ def files_that_cannot_be_saved(start, port, url, work, bundle, old):
         save = lambda href, name: a.js(f"const l = document.createElement('a'); l.href = {href}; l.download = '{name}'; document.body.append(l); l.click(); l.remove(); return 1")
         shutil.rmtree(saved)
         save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
-        check('without a Downloads folder one is made', wait('it', lambda: os.path.exists(saved + '/note.txt') and open(saved + '/note.txt').read() == 'hello') is True and note() == ['Saved note.txt'], note())
+        check('without a Downloads folder one is made', wait('it', lambda: note() == ['Saved note.txt'] and open(saved + '/note.txt').read() == 'hello') is True, note())
         save("'/cut.bin'", 'cut.bin')
         said = wait('the words', lambda: (lambda n: n if n != ['Saved note.txt'] else None)(note()))
         check("a file that's cut off doesn't stay as if it were whole", (said or [''])[0].startswith("cut.bin couldn't be saved: ") and os.listdir(saved) == ['note.txt'], (said, os.listdir(saved)))
+        a.js("const l = document.createElement('a'); l.href = '/slow.bin'; l.download = 'film.zip'; document.body.append(l); l.click(); l.remove(); return 1")
+        there = wait('it coming', lambda: os.path.exists(saved + '/film.zip') and os.path.getsize(saved + '/film.zip') > 0)
+        a.ask('menu Chimera > Quit Chimera')
+        d = a.dialog()
+        check('quitting while one still comes asks first', there and d['words'] == ['Quit Chimera?', 'A file is still coming down, and would be given up.'] and sorted(d['buttons']) == ['Cancel', 'Close the Window Only', 'Quit'], (there, d))
+        a.ask('press Cancel'); time.sleep(.5)
+        on = a.p.poll() is None and os.path.exists(saved + '/film.zip')
+        a.ask('menu Chimera > Quit Chimera'); a.dialog(); a.ask('press Quit')
+        check('and no part of it stays, which would look like the whole', on and a.ended(10) == 0 and os.listdir(saved) == ['note.txt'], (on, a.p.poll(), os.listdir(saved)))
+        a = run('saves', 'runs 0')
+        shown(a); wait('the page', lambda: a.js('return document.title') == 'Chimera')
         shutil.rmtree(saved); os.symlink('/Volumes/a drive that is away', saved)
         save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
         check("a folder on a drive that's away is said to be", wait('the words', lambda: note() == ["note.txt couldn't be saved: the Downloads folder isn't there"]) is True, note())

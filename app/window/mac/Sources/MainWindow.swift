@@ -25,6 +25,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     private var silent = false             // the page doesn't answer
     private var leaving = false            // Chimera is quitting
     private var question: NSAlert?         // "Chimera's page isn't answering"
+    private var gameLeft: NSKeyValueObservation?
 
     init() {
         page = PageHost.webView(PageHost.configuration())
@@ -75,6 +76,17 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         host.crashed = { [weak self] in self?.pageEnded() }
         host.answers = { [weak self] in self?.pageAnswers($0) }
         host.unstoppable = { [weak self] in self?.startOver("stopped") }
+        // As a game leaves the whole screen WebKit puts this window on the screen again, about 50 ms later, put away or not.
+        gameLeft = page.observe(\.fullscreenState) { [weak self] v, _ in
+            MainActor.assumeIsolated {
+                guard v.fullscreenState == .notInFullscreen else { return }
+                for after in [0.1, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + after) { MainActor.assumeIsolated { if let self, self.shown == false || self.leaving { self.window?.orderOut(nil) } } }
+                }
+            }
+        }
+        PageHost.chimeras = page
+        PageHost.look = { [weak self] in self?.lookAtPage() }
         host.bringBack = { [weak self] in
             self?.window?.makeKeyAndOrderFront(nil)
             self?.isShown(true)
@@ -179,7 +191,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     private func pageEnded() {
         let why = ending.isEmpty ? "ended" : ending
         ending = ""
-        pageAnswers(true)
+        pageAnswers(true, really: true)
         host.dropDialogs()
         drawn = false
         page.alphaValue = 0
@@ -207,8 +219,10 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     /// WebKit tells that the page has left a click or a key without an answer for 3 seconds, and when it answers again. It
     /// may only be busy for a moment, so a little later the person is asked.
-    private func pageAnswers(_ yes: Bool) {
+    private func pageAnswers(_ yes: Bool, really: Bool = false) {
         if leaving || yes == !silent { return }
+        // WebKit also says that it answers when the page only goes out of sight (another window over it, ⌘H): it's asked.
+        if yes && !really { return run("1") { _ in self.pageAnswers(true, really: true) } }
         silent = !yes
         PageWaits.mark(silent)
         if yes {
@@ -216,6 +230,27 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         } else {
             Log.note("the page doesn't answer")
             askToStop(in: 3)
+        }
+    }
+
+    /// And WebKit stops looking then: once it's back in sight the page is asked for a word. (Closed and opened again, too.)
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if window?.occlusionState.contains(.visible) == true { lookAtPage() }
+    }
+
+    private func lookAtPage() {
+        guard drawn, !leaving, plain == nil, host.question == nil else { return }
+        let was = PageHost.process(page)
+        var answered = false
+        run("1") { _ in
+            answered = true
+            self.pageAnswers(true, really: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                guard !answered, self.drawn, self.host.question == nil, self.window?.isVisible == true, was == PageHost.process(self.page) else { return }
+                if self.silent { self.askToStop(in: 3) } else { self.pageAnswers(false) }
+            }
         }
     }
 
@@ -263,10 +298,15 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         if silent || self.silent || !(host.question ?? "").isEmpty { PageWaits.mark(true) }
     }
 
+    /// It doesn't quit after all: a page that was only busy for a moment is shown at the next start as always.
+    func stays() { if !silent { PageWaits.mark(false) } }
+
     /// It quits. (WebKit says that a page answers again as the screen is taken from it, whatever the page does.)
     func leaves() {
         mayLeave()
         leaving = true
+        host.leaving = true
+        page.setAllMediaPlaybackSuspended(true)
     }
 
     /// Whether a window is this one, the one WebKit made for a game that fills the screen, or a sheet on either.
@@ -340,10 +380,15 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         if !fills { window?.toggleFullScreen(nil) }
     }
 
+    /// Whether it was shown, or put away, last (nil before that). In the Dock, or hidden with ⌘H, it's still shown.
+    private(set) var shown: Bool?
+
     /// What plays in the page stops while the window is put away, as it does when a browser's is closed, and goes on
     /// when it's back.
     func isShown(_ yes: Bool) {
-        page.setAllMediaPlaybackSuspended(!yes)
+        // WebKit counts: one that's stopped twice has to be let go twice.
+        if (shown == false) == yes { page.setAllMediaPlaybackSuspended(!yes) }
+        shown = yes
         visible?(yes)
     }
 
@@ -373,6 +418,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     private var gone: (() -> Void)?  // the window is on its way out of full screen, and off the screen after it
+    private var changing = false     // into full screen, or out of it: macOS takes no other word about it meanwhile
 
     /// Takes the window off the screen: out of full screen first, since one put away in it leaves an empty black space
     /// behind. A part of a page that fills the screen (a game) goes back into it.
@@ -380,16 +426,28 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         page.closeAllMediaPresentations(completionHandler: nil)  // nil: WebKit would keep a closure without holding it, and call it when it's gone
         fillsLater = false
         guard let window else { return then() }
-        guard window.styleMask.contains(.fullScreen) else {
+        guard window.styleMask.contains(.fullScreen) || changing else {
             window.orderOut(nil)
             return then()
         }
         let first = gone == nil
         gone = then
-        if first { window.toggleFullScreen(nil) }
+        if first && !changing { window.toggleFullScreen(nil) }
     }
 
-    func windowDidExitFullScreen(_ notification: Notification) {
+    func windowWillEnterFullScreen(_ notification: Notification) { changing = true }
+    func windowWillExitFullScreen(_ notification: Notification) { changing = true }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        changing = false
+        // It was closed on its way in.
+        DispatchQueue.main.async { MainActor.assumeIsolated { if self.gone != nil && !self.changing { self.window?.toggleFullScreen(nil) } } }
+    }
+    func windowDidExitFullScreen(_ notification: Notification) { goes() }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { goes() }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { (changing, gone) = (false, nil) }
+
+    private func goes() {
+        changing = false
         guard let gone else { return }
         self.gone = nil
         window?.orderOut(nil)

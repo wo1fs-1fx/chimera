@@ -117,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSApp.dockTile.badgeLabel = nil
             port = said.port ?? 7470
             main.load(port: port)
-            if main.window?.isVisible == true {
+            if main.window?.isVisible == true || main.shown == true {  // (hidden with ⌘H it isn't visible, and there all the same)
                 program.tell("shown")
             } else if said.hidden == true || away {
                 main.isShown(false)
@@ -145,6 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
         case "updating":
             sayWhetherItMayClose()
+        case "quitting":  // Quit Chimera in Settings: the window goes at once, as with ⌘Q
+            if (said.why ?? "asked") == "asked" && theirs == nil {
+                theWindowGoes()
+                endInTime()
+            }
         case "stuck":
             program.leaveStopped()
             let alert = NSAlert()
@@ -181,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         if asked == "stuck" { return }  // it said why it couldn't start, and that's on the screen
         if again {  // it's being started again: the page waits for it
-            away = port != 0 && main.window?.isVisible != true
+            away = port != 0 && main.shown != true
             return
         }
         let alert = NSAlert()
@@ -220,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         alert.window.preventsApplicationTerminationWhenModal = false  // Chimera can be quit, and the Mac shut down, all the same
         RunLoop.main.perform(inModes: [.common]) {
             MainActor.assumeIsolated {
+                if self.quitting { return }  // the Mac logs out, say, and that came before the question
                 MainWindow.comeForward()
                 var answer = alert.runModal()
                 // ⌘Q pressed once more takes it off the screen without an answer: it's asked again.
@@ -306,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.stopWatching()
             // One its person quit stays quit, and this window goes with it.
             if Ask.lastEnded() == "asked" { return self.finish() }
-            self.away = self.main.window?.isVisible != true
+            self.away = self.main.shown != true
             self.program.start()
         }
     }
@@ -347,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func quit(after lost: String, _ now: Ask.Work?) {
+        if quitting { return }
         // A Chimera started some other way goes on without this window, as it did before it.
         let own = theirs == nil && program.isRunning
         var lines: [String] = []
@@ -366,7 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else if own, port != 0 {
             lines.append("Chimera isn't answering just now, so it can't say what it's in the middle of.")
         }
-        let plain = lines.count == 1 && lost.isEmpty && now != nil && (now?.items ?? []).isEmpty
+        if Downloads.busy { lines.append("A file is still coming down, and would be given up.") }
+        let plain = lines.count == 1 && !Downloads.busy && lost.isEmpty && now != nil && (now?.items ?? []).isEmpty
         if lines.isEmpty || plain && UserDefaults.standard.bool(forKey: "QuitWithoutAsking") { return quitNow() }
 
         let alert = NSAlert()
@@ -384,22 +392,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if button == "Quit" {
                 if plain && alert.suppressionButton?.state == .on { UserDefaults.standard.set(true, forKey: "QuitWithoutAsking") }
                 self.quitNow()
-            } else if button == "Close the Window Only" {
-                self.main.window?.performClose(nil)
+            } else if !self.quitting {
+                self.main.stays()
+                if button == "Close the Window Only" { self.main.window?.performClose(nil) }
             }
         }
     }
 
-    private func quitNow() {
+    /// Nothing of Chimera is on the screen, or heard, while its program stops.
+    private func theWindowGoes() {
         quitting = true
+        Downloads.dropAll()
         PageWindow.closeAll()
         main.leaves()
         main.run("if (typeof closeEdit3D === 'function') closeEdit3D()")
         main.putAway()
+    }
+
+    private func quitNow() {
+        theWindowGoes()
         guard theirs == nil, program.isRunning else { return finish() }
         program.quit()
-        // It gives itself a limit for stopping its parts. One that hangs all the same is ended here: left running it would
-        // hold its data folder, and Chimera couldn't start again.
+        endInTime()
+    }
+
+    /// The program gives itself a limit for stopping its parts. One that hangs all the same is ended here: left running it
+    /// would hold its data folder, and Chimera couldn't start again.
+    private func endInTime() {
         DispatchQueue.main.asyncAfter(deadline: .now() + AppDelegate.patience) {
             MainActor.assumeIsolated {
                 self.program.end()
@@ -474,11 +493,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func goTo(_ item: NSMenuItem) { go(Menus.pages[item.tag].1) }
 
     private func go(_ view: String) {
+        if quitting { return }
         main.presentPage()
         main.run("if (typeof setView === 'function') setView('\(view)')")
     }
 
     @objc func newChat() {
+        if quitting { return }
         main.presentPage()
         main.run("if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }")
     }
@@ -503,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func zoom(_ item: NSMenuItem) { if let one = PageWindow.front { one.zoom(item.tag) } else { main.zoom(item.tag) } }
     @objc func find(_ item: NSMenuItem) {
         let what = NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface
+        if quitting { return }
         if let one = PageWindow.front { return one.find(what) }
         main.presentPage()
         main.find(what)

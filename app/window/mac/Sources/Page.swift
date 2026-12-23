@@ -48,6 +48,11 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     var answers: ((Bool) -> Void)?
     /// Brings a window that was put away back, for a dialog.
     var bringBack: (() -> Void)?
+    /// Chimera quits: a page's questions are answered without a word.
+    var leaving = false
+    /// Chimera's own page, and what sees whether it answers.
+    static weak var chimeras: WKWebView?
+    static var look: (() -> Void)?
     /// Told that a page asked to be stopped, and that taking its frame away wasn't enough.
     var unstoppable: (() -> Void)?
 
@@ -124,11 +129,17 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
             // A page in the page: a chat's page, a 3D model's viewer, Chimera3D Studio on a port of its own.
             decisionHandler(["http", "https", "data"].contains(scheme) ? .allow : .cancel)
             // A contact link in it opens the person's mail or phone program, when they click it.
-            if ["mailto", "tel"].contains(scheme) && action.navigationType == .linkActivated { Local.openOutside(url) }
+            if ["mailto", "tel"].contains(scheme) && PageHost.pressed(action) { Local.openOutside(url) }
             return
         }
         decisionHandler(.cancel)
-        if action.navigationType == .linkActivated { Local.openOutside(url) }
+        if action.navigationType == .linkActivated || aside && PageHost.pressed(action) { Local.openOutside(url) }
+    }
+
+    /// Whether the person did it: a link they clicked, or a button or a form of the page's that goes there.
+    private static func pressed(_ action: WKNavigationAction) -> Bool {
+        let ask = "_isUserInitiated"
+        return action.navigationType == .linkActivated || action.responds(to: Selector((ask))) && action.value(forKey: ask) as? Bool == true
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -172,6 +183,7 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Log.note("the page's process ended")
+        stopped = []  // they went with it
         crashed?()
     }
 
@@ -326,7 +338,7 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Shows a dialog on the window, one at a time. A page waits for its answer, so there always is one.
     private func show(_ alert: NSAlert, from frame: WKFrameInfo, then answer: @escaping (NSApplication.ModalResponse) -> Void) {
         let page = isChimeras(frame) ? "" : frame.request.url?.absoluteString ?? "about:blank"
-        if stopped.contains(page) {
+        if leaving || stopped.contains(page) {
             // It was stopped, and asks on in a loop: it gets its answers, not too fast, and nobody sees the questions.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { answer(.cancel) }
             return
@@ -421,9 +433,13 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webViewWebProcessDidBecomeResponsive:) func freed(_ webView: WKWebView) { answers?(true) }
 
     /// Ends the process a page runs in, whatever it's busy with. WebKit then says that it ended (crashed).
-    static func end(_ view: WKWebView) {
+    static func end(_ view: WKWebView) { if let pid = process(view) { kill(pid, SIGKILL) } }
+
+    /// The process a page runs in.
+    static func process(_ view: WKWebView) -> Int32? {
         let ask = "_webProcessIdentifier"
-        if view.responds(to: Selector((ask))), let pid = view.value(forKey: ask) as? Int32, pid > 0 { kill(pid, SIGKILL) }
+        guard view.responds(to: Selector((ask))), let pid = view.value(forKey: ask) as? Int32, pid > 0 else { return nil }
+        return pid
     }
 
     /// Another sheet (a file being picked) is on the window: a dialog comes after it.
@@ -567,6 +583,17 @@ final class PageWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)  // what plays in it stops
+        // One that's busy hears nothing of that, and would go on for as long as Chimera runs. It may be in the process
+        // of Chimera's own page, which is held up with it then: its window asks about that.
+        var answered = false
+        let view = view
+        view.evaluateJavaScript("1") { _, _ in answered = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                guard !answered else { return }
+                if PageHost.chimeras.flatMap(PageHost.process) == PageHost.process(view) { PageHost.look?() } else { PageHost.end(view) }
+            }
+        }
         PageWindow.open.removeAll { $0 === self }
     }
 }
