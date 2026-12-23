@@ -52,14 +52,15 @@
   // Where you are in something that scrolls stays put in Chrome when what's above it grows: a chat opened at its end
   // is still there once its pictures have come in. WebKit has no such thing, so this does it: it keeps in mind the
   // first thing that begins in view (`el`, `at` pixels down), and puts it back there when a part's size changes,
-  // before that's drawn. `box` scrolls the parts in `list`.
-  const holdPlace = (box, list) => {
-    let el = null, at = 0, left = 0, y = 0, cut = -1, due = 0;
+  // before that's drawn. `box` scrolls the parts in `list`. One that's opened at its end (`opens`: a chat) stays there
+  // till you do something: Chrome has pictures it showed before at once, WebKit only a moment after it's opened.
+  const holdPlace = (box, list, opens) => {
+    let el = null, at = 0, left = 0, y = 0, cut = -1, due = 0, end = false;
     const page = box === document.scrollingElement;
     const edge = () => (page ? 0 : box.getBoundingClientRect().top);
     const shown = (e) => e.isConnected && e.getClientRects().length > 0;
+    const atEnd = () => box.scrollTop > 0 && box.scrollHeight - box.scrollTop - box.clientHeight < 120; // what app.js calls the end
     const look = () => {
-      due = 0;
       const now = box.scrollTop;
       if (el && el.isConnected && !shown(el) && now > 0 && (now === cut || now + box.clientHeight >= box.scrollHeight - 1)) { cut = now; return; } // another section, too short to go down as far: your place in this one is kept till you scroll there
       [el, y, cut] = [null, now, -1];
@@ -78,9 +79,11 @@
       }
     };
     const sizes = new ResizeObserver(() => {
-      const now = box.scrollTop, was = cut < 0 ? y : cut;
-      if (now > was || (now < was && now + box.clientHeight < box.scrollHeight - 1)) el = null; // the page itself went there just now, as a chat follows the reply being written: that's your place
-      if (el && shown(el)) {
+      const now = box.scrollTop, was = cut < 0 ? y : cut, up = now < was && now + box.clientHeight < box.scrollHeight - 1;
+      if (now > was || up) el = null; // the page itself went there just now, as a chat follows the reply being written: that's your place
+      if (up) end = false;
+      if (end) box.scrollTop = box.scrollHeight;
+      else if (el && shown(el)) {
         const r = el.getBoundingClientRect(), by = r.top - edge() - at;
         if (Math.abs(by) >= 1 && Math.abs(r.left - left) < 1) box.scrollTop += by; // (not one that went to another column)
       } else if (cut > 0 && box.scrollTop === cut) box.scrollTop = cut = Math.min(y, box.scrollHeight - box.clientHeight); // it's longer now
@@ -93,11 +96,21 @@
         m.addedNodes.forEach(watch);
         m.removedNodes.forEach((n) => { if (n.nodeType === 1 && n.parentNode !== list) sizes.unobserve(n); });
       }
+      if (el && el.isConnected) return;
+      look(); // another chat: it may grow before it's drawn once
+      end = !!opens && atEnd();
     }).observe(list, { childList: true });
-    (page ? document : box).addEventListener("scroll", () => { due ||= requestAnimationFrame(look); }, { passive: true });
+    const scrolled = () => {
+      due = 0;
+      if (el && el.isConnected && box.scrollTop === y) return; // looked at already: what has grown since is put right first
+      look();
+      end = end && atEnd();
+    };
+    (page ? document : box).addEventListener("scroll", () => { due ||= requestAnimationFrame(scrolled); }, { passive: true });
+    if (opens) for (const k of ["wheel", "pointerdown", "keydown"]) addEventListener(k, () => { end = false; }, { capture: true, passive: true });
   };
   if (!CSS.supports("overflow-anchor", "auto")) document.addEventListener("DOMContentLoaded", () => {
     holdPlace(document.scrollingElement, document.querySelector("main"));
-    for (const s of ["#messages", "#chat-tree", ".rail-body"]) holdPlace(document.querySelector(s), document.querySelector(s));
+    for (const s of ["#messages", "#chat-tree", ".rail-body"]) holdPlace(document.querySelector(s), document.querySelector(s), s === "#messages");
   });
 })();
