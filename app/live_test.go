@@ -439,12 +439,23 @@ func TestTheWindowsHearWhichChatChanged(t *testing.T) {
 		}
 	}
 	other := saveChat(t, a.sessions, "site", "make a site")
-	ev := w.next("the change")
-	if ev.name != "rev" || json.Unmarshal([]byte(ev.data), &says) != nil {
-		t.Fatalf("came %s %s", ev.name, ev.data)
+	times, chats := 0, map[string]bool{} // on a busy computer the burst may take longer than a window waits, and come in a few pieces
+	for says.N[revChats] < first.N[revChats]+21 {
+		ev := w.next("the change")
+		was := says.N[revChats]
+		says = revSays{}
+		if times++; ev.name != "rev" || json.Unmarshal([]byte(ev.data), &says) != nil {
+			t.Fatalf("came %s %s", ev.name, ev.data)
+		}
+		if says.All || says.Boot != first.Boot || len(says.N) != 1 || says.N[revChats] <= max(was, first.N[revChats]) || len(says.Chats) == 0 {
+			t.Fatalf("came %+v after %+v", says, first)
+		}
+		for id := range says.Chats {
+			chats[id] = true
+		}
 	}
-	if says.All || says.Boot != first.Boot || len(says.N) != 1 || says.N[revChats] <= first.N[revChats] || len(says.Chats) != 2 || says.Chats[sess.ID] == 0 || says.Chats[other.ID] == 0 {
-		t.Errorf("came %+v after %+v", says, first)
+	if len(chats) != 2 || !chats[sess.ID] || !chats[other.ID] || times > 7 {
+		t.Errorf("%d times, of the chats %v", times, chats)
 	}
 	w.quiet("after it", 300*time.Millisecond)
 	if NewApp(t.TempDir(), 0, 0, "").revs.bootLockedForTest() == first.Boot {
