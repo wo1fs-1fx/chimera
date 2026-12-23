@@ -308,6 +308,10 @@ func TestMacPluginSandboxProfile(t *testing.T) {
 			t.Fatalf("an allow rule with no filter applies to every path: %s\n%s", l, p)
 		}
 	}
+	// a shell's folder is /bin, not all that's above it
+	if sh := macPluginSandboxProfile("/bin/sh", nil, []string{run}, nil, pluginNet{}); strings.Contains(sh, `(subpath "/")`) {
+		t.Fatalf("a program in /bin may read everything:\n%s", sh)
+	}
 	// nothing to allow: no unfiltered allow rule appears
 	none := macPluginSandboxProfile("/no/such/python", nil, nil, nil, pluginNet{})
 	for _, l := range strings.Split(none, "\n") {
