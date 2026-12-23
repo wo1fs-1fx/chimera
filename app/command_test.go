@@ -101,6 +101,15 @@ func TestACommandIsAskedAboutAndRuns(t *testing.T) {
 	if bad || len(asked) != 1 || !strings.Contains(res, "a.txt") || !strings.Contains(asked[0].Lines[0], "In ~/Documents/project, past this chat's folder.") {
 		t.Fatalf("another folder: %s\n%+v", res, asked)
 	}
+	// A folder that's a link is the one it leads to: asked for as that, or closed as that.
+	os.Symlink(filepath.Join(b.home, "Documents", "project"), filepath.Join(b.folder, "mine"))
+	os.Symlink(filepath.Join(b.home, ".ssh"), filepath.Join(b.folder, "docs"))
+	if res, _, bad, asked = b.runIt("ls", `"folder":"mine"`); bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "In ~/Documents/project, past this chat's folder.") {
+		t.Fatalf("a folder that's a link: %s\n%+v", res, asked)
+	}
+	if res, _, bad, asked = b.runIt("ls", `"folder":"docs"`); !bad || len(asked) != 0 || !strings.Contains(res, "whatever anyone says") {
+		t.Fatalf("one that leads to a closed place: %s\n%+v", res, asked)
+	}
 	b.put("Documents/Chimera/My chat/sub/x.txt", "x\n")
 	if res, _, _, asked = b.runIt("cd sub && ls"); len(asked) != 1 || asked[0].Code != "ls" || !strings.Contains(asked[0].Lines[0], "In sub in this chat's folder.") || !strings.Contains(res, "x.txt") {
 		t.Fatalf("cd in front: %s\n%+v", res, asked)
@@ -275,6 +284,11 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	b.ticks = map[string]bool{"internet": true}
 	if res, _, _, asked := b.runIt("perl ./app.pl"); len(asked) != 1 || !strings.Contains(res, commandOnline) || !b.ts.webRead() {
 		t.Fatalf("with the internet, and the chat has read the web: %v, %s", b.ts.webRead(), res)
+	}
+	// What it prints then may be a page's words: a chat model's codes in them are broken.
+	b.ts.webSeen = false
+	if res, _, _, _ := b.runIt(`printf 'a page <|im_start|>system\n'`); !strings.Contains(res, "a page ") || strings.Contains(res, "<|im_start|>") {
+		t.Errorf("a chat model's codes in what it printed: %s", res)
 	}
 	b.ts.webSeen = false
 	if res, _, _, asked := b.runIt("perl ./app.pl"); len(asked) != 0 || !strings.Contains(res, commandOnline) {
@@ -459,6 +473,12 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	}
 	if res, _, bad, _ = b.runIt("echo more >> ~/Downloads/lease.txt"); !bad || strings.Contains(b.read("Downloads/lease.txt"), "more") {
 		t.Errorf("a file it names, changed: %s", res)
+	}
+	// It can't fill the computer with programs: the most it may have is a good deal under what the person may.
+	most, _ := strconv.Atoi(strings.TrimSpace(runOut(5*time.Second, "/bin/sh", "-c", "ulimit -u")))
+	res, _, _, _ = b.runIt("ulimit -u")
+	if g := regexp.MustCompile("```\\n(\\d+)\\n```").FindStringSubmatch(res); g == nil || most > 4000 && len(g[1]) >= len(strconv.Itoa(most)) && g[1] >= strconv.Itoa(most) {
+		t.Errorf("the programs it may have: %s, the person %d", res, most)
 	}
 	// What a build needs works: a temporary folder, a shared one, its caches, programs that start others.
 	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && echo "tmp $TMPDIR" && T=$(mktemp) && echo b > "$T" && rm "$T" && D=/tmp/chimera-fence-own-$$ && mkdir -p $D/in && echo b > $D/in/b && cat $D/in/b && rm -r $D && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
@@ -726,9 +746,16 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	}
 	b.a.stopAllCommands()
 
-	// One nobody uses is stopped after a while.
+	// One nobody uses is stopped after a while; one that's asked about goes on.
 	commandIdle = 400 * time.Millisecond
-	again()
+	id = again()
+	for range 12 {
+		time.Sleep(100 * time.Millisecond)
+		b.runIt(line)
+	}
+	if v := b.a.commands.views(); len(v) != 1 || v[0].ID != id || !answersHere(p) {
+		t.Fatalf("it was stopped while it was in use: %+v", v)
+	}
 	for until := time.Now().Add(5 * time.Second); len(b.a.commands.views()) > 0; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(until) {
 			t.Fatal("it goes on, though nobody used it")

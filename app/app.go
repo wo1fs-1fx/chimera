@@ -245,7 +245,7 @@ func (a *App) Start() {
 // (or whose first sweep came up empty) comes back around and joins the winner
 // instead of giving up, so no device is ever left orphaned outside the pool.
 func (a *App) autoPool() {
-	if os.Getenv("CHIMERA_NO_AUTOPOOL") != "" { // scripted tests drive host/join themselves
+	if keepsToItself() { // scripted tests drive host/join themselves
 		return
 	}
 	if !atomic.CompareAndSwapInt32(&a.poolBusy, 0, 1) {

@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	pdfPrintTime = 2 * time.Minute
-	noChromePDF  = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
+	pdfPrintTime  = 2 * time.Minute
+	pageAwakeWait = 15 * time.Second // for a page's scripts to let anybody else have a turn
+	noChromePDF   = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
 )
 
 var (
@@ -148,6 +149,11 @@ func (r *pageRig) show(ctx context.Context, html, file, folder string) (*pageLog
 	} else {
 		tok = r.pa.previews.add(html, folder)
 	}
+	// It stays where it is, an alert is answered, and it opens nothing (keep).
+	r.play.Store(true)
+	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.print = () => {}; window.open = () => null;"})
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
 	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
 	r.cur.Store(log)
@@ -159,6 +165,11 @@ func (r *pageRig) show(ctx context.Context, html, file, folder string) (*pageLog
 	case <-time.After(pageLoadWait):
 	case <-ctx.Done():
 		return log, errors.New("the page never finished loading")
+	}
+	soon, cancel := context.WithTimeout(ctx, pageAwakeWait)
+	defer cancel()
+	if _, err := r.cc.call(soon, "Runtime.evaluate", map[string]any{"expression": "1", "returnByValue": true}); err != nil {
+		return log, errors.New("its scripts never come to an end, so there's nothing to see yet")
 	}
 	return log, nil
 }

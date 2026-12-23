@@ -6,6 +6,7 @@ package main
 // written, and an SVG drawn, by the hidden Chrome.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"slices"
@@ -303,7 +305,15 @@ func (c *converting) chromeDraws(i int, out, kind string, w int) error {
 	if err != nil {
 		return err
 	}
-	got, err := c.inChrome(convertTime, `<img id="p" crossorigin="anonymous" src="`+baseName(in)+`">`, fmt.Sprintf(`(async () => {
+	src := baseName(in)
+	if c.src[i].x.Format == "SVG" && c.src[i].size <= 20<<20 { // one with a page's words in it can only be drawn from here
+		b, err := os.ReadFile(in)
+		if err != nil {
+			return err
+		}
+		src = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(b)
+	}
+	got, err := c.inChrome(convertTime, `<img id="p" crossorigin="anonymous" src="`+src+`">`, fmt.Sprintf(`(async () => {
   const p = document.getElementById("p"), back = %t;
   await new Promise((ok, no) => { if (p.complete && p.naturalWidth) return ok(); p.onload = ok; p.onerror = () => no(new Error("unread")); if (p.complete) no(new Error("unread")); });
   let w = p.naturalWidth || 512, h = p.naturalHeight || 512; const want = %d;
@@ -561,8 +571,11 @@ func (c *converting) smallerGIF(out string) error {
 		return err
 	}
 	defer f.Close()
-	if w, h, n := c.src[0].x.Width, c.src[0].x.Height, c.src[0].x.Frames; w*h*n > 4*describePixMax {
+	if _, pixels := gifWeight(bufio.NewReader(f)); pixels > gifPixMax || int64(c.src[0].x.Width)*int64(c.src[0].x.Height) > describePixMax {
 		return errors.New("it's too big to work on here")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
 	g, err := gif.DecodeAll(f)
 	if err != nil {

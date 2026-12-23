@@ -2,11 +2,13 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/draw"
@@ -190,6 +192,51 @@ func TestPicturesAreConvertedWithNothingButGo(t *testing.T) {
 	b.put(chatHome+"/broken.png", b.read(chatHome + "/plain.png")[:60])
 	if res, _, bad, _ := b.convert(`{"path": "broken.png", "save_as": "broken.jpg"}`); !bad || !strings.Contains(res, "`broken.png` can't be read as a picture: it may be damaged") {
 		t.Fatalf("%s", res)
+	}
+}
+
+// A picture's header can claim a size no memory holds, and a small GIF can hold hundreds of big pictures.
+func TestSmallFilesWithHugePicturesAreRefused(t *testing.T) {
+	onlyGo(t)
+	b := newDeskBench(t)
+	chunk := func(kind string, d []byte) []byte {
+		out := binary.BigEndian.AppendUint32(nil, uint32(len(d)))
+		out = append(append(out, kind...), d...)
+		return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(out[4:]))
+	}
+	head := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 60_000), 60_000)
+	b.put(chatHome+"/huge.png", "\x89PNG\r\n\x1a\n"+string(chunk("IHDR", append(head, 8, 6, 0, 0, 0)))+string(chunk("IDAT", []byte("x")))+string(chunk("IEND", nil)))
+	var frames []*image.NRGBA
+	for range 3 {
+		frames = append(frames, block(50, 40, orange, blue))
+	}
+	var g bytes.Buffer
+	if err := writeGIF(&g, frames, 5); err != nil {
+		t.Fatal(err)
+	}
+	if n, pixels := gifWeight(bufio.NewReader(bytes.NewReader(g.Bytes()))); n != 3 || pixels != 3*50*40 {
+		t.Fatalf("%d pictures of %d pixels", n, pixels)
+	}
+	for i := range g.Len() { // cut anywhere, it's only counted as far as it goes
+		if n, _ := gifWeight(bufio.NewReader(bytes.NewReader(g.Bytes()[:i]))); n > 3 {
+			t.Fatalf("cut at %d it has %d", i, n)
+		}
+	}
+	wide := bytes.ReplaceAll(g.Bytes(), []byte{50, 0, 40, 0}, []byte{0, 200, 0, 200}) // each says it's 51,200 across
+	b.put(chatHome+"/huge.gif", string(wide))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for _, n := range []string{"huge.png", "huge.gif"} {
+		if res, _, bad, _ := b.convert(`{"path": "` + n + `", "save_as": "x.jpg"}`); !bad || !strings.Contains(res, "too big a picture to work on here") {
+			t.Errorf("%s: %s", n, res)
+		}
+	}
+	if x := readFacts(filepath.Join(b.folder, "huge.gif"), "huge.gif", int64(len(wide)), func(string) bool { return false }); x.Frames != 3 || x.Width != 51_200 {
+		t.Errorf("%+v", x)
+	}
+	runtime.ReadMemStats(&after)
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 200 {
+		t.Errorf("it took %d MB", mb)
 	}
 }
 
@@ -821,6 +868,24 @@ func macLine() []string {
 		return []string{"macOS may ask you as well, whether Chimera may open that folder."}
 	}
 	return nil
+}
+
+// A page that asks, prints, opens windows and goes elsewhere is printed as it stands.
+func TestAPageThatWontStayIsStillPrinted(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("needs a Chrome")
+	}
+	b := newDeskBench(t)
+	b.put(chatHome+"/busy.html", `<h1>Prices</h1><p>Track: 5</p><meta http-equiv="refresh" content="0;url=http://127.0.0.1:1/"><script>alert("hello"); print(); window.open("http://127.0.0.1:1/"); setTimeout(() => { location.href = "http://127.0.0.1:1/"; }, 50); document.body.append("still here");</script>`)
+	at := time.Now()
+	if d := b.made(`{"path": "busy.html", "save_as": "busy.pdf"}`, "busy.pdf"); !bytes.HasPrefix(d, []byte("%PDF-")) || time.Since(at) > 40*time.Second {
+		t.Fatalf("after %v", time.Since(at))
+	}
+	// An SVG with a page's words in it is drawn too.
+	b.put(chatHome+"/words.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><foreignObject width="200" height="100"><div xmlns="http://www.w3.org/1999/xhtml" style="height:100px;background:#e67828">x</div></foreignObject></svg>`)
+	if img := drawnFrom(t, b.made(`{"path": "words.svg", "save_as": "words.png"}`, "words.png")); !about(img, 150, 80, orange) {
+		t.Fatal("its words aren't in it")
+	}
 }
 
 func TestAPagePastTheFolderDoesntBringItsNeighbours(t *testing.T) {

@@ -214,6 +214,10 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 	if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "Offline") {
 		t.Errorf("Offline: %s", res)
 	}
+	b.a.updateConfig(func(c *Config) { c.WebOff = true })
+	if res, _, bad, asked := b.fetchIt(site.URL + "/files/report.pdf"); !bad || len(asked) != 0 || !strings.Contains(res, "the web is switched off in Settings") || len(site.asked()) != n {
+		t.Errorf("with the web switched off: %s", res)
+	}
 	_ = site2
 }
 

@@ -117,4 +117,4 @@ Set `CHIMERA_SYSINFO` to a JSON file with a `SysInfo` to pretend to be other har
 
 `./build.sh` makes the Mac app (its Swift window needs Apple's command line tools; signed ad hoc, or with `SIGN=<identity>`), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and the Linux program into `../dist`. Its head lists the settings: `OUT`, `ONLY`, `SIGN`, `OLLAMA=no`, and `UPDATE_KEY`, which also makes a signed update of the three. Built somewhere without `swiftc`, the Mac app opens in a browser window as it did before 1.3.0.
 
-Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for a network.
+Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for networks nearby and from being found by others.

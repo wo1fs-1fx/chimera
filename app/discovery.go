@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"time"
 )
@@ -69,9 +70,17 @@ func outranks(a, b hostStanding) bool {
 	return a.ID < b.ID
 }
 
+// keepsToItself says whether this copy neither looks for networks nearby nor answers who does: a test's copy
+// (CHIMERA_NO_AUTOPOOL). An open test host would otherwise find the real network on the same Wi-Fi, step down and
+// join it.
+func keepsToItself() bool { return os.Getenv("CHIMERA_NO_AUTOPOOL") != "" }
+
 // ---------- host side ----------
 
 func (h *Hub) startDiscovery() {
+	if keepsToItself() {
+		return
+	}
 	conn, err := net.ListenPacket("udp4", net.JoinHostPort("", strconv.Itoa(discoveryPort)))
 	if err != nil {
 		log.Printf("hub: discovery off (port %d: %v)", discoveryPort, err)
@@ -125,6 +134,9 @@ func (h *Hub) discoveryLoop(conn net.PacketConn) {
 // discoverNetworks broadcasts a probe and collects hosts that answer. ownHubID
 // (if hosting) is marked SameApp so the interface can skip it.
 func discoverNetworks(timeout time.Duration, ownHubID string) []DiscoveredNet {
+	if keepsToItself() {
+		return nil
+	}
 	conn, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
 		return nil
