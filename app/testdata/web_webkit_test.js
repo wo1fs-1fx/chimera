@@ -143,7 +143,8 @@ class Part {
   getBoundingClientRect() { let y = 0, n = this; while (n.parentNode) { for (const c of n.parentNode.children) { if (c === n) break; y += c.height; } n = n.parentNode; } const top = n.top - n.scrollTop + y; return { top, bottom: top + this.height, height: this.height, left: this.x }; }
 }
 class Box extends Part {
-  constructor(parts, clientHeight, top) { super("box", parts, { clientHeight, top }); this.at = 0; this.on = {}; }
+  constructor(parts, clientHeight, top) { super("box", parts, { clientHeight, top }); this.at = 0; this.on = {}; this.pages = []; }
+  getElementsByClassName(k) { return k === "preview" ? this.pages : []; }
   get scrollHeight() { return Math.max(this.height, this.clientHeight); }
   get scrollTop() { return (this.at = Math.max(0, Math.min(this.at, this.scrollHeight - this.clientHeight))); } // (a browser does this at the next layout)
   set scrollTop(v) { this.at = v; }
@@ -213,6 +214,21 @@ const chat = (over = {}) => {
   same([c.seen(c.box.children[1]) - was, c.box.scrollTop], [0, 840], "one that's put back further up keeps what you were reading, though it grew before it was drawn");
 }
 {
+  // A chat whose last reply holds a page: opened at its end, and the page opens by itself where its code was. It's seen
+  // from where it begins, as in Chrome, though a video further up finds its real height in the same frame.
+  for (const taller of [0, 160]) {
+    const c = chat(), video = new Part("a video", 320), code = new Part("its code", [new Part("line 1", 200), new Part("line 2", 200)]), shown = new Part("the page", 666, { hidden: true });
+    const block = new Part("the page's block", [new Part("its head", 34), code, shown]), parts = [new Part("a reply", [video]), new Part("a question", 60), new Part("the last reply", [new Part("its words", 40), block, new Part("its last line", 150)])];
+    c.box.children.forEach((n) => { n.parentNode = null; }); c.box.children = parts; parts.forEach((n) => { n.parentNode = c.box; });
+    c.box.scrollTop = 1e9; c.box.scrollTop; c.kids.f([{ addedNodes: parts, removedNodes: [] }]); c.box.on.scroll(); c.b.frames.splice(0).forEach((f) => f());
+    const was = c.seen(block), below = () => c.box.scrollHeight - c.box.clientHeight - c.box.scrollTop;
+    same(below(), 0, "a chat with a page in its last reply is opened at its end");
+    code.hidden = true; shown.hidden = false; c.box.pages.push(shown); video.h += taller; c.sizes.f();
+    same([c.seen(block), below()], [was, 266], "and the page is seen from where it begins, with a video above it " + taller + " px taller");
+    video.h += 90; c.sizes.f(); same([c.seen(block), below()], [was, 266], "what grows further up later moves nothing");
+  }
+}
+{
   // The page: sections one at a time. You're 700 px down one, look at a short one, and come back.
   const long = new Part("Library", [new Part("styles", 600), new Part("skills", 1400)]), short = new Part("Activity", [new Part("a line", 520)], { hidden: true });
   const page = new Box([long, short], 500, 0), none = new Box([], 10, 0), b = browser(AGENTS.window, "127.0.0.1", { boxes: { page, main: page, "#messages": none, "#chat-tree": none, ".rail-body": none } });
@@ -225,6 +241,10 @@ const chat = (over = {}) => {
   long.children.forEach((n) => { n.parentNode = null; });
   long.children = [new Part("styles, drawn again", 700), new Part("skills, drawn again", 1400)]; long.children.forEach((n) => { n.parentNode = long; });
   long.hidden = false; short.hidden = true; o.f(); same(page.scrollTop, 700, "and as far down it when it was drawn again meanwhile");
+  const other = new Part("Models", [new Part("a list", 900), new Part("another", 1500)], { hidden: true }); page.children.push(other); other.parentNode = page;
+  long.hidden = true; other.hidden = false; o.f(); page.scrollTop = 300; look();
+  long.hidden = false; other.hidden = true; o.f(); page.scrollTop = 700; look();
+  long.hidden = true; other.hidden = false; o.f(); same(page.scrollTop, 700, "a third one, as long: where you once were in it counts no more");
 }
 same(browser(AGENTS.window, "127.0.0.1", { anchors: true }).loaded.length, 0, "a WebKit that keeps your place by itself is left to it");
 
