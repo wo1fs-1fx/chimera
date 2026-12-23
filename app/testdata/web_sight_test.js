@@ -232,6 +232,8 @@ put(msgs.concat(Array.from({ length: 40 }, (_, i) => (i % 2 ? reply(`a${i}`) : u
 check(page.chatParts(true, true).pictures === 0, "past the newest 40 messages, they don't go");
 put([user("go"), reply("Done.", { rounds: [pickUpRound] })]);
 check(page.chatParts(true, true).thinking === Math.floor(pickUpRound.pick_up.length / 3) + 64, "a pick-up's line counts, not its cut thinking");
+put([user("go", { docs_line: "x".repeat(2998) })]);
+check(page.chatParts(false).mine === 1000 + 64, `the passages and pages a message went with count: ${page.chatParts(false).mine}`);
 put([]);
 check(Object.values(page.chatParts(true, true)).every((v) => typeof v === "number"), "only token counts in the parts");
 // The grid: a row for the pictures only when there are some.
@@ -277,6 +279,10 @@ check(doms["#rail-model"]._html.includes("This chat's pictures go to it as a lin
 chat.sess = begun({ note_for: "ds" });
 page.railModel(blindQw, false);
 check(!doms["#rail-model"]._html.includes("go to it as a line"), "Model: not for a chat begun elsewhere");
+page.railModel({ ...blindQw, lend: true }, false);
+check(doms["#rail-model"]._html.includes(`Your network sees it as ${blindQw.id}, and other computers' chats can start it.`), "Model: a shared engine is said to be shared");
+page.railModel({ ...blindQw, lend: false }, false);
+check(doms["#rail-model"]._html.includes("Only your own chats on this computer use it."), "Model: and one that isn't, not");
 // A model in Ollama with its tools on: they're the ones its next message goes with, whatever another engine or an
 // older chat began with, and there's nothing to update. Its own start counts, as an engine's does.
 local = { id: "ollama:tiny:4b", ollama: true, name: "tiny:4b", tools: true, tool_set: 13, tool_names: ["list_files", "read_file", "run_script"] };
@@ -483,6 +489,18 @@ const sizes = () => chat.files.map((x) => `${x.width}×${x.height}`).join(" ");
   await page.addFiles([draft("upright.jpg", longHead(400, 300, 6), "image/jpeg"), draft("pixels-first.jpg", pixelsFirst, "image/jpeg")]);
   check(sizes() === "300×400 undefined×undefined", `held upright, its size past 64 KB, and one whose pixels come before its size (Go finds none): ${sizes()}`);
   chat.files = [];
+  // Pasted screenshots are all image.png, and two folders may each have a logo.png: each is its own.
+  const shots = [100, 200, 300].map((w, i) => ({ path: "image.png", file: new File([pngHead(w, 80)], "image.png", { type: "image/png", lastModified: i + 1 }) })), paths = () => chat.files.map((x) => x.path).join(" ");
+  for (const x of shots) await page.addFiles([x]);
+  await page.addFiles([shots[1]]);
+  check(paths() === "image.png image-2.png image-3.png", `files of one name, and one of them twice: ${paths()}`);
+  chat.files = [];
+  const at = app.indexOf('$("#prompt").addEventListener("paste"'), paste = app.slice(at, app.indexOf("\n});\n", at) + 4), took = [];
+  let eng = null, onPaste = null;
+  new Function("$", "attachEngine", "takeFiles", paste)(() => ({ addEventListener: (_, f) => { onPaste = f; } }), () => eng, (l) => took.push(l.map((x) => x.path)));
+  const given = ["one.png", "two.png", "words.txt"].map((name) => ({ name, type: name.endsWith("png") ? "image/png" : "text/plain" }));
+  onPaste({ clipboardData: { files: given }, preventDefault() {} }); eng = {}; onPaste({ clipboardData: { files: given }, preventDefault() {} });
+  check(JSON.stringify(took) === '[["one.png","two.png"],["one.png","two.png","words.txt"]]', `pasted: every picture for any model, everything for an engine: ${JSON.stringify(took)}`);
   console.log(`${checks - fails} of ${checks} checks passed`);
   process.exit(fails ? 1 : 0);
 })().catch((err) => { console.log("FAIL:", (err && err.stack) || err); process.exit(1); });

@@ -226,8 +226,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				}
 			}
 		})
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			writeErr(w, 404, "no such chat")
+			return
+		} else if err != nil { // it's there, but couldn't be written: a full disk
+			writeErr(w, 500, "Couldn't save that: "+err.Error())
 			return
 		}
 		writeJSON(w, 200, summaryOf(sess))

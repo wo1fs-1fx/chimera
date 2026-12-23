@@ -1539,7 +1539,7 @@ function filesHTML(m) {
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
+    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {
@@ -1856,8 +1856,10 @@ function addFiles(list) {
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
   const added = [];
   for (const x of list) {
-    if (chat.files.some((y) => y.path === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
-    const f = { file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
+    if (chat.files.some((y) => (y.as || y.path) === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
+    let path = x.path; // another file of a name that's there (pasted screenshots are all image.png) gets its own, as it would in the chat's folder
+    for (let n = 2; chat.files.some((y) => y.path === path); n++) path = x.path.replace(/(\.[^./]*)?$/, `-${n}$1`);
+    const f = { file: x.file, path, as: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
     chat.files.push(f);
     added.push(f);
   }
@@ -2510,6 +2512,13 @@ function picOpts(m, live, chat) {
   for (const p of m.pictures || []) byKey.set(picKey(p.desc), p);
   return { byKey, live: !!live, any: !!m.pictures, chat };
 }
+// While a picture comes in it has the room it will take, its line included: at most wide by tall (app.css). Without
+// it a chat opened at its end stood far above it once its pictures were there.
+function picRoom(w, h, wide, tall) {
+  if (!(w > 0 && h > 0)) return "";
+  const k = Math.min(1, (wide - 2) / w, (tall - 2) / h), px = (n) => +(n * k + 2).toFixed(2);
+  return ` data-room style="width:${px(w)}px;height:auto;aspect-ratio:${px(w)}/${px(h)}"`;
+}
 function mdPicture(altEsc, link) {
   const desc = unesc(altEsc).replace(/\s+/g, " ").trim();
   const p = mdPics.byKey.get(picKey(desc));
@@ -2520,7 +2529,7 @@ function mdPicture(altEsc, link) {
     const host = p.page ? hostOf(p.page) : "";
     const from = host ? `<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer" title="${esc(p.title || host)}">${esc(host)}</a>` : "";
     const tip = `${desc}${p.title && p.title !== desc ? ` (${p.title})` : ""}${host ? `, from ${host}` : ""}`;
-    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
+    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"${picRoom(p.w, p.h, ...(role === "row" ? [260, 360] : [112, 168]))}></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
   }
   if (!p ? mdPics.live : p.state === "finding") return { state: "finding", words, html: (role) => `<span class="pic finding ${role}" title="Finding a picture of ${esc(desc)}…"><span class="pic-box"><i class="px picture"></i>Finding a picture…</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
   const why = p && p.why ? `: ${p.why}` : "";
@@ -4609,8 +4618,9 @@ const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ na
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
 // What a message calls, in order, once each: the same reading as commandSpans in Go.
+const outsideCode = (text) => String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
 function callsIn(text) {
-  const plain = String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+  const plain = outsideCode(text);
   const known = new Map(commandList().map((c) => [c.name, c])), out = [];
   for (const m of plain.matchAll(/(?:^|\s)\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
     const name = m[1].replace(/\.+$/, ""), end = m.index + m[0].length - (m[1].length - name.length);
@@ -4752,9 +4762,10 @@ function composeCalls() {
   }
   if (!chat.busy) sendFace(false);
 }
+// Takes /name out of the draft where it's a call, with the space after it: the rest, code in it too, stays as typed.
 function removeCall(name) {
-  const ta = $("#prompt"), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])`, "gi");
-  ta.value = ta.value.replace(re, "$1").replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "");
+  const ta = $("#prompt"), plain = outsideCode(ta.value), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])[ \\t]*`, "gi");
+  ta.value = ta.value.replace(re, (m, before, at) => (plain[at + before.length] === "/" ? before : m));
   autosize();
   composeCalls();
   ta.focus();
@@ -4764,8 +4775,9 @@ function useCommand(name) {
   if (skillDlg) closeSkillDialog();
   setView("chat");
   newChat();
-  const ta = $("#prompt");
-  ta.value = `/${name} `;
+  const ta = $("#prompt"), style = (commandList().find((c) => c.name === name) || {}).style;
+  for (const c of draftCalls()) if (c.style === style) removeCall(c.name); // in place of the look picked before
+  ta.value = `/${name} ${ta.value.replace(/^\s+/, "")}`; // what was typed already stays
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   autosize();
@@ -4929,8 +4941,9 @@ function startRename(id) {
     done = true;
     const title = input.value.trim();
     if (save && title && title !== s.title) {
-      try { await api("PATCH", `/api/sessions/${id}`, { title }); } catch (e) { toast(e.message, true); }
+      try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
+    input.replaceWith(open); // the list isn't drawn again when nothing in it changed
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -5014,8 +5027,8 @@ function groupMenu(anchor, gid) {
       try { await api("PATCH", `/api/chat-groups/${gid}`, { name }); } catch (e) { toast(e.message, true); }
       loadSessions();
     }),
-    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(loadSessions), { disabled: chat.groups.indexOf(g) === 0 }),
-    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(loadSessions), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
+    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === 0 }),
+    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
     { sep: true },
     mi("Delete the group, keep its chats", async () => {
       try { await api("DELETE", `/api/chat-groups/${gid}`); } catch (e) { toast(e.message, true); }
@@ -5158,7 +5171,7 @@ function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
   else if (eng) {
-    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note.replace(/\.$/, ""))}` : ""}. ${eng.lend ? "Your network may use it too." : "Only your chats here use it; it isn't lent."}</span>`;
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
     if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;
@@ -5400,9 +5413,13 @@ async function loadNotesFile(force) {
   railSoon();
 }
 // Edit the folder's notes file in a box, and save it whole.
-function editNotesFile() {
-  const s = railSess(), v = notesFile.view;
-  if (!s || !s.folder || !v || v.error) return;
+async function editNotesFile() {
+  const s = railSess();
+  if (!s || !s.folder) return;
+  const read = () => api("GET", `/api/sessions/${s.id}/notes-file`);
+  let v; // as it is on the disk now: an editor may have changed it since Session read it
+  try { v = await read(); } catch (e) { toast(e.message, true); return; }
+  if (chat.current !== s.id) return;
   const box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
@@ -5424,6 +5441,8 @@ function editNotesFile() {
   $('[data-nf="cancel"]', box).addEventListener("click", close);
   $('[data-nf="save"]', box).addEventListener("click", async () => {
     try {
+      const now = await read();
+      if (now.text !== v.text && !confirm(`${now.name} was changed since you opened it here. Save yours over it?`)) return;
       notesFile.view = await api("PUT", `/api/sessions/${s.id}/notes-file`, { text: ta.value });
       notesFile.for = `${s.id}|${s.folder}`;
       close();
@@ -7273,7 +7292,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
@@ -8356,8 +8375,14 @@ function fillStyleControls(el, id) {
   el.classList.toggle("graded", !!g.stars);
 }
 
-async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+// One change after the other, each from the grade the one before left: a star clicked right after its note was typed keeps the note.
+let styleSaving = Promise.resolve();
+function saveStyleGrade(id, change) {
+  const round = styles.round, save = () => saveStyleChange(round, id, change);
+  return (styleSaving = styleSaving.then(save, save));
+}
+async function saveStyleChange(round, id, change) {
+  const key = `${round}/${id}`, was = styles.grades[key] || {}, g = { ...was, ...change(was) };
   try {
     const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
     if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
@@ -8483,17 +8508,16 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-style-star], [data-style-part], [data-style-open], [data-stdlg]");
   if (!t) return;
   const holder = t.closest("[data-style]"), id = holder ? holder.dataset.style : "";
-  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, { stars: styleGrade(id).stars === n ? 0 : n }); }
+  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, (g) => ({ stars: g.stars === n ? 0 : n })); }
   else if (t.dataset.stylePart) {
-    const p = t.dataset.stylePart, parts = { ...(styleGrade(id).parts || {}) }, v = parts[p] || 0;
-    parts[p] = v === 0 ? 1 : v === 1 ? -1 : 0;
-    saveStyleGrade(id, { parts });
+    const p = t.dataset.stylePart;
+    saveStyleGrade(id, (g) => { const v = (g.parts || {})[p] || 0; return { parts: { ...g.parts, [p]: v === 0 ? 1 : v === 1 ? -1 : 0 } }; });
   } else if (t.dataset.styleOpen) openStyle(t.dataset.styleOpen);
   else if (t.dataset.stdlg) styleDlgAction(t.dataset.stdlg);
 });
 document.addEventListener("change", (e) => {
   const n = e.target.closest("[data-style-note]");
-  if (n) saveStyleGrade(n.dataset.styleNote, { note: n.value });
+  if (n) { const note = n.value; saveStyleGrade(n.dataset.styleNote, () => ({ note })); }
 });
 $("#style-round").addEventListener("change", (e) => {
   styles.round = e.target.value;
@@ -8603,10 +8627,9 @@ function newDocsDialog() {
       const p = $("#dn-path", box).value.trim();
       if (p && !sources.includes(p)) { sources.push(p); $("#dn-path", box).value = ""; draw(); }
     } else if (what === "make") {
-      const typed = $("#dn-path", box).value.trim();
-      if (typed && !sources.includes(typed)) sources.push(typed);
-      if (!sources.length) { fail("Pick a folder or type a path first."); return; }
-      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources }); close(); loadDocs(); } catch (err) { fail(err.message); }
+      const typed = $("#dn-path", box).value.trim(), all = typed && !sources.includes(typed) ? [...sources, typed] : sources; // a typed one stays in its box, to be put right
+      if (!all.length) { fail("Pick a folder or type a path first."); return; }
+      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources: all }); close(); loadDocs(); } catch (err) { fail(err.message); }
     }
   });
   $("#dn-name", box).focus();
@@ -9996,6 +10019,8 @@ $("#chat-search").addEventListener("input", (e) => {
   searchTimer = setTimeout(runSearch, 180);
 });
 $("#chat-search").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; chat.q = ""; runSearch(); } });
+// A picture that's there, or can't be, is as big as it is: the room kept for it (picRoom) goes.
+for (const came of ["load", "error"]) document.addEventListener(came, (e) => { if (e.target.matches && e.target.matches("img[data-room]")) { e.target.removeAttribute("style"); delete e.target.dataset.room; } }, true);
 $("#to-bottom").addEventListener("click", () => { const b = $("#messages"); b.scrollTop = b.scrollHeight; $("#to-bottom").hidden = true; });
 $("#messages").addEventListener("scroll", () => {
   const b = $("#messages");
@@ -10196,7 +10221,7 @@ $("#prompt").addEventListener("paste", (e) => {
   const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
   e.preventDefault();
-  takeFiles((attachEngine() ? fs : fs.slice(0, 1)).map((f) => ({ file: f, path: f.name || "pasted" })));
+  takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });
 $("#composer").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
 $("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));
