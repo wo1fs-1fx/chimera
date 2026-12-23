@@ -84,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "ready":
             closeWaiting()
             stopWatching()
+            asked = 0  // a program that was started again has no question open
+            NSApp.dockTile.badgeLabel = nil
             port = said.port ?? 7470
             main.load(port: port)
             if said.hidden == true {

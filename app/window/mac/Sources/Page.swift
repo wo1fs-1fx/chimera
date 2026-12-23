@@ -130,6 +130,14 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         if window?.contentView === webView.superview, !(window?.windowController is MainWindow) { window?.close() }
     }
 
+    // MARK: What a page may use
+
+    /// Nothing in Chimera uses the camera or the microphone, so a page in a chat that asks for them is told no.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+
     // MARK: Files to pick
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
