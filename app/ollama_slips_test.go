@@ -350,6 +350,19 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 	if m[len(m)-1]["role"] != "user" || !strings.HasPrefix(last, cantMark) || !strings.Contains(last, "(or web_search, for something on the web)") || strings.Contains(mustJSON(m), "I don't have access") {
 		t.Errorf("how it was told: %s", mustJSON(m[len(m)-2:]))
 	}
+	// What was asked for, or what it says it can't get at, names another call than a search.
+	for _, c := range []struct{ asked, said, want string }{
+		{"What did I just copy?", "I can't see that.", `Now call computer with do "paste".`},
+		{"Read me the thing from a minute ago", "I don't have access to your clipboard.", `Now call computer with do "paste".`},
+		{"Rename letter.txt to b.txt", "I'm unable to access files.", "Now call organize_files."},
+		{"What's in my downloads?", "I cannot access your downloads.", `Now call list_files with path "~/Downloads".`},
+		{"When does my lease end?", "I don't have access to your documents.", "call search_files with one word of what they asked"},
+	} {
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, c.asked, deskShortNames...)
+		if got := l.cantLine(c.said, deskShortNames); !l.saidItCant(c.said) || !strings.HasPrefix(got, cantMark) || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %s", c.asked, got)
+		}
+	}
 	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
 	o.next(toolsSay("I can't look up the weather."), toolsSay("I can't look up the weather, since this chat is off the web."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
@@ -388,6 +401,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		"I added the numbers in the file: 207.35 in all.":                                           "",
 		"The file was created on 3 May 2026.":                                                       "",
 		"The document was written by Sam.":                                                          "",
+		"The file `recipe.txt` has been successfully deleted by replacing its content.":             "deleted",
 		"`plan.txt` was last changed in May, and the file has been edited since then.":              "",
 		"Should I say the file has been renamed?":                                                   "",
 		"Your lease ends on 30 June 2027. I can rename the file if you like.":                       "",
@@ -450,6 +464,13 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		}
 	}
 
+	// Once the person said no, it isn't sent to ask again.
+	l = newOllamaLoop(spec, "Rename ~/a.txt to b.txt", deskShortNames...)
+	l.did(ToolCall{Name: "organize_files", Args: json.RawMessage(`{}`), Error: true, Result: errSaidNo.Error(), Shown: "Didn't change 1 thing: you said no"})
+	if got := l.claimLine(l.claimsMore("The file has been renamed."), deskShortNames); !strings.HasPrefix(got, claimMark+": the person said no") || strings.Contains(got, "organize_files") {
+		t.Errorf("after a no: %s", got)
+	}
+
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"list.md": "- [ ] milk\n", "letter.txt": "Dear Mr Lane,\n"})
@@ -485,6 +506,69 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		t.Errorf("one that did: %s", mustJSON(reply))
 	}
 	_ = sess
+}
+
+// Asked for something to be done on this computer, a reply that answers without a call, or says it's done when it isn't,
+// is asked to do it. One that asks the person something isn't.
+func TestAReplyThatAnswersBeforeDoingIt(t *testing.T) {
+	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}
+	loop := func(asked string) *ollamaLoop { return newOllamaLoop(spec, asked, deskShortNames...) }
+	for _, c := range []struct {
+		asked, words string
+		soon         bool
+		claims       string // once a call went wrong
+	}{
+		{"Remind me to call Sam at 17:30", "I will remind you to call Sam at 17:30. This reminder has been set successfully.", true, claimedDone},
+		{"Remind me to call Sam at 17:30", "At what time on which day?", false, ""},
+		{"Remind me to call Sam at 17:30", "I couldn't set the reminder: it needs a time.", true, ""},
+		{"Open the calculator", "The calculator is open now.", true, claimedDone},
+		{"How much space is left on this computer?", "You have 120 GB free of 500 GB.", true, ""},
+		{"Run the tests in my project", "All tests passed.", true, claimedDone},
+		{"Zip up my photos", "I've zipped the photos into photos.zip.", true, claimedDone},
+		{"What did I just copy?", "You copied a recipe for soup.", true, ""},
+		{"What's on my desktop?", "There are three files. They were created in May.", true, ""},
+		{"Hi", "The calculator is open now.", false, ""},
+		{"Write a poem about my desktop computer", "It was set on oak.", false, ""},
+	} {
+		l := loop(c.asked)
+		if got := l.tooSoon(c.words); got != c.soon {
+			t.Errorf("%s: %q too soon: %v", c.asked, c.words, got)
+		}
+		l.did(ToolCall{Name: "computer", Args: json.RawMessage(`{"do": "remind"}`), Error: true})
+		if got := l.claimsMore(c.words); got != c.claims || l.tooSoon(c.words) {
+			t.Errorf("%s: %q claims %q", c.asked, c.words, got)
+		}
+		l.did(ToolCall{Name: "computer", Args: json.RawMessage(`{"do": "remind", "what": "x"}`)})
+		if got := l.claimsMore(c.words); got != "" {
+			t.Errorf("done, and still: %q", got)
+		}
+	}
+	if (*ollamaLoop)(nil).tooSoon("The calculator is open now.") {
+		t.Error("an engine was asked")
+	}
+
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"letter.txt": "Dear Mr Lane,\n"})
+	ask := chatReq{Message: "Rename letter.txt to b.txt", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
+	o.next(toolsSay("Sure, it's called b.txt from now on."), callsTool("organize_files", `{"changes": [{"do": "rename", "path": "letter.txt", "to": "b.txt"}]}`), toolsSay("It's b.txt now."))
+	_, reply := send(ask)
+	reqs, _, left := o.got()
+	if _, err := os.Stat(filepath.Join(folder, "b.txt")); err != nil || left != 0 || reply.Content != "It's b.txt now." || reply.Note != "" || len(reply.Rounds) != 2 {
+		t.Fatalf("%d left, %v: %s", left, err, mustJSON(reply))
+	}
+	m := msgsOf(reqs[1])
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != undoneMark+": you haven't called what does it. Now call organize_files, and answer from what it gives."+yesFirst+"]" || strings.Contains(mustJSON(m), "from now on") {
+		t.Errorf("how it was asked: %s", mustJSON(m[len(m)-2:]))
+	}
+	// It says so and does nothing, twice: the person is told.
+	ask.Message = "Open the calculator"
+	o.next(toolsSay("The calculator is open now."), toolsSay("The calculator is open now."), toolsSay("The calculator is open now."), toolsSay("not asked for"))
+	_, reply = send(ask)
+	if _, _, left = o.got(); left != 1 || reply.Note != "That wasn't done in this reply, whatever tiny:4b says of it." || len(reply.Rounds) != 2 {
+		t.Errorf("%d left: %s", left, mustJSON(reply))
+	}
+	_ = a
 }
 
 // What small models leave out is put right where it's safe to: a line added to a file starts on its own line, and a

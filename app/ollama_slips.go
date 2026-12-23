@@ -39,11 +39,13 @@ type ollamaLoop struct {
 	why     string // for the person: why it was
 	cutAt   int    // how many rounds there were when what's sent was last cut
 	asked   string // the person's newest message
+	does    string // the call that does what it asks for, when it plainly asks for something to be done (callAskedFor)
 	made    int    // calls that went well and changed something, a script's runs aside
 	ran     int    // scripts that ran to their end: they work on a copy
 	saw     int    // calls that went well and showed it something
 	file    string // the file it read last
 	claimed bool   // it was asked to do what it said it did
+	refused bool   // the person said no to something it asked for
 	unread  int    // calls Ollama couldn't read that it was asked for again
 }
 
@@ -54,11 +56,12 @@ type pastCall struct {
 	said   string // what was wrong with it
 }
 
-func newOllamaLoop(spec EngineSpec, asked string) *ollamaLoop {
+func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	if spec.Ollama == nil {
 		return nil
 	}
-	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked}
+	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked,
+		does: callAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) })}
 }
 
 // ---------- the same call again ----------
@@ -73,10 +76,9 @@ func callKey(c engineCall) string {
 }
 
 // repeatsFine is how many times a call may be made with the same arguments and nothing changed meanwhile: what the
-// screen, the clipboard or a running program says changes by itself.
-func repeatsFine(tool string) int {
-	switch tool {
-	case "computer", "run_command":
+// screen, the clipboard or a running program says changes by itself. A reminder or a message is made once.
+func repeatsFine(tool string, args json.RawMessage) int {
+	if tool == "run_command" || tool == "computer" && !changesThings(tool, args) {
 		return 3
 	}
 	return 1
@@ -88,7 +90,7 @@ func (l *ollamaLoop) again(c engineCall) (ToolCall, bool) {
 		return ToolCall{}, false
 	}
 	p, was := l.past[callKey(c)]
-	if !was || p.at != l.changes || p.times < repeatsFine(c.name) {
+	if !was || p.at != l.changes || p.times < repeatsFine(c.name, c.args) {
 		return ToolCall{}, false
 	}
 	p.times++
@@ -109,6 +111,7 @@ func (l *ollamaLoop) did(c ToolCall) {
 		return
 	}
 	l.fresh = l.fresh || !strings.HasPrefix(c.Shown, notATool) && !strings.HasPrefix(c.Shown, "Not run:")
+	l.refused = l.refused || c.Error && strings.Contains(c.Shown, "you said no")
 	k := callKey(engineCall{name: c.Name, args: c.Args})
 	p := l.past[k]
 	if p.at != l.changes {
@@ -116,7 +119,7 @@ func (l *ollamaLoop) did(c ToolCall) {
 	}
 	if !c.Error {
 		l.good = true
-		if changesThings(c.Name) {
+		if changesThings(c.Name, c.Args) {
 			l.changes++ // what it read before may read otherwise now
 			if c.Name == "run_script" {
 				l.ran++
@@ -136,11 +139,21 @@ func (l *ollamaLoop) did(c ToolCall) {
 // notATool begins the page's line for a call to a tool that isn't there, or isn't in the chat (toolSet.runOne).
 const notATool = "Asked for a tool "
 
-// changesThings says whether a call that went well may have changed what another one gives.
-func changesThings(tool string) bool {
+// changesThings says whether a call that went well may have changed something, or what another one gives.
+func changesThings(tool string, args json.RawMessage) bool {
 	switch tool {
 	case "list_files", "read_file", "search_files", "look_at", "check_page", "check_site", "web_search", "read_url", "read_skill":
 		return false
+	case "computer":
+		var a struct{ Do string }
+		if json.Unmarshal(args, &a) != nil {
+			return true
+		}
+		do := strings.ToLower(strings.TrimSpace(a.Do))
+		if also := deskAlso[do]; also != "" {
+			do = also
+		}
+		return !slices.Contains([]string{"running", "paste", "screenshot", "info"}, do)
 	}
 	return true
 }
@@ -215,7 +228,11 @@ func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 			out = append(out, cutNote(!words, most, written))
 		}
 	}
-	if l.claimsMore(part.content) != "" {
+	switch l.claimsMore(part.content) {
+	case "":
+	case claimedDone:
+		out = append(out, "That wasn't done in this reply, whatever "+l.name+" says of it.")
+	default:
 		out = append(out, "Nothing on this computer was changed in this reply, whatever "+l.name+" says of it.")
 	}
 	return out
@@ -287,9 +304,30 @@ func (l *ollamaLoop) saidItCant(words string) bool {
 	return cantSay.MatchString(words[:min(len(words), 400)])
 }
 
-// cantLine has it look. It names the call to make: told only what its tools could reach, Qwen3 4B still didn't look in
-// 17 of 18 tries, and told this it did in all 18.
-func cantLine(names []string) string {
+// cantOf is what a model says it can't get at, and the call that gets it there.
+var cantOf = []struct {
+	re         *regexp.Regexp
+	tool, call string
+}{
+	{regexp.MustCompile(`(?i)\bclipboard\b`), "computer", `computer with do "paste"`},
+	{regexp.MustCompile(`(?i)\b(?:your|the) screen\b`), "computer", `computer with do "screenshot"`},
+	{regexp.MustCompile(`(?i)\breminders?\b`), "computer", `computer with do "remind"`},
+	{regexp.MustCompile(`(?i)\b(?:open|launch|start)(?:ing)? (?:[\w-]+ ){0,2}(?:apps?|applications?|programs?)\b`), "computer", `computer with do "open"`},
+}
+
+// cantLine has it look, or do what was asked for. words are what it said, names the chat's tools. It names the call to
+// make: told only what its tools could reach, Qwen3 4B still didn't look in 17 of 18 tries, and told this it did in all
+// 18.
+func (l *ollamaLoop) cantLine(words string, names []string) string {
+	call := l.does
+	for _, c := range cantOf {
+		if call == "" && c.re.MatchString(words[:min(len(words), 400)]) && slices.Contains(names, c.tool) {
+			call = c.call
+		}
+	}
+	if call != "" {
+		return cantMark + ", and do it: it's the person's own computer, and they want you to. Now call " + call + "." + yesFirst + "]"
+	}
 	web := ""
 	if slices.Contains(names, "web_search") {
 		web = " (or web_search, for something on the web)"
@@ -307,7 +345,8 @@ var (
 	claimSays  = regexp.MustCompile(`(?i)\b(?:(I(?:['’]ve| have)?(?: just| now| also)?)|(?:has|have) been|was|were|is now|are now)\s+(?:now\s+)?(?:successfully\s+)?(renamed|moved|deleted|removed|saved|created|updated|written|wrote|copied|edited|changed|added|replaced|corrected|made)\b`)
 	claimOf    = regexp.MustCompile("(?i)\\b(?:files?|folders?|documents?)\\b|[\\w-]\\.(?:txt|md|csv|json|html?|py|js|docx?|xlsx?|pptx?|pdf|png|jpe?g)\\b")
 	claimStops = regexp.MustCompile(`(?i)\b(?:of|from|about|for|with|showing|listing|based|using|that|which|where)\b`)
-	claimNot   = regexp.MustCompile(`(?i)^\s+(?:up\b|by\b|since\b|before\b|last\b|earlier\b|yesterday\b|(?:on|in|at)\s+(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun))|(?:all\s+)?(?:(?:the|these|those|your)\s+)?(?:numbers|amounts|values|rows|figures|prices|costs|totals|entries)\b)`)
+	claimBy    = regexp.MustCompile(`(?i)^\s+by\s+([\p{L}'’-]+)`) // "by Sam" is who it was, "by replacing its words" is how it says it did it
+	claimNot   = regexp.MustCompile(`(?i)^\s+(?:up\b|since\b|before\b|last\b|earlier\b|yesterday\b|(?:on|in|at)\s+(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun))|(?:all\s+)?(?:(?:the|these|those|your)\s+)?(?:numbers|amounts|values|rows|figures|prices|costs|totals|entries)\b)`)
 	claimLines = regexp.MustCompile(`[.!:]\s+|\n+`)
 
 	// Asked to change something, and having looked at the person's files, a reply is held to looser words: "I found
@@ -318,15 +357,26 @@ var (
 	claimMay   = regexp.MustCompile(`(?i)\b(?:not|never|nothing|unable|would|could|should|can|cannot|will|if|once|before|unless)\b|n['’]t\b|['’]ll\b`)
 )
 
-// claimsMore is what a reply's words say was done ("renamed", "updated") when no tool changed anything in it: small
-// models say "The file has been renamed" when they have no way to rename it, or tell of an edit they never made. ""
-// when they say no such thing, or there's code in a reply to something else than a change to the person's files: it
-// tells of that then. A script's run counts for a change, but it works on a copy of the folder: it can't have moved or
-// taken anything away.
+// claimsMore is what a reply's words say was done ("renamed", "updated", or claimedDone for what was asked for) when no
+// tool changed anything in it: small models say "The file has been renamed" when they have no way to rename it, or tell
+// of an edit they never made. "" when they say no such thing.
 func (l *ollamaLoop) claimsMore(words string) string {
 	if l == nil || l.made > 0 {
 		return ""
 	}
+	if verb := l.saysChanged(words); verb != "" {
+		return verb
+	}
+	if l.saysDone(words) {
+		return claimedDone
+	}
+	return ""
+}
+
+// saysChanged is what the words say of a file: nothing when there's code in a reply to something else than a change to
+// the person's files, since it tells of that then. A script's run counts for a change, but it works on a copy of the
+// folder: it can't have moved or taken anything away.
+func (l *ollamaLoop) saysChanged(words string) string {
 	asked := l.saw > 0 && claimAsked.MatchString(l.asked)
 	if strings.Contains(words, "```") {
 		if !asked {
@@ -344,7 +394,7 @@ func (l *ollamaLoop) claimsMore(words string) string {
 		s = s[strings.LastIndex(s, "?")+1:] // what it asks isn't what it says
 		for _, m := range claimSays.FindAllStringSubmatchIndex(s, -1) {
 			verb, after := done(s[m[4]:m[5]]), s[m[1]:]
-			if verb == "" || claimNot.MatchString(after) {
+			if by := claimBy.FindStringSubmatch(after); verb == "" || claimNot.MatchString(after) || by != nil && !strings.HasSuffix(by[1], "ing") {
 				continue
 			}
 			if at := claimStops.FindStringIndex(after); at != nil {
@@ -363,6 +413,49 @@ func (l *ollamaLoop) claimsMore(words string) string {
 	return ""
 }
 
+// ---------- a reply that answers before anything was done ----------
+
+const (
+	// undoneMark begins the line that has a model do what was asked for. The page knows it by its start.
+	undoneMark = "[Chimera: that isn't done yet"
+	yesFirst   = " When it needs the person's yes, Chimera asks them for it."
+	// claimedDone is claimsMore's word for a reply that says it did what was asked for, which nothing in it did.
+	claimedDone = "done"
+)
+
+// saidDone is a reply saying so, once it was plainly asked for something to be done (does): "The reminder is set",
+// "I've opened the calculator", "All tests passed".
+var (
+	saidDone = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?(?: just| now| also| successfully)*|(?:has|have) been|was|were|is|are)\s+(?:(?:now|successfully|all|already)\s+)*(?:opened|launched|started|open|running|set(?: up)?|scheduled|added|created|zipped|unzipped|extracted|converted|resized|compressed|shrunk|cropped|rotated|trimmed|merged|joined|downloaded|installed|saved|ran|run|executed|copied|taken|took|put|placed|organi[sz]ed|sorted|tidied|moved|deleted|removed|renamed|backed up)\b|\btests? (?:have |has |all )*(?:passed|pass|succeeded)\b`)
+	willDo   = regexp.MustCompile(`(?i)\bI(?:['’]ll| will) remind you\b`)
+)
+
+// tooSoon says whether a reply answers a message that plainly asks for something to be done without having called
+// anything, unless it asks the person something: what's on the clipboard or left on the disk can only be made up then.
+func (l *ollamaLoop) tooSoon(words string) bool {
+	return l != nil && l.does != "" && len(l.past) == 0 && strings.TrimSpace(words) != "" && !strings.Contains(claimCode.ReplaceAllString(words, "\n"), "?")
+}
+
+// saysDone says whether a reply claims to have done what was asked for, with no call that went well and does more
+// than look.
+func (l *ollamaLoop) saysDone(words string) bool {
+	if l.does == "" || l.ran > 0 || strings.HasPrefix(l.does, "list_files with") {
+		return false
+	}
+	words = claimCode.ReplaceAllString(words, "\n")
+	for _, s := range claimLines.Split(words, -1) {
+		s = s[strings.LastIndex(s, "?")+1:]
+		if willDo.MatchString(s) || saidDone.MatchString(s) && !claimMay.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *ollamaLoop) undoneLine() string {
+	return undoneMark + ": you haven't called what does it. Now call " + l.does + ", and answer from what it gives." + yesFirst + "]"
+}
+
 func movesAway(verb string) bool {
 	return verb == "renamed" || verb == "moved" || verb == "deleted" || verb == "removed"
 }
@@ -373,6 +466,12 @@ const claimMark = "[Chimera: nothing was changed"
 // claimLine asks it to, once a reply: names are the chat's tools. As with cantLine it's the call to make that does it:
 // of nine tries each on Qwen3 4B, "if the person asked for a change, make it now" had none made and this all nine.
 func (l *ollamaLoop) claimLine(verb string, names []string) string {
+	if l.refused {
+		return claimMark + ": the person said no to what you asked for. Don't ask again. Tell them that it isn't done.]"
+	}
+	if verb == claimedDone {
+		return l.undoneLine()
+	}
 	if movesAway(verb) && !slices.Contains(names, "organize_files") {
 		return claimMark + ": none of your tools can move, rename or delete a file. Tell the person that it isn't done.]"
 	}

@@ -30,6 +30,9 @@ const macTrash = "/usr/bin/trash"
 var errNoTrash = errors.New("that disk has no Trash, and Chimera deletes nothing for good")
 
 func systemTrash(ctx context.Context, full string) (string, error) {
+	if os.Getenv("CHIMERA_TEST_QUIET") != "" { // a test copy keeps out of the person's own Trash
+		return trashByRules(full, homeDir(), "", time.Now())
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return trashOnMac(ctx, full)
