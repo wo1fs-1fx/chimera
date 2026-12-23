@@ -171,9 +171,14 @@ func (r *appRun) run(ctx context.Context) appSaid {
 			case <-busy:
 				return
 			case <-t.C:
-				if !errs.spoke() {
-					r.say(fmtSecs(time.Since(start).Round(time.Second).Seconds()), -1)
+				if errs.spoke() {
+					continue
 				}
+				been := fmtSecs(time.Since(start).Round(time.Second).Seconds())
+				if macAsksToo(c.h.path) {
+					been += ". If macOS asks whether Chimera may open the folder it's in, click Allow"
+				}
+				r.say(been, -1)
 			}
 		}
 	}()
@@ -786,43 +791,34 @@ func putNew(root, rel, from string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		err = os.Link(from, dst) // never over another file
+		place, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // never over another file
 		if errors.Is(err, fs.ErrExist) {
 			continue
-		}
-		if err != nil { // another disk, or one without links
-			if err = copyNew(from, dst); errors.Is(err, fs.ErrExist) {
-				continue
-			}
 		}
 		if err != nil {
 			return "", errors.New(osWords(err))
 		}
+		if err = os.Rename(from, dst); err != nil { // another disk
+			var in *os.File
+			if in, err = os.Open(from); err == nil {
+				_, err = io.Copy(place, in)
+				_ = in.Close()
+			}
+		}
+		if e := place.Close(); err == nil {
+			err = e
+		}
+		if st, e := os.Lstat(dst); err == nil && (e != nil || !st.Mode().IsRegular()) {
+			err = errors.New("it isn't a file any more")
+		}
+		if err != nil {
+			_ = os.Remove(dst)
+			return "", errors.New(osWords(err))
+		}
 		_ = os.Chmod(dst, 0o644)
-		_ = os.Remove(from)
 		return name, nil
 	}
 	return "", errors.New("no name was free for it")
-}
-
-func copyNew(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if e := out.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		_ = os.Remove(to)
-	}
-	return err
 }
 
 // shownKind says whether the page shows a file of this kind itself.
@@ -850,7 +846,7 @@ func (c *appCall) show(made []appMade) {
 			log.Printf("app %s: %s isn't kept on the reply: %v", c.card.ID, m.rel, err)
 			continue
 		}
-		sf.Path = m.rel
+		sf.Path, sf.By = m.rel, c.card.Name
 		c.ts.emit(genEvent{Type: "file", File: &sf})
 	}
 }

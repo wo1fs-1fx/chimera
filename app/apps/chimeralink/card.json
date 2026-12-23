@@ -2,7 +2,7 @@
   "format": 1,
   "id": "chimeralink",
   "name": "ChimeraLink",
-  "what": "sends files or text to the person's other computers",
+  "what": "sends files or text to other computers near this one",
   "find": {
     "mac": {"bundle": ["engineering.chimera.link"], "paths": ["{applications}/ChimeraLink.app"]},
     "linux": {"paths": ["~/.local/bin/chimeralink"]},
@@ -18,7 +18,7 @@
     {"name": "text", "type": "words", "also": ["message", "content"]}
   ],
   "actions": [
-    {"name": "computers", "what": "those near that can be sent to", "effect": "tells", "also": ["devices", "list", "list_computers"], "run": ["devices", "--json"],
+    {"name": "computers", "what": "those that can be sent to now", "effect": "tells", "also": ["devices", "list", "list_computers"], "run": ["devices", "--json"],
       "answer": {
         "each": "{name} ({platform}): {receive}",
         "words": {

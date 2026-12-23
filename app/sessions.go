@@ -153,6 +153,7 @@ type SessionFile struct {
 	// hand writes too (edit3d.go). Was: the file it was before you edited it by hand, its first version.
 	Path string `json:"path,omitempty"`
 	Was  string `json:"was,omitempty"`
+	By   string `json:"by,omitempty"` // the app of the person's that made it (apps_run.go)
 }
 
 type Session struct {

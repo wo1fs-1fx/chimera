@@ -16,13 +16,13 @@
   "answer": {"ok": "ok", "say": "message", "notes": "warnings"},
   "seconds": 900,
   "params": [
-    {"name": "project", "what": "Its name.", "also": ["name", "project_name"]},
+    {"name": "project", "also": ["name", "project_name"]},
     {"name": "media", "type": "files", "what": "Pictures and clips, in order.", "also": ["clips", "pictures", "images", "videos"]},
     {"name": "music", "type": "file", "what": "A song: the cuts fall on its beats.", "also": ["song", "audio"]},
     {"name": "seconds", "type": "number", "also": ["duration", "length"]},
     {"name": "shape", "type": "choice", "of": ["landscape", "vertical", "square"], "also": ["format", "aspect"]},
     {"name": "title", "what": "Words at the start.", "also": ["text"]},
-    {"name": "style", "what": "In plain words: old camcorder, black and white.", "also": ["look", "effect"]}
+    {"name": "style", "what": "In plain words: old camcorder.", "also": ["look", "effect"]}
   ],
   "actions": [
     {"name": "projects", "what": "the projects there are, or with project its timeline", "effect": "reads", "may": ["project"], "also": ["list", "read"],

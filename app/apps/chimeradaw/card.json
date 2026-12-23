@@ -15,7 +15,7 @@
     {"name": "length", "type": "choice", "of": ["short", "medium", "long"]},
     {"name": "feel", "what": "Like: darker, busier, key of g minor.", "also": ["mood", "say", "key"]},
     {"name": "song", "type": "file", "ends": ["chimeradaw"], "also": ["project"]},
-    {"name": "as", "type": "choice", "of": ["wav", "m4a", "stems", "motion"], "what": "motion: a JSON of the beat and levels, 60 a second, for a page or Blender.", "also": ["format", "what", "type"]},
+    {"name": "as", "type": "choice", "of": ["wav", "m4a", "stems", "motion"], "what": "motion: a JSON of its beat and levels, for a page or Blender.", "also": ["format", "what", "type"]},
     {"name": "save_as", "type": "new_file", "ends": ["wav"]}
   ],
   "actions": [

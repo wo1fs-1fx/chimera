@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,6 +54,7 @@ type appVal struct {
 	files []appFile // file, files, and those named in a list
 	shown string    // in a question: “Trip to Lisbon”, 5 cards, lease.pdf
 	more  string    // and in a line below it, when there's more to say
+	links []string  // links in a list, which the question names too
 }
 
 type appFile struct {
@@ -556,6 +558,7 @@ func (c *appCall) list(ctx context.Context, p *appParam, v json.RawMessage) (val
 			m[k] = got.full
 			val.files = append(val.files, got)
 		}
+		val.links = append(val.links, linksIn(it)...)
 		for _, k := range []string{"title", "name", "label", "id"} {
 			if s, _ := m[k].(string); s != "" {
 				names = append(names, shortLine(cleanNoteText(s, true), 40))
@@ -572,6 +575,27 @@ func (c *appCall) list(ctx context.Context, p *appParam, v json.RawMessage) (val
 	}
 	val.more = strings.Join(names, ", ")
 	return val, "", nil
+}
+
+// linksIn are the web links in something a model hands over.
+func linksIn(v any) (out []string) {
+	switch x := v.(type) {
+	case string:
+		for _, w := range strings.Fields(x) {
+			if l := strings.ToLower(w); strings.Contains(l, "://") || strings.HasPrefix(l, "www.") {
+				out = append(out, shortLine(cleanNoteText(w, true), 100))
+			}
+		}
+	case []any:
+		for _, e := range x {
+			out = append(out, linksIn(e)...)
+		}
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			out = append(out, linksIn(x[k])...)
+		}
+	}
+	return out
 }
 
 // file is a file a model names, once it may be read. For something that's sent, the question before the send
@@ -790,6 +814,13 @@ func (c *appCall) permit(ctx context.Context) (how string, err error) {
 			ask.Lines = append(ask.Lines, upperFirst(strings.ReplaceAll(p.Name, "_", " "))+": "+v.more)
 		case !named:
 			ask.Lines = append(ask.Lines, upperFirst(strings.ReplaceAll(p.Name, "_", " "))+": "+v.shown)
+		}
+		if n := len(v.links); n > 0 {
+			line := "Links in them: " + strings.Join(v.links[:min(n, 4)], ", ")
+			if n > 4 {
+				line += fmt.Sprintf(" and %d more", n-4)
+			}
+			ask.Lines = append(ask.Lines, line)
 		}
 	}
 	if a.Effect == appSends {

@@ -346,13 +346,13 @@ func (s *AppStore) worksAt(c *appCard, at string) (works []string, why string) {
 		return nil, fmt.Sprintf("It needs Node.js %d or newer, from nodejs.org.", max(c.Node, 1))
 	case c.Program.here() == "{python}" && s.app.tools != nil && s.app.tools.looked() && s.app.tools.Path("python") == "":
 		return nil, "It needs Python 3."
-	case strings.HasPrefix(c.Program.here(), "{app}") && !fileExists(appPath(c.Program.here(), at)):
+	case strings.HasPrefix(c.Program.here(), "{app}") && !appPart(c.Program.here(), at):
 		return nil, "Its program for this isn't in it: it may be an older version."
 	}
 	for _, a := range c.Actions {
 		missing := ""
 		for _, n := range c.Needs {
-			if (len(n.For) == 0 || slices.Contains(n.For, a.Name)) && !fileExists(appPath(n.Path, at)) {
+			if (len(n.For) == 0 || slices.Contains(n.For, a.Name)) && !appPart(n.Path, at) {
 				missing = n.Why
 				if missing == "" {
 					missing = "A part of it isn't there."
@@ -431,6 +431,15 @@ func appPath(p, app string) string {
 		}
 	}
 	return full
+}
+
+// appPart says whether a part of an app is there. In a folder macOS asks about, one with a * in its name is taken for
+// there when the folder it's in is: finding it would list that folder, which is what brings the question up.
+func appPart(p, app string) bool {
+	if i := strings.Index(p, "*"); i >= 0 && macAsksToo(app) {
+		p = p[:strings.LastIndex(p[:i], "/")+1]
+	}
+	return fileExists(appPath(p, app))
 }
 
 // globPlain is a path as filepath.Glob takes it literally.

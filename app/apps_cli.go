@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,13 @@ import (
 	"strings"
 	"syscall"
 )
+
+// unknownField names the first field of a card that Chimera doesn't know: one that's spelled another way does nothing.
+func unknownField(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&appCard{})
+}
 
 func runTryAppCLI(dataDir, which string, args []string) int {
 	a := NewApp(dataDir, 0, 0, "http://127.0.0.1:1")
@@ -36,6 +44,9 @@ func runTryAppCLI(dataDir, which string, args []string) int {
 			return 2
 		}
 		c.dir, _ = filepath.Abs(filepath.Dir(file))
+		if err := unknownField(b); err != nil {
+			fmt.Fprintf(os.Stderr, "Note: %v. Chimera passes over it.\n", err)
+		}
 		h, ok := s.findApp(c, spotlight(c.Find[thisSystem()].Bundle))
 		if !ok {
 			fmt.Fprintf(os.Stderr, "%s isn't on this computer.\n", c.Name)
