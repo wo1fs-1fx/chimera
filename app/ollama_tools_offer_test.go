@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -267,4 +269,17 @@ func TestTheRouteThatOffersTools(t *testing.T) {
 	if got := ask("what's the biggest file in my downloads?"); got != `{"offer":false}` {
 		t.Errorf("with no model that can: %s", got)
 	}
+}
+
+// The switch in Session, the chip that offers it, and the model as the page counts it (web/tools.js).
+func TestThePageLetsAModelUseThisComputer(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_tools_test.js"), filepath.Join("web", "tools.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

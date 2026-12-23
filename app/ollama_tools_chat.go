@@ -24,6 +24,7 @@ type toolJob struct {
 	engine string // the model as an engine (ollamaEngine)
 	model  string // its name in Ollama
 	run    engineRun
+	noPics bool // the message's pictures are neither shown nor described: switched off for it
 }
 
 // toolEngine is the model a reply goes to as an engine, when it goes with tools ("" when it doesn't).
@@ -54,10 +55,21 @@ func (a *App) toolsModel(req chatReq) (ModelInfo, bool) {
 	if req.Target != "" {
 		return ModelInfo{}, false
 	}
+	sees := slices.ContainsFunc(req.Attachments, func(at chatAttachment) bool { return pictureFile(at.Path) })
+	return bestForTools(a.annotate(a.ollama.State().Models), sees)
+}
+
+// bestForTools is the best of Ollama's models here that can have tools, one that sees pictures if sees and there is one.
+func bestForTools(models []ModelInfo, sees bool) (ModelInfo, bool) {
 	var can []ModelInfo
-	for _, m := range a.annotate(a.ollama.State().Models) {
+	for _, m := range models {
 		if noTools(m) == "" {
 			can = append(can, m)
+		}
+	}
+	if sees {
+		if m, ok := pickLocalModel(can, "", []string{"vision"}, "", ""); ok {
+			return m, true
 		}
 	}
 	return pickLocalModel(can, "", nil, "", "")
@@ -257,6 +269,11 @@ func withoutOldThinking(msgs []ChatMessage) []ChatMessage {
 	return out
 }
 
+// pictureAmong says whether a message's files have a picture among them, one Chimera didn't make.
+func pictureAmong(files []AttachedFile) bool {
+	return slices.ContainsFunc(files, func(f AttachedFile) bool { return f.Made == "" && pictureFile(f.Path) })
+}
+
 // ---------- the reply ----------
 
 // runTools writes a reply with a model in Ollama and its tools. What it has so far is kept in the chat as it goes,
@@ -293,28 +310,49 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 // OllamaToolsView is what the page shows of tools for the models in Ollama: a new chat's, for one that doesn't see
 // pictures and one that does (look_at then needs no other model). A chat's own are in its session view.
 type OllamaToolsView struct {
-	Set         int      `json:"set"`
-	Names       []string `json:"names"`
-	Tokens      int      `json:"tokens"`      // what their definitions take of each request
-	NoteTokens  int      `json:"note_tokens"` // and those with Chimera's note, without the person's notes
-	SeeNames    []string `json:"see_names"`
-	SeeTokens   int      `json:"see_tokens"`
-	SeeNote     int      `json:"see_note_tokens"`
-	Least       int      `json:"least"`        // the smallest window they're for
-	SmallParams float64  `json:"small_params"` // under this many billion parameters the switch warns
+	Set        int      `json:"set"`
+	Names      []string `json:"names"`
+	Tokens     int      `json:"tokens"`      // what their definitions take of each request
+	NoteTokens int      `json:"note_tokens"` // and those with Chimera's note, without the person's notes
+	SeeNames   []string `json:"see_names"`
+	SeeTokens  int      `json:"see_tokens"`
+	SeeNote    int      `json:"see_note_tokens"`
+	// Models is each chat model here by its name: the window it has with tools, or why it can't have them. Best is
+	// the one Best available uses then ("" when none can).
+	Models map[string]ollamaToolsModel `json:"models"`
+	Best   string                      `json:"best,omitempty"`
 }
 
-// smallForTools is the size, in billions of parameters, under which a model often gets tools wrong: the 4B and the
-// 12B were tried (Dec 22 2026), and the line between them is a guess.
+type ollamaToolsModel struct {
+	Window int    `json:"window,omitempty"`
+	Why    string `json:"why,omitempty"` // words that go after its name (noTools)
+	Small  bool   `json:"small,omitempty"`
+}
+
+// smallForTools is the size, in billions of parameters, under which a model often gets tools wrong and the switch says
+// so. A 4B was tried and a 12B (Dec 22 2026); the line between them is a guess.
 const smallForTools = 8
 
-// ollamaToolsView is what a new chat with a model in Ollama would get, nil when no model here can have tools.
+// ollamaToolsView is what a new chat with a model in Ollama would get, nil with no chat model here.
 func (a *App) ollamaToolsView(models []ModelInfo) *OllamaToolsView {
-	if !slices.ContainsFunc(models, func(m ModelInfo) bool { return m.ForChat() && m.HasCap("tools") }) {
+	v := &OllamaToolsView{Models: map[string]ollamaToolsModel{}}
+	for _, m := range models {
+		if !m.ForChat() {
+			continue
+		}
+		x := ollamaToolsModel{Why: noTools(m), Small: m.ParamsB > 0 && m.ParamsB < smallForTools}
+		if x.Why == "" {
+			x.Window = toolsWindow(m)
+		}
+		v.Models[m.Name] = x
+	}
+	if len(v.Models) == 0 {
 		return nil
 	}
+	if best, ok := bestForTools(models, false); ok {
+		v.Best = best.Name
+	}
 	can, facts, skills := a.deskCanView(), a.deskFacts(), a.kitSkills(toolKit{short: true})
-	v := &OllamaToolsView{Least: toolsLeast, SmallParams: smallForTools}
 	of := func(sees bool) ([]string, int, int) {
 		kit := a.ollamaKit(can, sees, a.webOn())
 		note := EngineSpec{Name: "a model"}.noteFor(kit, true, facts, skills, ollamaNotes(a.webOn(), ""))

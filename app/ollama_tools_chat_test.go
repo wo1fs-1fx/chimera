@@ -171,6 +171,9 @@ func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {
 	if m := msgsOf(reqs[0]); !strings.Contains(m[1]["content"].(string), sess.Messages[0].FilesNote) {
 		t.Errorf("what was sent: %s", mustJSON(m[1]))
 	}
+	if reply.Note != "" {
+		t.Errorf("no picture went, and yet: %q", reply.Note)
+	}
 	// Seven pictures are too many without tools, not with them.
 	var pics []chatAttachment
 	for i := range 7 {

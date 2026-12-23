@@ -1738,7 +1738,7 @@ window.addEventListener("pagehide", () => {
 
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
-const attachEngine = () => engineFor($("#sel-model").value);
+const attachEngine = () => engineFor($("#sel-model").value) || (typeof toolsEngine === "function" ? toolsEngine() : null); // or a model in Ollama with its tools (tools.js)
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
 // fileIcon is the kit's icon for a file, by its name.
 const FILE_KINDS = [["html", /^x?html?$/], ["css", /^s?css$/], ["js", /^([cm]?js|[jt]sx|[cm]?ts)$/], ["json", /^jsonl?$/], ["py", /^py$/], ["md", /^(md|mdx|markdown)$/],
@@ -1762,6 +1762,8 @@ function attachFits(fs = chat.files) { // fs: the files a message goes with
 function attachHint() {
   const e = (S && S.engines || [])[0];
   if (chat.files.every((x) => MODEL_PIC_EXT.test(x.path))) return `Send up to ${PICTURES_MAX} pictures with one message.`;
+  const own = typeof toolsFilesNeed === "function" ? toolsFilesNeed() : ""; // a model in Ollama that takes them once it may use this computer (tools.js)
+  if (own) return own;
   return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : "Other files go to this computer's own models, and there are none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
 }
 // What happens to pictures sent to the model picked now (not an engine).
@@ -2037,11 +2039,11 @@ function removeAttachment(key) {
 
 // The paperclip takes files and folders (for an engine), the picture button pictures (for any
 // model, or a Head with Best available, or among an engine's files).
-const filesNeed = "Files and folders go to this computer's engines, like DeepSeek: pick one below. Pictures work with any model.";
+const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || "Files and folders go to this computer's engines, like DeepSeek: pick one below. Pictures work with any model.";
 function syncAttachButton() {
   const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
   files.classList.toggle("dim", !eng);
-  files.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed;
+  files.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed();
   pic.title = eng ? (chatSees(eng) ? `Add pictures: ${eng.name} sees them itself (or drop or paste them)` : "Add pictures (or drop or paste them)") : `Add pictures, up to ${PICTURES_MAX}: a model that sees gets them with your message (or drop or paste them)`;
 }
 function pickFiles(pictures) {
@@ -3636,6 +3638,8 @@ function roundHTML(r, sid) {
     // Or it stopped after its thinking with nothing done, and was asked to carry on (pickup.go's carryOnMark).
     const said = String(r.pick_up).startsWith("[Chimera: your reply to this stopped after your thinking")
       ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
+      : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
+      : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
       + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
@@ -4583,7 +4587,7 @@ function renderCalls() {
   setHTML($("#cmd-chips"), calls.map((c) => {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
     return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x">${CHI_CLOSE}</span></button>`;
-  }).join("") + (calls.length ? "" : hintHTML()));
+  }).join("") + (calls.length ? "" : hintHTML()) + (typeof toolsHintHTML === "function" ? toolsHintHTML() : ""));
   const task = $("#chk-task").checked && !$("#task-wrap").hidden;
   composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
 }
@@ -5275,7 +5279,8 @@ function makesWhat() {
 function railConnectors(eng, task) {
   const s = railSess(), t = S.attach_tools || {};
   const row = (on, label, how) => `<li${on ? "" : ' class="off"'}><span class="led ${on ? "ice" : "off"}"></span><span class="nm"><bdi>${label}</bdi></span><span class="how">${how || ""}</span></li>`;
-  let h = "";
+  let h = !eng && !task && typeof toolsSwitchHTML === "function" ? toolsSwitchHTML() : "";
+  if (!eng && !task && typeof toolsEngine === "function") eng = toolsEngine(); // a model in Ollama with its tools on (tools.js)
   if (eng && !task) {
     // Its tools: the set this chat started with (an older chat may have fewer), else the newest.
     let names = eng.tool_names || [], why = "";
@@ -5343,12 +5348,13 @@ function railConnectors(eng, task) {
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
       ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
-    h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
+    if (!eng.ollama) h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)
         : row(!!t.describe, esc(t.describe || "A vision model"), t.describe ? "describes pictures" : "not here")}</ul>
       ${t.turntables ? "" : `<p class="rail-note">${esc(t.no_turntables || "")}</p>`}</div>`;
-  } else {
+  }
+  if (!eng || task || eng.ollama) {
     const mine = ((S.profile && S.profile.plugins) || []).filter((p) => p.have);
     const devs = offline() ? [] : lendingDevices().filter((d) => d.id !== S.device.id);
     const theirs = [];
@@ -5374,6 +5380,7 @@ function sessFields(sess) {
     notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null,
     vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
+    tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
     loaded: true };
 }
 // A chat made by its first message: Session gets its start, folder and tools once it has them.
@@ -5415,7 +5422,7 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false;
+  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false; chat.toolsHere = undefined;
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
@@ -5500,7 +5507,7 @@ function chatBody(extra) {
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 
-  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); }
+  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; }
   return b;
 }
 
@@ -7161,6 +7168,7 @@ function renderContext(e, preview) {
   const wrap = $("#ctx-wrap"), line = $("#ctx-line"), range = $("#ctx-range"), mini = $("#ctx-mini");
   const cs = chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const notesOff = cs ? !!cs.no_notes : !!chat.noNotes;
+  if (!e && typeof toolsEngine === "function") e = toolsEngine(); // a model in Ollama with its tools has a window of its own, and counts like an engine (tools.js)
   if (!e) {
     wrap.hidden = true; line.hidden = true; mini.hidden = true;
     composerWarn("ctx", "");
@@ -7173,7 +7181,7 @@ function renderContext(e, preview) {
     renderCompact(cs);
     return;
   }
-  wrap.hidden = false; line.hidden = false; mini.hidden = false;
+  wrap.hidden = !!e.ollama; line.hidden = false; mini.hidden = false;
   const steps = ctxSteps(e);
   if (!preview && range._drag && range._steps) preview = range._steps[Number(range.value)]; // a refresh mid-drag keeps the drag
   const ctx = preview || e.context;
@@ -7190,7 +7198,7 @@ function renderContext(e, preview) {
   // With Chimera's note to the model, as this chat sends it: a chat from before notes has
   // the old note and no tools; one that started has its own (chat_notes.go).
   let tools = !!e.tools, noteT = e.note_tokens || 0, toolT = e.tools ? e.tool_tokens || 0 : 0, notesT = 0;
-  if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
+  if (cs && cs.legacy && !e.ollama) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
   else if (startedWith(cs, e)) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
   // Pictures (engine_pictures.go): what this chat's engine was shown, as Chimera recorded them,
@@ -7198,6 +7206,7 @@ function renderContext(e, preview) {
   const sees = chatSees(e, cs), parts = chatParts(tools, sees, true);
   const drafted = sees && chat.files.length && !chat.describeOff ? Math.min(showCount(chat.files, turning()), e.see_max || 6) : 0;
   parts.pictures += drafted * (e.picture_tokens || 0);
+  if (e.ollama) parts.thinking = Math.max(0, parts.thinking - chatLeftOut(sees).thinking); // it isn't sent what its earlier replies thought
   const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT; // the chat as it stands
   chat.ctxUsed = { id: e.id, used };
   const level = $("#sel-think").value;
@@ -7211,6 +7220,7 @@ function renderContext(e, preview) {
   // that's not enough, the chat's middle is summed up. What's sent is shown beside the whole.
   const tooBig = !preview && used + 512 + room > most;
   const lo = tooBig && tools ? chatLeftOut(sees) : { thinking: 0, calls: 0, pictures: 0, all: 0 };
+  if (e.ollama) { lo.all -= lo.thinking; lo.thinking = 0; }
   const sends = used - lo.all, sums = tooBig && sends + 512 + room > most;
   const fit = lad ? ladderFit(lad, Math.min(sends, most) + 512 + room) : null;
   const win = fit ? fit.window : ctx, top = lad ? Math.max(win, most) : ctx;
@@ -7218,7 +7228,7 @@ function renderContext(e, preview) {
   const left = win - shows - 512;
   const pct = Math.min(100, Math.round((100 * shows) / win));
   let cls = "", warn = "";
-  if (sums) { cls = "tight"; warn = `<span class="warn">Even without its earlier thinking and tool results, this chat (about ${ctxNum(sends)} as it's sent) leaves too little of ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here, for thinking and the answer: before your next message, Chimera sums up its middle. The messages stay here, and Undo brings them back.${lad ? "" : " Or raise Context."}</span>`; }
+  if (sums) { cls = "tight"; warn = `<span class="warn">Even without its earlier thinking and tool results, this chat (about ${ctxNum(sends)} as it's sent) leaves too little of ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here, for thinking and the answer: before your next message, Chimera sums up its middle. The messages stay here, and Undo brings them back.${lad || e.ollama ? "" : " Or raise Context."}</span>`; }
   else if (preview && top - used - 512 < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window.</span>`; }
   else if (left < 32768 && win >= top && ["high", "xhigh", "max"].includes(level)) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : level === "xhigh" ? "xhigh" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
@@ -7330,7 +7340,7 @@ const spanWords = (from, upto) => (upto - from <= 1 ? `message ${from + 1}` : `m
 // again until they're summed up (compactSentMost).
 function spanTokens(els, from, upto, work) {
   const cs = railSess(), eng = cs && cs.note_for ? ((S && S.engines) || []).find((x) => x.id === cs.note_for) : null;
-  const sees = cs && cs.note_for ? chatSees(eng, cs) : undefined;
+  const sees = cs && cs.note_for ? (cs.note_for.startsWith("ollama:") ? !!cs.sees : chatSees(eng, cs)) : undefined;
   const third = (t) => Math.floor((t || "").length / 3);
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let tokens = 0;
@@ -7378,7 +7388,7 @@ function compactPlan(k) {
 // page it's working on may be nowhere but there. null: too little to be worth a summary, or nothing new.
 function compactPick(cs) {
   if (cs.compact && !sinceCompacted(cs)) return null;
-  const least = cs.note_for ? 0 : 1, all = compactPlan(least);
+  const least = cs.note_for && !cs.note_for.startsWith("ollama:") ? 0 : 1, all = compactPlan(least);
   if (!all || all.done || all.tokens < COMPACT_LEAST) return null;
   for (let keep = 2; keep > least; keep--) {
     const p = compactPlan(keep);
@@ -9972,7 +9982,7 @@ $("#ctx-range").addEventListener("change", async (e) => {
 });
 $("#btn-attach").addEventListener("click", () => pickFiles(true));
 $("#btn-files").addEventListener("click", () => {
-  if (!attachEngine()) { toast(filesNeed); return; }
+  if (!attachEngine()) { toast(filesNeed()); return; }
   // An iPhone or iPad can't pick a folder from a page.
   const folders = !/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
   openMenu($("#btn-files"), [mi("Files…", () => pickFiles(false)), ...(folders ? [mi("A folder…", () => $("#folder-attach").click())] : [])]);

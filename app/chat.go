@@ -697,6 +697,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// take it first (runPicturesOrHead).
 	if !isEngine && len(req.Attachments) > 0 {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
+		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
+			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
+		}
 	}
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
@@ -710,7 +713,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
+	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0 && pictureFile(user.Attached[0].Path):
 		go func() {
 			giveWay()
 			compactFirst()
@@ -1415,6 +1418,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	if pics != nil {
 		pics.show, pics.describe, pics.to = route.sees, !route.sees, route.model
+		if gen.tools != nil && gen.tools.noPics {
+			pics.show, pics.describe = false, false
+		}
 		note, files := g.prepAttachments(ctx, gen, gen.toolEngine(), *pics)
 		if note != "" && len(history) > 0 {
 			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
@@ -1422,7 +1428,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		if p := shownPictures(files); len(p) > 0 && len(history) > 0 {
 			history[len(history)-1].extra = shownWith(history[len(history)-1], p)
 		}
-		if route.why != "" && ctx.Err() == nil {
+		if route.why != "" && ctx.Err() == nil && (gen.tools == nil || !gen.tools.noPics && pictureAmong(files)) {
 			gen.addNote(picturesAsWords(route.why, files))
 		}
 	} else if route.why != "" && hasChatPictures(history) && gen.tools == nil {
