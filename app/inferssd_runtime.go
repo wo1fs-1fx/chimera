@@ -294,7 +294,7 @@ func (e errSSDCant) Error() string {
 	return "This computer can't run big models: " + lowerFirst(e.why)
 }
 
-const ssdNotHere = "This Chimera came without it"
+const ssdNotHere = "This Chimera came without InferSSD, the program that runs them"
 
 // Ready puts the program in its place when it isn't there yet, and checks it.
 func (p *InferSSD) Ready(ctx context.Context, say func(string)) error {

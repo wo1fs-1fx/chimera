@@ -280,6 +280,15 @@ func TestChimera3DsRowWhenItsInstallDoesntGoThrough(t *testing.T) {
 	nothing("another version")
 	c3dTree = right
 
+	// No internet: that's said in words.
+	was := codeloadBase
+	codeloadBase = "http://127.0.0.1:1"
+	if v := r.installed(t, "chimera3d"); v.State != "failed" || v.Note != "127.0.0.1 can't be reached from this computer now. Try again once it's on the internet." {
+		t.Errorf("no internet: %+v", v)
+	}
+	nothing("no internet")
+	codeloadBase = was
+
 	// A package that doesn't install.
 	t.Setenv("FAKE_PIP_FAILS", "1")
 	if v := r.installed(t, "chimera3d"); v.State != "failed" || !strings.Contains(v.Note, "its Python packages didn't install") {

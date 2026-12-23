@@ -528,8 +528,9 @@ const BY_NAME_TIP = "Best available, long tasks and Chimera's own jobs then go t
 // An engine (a model outside Ollama, such as one read from an SSD as it runs) among this
 // computer's models, with its Shared switch (SetLend, engines.go). A cable pair's is under Cable pairs.
 function mineEngineHTML(e) {
+  const grows = ladderOf(e) && e.ladder.every((v) => v.id === e.id); // its own window does, and the network gets that too
   const meta = e.status === "missing" ? e.error
-    : ["outside Ollama", e.context ? `up to ${ctxWord(e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
+    : ["outside Ollama", e.context ? `up to ${ctxWord(grows ? e.limit : e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
   const word = e.lend ? "Shared" : "Not shared";
   const right = e.pair ? `<span class="why muted" title="It runs on two computers: share it under Models → Advanced → Cable pairs">${word}</span>`
     : `<label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}><span>${word}</span></label>`;
@@ -5673,7 +5674,7 @@ function chatBody(extra) {
   const b = { session_id: chat.current || "", model, target: p.target || "", private: $("#chk-private").checked, ...extra };
   if (p.here) b.here = true; // a model of this computer's own Ollama: run here, not through the network
   if (offline()) { b.offline = true; b.target = ""; b.private = false; }
-  if (engineFor(model)) { b.thinking = $("#sel-think").value; b.target = ""; b.private = false; }
+  if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 

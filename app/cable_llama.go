@@ -522,6 +522,9 @@ func (c *CableManager) installLlama(ctx context.Context, j *CableJob, archive st
 		close(stop)
 		<-stopped
 		if err != nil {
+			if w := fetchWords(err); w != "" {
+				return errors.New(w)
+			}
 			return fmt.Errorf("It couldn't be downloaded: %w", err)
 		}
 	}

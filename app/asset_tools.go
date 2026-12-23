@@ -689,7 +689,7 @@ func (t *AssetTools) runJob(ctx context.Context, id string, r *assetJobRun) {
 		r.state = "stopped"
 		log.Printf("asset tools: %s stopped (%s)", spec.Name, r.phase)
 	case err != nil:
-		r.state, r.err = "failed", err.Error()
+		r.state, r.err = "failed", firstOf(fetchWords(err), err.Error())
 		log.Printf("asset tools: %s failed: %v", spec.Name, err)
 	default:
 		r.state = "done"

@@ -368,6 +368,9 @@ func TestABigDownloadGoesOnAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	bigUntil(t, a, "made-up-35b", "a third here", func(r BigRow) bool { return r.Done > r.Bytes/3 })
+	if w := a.workNow().words(); !slices.Equal(w, []string{"Made Up 35B is being downloaded (what has come is kept for next time)"}) || len(a.inTheWay()) != 0 {
+		t.Errorf("the quit question names it, and no update waits for it: %q, %+v", w, a.inTheWay())
+	}
 	// Its folder as a crash would leave it, with the download still going.
 	time.Sleep(2 * bigSaveEvery)
 	crashed := asACrashLeaves(t, dir)
@@ -672,6 +675,44 @@ func TestABigDownloadWaitsForItsDrive(t *testing.T) {
 	}
 }
 
+// Somebody deleted its folder, and its drive is plugged in: nobody is asked to plug that in, and Go on begins again.
+func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	o := h.offerOf("made-up-35b", "Made Up 35B", 75, 2_500_000, 300_000, 90_000)
+	theseOffers(t, o)
+	h.slow.Store(int64(10 * time.Millisecond))
+	mount, _ := aDrive(t, "Fast One")
+	folder := filepath.Join(mount, "Made Up 35B")
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	if err := a.bigs.Download("made-up-35b", mount); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	r := bigUntil(t, a, "made-up-35b", "without its folder", isState("failed"))
+	if r.Say != "Its folder isn't on Fast One any more. Press Go on to download it again from the start." || r.Away || r.Done != 0 {
+		t.Errorf("its folder is gone: %+v", r)
+	}
+	h.slow.Store(0)
+	if err := a.bigs.Download("made-up-35b", ""); err != nil { // Go on
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+	hasAll(t, h, o, folder)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if r := bigRow(a, "made-up-35b"); r.State != "ready" || r.Away {
+		t.Errorf("ready, and its folder is gone: %+v", r)
+	}
+	if v := engineView(t, a, "made-up-35b"); v.Status != "missing" || strings.Contains(v.Error, "isn't plugged in") {
+		t.Errorf("its engine: %s, %q", v.Status, v.Error)
+	}
+}
+
 // Room is counted for all that's on its way, with 20 GB to spare on this computer's own drive; when it runs full all the
 // same, the download stops and says how much it needs.
 func TestABigDownloadNeedsRoom(t *testing.T) {
@@ -704,8 +745,9 @@ func TestABigDownloadNeedsRoom(t *testing.T) {
 	if !strings.HasPrefix(r.Say, "This computer's drive is full: it needs 18 GB more. Make some room, then press Go on.") {
 		t.Errorf("full: %q", r.Say)
 	}
-	if err := a.bigs.Download("first-1b", ""); err == nil {
-		t.Error("it went on without room")
+	setFree(12e9)
+	if err := a.bigs.Download("first-1b", ""); err == nil || !strings.Contains(err.Error(), "it needs 8.0 GB more") || bigRow(a, "first-1b").Say != err.Error() {
+		t.Errorf("Go on with some room, not enough: %v; its card: %q", err, bigRow(a, "first-1b").Say)
 	}
 	setFree(100e9)
 	h.slow.Store(0)
@@ -840,6 +882,40 @@ func TestABigModelStartedAsItsRemoved(t *testing.T) {
 	if again == nil || a.engines.up(got.ID) || portBusy(spec.Port) {
 		t.Errorf("it was started once more (%v)", again)
 	}
+}
+
+// One that waits for its turn has no folder yet. A folder of its name may be somebody's all the same: another Chimera's,
+// on a drive that came from another computer. It stays when the one that never began is taken off again.
+func TestRemovingOneThatNeverBeganTouchesNothing(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	first, second := h.offerOf("first-1b", "First 1B", 120, 3_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 130, 400_000, 90_000)
+	theseOffers(t, first, second)
+	h.slow.Store(int64(2 * time.Millisecond))
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	theirs := filepath.Join(dir, "models", "Second 2B")
+	if err := os.MkdirAll(theirs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range second.Builds[0].Files {
+		if err := os.WriteFile(filepath.Join(theirs, f.SaveAs), h.bytesOf(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"first-1b", "second-2b"} {
+		if err := a.bigs.Download(id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bigUntil(t, a, "second-2b", "waiting for the first", func(r BigRow) bool { return r.State == "waiting" && r.After == "First 1B" })
+	a.bigs.StopGetting("second-2b")
+	if r := bigRow(a, "second-2b"); r.State != "stopped" || r.Done != 0 { // the page says nothing of it is here yet
+		t.Errorf("%+v", r)
+	}
+	if gone, err := a.bigs.Remove("second-2b"); err != nil || gone.Freed != 0 {
+		t.Errorf("%+v, %v", gone, err)
+	}
+	hasAll(t, h, second, theirs)
 }
 
 // What the person set up themselves stays theirs: a model of the list that's in engines.json already isn't offered again,

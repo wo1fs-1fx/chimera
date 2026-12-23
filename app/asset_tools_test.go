@@ -8,13 +8,17 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -686,6 +691,28 @@ func TestAnInstallThatStopsOrFails(t *testing.T) {
 	err := r.app.assetTools.Install("hunyuan3d")
 	if err == nil || !strings.Contains(err.Error(), "needs about") || !strings.Contains(err.Error(), "it has 1.5 GB") {
 		t.Errorf("no room: %v", err)
+	}
+}
+
+// What an install that failed says: words, when there's no internet or no room; else what went wrong.
+func TestAnInstallWithoutInternetOrRoomSaysSo(t *testing.T) {
+	down := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "codeload.github.com", IsNotFound: true}}
+	const later = "The internet can't be reached from this computer now. Try again once it can."
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("Chimera3D: %w", &url.Error{Op: "Get", URL: "https://codeload.github.com/a/b/tar.gz/c", Err: down}), "codeload.github.com can't be reached from this computer now. Try again once it's on the internet."},
+		{fmt.Errorf("it couldn't be downloaded: %w", down), later},
+		{io.ErrUnexpectedEOF, later},
+		{errors.New("its Python packages didn't install: uv pip: exit status 2: error: Failed to fetch: `https://pypi.org/simple/numpy/`\n  Caused by: client error (Connect)\n  Caused by: dns error: failed to lookup address information"), later},
+		{&os.PathError{Op: "write", Path: "/Users/alex/x.incomplete", Err: syscall.ENOSPC}, "The disk is full. Make some room and try again."},
+		{&url.Error{Op: "Get", URL: "https://github.com/a", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}, ""},
+		{errors.New("github.com said 404 Not Found"), ""},
+	} {
+		if got := fetchWords(c.err); got != c.want {
+			t.Errorf("%v\nis said as %q, want %q", c.err, got, c.want)
+		}
 	}
 }
 

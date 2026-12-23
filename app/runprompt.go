@@ -269,13 +269,13 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 			off, before = before+", and Ollama isn't running on this computer either.", before+". "
 		}
 		if errors.Is(err, errOllamaOff) {
-			return genEvent{Type: "error", Error: off}
+			return genEvent{Type: "error", Error: strings.TrimSpace(off + " " + a.pickEngine(req))}
 		}
 		return genEvent{Type: "error", Error: before + sentence(err.Error())}
 	}
 	m, ok := a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
 	if !ok {
-		return genEvent{Type: "error", Error: "This computer has no chat model that fits. Download one in Models."}
+		return genEvent{Type: "error", Error: "This computer has no chat model that fits. " + firstOf(a.pickEngine(req), "Download one in Models.")}
 	}
 	cfg := a.config()
 	if note != "" {
@@ -316,6 +316,20 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	a.perf.Record(m.Name, stats)
 	return genEvent{Type: "done", Tokens: stats.EvalCount, PromptTokens: stats.PromptEvalCount, TokPerSec: stats.TokPerSec(), Free: true, Local: true,
 		DoneReason: stats.DoneReason}
+}
+
+// pickEngine points somebody whose chat found nothing in Ollama at a model of this computer's outside it, a big model
+// they have just downloaded, say: Best available doesn't take those ("" when there's none, or it isn't a chat of theirs).
+func (a *App) pickEngine(req submitReq) string {
+	if req.Model != "" || !req.NoShift {
+		return ""
+	}
+	for _, e := range a.engines.Views() {
+		if e.Status != "missing" {
+			return "Pick " + e.Name + " under the message box: it doesn't need Ollama."
+		}
+	}
+	return ""
 }
 
 func historyTokens(msgs []ChatMessage) int {

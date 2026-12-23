@@ -37,6 +37,9 @@ ok(box(h, "lend") && !box(h, "lend").on && h.includes("<span>Not shared</span>")
 ok(!box(h, "byname"), "by name shows only once it's shared");
 ok(h.includes("Qwen4 35B &lt;4-bit&gt;") && !h.includes("<4-bit>"), "its name is escaped");
 ok(h.includes("outside Ollama, up to 128K context"), `what it is: ${h}`);
+const grown = { ...qwen, context: 32768, grows: true, limit: 131072, ladder: [{ id: qwen.id, window: 32768 }, { id: qwen.id, window: 131072 }] };
+ok(lib.mineEngineHTML(grown).includes("up to 128K context"), "one whose window grows: as far as it goes");
+ok(lib.mineEngineHTML({ ...grown, ladder: [grown.ladder[0], { id: "bigger", window: 131072 }] }).includes("up to 32K context"), "one of a model's versions: its own");
 h = lib.mineEngineHTML({ ...qwen, lend: true, status: "ready" });
 ok(box(h, "lend").on && h.includes("<span>Shared</span>") && h.includes('class="model"') && h.includes("running"), `shared: ${h}`);
 ok(box(h, "byname").on, "by name only to begin with");

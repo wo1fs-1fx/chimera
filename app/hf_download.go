@@ -15,18 +15,22 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -201,6 +205,30 @@ func (p *dlProgress) get() (done, total int64, rate float64) {
 type errBadDownload struct{ msg string }
 
 func (e errBadDownload) Error() string { return e.msg }
+
+// uvNetRe is uv, which fetches Python and its packages by itself, saying that nothing answers.
+var uvNetRe = regexp.MustCompile(`(?i)dns error|error sending request`)
+
+// fetchWords is what a person is told when an install failed for want of the internet, or of room ("" for any other
+// error, which says it itself): Get "https://...": dial tcp: lookup ... means nothing to most people.
+func fetchWords(err error) string {
+	var ue *url.Error
+	var ne net.Error
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return "The disk is full. Make some room and try again."
+	case errors.As(err, new(*tls.CertificateVerificationError)): // something answers (or the clock is wrong)
+		return ""
+	case errors.As(err, &ue):
+		if u, bad := url.Parse(ue.URL); bad == nil && u.Hostname() != "" {
+			return u.Hostname() + " can't be reached from this computer now. Try again once it's on the internet."
+		}
+	case errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF), uvNetRe.MatchString(err.Error()):
+	default:
+		return ""
+	}
+	return "The internet can't be reached from this computer now. Try again once it can."
+}
 
 // fetchChecked downloads rawURL to dst through dst+".incomplete", going on from what that
 // holds, retrying a dropped or stalled connection a few times, then checks it against
