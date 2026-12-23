@@ -49,7 +49,7 @@ if wants mac; then
   if command -v xcrun >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1; then
     PROGRAM=ChimeraApp NODOCK=false
     xcrun swiftc -swift-version 5 -O -whole-module-optimization ${SWIFT_FLAGS:-} -target arm64-apple-macos13.0 \
-      -framework AppKit -framework WebKit -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
+      -framework AppKit -framework WebKit -framework UserNotifications -framework Vision -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
     xcrun strip -x "$APPDIR/MacOS/$PROGRAM"
   else
     echo "No swiftc here: this Mac app opens in a browser window, not in one of its own."

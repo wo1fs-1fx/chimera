@@ -619,7 +619,7 @@ func (p *filePlan) keep(s fileStep, out, toOut bool, kind string) error {
 }
 
 func (p *filePlan) renumber(s *fileStep) error {
-	free, err := freeName(s.to, p.isThere)
+	free, err := unusedName(s.to, p.isThere)
 	if err != nil {
 		return &notDone{why: fmt.Sprintf("`%s`: %s.", s.toName, err)}
 	}
@@ -652,7 +652,7 @@ func (p *filePlan) addZip(s fileStep, out, toOut bool) error {
 	thing := zipThing{s.from, filepath.Base(s.from)}
 	for i := range p.steps {
 		if o := p.steps[i]; o.do == "zip" && foldPath(o.from) == foldPath(s.to) {
-			free, err := freeName(thing.name, func(n string) bool {
+			free, err := unusedName(thing.name, func(n string) bool {
 				return slices.ContainsFunc(o.things, func(x zipThing) bool { return strings.EqualFold(x.name, n) })
 			})
 			if err != nil {

@@ -16,7 +16,7 @@ import (
 )
 
 // counted gives what was counted since the last call: the kinds, and the chats.
-func counted(a *App) func() (kinds, chats []string) {
+func toldParts(a *App) func() (kinds, chats []string) {
 	_, seq := a.revs.since(-1)
 	return func() (kinds, chats []string) {
 		var says revSays
@@ -210,7 +210,7 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 	sess := saveChat(t, a.sessions, "game", "make a game")
 	other := saveChat(t, a.sessions, "site", "make a site")
 	folder := t.TempDir()
-	since := counted(a)
+	since := toldParts(a)
 	check := func(what string, kinds, chats []string) {
 		t.Helper()
 		k, c := since()
@@ -291,7 +291,7 @@ func TestWhatAReplyHasSoFarIsSavedWithoutAWord(t *testing.T) {
 	if err := a.sessions.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	since := counted(a)
+	since := toldParts(a)
 	gen.emit(genEvent{Type: "delta", Content: "Hello there"})
 	if n := a.gens.savePartial(gen, 0); n == 0 {
 		t.Fatal("nothing was saved")
@@ -319,7 +319,7 @@ func TestChatsPutIntoTheFolderFromOutsideAreFound(t *testing.T) {
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	dir := filepath.Join(a.dataDir, "sessions")
 	mine := saveChat(t, a.sessions, "mine", "hello")
-	since := counted(a)
+	since := toldParts(a)
 	check := func(what string, kinds, chats []string) {
 		t.Helper()
 		k, c := since()
@@ -413,7 +413,7 @@ func TestChatsPutIntoTheFolderFromOutsideAreFound(t *testing.T) {
 func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	a.revs.pace = watchPace{every: 20 * time.Millisecond, whole: 3}
-	since := counted(a)
+	since := toldParts(a)
 	one, two := a.watchFolders(), a.watchFolders()
 	write := func(path, text string) {
 		t.Helper()

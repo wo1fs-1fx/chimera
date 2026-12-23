@@ -68,6 +68,8 @@ type App struct {
 	hubMoved      atomic.Bool    // this computer slept or is on another network: the hub is looked for at once
 	commands      commandStore   // commands models left running: servers (command_left.go)
 	scriptPy      scriptPython   // Chimera's own Python for scripts (script_python.go)
+	reminders     reminderStore  // the computer tool's reminders (reminders.go)
+	askPics       askPictures    // pictures in open questions (ask_picture.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
 	apps          *AppStore      // the person's other apps a model may use as tools (apps.go)
 
@@ -203,6 +205,7 @@ func (a *App) Start() {
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
 	go a.updates.Start()
 	time.AfterFunc(time.Minute, a.tidyCommandCache)
+	go a.remindLoop()
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()

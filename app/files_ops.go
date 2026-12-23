@@ -580,7 +580,7 @@ func unpackInto(ctx context.Context, archive, dir string, room int64, refuse fun
 		}
 		f, err := os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 		if errors.Is(err, fs.ErrExist) { // two of one name, or names a Mac takes for one
-			full, err = freeName(full, func(p string) bool { _, e := os.Lstat(p); return e == nil })
+			full, err = unusedName(full, func(p string) bool { _, e := os.Lstat(p); return e == nil })
 			if err == nil {
 				f, err = os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 			}
@@ -636,8 +636,8 @@ func unpackInto(ctx context.Context, archive, dir string, room int64, refuse fun
 
 func kindOfZip(archive string) bool { k := archiveKind(archive); return k == "" || k == ".zip" }
 
-// freeName is a name nothing has: "report.pdf", else "report 2.pdf", "report 3.pdf".
-func freeName(full string, taken func(string) bool) (string, error) {
+// unusedName is a name nothing has: "report.pdf", else "report 2.pdf", "report 3.pdf".
+func unusedName(full string, taken func(string) bool) (string, error) {
 	if !taken(full) {
 		return full, nil
 	}

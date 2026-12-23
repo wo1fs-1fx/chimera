@@ -698,18 +698,14 @@ func (ts *toolSet) keepOut(p string, outside bool) bool {
 	if outside {
 		return ts.closed(p, false) != ""
 	}
-	if ts.holdsShut == nil {
+	if ts.shutInside == nil {
 		holds := false
 		if own, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.set >= toolSetDesk {
-			f, s := foldPath(own), ts.shut()
-			holds = holdsHome(own) || diskTop(own) || slices.ContainsFunc(s.others, func(p privatePlace) bool { return closeIn(f, p.path) })
-			for _, home := range s.mine {
-				holds = holds || slices.ContainsFunc(s.inHome, func(p privatePlace) bool { return closeIn(f, filepath.Join(home, p.path)) })
-			}
+			holds = holdsHome(own) || diskTop(own) || ts.holdsShut(own) != ""
 		}
-		ts.holdsShut = &holds
+		ts.shutInside = &holds
 	}
-	return *ts.holdsShut && ts.closedHere(p) != ""
+	return *ts.shutInside && ts.closedHere(p) != ""
 }
 
 func (ts *toolSet) staysClosed(name, why string, change bool) error {
@@ -1026,7 +1022,7 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {
 		what = tellPath(what)
 	} else if need.Words != "" {
-		what = need.Words
+		what = firstOf(ts.asking, need.Words)
 	}
 	ans, err := ts.permits.permit(ctx, need, ask)
 	ts.answered = ans

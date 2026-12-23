@@ -40,6 +40,8 @@ type Ask struct {
 	Always string    `json:"always,omitempty"` // and what one for every chat does
 	Ticks  []AskTick `json:"ticks,omitempty"`
 	Until  time.Time `json:"until"` // when no answer becomes a no
+	// Picture is one the model would get, shown under the title (ask_picture.go).
+	Picture string `json:"picture,omitempty"`
 	// Fresh: this chat has read the web, so a yes for every chat isn't enough here and isn't offered: only
 	// one given in this chat counts.
 	Fresh bool `json:"-"`

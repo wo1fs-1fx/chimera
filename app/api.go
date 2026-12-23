@@ -231,6 +231,8 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.commandRoutes(mux)
 	a.appsRoutes(mux)
 	a.filesRoutes(mux)
+	a.reminderRoutes(mux)
+	a.askPictureRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

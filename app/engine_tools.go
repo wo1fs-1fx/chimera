@@ -481,26 +481,28 @@ type toolSet struct {
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
-	// What the person last said, for a question with ticks (allow), and how many files download_file saved in this reply.
-	answered  AskAnswer
-	downloads int
+	// What the person last said, for a question with ticks (allow), what they're asked about now where a yes could
+	// cover more (allowOne), and how many files download_file saved, messages were shown and reminders set in this reply.
+	answered                      AskAnswer
+	asking                        string
+	downloads, messages, reminded int
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
 	noWeb, inOllama bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
 	// the person said no to in this reply; and the files it has read whole, by keyOf, to the SHA-256 they had.
-	short     bool
-	names     []string
-	cards     []ToolCard
-	room      int
-	now       string
-	reached   []place
-	refused   []Grant
-	shutNow   *shutPlaces
-	opened    bool  // the chat's folder was opened in this reply (openFolder)
-	holdsShut *bool // whether the chat's own folder has closed places in it (keepOut)
-	readFull  map[string]string
+	short      bool
+	names      []string
+	cards      []ToolCard
+	room       int
+	now        string
+	reached    []place
+	refused    []Grant
+	shutNow    *shutPlaces
+	opened     bool  // the chat's folder was opened in this reply (openFolder)
+	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
+	readFull   map[string]string
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture

@@ -11,8 +11,9 @@ const goingHTML = (commands, reminders, onPhone) => commands.map((c) => {
   return `<div class="going-row" title="${esc(`${c.command}\nin ${c.folder}`)}">${chi("terminal")}<span class="going-what"><code>${esc(c.command)}</code> is running (number ${esc(c.n)})</span>${at}`
     + (c.wide ? `<span class="fine">other devices on your network can open it</span>` : "")
     + `<button type="button" class="btn small quiet" data-going-stop="${esc(c.id)}">Stop</button></div>`;
-}).join("") + reminders.map((r) => `<div class="going-row">${chi("hourglass")}<span class="going-what">Reminder ${esc(r.when)}: ${esc(r.text)}</span>`
-  + `<button type="button" class="btn small quiet" data-remind-off="${esc(r.id)}">Cancel</button></div>`).join("");
+}).join("") + reminders.map((r) => `<div class="going-row">${chi("hourglass")}<span class="going-what">${r.missed ? "Reminder for " : "Reminder "}${esc(r.when)}: ${esc(r.text)}</span>`
+  + (r.missed ? `<span class="fine">it couldn't be shown on the screen</span>` : "") // due, and the system wouldn't
+  + `<button type="button" class="btn small quiet" data-remind-off="${esc(r.id)}">${r.missed ? "OK" : "Cancel"}</button></div>`).join("");
 
 function drawGoing() {
   let box = $("#going");

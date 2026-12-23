@@ -199,7 +199,7 @@ func (ts *toolSet) askDownload(ctx context.Context, f linkFile, rel string) (str
 	if last != site {
 		ask.Lines = append(ask.Lines, "The link leads on to "+last+".")
 	}
-	need := Grant{Kind: "download", What: site + " > " + last, Words: "save " + f.link}
+	need := Grant{Kind: "download", What: site + " > " + last, Words: upperFirst(ask.Chat)}
 	if f.runs {
 		ask.Lines = append(ask.Lines, "Such a file can run. Chimera saves it without that right, marks it as from the internet, and never opens it.")
 		need.Kind = ""
@@ -207,13 +207,20 @@ func (ts *toolSet) askDownload(ctx context.Context, f linkFile, rel string) (str
 	if strings.HasPrefix(f.from, "http://") {
 		ask.Lines = append(ask.Lines, "The connection isn't secure (http), so someone on the way could have changed it.")
 	}
-	// A no is for this link: another file from the same site may be asked about.
-	no := Grant{Kind: "one link", What: f.link}
+	return ts.allowOne(ctx, "save "+f.link, need, ask) // a no is for this link: another file from the same site may be asked about
+}
+
+// allowOne is allow where a yes can cover more than what's asked about now (a site's files, opening things): what is
+// that one thing, for the log, and a no is for it alone, so the next may still be asked about.
+func (ts *toolSet) allowOne(ctx context.Context, what string, need Grant, ask Ask) (string, error) {
+	no := Grant{Kind: "one thing", What: what}
 	if slices.Contains(ts.refused, no) {
 		return "", &noReach{errSaidNo.Error(), "you said no"}
 	}
 	said := len(ts.refused)
+	ts.asking = what
 	how, err := ts.allow(ctx, need, ask)
+	ts.asking = ""
 	if len(ts.refused) > said {
 		ts.refused[said] = no
 	}
@@ -301,7 +308,7 @@ func nameGiven(res *http.Response) string {
 }
 
 // runEnds are endings of files a double-click runs, opens as a disk, or lets change the computer.
-var runEnds = regexp.MustCompile(`(?i)\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr|pif|cpl|ps1|psm1|vbs|vbe|wsf|wsh|hta|jse|reg|lnk|url|scf|inf|application|gadget|dmg|iso|img|cdr|toast|sparsebundle|sparseimage|pkg|mpkg|app|command|tool|sh|bash|zsh|csh|fish|ksh|scpt|scptd|applescript|workflow|action|terminal|fileloc|inetloc|webloc|mobileconfig|configprofile|prefpane|kext|saver|qlgenerator|dylib|so|dll|sys|deb|rpm|appimage|flatpak|flatpakref|snap|run|bin|out|elf|desktop|service|jar|jnlp|apk|ipa|xpi|crx|vsix|gem|whl)$`)
+var runEnds = regexp.MustCompile(`(?i)\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr|pif|cpl|ps1|psm1|vbs|vbe|wsf|wsh|hta|jse|reg|lnk|url|scf|inf|application|gadget|dmg|iso|img|cdr|toast|sparsebundle|sparseimage|pkg|mpkg|app|command|tool|sh|bash|zsh|csh|fish|ksh|scpt|scptd|applescript|workflow|action|terminal|fileloc|inetloc|webloc|mobileconfig|configprofile|prefpane|kext|saver|qlgenerator|dylib|so|dll|sys|deb|rpm|appimage|flatpak|flatpakref|snap|run|bin|out|elf|desktop|service|shortcut|jar|jnlp|apk|ipa|xpi|crx|vsix|gem|whl)$`)
 
 // scriptName is a script by its ending. JavaScript isn't among them: it's what pages are made of.
 var scriptName = regexp.MustCompile(`(?i)\.(pyw?|rb|pl|php|lua|tcl|groovy|awk)$`)

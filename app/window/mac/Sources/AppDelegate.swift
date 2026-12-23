@@ -6,6 +6,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, ProgramDelegate {
     private let program = Program()
     private lazy var main = MainWindow()
+    private lazy var desk = Desk(tell: { [weak self] in self?.program.tell($0) }, show: { [weak self] in self?.main.present() })
     private var awake: NSObjectProtocol?
     private var signals: [DispatchSourceSignal] = []
 
@@ -104,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             main.present()
         case "pick":
             pickFolder(said)
+        case "desk":  // something a model's computer tool needs a Mac app for
+            desk.take(said)
         case "asking":  // a chat's model waits for the person's answer: the Dock says so while Chimera isn't in front
             let waiting = said.count ?? 0
             if waiting > asked && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
