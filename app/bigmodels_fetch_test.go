@@ -784,6 +784,7 @@ func TestWhatEndsABigDownload(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		_ = os.RemoveAll(gone)
+		h.hold.Store(0) // it hears of that with the next bytes there are to write down
 	}()
 	if err := bigFetched(t, g); !errors.Is(err, errBigGone) {
 		t.Errorf("its folder is gone: %v", err)
