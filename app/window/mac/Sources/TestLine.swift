@@ -9,6 +9,8 @@ import AppKit
 @MainActor
 enum TestLine {
     static func listen(_ app: AppDelegate, _ main: MainWindow) {
+        // One that crashes ends with 100 and its signal's number, without a word from the Mac on somebody's screen.
+        for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(s) { _exit(100 + $0) } }
         Lines(FileHandle.standardInput) { line in
             DispatchQueue.main.async { MainActor.assumeIsolated { take(line, app, main) } }
         }.start()
@@ -40,7 +42,7 @@ enum TestLine {
         view.subviews.forEach { read($0, &buttons, &words) }
     }
 
-    private static func dialog(_ main: MainWindow) -> NSWindow? { main.window?.attachedSheet ?? NSApp.modalWindow }
+    private static func dialog(_ main: MainWindow) -> NSWindow? { main.window?.attachedSheet ?? main.page.window?.attachedSheet ?? NSApp.modalWindow }
 
     /// The windows a page opened beside Chimera's, and what each shows of its own in its page's place.
     private static var seconds: [(window: NSWindow, view: WKWebView)] {
@@ -167,6 +169,9 @@ enum TestLine {
         case "key":
             TestHands.key(rest, main.page)
             answer(["ok": true])
+        case "command":
+            TestHands.command(rest)
+            answer(["ok": true])
         case "front":  // the window counts as the one in front, and its page has the keys ("second": the newest beside it)
             let one = rest == "second" ? seconds.last : main.window.map { ($0, main.page) }
             TestHands.inFront(one?.window)
@@ -192,8 +197,10 @@ enum TestLine {
             }
             look(seconds[...])
         case "secondpress": seconds.flatMap { plain($0.window).buttons }.first { $0.title == rest }?.performClick(nil); answer(["ok": true])
-        case "parts":  // the windows WebKit made for a part of a page in full screen
-            answer(["parts": NSApp.windows.filter { $0.className == "WebCoreFullScreenWindow" && $0.isVisible }.count])
+        case "parts":  // the windows WebKit made for a part of a page in full screen, whether one has a question on it, and Chimera's page is at home
+            let parts = NSApp.windows.filter { $0.className == "WebCoreFullScreenWindow" && $0.isVisible }
+            answer(["parts": parts.count, "asked": parts.contains { $0.attachedSheet != nil },
+                    "home": main.window?.contentView?.subviews.first === main.page && main.page.frame == main.window?.contentView?.bounds && main.window?.firstResponder === main.page])
         case "plain", "plainpress":  // what the window shows of its own in the page's place, and whether its spinner turns
             let (b, w) = plain(main.window)
             let turns = main.window?.contentView?.subviews.compactMap { $0 as? NSProgressIndicator }.first?.value(forKey: "_isAnimating")

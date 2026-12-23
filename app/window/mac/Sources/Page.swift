@@ -65,6 +65,11 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var stopped: Set<String> = []                  // pages the person stopped
     private static var opened = -1.0                       // when a page in a chat last opened a window
 
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(closes(_:)), name: NSWindow.willCloseNotification, object: nil)
+    }
+
     /// The settings every web view of Chimera's starts with.
     static func configuration() -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
@@ -368,6 +373,31 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         let name = (try? JSONSerialization.data(withJSONObject: [page])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         view?.evaluateJavaScript("typeof stopPage === 'function' && stopPage(\(name)[0])") { value, _ in gone = value as? Bool ?? false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { if !gone { self.unstoppable?() } } }
+    }
+
+    // MARK: A page that filled the screen
+
+    /// A page that fills the screen does so in a window of WebKit's own, which has the whole web view in it meanwhile. When
+    /// WebKit closes that by itself (the page says something, or its process ended), macOS 26 forgets to put the web view
+    /// back, and the window it belongs to would stay empty: it's fetched from there.
+    @objc private func closes(_ n: Notification) {
+        guard let part = n.object as? NSWindow, let view, part === view.window, part !== window else { return }
+        comeHome(40)
+    }
+
+    private func comeHome(_ tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            MainActor.assumeIsolated {
+                guard let view = self.view, let home = self.window?.contentView, view.superview !== home else { return }
+                let standIn = home.subviews.first { $0.className.contains("FullScreenPlaceholder") }  // while it's there WebKit isn't done
+                if standIn != nil && tries > 0 { return self.comeHome(tries - 1) }
+                standIn?.removeFromSuperview()
+                view.frame = home.bounds
+                view.autoresizingMask = [.width, .height]
+                home.addSubview(view, positioned: .below, relativeTo: home.subviews.first)
+                self.window?.makeFirstResponder(view)
+            }
+        }
     }
 
     // MARK: A page that doesn't answer

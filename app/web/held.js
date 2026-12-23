@@ -14,8 +14,8 @@ const WAITS = {
   stuck: ["Chimera's window had stopped answering", "A page in a chat may be what kept Chimera's window from answering. So the pages that were there run only when you ask, until the window is loaded again."],
   ended: ["Chimera's page had stopped", "A page in a chat may be what stopped Chimera's page. So the pages that were there run only when you ask, until the window is loaded again."],
   stopped: ["you stopped a page that kept asking", "You stopped a page in a chat that kept asking. So the pages that were there run only when you ask, until the window is loaded again."],
-  ran: ["Chimera's window had to be opened again while it ran", "This was running when Chimera's window had to be opened again, so it may be why. It runs only when you ask, until it has once done so without that."],
-  halted: ["you stopped it before", "You stopped this page when it kept asking. It runs only when you ask, until it has once done so without that."],
+  ran: ["Chimera's window had to be opened again while it ran", "This was running when Chimera's window had to be opened again, so it may be why. It waits for a click until it has run once without trouble."],
+  halted: ["you stopped it before", "You stopped this page when it kept asking. It waits for a click until it has run once without being stopped."],
 };
 
 /* Which pages and 3D models run now, and which wait at later starts too: one that never ends would keep the window from

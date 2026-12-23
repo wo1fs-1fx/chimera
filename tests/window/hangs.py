@@ -17,7 +17,7 @@ port = int(sys.argv[sys.argv.index('--ui-port') + 1])
 def say(**m): sys.stdout.write('CHIMERA ' + json.dumps(m) + '\\n'); sys.stdout.flush()
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
-        b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page'
+        b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); }</script>'
         self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html'); self.end_headers(); self.wfile.write(b)
     do_POST = do_GET
     def log_message(self, *a): pass
@@ -140,6 +140,15 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         a.ask('close')
         check('closing the window does the same', wait('it away', lambda: (lambda w: w['shown'] is False and w['full'] is False)(a.ask('windows'))) is True)
         a.quit()
+        a = run('full3', 'runs 4')
+        shown(a); a.ask('seen on'); a.ask('front'); wait('its page', lambda: a.js('return document.title') == 'Chimera')
+        a.ask('click 300 300'); time.sleep(2.5)
+        up = a.ask('parts').get('parts')
+        a.ask('key 7 x'); time.sleep(4.5)
+        a.ask('command 12 q')
+        gone = wait('the screen', lambda: a.ask('parts').get('parts') == 0, 2.5)
+        check('a page that hangs on the whole screen gives it back at once', up == 1 and gone is True and a.p.poll() is None, (up, gone, a.p.poll()))
+        check('and it ends then', a.ended(10) == 0)
     finally:
         forget(b)
 
