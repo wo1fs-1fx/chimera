@@ -404,7 +404,7 @@ If you run a large model with a server program of your own, such as InferSSD or 
 ]
 ```
 
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. InferSSD and llama.cpp's `llama-server` have been tried for real.
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Another program of yours may use the engine through its own port: while it does (a server that answers `/slots` says so, as llama.cpp's and InferSSD's do), the engine isn't stopped as unused. InferSSD and llama.cpp's `llama-server` have been tried for real.
 
 ### Using an engine
 
