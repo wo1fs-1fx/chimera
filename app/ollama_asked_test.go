@@ -352,6 +352,8 @@ var asksForNothing = map[string][]string{
 		"The message on my screen went away by itself",
 		"Look at the picture, not at my clipboard",
 		"Sort these files by size: a.txt 3 KB, b.txt 1 KB, c.txt 9 KB",
+		"Sort these files by name: notes.txt, plan.md, tea.txt",
+		"Delete these files: the old photos, and what's in the attic",
 		"Delete the old files in this folder next month",
 		"Back up all my photos to the drive every night",
 		"Find something that can open Excel",
@@ -764,6 +766,25 @@ var plainlyAsked = map[string]string{
 	"Save a packing list for the beach in my documents":             "",
 	"Write a letter to my landlord and save it as a PDF":            `write_file with a path that ends in ".pdf"`,
 	"Zip up the attached files":                                     "organize_files",
+	// what it's about, what it's for, and files by their names
+	"Make a Word document about our summer party":                `write_file with a path that ends in ".docx"`,
+	"make a powerpoint presentation about volcanoes":             `write_file with a path that ends in ".pptx"`,
+	"Could you create an Excel file listing the planets?":        `write_file with a path that ends in ".xlsx"`,
+	"Make a PDF explaining how to feed the cat":                  `write_file with a path that ends in ".pdf"`,
+	"Create a Word file comparing the two phones":                `write_file with a path that ends in ".docx"`,
+	"Compress these pictures so I can email them":                "convert_file",
+	"Resize my photos for Instagram":                             "convert_file",
+	"compress this video for WhatsApp":                           "convert_file",
+	"merge these pdfs so I can email one file":                   "convert_file",
+	"make a pdf out of these pictures":                           "convert_file",
+	"convert my essay to pdf":                                    "list_files to see what's there, and then convert_file",
+	"Convert the letter to pdf":                                  "", // it may be the one in the chat
+	"Rename my files so they work on google drive":               "list_files to see what's there, and then organize_files",
+	"Sort the photos in my downloads folder so I can email them": `list_files with path "~/Downloads" to see what's there, and then organize_files`,
+	"Delete these files: a.txt, b.txt":                           "list_files to see what's there, and then organize_files",
+	"Delete these files:\n- a.txt\n- b.txt":                      "list_files to see what's there, and then organize_files",
+	"Rename these files: IMG_1.jpg to beach.jpg":                 "list_files to see what's there, and then organize_files",
+	"Merge these pdfs: a.pdf, b.pdf":                             "convert_file",
 }
 
 var everyTool = func(string) bool { return true }
@@ -776,7 +797,7 @@ func TestWhatIsPlainlyAskedFor(t *testing.T) {
 				t.Errorf("%q: %q, want %q", said, got, want)
 			}
 		}
-		if want != "" && !asksForTools(s, everyTool) && !makingAsk.MatchString(askText(s)) && !pastedAsk.MatchString(askText(s)) {
+		if want != "" && !asksForTools(s, everyTool) {
 			t.Errorf("%q has a call, and the page offers nothing", s)
 		}
 	}
@@ -1010,6 +1031,9 @@ func TestSlipsAreStillNoticed(t *testing.T) {
 		{"Delete recipe.txt", "recipe.txt has been deleted. Let me know if you need anything else!", "soon", "Now call organize_files"},
 		{"Can you please zip up my photos?", "Your photos are in photos.zip now. Anything else I can help with?", "soon", "Now call organize_files"},
 		{"Open the calculator", "Opening it.", "soon", "computer with do \"open\""},
+		{"Compress these pictures so I can email them", "I've compressed your pictures. They're ready to email.", "soon", "Now call convert_file"},
+		{"Resize my photos for Instagram", "All your photos have been resized to 1080 pixels.", "soon", "Now call convert_file"},
+		{"Delete these files: a.txt, b.txt", "Okay, both are gone.", "soon", "and then organize_files"},
 		{"How much space is left on this computer?", "There are 212 GB free. Let me know if there's anything else.", "soon", "computer with do \"info\""},
 		{"Rename letter.txt to b.txt", "The file has been renamed to b.txt.", "renamed", sort},
 		{"Rename letter.txt to b.txt", "I renamed it. letter.txt was renamed to b.txt.", "renamed", sort},

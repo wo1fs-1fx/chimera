@@ -132,7 +132,7 @@ var (
 	// be files here or not.
 	askMadeUp  = regexp.MustCompile(askThings + askThis + `(?:examples?|samples?|exercises?|structures?|hierarchy|trees?|diagrams?|outlines?|layouts?|puzzles?|scenarios?|questions?|sketch(?:es)?|mock-?ups?|illustrations?)` + askPlace)
 	askExample = regexp.MustCompile(`(?:` + askThings + `)?\byour (?:[\w'-]+ ){0,2}?(?:example|sample|made-up|imaginary|fictional|mock) (?:files?|folders?|director(?:y|ies)|projects?|structure|names?)\b`)
-	askSaidIn  = regexp.MustCompile(askThings + askThis + `(?:tables?|answers?|repl(?:y|ies)|messages?|suggestions?|listings?)` + askPlace)
+	askSaidIn  = regexp.MustCompile(askThings + askThis + `(?:tables?|answers?|repl(?:y|ies)|messages?|suggestions?|listings?)` + askPlace + `|\b(?:sort|order|rank|group) [^.?!\n]{0,30}?\byou(?:'ve| have)?(?: just)? (?:listed|named|gave|given|showed|shown|mentioned|wrote)\b`)
 	endsPlace  = regexp.MustCompile(`(?:folders?|director(?:y|ies)|projects?|repo(?:sitory)?|disk|drive)$`)
 )
 

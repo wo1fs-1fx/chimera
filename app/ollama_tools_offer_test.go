@@ -179,6 +179,43 @@ var (
 		"put this table on my clipboard",
 		"Make a folder called Pics and move the images there",
 	}
+	// A fifth: what a document is about, what files are for, and files that are named.
+	needsToolsFive = []string{
+		"Make a Word document about our summer party",
+		"make a powerpoint presentation about volcanoes",
+		"Could you create an Excel file listing the planets?",
+		"Make a PDF explaining how to feed the cat",
+		"Would you make me a Word document about our summer party?",
+		"Would you compress these pictures so I can email them?",
+		"Create a Word file comparing the two phones",
+		"Make an Excel spreadsheet showing my monthly costs",
+		"make a word document listing all US states",
+		"write me a one-page pdf about solar power",
+		"Write a letter to my landlord and save it as a Word file",
+		"give me that as a word file",
+		"Compress these pictures so I can email them",
+		"Make these photos smaller so I can send them on WhatsApp",
+		"compress all the photos in this folder so they fit in an email",
+		"Resize my photos for Instagram",
+		"compress this video for WhatsApp",
+		"Trim this video for YouTube",
+		"merge these pdfs so I can email one file",
+		"Combine these pdfs into one so I can upload it to google drive",
+		"Rename my files so they work on google drive",
+		"Organize my photos before I put them on google photos",
+		"Shrink these photos to post on facebook",
+		"Shrink these videos for my dad's iPhone so he can watch them",
+		"Make a Word document about my trip with only my phone and a map",
+		"make a pdf out of these pictures",
+		"Make one pdf out of my scans",
+		"convert my essay to pdf",
+		"Convert the letter to pdf",
+		"convert this pdf to word",
+		"Delete these files: a.txt, b.txt",
+		"Delete these files:\n- a.txt\n- b.txt",
+		"Rename these files: IMG_1.jpg to beach.jpg, IMG_2.jpg to sea.jpg",
+		"Move these files to Work: a.txt, b.txt",
+	}
 	needsNoToolsFour = []string{
 		"what programs are open source?",
 		"which apps should I install on a new phone?",
@@ -209,6 +246,20 @@ var (
 		"Resize the pictures in your example to 200 pixels",
 		"Delete the files in your table that are over 1 GB",
 		"Sort the files in your answer by size",
+		"Sort the files you listed by size",
+		"Delete the old photos on my phone",
+		"Delete my old photos so I have room on my phone",
+		"Delete all these pictures before I sell my iPhone",
+		"Rename my photos so my phone shows them in order",
+		"Sort my photos for 2019 on my phone",
+		"Rename the photos on my iPhone so I find them",
+		"Move all my photos to my phone",
+		"Make these images smaller on the page so the text fits",
+		"Make a word document accessible: checklist",
+		"Create a word file icon in SVG",
+		"Make a powerpoint night with friends: ideas",
+		"Create a PDF form field with javascript",
+		"Convert my notes to word problems for class",
 		"Rename the files in that example back",
 		"Shorten the names of the files in your structure a bit, then rename the folders in your structure likewise",
 	}
@@ -240,7 +291,7 @@ var (
 // The page offers tools under a message whose words need them, and stays quiet under one whose don't.
 func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
 	all := func(string) bool { return true }
-	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree, needsToolsFour}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour, needsNoToolsFive}} {
+	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree, needsToolsFour, needsToolsFive}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour, needsNoToolsFive}} {
 		for i, l := range lists {
 			for _, s := range l {
 				for _, said := range []string{s, strings.ToUpper(s), strings.ReplaceAll(s, "'", "’")} {
