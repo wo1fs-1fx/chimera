@@ -306,6 +306,9 @@ func TestAScriptIsToldWhatTheSandboxKept(t *testing.T) {
 			t.Errorf("%s\n%s", code, res)
 		}
 	}
+	if res, _, _, _ := b.script("import json\njson.loads('{')"); !strings.Contains(res, "JSONDecodeError") || strings.Contains(res, "decoder.py") || !strings.Contains(res, " in Python's own files)") {
+		t.Errorf("an error's steps in Python's own files: %s", res)
+	}
 	b.ts.names = []string{"run_script"}
 	if res, _, _, _ := b.script("import os\nos.system('ls')"); runtime.GOOS == "darwin" && (!strings.Contains(res, "Do it in Python itself.") || strings.Contains(res, "run_command")) {
 		t.Errorf("a tool the chat hasn't got is named: %s", res)
