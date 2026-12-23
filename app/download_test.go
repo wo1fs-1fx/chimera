@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -339,6 +340,15 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 	b := newDeskBench(t)
 	most := downloadMax
 	defer func() { downloadMax = most }()
+	other := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, aPDF) }))
+	ln, err := net.Listen("tcp", "[::1]:0") // another site, by the one other address this computer has for itself
+	if err != nil {
+		t.Skip("this computer has no ::1")
+	}
+	other.Listener.Close()
+	other.Listener = ln
+	other.Start()
+	defer other.Close()
 	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
 		switch r.URL.Path {
 		case "/song.mp3":
@@ -355,6 +365,13 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 				_, _ = w.Write(make([]byte, 10_000))
 				w.(http.Flusher).Flush()
 			}
+		case "/plan.pdf":
+			io.WriteString(w, aPDF)
+		case "/go/plan.pdf": // leads on to another site
+			http.Redirect(w, r, other.URL+"/plan.pdf", http.StatusFound)
+		case "/world.bin": // more than any disk holds
+			w.Header().Set("Content-Length", strconv.Itoa(1<<60))
+			_, _ = w.Write(make([]byte, 8192))
 		}
 	})
 	if res, _, bad, asked := b.fetchIt(site.URL + "/song.mp3"); !bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "a sound") || !strings.Contains(res, "what came was a program") || fileOrDir(filepath.Join(b.folder, "song.mp3")) {
@@ -362,6 +379,21 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 	}
 	if res, _, bad, _ := b.fetchIt(site.URL + "/song.mp3?2"); !bad || !strings.Contains(res, "changed since Chimera looked at it") {
 		t.Errorf("another file than the one that was asked about: %s", res)
+	}
+	// A yes for a site's files is for that site: one that leads on elsewhere is asked about, with where.
+	b.answer = "chat"
+	for i, path := range []string{"/plan.pdf", "/plan.pdf?2"} {
+		if res, _, bad, asked := b.fetchIt(site.URL + path); bad || len(asked) != 1-i {
+			t.Fatalf("%s: asked %d times: %s", path, len(asked), res)
+		}
+	}
+	if res, _, bad, asked := b.fetchIt(site.URL + "/go/plan.pdf"); bad || len(asked) != 1 || !slices.Contains(asked[0].Lines, "The link leads on to ::1.") || !strings.Contains(res, "(which led on to ::1)") {
+		t.Errorf("one that leads on: %s %+v", res, asked)
+	}
+	b.answer = "once"
+	downloadMax = 1 << 62
+	if res, _, bad, asked := b.fetchIt(site.URL + "/world.bin"); !bad || len(asked) != 0 || !strings.Contains(res, "is free on this computer") {
+		t.Errorf("more than the disk has room for: %s", res)
 	}
 	downloadMax = 500_000
 	if res, _, bad, _ := b.fetchIt(site.URL + "/grows.bin"); !bad || !strings.Contains(res, "a download may be here") || fileOrDir(filepath.Join(b.folder, "grows.bin")) {
