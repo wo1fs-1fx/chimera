@@ -1612,7 +1612,7 @@ const EDIT3D_ICON = chi("model");
 let edit3d = null; // the model open in the editor: { id, box, studio, name, chat, dirty, busy }
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
-  if (edit3d && !closeEdit3D()) return;
+  if (edit3d && !closeEdit3D(true)) return;
   const box = document.createElement("div");
   box.className = "overlay edit3d-view";
   box.innerHTML = `<div class="dialog edit3d-dlg" role="dialog" aria-modal="true" aria-label="Edit a 3D model">
@@ -1628,7 +1628,7 @@ async function openEdit3D(what) { // what: { chat, file } a reply's model, { cha
   const me = edit3d;
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-e3]");
-    if (b && b.dataset.e3 === "close") closeEdit3D();
+    if (b && b.dataset.e3 === "close") closeEdit3D(true);
     else if (b && b.dataset.e3 === "putback") putBackEdit3D();
     else if (b && b.dataset.e3 === "force") edit3dSaved(b.dataset.path || "", true);
   });
@@ -1751,11 +1751,12 @@ async function putBackEdit3D() {
   } catch (e) { edit3dStatus(e.message, true); }
   finally { me.busy = false; }
 }
-// Closing asks first when the editor holds changes not saved there.
-function closeEdit3D() {
+// Closing it from the page asks first when the editor holds changes not saved there. As Chimera quits, its window
+// closes it with a bare closeEdit3D(): the person was asked about those changes then, and nobody waits for more.
+function closeEdit3D(ask) {
   const me = edit3d;
   if (!me) return true;
-  if (me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
+  if (ask && me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
   if (me.id) api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/close`).catch(() => {});
   me.box.remove();
   edit3d = null;
@@ -1775,7 +1776,7 @@ window.addEventListener("message", (e) => {
   } else if (d.type === "saved") edit3dSaved(typeof d.path === "string" ? d.path : "");
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(); }
+  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(true); }
 });
 window.addEventListener("beforeunload", (e) => { if (edit3d && edit3d.dirty) { e.preventDefault(); e.returnValue = ""; } });
 // The window going (closed, reloaded) closes its edit, so the Studio stops once no edit is open.

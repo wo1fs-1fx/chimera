@@ -15,14 +15,15 @@ function page(answers, says) {
   const log = [], heard = {}, parts = new Map();
   const part = (sel) => { if (!parts.has(sel)) parts.set(sel, { sel, textContent: "", innerHTML: "", classList: { toggle(c, on) { this[c] = on; } }, contentWindow: "the Studio", querySelector: () => null, closest: () => null }); return parts.get(sel); };
   const box = {
-    S: { edit3d: { ok: true } }, view: "chat", chat: { current: "" }, document: { documentElement: { classList: { contains: () => false } }, body: { appendChild() {} }, createElement: () => ({ addEventListener() {}, remove() { log.push("the editor went"); } }) },
+    S: { edit3d: { ok: true } }, view: "chat", chat: { current: "" }, document: { documentElement: { classList: { contains: () => false } }, body: { appendChild() {} }, createElement: () => ({ addEventListener: (t, f) => { heard[`editor's ${t}`] = f; }, remove() { log.push("the editor went"); } }) },
     $: (sel) => part(sel), $$: () => [], chi: () => "", esc: String, plural: (n, w) => `${n} ${w}s`, listWords: (l) => l.join(", "), window: null, addEventListener: (t, f) => { (heard[t] = heard[t] || []).push(f); }, fetch: async () => {},
     api: async (_, url, body) => { log.push([url, body]); return answers.shift(); }, confirm: (q) => { log.push(q); return says; },
   };
   box.window = box;
   const ctx = vm.createContext(box);
   vm.runInContext(app.slice(from, to), ctx);
-  return { log, part, run: (code) => vm.runInContext(code, ctx), say: (data) => heard.message.forEach((f) => f({ data: { source: "chimera3d-studio", ...data }, origin: "http://studio", source: "the Studio" })) };
+  const press = (what) => { const b = { dataset: { e3: what } }; heard["editor's click"]({ target: { closest: (sel) => (sel.includes("data-e3") ? b : null) } }); };
+  return { log, part, press, run: (code) => vm.runInContext(code, ctx), say: (data) => heard.message.forEach((f) => f({ data: { source: "chimera3d-studio", ...data }, origin: "http://studio", source: "the Studio" })) };
 }
 const OURS = { id: "aaaa1111", url: "http://studio/?embed=1", studio: "http://studio", name: "knight.glb", targets: [] };
 const doc = (id, name, dirty) => ({ kind: "model", source: `/data/edit3d/work/${id}/1/${name}`, name, dirty });
@@ -50,6 +51,16 @@ const doc = (id, name, dirty) => ({ kind: "model", source: `/data/edit3d/work/${
   p = page([OURS], false);
   await p.run(`openEdit3D({ chat: "c", file: "f" })`);
   same(p.log, [["/api/edit3d/open", { chat: "c", file: "f" }]], "nothing unsaved elsewhere: nothing asked");
+
+  p = page([OURS, null, null], false);
+  await p.run(`openEdit3D({ chat: "c", file: "f" })`);
+  p.say({ type: "changed", doc: doc("aaaa1111", "knight.glb", true) });
+  p.log.length = 0;
+  p.press("close");
+  same([p.log, p.run("!!edit3d")], [["Close the editor? The changes to knight.glb you haven't saved there are lost."], true], "Done asks about changes that aren't saved, and a no keeps the editor");
+  p.log.length = 0;
+  p.run("closeEdit3D()"); // as the window does once the person has said to quit
+  same([p.log, p.run("!!edit3d")], [[["/api/edit3d/aaaa1111/close", undefined], "the editor went"], false], "as Chimera quits nothing is asked a second time");
 
   console.log(`${checks - fails} of ${checks} checks passed`);
   if (fails) process.exit(1);
