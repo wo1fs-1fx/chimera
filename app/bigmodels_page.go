@@ -492,9 +492,20 @@ func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigP
 	if fit.State != "too_big" {
 		c.TokS = fit.Tokens
 	}
+	listed := ""
+	for _, o := range bigOffers() {
+		if o.buildFor(sys.RAMGB).Files[0].SHA256 == m.Files[0].SHA256 {
+			listed = o.ID
+		}
+	}
 	for _, o := range b.all() {
 		if o.Files[0].SHA256 != "" && o.Files[0].SHA256 == m.Files[0].SHA256 { // its row says how it stands
-			c.ID, c.Name = o.ID, o.Name
+			c.ID, c.Name, listed = o.ID, o.Name, o.Offer
+		}
+	}
+	for _, l := range b.View().Cards {
+		if l.ID == listed { // the list knows more of it than the page, and its Download gets the same
+			c = l
 		}
 	}
 	if c.ID == "" {
@@ -519,7 +530,9 @@ func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigP
 	}
 	builds := slices.Clone(all)
 	for i := range builds { // what goes beside this one goes beside the others too
-		builds[i].Bytes += m.bytes() - pick.Bytes
+		if builds[i].Bytes += m.bytes() - pick.Bytes; builds[i].Name == pick.Name {
+			builds[i].Bytes = c.Bytes
+		}
 	}
 	return bigLooked{Card: c, Page: page, Build: pick.Name, Builds: builds}, nil
 }

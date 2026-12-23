@@ -871,7 +871,7 @@ func (b *BigModels) hold(mounts []string) (release func()) {
 
 // ---------- when an engine starts (EngineManager.launch) ----------
 
-const bigMeasuring = "Getting it ready: measuring this computer and the drive (a minute or two)…"
+const bigMeasuring = "Getting it ready: measuring this computer and the drive (a few minutes)…"
 
 // stepAside ends a measuring that's under way: an engine is about to start.
 func (b *BigModels) stepAside() {
