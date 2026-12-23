@@ -530,7 +530,7 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 		v.State = "stopped"
 	case head == nil && s.Head != "" && t.app.headOnDisk(s.Head) && len(need.parts) == 0:
 		v.State = "checking" // just started: the Head is there, not looked at yet
-	case head != nil && head.Err == noSandboxNote && head.Probe.Have && len(need.parts) == 0:
+	case head != nil && strings.HasPrefix(head.Err, noSandbox) && head.Probe.Have && len(need.parts) == 0:
 		// installed where Chimera can't sandbox Heads: one runs only once the person allows it
 		v.State, v.Note = "allow", allowHeadsNote()
 	default:
@@ -630,7 +630,7 @@ const assetToolsMargin = 2_000_000_000
 // the person's OK.
 func allowHeadsNote() string {
 	if strings.HasPrefix(assetPlatform, "linux/") {
-		return "Installed. Chimera can't sandbox Heads on this PC: it needs bubblewrap (sudo apt install bubblewrap on Ubuntu), the better fix. Until then Heads run here only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
+		return "Installed. Chimera can't sandbox Heads on this PC: " + firstOf(bwrapStuck(), "it needs bubblewrap (sudo apt install bubblewrap on Ubuntu), the better fix") + ". Until then Heads run here only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
 	}
 	return "Installed. Windows has no sandbox Chimera trusts, so Heads run on this PC only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
 }
@@ -897,7 +897,7 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	switch {
 	case err != nil:
 		return fmt.Errorf("its Head can't be read: %w", err)
-	case pl.Err == noSandboxNote && pl.Probe.Have:
+	case strings.HasPrefix(pl.Err, noSandbox) && pl.Probe.Have:
 		return nil // installed: on Windows it waits for the person to allow Heads (state "allow")
 	case pl.Err != "":
 		return errors.New(pl.Err)

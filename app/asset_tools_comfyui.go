@@ -346,7 +346,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 		return ctx.Err()
 	case err == nil:
 		return os.WriteFile(comfyTriedMark(p.comfy), []byte(comfyTree+" "+comfyLockSum()+"\n"), 0o644)
-	case strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
+	case strings.Contains(err.Error(), noSandbox): // the row says what it waits for (state "allow")
 		return nil
 	}
 	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through its packages again

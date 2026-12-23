@@ -376,6 +376,9 @@ func (a *App) deskFacts() string {
 		system = runtime.GOOS
 	}
 	facts := fmt.Sprintf("It runs %s, and ~ is the person's home folder.", system)
+	if commandOS == "windows" {
+		facts += " Commands run in Windows PowerShell 5.1, which has no && or ||, no VAR=x in front of a command, and no ls -la or rm -rf: put ; between commands and use PowerShell's own options."
+	}
 	if a != nil && a.canRunScripts() && (canGetScriptPython() || a.ownScriptPython() != "") {
 		facts += " run_script's Python has " + scriptHas() + "."
 	}

@@ -1082,6 +1082,7 @@ function renderSettings() {
   }
   const crNo = $("#check-results-no");
   if (crNo) setProp(crNo, "hidden", canCheck);
+  if (crNo && set.no_sandbox) setText(crNo, `This computer can't make that sandbox (${set.no_sandbox}), so its long tasks' scripts aren't run.`);
   const owner = $('[data-setting="owner"]');
   setProp(owner, "disabled", !!S.network.joined);
   setText($("#owner-hint"), S.network.joined
@@ -1108,7 +1109,7 @@ function renderLibrarySettings() {
     const st = n.library || {};
     html += `<p class="fine">This computer hosts the network, so it reviews the library. ${plural(st.total || 0, "entry", "entries")}: ${st.verified || 0} verified, ${st.unverified || 0} being checked, ${st.flagged || 0} flagged.</p>
       <label class="row toggle"><span>Test library scripts on this computer</span><input type="checkbox" data-setting="run_tests" ${(S.profile&&S.profile.can_test)?"":"disabled"}></label>
-      <p class="fine">When this computer is lending and idle, it test-runs Python and Blender scripts from the library to make sure they work. Each one runs in a sandbox with no network, your home folder hidden and writes allowed only in a throwaway folder; anything that deletes files, reaches the network or starts other programs is refused before it runs.${(S.profile&&S.profile.can_test)?"":" This computer can&#39;t make that sandbox (it needs macOS, or bwrap on Linux), so test runs stay off and entries wait for a computer that can."}</p>`;
+      <p class="fine">When this computer is lending and idle, it test-runs Python and Blender scripts from the library to make sure they work. Each one runs in a sandbox with no network, your home folder hidden and writes allowed only in a throwaway folder; anything that deletes files, reaches the network or starts other programs is refused before it runs.${(S.profile&&S.profile.can_test)?"":" This computer can&#39;t make that sandbox ("+esc(S.settings.no_sandbox||"it needs macOS, or bwrap on Linux")+"), so test runs stay off and entries wait for a computer that can."}</p>`;
   } else {
     html += `<p class="fine">${esc(n.host || "The host")} hosts this network and reviews the library on the hosting computer. Give a reply a thumbs up and say what worked to add to it.</p>`;
   }
@@ -1119,7 +1120,7 @@ function renderLibrarySettings() {
     ${plugins.length ? `<ul class="plugin-list">${plugins.map((p) => `<li><span class="led ${p.have ? "ice" : "off"}"></span><span class="grow"><b>${esc(p.name)}</b> ${esc(p.version || "")}<span class="detail">${esc(p.have ? p.summary : "Can't run here: " + (p.note || ""))}</span></span><span class="head-btns"><label class="head-lend" title="${S.settings.lend_plugins ? "Lend this Head to the pool: other people's requests can run it here. Your own computers use it either way." : "Turn on Let the pool use my Heads first."}"><input type="checkbox" data-head-lend="${esc(p.id)}" ${S.settings.lend_plugins && (S.settings.head_lending || {})[p.id] !== false ? "checked" : ""} ${S.settings.lend_plugins ? "" : "disabled"}> Lend</label>${made.includes(p.id) ? `<button class="btn small quiet" data-head-edit="${esc(p.id)}">Change</button>` : ""}<button class="btn small quiet" data-head-try="${esc(p.id)}">Try</button></span></li>`).join("")}</ul>
     <p class="fine">Lend switches a single Head off for other people's requests while you lend the rest.${plugins.some((p) => p.id === "mixxer") ? " Some Heads start switched off because lending them lends a lot: Mixxer gives each job up to 2 hours of this computer's GPU, and the songs in its song folders." : ""}</p>` : `<p class="fine">No Heads installed yet. Models → Browse has some, for pictures and 3D.</p>`}
     ${(S.profile && S.profile.can_test === false) ? `<label class="row toggle"><span>Run Heads without a sandbox on this computer</span><input type="checkbox" data-setting="unsandboxed_heads" ${S.settings.unsandboxed_heads ? "checked" : ""}></label>
-    <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed here by you; what arrives from the pool is just the picture or words it works on.</p>` : ""}
+    <p class="fine warn">${S.settings.no_sandbox ? `This computer can't sandbox Heads (${esc(S.settings.no_sandbox)}), so they're off here unless you allow this.` : "This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this."} With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed here by you; what arrives from the pool is just the picture or words it works on.</p>` : ""}
     <div class="btn-row"><button class="btn" data-act="make-head">Make a Head</button><button class="btn" data-act="open-plugins">Open heads folder</button></div>`;
   setHTML(box, html);
 }

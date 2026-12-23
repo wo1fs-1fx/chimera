@@ -197,8 +197,11 @@ esac`})
 	if e := env(); !strings.Contains(e, "CHIMERA_TEXT='; calc; '\n") {
 		t.Errorf("a message: %q", e)
 	}
-	// Nothing a model gave is ever part of a script.
+	// Nothing a model gave is ever part of a script. (And Windows as it comes runs none of its own modules' scripts.)
 	for _, c := range calls() {
+		if strings.HasPrefix(c, "powershell ") && !strings.Contains(c, "[-ExecutionPolicy] [Bypass]") {
+			t.Errorf("started with %q", c)
+		}
 		for _, words := range []string{"calc", "Remove-Item", "example.com/?a", "WindowsNotepad"} {
 			if strings.Contains(c, words) {
 				t.Errorf("%q is in %q", words, c)

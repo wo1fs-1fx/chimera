@@ -17,9 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os/exec"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -354,21 +352,6 @@ func versionOf(s string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// checkSandboxOK says whether this computer has a sandbox strong enough for
-// checks: macOS's, or bubblewrap on Linux (the unshare fallback doesn't
-// confine writes).
-func checkSandboxOK() bool {
-	switch runtime.GOOS {
-	case "darwin":
-		_, err := exec.LookPath("sandbox-exec")
-		return err == nil
-	case "linux":
-		_, err := exec.LookPath("bwrap")
-		return err == nil
-	}
-	return false
-}
-
 // scriptBlocker says why this computer won't run a script to check it ("" if
 // it will), and what it would run it with.
 func (a *App) scriptBlocker(kind, script string) (runner, why string) {
@@ -384,11 +367,12 @@ func (a *App) scriptBlocker(kind, script string) (runner, why string) {
 	if info.Version != "" {
 		runner = info.Version
 	}
+	fencesAgain()
 	switch {
 	case !a.config().CheckResults:
 		return runner, "turn on “Run my long tasks' scripts here to check them” in Settings to check it here"
 	case !checkSandboxOK():
-		return runner, "this computer can't make a sandbox for it (that needs macOS, or bwrap on Linux)"
+		return runner, "this computer can't make a sandbox for it" + inBrackets(firstOf(bwrapStuck(), "that needs macOS, or bwrap on Linux"))
 	case info.Path == "":
 		return runner, name + " isn't installed on this computer"
 	}

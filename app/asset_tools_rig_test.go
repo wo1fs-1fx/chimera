@@ -548,8 +548,8 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 		t.Error("the rig Head's shape3d/ isn't the PC's 3D Head")
 	}
 	r.app.tools.mu.Lock()
-	r.app.tools.plugins["zimage-win"].Err = noSandboxNote
-	r.app.tools.plugins["hunyuan3d-win"].Err = noSandboxNote
+	r.app.tools.plugins["zimage-win"].Err = noSandboxNote()
+	r.app.tools.plugins["hunyuan3d-win"].Err = noSandboxNote()
 	r.app.tools.mu.Unlock()
 	if v := r.view("zimage"); v.State != "allow" || !strings.Contains(v.Note, "bubblewrap") {
 		t.Errorf("waiting for the OK on Linux: %+v", v)

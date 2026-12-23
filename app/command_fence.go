@@ -50,22 +50,8 @@ type cmdFence struct {
 
 // canFence says whether commands can be fenced here (tests try a computer without a fence too).
 var canFence = func() bool {
-	switch runtime.GOOS {
-	case "darwin":
-		_, err := exec.LookPath("sandbox-exec")
-		return err == nil
-	case "linux":
-		return bwrapPath() != "" && checkSandboxOK()
-	}
-	return false
-}
-
-func bwrapPath() string {
-	p, err := exec.LookPath("bwrap")
-	if err != nil {
-		return ""
-	}
-	return p
+	fencesAgain()
+	return checkSandboxOK()
 }
 
 // wrap is the command line that runs argv inside the fence. ok is false where there's none.
@@ -73,7 +59,7 @@ func (f cmdFence) wrap(argv []string) (out []string, ok bool) {
 	if !canFence() {
 		return nil, false
 	}
-	switch runtime.GOOS {
+	switch sandboxOS {
 	case "darwin":
 		p, err := exec.LookPath("sandbox-exec")
 		if err != nil {
@@ -81,7 +67,8 @@ func (f cmdFence) wrap(argv []string) (out []string, ok bool) {
 		}
 		return append([]string{p, "-p", f.macProfile()}, argv...), true
 	case "linux":
-		return append(f.bwrapArgs(bwrapPath()), argv...), true
+		p, _ := tryBwrap.here(fenceKept)
+		return append(f.bwrapArgs(p), argv...), p != ""
 	}
 	return nil, false
 }

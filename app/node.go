@@ -357,6 +357,7 @@ func (n *Node) heartbeat() {
 func (n *Node) says(cfg Config) heartbeatReq {
 	ost := n.app.ollama.State()
 	sys := n.app.sysInfo()
+	tests := cfg.RunTests && canSandbox()
 	n.mu.Lock()
 	hb := heartbeatReq{
 		Name:          cfg.DeviceName,
@@ -369,7 +370,7 @@ func (n *Node) says(cfg Config) heartbeatReq {
 		Built:         builtWords(),
 		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
 		Can:           chimeraCan,
-		RunTests:      cfg.RunTests && canSandbox(),
+		RunTests:      tests,
 		LendPlugins:   cfg.LendPlugins,
 	}
 	n.mu.Unlock()

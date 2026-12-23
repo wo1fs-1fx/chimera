@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -182,6 +183,15 @@ func writeFileFirst(path string, data []byte, toDrive func(*os.File) error) erro
 		_ = os.Remove(tmp)
 	}
 	return err
+}
+
+// fileURL is a file or a folder as an address: file:///Users/alex/go, and file:///C:/Users/alex/go for Windows' C:\….
+// (In file://C:/… the C: is a computer's name.)
+func fileURL(p string) string {
+	if p = filepath.ToSlash(p); !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
 func fileExists(p string) bool {
