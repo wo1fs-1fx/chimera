@@ -695,9 +695,12 @@ func (m *OllamaMonitor) there() bool {
 	if !m.Running() {
 		return false
 	}
+	if !m.builtin.allowed() { // nothing would be started in its place
+		return true
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := m.Client().Version(ctx); err != nil {
+	if _, err := m.Client().Version(ctx); err != nil && (ctx.Err() == nil || m.builtin.runs()) { // one that isn't Chimera's may only be slow
 		m.check()
 	}
 	return m.Running()
