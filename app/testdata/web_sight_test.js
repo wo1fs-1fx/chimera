@@ -496,6 +496,10 @@ const sizes = () => chat.files.map((x) => `${x.width}×${x.height}`).join(" ");
   const given = ["one.png", "two.png", "words.txt"].map((name) => ({ name, type: name.endsWith("png") ? "image/png" : "text/plain" }));
   onPaste({ clipboardData: { files: given }, preventDefault() {} }); eng = {}; onPaste({ clipboardData: { files: given }, preventDefault() {} });
   check(JSON.stringify(took) === '[["one.png","two.png"],["one.png","two.png","words.txt"]]', `pasted: every picture for any model, everything for an engine: ${JSON.stringify(took)}`);
+  // A spreadsheet's cells have a picture of themselves beside their words; a picture copied from a page, its address.
+  const clip = (words, html) => { const c = { files: [{ name: "image.png", type: "image/png" }], types: ["Files", "text/plain", ...(html ? ["text/html"] : [])], getData: (t) => (t === "text/plain" ? words : html || "") }; let kept = false; took.length = 0; onPaste({ clipboardData: c, preventDefault() { kept = true; } }); return [took.length, kept].join(); };
+  check(clip("a\tb\n1\t2", "<table>") === "0,false", "cells copied from a spreadsheet are pasted as words");
+  check(clip("https://example.com/fox.png", "<img>") === "1,true" && clip("", "<img>") === "1,true" && clip("one.png", "") === "1,true", "a picture copied from a page, or a picture's file, is attached");
   console.log(`${checks - fails} of ${checks} checks passed`);
   process.exit(fails ? 1 : 0);
 })().catch((err) => { console.log("FAIL:", (err && err.stack) || err); process.exit(1); });
