@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,9 @@ func TestAChatThatCantBeSavedSaysWhy(t *testing.T) {
 		{"POST", "/api/chat", 409, map[string]any{"session_id": s.ID, "message": "and again"}},
 		{"POST", "/api/task", 409, map[string]any{"session_id": s.ID, "goal": "and again"}},
 		{"PUT", "/api/sessions/" + s.ID + "/messages/1/content", 500, map[string]any{"before": s.Messages[1].Content, "content": "```py\nx = 2\n```"}},
+		{"POST", "/api/feedback", 500, map[string]any{"session_id": s.ID, "index": 1, "rating": 5}},
+		{"DELETE", "/api/sessions/" + s.ID + "/compact", 500, nil},
+		{"POST", "/api/sessions/" + s.ID + "/update-start", 500, nil},
 	} {
 		b, _ := json.Marshal(c.body)
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, bytes.NewReader(b))
@@ -118,4 +122,55 @@ func TestAReplyWaitsForADiskThatTakesIt(t *testing.T) {
 		t.Errorf("saved as %q", m.Content)
 	}
 	waitFor(t, "nothing left to save", func() bool { return len(a.inTheWay()) == 0 })
+}
+
+// So is a long task's result, which nothing else holds.
+func TestALongTasksResultWaitsForADiskThatTakesIt(t *testing.T) {
+	defer func(d time.Duration) { saveAgainIn = d }(saveAgainIn)
+	saveAgainIn = 100 * time.Millisecond
+	a, _, sess, _ := chatServer(t)
+	if _, err := a.sessions.Update(sess.ID, func(s *Session) {
+		s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: "a long one"}, SessionMessage{Role: "assistant", TaskID: "t1", Status: "pending"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := &taskRun{id: "t1", sessionID: sess.ID, subs: map[chan taskEvent]struct{}{}}
+	run.rec.Phase = "done"
+	run.final.WriteString("All of it.")
+	a.tasks.mu.Lock()
+	a.tasks.runs[run.id] = run
+	a.tasks.mu.Unlock()
+	dir := a.sessions.dir
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if err := os.WriteFile(dir+"/x", nil, 0o600); err == nil {
+		t.Skip("this account may write anywhere")
+	}
+	a.tasks.finish(run)
+	time.Sleep(3 * saveAgainIn)
+	last := func() SessionMessage {
+		s, err := a.sessions.Get(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Messages[len(s.Messages)-1]
+	}
+	if m := last(); m.Status != "pending" || !slices.Equal(a.tasks.going(), []string{sess.ID}) {
+		t.Errorf("not saved yet: %+v, going %v", m, a.tasks.going())
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the result in its chat", func() bool { return last().Content == "All of it." })
+	waitFor(t, "nothing left to save", func() bool { return len(a.tasks.going()) == 0 })
+	// One whose chat has been deleted has nowhere to go.
+	if err := a.sessions.Delete(sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.tasks.finish(run)
+	if going := a.tasks.going(); len(going) != 0 {
+		t.Errorf("of a deleted chat: %v", going)
+	}
 }

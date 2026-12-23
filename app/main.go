@@ -257,7 +257,10 @@ func main() {
 	}
 
 	sig := make(chan os.Signal, 2)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	if !signal.Ignored(syscall.SIGHUP) { // else it was started with nohup, to go on when its terminal closes
+		signal.Notify(sig, syscall.SIGHUP)
+	}
 	select {
 	case <-sig:
 		app.QuitFor("signal")

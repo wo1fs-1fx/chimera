@@ -261,6 +261,9 @@ func arrived(t *testing.T, h *bigHub, f bigFileSpec, dir string) {
 	}
 }
 
+// countEveryByte is for tests of how much was sent: nothing is asked for again just because the computer is busy.
+func countEveryByte() { dlStall, bigCrawlAfter = bigTestMost, bigTestMost }
+
 // bigTestMost is how long a test waits for something at most. All of it takes a second or two, unless the computer is
 // busy with everybody else's tests.
 const bigTestMost = 90 * time.Second
@@ -278,6 +281,7 @@ func bigFetched(t *testing.T, g *bigGet) error {
 
 func TestABigFileComesInPieces(t *testing.T) {
 	smallBigDownloads(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	h.slow.Store(int64(time.Millisecond))
 	f := h.add("acme/Big-GGUF", "Q4/Big one-00001-of-00002.gguf", 3_000_017, 1)
@@ -403,6 +407,55 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	date := http.Header{"Retry-After": {time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)}}
 	if got := retryAfter(date); got < 50*time.Second || got > time.Minute {
 		t.Errorf("a date: %s", got)
+	}
+}
+
+// A drive may take longer over what it's given than a line may be quiet. That isn't said to be the internet, and no
+// connection is ended for it.
+func TestASlowDriveIsntTheInternet(t *testing.T) {
+	smallBigDownloads(t)
+	h, dir := newBigHub(t), t.TempDir()
+	f := h.add("acme/one", "One.gguf", 3_000_017, 5)
+	was, ready := bigWrite, make(chan struct{})
+	var waits atomic.Int32
+	bigWrite = func(f *os.File, b []byte, at int64) (int, error) {
+		waits.Add(1)
+		<-ready
+		return was(f, b, at)
+	}
+	t.Cleanup(func() { bigWrite = was })
+	g := newBigGet(f, dir)
+	done := make(chan error, 1)
+	go func() { done <- g.fetch(context.Background()) }()
+	for end := time.Now().Add(bigTestMost); int(waits.Load()) < bigConnections; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d connections have something to write", waits.Load())
+		}
+	}
+	time.Sleep(2 * bigQuietAfter)
+	if _, why, _ := g.line.state(); why != "" {
+		t.Errorf("a slow drive: it waits for %q", why)
+	}
+	close(ready)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
+
+	g = newBigGet(f, dir)
+	ended := map[int]error{}
+	conn := func(n int) *bigConn {
+		return &bigConn{stop: func(why error) { ended[n] = why }, last: time.Now().Add(-time.Hour), since: time.Now().Add(-time.Hour), got: 1}
+	}
+	g.pace, g.claims, g.conns = 1e9, map[int]span{0: {0, 1e9}, 1: {1e9, 2e9}, 2: {2e9, 3e9}}, map[int]*bigConn{0: conn(0), 1: conn(1), 2: conn(2)}
+	g.writing(0, 1, 0)
+	g.writing(1, 1, 0)
+	g.writing(1, -1, time.Hour)
+	g.conns[0].last = time.Now().Add(-time.Hour)
+	dlStall, bigCrawlAfter = time.Minute, time.Minute
+	g.lookAtConns(time.Now())
+	if len(ended) != 1 || !errors.Is(ended[2], errBigStalled) {
+		t.Errorf("one that writes, one that has, and one that brings nothing: %v", ended)
 	}
 }
 
@@ -596,7 +649,7 @@ func TestABigDownloadGoesOnAfterSleep(t *testing.T) {
 // drive doesn't hold isn't there, whatever is written down.
 func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	smallBigDownloads(t)
-	dlStall, bigCrawlAfter = bigTestMost, bigTestMost // every byte is counted: nothing is asked for again because the computer is busy
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	h.hold.Store(2_000_000)
 	f := h.add("acme/Big-GGUF", "Big.gguf", 3_000_000, 5)
@@ -700,7 +753,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	}
 	arrived(t, h, f, dir)
 	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
-	bigSaveEvery = time.Minute
+	bigSaveEvery = time.Hour
 	h.stall.Store(1 << 20)
 	ctx, stop = context.WithCancelCause(context.Background())
 	another := f
@@ -784,6 +837,7 @@ func TestWhatEndsABigDownload(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		_ = os.RemoveAll(gone)
+		h.hold.Store(0) // it hears of that with the next bytes there are to write down
 	}()
 	if err := bigFetched(t, g); !errors.Is(err, errBigGone) {
 		t.Errorf("its folder is gone: %v", err)
@@ -829,6 +883,53 @@ func TestABigFileIsCheckedByReadingItBack(t *testing.T) {
 	asked := 0
 	if err := checkBigFile(context.Background(), part, f.Size, f.SHA256, func(int64) {}, func() bool { asked++; return true }); !errors.Is(err, errBigWrong) || asked != 1 {
 		t.Errorf("asked %d times whether the computer is wanted for something else (%v)", asked, err)
+	}
+}
+
+// The smallest of the list's files, from the real Hugging Face: over several connections, stopped in the middle and gone
+// on with, it's the published one.
+func TestARealFileComesFromHuggingFace(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_NET") != "1" {
+		t.Skip("downloads 6 MB from Hugging Face; CHIMERA_TEST_NET=1 runs it")
+	}
+	var f bigFileSpec
+	for _, o := range bigOffers() {
+		for _, b := range o.Builds {
+			for _, x := range b.Files {
+				if f.Size == 0 || x.Size < f.Size {
+					f = x
+				}
+			}
+		}
+	}
+	if f.Size > 10<<20 {
+		t.Fatalf("the smallest one, %s, has %d bytes: too many for a test", f.Path, f.Size)
+	}
+	least := bigPieceLeast
+	bigPieceLeast = 1 << 20
+	t.Cleanup(func() { bigPieceLeast = least })
+	dir := t.TempDir()
+	g := newBigGet(f, dir)
+	ctx, stop := context.WithTimeout(context.Background(), bigTestMost)
+	defer stop()
+	go func() {
+		for g.have.Load() < f.Size/4 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	err := g.fetch(ctx)
+	had := bigPartHas(filepath.Join(dir, f.SaveAs), f.Size, f.SHA256)
+	t.Logf("%s: %d of %d bytes, then stopped (%v)", f.Path, had, f.Size, err)
+	if had == 0 {
+		t.Error("nothing was kept")
+	}
+	g = newBigGet(f, dir)
+	if err := bigFetched(t, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBigFile(context.Background(), g.part, f.Size, f.SHA256, func(int64) {}, nil); err != nil {
+		t.Error(err)
 	}
 }
 

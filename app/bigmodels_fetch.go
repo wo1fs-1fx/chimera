@@ -47,6 +47,7 @@ var (
 	bigNoFor       = 10 * time.Minute // how long a page has to say no (it's gone, sign in) before it counts: pages have bad minutes
 	bigBuffer      = int64(1 << 20)   // what a connection gathers before it's written: whole pages, past the file cache
 	bigKeep        = (*os.File).Sync  // has the drive keep what was written to a file
+	bigWrite       = (*os.File).WriteAt
 )
 
 // bigClient fetches the models. It speaks HTTP/1.1 on purpose (that's what the empty map says): with HTTP/2 the
@@ -166,6 +167,7 @@ type bigLine struct {
 	turnN int       // the try the count stands at: eight connections that break together are one
 	last  time.Time // when a byte last came
 	no    time.Time // since when the page's answer is no
+	busy  int       // connections that write down what came: they don't listen meanwhile
 	woke  chan struct{}
 
 	came  atomic.Int64 // bytes that came, for the speed
@@ -289,6 +291,14 @@ func (l *bigLine) begin() {
 	l.mu.Unlock()
 }
 
+// writing: a connection begins to write down what came (1), or has done so (-1).
+func (l *bigLine) writing(n int) {
+	l.mu.Lock()
+	l.busy += n
+	l.last = time.Now()
+	l.mu.Unlock()
+}
+
 // look notes how much has come, once a second (bigGet.watch).
 func (l *bigLine) look(now time.Time) {
 	l.mu.Lock()
@@ -308,7 +318,7 @@ func (l *bigLine) state() (rate float64, why string, until time.Time) {
 		}
 		return 0, l.why, l.until
 	}
-	if time.Since(l.last) > bigQuietAfter {
+	if l.busy == 0 && time.Since(l.last) > bigQuietAfter {
 		return 0, "net", time.Time{}
 	}
 	if l.seenN == 0 {
@@ -367,10 +377,11 @@ type bigGet struct {
 
 // bigConn is a connection as watch looks at it.
 type bigConn struct {
-	stop  context.CancelCauseFunc
-	last  time.Time // when a byte last came (guarded by bigGet.mu)
-	since time.Time // and how many since then
-	got   int64
+	stop   context.CancelCauseFunc
+	last   time.Time // when a byte last came (guarded by bigGet.mu)
+	since  time.Time // and how many since then
+	got    int64
+	writes bool // it writes down what it has
 }
 
 // bigPartFile is what's written down of a file that isn't whole yet.
@@ -666,7 +677,7 @@ func (g *bigGet) ask(ctx context.Context, n int, buf []byte, heard func()) (int6
 		room := min(bigBuffer-at%bigBuffer, s.To-at)
 		k, err := io.ReadFull(r, buf[:room])
 		if k > 0 {
-			if werr := g.write(buf[:k], at); werr != nil {
+			if werr := g.write(n, buf[:k], at); werr != nil {
 				return r.got, werr
 			}
 			at += int64(k)
@@ -720,7 +731,7 @@ func (g *bigGet) streamed(ctx context.Context, buf []byte, heard func()) (int64,
 		need := g.missing.size() != g.missing.without(span{at, to}).size()
 		g.mu.Unlock()
 		if need {
-			if werr := g.write(buf[:k], at); werr != nil {
+			if werr := g.write(0, buf[:k], at); werr != nil {
 				return r.got, werr
 			}
 			g.wrote(-1, at, to)
@@ -739,11 +750,26 @@ func (g *bigGet) streamed(ctx context.Context, buf []byte, heard func()) (int64,
 	return r.got, nil
 }
 
-func (g *bigGet) write(b []byte, at int64) error {
-	if _, err := g.f.WriteAt(b, at); err != nil {
+// write puts what connection n brought on the drive. A drive may take its time over it: one whose format can't have gaps in
+// a file (exFAT) fills those first. That isn't held against the line, nor against the connection.
+func (g *bigGet) write(n int, b []byte, at int64) error {
+	began := time.Now()
+	g.writing(n, 1, 0)
+	_, err := bigWrite(g.f, b, at)
+	g.writing(n, -1, time.Since(began))
+	if err != nil {
 		return g.driveTrouble(err)
 	}
 	return nil
+}
+
+func (g *bigGet) writing(n, more int, took time.Duration) {
+	g.line.writing(more)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c := g.conns[n]; c != nil {
+		c.writes, c.last, c.since = more > 0, time.Now(), c.since.Add(took)
+	}
 }
 
 // wrote notes that a stretch is on the drive (connection n's, -1: nobody's).
@@ -944,6 +970,9 @@ func (g *bigGet) lookAtConns(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for n, c := range g.conns {
+		if c.writes {
+			continue
+		}
 		on := now.Sub(c.since)
 		if now.Sub(c.last) > dlStall {
 			c.stop(errBigStalled)

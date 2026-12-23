@@ -11,7 +11,7 @@ const settled = () => new Promise((r) => setTimeout(r, 5));
 // A list with one chat and three groups, and Chimera's answers.
 function list() {
   const p = { said: [], later: [], down: false, chats: [{ id: "c1", title: "River notes" }], groups: ["Work", "Home", "Trips"].map((name, i) => ({ id: `g${i}`, name })) };
-  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; } }, more);
+  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; }, get isConnected() { return p.row.at === this; } }, more);
   const name = { textContent: "River notes" }, open = el("button", { name });
   p.row = { at: open };
   const $ = (q, box) => (q.startsWith(".chat-row") ? p.row : q === ".chat-open" ? (box.at === open ? open : null) : q === ".chat-name" ? box.name : null);
@@ -53,6 +53,16 @@ function list() {
     same([p.name(), p.said], ["River notes", ["Chimera isn't answering."]], "a name that couldn't be kept isn't shown");
   }
 
+  // ---------- the list drawn while a title is typed ----------
+  for (const typing of [true, false]) { // a chat deleted elsewhere draws it at once, say
+    const marks = [];
+    let went = false;
+    const draw = new Function("$", "liveMark", "chat", `${fn("function renderSessions(")} return renderSessions;`)(
+      (q) => (q === "#chat-tree" ? {} : typing && q === ".rename" ? {} : null), (k) => marks.push(k), { get found() { went = true; throw new Error("drawn"); } });
+    try { draw(); } catch { /* it went on to draw */ }
+    same([went, marks], typing ? [false, ["list"]] : [true, []], typing ? "not under a title being typed: later" : "else it's drawn");
+  }
+
   // ---------- a group's place ----------
   {
     const p = list();
@@ -63,6 +73,17 @@ function list() {
     p.down = true;
     await p.pick("Move up");
     same([p.chat.groups.map((g) => g.name), p.said], [["Work", "Home", "Trips"], ["Chimera isn't answering."]], "one that couldn't be moved says why");
+  }
+
+  // ---------- Cmd-K with the list hidden: a box that isn't shown can't be typed in ----------
+  {
+    const line = app.split("\n").find((l) => l.includes('=== "k" && view === "chat"')), did = [];
+    if (!line) throw new Error("app.js has moved: no Cmd-K");
+    let shown = false;
+    const names = { e: { metaKey: true, key: "k", preventDefault() {} }, view: "chat", listShown: () => shown, setListShown: (on) => { shown = on; did.push("shown"); }, $: () => ({ focus: () => did.push(shown ? "typing" : "nothing"), select() {} }) };
+    const press = () => new Function(...Object.keys(names), line)(...Object.values(names));
+    press(); press();
+    same(did, ["shown", "typing", "typing"], "the list comes, and its search box is typed in");
   }
   console.log(`${checks - fails}/${checks} list checks passed`);
   process.exit(fails ? 1 : 0);

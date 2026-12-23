@@ -4,6 +4,7 @@
 const fs = require("fs"), path = require("path");
 const web = path.join(__dirname, "..", "web"), read = (f) => fs.readFileSync(path.join(web, f), "utf8");
 let fails = 0, checks = 0;
+const waits = []; // checks that take a moment
 const same = (got, want, what) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
 const app = read("app.js"), phone = read("phone.js");
 // The code from one marker to the end of another.
@@ -43,6 +44,23 @@ function page({ hidden = false, view = "network" } = {}) {
   const p = page(), wrote = [], el = { get textContent() { return this.t; }, set textContent(v) { wrote.push(v); this.t = v; }, t: "4 shared", get hidden() { return this.h; }, set hidden(v) { wrote.push(v); this.h = v; }, h: false, a: { title: "x" }, getAttribute(k) { return k in this.a ? this.a[k] : null; }, setAttribute(k, v) { wrote.push([k, v]); this.a[k] = v; } };
   p.setText(el, "4 shared"); p.setProp(el, "hidden", false); p.setAttr(el, "title", "x"); same(wrote, [], "what's there already isn't written again");
   p.setText(el, 5); p.setAttr(el, "title", 7); p.setProp(el, "hidden", true); same(wrote, ["5", ["title", "7"], true], "what's another is");
+}
+
+// ---------- the mark while a reply is on its way ----------
+{
+  const code = cut(app, "const THINK_CLIPS", ";") + cut(app, "function syncMark(s, on) {", "\n}\n") + "return syncMark;";
+  const run = async (reduced) => {
+    const played = [], ends = [], s = { isConnected: true };
+    // A still's play is over at once, as the player says it; a page that went on by that would never come out of it.
+    const p = { reduced, destroy() {}, play(n) { played.push(n); if (played.length > 40) return new Promise(() => {}); return reduced ? Promise.resolve() : new Promise((ok) => ends.push(ok)); } };
+    const sync = new Function("can3d", "L3D", "MARK2D", "mark3d", code)(true, "", "", () => p), rest = () => new Promise((ok) => setImmediate(ok));
+    sync(s, true); await rest(); const first = played.length;
+    for (let i = 0; i < 4 && ends.length; i++) { ends.shift()(); await rest(); }
+    sync(s, false); if (ends.length) ends.shift()(); await rest();
+    return [first, played];
+  };
+  waits.push(run(false).then((got) => same(got, [1, ["logo_roll_loop", "logo_spin_loop", "sw_connecting_loop", "sw_draining_loop", "logo_roll_loop"]], "its clips one after another, each as the one before has ended")));
+  waits.push(run(true).then((got) => same(got, [1, ["logo_roll_loop"]], "less motion asked for: one still, and the page goes on")));
 }
 
 // ---------- the 3D logo's player: asleep, nothing plays ----------
@@ -170,5 +188,7 @@ const everyone = Object.values(OF).flat(), views = (did) => did.filter((k) => ev
   drivePoll(false); subs.forEach((f) => f()); same([known.asked, known.ticking], [2, 0], "elsewhere: not at all, seen or not");
 }
 
-console.log(`${checks - fails} of ${checks} checks passed`);
-if (fails) process.exit(1);
+Promise.all(waits).then(() => {
+  console.log(`${checks - fails} of ${checks} checks passed`);
+  if (fails) process.exit(1);
+});

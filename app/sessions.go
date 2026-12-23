@@ -58,6 +58,7 @@ type SessionMessage struct {
 	Attached   []AttachedFile `json:"attached,omitempty"`
 	AttachedIn string         `json:"attached_in,omitempty"`
 	FilesNote  string         `json:"files_note,omitempty"`
+	NoPics     bool           `json:"no_pics,omitempty"` // its pictures were switched off: no model is shown them, or told what they show
 
 	PromptTokens int     `json:"prompt_tokens,omitempty"`
 	ThinkLevel   string  `json:"think_level,omitempty"` // the thinking asked of an engine
@@ -372,8 +373,10 @@ func (s *SessionStore) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
 	err := os.Remove(s.path(id))
+	if err == nil || errors.Is(err, os.ErrNotExist) { // a chat that has to stay keeps its pictures
+		_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
+	}
 	if err == nil {
 		s.wroteLocked(id+".json", false)
 	}

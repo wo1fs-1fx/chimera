@@ -11,8 +11,11 @@
   // Chrome's: here a line gets the nearest whole one. Most heights are a number, which counts for each element's own
   // size, so every rule that sets a size or a height takes its height from --line: handed down as it's written,
   // and worked out for the size it's used at.
+  // And on paper, which is about 740 px wide: Chrome lays the page out for that, WebKit goes by the window. So what the
+  // page does in a narrower window (max-width) holds there too.
   const lines = (rules) => {
     for (const r of rules) {
+      if (r.media && (/^\(max-width: (\d+)px\)$/.exec(r.media.mediaText) || [])[1] >= 740) r.media.appendMedium("print");
       if (r.cssRules) lines(r.cssRules);
       if (!(r instanceof CSSStyleRule)) continue;
       const s = r.style, font = s.getPropertyValue("font"), short = /\d/.test(font); // not "inherit"
@@ -36,6 +39,8 @@
       const t = e.isTrusted && e.detail > 0 && e.target.closest("button, a[href], summary, select, input, label"), b = (t && t.control) || t;
       if (b && !b.disabled && !b.contains(document.activeElement)) focus.call(b, { preventScroll: true, focusVisible: false });
     }, true);
+    // (a slider as it's pressed: the words it changes can push it from under the mouse, and then it gets no click)
+    addEventListener("mousedown", (e) => { const r = e.target; if (r.type === "range" && !r.disabled) setTimeout(() => focus.call(r, { preventScroll: true, focusVisible: false })); }, true);
     HTMLElement.prototype.focus = function (o) {
       const was = document.activeElement, quiet = was && was !== document.body && !was.matches(":focus-visible") && !this.matches(typed);
       return focus.call(this, quiet ? { focusVisible: false, ...o } : o);

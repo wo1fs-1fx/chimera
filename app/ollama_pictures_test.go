@@ -493,10 +493,17 @@ func TestOnePictureWithBestAvailableMayGoToAHead(t *testing.T) {
 		}
 	}
 	again("changed a little", chatReq{Message: "make a small 3D model of this", EditAt: &zero}, true)
-	a.sessions.Update(s.ID, func(s *Session) { s.Messages[1] = SessionMessage{Role: "assistant", Status: "pending", GenID: "gone"} })
+	cutOff := func() {
+		a.sessions.Update(s.ID, func(s *Session) { s.Messages[1] = SessionMessage{Role: "assistant", Status: "pending", GenID: "gone"} })
+	}
+	cutOff()
 	again("written again", chatReq{Regenerate: true}, true)
-	again("changed to words for a model", chatReq{Message: "build a website with this as its hero picture", EditAt: &zero}, false)
+	again("changed, for a model picked by name", chatReq{Message: "what is this?", EditAt: &zero, Model: "qwen3.8:27b", Here: true}, false)
 	again("written again by a model", chatReq{Regenerate: true}, false)
+	again("changed back", chatReq{Message: "make a 3D model of this", EditAt: &zero}, true)
+	cutOff()
+	again("written again, though a model saw it once", chatReq{Regenerate: true}, true)
+	again("changed to words for a model", chatReq{Message: "build a website with this as its hero picture", EditAt: &zero}, false)
 	again("and changed back", chatReq{Message: "make a 3D model of this", EditAt: &zero}, true)
 
 	gen, err = a.gens.Start(chatReq{Message: "build a website with this as its hero picture", Attachments: []chatAttachment{up("hero.png", pic)}})

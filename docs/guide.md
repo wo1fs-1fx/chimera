@@ -94,6 +94,10 @@ Download the file for your system from the [latest release](https://github.com/w
 **Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**, or **⌘Q** on a Mac. When something would be cut off, such as a reply being written, it says what and asks first.
 
 - **On a Mac** Chimera has a window of its own, with a Dock icon and menus. The Dock icon shows a number when a chat waits for your answer.
+  - If a page in a chat (a game, say) keeps the window from answering, the window offers to stop it, and **⌘R** gets out of it at any time. Pages in chats then wait for a click, and the one that ran waits at later starts too, until it has run once without trouble.
+  - A page that asks one question after another has a **Stop This Page** button from its second question on.
+  - Sound in a page starts after a click or a key in it, and stops while the window is closed.
+  - If another copy of Chimera has stopped answering, the window offers to end it and start.
 - **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
@@ -256,7 +260,7 @@ Chat is for questions. A **long task** is for jobs too big for one reply: a smal
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general.
 3. **Combine.** The biggest model joins the pieces into one result.
 
-Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help my long tasks**).
+Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help my long tasks**). One you disconnected by hand stays off meanwhile.
 
 <p align="center">
   <img src="screenshots/long-task-done.png" width="860" alt="The finished long task: each step shows its computer, model and cost, followed by the combined result">
@@ -400,7 +404,7 @@ If you run a large model with a server program of your own, such as InferSSD or 
 ]
 ```
 
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. InferSSD and llama.cpp's `llama-server` have been tried for real.
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Another program of yours may use the engine through its own port: while it does (a server that answers `/slots` says so, as llama.cpp's and InferSSD's do), the engine isn't stopped as unused. InferSSD and llama.cpp's `llama-server` have been tried for real.
 
 ### Using an engine
 
@@ -885,7 +889,14 @@ Nearly everything is in Chimera's data folder (**Settings → App → Data folde
 | `command-cache`, `pdf`, `page-checks` | Caches. With Chimera closed you can delete them; they come back when they're needed. |
 | `chimera.log` | The log. |
 
-Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), the picture and 3D tools are in `~/chimera-tools`, and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another.
+Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another. The picture and 3D tools have no Remove button; to have their room back, delete these folders:
+
+| Tool | Where it is |
+|---|---|
+| ComfyUI, Hunyuan3D, Chimera3D Studio, and all of them on Windows and Linux | `~/chimera-tools` |
+| Z-Image Turbo on a Mac (33 GB) | `~/.cache/huggingface/hub/models--Tongyi-MAI--Z-Image-Turbo`, and the program in `~/.local/share/uv/tools/mflux` |
+| Background remover | `~/.u2net` |
+| Blender, when Chimera installed it | `~/Applications` on a Mac, `~/chimera-tools/blender` elsewhere |
 
 **Ports:** `7470` is Chimera's window (only reachable from the same computer; it falls back to 7471 to 7474 if taken). `7480` is the hub (only open on the host). `7479` (UDP) is how computers on the same Wi-Fi find the host.
 
@@ -909,7 +920,8 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 **Limits today.**
 
-- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14; on 13, install Ollama's own app.
+- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14; on 13, install Ollama's own app. The picture and 3D tools (Z-Image, Hunyuan3D, Rigged characters and those that work through ComfyUI) need macOS 14 too.
+- Linux: Hunyuan3D needs Ubuntu 22.04 or newer.
 - On Windows Chimera's window is still an app window of Edge or Chrome (or your browser), not one of its own.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.
 - Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
@@ -932,11 +944,15 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
    /Applications/Chimera.app/Contents/MacOS/chimera --add-update ~/Downloads/Chimera-update.zip
    ```
 
+   On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
+
 2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
-4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so.
+4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 
 A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
+
+On a Mac, macOS asks again after an update whether Chimera may read an external drive, since to macOS each build is a new app. An engine whose model lies on such a drive waits until you click **Allow**, and its line says so.
 
 ### By hand
 
@@ -946,7 +962,7 @@ To check that it worked, look beside the logo at the top left. It shows the vers
 
 ## For developers
 
-`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) to put into the Mac app; `OLLAMA=no` leaves it out.
+`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) and InferSSD (28 MB) to put into the Mac app; `OLLAMA=no` and `INFERSSD=no` leave them out.
 
 **Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating).
 

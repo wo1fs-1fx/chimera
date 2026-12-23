@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -82,6 +84,22 @@ func TestACollectionKeepsWhatIsOnAnUnpluggedDrive(t *testing.T) {
 	if got = index(); got.Passages != 5 || got.Dims != 64 || !finds("how big is a scoop", "450 mm wide") {
 		t.Fatalf("numbered again: %+v", got)
 	}
+	// Another folder can be added meanwhile.
+	writeFiles(t, root, map[string]string{"Soup/leek.md": "Leek soup is made with cream, potatoes and a little nutmeg.\n"})
+	if _, err := a.docs.Edit(c.ID, nil, []string{manuals, notes, filepath.Join(root, "Soup")}); err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
+	if got, _ = a.docs.Get(c.ID); got.Files != 4 || !finds("leek cream nutmeg", "Leek soup") || !finds("6911-6603-0", "450 mm wide") {
+		t.Fatalf("another folder: %+v", got)
+	}
+	if _, err := a.docs.Edit(c.ID, nil, []string{manuals, notes, filepath.Join(root, "Stew")}); err == nil || !strings.HasSuffix(err.Error(), "Stew isn't there") {
+		t.Fatalf("a new folder that isn't there: %v", err)
+	}
+	if _, err := a.docs.Edit(c.ID, nil, []string{manuals, notes}); err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
 	// Plugged in again: read as it is, only what changed numbered.
 	if err := os.Rename(away, vault); err != nil {
 		t.Fatal(err)
@@ -108,6 +126,82 @@ func TestACollectionKeepsWhatIsOnAnUnpluggedDrive(t *testing.T) {
 	writeFiles(t, vault, map[string]string{"else.md": "Something else.\n"})
 	if got = index(); got.Files != 1 || got.Note != "" || got.Skips != 1 || got.Skipped[0].Why != "it isn't there any more" || finds("6911-6603-0", "450 mm wide") {
 		t.Fatalf("gone: %+v", got)
+	}
+}
+
+// Index again while Ollama isn't running leaves a collection its numbers, and says why; a new one is searched by words.
+func TestACollectionKeepsItsNumbersWhileOllamaIsOff(t *testing.T) {
+	o := newDocsOllama(t)
+	a := docsApp(t, o)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"kx033.md": kxDoc})
+	c, err := a.docs.Add("Machines", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
+	was, _ := a.docs.Get(c.ID)
+	o.srv.Close()
+	a.ollama.check()
+	if err := a.docs.Index(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	job := waitIndexed(t, a)
+	if job.Phase != "failed" || job.Error != "Ollama isn't running. What was indexed before is kept: index it again once Ollama is there" {
+		t.Fatalf("the job: %+v", job)
+	}
+	if got, _ := a.docs.Get(c.ID); got.Model != was.Model || got.Model == "" || got.Dims != was.Dims || got.Passages != 3 || got.Note != "" {
+		t.Fatalf("%+v, was %+v", got, was)
+	}
+	n, err := a.docs.Add("New", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
+	if got, _ := a.docs.Get(n.ID); got.Passages != 3 || !strings.HasPrefix(got.Note, "Ollama isn't running. So it's searched by words only") {
+		t.Fatalf("a new one: %+v", got)
+	}
+}
+
+// A folder and one inside it, both picked: each file is read once, whichever came first.
+func TestAFolderInsideAnotherIsReadOnce(t *testing.T) {
+	o := newDocsOllama(t)
+	a := docsApp(t, o)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Manuals/kx033.md": kxDoc, "Manuals/service/pins.txt": "Grease the digger's pins every ten hours of work.\n"})
+	for name, sources := range map[string][]string{"the outer first": {"Manuals", "Manuals/service", "Manuals/kx033.md"}, "the inner first": {"Manuals/service", "Manuals"}} {
+		for i, s := range sources {
+			sources[i] = filepath.Join(dir, filepath.FromSlash(s))
+		}
+		c, err := a.docs.Add(name, sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitIndexed(t, a)
+		hits, _, _ := a.docs.Search(context.Background(), []string{c.ID}, "grease pins hours", 5)
+		n := 0
+		for _, h := range hits {
+			if strings.Contains(h.Text, "ten hours") {
+				n++
+			}
+		}
+		if got, _ := a.docs.Get(c.ID); got.Files != 2 || got.Passages != 4 || n != 1 {
+			t.Errorf("%s: %d files, %d passages, %d hits with the same words", name, got.Files, got.Passages, n)
+		}
+	}
+}
+
+// A folder macOS keeps to itself until it's asked: what to do is said to the person.
+func TestAFolderMacOSKeepsChimeraOutOf(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's own question")
+	}
+	no := &fs.PathError{Op: "open", Path: "/Volumes", Err: syscall.EPERM}
+	if got := awayWhy("/Volumes", no) + "." + letIn("/Volumes", no); got != "macOS doesn't let Chimera read Volumes. Let it in under System Settings, Privacy & Security, Files and Folders." {
+		t.Fatal(got)
+	}
+	if got := letIn("/Volumes", &fs.PathError{Op: "open", Path: "/Volumes", Err: syscall.EACCES}); got != "" {
+		t.Fatalf("a folder's own permissions: %q", got)
 	}
 }
 

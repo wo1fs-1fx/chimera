@@ -34,11 +34,12 @@ const (
 	beatOut = time.Minute
 	// beatGather is how long what changes here is gathered before the hub is told.
 	beatGather = 500 * time.Millisecond
-	// beatShortWait is how long the hub has to answer one that says only what changed: less than a whole
-	// one's six seconds, so that after one lost on the way at rest there's time for two more before the hub
-	// takes this computer for off.
-	beatShortWait = 4 * time.Second
 )
+
+// beatShortWait is how long the hub has to answer one that says only what changed: less than a whole
+// one's six seconds, so that after one lost on the way at rest there's time for two more before the hub
+// takes this computer for off.
+var beatShortWait = 4 * time.Second
 
 // beatRest is the heartbeat's pace (beatEvery, 3 s, while it matters; hub_reach.go) while nobody looks
 // at any Chimera in the network, nothing runs here, and the hub is one that says so: 5 s. Two in a row

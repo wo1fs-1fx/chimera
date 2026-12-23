@@ -19,6 +19,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -314,7 +315,7 @@ func claimFolder(dir string, uiPort int, ask func(runningCopy, []string) string)
 				return nil, &c, nil
 			}
 			if ask != nil {
-				if work := c.work(); len(work) > 0 {
+				if work := c.work(dir); len(work) > 0 {
 					switch ask(c, work) {
 					case "replace":
 					case "leave":
@@ -347,7 +348,7 @@ func claimFolder(dir string, uiPort int, ask func(runningCopy, []string) string)
 }
 
 // work is what a running copy is in the middle of, in words; an older build's is read from its state.
-func (c runningCopy) work() []string {
+func (c runningCopy) work(dir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var now workView
@@ -403,18 +404,51 @@ func (c runningCopy) work() []string {
 	// A reply being written: a chat whose last message is pending and that has changed lately (one a
 	// restart cut off long ago says pending too, until it's opened).
 	var chats []struct {
+		ID      string    `json:"id"`
 		Title   string    `json:"title"`
 		Pending bool      `json:"pending"`
 		Updated time.Time `json:"updated"`
 	}
 	if localCall(ctx, c.Port, http.MethodGet, "/api/sessions", nil, &chats) == nil {
 		for _, s := range chats {
-			if s.Pending && time.Since(s.Updated) < 2*time.Hour {
+			if s.Pending && time.Since(s.Updated) < 2*time.Hour && c.writes(ctx, dir, s.ID) {
 				out = append(out, "a reply is being written in “"+s.Title+"”")
 			}
 		}
 	}
 	return out
+}
+
+// writes says whether an older copy is writing a chat's reply. One that was cut off when that copy crashed or was
+// killed says pending for as long as nobody opens the chat, so the copy is asked for the reply itself, by the name
+// it has in the chat's file. (Asked for the chat, it would mark it and move it to the top of the list.)
+func (c runningCopy) writes(ctx context.Context, dir, chat string) bool {
+	sess, err := (&SessionStore{dir: filepath.Join(dir, "sessions")}).Get(chat)
+	if err != nil {
+		return true
+	}
+	for _, m := range sess.Messages {
+		if m.Status == "pending" && (m.GenID != "" && c.has(ctx, "/api/chat/"+url.PathEscape(m.GenID)+"/stream") ||
+			m.TaskID != "" && c.has(ctx, "/api/task/"+url.PathEscape(m.TaskID)+"/stream")) {
+			return true
+		}
+	}
+	return false
+}
+
+// has says whether a running copy knows what's at path, without waiting for all of it: a reply's stream goes on
+// for as long as the reply does.
+func (c runningCopy) has(ctx context.Context, path string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", c.Port, path), nil)
+	if err != nil {
+		return false
+	}
+	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	if err != nil {
+		return true
+	}
+	resp.Body.Close()
+	return resp.StatusCode != http.StatusNotFound
 }
 
 // takeOver has an older copy quit, so this build can start in its place, and returns once it has.

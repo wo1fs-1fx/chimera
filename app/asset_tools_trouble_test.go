@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -324,6 +326,10 @@ func TestAnInstallSaysWhereAllOfItComesFrom(t *testing.T) {
 			t.Errorf("%s comes from %q, not %q", id, v.From, want)
 		}
 	}
+	size := func(id string) float64 { d, _ := assetToolSpecOf(id); return d.SizeGB }
+	if v, want := r.view("rig"), size("rig")+size("blender")+size("hunyuan3d"); math.Abs(v.SizeGB-want) > 0.001 { // not the 4 MB of its own part alone
+		t.Errorf("Rigged characters says it takes %.3f GB, not %.3f", v.SizeGB, want)
+	}
 	tools := r.app.assetTools
 	rig, _ := assetToolSpecOf("rig")
 	if err := tools.depsReady(rig); err == nil || err.Error() != "Rigged characters needs Blender, which isn't installed. Try again gets it first." {
@@ -396,13 +402,44 @@ func TestAHeadIsAskedAgainOnceAModelHasCome(t *testing.T) {
 	if can() {
 		t.Fatal("it can run without a model")
 	}
-	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b"}`))
+	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b", "list": true}`))
 	req.Host = "127.0.0.1:7470"
 	req.Header.Set("X-Chimera", "1")
 	w := httptest.NewRecorder()
 	a.routes().ServeHTTP(w, req)
-	if !strings.Contains(w.Body.String(), `"type":"done"`) {
+	if w.Code != 200 { // it goes on by itself (pulls.go)
 		t.Fatalf("the pull: %d %s", w.Code, w.Body)
 	}
 	waitWithin(t, "it can run once the model has come", 20*time.Second, can)
+}
+
+// The list of what this computer can do (Models → Advanced → Tools) goes by its Heads too: it doesn't send people for the
+// picture and 3D tools they've installed.
+func TestTheToolsListKnowsThePictureAnd3DHeads(t *testing.T) {
+	r := newInstallRig(t)
+	of := func(id string) ToolInfo {
+		t.Helper()
+		l := r.app.tools.List()
+		i := slices.IndexFunc(l, func(ti ToolInfo) bool { return ti.ID == id })
+		if i < 0 {
+			t.Fatalf("no %s in the list", id)
+		}
+		return l[i]
+	}
+	if img, mesh := of("image_gen"), of("mesh_gen"); img.Have || !strings.Contains(img.Note, "Get Z-Image Turbo in Models → Browse") || mesh.Have || !strings.Contains(mesh.Note, "Get Hunyuan3D in Models → Browse") {
+		t.Errorf("before: %+v %+v", img, mesh)
+	}
+	r.app.updateConfig(func(c *Config) { c.LendPlugins = true })
+	for _, id := range []string{"zimage", "hunyuan3d"} {
+		if v := r.installed(t, id); v.State != "ready" {
+			t.Fatalf("%s: %+v", id, v)
+		}
+	}
+	if img, mesh := of("image_gen"), of("mesh_gen"); !img.Have || img.Via != "Z-Image Turbo pictures" || img.Note != "" || !img.Lendable || !mesh.Have || mesh.Via != "Hunyuan3D textured 3D model from a picture" {
+		t.Errorf("after: %+v %+v", img, mesh)
+	}
+	r.app.updateConfig(func(c *Config) { c.LendPlugins = false }) // and the network isn't told of what it doesn't get
+	if img := of("image_gen"); !img.Have || img.Lendable {
+		t.Errorf("not lent: %+v", img)
+	}
 }

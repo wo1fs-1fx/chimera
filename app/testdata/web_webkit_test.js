@@ -35,7 +35,7 @@ function style(decl) {
 // The rest of a browser, as much of it as webkit.js touches. `quiet`: whether it can leave a focus ring out when asked;
 // `anchors`: whether it keeps your place in what scrolls by itself, as Chrome does.
 function browser(userAgent, hostname, { sheets = [], quiet = true, anchors = false, boxes = {} } = {}) {
-  const b = { classes: [], on: {}, loaded: [], focused: [], frames: [], sizes: [], kids: [], styles: {} };
+  const b = { classes: [], on: {}, loaded: [], focused: [], frames: [], later: [], sizes: [], kids: [], styles: {} };
   class HTMLElement { focus(o) { if (quiet && o) o.focusVisible; b.focused.push([this.name, o]); b.document.activeElement = this; } }
   b.HTMLElement = HTMLElement;
   b.document = {
@@ -46,7 +46,7 @@ function browser(userAgent, hostname, { sheets = [], quiet = true, anchors = fal
   const seen = (into) => class { constructor(f) { this.f = f; this.of = new Set(); into.push(this); } observe(n) { this.of.add(n); this.list = n; } unobserve(n) { this.of.delete(n); } };
   const given = {
     navigator: { userAgent }, location: { hostname }, document: b.document, window: b.window, CSSStyleRule, HTMLElement, CSS: { supports: (k) => k === "overflow-anchor" && anchors },
-    addEventListener: (k, f) => { b.on[k] = f; }, ResizeObserver: seen(b.sizes), MutationObserver: seen(b.kids), requestAnimationFrame: (f) => b.frames.push(f), getComputedStyle: (e) => ({ position: e.position || "static" }),
+    addEventListener: (k, f) => { b.on[k] = f; }, ResizeObserver: seen(b.sizes), MutationObserver: seen(b.kids), requestAnimationFrame: (f) => b.frames.push(f), setTimeout: (f) => b.later.push(f), getComputedStyle: (e) => ({ position: e.position || "static" }),
   };
   b.focused.length = 0;
   new Function(...Object.keys(given), "with (window) {" + read("webkit.js") + "\n}")(...Object.values(given));
@@ -90,6 +90,18 @@ run(AGENTS.window, "127.0.0.1", [{ cssRules: rules.slice(0, 5) }, { cssRules: [{
 cases.forEach(([, want, what], i) => same(rules[i].style.out(), want, what));
 same(run(AGENTS.window, "127.0.0.1", [{ get cssRules() { throw new Error("SecurityError"); } }]), ["webkit"], "a sheet that can't be read doesn't stop the page");
 
+// On paper the page is as it is in a window up to 900 px wide, whatever the window's width (Chrome goes by the paper's);
+// and the words WebKit would make paler there have the colours Chrome makes of the page's own.
+{
+  const at = (mediaText) => { const got = []; run(AGENTS.window, "127.0.0.1", [{ cssRules: [{ cssRules: [], media: { mediaText, appendMedium: (m) => got.push(m) } }] }]); return got; };
+  same(["(max-width: 1180px)", "(max-width: 900px)", "(max-width: 760px)", "(max-width: 640px)", "(prefers-reduced-motion: reduce)", "(hover: none)", "screen and (min-width: 901px)"].map((m) => at(m).join()), ["print", "print", "print", "", "", "", ""], "the narrow window's rules, on paper too");
+  same([...read("webkit.css").matchAll(/@media ([^{]*min-width[^{]*?) *\{/g)].filter((m) => !m[1].startsWith("screen and ")).map((m) => m[1]), [], "a wide window's rules are for a screen");
+  const dark = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), v = Math.max(...c) / 255; return "#" + c.map((x) => Math.round(x * (v - .33) / v).toString(16).padStart(2, "0")).join(""); };
+  const paper = read("webkit.css").split("@media print {")[1], set = (css, re) => (re.exec(css) || [])[1];
+  for (const k of ["--pewter", "--amber", "--brick"]) same(set(paper, new RegExp(k + ": (#\\w+);")), dark(set(read("app.css"), new RegExp("\\n  " + k + ": *(#\\w+);"))), k + " on paper");
+  for (const k of ["warm", "hot"]) { const re = new RegExp("\\.reading\\." + k + " \\.chi \\{ color: (#\\w+);"); same(set(paper, re), dark(set(read("pixels.css"), re)), "a computer's load on paper: " + k); }
+}
+
 // A click leaves the keyboard on what was clicked, without a ring round it, and so does what it moves the keyboard to.
 {
   const b = browser(AGENTS.window, "127.0.0.1"), make = (name, over = {}) => Object.assign(new b.HTMLElement(), { name, ring: false, box: false, disabled: false, contains: (o) => o === b.document.activeElement && !!over.holds, matches(q) { return q === ":focus-visible" ? this.ring : this.box; }, closest() { return this; } }, over);
@@ -102,6 +114,9 @@ same(run(AGENTS.window, "127.0.0.1", [{ get cssRules() { throw new Error("Securi
   same(click(make("nothing", { closest: () => null })), [], "a click beside everything");
   same(click(make("Send", { holds: true })), [], "what has the keyboard in it already");
   same(click(make("Share", { closest: () => ({ control: make("its switch") }) })), [["its switch", quietly]], "a switch's words");
+  const press = (t) => { b.focused.length = 0; b.on.mousedown({ target: t }); const at = b.focused.length; b.later.splice(0).forEach((f) => f()); return [at, b.focused.map(([n, o]) => [n, o])]; };
+  same(press(make("Window", { type: "range" })), [0, [["Window", quietly]]], "a slider has the keyboard as soon as it's pressed, once WebKit has taken it from where it was: moved, it can slip from under the mouse and get no click");
+  same([press(make("Window", { type: "range", disabled: true })), press(save)], [[0, []], [0, []]], "one that's off, and a button: not at the press");
   const moved = (from, to, o) => { b.document.activeElement = from; b.focused.length = 0; to.focus(o); return b.focused[0]; };
   same(moved(save, make("a menu's first line")), ["a menu's first line", { focusVisible: false }], "moved on from a clicked button: no ring");
   same(moved(save, make("a line"), { preventScroll: true }), ["a line", { focusVisible: false, preventScroll: true }], "with what else was asked for kept");
@@ -222,12 +237,13 @@ same(browser(AGENTS.window, "127.0.0.1", { anchors: true }).loaded.length, 0, "a
 // A round choice's size is webkit.css's only where the page gives it none (big-models.css: bigger ones for the drives).
 const sized = [...read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, sel, d]) => sel.includes('type="radio"') && /(?:^|[\s;])(?:width|height|margin):/.test(d)).map(([, sel]) => sel.trim());
 same([sized.length > 0, sized.filter((sel) => !/^:where\(.*\)$/.test(sel))], [true, []], "a round choice's size");
+same(/input\[type="radio"\]\) \{ flex: none;/.test(read("webkit.css")), true, "a round choice stays round beside words that wrap: drawn here, it has no width of its own to keep");
 
 // Where it stands: after every stylesheet, in the head, so nothing is drawn first.
 const html = read("index.html"), at = html.indexOf('<script src="webkit.js"></script>');
 same([at > html.lastIndexOf('<link rel="stylesheet"'), at < html.indexOf("</head>"), html.indexOf('href="webkit.css"') > html.indexOf('href="pixels.css"')], [true, true, true], "in the head, after the stylesheets");
 // And webkit.css counts nowhere else.
-for (const sel of read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@supports[^{]*\{/g, "").split(/\{[^}]*\}/).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.replace(/[}\s]+/g, " ").trim()).filter((s) => s && !s.startsWith("@counter-style "))) {
+for (const sel of read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@(?:supports|media)[^{]*\{/g, "").split(/\{[^}]*\}/).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.replace(/[}\s]+/g, " ").trim()).filter((s) => s && !s.startsWith("@counter-style "))) {
   same(/^(:where\()?html\.webkit\b/.test(sel), true, `webkit.css: ${sel}`);
 }
 

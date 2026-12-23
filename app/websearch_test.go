@@ -910,8 +910,8 @@ func TestAnEnginesOfflineChatStaysOffTheWeb(t *testing.T) {
 			t.Errorf("%q Offline: %+v", msg, c)
 		}
 	}
-	// One that starts Offline isn't given them.
-	if c := first("", "use web_search mars moons", true); !c.Error || !strings.Contains(c.Result, "There's no web_search in this chat: it couldn't work here when the chat began.") {
+	// One that starts Offline hears the same, and has them once it goes online.
+	if c := first("", "use web_search mars moons", true); !c.Error || c.Shown != "Didn't search the web: Offline" {
 		t.Errorf("a chat that began Offline: %+v", c)
 	}
 	if searched, read := w.asked(); len(searched)+len(read) != 0 {

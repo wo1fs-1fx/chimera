@@ -21,6 +21,13 @@ check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);
 check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show them all</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
+// Its light in the chat list, drawn at once, but not under a title being typed there.
+const drew = [];
+Object.assign(ctx, { LIVE_ASK: { list: { held: () => ctx.typing } }, liveMark: (k) => drew.push("later: " + k), renderSessions: () => drew.push("now"), typing: true });
+vm.runInContext("asksChanged(); asksChanged()", ctx);
+ctx.typing = false; ctx.S = { asks: [] };
+vm.runInContext("asksChanged()", ctx);
+check("the list waits for a title being typed", drew.join() === "later: list,now", drew.join());
 
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.
 const box = { _id: "", hidden: true, innerHTML: "" }, buttons = [{ dataset: { ask: "once" } }, { dataset: { ask: "no" } }];
@@ -41,6 +48,15 @@ check("answered, it goes", box.hidden && box.innerHTML === "");
 ctx.fillAsk({}, { status: "pending", _ask: ask });
 ctx.fillAsk({}, { status: "cancelled", _ask: ask });
 check("and with the reply's end", box.hidden);
+
+// The status that goes with a question is for a page from before there were any: here the reply's own stays.
+const app = fs.readFileSync(require("path").join(__dirname, "..", "web", "app.js"), "utf8"), from = app.indexOf("function liveMessage(");
+const reply = {}, { on } = new Function("painter", "fillAssistant", "chat", "live", "railSoon", "requestAnimationFrame", "syncRegen", "vmcReplyEnded",
+  `${app.slice(from, app.indexOf("\n}\n", from) + 3)} return liveMessage;`)(() => () => {}, null, {}, {}, () => {}, () => {}, null, () => {})(reply);
+on({ type: "status", reason: "Reading ~/Downloads/list.txt…" });
+on({ type: "status", reason: "Waiting for your answer.", ask });
+on({ type: "ask", ask });
+check("the line under the reply stays its own", reply._m._runner === "Reading ~/Downloads/list.txt…" && reply._m._ask === ask, reply._m._runner);
 
 console.log(`${n - bad}/${n} checks passed`);
 process.exit(bad ? 1 : 0);

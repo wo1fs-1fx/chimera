@@ -263,6 +263,7 @@ func (a *App) filesRoutes(mux *http.ServeMux) {
 			return
 		}
 		a.logAction(action{Tool: "undo", What: u.words(), Answer: "the person"})
+		a.changed(revUndos)
 		writeJSON(w, 200, map[string]any{"words": u.words(), "back": u.Back, "left": len(u.Not)})
 	})
 }

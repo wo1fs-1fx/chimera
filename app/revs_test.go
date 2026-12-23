@@ -285,6 +285,11 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 	a.apps.mu.Unlock()
 	do("POST", "/api/apps/"+ownCards()[0].ID, `{"on":true}`)
 	check("an app switched on for models", []string{revApps}, nil)
+	if err := a.undos().keep(fileUndo{ID: "u1", Chat: sess.ID}); err != nil {
+		t.Fatal(err)
+	}
+	do("POST", "/api/files-undo", `{"id":"u1"}`)
+	check("what a model did to files put back", []string{revUndos}, nil)
 }
 
 func quotedJSON(s string) string {
@@ -457,17 +462,24 @@ func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
 	write("skills/knots/templates/knots.html", "<!doctype html>")
 	found("a skill given a page, with one window left", revSkills)
 	two()
-	waitFor(t, "the watch to end", func() bool {
-		a.sessions.mu.Lock()
-		defer a.sessions.mu.Unlock()
-		return a.sessions.watch == nil
-	})
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	since()
 	write("sessions/def456.json", `{"id":"def456","title":"Nobody looks","messages":[]}`)
+	write("styles/round-5/round.json", `{"name":"Five"}`)
+	write("skills/knots/templates/knots.html", "<!doctype html><title>Knots</title>")
 	time.Sleep(100 * time.Millisecond)
 	if k, _ := since(); len(k) > 0 {
 		t.Errorf("counted with no window open: %q", k)
+	}
+	defer a.watchFolders()() // the next window hears of what came meanwhile
+	kinds, chats := since()
+	for _, k := range []string{revChats, revStyles, revSkills} {
+		if !slices.Contains(kinds, k) {
+			t.Errorf("%s: put there while nobody looked, and not counted as a window opened (%q)", k, kinds)
+		}
+	}
+	if !slices.Contains(chats, "def456") {
+		t.Errorf("the chat put there while nobody looked: %q", chats)
 	}
 }
 

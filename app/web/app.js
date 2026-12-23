@@ -600,7 +600,7 @@ function queuePull(tag) {
   dl.progress[k] = { pct: 0, text: "Waiting…" };
   dl.on.set(k, { tag, asked: performance.now(), after: Math.max(0, ...((S.pulls || {}).ended || []).map((e) => e.id)) });
   if (S) render();
-  api("POST", "/api/ollama/pull", { model: tag }).catch((e) => {
+  api("POST", "/api/ollama/pull", { model: tag, list: true }).catch((e) => {
     delete dl.progress[k];
     dl.on.delete(k);
     toast(`${tag}: ${e.message}`, true);
@@ -1039,7 +1039,7 @@ function renderActivity() {
       : r.requester === "network"
         ? `<b>The library</b> used ${esc(r.worker)}'s <b>${esc(r.worker_device || "device")}</b>`
         : `<b>${asker}</b> used ${r.worker && !sameOwner(r.worker, r.requester) ? `${esc(r.worker)}'s ` : "their "}<b>${esc(r.worker_device || "device")}</b>`;
-    const bits = [r.purpose, r.model, r.tokens ? `${fmtNum(r.tokens)} tokens` : "", r.tok_s ? `${r.tok_s} per second` : "", r.wait_s >= 5 ? `waited ${Math.round(r.wait_s)}s` : "", r.status === "cancelled" ? "stopped early" : ""].filter(Boolean);
+    const bits = [r.purpose, r.model && String(r.purpose || "").endsWith(r.model) ? "" : r.model, r.tokens ? `${fmtNum(r.tokens)} tokens` : "", r.tok_s ? `${r.tok_s} per second` : "", r.wait_s >= 5 ? `waited ${Math.round(r.wait_s)}s` : "", r.status === "cancelled" ? "stopped early" : ""].filter(Boolean);
     const detail = esc(bits.join(", ")) + (r.error ? `. <span class="bad">${esc(r.error)}</span>` : "");
     let amt = `<span class="amt free">0</span>`;
     if (r.free) amt = `<span class="amt free">free</span>`;
@@ -2561,7 +2561,7 @@ function begunInList(words) {
   return false;
 }
 function mdBlocks(text) {
-  const lines = text.split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn
+  const lines = text.replace(/[\u0002\u0003]/g, "").split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn (where \u0003 marks them, as \u0002 does links: a reply's own go)
   let out = "", para = [];
   const flushPara = () => {
     if (!para.length) return;
@@ -4318,7 +4318,8 @@ function syncMark(s, on) {
       s._p = p;
       let i = 0;
       // The first clip starts at once (the reply may not be on the page yet); later ones only while it is.
-      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]).then(() => next(false)); };
+      // With reduced motion each is a still, over at once: one after another they'd never let go of the page.
+      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; const played = p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]); if (!p.reduced) played.then(() => next(false)); };
       next(true);
     }
   }
@@ -4494,10 +4495,12 @@ function liveMessage(el) {
         case "plugin": m.plugin = ev.plugin; m.model = ev.model; m._runner = `Using ${ev.model}…`; break;
         case "assigned":
           m.device = ev.device_name; m.owner = ev.owner; m.model = ev.model; m.local = ev.local;
+          if (m._gaveUp) { m.note = `Moved to another device: ${m._gaveUp}`; m._gaveUp = ""; }
           if (m.plugin) m._runner = ev.local ? `Running ${ev.model} here…` : `Running ${ev.model} on ${deviceLabel(ev.device_name, ev.owner)}…`;
           else m._runner = ev.local ? `Writing here with ${ev.model}…` : `Writing on ${deviceLabel(ev.device_name, ev.owner)} with ${ev.model}…`;
           break;
         case "status": {
+          if (ev.ask) break; // for a page that can't show the question (permit.go)
           m._fraction = ev.fraction || 0;
           m._phase = ev.phase || ""; // making room (engine_ladder.go): compacting or growing
           const where = m.device && m.plugin ? (m.local ? "Here" : `On ${deviceLabel(m.device, m.owner)}`) : "";
@@ -4545,7 +4548,7 @@ function liveMessage(el) {
         case "page_check": m.page_check = ev.page_check || null; break;
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "vmc": vmcEvent(el, m, ev); break; // the round of the visual memory its work became (vmc_chat.go)
-        case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
+        case "requeued": m.content = ""; m.thinking = ""; m._gaveUp = ev.reason; m._runner = `${String(ev.reason).replace(/\.$/, "")}. Finding another device…`; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : ""; m._phase = "";
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",
@@ -4853,6 +4856,7 @@ function chatRow(s) {
 function renderSessions() {
   const box = $("#chat-tree");
   if (!box) return;
+  if ($(".rename", box)) { liveMark("list"); return; } // a title is being typed in it: once that's done
   let html = "";
   if (chat.found) {
     html = chat.found.length ? `<div class="tree-label">${plural(chat.found.length, "chat")} found</div>${chat.found.map(chatRow).join("")}`
@@ -4948,7 +4952,7 @@ function startRename(id) {
     if (save && title && title !== s.title) {
       try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
-    input.replaceWith(open); // the list isn't drawn again when nothing in it changed
+    input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -5654,10 +5658,11 @@ function detachStream() {
 }
 
 async function attachStream(url, reply, busy) {
-  const ctl = new AbortController(), my = ++streamSeq;
+  const ctl = Object.assign(new AbortController(), { reply }), my = ++streamSeq;
   chat.stream = ctl; chat.busy = busy;
   setBusy(true);
   let ended = false, lost = false;
+  if (!(await liveMayFollow(ctl))) { liveLetGo(ctl); return; } // several windows of one browser (live.js)
   try {
     const res = await fetch(url, { signal: ctl.signal });
     if (res.ok) {
@@ -5665,6 +5670,7 @@ async function attachStream(url, reply, busy) {
       lost = !ended && !ctl.signal.aborted;
     } else liveMark("open"); // it ended a while ago: the chat has it
   } catch { lost = !ctl.signal.aborted; /* else: left for another chat */ }
+  ctl.abort(); // its place in the browser goes to another window
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
   liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
@@ -5706,11 +5712,12 @@ function chatBody(extra) {
 
 // Posts a chat request and streams its reply into el.
 async function postReply(url, body, reply, base) {
-  const ctl = new AbortController(), my = ++streamSeq;
+  const ctl = Object.assign(new AbortController(), { reply }), my = ++streamSeq;
   if (body.session_id && body.session_id === chat.current) keepChatModel(); // the model it goes with stands for the chat
   chat.stream = ctl;
   chat.busy = { kind: url === "/api/task" ? "task" : "gen", id: "starting" };
   setBusy(true);
+  liveMayFollow(ctl);
   let ended = false, lost = false;
   try {
     const res = await fetch(url, { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
@@ -5725,6 +5732,7 @@ async function postReply(url, body, reply, base) {
   } catch {
     lost = !ctl.signal.aborted;
   }
+  ctl.abort();
   // Once the reply had started it goes on in Chimera: pick it up again rather than call it lost.
   const started = my === streamSeq && chat.busy && chat.busy.id && chat.busy.id !== "starting";
   if (lost && !started) { reply.fail("Lost the connection to Chimera."); lost = false; }
@@ -5742,7 +5750,7 @@ async function send(opts = {}) {
   const text = own ? ta.value.trim() : opts.text;
   const files = own ? chat.files.slice() : [];
   if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
-    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
@@ -7143,6 +7151,7 @@ async function stopGen() {
   if (b && b.id === "starting" && b.kind === "gen") { vmcStopWaiting(chat.current); return; } // still being readied (vmc_chat_brief.go)
   if (!b || b.id === "starting") return;
   const path = b.kind === "task" ? `/api/task/${b.id}/cancel` : `/api/chat/${b.id}/cancel`;
+  if (chat.stream && await liveCrowd() > 2) liveLetGo(chat.stream, "Stopping…"); // the browser may have no other connection left for this
   try { await api("POST", path); } catch (e) { toast(e.message, true); }
 }
 
@@ -10094,7 +10103,7 @@ document.addEventListener("mousedown", (e) => { const m = $("#menu"); if (m && !
 window.addEventListener("resize", closeMenu);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("#menu")) { closeMenu(); e.stopPropagation(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && view === "chat") { e.preventDefault(); $("#chat-search").focus(); $("#chat-search").select(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && view === "chat") { e.preventDefault(); if (!listShown()) setListShown(true); $("#chat-search").focus(); $("#chat-search").select(); }
 }, true);
 
 function togglePick(id) {
@@ -10250,8 +10259,11 @@ $("#attachments").addEventListener("change", (e) => {
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });
 $("#prompt").addEventListener("paste", (e) => {
-  const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
+  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
+  // A spreadsheet's cells come with a picture of themselves: they're pasted as their words. (A picture copied from a page has no words but its address.)
+  const words = [...(had.types || [])].includes("text/html") ? had.getData("text/plain").trim() : "";
+  if (words && !/^[a-z][a-z\d+.-]*:\S+$/i.test(words)) return;
   e.preventDefault();
   takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });
