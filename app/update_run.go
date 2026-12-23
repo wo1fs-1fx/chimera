@@ -251,9 +251,6 @@ func (u *Updater) heard(snap *NetSnapshot) {
 	}
 	u.Look()
 	cfg := u.app.config()
-	if !cfg.Joined() { // it has left that network while the answer was on its way
-		return
-	}
 	u.mu.Lock()
 	u.net, u.hubCan = snap.Network.Update, contains(snap.Network.Can, canUpdate)
 	o, job, leaving := snap.Update.clean(), u.job, u.leaving

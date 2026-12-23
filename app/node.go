@@ -441,7 +441,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		signal1(n.wake) // the lending loop, which waits longer and longer for a hub that doesn't answer
 	}
 	n.mu.Unlock()
-	if err == nil {
+	if err == nil && n.app.config().Token == cfg.Token { // (else it has left that network meanwhile)
 		n.app.updates.heard(snap)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}

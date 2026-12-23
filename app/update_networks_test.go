@@ -26,6 +26,14 @@ func TestWhatAHostAsksForEndsWithItsNetwork(t *testing.T) {
 		defer r.u.mu.Unlock()
 		return r.u.job
 	}
+	hears := func(on *updateRig) {
+		t.Helper()
+		c, err := r.a.node.client()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.a.node.tell(r.a.config(), c, on.says(r.a))
+	}
 	asked := func(on *updateRig) {
 		t.Helper()
 		on.join(t, r.a, "FX2")
@@ -33,7 +41,7 @@ func TestWhatAHostAsksForEndsWithItsNetwork(t *testing.T) {
 		if n, err := on.host.updates.Send([]string{r.a.config().DeviceID}, false); n != 1 {
 			t.Fatal(err)
 		}
-		on.beat(r.a)
+		hears(on)
 		r.waits(t, "a model is being downloaded")
 	}
 	done := r.a.underWay("a model is being downloaded")
@@ -48,19 +56,20 @@ func TestWhatAHostAsksForEndsWithItsNetwork(t *testing.T) {
 		t.Error("it was called off, and the network is the same one")
 	}
 
-	r.a.node.mu.Lock()
-	late := r.a.node.snap // an answer that's still on its way
-	r.a.node.mu.Unlock()
-	if late.Update == nil {
-		t.Fatal("there's no order in it")
+	// It leaves the network while an answer of the host's is on its way.
+	leaves := func(w http.ResponseWriter, q *http.Request, hub http.Handler) {
+		hub.ServeHTTP(w, q)
+		if q.URL.Path == "/v1/heartbeat" {
+			r.a.leaveNetwork()
+			if job() != nil || r.status(r.a).State != "" {
+				t.Errorf("it has left the network, and the update goes on: %+v", r.status(r.a))
+			}
+		}
 	}
-	r.a.leaveNetwork()
-	if job() != nil || r.status(r.a).State != "" {
-		t.Errorf("it has left the network, and the update goes on: %+v", r.status(r.a))
-	}
-	r.u.heard(late)
-	if job() != nil {
-		t.Error("an answer that was on its way began it again")
+	r.between.Store(&leaves)
+	hears(r.updateRig)
+	if r.between.Store(nil); r.a.config().Joined() || job() != nil {
+		t.Errorf("the answer began it again: %+v", r.status(r.a))
 	}
 
 	asked(next)
