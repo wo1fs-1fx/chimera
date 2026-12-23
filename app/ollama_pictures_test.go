@@ -290,7 +290,7 @@ func TestOllamaModelsThatSeeGetThePictures(t *testing.T) {
 	if _, err := a.gens.Start(chatReq{Message: "all of these", Model: "qwen3.8:27b", Here: true, Attachments: seven}); err == nil || !strings.Contains(err.Error(), "up to 6 pictures") {
 		t.Fatalf("seven pictures: %v", err)
 	}
-	if _, err := a.gens.Start(chatReq{Message: "read this", Model: "qwen3.8:27b", Here: true, Attachments: []chatAttachment{up("notes.txt", []byte("hi"))}}); err == nil || !strings.Contains(err.Error(), "other files go to this computer's own models") {
+	if _, err := a.gens.Start(chatReq{Message: "read this", Model: "qwen3.8:27b", Here: true, Attachments: []chatAttachment{up("notes.txt", []byte("hi"))}}); err == nil || !strings.Contains(err.Error(), "other files go to a model on this computer that can read them") {
 		t.Fatalf("a text file: %v", err)
 	}
 }
