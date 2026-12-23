@@ -631,6 +631,10 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		if err != nil {
 			continue
 		}
+		if looksText(data) { // a full path a script wrote down is one in the copy, which goes as the run ends
+			data = []byte(strings.ReplaceAll(string(data), work, ts.folder))
+			m.size = int64(len(data))
+		}
 		rel, err := cleanSavePath(where)
 		if err != nil {
 			skipped = append(skipped, fmt.Sprintf("`%s` (%s)", m.rel, err))
