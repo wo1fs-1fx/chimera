@@ -172,8 +172,9 @@ func (r *swapRig) goes() {
 		r.t.Fatal(err)
 	}
 	r.done = make(chan bool, 1)
+	ready := r.Step == stepReady
 	go func() { r.finish(); r.done <- true }()
-	if r.Step == stepReady {
+	if ready {
 		eventually(r.t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 		if err := os.WriteFile(r.in("go"), nil, 0o600); err != nil {
 			r.t.Fatal(err)
