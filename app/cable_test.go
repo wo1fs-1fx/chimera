@@ -386,6 +386,19 @@ func tinyModel(t *testing.T, a *App) string {
 	return p
 }
 
+// Nothing answers at the other end (Chimera was just quit there): that's said in words, not in the network's.
+func TestNoAnswerOverTheCableIsSaidInWords(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	p := cablePeerSeen{ip: "127.0.0.1", port: 1, from: "127.0.0.1", hello: pairHello{ID: "b", Name: "FX1"}}
+	const want = "FX1 didn't answer over the cable. Is Chimera open there?"
+	if err := a.cable.ask(t.Context(), p, "POST", "/pair/layers", nil, nil, time.Second); err == nil || err.Error() != want {
+		t.Errorf("asked for its memory: %v", err)
+	}
+	if _, err := programSize(t.Context(), a.cable, p, "llama-server"); err == nil || err.Error() != want {
+		t.Errorf("asked for a program: %v", err)
+	}
+}
+
 // The two computers of a pair run one model: FX2's server with FX1's layer server holding part
 // of the layers, reached over the cable straight from the cable's address when the llama-server
 // can (bindsItself), else through Chimera passing its connection on. FX1 lends none of its own

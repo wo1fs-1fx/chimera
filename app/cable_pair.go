@@ -1143,7 +1143,7 @@ func programSize(ctx context.Context, c *CableManager, p cablePeerSeen, name str
 	defer cl.CloseIdleConnections()
 	resp, err := cl.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s didn't answer over the cable (%v)", p.hello.Name, err)
+		return 0, noAnswer(p)
 	}
 	defer resp.Body.Close() // only its size was wanted
 	if resp.StatusCode != 200 {
