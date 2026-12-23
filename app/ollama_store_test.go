@@ -790,6 +790,38 @@ func TestADriveThatsGoneHoldsNobody(t *testing.T) {
 	}
 }
 
+// The models are on a drive that isn't plugged in as Chimera starts: that's said, and once it is, they're back.
+func TestModelsOnADriveThatComesLater(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Ollama's own app is asked on a Mac")
+	}
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	far := filepath.Join(t.TempDir(), "Far", "models")
+	db := filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "Ollama", "db.sqlite")
+	_ = os.MkdirAll(filepath.Dir(db), 0o755)
+	runOut(10*time.Second, "/usr/bin/sqlite3", db, "CREATE TABLE settings (models TEXT, context_length INTEGER); INSERT INTO settings VALUES ('"+far+"', 0);")
+	go o.ollama.loop()
+	longWait(t, "Chimera's own", o.ours)
+	if st := o.ollama.State(); st.Away != far || o.env(t)["OLLAMA_MODELS"] != "" {
+		t.Fatalf("away: %q, started with %q", st.Away, o.env(t)["OLLAMA_MODELS"])
+	}
+	for i := 0; i < 3; i++ {
+		o.ollama.Kick()
+		time.Sleep(60 * time.Millisecond)
+	}
+	if o.starts() != 1 {
+		t.Fatalf("%d starts without it", o.starts())
+	}
+	if err := os.MkdirAll(far, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	longWait(t, "one with that folder", func() bool { o.ollama.Kick(); return o.starts() == 2 && o.ours() })
+	if st := o.ollama.State(); st.Away != "" || o.env(t)["OLLAMA_MODELS"] != far {
+		t.Errorf("away: %q, started with %q", st.Away, o.env(t)["OLLAMA_MODELS"])
+	}
+}
+
 // The settings of Ollama's own app, with the files beside them that it leaves open, and without.
 func TestOllamasSettingsAreReadHoweverTheyWereLeft(t *testing.T) {
 	if runtime.GOOS != "darwin" {

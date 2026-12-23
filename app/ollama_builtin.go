@@ -130,6 +130,7 @@ type builtinOllama struct {
 	ignore   time.Time   // that app is left at the door until then
 	versions map[string]seenOllama
 	written  string // the models as they were when olderToo last looked at them
+	away     string // the folder of models set in Ollama's own app, which wasn't there at the last start
 
 	unit             string // what Ollama's service on Linux is at, as of unitAt
 	unitOn           bool   // it starts with the computer
@@ -352,7 +353,8 @@ func (b *builtinOllama) mind(p *ownServer) {
 		return
 	}
 	off := !b.allowed() // switched off in Settings, or another address
-	if !off && !b.appAtTheDoor(p.started) || b.othersUse(p) {
+	back := !off && b.storeBack()
+	if !off && !back && !b.appAtTheDoor(p.started) || b.othersUse(p) {
 		return
 	}
 	// It goes, unless something has just begun to use it. What begins from here on waits until it's gone,
@@ -364,6 +366,8 @@ func (b *builtinOllama) mind(p *ownServer) {
 	}
 	if off {
 		b.stopServer(p, "it was switched off in Settings, or another address was set")
+	} else if back {
+		b.stopServer(p, "the folder with its models is there now, and it's started again with that")
 	} else {
 		b.mu.Lock()
 		b.gaveWay = time.Now()
@@ -374,6 +378,18 @@ func (b *builtinOllama) mind(p *ownServer) {
 		}
 	}
 	b.mon.check()
+}
+
+// storeBack says whether the folder of models that wasn't there at the last start is there now: its drive was plugged in.
+func (b *builtinOllama) storeBack() bool {
+	b.mu.Lock()
+	away := b.away
+	b.mu.Unlock()
+	if away == "" {
+		return false
+	}
+	there, _ := inTime(ownStoreWait, func() bool { return storeThere(away) })
+	return there
 }
 
 // othersUse says whether other programs are at work with Chimera's own (an editor's assistant, "ollama pull" in a
@@ -1053,7 +1069,9 @@ func (b *builtinOllama) describe(st *OllamaState) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if st.Status == "running" {
-		st.Ours = b.proc != nil && b.proc.up
+		if st.Ours = b.proc != nil && b.proc.up; st.Ours {
+			st.Away = b.away
+		}
 		return
 	}
 	switch {
@@ -1116,9 +1134,14 @@ func (b *builtinOllama) env() []string {
 	app := readOllamaAppSettings()
 	store := ownStore(app)
 	chosenStore.Store(store)
+	b.mu.Lock()
+	b.away = ""
 	if store != "" {
 		env = append(env, "OLLAMA_MODELS="+store)
+	} else if b.away = app.Models; b.away != "" {
+		log.Printf("ollama: the folder of models set in Ollama's own app isn't there (%s), so it starts with the usual one", b.away)
 	}
+	b.mu.Unlock()
 	if !own["OLLAMA_CONTEXT_LENGTH"] {
 		if n := b.contextLength(app); n > 0 {
 			env = append(env, "OLLAMA_CONTEXT_LENGTH="+strconv.Itoa(n))

@@ -104,6 +104,9 @@ type OllamaState struct {
 	CanStart bool           `json:"can_start,omitempty"`
 	Getting  *ollamaGetting `json:"getting,omitempty"`
 	GetBytes int64          `json:"get_bytes,omitempty"`
+	// Away: the folder of models set in Ollama's own app, which wasn't there when Chimera's own was started: that uses
+	// the usual one.
+	Away string `json:"away,omitempty"`
 	// Known: the models it had when it was last seen, while Chimera's own is coming up (ollama_known.go).
 	Known []ModelInfo `json:"known,omitempty"`
 }
