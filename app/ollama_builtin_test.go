@@ -73,11 +73,16 @@ func TestFakeOllamaProgram(t *testing.T) {
 		_ = child.Process.Kill()
 		os.Exit(0)
 	}()
-	_ = http.Serve(ln, fakeOllamaAnswers("0.40.21", "tiny:1b"))
+	model := "tiny:1b"
+	if m := os.Getenv("OLLAMA_FAKE_MODEL"); m != "" {
+		model = m
+	}
+	_ = http.Serve(ln, fakeOllamaAnswers("0.40.21", model))
 	os.Exit(0)
 }
 
-// fakeOllamaAnswers is an Ollama with one model. Asked "slowly", it takes its time over the answer.
+// fakeOllamaAnswers is an Ollama with one model, which uses tools with OLLAMA_FAKE_TOOLS set. Asked "slowly", it takes
+// its time over the answer.
 func fakeOllamaAnswers(version, model string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"version": version}) })
@@ -87,8 +92,12 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 	})
 	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": []any{}}) })
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion", "thinking", "vision"}, "thinking": map[string]any{"values": []any{false, "low", "high"}, "default": "low"}, "model_info": map[string]any{
-			"general.architecture": "llama", "llama.context_length": 8192, "llama.block_count": 16, "llama.attention.head_count": 8,
+		caps, window := []string{"completion", "thinking", "vision"}, 8192
+		if os.Getenv("OLLAMA_FAKE_TOOLS") != "" {
+			caps, window = append(caps, "tools"), 32768
+		}
+		writeJSON(w, 200, map[string]any{"capabilities": caps, "thinking": map[string]any{"values": []any{false, "low", "high"}, "default": "low"}, "model_info": map[string]any{
+			"general.architecture": "llama", "llama.context_length": window, "llama.block_count": 16, "llama.attention.head_count": 8,
 			"llama.attention.head_count_kv": 8, "llama.embedding_length": 1024}})
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
@@ -142,11 +151,11 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 	home := t.TempDir()
 	o := &ownOllamaApp{fake: t.TempDir(), port: strconv.Itoa(freePort(t))}
 	for k, v := range map[string]string{"HOME": home, "CHIMERA_TEST_OLLAMA_PORT": o.port, "OLLAMA_HOST": "", "OLLAMA_MODELS": "", "CHIMERA_NO_BUILTIN_OLLAMA": "",
-		"OLLAMA_CONTEXT_LENGTH": "", "OLLAMA_FAKE_DIR": o.fake, "OLLAMA_FAKE_RUN": "1", "OLLAMA_FAKE_DO": "", "MY_SECRET_TOKEN": "not for Ollama", "HTTPS_PROXY": "http://proxy.example.com:3128"} {
+		"OLLAMA_CONTEXT_LENGTH": "", "OLLAMA_FAKE_DIR": o.fake, "OLLAMA_FAKE_RUN": "1", "OLLAMA_FAKE_DO": "", "OLLAMA_FAKE_TOOLS": "", "OLLAMA_FAKE_MODEL": "", "MY_SECRET_TOKEN": "not for Ollama", "HTTPS_PROXY": "http://proxy.example.com:3128"} {
 		t.Setenv(k, v)
 	}
 	os.Unsetenv("OLLAMA_CONTEXT_LENGTH")
-	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh
+	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh, oldHangs := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh, ownHangs
 	ownWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second, time.Hour}
 	ownSecondLook, ownStartWait, ownStopWait = 50*time.Millisecond, 45*time.Second, 2*time.Second
 	ollamaAppRuns = func() bool { return false }
@@ -169,7 +178,7 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 	t.Cleanup(func() {
 		o.Quit()
 		o.b.stop()
-		ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, ownAppWait, ownDoorFresh = oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldApp, oldFresh
+		ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, ownAppWait, ownDoorFresh, ownHangs = oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldApp, oldFresh, oldHangs
 		if oldStore != nil {
 			chosenStore.Store(oldStore)
 		} else {
@@ -1156,7 +1165,7 @@ func TestQuittingDuringAStartLeavesNothing(t *testing.T) {
 	o.ollama.check()
 	got := make(chan error, 1)
 	go func() { got <- o.ollama.wake(context.Background()) }()
-	waitFor(t, "it to be starting", func() bool { return o.starts() == 1 })
+	longWait(t, "it to be starting", func() bool { return o.starts() == 1 })
 	if st := o.ollama.State(); st.Status != "starting" || !st.CanStart {
 		t.Errorf("the page is told %+v", st)
 	}
@@ -1560,7 +1569,7 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	gh.wrong = true
 	go o.ollama.loop()
 	longWait(t, "the page to say why", func() bool {
-		return strings.HasPrefix(o.ollama.State().Error, "Chimera couldn't download Ollama: it came out different")
+		return o.ollama.State().Error == "Chimera couldn't download Ollama: it came out different from the published file, so it was thrown away"
 	})
 	if left, _ := os.ReadDir(filepath.Join(o.dataDir, "ollama")); len(left) != 0 {
 		t.Errorf("the wrong file is kept: %v", left)
@@ -1569,6 +1578,64 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	gh.wrong = false
 	gh.mu.Unlock()
 	longWait(t, "it to be tried again", o.ours)
+}
+
+func TestADownloadWithNoInternetIsSaidPlainly(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.release(t, "linux-amd64").srv.Close()
+	again := dlAgain
+	dlAgain = time.Millisecond
+	defer func() { dlAgain = again }()
+	go o.ollama.loop()
+	longWait(t, "the page to say why", func() bool { return o.ollama.State().Error != "" })
+	if why := o.ollama.State().Error; why != "Chimera couldn't download Ollama. 127.0.0.1 can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has" {
+		t.Errorf("it says %q", why)
+	}
+}
+
+// Connect, pressed while it's downloaded, says how far that is, until it's here.
+func TestWhyConnectWaitedGoesOnceOllamaIsHere(t *testing.T) {
+	o := newOwnOllamaApp(t, func(c *Config) { c.HubAddress, c.Token = "127.0.0.1:1", "in a network" })
+	gh := o.release(t, "linux-amd64")
+	gh.hold = make(chan struct{})
+	go o.ollama.loop()
+	longWait(t, "the download", func() bool { st := o.ollama.State(); return st.Getting != nil && st.Getting.Done > 0 })
+	why := func() string { v, _, _, _ := o.node.view(o.running()); return v.Error }
+	if err := o.node.Connect(); err == nil || why() != err.Error() || !strings.HasPrefix(err.Error(), "Getting Ollama ready: ") {
+		t.Fatalf("Connect says %v, the page %q", err, why())
+	}
+	close(gh.hold)
+	longWait(t, "Chimera's own Ollama", o.ours)
+	if why() != "" {
+		t.Errorf("the page still says %q", why())
+	}
+
+	// Nor does it say that there are no models once there's one.
+	const none = "Ollama has no models yet. Download one under Models, then Connect."
+	o.node.mu.Lock()
+	o.node.lendErr = none
+	o.node.mu.Unlock()
+	o.ollama.mu.Lock()
+	o.ollama.state.Models = nil
+	o.ollama.mu.Unlock()
+	o.ollama.check()
+	if why() != "" {
+		t.Errorf("with a model the page still says %q", why())
+	}
+}
+
+// A Mac from before macOS 14 isn't sent to ollama.com for an Ollama that doesn't open there.
+func TestAMacTooOldForOllamaIsToldSo(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	macOSAtLeast(1) // it has been asked for now
+	was := macOSMajor
+	defer func() { macOSMajor = was }()
+	for major, want := range map[int]string{13: "Ollama needs macOS 14 or newer, and this Mac has macOS 13", 14: "", 26: ""} {
+		o.b.system, macOSMajor = "darwin-arm64", major
+		if o.ollama.check(); o.ollama.State().Status != "missing" || o.ollama.State().Error != want {
+			t.Errorf("macOS %d: %+v", major, o.ollama.State())
+		}
+	}
 }
 
 func TestADownloadNeedsRoom(t *testing.T) {
@@ -1946,6 +2013,94 @@ func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(o.dataDir, "ollama-models.json")); strings.Contains(string(b), "theirs") {
 			t.Errorf("%s: %s", name, b)
 		}
+	}
+}
+
+// So does a message in a chat that has its tools on: it goes with them, files of any kind may go with it, and the page
+// keeps the switch meanwhile. When there's no Ollama after all, or the model isn't in it any more, the reply says so.
+func TestAChatWithToolsRightAfterChimeraOpensKeepsThem(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 64}
+	t.Setenv("OLLAMA_FAKE_TOOLS", "1")
+	if err := o.ollama.Start(time.Second, false); err != nil {
+		t.Fatal(err)
+	}
+	folder := chatFolderWith(t, nil)
+	again := func(do, model, tools string) {
+		t.Setenv("OLLAMA_FAKE_DO", do)
+		t.Setenv("OLLAMA_FAKE_MODEL", model)
+		t.Setenv("OLLAMA_FAKE_TOOLS", tools)
+		o = o.again(t)
+		o.sys = SysInfo{OS: "macOS", RAMGB: 64}
+		o.ollama.check()
+	}
+	ask := func(req chatReq) (SessionMessage, []string) {
+		t.Helper()
+		gen, err := o.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		replay, ch := gen.Subscribe()
+		for _, ev := range replay {
+			said = append(said, ev.Type+": "+ev.Reason)
+		}
+		for ev := range ch {
+			said = append(said, ev.Type+": "+ev.Reason)
+		}
+		waitSaved(t, o.App, gen)
+		sess, err := o.sessions.Get(gen.sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.Messages[len(sess.Messages)-1], said
+	}
+
+	for name, model := range map[string]string{"by its name": "tiny:1b", "Best available": ""} {
+		again("slow", "", "1")
+		if st := o.buildState(); st.Ollama.Status != "starting" || st.OllamaTools == nil || st.OllamaTools.Best != "tiny:1b" || st.OllamaTools.Models["tiny:1b"].Window != 32768 {
+			t.Fatalf("%s: the page is told %s, %+v", name, st.Ollama.Status, st.OllamaTools)
+		}
+		mux, rr := http.NewServeMux(), httptest.NewRecorder()
+		o.ollamaToolRoutes(mux)
+		mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/tools/suggest", strings.NewReader(`{"text":"what's the biggest file in my downloads?"}`)))
+		if s := rr.Body.String(); !strings.Contains(s, `"offer":true`) {
+			t.Errorf("%s: the switch isn't offered meanwhile: %d %s", name, rr.Code, s)
+		}
+		csv := uploader(t, o.App)("costs.csv", []byte("rent,900\nfood,400\n"))
+		reply, said := ask(chatReq{Message: "What's in it?", Model: model, Here: model != "", ToolsOn: true, Folder: folder, NoWeb: true, Attachments: []chatAttachment{csv}})
+		asked, _ := os.ReadFile(filepath.Join(o.fake, "asked"))
+		if !strings.Contains(strings.Join(said, "\n"), "status: Starting Ollama…") || reply.Status != "" || !strings.HasPrefix(reply.Content, "hello") || reply.Model != "tiny:1b" {
+			t.Errorf("%s: %q, and the reply %s", name, said, mustJSON(reply))
+		}
+		if !strings.Contains(string(asked), `"name":"list_files"`) || !strings.Contains(string(asked), "costs.csv") {
+			t.Errorf("%s: its model was asked %.1500s", name, asked)
+		}
+	}
+
+	os.Remove(filepath.Join(o.fake, "asked"))
+	for _, c := range []struct{ name, do, model, tools, want string }{
+		{"it doesn't start", "die", "", "1", "Ollama didn't start: "},
+		{"the model is gone", "slow", "other:1b", "1", "tiny:1b isn't in Ollama on this computer any more: pick another model."},
+		{"it can't use tools any more", "slow", "", "", "tiny:1b can't use tools."},
+	} {
+		again("", "", "1") // so it's known as it was
+		if err := o.ollama.Start(time.Second, false); err != nil {
+			t.Fatal(err)
+		}
+		again(c.do, c.model, c.tools)
+		reply, _ := ask(chatReq{Message: "What's in the folder?", Model: "tiny:1b", Here: true, ToolsOn: true, Folder: folder, NoWeb: true})
+		if reply.Status != "error" || !strings.HasPrefix(reply.Error, c.want) {
+			t.Errorf("%s: %q %q", c.name, reply.Status, reply.Error)
+		}
+		// So it does when that's seen only once the reply has waited longer for Ollama.
+		if ev := o.engines.ollamaUp(context.Background(), EngineSpec{Name: "tiny:1b", Ollama: &ollamaChatRun{Model: "tiny:1b"}}, func(string) {}); ev == nil || !strings.HasPrefix(ev.Error, c.want) {
+			t.Errorf("%s, later: %+v", c.name, ev)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(o.fake, "asked")); err == nil {
+		t.Errorf("a model was asked all the same: %.300s", b)
 	}
 }
 

@@ -52,7 +52,8 @@ type oldCopy struct {
 	ping   string
 	state  string
 	chats  string
-	work   string // "" has no such route, as before 1.3.0
+	work   string            // "" has no such route, as before 1.3.0
+	more   map[string]string // other answers, by their path
 	quits  []string
 	slow   time.Duration // to quit
 	killed chan struct{}
@@ -92,6 +93,10 @@ func startOldCopy(t *testing.T, port int, c *oldCopy) *oldCopy {
 				close(c.killed)
 			}()
 		default:
+			if b := c.more[r.URL.Path]; b != "" {
+				io.WriteString(w, b)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	})}
@@ -231,6 +236,32 @@ func TestABusyCopyIsAskedAbout(t *testing.T) {
 		if r := takeResume(dir); r == nil || r.Lending {
 			t.Errorf("it wasn't lending, and the note says %+v", r)
 		}
+	})
+	t.Run("a reply that was cut off", func(t *testing.T) { // as that copy was killed: its chat still says pending
+		dir, base := t.TempDir(), freePorts(t, uiPortTries)
+		now, rows := time.Now().Format(time.RFC3339), []string{}
+		if err := os.Mkdir(filepath.Join(dir, "sessions"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []struct{ id, title, reply string }{{"aa", "Cut off", `"gen_id":"g1"`}, {"bb", "A game", `"gen_id":"g2"`}, {"cc", "A guide", `"task_id":"t1"`}, {"dd", "A guide cut off", `"task_id":"t2"`}} {
+			rows = append(rows, fmt.Sprintf(`{"id":%q,"title":%q,"pending":true,"updated":%q}`, r.id, r.title, now))
+			if err := os.WriteFile(filepath.Join(dir, "sessions", r.id+".json"), []byte(`{"messages":[{"role":"user"},{"role":"assistant","status":"pending",`+r.reply+`}]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := startOldCopy(t, base, &oldCopy{ping: `{"app":"chimera","version":"1.2.0"}`, state: fmt.Sprintf(`{"data_dir":%q,"lending":{"state":"disconnected","running":[]}}`, dir),
+			chats: "[" + strings.Join(rows, ",") + "]", more: map[string]string{"/api/chat/g2/stream": "data: {}\n\n", "/api/task/t1/stream": "data: {}\n\n"}})
+		var said [][]string
+		place, _, err := claimFolder(dir, base, func(r runningCopy, work []string) string {
+			said = append(said, work)
+			return "replace"
+		})
+		want := []string{"a reply is being written in “A game”", "a reply is being written in “A guide”"}
+		if err != nil || place == nil || len(c.asked()) != 1 || len(said) != 1 || !slices.Equal(said[0], want) {
+			t.Fatalf("claimed %v (%v), and said it was in the middle of %q", place, err, said)
+		}
+		place.unlock()
+		place.ln.Close()
 	})
 	t.Run("left", func(t *testing.T) {
 		dir, base := t.TempDir(), freePorts(t, uiPortTries)

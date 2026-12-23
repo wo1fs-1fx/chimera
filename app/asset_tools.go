@@ -39,6 +39,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -127,6 +128,9 @@ type assetToolSpec struct {
 
 	// WhyNot is, for an Anywhere tool, why there's none for this computer ("": there is).
 	WhyNot func() string
+	// Here is, for a tool that differs from computer to computer, what it takes on this one's disk, or why there's none
+	// for it.
+	Here func(a *App) (sizeGB float64, whyNot string)
 	// Offered is whether its row shows at all (nil: always).
 	Offered func(a *App) bool
 	// Now is whether a tool without a Head is ready, and what its row says of it, for one that tells by more than what
@@ -139,12 +143,14 @@ var assetToolSpecs = []assetToolSpec{
 	{ID: "zimage", Name: "Z-Image Turbo pictures", Head: "zimage-mac", SizeGB: 34, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Draws pictures from words, and new versions of a picture: game props, plants, ground and sky, and characters' drawings. mflux and its model, on this Mac's GPU.",
 		License: "Z-Image Turbo is under the Apache 2.0 licence."},
+	editSpec, // changing a picture, and songs below (asset_tools_songs.go)
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
 	trellisSpec,
 	rigSpec,
 	scenesSpec,
+	songsSpec,
 	blenderSpec,
 	chimera3dSpec,
 	rembgSpec,
@@ -183,12 +189,13 @@ func assetWhere() string {
 	return "this PC"
 }
 
-// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go).
+// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go), without the rows that stay out of
+// the app for now (asset_tools_songs.go).
 func toolSpecs() []assetToolSpec {
 	if assetOnPC() {
-		return assetToolSpecsPC
+		return withDust(rowsShown(assetToolSpecsPC))
 	}
-	return assetToolSpecs
+	return withDust(rowsShown(assetToolSpecs))
 }
 
 func assetToolSpecOf(id string) (assetToolSpec, bool) {
@@ -232,6 +239,10 @@ func (a *App) assetToolsWhyNot() string {
 
 // assetToolWhyNot says why one tool can't be installed here ("" when it can).
 func (a *App) assetToolWhyNot(s assetToolSpec) string {
+	if s.Here != nil {
+		_, why := s.Here(a)
+		return why
+	}
 	if s.Anywhere { // each says for itself where there's none of it
 		if s.WhyNot == nil {
 			return ""
@@ -328,8 +339,10 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 		return a.c3dNeed(p)
 	case "chrome":
 		return ownChromeNeed()
-	case "trellis", "scenes":
+	case "trellis", "scenes", "edit", "songs":
 		return a.comfyNeed(id, p)
+	case "dust":
+		return a.dustNeed(p)
 	case "zimage":
 		if !fileExists(p.mflux) {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
@@ -478,6 +491,9 @@ func freeAsShown(last, free int64) int64 {
 // view is one tool as the Models page shows it.
 func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetToolView {
 	v := AssetToolView{ID: s.ID, Name: s.Name, What: s.What, License: s.License, SizeGB: s.SizeGB, From: s.From, Where: assetWhere()}
+	if s.Here != nil {
+		v.SizeGB, _ = s.Here(t.app)
+	}
 	if why := t.app.assetToolWhyNot(s); why != "" {
 		v.State, v.Note = "unsupported", why
 		return v
@@ -838,11 +854,15 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installOwnChrome(ctx, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
-	case id == "trellis":
+	case id == "trellis" || id == "edit" || id == "songs":
 		err = t.installComfy(ctx, id, p, r)
 	case id == "scenes" && !t.app.ownHead(spec.Head):
 		if err = t.depsReady(spec); err == nil {
 			err = t.installComfy(ctx, id, p, r)
+		}
+	case id == "dust" && !t.app.ownHead(spec.Head):
+		if err = t.depsReady(spec); err == nil {
+			err = t.installDust(ctx, p, r)
 		}
 	case id == "rembg":
 		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
@@ -855,8 +875,19 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	if spec.Head == "" {
 		return nil
 	}
-	t.setPhase(r, "Checking that "+spec.Name+" runs here")
 	dir, err := t.app.installBuiltinHead(spec.Head)
+	if errors.Is(err, errHeadAtWork) { // an older one of Chimera's
+		t.setPhase(r, "Waiting for the job its Head is at now")
+	}
+	for errors.Is(err, errHeadAtWork) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		dir, err = t.app.installBuiltinHead(spec.Head)
+	}
+	t.setPhase(r, "Checking that "+spec.Name+" runs here")
 	if err != nil {
 		return fmt.Errorf("its Head couldn't be added: %w", err)
 	}
@@ -1197,8 +1228,8 @@ func (s stallReader) Read(b []byte) (int, error) {
 }
 
 // untarStrip unpacks a .tar.gz into dir, without each name's first folder: only plain
-// files and folders, nothing outside dir, 2 GB at most. keep (when given) picks files by
-// their path.
+// files and folders, nothing outside dir (a backslash parts folders too, as it does on
+// Windows), 2 GB at most. keep (when given) picks files by their path.
 func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -1215,7 +1246,7 @@ func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
 		if err != nil {
 			return err
 		}
-		name := strings.TrimPrefix(path.Clean("/"+h.Name), "/")
+		name := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(h.Name, `\`, "/")), "/")
 		if _, rest, ok := strings.Cut(name, "/"); ok {
 			name = rest
 		} else {
@@ -1322,7 +1353,7 @@ func (a *App) ownHead(id string) bool {
 // changed since (as Chimera's own skills are kept up to date, skills.go). Any other Head of
 // that ID, the person's own copy or one they changed, stays as it is.
 func (a *App) installBuiltinHead(id string) (string, error) {
-	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil {
+	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil || headOff(id) {
 		return "", fmt.Errorf("Chimera has no Head called %s", id)
 	}
 	plugins := filepath.Join(a.dataDir, "plugins")
@@ -1339,7 +1370,13 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 		switch {
 		case have == want:
 		case (rec[id] != "" && have == rec[id] || slices.Contains(handedOut[id], have)) && resolved(filepath.Dir(dst)) == resolved(plugins):
-			if err := writeBuiltinHead(id, dst); err != nil {
+			in := headFolder(dst)
+			if !in.TryLock() {
+				return "", errHeadAtWork
+			}
+			err := writeBuiltinHead(id, dst)
+			in.Unlock()
+			if err != nil {
 				return "", err
 			}
 			log.Printf("asset tools: brought Chimera's own %s Head up to date", id)
@@ -1354,23 +1391,49 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 	return dst, nil
 }
 
+// errHeadAtWork is why a Head's folder stays as it is for now.
+var errHeadAtWork = errors.New("it's in the middle of a job")
+
+// headFolder is the lock on a Head's folder. Each run of the Head holds it for reading (runPlugin), and what replaces the
+// folder takes it for writing: a run that has begun finds the same files to its end.
+func headFolder(dir string) *sync.RWMutex {
+	m, _ := headFolders.LoadOrStore(resolved(dir), new(sync.RWMutex))
+	return m.(*sync.RWMutex)
+}
+
+var headFolders sync.Map // a Head's folder → its lock
+
 // UpdateHeads brings the Heads Chimera installed, unchanged since, up to date with the ones
-// it carries now (at start, and before an install).
+// it carries now (at start). One that's at work gets its turn once it's done.
 func (t *AssetTools) UpdateHeads() {
 	if t == nil {
 		return
 	}
+	t.updateHeads(slices.Sorted(maps.Keys(t.app.builtinHeadsRecord())))
+}
+
+func (t *AssetTools) updateHeads(ids []string) {
 	a := t.app
-	for id := range a.builtinHeadsRecord() {
-		if fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json")) {
-			if dir, err := a.installBuiltinHead(id); err == nil && a.tools != nil {
-				if p := a.tools.Plugin(id); p != nil && p.Dir == dir {
-					_, _ = a.tools.refreshPlugin(dir)
-				}
+	var atWork []string
+	for _, id := range ids {
+		if !fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json")) {
+			continue
+		}
+		dir, err := a.installBuiltinHead(id)
+		if errors.Is(err, errHeadAtWork) {
+			atWork = append(atWork, id)
+		} else if err == nil && a.tools != nil {
+			if p := a.tools.Plugin(id); p != nil && p.Dir == dir {
+				_, _ = a.tools.refreshPlugin(dir)
 			}
 		}
 	}
+	if len(atWork) > 0 {
+		time.AfterFunc(headAgain, func() { t.updateHeads(atWork) })
+	}
 }
+
+var headAgain = 30 * time.Second // a test makes it shorter
 
 // headExtras are files a Head gets from another of Chimera's Heads when it's installed: the rig
 // Head builds its shapes with this computer's 3D Head's own scripts, copied into its shape3d/,
@@ -1421,7 +1484,7 @@ func writeBuiltinHead(id, dst string) error {
 	if err != nil {
 		return err
 	}
-	tmp := dst + ".partial"
+	tmp := hiddenBeside(dst, "new")
 	_ = os.RemoveAll(tmp)
 	for name, b := range files {
 		to := filepath.Join(tmp, filepath.FromSlash(name))
@@ -1432,9 +1495,8 @@ func writeBuiltinHead(id, dst string) error {
 			break
 		}
 	}
-	if err == nil {
-		_ = os.RemoveAll(dst) // the copy it replaces, or a folder of that name without a plugin.json
-		err = os.Rename(tmp, dst)
+	if err == nil { // for the copy it replaces, or a folder of that name without a plugin.json
+		err = putFolder(tmp, dst)
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
@@ -1454,8 +1516,7 @@ func (a *App) builtinHeadsRecord() map[string]string {
 
 func (a *App) saveBuiltinHeadsRecord(rec map[string]string) {
 	b, _ := json.MarshalIndent(rec, "", " ")
-	_ = os.MkdirAll(filepath.Join(a.dataDir, "plugins"), 0o755)
-	_ = os.WriteFile(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json"), b, 0o644)
+	_ = writeFileAtomic(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json"), b)
 }
 
 // embeddedHeadSum and dirHeadSum hash a Head's files (their paths and bytes; hidden files

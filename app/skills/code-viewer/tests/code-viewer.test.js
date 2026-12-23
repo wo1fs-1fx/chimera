@@ -99,6 +99,7 @@ T.assert(res[0] === 'log:Top words: [["the",3],["quick",1],["brown",1]]' && res[
 V.run('console.log(1);\nnull.x;');
 res = await ran();
 T.assert(res[0] === "log:1" && /^error:TypeError: .*null.* \(line 2\)$/.test(res[1]), "an error comes back with its line, and stops the code: " + res.join(" | "));
+T.assert(/<script src="data:text\/javascript/.test(document.getElementById("frame").srcdoc), "the code has an address of its own, so Safari tells what went wrong in it too");
 V.run('Promise.reject(new Error("nope")); console.log("</script> is fine");');
 res = await ran();
 await T.until(() => lines().some((l) => /promise/.test(l)), 2000, "a rejected promise is told");

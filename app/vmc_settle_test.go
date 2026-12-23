@@ -1148,8 +1148,24 @@ func TestASettlementByHandThroughTheCommandBreaksTheNextSnap(t *testing.T) {
 	r1, _ := l.Round(1)
 	stBrokenIs(t, "round 1", r1, "Poster_Frame 0", "Poster_Frame 0")
 
+	if _, out, _ := runVMC(t, "brief", proj); !strings.Contains(out, "BROKEN: Poster_Frame removed") {
+		t.Errorf("the brief of round 1: %q", out)
+	}
+	if code, _, errOut := runVMC(t, "snap", proj); code != 3 || !strings.Contains(errOut, "BROKEN: Poster_Frame removed") {
+		t.Errorf("a snap with nothing changed, still broken: %d %q", code, errOut)
+	}
 	if code, out, _ := runVMC(t, "unsettle", proj, "Poster_Frame"); code != 0 || !strings.Contains(out, "Poster_Frame isn't settled any more.") {
 		t.Errorf("unsettle: %d %q", code, out)
+	}
+	// Unsettled, it's free to change: nothing asks for it to be put back any more, though round 1 broke it.
+	if _, out, _ := runVMC(t, "brief", proj); strings.Contains(out, "BROKEN") || strings.Contains(out, "put it back") || !strings.Contains(out, "Nothing is settled yet.") {
+		t.Errorf("the brief once it's unsettled: %q", out)
+	}
+	if code, out, errOut := runVMC(t, "snap", proj); code != 0 || strings.Contains(out+errOut, "BROKEN") || !strings.Contains(out, "Nothing changed since round 1") {
+		t.Errorf("a snap with nothing changed once it's unsettled: %d %q %q", code, out, errOut)
+	}
+	if r1, _ := l.Round(1); len(r1.Broken) != 2 {
+		t.Errorf("round 1's own record: %+v", r1.Broken)
 	}
 	if code, _, errOut := runVMC(t, "unsettle", proj, "Poster_Frame"); code != 1 || !strings.Contains(errOut, "isn't settled") {
 		t.Errorf("unsettling it again: %d %q", code, errOut)
@@ -1159,6 +1175,18 @@ func TestASettlementByHandThroughTheCommandBreaksTheNextSnap(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(l.Dir, "settled.json")); err != nil || !strings.Contains(string(b), `"settled": []`) {
 		t.Errorf("settled.json after unsettling: %s %v", b, err)
+	}
+}
+
+func TestWhatWasBrokenIsAskedForOnlyWhileItsSettled(t *testing.T) {
+	broken := []VMCBroken{{Part: "Cab", Since: 1}, {Part: "Cab", Since: 1, Key: "dims.x"}, {Part: "Boom", Since: 2}, {Part: "Stick", Since: 1}}
+	settled := []VMCSettled{{Part: "Cab", Since: 1, State: "broken"}, {Part: "Boom", Since: 4, State: "holds"}} // the boom settled again as it is now
+	got := vmcStillSettled(broken, settled)
+	if len(got) != 2 || got[0].Part != "Cab" || got[1].Key != "dims.x" {
+		t.Errorf("%+v", got)
+	}
+	if got := vmcStillSettled(broken, nil); len(got) != 0 {
+		t.Errorf("nothing settled: %+v", got)
 	}
 }
 

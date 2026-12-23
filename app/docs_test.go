@@ -323,6 +323,23 @@ func TestDocsIndexAndSearch(t *testing.T) {
 	if err := a.docs.Index(c.ID); err == nil || !strings.Contains(err.Error(), "is being indexed") {
 		t.Fatalf("two at once: %v", err)
 	}
+	// Nor is one made, or given a folder, that wouldn't be read then: asked for again, it was there twice.
+	if _, err := a.docs.Add("Garden", []string{filepath.Join(dir, "kitchen")}); err == nil || !strings.Contains(err.Error(), "Machines is being indexed") {
+		t.Fatalf("one made meanwhile: %v", err)
+	}
+	if _, err := a.docs.Edit(c.ID, nil, []string{dir, filepath.Join(dir, "kitchen")}); err == nil || !strings.Contains(err.Error(), "is being indexed") {
+		t.Fatalf("a folder added meanwhile: %v", err)
+	}
+	if cols, _ := a.docs.Collections(); len(cols) != 1 || len(cols[0].Sources) != 1 {
+		t.Fatalf("what was refused was kept all the same: %+v", cols)
+	}
+	digger := "Diggers"
+	if _, err := a.docs.Edit(c.ID, &digger, nil); err != nil {
+		t.Fatalf("a new name can be given meanwhile: %v", err)
+	}
+	if err := a.docs.Index(c.ID); err == nil || !strings.HasPrefix(err.Error(), "Diggers is being indexed") {
+		t.Fatalf("it goes by its new name: %v", err)
+	}
 	a.docs.mu.Lock()
 	a.docs.job.Ended = time.Now()
 	a.docs.mu.Unlock()
@@ -368,6 +385,7 @@ var docCiteCases = []struct{ text, cited, unknown string }{
 	{"Steps [2-4].", "[2 3 4]", "[]"},
 	{"A [link](x) and [1](http://a).", "[]", "[]"},
 	{"Per [12].", "[]", "[12]"},
+	{"It starts at a[0], ends at a[12], and [0] is the first. It's 330 m tall[1], as the guide says[ 2].", "[1]", "[]"}, // an index in its own words
 	{"Fixed, per [1].\n\n```js\nconst BAYER = [\n  [0, 8, 2, 10, 1, 9, 3, 11],\n];\nlet v = row[2] + col[3];\n```\nAnd [2].", "[1 2]", "[]"},
 	{"Per [3]:\n\n~~~\nx = a[1]; y = b[9];\n~~~\n", "[3]", "[]"},
 	{"Per [2]:\n\n````md\n```\nnot its end [4]\n```\n````\n", "[2]", "[]"},
@@ -461,6 +479,15 @@ func TestDocsInAChat(t *testing.T) {
 	s, u = ask(chatReq{SessionID: s.ID, Message: "Thanks, how wide was it again?"})
 	if len(s.Docs) != 0 || s.Messages[len(s.Messages)-2].DocsLine != "" || strings.Contains(lastSent(), "[Chimera: passages") {
 		t.Fatal("a chat with Docs off was sent passages")
+	}
+	// Ticked since: the message written again goes with what's found for it.
+	a.sessions.Edit(s.ID, func(x *Session) { x.Docs = []string{c.ID} })
+	if gen, err = a.gens.Start(chatReq{SessionID: s.ID, Regenerate: true, Model: "qwen3:14b", Here: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages[len(s.Messages)-2].DocHits) == 0 || !strings.Contains(lastSent(), "[Chimera: passages") {
+		t.Fatal("Docs switched on, then written again: sent without passages")
 	}
 	// Citations read from replies.
 	for _, cse := range docCiteCases {

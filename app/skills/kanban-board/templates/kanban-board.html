@@ -33,7 +33,7 @@ footer { padding: 0 24px 28px; font-size: 12px; }
 .input:focus, .name:focus { outline: 0; color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .btn { background: var(--raised); color: var(--text); font-weight: 600; text-decoration: none; }
 .primary { margin-left: auto; background: var(--accent); color: var(--accent-ink); }
-.col, .card { display: grid; gap: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.col, .card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
 .col header { flex-wrap: nowrap; gap: 4px; }
 .name { flex: 1; min-width: 0; padding: 3px 6px; border-radius: 6px; font: 700 12px var(--font); text-transform: uppercase; }
 .count { padding: 0 2px 0 9px; border-radius: 99px; background: var(--raised); font: 700 12px var(--font); white-space: nowrap; }

@@ -197,8 +197,8 @@ func ownCopy(ctx context.Context, from, to string) error {
 	}
 	if st, err := in.Stat(); err != nil {
 		return err
-	} else if most, free := mayTake(dir.dir); free > 0 && st.Size() > most {
-		return fmt.Errorf("there isn't room on this computer's disk to work on it (%s free)", humanBytes(free))
+	} else if st.Size() > roomOn(dir.dir) {
+		return fmt.Errorf("there isn't room on this computer's disk to work on it (%s free)", humanBytes(diskFreeBytes(dir.dir)))
 	}
 	out, err := dir.create(name, 0o600)
 	if err != nil {

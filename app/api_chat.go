@@ -162,7 +162,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, a.sessionView(sess))
 	})
 	mux.HandleFunc("GET /api/sessions/search", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, a.sessions.Search(r.URL.Query().Get("q")))
+		writeJSON(w, 200, a.beingWritten(a.sessions.Search(r.URL.Query().Get("q"))))
 	})
 	mux.HandleFunc("PATCH /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

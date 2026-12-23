@@ -34,6 +34,11 @@ const key = (code, mods) => document.activeElement.dispatchEvent(new KeyboardEve
 const set = (el, v, type = "change") => { el.value = v; el.dispatchEvent(new Event(type, { bubbles: true })); };
 T.assert(cols().map((c) => c.querySelector(".name").value).join() === "To do,Doing,Done" && titles("To do").length === 2 && titles("Doing").length === 1 && titles("Done").length === 1, "it starts with To do, Doing and Done and four cards");
 T.assert(colEl("Doing").querySelector(".count").firstChild.textContent.trim() === "1 /" && colEl("Doing").querySelector(".limit").value === "3", "a column shows its cards and its work-in-progress limit");
+// (Safari gives the boxes in a column's head more room than Chrome does)
+const limits = [...document.querySelectorAll(".limit")];
+limits.forEach((l) => { l.style.width = "240px"; });
+T.assert([...document.querySelectorAll("article")].every((a) => a.getBoundingClientRect().right <= a.closest(".col").getBoundingClientRect().right), "a wide head doesn't push the cards out of their column");
+limits.forEach((l) => { l.style.width = ""; });
 
 // What a card shows: its priority, its due date (overdue in red, except in the last column) and its labels.
 const typo = cardEl("Fix the sign-up email typo");

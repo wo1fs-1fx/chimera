@@ -263,6 +263,20 @@ func copyBytes(ctx context.Context, to io.Writer, from io.Reader) (err error) {
 	return err
 }
 
+// roomOn is how much may still be put on the disk a folder is on: what's free there, less what the computer needs to go
+// on; a stick or another disk keeps a tenth of it at most.
+func roomOn(dir string) int64 {
+	free := diskFreeBytes(dir)
+	if free <= 0 {
+		return 1 << 40 // it doesn't say
+	}
+	keep := int64(diskKeep)
+	if otherDevice(homeDir(), dir) {
+		keep = min(keep, free/10)
+	}
+	return max(free-keep, 0)
+}
+
 // treeOf is how much a file or a folder holds, and when a file in it was changed last. whole: all of it was looked at.
 type treeOf struct {
 	files  int

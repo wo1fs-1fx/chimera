@@ -30,7 +30,7 @@ const env = {
 };
 const names = ["ollamaWords", "renderOllama", "renderSetupGate", "queuePull", "downloadButton", "renderOwned"];
 const which = app.match(/^  const o = S\.ollama;\n  setText\(\$\("#ollama-which"\), .*;$/m)[0]; // Settings' line, a part of renderSettings
-const lib = new Function(...Object.keys(env), [writes, `function renderWhich() {\n${which}\n}`, line("dlSize"), line("ollamaReady"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, renderWhich, ${names.join(", ")} };`)(...Object.values(env));
+const lib = new Function(...Object.keys(env), [writes, `function renderWhich() {\n${which}\n}`, line("dlSize"), line("ollamaReady"), line("ollamaAway"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, renderWhich, ${names.join(", ")} };`)(...Object.values(env));
 const words = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 const show = (o) => {
   S.ollama = { models: [], ...o };
@@ -49,6 +49,8 @@ ok(p.box === "Starting Ollama…" && p.act === "" && p.card === "Starting Ollama
 p = show({ status: "running", version: "0.40.21", ours: true, models: [] });
 ok(p.box === "Running, version 0.40.21 No models downloaded yet" && p.which === "Running now: version 0.40.21, started by Chimera." && lib.ollamaWords() === "", `running: ${JSON.stringify(p)}`);
 ok(p.card === "Ollama is running with 0 models.", p.card);
+p = show({ status: "running", version: "0.40.21", ours: true, away: "/Volumes/Big <1>/models" });
+ok(p.box.endsWith("The folder your models are in isn&#39;t there now (/Volumes/Big &lt;1&gt;/models). They&#39;re back once its drive is plugged in.") && p.list === p.box.slice(p.box.indexOf("The folder")), `their drive isn't there: ${JSON.stringify(p)}`);
 p = show({ status: "running", version: "0.12.3" });
 ok(p.which === "Running now: version 0.12.3, started outside Chimera.", p.which);
 
@@ -81,6 +83,8 @@ ok(!lib.ollamaReady() && toasts.pop()[0] === "Start Ollama first, then download.
 ok(show({ status: "starting" }).box === "Opening Ollama…", "opened");
 p = show({ status: "missing" });
 ok(p.box === "Not installed Install Ollama, open it once, then come back." && p.act.includes("https://ollama.com/download") && p.cardHTML.includes("https://ollama.com/download"), `none: ${JSON.stringify(p)}`);
+p = show({ status: "missing", error: "Ollama needs macOS 14 or newer, and this Mac has macOS 13" });
+ok(p.box === "Not installed Ollama needs macOS 14 or newer, and this Mac has macOS 13." && p.act === "" && p.card === p.box.slice(14) && !p.cardHTML.includes("ollama.com"), `a Mac that's too old for it: ${JSON.stringify(p)}`);
 S.settings.auto_start_ollama = false;
 ok(show({ status: "missing" }).box.includes("switch on Chimera&#39;s own in Settings"), "and Chimera's own switched off");
 ok(show({ status: "checking" }).box === "Checking…", "before the first look");
@@ -99,6 +103,23 @@ ok(show({ status: "checking" }).box === "Checking…", "before the first look");
   ok(lib2.ollamaModels().length === 0 && lib2.pickedOllama("here:qwen3:14b") === null, "none with no Ollama");
   const pickers = fn("refreshPickers");
   ok(pickers.includes("ollamaModels().filter(forChat)") && !pickers.includes("S.ollama.models"), "the picker lists those");
+  // Offline offers only what runs on this computer: not a cloud model, which Ollama passes a chat on to.
+  const list = new Function("ollamaModels", "forChat", "offline", "bySize", `return ${pickers.match(/const local = (.*?);/)[1]};`);
+  const picks = (off) => list(() => [{ name: "gpt-oss:120b-cloud", remote: "ollama.com" }, { name: "qwen3:14b" }], () => true, () => off, () => 0).map((m) => m.name).join();
+  ok(picks(false) === "gpt-oss:120b-cloud,qwen3:14b" && picks(true) === "qwen3:14b", `a model that runs elsewhere, Offline and not: ${picks(false)} / ${picks(true)}`);
+}
+
+// The Models page says where such a model runs, in place of what it would need here.
+{
+  const cloud = { name: "gpt-oss:120b-cloud", param_size: "116.8B", size: 384, caps: ["completion"], fits: "comfortable", need_gb: 3.1, ctx_max: 131072, remote: "ollama.com" }, own = { ...cloud, name: "qwen3:14b", remote: undefined };
+  show({ status: "running", models: [cloud, own] });
+  const rows = els["#owned"].html.split('<div class="own">').map(words);
+  ok(rows[1].includes("116.8B, chat, runs on ollama.com") && rows[2].includes("116.8B, chat ") && !rows[2].includes("runs on"), rows.join(" / "));
+  const cards = new Function(...Object.keys(env), "bench", "fitOf", "gb", "ctxWord", [writes, fn("renderInstalled")].join("\n") + "\nreturn renderInstalled;")(...Object.values(env), { running: null }, () => ({ led: "ice", word: "Runs well" }), (n) => `${n} GB`, () => "128K");
+  cards();
+  const [, a, b] = els["#installed"].html.split('<div class="inst">').map(words);
+  ok(a.includes("runs on ollama.com , not on this computer") && !a.includes("needs about") && !a.includes("context"), a);
+  ok(b.includes("needs about 3.1 GB") && b.includes("up to 128K context here") && !b.includes("runs on"), b);
 }
 
 ok(html.includes("Use Chimera's own Ollama</span><input type=\"checkbox\" data-setting=\"auto_start_ollama\">") && html.split("auto_start_ollama").length === 2, "the switch, once");

@@ -24,6 +24,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -574,8 +576,9 @@ func (m *EngineManager) reloadLocked() {
 	}
 	m.loaded, m.modTime, m.setsTime, m.pairsVer, m.bigsVer = true, modTime, setsTime, pv, bv
 	m.settings = map[string]engineSetting{}
-	if b, err := os.ReadFile(m.sets); err == nil {
-		_ = json.Unmarshal(b, &m.settings)
+	readKept(m.sets, &m.settings)
+	if m.settings == nil { // the file said null
+		m.settings = map[string]engineSetting{}
 	}
 	specs := append([]EngineSpec(nil), m.fileSpecs...)
 	if m.app != nil && m.app.cable != nil {
@@ -2226,8 +2229,11 @@ func (m *EngineManager) health(ctx context.Context, port int) bool {
 	if err != nil {
 		return false
 	}
-	io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
 	res.Body.Close()
+	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("<")) {
+		return false // a web page: another program has the port, one that shows its page at any address
+	}
 	return res.StatusCode == 200 && cctx.Err() == nil // not when its start was called off as it answered
 }
 
@@ -3105,6 +3111,9 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Lock()
 	e, ok := m.getLocked(id)
 	if !ok {
+		e, ok = m.engines[id] // taken off the list while its server ran: that still stops
+	}
+	if !ok {
 		m.mu.Unlock()
 		return
 	}
@@ -3393,6 +3402,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	e, ok := m.getLocked(id)
 	if !ok {
 		m.mu.Unlock()
+		if name, inOllama := ollamaEngineModel(id); inOllama {
+			return genEvent{Type: "error", Error: m.app.ollamaGone(name)}
+		}
 		return genEvent{Type: "error", Error: "There's no engine called " + id + " on this computer any more."}
 	}
 	spec := e.spec
@@ -3441,6 +3453,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 	}
 	defer func() { <-turn }()
+	if spec.Ollama != nil {
+		if ev := m.ollamaUp(rctx, spec, status); ev != nil {
+			return *ev
+		}
+	}
 
 	// Chimera's note to the model goes before the chat, and how much room this reply
 	// has at the end of the newest message. With tools, that line is kept with the
@@ -3777,7 +3794,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if spec.Grows || spec.Ollama != nil {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, the biggest this model has here. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(window))}
 		}
-		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. Raise Context under the message box, or start a new chat.", spec.Name, fmtK(window))}
+		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. %s, or start a new chat.", spec.Name, fmtK(window), spec.moreRoom())}
 	}
 	// The reply's length, every round of it: as the engine allows at the top of its ladder, which
 	// the reply may grow into, within what the chat leaves there.
@@ -3943,6 +3960,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if rctx.Err() != nil {
 			final.Type = "cancelled"
+			if why := m.endedWhy(e); why != "" && ctx.Err() == nil { // as one of its tools ran
+				final.Type, final.Error = "error", why
+			}
 		}
 		return final
 	}
@@ -4307,6 +4327,61 @@ type engineCall struct {
 	args     json.RawMessage
 }
 
+// endedWhy is why an engine's server ended by itself, once that's noticed ("": it didn't). The replies using it are
+// called off then (launch), as by a Stop, which nobody pressed.
+func (m *EngineManager) endedWhy(e *engine) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e.status == "error" {
+		return e.err
+	}
+	return ""
+}
+
+// brokeHow is why a request to a server on this computer failed, without its address and Go's own words.
+func brokeHow(err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "nothing answers on its port"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "the connection broke"
+	}
+	var asked *url.Error
+	if errors.As(err, &asked) {
+		err = asked.Err
+	}
+	return err.Error()
+}
+
+// serverSays is the words in an error a server gives, whatever it wraps them in: a body or a part of its stream such
+// as {"error": {"message": "…"}}, {"error": "…"} or {"detail": "…"}; else what it gave, a web page as its words.
+func serverSays(v any) string {
+	switch v := v.(type) {
+	case []byte:
+		var in any
+		if json.Unmarshal(v, &in) == nil {
+			return serverSays(in)
+		}
+		return serverSays(string(v))
+	case string:
+		if v = strings.TrimSpace(v); strings.HasPrefix(v, "<") {
+			return strings.Join(strings.Fields(webText(v)), " ")
+		}
+		return v
+	case map[string]any:
+		for _, k := range []string{"error", "message", "detail"} {
+			switch in := v[k].(type) {
+			case string, map[string]any:
+				if says := serverSays(in); says != "" {
+					return says
+				}
+			}
+		}
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 // ask sends one request to the engine's server and streams its reply: thinking and
 // words go out as they come, tool calls are gathered. failed is the reply's last
 // event when the request didn't finish (an error, or Stop before it answered).
@@ -4331,7 +4406,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 	start := time.Now()
 	res, err := m.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && m.endedWhy(e) == "" {
 			return part, &genEvent{Type: "cancelled", Local: true}
 		}
 		// A server started outside Chimera that stopped answering is let go of, as Start does once
@@ -4350,9 +4425,14 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			log.Printf("engines: %s's server, started outside Chimera, didn't answer (%v); let go of", spec.ID, err)
 		}
 		if outside || gone {
-			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %v. Its server was started outside Chimera: if it has stopped, Chimera starts its own at your next message.", spec.Name, err)}
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %s. Its server was started outside Chimera: if it has stopped, Chimera starts its own at your next message.", spec.Name, brokeHow(err))}
 		}
-		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %v", spec.Name, err)}
+		// One that stopped as it read the chat had said nothing yet: its own last words, once its exit is noticed.
+		time.Sleep(300 * time.Millisecond)
+		if why := m.endedWhy(e); why != "" {
+			return part, &genEvent{Type: "error", Error: why}
+		}
+		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %s", spec.Name, brokeHow(err))}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
@@ -4363,13 +4443,16 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			m.mu.Lock()
 			e.sees, e.seesWhy = false, "its server refused pictures (it said image input isn't supported)"
 			m.mu.Unlock()
-			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)))}
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, serverSays(msg))}
+		}
+		if saysTooLong(string(msg)) { // it counts its tokens itself: more than Chimera had counted
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, its server says. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(spec.context()))}
 		}
 		hint := ""
 		if tools && res.StatusCode >= 400 && res.StatusCode < 500 && spec.SSD == nil {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
 		}
-		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)), hint)}
+		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, serverSays(msg), hint)}
 	}
 	type pending struct {
 		id, name string
@@ -4410,7 +4493,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 		}
 		if ch.Error != nil {
 			part.thinking, part.content = thinkText.String(), answerText.String()
-			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s: %v", spec.Name, ch.Error)}
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s: %s", spec.Name, serverSays(ch.Error))}
 		}
 		if ch.Usage != nil {
 			part.prompt, part.completion = ch.Usage.PromptTokens, ch.Usage.CompletionTokens
@@ -4480,15 +4563,13 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			emit(genEvent{Type: "delta", Content: c.Delta.Content, Thinking: t})
 		}
 	}
-	if ctx.Err() == nil && (sc.Err() != nil || (!sawDone && part.finish == "")) {
+	if (sc.Err() != nil || (!sawDone && part.finish == "")) && (ctx.Err() == nil || m.endedWhy(e) != "") {
 		// The server went away mid-reply: say so plainly, with its last words if it died.
 		why := "the connection broke"
 		time.Sleep(300 * time.Millisecond) // let the exit be noticed
-		m.mu.Lock()
-		if e.status == "error" && e.err != "" {
-			why = e.err
+		if last := m.endedWhy(e); last != "" {
+			why = last
 		}
-		m.mu.Unlock()
 		part.thinking, part.content = thinkText.String(), answerText.String()
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s stopped in the middle of its reply (%s). What it wrote is kept above.", spec.Name, strings.TrimSuffix(why, "."))}
 	}

@@ -378,6 +378,7 @@ func (n *Node) says(cfg Config) heartbeatReq {
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
 	hb.updateBeat = n.app.updates.beat()
+	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -408,6 +409,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		n.hubOK = false
 		if n.downAt.IsZero() {
 			n.downAt = time.Now()
+			n.app.hubWatch.give() // also when it was never reached since the start
 		}
 	} else {
 		n.hubOK, n.hubErr = true, ""
@@ -440,7 +442,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		signal1(n.wake) // the lending loop, which waits longer and longer for a hub that doesn't answer
 	}
 	n.mu.Unlock()
-	if err == nil {
+	if err == nil && n.app.config().Token == cfg.Token { // (else it has left that network meanwhile)
 		n.app.updates.heard(snap)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
@@ -564,6 +566,8 @@ func (n *Node) byHand() {
 	n.autoHelped = false
 	n.handsOff = time.Since(n.taskAt) < taskOver
 	n.mu.Unlock()
+	n.app.lendSoon.Store(false) // and how it was before counts no more (lendingWish)
+	n.app.aloneLending.Store(false)
 }
 
 func (n *Node) handLent() int {
@@ -756,11 +760,6 @@ func (n *Node) waitWake(d time.Duration) {
 }
 
 func (n *Node) lendLoop() {
-	defer func() {
-		n.mu.Lock()
-		n.loopActive = false
-		n.mu.Unlock()
-	}()
 	backoff := time.Second
 	for {
 		select {
@@ -773,6 +772,7 @@ func (n *Node) lendLoop() {
 		lending, draining := n.lending, n.draining
 		free := cfg.MaxSlots - len(n.running)
 		running := len(n.running)
+		n.loopActive = lending // under the same lock: whoever switches lending on from here on starts another loop
 		n.mu.Unlock()
 
 		if !lending {
@@ -781,7 +781,7 @@ func (n *Node) lendLoop() {
 		if draining {
 			if running == 0 {
 				n.finishDrain()
-				return
+				continue // it may have been switched on again meanwhile
 			}
 			n.waitWake(time.Second)
 			continue
@@ -839,6 +839,7 @@ func (n *Node) lendLoop() {
 				n.setPaused(ae.Msg)
 			}
 			n.waitWake(backoff)
+			signal1(n.beatNow) // it may be there again, started anew, and has to hear first what's lent here
 			if backoff < 15*time.Second {
 				backoff *= 2
 			}
@@ -946,10 +947,8 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 				}
 			}
 			out.add(res.JSON(), "")
-			out.post()
-			fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
-			defer fc()
-			_ = c.Complete(fctx, a.StepID, ChatStats{})
+			out.last()
+			_ = c.handIn(a.StepID, ChatStats{}, nil)
 			log.Printf("Library test run finished: %s", res.Summary)
 			return
 		}
@@ -1019,9 +1018,9 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			out.post()
+			out.last()
 			n.app.perf.Record(a.Model, stats)
-			if cerr := c.Complete(fctx, a.StepID, stats); cerr != nil {
+			if cerr := c.handIn(a.StepID, stats, nil); cerr != nil {
 				log.Printf("step %s: reporting completion: %v", a.StepID, cerr)
 			}
 			log.Printf("Finished a step for %s: %d tokens at %.1f tok/s", a.Requester, stats.EvalCount, stats.TokPerSec())
@@ -1051,7 +1050,8 @@ type relay struct {
 
 	mu                sync.Mutex
 	content, thinking strings.Builder
-	status, sent      string // the line now, and the last one the hub got
+	status, sent      string    // the line now, and the last one the hub got
+	said              saidSoFar // the words it got
 }
 
 func (r *relay) add(content, thinking string) {
@@ -1077,7 +1077,8 @@ func (r *relay) waiting() bool {
 // post sends it, and says whether the requester asked to stop.
 func (r *relay) post() bool {
 	r.mu.Lock()
-	p := progressReq{Content: r.content.String(), Thinking: r.thinking.String()}
+	said := r.said
+	p := progressReq{Content: strings.ToValidUTF8(r.content.String(), "\uFFFD"), Thinking: strings.ToValidUTF8(r.thinking.String(), "\uFFFD"), At: &said} // (counted as they arrive)
 	if r.status != r.sent {
 		p.Status = r.status
 	}
@@ -1097,6 +1098,8 @@ func (r *relay) post() bool {
 		r.thinking.WriteString(p.Thinking + restT)
 		return false
 	}
+	r.said.Content += len(p.Content)
+	r.said.Thinking += len(p.Thinking)
 	if p.Status != "" {
 		r.sent = p.Status
 	}
@@ -1173,7 +1176,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	defer fc()
 	switch {
 	case final.Type == "done":
-		out.post()
+		out.last()
 		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, TotalDuration: int64(time.Since(start))}
 		switch {
 		case final.TokPerSec > 0:
@@ -1181,7 +1184,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 		case !firstAt.IsZero():
 			stats.EvalDuration = int64(time.Since(firstAt)) // a server that doesn't time itself
 		}
-		if err := c.Complete(fctx, a.StepID, stats); err != nil {
+		if err := c.handIn(a.StepID, stats, nil); err != nil {
 			log.Printf("step %s: reporting completion: %v", a.StepID, err)
 		}
 		log.Printf("Finished a step for %s on %s: %d tokens at %.1f tok/s", a.Requester, rs.Model, stats.EvalCount, stats.TokPerSec())
@@ -1375,7 +1378,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 		_, _ = c.Progress(pctx, a.StepID, res.Summary, "")
 		pc()
 		stats := ChatStats{TotalDuration: int64((res.Seconds + took.Seconds()) * 1e9)} // the options are part of the job
-		if err := c.CompleteWithFiles(fctx, a.StepID, stats, res.Files); err != nil {
+		if err := c.handIn(a.StepID, stats, res.Files); err != nil {
 			log.Printf("step %s: reporting the plugin's result: %v", a.StepID, err)
 			return
 		}

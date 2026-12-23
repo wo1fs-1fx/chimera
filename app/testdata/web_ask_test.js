@@ -63,5 +63,14 @@ ctx.fillAsk({}, { status: "pending", _ask: ask });
 ctx.fillAsk({}, { status: "cancelled", _ask: ask });
 check("and with the reply's end", box.hidden);
 
+// The status that goes with a question is for a page from before there were any: here the reply's own stays.
+const app = fs.readFileSync(require("path").join(__dirname, "..", "web", "app.js"), "utf8"), from = app.indexOf("function liveMessage(");
+const reply = {}, { on } = new Function("painter", "fillAssistant", "chat", "live", "railSoon", "requestAnimationFrame", "syncRegen", "vmcReplyEnded",
+  `${app.slice(from, app.indexOf("\n}\n", from) + 3)} return liveMessage;`)(() => () => {}, null, {}, {}, () => {}, () => {}, null, () => {})(reply);
+on({ type: "status", reason: "Reading ~/Downloads/list.txt…" });
+on({ type: "status", reason: "Waiting for your answer.", ask });
+on({ type: "ask", ask });
+check("the line under the reply stays its own", reply._m._runner === "Reading ~/Downloads/list.txt…" && reply._m._ask === ask, reply._m._runner);
+
 console.log(`${n - bad}/${n} checks passed`);
 process.exit(bad ? 1 : 0);

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +46,10 @@ type ModelInfo struct {
 	// (engines.json "by_name_only"). The hub leaves it out of the picks it makes
 	// itself: Best available, Largest, Fastest and long tasks' steps (autoPick).
 	ByNameOnly bool `json:"by_name_only,omitempty"`
+	// Remote is where a model runs that this computer's Ollama only passes a chat on to ("ollama.com" for a cloud
+	// model; "" for one that runs here). It's by name only as well: what Chimera gives a model by itself can be the
+	// person's own files, and they stay on their computers.
+	Remote string `json:"remote,omitempty"`
 
 	// ThinkLevels is how the model's thinking can be set, in Ollama's order ("off", "on",
 	// or levels such as "low" to "max"), and ThinkDefault the one it uses when asked
@@ -90,6 +95,18 @@ func (m ModelInfo) ForChat() bool { return m.CanChat() && !isHelperModel(m.Name)
 
 func (m ModelInfo) SizeGB() float64 { return float64(m.SizeBytes) / 1e9 }
 
+// remoteOf is the server elsewhere that a model of Ollama's runs on, by its name; "" for one that runs here.
+func remoteOf(t ollamaTag) string {
+	if t.RemoteHost == "" && t.RemoteModel == "" {
+		return ""
+	}
+	host := t.RemoteHost
+	if u, err := url.Parse(host); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	return firstOf(shortLine(cleanNoteText(host, true), 60), "another computer")
+}
+
 type OllamaState struct {
 	Status    string      `json:"status"` // checking, running, stopped, missing, starting, installing
 	Version   string      `json:"version"`
@@ -104,6 +121,9 @@ type OllamaState struct {
 	CanStart bool           `json:"can_start,omitempty"`
 	Getting  *ollamaGetting `json:"getting,omitempty"`
 	GetBytes int64          `json:"get_bytes,omitempty"`
+	// Away: the folder of models set in Ollama's own app, which wasn't there when Chimera's own was started: that uses
+	// the usual one.
+	Away string `json:"away,omitempty"`
 	// Known: the models it had when it was last seen, while Chimera's own is coming up (ollama_known.go).
 	Known []ModelInfo `json:"known,omitempty"`
 }
@@ -414,7 +434,7 @@ func (m *OllamaMonitor) runChanged() {
 func smallestChatModel(models []ModelInfo) string {
 	best := -1
 	for i, mi := range models {
-		if mi.CanChat() && (best < 0 || mi.SizeBytes < models[best].SizeBytes) {
+		if mi.CanChat() && autoPick(mi) && (best < 0 || mi.SizeBytes < models[best].SizeBytes) {
 			best = i
 		}
 	}
@@ -565,7 +585,9 @@ func (m *OllamaMonitor) check() {
 					ParamSize: t.Details.ParameterSize,
 					ParamsB:   parseParamsB(t.Details.ParameterSize),
 					Quant:     t.Details.QuantizationLevel,
+					Remote:    remoteOf(t),
 				}
+				mi.ByNameOnly = mi.Remote != ""
 				if mi.ParamsB == 0 && t.Size > 0 {
 					mi.ParamsB = round1(float64(t.Size) / 0.6e9) // rough guess for 4-bit models
 				}
@@ -637,6 +659,9 @@ func (m *OllamaMonitor) check() {
 	m.startingTill = time.Time{}
 	changed := prev.Status != "running" || prev.Version != ver || prev.Error != m.state.Error || !sameModels(prev.Models, models)
 	m.mu.Unlock()
+	if (cameBack || len(prev.Models) == 0 && len(models) > 0) && m.app.node != nil {
+		m.app.node.clearLendError() // why Connect couldn't go ahead: it was being downloaded, or had no models yet
+	}
 	if changed {
 		m.remember(models)
 		m.app.notify()
@@ -683,12 +708,29 @@ func (m *OllamaMonitor) Start(wait time.Duration, byHand bool) error {
 	return err
 }
 
+// there says whether an Ollama answers now. The last look is up to 10 seconds old: one that was closed since, or hangs,
+// would only fail what's asked of it, when Chimera can start its own.
+func (m *OllamaMonitor) there() bool {
+	if !m.Running() {
+		return false
+	}
+	if !m.builtin.allowed() { // nothing would be started in its place
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := m.Client().Version(ctx); err != nil && (ctx.Err() == nil || m.builtin.runs()) { // one that isn't Chimera's may only be slow
+		m.check()
+	}
+	return m.Running()
+}
+
 // wake has an Ollama answer for something that needs one now: a chat, a download, a model removed.
 // Its error is errOllamaOff where Chimera isn't to start one, and the caller says that in its own
 // words; else it's a sentence that says why there's none.
 func (m *OllamaMonitor) wake(ctx context.Context) error {
 	ollamaWanted()
-	if m.Running() {
+	if m.there() {
 		return nil
 	}
 	err := m.builtin.want(ctx, false)
@@ -701,7 +743,7 @@ func (m *OllamaMonitor) wake(ctx context.Context) error {
 // wakeFor is wake for a reply, whose page says meanwhile what it waits for.
 func (m *OllamaMonitor) wakeFor(ctx context.Context, say func(string)) error {
 	ollamaWanted()
-	if m.Running() {
+	if m.there() {
 		return nil
 	}
 	if m.builtin.allowed() {
@@ -728,8 +770,9 @@ func (m *OllamaMonitor) open(wait time.Duration) error {
 	if m.Running() {
 		return nil
 	}
-	// Opened, it answers at its usual address: that's no use where Chimera looks for it at another.
-	if base := m.Client().Base; m.app.ollamaOverride != "" || !usualOllama(base) {
+	// Opened, it answers at its usual address, or where $OLLAMA_HOST has it: that's no use where Chimera looks for
+	// it at another.
+	if base := m.Client().Base; m.app.ollamaOverride != "" || !usualOllama(base) && !(m.app.config().OllamaURL == "" && loopbackURL(base) && base == NewOllamaClient("").Base) {
 		return fmt.Errorf("Nothing answers at %s. Start Ollama there, or change its address in Settings", base)
 	}
 	if !m.builtin.anyInstalled() {

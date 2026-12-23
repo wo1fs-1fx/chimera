@@ -75,6 +75,26 @@ def b64(data):
     return base64.b64encode(data).decode()
 
 
+def put(path, data):
+    """Keeps a file whole or not at all: it's written beside its place, then moved there. A job can end at any moment, and
+    the next one for the same photo goes on from what's kept."""
+    part = "%s.%d.part" % (path, os.getpid())
+    with open(part, "wb") as f:
+        f.write(data)
+    os.replace(part, path)
+
+
+def kept(path):
+    """Whether there's a whole picture there. An empty one or a cut-off one, which jobs that ended as they wrote it have
+    left, counts as none."""
+    try:
+        with Image.open(path) as im:
+            im.load()
+        return True
+    except (OSError, SyntaxError, ValueError):  # Pillow's words for those, and for one that isn't there
+        return False
+
+
 def stopped(sig, frame):
     """Chimera stops a Head with SIGTERM: stop ComfyUI's job and Blender too."""
     comfy.interrupt()
@@ -103,9 +123,7 @@ class Job:
         for d in ("meshes", "clean", "blender"):
             os.makedirs(os.path.join(CACHE, d), exist_ok=True)
         self.photo = self.path("photo.png")
-        if not os.path.exists(self.photo):
-            with open(self.photo, "wb") as f:
-                f.write(self.photo_png)
+        put(self.photo, self.photo_png)
         os.utime(self.dir)
         self.W, self.H = im.size
         self.t0 = time.time()
@@ -115,15 +133,14 @@ class Job:
         return os.path.join(self.dir, *p)
 
     def load(self, name):
-        p = self.path(name)
-        if os.path.exists(p):
-            with open(p) as f:
+        try:
+            with open(self.path(name), "rb") as f:
                 return json.load(f)
-        return None
+        except (OSError, ValueError):  # not there, or cut off
+            return None
 
     def save(self, name, data):
-        with open(self.path(name), "w") as f:
-            json.dump(data, f, indent=1)
+        put(self.path(name), json.dumps(data, indent=1).encode())
 
 
 def ollama_chat(model, prompt, images, schema, timeout=900):
@@ -284,8 +301,7 @@ def depth(job):
     glb = comfy.files(out, (".glb",))
     if not glb:
         raise RuntimeError("MoGe-2 saved no depth")
-    with open(job.path("depth.glb"), "wb") as f:
-        f.write(comfy.fetch(glb[0]))
+    put(job.path("depth.glb"), comfy.fetch(glb[0]))
 
     def num(node):
         for s in comfy.texts(out, node):
@@ -316,12 +332,11 @@ def crops(job, plan, objs):
         cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
         sq = [int(cx - side / 2), int(cy - side / 2), int(cx - side / 2) + side, int(cy - side / 2) + side]
         p = job.path("crops", o["id"] + ".png")
-        if not os.path.exists(p):
-            canvas = Image.new("RGB", (side, side), (200, 200, 200))  # outside the photo: plain grey to fill in
-            canvas.paste(im.crop((max(0, sq[0]), max(0, sq[1]), min(W, sq[2]), min(H, sq[3]))), (max(0, sq[0]) - sq[0], max(0, sq[1]) - sq[1]))
-            if side < 512:
-                canvas = canvas.resize((768, 768), Image.LANCZOS)
-            canvas.save(p)
+        canvas = Image.new("RGB", (side, side), (200, 200, 200))  # outside the photo: plain grey to fill in
+        canvas.paste(im.crop((max(0, sq[0]), max(0, sq[1]), min(W, sq[2]), min(H, sq[3]))), (max(0, sq[0]) - sq[0], max(0, sq[1]) - sq[1]))
+        if side < 512:
+            canvas = canvas.resize((768, 768), Image.LANCZOS)
+        canvas.save(p)
         info[o["id"]] = {"square_px": sq, "tiny": max(x2 - x1, y2 - y1) < TINY_PX,
                          "touches_edge": x1 <= 2 or y1 <= 2 or x2 >= W - 2 or y2 >= H - 2,
                          "others": [q["name"] for q in plan["objects"] if q is not o and overlap(q["box_px"], sq) > 0.15]}
@@ -361,7 +376,7 @@ def isolate(job, objs, info, seed, span, indoors=True):
         prompt = isolate_prompt(o, info[o["id"]], job.W, job.H, indoors)
         cached = os.path.join(CACHE, "clean", sha("isolate", ISOLATE_V, crop, prompt, seed) + ".png")
         a, b = span[0] + (span[1] - span[0]) * i / len(todo), span[0] + (span[1] - span[0]) * (i + 1) / len(todo)
-        if not os.path.exists(cached):
+        if not kept(cached):
             what = "Cleaning up the %s (%d of %d, FLUX.2 klein)" % (o["name"], i + 1, len(todo))
             progress(a, what)
             name = comfy.upload(crop, "room3d-%s-%s.png" % (job.key, o["id"]))
@@ -370,8 +385,7 @@ def isolate(job, objs, info, seed, span, indoors=True):
             pics = comfy.files(out, (".png", ".jpg", ".webp"))
             if not pics:
                 raise RuntimeError("FLUX.2 klein made no picture of the %s" % o["name"])
-            with open(cached, "wb") as f:
-                f.write(comfy.fetch(pics[0]))
+            put(cached, comfy.fetch(pics[0]))
         shutil.copyfile(cached, dst)
         info[o["id"]]["prompt"] = prompt
     comfy.free()
@@ -427,10 +441,9 @@ def make(job, objs, info, seed, span):
             pic_path = job.path("clean", o["id"] + ".png")
             if info[o["id"]]["tiny"]:
                 drawn = job.path("clean", o["id"] + "-drawn.png")
-                if not os.path.exists(drawn):
+                if not kept(drawn):
                     progress(a, "Drawing the %s from its description (too small in the photo)" % o["name"])
-                    with open(drawn, "wb") as f:
-                        f.write(concept(o, seed, tick))
+                    put(drawn, concept(o, seed, tick))
                 pic_path = drawn
             with open(pic_path, "rb") as f:
                 pic = f.read()
@@ -442,9 +455,7 @@ def make(job, objs, info, seed, span):
                 glbs = comfy.files(out, (".glb",))
                 if not glbs:
                     raise RuntimeError("no GLB came back")
-                with open(cached + ".part", "wb") as f:
-                    f.write(comfy.fetch(glbs[-1]))
-                os.replace(cached + ".part", cached)
+                put(cached, comfy.fetch(glbs[-1]))
             shutil.copyfile(cached, job.path("meshes", o["id"] + ".glb"))
             made.append(o)
             job.times[o["id"]] = round(time.time() - t, 1)
@@ -477,8 +488,8 @@ def assemble(job, detail, span):
                 "--samples", "64" if use_gpu or mac else "32"]
         progress(span[0], "Building the scene in Blender: thinning and placing each object")
         t = time.time()
-        with open(job.path("assemble.log"), "w") as log:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
+        with open(job.path("assemble.log"), "w", encoding="utf-8") as log:  # Blender's words, whatever this computer's own code page
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, encoding="utf-8", errors="replace")
             CHILD.append(p)
             for line in p.stdout:
                 log.write(line)
@@ -490,7 +501,7 @@ def assemble(job, detail, span):
         if p.returncode == 0 and os.path.exists(job.path("render_photo_view.png")):
             shutil.rmtree(job.path("tmp"), ignore_errors=True)
             return job.load("assemble.json") or {}
-    tail = open(job.path("assemble.log"), errors="replace").read()[-1500:]
+    tail = open(job.path("assemble.log"), encoding="utf-8").read()[-1500:]
     if "no floor found" in tail or "no ground found" in tail:
         raise ValueError("I couldn't find the floor or the ground in this picture, so I couldn't stand anything on it. "
                          "For one object, ask for a 3D model instead.")

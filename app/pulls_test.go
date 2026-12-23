@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -55,7 +57,7 @@ func TestDownloadsGoOnWithoutThePage(t *testing.T) {
 	a.ollama.check()
 	post := func(what, model string) (int, string) {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", "/api/ollama/pull"+what, strings.NewReader(`{"model": "`+model+`"}`))
+		r := httptest.NewRequest("POST", "/api/ollama/pull"+what, strings.NewReader(`{"model": "`+model+`", "list": true}`))
 		r.Header.Set("X-Chimera", "1")
 		a.handler().ServeHTTP(w, r) // over once it's answered: no page is needed from here on
 		return w.Code, w.Body.String()
@@ -104,7 +106,7 @@ func TestDownloadsGoOnWithoutThePage(t *testing.T) {
 	}
 	close(hold)
 	is()
-	if got := ends(); !slices.Equal(got, []string{`slow:1b "" false`, `next "" false`, `bad:1b "Pull model manifest: file does not exist." false`}) && !slices.Equal(got, []string{`slow:1b "" false`, `next "" false`, `bad:1b "pull model manifest: file does not exist." false`}) {
+	if got := ends(); !slices.Equal(got, []string{`slow:1b "" false`, `next "" false`, `bad:1b "There's no model of that name to download. Look it up on ollama.com." false`}) {
 		t.Errorf("they ended as %q", got)
 	}
 
@@ -140,6 +142,43 @@ func TestDownloadsGoOnWithoutThePage(t *testing.T) {
 	a.ollama.check()
 	if code, body := post("", "next"); code != 409 || !strings.Contains(body, "Ollama") {
 		t.Errorf("without Ollama: %d %s", code, body)
+	}
+}
+
+// Why one failed is said for a person: Ollama's own words for it have links in them that are several lines long.
+func TestWhyAModelsDownloadFailedIsSaidPlainly(t *testing.T) {
+	const at, goes = "Ollama's library can't be reached from this computer now. Try again once it's on the internet", ": it goes on from what it has."
+	const link = `Get "https://dd20bb89.r2.cloudflarestorage.com/ollama/docker/registry/v2/blobs/sha256/7f/7f40/data?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=86400": `
+	for says, want := range map[string]string{
+		`pull model manifest: Get "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b": dial tcp: lookup registry.ollama.ai: no such host`: at + goes,
+		"max retries exceeded: " + link + "dial tcp 192.0.2.7:443: connect: network is unreachable":                                                at + goes,
+		"max retries exceeded: " + link + "net/http: TLS handshake timeout":                                                                        at + goes,
+		"max retries exceeded: " + link + "EOF":                                                                                                    at + goes,
+		"write /Users/alex/.ollama/models/blobs/sha256-7f40-partial: no space left on device":                                                      "The disk is full. Make some room and try again" + goes,
+		`write D:\models\blobs\sha256-7f40-partial: There is not enough space on the disk.`:                                                        "The disk is full. Make some room and try again" + goes,
+		`pull model manifest: Get "https://hf.co/v2/acme/Tiny-GGUF/manifests/Q4_K_M": dial tcp: lookup hf.co: no such host`:                        "Hugging Face" + strings.TrimPrefix(at, "Ollama's library") + goes,
+		"pull model manifest: file does not exist":                                                                                                 "There's no model of that name to download. Look it up on ollama.com.",
+		"model requires ollama version v0.41.0 or newer (current version is v0.40.21)":                                                             "model requires ollama version v0.41.0 or newer (current version is v0.40.21)",
+		"pull model manifest: " + link + "tls: failed to verify certificate: x509: certificate signed by unknown authority":                        "pull model manifest: " + link + "tls: failed to verify certificate: x509: certificate signed by unknown authority",
+	} {
+		if got := pullWords(errors.New(says)); got != want {
+			t.Errorf("%s\nis said as %q", says, got)
+		}
+	}
+
+	// Ollama itself going in the middle isn't the internet's doing.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, `{"status":"pulling manifest"}`)
+		w.(http.Flusher).Flush()
+		c, _, _ := w.(http.Hijacker).Hijack()
+		c.Close()
+	}))
+	for range 2 { // the second time there's none
+		err := NewOllamaClient(srv.URL).Pull(context.Background(), "tiny:1b", func(PullProgress) {})
+		if err == nil || pullWords(err) != "Ollama stopped in the middle of it. Try again"+goes {
+			t.Errorf("Ollama went: %v", err)
+		}
+		srv.Close()
 	}
 }
 

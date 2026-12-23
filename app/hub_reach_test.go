@@ -424,3 +424,29 @@ func TestWhichAddressesAreTailscales(t *testing.T) {
 		t.Errorf("the host: %q", got)
 	}
 }
+
+// Started while the way it has kept to its hub is dead, a computer looks for another way at once, not at the watch's next
+// look: over Tailscale that was five minutes away, with its network a home address off.
+func TestADeadWayAtTheStartIsNoticedAtOnce(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(func() { a.quitOnce.Do(func() { close(a.quit) }) })
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.HubID, c.SetupDone, c.Owner, c.DeviceName = "127.0.0.1:1", "tok", "hub1", true, "Alex", "FX2"
+	})
+	select { // what the change of settings said
+	case <-a.hubWatch.C():
+	default:
+	}
+	a.node.heartbeat()
+	select {
+	case <-a.hubWatch.C():
+	default:
+		t.Error("the watch wasn't told that the hub doesn't answer")
+	}
+	a.node.heartbeat()
+	select {
+	case <-a.hubWatch.C():
+		t.Error("told again and again")
+	default:
+	}
+}

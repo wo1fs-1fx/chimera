@@ -466,7 +466,7 @@ func TestAThingGoesToADisksTop(t *testing.T) {
 	if b.read("Volumes/USB/plan.txt") != "another plan" || b.read("Volumes/USB/Set 2/a.txt") != "a" || b.read("Volumes/USB/todo.txt") != "milk\n" || b.read("lease.txt") == "" {
 		t.Error("what's there now isn't what was asked for")
 	}
-	if res, _, bad, asked := b.call("organize_files", `{"changes": [{"do": "copy", "path": "~/Documents/plan.txt", "to": "/"}]}`); !bad || len(asked) != 0 || !strings.Contains(res, "would be at the top of the disk") {
+	if res, _, bad, asked := b.call("organize_files", `{"changes": [{"do": "copy", "path": "~/Documents/plan.txt", "to": "/"}]}`); !bad || len(asked) != 0 || !strings.Contains(res, "`/` is a whole disk, which is too much at once") {
 		t.Errorf("this computer's own disk: asked %d: %s", len(asked), res)
 	}
 }

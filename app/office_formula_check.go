@@ -205,6 +205,9 @@ func (c *formulaCheck) value() string {
 	if m := formulaRefRe.FindStringSubmatch(rest); m != nil {
 		after := rest[len(m[0]):]
 		if after == "" || !(after[0] == '_' || after[0] == '.' || after[0] == '!' || after[0] == '[' || after[0] == '|' || after[0] >= '0' && after[0] <= '9' || after[0]|0x20 >= 'a' && after[0]|0x20 <= 'z') {
+			if e := openRangeRe.FindString(after); e != "" { // B2:B is Google's
+				return fmt.Sprintf("Excel can't read `%s` in it: `%s500`, say, or `%s%s` for all of it", m[0]+e, m[0]+e, strings.TrimRight(m[0], "0123456789"), e)
+			}
 			ref := m[0]
 			if name := strings.ReplaceAll(m[1], "''", "'") + m[2]; name != "" {
 				k, ok := c.sheets.find(name)
@@ -239,6 +242,8 @@ func (c *formulaCheck) value() string {
 	}
 	return fmt.Sprintf("Excel can't read `%s` in it", shortLine(rest, 20))
 }
+
+var openRangeRe = regexp.MustCompile(`^:\$?[A-Za-z]{1,3}\b`)
 
 func (c *formulaCheck) call(name string) string {
 	if reachesOut[name] {

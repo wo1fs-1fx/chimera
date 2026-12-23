@@ -11,6 +11,7 @@ const fn = (name) => {
 };
 const line = (start) => { const l = app.split("\n").find((x) => x.startsWith(start)); if (!l) throw new Error(`app.js has moved: no ${start}`); return l; };
 let fails = 0, checks = 0;
+const waits = [];
 const same = (got, want, what) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
 // Runs code of the page: any name it uses that known hasn't is a function that counts its calls.
 function run(code, known, calls = []) {
@@ -36,6 +37,23 @@ function run(code, known, calls = []) {
   chat.busy = null;
   on.submit({ preventDefault() {} });
   same([box.map((x) => x._m.content), posted], [["first, changed", ""], [{ message: "first, changed", edit_at: 0 }]], "once it's done it's sent, in place of what came after it");
+}
+
+// ---------- a setting shows as it was saved ----------
+{
+  const el = { dataset: { setting: "device_name" }, type: "text", value: "  Desk  ", addEventListener(k, f) { this.on = [k, f]; } }, doc = { activeElement: el };
+  const S = { settings: { device_name: "Desk" } };
+  let drawn = 0;
+  const save = run(`${fn("saveSetting")}; return saveSetting;`, { S, document: doc, toast() {}, renderSettings: () => { drawn++; if (doc.activeElement !== el) el.value = S.settings.device_name; }, api: async (m, u, b) => ({ device_name: b.device_name.trim() || "Desk" }) });
+  const later = save(el).then(async () => {
+    same([S.settings.device_name, el.value, drawn, el.on[0]], ["Desk", "  Desk  ", 1, "blur"], "while you're in its box, that's left alone");
+    doc.activeElement = null; el.on[1]();
+    same(el.value, "Desk", "and once you leave it, it shows what was saved");
+    el.value = "";
+    await save(el);
+    same([el.value, drawn], ["Desk", 3], "a name can't be empty: the one it has stands there again");
+  });
+  waits.push(later);
 }
 
 // ---------- Ask it to fix that, with a message half typed ----------
@@ -70,11 +88,22 @@ function run(code, known, calls = []) {
   page.refreshPickers(); page.refreshPickers(); same([drawn(), later()], [0, 1], "news after that is gathered, as before");
 }
 
+// ---------- a page Chimera couldn't play, whose code you changed ----------
+{
+  const at = [], told = { insertAdjacentHTML: (where, html) => at.push([where, html]) };
+  const box = { hidden: true, lastElementChild: told }, get = { insertAdjacentHTML: () => at.push(["in the button's place"]) };
+  run(`${fn("fillPageCheck")}; return fillPageCheck;`, { $: (q) => (q === ".page-told" ? box : q === ".btn" ? get : null), esc: (x) => x, noBrowser: () => `<span class="atool-here"><button class="btn">Get one</button></span>` })(
+    {}, { page_check: { why: "there's no Chrome on this computer to open pages in" }, as_written: "x" });
+  same(at, [["beforeend", `<span class="pt-what">That was before you changed its code.</span>`]], "it stands after the button's place, which is written anew by itself");
+}
+
 // ---------- a reply selected by hand ----------
 {
   const none = (css, prop) => new RegExp(`\\.code-head, \\.code-more, \\.preview-bar[^{}]*\\{[^}]*${prop}: none`).test(css);
   same([none(read("app.css"), "user-select"), none(read("webkit.css"), "-webkit-user-select")], [true, true], "a code block's buttons aren't among its words, in WebKit either");
 }
 
-console.log(`${checks - fails} of ${checks} checks passed`);
-if (fails) process.exit(1);
+Promise.all(waits).then(() => {
+  console.log(`${checks - fails} of ${checks} checks passed`);
+  if (fails) process.exit(1);
+});

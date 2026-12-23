@@ -227,7 +227,7 @@ func (t *ToolScanner) List() []ToolInfo {
 	byCap := func(test func(ModelInfo) bool) string {
 		var names []string
 		for _, m := range models {
-			if test(m) {
+			if autoPick(m) && test(m) {
 				names = append(names, m.Name)
 			}
 		}

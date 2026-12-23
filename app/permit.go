@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,6 +105,12 @@ type openAsk struct {
 	got chan AskAnswer
 }
 
+// askStatus is what a page from before 1.3.0, left open since, says of a question it can't show. One that can
+// passes it over (app.js).
+func askStatus(ask *Ask) genEvent {
+	return genEvent{Type: "status", Reason: "Waiting for your answer. Open this page again to see the question.", Ask: ask}
+}
+
 // askPerson puts a question on the reply and waits for its answer. Questions come one at a time. Once one
 // went unanswered, the reply's later ones aren't waited for: nobody is there.
 func (gen *generation) askPerson(ctx context.Context, app *App, ask Ask) (AskAnswer, error) {
@@ -130,7 +135,9 @@ func (gen *generation) askPerson(ctx context.Context, app *App, ask Ask) (AskAns
 	ask.Until = time.Now().Add(askWait)
 	q := &openAsk{ask: ask, got: make(chan AskAnswer, 1)}
 	gen.ask = q
+	was := genEvent{Type: "status", Reason: gen.statusMsg, Fraction: gen.fraction, Phase: gen.statusPh}
 	gen.mu.Unlock()
+	gen.emit(askStatus(&q.ask))
 	gen.emit(genEvent{Type: "ask", Ask: &q.ask})
 	app.askingChanged()
 	defer func() {
@@ -139,6 +146,9 @@ func (gen *generation) askPerson(ctx context.Context, app *App, ask Ask) (AskAns
 			gen.ask = nil
 		}
 		gen.mu.Unlock()
+		if was.Reason != "" {
+			gen.emit(was)
+		}
 		gen.emit(genEvent{Type: "ask"})
 		app.askingChanged()
 	}()
@@ -226,9 +236,7 @@ type GrantStore struct {
 
 func NewGrantStore(dataDir string) *GrantStore {
 	s := &GrantStore{path: filepath.Join(dataDir, "grants.json")}
-	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, &s.list)
-	}
+	readKept(s.path, &s.list)
 	return s
 }
 

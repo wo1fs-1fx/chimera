@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -1175,7 +1176,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 		t.Fatalf("the note:\n%s", note)
 	}
 	spec, _ := a.engines.Spec("fake")
-	kit := a.startKit(spec.context(), false, false)
+	kit := a.startKit(spec.context(), false)
 	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
 	}
@@ -1210,4 +1211,17 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	if _, n := msgText(lastRequest(t, logPath)["messages"].([]any)[0]); n != note {
 		t.Fatal("the chat's note changed with the setting")
 	}
+}
+
+// A skill open in one window as another changes it (testdata/web_skills_test.js, with Node).
+func TestAnOpenSkillShowsWhatAnotherWindowSaved(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_skills_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

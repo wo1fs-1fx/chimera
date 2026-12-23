@@ -52,6 +52,7 @@ type wants struct {
 	dir   bool   // the path may be a folder (without it a folder is refused, where a yes to a file alone would give all of it)
 	names bool   // names are enough (list_files), which is all the home folder gives
 	make  bool   // it may be new (write_file)
+	into  bool   // something is put into it, and nothing else in it changes: a whole disk will do, or the home folder
 	// ask has the yes a path needs: nil, by asking the person now (allow). A tool that asks once for many paths
 	// gathers here what they need, asks its own question, and keeps what it then did with did.
 	ask func(need Grant, ask Ask) (how string, err error)
@@ -287,7 +288,7 @@ const appsOwn = "the apps' own files and sign-ins"
 var openLibrary = []string{"Mobile Documents", "CloudStorage", "Fonts", "Logs"}
 
 // closedFile are names of files that hold keys or passwords, wherever they are.
-var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|\.envrc|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
+var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|\.envrc|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|credentials\.json|client_secret.*\.json|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
 
 // sampleEnv are .env files made to be shown.
 var sampleEnv = regexp.MustCompile(`(?i)\.env\.(example|sample|template|dist|defaults?)$`)
@@ -661,6 +662,8 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 		return pl, &noReach{msg, "it's hidden"}
 	case errors.Is(err, fs.ErrNotExist) && (rel == "" || !fileOrDir(ts.folder)):
 		return pl, &noReach{fmt.Sprintf("This chat's folder (%s) isn't there any more. The person can pick another in Session, Folder.", tellPath(ts.folder)), "the chat's folder isn't there any more"}
+	case errors.Is(err, fs.ErrNotExist) && ts.deadLink(rel):
+		return pl, &noReach{fmt.Sprintf("`%s` is a link to something that isn't there.", rel), "what it links to isn't there"}
 	case errors.Is(err, fs.ErrNotExist):
 		msg := fmt.Sprintf("There's no `%s` in this chat's folder.", rel)
 		root, _ := filepath.EvalSymlinks(ts.folder)
@@ -839,9 +842,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			need.Kind, pl.names = "names", true
 		case w.dir && isDir && allDisks(folder):
 			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: every disk is in it. Name a folder on one of them.", name), "that's every disk"}
-		case w.dir && isDir && whole:
+		case w.dir && isDir && whole && !(w.into && foldPath(folder) == foldPath(homeReal())):
 			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Call it again with one folder in it, like \"~/Documents\".", name), "that's the whole home folder"}
-		case w.dir && isDir && change && disk:
+		case w.dir && isDir && change && disk && !w.into:
 			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		case (whole || disk) && folder != real:
 			need.What = real // a file right in the home folder or at a disk's top: it alone
@@ -1035,9 +1038,15 @@ func realPath(p string) (real string, missing []string) {
 }
 
 // macDoor is what a person does when macOS itself keeps Chimera out of a folder: it says "not permitted" where a
-// file's own permissions say "denied".
+// file's own permissions say "denied". It says so of a locked file too.
 func macDoor(full string, err error) string {
-	if runtime.GOOS == "darwin" && errors.Is(err, syscall.EPERM) && macAsksToo(full) {
+	if runtime.GOOS != "darwin" || !errors.Is(err, syscall.EPERM) {
+		return ""
+	}
+	if st, err := os.Lstat(full); err == nil && isLocked(st) {
+		return " The person can unlock it: in the Finder, Get Info."
+	}
+	if macAsksToo(full) {
 		return " macOS itself keeps Chimera out: the person can let it in under System Settings, Privacy & Security, Files and Folders."
 	}
 	return ""

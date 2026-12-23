@@ -16,6 +16,7 @@ enum TestLine {
         }.start()
         TestScreen.quiet()
         TestBoard.quiet()
+        TestDrag.quiet()
         answer(["listening": true])
     }
 
@@ -89,7 +90,7 @@ enum TestLine {
         case "windows":
             answer(["windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { ["title": $0.title, "main": $0 === main.window, "sheet": $0.isSheet, "number": $0.windowNumber, "frame": corners($0.frame)] as [String: Any] },
                     "screens": NSScreen.screens.map { corners($0.frame) }, "typing": NSScreen.main.map { corners($0.frame) } ?? [],
-                    "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "policy": NSApp.activationPolicy().rawValue])
+                    "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "key": NSApp.keyWindow?.className ?? "", "policy": NSApp.activationPolicy().rawValue])
         case "dialog":
             var b: [NSButton] = [], w: [String] = []
             read(dialog(main)?.contentView, &b, &w)
@@ -157,6 +158,14 @@ enum TestLine {
             default: break
             }
             answer(["ok": true])
+        case "copied":  // on the page's clipboard: text, files, picture or cells, and what
+            let (kind, what) = cut(rest)
+            TestDrag.copied(kind, what)
+            answer(["ok": true])
+        case "drop":  // x y, and files let go there
+            TestDrag.files(rest, main.page) { answer(["took": $0]) }
+        case "drag":  // x y x2 y2 in the page
+            TestDrag.across(rest, main.page) { answer(["took": $0]) }
         case "desk":  // asks for something as Chimera's program does for the computer tool, and gives its answer
             guard let said = Said(line: Said.prefix + rest) else { return answer(["error": "not a line of the program's"]) }
             Desk(tell: { answer(["did": $0]) }, show: {}).take(said)
@@ -185,12 +194,13 @@ enum TestLine {
             let item = TestMenu.last?.items.first { $0.title == rest }
             answer(["pressed": item != nil])
             if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
-        case "seconds":  // the second windows: the address each shows, and what stands in it
+        case "seconds":  // the second windows: the address each shows, what stands in it, its zoom and whether ⌘F has its line there
             var out: [[String: Any]] = []
             func look(_ left: ArraySlice<(window: NSWindow, view: WKWebView)>) {
                 guard let (w, v) = left.first else { return answer(["windows": out]) }
                 v.evaluateJavaScript("document.title + ' | ' + (document.body ? document.body.innerText.trim().slice(0, 80) : '')") { said, _ in
                     out.append(["url": v.url?.absoluteString ?? "", "holds": said as? String ?? "", "number": w.windowNumber, "pid": v.value(forKey: "_webProcessIdentifier") ?? 0,
+                                "zoom": Double(v.pageZoom), "finds": w.titlebarAccessoryViewControllers.contains { $0 is FindBar && !$0.isHidden },
                                 "words": plain(w).words, "buttons": plain(w).buttons.map(\.title)])
                     look(left.dropFirst())
                 }
@@ -214,9 +224,16 @@ enum TestLine {
         case "logout":
             TestHands.logOut()
             answer(["ok": true])
-        case "patience":  // how long the program gets to stop
-            AppDelegate.patience = Double(rest) ?? 60
+        case "patience":  // how long the program gets to stop, and how long it waits for what the computer tool asks for
+            let n = rest.split(separator: " ").compactMap { Double($0) }
+            (AppDelegate.patience, Desk.patience) = (n.first ?? 60, n.count > 1 ? n[1] : Desk.patience)
             answer(["ok": true])
+        case "messages":  // the person says yes or no to macOS's question about them, after so many seconds
+            let (word, secs) = cut(rest)
+            (TestMessages.yes, TestMessages.takes) = (word == "yes", Double(secs) ?? 0)
+            answer(["ok": true])
+        case "message":  // a click on one that was shown
+            answer(["heard": TestMessages.click()])
         default:
             answer(["error": "no such word: \(word)"])
         }

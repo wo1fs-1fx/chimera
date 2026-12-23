@@ -721,7 +721,7 @@ def part_unsent(c, a, b, phone):
         check("both are in the chat, each with its reply", len(got) == 6 and got[2].startswith("The first") and got[4] == "The second", got)
     # The connection breaks when the message has arrived and Chimera's answer hasn't come back.
     b.chat("older00008")
-    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { const p = window.__fetch(u, o); if (u !== '/api/chat') return p; p.catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
+    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { if (u !== '/api/chat') return window.__fetch(u, o); window.__fetch(u, { ...o, signal: undefined }).catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
     b.say("It got there")
     b.sees("the reply to it", "!chat.busy && /answer to: It got there/.test(%s)" % SAYS, 6, SAYS)
     b.eval("window.fetch = window.__fetch; 0")
@@ -736,46 +736,59 @@ def part_unsent(c, a, b, phone):
 
 
 def part_crowd(c, a, b, phone):
-    """Four windows of one browser on a chat. It has six connections for all of them, one to each window: with a reply
-    followed in each as well, nothing else would get through until it had ended."""
-    ws = [a, b] + [Window(a.browser, n, "http://127.0.0.1:%d/" % c.port) for n in ("C", "D")]
+    """Four windows of one browser on a chat, then six. It has six connections for all of them: with one to each window,
+    and a reply followed in each as well, nothing else would get through until it had ended."""
+    ws = [a, b]
 
     def front(w):  # hidden, each of them would say that it has the focus
         for x in ws:
             x.eval("window.__front = %s; document.hasFocus = () => window.__front; dispatchEvent(new Event(window.__front ? 'focus' : 'blur'))" % json.dumps(x is w))
     following = lambda: [w.name for w in ws if w.eval("!!chat.stream")]
+
+    def alone(name, what):  # one that asks for the place has it for a moment
+        ok = any(following() == [name] or time.sleep(0.1) for _ in range(12))
+        check(what, ok, following())
     try:
-        for w in ws[2:]:
-            w.until("!!S && !!chat.current", 15)
-        for w in ws:
-            w.chat("older00012")
-        front(a)
-        a.say("Say it slowly 90")
-        for w in ws:
-            w.sees("that a reply is being written", "%s.length === 4 && chat.busy && $('#btn-send').title === 'Stop'" % MSGS, more="[%s.length, chat.busy]" % MSGS)
-        a.soon("/word5/.test(%s)" % SAYS)
-        check("the window at the front follows it, and no other", following() == ["A"], following())
-        front(b)
-        b.sees("it too once it's at the front", "/word9/.test(%s)" % SAYS)
-        check("and then no other does", following() == ["B"], following())
-        got = [w.eval("Promise.race([fetch('/api/ping').then((r) => r.status), new Promise((ok) => setTimeout(ok, 3000, 'nothing in 3 s'))])", True) for w in ws]
-        check("everything else gets through meanwhile", got == [200] * 4, got)
-        t = time.time()
-        ws[3].eval("$('#btn-send').click()")
-        ws[3].sees("the reply it stopped", "!chat.busy && !/and done/.test(%s) && /Stopped/.test(%s.at(-1).textContent)" % (SAYS, MSGS))
-        check("Stop works in each of them, at once", time.time() - t < 2, time.time() - t)
-        for w in ws[:3]:
-            w.sees("that it was stopped", "!chat.busy && /Stopped/.test(%s.at(-1).textContent) && !/Being written/.test(%s.at(-1).textContent)" % (MSGS, MSGS), more="%s.at(-1).textContent.slice(-200)" % MSGS)
-        b.say("Once more, slowly 9")
-        for w in ws:
-            w.sees("one written to its end", "%s.length === 6 && !chat.busy && /and done/.test(%s)" % (MSGS, SAYS), 5, SAYS)
+        for more in (("C", "D"), ("E", "F")):
+            for name in more:
+                ws.append(Window(a.browser, name, "http://127.0.0.1:%d/" % c.port))
+                ws[-1].until("!!S", 15)
+                ws[-1].eval("LIVE.glance = 1000")
+            for w in (a, b):
+                w.eval("LIVE.glance = 1000")
+            front(a)
+            for w in ws:
+                w.chat("older00012")
+            n, many = a.eval(MSGS + ".length"), "with %d windows, " % len(ws)
+            a.say("Say it slowly 90")
+            for w in ws:
+                w.sees(many + "that a reply is being written", "%s.length === %d && chat.busy && $('#btn-send').title === 'Stop'" % (MSGS, n + 2), more="[%s.length, chat.busy]" % MSGS)
+            a.soon("/word5/.test(%s)" % SAYS)
+            alone("A", many + "the one at the front follows it, and no other")
+            front(b)
+            b.sees(many + "it too once it's at the front", "/word9/.test(%s)" % SAYS)
+            alone("B", many + "then no other does")
+            got = [w.eval("Promise.race([fetch('/api/ping').then((r) => r.status), new Promise((ok) => setTimeout(ok, 3000, 'nothing in 3 s'))])", True) for w in ws]
+            check(many + "everything else gets through meanwhile", got == [200] * len(ws), got)
+            t = time.time()
+            ws[-1].eval("$('#btn-send').click()")
+            ws[-1].sees(many + "the reply it stopped", "!chat.busy && !/and done/.test(%s) && /Stopped/.test(%s.at(-1).textContent)" % (SAYS, MSGS))
+            check(many + "Stop works in each of them, at once", time.time() - t < 2, time.time() - t)
+            for w in ws[:-1]:
+                w.sees(many + "that it was stopped", "!chat.busy && /Stopped/.test(%s.at(-1).textContent) && !/Being written/.test(%s.at(-1).textContent)" % (MSGS, MSGS), more="%s.at(-1).textContent.slice(-200)" % MSGS)
+            b.say("Once more, slowly 9")
+            for w in ws:
+                w.sees(many + "one written to its end", "%s.length === %d && !chat.busy && /and done/.test(%s)" % (MSGS, n + 4, SAYS), 5, SAYS)
+        held = [w.name for w in ws if w.eval("!!live.es")]
+        time.sleep(0.5)
+        check("of six, the one at the front keeps its connection, and one other", "B" in held and len(held) <= 4 and sum(1 for w in ws if w.eval("!!live.place")) == 1, held)
         for w in ws[2:]:
             check("%s had no page errors" % w.name, not w.errors, w.errors[:3])
     finally:
         for w in ws[2:]:
             a.browser.call("Target.closeTarget", {"targetId": w.target})
         for w in (a, b):
-            w.eval("delete document.hasFocus; 0")
+            w.eval("delete document.hasFocus; LIVE.glance = 4000; dispatchEvent(new Event('focus')); 0")
 
 
 def part_deleted(c, a, b, phone):
@@ -1014,6 +1027,16 @@ def part_phone(c, a, b, phone):
     n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
     p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
     p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    # The reply's stream alone dies without a word, while the page's own line lives: its end shows all the same, and the
+    # page doesn't go on asking for it.
+    p.eval("{ const f = window.fetch; window.__looks = 0; window.fetch = (u, o) => { if (/sessions\\/bread00001$/.test(String(u))) window.__looks++; return f(u, o); }; }")
+    a.say("Say it slowly 20")
+    p.sees("a third message sent on the computer", MSGS + ".length === 8 && chat.busy && /word3/.test(%s)" % SAYS)
+    p.eval("window.__dead = window.__n")
+    p.sees("the end of a reply whose stream died", "!chat.busy && /and done/.test(%s)" % SAYS, 25, SAYS + ".slice(-60)")
+    n = p.eval("window.__looks")
+    time.sleep(3)
+    check("the page doesn't go on asking for a reply that's done", p.eval("window.__looks") - n <= 2, (n, p.eval("window.__looks")))
     p.call("Emulation.setDeviceMetricsOverride", {"width": 382, "height": 678, "deviceScaleFactor": 1, "mobile": True})
     p.eval("setView('library'); openSkill('platformer')")
     p.sees("a skill's page and its code to pick from", "$$('.sk-bar .seg button').length === 2")

@@ -53,6 +53,16 @@ function list() {
     same([p.name(), p.said], ["River notes", ["Chimera isn't answering."]], "a name that couldn't be kept isn't shown");
   }
 
+  // ---------- the list drawn while a title is typed ----------
+  for (const typing of [true, false]) { // a chat deleted elsewhere draws it at once, say
+    const marks = [];
+    let went = false;
+    const draw = new Function("$", "liveMark", "chat", `${fn("function renderSessions(")} return renderSessions;`)(
+      (q) => (q === "#chat-tree" ? {} : typing && q === ".rename" ? {} : null), (k) => marks.push(k), { get found() { went = true; throw new Error("drawn"); } });
+    try { draw(); } catch { /* it went on to draw */ }
+    same([went, marks], typing ? [false, ["list"]] : [true, []], typing ? "not under a title being typed: later" : "else it's drawn");
+  }
+
   // ---------- a group's place ----------
   {
     const p = list();

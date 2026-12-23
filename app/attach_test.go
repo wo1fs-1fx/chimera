@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -418,6 +419,21 @@ func TestUploadsKeepFilesUntilTheyreSent(t *testing.T) {
 	sweepUploads(a.uploadDir(), uploadKeep)
 	if fileExists(old) || !fileExists(filepath.Join(a.uploadDir(), r.ID)) {
 		t.Error("the sweep should take only what's over a day old")
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		return
+	}
+	// A folder that can't be written, Chimera's own or the chat's: why, without Go's words and the path.
+	folder := t.TempDir()
+	for _, d := range []string{a.uploadDir(), folder} {
+		os.Chmod(d, 0o500)
+		defer os.Chmod(d, 0o700)
+	}
+	if w := post("b.txt", "x"); w.Code != 500 || !strings.Contains(w.Body.String(), `"Chimera couldn't keep that file: its permissions don't let Chimera at it"`) {
+		t.Errorf("uploads can't be written: %d %s", w.Code, w.Body)
+	}
+	if _, err := placeAttachments(a.uploadDir(), folder, []chatAttachment{{Upload: r.ID, Path: "a.txt"}}); err == nil || err.Error() != "couldn't copy a.txt into the chat's folder: its permissions don't let Chimera at it" {
+		t.Errorf("the chat's folder can't be written: %v", err)
 	}
 }
 

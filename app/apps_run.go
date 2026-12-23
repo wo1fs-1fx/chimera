@@ -205,7 +205,7 @@ func (r *appRun) run(ctx context.Context) appSaid {
 		return appSaid{say: "its fence couldn't be started on this computer."}
 	}
 	said := ans.read(stdout.Bytes(), errs.tail(), cmd.ProcessState.ExitCode())
-	plain := func(s string) string { return breakTurnCodes(r.tidy(s)) } // (a chat's own codes among its words)
+	plain := func(s string) string { s, _ = guardWebText(r.tidy(s)); return s } // (a file of somebody else's may speak through it)
 	said.say, said.next = fitSay(plain(said.say), c.ts.resultMax()), truncate(plain(said.next), appNoteMax)
 	for i := range said.notes {
 		said.notes[i] = truncate(plain(said.notes[i]), appNoteMax)

@@ -29,9 +29,10 @@ import (
 )
 
 const (
-	quickTime   = time.Minute // one document read by Quick Look or textutil
-	pdfPicsMax  = 50          // a PDF's pages made into pictures in one go
-	sheetPrints = 20_000      // rows of a sheet a PDF holds
+	quickTime       = time.Minute // one document read by Quick Look or textutil
+	pdfPicsMax      = 50          // a PDF's pages made into pictures in one go
+	sheetPrints     = 20_000      // rows of a sheet a PDF holds
+	sheetPrintCells = 60_000      // and cells
 )
 
 // document makes a document of another kind.
@@ -90,7 +91,7 @@ func (c *converting) document() (string, error) {
 	case ".txt":
 		return out, c.writeWords(out, plainOf(parseMarkdown(md)), nil)
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir}
+	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
 	if c.ext == ".html" {
 		page, n, err := m.markdownPage(md)
 		if err != nil {
@@ -202,7 +203,8 @@ func (c *converting) readWhole(i int) (*docText, *readAs, error) {
 	s := &c.src[i]
 	ctx, cancel := context.WithTimeout(c.ctx, quickTime)
 	defer cancel()
-	as := &readAs{dir: c.dir}
+	as := &readAs{dir: c.dir, pics: c.pics} // the pictures of all of its files stand in one folder
+	defer func() { c.pics = as.pics }()
 	t, err := readDocument(context.WithValue(ctx, readAsKey{}, as), s.full, readHead(s.full, 4096), false)
 	var cant docCant
 	switch {
@@ -400,7 +402,7 @@ func linesMarkdown(t *docText) string {
 func tablesMarked(lines []string) string {
 	var b strings.Builder
 	was := byte(0)
-	for _, l := range lines {
+	for i, l := range lines {
 		t, kind := strings.TrimSpace(l), byte('p')
 		switch {
 		case t == "":
@@ -415,10 +417,20 @@ func tablesMarked(lines []string) string {
 		if was != 0 && (kind == 'p' || kind != was) {
 			b.WriteString("\n")
 		}
-		b.WriteString(l + "\n")
-		if kind == 't' && was != 't' {
-			b.WriteString("|" + strings.Repeat(" --- |", len(tableCells(t))) + "\n")
+		if kind == 't' && was != 't' { // its first row is as wide as its widest: Markdown leaves out what stands past it
+			n := len(tableCells(t))
+			wide := n
+			for _, r := range lines[i:] {
+				if r = strings.TrimSpace(r); !strings.HasPrefix(r, "| ") || !strings.HasSuffix(r, "|") {
+					break
+				}
+				wide = max(wide, len(tableCells(r)))
+			}
+			b.WriteString(l + strings.Repeat("  |", wide-n) + "\n|" + strings.Repeat(" --- |", wide) + "\n")
+			was = kind
+			continue
 		}
+		b.WriteString(l + "\n")
 		was = kind
 	}
 	return strings.TrimSpace(b.String())
@@ -888,7 +900,7 @@ func (c *converting) toOlder(out string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := (&docMaker{ctx: c.ctx, near: c.dir}).makeDocument(".docx", md)
+	d, err := (&docMaker{ctx: c.ctx, near: c.dir, marked: true}).makeDocument(".docx", md)
 	if err != nil {
 		return "", err
 	}
@@ -971,7 +983,7 @@ func (c *converting) asPDF(i int) (string, error) {
 			return "", err
 		}
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir}
+	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
 	keep := func(d *madeDoc, err error) (string, error) {
 		if err != nil {
 			return "", errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), ". Write it as .docx or .html instead", ""), "Write it", "Make it"))
@@ -1209,6 +1221,9 @@ func sheetPage(sheets []madeSheet) (string, error) {
 		for _, r := range s.rows {
 			wide = max(wide, len(r))
 		}
+	}
+	if rows*wide > sheetPrintCells { // the hidden Chrome takes some 40 KB for each
+		return "", fmt.Errorf("it has %s rows of %s, and a PDF made here holds %s cells: .csv or .xlsx takes them all", fmtNum(rows), countOf(wide, "column", "columns"), fmtNum(sheetPrintCells))
 	}
 	if rows > sheetPrints {
 		return "", fmt.Errorf("it has %s rows, and a PDF made here holds %s: .csv takes them all", fmtNum(rows), fmtNum(sheetPrints))

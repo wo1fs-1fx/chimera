@@ -92,8 +92,9 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := a.uploadDir()
+	const kept = "Chimera couldn't keep that file: "
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		writeErr(w, 500, err.Error())
+		writeErr(w, 500, kept+osWords(err))
 		return
 	}
 	sweepUploadsSometimes(dir)
@@ -101,7 +102,7 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 	p := filepath.Join(dir, id)
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeErr(w, 500, kept+osWords(err))
 		return
 	}
 	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, attachFileMax))
@@ -115,7 +116,7 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 413, fmt.Sprintf("A file can be up to %d GB.", attachFileMax>>30))
 			return
 		}
-		writeErr(w, 500, "couldn't keep that file: "+err.Error())
+		writeErr(w, 500, kept+osWords(err))
 		return
 	}
 	writeJSON(w, 200, map[string]any{"id": id, "bytes": n})
@@ -283,7 +284,7 @@ func placeAttachments(uploads, folder string, atts []chatAttachment) ([]Attached
 	}
 	root, err := filepath.EvalSymlinks(folder)
 	if err != nil {
-		return nil, fmt.Errorf("the chat's folder isn't there: %v", err)
+		return nil, fmt.Errorf("the chat's folder can't be used: %s", osWords(err))
 	}
 	taken := map[string]bool{} // this message's paths (in any case: most Mac disks don't tell case apart)
 	out := make([]AttachedFile, 0, len(items))
@@ -310,7 +311,7 @@ func placeAttachments(uploads, folder string, atts []chatAttachment) ([]Attached
 		if same {
 			_ = os.Remove(it.src)
 		} else if err := moveFile(it.src, dst); err != nil {
-			return out, fmt.Errorf("couldn't copy %s into the chat's folder: %v", rel, err)
+			return out, fmt.Errorf("couldn't copy %s into the chat's folder: %s", rel, osWords(err))
 		}
 		out = append(out, AttachedFile{Path: rel, Name: it.name, Bytes: it.size})
 	}

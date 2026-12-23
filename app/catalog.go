@@ -208,7 +208,7 @@ func (a *App) catalogFor() ([]CatalogItem, map[string]string) {
 		c.Installed = have
 		if have && inst.Fits != "" && c.Fit != "unsupported" { // measured beats guessed
 			c.Fit, c.NeedGB = inst.Fits, inst.NeedGB
-			if s := inst.Speed(); s > 0 {
+			if s := inst.Speed(); s > 0 && c.writes() {
 				c.EstTokS = s
 			}
 		}
@@ -221,6 +221,12 @@ func (a *App) catalogFor() ([]CatalogItem, map[string]string) {
 		out[i] = c
 	}
 	return out, bestPicks(out)
+}
+
+// writes says whether a model's answers are words, so that its speed is one in tokens: one that numbers words for a
+// search, draws or only speaks has none.
+func (c CatalogItem) writes() bool {
+	return !contains(c.Caps, "embedding") && !contains(c.Caps, "image") && !(len(c.Caps) == 1 && c.Caps[0] == "audio")
 }
 
 // rateCatalogItem is how a catalog model would do on a computer with usable GB
@@ -241,7 +247,7 @@ func rateCatalogItem(c CatalogItem, usable, bw float64, goos string) CatalogItem
 	if c.ActiveB > 0 && c.ParamsB > 0 {
 		active = c.ActiveB / c.ParamsB
 	}
-	if !contains(c.Caps, "embedding") && !contains(c.Caps, "image") {
+	if c.writes() {
 		c.EstTokS = estTokS(mem, active, bw)
 	}
 	return c

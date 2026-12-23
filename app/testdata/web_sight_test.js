@@ -436,6 +436,10 @@ check(railRows([{ role: "user", attached: [pic("a.png", 1, "a"), pic("b.png")] }
     did("organize_files", { changes: [] }), did("paint_box", {})] }] }]);
   const html = doms["#rail-files"]._html, all = [...html.matchAll(/<bdi>([^<]*)<\/bdi><\/span><span class="how">([^<]*)<\/span>/g)].map((m) => `${m[1]}: ${m[2]}`).sort();
   check(JSON.stringify(all) === JSON.stringify(["a.mp4: made", "https://example.com/x.zip: downloaded", "runs/script-1.py: ran", "~/Downloads/lease.pdf: read", "“deed” in ~: searched"]), `what its calls left: ${JSON.stringify(all)}`);
+  // An edit that missed says so (it said nothing), and takes nothing from the ones that worked.
+  const how = (...errs) => { railRows([{ role: "assistant", rounds: [{ calls: errs.map((error) => did("edit_file", { path: "a.js" }, { error })) }] }]); return (doms["#rail-files"]._html.match(/<bdi>a\.js<\/bdi><\/span><span class="how">([^<]*)</) || [])[1]; };
+  for (const [errs, want] of [[[true], "couldn't change"], [[false, true], "changed"], [[false, true, false], "changed 2×"], [[true, false], "changed"]])
+    check(how(...errs).replace("&#39;", "'") === want, `edits ${errs.map((e) => (e ? "missed" : "worked"))}: ${how(...errs)}`);
 }
 railList = [];
 

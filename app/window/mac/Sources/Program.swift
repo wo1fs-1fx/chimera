@@ -60,6 +60,8 @@ final class Program {
 
     private var process: Process?
     private var input: FileHandle?
+    /// Where words go down the line, one after the other: the window doesn't wait for a program that doesn't read them.
+    private let line = DispatchQueue(label: "chimera.line", qos: .userInitiated)
     private var turn = 0  // which start a late word belongs to
     private var restarts = Restarts()
     private var quitting: String?
@@ -129,7 +131,7 @@ final class Program {
     /// Tells the program something: quit, replace, leave, shown, hidden, picked, updating, did.
     func tell(_ words: String) {
         guard let input, isRunning else { return }
-        try? input.write(contentsOf: Data((words + "\n").utf8))
+        line.async { try? input.write(contentsOf: Data((words + "\n").utf8)) }
     }
 
     /// Asks it to quit. It says so, stops what it runs (an engine can take 20 seconds) and ends.
@@ -175,7 +177,7 @@ final class Program {
     private func ended(turn mine: Int, clean: Bool, how: String) {
         guard mine == turn else { return }
         process = nil
-        try? input?.close()
+        if let input { line.async { try? input.close() } }
         input = nil
         let why = quitting ?? (clean ? "over" : nil)
         Log.note("Chimera's program ended (\(how)\(why.map { ", \($0)" } ?? ", by itself"))")

@@ -48,8 +48,8 @@ type cmdFence struct {
 	fakes  []string // a Mac's programs that only offer to install Apple's developer tools (standIns)
 }
 
-// canFence says whether commands can be fenced here.
-func canFence() bool {
+// canFence says whether commands can be fenced here (tests try a computer without a fence too).
+var canFence = func() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		_, err := exec.LookPath("sandbox-exec")
@@ -367,7 +367,11 @@ func toolPlaces(home string) (out []string) {
 		".rbenv", ".rvm", ".gem/ruby", ".rubies", ".sdkman/candidates", ".m2/repository", ".gradle/wrapper", ".gradle/caches", ".jenv", ".dotnet", ".nuget/packages",
 		".composer/vendor", ".ghcup", ".cabal", ".stack", ".opam", ".elan", ".juliaup", ".julia", ".zvm", ".zig", "flutter", ".pub-cache", ".swiftpm", ".swiftly", ".nix-profile", ".pixi/bin", ".pixi/envs",
 	}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "windows": // of AppData, which is closed, what holds programs and no sign-in
+		list = append(list, "AppData/Local/Programs", "AppData/Local/Microsoft/WindowsApps", "AppData/Local/Microsoft/WinGet", "AppData/Local/Python", "AppData/Roaming/Python", "AppData/Roaming/npm", "AppData/Roaming/nvm",
+			"AppData/Local/pnpm", "AppData/Local/Yarn", "AppData/Local/fnm", "AppData/Roaming/fnm", "AppData/Local/fnm_multishells", "AppData/Local/Volta", "AppData/Local/Android/Sdk", "AppData/Roaming/uv/python", "AppData/Roaming/uv/tools")
+	case "darwin":
 		list = append(list, "Library/Python", "Library/pnpm", "Library/Caches/Homebrew", "Library/Caches/go-build", "Library/Caches/pip", "Library/Caches/deno", "Library/Caches/Yarn", "Library/Caches/pnpm", "Library/Caches/ms-playwright",
 			"Library/Application Support/fnm", "Library/Developer/Toolchains", "Library/Developer/CommandLineTools", "Library/Android/sdk", "Library/Java", "Library/Frameworks", "Library/Fonts")
 	}

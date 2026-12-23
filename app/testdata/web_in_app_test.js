@@ -38,14 +38,20 @@ for (const [there, elsewhere] of [["window", "tab"], ["Started from your phone, 
 same(/Open in a tab|before this page was reloaded">/.test(app), false, "none left that's said everywhere");
 same((app.match(/\bchimeraApp\b/g) || []).length, 1, "asked for in one place");
 
-// Quit in Settings takes Chimera's own window with it, so it asks about what you'd lose; a browser's window stays.
+// Quit in Settings takes Chimera's own window with it, so it asks about what you'd lose; a browser's window stays. Both ask
+// before something of yours is cut off, and what would do harm halfway isn't.
 const quit = /\$\("#btn-quit"\)\.addEventListener\("click", (async \(\) => \{[\s\S]*?\n\})\);/.exec(app)[1];
 (async () => {
-  for (const [inApp, lost, yes, want] of [[null, "code you changed by hand", false, [[], 1]], [{}, "", false, [[], 1]],
+  const reply = { what: "a reply is being written in “Trees”" }, drive = { what: "a drive job is running: Making a stripe", never: true }, theirs = { what: "it's working for Mini", others: true };
+  for (const [inApp, lost, yes, want, items = []] of [[null, "code you changed by hand", false, [[], 1]], [{}, "", false, [[], 1]],
+    [null, "", false, [["Quit Chimera? It's in the middle of something: a reply is being written in “Trees”."], 0], [reply, theirs]], [{}, "", false, [[], 1], [theirs]],
+    [{}, "a model", true, [["Quit Chimera? You'd lose a model. It's in the middle of something: a reply is being written in “Trees”."], 1], [reply]],
+    [{}, "", true, [["! Chimera can't quit right now: a drive job is running: Making a stripe."], 0], [reply, drive]],
     [{}, "code you changed by hand", false, [["Quit Chimera? You'd lose code you changed by hand."], 0]], [{}, "code you changed by hand", true, [["Quit Chimera? You'd lose code you changed by hand."], 1]]]) {
     const asked = [];
     let quits = 0;
-    await new Function("S", "inApp", "chimeraUnsaved", "confirm", "api", `return (${quit})();`)({ lending: { running: [] } }, inApp, () => lost, (q) => { asked.push(q); return yes; }, async () => { quits++; });
+    await new Function("S", "inApp", "chimeraUnsaved", "confirm", "api", "toast", `return (${quit})();`)({ lending: { running: [] } }, inApp, () => lost, (q) => { asked.push(q); return yes; },
+      async (how) => (how === "GET" ? { items } : void quits++), (words) => asked.push("! " + words));
     same([asked, quits], want, `Quit ${inApp ? "in its own window" : "in a browser"} with ${lost || "nothing"} to lose, answered ${yes}`);
   }
   console.log(`${checks - fails} of ${checks} checks passed`);

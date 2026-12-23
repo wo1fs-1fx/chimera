@@ -29,8 +29,21 @@ const any = () => new Proxy(function () {}, {
 const LoopOnce = 2200;
 const HZ = 360; // FX4's screen
 
-// One page in its frame, as the chat loads it.
-function page() {
+// Vectors as three.js has them, for the pages that are asked how they stand to a model of some size.
+class Vector3 {
+  constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
+  set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+  clone() { return new Vector3(this.x, this.y, this.z); }
+  copy(v) { return this.set(v.x, v.y, v.z); }
+  add(v) { return this.set(this.x + v.x, this.y + v.y, this.z + v.z); }
+  multiplyScalar(k) { return this.set(this.x * k, this.y * k, this.z * k); }
+  dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
+  cross(v) { return this.set(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x); }
+  normalize() { return this.multiplyScalar(1 / Math.sqrt(this.dot(this))); }
+}
+
+// One page in its frame, as the chat loads it; size: its model's, [width, height, depth] in metres, on the ground.
+function page(size) {
   const p = { said: [], renders: 0, renderers: 0, parses: 0, sizes: [], frames: [], now: 0, mixer: null, controls: null };
   const listeners = {};
   const on = (where, type, fn) => { (where[type] = where[type] || []).push(fn); };
@@ -39,7 +52,9 @@ function page() {
   const raf = (fn) => { p.frames.push(fn); return p.frames.length; };
   const canvas = { listeners: {}, addEventListener(type, fn) { on(this.listeners, type, fn); } };
   const camera = { fov: 30, aspect: 1, moved: false, updateProjectionMatrix() {},
-    position: { copy() { camera.moved = true; return this; }, add() { return this; } } };
+    position: size ? new Vector3() : { copy() { camera.moved = true; return this; }, add() { return this; } } };
+  const sized = size ? { Vector3, MathUtils: { degToRad: (d) => d * Math.PI / 180 },
+    Box3: class { setFromObject() { return this; } getSize(v) { return v.set(...size); } getCenter(v) { return v.set(0, size[1] / 2, 0); } get min() { return new Vector3(-size[0] / 2, 0, -size[2] / 2); } } } : {};
   class WebGLRenderer {
     constructor() { p.renderers++; this.domElement = canvas; this.shadowMap = {}; }
     setPixelRatio() {}
@@ -95,7 +110,7 @@ function page() {
     getDelta() { const d = this.last === null ? 0 : p.now - this.last; this.last = p.now; return d; }
   }
   class GLTFLoader { parse(data, _, onLoad, onError) { p.parses++; p.onLoad = onLoad; p.onError = onError; } }
-  const THREE = new Proxy({ WebGLRenderer, PerspectiveCamera: function () { return camera; }, AnimationMixer, Clock, LoopOnce }, { get: (t, k) => (k in t ? t[k] : any()) });
+  const THREE = new Proxy({ ...sized, WebGLRenderer, PerspectiveCamera: function () { return camera; }, AnimationMixer, Clock, LoopOnce }, { get: (t, k) => (k in t ? t[k] : any()) });
   const bar = { children: [], appendChild(b) { this.children.push(b); } };
   const document = {
     body: { appendChild() {} },
@@ -122,6 +137,7 @@ function page() {
     p.onLoad({ scene: { traverse: (fn) => meshes.forEach(fn) }, animations: clips });
   };
   p.bar = bar;
+  p.camera = camera;
   p.button = (name) => bar.children.find((b) => b.textContent === name);
   return p;
 }
@@ -247,6 +263,33 @@ p = page();
 p.model(); p.tick(); p.load(); p.tick();
 see(false); see(true);
 eq(p.tick(HZ), 1, "a still model is drawn once as it's seen again, and left alone");
+
+// ---------- the whole model shows: no corner of it outside the frame ----------
+// (A crate, a table, a floor tile or a room was cut off at the left and at its foot.)
+const outside = (cam, [w, h, d]) => { // how far past the frame's edge its furthest corner is, 1 being the edge
+  const to = new Vector3(0, h / 2, 0).add(cam.position.clone().multiplyScalar(-1)).normalize();
+  const right = to.clone().cross(new Vector3(0, 1, 0)).normalize(), up = right.clone().cross(to), high = Math.tan(cam.fov * Math.PI / 360);
+  let most = 0;
+  for (const x of [-w / 2, w / 2]) for (const y of [0, h]) for (const z of [-d / 2, d / 2]) {
+    const c = new Vector3(x, y, z).add(cam.position.clone().multiplyScalar(-1)), deep = c.dot(to) * high;
+    most = Math.max(most, deep > 0 ? Math.max(Math.abs(c.dot(right)) / cam.aspect, Math.abs(c.dot(up))) / deep : Infinity);
+  }
+  return most;
+};
+for (const [what, size] of [["a crate", [1, 1, 1]], ["a floor tile", [2, 0.1, 2]], ["a table", [1.6, 0.75, 0.9]], ["a room", [5, 2.6, 4]], ["a plank", [6, 0.25, 1.2]], ["a beam pointing at you", [0.6, 0.3, 7]], ["a pole", [0.3, 4, 0.3]], ["a pin", [0.01, 0.03, 0.01]]])
+  for (const [w, h] of [[560, 480], [380, 480], [1400, 800]]) { // in a chat, on a phone, full screen
+    p = page(size);
+    p.model();
+    p.resize(w, h);
+    p.load();
+    const far = outside(p.camera, size);
+    check(far <= 1 && far > 0.3, `${what} shows whole and close in a frame of ${w} x ${h}: its furthest corner is at ${far.toFixed(2)} of the way to the edge`);
+  }
+p = page([1.6, 1.87, 0.5]);
+p.model();
+p.load([{ name: "Walk", duration: 1 }]);
+const off = p.camera.position.clone().add(new Vector3(0, -1.87 / 2, 0));
+check(Math.abs(Math.sqrt(off.dot(off)) - 1.87 / (2 * Math.tan(Math.PI / 12)) * 1.45) < 1e-9, "a character stands as far off as it did, with room to move");
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 if (fails) process.exit(1);

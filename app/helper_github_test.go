@@ -324,6 +324,9 @@ func TestWhyHydraDidntCome(t *testing.T) {
 		if g := fails(t, a); g.Error != "What came isn't Hydra 1.0 as it was published, so it was thrown away. Try again." || g.Done != 2<<20 {
 			t.Errorf("%+v", g) // its first file was right, and stays
 		}
+		if first, again := a.helperGetView().Try, fails(t, a); again.Try != first+1 || again.Error == "" {
+			t.Errorf("a second try that fails the same way: %d, then %+v", first, again)
+		}
 		gh.parts["model.part-ab"] = good
 		gh.set(func() { gh.asked = nil })
 		if e := hydraPress(t, a, "get"); e != "" {

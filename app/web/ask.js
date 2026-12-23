@@ -14,6 +14,12 @@ function asksChanged() {
   if (LIVE_ASK.list.held()) liveMark("list"); else renderSessions(); // not under a title being typed, say
 }
 
+// runnerLine is the status line of a reply being written. What its tool is about to do hasn't begun while it asks you.
+const runnerLine = (m) => (m._ask ? "Waiting for your answer…" : m._runner || "Sending…");
+
+// A box of words that's cut says so (fillAsk): what you're asked about may go on below its edge.
+const askMore = `<div class="ask-why" hidden>It goes on: scroll it to see the rest.</div>`;
+
 // askCovers is what the yeses for longer than once cover, by their buttons, to read without resting a mouse on them.
 function askCovers(a, onPhone) {
   const chat = a.chat && ["“Allow in this chat”", a.chat], always = a.always && !onPhone && ["“Always allow”", a.always];
@@ -21,12 +27,6 @@ function askCovers(a, onPhone) {
     : [chat, always].filter(Boolean).map(([button, what]) => `${button} covers ${what}.`);
   return words.length ? `<div class="ask-covers">${esc(words.join(" "))}</div>` : "";
 }
-
-// runnerLine is the status line of a reply being written. What its tool is about to do hasn't begun while it asks you.
-const runnerLine = (m) => (m._ask ? "Waiting for your answer…" : m._runner || "Sending…");
-
-// A box of words that's cut says so (fillAsk): what you're asked about may go on below its edge.
-const askMore = `<div class="ask-why" hidden>It goes on: scroll it to see the rest.</div>`;
 
 function askHTML(a, onPhone) {
   const lines = (a.lines || []).map((l) => `<li>${esc(l)}</li>`).join("");
@@ -68,6 +68,7 @@ function fillAsk(el, m) {
     const said = b.dataset.ask;
     try {
       await api("POST", `/api/chat/${gen}/answer`, { ask: id, yes: said !== "no", for: said === "chat" || said === "always" ? said : "", ticks });
+      if (said === "chat" && chat.current) setTimeout(loadSessFields, 300, chat.current); // Session lists it, with Take back
     } catch (err) {
       toast(err.message, true);
       if (box._id === id) for (const x of buttons) x.disabled = false;

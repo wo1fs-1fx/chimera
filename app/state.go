@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -207,7 +208,7 @@ func (a *App) buildState() UIState {
 	}
 	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{}, a.webOn())) + 64
 	s.Ollama.Models, s.Ollama.Known = a.annotate(s.Ollama.Models), a.annotate(s.Ollama.Known)
-	s.OllamaTools = a.ollamaToolsView(s.Ollama.Models)
+	s.OllamaTools = a.ollamaToolsView(slices.Concat(s.Ollama.Models, s.Ollama.Known)) // those of an Ollama still coming up, too
 	_, noTurn := a.turntableBlender()
 	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))
 	s.Assets = AssetsView{Picture: picture, Mesh: mesh && noTurn == "", Character: character, Computers: computers, Shelf: len(a.shelf.List())}
@@ -290,7 +291,7 @@ func (a *App) helpItems(demand []DemandView, models []ModelInfo, catalogItems []
 		// A model already here that would do?
 		var have *ModelInfo
 		for i, m := range models {
-			if !m.ForChat() || m.Fits == "too_big" {
+			if !m.ForChat() || d.Model == "" && !autoPick(m) || m.Fits == "too_big" {
 				continue
 			}
 			if d.Model != "" && normModel(m.Name) != normModel(d.Model) {

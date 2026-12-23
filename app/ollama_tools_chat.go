@@ -37,9 +37,10 @@ func (gen *generation) toolEngine() string {
 }
 
 // toolsModel is the model here that a chat with tools on uses for a request: the one it names, when it runs here and
-// can have tools, or with Best available the best one that can.
+// can have tools, or with Best available the best one that can. While Chimera's own Ollama is still coming up, that
+// goes by the models it had when it was last seen, and the reply waits for it (RunWith).
 func (a *App) toolsModel(req chatReq) (ModelInfo, bool) {
-	if a.ollama == nil || !a.ollama.Running() {
+	if a.ollama == nil || len(a.ollama.Offered()) == 0 {
 		return ModelInfo{}, false
 	}
 	// Right after launch the hardware check may not be done, and until it is every model looks too big.
@@ -57,7 +58,7 @@ func (a *App) toolsModel(req chatReq) (ModelInfo, bool) {
 		return ModelInfo{}, false
 	}
 	sees := slices.ContainsFunc(req.Attachments, func(at chatAttachment) bool { return pictureFile(at.Path) })
-	return bestForTools(a.annotate(a.ollama.State().Models), sees)
+	return bestForTools(a.annotate(a.ollama.Offered()), sees)
 }
 
 // bestForTools is the best of Ollama's models here that can have tools, one that sees pictures if sees and there is one.

@@ -136,8 +136,8 @@ func (j *remoteJob) tell(why string, took time.Duration) {
 // talk is what a job's line says of its requests that gave no answer, in the order they came, and of
 // the thinking it answers from: "" for a job that went straight through.
 func (j *remoteJob) talk() string {
-	if len(j.tale) == 0 {
-		return ""
+	if len(j.tale) == 0 || len(j.tale) == 1 && j.state == "failed" && strings.HasPrefix(j.tale[0], j.why) {
+		return "" // the one thing that came of it is why it wasn't done, which its line has said
 	}
 	s := "; on the way, " + strings.Join(j.tale, ", then ")
 	if j.thoughts != "" {

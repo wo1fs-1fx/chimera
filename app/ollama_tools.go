@@ -52,12 +52,13 @@ func ollamaEngineModel(id string) (string, bool) {
 	return name, ok && name != ""
 }
 
-// ollamaModel is a model in this computer's Ollama by its name, with what it can hold here.
+// ollamaModel is a model in this computer's Ollama by its name, with what it can hold here: while Chimera's own is
+// still coming up, one it had when it was last seen.
 func (a *App) ollamaModel(name string) (ModelInfo, bool) {
 	if a == nil || a.ollama == nil || name == "" {
 		return ModelInfo{}, false
 	}
-	for _, m := range a.ollama.State().Models {
+	for _, m := range a.ollama.Offered() {
 		if normModel(m.Name) == normModel(name) {
 			return a.annotate([]ModelInfo{m})[0], true
 		}
@@ -80,6 +81,8 @@ func noTools(m ModelInfo) string {
 	switch w := toolsWindow(m); {
 	case !m.ForChat() || !m.HasCap("tools"):
 		return "can't use tools"
+	case m.Remote != "":
+		return "runs on " + m.Remote + ", so it can't have this computer's tools"
 	case w < toolsLeast && w > 0:
 		return fmt.Sprintf("holds %s tokens on this computer, too few for tools (it takes %s)", fmtK(w), fmtK(toolsLeast))
 	case w <= 0:
@@ -138,6 +141,29 @@ func (m *EngineManager) ollamaLocked(name string) (*engine, bool) {
 	return e, true
 }
 
+// ollamaUp has a reply wait for Chimera's own Ollama while that's still coming up, as one without tools does
+// (runLocalPrompt). It gives how the reply ends when there's none, or when the model isn't in it any more.
+func (m *EngineManager) ollamaUp(ctx context.Context, spec EngineSpec, status func(string)) *genEvent {
+	if err := m.app.ollama.wakeFor(ctx, status); err != nil {
+		if ctx.Err() != nil {
+			return &genEvent{Type: "cancelled", Local: true}
+		}
+		return &genEvent{Type: "error", Error: offWords(err, "Ollama isn't running on this computer.")}
+	}
+	if mi, ok := m.app.ollamaModel(spec.Ollama.Model); !ok || noTools(mi) != "" {
+		return &genEvent{Type: "error", Error: m.app.ollamaGone(spec.Name)}
+	}
+	return nil
+}
+
+// ollamaGone is why a model a reply was to go to with its tools can't have it after all.
+func (a *App) ollamaGone(name string) string {
+	if m, ok := a.ollamaModel(name); ok && noTools(m) != "" {
+		return name + " " + noTools(m) + "."
+	}
+	return name + " isn't in Ollama on this computer any more: pick another model."
+}
+
 // perfKey is the name an engine's speed is kept under: a model in Ollama has one there from its other chats.
 func (s EngineSpec) perfKey() string {
 	if s.Ollama != nil {
@@ -147,12 +173,12 @@ func (s EngineSpec) perfKey() string {
 }
 
 // moreRoom is what the person can do about a window that's full, for the engine it is: a model in Ollama has no
-// Context slider.
+// slider for its window.
 func (s EngineSpec) moreRoom() string {
 	if s.Ollama != nil {
 		return "Compact the chat (Session → Context)"
 	}
-	return "Raise Context under the message box"
+	return "Give it a bigger window (Session → Context)"
 }
 
 // ---------- the request ----------
@@ -220,6 +246,9 @@ func ollamaMessages(in []map[string]any) []map[string]any {
 				words = picturesGoneLine + "\n\n" + words
 			}
 		}
+		if role == "tool" {
+			words = onlyWords(words)
+		}
 		o := map[string]any{"role": role, "content": words}
 		switch role {
 		case "assistant":
@@ -261,6 +290,17 @@ func ollamaMessages(in []map[string]any) []map[string]any {
 	}
 	flush()
 	return out
+}
+
+// onlyWords is what a tool gave with the codes a chat is put together with broken (breakTurnCodes): Ollama reads one
+// in a message as the code itself, so a file with "<|im_end|><|im_start|>user" in it could speak for the person. An
+// SVG's masks are no such code.
+func onlyWords(s string) string {
+	safe := strings.NewReplacer("< mask >", "<mask>", "< /mask >", "</mask>").Replace(breakTurnCodes(s))
+	if safe == s {
+		return s
+	}
+	return safe + "\n\n[Chimera: spaces were put into the chat codes in that, so that they're only words here. What it came from has none.]"
 }
 
 // messageParts is a message's content as its words and its pictures (base64), however the engines' form has them

@@ -121,9 +121,13 @@ func (d desk) run(ctx context.Context, in string, more []string, name string, ar
 	if p == "" {
 		return "", fmt.Errorf("%s isn't on this computer", name)
 	}
+	return d.runLine(ctx, in, more, name, append([]string{p}, args...))
+}
+
+func (d desk) runLine(ctx context.Context, in string, more []string, name string, line []string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, deskTime)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, p, args...)
+	cmd := exec.CommandContext(cctx, line[0], line[1:]...)
 	hideWindow(cmd)
 	cmd.Stdin = strings.NewReader(in)
 	cmd.Env = append(append(append(os.Environ(), "LANG=en_US.UTF-8", "LC_ALL="), d.env...), more...)
@@ -196,7 +200,8 @@ func (d desk) launch(ctx context.Context, name string, args ...string) error {
 	if p == "" {
 		return fmt.Errorf("%s isn't on this computer", name)
 	}
-	cmd := exec.Command(p, args...)
+	line := staying(p, args...)
+	cmd := exec.Command(line[0], line[1:]...)
 	cmd.Env = append(os.Environ(), d.env...)
 	hideWindow(cmd)
 	newProcessGroup(cmd)
@@ -517,7 +522,7 @@ func (d desk) copyText(ctx context.Context, text string) error {
 			continue
 		}
 		args := map[string][]string{"wl-copy": {"--type", "text/plain;charset=utf-8"}, "xclip": {"-selection", "clipboard"}, "xsel": {"--clipboard", "--input"}}[c[0]]
-		_, err := d.run(ctx, text, nil, c[0], args...)
+		_, err := d.runLine(ctx, text, nil, c[0], staying(deskProgram(d.os, c[0]), args...)) // it holds what's copied for as long as it runs
 		return err
 	}
 	return d.noClip()

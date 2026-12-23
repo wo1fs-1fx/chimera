@@ -5,15 +5,28 @@ What it's told to do is in standin.json beside it:
   "starts"  a file it adds a line to at each start (its pid and port)
   "refuse"  {"times": n, "words": w}: the first n starts print w and end
   "slow"    seconds before it answers
+  "strict"  it refuses a workflow that ComfyUI 0.47.2 would refuse, by the table of its nodes beside it
+            (comfyui-nodes-0.47.2.json), and one with a node or an input that isn't in there (STANDIN_STRICT=1 does the same)
+  "gives"   a file: the picture SaveImage gives back, when it's there
+  "with"    a Python file beside it that makes them up: picture(workflow, folder of inputs, words) a PNG and
+            sound(workflow, folder of inputs) a WAV (None: the usual one)
+  "takes"   {"words": w, "seconds": n}: a job with these words in its workflow takes so long, unless it's stopped
+  "memory"  {"mac", "model", "keeps", "back"}: GB there are for it, that a job takes, that it never gives back after one,
+            and the seconds it takes to give back the rest once it's asked (/free). GET /memory says what it holds, and what's free
+A song is a made-up tune in the tempo and of the length it was asked for: a silent one when its style says "silent", or
+"silent once" and its seed is even.
 A job's workflow is ComfyUI's; a node of class TestJob says how it goes: {"seconds", "stuck" (it ignores a stop),
 "fail" (words), "die" (words, and all of it ends)}. What it was asked and what it was started with is at GET /seen.
 """
 import argparse
+import array
 import base64
 import hashlib
 import json
 import math
 import os
+import random
+import re
 import struct
 import sys
 import threading
@@ -33,11 +46,12 @@ except OSError:
 ap = argparse.ArgumentParser(allow_abbrev=False)
 ap.add_argument("--listen", required=True)
 ap.add_argument("--port", type=int, required=True)
-for flag in ("disable-auto-launch", "offline", "disable-metadata", "disable-product-tips", "disable-all-custom-nodes"):
+for flag in ("disable-auto-launch", "offline", "disable-metadata", "disable-product-tips", "disable-all-custom-nodes", "cpu", "cpu-vae"):
     ap.add_argument("--" + flag, action="store_true")
 for flag in ("front-end-root", "models-directory", "input-directory", "output-directory", "temp-directory", "user-directory"):
     ap.add_argument("--" + flag, required=True)
 ap.add_argument("--whitelist-custom-nodes", nargs="+", default=[])
+ap.add_argument("--extra-model-paths-config", nargs="+", action="append", default=[])
 args = ap.parse_args()
 
 starts = 0
@@ -56,6 +70,98 @@ time.sleep(TOLD.get("slow", 0))
 LOADERS = {"UNETLoader": ("unet_name", "diffusion_models"), "CLIPLoader": ("clip_name", "text_encoders"), "VAELoader": ("vae_name", "vae"),
            "CLIPVisionLoader": ("clip_name", "clip_vision"), "LoadBackgroundRemovalModel": ("bg_removal_name", "background_removal"),
            "LoadMoGeModel": ("model_name", "geometry_estimation")}
+
+WITH, READ = {}, {"words": ""}
+if TOLD.get("with"):
+    with open(os.path.join(HERE, TOLD["with"]), encoding="utf-8") as f:
+        exec(compile(f.read(), TOLD["with"], "exec"), WITH)
+
+TABLE = {}
+if TOLD.get("strict") or os.environ.get("STANDIN_STRICT"):
+    with open(os.path.join(HERE, "comfyui-nodes-0.47.2.json"), encoding="utf-8") as f:
+        TABLE = {k: v for k, v in json.load(f).items() if k[0] != "_"}
+
+
+def files_in(folder):
+    """What one of ComfyUI's lists of files holds: a folder of its models (and the ones its paths file adds), or its input."""
+    dirs = [args.input_directory] if folder == "input" else [os.path.join(args.models_directory, folder)]
+    for path in sum(args.extra_model_paths_config, []):
+        with open(path, encoding="utf-8") as f:
+            for name, to in re.findall(r"^  (\w+): (.+)$", f.read(), re.M):
+                if name == folder:
+                    dirs.append(os.path.join(os.path.dirname(path), to))
+    return [os.path.relpath(os.path.join(d, f), top) for top in dirs for d, _, fs in os.walk(top) for f in fs]
+
+
+def wrong_with(wf):
+    """What ComfyUI's own look at a workflow refuses (validate_prompt and validate_inputs in its execution.py), and an
+    input it doesn't know, which it would drop without a word."""
+    out = []
+
+    def bad(node, kind, more=""):
+        out.append({"node": node, "type": kind, "details": more})
+    if not any(TABLE.get(d.get("class_type"), {}).get("saves") for d in wf.values()):
+        bad("", "prompt_no_outputs")
+    for node, d in wf.items():
+        spec = TABLE.get(d.get("class_type"))
+        if spec is None:
+            bad(node, "missing_node_type", str(d.get("class_type")))
+            continue
+        given = d.get("inputs", {})
+        for name in given:
+            if name not in spec["inputs"]:
+                bad(node, "no such input", name)
+        for name, i in spec["inputs"].items():
+            if name not in given:
+                if not i.get("optional"):
+                    bad(node, "required_input_missing", name)
+                continue
+            v = given[name]
+            if isinstance(v, list):
+                at = wf.get(v[0]) if len(v) == 2 else None
+                outs = TABLE.get((at or {}).get("class_type"), {}).get("outputs", [])
+                if at is None or not isinstance(v[1], int) or v[1] >= len(outs):
+                    bad(node, "bad_linked_input", name)
+                elif outs[v[1]] != i["type"]:
+                    bad(node, "return_type_mismatch", "%s: %s, not %s" % (name, outs[v[1]], i["type"]))
+                continue
+            try:
+                v = {"INT": int, "FLOAT": float, "STRING": str, "BOOLEAN": bool, "COMBO": lambda x: x}[i["type"]](v)
+            except (KeyError, TypeError, ValueError):
+                bad(node, "invalid_input_type", name)
+                continue
+            if "min" in i and v < i["min"]:
+                bad(node, "value_smaller_than_min", "%s %s" % (name, v))
+            if "max" in i and v > i["max"]:
+                bad(node, "value_bigger_than_max", "%s %s" % (name, v))
+            if i["type"] == "COMBO" and v not in (i["options"] if "options" in i else files_in(i["files"])):
+                bad(node, "value_not_in_list", "%s: %s" % (name, v))
+    return out
+
+
+def wav(seconds, bpm, seed, silent):
+    """A made-up tune as a WAV: a chord and a click on every beat, 48,000 samples a second, two channels."""
+    n, r = int(48000 * 60 / bpm), random.Random(seed)
+    root = 110 * 2 ** r.random()
+    beat = array.array("h")
+    for i in range(n):
+        v = sum(math.sin(2 * math.pi * root * f * i / 48000) for f in (1, 1.5, 2.52)) * 0.05 * min(1, (n - i) / 2000) + (r.uniform(-1, 1) * 0.3 * math.exp(-i / 500) if i < 4000 else 0)
+        v = 0 if silent else int(max(-1, min(1, v)) * 32767)
+        beat.append(v)
+        beat.append(v)
+    pcm = (beat.tobytes() * (int(seconds * 48000 / n) + 2))[:int(round(seconds * 48000)) * 4]
+    return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 192000, 4, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm
+
+
+MEMORY = dict({"mac": 64, "model": 0, "keeps": 0, "back": 0}, **TOLD.get("memory", {}))
+HOLDS = {"gb": 0.5 if "memory" in TOLD else 0, "until": 0}  # (as it starts: PyTorch)
+
+
+def holds():
+    if HOLDS["until"] and time.time() >= HOLDS["until"]:
+        HOLDS.update(gb=MEMORY["keeps"], until=0)
+    return HOLDS["gb"]
+
 
 LOCK = threading.Condition()
 WAITING, RUNNING, HISTORY, STOP, SEEN = [], [], {}, set(), []
@@ -125,9 +231,18 @@ def tell(client, kind, data):
             pass
 
 
+def whole(path):
+    """Whether a picture isn't cut off (a PNG has its end; of another kind it only isn't empty)."""
+    with open(path, "rb") as f:
+        b = f.read()
+    return b.endswith(b"IEND\xaeB`\x82") if b.startswith(b"\x89PNG") else len(b) > 0
+
+
 def work(number, pid, wf, extra):
     """Goes through a job's nodes. What it can't do is an error, as in ComfyUI."""
     out = {}
+    if "takes" in TOLD and TOLD["takes"]["words"] in json.dumps(wf):
+        wf = dict({"takes": {"class_type": "TestJob", "inputs": {"seconds": TOLD["takes"]["seconds"]}}}, **wf)
     for node, d in wf.items():
         kind, inputs = d["class_type"], d.get("inputs", {})
         tell(extra.get("client_id"), "executing", {"node": node, "prompt_id": pid})
@@ -146,17 +261,43 @@ def work(number, pid, wf, extra):
             p = os.path.join(args.input_directory, inputs["image"])
             if not os.path.isfile(p):
                 return out, ["execution_error", {"node_type": kind, "exception_message": "Invalid image file: " + inputs["image"]}]
+            if not whole(p):
+                return out, ["execution_error", {"node_type": kind, "exception_message": "cannot identify image file '%s'" % p}]
         elif kind.endswith("KSampler") or kind == "KSampler":
             for i in range(1, 4):
                 tell(extra.get("client_id"), "progress", {"node": node, "value": i, "max": 3, "prompt_id": pid})
         elif kind == "SaveGLB":
             out[node] = {"3d": [save(inputs["filename_prefix"], ".glb", box("texture" in wf))]}
+        elif kind == "SaveConditioning":
+            text = wf[wf[inputs["conditioning"][0]]["inputs"]["clip"][0]]["class_type"] + ": " + wf[inputs["conditioning"][0]]["inputs"]["text"]
+            save(inputs["filename_prefix"], ".safetensors", text.encode())
+        elif kind == "ConditioningLoader":
+            for d in sum(args.extra_model_paths_config, []):
+                with open(os.path.join(os.path.dirname(d), "output", "words", inputs["conditioning_name"]), encoding="utf-8") as f, LOCK:
+                    READ["words"] = f.read()
+                    SEEN.append(["words", READ["words"]])
+        elif kind == "SaveAudio":
+            get = lambda c: next(d["inputs"] for d in wf.values() if d["class_type"] == c)
+            t = get("TextEncodeAceStepAudio1.5")
+            silent = "silent" in t["tags"] and ("silent once" not in t["tags"] or t["seed"] % 2 == 0)
+            made = WITH["sound"](wf, args.input_directory) if "sound" in WITH else None
+            out[node] = {"audio": [save(inputs["filename_prefix"], ".flac", made or wav(get("EmptyAceStep1.5LatentAudio")["seconds"], t["bpm"], t["seed"], silent))]}
+        elif kind == "SaveImage" and "picture" in WITH:
+            out[node] = {"images": [save(inputs["filename_prefix"], ".png", WITH["picture"](wf, args.input_directory, READ["words"]))]}
+        elif kind == "SaveImage" and TOLD.get("gives") and os.path.isfile(TOLD["gives"]):
+            with open(TOLD["gives"], "rb") as f:
+                out[node] = {"images": [save(inputs["filename_prefix"], ".png", f.read())]}
+        elif kind == "Save3DAdvanced":
+            out[node] = {"3d": [save(inputs["filename_prefix"], ".glb", box(True))]}
+        elif kind == "PreviewAny":
+            out[node] = {"text": ["48.5"]}
         elif kind == "SaveImage":
             if "colours" in node or "normals" in node:  # the preview's four views
                 tone = (128, 128, 255) if "normals" in node else (180, 120, 60)
                 pics = [png(64, 64, lambda x, y: tone if 16 < x < 48 and 8 < y < 60 else (0, 0, 0)) for _ in range(4)]
-            else:  # a mask: a disc in the middle
-                pics = [png(96, 96, lambda x, y: (255,) * 3 if math.hypot(x - 48, y - 48) < 30 else (0,) * 3)]
+            else:  # a mask: a disc in the middle (of a workflow whose nodes have numbers for names a picture, each its own)
+                tone = tuple(hashlib.sha1(json.dumps(wf).encode()).digest()[:3]) if node.isdigit() else (255,) * 3
+                pics = [png(96, 96, lambda x, y: tone if math.hypot(x - 48, y - 48) < 30 else (0,) * 3)]
             out[node] = {"images": [save(inputs["filename_prefix"], ".png", p) for p in pics]}
     return out, None
 
@@ -169,6 +310,7 @@ def worker():
                 LOCK.wait()
             job = WAITING.pop(0)
             RUNNING.append(job)
+            HOLDS.update(gb=MEMORY["model"], until=0)
         out, error = work(*job)
         pid = job[1]
         with LOCK:
@@ -234,6 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join({"output": args.output_directory, "input": args.input_directory}[q.get("type", "output")], q.get("subfolder", ""), q["filename"])
             with open(p, "rb") as f:
                 self.send(f.read(), kind="application/octet-stream")
+        elif u.path == "/memory":
+            with LOCK:
+                self.send({"holds": holds(), "free": MEMORY["mac"] - holds()})
         elif u.path == "/seen":
             with LOCK:
                 self.send({"asked": SEEN, "argv": sys.argv, "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(),
@@ -255,6 +400,11 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(raw or b"{}")
         with LOCK:
             SEEN.append([self.path, body])
+        if self.path == "/prompt" and TABLE:
+            wrong = wrong_with(body["prompt"])
+            if wrong:
+                self.send({"error": {"type": wrong[0]["type"], "message": "Prompt outputs failed validation"}, "node_errors": wrong}, 400)
+                return
         if self.path == "/prompt":
             pid = str(uuid.uuid4())
             with LOCK:
@@ -270,6 +420,9 @@ class Handler(BaseHTTPRequestHandler):
                 STOP.add(body.get("prompt_id"))
             self.send(b"")
         elif self.path == "/free":
+            with LOCK:
+                if holds() > MEMORY["keeps"] and not HOLDS["until"]:
+                    HOLDS["until"] = time.time() + MEMORY["back"]
             self.send(b"")
         else:
             self.send({}, 404)

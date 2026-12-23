@@ -98,7 +98,7 @@ func rest(ctx context.Context, d time.Duration) error {
 
 // untilFree waits until nothing here would be cut off, and this computer has stopped lending.
 func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
-	var quiet time.Time // since when nothing at all is going on
+	var quiet time.Time // since when the network this computer hosts has had nothing to do
 	since := time.Now()
 	for {
 		var mine, others []string
@@ -110,8 +110,24 @@ func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
 			}
 		}
 		h := u.hub()
+		busy := u.app.hubBusy() > 0
 		if h != nil && h.updatesGoing() > 0 {
-			others = append(others, "other computers are getting the update from it")
+			busy, others = true, append(others, "other computers are getting the update from it")
+		}
+		if busy {
+			quiet = time.Time{}
+		} else if quiet.IsZero() {
+			quiet = time.Now()
+		}
+		// A long task of another computer goes through this one's hub, one step after the other: a moment
+		// without any isn't the end of it. All that time the host lends too, since the next step may need
+		// the model that only it has.
+		serving := busy || h != nil && u.app.hubServes() > 0 && time.Since(quiet) < updateQuiet
+		if lending, draining := u.app.node.Lending(); lending && !draining && !serving && len(mine) == 0 {
+			// The window is asked before lending stops: that goes on for as long as somebody is at it.
+			if why, _ := u.atWindow(job); why != "" {
+				mine = []string{why}
+			}
 		}
 		pause := time.Second
 		if time.Since(since) > time.Minute { // others' work: it's nearly over, or it goes on for long
@@ -120,23 +136,15 @@ func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
 		if len(mine) > 0 {
 			u.takeUp() // it can go on lending meanwhile
 			pause = updateLook
+		} else if serving {
+			u.takeUp()
 		} else if again := u.windDown(); again {
 			mine, pause = []string{"lending was switched on again"}, updateLook
 		}
 		if waits := append(mine, others...); len(waits) > 0 {
-			quiet = time.Time{}
 			u.show(job, UpdateStatus{State: updWaiting, Waiting: waits})
-		} else if lending, _ := u.app.node.Lending(); lending {
-			quiet = time.Time{} // it's just letting go of its last step
-		} else {
-			if quiet.IsZero() {
-				quiet = time.Now()
-			}
-			// A long task of another computer goes through this one's hub, one step after the other: a
-			// moment without any isn't the end of it.
-			if h == nil || u.app.hubServes() == 0 || time.Since(quiet) >= updateQuiet {
-				return nil
-			}
+		} else if lending, _ := u.app.node.Lending(); !serving && !lending { // (one that still lends is just letting go of its last step)
+			return nil
 		}
 		if err := rest(ctx, pause); err != nil {
 			return err
@@ -152,7 +160,6 @@ type lentHold struct {
 	lent  bool      // and it was on before
 	hand  int       // how often it had been switched by hand then (Node.handLent)
 	later time.Time // its person wants it on: not before this
-	soon  bool      // it's being switched on again just now
 }
 
 // windDown stops lending after what this computer is working on. True when its person has switched it on
@@ -169,7 +176,7 @@ func (u *Updater) windDown() (again bool) {
 		return true
 	}
 	if !u.lending.on {
-		u.lending = lentHold{on: true, lent: (u.app.lendingWish() || u.lending.soon) && !helping, hand: n.handLent()}
+		u.lending = lentHold{on: true, lent: u.app.lendingWish() && !helping, hand: n.handLent()}
 		// (What a newer copy that's opened by hand meanwhile is told: work.go's lendingWish.)
 		u.app.aloneLending.Store(u.lending.lent)
 	} else if n.handLent() != u.lending.hand && lending && !draining {
@@ -187,30 +194,51 @@ var updateLeaveBe = 5 * time.Minute
 
 // takeUp goes on lending if an update stopped it.
 func (u *Updater) takeUp() {
-	n := u.app.node
 	u.mu.Lock()
 	was := u.lending
 	if !was.on || u.leaving {
 		u.mu.Unlock()
 		return
 	}
-	again := was.lent && n.handLent() == was.hand
-	u.lending = lentHold{later: was.later, soon: again}
+	u.lending = lentHold{later: was.later}
 	u.mu.Unlock()
+	if was.lent && !u.app.lendSoon.Load() { // (one that was only about to lend still is: lendAtStart)
+		u.app.node.lendOn(was.hand)
+	}
 	u.app.aloneLending.Store(false)
-	if !again {
+}
+
+// lendOn has this computer lend as if an update had never stopped it, unless its person has switched lending
+// since (hand is how often they had by then). Without its Ollama too, which may be away just now: lending waits
+// for that, as it always does (lendLoop).
+func (n *Node) lendOn(hand int) {
+	joined := n.app.config().Joined()
+	n.mu.Lock()
+	if !joined || n.handled != hand || n.connecting {
+		n.mu.Unlock()
 		return
 	}
-	u.work.Add(1)
-	go func() {
-		defer u.work.Done()
-		if err := n.Connect(); err != nil {
-			log.Printf("updates: lending again: %v", err)
-		}
-		u.mu.Lock()
-		u.lending.soon = false
-		u.mu.Unlock()
-	}()
+	n.lending, n.draining, n.pausedReason, n.lendErr = true, false, "", ""
+	n.mu.Unlock()
+	n.app.noteRunning()
+	n.app.notify()
+	signal1(n.beatNow)
+	n.ensureLoop()
+}
+
+// lendsAfter is whether a computer that has stopped lending for an update lends again after it: if it did before,
+// unless its person has switched lending since.
+func (u *Updater) lendsAfter() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	was := u.lending
+	u.mu.Unlock()
+	if was.on && u.app.node.handLent() != was.hand {
+		return u.app.lendingWish()
+	}
+	return was.on && was.lent
 }
 
 // holding says that lending is off for an update that's about to restart Chimera: nothing switches it on
@@ -226,28 +254,39 @@ func (u *Updater) holding() bool {
 
 // ---------- the last moment ----------
 
-// leave asks the window, starts the finisher and ends Chimera. why says what's in the way after all.
-func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (why string, err error) {
+// atWindow asks the window whether an update may close it, and looks whether the last update is quite done. why
+// is what's in the way there, "" for nothing.
+func (u *Updater) atWindow(job *updateJob) (why string, says closeSays) {
 	says, ok := u.app.shell.askUpdate(5 * time.Second)
-	switch {
-	case !ok:
-		return "its window doesn't answer", nil
-	case says.Lost != "":
-		return cutWords(says.Lost, 100), nil
-	}
 	u.mu.Lock()
-	plan.Order, plan.Lending = job.order, u.lending.lent
 	pause := job.pause()
 	u.mu.Unlock()
-	if says.Front && says.Idle < pause.Seconds() {
-		return "someone is using it", nil
+	switch {
+	case !ok:
+		why = "its window doesn't answer"
+	case says.Lost != "":
+		why = cutWords(says.Lost, 100)
+	case says.Front && says.Idle < pause.Seconds():
+		why = "someone is using it"
+	case !finisherGone(realDir(u.app.dataDir), 3*time.Second):
+		why = "the last update isn't quite done"
 	}
+	return why, says
+}
+
+// leave asks the window, starts the finisher and ends Chimera. why says what's in the way after all.
+func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (why string, err error) {
+	why, says := u.atWindow(job)
+	if why != "" {
+		return why, nil
+	}
+	u.mu.Lock()
+	plan.Order = job.order
+	u.mu.Unlock()
+	plan.Lending = u.lendsAfter()
 	plan.Hidden, plan.Behind, plan.Full = u.app.shell.hidden(), !says.Front, says.Full
 	if u.app.shell.kindNow() != "" {
 		plan.Window = os.Getppid()
-	}
-	if !finisherGone(plan.Data, 3*time.Second) {
-		return "the last update isn't quite done", nil
 	}
 	_ = os.Remove(resultPath(plan.Data))
 	_ = os.Remove(plan.in("up"))
@@ -263,6 +302,8 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 		why = "something is being saved"
 	} else if work := u.app.inTheWay(); len(work) > 0 {
 		why = work[0].What
+	} else if lending, _ := u.app.node.Lending(); lending || u.lendsAfter() != plan.Lending {
+		why = "lending was switched on or off just now"
 	}
 	if why != "" || ctx.Err() != nil {
 		_ = os.Remove(plan.file) // the finisher goes away by itself then
@@ -364,7 +405,7 @@ func takeUpUpdate(dir string, window bool) {
 	if window {
 		p.Child = os.Getppid()
 	}
-	p.Others = slices.DeleteFunc(programsIn(p.Place), func(pid int) bool { return pid == p.Child || pid == os.Getpid() })
+	p.Others, p.Ran = slices.DeleteFunc(programsIn(p.Place), func(pid int) bool { return pid == p.Child || pid == os.Getpid() }), true
 	cmd, err := (*exec.Cmd)(nil), p.save()
 	if err == nil {
 		cmd, err = whereItRuns(window).finisher(p)

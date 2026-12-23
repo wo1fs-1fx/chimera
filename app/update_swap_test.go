@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -43,6 +44,7 @@ func TestStandInChimera(t *testing.T) {
 	case "crash":
 		os.Exit(3)
 	case "hang":
+		_ = os.WriteFile(filepath.Join(data, "hangs"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 		signal.Ignore(syscall.SIGTERM)
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -274,6 +276,11 @@ func TestABuildThatDoesntComeUpGoesBack(t *testing.T) {
 			if got := r.started(); got != c.started {
 				t.Errorf("started: %s, want %s", got, c.started)
 			}
+			if b, err := os.ReadFile(filepath.Join(r.Data, "hangs")); err == nil {
+				if pid, _ := strconv.Atoi(string(b)); pidAlive(pid) {
+					t.Error("the new one runs on beside it")
+				}
+			}
 			if !fileExists(filepath.Join(r.Data, "resumed."+updateName(stampA))) {
 				t.Error("the old one wasn't told how it was")
 			}
@@ -405,7 +412,7 @@ func TestABuildThatWasCutOffWhileItWasTriedIsWatchedAgain(t *testing.T) {
 				return
 			}
 			eventually(t, "the finisher", func() bool { b, _ := os.ReadFile(said); return string(b) == "--finish-update "+r.file+"\n" })
-			if now.Step != c.goesOn || now.Child != os.Getpid() || len(now.Others) > 0 {
+			if now.Step != c.goesOn || now.Child != os.Getpid() || len(now.Others) > 0 || !now.Ran {
 				t.Errorf("it goes on at %+v", now)
 			}
 		})
@@ -509,7 +516,12 @@ func TestAChimeraRunsWhateverHappensToTheFinisher(t *testing.T) {
 	}
 	// Its first part starts the second again and again, and that one stops each time: here it's this test's own
 	// program, which knows no --finish-update.
-	if code := runFinishUpdate(r.file, false); code != 1 {
+	unlock, _ := lockFolder(runLockPath(r.Data)) // going back waits for this
+	ends := make(chan int, 1)
+	go func() { ends <- runFinishUpdate(r.file, false) }()
+	eventually(t, "it's written down that it goes back", func() bool { p, err := readSwapPlan(r.file); return err == nil && p.Step == stepBack })
+	unlock()
+	if code := <-ends; code != 1 {
 		t.Errorf("it ends with %d", code)
 	}
 	r.is("old", stampA, "")

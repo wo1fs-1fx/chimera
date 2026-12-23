@@ -340,12 +340,16 @@ func asACrashLeaves(t *testing.T, dir string) string {
 			if errors.Is(err, fs.ErrNotExist) || strings.HasSuffix(p, ".tmp") { // just being written
 				return nil
 			}
-			if err != nil || !e.IsDir() && strings.HasSuffix(p, ".json") != notes {
+			note := strings.HasSuffix(p, ".incomplete")
+			if err != nil || !e.IsDir() && !(notes && note) && strings.HasSuffix(p, ".json") != notes {
 				return err
 			}
 			rel, _ := filepath.Rel(dir, p)
 			if e.IsDir() {
 				return os.MkdirAll(filepath.Join(to, rel), 0o755)
+			}
+			if notes && note { // by its name: a list of the folder may lack a file that's just being replaced
+				p, rel = p+".json", rel+".json"
 			}
 			b, err := os.ReadFile(p)
 			if err != nil {
@@ -2145,14 +2149,14 @@ func TestABigModelsDriveIsPulledOutForReal(t *testing.T) {
 			quickBig(t)
 			mount, pull, plug := realDrive(t, format, "Fast One", 200)
 			h := newBigHub(t)
-			o := h.offerOf("made-up-35b", "Made Up 35B", 650, 24_000_000, 300_000, 90_000)
+			o := h.offerOf("made-up-35b", "Made Up 35B", 650, 8_000_000, 300_000, 90_000)
 			theseOffers(t, o)
-			h.hold.Store(12_000_000)
+			h.hold.Store(4_000_000)
 			a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
 			if err := a.bigs.Download("made-up-35b", mount); err != nil {
 				t.Fatal(err)
 			}
-			bigUntil(t, a, "made-up-35b", "on its way, and written down", func(BigRow) bool { return a.bigs.find("made-up-35b").onDisk() > 6_000_000 })
+			bigUntil(t, a, "made-up-35b", "on its way, and written down", func(BigRow) bool { return a.bigs.find("made-up-35b").onDisk() > 2_000_000 })
 			pull()
 			h.hold.Store(0)
 			if r := bigUntil(t, a, "made-up-35b", "waiting for its drive", isState("drive")); r.Say != "Waiting for Fast One: plug it in and this goes on." {
@@ -2166,7 +2170,7 @@ func TestABigModelsDriveIsPulledOutForReal(t *testing.T) {
 			plug()
 			bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
 			hasAll(t, h, o, filepath.Join(mount, "Made Up 35B"))
-			if sent := h.sent.Load(); sent > 24_390_000-6_000_000/2 {
+			if sent := h.sent.Load(); sent > 8_390_000-2_000_000/2 {
 				t.Errorf("%d bytes were sent once it was back", sent)
 			}
 			if gone, err := a.bigs.Remove("made-up-35b"); err != nil || gone.Left != "" {

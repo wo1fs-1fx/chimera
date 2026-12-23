@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -114,6 +115,7 @@ type Edit3D struct {
 	logTail *studioLog
 
 	edits map[string]*edit3dEdit
+	swept sync.Once // before the first edit: what an earlier Chimera left in work/
 	idle  *time.Timer
 	// studioArgs: tests start a stand-in Studio instead.
 	studioArgs func(home, py string) []string
@@ -432,7 +434,7 @@ func (e *Edit3D) stop() {
 	}
 }
 
-// Stop is for Chimera's quitting.
+// Stop is for Chimera's quitting: the copies being edited go with the Studio.
 func (e *Edit3D) Stop() {
 	e.mu.Lock()
 	if e.idle != nil {
@@ -440,6 +442,7 @@ func (e *Edit3D) Stop() {
 	}
 	e.mu.Unlock()
 	e.stop()
+	_ = os.RemoveAll(filepath.Join(e.dir, "work"))
 }
 
 // call asks the Studio's API, with its token.
@@ -500,6 +503,27 @@ func (e *Edit3D) keptRig(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// unsaved is the model being edited in another window with changes that aren't saved there, which opening one
+// more would throw away; "" when nothing would be lost.
+func (e *Edit3D) unsaved(ctx context.Context) string {
+	e.mu.Lock()
+	open := len(e.edits)
+	e.mu.Unlock()
+	if open == 0 {
+		return ""
+	}
+	out, err := e.call(ctx, "GET", "/api/state", nil)
+	if err != nil {
+		return ""
+	}
+	doc, _ := out["doc"].(map[string]any)
+	name, _ := doc["name"].(string)
+	if dirty, _ := doc["dirty"].(bool); !dirty {
+		return ""
+	}
+	return cmp.Or(name, "a model")
 }
 
 // openIn has the Studio open the working copy (it's started with it the first time).
@@ -775,9 +799,7 @@ func replyFile(sess *Session, id string) (int, int, bool) {
 
 func (e *Edit3D) originals() map[string]edit3dOriginal {
 	out := map[string]edit3dOriginal{}
-	if b, err := os.ReadFile(filepath.Join(e.dir, "originals", "index.json")); err == nil {
-		_ = json.Unmarshal(b, &out)
-	}
+	readKept(filepath.Join(e.dir, "originals", "index.json"), &out)
 	return out
 }
 
@@ -836,6 +858,7 @@ type edit3dOpenReq struct {
 	File  string `json:"file"`  // a file on one of the chat's messages (a reply's 3D preview)
 	Path  string `json:"path"`  // or a file in the chat's folder
 	Shelf string `json:"shelf"` // or a model on the shelf
+	Force bool   `json:"force"` // though another window's edit has changes that aren't saved (Unsaved)
 }
 
 // resolve finds the model an Edit names and everywhere it's used.
@@ -953,6 +976,9 @@ type edit3dReply struct {
 	Anims    int             `json:"animations,omitempty"`
 	KeepsRig bool            `json:"keeps_rig,omitempty"` // and the Studio kept its skeleton (its Rig tools edit it)
 	Original bool            `json:"original,omitempty"`  // a version from before an earlier edit is kept: Put back
+	// Unsaved: nothing was opened, since this model is being edited in another window with changes that aren't
+	// saved, and the Studio shows one model at a time: the page asks first.
+	Unsaved string `json:"unsaved,omitempty"`
 }
 
 func (e *Edit3D) reply(ed *edit3dEdit) edit3dReply {
@@ -991,10 +1017,16 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	if why := modelBytesOK(ext, data); why != "" {
 		return edit3dReply{}, fmt.Errorf("%s can't be edited: %s.", name, why)
 	}
+	if !req.Force {
+		if other := e.unsaved(ctx); other != "" {
+			return edit3dReply{Unsaved: other}, nil
+		}
+	}
 	ed := &edit3dEdit{ID: randomID(6), Chat: req.Chat, Name: name, Targets: targets, made: map[string]bool{}}
 	if ext == ".glb" {
 		ed.Bones, ed.Anims = glbRig(data)
 	}
+	e.swept.Do(func() { _ = os.RemoveAll(filepath.Join(e.dir, "work")) }) // a Chimera that ended in the middle of an edit
 	if err := e.workCopy(ed, data); err != nil {
 		return edit3dReply{}, err
 	}

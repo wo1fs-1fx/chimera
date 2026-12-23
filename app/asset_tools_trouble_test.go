@@ -402,7 +402,7 @@ func TestAHeadIsAskedAgainOnceAModelHasCome(t *testing.T) {
 	if can() {
 		t.Fatal("it can run without a model")
 	}
-	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b"}`))
+	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b", "list": true}`))
 	req.Host = "127.0.0.1:7470"
 	req.Header.Set("X-Chimera", "1")
 	w := httptest.NewRecorder()

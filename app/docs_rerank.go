@@ -38,7 +38,7 @@ func (d *DocStore) rerankModel(ctx context.Context) (string, int) {
 	pick, size := "", 0.0
 	for _, pref := range docsRerankPrefer {
 		for _, m := range models {
-			if strings.HasPrefix(strings.ToLower(m.Name), pref) && m.ForChat() && m.Fits != "too_big" && !a.ollamaBusy(m.Name) {
+			if strings.HasPrefix(strings.ToLower(m.Name), pref) && m.ForChat() && autoPick(m) && m.Fits != "too_big" && !a.ollamaBusy(m.Name) {
 				pick = m.Name
 				break
 			}
@@ -49,7 +49,7 @@ func (d *DocStore) rerankModel(ctx context.Context) (string, int) {
 	}
 	if pick == "" { // else the smallest chat model of 3B to 9B
 		for _, m := range models {
-			if m.ForChat() && m.ParamsB >= 3 && m.ParamsB <= 9 && m.Fits != "too_big" && !a.ollamaBusy(m.Name) && (pick == "" || m.ParamsB < size) {
+			if m.ForChat() && autoPick(m) && m.ParamsB >= 3 && m.ParamsB <= 9 && m.Fits != "too_big" && !a.ollamaBusy(m.Name) && (pick == "" || m.ParamsB < size) {
 				pick, size = m.Name, m.ParamsB
 			}
 		}

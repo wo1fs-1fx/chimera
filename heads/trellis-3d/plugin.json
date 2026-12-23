@@ -2,7 +2,7 @@
   "chimera_plugin": 1,
   "id": "trellis-3d",
   "name": "TRELLIS.2 textured 3D model from a picture",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "summary": "A textured 3D model (GLB) of the object in one picture: its colours, metal, roughness and bumps as a PBR material, thinned for games, made with TRELLIS.2 on this computer's GPU, with a four-view preview picture.",
   "when_to_use": "Someone attaches a picture of a single object and asks for a 3D model, mesh, GLB, asset or printable model of it, textured or not — for Blender, a game, AR, 3D printing.",
   "when_not_to_use": "Rigged or animated characters (the rig Head makes those), pictures of whole scenes, rooms or several objects (the 3D scene Head does those), anything without a picture, or 2D edits like shadows, backgrounds and upscaling.",

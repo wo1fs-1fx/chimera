@@ -191,7 +191,7 @@ func TestAChatKeepsItsToolSet(t *testing.T) {
 	}
 
 	// The engine's own view: what a new chat gets.
-	kit := a.startKit(spec.context(), false, false)
+	kit := a.startKit(spec.context(), false)
 	if v := a.engines.Views()[0]; !reflect.DeepEqual(v.ToolNames, s2.Start.ToolNames) || v.ToolSet != toolSetVersion ||
 		v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("the engine's view: %v, %d", v.ToolNames, v.NoteTokens)
@@ -382,6 +382,17 @@ except OSError:
 	}
 	if len(said) < 2 || !strings.HasPrefix(said[len(said)-1], "Running scripts/make.py in Python 3, sandboxed") {
 		t.Fatalf("the status line said %v", said)
+	}
+
+	// Nowhere to copy to: what didn't come back says why in words.
+	write("note.py", "open('note.txt', 'w').write('x')\n")
+	if os.Getuid() != 0 {
+		os.Chmod(filepath.Join(folder, "runs"), 0o500)
+		res, _, _ = toolCall(t, ts, "run_script", `{"path": "note.py"}`)
+		os.Chmod(filepath.Join(folder, "runs"), 0o755)
+		if !strings.Contains(res, "Not copied: `note.txt` (its permissions don't let Chimera at it).") {
+			t.Fatalf("nothing can be written: %s", res)
+		}
 	}
 
 	// A crash: where it is in the script, and the line.

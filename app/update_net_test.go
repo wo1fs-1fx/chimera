@@ -121,8 +121,13 @@ func (r *updateRig) join(t *testing.T, a *App, name string) {
 	r.beat(a)
 }
 
+// says is a computer's heartbeat, for the build it stands in for.
+func (r *updateRig) says(a *App) heartbeatReq {
+	return heartbeatReq{Name: a.config().DeviceName, AppVersion: a.updates.version, Built: a.updates.stamp, Platform: updateHere, Can: chimeraCan, updateBeat: a.updates.beat()}
+}
+
 func (r *updateRig) beat(a *App) {
-	hb := heartbeatReq{Name: a.config().DeviceName, AppVersion: a.updates.version, Built: a.updates.stamp, Platform: updateHere, Can: chimeraCan, updateBeat: a.updates.beat()}
+	hb := r.says(a)
 	c, err := a.node.client()
 	if err != nil {
 		return

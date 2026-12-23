@@ -16,7 +16,7 @@ def seed(data, title, *replies, view='chat', settings=None):
     for r in replies:
         said += [{'role': 'user', 'content': 'make a page', 'at': now}, {'role': 'assistant', 'content': r, 'model': 'stub:1b', 'local': True, 'at': now}]
     json.dump({'id': '000000000001', 'title': title, 'created': now, 'updated': now, 'messages': said}, open(data + '/sessions/000000000001.json', 'w'))
-    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False, 'auto_help_init': True}, open(data + '/config.json', 'w'))
     json.dump({'settings': {'chimera.view': view, **(settings or {})}}, open(data + '/page-settings.json', 'w'))
 
 
@@ -150,6 +150,12 @@ def on_the_whole_screen(start, port, url, work, bundle, old):
     a.ask('command 13 w')
     check('⌘W takes one off the screen, as Esc does', up and wait('it out', home, 6) is True and a.ask('windows')['shown'] and answers(a), (up, a.ask('parts')))
     up = fills()
+    a.ask('front'); a.ask('reopen')  # (the person was somewhere else, and clicks Chimera in the Dock)
+    check('the Dock brings the game back, not the window it came from', up and a.ask('parts') == {'parts': 1, 'asked': False, 'home': False} and a.ask('windows')['key'] == 'WebCoreFullScreenWindow', (up, a.ask('parts'), a.ask('windows')))
+    a.ask('menu Chimera > Settings…')
+    check('⌘, leaves it, for the settings', wait('it out', home, 6) is True and a.js("return !document.querySelector('#view-settings').hidden"), a.ask('parts'))
+    a.ask('menu View > Chat'); a.ask('front'); time.sleep(1)
+    up = fills()
     a.ask('key 7 x'); time.sleep(1)
     a.ask('command 15 r')
     check('⌘R: Chimera is back', up and wait('Chimera again', lambda: answers(a) and home(), 12) is True and frames(a) == 0, (up, a.ask('parts')))
@@ -211,6 +217,12 @@ def windows_beside_it(start, port, url, work, bundle, old):
     both = wait('both', lambda: (lambda w: w if len(w) == 2 and any(x['holds'] == 'Pears | Twelve pears' for x in w) and all(x['pid'] for x in w) else None)(a.ask('seconds').get('windows', []))) or []
     pears, picture = (next((x['number'] for x in both if ('/preview/' in x['url']) == is_page), 0) for is_page in (True, False))
     one = lambda number: next((x for x in a.ask('seconds').get('windows', []) if x['number'] == number), {})  # (one that has ended has no address)
+
+    a.ask('front second'); a.outside.clear()  # (the page from the chat: the newest)
+    wide = a.js('return innerWidth')
+    a.ask('menu View > Zoom In'); a.ask('menu Edit > Find > Find…'); a.ask('menu File > Print…')
+    w = wait('its line', lambda: (lambda x: x if x['finds'] else None)(one(pears))) or one(pears)
+    check('zoom, find and print are for the window in front', w['zoom'] == 1.1 and w['finds'] and a.js('return innerWidth') == wide and one(picture)['zoom'] == 1 and not one(picture)['finds'] and a.outside == ['the printer: Pears'], (w, a.outside))
 
     def end(number):
         pid = one(number).get('pid')
@@ -396,7 +408,7 @@ def links_and_files(start, port, url, work, bundle, old):
     n = wait('the word', lambda: (lambda n: n if n.get('words') and 'robot' in n['words'][0] else None)(a.ask('note'))) or {}
     check("a file that's gone isn't saved", n.get('words') == ["robot.glb couldn't be saved: it isn't there any more"] and os.listdir(files) == [], (n, os.listdir(files)))
     a.js("""const x = document.createElement('div'); x.id = 'mine'; x.style.cssText = 'position:fixed;left:40px;top:120px;z-index:99999;background:#333;padding:20px';
-        x.innerHTML = '<img id="pic" src="/icons/px-cable-out.png" width="100" height="60"><br><a id="file" href="/icons/px-defrag.png">a file</a><br><a id="web" href="https://example.com/x">another site</a>'; document.body.append(x); return 1""")
+        x.innerHTML = '<img id="pic" src="/icons/px-cable-out.png" width="100" height="60"><br><a id="file" href="/icons/px-defrag.png">a file</a><br><a id="web" href="https://example.com/x">another site</a><p id="none">&nbsp;</p>'; document.body.append(x); return 1""")
     a.outside.clear()
 
     def choose(where, what):
@@ -412,6 +424,13 @@ def links_and_files(start, port, url, work, bundle, old):
     n = len(a.ask('seconds')['windows'])
     choose('#file', 'Open Link')
     w = wait('the window', lambda: (lambda w: w if len(w) == n + 1 else None)(a.ask('seconds')['windows'])) or []
+    a.js("codeDrafts.set('a test', 'mine'); window.before = 1; return 1")
+    a.ask('front')
+    choose('#none', 'Reload')
+    d = a.dialog()
+    a.ask('press Cancel')
+    check('its Reload asks first when code would be lost', d['words'][:1] == ['Reload the page?'] and a.js('return window.before') == 1, d)
+    a.js("codeDrafts.clear(); return 1")
     check("on one of Chimera's own, it opens beside Chimera's page", len(w) == n + 1 and any(x['url'].endswith('/px-defrag.png') for x in w) and a.js("return !!document.querySelector('#mine')") is True, w)
 
 

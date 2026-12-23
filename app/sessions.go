@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,7 @@ type SessionMessage struct {
 	Attached   []AttachedFile `json:"attached,omitempty"`
 	AttachedIn string         `json:"attached_in,omitempty"`
 	FilesNote  string         `json:"files_note,omitempty"`
+	NoPics     bool           `json:"no_pics,omitempty"` // its pictures were switched off: no model is shown them, or told what they show
 
 	PromptTokens int     `json:"prompt_tokens,omitempty"`
 	ThinkLevel   string  `json:"think_level,omitempty"` // the thinking asked of an engine
@@ -100,6 +102,8 @@ type SessionMessage struct {
 	// WebQueries are the searches made for it (web_chat.go): their results are among DocHits,
 	// collection "web", and their line is in DocsLine.
 	WebQueries []string `json:"web_queries,omitempty"`
+	// WebNone: a small model said it needs nothing from the web, and isn't asked again when it's written again.
+	WebNone bool `json:"web_none,omitempty"`
 	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
@@ -232,9 +236,10 @@ type SessionStore struct {
 }
 
 type cachedSummary struct {
-	mod  time.Time
-	size int64
-	sum  SessionSummary
+	mod     time.Time
+	size    int64
+	sum     SessionSummary
+	spoiled bool // the file can't be read as a chat: said in the log once, and left as it is
 }
 
 func NewSessionStore(dataDir string) *SessionStore {
@@ -465,7 +470,9 @@ func (s *SessionStore) List() []SessionSummary {
 		name := e.Name()
 		seen[name] = true
 		if c, ok := s.cache[name]; ok && c.mod.Equal(info.ModTime()) && c.size == info.Size() {
-			out = append(out, c.sum)
+			if !c.spoiled {
+				out = append(out, c.sum)
+			}
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(s.dir, name))
@@ -473,7 +480,9 @@ func (s *SessionStore) List() []SessionSummary {
 			continue
 		}
 		var sess Session
-		if json.Unmarshal(b, &sess) != nil {
+		if err := json.Unmarshal(b, &sess); err != nil {
+			log.Printf("sessions/%s can't be read, so its chat isn't in the list; the file is left as it is: %v", name, err)
+			s.cache[name] = cachedSummary{mod: info.ModTime(), size: info.Size(), spoiled: true}
 			continue
 		}
 		sum := summaryOf(&sess)
@@ -596,9 +605,7 @@ func (s *SessionStore) groupsPath() string { return filepath.Join(s.dir, "groups
 
 func (s *SessionStore) groupsLocked() []ChatGroup {
 	var gs []ChatGroup
-	if b, err := os.ReadFile(s.groupsPath()); err == nil {
-		_ = json.Unmarshal(b, &gs)
-	}
+	readKept(s.groupsPath(), &gs)
 	if gs == nil {
 		gs = []ChatGroup{}
 	}

@@ -16,6 +16,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log"
 	"os"
@@ -78,6 +79,7 @@ func builtinHeadNames() []string {
 func installBuiltinHeads(dataDir string) []string {
 	st := loadHeadsState(dataDir)
 	dir := filepath.Join(dataDir, "plugins")
+	putHeadsBack(dir)
 	changed := false
 	var done []string
 	for _, name := range builtinHeadNames() {
@@ -207,23 +209,48 @@ func copyHeadFS(src fs.FS, dir, name string) error {
 			}
 		}
 	}
-	old := ""
-	if _, err := os.Stat(dst); err == nil {
-		old = filepath.Join(dir, "."+name+".old-"+randomID(4))
-		if err := os.Rename(dst, old); err != nil {
-			return err
-		}
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		if old != "" {
-			_ = os.Rename(old, dst)
-		}
+	return putFolder(tmp, dst)
+}
+
+// hiddenBeside is a folder beside dst that nothing takes for a Head, by its name's first letter (pluginDirs).
+func hiddenBeside(dst, what string) string {
+	return filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+"."+what)
+}
+
+// putFolder puts a folder that's ready in dst's place. What's there goes aside first, and comes back if the new one can't
+// go there.
+func putFolder(ready, dst string) error {
+	old := hiddenBeside(dst, "old")
+	_ = os.RemoveAll(old)
+	err := os.Rename(dst, old)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if old != "" {
-		os.RemoveAll(old)
+	if err = os.Rename(ready, dst); err != nil {
+		_ = os.Rename(old, dst)
+		return err
 	}
+	_ = os.RemoveAll(old)
 	return nil
+}
+
+// putHeadsBack finishes what a Chimera that ended as it put one of its own Heads into the heads folder left there: the copy
+// that went aside is back where nothing has taken its place (and brought up to date like any other), and the rest goes.
+func putHeadsBack(dir string) {
+	carried, _ := fs.ReadDir(builtinHeads, "builtin-heads")
+	names := builtinHeadNames()
+	for _, e := range carried {
+		names = append(names, e.Name())
+	}
+	for _, name := range names {
+		dst := filepath.Join(dir, name)
+		if !fileExists(dst) {
+			_ = os.Rename(hiddenBeside(dst, "old"), dst)
+		}
+		for _, left := range []string{hiddenBeside(dst, "old"), hiddenBeside(dst, "new"), dst + ".partial"} { // (the last is what versions up to 1.2.0 left)
+			_ = os.RemoveAll(left)
+		}
+	}
 }
 
 // ---------- Mixxer ----------

@@ -174,7 +174,7 @@ func characterCheckersIn(devs []DeviceView, me, owner string, private bool) []ch
 		}
 		best := ""
 		for _, m := range d.Models {
-			if m.Engine || !slices.Contains(m.Caps, "vision") || !checkModelName(m.Name) {
+			if m.Engine || !autoPick(m) || !slices.Contains(m.Caps, "vision") || !checkModelName(m.Name) {
 				continue
 			}
 			if best == "" || ours(m.Name) && !ours(best) {

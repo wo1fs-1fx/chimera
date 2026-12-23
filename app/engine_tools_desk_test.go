@@ -195,13 +195,13 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 	if again, _ := json.Marshal(req2["tools"]); !bytes.Equal(first, again) || s2.Start.Note != s.Start.Note {
 		t.Fatal("the web switched off changed what an older chat sends")
 	}
-	// A chat that starts now is without the web, and one that starts Offline too.
+	// A chat that starts now is without the web. One that starts Offline has it, for when it goes online.
 	s3, req3 := ask(chatReq{Message: "hello"})
 	if n := toolNamesIn(req3); slices.Contains(n, "web_search") || slices.Contains(n, "read_url") || strings.Contains(s3.Start.Note, "web_search") {
 		t.Fatalf("with the web off: %v", n)
 	}
 	a.updateConfig(func(c *Config) { c.WebOff = false })
-	if _, off := ask(chatReq{Message: "hello", Offline: true}); slices.Contains(toolNamesIn(off), "web_search") {
+	if _, off := ask(chatReq{Message: "hello", Offline: true}); !slices.Contains(toolNamesIn(off), "web_search") {
 		t.Fatalf("a chat that starts Offline: %v", toolNamesIn(off))
 	}
 	// Calling one it hasn't got says so, and which it has.
@@ -467,7 +467,7 @@ func TestSomePlacesStayClosed(t *testing.T) {
 	b.put(".aws/credentials", "x\n")
 	b.put(".config/gh/hosts.yml", "x\n")
 	closed := []string{"~/.ssh/id_rsa", "~/.ssh", "~/.gnupg/private-keys-v1.d", "~/.aws/credentials", "~/.config/gh/hosts.yml", "~/Documents/project/.env", "~/Downloads/handy.txt", "keys/id_rsa",
-		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "~/Documents/project/.envrc", "~/Documents/project/.env/lib/x.txt"}
+		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "~/Documents/project/credentials.json", "~/Downloads/client_secret_12.apps.json", "~/Documents/project/.envrc", "~/Documents/project/.env/lib/x.txt"}
 	switch runtime.GOOS {
 	case "darwin":
 		b.put("Library/Mail/inbox.txt", "x\n")
@@ -1149,7 +1149,11 @@ func TestTextInOlderLettersIsRead(t *testing.T) {
 func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
 	b := newDeskBench(t)
 	for name, to := range map[string]string{"old.doc": ".docx", "old.xls": ".xlsx", "a.odt": ".docx", "a.pages": ".docx", "a.numbers": ".xlsx", "a.key": ".pptx", "Macros.XLSM": ".xlsx", "note.rtf": ".docx"} {
-		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`)
+		words := "Dear Alex,"
+		if name == "a.key" { // slides: text without a heading there is a key, as programs have them
+			words = "# Dear Alex,"
+		}
+		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "`+words+`"}`)
 		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, and Chimera makes none. Write it with a name ending in "+to) {
 			t.Errorf("%s: %s", name, res)
 		}

@@ -14,6 +14,8 @@ package main
 // notes reach them by such a line too.
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -70,6 +72,46 @@ type ChatStart struct {
 	Short     bool       `json:"short,omitempty"`
 	ToolNames []string   `json:"tool_names,omitempty"`
 	Cards     []ToolCard `json:"cards,omitempty"`
+}
+
+// Going back to 1.2.0: it refuses every call of a tool set it doesn't know. So a chat on a newer one than its last,
+// 12, is saved as being on 12, with its own set beside it, and goes on there with the tools 1.2.0 has.
+
+func (st ChatStart) MarshalJSON() ([]byte, error) {
+	type plain ChatStart
+	out := struct {
+		plain
+		Set int `json:"tool_set,omitempty"`
+	}{plain: plain(st)}
+	if st.Tools > toolSetSite {
+		out.Tools, out.Set = toolSetSite, st.Tools
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // as marshalChat
+	err := enc.Encode(out)
+	return b.Bytes(), err
+}
+
+func (st *ChatStart) UnmarshalJSON(b []byte) error {
+	type plain ChatStart
+	var in struct {
+		plain
+		Set int `json:"tool_set"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*st = ChatStart(in.plain)
+	short := strings.Contains(st.Note, "You can work on this computer with your tools: its files") // deskNoteShort
+	switch {
+	case in.Set > 0:
+		st.Tools = in.Set
+	case st.Tools == toolSetSite && (short || strings.Contains(st.Note, toolsSentenceDesk)):
+		// 1.2.0 saved the chat since, without what it doesn't know: the note still says which tools it's about.
+		st.Tools, st.Short = toolSetDesk, short
+	}
+	return nil
 }
 
 // ChatNotes is what a chat is told about you and its work: your memory, its group's
@@ -439,7 +481,7 @@ const chatPagesNote = "This chat shows your reply as Markdown. Answer in words: 
 // it before the chat is saved. sees is whether the engine is to see pictures now
 // (EngineManager.Sees), offline whether the message is sent Offline: they decide only a
 // start made here, which keeps them.
-func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool) (note string, tools, chatSees bool) {
+func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note string, tools, chatSees bool) {
 	spec, ok := g.app.engines.Spec(engine)
 	if !ok {
 		return "", false, false // RunWith says there's no such engine
@@ -461,7 +503,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool
 	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = engine, 0, nil, false, false, nil, nil
 	kit := toolKit{}
 	if can { // the tools that can work here, now
-		kit = g.app.startKit(g.app.engines.mostContext(engine), sees, offline)
+		kit = g.app.startKit(g.app.engines.mostContext(engine), sees)
 		st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards = kit.set, kit.sees, kit.short, kit.names, kit.cards
 	}
 	if kit.has("read_skill") { // sets 3 and on list the skills

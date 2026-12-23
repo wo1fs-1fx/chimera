@@ -188,7 +188,7 @@ func TestCheckPageUsesAPage(t *testing.T) {
 				"It's on `about.html` now, and that's the page the rest of this is about.\nTitle: \"About\"", "Console errors (1):"},
 			not: []string{"Didn't load"}, shown: "Checked `form.html`, after 7 steps: 1 console error"},
 		{name: "a script without end", args: `{"path":"form.html","wait_seconds":0.3,"steps":["click #loop","click #dead"]}`,
-			want:  []string{"1. click `#loop`: the page stopped answering: a script on it runs without end (Chimera stopped that script)\nThe 1 step after that wasn't done.\n", "Title: \"Order\""},
+			want:  []string{"1. click `#loop`: the page stopped answering: a script on it runs without end (Chimera stopped that script in `$.onclick` (`form.html`, line 23, column 29))\nThe 1 step after that wasn't done.\n", "Title: \"Order\""},
 			shown: "Checked `form.html`, after 2 steps: no errors, but step 1 of 2 couldn't be done"},
 		{name: "keys and menus", args: `{"path":"odd.html","wait_seconds":0.5,"steps":[{"do":"type","on":"#q","text":"pears"},{"do":"press","key":"Enter"},{"do":"read","js":"o.textContent"},{"do":"click","on":"#s"},{"do":"click","on":"#d"},{"do":"click","on":"#u"},
 			{"do":"click","on":"button:has-text('Go there')"},{"do":"press","on":"#go","key":"Enter"},{"do":"click","on":"text=Go there"},{"do":"read","js":"o.textContent"},{"do":"click","on":"#next"},{"do":"read","js":"document.title"},{"do":"click","on":"p"}]}`,

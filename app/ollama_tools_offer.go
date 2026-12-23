@@ -177,7 +177,7 @@ func (a *App) ollamaToolRoutes(mux *http.ServeMux) {
 			return
 		}
 		offer := false
-		if v := a.ollamaToolsView(a.annotate(a.ollama.State().Models)); v != nil && v.Best != "" {
+		if v := a.ollamaToolsView(a.annotate(a.ollama.Offered())); v != nil && v.Best != "" {
 			names := v.Names
 			if req.Sees {
 				names = v.SeeNames

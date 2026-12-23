@@ -50,6 +50,7 @@ same("- cut off\n    ```sh\n    ls\n- next", "<ul><li>cut off [sh #-1: ls…]</l
 same("- cut off\n    ```sh\n    ls\n    more", "<ul><li>cut off [sh #-1: ls\nmore…]</li></ul>", { live: true });
 same("- ```js\n  let a", "<ul><li class=\"code-first\">[js #-1: let a…]</li></ul>", { live: true });
 same("- ``` opens a block\n- ``` closes it\n\n```\ncode\n```", "<ul><li>``` opens a block</li><li>``` closes it</li></ul>[ #0: code]"); // words about them are words
+same("See https://example.com/docs/[id] for it, https://example.com/x[1], [https://example.com/a] and https://example.com/list?ids[].", `<p>See ${a(U + "/docs/[id]")} for it, ${a(U + "/x[1]")}, [https://example.com/a] and ${a(U + "/list?ids[]")}.</p>`); // a bracket it opened itself is its own
 same("- a\n    ```js\n    1\n    ```\n- [x](https://example.com/\u00030\u0003) \u00020\u0002b", `<ul><li>a [js #-1: 1]</li><li>${a(U + "/0", "x")} 0b</li></ul>`); // the marks of what waits aside, in a reply itself
 { // it has neither a preview nor a request to Chimera in it: those are read from the reply's own blocks
   const page = "<!doctype html><html><body>hi</body></html>", ask = '[{"name":"knight","look":"tall"}]';
