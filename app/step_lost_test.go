@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -13,10 +15,14 @@ import (
 // used to go on as if it were being written for 21 seconds, and then say "unknown step". What Chimera tries
 // again itself (a long task's step, a job, a picture for a game) waits until the computers can be back.
 func TestAReplyLostWithItsHostSaysSoAtOnce(t *testing.T) {
+	var asked atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		switch {
 		case q.URL.Path == "/v1/steps":
-			writeJSON(w, 200, map[string]string{"id": "one"})
+			writeJSON(w, 200, map[string]string{"id": fmt.Sprintf("s%d", asked.Add(1))})
+		case strings.HasSuffix(q.URL.Path, "/s6/events"):
+			writeSSE(w, "", hubEvent{Type: "delta", Content: "The guide."})
+			writeSSE(w, "", hubEvent{Type: "done", Stats: &ChatStats{}})
 		case strings.HasSuffix(q.URL.Path, "/events"):
 			writeErr(w, 404, "unknown step")
 		default:
@@ -41,6 +47,17 @@ func TestAReplyLostWithItsHostSaysSoAtOnce(t *testing.T) {
 		if ev, took := ask(req); ev.Type != "error" || took < backAfter || took > 3*backAfter {
 			t.Errorf("%s got %q, %q after %s", what, ev.Type, ev.Error, took)
 		}
+	}
+	// A long task's combine that's lost once is asked for again, and what was written of it goes.
+	asked.Store(4)
+	words := ""
+	ev := r.app.runPrompt(context.Background(), submitReq{TaskWork: true, Messages: []ChatMessage{{Role: "user", Content: "hello"}}}, func(ev genEvent) {
+		if ev.Type == "delta" || ev.Type == "requeued" {
+			words += ev.Type + " " + ev.Content + ";"
+		}
+	}, nil)
+	if ev.Type != "done" || words != "requeued ;delta The guide.;" {
+		t.Errorf("a long task's combine ended %q (%q) with %q", ev.Type, ev.Error, words)
 	}
 	start := time.Now()
 	_, _, err := r.app.runHeadStep(context.Background(), assetMaker{Device: "lap"}, "paints", []byte(`{}`), func(string, float64) {})

@@ -115,10 +115,19 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 					stepID(id)
 				}
 				final := a.followStep(ctx, c, id, emit)
-				if (req.TaskWork || req.NotHere) && final.Error == stepLost {
-					_ = rest(ctx, backAfter) // Chimera tries such a one again itself: once the computers are back too
+				if final.Error != stepLost || !req.TaskWork && !req.NotHere {
+					return final
 				}
-				return final
+				_ = rest(ctx, backAfter) // Chimera tries such a one again itself: once the computers are back too
+				if !req.TaskWork || req.again {
+					return final
+				}
+				if ctx.Err() != nil {
+					return genEvent{Type: "cancelled"}
+				}
+				req.again = true // a long task would end with its combine lost, and its steps' work with it
+				emit(genEvent{Type: "requeued", Reason: "The network's host was started again"})
+				return a.runPrompt(ctx, req, emit, stepID)
 			}
 			ok, why := fallbackWorthy(serr, req)
 			if !ok || req.Target != "" {

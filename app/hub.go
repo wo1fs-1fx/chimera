@@ -1681,6 +1681,8 @@ type submitReq struct {
 	// character's drawing checked on another computer mustn't leave a vision model in its
 	// memory beside its next 3D job (assets_check.go). Older workers keep their 15 minutes.
 	KeepAlive string `json:"keep_alive,omitempty"`
+
+	again bool // a long task's that was lost with its host once already (runPrompt)
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
