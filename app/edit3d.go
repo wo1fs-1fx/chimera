@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -504,6 +505,27 @@ func (e *Edit3D) keptRig(ctx context.Context) bool {
 	return false
 }
 
+// unsaved is the model being edited in another window with changes that aren't saved there, which opening one
+// more would throw away; "" when nothing would be lost.
+func (e *Edit3D) unsaved(ctx context.Context) string {
+	e.mu.Lock()
+	open := len(e.edits)
+	e.mu.Unlock()
+	if open == 0 {
+		return ""
+	}
+	out, err := e.call(ctx, "GET", "/api/state", nil)
+	if err != nil {
+		return ""
+	}
+	doc, _ := out["doc"].(map[string]any)
+	name, _ := doc["name"].(string)
+	if dirty, _ := doc["dirty"].(bool); !dirty {
+		return ""
+	}
+	return cmp.Or(name, "a model")
+}
+
 // openIn has the Studio open the working copy (it's started with it the first time).
 func (e *Edit3D) openIn(ctx context.Context, origins []string, file string) error {
 	started, err := e.ensure(ctx, origins, file)
@@ -838,6 +860,7 @@ type edit3dOpenReq struct {
 	File  string `json:"file"`  // a file on one of the chat's messages (a reply's 3D preview)
 	Path  string `json:"path"`  // or a file in the chat's folder
 	Shelf string `json:"shelf"` // or a model on the shelf
+	Force bool   `json:"force"` // though another window's edit has changes that aren't saved (Unsaved)
 }
 
 // resolve finds the model an Edit names and everywhere it's used.
@@ -955,6 +978,9 @@ type edit3dReply struct {
 	Anims    int             `json:"animations,omitempty"`
 	KeepsRig bool            `json:"keeps_rig,omitempty"` // and the Studio kept its skeleton (its Rig tools edit it)
 	Original bool            `json:"original,omitempty"`  // a version from before an earlier edit is kept: Put back
+	// Unsaved: nothing was opened, since this model is being edited in another window with changes that aren't
+	// saved, and the Studio shows one model at a time: the page asks first.
+	Unsaved string `json:"unsaved,omitempty"`
 }
 
 func (e *Edit3D) reply(ed *edit3dEdit) edit3dReply {
@@ -992,6 +1018,11 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	}
 	if why := modelBytesOK(ext, data); why != "" {
 		return edit3dReply{}, fmt.Errorf("%s can't be edited: %s.", name, why)
+	}
+	if !req.Force {
+		if other := e.unsaved(ctx); other != "" {
+			return edit3dReply{Unsaved: other}, nil
+		}
 	}
 	ed := &edit3dEdit{ID: randomID(6), Chat: req.Chat, Name: name, Targets: targets, made: map[string]bool{}}
 	if ext == ".glb" {

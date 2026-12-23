@@ -64,7 +64,8 @@ func riggedGLB(bones, anims int) []byte {
 
 // standInStudio is a stand-in for Chimera3D Studio's server: the ready line, /api/open with the token,
 // stopping when its standard input closes. What it's asked goes to log, a line of JSON each. With
-// STANDIN_RIG set it's a Studio that keeps skeletons: GET /api/state lists a rig on its mesh.
+// STANDIN_RIG set it's a Studio that keeps skeletons: GET /api/state lists a rig on its mesh. While there's a file
+// named after the log with .dirty at its end, its crate.glb has changes that aren't saved.
 const standInStudio = `
 import json, os, sys, threading, http.server
 token = os.environ["C3D_STUDIO_TOKEN"]
@@ -74,10 +75,11 @@ def say(x):
 say({"start": sys.argv[1:], "data": os.environ.get("CHIMERA_DATA"), "path": os.environ.get("PYTHONPATH")})
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get("X-C3D-Token") != token or self.path != "/api/state" or not os.environ.get("STANDIN_RIG"):
+        dirty = os.path.isfile(os.environ["STANDIN_LOG"] + ".dirty")
+        if self.headers.get("X-C3D-Token") != token or self.path != "/api/state" or not (os.environ.get("STANDIN_RIG") or dirty):
             self.send_response(404); self.end_headers(); return
         obj = {"name": "character", "kind": "mesh", "rig": {"bones": ["root", "pelvis"], "parents": [-1, 0], "clips": []}}
-        b = json.dumps({"scene": {"objects": [obj]}}).encode()
+        b = json.dumps({"doc": {"name": "crate.glb", "dirty": dirty}, "scene": {"objects": [obj]}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(b)))
@@ -448,6 +450,51 @@ func TestEditingAModelPutsItWhereItsUsed(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// The Studio shows one model at a time, so a second window's edit takes the place of the first one's: not
+// without asking while that has changes that aren't saved, which went without a word.
+func TestASecondWindowsEditAsksFirst(t *testing.T) {
+	r := newEditRig(t)
+	crate, onShelf := map[string]any{"chat": r.sess.ID, "file": r.fileID}, map[string]any{"shelf": r.shelfID}
+	var first, second edit3dReply
+	if code := r.post("/api/edit3d/open", crate, &first); code != 200 || first.ID == "" {
+		t.Fatalf("open: %d %+v", code, first)
+	}
+	must(t, os.WriteFile(r.log+".dirty", nil, 0o644))
+	if code := r.post("/api/edit3d/open", onShelf, &second); code != 200 || second.Unsaved != "crate.glb" || second.ID != "" || second.URL != "" {
+		t.Fatalf("a second one while the first has changes: %d %+v", code, second)
+	}
+	if n := len(readStandInLog(t, r.log)); n != 1 || r.a.edit3d.View().Open != 1 {
+		t.Fatalf("the Studio was asked for something, or an edit was begun: %d lines, %d open", n, r.a.edit3d.View().Open)
+	}
+	onShelf["force"] = true
+	if code := r.post("/api/edit3d/open", onShelf, &second); code != 200 || second.Unsaved != "" || second.ID == "" {
+		t.Fatalf("the person said yes: %d %+v", code, second)
+	}
+	r.a.edit3d.Close(first.ID)
+	r.a.edit3d.Close(second.ID)
+	delete(onShelf, "force")
+	if code := r.post("/api/edit3d/open", onShelf, &second); code != 200 || second.Unsaved != "" || second.ID == "" {
+		t.Fatalf("with no other window editing, changes left in the Studio were let go already: %d %+v", code, second)
+	}
+	must(t, os.Remove(r.log+".dirty"))
+	if code := r.post("/api/edit3d/open", crate, &first); code != 200 || first.Unsaved != "" || first.ID == "" {
+		t.Fatalf("the other one has nothing unsaved: %d %+v", code, first)
+	}
+}
+
+// What the page does with that (testdata/web_edit3d_test.js, with Node).
+func TestThePageAsksBeforeASecondEdit(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_edit3d_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
 
 // The copies the Studio edits go when Chimera quits in the middle of an edit, and what a Chimera that

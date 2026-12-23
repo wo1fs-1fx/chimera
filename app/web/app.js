@@ -1633,8 +1633,14 @@ async function openEdit3D(what) { // what: { chat, file } a reply's model, { cha
     else if (b && b.dataset.e3 === "force") edit3dSaved(b.dataset.path || "", true);
   });
   let r;
-  try { r = await api("POST", "/api/edit3d/open", what); }
-  catch (e) {
+  try {
+    r = await api("POST", "/api/edit3d/open", what);
+    if (r.unsaved) { // in another window: the Studio shows one model at a time
+      if (edit3d !== me) return;
+      if (!confirm(`${r.unsaved} is being edited in another window, with changes that aren't saved. Open this one instead? The changes to ${r.unsaved} are lost.`)) { closeEdit3D(); return; }
+      r = await api("POST", "/api/edit3d/open", { ...what, force: true });
+    }
+  } catch (e) {
     if (edit3d !== me) return;
     $(".dialog-title", box).textContent = "Couldn't open it";
     $(".e3-frame", box).innerHTML = `<p class="err">${esc(e.message)}</p>`;
@@ -1762,7 +1768,10 @@ window.addEventListener("message", (e) => {
   if (!f || e.source !== f.contentWindow) return;
   if (d.type === "ready" || d.type === "changed") {
     edit3d.dirty = !!(d.doc && d.doc.dirty);
-    if (d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    const file = d.doc && (d.doc.source || d.doc.scene), other = !!file && !file.includes(edit3d.id); // (this edit's copies are in a folder of that name)
+    if (other) edit3dStatus(`The editor shows ${d.doc.name} now: another window opened it, or its own Open. To go on with ${edit3d.name}, press Done and open it again.`, true);
+    else if (edit3d.other || d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    edit3d.other = other;
   } else if (d.type === "saved") edit3dSaved(typeof d.path === "string" ? d.path : "");
 });
 window.addEventListener("keydown", (e) => {
