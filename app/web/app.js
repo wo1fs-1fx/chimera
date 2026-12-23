@@ -4512,6 +4512,7 @@ function liveMessage(el) {
             if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
           }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
+          if (ev.undos) m.undos = ev.undos; // what the reply it's written in place of did to your files (files.js)
           break;
         case "note": m.note = ev.reason; break;
         case "queued": m._runner = m.plugin ? "Waiting for a computer with that Head…" : "Waiting for a free device…"; break;

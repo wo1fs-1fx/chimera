@@ -177,7 +177,7 @@ func fileText(full string) (string, error) {
 	if st.Size() > docWordsMax {
 		return "", fmt.Errorf("it's %s of text, which is too much to work on here", humanBytes(st.Size()))
 	}
-	b, err := os.ReadFile(full)
+	b, err := readFile(full)
 	if err != nil {
 		return "", errors.New(osWords(err))
 	}
@@ -543,7 +543,7 @@ func (c *converting) picturesBeside(i int, md string) {
 		if fileExists(dst) || os.MkdirAll(filepath.Dir(dst), 0o755) != nil {
 			continue
 		}
-		if st, err := os.Stat(full); err != nil || copyWhole(c.ctx, full, dst, st) != nil {
+		if ownCopy(c.ctx, full, dst) != nil {
 			lost = true
 		}
 	}
@@ -1048,7 +1048,7 @@ func pdfPagesIn(full string) int {
 	if st, err := os.Stat(full); err != nil || st.Size() > 256<<20 {
 		return 0
 	}
-	b, err := os.ReadFile(full)
+	b, err := readFile(full)
 	if err != nil {
 		return 0
 	}

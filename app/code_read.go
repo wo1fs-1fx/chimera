@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -83,11 +82,7 @@ func pageCode(folder, rel string) (files []codeFile, script, rest int) {
 			return "", false
 		}
 		have[ref] = true
-		full, err := insideFolder(folder, ref)
-		if err != nil {
-			return "", false
-		}
-		b, err := os.ReadFile(full)
+		b, err := readInside(folder, ref)
 		if err != nil || len(b) > 20*codeReadMost {
 			return "", false
 		}
@@ -208,11 +203,7 @@ func (ts *toolSet) readCode(rel string, broke int, want *flexBool) string {
 	folder := ts.folder
 	j.found = func(answer string) string {
 		return codeFound(answer, files, func(name string) string {
-			full, err := insideFolder(folder, name)
-			if err != nil {
-				return ""
-			}
-			b, _ := os.ReadFile(full)
+			b, _ := readInside(folder, name)
 			return dataURIRe.ReplaceAllString(string(b), "data:…")
 		})
 	}

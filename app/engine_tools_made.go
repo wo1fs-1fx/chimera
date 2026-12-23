@@ -37,7 +37,7 @@ func (ts *toolSet) showMade() {
 		if err != nil || !st.Mode().IsRegular() || st.Size() > madeBytes || st.Size() == 0 {
 			continue
 		}
-		data, err := os.ReadFile(full)
+		data, err := readReal(full)
 		if err != nil {
 			continue
 		}

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -170,7 +171,7 @@ func saveChatFiles(folder string, files []saveFile, dry bool) []saveResult {
 		case exists && !f.Replace:
 			res.Status, res.Reason = "skipped", "a different file has that name"
 		default:
-			if err := writeSaved(dst, []byte(content), mode); err != nil {
+			if err := writeReal(dst, []byte(content), mode); err != nil {
 				res.Status, res.Reason = "failed", err.Error()
 			} else {
 				res.Status, res.Runs = "saved", mode&0o111 != 0
@@ -217,7 +218,7 @@ func cleanSavePath(p string) (string, error) {
 }
 
 // saveTarget is where a file goes in the chat's folder (root, with its links
-// resolved). The deepest folder on the way that exists must lead to a folder
+// resolved), by its real path there. The deepest folder on the way that exists must lead to a folder
 // inside root, since it may be a link; with create, the missing ones are made in it.
 func saveTarget(root, rel string, create bool) (string, error) {
 	dst := filepath.Join(root, filepath.FromSlash(rel))
@@ -236,12 +237,15 @@ func saveTarget(root, rel string, create bool) (string, error) {
 	if st, err := os.Stat(real); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s is a file, not a folder", filepath.Base(have))
 	}
+	if real != have { // a link to another folder in it: the file's own place is there
+		rest, _ := filepath.Rel(have, dst)
+		dst = filepath.Join(real, rest)
+	}
 	if create && have != dir {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", err
-		}
-		if real, err := filepath.EvalSymlinks(dir); err != nil || !insideRoot(root, real) {
+		if err := makeFolder(filepath.Dir(dst)); errors.Is(err, errElsewhere) {
 			return "", errors.New("that path leads out of the chat's folder")
+		} else if err != nil {
+			return "", err
 		}
 	}
 	return dst, nil
@@ -259,23 +263,43 @@ func isScriptName(p string) bool {
 
 // writeSaved writes a file whole: into a hidden file beside it, then renamed over it.
 func writeSaved(dst string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(dst), ".chimera-save-*")
+	in, err := heldAsItIs(filepath.Dir(dst))
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
+	defer in.close()
+	return in.save(filepath.Base(dst), data, mode)
+}
+
+// writeReal is writeSaved for a place in a chat's folder or past it, by its real path: not through a link that's on the
+// way by then (files_held.go).
+func writeReal(dst string, data []byte, mode os.FileMode) error {
+	in, err := holdFolder(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer in.close()
+	return in.save(filepath.Base(dst), data, mode)
+}
+
+func (h *heldFolder) save(name string, data []byte, mode os.FileMode) error {
+	tmp := ".chimera-save-" + randomID(6)
+	f, err := h.create(tmp, 0o600)
+	if err != nil {
+		return err
+	}
 	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	if e := f.Chmod(mode); err == nil && runtime.GOOS != "windows" { // it takes the file's name with its mode
+		err = e
+	}
+	if e := f.Close(); err == nil {
+		err = e
 	}
 	if err == nil {
-		err = os.Chmod(tmp, mode)
-	}
-	if err == nil {
-		err = os.Rename(tmp, dst)
+		err = renameIn(h, tmp, h, name)
 	}
 	if err != nil {
-		os.Remove(tmp)
+		_ = h.remove(tmp)
 	}
 	return err
 }

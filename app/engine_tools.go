@@ -452,6 +452,7 @@ type toolSet struct {
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
 	stays     bool           // the call just run began something that stays, were it stopped now (leftSome)
 	given     []Grant        // yeses to the call just run: one to a folder holds for all of its files there (past)
+	changes   []fileChange   // what the chat's calls changed in files, this reply's among them (changedSince)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
@@ -505,6 +506,9 @@ type toolSet struct {
 	room       int
 	now        string
 	reached    []place
+	worked     []func() // the places the call that runs works in, to let go of (atWork)
+	ownOf      string   // the chat's folder that ownReal is of (own)
+	ownReal    string
 	refused    []Grant
 	shutNow    *shutPlaces
 	opened     bool  // the chat's folder was opened in this reply (openFolder)
@@ -705,13 +709,18 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.stays, ts.given = name, nil, false, "", false, nil
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
+	ts.stays, ts.given = false, nil
+	defer ts.atWork()()
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
 	result, shown, bad := ts.runMeant(ctx, name, args)
 	for _, p := range ts.reached { // what it did past the chat's folder
 		ts.did(p.name, p.said, bad)
+	}
+	if n, ok := changeOf(ToolCall{Name: name, Result: result, Error: bad, Shown: shown, File: ts.lastFile, Saved: ts.lastSaved, Undo: ts.lastUndo}); ok {
+		ts.changes = append(ts.changes, n)
 	}
 	if ts.set >= toolSetDesk {
 		result = ts.cap(result)
@@ -1038,7 +1047,7 @@ func nearNames(folder, rel string) []string {
 	if err != nil {
 		return nil
 	}
-	entries, err := os.ReadDir(full)
+	entries, err := readDir(full)
 	if err != nil {
 		return nil
 	}
@@ -1158,7 +1167,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	// countIn counts the files a folder holds, all the way down (hidden ones left out).
 	countIn := func(dirFull string) (int, int64, bool) {
 		n, size, more := 0, int64(0), false
-		_ = filepath.WalkDir(dirFull, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(dirFull, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -1187,7 +1196,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	a.Recursive = a.Recursive && flexBool(!pl.names) // its folders aren't looked in: their names are what there is to list
 	if a.Recursive {
-		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || p == full {
 				return nil
 			}
@@ -1221,7 +1230,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 			return nil
 		})
 	} else {
-		entries, err := os.ReadDir(full)
+		entries, err := readDir(full)
 		if err != nil {
 			return fmt.Sprintf("%s can't be listed: %s.%s", shownPath(rel, true), osWords(err), macDoor(full, err)), "Couldn't list " + shownPath(rel, true) + ": " + osWords(err), true
 		}
@@ -1501,7 +1510,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return msg, "Couldn't read `" + rel + "`: it isn't text", true
 	default:
-		f, err := os.Open(full)
+		f, err := openFile(full)
 		if err != nil {
 			return fmt.Sprintf("`%s` can't be opened: %s.%s", rel, osWords(err), macDoor(full, err)), "Couldn't read `" + rel + "`: " + osWords(err), true
 		}
@@ -1749,7 +1758,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if as == "" && !looksText(head) {
 			return
 		}
-		f, err := os.Open(p)
+		f, err := openFile(p)
 		if err != nil {
 			return
 		}
@@ -1788,7 +1797,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		} else if desk {
 			named = nameSearch(text)
 		}
-		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

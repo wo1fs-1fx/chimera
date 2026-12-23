@@ -3285,6 +3285,8 @@ type engineRun struct {
 	// Wrote is what the model's earlier replies left in the folder with write_file
 	// and edit_file: lower-cased path to the SHA-256 the file had then (ToolCall.Sum).
 	Wrote map[string]string
+	// Changes are what the calls of the chat's earlier replies changed in files (changesIn, engine_tools_files.go).
+	Changes []fileChange
 	// Assets is what make_assets makes for this reply (engine_tools_assets.go; nil: the
 	// chat's tools can't ask for any).
 	Assets *engineAssets
@@ -3826,7 +3828,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	var ts *toolSet
 	if tools {
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
-			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
+			wrote: make(map[string]string, len(run.Wrote)), changes: slices.Clone(run.Changes), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
 			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
 		for k, v := range run.Wrote {

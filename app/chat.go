@@ -77,6 +77,8 @@ type genEvent struct {
 	// A question for the person ("ask"; none: it's answered, or over) from a tool that reaches past the
 	// chat's folder (permit.go).
 	Ask *Ask `json:"ask,omitempty"`
+	// Undos are what the reply it's written in place of had changed in files ("started"; SessionMessage.Undos).
+	Undos []fileChange `json:"undos,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -128,6 +130,7 @@ type generation struct {
 	kept       bool         // finished, and in its chat (saveResult)
 	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	undos      []fileChange // SessionMessage.Undos
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -366,8 +369,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
+	var undos []fileChange // what they changed in files, while it can still be put back
 	if cut < len(sess.Messages) {
 		g.dropJobs(sess.ID, replyIDs(sess.Messages[cut:])) // engine_tools_jobs.go
+		undos = g.app.leftToUndo(sess.Messages[cut:])
 		sess.Messages = sess.Messages[:cut]
 	}
 	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
@@ -382,7 +387,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
 	}
 	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{},
-		elsewhere: req.Target != "" && !req.Here && !req.Offline}
+		elsewhere: req.Target != "" && !req.Here && !req.Offline, undos: undos}
 	if !sess.Named && (len(sess.Messages) == 0 || sess.Title == "New chat") {
 		sess.Title = titleFrom(text)
 		if rest := withoutCalls(text, called); len(called) > 0 && rest != "" {
@@ -488,7 +493,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		run.AddNote = gen.addNote
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
-			run.Wrote = modelWrote(sess.Messages)
+			run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), undos...)
 			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
 			run.ReadPast = readPast(sess.Messages)        // and here too
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
@@ -650,7 +655,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		user.Files = []SessionFile{f}
 		img = &f
 	}
-	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model, Offline: req.Offline}
+	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model, Offline: req.Offline, Undos: undos}
 	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think
@@ -1346,7 +1351,7 @@ func (gen *generation) emit(ev genEvent) {
 func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	gen.mu.Lock()
 	defer gen.mu.Unlock()
-	replay := []genEvent{{Type: "started", GenID: gen.id, SessionID: gen.sessionID}}
+	replay := []genEvent{{Type: "started", GenID: gen.id, SessionID: gen.sessionID, Undos: gen.undos}}
 	if gen.plugin != "" {
 		replay = append(replay, genEvent{Type: "plugin", GenID: gen.id, Plugin: gen.plugin, Model: gen.pluginName})
 	}

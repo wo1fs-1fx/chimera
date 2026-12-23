@@ -1455,11 +1455,7 @@ func (w *pageWalk) classFaults(folder string) []walkFault {
 			return "", "", false
 		}
 		rel := path.Join(path.Dir(from), u.Path)
-		full, err := insideFolder(folder, rel)
-		if err != nil {
-			return "", rel, true
-		}
-		b, _ := os.ReadFile(full)
+		b, _ := readInside(folder, rel)
 		return string(b), rel, true
 	}
 	html, _, _ := read(w.Rel, path.Base(w.Rel))

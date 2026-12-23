@@ -26,6 +26,8 @@ import (
 // askWait is how long a question waits for its answer (tests set their own).
 var askWait = 10 * time.Minute
 
+const askListMax = 1000 // lines of a question's list
+
 // Ask is one question, as the page shows it.
 type Ask struct {
 	ID     string    `json:"id"`
@@ -361,9 +363,12 @@ func cleanAsk(a Ask) Ask {
 		}
 	}
 	a.Lines = lines
-	list := make([]string, 0, len(a.List))
-	for _, l := range a.List[:min(len(a.List), 1000)] {
+	list := make([]string, 0, min(len(a.List), askListMax)+1)
+	for _, l := range a.List[:min(len(a.List), askListMax)] {
 		list = append(list, one(l, 600))
+	}
+	if more := len(a.List) - len(list); more > 0 {
+		list = append(list, fmt.Sprintf("And %s more, which this list has no room for.", fmtNum(more)))
 	}
 	a.List = list
 	for i := range a.Ticks {

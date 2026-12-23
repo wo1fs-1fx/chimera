@@ -2,13 +2,16 @@ package main
 
 // Undo for organize_files (engine_tools_files.go): what each call did is kept, the newest twenty, in Chimera's
 // data folder, and the Undo button under the call puts it back, last change first. Each thing is looked at first:
-// what has been changed since, is gone, or whose old place is taken now is left as it is and told.
+// what has been changed since, is gone, or whose old place is taken now is left as it is and told. What could still
+// be put back another time (its disk isn't there now, say) stays in the list, and the button with it.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,15 +24,17 @@ const undoKept = 20
 
 // doneStep is one change as it was made.
 type doneStep struct {
-	Do    string    `json:"do"` // move, copy, trash, folder, zip or unzip
-	From  string    `json:"from,omitempty"`
-	To    string    `json:"to,omitempty"` // where it is now; of what's in the Trash, there ("" where that isn't known)
-	Dir   bool      `json:"dir,omitempty"`
-	Way   bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
-	Was   bool      `json:"was,omitempty"`   // unzip: into a folder that was there, with nothing in it
-	Files int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
-	Bytes int64     `json:"bytes,omitempty"`
-	At    time.Time `json:"at"`
+	Do     string    `json:"do"` // move, copy, trash, folder, zip or unzip
+	From   string    `json:"from,omitempty"`
+	To     string    `json:"to,omitempty"` // where it is now; of what's in the Trash, there ("" where that isn't known)
+	Dir    bool      `json:"dir,omitempty"`
+	Way    bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
+	Was    bool      `json:"was,omitempty"`   // unzip: into a folder that was there, with nothing in it
+	Files  int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
+	Bytes  int64     `json:"bytes,omitempty"`
+	Newest time.Time `json:"newest,omitzero"`
+	Is     *fileNote `json:"is,omitempty"` // the thing itself, as it was then: by now another may have its name
+	At     time.Time `json:"at"`
 }
 
 // fileUndo is what one call did.
@@ -102,14 +107,20 @@ func (s *undoStore) state() (open, gone []string) {
 
 // undone is how an undo went.
 type undone struct {
-	Back int      // things put back
-	Not  []string // what wasn't, and why
+	Back    int      // things put back
+	Not     []string // what wasn't, and why
+	Stopped bool     // before all of it was tried
 }
 
 func (u undone) words() string {
 	out := "Nothing was put back"
 	if u.Back > 0 {
 		out = "Put back " + countOf(u.Back, "thing", "things")
+	} else if len(u.Not) == 0 && !u.Stopped {
+		out = "Nothing had to be put back"
+	}
+	if u.Stopped {
+		out += ", then it was stopped: the rest can still be put back"
 	}
 	if len(u.Not) == 0 {
 		return out + "."
@@ -140,98 +151,207 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 		return undone{}, errors.New("That's undone already.")
 	}
 	var out undone
+	var later []doneStep // what may be put back another time
 	steps := list[i].Steps
 	for k := len(steps) - 1; k >= 0; k-- {
+		if ctx.Err() != nil { // stopped: the rest can go on from here
+			later = append(later, steps[k])
+			continue
+		}
 		back, err := undoStep(ctx, filepath.Dir(s.path), steps[k])
-		switch {
-		case err != nil:
-			out.Not = append(out.Not, fmt.Sprintf("%s (%s)", tellPath(firstNonEmpty(steps[k].From, steps[k].To)), err))
-		case back:
+		if back {
 			out.Back++
 		}
+		if err == nil {
+			// The folder something may still go back from is there again by then, perhaps, and goes with it.
+			if d := steps[k]; d.Do == "folder" && slices.ContainsFunc(later, func(x doneStep) bool { return inDir(d.To, x.To) }) {
+				later = append(later, d)
+			}
+			continue
+		}
+		var never forGood
+		if !errors.As(err, &never) {
+			later = append(later, steps[k])
+		}
+		if ctx.Err() == nil {
+			out.Not = append(out.Not, fmt.Sprintf("%s (%s)", tellPath(firstNonEmpty(steps[k].From, steps[k].To)), err))
+		}
 	}
+	out.Stopped = ctx.Err() != nil && len(later) > 0
 	slices.Reverse(out.Not)
-	if out.Back == 0 && len(out.Not) > 0 { // nothing was, so it can be tried again once what's in the way has gone
-		return out, nil
+	slices.Reverse(later)
+	if slices.ContainsFunc(later, func(d doneStep) bool { return !d.Way }) { // a folder on the way alone is nothing to put back
+		list[i].Steps = later
+	} else {
+		list[i].Gone = time.Now()
 	}
-	list[i].Gone = time.Now()
 	b, err := json.Marshal(list)
 	if err == nil {
 		err = writeFileAtomic(s.path, b)
 	}
 	if err != nil {
-		return out, nil // it's done, and only its note isn't
+		log.Printf("file-undo.json: %v", err) // it's done, and only its note isn't
 	}
 	return out, nil
 }
 
+// forGood is why a thing is never put back: what may change by itself, or by the person's hand, isn't one.
+type forGood struct{ error }
+
+var (
+	errNotThere = errors.New("it isn't there any more")
+	errAnother  = errors.New("something else has its name now")
+)
+
 // undoStep takes one change back. back: something was put back (a folder that's left isn't counted).
 func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err error) {
-	there := func(p string) bool { _, err := os.Lstat(p); return err == nil }
-	same := func() error { // what was made is as it was made
-		if !there(d.To) {
-			return errors.New("it isn't there any more")
+	for _, p := range []string{d.To, d.From} {
+		if disk := diskAway(p); disk != "" {
+			return false, fmt.Errorf("the disk `%s` isn't there now", disk)
 		}
-		t, _ := lookOver(ctx, d.To, nil)
-		if !t.whole || t.files != d.Files || t.bytes != d.Bytes || t.newest.After(d.At.Add(2*time.Second)) {
-			return errors.New("it's been changed since")
+	}
+	defer workIn(filepath.Dir(firstNonEmpty(d.To, d.From)))() // looked in only where that leads now what it led to then
+	mine := func(st fs.FileInfo) bool { return d.Is == nil || d.Is.isIt(st) }
+	there := func(p string) (fs.FileInfo, error) { // what has its name now
+		in, err := holdFolder(filepath.Dir(p))
+		if err != nil {
+			return nil, err
 		}
-		return nil
+		defer in.close()
+		return in.lstat(filepath.Base(p))
 	}
 	switch d.Do {
 	case "folder": // only while nothing is in it
-		if !there(d.To) {
+		in, err := holdFolder(filepath.Dir(d.To))
+		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
-		if es, err := os.ReadDir(d.To); err != nil || len(es) > 1 || len(es) == 1 && es[0].Name() != ".DS_Store" {
-			return false, errors.New("there's something in the folder now")
+		if err != nil {
+			return false, plainly(err)
 		}
-		os.Remove(filepath.Join(d.To, ".DS_Store"))
-		return !d.Way, os.Remove(d.To)
+		defer in.close()
+		name := filepath.Base(d.To)
+		st, err := in.lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		case err != nil:
+			return false, plainly(err)
+		case !st.IsDir():
+			return false, errAnother
+		}
+		own, err := in.folder(name)
+		if err != nil {
+			return false, plainly(err)
+		}
+		names, err := own.names()
+		if err == nil && len(names) == 1 && names[0] == ".DS_Store" {
+			names, err = nil, own.remove(names[0])
+		}
+		if own.close(); err != nil {
+			return false, plainly(err)
+		}
+		if len(names) > 0 {
+			return false, forGoodUnless(d.Way, errors.New("there's something in the folder now"))
+		}
+		if err := in.remove(name); err != nil {
+			return false, plainly(err)
+		}
+		return !d.Way, nil
 	case "copy", "zip", "unzip":
-		if err := same(); err != nil {
-			return false, err
+		st, err := there(d.To)
+		if err != nil {
+			return false, notThere(err)
+		}
+		if !mine(st) {
+			return false, errAnother
+		}
+		switch t, _ := lookOver(ctx, d.To, nil); {
+		case !t.whole:
+			return false, errors.New("it's too much to look through")
+		case t.files != d.Files || t.bytes != d.Bytes || !t.newest.Equal(d.Newest):
+			return false, forGood{errors.New("it's been changed since")}
 		}
 		to, err := putInTrash(ctx, d.To)
 		if err != nil {
-			return false, err
+			return false, plainly(err)
 		}
 		webMoved(dataDir, "trash", d.To, to, nil)
 		if d.Was {
-			_ = os.Mkdir(d.To, 0o755)
+			_ = makeFolder(d.To)
 		}
 		return true, nil
-	case "trash":
-		if there(d.From) {
-			return false, errors.New("something has its name now")
-		}
-		if err := os.MkdirAll(filepath.Dir(d.From), 0o755); err != nil {
-			return false, errors.New(osWords(err))
-		}
-		if err := fromTrash(d.To, d.From); err != nil {
-			return false, plainly(err)
-		}
+	}
+	// A move, or a thing in the Trash: it goes to where it was.
+	trash := d.Do == "trash"
+	now, gone := there(d.To)
+	if trash { // by its path: macOS lets no program look in the Trash
+		now, gone = os.Lstat(d.To)
+	}
+	here := gone == nil && mine(now)
+	switch was, err := there(d.From); {
+	case err == nil && here && os.SameFile(was, now): // only its capitals change
+	case err == nil && !here && d.Is != nil && d.Is.isIt(was): // the person has put it there already
+		return false, nil
+	case err == nil && trash:
+		return false, errors.New("something has its name now")
+	case err == nil:
+		return false, errors.New("something has its old name now")
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, plainly(err)
+	}
+	switch {
+	case trash && d.To == "":
+		return false, forGood{errors.New("macOS doesn't say where in the Trash it is: it can be put back from there")}
+	case trash && gone == nil && !here:
+		return false, errors.New("it isn't in the Trash any more")
+	case !trash && gone != nil:
+		return false, notThere(gone)
+	case !trash && !here:
+		return false, errAnother
+	}
+	if err := makeFolder(filepath.Dir(d.From)); err != nil {
+		return false, plainly(err)
+	}
+	if trash {
+		err = fromTrash(d.To, d.From)
+	} else {
+		err = moveThing(ctx, d.To, d.From)
+	}
+	var too *staysToo
+	if back = err == nil || errors.As(err, &too); back {
 		webMoved(dataDir, "move", d.To, d.From, nil)
-		return true, nil
 	}
-	if !there(d.To) {
-		return false, errors.New("it isn't there any more")
+	if too != nil {
+		return true, forGood{fmt.Errorf("it's back, and a copy stayed in %s: %s", tellPath(filepath.Dir(d.To)), too.why)}
 	}
-	if there(d.From) {
-		if a, e1 := os.Lstat(d.From); e1 == nil {
-			if b, e2 := os.Lstat(d.To); e2 != nil || !os.SameFile(a, b) {
-				return false, errors.New("something has its old name now")
+	return back, plainly(err)
+}
+
+func forGoodUnless(not bool, err error) error {
+	if not {
+		return err
+	}
+	return forGood{err}
+}
+
+func notThere(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return errNotThere
+	}
+	return plainly(err)
+}
+
+// diskAway is the disk a path is on when that isn't there ("" when it is).
+func diskAway(p string) string {
+	for at := p; p != "" && at != filepath.Dir(at); at = filepath.Dir(at) {
+		if up := filepath.Dir(at); up != filepath.Dir(up) && diskTop(at) {
+			if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+				return filepath.Base(at)
 			}
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(d.From), 0o755); err != nil {
-		return false, errors.New(osWords(err))
-	}
-	if err := moveThing(ctx, d.To, d.From); err != nil {
-		return false, plainly(err)
-	}
-	webMoved(dataDir, "move", d.To, d.From, nil)
-	return true, nil
+	return ""
 }
 
 // plainly is an error in words, whoever gave it.

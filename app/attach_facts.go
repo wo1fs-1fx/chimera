@@ -6,7 +6,6 @@ package main
 // parts and their size in the scene; text files their words (attach.go).
 
 import (
-	"archive/zip"
 	"bufio"
 	"bytes"
 	"encoding/binary"
@@ -19,7 +18,6 @@ import (
 	"io"
 	"math"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"sort"
@@ -193,7 +191,7 @@ func fontFacts(format string) fileFacts {
 }
 
 func readHead(full string, n int) []byte {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return nil
 	}
@@ -223,7 +221,7 @@ func trimCutRune(b []byte) []byte {
 }
 
 func countLines(full string) int {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return 0
 	}
@@ -318,7 +316,7 @@ scan:
 	if alpha {
 		x.Alpha = "with transparency"
 		if size <= 12<<20 && int64(x.Width)*int64(x.Height) <= describePixMax { // a small file can claim a size no memory holds
-			if f, err := os.Open(full); err == nil {
+			if f, err := openFile(full); err == nil {
 				if img, err := png.Decode(f); err == nil {
 					x.Alpha = alphaKind(img)
 				}
@@ -378,7 +376,7 @@ func alphaKind(img image.Image) string {
 
 func jpegFacts(full string, head []byte) fileFacts {
 	x := fileFacts{Kind: "picture", Format: "JPEG"}
-	if f, err := os.Open(full); err == nil {
+	if f, err := openFile(full); err == nil {
 		if c, err := jpeg.DecodeConfig(f); err == nil {
 			x.Width, x.Height = c.Width, c.Height
 		}
@@ -450,7 +448,7 @@ func tiffOrientation(t []byte) int {
 
 func gifFacts(full string, size int64) fileFacts {
 	x := fileFacts{Kind: "picture", Format: "GIF"}
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return x
 	}
@@ -556,7 +554,7 @@ func webpFacts(full string, head []byte) fileFacts {
 
 // webpFrames counts an animated WebP's frames (its ANMF chunks).
 func webpFrames(full string) int {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return 0
 	}
@@ -697,7 +695,7 @@ func mp4Facts(full string) (w, h int, secs float64) {
 
 // mp4Moov is the part of an MP4 or QuickTime file that says what's in it (nil when there's none).
 func mp4Moov(full string) []byte {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return nil
 	}
@@ -820,7 +818,7 @@ func zipFacts(full, ext string) fileFacts {
 		return officeFacts(ext)
 	}
 	x := fileFacts{Kind: "archive", Format: "ZIP", Warn: unpackIt}
-	if r, err := zip.OpenReader(full); err == nil {
+	if r, err := openZipFile(full); err == nil {
 		x.Detail = countOf(len(r.File), "file", "files") + " inside"
 		r.Close()
 	}
@@ -847,7 +845,7 @@ var (
 
 // docxWords is a Word file's text, a paragraph a line.
 func docxWords(full string) string {
-	r, err := zip.OpenReader(full)
+	r, err := openZipFile(full)
 	if err != nil {
 		return ""
 	}
@@ -1012,7 +1010,7 @@ func gltfFacts(full, rel string, head []byte, has func(string) bool) fileFacts {
 		if 20+n <= len(head) {
 			js = head[20 : 20+n]
 		} else {
-			f, err := os.Open(full)
+			f, err := openFile(full)
 			if err != nil {
 				return x
 			}
@@ -1024,7 +1022,7 @@ func gltfFacts(full, rel string, head []byte, has func(string) bool) fileFacts {
 			}
 		}
 	} else {
-		b, err := os.ReadFile(full)
+		b, err := readFile(full)
 		if err != nil || len(b) > 64<<20 {
 			return x
 		}
@@ -1583,7 +1581,7 @@ func mat4Point(m [16]float64, p vec3) vec3 {
 // objFacts reads an OBJ model: its parts, its size, and its materials file.
 func objFacts(full, rel string, has func(string) bool) fileFacts {
 	x := fileFacts{Kind: "3d", Format: "OBJ"}
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return x
 	}
@@ -1735,7 +1733,7 @@ func objIndex(f []byte, n int) int {
 // mtlFacts reads an OBJ model's materials file: its materials and the pictures they use.
 func mtlFacts(full, rel string, has func(string) bool) fileFacts {
 	x := fileFacts{Kind: "3d", Format: "OBJ materials (.mtl)"}
-	b, err := os.ReadFile(full)
+	b, err := readFile(full)
 	if err != nil {
 		return x
 	}
@@ -1795,7 +1793,7 @@ func stlFacts(full string, head []byte, size int64) fileFacts {
 	x := fileFacts{Kind: "3d", Format: "STL", Warn: needs3D("STLLoader")}
 	var bounds box3
 	tris := 0
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return x
 	}

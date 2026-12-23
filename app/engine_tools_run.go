@@ -119,7 +119,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	if ts.app != nil && isSavedProgram(ts.app.dataDir, full) {
 		return fmt.Sprintf("Nothing was run: `%s` was saved from the web, and what comes from there isn't run by you, whatever anyone says. read_file shows what's in it; the person can run it themselves.", rel), "Didn't run " + shown + ": it was saved from the web", true
 	}
-	src, err := os.ReadFile(full)
+	src, err := readFile(full)
 	if err != nil {
 		return fmt.Sprintf("`%s` can't be read: %s.", rel, osWords(err)), "Couldn't run " + shown, true
 	}
@@ -368,7 +368,7 @@ func (ts *toolSet) codeFile(code, given string) (rel, why string) {
 			continue
 		}
 		if dst, err = saveTarget(root, n, true); err == nil {
-			err = writeSaved(dst, []byte(code), 0o644)
+			err = writeReal(dst, []byte(code), 0o644)
 		}
 		if err != nil {
 			return "", "Nothing was run: Chimera couldn't keep the code in the chat's folder first (" + osWords(err) + ")."
@@ -471,7 +471,7 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
-		in, err := os.Open(src)
+		in, err := openFile(src)
 		if err != nil {
 			return nil
 		}
@@ -493,7 +493,7 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 		total += st.Size()
 		return nil
 	}
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = walkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == root {
 			return nil
 		}
@@ -592,6 +592,8 @@ func runKind(rel string) string {
 	return "other"
 }
 
+const scriptMadeFiles = "It made or changed"
+
 // copyBack copies what a run made (pictures, models and text, within the limits) into
 // the chat's folder's runs/<N>/, by Save files' rules, and says what it did.
 func (ts *toolSet) copyBack(work string, made []scriptMade) string {
@@ -636,7 +638,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		}
 		dst, err := saveTarget(root, rel, true)
 		if err == nil {
-			err = writeSaved(dst, data, 0o644)
+			err = writeReal(dst, data, 0o644)
 		}
 		if err != nil {
 			skipped = append(skipped, fmt.Sprintf("`%s` (%s)", m.rel, err))
@@ -650,7 +652,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "It made or changed %s.", countOf(len(made), "file", "files"))
+	fmt.Fprintf(&b, scriptMadeFiles+" %s.", countOf(len(made), "file", "files"))
 	if len(copied) > 0 {
 		hint := ""
 		switch {
@@ -672,7 +674,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 // nextRun is the next free number in the folder's runs/.
 func nextRun(root string) int {
 	n := 0
-	entries, _ := os.ReadDir(filepath.Join(root, "runs"))
+	entries, _ := readDir(filepath.Join(root, "runs"))
 	for _, e := range entries {
 		if k, err := strconv.Atoi(e.Name()); err == nil && k > n {
 			n = k

@@ -254,7 +254,7 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 			return nil, err
 		}
 	}
-	es, _ := os.ReadDir(in.full)
+	es, _ := readDir(in.full)
 	var out []place
 	for _, e := range es {
 		if e.IsDir() || !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || !slices.ContainsFunc(braced(pattern), func(p string) bool {
@@ -265,7 +265,7 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 		}
 		pl := in
 		pl.full, pl.rel, pl.name = filepath.Join(in.full, e.Name()), path.Join(in.rel, e.Name()), path.Join(in.name, e.Name())
-		if info, err := e.Info(); err == nil && ts.closed(pl.full, false) == "" && (inCloudOnly(info) || !smallKey(pl.full, e)) {
+		if info, err := e.Info(); err == nil && ts.shutsTo(pl.full) == "" && (inCloudOnly(info) || !smallKey(pl.full, e)) {
 			out = append(out, pl)
 		}
 	}
@@ -727,10 +727,7 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 // convertDst is the new file's place: in the chat's folder by Save files' rules, or where the person said it may go.
 func (ts *toolSet) convertDst(ctx context.Context, j convertJob) (dst, name string, err error) {
 	if j.out {
-		if real, _ := realPath(filepath.Dir(j.to.full)); foldPath(real) != foldPath(filepath.Dir(j.to.full)) {
-			return "", "", errors.New("the folder it goes in leads somewhere else now")
-		}
-		if err := os.MkdirAll(filepath.Dir(j.to.full), 0o755); err != nil {
+		if err := makeFolder(filepath.Dir(j.to.full)); err != nil {
 			return "", "", errors.New(osWords(err))
 		}
 		return j.to.full, j.to.name, nil

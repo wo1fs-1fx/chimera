@@ -38,7 +38,7 @@ type oleStream struct {
 }
 
 func openOLE(full string) (*oleFile, error) {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return nil, err
 	}

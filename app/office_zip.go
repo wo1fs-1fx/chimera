@@ -35,24 +35,43 @@ var (
 
 // docZip is an open document.
 type docZip struct {
-	r     *zip.ReadCloser
+	r     *openZip
 	parts map[string]*zip.File
 	left  int64 // how much more of it may be unpacked
 }
 
-// openZipFile opens a zip, unless its own list of files is far bigger than any real one's: the list is read
-// into memory whole.
-func openZipFile(full string) (*zip.ReadCloser, error) {
-	f, err := os.Open(full)
+// openZip is a zip that's open.
+type openZip struct {
+	*zip.Reader
+	f *os.File
+}
+
+func (z *openZip) Close() { z.f.Close() }
+
+func openZipFile(full string) (*openZip, error) {
+	f, err := openFile(full)
 	if err != nil {
 		return nil, err
 	}
-	n := zipListSize(f)
-	f.Close()
-	if n > zipNamesMax {
+	r, err := zipIn(f)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &openZip{r, f}, nil
+}
+
+// zipIn reads a zip's own list of its files, unless that's far bigger than any real one's: it's read into memory
+// whole.
+func zipIn(f *os.File) (*zip.Reader, error) {
+	if zipListSize(f) > zipNamesMax {
 		return nil, errDocBig
 	}
-	r, err := zip.OpenReader(full)
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	r, err := zip.NewReader(f, st.Size())
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		var pe *os.PathError
 		if errors.As(err, &pe) {

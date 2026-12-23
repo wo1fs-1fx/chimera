@@ -345,13 +345,13 @@ func saveAsset(root, rel string, data []byte) (string, error) {
 		}
 		if st, err := os.Lstat(dst); err == nil {
 			if st.Mode().IsRegular() && st.Size() == int64(len(data)) {
-				if have, err := os.ReadFile(dst); err == nil && string(have) == string(data) {
+				if have, err := readReal(dst); err == nil && string(have) == string(data) {
 					return try, nil
 				}
 			}
 			continue
 		}
-		return try, writeSaved(dst, data, 0o644)
+		return try, writeReal(dst, data, 0o644)
 	}
 	return "", errors.New("there are too many files of that name already")
 }

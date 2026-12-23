@@ -202,6 +202,7 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     diff(saved, { ...saved, content: "Something else." }, ["words"], "other words");
     diff(saved, { ...saved, note: "It ran here." }, ["facts"], "a note");
     diff(saved, { ...saved, page_check: { ok: true } }, ["facts"], "what the play of its page said");
+    diff(saved, { ...saved, undos: [{ shown: "Moved 3", undo: "u1" }] }, ["facts"], "the Undo of a reply it's written in place of");
     diff(saved, { ...saved, cites: [1] }, ["cites"], "what it cited");
     diff(saved, { ...saved, status: "cancelled" }, ["words", "facts"], "stopped");
     diff(saved, { ...saved, error: "It broke.", status: "error" }, ["words", "facts"], "an error");

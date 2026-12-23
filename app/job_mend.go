@@ -18,7 +18,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -190,7 +189,7 @@ func (ej *engineJobs) mend(ctx context.Context, j *remoteJob, d DeviceView, m Mo
 	for round := 0; ; round++ {
 		doing(nowChecking)
 		s, ok := walk()
-		now, err := os.ReadFile(full)
+		now, err := readInside(root, rel)
 		if err != nil || bytesSum(now) != j.sumNow(ej) { // someone else has it now
 			why = "it has been changed since it was written"
 			break
@@ -323,13 +322,13 @@ func (j *remoteJob) sumNow(ej *engineJobs) string {
 // write puts a changed page where the job's was, when that's still as the job left it (was), and says whether it did.
 func (j *remoteJob) write(ej *engineJobs, full string, was, now []byte) bool {
 	dst, err := saveTarget(j.root, j.saved, false)
-	if err != nil || dst != full {
+	if err != nil || full != filepath.Join(j.root, filepath.FromSlash(j.saved)) {
 		return false
 	}
-	if there, err := os.ReadFile(full); err != nil || bytesSum(there) != bytesSum(was) {
+	if there, err := readReal(dst); err != nil || bytesSum(there) != bytesSum(was) {
 		return false
 	}
-	if writeSaved(full, now, 0o644) != nil {
+	if writeReal(dst, now, 0o644) != nil {
 		return false
 	}
 	ej.mu.Lock()

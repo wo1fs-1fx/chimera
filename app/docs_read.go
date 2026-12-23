@@ -113,13 +113,21 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 	case "textutil":
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
+		dir, err := os.MkdirTemp("", "chimera-words-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+		if path, err = forProgram(cctx, path, dir); err != nil {
+			return nil, err
+		}
 		out, err := exec.CommandContext(cctx, "/usr/bin/textutil", "-convert", "txt", "-stdout", path).Output()
 		if err != nil {
 			return nil, errors.New("textutil couldn't read it")
 		}
 		return []docPage{{Text: string(out)}}, nil
 	}
-	b, err := os.ReadFile(path)
+	b, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}

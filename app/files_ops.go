@@ -3,11 +3,13 @@ package main
 // The moves, copies, zips and unzips organize_files makes (engine_tools_files.go). Each puts a thing only where
 // nothing is: a name is taken first by something empty of its own, so not even a file that came to be there a
 // moment ago is written over. What takes a while is made under a name of its own beside its place, and gets its
-// name once it's whole; stopped or failed, it's gone again.
+// name once it's whole; stopped or failed, it's gone again. The folders they work in are kept open meanwhile, and
+// none that a link leads to by then is gone into (files_held.go).
 
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
@@ -16,7 +18,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -29,54 +30,33 @@ import (
 const (
 	treeMax     = 200_000 // files of a folder looked at, for its size
 	treeTime    = 8 * time.Second
-	unzipMax    = 100_000 // files taken out of one archive
-	diskKeep    = 500 << 20
+	unzipMax    = 100_000   // files taken out of one archive
+	diskKeep    = 500 << 20 // what stays free on the computer's own disk
 	partSuffix  = ".chimera-part"
 	copyStretch = 32 << 20
 )
 
 // partName is the hidden name a thing has beside its place until it's whole.
-func partName(to string) string {
-	base := filepath.Base(to)
-	if len(base) > 180 {
-		base = strings.ToValidUTF8(base[:180], "")
+func partName(name string) string {
+	if len(name) > 180 {
+		name = strings.ToValidUTF8(name[:180], "")
 	}
-	return filepath.Join(filepath.Dir(to), "."+base+"."+randomID(3)+partSuffix)
+	return "." + name + "." + randomID(3) + partSuffix
 }
 
-// putAt gives a thing its place, which nothing may have.
-func putAt(from, to string) error {
-	st, err := os.Lstat(from)
+// between holds the folders two paths are in while do is at it.
+func between(from, to string, do func(in *heldFolder, name string, out *heldFolder, as string) error) error {
+	in, err := holdFolder(filepath.Dir(from))
 	if err != nil {
 		return err
 	}
-	if there, err := os.Lstat(to); err == nil {
-		if !os.SameFile(st, there) {
-			return fs.ErrExist
-		}
-		return os.Rename(from, to) // only its capitals change
-	}
-	rename := os.Rename
-	switch {
-	case !st.IsDir():
-		f, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		f.Close()
-	case runtime.GOOS != "windows": // there a folder is never put over another
-		if err := os.Mkdir(to, 0o700); err != nil {
-			return err
-		}
-		rename = syscall.Rename // os.Rename takes no folder that's there, the empty one just made either
-	}
-	if err := rename(from, to); err != nil {
-		if there, e := os.Lstat(to); e == nil && (there.IsDir() || there.Size() == 0) {
-			_ = os.Remove(to) // the empty thing that held its place
-		}
+	defer in.close()
+	out, err := holdFolder(filepath.Dir(to))
+	if err != nil {
 		return err
 	}
-	return nil
+	defer out.close()
+	return do(in, filepath.Base(from), out, filepath.Base(to))
 }
 
 // otherDisk says whether a move failed because its place is on another disk.
@@ -84,147 +64,217 @@ func otherDisk(err error) bool {
 	return errors.Is(err, syscall.EXDEV) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(17)) // ERROR_NOT_SAME_DEVICE
 }
 
-// moveThing moves a file or a folder. To another disk it's copied, looked over, and only then taken away here.
+// moveThing moves a file or a folder.
 func moveThing(ctx context.Context, from, to string) error {
-	err := putAt(from, to)
-	if !otherDisk(err) {
+	return between(from, to, func(in *heldFolder, name string, out *heldFolder, as string) error {
+		err := in.put(name, out, as)
+		if otherDisk(err) {
+			return moveFar(ctx, in, name, out, as)
+		}
+		return err
+	})
+}
+
+// staysToo is a move to another disk that's a copy now: the thing couldn't be taken away where it was.
+type staysToo struct{ why string }
+
+func (e *staysToo) Error() string {
+	return "it's copied there, but couldn't be taken away here: " + e.why
+}
+
+// moveFar moves a thing to another disk: it's copied there, and only then taken away here. First it gets a hidden
+// name, by which nobody saves it any more, and is looked over once more: what was saved while it was copied would
+// be lost with it, and one with a locked file in it would go only in part.
+func moveFar(ctx context.Context, in *heldFolder, name string, out *heldFolder, as string) error {
+	was, err := copyIn(ctx, in, name, out, as)
+	if err != nil {
 		return err
 	}
-	if err := copyThing(ctx, from, to); err != nil {
-		return err
+	aside := partName(name)
+	if err := in.put(name, in, aside); err != nil {
+		return &staysToo{osWords(err)}
 	}
-	if err := sameTree(from, to); err != nil {
-		os.RemoveAll(to)
-		return err
+	if err = in.stillAs(aside, was); err == nil {
+		if err = in.removeAll(aside); err == nil {
+			return nil
+		}
+		err = &staysToo{osWords(err)}
 	}
-	if err := os.RemoveAll(from); err != nil {
-		return fmt.Errorf("it's copied there, but couldn't be taken away here: %s", osWords(err))
+	var too *staysToo
+	if !errors.As(err, &too) {
+		_ = out.removeAll(as)
+	}
+	if e := in.put(aside, in, name); e != nil && in.there(aside) {
+		err = fmt.Errorf("%w, and it's called `%s` here now", err, aside)
+	}
+	return err
+}
+
+var errSavedMeanwhile = errors.New("it was changed while it was being copied: try it again")
+
+// stillAs says whether a thing is as it was when it was copied, and can be taken away whole.
+func (h *heldFolder) stillAs(name string, was map[string]fileNote) error {
+	n, locked := 0, ""
+	err := h.each(name, func(_ *heldFolder, name, rel string, st fs.FileInfo) error {
+		if isLocked(st) && locked == "" {
+			locked = firstNonEmpty(rel, "it")
+		}
+		if name == ".DS_Store" { // the Finder's own, there as soon as a folder is opened
+			return nil
+		}
+		if w, ok := was[rel]; !ok || !w.same(st) {
+			return errSavedMeanwhile
+		}
+		n++
+		return nil
+	})
+	switch {
+	case err != nil:
+		return err
+	case n != len(was):
+		return errSavedMeanwhile
+	case locked != "":
+		return &staysToo{locked + " is locked"}
 	}
 	return nil
 }
 
 // copyThing copies a file or a folder with everything in it, its dates and what else a Mac keeps with a file.
 func copyThing(ctx context.Context, from, to string) error {
-	part := partName(to)
-	err := errors.ErrUnsupported
-	if runtime.GOOS == "darwin" {
-		if err = exec.CommandContext(ctx, "/bin/cp", "-Rpc", from, part).Run(); err != nil && ctx.Err() == nil { // a clone, where the disk has them
-			os.RemoveAll(part)
-			err = exec.CommandContext(ctx, "/bin/cp", "-Rp", from, part).Run()
-		}
-	}
-	if err != nil && ctx.Err() == nil {
-		os.RemoveAll(part)
-		err = copyTree(ctx, from, part)
-	}
-	if err == nil {
-		err = sameTree(from, part)
-	}
-	if err == nil {
-		err = putAt(part, to)
-	}
-	if err != nil {
-		os.RemoveAll(part)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
-	return err
-}
-
-func copyTree(ctx context.Context, from, to string) error {
-	var dates []struct {
-		p string
-		t time.Time
-	}
-	err := filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		rel, err := filepath.Rel(from, p)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(to, rel)
-		st, err := d.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			dates = append(dates, struct {
-				p string
-				t time.Time
-			}{dst, st.ModTime()})
-			return os.Mkdir(dst, st.Mode().Perm()|0o700)
-		case st.Mode()&fs.ModeSymlink != 0:
-			l, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(l, dst)
-		case !st.Mode().IsRegular():
-			return nil // a socket or a pipe holds nothing
-		}
-		return copyWhole(ctx, p, dst, st)
+	return between(from, to, func(in *heldFolder, name string, out *heldFolder, as string) error {
+		_, err := copyIn(ctx, in, name, out, as)
+		return err
 	})
-	for i := len(dates) - 1; err == nil && i >= 0; i-- { // after what's in them
-		_ = os.Chtimes(dates[i].p, dates[i].t, dates[i].t)
-	}
-	return err
 }
 
-func copyWhole(ctx context.Context, from, to string, st fs.FileInfo) error {
-	in, err := os.Open(from)
+// copyIn copies a thing into another folder. was is each thing in it as it was then, by its path in it.
+func copyIn(ctx context.Context, in *heldFolder, name string, out *heldFolder, as string) (was map[string]fileNote, err error) {
+	part := partName(as)
+	was = map[string]fileNote{}
+	if err = copyTo(ctx, in, name, out, part, "", was); err == nil {
+		err = out.put(part, out, as)
+	}
+	if err != nil {
+		_ = out.removeAll(part)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}
+	return was, err
+}
+
+func copyTo(ctx context.Context, in *heldFolder, name string, out *heldFolder, as, rel string, was map[string]fileNote) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	st, err := in.lstat(name)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, st.Mode().Perm()|0o200)
+	if name != ".DS_Store" {
+		was[rel] = in.noteOf(st)
+	}
+	switch {
+	case st.Mode()&fs.ModeSymlink != 0:
+		return linkIn(in, name, out, as)
+	case st.Mode().IsRegular():
+		return copyOne(ctx, in, name, out, as, rel, was)
+	case !st.IsDir():
+		return nil // a socket or a pipe holds nothing
+	}
+	from, err := in.folder(name)
 	if err != nil {
 		return err
 	}
+	defer from.close()
+	if err := out.mkdir(as, 0o700); err != nil {
+		return err
+	}
+	to, err := out.folder(as)
+	if err != nil {
+		return err
+	}
+	defer to.close()
+	names, err := from.names()
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := copyTo(ctx, from, n, to, n, pathIn(rel, n), was); err != nil {
+			return err
+		}
+	}
+	likeIt(from.self, to.self, st, st.Mode().Perm()) // once all that's in it is there: its date
+	return nil
+}
+
+// copyOne copies one file, as a clone where the disk has them.
+func copyOne(ctx context.Context, in *heldFolder, name string, out *heldFolder, as, rel string, was map[string]fileNote) error {
+	from, err := in.open(name)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	st, err := from.Stat()
+	if err != nil {
+		return err
+	}
+	if inCloudOnly(st) || cloneFile(from, out, as) != nil { // what's only in the cloud is fetched by reading it
+		to, err := out.create(as, 0o600)
+		if err != nil {
+			return err
+		}
+		if err = copyBytes(ctx, to, from); err == nil {
+			likeIt(from, to, st, st.Mode().Perm())
+		}
+		if e := to.Close(); err == nil {
+			err = e
+		}
+		if err != nil {
+			return err
+		}
+		dated(out.at(as), st.ModTime())
+	}
+	unlock(out, as) // a clone is locked where its file is, and could neither get its name nor be taken away
+	now, e1 := from.Stat()
+	is, e2 := out.lstat(as)
+	if err := errors.Join(e1, e2); err != nil {
+		return err
+	}
+	n := in.noteOf(st)
+	if !n.same(now) || is.Size() != st.Size() {
+		return errSavedMeanwhile
+	}
+	if name != ".DS_Store" {
+		was[rel] = n
+	}
+	return nil
+}
+
+func copyBytes(ctx context.Context, to io.Writer, from io.Reader) (err error) {
 	for err == nil {
 		if err = ctx.Err(); err == nil {
-			_, err = io.CopyN(out, in, copyStretch)
+			_, err = io.CopyN(to, from, copyStretch)
 		}
 	}
 	if err == io.EOF {
 		err = nil
 	}
-	if e := out.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		_ = os.Chmod(to, st.Mode().Perm())
-		_ = os.Chtimes(to, st.ModTime(), st.ModTime())
-	}
 	return err
 }
 
-// sameTree looks whether a copy has all that's in what it was made from, each file as big.
-func sameTree(a, b string) error {
-	return filepath.WalkDir(a, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(a, p)
-		was, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if !was.IsDir() && !was.Mode().IsRegular() && was.Mode()&fs.ModeSymlink == 0 {
-			return nil
-		}
-		is, err := os.Lstat(filepath.Join(b, rel))
-		if err != nil || is.Mode().Type() != was.Mode().Type() || was.Mode().IsRegular() && is.Size() != was.Size() {
-			return errors.New("the copy isn't whole")
-		}
-		return nil
-	})
+// roomOn is how much may still be put on the disk a folder is on: what's free there, less what the computer needs to go
+// on; a stick or another disk keeps a tenth of it at most.
+func roomOn(dir string) int64 {
+	free := diskFreeBytes(dir)
+	if free <= 0 {
+		return 1 << 40 // it doesn't say
+	}
+	keep := int64(diskKeep)
+	if otherDevice(homeDir(), dir) {
+		keep = min(keep, free/10)
+	}
+	return max(free-keep, 0)
 }
 
 // treeOf is how much a file or a folder holds, and when a file in it was changed last. whole: all of it was looked at.
@@ -239,7 +289,7 @@ type treeOf struct {
 func lookOver(ctx context.Context, p string, see func(full string, d fs.DirEntry) error) (t treeOf, err error) {
 	until, n := time.Now().Add(treeTime), 0
 	t.whole = true
-	err = filepath.WalkDir(p, func(full string, d fs.DirEntry, err error) error {
+	err = walkDir(p, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
 			t.whole = false
 			return nil // a folder that can't be looked in is counted as it is
@@ -270,77 +320,76 @@ func lookOver(ctx context.Context, p string, see func(full string, d fs.DirEntry
 // zipThing is a file or a folder to go in a zip, and its name there.
 type zipThing struct{ full, name string }
 
-// zipInto makes a zip. leave says whether a file stays out of it (one that holds keys); left counts those.
-func zipInto(ctx context.Context, things []zipThing, to string, leave func(full string) bool, say func(done int)) (files, left int, err error) {
-	part := partName(to)
-	f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+// zipInto makes a zip. leave says whether a file or a folder stays out of it: f is the file, open (nil for a folder).
+func zipInto(ctx context.Context, things []zipThing, to string, leave func(full string, f *os.File) bool, say func(done int)) (files int, err error) {
+	out, err := holdFolder(filepath.Dir(to))
 	if err != nil {
-		return 0, 0, err
+		return 0, err
+	}
+	defer out.close()
+	part := partName(filepath.Base(to))
+	f, err := out.create(part, 0o644)
+	if err != nil {
+		return 0, err
 	}
 	z := zip.NewWriter(f)
+	add := func(in *heldFolder, name, as string, st fs.FileInfo) error {
+		h, err := zip.FileInfoHeader(st)
+		if err != nil {
+			return err
+		}
+		h.Name = as
+		if st.IsDir() {
+			h.Name += "/"
+			_, err = z.CreateHeader(h)
+			return err
+		}
+		from, err := in.open(name)
+		if err != nil {
+			return err
+		}
+		defer from.Close()
+		if leave(in.at(name), from) {
+			return nil
+		}
+		if _, err := from.Seek(0, io.SeekStart); err != nil { // leave has read some of it
+			return err
+		}
+		h.Method = zip.Deflate
+		if packedAlready[strings.ToLower(path.Ext(h.Name))] {
+			h.Method = zip.Store
+		}
+		w, err := z.CreateHeader(h)
+		if err != nil {
+			return err
+		}
+		if err := copyBytes(ctx, w, from); err != nil {
+			return err
+		}
+		if files++; say != nil && files%50 == 0 {
+			say(files)
+		}
+		return nil
+	}
 	for _, x := range things {
-		err = filepath.WalkDir(x.full, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if ctx.Err() != nil {
+		var in *heldFolder
+		if in, err = holdFolder(filepath.Dir(x.full)); err != nil {
+			break
+		}
+		err = in.each(filepath.Base(x.full), func(in *heldFolder, name, rel string, st fs.FileInfo) error {
+			switch {
+			case ctx.Err() != nil:
 				return ctx.Err()
-			}
-			if d.Name() == ".DS_Store" || strings.HasSuffix(d.Name(), partSuffix) {
+			case name == ".DS_Store" || strings.HasSuffix(name, partSuffix):
 				return nil
-			}
-			if leave(p) {
-				left++
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			st, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() && !st.Mode().IsRegular() {
+			case st.IsDir() && leave(in.at(name), nil):
+				return fs.SkipDir
+			case !st.IsDir() && !st.Mode().IsRegular():
 				return nil // a link leads elsewhere, and stays out
 			}
-			rel, _ := filepath.Rel(x.full, p)
-			h, err := zip.FileInfoHeader(st)
-			if err != nil {
-				return err
-			}
-			h.Name = path.Join(x.name, filepath.ToSlash(rel))
-			if d.IsDir() {
-				h.Name += "/"
-				_, err = z.CreateHeader(h)
-				return err
-			}
-			h.Method = zip.Deflate
-			if packedAlready[strings.ToLower(path.Ext(h.Name))] {
-				h.Method = zip.Store
-			}
-			w, err := z.CreateHeader(h)
-			if err != nil {
-				return err
-			}
-			in, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			defer in.Close()
-			for err == nil {
-				if err = ctx.Err(); err == nil {
-					_, err = io.CopyN(w, in, copyStretch)
-				}
-			}
-			if err != io.EOF {
-				return err
-			}
-			if files++; say != nil && files%50 == 0 {
-				say(files)
-			}
-			return nil
+			return add(in, name, path.Join(x.name, rel), st)
 		})
-		if err != nil {
+		if in.close(); err != nil {
 			break
 		}
 	}
@@ -354,12 +403,12 @@ func zipInto(ctx context.Context, things []zipThing, to string, leave func(full 
 		err = errors.New("there's no file in it")
 	}
 	if err == nil {
-		err = putAt(part, to)
+		err = out.put(part, out, filepath.Base(to))
 	}
 	if err != nil {
-		os.Remove(part)
+		_ = out.remove(part)
 	}
-	return files, left, err
+	return files, err
 }
 
 // packedAlready are files that don't get smaller in a zip.
@@ -398,23 +447,23 @@ func archiveKind(name string) string {
 
 // eachEntry goes through what's in an archive, in order. A zip's list is read first, and first is given how many
 // files it says there are and how big.
-func eachEntry(full string, first func(files int, bytes int64) error, visit func(archiveEntry) error) error {
-	kind := archiveKind(filepath.Base(full))
+func eachEntry(f *os.File, first func(files int, bytes int64) error, visit func(archiveEntry) error) error {
+	kind := archiveKind(filepath.Base(f.Name()))
 	if kind == "" {
-		if head := readHead(full, 4); string(head) != "PK\x03\x04" {
+		head := make([]byte, 4)
+		if _, err := f.ReadAt(head, 0); err != nil || string(head) != "PK\x03\x04" {
 			return errZipKind
 		}
 		kind = ".zip"
 	}
 	if kind == ".zip" {
-		z, err := openZipFile(full)
+		z, err := zipIn(f)
 		if err != nil {
 			if errors.Is(err, errDocBroken) || errors.Is(err, zip.ErrFormat) {
 				return errZipBad
 			}
 			return err
 		}
-		defer z.Close()
 		n, bytes := 0, int64(0)
 		for _, f := range z.File {
 			if f.Flags&1 != 0 {
@@ -437,14 +486,10 @@ func eachEntry(full string, first func(files int, bytes int64) error, visit func
 		}
 		return nil
 	}
-	f, err := os.Open(full)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	var r io.Reader = f
 	switch kind {
 	case ".tar.gz", ".tgz":
+		var err error
 		if r, err = gzip.NewReader(f); err != nil {
 			return errZipBad
 		}
@@ -501,18 +546,79 @@ var windowsNames = map[string]bool{"con": true, "prn": true, "aux": true, "nul":
 type unpacked struct {
 	files int
 	bytes int64
-	tops  []string // the names at its top
-	left  []string // what stayed in it: links, names no disk takes, notes files
+	tops  []string   // the names at its top
+	left  []stayedIn // what stayed in it
+	runs  int        // files that say they're programs: none is made one here
 }
 
-// unpackInto takes an archive's files out into a folder that's there and empty. refuse says why a name isn't
-// taken out ("" for one that is).
-func unpackInto(ctx context.Context, archive, dir string, room int64, refuse func(name string) string, say func(done int)) (u unpacked, err error) {
-	tops := map[string]bool{}
-	leave := func(name, why string) {
-		if len(u.left) < 200 {
-			u.left = append(u.left, shortLine(name, 80)+" ("+why+")")
+// stayedIn is a file that stayed in its archive, or a hidden folder with n files.
+type stayedIn struct {
+	name, why string
+	n         int
+}
+
+// leftWords says how many files stayed in an archive, and which: "3 files stayed in the zip: ...".
+func (u *unpacked) leftWords() string {
+	n, names := 0, []string{}
+	for _, l := range u.left {
+		if n += l.n; len(names) < 5 {
+			s := shortLine(l.name, 80) + " (" + l.why
+			if l.n > 1 {
+				s += ", " + countOf(l.n, "file", "files")
+			}
+			names = append(names, s+")")
 		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return countOf(n, "file", "files") + " stayed in the zip: " + strings.Join(names, ", ")
+}
+
+const quarantineMark = "com.apple.quarantine"
+
+// unpackInto takes an archive's files out into a folder with nothing in it. refuse says why one isn't taken out ("" for
+// one that is): asked by its name alone, then with its first bytes. What comes out of a file from the internet is
+// marked as from there too, so macOS looks at a program among it before it starts.
+func unpackInto(ctx context.Context, archive *os.File, dir *heldFolder, room int64, refuse func(name string, head []byte) string, say func(done int)) (u unpacked, err error) {
+	mark, marked := fileAttr(archive, quarantineMark)
+	tops, made, stayed := map[string]bool{}, map[string]bool{}, map[string]int{}
+	leave := func(name, why string) {
+		i, ok := stayed[name]
+		if !ok {
+			i, stayed[name] = len(u.left), len(u.left)
+			u.left = append(u.left, stayedIn{name: name, why: why})
+		}
+		u.left[i].n++
+	}
+	top := func(name string) {
+		if t, _, _ := strings.Cut(name, "/"); !tops[t] {
+			tops[t], u.tops = true, append(u.tops, t)
+		}
+	}
+	folders := func(rel string) bool { // the folders to one, made where they aren't there
+		if rel == "." || made[rel] {
+			return true
+		}
+		for i := 0; i <= len(rel); i++ {
+			if at := rel[:i]; (i == len(rel) || rel[i] == '/') && !made[at] {
+				if dir.root.Mkdir(at, 0o755) != nil {
+					if st, err := dir.root.Lstat(at); err != nil || !st.IsDir() {
+						return false
+					}
+				} else if f, err := dir.root.Open(at); err == nil {
+					if marked {
+						_ = setFileAttr(f, quarantineMark, mark)
+					}
+					f.Close()
+				}
+				made[at] = true
+			}
+		}
+		return true
+	}
+	if marked {
+		_ = setFileAttr(dir.self, quarantineMark, mark)
 	}
 	buf := make([]byte, 1<<20)
 	err = eachEntry(archive, func(files int, bytes int64) error {
@@ -538,47 +644,55 @@ func unpackInto(ctx context.Context, archive, dir string, room int64, refuse fun
 			leave(e.name, "its name can't be used here")
 			return nil
 		}
+		if part := hiddenIn(name); part != "" {
+			if !e.dir {
+				leave(part, "hidden")
+			}
+			return nil
+		}
 		if e.link {
 			leave(name, "a link")
 			return nil
 		}
-		if why := refuse(name); why != "" && !e.dir {
+		if why := refuse(name, nil); why != "" && !e.dir {
 			leave(name, why)
 			return nil
 		}
-		top, _, _ := strings.Cut(name, "/")
-		full := filepath.Join(dir, filepath.FromSlash(name))
 		if e.dir {
-			if err := os.MkdirAll(full, 0o755); err != nil {
+			if !folders(name) {
 				leave(name, "a file has its name")
 				return nil
 			}
-			if !tops[top] {
-				tops[top], u.tops = true, append(u.tops, top)
-			}
+			top(name)
 			return nil
 		}
-		if u.files++; u.files > unzipMax {
+		if u.files >= unzipMax {
 			return fmt.Errorf("it holds over %s files, the most Chimera unpacks", fmtNum(unzipMax))
-		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			leave(name, "a file has its folder's name")
-			return nil
 		}
 		r, err := e.open()
 		if err != nil {
 			return errZipBad
 		}
 		defer r.Close()
-		perm := fs.FileMode(0o644)
-		if e.mode&0o100 != 0 {
-			perm = 0o755
+		in := bufio.NewReaderSize(r, 64<<10)
+		if e.size < keysMax {
+			head, _ := in.Peek(64 << 10)
+			if why := refuse(name, head); why != "" {
+				leave(name, why)
+				return nil
+			}
 		}
-		f, err := os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+		if !folders(path.Dir(name)) {
+			leave(name, "a file has its folder's name")
+			return nil
+		}
+		const how = os.O_CREATE | os.O_EXCL | os.O_WRONLY
+		f, err := dir.root.OpenFile(name, how, 0o644)
 		if errors.Is(err, fs.ErrExist) { // two of one name, or names a Mac takes for one
-			full, err = unusedName(full, func(p string) bool { _, e := os.Lstat(p); return e == nil })
-			if err == nil {
-				f, err = os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+			as, e := unusedName(name, func(p string) bool { _, e := dir.root.Lstat(p); return e == nil })
+			if err = e; err == nil {
+				name = filepath.ToSlash(as)
+				f, err = dir.root.OpenFile(name, how, 0o644)
 			}
 		}
 		if err != nil {
@@ -590,8 +704,8 @@ func unpackInto(ctx context.Context, archive, dir string, room int64, refuse fun
 				break
 			}
 			var k int
-			k, err = r.Read(buf)
-			if n += int64(k); n > e.size && kindOfZip(archive) || u.bytes+n > room {
+			k, err = in.Read(buf)
+			if n += int64(k); n > e.size && kindOfZip(archive.Name()) || u.bytes+n > room {
 				err = errors.New("more comes out of it than it says it holds, so it was stopped")
 				break
 			}
@@ -606,28 +720,50 @@ func unpackInto(ctx context.Context, archive, dir string, room int64, refuse fun
 		} else if errors.Is(err, zip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
 			err = errZipBad
 		}
+		dates := !e.at.IsZero() && e.at.Year() > 1980
+		if marked {
+			_ = setFileAttr(f, quarantineMark, mark)
+		}
+		if dates {
+			setTime(f, e.at)
+		}
 		if e := f.Close(); err == nil {
 			err = e
 		}
 		if err != nil {
 			return err
 		}
-		if !e.at.IsZero() && e.at.Year() > 1980 {
-			_ = os.Chtimes(full, e.at, e.at)
+		if dates {
+			dated(dir.at(name), e.at)
+		}
+		if e.mode&0o111 != 0 {
+			u.runs++
 		}
 		u.bytes += n
-		if !tops[top] {
-			tops[top], u.tops = true, append(u.tops, top)
-		}
-		if say != nil && u.files%50 == 0 {
+		top(name)
+		if u.files++; say != nil && u.files%50 == 0 {
 			say(u.files)
 		}
 		return nil
 	})
-	if err == nil && u.files == 0 && len(u.tops) == 0 {
-		err = errors.New("there's nothing in it to take out")
+	if err == nil && u.files == 0 && (len(u.tops) == 0 || len(u.left) > 0) {
+		if err = errors.New("there's nothing in it to take out"); len(u.left) > 0 {
+			err = errors.New("nothing came out of it: " + u.leftWords())
+		}
 	}
 	return u, err
+}
+
+// hiddenIn is a path up to the first hidden name on it, "" for one with none.
+func hiddenIn(name string) string {
+	at := 0
+	for _, p := range strings.Split(name, "/") {
+		if at += len(p); strings.HasPrefix(p, ".") {
+			return name[:at]
+		}
+		at++
+	}
+	return ""
 }
 
 func kindOfZip(archive string) bool { k := archiveKind(archive); return k == "" || k == ".zip" }
@@ -656,16 +792,4 @@ func unusedName(full string, taken func(string) bool) (string, error) {
 		}
 	}
 	return "", errors.New("every name like it is taken")
-}
-
-// keepQuarantine marks what came out of a file from the internet as from there too, so macOS looks at a program
-// among it before it starts.
-func keepQuarantine(ctx context.Context, from, to string) {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	mark, err := exec.CommandContext(ctx, "/usr/bin/xattr", "-p", "com.apple.quarantine", from).Output()
-	if m := strings.TrimSpace(string(mark)); err == nil && m != "" {
-		_ = exec.CommandContext(ctx, "/usr/bin/xattr", "-r", "-w", "com.apple.quarantine", m, to).Run()
-	}
 }

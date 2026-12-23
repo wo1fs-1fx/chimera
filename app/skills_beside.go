@@ -56,7 +56,7 @@ func putBeside(sk Skill, folder string) ([]string, error) {
 			if !st.Mode().IsRegular() {
 				return put, fmt.Errorf("the %s in the chat's folder isn't a plain file", name)
 			}
-			old, err := os.ReadFile(dst)
+			old, err := readReal(dst)
 			if err != nil {
 				return put, err
 			}
@@ -68,7 +68,7 @@ func putBeside(sk Skill, folder string) ([]string, error) {
 				return put, fmt.Errorf("the chat's folder has a %s of its own, which Chimera leaves as it is", name)
 			}
 		}
-		if err := writeSaved(dst, data, 0o644); err != nil {
+		if err := writeReal(dst, data, 0o644); err != nil {
 			return put, err
 		}
 		put = append(put, name)
