@@ -24,6 +24,7 @@ MAX_FILE = 30 << 20   # Chimera takes files up to 32 MB from a Head
 MAX_SIDE = 2048       # the picture is worked on at most this big
 SIDE = 1024           # what TRELLIS.2 looks at
 LEAST = 10            # GB of a Mac's memory free, under which it isn't started: it takes 16, and takes up to 24 where they are
+WAIT = 20             # seconds for that much to come free, where a model or a program before this one is just letting go of it
 
 # How many triangles the model keeps, the side of its textures, and how fine the closed surface is that it's thinned
 # from (its bumps are baked from that one too). A bare model has no bumps to show its detail with: it keeps more triangles.
@@ -288,6 +289,24 @@ def free_gb():
         return None
 
 
+def too_little():
+    """How many GB of this Mac's memory are free, when that's too little for TRELLIS.2 (None: it isn't). What was in use a
+    moment ago comes back over some seconds, so ComfyUI is asked to let go of a model it still holds, and it's looked at
+    again for a while."""
+    until = 0
+    while True:
+        free = free_gb()
+        if free is None or free >= LEAST or comfy.busy():  # behind another job of ComfyUI's, what that one holds comes back
+            return None
+        if not until:
+            until = time.time() + WAIT
+            progress(0, "Waiting for enough memory to come free")
+            comfy.free()
+        elif time.time() >= until:
+            return free
+        time.sleep(0.5)
+
+
 def stopped(sig, frame):
     """Chimera stops a Head with SIGTERM: this run's job in ComfyUI stops with it."""
     comfy.interrupt()
@@ -323,8 +342,8 @@ def main():
     prefix = "chimera-%d-%x" % (os.getpid(), random.getrandbits(40))
     t0 = time.time()
 
-    free = free_gb()
-    if free is not None and free < LEAST and not comfy.busy():  # behind another job of ComfyUI's, what that one holds comes back
+    free = too_little()
+    if free is not None:
         return {"ok": False, "error": "There's only %.0f GB of memory free here, too little for TRELLIS.2, which wants about 16. Close other big programs, or wait for big models to stop, and ask again." % free, "retryable": True}, 3
 
     im = im.convert("RGBA")

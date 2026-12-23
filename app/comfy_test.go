@@ -455,9 +455,12 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 	r.comfyHead(t, "models")
 	installHead(t, r.a, "paints", "Paints", true)
 	up := func() bool { return r.a.comfy.port() != 0 }
-	fresh := func() {
+	fresh := func() { // with plenty of memory: it stays up after a run
 		t.Helper()
+		was := freeMemoryNow
+		freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
 		r.mustAsk(t, "models", `{"seconds": 0}`)
+		freeMemoryNow = was
 		if !up() {
 			t.Fatal("it isn't up")
 		}
@@ -554,7 +557,29 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 	if !r.a.comfy.LetGo(nil) || up() {
 		t.Error("done with it, it didn't let go")
 	}
+
+	// Where memory is short it ends with the last run, whatever it would keep: not where there's plenty once it has let go
+	// of its models, nor on a graphics card of its own.
+	freeMemoryNow = func() (int64, bool) { return 10 << 30, true }
+	holds := groupHolds
+	defer func() { groupHolds = holds }()
+	for _, c := range []struct {
+		where string
+		sys   SysInfo
+		holds int64
+		stays bool
+	}{{"a small Mac", mac24, 16 << 30, false}, {"a big one", mac24, 30 << 30, true}, {"a PC with a card", roomySys, 0, true}} {
+		setSys(c.sys)
+		groupHolds = func(int) int64 { return c.holds }
+		r.mustAsk(t, "models", `{"seconds": 0}`)
+		if up() != c.stays {
+			t.Errorf("on %s it's still up: %v", c.where, up())
+		}
+	}
 }
+
+// mac24 is a Mac whose GPU shares its memory.
+var mac24 = SysInfo{OS: "macOS", RAMGB: 24, GPUs: []GPUInfo{{Name: "Apple M4 Pro"}}}
 
 // It ends with Chimera, quit or killed: what holds it up is a pipe whose other end is Chimera's.
 func TestComfyUIEndsWithChimera(t *testing.T) {

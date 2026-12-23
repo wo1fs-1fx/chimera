@@ -5,6 +5,8 @@ What it's told to do is in standin.json beside it:
   "starts"  a file it adds a line to at each start (its pid and port)
   "refuse"  {"times": n, "words": w}: the first n starts print w and end
   "slow"    seconds before it answers
+  "memory"  {"mac", "model", "keeps", "back"}: GB there are for it, that a job takes, that it never gives back after one,
+            and the seconds it takes to give back the rest once it's asked (/free). GET /memory says what it holds, and what's free
 A job's workflow is ComfyUI's; a node of class TestJob says how it goes: {"seconds", "stuck" (it ignores a stop),
 "fail" (words), "die" (words, and all of it ends)}. What it was asked and what it was started with is at GET /seen.
 """
@@ -56,6 +58,16 @@ time.sleep(TOLD.get("slow", 0))
 LOADERS = {"UNETLoader": ("unet_name", "diffusion_models"), "CLIPLoader": ("clip_name", "text_encoders"), "VAELoader": ("vae_name", "vae"),
            "CLIPVisionLoader": ("clip_name", "clip_vision"), "LoadBackgroundRemovalModel": ("bg_removal_name", "background_removal"),
            "LoadMoGeModel": ("model_name", "geometry_estimation")}
+
+MEMORY = dict({"mac": 64, "model": 0, "keeps": 0, "back": 0}, **TOLD.get("memory", {}))
+HOLDS = {"gb": 0.5 if "memory" in TOLD else 0, "until": 0}  # (as it starts: PyTorch)
+
+
+def holds():
+    if HOLDS["until"] and time.time() >= HOLDS["until"]:
+        HOLDS.update(gb=MEMORY["keeps"], until=0)
+    return HOLDS["gb"]
+
 
 LOCK = threading.Condition()
 WAITING, RUNNING, HISTORY, STOP, SEEN = [], [], {}, set(), []
@@ -169,6 +181,7 @@ def worker():
                 LOCK.wait()
             job = WAITING.pop(0)
             RUNNING.append(job)
+            HOLDS.update(gb=MEMORY["model"], until=0)
         out, error = work(*job)
         pid = job[1]
         with LOCK:
@@ -234,6 +247,9 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join({"output": args.output_directory, "input": args.input_directory}[q.get("type", "output")], q.get("subfolder", ""), q["filename"])
             with open(p, "rb") as f:
                 self.send(f.read(), kind="application/octet-stream")
+        elif u.path == "/memory":
+            with LOCK:
+                self.send({"holds": holds(), "free": MEMORY["mac"] - holds()})
         elif u.path == "/seen":
             with LOCK:
                 self.send({"asked": SEEN, "argv": sys.argv, "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(),
@@ -270,6 +286,9 @@ class Handler(BaseHTTPRequestHandler):
                 STOP.add(body.get("prompt_id"))
             self.send(b"")
         elif self.path == "/free":
+            with LOCK:
+                if holds() > MEMORY["keeps"] and not HOLDS["until"]:
+                    HOLDS["until"] = time.time() + MEMORY["back"]
             self.send(b"")
         else:
             self.send({}, 404)
