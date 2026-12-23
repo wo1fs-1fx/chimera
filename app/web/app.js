@@ -5078,7 +5078,7 @@ function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
   else if (eng) {
-    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your network sees it as ${esc(eng.id)}, and other computers' chats can start it.` : "Only your own chats on this computer use it."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
     if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;
@@ -7197,7 +7197,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
