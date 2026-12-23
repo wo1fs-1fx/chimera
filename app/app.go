@@ -458,6 +458,8 @@ func (a *App) Shutdown() {
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
 		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
 		a.ollama.builtin.stop,
+		// An install puts away what it was in the middle of (asset_tools.go).
+		a.assetTools.waitStopped,
 		a.stopChromes,     // the hidden ones that check pages
 		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
 		a.stopAllCommands, // servers models left running
