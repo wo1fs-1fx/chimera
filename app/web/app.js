@@ -8283,8 +8283,14 @@ function fillStyleControls(el, id) {
   el.classList.toggle("graded", !!g.stars);
 }
 
-async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+// One change after the other, each from the grade the one before left: a star clicked right after its note was typed keeps the note.
+let styleSaving = Promise.resolve();
+function saveStyleGrade(id, change) {
+  const round = styles.round, save = () => saveStyleChange(round, id, change);
+  return (styleSaving = styleSaving.then(save, save));
+}
+async function saveStyleChange(round, id, change) {
+  const key = `${round}/${id}`, was = styles.grades[key] || {}, g = { ...was, ...change(was) };
   try {
     const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
     if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
@@ -8410,17 +8416,16 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-style-star], [data-style-part], [data-style-open], [data-stdlg]");
   if (!t) return;
   const holder = t.closest("[data-style]"), id = holder ? holder.dataset.style : "";
-  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, { stars: styleGrade(id).stars === n ? 0 : n }); }
+  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, (g) => ({ stars: g.stars === n ? 0 : n })); }
   else if (t.dataset.stylePart) {
-    const p = t.dataset.stylePart, parts = { ...(styleGrade(id).parts || {}) }, v = parts[p] || 0;
-    parts[p] = v === 0 ? 1 : v === 1 ? -1 : 0;
-    saveStyleGrade(id, { parts });
+    const p = t.dataset.stylePart;
+    saveStyleGrade(id, (g) => { const v = (g.parts || {})[p] || 0; return { parts: { ...g.parts, [p]: v === 0 ? 1 : v === 1 ? -1 : 0 } }; });
   } else if (t.dataset.styleOpen) openStyle(t.dataset.styleOpen);
   else if (t.dataset.stdlg) styleDlgAction(t.dataset.stdlg);
 });
 document.addEventListener("change", (e) => {
   const n = e.target.closest("[data-style-note]");
-  if (n) saveStyleGrade(n.dataset.styleNote, { note: n.value });
+  if (n) { const note = n.value; saveStyleGrade(n.dataset.styleNote, () => ({ note })); }
 });
 $("#style-round").addEventListener("change", (e) => {
   styles.round = e.target.value;

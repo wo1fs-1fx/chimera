@@ -71,6 +71,20 @@ function dialog(name, given) {
     same([used("", "signal"), used("a page for Maple Farm", "signal"), used("/acid /canvas-game a page for  Maple Farm", "signal")],
       ["/signal ", "/signal a page for Maple Farm", "/signal /canvas-game a page for  Maple Farm"], "Use in a new chat keeps what was typed, and takes the place of the look picked before");
   }
+
+  // ---------- the style lab: a note left for a star, and two parts clicked, before the first of them is saved ----------
+  {
+    const on = {}, styles = { round: "round-3", grades: { "round-3/acid": { stars: 2 } } };
+    const cut = (from, to) => { const i = app.indexOf(from), j = app.indexOf(to, i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${from}`); return app.slice(i, j); };
+    const names = { styles, styleGrade: (id) => styles.grades[`round-3/${id}`] || {}, fillStyleControls() {}, drawStyleStatus() {}, toast() {}, CSS: { escape: String },
+      api: async (how, where, body) => { await settled(); return { ...body }; }, document: { addEventListener: (k, f) => { on[k] = f; }, querySelectorAll: () => [] } };
+    new Function(...Object.keys(names), app.slice(app.lastIndexOf("}\n\n", app.indexOf("function saveStyleGrade(")) + 3, app.indexOf("\n// The frames lay")) + cut('document.addEventListener("click", (e) => {\n  const t = e.target.closest("[data-style-star]', '$("#style-round").addEventListener'))(...Object.values(names));
+    const click = (dataset) => on.click({ target: { closest: () => ({ dataset, closest: () => ({ dataset: { style: "acid" } }) }) } });
+    on.change({ target: { closest: () => ({ dataset: { styleNote: "acid" }, value: "Too green" }) } });
+    click({ styleStar: "4" }); click({ stylePart: "type" }); click({ stylePart: "colours" }); click({ stylePart: "colours" });
+    await new Promise((r) => setTimeout(r, 120));
+    same(styles.grades["round-3/acid"], { stars: 4, note: "Too green", parts: { type: 1, colours: -1 } }, "each is kept");
+  }
   console.log(`${checks - fails}/${checks} dialog checks passed`);
   process.exit(fails ? 1 : 0);
 })();
