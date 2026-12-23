@@ -201,14 +201,14 @@ type ownWindow struct {
 // windowLine is one window's line. (There's one window per data folder; a second line is a window that
 // came just as another went.)
 type windowLine struct {
-	say  chan windowSays
+	say  chan ownWindowSays
 	gone chan struct{}
 }
 
-// windowSays is a line to the window: "hello", "show" (come forward, with the click's Token), "pick" (a
+// ownWindowSays is a line to the window: "hello", "show" (come forward, with the click's Token), "pick" (a
 // folder, with the desktop's dialog: Text is what it's for), "open" (Path, on the window's desktop),
 // "still" (the line is there), or "quitting" (Why). The ones with an ID are answered.
-type windowSays struct {
+type ownWindowSays struct {
 	Type    string `json:"type"`
 	ID      int    `json:"id,omitempty"`
 	PID     int    `json:"pid,omitempty"`
@@ -228,7 +228,7 @@ func (o *ownWindow) open() bool {
 }
 
 func (o *ownWindow) join() *windowLine {
-	l := &windowLine{say: make(chan windowSays, 8), gone: make(chan struct{})}
+	l := &windowLine{say: make(chan ownWindowSays, 8), gone: make(chan struct{})}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.lines = append(o.lines, l)
@@ -244,7 +244,7 @@ func (o *ownWindow) part(l *windowLine) {
 
 // ask has the window do something and waits until it has: its answer, and false when there's no window or it
 // doesn't answer.
-func (o *ownWindow) ask(ctx context.Context, m windowSays) (string, bool) {
+func (o *ownWindow) ask(ctx context.Context, m ownWindowSays) (string, bool) {
 	o.mu.Lock()
 	if len(o.lines) == 0 {
 		o.mu.Unlock()
@@ -294,7 +294,7 @@ func (o *ownWindow) answered(id int, answer string) {
 func (o *ownWindow) show(ctx context.Context, token string) bool {
 	ctx, cancel := context.WithTimeout(ctx, windowReply)
 	defer cancel()
-	_, ok := o.ask(ctx, windowSays{Type: "show", Token: token})
+	_, ok := o.ask(ctx, ownWindowSays{Type: "show", Token: token})
 	return ok
 }
 
@@ -304,7 +304,7 @@ func (a *App) pickInWindow(ctx context.Context, what string) (path string, ok bo
 	if path, ok = a.shell.pickFolder(ctx, what); ok {
 		return path, true
 	}
-	return a.own.ask(ctx, windowSays{Type: "pick", Text: what})
+	return a.own.ask(ctx, ownWindowSays{Type: "pick", Text: what})
 }
 
 // openFolder opens a folder (or a page in one) in the desktop's own programs: through Chimera's own window when
@@ -313,7 +313,7 @@ func (a *App) openFolder(path string) {
 	ctx, cancel := context.WithTimeout(context.Background(), windowReply)
 	defer cancel()
 	if abs, err := filepath.Abs(path); err == nil {
-		if _, ok := a.own.ask(ctx, windowSays{Type: "open", Path: abs}); ok {
+		if _, ok := a.own.ask(ctx, ownWindowSays{Type: "open", Path: abs}); ok {
 			return
 		}
 	}
@@ -419,14 +419,14 @@ func (a *App) handleWindowLine(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	out := http.NewResponseController(w)
-	say := func(m windowSays) bool {
+	say := func(m ownWindowSays) bool {
 		b, err := json.Marshal(m)
 		if err == nil {
 			_, err = w.Write(append(b, '\n'))
 		}
 		return err == nil && out.Flush() == nil
 	}
-	if !say(windowSays{Type: "hello", PID: os.Getpid(), Version: Version, Built: builtWords()}) {
+	if !say(ownWindowSays{Type: "hello", PID: os.Getpid(), Version: Version, Built: builtWords()}) {
 		return
 	}
 	entry := make(chan struct{})
@@ -440,14 +440,14 @@ func (a *App) handleWindowLine(w http.ResponseWriter, r *http.Request) {
 	still := time.NewTicker(windowStill)
 	defer still.Stop()
 	for {
-		m := windowSays{Type: "still"}
+		m := ownWindowSays{Type: "still"}
 		select {
 		case m = <-l.say:
 		case <-still.C:
 		case <-r.Context().Done():
 			return
 		case <-a.quit:
-			say(windowSays{Type: "quitting", Why: a.quitWhy})
+			say(ownWindowSays{Type: "quitting", Why: a.quitWhy})
 			return
 		}
 		if !say(m) {

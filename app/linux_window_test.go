@@ -240,13 +240,13 @@ func listenAsWindow(t *testing.T, base string, header bool) (*lineTo, int) {
 	return &lineTo{resp.Body, bufio.NewReader(resp.Body), cancel}, resp.StatusCode
 }
 
-func (l *lineTo) next(t *testing.T) windowSays {
+func (l *lineTo) next(t *testing.T) ownWindowSays {
 	t.Helper()
 	line, err := l.r.ReadString('\n')
 	if err != nil {
-		return windowSays{Type: "(" + err.Error() + ")"}
+		return ownWindowSays{Type: "(" + err.Error() + ")"}
 	}
-	var m windowSays
+	var m ownWindowSays
 	if err := json.Unmarshal([]byte(line), &m); err != nil {
 		t.Fatalf("%q: %v", line, err)
 	}
@@ -352,7 +352,7 @@ func TestTheWindowOnLinuxListens(t *testing.T) {
 
 	// The window goes while it's being asked.
 	go func() {
-		_, ok := a.own.ask(context.Background(), windowSays{Type: "pick"})
+		_, ok := a.own.ask(context.Background(), ownWindowSays{Type: "pick"})
 		picked <- fmt.Sprint(ok)
 	}()
 	l.next(t)
