@@ -60,22 +60,25 @@
 
   // Where you are in something that scrolls stays put in Chrome when what's above it grows: a chat opened at its end
   // is still there once its pictures have come in. WebKit has no such thing, so this does it: it keeps in mind the
-  // first thing that begins in view (`el`, `at` pixels down), and puts it back there when a part's size changes,
-  // before that's drawn. `box` scrolls the parts in `list`. One that's opened at its end (`opens`: a chat) stays there
-  // till you do something: Chrome has pictures it showed before at once, WebKit only a moment after it's opened.
+  // first thing that begins in view (`el`, the last of `held`: what it's in, each with how many pixels down it was),
+  // and puts it back there when a part's size changes, or what it's in when it's hidden by then, before that's drawn.
+  // `box` scrolls the parts in `list`. One that's opened at its end (`opens`: a chat) stays there till you do
+  // something: Chrome has pictures it showed before at once, WebKit only a moment after it's opened. Or till a page in
+  // it opens by itself: that's seen from where it begins, with the end further down.
   const holdPlace = (box, list, opens) => {
-    let el = null, at = 0, left = 0, y = 0, cut = -1, due = 0, end = false;
+    let el = null, held = [], y = 0, cut = -1, due = 0, end = false;
     const page = box === document.scrollingElement;
     const edge = () => (page ? 0 : box.getBoundingClientRect().top);
     const shown = (e) => e.isConnected && e.getClientRects().length > 0;
+    const pages = list.getElementsByClassName("preview");
     const atEnd = () => box.scrollTop > 0 && box.scrollHeight - box.scrollTop - box.clientHeight < 120; // what app.js calls the end
     const look = () => {
       const now = box.scrollTop;
       if (el && el.isConnected && !shown(el) && now > 0 && (now === cut || now + box.clientHeight >= box.scrollHeight - 1)) { cut = now; return; } // another section, too short to go down as far: your place in this one is kept till you scroll there
-      [el, y, cut] = [null, now, -1];
+      [el, held, y, cut] = [null, [], now, -1];
       const top = edge();
       for (let parts = now > 0 ? list.children : []; parts.length;) {
-        let next = null;
+        let next = null, at = 0, left = 0;
         for (const c of parts) {
           const r = c.getBoundingClientRect();
           if (r.bottom <= top || !r.height || /sticky|fixed|absolute/.test(getComputedStyle(c).position)) continue;
@@ -83,17 +86,17 @@
           break;
         }
         if (!next) break;
-        el = next;
+        held.push([el = next, at, left]);
         parts = at < 0 ? next.children : []; // it began further up: something in it may begin here
       }
     };
     const sizes = new ResizeObserver(() => {
       const now = box.scrollTop, was = cut < 0 ? y : cut, up = now < was && now + box.clientHeight < box.scrollHeight - 1;
       if (now > was || up) el = null; // the page itself went there just now, as a chat follows the reply being written: that's your place
-      if (up) end = false;
+      if (up || pages.length) end = false;
       if (end) box.scrollTop = box.scrollHeight;
-      else if (el && shown(el)) {
-        const r = el.getBoundingClientRect(), by = r.top - edge() - at;
+      else if (el && held.some(([e]) => shown(e))) {
+        const [e, at, left] = held.filter(([e]) => shown(e)).pop(), r = e.getBoundingClientRect(), by = r.top - edge() - at;
         if (Math.abs(by) >= 1 && Math.abs(r.left - left) < 1) box.scrollTop += by; // (not one that went to another column)
       } else if (cut > 0 && box.scrollTop === cut) box.scrollTop = cut = Math.min(y, box.scrollHeight - box.clientHeight); // it's longer now
       look();
