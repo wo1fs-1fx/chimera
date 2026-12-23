@@ -42,8 +42,8 @@ func (t *ToolScanner) rest() time.Duration {
 	return toolsAlone
 }
 
-// looked is called as the page is opened: what it shows of the tools is a minute old at most.
-func (t *ToolScanner) looked() {
+// pageOpened is called as the page is opened: what it shows of the tools is a minute old at most.
+func (t *ToolScanner) pageOpened() {
 	if t == nil {
 		return
 	}
@@ -68,7 +68,7 @@ func (t *ToolScanner) probeKept(p *installedPlugin) time.Duration {
 // programSays is what a program prints (its version, say), asked again only when its file has changed or
 // ten minutes have passed.
 func programSays(timeout time.Duration, p string, args ...string) string {
-	return saysWhile(fileMark(p), timeout, p, args...)
+	return saysWhile(fileFace(p), timeout, p, args...)
 }
 
 // saysWhile is what a program prints as long as mark, which its answer goes by, is the same. One that
@@ -110,8 +110,8 @@ var (
 	said   = map[string]programSaid{}
 )
 
-// fileMark tells a file from another in its place: where it really is, its size and its time.
-func fileMark(p string) string {
+// fileFace tells a file from another in its place: where it really is, its size and its time.
+func fileFace(p string) string {
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return ""
@@ -131,7 +131,7 @@ const applesPython = "/usr/bin/python3"
 func developerTools() bool {
 	at, _ := os.Readlink("/var/db/xcode_select_link")
 	for _, p := range []string{"/Library/Developer/CommandLineTools", "/Applications/Xcode.app"} {
-		at += "|" + fileMark(p)
+		at += "|" + fileFace(p)
 	}
 	return saysWhile(at, 3*time.Second, "xcode-select", "-p") != ""
 }

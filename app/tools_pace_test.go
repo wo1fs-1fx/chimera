@@ -345,7 +345,7 @@ func TestHowOftenTheToolsAreLookedAt(t *testing.T) {
 			t.Errorf("a window opened %s after a look: the next %s, want %s", ago, got, want)
 		}
 	}
-	(*ToolScanner)(nil).looked()
+	(*ToolScanner)(nil).pageOpened()
 }
 
 // The two ways to know whether Apple's tools are there agree.
