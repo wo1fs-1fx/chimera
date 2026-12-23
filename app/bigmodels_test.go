@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -274,6 +277,35 @@ func TestOneClickGetsABigModel(t *testing.T) {
 	}
 }
 
+// asACrashLeaves copies a data folder that's in use: what's written down first and the rest after, since a drive has
+// everything before it's written down.
+func asACrashLeaves(t *testing.T, dir string) string {
+	t.Helper()
+	to := t.TempDir()
+	for _, notes := range []bool{true, false} {
+		if err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) || strings.HasSuffix(p, ".tmp") { // just being written
+				return nil
+			}
+			if err != nil || !e.IsDir() && strings.HasSuffix(p, ".json") != notes {
+				return err
+			}
+			rel, _ := filepath.Rel(dir, p)
+			if e.IsDir() {
+				return os.MkdirAll(filepath.Join(to, rel), 0o755)
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(to, rel), b, 0o644)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return to
+}
+
 // Quit in the middle, Chimera goes on from there when it's back; cut off without a word, too.
 func TestABigDownloadGoesOnAfterARestart(t *testing.T) {
 	quickBig(t)
@@ -288,11 +320,8 @@ func TestABigDownloadGoesOnAfterARestart(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "a third here", func(r BigRow) bool { return r.Done > r.Bytes/3 })
 	// Its folder as a crash would leave it, with the download still going.
-	crashed := t.TempDir()
 	time.Sleep(2 * bigSaveEvery)
-	if err := os.CopyFS(crashed, os.DirFS(dir)); err != nil {
-		t.Fatal(err)
-	}
+	crashed := asACrashLeaves(t, dir)
 	began := time.Now()
 	a.bigs.StopAll()
 	if took := time.Since(began); took > time.Second {
@@ -402,10 +431,14 @@ func TestABigModelsWrongFileIsFetchedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wrong.Store(1 << 20)
+	h.sent.Store(0)
 	if err := a.bigs.Download("made-up-35b", ""); err != nil {
 		t.Fatal(err)
 	}
 	r := bigUntil(t, a, "made-up-35b", "failed", isState("failed"))
+	if sent := h.sent.Load(); sent > 2*590_000+10 {
+		t.Errorf("it was fetched more often than twice: %d bytes", sent)
+	}
 	if r.Say != "A part of it came out wrong twice. Press Go on to fetch that part again. If it happens once more, try another drive." {
 		t.Errorf("wrong twice: %q", r.Say)
 	}
@@ -733,6 +766,9 @@ func TestABigModelIsMeasuredInPeace(t *testing.T) {
 	if r := bigRow(a, "first-1b"); r.State != "ready" || !r.Engine || len(ssd.measured) != 0 {
 		t.Errorf("without its measuring: %+v, %q", r, ssd.measured)
 	}
+	if a.bigs.wantedElsewhere()() {
+		t.Error("the computer is wanted for something, says the check of what came")
+	}
 	ssd.mu.Lock()
 	ssd.takes = 0
 	ssd.mu.Unlock()
@@ -742,6 +778,9 @@ func TestABigModelIsMeasuredInPeace(t *testing.T) {
 	}
 	if ssd.tried != 1 || !slices.Contains(said, "Starting First 1B from this computer's drive…") { // InferSSD sees to it itself then
 		t.Errorf("its first start: measured %d times, said %q", ssd.tried, said)
+	}
+	if !a.bigs.wantedElsewhere()() {
+		t.Error("an engine runs, and the check of what came takes no notice")
 	}
 	// While an engine runs, the next one that comes isn't measured for at all.
 	if err := a.bigs.Download("second-2b", ""); err != nil {
@@ -769,6 +808,292 @@ func TestABigModelIsMeasuredInPeace(t *testing.T) {
 	bigUntil(t, a, "second-2b", "ready", isState("ready"))
 	if ssd.tried != 1 {
 		t.Errorf("measured though it was before: %d times", ssd.tried)
+	}
+}
+
+// Whatever begins while it's measured ends that, not just an engine: models being made for a chat, here.
+func TestWhatBeginsEndsTheMeasuring(t *testing.T) {
+	quickBig(t)
+	h := newBigHub(t)
+	theseOffers(t, h.offerOf("made-up-35b", "Made Up 35B", 165, 300_000, 90_000))
+	ssd := newFakeSSD(t, t.TempDir())
+	ssd.takes = time.Hour
+	a := bigApp(t, t.TempDir(), ssd)
+	if err := a.bigs.Download("made-up-35b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "being measured for", func(r BigRow) bool { return r.Say == bigMeasuring })
+	a.charactersTurn <- struct{}{}
+	defer func() { <-a.charactersTurn }()
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+}
+
+// Quit while it's got ready, it's put among the engines when Chimera is back, and nothing of it is fetched again.
+func TestQuittingWhileABigModelIsGotReady(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	theseOffers(t, h.offerOf("made-up-35b", "Made Up 35B", 167, 300_000, 90_000))
+	ssd := newFakeSSD(t, t.TempDir())
+	ssd.takes = time.Hour
+	a := bigApp(t, dir, ssd)
+	if err := a.bigs.Download("made-up-35b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "being measured for", func(r BigRow) bool { return r.Say == bigMeasuring })
+	a.bigs.StopAll()
+	if m := a.bigs.find("made-up-35b"); m.State != bigGetting || m.Port != 0 {
+		t.Errorf("as Chimera quits: %+v", m)
+	}
+	ssd.mu.Lock()
+	ssd.takes = 0
+	ssd.mu.Unlock()
+	h.sent.Store(0)
+	again := bigApp(t, dir, ssd)
+	if r := bigUntil(t, again, "made-up-35b", "ready", isState("ready")); !r.Engine || h.sent.Load() != 0 {
+		t.Errorf("when it's back: %+v, %d bytes fetched", r, h.sent.Load())
+	}
+}
+
+// They come in the order they were asked for, and one that was stopped is asked for anew with Go on. One that waits for
+// its drive holds nobody up.
+func TestTheOrderOfBigModels(t *testing.T) {
+	quickBig(t)
+	h := newBigHub(t)
+	theseOffers(t, h.offerOf("first-1b", "First 1B", 400, 1_500_000, 90_000), h.offerOf("second-2b", "Second 2B", 410, 300_000, 90_000), h.offerOf("third-3b", "Third 3B", 420, 300_000, 90_000))
+	mount, pull := aDrive(t, "Fast One")
+	h.slow.Store(int64(5 * time.Millisecond))
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	get := func(id, to string) {
+		t.Helper()
+		if err := a.bigs.Download(id, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get("first-1b", mount)
+	bigUntil(t, a, "first-1b", "on its way", func(r BigRow) bool { return r.Done > 0 })
+	get("second-2b", "")
+	get("third-3b", "")
+	a.bigs.StopGetting("second-2b")
+	get("second-2b", "")
+	plug := pull()
+	bigUntil(t, a, "second-2b", "ready", isState("ready"))
+	asked := func(id string) int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return slices.IndexFunc(h.asked, func(s string) bool { return strings.Contains(s, id) })
+	}
+	if third, second := asked("third-3b"), asked("second-2b"); third < 0 || third > second {
+		t.Errorf("the third was asked for at %d, the second at %d", third, second)
+	}
+	if r := bigRow(a, "first-1b"); r.State != "drive" {
+		t.Errorf("the one whose drive is away: %+v", r)
+	}
+	plug()
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+}
+
+// What was set for one of that id before is gone when one comes; what the person set for an engine of their own stays.
+func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		quickBig(t)
+		h, dir := newBigHub(t), t.TempDir()
+		o := h.offerOf("made-up-35b", "Made Up 35B", 430, 300_000, 90_000)
+		o.Same = []string{"somethingelse"}
+		theseOffers(t, o)
+		files := map[string]string{"engine-settings.json": `{"made-up-35b":{"context":8192}}`}
+		if own {
+			files["engines.json"] = `[{"id":"made-up-35b","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/mine.gguf"],"context":32768}]`
+		}
+		for name, text := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+		if err := a.bigs.Download("made-up-35b", ""); err != nil {
+			t.Fatal(err)
+		}
+		if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); r.Engine == own {
+			t.Errorf("their own has that id (%t): %+v", own, r)
+		}
+		if v := engineView(t, a, "made-up-35b"); (v.Context == 8192) != own {
+			t.Errorf("their own has that id (%t), and its window is %d", own, v.Context)
+		}
+	}
+}
+
+// Why a download can't go on, in words that say what to do.
+func TestWhyABigDownloadCantGoOn(t *testing.T) {
+	quickBig(t)
+	was := freeSpace
+	freeSpace = func(string) int64 { return 5e9 }
+	t.Cleanup(func() { freeSpace = was })
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	here := &bigModel{Name: "X", Dir: "/data/models/X", Files: []bigFile{{bigFileSpec: bigFileSpec{SaveAs: "x.gguf", Size: 40e9}}}}
+	there := here.copy()
+	there.Drive, there.Dir = "/Volumes/Fast One", "/Volumes/Fast One/X"
+	trouble := func(err error) error {
+		return fmt.Errorf("%w (%w)", errBigDrive, &fs.PathError{Op: "write", Path: "/data/models/X/x.gguf.incomplete", Err: err})
+	}
+	for _, c := range []struct {
+		m    *bigModel
+		err  error
+		want string
+	}{
+		{here, errBigStop, ""}, {here, errBigQuit, ""}, {there, errBigGone, ""},
+		{here, errBigFull, "This computer's drive is full: it needs 55 GB more. Make some room, then press Go on."},
+		{there, errBigFormat, "Fast One's format can't hold files over 4 GB. Remove it here, then download it to another drive."},
+		{here, errBigWrong, "A part of it came out wrong twice. Press Go on to fetch that part again. If it happens once more, try another drive."},
+		{here, errBigOther, "Hugging Face has another file there now than the one Chimera knows."},
+		{there, trouble(syscall.EACCES), "macOS doesn't let Chimera write on Fast One. Allow it in System Settings, under Privacy & Security, Files and Folders, then press Go on."},
+		{here, trouble(syscall.EACCES), "Chimera isn't allowed to write in /data/models."},
+		{there, trouble(syscall.EIO), "Fast One has trouble: " + syscall.EIO.Error() + ". Look after it, then press Go on."},
+	} {
+		if got := a.bigs.words(c.m, c.err); got != c.want {
+			t.Errorf("%v: %q", c.err, got)
+		}
+	}
+}
+
+// A folder of its name that holds something else isn't touched, nor one that another of them has: it's "<name> 2" then.
+func TestABigModelsFolderIsItsOwn(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	theseOffers(t, h.offerOf("first-1b", "A/B", 440, 300_000, 90_000), h.offerOf("second-2b", "A:B", 450, 300_000, 90_000), h.offerOf("third-3b", "Holiday", 460, 300_000, 90_000))
+	models := filepath.Join(dir, "models")
+	photo := filepath.Join(models, "Holiday", "beach.jpg")
+	for _, f := range []string{photo, filepath.Join(models, "A-B", ".DS_Store")} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	for _, id := range []string{"first-1b", "second-2b", "third-3b"} {
+		if err := a.bigs.Download(id, ""); err != nil {
+			t.Fatal(err)
+		}
+		if id == "first-1b" {
+			a.bigs.StopGetting(id) // before anything came
+		}
+	}
+	for id, want := range map[string]string{"second-2b": "A-B 2", "third-3b": "Holiday 2"} {
+		bigUntil(t, a, id, "ready", isState("ready"))
+		if m := a.bigs.find(id); m.Dir != filepath.Join(models, want) {
+			t.Errorf("%s is in %s", id, m.Dir)
+		}
+	}
+	if err := a.bigs.Download("first-1b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	if m := a.bigs.find("first-1b"); m.Dir != filepath.Join(models, "A-B") {
+		t.Errorf("the first is in %s", m.Dir)
+	}
+	if got := inFolder(t, filepath.Dir(photo)); !slices.Equal(got, []string{"beach.jpg"}) {
+		t.Errorf("beside the photo: %q", got)
+	}
+}
+
+// A file that's gone from its page is said before the first byte of the others is fetched; a page that can't be reached
+// just then is waited for. A file of another kind under one of the names isn't touched, and one that was taken away is
+// fetched and checked again.
+func TestWhatABigModelsFilesMeetOnTheirWay(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	o := h.offerOf("made-up-35b", "Made Up 35B", 470, 1_500_000, 90_000)
+	theseOffers(t, o)
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	get := func() {
+		t.Helper()
+		if err := a.bigs.Download("made-up-35b", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.gone.Store("mmproj-made-up")
+	get()
+	if r := bigUntil(t, a, "made-up-35b", "refused", isState("failed")); r.Say != "Hugging Face doesn't have this file any more." || h.sent.Load() > 2 {
+		t.Errorf("%q after %d bytes", r.Say, h.sent.Load())
+	}
+	h.gone.Store("")
+	h.down.Store(true)
+	h.slow.Store(int64(2 * time.Millisecond))
+	get()
+	bigUntil(t, a, "made-up-35b", "waiting for the internet", func(r BigRow) bool { return r.Say == "Waiting for the internet…" })
+	h.down.Store(false)
+	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 200_000 })
+	a.bigs.StopGetting("made-up-35b")
+	folder := filepath.Join(dir, "models", "Made Up 35B")
+	eyes := filepath.Join(folder, "mmproj-made-up-35b.gguf")
+	if err := os.WriteFile(eyes, []byte("another"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.slow.Store(0)
+	get()
+	r := bigUntil(t, a, "made-up-35b", "in trouble", isState("failed"))
+	if b, _ := os.ReadFile(eyes); r.Say != "Another file called mmproj-made-up-35b.gguf is in "+folder+". Move it away, then press Go on." || string(b) != "another" {
+		t.Errorf("%q, and the file says %q", r.Say, b)
+	}
+	if err := os.Remove(eyes); err != nil {
+		t.Fatal(err)
+	}
+	get()
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+	hasAll(t, h, o, folder)
+	a.bigs.change("made-up-35b", func(m *bigModel) { m.State = bigStopped }) // as it is when it was stopped once the first was checked
+	if err := os.Remove(filepath.Join(folder, o.Builds[0].Files[0].SaveAs)); err != nil {
+		t.Fatal(err)
+	}
+	get()
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+	hasAll(t, h, o, folder)
+}
+
+// A drive that has trouble is looked at again a moment later: it may be over, or the drive was on its way out.
+func TestADrivesTroubleIsLookedAtAgain(t *testing.T) {
+	quickBig(t)
+	bigSettle = 200 * time.Millisecond
+	h := newBigHub(t)
+	f := h.add("acme/Big-GGUF", "Big.gguf", 100_000, 480)
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	var away atomic.Bool
+	was := bigMounted
+	bigMounted = func(string) bool { return !away.Load() }
+	t.Cleanup(func() { bigMounted = was })
+	inTheWay := func() (*bigModel, *bigGet) { // something else than a folder is where its folder should be
+		m := &bigModel{ID: "x", Drive: filepath.Join(t.TempDir(), "Fast One")}
+		m.Dir = m.Drive + " X"
+		if err := os.WriteFile(m.Dir, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return m, &bigGet{url: f.url(), part: filepath.Join(m.Dir, "Big.gguf.incomplete"), size: f.Size, sum: f.SHA256, line: newBigLine(), there: m.there}
+	}
+	m, g := inTheWay()
+	time.AfterFunc(50*time.Millisecond, func() { _ = os.Remove(m.Dir); _ = os.Mkdir(m.Dir, 0o755) })
+	if err := a.bigs.fetchOne(context.Background(), m, g); err != nil {
+		t.Errorf("trouble that was over soon: %v", err)
+	}
+	m, g = inTheWay()
+	time.AfterFunc(50*time.Millisecond, func() { away.Store(true) })
+	if err := a.bigs.fetchOne(context.Background(), m, g); !errors.Is(err, errBigGone) {
+		t.Errorf("a drive on its way out: %v", err)
+	}
+	m, _ = inTheWay() // it went while macOS asked the person about it
+	m.Name, m.State = "X", bigGetting
+	a.bigs.mu.Lock()
+	a.bigs.models = append(a.bigs.models, m)
+	a.bigs.mu.Unlock()
+	m.Dir = filepath.Join(m.Drive, "X")
+	if err := a.bigs.place(context.Background(), &bigRun{id: "x"}); !errors.Is(err, errBigGone) {
+		t.Errorf("a drive that went before anything came: %v", err)
+	}
+	away.Store(false)
+	bigSettle = time.Millisecond
+	m, g = inTheWay()
+	if err := a.bigs.fetchOne(context.Background(), m, g); !errors.Is(err, errBigDrive) {
+		t.Errorf("trouble that stays: %v", err)
 	}
 }
 
