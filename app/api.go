@@ -77,8 +77,8 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
-	a.ollamaRoutes(mux) // Ollama started, or downloaded first (ollama_builtin.go)
-	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
+	a.ollamaRoutes(mux)                                               // Ollama started, or downloaded first (ollama_builtin.go)
+	a.pullRoutes(mux)                                                 // models downloaded into it (pulls.go)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
 	a.hydraRoutes(mux)                                                // or from its release (helper_github.go)
@@ -521,46 +521,6 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	a.node.clearLendError()
 	signal1(a.node.beatNow)
 	writeJSON(w, 200, a.buildState().Settings)
-}
-
-func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Model string `json:"model"`
-	}
-	if err := readJSON(r, &req, 4096); err != nil || strings.TrimSpace(req.Model) == "" {
-		writeErr(w, 400, "which model?")
-		return
-	}
-	if err := a.ollama.wake(r.Context()); err != nil {
-		writeErr(w, 409, offWords(err, "Ollama isn't running"))
-		return
-	}
-	fl, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(200)
-	last := time.Time{}
-	defer a.underWay(strings.TrimSpace(req.Model) + " is being downloaded")()
-	err := a.ollama.Client().Pull(r.Context(), strings.TrimSpace(req.Model), func(p PullProgress) {
-		if time.Since(last) < 200*time.Millisecond && p.Status != "success" {
-			return
-		}
-		last = time.Now()
-		writeSSE(w, "", map[string]any{"type": "progress", "status": p.Status, "completed": p.Completed, "total": p.Total})
-		if fl != nil {
-			fl.Flush()
-		}
-	})
-	if err != nil {
-		writeSSE(w, "", map[string]any{"type": "error", "error": err.Error()})
-	} else {
-		writeSSE(w, "", map[string]any{"type": "done"})
-		log.Printf("Pulled %s", req.Model)
-	}
-	if fl != nil {
-		fl.Flush()
-	}
-	a.ollama.Refresh()
 }
 
 // handleRemoveModel deletes a model from this computer's Ollama ({name}), unless a step

@@ -59,6 +59,7 @@ type App struct {
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
 	bigs          *BigModels     // those models: here, or on their way (bigmodels.go)
+	pulls         *modelPulls    // models on their way into Ollama (pulls.go)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
@@ -143,6 +144,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.ssd = NewInferSSD(a, dataDir)
 	a.cable = NewCableManager(a, dataDir)
 	a.bigs = NewBigModels(a, dataDir)
+	a.pulls = &modelPulls{app: a}
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
@@ -448,6 +450,7 @@ func (a *App) Shutdown() {
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	a.stopHydra()          // and Hydra 1.0's download: the same (helper_github.go)
 	a.bigs.StopAll()       // a big model's download goes on from where it is next time
+	a.pulls.StopAll()      // so does one into Ollama
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
 		// What's typed in a window that closes with it (update_window.go).

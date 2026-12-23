@@ -36,7 +36,7 @@ function page(more = {}) {
     addEventListener: listen, matchMedia: () => ({ matches: false }),
     sessionStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { if (more.full) throw new Error("full"); store.set(k, v); }, removeItem: (k) => store.delete(k) },
     location: { reload: () => log.push(["reload"]), replace: (u) => log.push(["goes to", u]) }, fetch: async () => ({ json: async () => ({ paired: more.paired !== false }) }),
-    S: null, view: "network", chat: { current: null, sessions: [], groups: [], files: [], stream: null, busy: null, uploadCtl: null, selected: new Set() }, skillDlg: null, edit3d: null, dl: { active: null, queue: [] },
+    S: null, view: "network", chat: { current: null, sessions: [], groups: [], files: [], stream: null, busy: null, uploadCtl: null, selected: new Set() }, skillDlg: null, edit3d: null,
     skills: {}, styles: {}, docs: {}, shelf: {}, lib: { open: new Set(), full: {} }, rail: { open: false }, notesFile: {}, codeDrafts: new Map(), runsOpen: new Set(), openSteps: new Set(), openChecks: new Set(), chatModels: new Map(), streamSeq: 0,
     $: (q) => els[q] || null, $$: () => [], render: () => log.push(["render"]), renderRack: () => log.push(["rack"]), fillLoads: () => log.push(["loads"]), awayWords: (d) => (d.elsewhere >= 50 ? "Busy with other work" : ""), deviceStatus: (d) => ({ text: d.online ? "Online" : `Offline ${d.last_seen_sec}` }),
     api: async (...x) => { log.push(["api", ...x]); return null; }, toast: (...x) => log.push(["toast", ...x]), railSoon() {}, composeCalls: () => log.push(["calls"]),
@@ -326,7 +326,7 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       ["files", (p) => { p.box.chat.files = [1]; }, (p) => { p.box.chat.files = []; }], ["a message on its way", (p) => { p.box.chat.busy = { id: "starting" }; }, (p) => { p.box.chat.busy = null; }],
       ["words being typed", (p) => { p.els["#messages .edit-form"] = {}; }, (p) => { delete p.els["#messages .edit-form"]; }], ["words being typed", (p) => { p.els[".rename"] = {}; }, (p) => { delete p.els[".rename"]; }],
       ["a dialog", (p) => { p.box.edit3d = {}; }, (p) => { p.box.edit3d = null; }], ["a form", (p) => { p.els["#head-maker"] = { hidden: false }; }, (p) => { p.els["#head-maker"].hidden = true; }],
-      ["a page with the whole screen", (p) => { p.box.document.fullscreenElement = {}; }, (p) => { p.box.document.fullscreenElement = null; }], ["a download", (p) => { p.box.dl.active = "m"; }, (p) => { p.box.dl.active = null; }],
+      ["a page with the whole screen", (p) => { p.box.document.fullscreenElement = {}; }, (p) => { p.box.document.fullscreenElement = null; }],
       ["a menu", (p) => { p.els["#menu"] = {}; }, (p) => { delete p.els["#menu"]; }],
       ["files", (p) => p.fire("click", { target: { matches: () => true } }), (p) => p.fire("cancel", { target: { matches: () => true } })],
     ]) {

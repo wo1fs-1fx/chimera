@@ -151,6 +151,7 @@ function render() {
   if (!S) return;
   drawLate = drawn && !awake();
   if (drawLate) return;
+  readPulls(); // what's being downloaded: its buttons are in several places
   renderBar();
   renderView();
   if (!drawn && view !== "chat") refreshPickers(); // the message box knows its models before its page is first opened
@@ -586,49 +587,46 @@ async function setShared(model, on) {
 }
 
 // ---------- downloads ----------
-// One download at a time; buttons anywhere can queue more.
-const dl = { queue: [], active: null, progress: {} };
+// Chimera downloads models one at a time, whatever page is open (pulls.go); buttons anywhere can add more.
+const dl = { progress: {}, on: new Map() }; // on: the models this page has seen on their way, by their short names
 
 function queuePull(tag) {
   tag = String(tag || "").trim();
   if (!tag) return;
   const k = normModel(tag);
-  if (dl.active && normModel(dl.active) === k) return;
-  if (dl.queue.some((t) => normModel(t) === k)) return;
+  if (dl.progress[k]) return;
   if (!ollamaReady()) { toast(S && ollamaWords() ? "Ollama isn't ready yet. Download it once it is." : "Start Ollama first, then download.", true); return; }
-  dl.queue.push(tag);
   dl.progress[k] = { pct: 0, text: "Waiting…" };
+  dl.on.set(k, { tag, asked: performance.now(), after: Math.max(0, ...((S.pulls || {}).ended || []).map((e) => e.id)) });
   if (S) render();
-  runPulls();
-}
-
-async function runPulls() {
-  if (dl.active || !dl.queue.length) return;
-  const tag = dl.queue.shift(), k = normModel(tag);
-  dl.active = tag;
-  dl.progress[k] = { pct: 0, text: "Starting…" };
-  render();
-  let failed = null, last = 0;
-  try {
-    const res = await fetch("/api/ollama/pull", { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify({ model: tag }) });
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || "Download failed."); }
-    await readSSE(res, (ev) => {
-      if (ev.type === "progress") {
-        const pct = ev.total ? Math.floor((ev.completed / ev.total) * 100) : 0;
-        dl.progress[k] = { pct, text: ev.total ? `${pct}% of ${fmtGB(ev.total)}` : ev.status };
-        if (Date.now() - last > 150) { last = Date.now(); paintDownloads(); }
-      } else if (ev.type === "error") failed = ev.error;
-    });
-    if (failed) throw new Error(failed);
-    toast(`Downloaded ${tag}`);
-    if (normModel($("#pull-name").value) === k) $("#pull-name").value = "";
-  } catch (e) {
-    toast(`${tag}: ${e.message}`, true);
-  } finally {
+  api("POST", "/api/ollama/pull", { model: tag }).catch((e) => {
     delete dl.progress[k];
-    dl.active = null;
+    dl.on.delete(k);
+    toast(`${tag}: ${e.message}`, true);
     if (S) render();
-    runPulls();
+  });
+}
+async function stopPull(tag) {
+  try { await api("POST", "/api/ollama/pull/stop", { model: tag }); } catch (e) { toast(e.message, true); }
+}
+// readPulls takes how far they are from the state, before the page is drawn.
+function readPulls() {
+  const p = S.pulls || {}, now = new Map((p.now || []).map((m) => [normModel(m.model), m]));
+  for (const [k, m] of now) {
+    const pct = m.total ? Math.floor((m.done || 0) / m.total * 100) : 0;
+    dl.progress[k] = { pct, text: m.waiting ? "Waiting…" : m.total ? `${pct}% of ${fmtGB(m.total)}` : m.status || "Starting…" };
+    dl.on.set(k, { tag: m.model, id: m.id });
+  }
+  for (const [k, was] of dl.on) {
+    if (now.has(k)) continue;
+    const end = (p.ended || []).find((e) => normModel(e.model) === k && (was.id ? e.id === was.id : e.id > was.after));
+    if (!was.id && !end && performance.now() - was.asked < 10000) continue; // just asked for: it's on the list in a moment
+    dl.on.delete(k);
+    delete dl.progress[k];
+    if (!end || end.stopped) continue;
+    if (end.error) { toast(`${end.model}: ${end.error}`, true); continue; }
+    toast(`Downloaded ${end.model}`);
+    if (normModel($("#pull-name").value) === k) $("#pull-name").value = "";
   }
 }
 
@@ -636,7 +634,7 @@ async function runPulls() {
 // their buttons don't move under the pointer, on every progress tick.
 function downloadButton(tag, label = "Download") {
   const p = dl.progress[normModel(tag)];
-  if (p) return `<span class="dl" data-dl="${esc(normModel(tag))}"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
+  if (p) return `<span class="dl" data-dl="${esc(normModel(tag))}"><span class="dl-line"><span class="dl-text"></span><button type="button" class="dl-stop" data-pull-stop="${esc(tag)}" title="Stop. What has come so far is kept for the next time" aria-label="Stop the download of ${esc(tag)}">${chi("close")}</button></span><span class="pull-bar"><span></span></span></span>`;
   const off = !ollamaReady();
   return `<button class="btn small" data-pull="${esc(tag)}" ${off ? 'disabled title="Ollama isn\'t running"' : ""}>${esc(label)}</button>`;
 }
@@ -662,6 +660,10 @@ function renderModels() {
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
   setProp($("#pull-btn"), "disabled", !ollamaReady());
+  // One asked for by its name shows under the form, unless it's in one of the lists above.
+  const listed = new Set((S.catalog.items || []).map((c) => normModel(c.tag)));
+  const named = ((S.pulls || {}).now || []).filter((m) => !listed.has(normModel(m.model)));
+  setHTML($("#pull-now"), named.map((m) => `<div class="pull-one"><span>${esc(m.model)}</span>${downloadButton(m.model)}</div>`).join(""));
   renderEngines();
 }
 
@@ -9599,6 +9601,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.session) { openSession(t.dataset.session); return; }
   if (t.dataset.goto) { setView(t.dataset.goto); return; }
   if (t.dataset.pull) { queuePull(t.dataset.pull); return; }
+  if (t.dataset.pullStop) { stopPull(t.dataset.pullStop); return; }
   if (t.dataset.bench) { runBench(t.dataset.bench); return; }
   if (t.dataset.help !== undefined) { doHelp(Number(t.dataset.help)); return; }
   if (t.dataset.skillOpen) { openSkill(t.dataset.skillOpen); return; }

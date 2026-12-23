@@ -625,7 +625,6 @@ function liveInTheWay() {
   if (edit3d || $$(".overlay").some((o) => !o.hidden && o.id !== "gone")) return "a dialog";
   if (seen("#head-maker") || seen("#lib-add")) return "a form";
   if (document.fullscreenElement || $(".pseudo-full")) return "a page with the whole screen";
-  if (dl.active || dl.queue.length) return "a download"; // the page itself asks Ollama for them, one after another
   if ($("#menu") || live.dragging) return "a menu";
   if ($$("audio, video[controls]").some((v) => !v.paused)) return "a song";
   return "";
