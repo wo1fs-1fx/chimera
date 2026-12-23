@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -297,5 +298,246 @@ func TestTheLineSaysWhenItsQuiet(t *testing.T) {
 	all := strings.Join(said, " | ")
 	if !strings.Contains(all, "Writing… | Writing a call to one of its tools… | Writing…") {
 		t.Errorf("the line said: %s", all)
+	}
+}
+
+// A model that says it can't look, with nothing tried, is told once that it can: Qwen3 4B said so of a password that
+// was in the chat's own folder. One that looked first, or says something else, isn't.
+func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
+	for words, want := range map[string]bool{
+		"I don't have access to any sensitive information like WiFi passwords. This would typically be stored…":            true,
+		"I don't have access to your personal records, including your home insurance details such as renewal dates.":       true,
+		"I'm sorry, but I can't access files on your computer.":                                                            true,
+		"I’m unable to directly check your calendar.":                                                                      true,
+		"As an AI, I cannot see your screen.":                                                                              true,
+		"I do not have the ability to browse the internet.":                                                                true,
+		"I don't have real-time information about the weather.":                                                            true,
+		"I don't know what your landlord's name is.":                                                                       true,
+		"Unfortunately I have no access to that.":                                                                          true,
+		"I found a reference to a lease in `letter.txt`, but it doesn't say when the lease ends.":                          false,
+		"The key is under the blue pot. I don't think you need a spare.":                                                   false,
+		"I can't recommend that wine, it's too sweet.":                                                                     false,
+		"17% of 2,389.50 is 406.22. I can't make it simpler.":                                                              false,
+		"I don't know, but I'd guess a sparrow.":                                                                           false,
+		"```js\n// I don't have access to your files\n```":                                                                 false,
+		strings.Repeat("Bees are lovely, and so are wasps. ", 12) + "I don't have access to your hive, so do have a look.": false,
+	} {
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "")
+		if got := l.saidItCant(words); got != want {
+			t.Errorf("%v for %q", got, words)
+		}
+		l.did(ToolCall{Name: "list_files", Args: json.RawMessage(`{}`)})
+		if l.saidItCant(words) {
+			t.Errorf("after it looked: %q", words)
+		}
+	}
+	if (*ollamaLoop)(nil).saidItCant("I don't have access to your files.") {
+		t.Error("an engine was told")
+	}
+
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"notes.md": "Wifi password: harbor-lamp-42\n"})
+	o.next(says("I don't have access to your wifi password."), callsTool("search_files", `{"text": "wifi"}`), says("It's harbor-lamp-42."))
+	_, reply := send(chatReq{Message: "What's the wifi password?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+	reqs, _, _ := o.got()
+	if len(reqs) != 3 || reply.Content != "It's harbor-lamp-42." || reply.Note != "" || len(reply.Rounds) != 2 ||
+		reply.Rounds[0].Text != "I don't have access to your wifi password." || !strings.HasPrefix(reply.Rounds[0].PickUp, cantMark) {
+		t.Fatalf("%d requests: %s", len(reqs), mustJSON(reply))
+	}
+	m := msgsOf(reqs[1])
+	last, _ := m[len(m)-1]["content"].(string)
+	if m[len(m)-1]["role"] != "user" || !strings.HasPrefix(last, cantMark) || !strings.Contains(last, "(or web_search, for something on the web)") || strings.Contains(mustJSON(m), "I don't have access") {
+		t.Errorf("how it was told: %s", mustJSON(m[len(m)-2:]))
+	}
+	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
+	o.next(says("I can't look up the weather."), says("I can't look up the weather, since this chat is off the web."), says("not asked for"))
+	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
+	reqs, _, left := o.got()
+	m = msgsOf(reqs[1])
+	if last, _ = m[len(m)-1]["content"].(string); left != 1 || strings.Contains(last, "web_search") || reply.Content != "I can't look up the weather, since this chat is off the web." || reply.Note != "" {
+		t.Errorf("off the web: %d left, %q, %s", left, last, mustJSON(reply))
+	}
+	// A chat without its tools has its answer as it is.
+	o.next(says("I don't have access to your files."), says("not asked for"))
+	_, reply = send(chatReq{Message: "What's in my files?", Model: "tiny:4b", Here: true})
+	if _, _, left = o.got(); left != 1 || reply.Content != "I don't have access to your files." || len(reply.Rounds) != 0 {
+		t.Errorf("without tools: %d left, %s", left, mustJSON(reply))
+	}
+	_ = a
+}
+
+// A reply that says a file was changed when nothing was is asked to do it, once, and has a line under it when it says
+// so still.
+func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
+	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaRun{}}
+	read, wrote := ToolCall{Name: "read_file", Args: json.RawMessage(`{"path": "letter.txt"}`)}, ToolCall{Name: "write_file", Args: json.RawMessage(`{"path": "a.txt"}`)}
+	for words, want := range map[string]string{
+		"I will now rename `letter.txt` to `letter-final.txt`.\n\nThe file has been renamed successfully.\nIt is now located at `letter-final.txt`.": "renamed",
+		"I've renamed letter.txt to letter-final.txt.":                                              "renamed",
+		"I have successfully deleted the folder.":                                                   "deleted",
+		"Done! `todo.txt` was updated.":                                                             "updated",
+		"I added \"buy stamps\" to your todo.txt file.":                                             "added",
+		"The list is now saved in the file you named.":                                              "saved",
+		"The corrected version has been saved to letter.txt.":                                       "saved",
+		"I created a file called notes.md with three lines.":                                        "created",
+		"The key is under the blue pot, as `notes.txt` says.":                                       "",
+		"I've written a summary of the file: it's about bees.":                                      "",
+		"I created a table from expenses.csv: groceries lead.":                                      "",
+		"I added up the amounts in expenses.csv: 207.35.":                                           "",
+		"I added the numbers in the file: 207.35 in all.":                                           "",
+		"The file was created on 3 May 2026.":                                                       "",
+		"The document was written by Sam.":                                                          "",
+		"`plan.txt` was last changed in May, and the file has been edited since then.":              "",
+		"Should I say the file has been renamed?":                                                   "",
+		"Your lease ends on 30 June 2027. I can rename the file if you like.":                       "",
+		"I couldn't rename letter.txt: none of my tools can.":                                       "",
+		"I wrote you a poem about a file clerk.":                                                    "",
+		"I've created the page:\n```html\n<!doctype html><title>x</title>\n```\nSave it as a file.": "",
+	} {
+		l := newOllamaLoop(spec, "What does it say?")
+		l.did(read)
+		if got := l.claimsMore(words); got != want {
+			t.Errorf("%q for %q", got, words)
+		}
+		bad := wrote
+		bad.Error = true
+		l.did(bad)
+		if got := l.claimsMore(words); got != want {
+			t.Errorf("after a write that went wrong: %q for %q", got, words)
+		}
+		if l.did(wrote); l.claimsMore(words) != "" {
+			t.Errorf("after a change: %q", words)
+		}
+	}
+	// Asked for a change, and having looked at the person's files, it's held to looser words.
+	for _, c := range [][3]string{
+		{"Tick off milk and eggs on my shopping list.", "I've found your shopping list and updated it. Here's what I did:", "updated"},
+		{"Tick off milk and eggs on my shopping list.", "I located your list at `~/Documents/Home/shopping.md` and ticked off both milk and eggs.", "ticked"},
+		{"Fix the typos in my letter", "The three typos are now corrected.", "corrected"},
+		{"Add stamps to my list", "I've added stamps to your list. Here it is:\n\n```\nmilk\nstamps\n```", "added"},
+		{"Add stamps to my list", "Here's how it would look:\n\n```\nI added stamps\n```\nShall I save it?", ""},
+		{"Add stamps to my list", "Your list already has stamps on it.", ""},
+		{"Add stamps to my list", "I couldn't find a list, so nothing was added.", ""},
+		{"Add stamps to my list", "I'll have it added once you say which list you mean.", ""},
+		{"What's on my shopping list?", "Milk and eggs. I've ticked them off in my head.", ""},
+	} {
+		l := newOllamaLoop(spec, c[0])
+		if got := l.claimsMore(c[1]); got != "" {
+			t.Errorf("with nothing looked at: %q for %q", got, c[1])
+		}
+		l.did(read)
+		if got := l.claimsMore(c[1]); got != c[2] {
+			t.Errorf("%q for %q", got, c[1])
+		}
+	}
+	// A script writes files into runs/, but it moves nothing in the folder: it has a copy.
+	l := newOllamaLoop(spec, "")
+	l.did(ToolCall{Name: "run_script", Args: json.RawMessage(`{"code": "1"}`)})
+	if l.claimsMore("I've saved the chart as chart.png.") != "" || l.claimsMore("The file has been renamed to b.txt.") != "renamed" {
+		t.Error("what a script can have done")
+	}
+	for _, c := range []struct{ asked, verb, want string }{
+		{"Rename letter.txt to b.txt", "renamed", ". Call organize_files now, and answer once its result says it's done.]"},
+		{"Fix the typos in letter.txt", "corrected", ". Don't write it out in your reply: call edit_file on `letter.txt` now (or write_file for all of it), and answer once its result says it's done.]"},
+		{"What does the letter say?", "updated", "If they didn't, answer them again, without saying that something was changed.]"},
+	} {
+		l = newOllamaLoop(spec, c.asked)
+		l.did(read)
+		if got := l.claimLine(c.verb, deskShortNames); !strings.HasPrefix(got, claimMark) || !strings.HasSuffix(got, c.want) {
+			t.Errorf("%s: %s", c.asked, got)
+		}
+	}
+
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"list.md": "- [ ] milk\n", "letter.txt": "Dear Mr Lane,\n"})
+	ask := chatReq{Message: "Tick off milk on my list.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
+	o.next(callsTool("read_file", `{"path": "list.md"}`), says("I found your list and ticked off milk."),
+		callsTool("edit_file", `{"path": "list.md", "old_string": "- [ ] milk", "new_string": "- [x] milk"}`), says("Milk is ticked off now."))
+	sess, reply := send(ask)
+	reqs, _, left := o.got()
+	if left != 0 || reply.Content != "Milk is ticked off now." || reply.Note != "" || len(reply.Rounds) != 3 || reply.Rounds[1].Text != "I found your list and ticked off milk." {
+		t.Fatalf("%d left: %s", left, mustJSON(reply))
+	}
+	m := msgsOf(reqs[2])
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || !strings.HasPrefix(last, claimMark) || !strings.Contains(last, "call edit_file on `list.md` now") || strings.Contains(mustJSON(m), "ticked off milk") {
+		t.Errorf("how it was asked: %s", mustJSON(m[len(m)-2:]))
+	}
+	if b, _ := os.ReadFile(filepath.Join(folder, "list.md")); string(b) != "- [x] milk\n" {
+		t.Errorf("the list: %q", b)
+	}
+	// It says so again: the person is told, and it isn't asked a third time.
+	ask.Message = "Rename letter.txt to letter-final.txt"
+	o.next(callsTool("read_file", `{"path": "letter.txt"}`), says("The file has been renamed to letter-final.txt."), says("The file has been renamed."), says("not asked for"))
+	_, reply = send(ask)
+	reqs, _, left = o.got()
+	m = msgsOf(reqs[2])
+	last, _ := m[len(m)-1]["content"].(string)
+	moves := slices.Contains(a.ollamaKit(a.deskCanView(), false, true).list(), "organize_files")
+	if left != 1 || reply.Note != "Nothing on this computer was changed in this reply, whatever tiny:4b says of it." || strings.Contains(last, "none of your tools can move") == moves {
+		t.Errorf("%d left, the note %q, asked %q", left, reply.Note, last)
+	}
+	ask.Message = "Make todo.txt"
+	o.next(callsTool("write_file", `{"path": "todo.txt", "content": "call mum"}`), says("I created a file called todo.txt."))
+	if _, reply = send(ask); reply.Note != "" || len(reply.Rounds) != 1 {
+		t.Errorf("one that did: %s", mustJSON(reply))
+	}
+	_ = sess
+}
+
+// What small models leave out is put right where it's safe to: a line added to a file starts on its own line, and a
+// table's result has a script open the file for its sums.
+func TestWhatSmallModelsLeaveOut(t *testing.T) {
+	for _, c := range [][3]string{
+		{"a\nb", "c", "\nc"}, {"a\nb\n", "c", "c"}, {"a", "\nc", "\nc"}, {"a\r\nb", "c", "\r\nc"}, {"", "c", "c"}, {"a", "", ""},
+	} {
+		if got := onItsOwnLine([]byte(c[0]), c[1]); got != c[2] {
+			t.Errorf("%q after %q goes as %q", c[1], c[0], got)
+		}
+	}
+	b := newDeskBench(t)
+	b.put("Documents/Chimera/My chat/todo.txt", "call mum\nbook the dentist")
+	if res, _, bad, _ := b.call("write_file", `{"path": "todo.txt", "mode": "append", "content": "buy stamps"}`); bad || b.read("Documents/Chimera/My chat/todo.txt") != "call mum\nbook the dentist\nbuy stamps" || !strings.Contains(res, "it's 3 lines now") {
+		t.Errorf("a line added: %q, %s", b.read("Documents/Chimera/My chat/todo.txt"), res)
+	}
+	// All of the file again, with something more, isn't there twice.
+	if res, _, bad, _ := b.call("write_file", `{"path": "todo.txt", "mode": "append", "content": "call mum\nbook the dentist\nbuy stamps\nwalk the dog\n"}`); bad || b.read("Documents/Chimera/My chat/todo.txt") != "call mum\nbook the dentist\nbuy stamps\nwalk the dog\n" || !strings.HasPrefix(res, "Replaced `todo.txt`: it was 3 lines, it's 4 lines now") {
+		t.Errorf("the whole file again: %q, %s", b.read("Documents/Chimera/My chat/todo.txt"), res)
+	}
+	if givesAllOfIt([]byte("milk"), "milk\neggs") || givesAllOfIt([]byte("a\nb"), "a\nbc") || !givesAllOfIt([]byte("a\r\nb\r\n"), "a\nb\nc") {
+		t.Error("what counts as all of a file")
+	}
+	if res, _, bad, _ := b.call("edit_file", `{"path": "todo.txt", "old_string": "", "new_string": "buy bread"}`); !bad || !strings.Contains(res, "call write_file with mode append and only what's new") {
+		t.Errorf("nothing to find: %s", res)
+	}
+	b.ts.set = toolSetSite // as it always was
+	b.put("Documents/Chimera/My chat/old.txt", "a")
+	if b.call("write_file", `{"path": "old.txt", "mode": "append", "content": "b"}`); b.read("Documents/Chimera/My chat/old.txt") != "ab" {
+		t.Errorf("in an older chat: %q", b.read("Documents/Chimera/My chat/old.txt"))
+	}
+	b.ts.set = toolSetDesk
+
+	// The home folder's folders are named however it's listed, with how to find a file in them.
+	b.answer = "chat"
+	if res, _, _, _ := b.call("list_files", `{"path": "~", "recursive": true}`); !strings.Contains(res, "- `~/Downloads/` (folder)\n") || !strings.Contains(res, `call list_files with path "~" and name a word of the file's name`) {
+		t.Errorf("the home folder, all the way down: %s", res)
+	}
+
+	table := "date,what,amount\n2026-11-02,groceries,41.35\n2026-11-03,bus,2.80\n2026-11-05,groceries,18.90\n"
+	b.put("Documents/Chimera/My chat/spent.csv", table)
+	b.put("Downloads/spent.csv", table)
+	count := `have run_script open "spent.csv" itself`
+	if res, _, _, _ := b.call("read_file", `{"path": "spent.csv"}`); strings.Contains(res, count) {
+		t.Errorf("an engine was told: %s", res)
+	}
+	b.ts.inOllama = true
+	if res, _, _, _ := b.call("read_file", `{"path": "spent.csv"}`); !strings.Contains(res, count) {
+		t.Errorf("a table: %s", res)
+	}
+	for _, p := range []string{"~/Downloads/spent.csv", "todo.txt"} { // a script can't open one, and the other is no table
+		if res, _, _, _ := b.call("read_file", `{"path": "`+p+`"}`); strings.Contains(res, "run_script") {
+			t.Errorf("%s: %s", p, res)
+		}
 	}
 }

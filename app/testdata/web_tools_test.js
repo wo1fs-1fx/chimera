@@ -6,7 +6,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const kept = new Map(), sent = [], said = [], on = {};
-let answer = () => ({}), off = false, sess = null, drawn = 0, web = true;
+let answer = () => ({}), fits = true, off = false, sess = null, drawn = 0, web = true;
 const node = (o) => ({ addEventListener(what, f) { (on[o.id + ":" + what] = on[o.id + ":" + what] || []).push(f); }, focus() {}, hidden: false, checked: false, value: "", ...o });
 const els = { "#sel-model": node({ id: "model" }), "#chk-task": node({ id: "task" }), "#task-wrap": node({ id: "wrap" }), "#prompt": node({ id: "prompt" }), "#cmd-chips": node({ id: "chips" }) };
 const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
@@ -14,7 +14,7 @@ const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   localStorage: { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, v) },
   document: { addEventListener: (what, f) => { (on["doc:" + what] = on["doc:" + what] || []).push(f); } },
   api: async (method, path, body) => { sent.push([method, path, body]); return answer(method, path, body); },
-  chat: { current: null, toolsHere: undefined, sess: null }, railSess: () => sess, offline: () => off, chatWeb: () => web,
+  chat: { current: null, toolsHere: undefined, sess: null, files: [] }, attachFits: () => fits, railSess: () => sess, offline: () => off, chatWeb: () => web,
   engineFor: (v) => (v === "engine:big" ? { id: "big" } : undefined), shortModel: (s) => s.replace(/^hf\.co\/[^/]+\//, ""),
   pickedModel: (v = els["#sel-model"].value) => { const d = /^dev:([^:]+):(.+)$/.exec(v); if (d) return { model: d[2], device: d[1], target: d[1] }; const h = /^here:(.+)$/.exec(v); return h ? { model: h[1], here: true } : { model: v }; },
   ollamaThinkLevels: (m) => (m.caps.includes("thinking") ? ["off", "low"] : []), sessFields: (s) => s, loadSessFields: async (id) => { sent.push(["LOAD", id]); },
@@ -116,6 +116,12 @@ const box = () => ctx.toolsSwitchHTML();
   els["#prompt"].value = "what's in my documents?";
   check("nor for a model that can't", ctx.toolsHintHTML() === "" && ctx.toolsFilesNeed() === "");
   pick("here:tiny:4b");
+  els["#prompt"].value = "";
+  ctx.chat.files = [{ path: "a.csv" }]; fits = false;
+  check("files it can't take have it too, with no words typed", ctx.toolsHintHTML().includes("tiny:4b can take these files once it may use this computer. Click to let it"));
+  fits = true;
+  check("not files it can", ctx.toolsHintHTML() === "");
+  ctx.chat.files = [];
   check("files say what would take them", ctx.toolsFilesNeed().startsWith("Files and folders go to a model that can use this computer: switch on Let it use this computer (Session, Connectors) for tiny:4b."));
   ctx.S.ollama_tools = undefined;
   check("nothing without a model in Ollama", box() === "" && ctx.toolsModel() === null && ctx.toolsEngine() === null);

@@ -229,6 +229,9 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	run.Wrote = modelWrote(sess.Messages)
 	run.ReadWeb, run.ReadPast = readTheWeb(sess.Messages), readPast(sess.Messages)
 	run.Asked = personsWords(sess.Messages, user)
+	if user.By == "" {
+		run.Newest = user.Content
+	}
 	run.Permits = &permits{app: a, gen: gen, chat: sess.ID}
 	run.Sees, run.Pictures = st.Sees, a.picturesOf(sess.ID)
 	run.NoWeb = sess.NoWeb
@@ -335,6 +338,9 @@ const smallForTools = 8
 
 // ollamaToolsView is what a new chat with a model in Ollama would get, nil with no chat model here.
 func (a *App) ollamaToolsView(models []ModelInfo) *OllamaToolsView {
+	if a.sysInfo().OS == "" { // the hardware check isn't done, and until it is every model looks too big
+		return nil
+	}
 	v := &OllamaToolsView{Models: map[string]ollamaToolsModel{}}
 	for _, m := range models {
 		if !m.ForChat() {

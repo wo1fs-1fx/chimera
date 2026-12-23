@@ -1166,6 +1166,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		})
 		return n, size, more
 	}
+	a.Recursive = a.Recursive && flexBool(!pl.names) // its folders aren't looked in: their names are what there is to list
 	if a.Recursive {
 		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || p == full {
@@ -1303,7 +1304,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	out = append(out, lines...)
 	if pl.names {
-		out = append(out, "[Chimera: these are only names. A folder in it can be looked in by its own path, and with name files are found by name in all of them.]")
+		out = append(out, fmt.Sprintf("[Chimera: these are only names. A folder in it can be looked in by its own path. To find a file in all of them, call list_files with path %q and name a word of the file's name, like \"lease\".]", rel))
 	}
 	shown := fmt.Sprintf("Listed %s: %s, %s", shownPath(rel, true), countOf(len(files), "file", "files"), countOf(len(folders), "folder", "folders"))
 	if a.Recursive {
@@ -1519,6 +1520,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	} else if doc != nil && doc.cut {
 		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
 	}
+	out += ts.countWithScript(pl, rel, format)
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
 	if start == 1 && last == n {
 		shown = fmt.Sprintf("Read `%s` (%s)", rel, countOf(n, "line", "lines"))
@@ -1586,6 +1588,11 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if strings.TrimSpace(text) == "" {
 		return "Say what to look for: search_files needs text.", "Asked to search for nothing", true
 	}
+	if in := insteadOfHome(a.Path); ts.inOllama && in != "" { // too much at once (ollama_finds.go)
+		a.Path = in
+		res, shown, bad := ts.search(ctx, a)
+		return "The whole home folder is too much at once, so `" + in + "` was searched. " + res, shown, bad
+	}
 	var match func(string) int // where in the line it is, or -1
 	if a.Regex {
 		re, err := regexp.Compile("(?i)" + text)
@@ -1624,6 +1631,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		docs        docsFound
 		names       []string
 		moreNames   int
+		paths, seen []string // every file met, and those whose text was looked through
 	)
 	root, err := filepath.EvalSymlinks(ts.folder) // the paths walked are under the real folder (insideFolder)
 	if err != nil {
@@ -1703,6 +1711,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		}
 		defer f.Close()
 		texts++
+		seen = append(seen, p)
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 		n := 0
@@ -1726,7 +1735,6 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		searchedOne = true
 		visit(full)
 	} else {
-		var paths []string
 		var named func(string) bool // whether a file's name has it too
 		if desk && bool(a.Regex) {
 			named = func(n string) bool { return match(n) >= 0 }
@@ -1823,6 +1831,13 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		none := "no matches"
 		if len(names) > 0 {
 			none = countOf(len(names)+moreNames, "name has it", "names have it")
+		} else if ts.inOllama && !bool(a.Regex) && !searchedOne {
+			msg = capResult(msg + ts.nearest(sctx, text, seen, paths, func(p string) string {
+				if pl.outside {
+					return tellPath(p)
+				}
+				return relIn(root, p)
+			}, pl.outside))
 		}
 		return msg, fmt.Sprintf("Searched for %s: %s", shortLine(q, 70), none), false
 	}
