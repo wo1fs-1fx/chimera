@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -927,11 +926,7 @@ func (c *converting) officeOf(in, ext string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	home := "file://" + filepath.ToSlash(filepath.Join(c.dir, "office-home"))
-	if runtime.GOOS == "windows" {
-		home = "file:///" + filepath.ToSlash(filepath.Join(c.dir, "office-home"))
-	}
-	if _, err := c.program(convertTime, nil, "soffice", "-env:UserInstallation="+home, "--headless", "--norestore", "--nolockcheck", "--convert-to", ext[1:], "--outdir", dir, in); err != nil {
+	if _, err := c.program(convertTime, nil, "soffice", "-env:UserInstallation="+fileURL(filepath.Join(c.dir, "office-home")), "--headless", "--norestore", "--nolockcheck", "--convert-to", ext[1:], "--outdir", dir, in); err != nil {
 		return "", err
 	}
 	out := filepath.Join(dir, strings.TrimSuffix(filepath.Base(in), filepath.Ext(in))+ext)

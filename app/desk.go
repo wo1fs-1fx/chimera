@@ -155,7 +155,7 @@ func (d desk) powershell(ctx context.Context, in, script string, vars map[string
 		env = append(env, "CHIMERA_"+k+"="+v)
 	}
 	sort.Strings(env)
-	return d.run(ctx, in, env, "powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command",
+	return d.run(ctx, in, env, "powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-Command",
 		"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::InputEncoding=[Text.Encoding]::UTF8; [Console]::OutputEncoding=[Text.Encoding]::UTF8\n"+script)
 }
 

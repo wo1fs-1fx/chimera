@@ -1224,6 +1224,51 @@ func TestToolPlacesHoldNoSignIns(t *testing.T) {
 }
 
 // A command gets nothing of Chimera's own environment that could hold a key.
+// npm, npx and what npm installs are scripts for PowerShell, and Windows as it comes runs none: each process of a
+// command's is let, and no setting is changed. A model hears which shell it writes for.
+func TestPowerShellRunsWhatNpmInstalls(t *testing.T) {
+	shellOf(t, "windows")
+	argv := commandShell("npm test")
+	if n := len(argv); n < 4 || strings.Join(argv[n-4:n-1], " ") != "-ExecutionPolicy Bypass -Command" || !strings.Contains(argv[n-1], "\nnpm test\n") {
+		t.Errorf("started with %q", argv)
+	}
+	const which = "Commands run in Windows PowerShell 5.1, which has no && or ||,"
+	if facts := (&App{}).deskFacts(); !strings.Contains(facts, which) {
+		t.Errorf("a new chat is told: %s", facts)
+	}
+	commandOS = "linux"
+	if facts := (&App{}).deskFacts(); strings.Contains(facts, "PowerShell") || strings.Contains(strings.Join(commandShell("npm test"), " "), "powershell") {
+		t.Errorf("on Linux: %s", facts)
+	}
+}
+
+// What the person has of Go's modules is found again: Go takes a file:// address with nothing but a path in it.
+func TestAFolderAsAnAddress(t *testing.T) {
+	for p, want := range map[string]string{"/Users/alex/go/pkg": "file:///Users/alex/go/pkg", "C:/Users/Alex Smith/go": "file:///C:/Users/Alex%20Smith/go", "/home/alex/50% #1?": "file:///home/alex/50%25%20%231%3F"} {
+		got := fileURL(p)
+		if u, err := url.Parse(got); got != want || err != nil || u.Host != "" || strings.TrimPrefix(u.Path, "/") != strings.TrimPrefix(p, "/") || u.RawQuery+u.Fragment != "" {
+			t.Errorf("%s: %s, not %s", p, got, want)
+		}
+	}
+	home := filepath.Join(t.TempDir(), "Alex, Smith")
+	mods := filepath.Join(home, "go", "pkg", "mod", "cache", "download")
+	if err := os.MkdirAll(mods, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, kv := range commandEnv("abc", "go test ./...", cmdFence{folder: home, tmp: t.TempDir(), cache: filepath.Join(home, "c")}, nil, false) {
+		if v, ok := strings.CutPrefix(kv, "GOPROXY="); ok {
+			first, rest, _ := strings.Cut(v, ",")
+			if u, err := url.Parse(first); err != nil || u.Host != "" || strings.Trim(u.Path, "/") != strings.Trim(filepath.ToSlash(mods), "/") || rest != "https://proxy.golang.org,direct" {
+				t.Errorf("GOPROXY is %s", v)
+			}
+			return
+		}
+	}
+	t.Error("no GOPROXY")
+}
+
 func TestACommandsEnvironment(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

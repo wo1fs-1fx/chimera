@@ -432,12 +432,14 @@ func plainOutput(s string) string {
 
 // commandShell is the shell a line runs in.
 func commandShell(line string) []string {
-	if runtime.GOOS == "windows" {
-		return []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+	if commandOS == "windows" {
+		// npm, npx and what npm installs are scripts there, which Windows as it comes runs none of. (Bypass is for this one
+		// process, and changes no setting.)
+		return []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
 			"$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + line + "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }"}
 	}
 	sh := "/bin/sh"
-	if _, err := os.Stat("/bin/bash"); err == nil && runtime.GOOS == "linux" { // a Mac's sh is bash
+	if _, err := os.Stat("/bin/bash"); err == nil && commandOS == "linux" { // a Mac's sh is bash
 		sh = "/bin/bash"
 	}
 	return []string{sh, "-c", line}
@@ -503,7 +505,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 		set("npm_config_userconfig", own)
 	}
 	if mods := filepath.Join(home, "go", "pkg", "mod", "cache", "download"); home != "" && isDir(mods) { // what they have of Go's modules is used without the internet
-		set("GOPROXY", "file://"+filepath.ToSlash(mods)+",https://proxy.golang.org,direct")
+		set("GOPROXY", strings.ReplaceAll(fileURL(mods), ",", "%2C")+",https://proxy.golang.org,direct")
 		if web == nil {
 			set("GONOSUMDB", "*") // go.sum is still held to; the list on the internet can't be asked
 		}
