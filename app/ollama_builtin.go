@@ -255,8 +255,9 @@ func (b *builtinOllama) missing() {
 		return
 	}
 	// Ollama's own app is running but its server isn't: it starts that again itself within a second
-	// or so, and has the port to itself for that.
-	if theirs || !gaveWay.IsZero() {
+	// or so, and has the port to itself for that. On Linux it may be the system's own service, which
+	// starts with the computer as Chimera may: it would find the port taken, and try again for ever.
+	if theirs || !gaveWay.IsZero() || strings.HasPrefix(b.system, "linux") {
 		if !gaveWay.IsZero() {
 			since = time.Since(gaveWay)
 		}
@@ -1049,11 +1050,17 @@ func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 	return err == nil && pid > 1 && strings.HasSuffix(runOut(2*time.Second, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid)), "/ollama")
 }
 
-// ollamaAppRuns says whether Ollama's own app is running (tests stand in their own answer).
+// ollamaAppRuns says whether Ollama's own app is running, or on Linux the service its installer makes,
+// also while that's still starting (tests stand in their own answer).
 var ollamaAppRuns = func() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
+	case "linux":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "ollama").Output()
+		return strings.HasPrefix(string(out), "activ") // active, activating
 	case "windows":
 		return strings.Contains(strings.ToLower(runOut(5*time.Second, windowsTool("tasklist"), "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
 	}

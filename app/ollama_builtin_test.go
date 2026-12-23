@@ -471,6 +471,51 @@ func TestAnOllamaBeingRestartedIsntReplaced(t *testing.T) {
 	longWait(t, "Chimera's own", o.ours)
 }
 
+// Ollama's installer for Linux makes a service that starts with the computer, as Chimera may: that one
+// gets some time before Chimera starts the installed Ollama itself.
+func TestOllamasServiceOnLinuxComesFirst(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.b.system = "linux-amd64"
+	script := filepath.Join(t.TempDir(), "ollama")
+	_ = os.WriteFile(script, []byte(fakeOllamaScript(t)), 0o755)
+	o.b.anyInstalled = func() bool { return true }
+	o.b.installed = func() (ollamaRuntime, bool) {
+		return ollamaRuntime{Version: "0.12.3", Dir: filepath.Dir(script), Exe: script}, true
+	}
+	var coming atomic.Bool
+	coming.Store(true)
+	ollamaAppRuns = coming.Load
+	ownAppWait = 600 * time.Millisecond
+	look := func() bool {
+		o.ollama.check()
+		o.b.tend()
+		o.b.mu.Lock()
+		defer o.b.mu.Unlock()
+		return o.b.turn != nil
+	}
+	for i := 0; i < 4; i++ {
+		if look() {
+			t.Fatal("it took the port from the service that was about to have it")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(ownAppWait)
+	if !look() {
+		t.Fatal("a service that never comes is waited for without end")
+	}
+	longWait(t, "the installed one, run by Chimera", o.ours)
+	o.b.stop()
+
+	// With no such service there's nothing to wait for.
+	n := newOwnOllamaApp(t)
+	n.b.system, n.b.installed, n.b.anyInstalled = "linux-amd64", o.b.installed, o.b.anyInstalled
+	n.ollama.check()
+	n.b.tend()
+	n.ollama.check()
+	n.b.tend()
+	longWait(t, "the installed one at once", func() bool { n.ollama.check(); return n.ours() })
+}
+
 // Switched off in Settings, Chimera's own stops once nothing uses it, and none is started after it.
 func TestSwitchedOffItStopsOnceNothingUsesIt(t *testing.T) {
 	o := newOwnOllamaApp(t)
