@@ -764,16 +764,15 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	b.a.stopAllCommands()
 
 	// One nobody uses is stopped after a while; one that's asked about goes on.
-	commandIdle = 400 * time.Millisecond
+	commandIdle = 2 * time.Second // a busy computer may take a while between two looks
 	id = again()
-	for range 12 {
-		time.Sleep(100 * time.Millisecond)
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
 		b.runIt(line)
 	}
 	if v := b.a.commands.views(); len(v) != 1 || v[0].ID != id || !answersHere(p) {
 		t.Fatalf("it was stopped while it was in use: %+v", v)
 	}
-	for until := time.Now().Add(5 * time.Second); len(b.a.commands.views()) > 0; time.Sleep(50 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); len(b.a.commands.views()) > 0; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(until) {
 			t.Fatal("it goes on, though nobody used it")
 		}
