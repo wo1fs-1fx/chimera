@@ -1,0 +1,140 @@
+[
+  {
+    "id": "qwen3.8-flash-next",
+    "name": "Qwen 3.8 Flash Next",
+    "released": "2026-08-26",
+    "same": ["qwen38flashnext"],
+    "params_b": 125,
+    "about": "Writes code, games and long answers, and sees your pictures.",
+    "licence": "Qwen Community License 1.0",
+    "licence_note": "Free to use, also at work. A business that sells access to models, or an AI coding or office assistant, needs Qwen's permission.",
+    "builds": [
+      {
+        "build": "small",
+        "under_gb": 96,
+        "context": 262144,
+        "kv_kb": 31,
+        "thinking": ["off", "low", "medium", "high"],
+        "start": "medium",
+        "experts": 512,
+        "uses": 10,
+        "always_gb": 3.84,
+        "experts_gb": 42.91,
+        "tables_gb": 29.07,
+        "files": [
+          {"repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "rev": "c3e6af47c7b11706ce9e81bf93044468c696c2aa", "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "size": 47039860096, "sha256": "219ea929900dfa9ef091f3aa473fdba6874b65fcb36526d7d851ac9e95856d15", "role": "model", "save_as": "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"},
+          {"repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "rev": "c3e6af47c7b11706ce9e81bf93044468c696c2aa", "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf", "size": 28800138432, "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113", "role": "model", "save_as": "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"},
+          {"repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", "rev": "c3e6af47c7b11706ce9e81bf93044468c696c2aa", "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf", "size": 907543008, "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0", "role": "projector", "save_as": "mmproj-Qwen3.8-Flash-Next-BF16.gguf"},
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "mtp-Qwen3.8-Flash-Next-Q4_0.gguf", "size": 2199652640, "sha256": "88e9e8796b4409b58f5f0baea9b8c54edc3b2d989f0266791997236b5ad5fb8f", "role": "draft", "save_as": "mtp-Qwen3.8-Flash-Next-Q4_0.gguf"}
+        ]
+      },
+      {
+        "build": "big",
+        "from_gb": 96,
+        "context": 262144,
+        "kv_kb": 31,
+        "thinking": ["off", "low", "medium", "xhigh"],
+        "start": "medium",
+        "experts": 512,
+        "uses": 10,
+        "always_gb": 3.1,
+        "experts_gb": 65.43,
+        "tables_gb": 29.14,
+        "files": [
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "Qwen3.8-Flash-Next-IQ4_XS/Qwen3.8-Flash-Next-IQ4_XS-00001-of-00003.gguf", "size": 39662884992, "sha256": "fc77e3c8ea2b43f7a8a644b54e4edb646cabc139b7ff16e22840d509d2fd89e6", "role": "model", "save_as": "Qwen3.8-Flash-Next-IQ4_XS-00001-of-00003.gguf"},
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "Qwen3.8-Flash-Next-IQ4_XS/Qwen3.8-Flash-Next-IQ4_XS-00002-of-00003.gguf", "size": 39599783328, "sha256": "43e84f8e3a211be8bb56f0d4d95f9bab2a98198298297f7f944426f347cb4083", "role": "model", "save_as": "Qwen3.8-Flash-Next-IQ4_XS-00002-of-00003.gguf"},
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "Qwen3.8-Flash-Next-IQ4_XS/Qwen3.8-Flash-Next-IQ4_XS-00003-of-00003.gguf", "size": 18419167360, "sha256": "a806a0382ea6f043b9180baa12956ee8aa2121fdd385dee0d613727e1ddd08b5", "role": "model", "save_as": "Qwen3.8-Flash-Next-IQ4_XS-00003-of-00003.gguf"},
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "mmproj-Qwen3.8-Flash-Next-f16.gguf", "size": 904003840, "sha256": "9881c02403cd665a11b4d98dfc7bdd37e0c82b77c0c23e6b94797bb6036cfe85", "role": "projector", "save_as": "mmproj-Qwen3.8-Flash-Next-f16.gguf"},
+          {"repo": "bartowski/Qwen3.8-Flash-Next-GGUF", "rev": "db3a185731e162be9ffa4d52d20d7509939e60e8", "path": "mtp-Qwen3.8-Flash-Next-Q4_0.gguf", "size": 2199652640, "sha256": "88e9e8796b4409b58f5f0baea9b8c54edc3b2d989f0266791997236b5ad5fb8f", "role": "draft", "save_as": "mtp-Qwen3.8-Flash-Next-Q4_0.gguf"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "qwen4-35b",
+    "name": "Qwen 4 35B",
+    "released": "2026-12-04",
+    "same": ["qwen435b"],
+    "params_b": 35,
+    "about": "Quick, sees your pictures, and runs even with 16 GB of memory; weaker than the others at hard work.",
+    "licence": "Apache 2.0",
+    "builds": [
+      {
+        "build": "one",
+        "context": 1048576,
+        "kv_kb": 22,
+        "thinking": ["off", "low", "high", "xhigh"],
+        "start": "low",
+        "experts": 256,
+        "uses": 8,
+        "always_gb": 1.91,
+        "experts_gb": 12.11,
+        "tables_gb": 22.78,
+        "files": [
+          {"repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "rev": "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121", "path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "size": 15537914144, "sha256": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033", "role": "model", "save_as": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"},
+          {"repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "rev": "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121", "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", "size": 21760487616, "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e", "role": "table", "save_as": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"},
+          {"repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "rev": "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121", "path": "mmproj-Qwen4-35B-A3B-BF16.gguf", "size": 902822048, "sha256": "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a", "role": "projector", "save_as": "mmproj-Qwen4-35B-A3B-BF16.gguf"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "released": "2026-10-17",
+    "same": ["deepseekv41flash"],
+    "about": "Strong at code and hard questions; words only, no pictures.",
+    "licence": "MIT",
+    "builds": [
+      {
+        "build": "one",
+        "context": 1048576,
+        "kv_kb": 8,
+        "thinking": ["off", "low", "high", "max"],
+        "start": "low",
+        "experts": 384,
+        "uses": 6,
+        "always_gb": 5.7,
+        "experts_gb": 132.07,
+        "tables_gb": 111.05,
+        "files": [
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00001-of-00006.gguf", "size": 5780704, "sha256": "f356f198561f56df36f7ab92d7238a926646d76de992c34f15bcb939a5f529b9", "role": "model", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00001-of-00006.gguf"},
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00002-of-00006.gguf", "size": 39535781184, "sha256": "25af3785ccf925f54137e1ead4c481a8952315dc0b1af6519a99407f67bce8f3", "role": "model", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00002-of-00006.gguf"},
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00003-of-00006.gguf", "size": 39736712000, "sha256": "8168d0998fc494def2e1952d83c131425a108660aae9d29190f5a8670ab62b48", "role": "model", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00003-of-00006.gguf"},
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00004-of-00006.gguf", "size": 39036908384, "sha256": "9eb9b4de1968f150dfc207eb31c27be9cd9b5666a9a6246bde8a22b184b4bee0", "role": "model", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00004-of-00006.gguf"},
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00005-of-00006.gguf", "size": 19923784832, "sha256": "7e35f6b4e6fc46f6c4b152b593d84d683c5ece695ae6ad734f556198c041bec1", "role": "model", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00005-of-00006.gguf"},
+          {"repo": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "rev": "5c1f0ffd567c6c02d73f3165fb8402ff4bf2829a", "path": "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf", "size": 110595290816, "sha256": "3dac4c54893ad7aa89103c0028500eadc78e74112cef3a2930a97e67dc9fb4f3", "role": "table", "save_as": "DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00006-of-00006.gguf"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mistral-5-nano",
+    "name": "Mistral 5 Nano",
+    "released": "2026-12-16",
+    "same": ["mistral5nano", "nemochonknano"],
+    "params_b": 95,
+    "about": "Reads pictures and long texts, and always thinks before it answers; an early version.",
+    "licence": "Mistral 5 Ecosystem Open-Weight License",
+    "licence_note": "Free to use. A company that sells access to models, or earns over 1 billion dollars a year, needs Mistral's permission.",
+    "builds": [
+      {
+        "build": "one",
+        "context": 1048576,
+        "kv_kb": 11,
+        "thinking": ["low", "high", "max"],
+        "start": "low",
+        "experts": 512,
+        "uses": 10,
+        "always_gb": 4.59,
+        "experts_gb": 47.92,
+        "tables_gb": 0.86,
+        "files": [
+          {"repo": "ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF", "rev": "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b", "path": "NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf", "size": 53382640032, "sha256": "ddd9c24d20d8d7b0d7c0a0f20a57f547eb09296ad45817645e0c3a2baa1d6347", "role": "model", "save_as": "NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf"},
+          {"repo": "ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF", "rev": "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b", "path": "mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf", "size": 1827190752, "sha256": "8684b6ce25ab0206fb4fdcf61d491ad9ae9d685c5f0282b580aee67778061345", "role": "projector", "save_as": "mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"},
+          {"repo": "ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF", "rev": "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b", "path": "mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf", "size": 3530462432, "sha256": "36ce093d088dd22895b633231b15a126de621ebe18b4b9d68d5d222734b51b19", "role": "draft", "save_as": "mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf"}
+        ]
+      }
+    ]
+  }
+]
