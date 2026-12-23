@@ -283,7 +283,7 @@ def messages_and_the_clipboard(start, port, url, work, bundle, old):
 
 def files_that_cannot_be_saved(start, port, url, work, bundle, old):
     print_("Files that can't be saved, or not at once")
-    b, run = stand_in(start, port, work, bundle, 'mac')
+    b, run = stand_in(start, port, work, bundle, 'saves')
     try:
         a = run('saves', 'runs 0')
         shown(a); wait('the page', lambda: a.js('return document.title') == 'Chimera')
