@@ -5,15 +5,16 @@ const assert = require("assert");
 const vm = require("vm");
 const script = require("fs").readFileSync(0, "utf8");
 
-function page({ origin = "http://127.0.0.1:7470", path = "/", top = true } = {}) {
+function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed = true } = {}) {
   const heard = [], said = [], asked = [];
   class HTMLInputElement {
     constructor(attrs = {}) { this.type = "file"; this.attrs = attrs; this.files = []; }
     hasAttribute(n) { return n in this.attrs; }
   }
   class HTMLMediaElement { canPlayType(t) { return /mp4|webm/.test(t) ? "probably" : ""; } }
+  class DataTransferItem { webkitGetAsEntry() { return { isFile: true }; } }
   const w = {
-    origin, location: { pathname: path }, HTMLInputElement, HTMLMediaElement, JSON, Object,
+    origin, location: { pathname: path }, HTMLInputElement, HTMLMediaElement, DataTransferItem, JSON, Object,
     alert(...a) { asked.push(["alert", ...a]); },
     confirm(...a) { asked.push(["confirm", ...a]); return true; },
     prompt(...a) { asked.push(["prompt", ...a]); return "typed"; },
@@ -22,8 +23,8 @@ function page({ origin = "http://127.0.0.1:7470", path = "/", top = true } = {})
   };
   w.window = w;
   w.top = top ? w : {};
-  vm.runInNewContext(script, w);
-  return { w, said, asked, fire: (type, target) => heard.filter((h) => h.type === type).forEach((h) => h.f({ target })), heard };
+  vm.runInNewContext(script.replace("__BOXED__", boxed), w);
+  return { w, said, asked, fire: (type, target, more) => heard.filter((h) => h.type === type).forEach((h) => h.f({ target, ...more })), heard };
 }
 
 // Chimera's own page.
@@ -57,10 +58,27 @@ folder.files = [{ name: "c" }, { name: "d" }];
 p.fire("change", folder);
 assert(!("webkitRelativePath" in folder.files[0]), "once");
 
+// What's dropped, in a sandbox that shows the page no files: each as it is, and a folder through the window.
+const drop = (...names) => { const d = { files: names.map((name) => ({ name })), items: names.map(() => ({ kind: "file" })) }; p.fire("drop", {}, { dataTransfer: d }); return d; };
+assert.strictEqual(new p.w.DataTransferItem().webkitGetAsEntry(), null);
+p.said.length = 0;
+assert.strictEqual(drop("one.txt").files.length, 1);
+p.w.chimeraDragged("guess", ["site"]);
+assert.strictEqual(drop("site").files.length, 1, "only the window says what's a folder");
+p.w.chimeraDragged("secret:", ["site", "one.txt"]);
+assert.strictEqual(drop("other.txt").files.length, 1, "something else was dropped");
+p.fire("drop", {}, { dataTransfer: null });
+assert.deepStrictEqual(p.said, []);
+let d = drop("site", "one.txt");
+assert.deepStrictEqual([d.files.length, d.items.length, p.said], [0, 0, ["secret:dropped"]]);
+assert.strictEqual(drop("site", "one.txt").files.length, 2, "once");
+p = page({ boxed: false });
+assert.deepStrictEqual([new p.w.DataTransferItem().webkitGetAsEntry(), p.w.chimeraDragged, p.heard.filter((h) => h.type === "drop")], [{ isFile: true }, undefined, []]);
+
 // Pages that aren't Chimera's: a chat's (an origin of its own), a page in the page, another address of Chimera's.
 for (const other of [{ origin: "null" }, { top: false }, { path: "/preview/abc/" }, { origin: "http://127.0.0.1:7471" }]) {
   p = page(other);
   p.w.alert("Saved.");
   assert.strictEqual(p.w.chimeraApp, undefined, JSON.stringify(other));
-  assert.deepStrictEqual([p.asked, p.heard.length, p.w.chimeraFolderPlaces], [[["alert", "Saved."]], 0, undefined]);
+  assert.deepStrictEqual([p.asked, p.heard.length, p.w.chimeraFolderPlaces, p.w.chimeraDragged], [[["alert", "Saved."]], 0, undefined, undefined]);
 }

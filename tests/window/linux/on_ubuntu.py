@@ -37,7 +37,7 @@ BY_HAND = """What only a person can see:
  2. Put another window over it and click the icon again: the same window comes forward.
  3. The title bar is as dark as the page, with a menu at its end. Text is sharp, scrolling smooth.
  4. With an engine picked in a chat: + Files, A folder..., pick one. Its files are attached with their places in it.
-    Then drop two files on the message box, and paste a screenshot.
+    Drop another folder on the message box, then two files, and paste a screenshot: they're all attached.
  5. Play a game a model wrote, in full screen: the mouse stays in it, there's sound, Esc leaves it.
  6. Download something from a reply. The title bar says "Saved ..."; Show in Files shows it in its folder.
  7. Ctrl+P prints, Ctrl+F finds, Ctrl and + makes everything bigger, F11 fills the screen.
@@ -52,8 +52,13 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Chimera</title>
 <p>A needle to find, and dialogs that answer themselves. This closes by itself in a moment.</p>
 <p><a id="outside" target="_blank" rel="noopener" href="https://example.com/away">outside</a> <a id="second" target="_blank" rel="noopener" href="/second">second</a>
 <a id="file" href="/file">file</a></p>
+<input type="file" id="folder-attach" webkitdirectory multiple hidden>
 <iframe sandbox="allow-scripts allow-modals" src="/chat-page"></iframe>
-<script>addEventListener("message", (e) => { window.fromChat = e.data; });</script>"""
+<script>addEventListener("message", (e) => { window.fromChat = e.data; });
+document.getElementById("folder-attach").addEventListener("change", async (e) => {
+  try { window.picked = JSON.stringify(await Promise.all([...e.target.files].map(async (f) => [f.webkitRelativePath || f.name, f.size, await f.text()]))); }
+  catch (err) { window.picked = "error: " + err; }
+});</script>"""
 
 CHAT_PAGE = """<!doctype html><meta charset="utf-8"><body style="color: #888">a page in a chat
 <script>parent.postMessage(typeof window.chimeraApp + " " + typeof window.chimeraFolderPlaces, "*"); onmessage = () => alert("Chimera needs your password");</script>"""
@@ -73,6 +78,7 @@ IN_PAGE = {
     "save": """(() => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["from the page"])); a.download = "a chat.md";
         document.body.append(a); a.click(); return "ok"; })()""",
     "file": """document.getElementById("file").click(); "ok" """,
+    "picked": """String(window.picked || "")""",
     "outside": """document.getElementById("outside").click(); "ok" """,
     "second": """document.getElementById("second").click(); "ok" """,
     "leave": """location.href = "__THERE__"; "ok" """,
@@ -191,7 +197,7 @@ def inside(program, notes, only, part, elsewhere, rest):
         return d
 
     cw.Kit.ask = asked
-    cw.free_name = lambda name, where: free_name(name, os.path.join(folder, "downloads"))
+    cw.free_name = lambda name, where, *taken: free_name(name, os.path.join(folder, "downloads"), *taken)
     cw.App.outside = lambda app, uri: saw["outside"].append(uri)
 
     def started(app, *rest):
@@ -300,6 +306,17 @@ def first(app, saw, note, folder, elsewhere):
     says = main.note_words.get_text()
     note("downloads arrive, and the title bar says so", page_file and chimera_file and says == "Saved report.pdf",
          "%s; %r" % (sorted(os.listdir(there)), says))
+
+    # A folder goes to the page through its own button, picked or dropped: its process can't open one by itself.
+    site = [("index.html", "<p>a page"), ("img/a.txt", "one"), ("img/b c.txt", "")]
+    for name, words in site:
+        os.makedirs(os.path.dirname(os.path.join(folder, "a site", name)), exist_ok=True)
+        with open(os.path.join(folder, "a site", name), "w") as f:
+            f.write(words)
+    main.hand_over([(os.path.join(folder, "a site", name), "a site/" + name) for name, _ in site])
+    yield wait(1.5)
+    picked = yield "picked"
+    note("the page can read a folder's files", picked == json.dumps([["a site/" + name, len(words), words] for name, words in site], separators=(",", ":")), picked[:300])
 
     # Links and windows.
     yield "outside"
