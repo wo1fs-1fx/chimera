@@ -114,7 +114,11 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 				if stepID != nil {
 					stepID(id)
 				}
-				return a.followStep(ctx, c, id, emit)
+				final := a.followStep(ctx, c, id, emit)
+				if req.TaskWork && final.Error == stepLost { // a long task tries it again, once the computers are back too
+					_ = rest(ctx, backAfter)
+				}
+				return final
 			}
 			ok, why := fallbackWorthy(serr, req)
 			if !ok || req.Target != "" {
@@ -159,6 +163,13 @@ func (a *App) callOffSteps() {
 	wg.Wait()
 	log.Printf("Called off %s on other computers, as Chimera quits or leaves the network", countOf(len(ids), "step", "steps"))
 }
+
+// stepLost is said of a step the hub doesn't know any more: what it has given out goes when it's started again,
+// and what's done goes ten minutes later.
+const stepLost = "This was lost on the way: your network's host was started again, or this computer was asleep for a while. Ask again."
+
+// backAfter is how long a network's computers may take to find a hub that was started again.
+var backAfter = 15 * time.Second
 
 func (a *App) followStep(ctx context.Context, c *HubClient, id string, emit func(genEvent)) genEvent {
 	a.stepsMu.Lock()
@@ -212,6 +223,10 @@ func (a *App) followStep(ctx context.Context, c *HubClient, id string, emit func
 		})
 		if final.Type != "" {
 			return final
+		}
+		var ae *apiError
+		if errors.As(lastErr, &ae) && ae.Status == 404 && ctx.Err() == nil {
+			return genEvent{Type: "error", Error: stepLost}
 		}
 		time.Sleep(time.Duration(attempt+1) * time.Second)
 	}
