@@ -2093,6 +2093,13 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	h.dispatchLocked()
 }
 
+// notPickedUpLocked is for a step that was handed to a computer and never taken up. That happens when the computer
+// calls its waiting request off in that very moment (its Ollama has just stopped, say): one that's for it alone is
+// handed to it once more.
+func (h *Hub) notPickedUpLocked(st *hubStep, d *hubDevice) {
+	h.requeueLocked(st, d.Name+" didn't pick it up", st.Target != d.ID || st.Attempts > 1)
+}
+
 // saidByLocked is why a computer gave a step back, as a sentence that names it.
 func (h *Hub) saidByLocked(id, reason string) string {
 	reason = strings.TrimSpace(reason)
@@ -2258,7 +2265,7 @@ func (h *Hub) monitor() {
 					}
 					h.requeueLocked(st, gone, true)
 				case st.Status == "assigned" && now.Sub(st.LastProgress) > ackAfter:
-					h.requeueLocked(st, d.Name+" didn't pick it up", true)
+					h.notPickedUpLocked(st, d)
 				case st.Status == "running" && now.Sub(st.LastProgress) > stallAfter:
 					h.requeueLocked(st, d.Name+" stopped responding", true)
 				}

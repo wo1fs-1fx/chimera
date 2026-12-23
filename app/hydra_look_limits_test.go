@@ -224,16 +224,21 @@ while :; do :; done`)
 	if pid == 0 {
 		t.Fatal("stand-in never started")
 	}
+	end := func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second): // the watchdog stops it at once; WaitDelay alone takes 5 s
-		defer syscall.Kill(pid, syscall.SIGKILL)
+		defer end()
 		t.Fatal("Stop didn't reach the look's Blender at once")
 	}
 	time.Sleep(600 * time.Millisecond)
-	if err := syscall.Kill(pid, 0); err == nil {
-		syscall.Kill(pid, syscall.SIGKILL)
+	if programRuns(pid) {
+		end()
 		t.Fatalf("its Blender (pid %d) outlived Stop", pid)
 	}
 }

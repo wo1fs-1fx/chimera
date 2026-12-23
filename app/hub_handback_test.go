@@ -74,6 +74,23 @@ func TestAStepForOneComputerEndsWhenItComesBack(t *testing.T) {
 		t.Errorf("a step for any computer: %s, %v", st.Status, st.Exclude)
 	}
 
+	// FX1 called its waiting request off in the moment a step went into it: it's handed that once more, since it's for
+	// FX1 alone, and then its asker hears of it. One that any computer may do goes to another.
+	for _, c := range []struct {
+		id, target string
+		tries      int
+		want       string
+	}{{"p1", "x", 1, "queued"}, {"p2", "x", 2, "failed"}, {"p3", "", 1, "queued"}} {
+		st, ch := onIt(c.id, c.target)
+		h.mu.Lock()
+		st.Status, st.Attempts = "assigned", c.tries
+		h.notPickedUpLocked(st, h.st.Devices["x"])
+		h.mu.Unlock()
+		if st.Status != c.want || st.Exclude["x"] != (c.id != "p1") || !strings.Contains(heard(ch), "FX1 didn't pick it up") {
+			t.Errorf("%s: %s %q, not to FX1 again: %v", c.id, st.Status, st.Err, st.Exclude["x"])
+		}
+	}
+
 	// FX1 goes away while it does one.
 	gone, ch := onIt("s6", "x")
 	h.mu.Lock()

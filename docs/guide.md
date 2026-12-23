@@ -920,7 +920,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 **Limits today.**
 
-- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14; on 13, install Ollama's own app. The picture and 3D tools (Z-Image, Hunyuan3D, Rigged characters and those that work through ComfyUI) need macOS 14 too.
+- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14, as Ollama's own app does; on 13, models run on an older Ollama that's there already, or on the network's other computers. The picture and 3D tools (Z-Image, Hunyuan3D, Rigged characters and those that work through ComfyUI) need macOS 14 too.
 - Linux: Hunyuan3D needs Ubuntu 22.04 or newer.
 - On Windows Chimera's window is still an app window of Edge or Chrome (or your browser), not one of its own.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.

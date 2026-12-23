@@ -16,6 +16,9 @@ func TestThePageKeepsItselfUpToDate(t *testing.T) {
 		Data  json.RawMessage `json:"data"`
 		State json.RawMessage `json:"state"`
 	}
+	free := freeSpace
+	freeSpace = func(string) int64 { return 500_000_000_000 } // (what's free here changes while others write)
+	t.Cleanup(func() { freeSpace = free })
 	a, set := appInANetwork(t)
 	srv := serveFor(t, a.routes())
 	w := openLive(t, http.DefaultClient, srv.URL+"/api/stream?live=1")
