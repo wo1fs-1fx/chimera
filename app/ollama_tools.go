@@ -52,12 +52,13 @@ func ollamaEngineModel(id string) (string, bool) {
 	return name, ok && name != ""
 }
 
-// ollamaModel is a model in this computer's Ollama by its name, with what it can hold here.
+// ollamaModel is a model in this computer's Ollama by its name, with what it can hold here: while Chimera's own is
+// still coming up, one it had when it was last seen.
 func (a *App) ollamaModel(name string) (ModelInfo, bool) {
 	if a == nil || a.ollama == nil || name == "" {
 		return ModelInfo{}, false
 	}
-	for _, m := range a.ollama.State().Models {
+	for _, m := range a.ollama.Offered() {
 		if normModel(m.Name) == normModel(name) {
 			return a.annotate([]ModelInfo{m})[0], true
 		}
@@ -138,6 +139,29 @@ func (m *EngineManager) ollamaLocked(name string) (*engine, bool) {
 	}
 	e.spec, e.status, e.err, e.sees = spec, "ready", "", spec.Ollama.Sees
 	return e, true
+}
+
+// ollamaUp has a reply wait for Chimera's own Ollama while that's still coming up, as one without tools does
+// (runLocalPrompt). It gives how the reply ends when there's none, or when the model isn't in it any more.
+func (m *EngineManager) ollamaUp(ctx context.Context, spec EngineSpec, status func(string)) *genEvent {
+	if err := m.app.ollama.wakeFor(ctx, status); err != nil {
+		if ctx.Err() != nil {
+			return &genEvent{Type: "cancelled", Local: true}
+		}
+		return &genEvent{Type: "error", Error: offWords(err, "Ollama isn't running on this computer.")}
+	}
+	if mi, ok := m.app.ollamaModel(spec.Ollama.Model); !ok || noTools(mi) != "" {
+		return &genEvent{Type: "error", Error: m.app.ollamaGone(spec.Name)}
+	}
+	return nil
+}
+
+// ollamaGone is why a model a reply was to go to with its tools can't have it after all.
+func (a *App) ollamaGone(name string) string {
+	if m, ok := a.ollamaModel(name); ok && noTools(m) != "" {
+		return name + " " + noTools(m) + "."
+	}
+	return name + " isn't in Ollama on this computer any more: pick another model."
 }
 
 // perfKey is the name an engine's speed is kept under: a model in Ollama has one there from its other chats.

@@ -3391,6 +3391,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	e, ok := m.getLocked(id)
 	if !ok {
 		m.mu.Unlock()
+		if name, inOllama := ollamaEngineModel(id); inOllama {
+			return genEvent{Type: "error", Error: m.app.ollamaGone(name)}
+		}
 		return genEvent{Type: "error", Error: "There's no engine called " + id + " on this computer any more."}
 	}
 	spec := e.spec
@@ -3439,6 +3442,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 	}
 	defer func() { <-turn }()
+	if spec.Ollama != nil {
+		if ev := m.ollamaUp(rctx, spec, status); ev != nil {
+			return *ev
+		}
+	}
 
 	// Chimera's note to the model goes before the chat, and how much room this reply
 	// has at the end of the newest message. With tools, that line is kept with the
