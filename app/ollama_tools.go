@@ -147,12 +147,12 @@ func (s EngineSpec) perfKey() string {
 }
 
 // moreRoom is what the person can do about a window that's full, for the engine it is: a model in Ollama has no
-// Context slider.
+// slider for its window.
 func (s EngineSpec) moreRoom() string {
 	if s.Ollama != nil {
 		return "Compact the chat (Session → Context)"
 	}
-	return "Raise Context under the message box"
+	return "Give it a bigger window (Session → Context)"
 }
 
 // ---------- the request ----------
