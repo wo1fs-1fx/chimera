@@ -126,7 +126,8 @@ func (c *CableManager) helperReady(peer string) (bool, string) {
 	case !p.hello.Layers:
 		return false, p.hello.Name + " doesn't have llama.cpp's layer server"
 	}
-	return true, ""
+	why := c.llamaDiffers(p.hello, true) // cable_llama.go
+	return why == "", why
 }
 
 // hostView is a pair hosted here, as the heartbeat and the page show it.
@@ -168,6 +169,9 @@ func (c *CableManager) startHelper(ctx context.Context, spec EngineSpec, say fun
 	p, ok := c.peer(pl.Peer)
 	if !ok {
 		return "", nil, nil, fmt.Errorf("%s isn't at the other end of a cable now: check the cable, and that Chimera is open on %s", pl.PeerName, pl.PeerName)
+	}
+	if why := c.llamaDiffers(p.hello, true); why != "" {
+		return "", nil, nil, errors.New(why + llamaWhere)
 	}
 	say(fmt.Sprintf("Asking %s to hold %d%% of the layers…", p.hello.Name, pl.Share))
 	var got struct {
@@ -360,7 +364,7 @@ func pairStartTrouble(logPath string) string {
 }
 
 var (
-	pairTroubleRe = regexp.MustCompile(`(?i)failed to connect|cannot send from|rpc.*version mismatch|failed to (?:get|create) rpc`)
+	pairTroubleRe = regexp.MustCompile(`(?i)failed to connect|cannot send from|rpc.*version mismatch|rpc hello exchange|rpc handshake failed|failed to (?:get|create) rpc`)
 	pairLayersRe  = regexp.MustCompile(`RPC\d*\[[^\]]+\][^\n]*buffer size`)
 )
 
@@ -1326,6 +1330,8 @@ type PeerView struct {
 	pairHello
 	IP   string `json:"ip"`
 	From string `json:"from"`
+
+	Differs string `json:"differs,omitempty"` // what to do about a llama.cpp there that doesn't fit this one (cable_llama.go)
 }
 
 // ProgramsView is llama.cpp's programs here.
@@ -1334,6 +1340,9 @@ type ProgramsView struct {
 	Binds   bool   `json:"binds"`   // its llama-server reaches the cable by itself (bindsItself)
 	Picked  string `json:"picked"`  // a folder the person picked
 	Servers bool   `json:"servers"` // its programs can be sent over a cable (selfContained)
+
+	Get     string `json:"get,omitempty"`      // the words on the button that gets llama.cpp here, when there's one (cable_llama.go)
+	GetNote string `json:"get_note,omitempty"` // and what it does
 }
 
 // PairHosted is a pair set up here, with how it's doing.
@@ -1368,6 +1377,7 @@ func (c *CableManager) View(ctx context.Context) CableView {
 	for _, p := range pairs {
 		v.Pairs = append(v.Pairs, PairHosted{PairSpec: p, View: c.hostView(p)})
 	}
+	c.llamaView(&v) // cable_llama.go
 	v.Models = c.Models(ctx)
 	if v.Links == nil {
 		v.Links = []CableLink{}
@@ -1387,6 +1397,7 @@ func (c *CableManager) setLend(on bool) {
 
 func (a *App) cableRoutes(mux *http.ServeMux) {
 	c := a.cable
+	c.llamaRoutes(mux) // cable_llama.go
 	mux.HandleFunc("GET /api/cable", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("fresh") == "1" { // Check again: the cable and the computers at the other end, now
 			c.askAgain()
@@ -1458,10 +1469,10 @@ func (a *App) cableRoutes(mux *http.ServeMux) {
 			}
 		}
 		c.mu.Lock()
-		c.st.Programs = p
+		c.st.Programs, c.st.OwnLlama = p, false
 		c.saveLocked()
 		c.mu.Unlock()
-		c.forgetPrograms()
+		c.programsChanged()
 		writeJSON(w, 200, c.View(r.Context()))
 	})
 	mux.HandleFunc("GET /api/cable/peer/{id}/models", func(w http.ResponseWriter, r *http.Request) {

@@ -2696,6 +2696,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if spec.Pair != nil {
 			if bad := pairStartTrouble(logPath); bad != "" {
 				stopOwn()
+				if why := m.app.cable.heardMismatch(spec, bad); why != "" { // cable_llama.go
+					return false, errors.New(why)
+				}
 				return false, fmt.Errorf("%s couldn't reach %s's layers over the cable (%s), so it was stopped before loading all of the model here", spec.Name, spec.Pair.PeerName, bad)
 			}
 		}

@@ -50,6 +50,7 @@ function renderCable() {
 }
 
 // The cable, and the computers at the other end of it.
+const cableCopying = () => typeof S !== "undefined" && !!S && !!S.cable_job && S.cable_job.state === "running";
 function cableLinksHTML(V) {
   const links = V.links || [], peers = V.peers || [];
   if (!links.length) {
@@ -61,19 +62,20 @@ function cableLinksHTML(V) {
       <div class="cab-line">No computer of your network answers at the other end yet. Chimera has to be open there, in this network, and as new as this one. It's looked for every few seconds.</div></div>`;
   }
   return peers.map((p) => {
-    const checks = [];
+    const checks = [], llama = p.llama || {}; // (cable_llama.go; a Chimera older than that says nothing of it)
     checks.push(p.lends_memory ? `<li class="ok">${esc(p.name)} lends its memory over the cable.</li>`
       : `<li class="no">${esc(p.name)} doesn't lend its memory over the cable yet: in Chimera on ${esc(p.name)}, turn on <b>Lend this computer's memory over the cable</b> in Models → Advanced → Cable pairs.</li>`);
     if (p.layers) checks.push(`<li class="ok">It has llama.cpp's layer server.</li>`);
     else if (V.programs.layers && V.programs.servers) checks.push(`<li class="no">It doesn't have llama.cpp's layer server: in Chimera on ${esc(p.name)}, Cable pairs gets it from ${esc(V.me)}.</li>`);
-    else checks.push(`<li class="no">It doesn't have llama.cpp's layer server (ggml-rpc-server), and neither computer has one to send.</li>`);
+    else checks.push(`<li class="no">It doesn't have llama.cpp's layer server: ${llama.gets ? `in Chimera on ${esc(p.name)}, press <b>Get llama.cpp</b> in Models → Advanced → Cable pairs` : `put this Chimera on ${esc(p.name)} too, then press <b>Get llama.cpp</b> in Cable pairs there`}.</li>`);
     if (!V.programs.server) {
-      checks.push(p.server
+      checks.push(p.server && (llama.sends || !llama.gets)
         ? `<li class="no">This computer doesn't have llama.cpp's llama-server. <button class="btn small" data-cab="get-programs" data-peer="${esc(p.id)}">Get it from ${esc(p.name)}</button></li>`
-        : `<li class="no">This computer doesn't have llama.cpp's llama-server, so it can't run a pair: put llama.cpp on it and pick its folder below.</li>`);
+        : `<li class="no">This computer doesn't have llama.cpp's llama-server, so it can't run a pair: press <b>Get llama.cpp</b> below.</li>`);
     }
+    if (p.differs) checks.push(`<li class="no">${esc(p.differs)}</li>`);
     if (p.holding) checks.push(`<li>${cabMicro("lend", "Holding")} It's holding ${esc(p.holding)}'s layers now.</li>`);
-    const copying = typeof S !== "undefined" && S && S.cable_job && S.cable_job.state === "running";
+    const copying = cableCopying();
     const can = !!V.programs.server && !copying;
     const mem = [p.chip, p.ram_gb ? `${Math.round(p.ram_gb)} GB` : "", p.usable_gb ? `${cabGB(p.usable_gb)} for models` : ""].filter(Boolean).join(", ");
     return `<div class="cab peer"><div class="cab-head"><span class="chi-led" data-state="connected"></span><span class="cab-ico">${CAB_PLUG}</span><span class="cab-name">${esc(p.name)}</span>
@@ -136,9 +138,10 @@ function cableProgramsHTML(V) {
     : needed ? `${what}: <span class="amber">not found</span>` : `${what}: not here`);
   const notes = [];
   if (p.server && !p.binds) notes.push("This llama-server can't send its connections from the cable's own address, so Chimera passes them on for it.");
-  if (!p.server && !p.layers) notes.push("Pairs run with llama.cpp's programs: llama-server on the computer that runs the model, its layer server (ggml-rpc-server) on the other. A computer that has them can send them over the cable.");
+  if (!p.server && !p.layers) notes.push("Pairs run with llama.cpp's programs: llama-server on the computer that runs the model, its layer server (ggml-rpc-server) on the other.");
   else if (!p.layers) notes.push("The layer server is only needed to lend this computer's memory to the computer at the other end.");
-  return `<div class="cab progs"><div class="cab-head"><span class="cab-name">llama.cpp on this computer</span><span class="cab-acts"><button class="btn small quiet" data-cab="programs">Use a folder…</button></span></div>
+  if (p.get_note) notes.push(p.get_note);
+  return `<div class="cab progs"><div class="cab-head"><span class="cab-name">llama.cpp on this computer</span><span class="cab-acts">${p.get ? `<button class="btn small" data-cab="get-llama" ${cableCopying() ? "disabled" : ""}>${esc(p.get)}</button>` : ""}<button class="btn small quiet" data-cab="programs">Use a folder…</button></span></div>
     <div class="cab-line">${line("llama-server", p.server, !V.lend_memory || (V.pairs || []).length)}<br>${line("Layer server", p.layers, V.lend_memory)}</div>${notes.map((n) => `<div class="fine">${esc(n)}</div>`).join("")}</div>`;
 }
 
@@ -308,6 +311,7 @@ async function cableAction(t) {
       case "stop": await api("POST", "/api/cable/stop"); break;
       case "dismiss": await api("POST", "/api/cable/dismiss", { id: Number(t.dataset.id) }); await loadCable(); break;
       case "get-programs": await api("POST", "/api/cable/get-programs", { peer: t.dataset.peer }); await loadCable(); break;
+      case "get-llama": await api("POST", "/api/cable/get-llama"); await loadCable(); break;
       case "remove":
         if (!confirm(`Take ${t.dataset.label} off Cable pairs? It stops if it's running. The model itself stays where it is.`)) return;
         await api("DELETE", `/api/cable/pairs/${encodeURIComponent(t.dataset.id)}`);

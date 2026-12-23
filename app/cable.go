@@ -98,6 +98,8 @@ type pairHello struct {
 	RAMGB       float64 `json:"ram_gb"`
 	Chip        string  `json:"chip"`
 	Holding     string  `json:"holding,omitempty"` // the computer whose layers it holds now
+
+	Llama llamaHello `json:"llama"` // which llama.cpp it has (cable_llama.go)
 }
 
 type cableAddr struct{ IP, Iface string }
@@ -134,6 +136,7 @@ type cableSaved struct {
 	LendMemory bool       `json:"lend_memory,omitempty"` // a computer at the other end of a cable may use this one's memory
 	Folders    []string   `json:"folders,omitempty"`     // folders of models the person added
 	Programs   string     `json:"programs,omitempty"`    // a folder holding llama.cpp's programs, picked by the person
+	OwnLlama   bool       `json:"own_llama,omitempty"`   // the person asked for Chimera's own instead (cable_llama.go)
 	Pairs      []PairSpec `json:"pairs,omitempty"`       // the pairs this computer hosts
 }
 
@@ -159,6 +162,7 @@ type CableManager struct {
 	jobStop  context.CancelFunc
 	progs    llamaPrograms
 	progsAt  time.Time
+	unfit    map[string]string // device id → the llama-server here that couldn't use its layer server (cable_llama.go)
 	kick     chan struct{}
 	stopping bool
 }
@@ -436,6 +440,7 @@ func (c *CableManager) askAgain() {
 		c.peers[id] = p
 	}
 	c.tried = map[string]time.Time{}
+	c.unfit = nil // a pair whose programs didn't fit may be tried again
 	c.mu.Unlock()
 }
 
@@ -577,9 +582,10 @@ func (c *CableManager) hello() pairHello {
 	sys := c.app.sysInfo()
 	usable, _ := usableMemory(sys)
 	pr := c.programs()
+	llama := c.llamaSays(pr)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := pairHello{ID: cfg.DeviceID, Name: cfg.DeviceName, Version: Version, LendsMemory: c.st.LendMemory,
+	h := pairHello{Llama: llama, ID: cfg.DeviceID, Name: cfg.DeviceName, Version: Version, LendsMemory: c.st.LendMemory,
 		Layers: pr.Layers != "", Server: pr.Server != "", UsableGB: usable, RAMGB: sys.RAMGB, Chip: sys.Chip}
 	if ls := c.layers; ls != nil && ls.running() {
 		h.Holding = ls.hostName
@@ -697,7 +703,7 @@ func (c *CableManager) startLayers(ctx context.Context, ip, host, hostName, mode
 	}
 	prog := c.programs().Layers
 	if prog == "" {
-		return 0, &cableErr{412, name + " doesn't have llama.cpp's layer server (ggml-rpc-server): in Chimera on " + name + ", Models → Advanced → Cable pairs gets it from " + hostName + "."}
+		return 0, &cableErr{412, name + " doesn't have llama.cpp's layer server (ggml-rpc-server): in Chimera on " + name + ", Models → Advanced → Cable pairs gets it."}
 	}
 	if c.app.ollama != nil {
 		c.app.unloadIdleOllama(ctx) // the layers need its memory: Ollama's idle models go
@@ -740,7 +746,7 @@ func (c *CableManager) startLayers(ctx context.Context, ip, host, hostName, mode
 	ls = &layerServer{host: host, hostName: hostName, model: model, ip: ip, port: port, holdsGB: holdsGB, cmd: cmd,
 		watch: watch, exited: exited, ping: time.Now(), started: started}
 	// Ready once it takes a connection on the cable.
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(layersStart)
 	for {
 		d := net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
 		if conn, err := d.Dial("tcp", net.JoinHostPort(ip, strconv.Itoa(port))); err == nil {
@@ -892,11 +898,13 @@ func (c *CableManager) programs() llamaPrograms {
 		c.mu.Unlock()
 		return p
 	}
-	picked := c.st.Programs
+	picked, own, ver := c.st.Programs, c.st.OwnLlama, c.ver
 	c.mu.Unlock()
-	p := findLlamaPrograms(c.app.dataDir, picked)
+	p := withOwnLlama(c.app.dataDir, picked, own, findLlamaPrograms(c.app.dataDir, picked)) // cable_llama.go
 	c.mu.Lock()
-	c.progs, c.progsAt = p, time.Now()
+	if c.ver == ver { // else they changed while they were looked for
+		c.progs, c.progsAt = p, time.Now()
+	}
 	c.mu.Unlock()
 	return p
 }
