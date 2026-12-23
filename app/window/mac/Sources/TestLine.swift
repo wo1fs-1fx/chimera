@@ -185,12 +185,13 @@ enum TestLine {
             let item = TestMenu.last?.items.first { $0.title == rest }
             answer(["pressed": item != nil])
             if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
-        case "seconds":  // the second windows: the address each shows, and what stands in it
+        case "seconds":  // the second windows: the address each shows, what stands in it, its zoom and whether ⌘F has its line there
             var out: [[String: Any]] = []
             func look(_ left: ArraySlice<(window: NSWindow, view: WKWebView)>) {
                 guard let (w, v) = left.first else { return answer(["windows": out]) }
                 v.evaluateJavaScript("document.title + ' | ' + (document.body ? document.body.innerText.trim().slice(0, 80) : '')") { said, _ in
                     out.append(["url": v.url?.absoluteString ?? "", "holds": said as? String ?? "", "number": w.windowNumber, "pid": v.value(forKey: "_webProcessIdentifier") ?? 0,
+                                "zoom": Double(v.pageZoom), "finds": w.titlebarAccessoryViewControllers.contains { $0 is FindBar && !$0.isHidden },
                                 "words": plain(w).words, "buttons": plain(w).buttons.map(\.title)])
                     look(left.dropFirst())
                 }

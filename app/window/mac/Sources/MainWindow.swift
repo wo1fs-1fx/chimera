@@ -381,18 +381,14 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     // MARK: Zoom, find, print
 
-    func zoom(_ step: Int) { page.pageZoom = Zoom.step(page.pageZoom, step) }
+    func zoom(_ step: Int) {
+        page.pageZoom = Zoom.step(page.pageZoom, step)
+        UserDefaults.standard.set(Double(page.pageZoom), forKey: "Zoom")
+    }
 
     func find(_ what: NSTextFinder.Action) { finder.act(what, in: window) }
 
-    func printPage() {
-        guard let window else { return }
-        let info = NSPrintInfo.shared
-        info.horizontalPagination = .fit
-        let op = page.printOperation(with: info)
-        op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
-        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
-    }
+    func printPage() { if let window { page.printAll(on: window) } }
 }
 
 /// A page that didn't answer is remembered until the next start, in a file beside the window's log: opened on the same
@@ -452,7 +448,6 @@ enum Zoom {
         var next: CGFloat = 1
         if by > 0 { next = steps.first { $0 > now + 0.01 } ?? 3 }
         if by < 0 { next = steps.last { $0 < now - 0.01 } ?? 0.5 }
-        UserDefaults.standard.set(Double(next), forKey: "Zoom")
         return next
     }
 }

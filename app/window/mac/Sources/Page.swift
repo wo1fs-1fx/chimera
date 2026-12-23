@@ -421,6 +421,21 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
+extension WKWebView {
+    /// The whole page on paper, with the Mac's own dialog.
+    func printAll(on window: NSWindow) {
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "the printer: \(title ?? "")"])
+        #else
+        let info = NSPrintInfo.shared
+        info.horizontalPagination = .fit
+        let op = printOperation(with: info)
+        op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
+        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        #endif
+    }
+}
+
 /// A second window: a picture, or a chat's page, opened beside Chimera's.
 @MainActor
 final class PageWindow: NSObject, NSWindowDelegate {
@@ -445,6 +460,17 @@ final class PageWindow: NSObject, NSWindowDelegate {
     static func open(_ url: URL, port: Int) { open(PageHost.configuration(), port: port).load(URLRequest(url: url)) }
 
     static var any: Bool { !open.isEmpty }
+
+    /// The one that's in front, if any: the menus' zoom, find and print are for it then.
+    static var front: PageWindow? {
+        guard let key = NSApp.keyWindow else { return nil }
+        return open.first { $0.window === key || $0.view.window === key }
+    }
+    private lazy var finder = FindBar(view)
+
+    func zoom(_ step: Int) { view.pageZoom = Zoom.step(view.pageZoom, step) }
+    func find(_ what: NSTextFinder.Action) { finder.act(what, in: window) }
+    func printPage() { view.printAll(on: window) }
 
     /// Loads a second window's page again; one that doesn't answer is ended first.
     static func reload(_ window: NSWindow) {
@@ -481,6 +507,7 @@ final class PageWindow: NSObject, NSWindowDelegate {
         host.crashed = { [weak self] in self?.pageEnded() }
         view.navigationDelegate = host
         view.uiDelegate = host
+        view.pageZoom = Zoom.kept
         window.isReleasedWhenClosed = false
         window.backgroundColor = AppInfo.graphite
         window.titlebarAppearsTransparent = true

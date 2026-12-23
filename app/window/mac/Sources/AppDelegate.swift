@@ -488,9 +488,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    @objc func zoom(_ item: NSMenuItem) { main.zoom(item.tag) }
-    @objc func find(_ item: NSMenuItem) { main.present(); main.find(NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface) }
-    @objc func printPage() { main.printPage() }
+    // (For a second window when that's the one in front, as in a browser.)
+    @objc func zoom(_ item: NSMenuItem) { if let one = PageWindow.front { one.zoom(item.tag) } else { main.zoom(item.tag) } }
+    @objc func find(_ item: NSMenuItem) {
+        let what = NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface
+        if let one = PageWindow.front { return one.find(what) }
+        main.present()
+        main.find(what)
+    }
+    @objc func printPage() { if let one = PageWindow.front { one.printPage() } else { main.printPage() } }
     @objc func showMain() { main.present() }
     @objc func guide() { Local.openOutside(URL(string: "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md")!) }
     @objc func showLog() { NSWorkspace.shared.open(AppInfo.log) }

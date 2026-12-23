@@ -212,6 +212,12 @@ def windows_beside_it(start, port, url, work, bundle, old):
     pears, picture = (next((x['number'] for x in both if ('/preview/' in x['url']) == is_page), 0) for is_page in (True, False))
     one = lambda number: next((x for x in a.ask('seconds').get('windows', []) if x['number'] == number), {})  # (one that has ended has no address)
 
+    a.ask('front second'); a.outside.clear()  # (the page from the chat: the newest)
+    wide = a.js('return innerWidth')
+    a.ask('menu View > Zoom In'); a.ask('menu Edit > Find > Find…'); a.ask('menu File > Print…')
+    w = wait('its line', lambda: (lambda x: x if x['finds'] else None)(one(pears))) or one(pears)
+    check('zoom, find and print are for the window in front', w['zoom'] == 1.1 and w['finds'] and a.js('return innerWidth') == wide and one(picture)['zoom'] == 1 and not one(picture)['finds'] and a.outside == ['the printer: Pears'], (w, a.outside))
+
     def end(number):
         pid = one(number).get('pid')
         end_now(pid)
