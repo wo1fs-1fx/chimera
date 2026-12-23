@@ -436,7 +436,7 @@ func (p *InferSSD) unpack(ctx context.Context) error {
 	if err := os.MkdirAll(p.root, 0o755); err != nil {
 		return err
 	}
-	outOfBackups(p.root)
+	go outOfBackups(p.root)
 	if free, need := freeBytesAt(p.root), p.pins.Bytes+p.pins.Bytes/10; free > 0 && free < need {
 		return fmt.Errorf("it needs %s of free space, and this Mac has %s", decimalBytes(need), decimalBytes(free))
 	}
@@ -575,9 +575,10 @@ func quickRAM() float64 {
 }
 
 // outOfBackups keeps a folder out of Time Machine: all that's in InferSSD's is made again when it's needed,
-// and what it keeps of the chats it has read changes with every chat. A variable, for tests.
+// and what it keeps of the chats it has read changes with every chat. It can take ten seconds and more while
+// Spotlight is busy, as after a restart, so nothing waits for it. A variable, for tests.
 var outOfBackups = func(dir string) {
 	if runtime.GOOS == "darwin" {
-		runOut(10*time.Second, "/usr/bin/tmutil", "addexclusion", dir)
+		runOut(time.Minute, "/usr/bin/tmutil", "addexclusion", dir)
 	}
 }

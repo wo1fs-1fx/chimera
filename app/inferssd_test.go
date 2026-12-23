@@ -312,9 +312,15 @@ func TestInferSSDIsUnpackedOnceAndHeldToItsList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	kept, held := make(chan string, 9), make(chan struct{})
+	outOfBackups = func(dir string) { kept <- dir; <-held } // macOS takes its time over this just after a restart
+	defer close(held)
 	var lines []string
 	if err := p.Ready(ctx, sayTo(&lines)); err != nil {
 		t.Fatal(err)
+	}
+	if dir := <-kept; dir != p.root {
+		t.Errorf("kept out of the backups: %s", dir)
 	}
 	if len(lines) != 1 || !strings.Contains(lines[0], "unpacking the program that runs it, once") {
 		t.Errorf("%q", lines)
