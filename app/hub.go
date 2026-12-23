@@ -1092,8 +1092,9 @@ func modelOK(m ModelInfo, st *hubStep) bool {
 
 // autoPick says whether the hub may choose model m itself, for a step that doesn't
 // name a model (Best available, Largest, Fastest, a long task's step): not an engine
-// its computer lends by name only (engines.json "by_name_only"). A step that names
-// it still runs on it.
+// its computer lends by name only (engines.json "by_name_only"), nor a model that
+// Ollama has run somewhere else (ModelInfo.Remote). A step that names it still runs
+// on it. What Chimera picks on this computer goes by it as well.
 func autoPick(m ModelInfo) bool { return !m.ByNameOnly }
 
 // engineTakes says whether model m can take step st as far as being an engine
@@ -1179,7 +1180,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	// choice, the one that answers soonest first. Without it, Prefer decides.
 	if st.PreferModel != "" {
 		for _, m := range d.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && d.usable(m) && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && d.usable(m) && modelOK(m, st) {
 				return m.Name, preferredScore - slowedBy(eta(m), away), true
 			}
 		}
@@ -1243,7 +1244,7 @@ func (h *Hub) helperFreeLocked(st *hubStep, except *hubDevice) bool {
 			continue
 		}
 		for _, m := range o.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && o.usable(m) && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && o.usable(m) && modelOK(m, st) {
 				return true
 			}
 		}
@@ -1704,7 +1705,8 @@ type submitReq struct {
 	// memory beside its next 3D job (assets_check.go). Older workers keep their 15 minutes.
 	KeepAlive string `json:"keep_alive,omitempty"`
 
-	again bool // a long task's that was lost with its host once already (runPrompt)
+	again   bool // a long task's that was lost with its host once already (runPrompt)
+	offline bool // a chat's sent Offline (runLocalPrompt)
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say

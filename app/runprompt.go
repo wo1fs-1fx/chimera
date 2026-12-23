@@ -47,6 +47,11 @@ func (a *App) bestLocalModel(want string, caps []string, prefer, preferModel str
 	return pickLocalModel(a.annotate(a.ollama.State().Models), want, caps, prefer, preferModel)
 }
 
+// notOffline is why a message sent Offline can't go to a model that Ollama has run somewhere else.
+func notOffline(m ModelInfo) string {
+	return m.Name + " runs on " + m.Remote + ", not on this computer, so an Offline chat can't use it: pick another model, or Hydra 1.0 in place of Offline (Session, Model)"
+}
+
 func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, preferModel string) (ModelInfo, bool) {
 	if want != "" {
 		for _, m := range models {
@@ -65,7 +70,7 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 	}
 	if preferModel != "" {
 		for _, m := range models {
-			if normModel(m.Name) == normModel(preferModel) && m.CanChat() && m.Fits != "too_big" && hasCaps(m) {
+			if normModel(m.Name) == normModel(preferModel) && m.CanChat() && autoPick(m) && m.Fits != "too_big" && hasCaps(m) {
 				return m, true
 			}
 		}
@@ -73,7 +78,7 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 	var best ModelInfo
 	bestScore := -1e18
 	for _, m := range models {
-		if !m.ForChat() || m.Fits == "too_big" || !hasCaps(m) {
+		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" || !hasCaps(m) {
 			continue
 		}
 		s := m.ParamsB
@@ -280,6 +285,9 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	}
 	if !ok {
 		return genEvent{Type: "error", Error: "This computer has no chat model that fits. " + firstOf(a.pickEngine(req), "Download one in Models.")}
+	}
+	if req.offline && m.Remote != "" { // not known to be one as the message was sent: Ollama was still to start
+		return genEvent{Type: "error", Error: sentence(notOffline(m))}
 	}
 	cfg := a.config()
 	if note != "" {

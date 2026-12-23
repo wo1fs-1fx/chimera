@@ -80,6 +80,8 @@ func noTools(m ModelInfo) string {
 	switch w := toolsWindow(m); {
 	case !m.ForChat() || !m.HasCap("tools"):
 		return "can't use tools"
+	case m.Remote != "":
+		return "runs on " + m.Remote + ", so it can't have this computer's tools"
 	case w < toolsLeast && w > 0:
 		return fmt.Sprintf("holds %s tokens on this computer, too few for tools (it takes %s)", fmtK(w), fmtK(toolsLeast))
 	case w <= 0:

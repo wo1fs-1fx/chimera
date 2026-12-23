@@ -290,7 +290,7 @@ func (a *App) helpItems(demand []DemandView, models []ModelInfo, catalogItems []
 		// A model already here that would do?
 		var have *ModelInfo
 		for i, m := range models {
-			if !m.ForChat() || m.Fits == "too_big" {
+			if !m.ForChat() || d.Model == "" && !autoPick(m) || m.Fits == "too_big" {
 				continue
 			}
 			if d.Model != "" && normModel(m.Name) != normModel(d.Model) {

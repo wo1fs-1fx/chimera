@@ -619,7 +619,7 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 		pick, auto := jobModelOn(d, pace)
 		var ms []string
 		for _, m := range d.Models {
-			if !m.ForChat() || m.Fits == "too_big" || !d.OllamaOK && !m.Engine {
+			if !m.ForChat() || m.Remote != "" || m.Fits == "too_big" || !d.OllamaOK && !m.Engine {
 				continue
 			}
 			w := m.Name
@@ -843,7 +843,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	var named []string // what it won't get without asking for it
 	for _, d := range ds {
 		for _, m := range d.Models {
-			if m.ByNameOnly && m.ForChat() && m.Fits != "too_big" && !slices.ContainsFunc(jobs, func(j *remoteJob) bool { return normModel(j.Model) == normModel(m.Name) }) {
+			if m.ByNameOnly && m.Remote == "" && m.ForChat() && m.Fits != "too_big" && !slices.ContainsFunc(jobs, func(j *remoteJob) bool { return normModel(j.Model) == normModel(m.Name) }) {
 				named = append(named, fmt.Sprintf("%s on %s", m.Name, d.Name))
 			}
 		}

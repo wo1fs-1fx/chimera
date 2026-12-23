@@ -296,7 +296,9 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 		m.CtxRoomy = roomyCtx(m, usable, m.CtxMax)
 		m.NeedGB = round1(needGB(m))
 		m.TokS = a.perf.Get(m.Name).TokS
-		m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)
+		if m.Remote == "" { // nothing of one that runs elsewhere is read from this computer's memory
+			m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)
+		}
 		out[i] = m
 	}
 	return out
@@ -336,7 +338,7 @@ func bestFor(p DeviceProfile, models []ModelInfo) []string {
 	}
 	longest, fastest := 0, 0.0
 	for _, m := range models {
-		if !m.ForChat() || m.Fits == "too_big" {
+		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" {
 			continue
 		}
 		if m.CtxMax > longest {

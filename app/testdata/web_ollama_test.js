@@ -99,6 +99,23 @@ ok(show({ status: "checking" }).box === "Checking…", "before the first look");
   ok(lib2.ollamaModels().length === 0 && lib2.pickedOllama("here:qwen3:14b") === null, "none with no Ollama");
   const pickers = fn("refreshPickers");
   ok(pickers.includes("ollamaModels().filter(forChat)") && !pickers.includes("S.ollama.models"), "the picker lists those");
+  // Offline offers only what runs on this computer: not a cloud model, which Ollama passes a chat on to.
+  const list = new Function("ollamaModels", "forChat", "offline", "bySize", `return ${pickers.match(/const local = (.*?);/)[1]};`);
+  const picks = (off) => list(() => [{ name: "gpt-oss:120b-cloud", remote: "ollama.com" }, { name: "qwen3:14b" }], () => true, () => off, () => 0).map((m) => m.name).join();
+  ok(picks(false) === "gpt-oss:120b-cloud,qwen3:14b" && picks(true) === "qwen3:14b", `a model that runs elsewhere, Offline and not: ${picks(false)} / ${picks(true)}`);
+}
+
+// The Models page says where such a model runs, in place of what it would need here.
+{
+  const cloud = { name: "gpt-oss:120b-cloud", param_size: "116.8B", size: 384, caps: ["completion"], fits: "comfortable", need_gb: 3.1, ctx_max: 131072, remote: "ollama.com" }, own = { ...cloud, name: "qwen3:14b", remote: undefined };
+  show({ status: "running", models: [cloud, own] });
+  const rows = els["#owned"].html.split('<div class="own">').map(words);
+  ok(rows[1].includes("116.8B, chat, runs on ollama.com") && rows[2].includes("116.8B, chat ") && !rows[2].includes("runs on"), rows.join(" / "));
+  const cards = new Function(...Object.keys(env), "bench", "fitOf", "gb", "ctxWord", [writes, fn("renderInstalled")].join("\n") + "\nreturn renderInstalled;")(...Object.values(env), { running: null }, () => ({ led: "ice", word: "Runs well" }), (n) => `${n} GB`, () => "128K");
+  cards();
+  const [, a, b] = els["#installed"].html.split('<div class="inst">').map(words);
+  ok(a.includes("runs on ollama.com , not on this computer") && !a.includes("needs about") && !a.includes("context"), a);
+  ok(b.includes("needs about 3.1 GB") && b.includes("up to 128K context here") && !b.includes("runs on"), b);
 }
 
 ok(html.includes("Use Chimera's own Ollama</span><input type=\"checkbox\" data-setting=\"auto_start_ollama\">") && html.split("auto_start_ollama").length === 2, "the switch, once");

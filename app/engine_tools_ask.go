@@ -83,7 +83,7 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 		for _, d := range others {
 			var ms []string
 			for _, m := range d.Models {
-				if m.ForChat() {
+				if m.ForChat() && m.Remote == "" {
 					ms = append(ms, m.Name)
 				}
 			}
