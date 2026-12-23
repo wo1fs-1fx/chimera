@@ -11,7 +11,7 @@ const settled = () => new Promise((r) => setTimeout(r, 5));
 // A list with one chat and three groups, and Chimera's answers.
 function list() {
   const p = { said: [], later: [], down: false, chats: [{ id: "c1", title: "River notes" }], groups: ["Work", "Home", "Trips"].map((name, i) => ({ id: `g${i}`, name })) };
-  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; } }, more);
+  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; }, get isConnected() { return p.row.at === this; } }, more);
   const name = { textContent: "River notes" }, open = el("button", { name });
   p.row = { at: open };
   const $ = (q, box) => (q.startsWith(".chat-row") ? p.row : q === ".chat-open" ? (box.at === open ? open : null) : q === ".chat-name" ? box.name : null);
@@ -51,6 +51,16 @@ function list() {
     p.startRename("c1"); p.row.at.value = "The river"; p.down = true;
     p.row.at.on.blur(); await settled();
     same([p.name(), p.said], ["River notes", ["Chimera isn't answering."]], "a name that couldn't be kept isn't shown");
+  }
+
+  // ---------- the list drawn while a title is typed ----------
+  for (const typing of [true, false]) { // a chat deleted elsewhere draws it at once, say
+    const marks = [];
+    let went = false;
+    const draw = new Function("$", "liveMark", "chat", `${fn("function renderSessions(")} return renderSessions;`)(
+      (q) => (q === "#chat-tree" ? {} : typing && q === ".rename" ? {} : null), (k) => marks.push(k), { get found() { went = true; throw new Error("drawn"); } });
+    try { draw(); } catch { /* it went on to draw */ }
+    same([went, marks], typing ? [false, ["list"]] : [true, []], typing ? "not under a title being typed: later" : "else it's drawn");
   }
 
   // ---------- a group's place ----------

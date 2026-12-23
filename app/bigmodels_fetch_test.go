@@ -410,6 +410,55 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	}
 }
 
+// A drive may take longer over what it's given than a line may be quiet. That isn't said to be the internet, and no
+// connection is ended for it.
+func TestASlowDriveIsntTheInternet(t *testing.T) {
+	smallBigDownloads(t)
+	h, dir := newBigHub(t), t.TempDir()
+	f := h.add("acme/one", "One.gguf", 3_000_017, 5)
+	was, ready := bigWrite, make(chan struct{})
+	var waits atomic.Int32
+	bigWrite = func(f *os.File, b []byte, at int64) (int, error) {
+		waits.Add(1)
+		<-ready
+		return was(f, b, at)
+	}
+	t.Cleanup(func() { bigWrite = was })
+	g := newBigGet(f, dir)
+	done := make(chan error, 1)
+	go func() { done <- g.fetch(context.Background()) }()
+	for end := time.Now().Add(bigTestMost); int(waits.Load()) < bigConnections; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d connections have something to write", waits.Load())
+		}
+	}
+	time.Sleep(2 * bigQuietAfter)
+	if _, why, _ := g.line.state(); why != "" {
+		t.Errorf("a slow drive: it waits for %q", why)
+	}
+	close(ready)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
+
+	g = newBigGet(f, dir)
+	ended := map[int]error{}
+	conn := func(n int) *bigConn {
+		return &bigConn{stop: func(why error) { ended[n] = why }, last: time.Now().Add(-time.Hour), since: time.Now().Add(-time.Hour), got: 1}
+	}
+	g.pace, g.claims, g.conns = 1e9, map[int]span{0: {0, 1e9}, 1: {1e9, 2e9}, 2: {2e9, 3e9}}, map[int]*bigConn{0: conn(0), 1: conn(1), 2: conn(2)}
+	g.writing(0, 1, 0)
+	g.writing(1, 1, 0)
+	g.writing(1, -1, time.Hour)
+	g.conns[0].last = time.Now().Add(-time.Hour)
+	dlStall, bigCrawlAfter = time.Minute, time.Minute
+	g.lookAtConns(time.Now())
+	if len(ended) != 1 || !errors.Is(ended[2], errBigStalled) {
+		t.Errorf("one that writes, one that has, and one that brings nothing: %v", ended)
+	}
+}
+
 // Tries that break together are one; the wait grows with each, to half a minute, and is over with the first byte. When
 // nothing has come for a while the page hears that it waits.
 func TestHowTheLineIsHeld(t *testing.T) {
@@ -834,6 +883,53 @@ func TestABigFileIsCheckedByReadingItBack(t *testing.T) {
 	asked := 0
 	if err := checkBigFile(context.Background(), part, f.Size, f.SHA256, func(int64) {}, func() bool { asked++; return true }); !errors.Is(err, errBigWrong) || asked != 1 {
 		t.Errorf("asked %d times whether the computer is wanted for something else (%v)", asked, err)
+	}
+}
+
+// The smallest of the list's files, from the real Hugging Face: over several connections, stopped in the middle and gone
+// on with, it's the published one.
+func TestARealFileComesFromHuggingFace(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_NET") != "1" {
+		t.Skip("downloads 6 MB from Hugging Face; CHIMERA_TEST_NET=1 runs it")
+	}
+	var f bigFileSpec
+	for _, o := range bigOffers() {
+		for _, b := range o.Builds {
+			for _, x := range b.Files {
+				if f.Size == 0 || x.Size < f.Size {
+					f = x
+				}
+			}
+		}
+	}
+	if f.Size > 10<<20 {
+		t.Fatalf("the smallest one, %s, has %d bytes: too many for a test", f.Path, f.Size)
+	}
+	least := bigPieceLeast
+	bigPieceLeast = 1 << 20
+	t.Cleanup(func() { bigPieceLeast = least })
+	dir := t.TempDir()
+	g := newBigGet(f, dir)
+	ctx, stop := context.WithTimeout(context.Background(), bigTestMost)
+	defer stop()
+	go func() {
+		for g.have.Load() < f.Size/4 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	err := g.fetch(ctx)
+	had := bigPartHas(filepath.Join(dir, f.SaveAs), f.Size, f.SHA256)
+	t.Logf("%s: %d of %d bytes, then stopped (%v)", f.Path, had, f.Size, err)
+	if had == 0 {
+		t.Error("nothing was kept")
+	}
+	g = newBigGet(f, dir)
+	if err := bigFetched(t, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBigFile(context.Background(), g.part, f.Size, f.SHA256, func(int64) {}, nil); err != nil {
+		t.Error(err)
 	}
 }
 

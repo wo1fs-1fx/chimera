@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -92,12 +93,22 @@ func saysWhile(mark string, timeout time.Duration, p string, args ...string) str
 				now.words = was.words
 			}
 		}
+		if now.silent < 3 {
+			saidNothing.Add(1)
+		}
 	}
 	saidMu.Lock()
 	said[key] = now
 	saidMu.Unlock()
 	return now.words
 }
+
+// saidNothing counts the programs that were asked and said nothing, but may yet: the look after such a one comes
+// askAgainIn later, not in a minute or five. (A computer that has just started is busy with much else.)
+var (
+	saidNothing atomic.Int64
+	askAgainIn  = 10 * time.Second
+)
 
 type programSaid struct {
 	mark, words string

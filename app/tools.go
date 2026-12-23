@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -53,11 +54,16 @@ func (t *ToolScanner) Kick() {
 
 func (t *ToolScanner) loop() {
 	for {
+		silent := saidNothing.Load()
 		t.scan()
+		rest := t.rest() // tools_pace.go
+		if saidNothing.Load() != silent {
+			rest = askAgainIn
+		}
 		select {
 		case <-t.app.quit:
 			return
-		case <-time.After(t.rest()): // tools_pace.go
+		case <-time.After(rest):
 		case <-t.kick:
 		}
 	}
@@ -382,10 +388,14 @@ func findBlender() (path, version string) {
 		if app := launcherTarget(p); app != "" {
 			p = app // a launcher script (Homebrew's): use the app it starts
 		}
-		if v := blenderVersionOf(p); v != "" && blenderAtLeast(v, blenderOldest) {
+		v := blenderVersionOf(p)
+		if v != "" && blenderAtLeast(v, blenderOldest) {
 			return p, "Blender " + v
 		}
-		cands = append([]string{p}, cands...)
+		if fileExists(p) { // not asked twice: a slow one takes its 8 seconds each time
+			path, version = p, v
+			cands = slices.DeleteFunc(cands, func(c string) bool { return c == p })
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range cands {
@@ -413,7 +423,10 @@ type blenderSeenAt struct {
 	version string
 }
 
-var blenderSeen sync.Map // a Blender's path → its version, while the program is the same file
+var (
+	blenderSeen   sync.Map // a Blender's path → its version, while the program is the same file
+	blenderSilent sync.Map // a Blender's path → how often it said nothing (an *atomic.Int32)
+)
 
 // blenderVersionOf is a Blender's version ("5.2.2"; "" when it doesn't say): an app's own
 // Info.plist on a Mac, else what --version prints, asked once per program.
@@ -433,9 +446,14 @@ func blenderVersionOf(p string) string {
 		}
 	}
 	m := blenderVersion.FindStringSubmatch(runOut(8*time.Second, p, "--version"))
-	if m == nil {
-		return "" // asked again at the next look: it may only have been slow to start
+	if m == nil { // asked again at the next look, soon for the first two: it may only have been slow to start
+		n, _ := blenderSilent.LoadOrStore(p, new(atomic.Int32))
+		if n.(*atomic.Int32).Add(1) < 3 {
+			saidNothing.Add(1)
+		}
+		return ""
 	}
+	blenderSilent.Delete(p)
 	blenderSeen.Store(p, blenderSeenAt{fi.ModTime(), fi.Size(), m[1]})
 	return m[1]
 }

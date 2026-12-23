@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -186,6 +188,20 @@ func TestAFolderInsideAnotherIsReadOnce(t *testing.T) {
 		if got, _ := a.docs.Get(c.ID); got.Files != 2 || got.Passages != 4 || n != 1 {
 			t.Errorf("%s: %d files, %d passages, %d hits with the same words", name, got.Files, got.Passages, n)
 		}
+	}
+}
+
+// A folder macOS keeps to itself until it's asked: what to do is said to the person.
+func TestAFolderMacOSKeepsChimeraOutOf(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's own question")
+	}
+	no := &fs.PathError{Op: "open", Path: "/Volumes", Err: syscall.EPERM}
+	if got := awayWhy("/Volumes", no) + "." + letIn("/Volumes", no); got != "macOS doesn't let Chimera read Volumes. Let it in under System Settings, Privacy & Security, Files and Folders." {
+		t.Fatal(got)
+	}
+	if got := letIn("/Volumes", &fs.PathError{Op: "open", Path: "/Volumes", Err: syscall.EACCES}); got != "" {
+		t.Fatalf("a folder's own permissions: %q", got)
 	}
 }
 

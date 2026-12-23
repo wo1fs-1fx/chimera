@@ -145,6 +145,13 @@ class Copy:
                  ("user", "And a page with a clock"), ("assistant", answer("clock")[0][0])]
         self.chat("moons00001", "Moons of Mars", moons, day(1))
         self.chat("tides00001", "Tides", moons[2:4] + moons[:2] + [("user", "And their months?"), ("assistant", long)], day(1.5))
+        tidied = self.chat("tidied0001", "Tidied", [("user", "Tidy my pictures"), ("assistant", "Done.")], day(1.7))
+        with open(tidied) as f:
+            chat = json.load(f)
+        chat["messages"][1]["rounds"] = [{"calls": [{"name": "organize_files", "args": {}, "shown": "Moved 3 files", "result": "Moved 3.", "undo": "u1"}]}]
+        with open(tidied, "w") as f:
+            json.dump(chat, f)
+        self.write("file-undo.json", [{"id": "u1", "chat": "tidied0001", "at": day(1.7), "words": "Moved 3 files", "steps": []}])
         cited = self.chat("cited00001", "Rivers", [("user", "How long is the Nile?"), ("assistant", "It is long [1].")], day(1.8), docs=["d1"], no_web=True)
         with open(cited) as f:
             chat = json.load(f)
@@ -689,6 +696,12 @@ def part_code(c, a, b, phone):
     b.keeps("its own words in the same block", "$('.ce-input').value.startsWith('# from B')")
     b.eval("$('.code.editing [data-code-act=cancel-edit]').click()")
     b.sees("the other window's version once it lets go of its own", "!$('.code.editing') && $('#messages .code pre').textContent.startsWith('# from A')", more="$('#messages .code pre').textContent")
+    # What a model did to files, put back in the other window.
+    for w in (a, b):
+        w.chat("tidied0001")
+        w.sees("Undo under what was done to files", "!!$('#messages .undos [data-undo=u1]')")
+    a.click("#messages .undos [data-undo=u1]")
+    b.sees("that it was undone", "!$('#messages .undos [data-undo]') && $('#messages .undos .file-card.done')", more="$('#messages .undos').outerHTML.slice(0, 300)")
 
 
 def part_unsent(c, a, b, phone):
@@ -708,7 +721,7 @@ def part_unsent(c, a, b, phone):
         check("both are in the chat, each with its reply", len(got) == 6 and got[2].startswith("The first") and got[4] == "The second", got)
     # The connection breaks when the message has arrived and Chimera's answer hasn't come back.
     b.chat("older00008")
-    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { const p = window.__fetch(u, o); if (u !== '/api/chat') return p; p.catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
+    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { if (u !== '/api/chat') return window.__fetch(u, o); window.__fetch(u, { ...o, signal: undefined }).catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
     b.say("It got there")
     b.sees("the reply to it", "!chat.busy && /answer to: It got there/.test(%s)" % SAYS, 6, SAYS)
     b.eval("window.fetch = window.__fetch; 0")
@@ -1001,6 +1014,20 @@ def part_phone(c, a, b, phone):
     n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
     p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
     p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    # The reply's stream alone dies without a word, while the page's own line lives: its end shows all the same, and the
+    # page doesn't go on asking for it.
+    p.eval("{ const f = window.fetch; window.__looks = 0; window.fetch = (u, o) => { if (/sessions\\/bread00001$/.test(String(u))) window.__looks++; return f(u, o); }; }")
+    a.say("Say it slowly 20")
+    p.sees("a third message sent on the computer", MSGS + ".length === 8 && chat.busy && /word3/.test(%s)" % SAYS)
+    p.eval("window.__dead = window.__n")
+    p.sees("the end of a reply whose stream died", "!chat.busy && /and done/.test(%s)" % SAYS, 25, SAYS + ".slice(-60)")
+    n = p.eval("window.__looks")
+    time.sleep(3)
+    check("the page doesn't go on asking for a reply that's done", p.eval("window.__looks") - n <= 2, (n, p.eval("window.__looks")))
+    p.call("Emulation.setDeviceMetricsOverride", {"width": 382, "height": 678, "deviceScaleFactor": 1, "mobile": True})
+    p.eval("setView('library'); openSkill('platformer')")
+    p.sees("a skill's page and its code to pick from", "$$('.sk-bar .seg button').length === 2")
+    check("each on a line of its own", p.eval("$$('.sk-bar .seg button').every((x) => x.getClientRects().length && x.offsetHeight < 45)"), p.eval("$$('.sk-bar .seg button').map((x) => x.offsetHeight)"))
     p.goto("about:blank")  # it's put away: from here on it doesn't listen either
 
 

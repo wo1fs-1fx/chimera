@@ -140,6 +140,9 @@ func readArgs(tool string, raw json.RawMessage) (a toolArgs, words string) {
 			continue // no such argument, or one filled in with nothing
 		}
 		v = meantFields(v, listFields()[k])
+		if k == "content" && strings.HasSuffix(strings.ToLower(strings.TrimRight(string(args["path"]), "\" ")), ".json") {
+			v = jsonFile(v)
+		}
 		if why := setArg(&a, k, v); why != "" {
 			return a, fmt.Sprintf("Not run: its arguments couldn't be read: %s %s. Give them as %s.", k, why, argsExample(tool))
 		}
@@ -202,15 +205,29 @@ func meantFields(v json.RawMessage, fields []string) json.RawMessage {
 	return b
 }
 
-// blankArg says whether an argument was filled in with nothing: "", null, or 0 for a number.
+// blankArg says whether an argument was filled in with nothing: "", null, or 0 for a number. A 0 is something
+// where it's what a file should say.
 func blankArg(k string, v json.RawMessage) bool {
 	switch s := strings.TrimSpace(string(v)); s {
 	case "", "null", `""`:
 		return true
 	case "0", `"0"`:
-		return argKinds[k] == "number" || s == "0"
+		return argKinds[k] == "number" || s == "0" && !slices.Contains([]string{"content", "old_string", "new_string"}, k)
 	}
 	return false
+}
+
+// jsonFile is the words of a .json file a model gave as a list: the list itself, unless it's the file's lines.
+func jsonFile(v json.RawMessage) json.RawMessage {
+	var list []any
+	if json.Unmarshal(v, &list) != nil || len(list) == 0 {
+		return v
+	}
+	var lines []string
+	if json.Unmarshal(v, &lines) == nil && json.Valid([]byte(strings.Join(lines, "\n"))) {
+		return v
+	}
+	return jsonString(indentJSON(v))
 }
 
 // setArg puts one argument in a, read as it was meant. It gives what's wrong with it when it can't be.
@@ -225,6 +242,7 @@ func setArg(a *toolArgs, k string, v json.RawMessage) string {
 	switch argKinds[k] {
 	case "text":
 		var list []string
+		words := json.Unmarshal(v, &list) == nil // (a list of anything else leaves blank words in it)
 		var other any
 		_ = json.Unmarshal(v, &other)
 		switch x := other.(type) {
@@ -233,10 +251,10 @@ func setArg(a *toolArgs, k string, v json.RawMessage) string {
 			return ""
 		case []any:
 			switch {
-			case json.Unmarshal(v, &list) == nil && len(list) == 1:
+			case words && len(list) == 1:
 				put(jsonString(list[0]))
 				return ""
-			case len(list) > 1 && (k == "content" || k == "code"): // a file's lines as a list
+			case words && len(list) > 1 && (k == "content" || k == "code"): // a file's lines as a list
 				put(jsonString(strings.Join(list, "\n")))
 				return ""
 			case k == "content": // a JSON file's own list

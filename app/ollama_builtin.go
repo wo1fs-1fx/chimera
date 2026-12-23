@@ -78,6 +78,16 @@ func usualOllama(base string) bool {
 	return err == nil && u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") && u.Port() == ollamaPort()
 }
 
+// loopbackURL says whether an address is this computer's own.
+func loopbackURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+}
+
 // ollamaPlan is what Chimera could do about an Ollama that doesn't answer.
 type ollamaPlan int
 

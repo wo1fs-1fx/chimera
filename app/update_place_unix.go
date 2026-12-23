@@ -27,7 +27,9 @@ func cantReplace(place string) string {
 
 // programsIn is the processes that run from inside a Mac app.
 func programsIn(app string) []int {
-	out, err := exec.Command("/bin/ps", "-axww", "-o", "pid=,comm=").Output()
+	cmd := exec.Command("/bin/ps", "-axww", "-o", "pid=,comm=")
+	cmd.Env = psEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}

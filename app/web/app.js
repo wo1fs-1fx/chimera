@@ -600,7 +600,7 @@ function queuePull(tag) {
   dl.progress[k] = { pct: 0, text: "Waiting…" };
   dl.on.set(k, { tag, asked: performance.now(), after: Math.max(0, ...((S.pulls || {}).ended || []).map((e) => e.id)) });
   if (S) render();
-  api("POST", "/api/ollama/pull", { model: tag }).catch((e) => {
+  api("POST", "/api/ollama/pull", { model: tag, list: true }).catch((e) => {
     delete dl.progress[k];
     dl.on.delete(k);
     toast(`${tag}: ${e.message}`, true);
@@ -4318,7 +4318,8 @@ function syncMark(s, on) {
       s._p = p;
       let i = 0;
       // The first clip starts at once (the reply may not be on the page yet); later ones only while it is.
-      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]).then(() => next(false)); };
+      // With reduced motion each is a still, over at once: one after another they'd never let go of the page.
+      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; const played = p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]); if (!p.reduced) played.then(() => next(false)); };
       next(true);
     }
   }
@@ -4855,6 +4856,7 @@ function chatRow(s) {
 function renderSessions() {
   const box = $("#chat-tree");
   if (!box) return;
+  if ($(".rename", box)) { liveMark("list"); return; } // a title is being typed in it: once that's done
   let html = "";
   if (chat.found) {
     html = chat.found.length ? `<div class="tree-label">${plural(chat.found.length, "chat")} found</div>${chat.found.map(chatRow).join("")}`
@@ -4950,7 +4952,7 @@ function startRename(id) {
     if (save && title && title !== s.title) {
       try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
-    if (input.isConnected) input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
+    input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });

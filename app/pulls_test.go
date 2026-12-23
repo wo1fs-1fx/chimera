@@ -55,7 +55,7 @@ func TestDownloadsGoOnWithoutThePage(t *testing.T) {
 	a.ollama.check()
 	post := func(what, model string) (int, string) {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", "/api/ollama/pull"+what, strings.NewReader(`{"model": "`+model+`"}`))
+		r := httptest.NewRequest("POST", "/api/ollama/pull"+what, strings.NewReader(`{"model": "`+model+`", "list": true}`))
 		r.Header.Set("X-Chimera", "1")
 		a.handler().ServeHTTP(w, r) // over once it's answered: no page is needed from here on
 		return w.Code, w.Body.String()

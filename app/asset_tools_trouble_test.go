@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -325,6 +326,10 @@ func TestAnInstallSaysWhereAllOfItComesFrom(t *testing.T) {
 			t.Errorf("%s comes from %q, not %q", id, v.From, want)
 		}
 	}
+	size := func(id string) float64 { d, _ := assetToolSpecOf(id); return d.SizeGB }
+	if v, want := r.view("rig"), size("rig")+size("blender")+size("hunyuan3d"); math.Abs(v.SizeGB-want) > 0.001 { // not the 4 MB of its own part alone
+		t.Errorf("Rigged characters says it takes %.3f GB, not %.3f", v.SizeGB, want)
+	}
 	tools := r.app.assetTools
 	rig, _ := assetToolSpecOf("rig")
 	if err := tools.depsReady(rig); err == nil || err.Error() != "Rigged characters needs Blender, which isn't installed. Try again gets it first." {
@@ -397,7 +402,7 @@ func TestAHeadIsAskedAgainOnceAModelHasCome(t *testing.T) {
 	if can() {
 		t.Fatal("it can run without a model")
 	}
-	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b"}`))
+	req := httptest.NewRequest("POST", "/api/ollama/pull", strings.NewReader(`{"model": "qwen3.5:9b", "list": true}`))
 	req.Host = "127.0.0.1:7470"
 	req.Header.Set("X-Chimera", "1")
 	w := httptest.NewRecorder()

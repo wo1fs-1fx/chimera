@@ -272,7 +272,7 @@ func programLines() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-Axww", "-o", "pid=,command=")
-	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8") // else it spells out what isn't English: Zoë is ZoM-CM-+
+	cmd.Env = psEnv()
 	hideWindow(cmd)
 	out, _ := cmd.Output()
 	return string(out)

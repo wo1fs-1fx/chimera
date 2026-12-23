@@ -228,6 +228,9 @@ func (m *EngineManager) roomForOllama(ctx context.Context, model string, say fun
 		if ctx.Err() != nil {
 			return
 		}
+		if m.inUse(id) { // by another program (engine_busy.go)
+			continue
+		}
 		if say != nil {
 			say(fmt.Sprintf("Stopping %s, which is idle, so %s has room…", m.Name(id), x.Name))
 		}

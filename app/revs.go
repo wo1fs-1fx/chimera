@@ -30,6 +30,7 @@ const (
 	revNotes   = "notes"  // a folder's notes file, written here
 	revGrants  = "grants" // what models may do without asking, in every chat (permit.go)
 	revApps    = "apps"   // the person's other apps, switched on or off for models
+	revUndos   = "undos"  // what a model did to files, put back (files_undo.go)
 )
 
 // revs keeps the counts. The zero one works, and a nil one counts nothing (a store in a test).
@@ -44,6 +45,7 @@ type revs struct {
 	watching int           // the windows that listen (watchFolders)
 	unwatch  chan struct{} // closed when the last one stops
 	pace     watchPace     // the usual one when it's empty
+	dirs     []*watchedDir // how these looked last: kept while nobody listens, for what comes meanwhile
 
 	heard func(kind, chat string) // a test looks on at the moment of the change
 }
@@ -170,14 +172,18 @@ func (a *App) watchFolders() (done func()) {
 		if r.pace == (watchPace{}) {
 			r.pace = usualWatch
 		}
+		if r.dirs == nil {
+			r.dirs = []*watchedDir{{path: a.styles.dir, kind: revStyles}, {path: a.skills.dir, kind: revSkills}}
+		}
 	}
-	stop, pace := r.unwatch, r.pace
+	stop, pace, dirs := r.unwatch, r.pace, r.dirs
 	r.mu.Unlock()
-	if first {
+	if first { // what was put there while nobody listened is counted now
 		a.sessions.look(true)
-		dirs := []*watchedDir{{path: a.styles.dir, kind: revStyles}, {path: a.skills.dir, kind: revSkills}}
 		for _, d := range dirs {
-			d.look(true)
+			if d.look(true) {
+				r.bump(d.kind)
+			}
 		}
 		go func() {
 			tick := time.NewTicker(pace.every)
@@ -186,7 +192,6 @@ func (a *App) watchFolders() (done func()) {
 				select {
 				case <-tick.C:
 				case <-stop:
-					a.sessions.unwatch(stop, r)
 					return
 				}
 				whole := n%pace.whole == 0
@@ -216,10 +221,15 @@ func (a *App) watchFolders() (done func()) {
 // every file under it. A change of Chimera's own shows too: a window then asks once more than it had to.
 type watchedDir struct {
 	path, kind string
-	near, all  uint64 // how it looked last, each way
+
+	mu        sync.Mutex
+	seen      bool
+	near, all uint64 // how it looked last, each way
 }
 
 func (d *watchedDir) look(whole bool) (moved bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	near := folderMark(d.path, false)
 	moved = near != d.near
 	d.near = near
@@ -228,6 +238,7 @@ func (d *watchedDir) look(whole bool) (moved bool) {
 		moved = moved || all != d.all
 		d.all = all
 	}
+	moved, d.seen = moved && d.seen, true // the first look only sees how it is
 	return moved
 }
 
@@ -263,7 +274,7 @@ type fileMark struct {
 	size int64
 }
 
-// chatWatch is the chats' folder as Chimera last wrote or saw it, while windows listen.
+// chatWatch is the chats' folder as Chimera last wrote or saw it, from the first window that listened on.
 type chatWatch struct {
 	files map[string]fileMark
 	dir   time.Time
@@ -319,17 +330,6 @@ func (s *SessionStore) look(whole bool) {
 }
 
 func isWatchedChatFile(name string) bool { return name == "groups.json" || isChatFile(name) }
-
-// unwatch forgets how the folder looked, unless another window has started to listen meanwhile.
-func (s *SessionStore) unwatch(stop chan struct{}, r *revs) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.unwatch == stop {
-		s.watch = nil
-	}
-}
 
 // wroteLocked is said after Chimera itself wrote a file of the chats' folder, or took one out. The
 // windows hear of it, unless it's quiet: a reply being written is saved every so often, and the
