@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -274,6 +275,10 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		return out
 	}
 	time.Sleep(skillSettle)
+	if stuck(ctx, r.cc) { // its script is let go of, so what's there can be looked at, and not run, which would wait for it in vain
+		_, _ = r.cc.call(ctx, "Runtime.terminateExecution", nil)
+		problems, script = append(problems, errPageStuck.Error()), ""
+	}
 	if script != "" {
 		said, why := runSkillTest(ctx, r.cc, script, scriptName, r.play.Load())
 		out.Said = said
@@ -454,6 +459,9 @@ func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture b
 	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true, "userGesture": gesture})
 	if err != nil {
 		if tctx.Err() != nil {
+			if !errors.Is(ctx.Err(), context.Canceled) && stuck(context.WithoutCancel(ctx), cc) { // since a key or a tap of the test's
+				return "", errPageStuck.Error()
+			}
 			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(skillTestTime))
 		}
 		return "", "its test couldn't run (" + err.Error() + ")"

@@ -917,6 +917,14 @@ const pageSticksJS = `(() => {
 // errPageStuck: Chrome's page doesn't answer: a script on it runs without end.
 var errPageStuck = errors.New("the page stopped answering: a script on it runs without end")
 
+// stuck says whether Chrome's page doesn't answer, for as long as one of check_page's steps has.
+func stuck(ctx context.Context, cc *cdpConn) bool {
+	c, cancel := context.WithTimeout(ctx, stepCallTime)
+	defer cancel()
+	_, err := cc.call(c, "Runtime.evaluate", map[string]any{"expression": "1"})
+	return err != nil && c.Err() != nil && ctx.Err() == nil
+}
+
 // pageHands does check_page's steps on a page.
 type pageHands struct {
 	ts    *toolSet

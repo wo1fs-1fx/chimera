@@ -624,6 +624,18 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Stopped.", "Stopped checking " + shown, true
 		}
 	}
+	// A script that never ends keeps Chrome from saying anything more of the page. It's stopped, so the rest of the
+	// check can look at it, and said to be what's wrong.
+	if stuck(cctx, cc) {
+		_, _ = cc.call(cctx, "Runtime.terminateExecution", nil)
+		loadedIn = strings.TrimSuffix(loadedIn, " (something it loads hangs)")
+		log.mu.Lock()
+		log.exceptions = append([]string{errPageStuck.Error() + " (Chimera stopped that script)"}, log.exceptions...)
+		log.mu.Unlock()
+	}
+	if ctx.Err() != nil {
+		return "Stopped.", "Stopped checking " + shown, true
+	}
 	var told []string
 	done, now := 0, rel // the page it's on: the steps may have taken it to another of the folder's
 	if len(steps) > 0 {
