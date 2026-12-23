@@ -35,10 +35,15 @@ type madeSheet struct {
 type madeCell struct {
 	text   string
 	num    float64
-	kind   byte // 't' words, 'n' a number, 'b' true or false, 'f' a formula, 0 empty
 	format string
+	kind   byte // 't' words, 'n' a number, 'b' true or false, 'f' a formula, 0 empty
 	bold   bool
-	file   string     // a formula as the file has it
+	*madeFormula
+}
+
+// madeFormula is what workOut finds out about a formula: apart, since a sheet may have millions of cells that are none.
+type madeFormula struct {
+	file   string     // as the file has it
 	result cellResult // and what it comes to
 }
 
@@ -341,7 +346,7 @@ func oneColumn(lines []string, at int) bool {
 func csvRows(text string) [][]madeCell {
 	comma := csvComma(text)
 	var out [][]madeCell
-	row := []madeCell{}
+	var row []madeCell // the one on the way: each is kept at its own size
 	i := 0
 	for {
 		f, end := fieldAt(text[i:], comma)
@@ -352,13 +357,14 @@ func csvRows(text string) [][]madeCell {
 			continue
 		}
 		if len(row) == 1 && row[0].kind == 0 {
-			row = nil // a blank line is an empty row
+			out = append(out, nil) // a blank line is an empty row
+		} else {
+			out = append(out, slices.Clone(row))
 		}
-		out = append(out, row)
 		if i >= len(text) {
 			return out
 		}
-		row = []madeCell{}
+		row = row[:0]
 		i++ // past the line's end
 	}
 }

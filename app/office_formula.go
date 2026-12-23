@@ -183,7 +183,7 @@ func workOut(sheets []madeSheet) []string {
 					x.kind, x.text = 't', "="+x.text
 					continue
 				}
-				x.file = file
+				x.madeFormula = &madeFormula{file: file}
 				for _, f := range k.odd {
 					if !slices.Contains(odd, f) && len(odd) < 6 {
 						odd = append(odd, f)
