@@ -2,7 +2,8 @@
 // Undo for as long as Chimera can put things back (files_undo.go keeps the last 20). The call's own line folds
 // away with the rest of the run; this stays.
 
-const undoState = { open: new Set(), undone: new Set(), words: {} }; // by the ids the calls keep (c.undo)
+const undoState = { open: new Set(), undone: new Set(), now: new Set(), words: {} }; // by the ids the calls keep (c.undo)
+const PUTTING_BACK = "Putting back…";
 let undoTimer = 0;
 
 // What a reply written in place of another (m.undos) took over from it comes first: that's there at once.
@@ -12,9 +13,10 @@ function undosHTML(calls) {
   return calls.map((c) => {
     const undone = undoState.undone.has(c.undo), words = undoState.words[c.undo] || (undone ? "undone" : ""); // some of it may be left to put back
     if (!undone && !undoState.open.has(c.undo)) return ""; // it can't be undone any more
+    const now = undoState.now.has(c.undo);
     return `<div class="file-card${undone ? " done" : ""}">${chi("folder")}<span class="file-name">${toolLineHTML(c.shown || "Changed files")}`
       + (words ? `<span class="file-size"> · ${esc(words)}</span>` : "")
-      + (undone ? "</span></div>" : `</span><button type="button" class="btn small quiet" data-undo="${esc(c.undo)}" title="Puts back what hasn't been changed since">Undo</button></div>`);
+      + (undone ? "</span></div>" : `</span><button type="button" class="btn small quiet" data-undo="${esc(c.undo)}" title="Puts back what hasn't been changed since"${now ? " disabled" : ""}>${now ? PUTTING_BACK : "Undo"}</button></div>`);
   }).join("");
 }
 
@@ -40,6 +42,7 @@ async function loadUndos() {
     const s = await api("GET", "/api/files-undo");
     undoState.open = new Set(s.open || []);
     undoState.undone = new Set(s.undone || []);
+    undoState.now = new Set(s.now || []);
   } catch { return; } // the next reply asks again
   const place = livePlace($("#messages")); // the chat stays at its end, or where it's being read, as they come in
   for (const box of $$(".undos")) {
@@ -54,7 +57,7 @@ async function undoClick(e) {
   if (!b || b.disabled) return;
   const id = b.dataset.undo;
   b.disabled = true;
-  b.textContent = "Putting back…";
+  b.textContent = PUTTING_BACK;
   try {
     const r = await api("POST", "/api/files-undo", { id });
     undoState.words[id] = r.words;

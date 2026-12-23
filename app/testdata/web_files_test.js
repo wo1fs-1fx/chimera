@@ -72,6 +72,18 @@ const call = (undo, shown) => ({ name: "organize_files", args: {}, shown, undo }
   await ctx.undoClick({ target: { closest: () => ({ dataset: { undo: "u3" }, isConnected: false }) } });
   check("part of it put back leaves the button, and says what was", part.box.innerHTML.includes(" · Put back 3 things. Not put back: ~/x (something has its old name now).") && part.box.innerHTML.includes('data-undo="u3"'), part.box.innerHTML);
 
+  // Drawn again while something big goes back to its disk, the button goes on sleeping, in another window too.
+  answers.GET = { open: ["u3"], undone: ["u1"], now: ["u3"] };
+  part.box._m = null;
+  ctx.fillUndos(part, part._m);
+  await run();
+  check("asleep while it's being put back", part.box.innerHTML.includes(" disabled>Putting back…</button>") && !part.box.innerHTML.includes(">Undo<"), part.box.innerHTML);
+  answers.GET = { open: ["u3"], undone: ["u1"], now: [] };
+  part.box._m = null;
+  ctx.fillUndos(part, part._m);
+  await run();
+  check("and awake after it", part.box.innerHTML.includes(">Undo</button>") && !part.box.innerHTML.includes("disabled"), part.box.innerHTML);
+
   // A reply written in place of one that moved files has that one's Undo, from its first moment on.
   const instead = reply({ status: "pending", undos: [{ shown: "Moved 2", undo: "u5" }, { shown: "Wrote notes.md" }], rounds: [{ calls: [call("u6", "Moved 1")] }] });
   answers.GET = { open: ["u5", "u6"], undone: ["u1"] };
