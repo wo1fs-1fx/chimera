@@ -503,7 +503,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool
 	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = engine, 0, nil, false, false, nil, nil
 	kit := toolKit{}
 	if can { // the tools that can work here, now
-		kit = g.app.startKit(g.app.engines.mostContext(engine), sees, offline)
+		kit = g.app.startKit(g.app.engines.mostContext(engine), sees)
 		st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards = kit.set, kit.sees, kit.short, kit.names, kit.cards
 	}
 	if kit.has("read_skill") { // sets 3 and on list the skills

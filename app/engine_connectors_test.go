@@ -191,7 +191,7 @@ func TestAChatKeepsItsToolSet(t *testing.T) {
 	}
 
 	// The engine's own view: what a new chat gets.
-	kit := a.startKit(spec.context(), false, false)
+	kit := a.startKit(spec.context(), false)
 	if v := a.engines.Views()[0]; !reflect.DeepEqual(v.ToolNames, s2.Start.ToolNames) || v.ToolSet != toolSetVersion ||
 		v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("the engine's view: %v, %d", v.ToolNames, v.NoteTokens)

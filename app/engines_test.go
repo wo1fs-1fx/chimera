@@ -873,7 +873,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	if msgs := lastRequest(t, logB)["messages"].([]any); len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "hi" {
 		t.Fatalf("with no_note sent %v", msgs)
 	}
-	if v := b.engines.Views()[0]; v.NoteTokens != b.startKit(32768, false, false).tokens() {
+	if v := b.engines.Views()[0]; v.NoteTokens != b.startKit(32768, false).tokens() {
 		t.Fatalf("with no_note the page counts %d", v.NoteTokens)
 	}
 
