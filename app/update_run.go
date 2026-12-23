@@ -33,6 +33,7 @@ import (
 var (
 	updateLook    = 5 * time.Second  // how often it looks whether this computer is free, while it isn't
 	updateQuiet   = 8 * time.Second  // how long a network's host has to have had no work before it goes
+	updateAgain   = 5 * time.Second  // after a connection broke
 	updateLost    = 5 * time.Minute  // how long the host may be out of reach before it's left until its next word
 	updateUpWait  = 30 * time.Second // for the finisher to say it's there
 	updateTryMost = 60 * time.Second // for the new build to say which one it is
@@ -78,6 +79,8 @@ type Updater struct {
 	said    time.Time
 
 	lending lentHold // lending, while an update has stopped it (update_wait.go)
+
+	work sync.WaitGroup // what goes on in the background
 
 	doorMu sync.Mutex
 	inside int           // requests under way that change something (doorway)
@@ -274,7 +277,7 @@ func (u *Updater) hostTurn(h *Hub) {
 	u.keepNoteLocked()
 	u.mu.Unlock()
 	if stampTime(built).After(stampTime(u.stamp)) {
-		u.begin(updateJob{order: "here-" + randomID(4), built: built, hand: true})
+		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true})
 	}
 }
 
@@ -287,7 +290,9 @@ func (u *Updater) offer() {
 		return
 	}
 	u.offers = p.manifest.Built
+	u.work.Add(1)
 	go func() {
+		defer u.work.Done()
 		err := u.sendToHost(p)
 		var ae *apiError
 		switch {
@@ -297,7 +302,10 @@ func (u *Updater) offer() {
 			log.Printf("updates: %v", err)
 		default:
 			log.Printf("updates: sending %s to the network's host: %v", p.manifest.name(), err)
-			time.Sleep(time.Minute)
+			select {
+			case <-u.app.quit:
+			case <-time.After(time.Minute):
+			}
 			u.mu.Lock()
 			if u.offers == p.manifest.Built {
 				u.offers = "" // once more, with a later heartbeat
@@ -310,6 +318,13 @@ func (u *Updater) offer() {
 func (u *Updater) sendToHost(p *updatePackage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
+	go func() {
+		select {
+		case <-u.app.quit:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	for {
 		var needs updateNeeds
 		sent := int64(0)
@@ -331,16 +346,13 @@ func (u *Updater) sendToHost(p *updatePackage) error {
 			}
 		}
 		var ae *apiError
-		if err != nil && (ctx.Err() != nil || errors.As(err, &ae) && ae.Status != 409 && ae.Status != 429) {
+		if err == nil || ctx.Err() != nil || errors.As(err, &ae) && ae.Status != 409 && ae.Status != 429 {
 			return err
 		}
-		if err != nil { // the connection broke: what's still missing is asked for again
-			log.Printf("updates: %v; going on in a moment", err)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(5 * time.Second):
-			}
+		// The connection broke: what's still missing is asked for again.
+		log.Printf("updates: %v; going on in a moment", err)
+		if err := rest(ctx, updateAgain); err != nil {
+			return err
 		}
 	}
 }
@@ -444,7 +456,7 @@ func (u *Updater) Install() error {
 	}
 	u.mu.Unlock()
 	if !busy {
-		u.begin(updateJob{order: "here-" + randomID(4), built: built, hand: true})
+		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true})
 	}
 	return nil
 }
@@ -515,7 +527,9 @@ func (u *Updater) begin(job updateJob) {
 	u.mu.Unlock()
 	log.Printf("updates: taking the Chimera built %s", job.built)
 	u.app.notify()
+	u.work.Add(1)
 	go func() {
+		defer u.work.Done()
 		defer cancel()
 		u.run(ctx, &job)
 	}()
@@ -527,6 +541,7 @@ func (u *Updater) callOff() {
 	if u.stop != nil && !u.leaving {
 		u.stop()
 		u.job, u.stop, u.st = nil, nil, UpdateStatus{}
+		signal1(u.app.node.beatNow)
 	}
 	u.mu.Unlock()
 	u.app.notify()
@@ -793,7 +808,7 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 		case errors.Is(err, syscall.ENOSPC):
 			return errors.New("the disk is full")
 		case errors.As(err, &ae) && ae.Status == 429:
-			since, wait = time.Time{}, 5*time.Second
+			since, wait = time.Time{}, updateAgain
 		case errors.As(err, &ae) && ae.Status != 401 && ae.Status < 500:
 			return err
 		}
@@ -805,10 +820,8 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 		} else if time.Since(since) > updateLost {
 			return errHostAway
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
+		if err := rest(ctx, wait); err != nil {
+			return err
 		}
 		wait = min(2*wait, 30*time.Second)
 	}

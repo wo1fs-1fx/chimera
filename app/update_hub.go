@@ -38,7 +38,10 @@ const (
 	updDeclined    = "declined" // its person has switched updates from the network off
 )
 
-const canUpdate = "update" // chimeraCan's word for it
+const (
+	canUpdate   = "update" // chimeraCan's word for it
+	pressedHere = "here-"  // how an order begins that a computer's own person gave
+)
 
 const (
 	updateOrderLife = 7 * 24 * time.Hour
@@ -103,6 +106,7 @@ type deviceUpdate struct {
 
 // hubUpdates is a hub's part in updates.
 type hubUpdates struct {
+	self    string // the host's own computer, by its id
 	store   *updateStore
 	may     func(updateManifest) error // whether the host takes an update another computer offers
 	ready   func() *updatePackage      // the update the host has for the network's computers
@@ -118,9 +122,9 @@ type updateSend struct{ stop func() }
 
 // SetUpdates gives the hub the host's updates to hand out. A hub without them (chimera --hub-only)
 // offers nothing.
-func (h *Hub) SetUpdates(store *updateStore, ready func() *updatePackage, may func(updateManifest) error, changed func()) {
+func (h *Hub) SetUpdates(self string, store *updateStore, ready func() *updatePackage, may func(updateManifest) error, changed func()) {
 	h.mu.Lock()
-	h.upd = hubUpdates{store: store, ready: ready, may: may, changed: changed, sending: map[string]*updateSend{}}
+	h.upd = hubUpdates{self: self, store: store, ready: ready, may: may, changed: changed, sending: map[string]*updateSend{}}
 	h.mu.Unlock()
 }
 
@@ -206,10 +210,11 @@ func (d *hubDevice) updateViewLocked(v *DeviceView, now time.Time) {
 	}
 	v.Built, v.Platform = firstOf(v.Built, u.Built), firstOf(v.Platform, u.Platform)
 	v.UpdateCan, v.UpdateNo = u.Can, u.No
+	about := u.Status != nil && (strings.HasPrefix(u.Status.Order, pressedHere) || u.Order != nil && u.Status.Order == u.Order.ID)
 	switch {
-	case u.Order != nil && (u.Status == nil || u.Status.Order != u.Order.ID):
+	case u.Order != nil && !about:
 		v.Update = &UpdateStatus{Order: u.Order.ID, Built: u.Order.Built, State: updAsked}
-	case u.Status != nil:
+	case about: // (not what it says of an order that was taken back, or is long over)
 		st := *u.Status
 		if st.State == updRestarting && !v.Online && now.Sub(u.Since) > updateGoneAfter {
 			st.State = updGone
@@ -244,7 +249,7 @@ func (h *Hub) OrderUpdate(m updateManifest, ids []string) (asked int, err error)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, d := range h.st.Devices {
-		if d.Local || len(ids) > 0 && !slices.Contains(ids, id) {
+		if id == h.upd.self || len(ids) > 0 && !slices.Contains(ids, id) {
 			continue
 		}
 		if why := d.cantUpdateTo(m); why != "" {
@@ -312,7 +317,7 @@ func (h *Hub) updatesGoing() int {
 	n := len(h.upd.sending)
 	for id, d := range h.st.Devices {
 		u := d.Upd
-		if d.Local || u == nil || h.upd.sending[id] != nil {
+		if id == h.upd.self || u == nil || h.upd.sending[id] != nil {
 			continue
 		}
 		state := ""

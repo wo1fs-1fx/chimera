@@ -589,7 +589,7 @@ func (a *App) startHostingWith(elected bool) error {
 		h.EnsureAutoJoin(cfg.AutoJoin)
 		h.SetElected(elected)
 		h.SetHelperSource(a.sharedHelper) // hand out this computer's Hydra 1.0
-		h.SetUpdates(a.updates.store, a.updates.ready, a.updates.mayTake, a.updates.Look)
+		h.SetUpdates(cfg.DeviceID, a.updates.store, a.updates.ready, a.updates.mayTake, a.updates.Look)
 		if err := h.Start(); err != nil {
 			a.hubErr = err.Error()
 			a.hubMu.Unlock()
