@@ -18,7 +18,7 @@ async function api(method, path, body, signal) {
   if (r.status === 401) { location.replace("/pair"); return new Promise(() => {}); } // a phone that isn't paired any more (phone.go)
   let data = null;
   try { data = await r.json(); } catch { /* no body */ }
-  if (!r.ok) throw new Error((data && data.error) || `Something went wrong (${r.status}).`);
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Something went wrong (${r.status}).`), { status: r.status });
   return data;
 }
 
@@ -56,7 +56,10 @@ function toast(msg, bad = false) {
   toastTimer = setTimeout(() => t.classList.remove("show"), bad ? 6500 : 2400);
 }
 function setHTML(el, html) {
-  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  if (el._html === html) return;
+  const focus = liveStill(el);
+  el.innerHTML = html; el._html = html;
+  focus();
 }
 const normModel = (s) => { s = String(s || "").trim().toLowerCase(); return s && !s.includes(":") ? s + ":latest" : s; };
 const sameOwner = (a, b) => String(a || "").trim().toLowerCase() !== "" && String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
@@ -121,6 +124,7 @@ function setView(v) {
   drivePoll(v === "models" && modelsTab === "advanced");
   if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   switch3dAwake(v === "network");
+  liveEntered(v); // what changed meanwhile (live.js)
 }
 
 // ---------- the logo in 3D (chimera-3d/: pre-rendered clips with alpha) ----------
@@ -143,22 +147,7 @@ function switch3dAwake(on) {
   if (top && top.tagName === "VIDEO" && top.paused && !top.ended) top.play().catch(() => {});
 }
 
-// ---------- state stream ----------
-let missed = 0;
-function connectStream() {
-  const es = new EventSource("/api/stream");
-  es.addEventListener("state", (e) => {
-    missed = 0;
-    $("#gone").hidden = true;
-    S = JSON.parse(e.data);
-    render();
-  });
-  es.onerror = () => {
-    missed++;
-    if (missed >= 2) $("#gone").hidden = false;
-  };
-}
-
+// ---------- the state, drawn as it changes (live.js listens for it) ----------
 function render() {
   if (!S) return;
   renderBar();
@@ -1121,6 +1110,7 @@ function renderMemorySettings() {
   }
   if (mem.error) { setHTML(box, `<h2 class="section-title">Memory</h2><p class="fine err">${esc(mem.error)}</p>`); return; }
   const pct = Math.min(100, Math.round((100 * mem.used) / mem.limit));
+  const typed = liveWords(box);
   const rows = mem.entries.map((e) => `<li class="mem-row"><span class="grow">${esc(e.text)}${e.source === "remember" ? `<span class="detail">From “remember that…” in a chat</span>` : ""}</span>`
     + `<span class="mem-btns"><button type="button" class="btn quiet" data-mem="change" data-id="${esc(e.id)}">Change</button><button type="button" class="btn quiet" data-mem="delete" data-id="${esc(e.id)}">Delete</button></span></li>`).join("");
   setHTML(box, `<h2 class="section-title">Memory</h2>
@@ -1131,6 +1121,7 @@ function renderMemorySettings() {
     <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>
     <label class="row toggle mem-folder"><span>New chats read a notes file from their folder</span><input type="checkbox" id="mem-folder" ${mem.folder_files_off ? "" : "checked"}></label>
     <p class="fine">A file called CHIMERA.md, AGENTS.md or CLAUDE.md at the top of a chat's folder, up to 20,000 characters. To keep one chat free of all your notes, switch them off in that chat's Session, under Notes, where you can also see and change this memory and the folder's file.</p>`);
+  typed();
 }
 // Saves an entry, asking first when its words read like instructions to a model.
 async function saveMemoryEntry(method, path, body) {
@@ -2289,7 +2280,7 @@ async function refreshAttached(sid, idx, el) {
     const cur = el.isConnected ? el : chat.current === sid ? $(`#messages .msg.user[data-index="${idx}"]`) : null;
     if (m && m.role === "user" && cur && attachedAsks.get(key) === my) { m._session = sid; cur.replaceWith(messageEl(m, idx)); railSoon(); } // the window line counts the pictures it was shown
   } catch { /* the reply goes on; the chat shows them when it's opened again */ }
-  loadSessions(); // its folder, if one was just made for it
+  liveList(); // its folder, if one was just made for it
 }
 
 // ---------- markdown ----------
@@ -2821,7 +2812,7 @@ async function codeAction(t) {
 // your next message all get your version; what the model wrote is kept, for Put back.
 // Changes not saved yet are kept while this window is open, should the chat be redrawn.
 const codeDrafts = new Map(); // "chat:message:block" → { from, text }
-window.addEventListener("beforeunload", (e) => { if (codeDrafts.size) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", (e) => { if (codeDrafts.size && !live.leaving) { e.preventDefault(); e.returnValue = ""; } });
 const replyAt = (msg) => ({ sid: (msg._m && msg._m._session) || chat.current, idx: Number(msg.dataset.index) });
 // The reply as it's saved: an edit is written into exactly that.
 async function savedReply(msg) {
@@ -4194,6 +4185,7 @@ function syncRoomAnim(el, phase) {
 
 function renderMessages(sess) {
   const box = $("#messages");
+  live.shown = sess ? sess.id : "";
   box.innerHTML = "";
   chat.count = sess ? sess.messages.length : 0;
   if (!sess || !sess.messages.length) { box.innerHTML = EMPTY_CHAT; mountEmpty3d(); renderChatHead(); return; }
@@ -4201,6 +4193,7 @@ function renderMessages(sess) {
   markHeldPages(sess.messages);
   sess.messages.forEach((m, i) => { m._session = sess.id; box.appendChild(messageEl(m, i)); });
   drawCompacted(sess);
+  liveCited(box); // its citations: a reply is drawn before it's beside the message it answers
   syncRegen();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
@@ -4312,8 +4305,9 @@ function liveMessage(el) {
       switch (ev.type) {
         case "started":
           chat.busy = { kind: "gen", id: ev.gen_id };
+          m.gen_id = ev.gen_id;
           if (!chat.current) {
-            chat.current = ev.session_id; chat.folder = ""; chat.group = "";
+            chat.current = live.shown = ev.session_id; chat.folder = ""; chat.group = "";
             if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
           }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
@@ -4347,7 +4341,7 @@ function liveMessage(el) {
         }
         case "folder": // its write_file made the chat a folder: the head and Session show it
           if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
-          loadSessions();
+          liveList();
           break;
         case "attached": {
           // The message's files got their turntables and descriptions: show them.
@@ -4383,7 +4377,7 @@ function liveMessage(el) {
           // (engine_ladder.go): the chat is drawn again, with the summed-up part marked.
           if ((ev.next || ev.compacted) && el.isConnected) {
             const sid = chat.current;
-            setTimeout(() => { if (sid && chat.current === sid && el.isConnected) openSession(sid); }, 250);
+            setTimeout(() => { if (sid && chat.current === sid && el.isConnected) syncOpenChat(sid); }, 250);
           }
           break;
         case "error": m.status = "error"; m.error = ev.error; break;
@@ -4416,7 +4410,7 @@ function liveTask(el) {
   return {
     on(ev) {
       switch (ev.type) {
-        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = ev.session_id; m.content = ""; break;
+        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = live.shown = ev.session_id; m.content = ""; break;
         case "task": m.task = ev.task; break;
         case "delta": m.content += ev.content || ""; break;
         case "replay": m.content = ev.content || ""; break;
@@ -4433,9 +4427,11 @@ function liveTask(el) {
 async function enterChat() {
   if (!skills.loaded) loadSkills().then(composeCalls); // the names / calls
   await loadSessions();
-  if (!chat.current && chat.sessions[0] && !chat.fresh) await openSession(chat.sessions[0].id);
+  await live.given; // what the page before this one left (live.js)
+  if (!chat.current && chat.sessions[0] && !chat.fresh) await openSession(liveChatBefore() || chat.sessions[0].id);
   else if (!chat.current) { renderMessages(null); }
   $("#prompt").focus();
+  liveBackIn();
 }
 
 // ---------- calling a style or a skill with /name (skills_command.go) ----------
@@ -4614,16 +4610,22 @@ function useCommand(name) {
 
 // ---------- the chat list ----------
 async function loadSessions() {
+  const my = ++live.listAsk;
   try {
     const [list, groups] = await Promise.all([api("GET", "/api/sessions"), api("GET", "/api/chat-groups")]);
-    chat.sessions = list || []; chat.groups = groups || [];
-  } catch { chat.sessions = chat.sessions || []; }
+    if (my > live.listGot) { // not one asked for before the list this window has
+      live.listGot = my;
+      const folded = new Map(chat.groups.map((g) => [g.id, g.collapsed])); // folded in another window, a group stays open here
+      chat.sessions = list || []; chat.groups = groups || [];
+      for (const g of chat.groups) if (folded.has(g.id)) g.collapsed = folded.get(g.id);
+    }
+  } catch { liveLater("list", 2000); }
   const ids = new Set(chat.sessions.map((s) => s.id));
   chat.selected.forEach((id) => { if (!ids.has(id)) chat.selected.delete(id); });
   if (chat.current) {
     // The list's row, over what opening the chat loaded (its start, for the window line).
     const row = chat.sessions.find((s) => s.id === chat.current);
-    if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, ...row } : row;
+    if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, group: "", folder: "", no_notes: false, ...row } : row; // a row leaves out what a chat hasn't got
     if (row && !chat.sess.loaded) loadSessFields(chat.current); // a chat its first message just made
   }
   if (chat.q) await runSearch(); else renderSessions();
@@ -4694,7 +4696,9 @@ function renderSessions() {
     if (!chat.sessions.length) html += `<p class="blank">No chats yet.</p>`;
     html += `</div>`;
   }
+  const same = liveSame("list", box, ".chat-row");
   setHTML(box, html);
+  same();
   renderSelectBar();
 }
 
@@ -4855,7 +4859,7 @@ function groupMenu(anchor, gid) {
     mi(`Delete the group and its ${plural(n, "chat")}`, async () => {
       if (!confirm(`Delete “${g.name}” and the ${plural(n, "chat")} in it? This can't be undone.`)) return;
       try { const r = await api("DELETE", `/api/chat-groups/${gid}?chats=delete`); toast(`Deleted ${plural(r.deleted, "chat")}`); } catch (e) { toast(e.message, true); }
-      if (chat.current && !chat.sessions.some((s) => s.id === chat.current && s.group !== gid)) { chat.current = null; renderMessages(null); }
+      if (chat.current && !chat.sessions.some((s) => s.id === chat.current && s.group !== gid)) { detachStream(); chat.current = chat.sess = null; renderMessages(null); }
       loadSessions();
     }, { danger: true, disabled: !n }),
   ]);
@@ -5197,11 +5201,13 @@ function railNotes() {
   }
   const groupH = g ? `<div class="rail-group"><div class="rail-sub">Notes for ${esc(g.name)}</div>${g.notes ? `<pre class="rail-preview">${preview(g.notes)}</pre>` : `<p class="rail-note">None yet: what the project is, its rules, names and paths.</p>`}
     <div class="rail-btns"><button type="button" class="btn small quiet" data-rail-act="group">${g.notes ? "Edit…" : "Add notes…"}</button></div></div>` : "";
+  const typed = liveWords($("#rail-notes"));
   setHTML($("#rail-notes"), `<label class="check"><input type="checkbox" id="rail-notes-on" ${off ? "" : "checked"}><span>${s ? "Send my notes to this chat" : "Start this chat with my notes"}</span></label>
     <div class="rail-notes-sum"><span>${sum}</span>${told ? `<span>Told of a change ${plural(told, "time")} since.</span>` : ""}</div>
     <div class="rail-group"><div class="rail-sub">Your memory${mem && !mem.error ? `<span class="rail-count"> · ${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>` : ""}</div>${memH}</div>
     ${groupH}${fileH}
     <div class="rail-btns"><button type="button" class="btn small quiet" data-rail-act="notes">${s ? "What it got…" : "What it gets…"}</button></div>`);
+  typed();
 }
 
 // The open chat's folder's notes file (notes_file.go), asked for when Session shows it.
@@ -5348,6 +5354,7 @@ function sessFields(sess) {
     start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
     tools: !!sess.tools, tool_names: sess.tool_names || [], tool_set: sess.tool_set || 0, tool_tokens: sess.tool_tokens || 0,
     sees: !!sess.sees, // its pictures go to its engine as pictures (engine_pictures.go)
+    docs: sess.docs || [], no_web: !!sess.no_web, note_family: sess.note_family || "", // its Docs, whether it's kept off the web, and its engine's model
     notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null,
     vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
@@ -5373,20 +5380,18 @@ async function openSession(id) {
   chat.sess = chat.sessions.find((s) => s.id === id) || null;
   renderSessions();
   let sess;
-  try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
+  live.opening = id;
+  try { sess = await api("GET", `/api/sessions/${id}`); }
+  catch (e) { if (e.status === 404) liveDeleted(id); else toast(e.message, true); return; }
+  finally { if (live.opening === id) live.opening = ""; }
+  if (chat.current !== id) return; // another was opened meanwhile
   chat.sess = sessFields(sess);
   renderChatHead();
   renderMessages(sess);
   followChat(sess); // the model it answers with
   if (S) refreshPickers();
   vmcChatOpened(sess); // its visual memory: the rounds under its replies, Session's part
-  const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
-  if (pending) {
-    const els = $$(".msg.assistant", $("#messages"));
-    const el = els[els.length - 1];
-    if (pending.task_id) attachStream(`/api/task/${pending.task_id}/stream`, liveTask(el), { kind: "task", id: pending.task_id });
-    else attachStream(`/api/chat/${pending.gen_id}/stream`, liveMessage(el), { kind: "gen", id: pending.gen_id });
-  }
+  attachPending(sess); // a reply being written goes on here (live.js)
 }
 
 function newChat(group = "") {
@@ -5430,7 +5435,7 @@ function detachStream() {
   setBusy(false);
 }
 
-async function attachStream(url, live, busy) {
+async function attachStream(url, reply, busy) {
   const ctl = new AbortController(), my = ++streamSeq;
   chat.stream = ctl; chat.busy = busy;
   setBusy(true);
@@ -5438,18 +5443,18 @@ async function attachStream(url, live, busy) {
   try {
     const res = await fetch(url, { signal: ctl.signal });
     if (res.ok) {
-      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; live.on(ev); });
+      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; reply.on(ev); });
       lost = !ended && !ctl.signal.aborted;
-    }
+    } else liveMark("open"); // it ended a while ago: the chat has it
   } catch { lost = !ctl.signal.aborted; /* else: left for another chat */ }
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
-  loadSessions();
+  liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
 
 // A reply's stream that broke before the reply ended: a phone that slept or left the app, or
 // Wi-Fi that dropped. The reply goes on in Chimera, so once Chimera answers again the chat is
-// opened afresh, which follows the reply where it is now, or shows it done.
+// brought up to date (live.js), which follows the reply where it is now, or shows it done.
 const streamEnds = (ev) => ev.type === "done" || ev.type === "cancelled" || ev.type === "error";
 const lostAt = [];
 async function pickUpAgain(sid) {
@@ -5462,7 +5467,7 @@ async function pickUpAgain(sid) {
     if (chat.current !== sid || streamSeq !== seq) return; // another chat, or a newer message
     if (document.hidden) continue;
     try { await api("GET", `/api/sessions/${sid}`); } catch { continue; } // not reachable yet
-    if (chat.current === sid && streamSeq === seq) await openSession(sid);
+    if (chat.current === sid && streamSeq === seq) await syncOpenChat(sid);
     return;
   }
 }
@@ -5482,7 +5487,7 @@ function chatBody(extra) {
 }
 
 // Posts a chat request and streams its reply into el.
-async function postReply(url, body, live, base) {
+async function postReply(url, body, reply, base) {
   const ctl = new AbortController(), my = ++streamSeq;
   if (body.session_id && body.session_id === chat.current) keepChatModel(); // the model it goes with stands for the chat
   chat.stream = ctl;
@@ -5494,9 +5499,9 @@ async function postReply(url, body, live, base) {
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       if (base !== undefined) chat.count = base; // nothing was saved
-      live.fail(j.error || "Couldn't send that.");
+      reply.fail(j.error || "Couldn't send that.");
     } else {
-      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; live.on(ev); });
+      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; reply.on(ev); });
       lost = !ended && !ctl.signal.aborted;
     }
   } catch {
@@ -5504,9 +5509,9 @@ async function postReply(url, body, live, base) {
   }
   // Once the reply had started it goes on in Chimera: pick it up again rather than call it lost.
   const started = my === streamSeq && chat.busy && chat.busy.id && chat.busy.id !== "starting";
-  if (lost && !started) { live.fail("Lost the connection to Chimera."); lost = false; }
+  if (lost && !started) { reply.fail("Lost the connection to Chimera."); lost = false; }
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
-  loadSessions();
+  liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
 
@@ -8034,7 +8039,7 @@ async function loadShelf() {
   try {
     const r = await api("GET", "/api/shelf");
     Object.assign(shelf, { items: r.items || [], loaded: true, error: "" });
-  } catch (e) { Object.assign(shelf, { error: e.message, loaded: true }); }
+  } catch (e) { if (liveKept("shelf", shelf)) return; Object.assign(shelf, { error: e.message, loaded: true }); }
   renderShelf();
 }
 function renderShelf() {
@@ -8073,7 +8078,7 @@ async function loadStyles() {
   try {
     const r = await api("GET", "/api/styles");
     Object.assign(styles, { rounds: r.rounds || [], grades: r.grades || {}, pairs: r.pairs || [], loaded: true, error: "" });
-  } catch (e) { Object.assign(styles, { error: e.message, loaded: true }); }
+  } catch (e) { if (liveKept("styles", styles)) return; Object.assign(styles, { error: e.message, loaded: true }); }
   if (!styles.rounds.some((x) => x.id === styles.round)) {
     let want = "";
     try { want = localStorage.getItem("chimera.styles.round") || ""; } catch { /* private mode */ }
@@ -8287,7 +8292,7 @@ $("#btn-style-folder").addEventListener("click", async () => { try { await api("
 // ---------- docs (docs.go, docs_chat.go) ----------
 // Collections of your documents, indexed here; a chat with Docs on sends each message with
 // the passages that answer it, numbered, and the reply cites them like [1].
-const docs = { list: [], job: null, embed: "", loaded: false, error: "", poll: 0 };
+const docs = { list: [], job: null, embed: "", loaded: false, error: "" };
 const docsJobRunning = () => !!(docs.job && (!docs.job.ended || docs.job.ended.startsWith("0001")));
 const docWhere = (h) => `${h.name}${h.page ? `, page ${h.page}` : ""}${h.heading ? ` · ${h.heading}` : ""}`;
 
@@ -8295,12 +8300,10 @@ async function loadDocs() {
   try {
     const r = await api("GET", "/api/docs");
     Object.assign(docs, { list: r.collections || [], job: r.job || null, embed: r.embed_model || "", loaded: true, error: "" });
-  } catch (e) { Object.assign(docs, { error: e.message, loaded: true }); }
+  } catch (e) { if (liveKept("docs", docs)) return; Object.assign(docs, { error: e.message, loaded: true }); }
   renderDocs();
   syncDocsBadge();
   railSoon();
-  clearTimeout(docs.poll);
-  if (docsJobRunning()) docs.poll = setTimeout(loadDocs, 1000);
 }
 
 function renderDocs() {
@@ -8312,7 +8315,9 @@ function renderDocs() {
   if (docs.error) { setHTML(list, `<p class="blank">${esc(docs.error)}</p>`); return; }
   $("#docs-try").hidden = !docs.list.some((c) => c.passages);
   if (!docs.list.length) { setHTML(list, `<div class="empty"><p>No collections yet. Make one with New collection, from the folders that hold your manuals, spec sheets or notes.</p></div>`); return; }
+  const same = liveSame("docs", list);
   setHTML(list, docs.list.map(docCard).join(""));
+  same();
 }
 
 function docCard(c) {
@@ -8619,7 +8624,7 @@ $("#docs-q").addEventListener("input", () => { clearTimeout(docsTryTimer); docsT
 // Tested starting points models build from: a folder each, SKILL.md and its templates.
 // The Library page lists them; one opens in a dialog with its files, how its test went,
 // its template playing live, and its notes and template to change.
-const skills = { list: [], builtins: [], allOff: false, chrome: true, loaded: false, error: "", poll: 0 };
+const skills = { list: [], builtins: [], allOff: false, chrome: true, loaded: false, error: "" };
 const PEOPLE_ICON = chi("users", "chimera-ico");
 const EYE_ICON = chi("eye", "chimera-ico"); // what an engine that sees was shown
 const SKILL_ICON = chi("wrench", "skill-ico");
@@ -8629,11 +8634,9 @@ async function loadSkills() {
   try {
     const r = await api("GET", "/api/skills");
     Object.assign(skills, { list: r.skills || [], builtins: r.builtins || [], allOff: !!r.all_off, chrome: !!r.chrome, loaded: true, error: "" });
-  } catch (e) { Object.assign(skills, { error: e.message, loaded: true }); }
+  } catch (e) { if (liveKept("skills", skills)) return; Object.assign(skills, { error: e.message, loaded: true }); }
   renderSkills();
   if (view === "library") renderStyles(); // their /names
-  clearTimeout(skills.poll); // while one is being tested, look again
-  if (skills.list.some((s) => s.checking) && (view === "library" || skillDlg)) skills.poll = setTimeout(loadSkills, 1500);
   if (skillDlg) refreshSkillDialog();
 }
 
@@ -8884,7 +8887,7 @@ async function loadLibrary() {
     if (seq !== lib.seq) return;
     Object.assign(lib, { entries: r.entries || [], admin: !!r.admin, joined: !!r.joined, loaded: true, error: "" });
   } catch (e) {
-    if (seq !== lib.seq) return;
+    if (seq !== lib.seq || liveKept("library", lib)) return;
     lib.error = e.message; lib.loaded = true;
   }
   renderLibrary();
@@ -8895,7 +8898,7 @@ function libraryStatsChanged() {
   const st = JSON.stringify((S.network && S.network.library) || {}) + S.network.joined;
   if (st === lib.stats) return;
   lib.stats = st;
-  if (view === "library") loadLibrary();
+  liveMark("library");
 }
 
 function entryStatus(e) {

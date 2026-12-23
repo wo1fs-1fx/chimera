@@ -214,7 +214,7 @@ if (PHONE.remote) {
 // ---------- a reply being written while the phone slept ----------
 // iOS stops a page's connections while it's in the background (the screen off, another app),
 // and Safari may keep a dead one open. Back on the page, a chat whose reply was still being
-// written is opened again, which follows the reply where it is now or shows it done.
+// written is brought up to date (live.js), which follows the reply where it is now or shows it done.
 let phoneHiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
   if (!PHONE.remote && !phoneTouch()) return;
@@ -223,7 +223,7 @@ document.addEventListener("visibilitychange", () => {
   phoneHiddenAt = 0;
   if (away < 3000 || view !== "chat" || !chat.current) return;
   const last = $$(".msg.assistant", $("#messages")).pop();
-  if (chat.busy || (last && last._m && last._m.status === "pending")) openSession(chat.current);
+  if (chat.busy || (last && last._m && last._m.status === "pending")) syncOpenChat(chat.current, true);
 });
 
 // ---------- full screen on a phone: the page gets the whole screen ----------
@@ -487,7 +487,7 @@ function renderPhoneSettings() {
   const box = $("#settings-phone");
   if (!box) return;
   if (PHONE.remote) { renderThisPhone(box); return; }
-  if (!phoneUI.busy && Date.now() - phoneUI.at > 3000) loadPhone();
+  if (!phoneUI.busy && Date.now() - phoneUI.at > (phoneUI.data && !phoneUI.err ? 60000 : 3000)) loadPhone(); // a phone that paired comes by itself (live.js); its addresses change without a word
   drawPhone(box);
 }
 async function loadPhone() {
@@ -564,7 +564,7 @@ function phoneScreensLine(list) {
   const one = (s) => `${s.w} × ${s.h}${s.segs ? ` (${s.segs.includes("+") ? "halves side by side" : "halves stacked"}: ${s.segs.replace(/x/g, " × ").replace(/[+/]/g, ", ")})` : ""}${s.posture === "folded" ? ", folded" : ""}${s.app ? ", Home Screen app" : ""}${s.edges ? edges(s.edges) : ""}`;
   return `<span class="fine phone-sizes" title="The page's size in CSS pixels as the phone showed it (screen ${esc(String(list[0].sw))} × ${esc(String(list[0].sh))} at ${esc(String(list[0].dpr))}×)">Seen at ${list.slice(0, 6).map((s) => esc(one(s))).join(" · ")}</span>`;
 }
-// The countdown, and what's new (a phone that paired) while Settings shows.
+// The countdown, while Settings shows.
 setInterval(() => {
   if (PHONE.remote || view !== "settings" || document.hidden) return;
   const el = $("#phone-left");
@@ -573,7 +573,6 @@ setInterval(() => {
     el.textContent = l.text;
     if (l.left <= 0) drawPhone($("#settings-phone"));
   }
-  if (!phoneUI.busy && Date.now() - phoneUI.at > 4000) loadPhone();
 }, 1000);
 
 async function renderThisPhone(box) {
