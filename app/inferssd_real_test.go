@@ -431,6 +431,10 @@ func TestMeasuringForReal(t *testing.T) {
 	t.Logf("measured in %.0f s", time.Since(began).Seconds())
 	began = time.Now()
 	n := p.DriveSpeed(first)
+	for n == 0 && time.Since(began) < 20*time.Second {
+		time.Sleep(50 * time.Millisecond)
+		n = p.DriveSpeed(first)
+	}
 	t.Logf("the drive: %.1f GB a second, known %.2f s after it was asked", n, time.Since(began).Seconds())
 	if n < 0.3 || n > 100 {
 		t.Errorf("%.2f GB a second", n)

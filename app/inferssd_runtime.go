@@ -141,10 +141,9 @@ type InferSSD struct {
 	clearing map[string]ssdClearing  // what's left of a model's last run is being seen to (clear)
 	measure  func()                  // calls off the measuring under way, and waits for it (nil: there's none)
 	facts    map[string]ssdFactsSeen // of the model files looked at, by path
+	speeds   map[string]ssdSpeed     // how fast each drive is (DriveSpeed)
+	asking   map[string]bool         // and the drives it's being asked of
 	ramGB    float64                 // this computer's memory, once read (ram)
-
-	asking sync.Mutex          // held while the program is asked how fast a drive is (DriveSpeed)
-	speeds map[string]ssdSpeed // what it said, by drive
 }
 
 var _ ssdProgram = (*InferSSD)(nil)
@@ -153,7 +152,7 @@ var _ ssdProgram = (*InferSSD)(nil)
 func NewInferSSD(app *App, dataDir string) *InferSSD {
 	p := &InferSSD{app: app, root: filepath.Join(dataDir, "inferssd"), system: runtime.GOOS + "-" + runtime.GOARCH,
 		turn: make(chan struct{}, 1), ids: map[string]string{}, ports: map[string]int{}, clearing: map[string]ssdClearing{},
-		facts: map[string]ssdFactsSeen{}, speeds: map[string]ssdSpeed{}}
+		facts: map[string]ssdFactsSeen{}, speeds: map[string]ssdSpeed{}, asking: map[string]bool{}}
 	p.exe, _ = os.Executable()
 	var err error
 	if p.pins, err = readSSDPins(ssdRuntimeList); err != nil {
@@ -249,8 +248,8 @@ func (p *InferSSD) env(id string) []string {
 	}
 	env := []string{"INFERSSD_HOME=" + run}
 	switch {
-	case p.on("darwin"):
-		env = append(env, "HOME="+home)
+	case p.on("darwin"): // its programs, and the system's it asks about this Mac
+		env = append(env, "HOME="+home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
 	case p.on("windows"):
 		env = append(env, "LOCALAPPDATA="+home)
 	default: // its programs are the person's own, found from their home folder

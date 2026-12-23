@@ -461,11 +461,12 @@ func (p *InferSSD) Measure(ctx context.Context, first string, say func(string)) 
 	if err := os.MkdirAll(p.home(), 0o700); err != nil {
 		return err
 	}
-	if !fileExists(first) { // not there yet: its folder says which drive it's on
-		first = filepath.Dir(first)
+	on := p.fileOn(first)
+	if on == "" {
+		on = p.program()
 	}
 	say("Getting it ready: measuring this computer, once (a minute or two)…")
-	cmd := exec.Command(p.program(), "profile", "--model", first)
+	cmd := exec.Command(p.program(), "profile", "--model", on)
 	cmd.Dir, cmd.Env = p.home(), engineEnv(p.env("")...)
 	var said bytes.Buffer
 	cmd.Stderr = &said
@@ -487,7 +488,7 @@ func (p *InferSSD) Measure(ctx context.Context, first string, say func(string)) 
 			killGroup(cmd)
 			<-ended
 		}
-		dropDriveTests(filepath.Dir(first))
+		dropDriveTests(filepath.Dir(on))
 	}
 	quit := make(<-chan struct{})
 	if p.app != nil {
@@ -525,6 +526,31 @@ func (p *InferSSD) Measure(ctx context.Context, first string, say func(string)) 
 	}
 }
 
+// fileOn is a file on the drive that path is on, or will be, which is how the program is told which drive is
+// meant: a folder it would go through whole, a drive's too ("" when there's no file to name, or no such drive).
+func (p *InferSSD) fileOn(path string) string {
+	at := nearestThere(path)
+	st, err := os.Stat(at)
+	switch {
+	case err != nil || at == "/Volumes": // that drive isn't plugged in
+		return ""
+	case st.Mode().IsRegular():
+		return at
+	}
+	own := p.program()
+	dev, ok := driveOf(at)
+	if mine, _ := driveOf(own); mine == dev && (ok || strings.EqualFold(filepath.VolumeName(at), filepath.VolumeName(own))) && sizeIsMore(own) {
+		return own
+	}
+	entries, _ := os.ReadDir(at)
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			return filepath.Join(at, e.Name())
+		}
+	}
+	return ""
+}
+
 // callOff ends a measuring under way, if there is one, and waits for that.
 func (p *InferSSD) callOff() {
 	p.mu.Lock()
@@ -557,54 +583,61 @@ type ssdSpeed struct {
 	gbps float64
 }
 
-// DriveSpeed is how fast InferSSD found the drive a model is on, in GB a second (0: it hasn't measured it).
-// The program itself is asked, which takes it a second: once for each drive, as long as what it measured
-// stays the same.
+// DriveSpeed is how fast InferSSD found the drive a model, or a folder, is on, in GB a second (0: it hasn't
+// measured it). The page asks all the time, so it's answered at once with what's known; the program itself is
+// asked in the background, which takes it a second, once for each drive as long as what it measured stays the
+// same. Until its first answer that's 0 too.
 func (p *InferSSD) DriveSpeed(first string) float64 {
 	st, err := os.Stat(p.profile())
 	if err != nil {
 		return 0
 	}
-	dev, _ := driveOf(filepath.Dir(first)) // 0 on Windows, where the path says it
-	drive := fmt.Sprintf("%s %d", strings.ToUpper(filepath.VolumeName(first)), dev)
-	p.asking.Lock()
-	defer p.asking.Unlock()
-	if got, ok := p.speeds[drive]; ok && got.at.Equal(st.ModTime()) {
+	at := nearestThere(first)
+	if at == "/Volumes" || !sizeIsMore(p.program()) {
+		return 0 // its drive isn't plugged in, or there's nothing to ask yet
+	}
+	dev, _ := driveOf(at) // 0 on Windows, where the path says it
+	drive := fmt.Sprintf("%s %d", strings.ToUpper(filepath.VolumeName(at)), dev)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	got, ok := p.speeds[drive]
+	if ok && got.at.Equal(st.ModTime()) || p.asking[drive] {
 		return got.gbps
 	}
-	n, known := p.askSpeed(first)
-	if known {
-		p.speeds[drive] = ssdSpeed{st.ModTime(), n}
-	}
-	return n
+	p.asking[drive] = true
+	go func() { // looking into another drive may wait until the person has allowed that
+		n := p.askSpeed(p.fileOn(at))
+		p.mu.Lock()
+		delete(p.asking, drive)
+		p.speeds[drive] = ssdSpeed{st.ModTime(), n} // 0: asked again once it has measured something new
+		p.mu.Unlock()
+		if n > 0 && p.app != nil {
+			p.app.notify()
+		}
+	}()
+	return got.gbps
 }
 
-// askSpeed asks the program what it measured of the drive a file is on. known says it answered.
-func (p *InferSSD) askSpeed(first string) (gbps float64, known bool) {
-	if !sizeIsMore(p.program()) {
-		return 0, false
-	}
-	if !fileExists(first) {
-		first = filepath.Dir(first)
+// askSpeed asks the program what it measured of the drive a file is on (0: nothing).
+func (p *InferSSD) askSpeed(file string) float64 {
+	if file == "" {
+		return 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, p.program(), "profile", "--show", "--json", "--model", first)
+	cmd := exec.CommandContext(ctx, p.program(), "profile", "--show", "--json", "--model", file)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = p.home(), engineEnv(p.env("")...), 2*time.Second
 	hideWindow(cmd)
-	out, err := cmd.Output()
-	if err != nil {
-		return 0, true // asked again once it has measured something new
-	}
+	out, _ := cmd.Output()
 	var r struct {
 		Machine struct {
-			Drive *struct {
+			Drive struct {
 				Read float64 `json:"read_Bps"`
 			} `json:"models_drive"`
 		} `json:"machine"`
 	}
-	if json.Unmarshal(out, &r) != nil || r.Machine.Drive == nil {
-		return 0, true
+	if json.Unmarshal(out, &r) != nil {
+		return 0
 	}
-	return r.Machine.Drive.Read / 1e9, true
+	return max(r.Machine.Drive.Read/1e9, 0)
 }

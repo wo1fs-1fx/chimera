@@ -1002,9 +1002,10 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	if !strings.Contains(strings.Join(lines, "\n"), "Getting it ready: measuring this computer, once") {
 		t.Errorf("%q", lines)
 	}
-	if n := p.DriveSpeed(first); n != 13.5 {
-		t.Errorf("%.1f GB a second", n)
+	if n := p.DriveSpeed(first); n != 0 {
+		t.Errorf("%.1f GB a second, before the program could say so", n)
 	}
+	soon(t, "the drive's speed", func() bool { return p.DriveSpeed(first) == 13.5 })
 	asked := textLines(t, filepath.Join(p.root, "profiles.txt"))
 	if len(asked) != 3 || asked[0] != "profile --model "+first || asked[1] != "done" || asked[2] != "profile --show --json --model "+first {
 		t.Errorf("%q", asked)
@@ -1016,6 +1017,28 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	}
 	if n := len(textLines(t, filepath.Join(p.root, "profiles.txt"))); n != 3 {
 		t.Errorf("asked %d times", n)
+	}
+
+	// The page asks for folders too, and for ones that aren't there yet. The program would go through all of a
+	// folder it's given, a whole drive if that's what it is, so it's given a file there instead.
+	other := t.TempDir()
+	if on := p.fileOn(filepath.Join(other, "none", "x.gguf")); on != p.program() {
+		t.Errorf("on the drive Chimera's data is on: %q", on)
+	}
+	if on := p.fileOn(first); on != first {
+		t.Errorf("a model's own file: %q", on)
+	}
+	elsewhere := NewInferSSD(nil, filepath.Join(other, "nothing here")) // on a drive that isn't Chimera's, as it were
+	if on := elsewhere.fileOn(filepath.Dir(first)); filepath.Dir(on) != filepath.Dir(first) {
+		t.Errorf("a file beside it: %q", on)
+	}
+	if on := elsewhere.fileOn(other); on != "" {
+		t.Errorf("an empty folder: %q", on)
+	}
+	for _, none := range []string{"/Volumes/A drive that isn't here/models/m.gguf", "/dev"} {
+		if on := p.fileOn(none); on != "" || p.DriveSpeed(none) != 0 {
+			t.Errorf("%s: %q", none, on)
+		}
 	}
 
 	// Nothing is measured while something works here, nor twice at once.
