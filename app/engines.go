@@ -2357,8 +2357,6 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		where = filepath.Dir(model)
 		if strings.HasPrefix(model, "/Volumes/") {
 			where = strings.SplitN(strings.TrimPrefix(model, "/Volumes/"), "/", 2)[0]
-		} else if spec.SSD != nil {
-			where = "this computer's drive"
 		}
 	}
 	from := " from " + where
@@ -2628,7 +2626,6 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		}
 		if spec.SSD != nil {
 			last = spec.SSD.why(logPath, started, last)
-			spec.SSD.over() // nothing of it stays behind
 		}
 		m.mu.Lock()
 		if e.cmd == cmd {
@@ -2660,6 +2657,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			log.Printf("engines: %s: %s; its vision projector is left out until engines.json or the files change", spec.ID, cacheAbortWhy)
 		}
 		m.changed()
+		if spec.SSD != nil {
+			spec.SSD.over() // nothing of it stays behind
+		}
 	}()
 	log.Printf("engines: started %s (pid %d): %s", spec.ID, cmd.Process.Pid, strings.Join(argv, " "))
 	if proj != "" { // passed in its environment, which the line above doesn't show
@@ -2703,7 +2703,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			line = endLine(logPath, started)
 		}
 		if spec.SSD != nil {
-			line = spec.SSD.why(logPath, started, line)
+			line = spec.SSD.failed(logPath, started, line)
 		}
 		return true, fmt.Errorf("%s didn't start: %s", spec.Name, exitWords(line, proj))
 	}
@@ -4284,7 +4284,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)))}
 		}
 		hint := ""
-		if tools && res.StatusCode >= 400 && res.StatusCode < 500 {
+		if tools && res.StatusCode >= 400 && res.StatusCode < 500 && spec.SSD == nil {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
 		}
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)), hint)}

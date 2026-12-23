@@ -13,10 +13,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -146,7 +148,7 @@ func TestABigModelRunsForReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("unpacked and read the model's headers in %.1f s: %+v", time.Since(began).Seconds(), f)
-	if f.Kind != "muse-spark" || f.Context != 8192 || f.Experts == 0 || f.PerToken == 0 || !slices.Equal(f.Thinking, []string{"off", "low", "medium", "high"}) || f.DefaultLevel != "medium" {
+	if f.Kind != "muse-spark" || f.Context != 32768 || f.Experts == 0 || f.PerToken == 0 || !slices.Equal(f.Thinking, []string{"off", "low", "medium", "high"}) || f.DefaultLevel != "medium" {
 		t.Errorf("facts: %+v", f)
 	}
 	spec := addSSD(a, ssdModel{ID: "tiny", Name: "Tiny", First: first, Port: 26840, Context: 8192, MaxTokens: 4096, Thinking: f.Thinking, DefaultThinking: f.DefaultLevel})
@@ -287,25 +289,71 @@ func TestNothingOfABigModelOutlivesChimeraForReal(t *testing.T) {
 	e := a.engines.engines["tiny"]
 	pid, watch := e.cmd.Process.Pid, e.watch
 	a.engines.mu.Unlock()
-	n := len(leftOver(p))
-	// Its first program is killed, as when Chimera's are all killed at once.
-	began := time.Now()
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	gone := func(what string) {
+		t.Helper()
+		began, n := time.Now(), len(leftOver(p))
+		for len(leftOver(p)) > 0 && time.Since(began) < 20*time.Second {
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Logf("%s: %d programs, gone after %.2f s", what, n, time.Since(began).Seconds())
+		if left := leftOver(p); len(left) > 0 {
+			t.Errorf("%s: still there: %q", what, left)
+		}
+	}
+	if n := len(leftOver(p)); n < 4 {
+		t.Errorf("%d programs run, not four", n)
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL) // its first program alone, and nobody is left to be told
 	watch.stop()
-	for len(leftOver(p)) > 0 && time.Since(began) < 20*time.Second {
-		time.Sleep(20 * time.Millisecond)
+	gone("its first program killed")
+	if err := a.engines.Start(context.Background(), "tiny", nil); err != nil { // and it starts again at once
+		t.Fatal(err)
 	}
-	t.Logf("%d programs gone %.2f s after a kill", n, time.Since(began).Seconds())
-	if n < 4 {
-		t.Errorf("%d programs ran, not four", n)
+	a.engines.Stop("tiny")
+
+	// A Chimera of its own, killed while a reply is written and while it's idle.
+	for _, say := range []string{"tell me a long story", ""} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestChimeraAloneForReal$", "--", "chimera-alone", a.dataDir, p.exe, first, say)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Read(make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(leftOver(p)); n < 4 {
+			t.Errorf("%d programs run, not four", n)
+		}
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		gone(fmt.Sprintf("Chimera killed (writing: %v)", say != ""))
 	}
-	if left := leftOver(p); len(left) > 0 {
-		t.Errorf("still there: %q", left)
+}
+
+// TestChimeraAloneForReal is a Chimera of its own, for the test above to kill.
+func TestChimeraAloneForReal(t *testing.T) {
+	args := flag.Args()
+	if len(args) < 5 || args[0] != "chimera-alone" {
+		t.Skip("only runs as another Chimera for the other tests")
 	}
-	// And it starts again at once.
+	a := NewApp(args[1], 0, 0, "http://127.0.0.1:1")
+	a.sys.RAMGB = 8
+	a.ssd.(*InferSSD).exe = args[2]
+	addSSD(a, ssdModel{ID: "tiny", Name: "Tiny", First: args[3], Port: 26846, Context: 4096, MaxTokens: 4000})
 	if err := a.engines.Start(context.Background(), "tiny", nil); err != nil {
 		t.Fatal(err)
 	}
+	if args[4] != "" {
+		s := newTalk()
+		go talk(context.Background(), a, "tiny", args[4], "", s)
+		<-s.first
+	}
+	fmt.Print("x")
+	time.Sleep(time.Minute)
 }
 
 // Files that aren't whole models, and other trouble: what InferSSD makes of each, and what the person is told.
@@ -351,5 +399,138 @@ func TestWhatABrokenModelSaysForReal(t *testing.T) {
 			log, _ := os.ReadFile(filepath.Join(a.engines.logs, name+".log"))
 			t.Logf("%s", log)
 		}
+	}
+}
+
+// Measuring ahead of time, with a model big enough to try its drive with (1.4 GB, made here): how long it takes,
+// what it finds, and that the model's first start is quick after it.
+func TestMeasuringForReal(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_MEASURE") != "1" {
+		t.Skip("CHIMERA_TEST_MEASURE=1 has the computer measured, which takes minutes")
+	}
+	a, p, models := realSSD(t)
+	first := filepath.Join(models, "Bigger.gguf")
+	makeExpertModel(t, first, "", 1, 1024, 64, 12)
+	if st, err := os.Stat(first); err != nil || st.Size() < 1<<30 {
+		t.Fatalf("%v %v", st, err)
+	}
+	_ = os.Remove(p.profile())
+	var lines []string
+	ctx, stop := context.WithCancel(context.Background())
+	time.AfterFunc(12*time.Second, stop)
+	began := time.Now()
+	err := p.Measure(ctx, first, func(s string) { lines = append(lines, s) })
+	t.Logf("called off after %.2f s: %v; %q", time.Since(began).Seconds(), err, lines)
+	if err != context.Canceled || time.Since(began) > 25*time.Second || len(leftOver(p)) > 0 || fileExists(p.profile()) {
+		t.Errorf("left: %q", leftOver(p))
+	}
+	began = time.Now()
+	if err := p.Measure(context.Background(), first, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("measured in %.0f s", time.Since(began).Seconds())
+	began = time.Now()
+	n := p.DriveSpeed(first)
+	t.Logf("the drive: %.1f GB a second, known %.2f s after it was asked", n, time.Since(began).Seconds())
+	if n < 0.3 || n > 100 {
+		t.Errorf("%.2f GB a second", n)
+	}
+	addSSD(a, ssdModel{ID: "bigger", Name: "Bigger", First: first, Port: 26849, Context: 32768, MaxTokens: 400})
+	s := newTalk()
+	began = time.Now()
+	final := talk(context.Background(), a, "bigger", "hello", "", s)
+	t.Logf("its first reply after %.1f s: %s, %d tokens; %q", time.Since(began).Seconds(), final.Type, final.Tokens, s.lines())
+	if strings.Contains(strings.Join(s.lines(), "\n"), "measuring") {
+		t.Error("it was measured again")
+	}
+	if entries, _ := filepath.Glob(filepath.Join(models, ".*")); len(entries) > 0 {
+		t.Errorf("left beside the model: %q", entries)
+	}
+}
+
+// The drive with Chimera's data fills up while a model runs. Its server ends, and one of its programs would
+// stay for good, keeping every later start out.
+func TestAFullDriveForReal(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_DISK") != "1" {
+		t.Skip("CHIMERA_TEST_DISK=1 makes a small disk image and fills it")
+	}
+	a, p, models := realSSD(t)
+	if !fileExists(p.profile()) {
+		t.Skip("needs CHIMERA_TEST_INFERSSD_MACHINE: measuring takes minutes")
+	}
+	dir := t.TempDir()
+	image, mount := filepath.Join(dir, "small.sparseimage"), filepath.Join(dir, "small")
+	if err := os.Mkdir(mount, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"create", "-quiet", "-size", "1800m", "-type", "SPARSE", "-fs", "APFS", "-volname", "small", image},
+		{"attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", mount, image}} {
+		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
+			t.Fatalf("hdiutil %s: %v %s", args[0], err, out)
+		}
+	}
+	t.Cleanup(func() {
+		a.engines.StopAll()
+		if out, err := exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", mount).CombinedOutput(); err != nil {
+			t.Errorf("detach: %v %s", err, out)
+		}
+	})
+	machine, err := os.ReadFile(p.profile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.root = filepath.Join(mount, "inferssd")
+	if err := os.MkdirAll(filepath.Dir(p.profile()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.profile(), machine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(models, "tiny.gguf")
+	makeTinyModel(t, first, "", 1)
+	addSSD(a, ssdModel{ID: "tiny", Name: "Tiny", First: first, Port: 26848, Context: 8192, MaxTokens: 6000})
+	if err := a.engines.Start(context.Background(), "tiny", nil); err != nil {
+		t.Fatal(err)
+	}
+	fill := filepath.Join(mount, "fill")
+	f, err := os.Create(fill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for b := make([]byte, 1<<20); err == nil; {
+		_, err = f.Write(b)
+	}
+	for b := make([]byte, 4096); ; {
+		if _, err = f.Write(b); err != nil {
+			break
+		}
+	}
+	f.Close()
+	t.Logf("filled: %v; %d bytes free", err, freeBytesAt(p.root))
+	for i := range 3 {
+		s := newTalk()
+		began := time.Now()
+		final := talk(context.Background(), a, "tiny", fmt.Sprintf("%d ", i)+strings.Repeat("some other words ", 200), "", s)
+		st, why := a.engines.StatusOf("tiny")
+		t.Logf("a reply on the full drive after %.1f s: %s %q; the engine: %s %q; %q", time.Since(began).Seconds(), final.Type, final.Error, st, why, s.lines())
+	}
+	began := time.Now()
+	a.engines.Stop("tiny")
+	t.Logf("stopped after %.1f s", time.Since(began).Seconds())
+	if left := leftOver(p); len(left) > 0 {
+		t.Errorf("left: %q", left)
+	}
+	err = a.engines.Start(context.Background(), "tiny", nil)
+	if err == nil || !strings.Contains(err.Error(), "is nearly full (") {
+		t.Errorf("a start on the full drive: %v", err)
+	}
+	if err := os.Remove(fill); err != nil {
+		t.Fatal(err)
+	}
+	for begun := time.Now(); freeBytesAt(p.root) < ssdRoom && time.Since(begun) < 20*time.Second; {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if final := talk(context.Background(), a, "tiny", "hello", "", newTalk()); final.Type != "done" {
+		t.Errorf("with room again: %+v", final)
 	}
 }

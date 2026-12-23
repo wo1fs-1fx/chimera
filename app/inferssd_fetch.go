@@ -54,7 +54,8 @@ func (p *InferSSD) fetch(ctx context.Context, say func(string)) error {
 	if sizeIs(dst, rel.Size) {
 		have = rel.Size
 	}
-	if free, need := freeBytesAt(p.root), 5*rel.Size-have; free > 0 && free < need {
+	need := rel.Size - have + min(4*rel.Size, 1.1e9) // unpacked it's 178 MB, or 1.05 GB for NVIDIA cards
+	if free := freeBytesAt(p.root); free > 0 && free < need {
 		return fmt.Errorf("it needs about %s of free space, and this computer has %s", decimalBytes(need), decimalBytes(free))
 	}
 	if have < rel.Size || checkSum(dst, rel.Size, rel.SHA256, false) != nil {
@@ -79,7 +80,7 @@ func (p *InferSSD) fetch(ctx context.Context, say func(string)) error {
 		err := fetchChecked(ctx, url, dst, rel.Size, rel.SHA256, false, &prog)
 		close(over)
 		if err != nil {
-			return fmt.Errorf("it couldn't be downloaded: %w", err)
+			return errors.New("it couldn't be downloaded: " + strings.TrimSuffix(err.Error(), " (install again to fetch it again)"))
 		}
 	}
 	say("Getting it ready: unpacking the program that runs it, once…")

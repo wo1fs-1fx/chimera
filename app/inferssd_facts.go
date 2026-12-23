@@ -557,39 +557,33 @@ type ssdSpeed struct {
 	gbps float64
 }
 
-// DriveSpeed is how fast InferSSD found the drive a model is on, in GB a second (0: it hasn't measured it, or
-// that's being looked up: the program is asked in the background, which takes it a second).
+// DriveSpeed is how fast InferSSD found the drive a model is on, in GB a second (0: it hasn't measured it).
+// The program itself is asked, which takes it a second: once for each drive, as long as what it measured
+// stays the same.
 func (p *InferSSD) DriveSpeed(first string) float64 {
 	st, err := os.Stat(p.profile())
-	if err != nil || p.WhyNot() != "" || !p.on("linux") && !p.there() {
+	if err != nil {
 		return 0
 	}
 	dev, _ := driveOf(filepath.Dir(first)) // 0 on Windows, where the path says it
 	drive := fmt.Sprintf("%s %d", strings.ToUpper(filepath.VolumeName(first)), dev)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	got, ok := p.speeds[drive]
-	if ok && got.at.Equal(st.ModTime()) || p.asking[drive] {
+	p.asking.Lock()
+	defer p.asking.Unlock()
+	if got, ok := p.speeds[drive]; ok && got.at.Equal(st.ModTime()) {
 		return got.gbps
 	}
-	p.asking[drive] = true
-	go func() {
-		n, known := p.askSpeed(first)
-		p.mu.Lock()
-		delete(p.asking, drive)
-		if known {
-			p.speeds[drive] = ssdSpeed{st.ModTime(), n}
-		}
-		p.mu.Unlock()
-		if known && n > 0 && p.app != nil {
-			p.app.notify()
-		}
-	}()
-	return got.gbps
+	n, known := p.askSpeed(first)
+	if known {
+		p.speeds[drive] = ssdSpeed{st.ModTime(), n}
+	}
+	return n
 }
 
 // askSpeed asks the program what it measured of the drive a file is on. known says it answered.
 func (p *InferSSD) askSpeed(first string) (gbps float64, known bool) {
+	if !sizeIsMore(p.program()) {
+		return 0, false
+	}
 	if !fileExists(first) {
 		first = filepath.Dir(first)
 	}

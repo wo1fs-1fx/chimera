@@ -433,7 +433,7 @@ func TestANewerInferSSDTakesTheOldOnesPlaceOnceItRuns(t *testing.T) {
 }
 
 func TestWhyAComputerCantRunBigModels(t *testing.T) {
-	a, p := ssdApp(t)
+	_, p := ssdApp(t)
 	major, home := macOSMajor, t.TempDir()
 	macOSAtLeast(1) // it has been asked for now, so that the tests' own counts
 	defer func() { macOSMajor = major }()
@@ -452,50 +452,31 @@ func TestWhyAComputerCantRunBigModels(t *testing.T) {
 		if why := p.WhyNot(); why != c.why {
 			t.Errorf("%s %d: %q", c.system, c.macOS, why)
 		}
-		if err := p.Ready(context.Background(), nil); c.why != "" && (err == nil || !strings.HasPrefix(err.Error(), "This computer can't run big models: ")) {
+		if c.why == "" {
+			continue
+		}
+		if err := p.Ready(context.Background(), nil); err == nil || err.Error() != "This computer can't run big models: "+lowerFirst(c.why) {
 			t.Errorf("%s: %v", c.system, err)
 		}
 	}
 	p.system, macOSMajor = "darwin-arm64", 15
+	if err := p.Ready(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(p.pack()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(p.root); err != nil { // unpacked by now
+	if why := p.WhyNot(); why != "" {
+		t.Errorf("unpacked earlier, it doesn't need the packed file: %q", why)
+	}
+	if err := os.WriteFile(filepath.Join(p.dir(), ".ok"), []byte("another\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if why := p.WhyNot(); why != "This Chimera came without it" {
-		t.Errorf("with no packed file: %q", why)
+		t.Errorf("with neither: %q", why)
 	}
-	// On Linux the one that's installed is used: where its installer puts it, or on the PATH.
-	p.system = "linux-amd64"
-	list := filepath.Join(home, "ssd", "engine-resources.json")
-	command := filepath.Join(home, ".local", "bin", "inferssd")
-	for f, text := range map[string]string{
-		filepath.Join(home, "ssd", "bin", "inferssd-server"): "x", list: `{"schema":"inferssd-engine 1","binary":"bin/inferssd-server"}`,
-		command: "#!/bin/sh\nexport INFERSSD_HOME=${INFERSSD_HOME:-" + filepath.Join(home, "ssd") + "}\nexport INFERSSD_RESOURCES=${INFERSSD_RESOURCES:-'" + list + "'}\nexec x \"$@\"\n",
-	} {
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if why := p.WhyNot(); why != "" || p.program() != command || p.server() != filepath.Join(home, "ssd", "bin", "inferssd-server") {
-		t.Errorf("on Linux: %q %q %q", why, p.program(), p.server())
-	}
-	if err := p.Ready(context.Background(), nil); err != nil {
-		t.Error(err)
-	}
-	spec := a.ssd.Spec(ssdModel{ID: "m", Name: "M", First: "/x/m.gguf", Port: 1, Context: 8192})
-	if spec.Command[0] != command || !slices.Contains(spec.Command, "host.headroom_mib=12288") || slices.Contains(spec.Command, "--prompt-pass") ||
-		!slices.Contains(spec.Env, "GGML_VK_DISABLE_GRAPH_OPTIMIZE=1") || !isInferSSD(spec) {
-		t.Errorf("on Linux: %q %q", spec.Command, spec.Env)
-	}
-	for _, e := range spec.Env {
-		if strings.HasPrefix(e, "HOME=") {
-			t.Errorf("its own programs are found from the home folder: %q", spec.Env)
-		}
+	if err := p.Ready(context.Background(), nil); err == nil || err.Error() != "This Chimera came without the program that runs big models (InferSSD)" {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -527,8 +508,14 @@ func TestABigModelGetsHalfTheMemoryAndAPlaceOfItsOwn(t *testing.T) {
 	if spec := p.Spec(ssdModel{ID: "m"}); slices.Contains(spec.Command, "host.budget_mib=0") {
 		t.Errorf("%q", spec.Command)
 	}
-	if spec := p.Spec(ssdModel{ID: "m", Context: 8192, MaxContext: 8192}); spec.MaxContext != 0 {
-		t.Error("a model with one window doesn't grow")
+	// With one window, its chats don't grow, and the Context slider doesn't go past it.
+	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
+	addSSD(a, ssdModel{ID: "one", Name: "One", First: first, Port: 8121, Context: 16384})
+	if _, err := a.engines.SetContext("one", 32768); err == nil || !strings.HasPrefix(err.Error(), "One holds at most 16K tokens on this computer") {
+		t.Errorf("%v", err)
+	}
+	if spec, _ := a.engines.Spec("one"); spec.Grows || slices.Contains(spec.Command, "--prompt-pass") {
+		t.Errorf("%+v", spec)
 	}
 }
 
@@ -560,7 +547,7 @@ func TestABigModelStartsAnswersAndStops(t *testing.T) {
 	a, p := ssdApp(t)
 	port := freePort(t)
 	first := writeFakeModel(t, filepath.Join(t.TempDir(), "Alex's model.gguf"), fakeModel{Measure: 2500, Draft: 2500})
-	addSSD(a, ssdModel{ID: "m", Name: "Big One", First: first, Port: port, Context: 32768, MaxTokens: 4096, Thinking: []string{"off", "low"}, DefaultThinking: "low"})
+	addSSD(a, ssdModel{ID: "m", Name: "Big One", First: first, Port: port, Context: 65536, MaxTokens: 4096, Thinking: []string{"off", "low"}, DefaultThinking: "low"})
 	s := newTalk()
 	final := talk(context.Background(), a, "m", "hello", "low", s)
 	if final.Type != "done" || s.words.String() != "think hard. Hello there." {
@@ -578,7 +565,6 @@ func TestABigModelStartsAnswersAndStops(t *testing.T) {
 	want := []string{
 		"Getting it ready: unpacking the program that runs it, once…",
 		"Making room: unloading Ollama's idle models…",
-		"Starting Big One from this computer's drive…",
 		"Getting it ready: measuring this computer, once (a minute or two)…",
 		"Getting it ready: trying how fast it writes here, once (a minute or two)…",
 	}
@@ -710,8 +696,12 @@ func TestInferSSDsWordsForAPerson(t *testing.T) {
 	if why != "M stopped by itself: there wasn't enough memory for it. Close other apps, or give it a smaller window, and try again" {
 		t.Error(why)
 	}
-	if p.whole {
-		t.Error("the program's files are read through again after a failure")
+	if !p.whole {
+		t.Error("a model that ended later says nothing of the program's own files")
+	}
+	addSSD(a, ssdModel{ID: "no", Name: "M", First: writeFakeModel(t, filepath.Join(dir, "no.gguf"), fakeModel{Says: "no"}), Port: freePort(t), Context: 32768})
+	if err := a.engines.Start(context.Background(), "no", nil); err == nil || p.whole {
+		t.Errorf("after a start that failed (%v), they're read through again", err)
 	}
 }
 
@@ -1012,15 +1002,18 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	if !strings.Contains(strings.Join(lines, "\n"), "Getting it ready: measuring this computer, once") {
 		t.Errorf("%q", lines)
 	}
-	soon(t, "the drive's speed", func() bool { return p.DriveSpeed(first) == 13.5 })
+	if n := p.DriveSpeed(first); n != 13.5 {
+		t.Errorf("%.1f GB a second", n)
+	}
 	asked := textLines(t, filepath.Join(p.root, "profiles.txt"))
 	if len(asked) != 3 || asked[0] != "profile --model "+first || asked[1] != "done" || asked[2] != "profile --show --json --model "+first {
 		t.Errorf("%q", asked)
 	}
 	for range 3 { // looked up once, till it measures again
-		p.DriveSpeed(first)
+		if n := p.DriveSpeed(first); n != 13.5 {
+			t.Errorf("%.1f GB a second", n)
+		}
 	}
-	time.Sleep(100 * time.Millisecond)
 	if n := len(textLines(t, filepath.Join(p.root, "profiles.txt"))); n != 3 {
 		t.Errorf("asked %d times", n)
 	}

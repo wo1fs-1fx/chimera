@@ -35,9 +35,9 @@ const (
 	ssdRuns           = 20    // how many of a model's last starts keep their logs
 )
 
-// command is how its server is started for a model. It gets half of the computer's memory: with no limit it
-// takes nearly all of it. cache is how much it may keep on the drive of the chats it has read, in MiB.
-func (p *InferSSD) command(cache int) []string {
+// command is how its server is started for a model with a window. It gets half of the computer's memory: with
+// no limit it takes nearly all of it. cache is how much it may keep on the drive of the chats it has read, in MiB.
+func (p *InferSSD) command(window, cache int) []string {
 	half := strconv.Itoa(max(int(p.ram()*1024/2), 4096)) // MiB
 	cmd := []string{firstOf(p.program(), "inferssd"), "serve", "-m", "{model}", "--port", "{port}", "--context", "{context}"}
 	if p.on("linux") { // there it's told what to leave free instead
@@ -45,7 +45,7 @@ func (p *InferSSD) command(cache int) []string {
 	} else {
 		cmd = append(cmd, "--set", "host.budget_mib="+half)
 	}
-	if p.on("darwin") {
+	if p.on("darwin") && window > ssdPass { // a smaller window is read in one go anyway
 		cmd = append(cmd, "--prompt-pass", strconv.Itoa(ssdPass)) // Chimera's starter has that (packaging/inferssd)
 	}
 	return append(cmd, "--prompt-cache-mib", strconv.Itoa(cache))
@@ -56,13 +56,11 @@ func (p *InferSSD) Spec(m ssdModel) EngineSpec {
 	p.mu.Lock()
 	p.ids[m.First] = m.ID
 	p.mu.Unlock()
-	spec := EngineSpec{ID: m.ID, Name: m.Name, Command: p.command(ssdCacheMiB), Dir: p.home(), ModelPaths: []string{m.First}, Port: m.Port,
-		Context: m.Context, MaxTokens: m.MaxTokens, Thinking: m.Thinking, DefaultThinking: m.DefaultThinking,
+	spec := EngineSpec{ID: m.ID, Name: m.Name, Command: p.command(m.Context, ssdCacheMiB), Dir: p.home(), ModelPaths: []string{m.First}, Port: m.Port,
+		Context: m.Context, MaxContext: max(m.MaxContext, m.Context), // the Context slider goes no further, whatever the model was made for
+		MaxTokens: m.MaxTokens, Thinking: m.Thinking, DefaultThinking: m.DefaultThinking,
 		IdleMinutes: 20, StartSeconds: 1800, FreeOllama: true, Vision: m.Vision,
 		Env: p.env(m.ID), SSD: &ssdEngine{p, m.ID}}
-	if m.MaxContext > m.Context {
-		spec.MaxContext = m.MaxContext
-	}
 	return spec
 }
 
@@ -73,7 +71,8 @@ func (p *InferSSD) Spec(m ssdModel) EngineSpec {
 // change spec, which is this start's alone.
 func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(string)) error {
 	p := s.p
-	if model, _ := spec.modelPath(); model == "" {
+	model, _ := spec.modelPath()
+	if model == "" {
 		return nil // launch says what's missing
 	}
 	p.callOff() // measuring ahead of time (Measure): a start beside it would go without what it measures
@@ -108,7 +107,7 @@ func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(strin
 		}
 	}
 	p.tidyRuns(s.id)
-	dropDriveTests(filepath.Dir(spec.ModelPaths[0]))
+	dropDriveTests(filepath.Dir(model))
 	cache := ssdCacheMiB
 	if free > 0 { // half of what's left after 4 GB, if that's less
 		cache = max(256, min(cache, int((free-4e9)/2>>20)))
@@ -118,7 +117,7 @@ func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(strin
 			return err
 		}
 	}
-	spec.Command = p.command(cache)
+	spec.Command = p.command(spec.context(), cache)
 	spec.Port = p.takePort(s.id, spec.Port)
 	return nil
 }
@@ -492,12 +491,17 @@ var ssdEnds = []struct {
 	{regexp.MustCompile(`is held by another owned launch`), "its last run hasn't ended yet. Try again in a moment"},
 }
 
-// why says in plain words why its server ended, from its logs; what else engines.go read there (line) when
-// they hold none of the words it knows. The program's files are read through again before the next start.
-func (s *ssdEngine) why(logPath string, since time.Time, line string) string {
+// failed is why for a start that came to nothing. The program's own files are read through again before the next.
+func (s *ssdEngine) failed(logPath string, since time.Time, line string) string {
 	s.p.mu.Lock()
 	s.p.whole = false
 	s.p.mu.Unlock()
+	return s.why(logPath, since, line)
+}
+
+// why says in plain words why its server ended, from its logs; what engines.go read there itself (line) when
+// they hold none of the words it knows.
+func (s *ssdEngine) why(logPath string, since time.Time, line string) string {
 	lines, _ := logTail(logPath)
 	if run := launcherRunLog(logPath, since); run != "" {
 		more, _ := logTail(run)

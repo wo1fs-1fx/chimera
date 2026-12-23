@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -139,10 +140,11 @@ type InferSSD struct {
 	ports    map[string]int          // where each engine's server listens (before)
 	clearing map[string]ssdClearing  // what's left of a model's last run is being seen to (clear)
 	measure  func()                  // calls off the measuring under way, and waits for it (nil: there's none)
-	speeds   map[string]ssdSpeed     // what it measured of each drive (DriveSpeed)
-	asking   map[string]bool         // and the drives it's being asked of
 	facts    map[string]ssdFactsSeen // of the model files looked at, by path
 	ramGB    float64                 // this computer's memory, once read (ram)
+
+	asking sync.Mutex          // held while the program is asked how fast a drive is (DriveSpeed)
+	speeds map[string]ssdSpeed // what it said, by drive
 }
 
 var _ ssdProgram = (*InferSSD)(nil)
@@ -151,7 +153,7 @@ var _ ssdProgram = (*InferSSD)(nil)
 func NewInferSSD(app *App, dataDir string) *InferSSD {
 	p := &InferSSD{app: app, root: filepath.Join(dataDir, "inferssd"), system: runtime.GOOS + "-" + runtime.GOARCH,
 		turn: make(chan struct{}, 1), ids: map[string]string{}, ports: map[string]int{}, clearing: map[string]ssdClearing{},
-		speeds: map[string]ssdSpeed{}, asking: map[string]bool{}, facts: map[string]ssdFactsSeen{}}
+		facts: map[string]ssdFactsSeen{}, speeds: map[string]ssdSpeed{}}
 	p.exe, _ = os.Executable()
 	var err error
 	if p.pins, err = readSSDPins(ssdRuntimeList); err != nil {
@@ -164,7 +166,8 @@ func (p *InferSSD) on(system string) bool { return strings.HasPrefix(p.system, s
 
 // ---------- whether, and where ----------
 
-// WhyNot says why this computer can't run big models ("" when it can).
+// WhyNot says why this computer can't run big models ("" when it can). It's asked all the time, so it only
+// looks whether the program is there or came along, not whether it's whole.
 func (p *InferSSD) WhyNot() string {
 	switch {
 	case p.on("darwin"):
@@ -173,8 +176,8 @@ func (p *InferSSD) WhyNot() string {
 			return "Needs a Mac with Apple silicon"
 		case !macOSAtLeast(p.pins.MacOS):
 			return fmt.Sprintf("Needs macOS %d or newer", p.pins.MacOS)
-		case p.pack() == "" && !p.there():
-			return "This Chimera came without it"
+		case p.pack() == "" && !p.marked():
+			return ssdNotHere
 		}
 	case p.on("linux"):
 		if p.installed() == "" {
@@ -285,7 +288,14 @@ func (p *InferSSD) profile() string {
 // errSSDCant is what's asked of it where it can't run.
 type errSSDCant struct{ why string }
 
-func (e errSSDCant) Error() string { return "This computer can't run big models: " + lowerFirst(e.why) }
+func (e errSSDCant) Error() string {
+	if e.why == ssdNotHere {
+		return "This Chimera came without the program that runs big models (InferSSD)"
+	}
+	return "This computer can't run big models: " + lowerFirst(e.why)
+}
+
+const ssdNotHere = "This Chimera came without it"
 
 // Ready puts the program in its place when it isn't there yet, and checks it.
 func (p *InferSSD) Ready(ctx context.Context, say func(string)) error {
@@ -305,6 +315,9 @@ func (p *InferSSD) Ready(ctx context.Context, say func(string)) error {
 		return ctx.Err()
 	}
 	if p.app != nil {
+		if p.app.engines.ssdRunning() { // it can't be put right under a model that runs from it
+			return errors.New("the program that runs big models isn't whole any more. Stop the big model that's running, and try again")
+		}
 		defer p.app.underWay("the program for big models is being made ready")()
 	}
 	if say == nil {
@@ -328,6 +341,18 @@ func (p *InferSSD) Ready(ctx context.Context, say func(string)) error {
 	p.whole = true
 	p.mu.Unlock()
 	return nil
+}
+
+// marked says whether the program was unpacked: its .ok starts as it should.
+func (p *InferSSD) marked() bool {
+	f, err := os.Open(filepath.Join(p.dir(), ".ok"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, len(p.mark())+1)
+	n, _ := io.ReadFull(f, b)
+	return string(b[:n]) == p.mark()+"\n"
 }
 
 // there says whether the program is unpacked: .ok is right, and every file it lists has its size.
