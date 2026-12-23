@@ -84,7 +84,7 @@ const (
 
 	songsWhat = "Makes a song from your words, sung or instrumental, as an MP3 that plays in the chat, and new versions of it: another style, faster, longer, with other words. " +
 		"ACE-Step 1.5 makes it, in a ComfyUI of Chimera's own that starts for a song and stops after. A model in Ollama writes the words it sings; with none there, send your own, or it's instrumental."
-	songsLicense = "ACE-Step 1.5 is under the MIT licence, ComfyUI under the GPL 3.0."
+	songsLicense = "ACE-Step 1.5 is under the MIT licence, the Qwen3 models inside it under the Apache 2.0 one, ComfyUI under the GPL 3.0."
 )
 
 var (
