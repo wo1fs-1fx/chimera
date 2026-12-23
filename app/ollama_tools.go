@@ -565,13 +565,14 @@ type quietWatch struct {
 	done   chan struct{}
 }
 
-// quietAfter is how long nothing may come before the line says so.
+// quietAfter is how long nothing may come before the line says so (tests set their own).
 var quietAfter = 6 * time.Second
 
 func watchQuiet(status func(string)) *quietWatch {
 	q := &quietWatch{status: status, last: time.Now(), done: make(chan struct{})}
+	after := quietAfter
 	go func() {
-		t := time.NewTicker(quietAfter / 6)
+		t := time.NewTicker(after / 6)
 		defer t.Stop()
 		for {
 			select {
@@ -580,7 +581,7 @@ func watchQuiet(status func(string)) *quietWatch {
 			case <-t.C:
 			}
 			q.mu.Lock()
-			if !q.quiet && time.Since(q.last) > quietAfter {
+			if !q.quiet && time.Since(q.last) > after {
 				q.quiet = true
 				if q.any {
 					q.status("Writing a call to one of its tools…")
