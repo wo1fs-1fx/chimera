@@ -71,6 +71,9 @@ func (p *InferSSD) Spec(m ssdModel) EngineSpec {
 // change spec, which is this start's alone.
 func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(string)) error {
 	p := s.p
+	if say == nil {
+		say = func(string) {}
+	}
 	model, _ := spec.modelPath()
 	if model == "" {
 		return nil // launch says what's missing
@@ -308,7 +311,8 @@ func (p *InferSSD) stopClearing(id string) {
 	}
 }
 
-// ssdStart is App.Start's: what a Chimera that was killed left of its models' runs is seen to.
+// ssdStart is App.Start's, for the one Chimera that has this data folder: what one that was killed left of its
+// models' runs is seen to.
 func (a *App) ssdStart() {
 	p, ok := a.ssd.(*InferSSD)
 	if !ok {

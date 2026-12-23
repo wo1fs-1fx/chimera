@@ -113,12 +113,11 @@ type EngineSpec struct {
 	// as a pair's server starts (launch), for that start alone.
 	Env     []string `json:"-"`
 	pairEnd func()
+	// SSD: a big model on the InferSSD that's part of Chimera (inferssd_engine.go), never from engines.json.
+	SSD *ssdEngine `json:"-"`
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
 	Ollama *ollamaChatRun `json:"-"`
-
-	// SSD: a big model on the InferSSD that's part of Chimera (inferssd_engine.go), never from engines.json.
-	SSD *ssdEngine `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -2232,14 +2231,14 @@ func portBusy(port int) bool {
 }
 
 func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, status func(string), lent bool) error {
+	if spec.SSD != nil { // the program that's part of Chimera: in its place, with nothing left of its last run
+		if err := spec.SSD.before(ctx, &spec, status); err != nil {
+			return err
+		}
+	}
 	say := func(s string) {
 		if status != nil {
 			status(s)
-		}
-	}
-	if spec.SSD != nil { // the program that's part of Chimera: in its place, with nothing left of its last run
-		if err := spec.SSD.before(ctx, &spec, say); err != nil {
-			return err
 		}
 	}
 	if portBusy(spec.Port) {

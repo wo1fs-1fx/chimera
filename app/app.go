@@ -193,11 +193,11 @@ func (a *App) Start() {
 	go a.tools.loop()
 	if a.holdsFolder {
 		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
+		a.ssdStart()            // and what one that was killed left of a big model's run (inferssd_engine.go)
 	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
-	a.ssdStart()   // what a Chimera that was killed left of a big model's run (inferssd_engine.go)
 	a.apps.Start() // the person's other apps, for the tools a chat starts with (apps.go)
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
