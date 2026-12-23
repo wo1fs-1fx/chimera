@@ -72,6 +72,33 @@ func TestAProgramIsAskedItsVersionOnlyWhenItChanged(t *testing.T) {
 	if programSays(time.Second, filepath.Join(dir, "gone"), "--version") != "" {
 		t.Fatal("a program that isn't there said something")
 	}
+
+	// One that has said something and is silent once or twice was only slow: its answer stands.
+	slow, busy := filepath.Join(dir, "slow"), filepath.Join(dir, "busy")
+	standInProgram(t, slow, n, "test -e '"+busy+"' && exit 3; echo Python 3.9.6")
+	again := func() string { // ten minutes later
+		saidMu.Lock()
+		for k, v := range said {
+			v.at = v.at.Add(-toolSaysFor)
+			said[k] = v
+		}
+		saidMu.Unlock()
+		return programSays(5*time.Second, slow, "--version")
+	}
+	said := []string{again()}
+	if err := os.WriteFile(busy, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		said = append(said, again())
+	}
+	if err := os.Remove(busy); err != nil {
+		t.Fatal(err)
+	}
+	said = append(said, again())
+	if got := strings.Join(said, "|"); got != "Python 3.9.6|Python 3.9.6|Python 3.9.6|||Python 3.9.6" {
+		t.Fatalf("over an hour it said %q", got)
+	}
 }
 
 // standInComfy answers as ComfyUI does, at one address through its restarts.
