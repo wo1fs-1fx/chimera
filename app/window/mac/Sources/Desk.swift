@@ -17,17 +17,24 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
     }
 
     #if CHIMERA_TESTS
-    static let board = NSPasteboard(name: NSPasteboard.Name("local.chimera.tests"))  // never the person's
+    static var board: NSPasteboard { TestBoard.own }  // never the person's
     #else
     static let board = NSPasteboard.general
     #endif
+
+    /// Chimera's program waits 20 seconds for an answer (desk.go's deskTime) and then goes another way: what the person
+    /// says yes to after this comes too late.
+    static var patience: TimeInterval = 18
+
+    /// From the start on, a click on a message brings Chimera's window: it may be one from before Chimera was last quit.
+    func listen() { UNUserNotificationCenter.current().delegate = self }
 
     func take(_ said: Said) {
         let id = said.id ?? 0
         switch said.why ?? "" {
         case "notify": message(id, title: said.name ?? "Chimera", said.text ?? "", sound: said.count == 1)
         case "open": open(id, URL(fileURLWithPath: said.text ?? ""))
-        case "clipboard": did(id, clipboard(into: said.text ?? ""))
+        case "clipboard": clipboard(id, into: said.text ?? "")
         case "apps": did(id, apps())
         case "windows": did(id, ["ok": true, "windows": windows(of: said.name ?? "")])
         case "screen": did(id, ["ok": screen(ask: said.name == "ask")])
@@ -48,12 +55,7 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
     /// Shows one, asking macOS for the right to the first time; with no words it only asks. "off" means the person
     /// switched them off.
     private func message(_ id: Int, title: String, _ text: String, sound: Bool) {
-        #if CHIMERA_TESTS
-        if !text.isEmpty { TestLine.answer(["outside": "message: \(title): \(text)"]) }
-        did(id, ["ok": true])
-        #else
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
+        let center = UNUserNotificationCenter.current(), late = Desk.after(Desk.patience)
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = text
@@ -68,11 +70,17 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
                 }
             }
             if text.isEmpty { return answer([:]) }
+            if late() { return answer(["why": "late"]) }  // it was shown another way by now: not twice
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
                 answer(error.map { ["why": "macOS said: \($0.localizedDescription)"] } ?? [:])
             }
         }
-        #endif
+    }
+
+    /// Says whether so many seconds have gone by since now.
+    private static func after(_ seconds: TimeInterval) -> @Sendable () -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        return { ProcessInfo.processInfo.systemUptime > end }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
@@ -112,23 +120,55 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
     // MARK: The clipboard
 
     /// How password managers and macOS's own Passwords mark what they copy.
-    private static let secret: Set<String> = ["org.nspasteboard.ConcealedType", "com.apple.is-sensitive", "com.agilebits.onepassword"]
+    nonisolated private static let secret: Set<String> = ["org.nspasteboard.ConcealedType", "com.apple.is-sensitive", "com.agilebits.onepassword"]
 
-    /// What's on it, by its kind; words and a picture (as a PNG) go into the file.
-    private func clipboard(into file: String) -> [String: Any] {
-        let board = Desk.board
-        if (board.types ?? []).contains(where: { Desk.secret.contains($0.rawValue) }) { return ["ok": true, "holds": "secret"] }
-        let keep = { (data: Data) in FileManager.default.createFile(atPath: file, contents: data, attributes: [.posixPermissions: 0o600]) }
-        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            return ["ok": true, "holds": "files", "names": urls.prefix(50).map(\.path)]
+    private static let reading = DispatchQueue(label: "chimera.clipboard", qos: .userInitiated)
+
+    /// What's on it, by its kind; words and a picture (as a PNG) go into the file. The window goes on meanwhile: the app it
+    /// was copied from may take its time, macOS may ask the person first, and a big picture takes seconds to turn into a
+    /// PNG. (By the older interface, with a reference of its own: NSPasteboard's one object is WebKit's too, and two threads
+    /// in it end the app.)
+    private func clipboard(_ id: Int, into file: String) {
+        var shut = false
+        if #available(macOS 15.4, *) { shut = Desk.board.accessBehavior == .alwaysDeny }
+        let name = Desk.board.name.rawValue, late = Desk.after(Desk.patience)
+        Desk.reading.async {
+            var what = Desk.read(name, into: file, late)
+            if shut && what["holds"] as? String == "" { what["holds"] = "shut" }
+            DispatchQueue.main.async { [what] in MainActor.assumeIsolated { self.did(id, what) } }
         }
-        if let text = board.string(forType: .string), !text.isEmpty {
-            return keep(Data(text.utf8)) ? ["ok": true, "holds": "text"] : ["why": "it couldn't be kept"]
+    }
+
+    nonisolated private static func read(_ name: String, into file: String, _ late: @escaping () -> Bool) -> [String: Any] {
+        var ref: Pasteboard?, n = 0
+        guard PasteboardCreate(name as CFString, &ref) == noErr, let board = ref else { return ["why": "macOS didn't show it"] }
+        PasteboardSynchronize(board)
+        PasteboardGetItemCount(board, &n)
+        let items: [(id: PasteboardItemID, kinds: Set<String>)] = (0..<n).compactMap { i in
+            var id: PasteboardItemID?, kinds: CFArray?
+            guard PasteboardGetItemIdentifier(board, i + 1, &id) == noErr, let id, PasteboardCopyItemFlavors(board, id, &kinds) == noErr else { return nil }
+            return (id, Set(kinds as? [String] ?? []))
         }
-        if let t = NSImage(pasteboard: board)?.tiffRepresentation, let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
-            return keep(png) ? ["ok": true, "holds": "picture"] : ["why": "it couldn't be kept"]
+        if items.contains(where: { !$0.kinds.isDisjoint(with: secret) }) { return ["ok": true, "holds": "secret"] }
+        // Everything of a kind that the items have; macOS turns what it can into it (a TIFF into a PNG, say).
+        let all = { (kind: String) -> [Data] in
+            items.compactMap { one in
+                var data: CFData?
+                guard one.kinds.contains(kind), PasteboardCopyItemFlavorData(board, one.id, kind as CFString, &data) == noErr, let data, CFDataGetLength(data) > 0 else { return nil }
+                return data as Data
+            }
         }
-        if #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny { return ["ok": true, "holds": "shut"] }
+        let keep = { (data: Data, holds: String) -> [String: Any] in
+            if late() { return ["why": "late"] }  // nobody would take the file away again
+            return FileManager.default.createFile(atPath: file, contents: data, attributes: [.posixPermissions: 0o600]) ? ["ok": true, "holds": holds] : ["why": "it couldn't be kept"]
+        }
+        let files = all("public.file-url").compactMap { NSURL(dataRepresentation: $0, relativeTo: nil).filePathURL?.path }
+        if !files.isEmpty { return ["ok": true, "holds": "files", "names": Array(files.prefix(50))] }
+        var words = all("public.utf8-plain-text").map { String(decoding: $0, as: UTF8.self) }
+        if words.isEmpty { words = all("public.utf16-external-plain-text").compactMap { String(data: $0, encoding: .utf16) } }
+        let text = words.joined(separator: "\n")
+        if !text.isEmpty { return keep(Data(text.utf8), "text") }
+        if let png = all("public.png").first { return keep(png, "picture") }
         return ["ok": true, "holds": ""]
     }
 

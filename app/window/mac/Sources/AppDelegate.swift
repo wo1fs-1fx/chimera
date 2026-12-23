@@ -6,7 +6,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, ProgramDelegate {
     private let program = Program()
     private lazy var main = MainWindow()
-    private lazy var desk = Desk(tell: { [weak self] in self?.program.tell($0) }, show: { [weak self] in self?.main.present() })
+    private lazy var desk = Desk(tell: { [weak self] in self?.program.tell($0) }, show: { [weak self] in self?.comeBack() })
     private var awake: NSObjectProtocol?
     private var signals: [DispatchSourceSignal] = []
 
@@ -55,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             source.resume()
             signals.append(source)
         }
+        #if CHIMERA_TESTS
+        TestMessages.quiet()
+        #endif
+        desk.listen()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -70,7 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if quitting { return false }
+        comeBack()
+        return false
+    }
+
+    /// A click in the Dock, or on a message of Chimera's.
+    private func comeBack() {
+        if quitting { return }
         // A question of the app's own ("Chimera couldn't start") comes forward by itself, not an empty window with it.
         if let question = NSApp.modalWindow {
             MainWindow.comeForward()
@@ -78,7 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else {
             main.present()
         }
-        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -190,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if Downloads.busy { lost = "a download that isn't done" }
             let front = NSApp.isActive && NSApp.keyWindow != nil
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.window?.styleMask.contains(.fullScreen) ?? false, "idle": idle]
+            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.fills, "idle": idle]
             let json = (try? JSONSerialization.data(withJSONObject: says)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             self.program.tell("updating " + json)
         }

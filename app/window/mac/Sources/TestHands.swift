@@ -1,5 +1,6 @@
 #if CHIMERA_TESTS
 import AppKit
+@preconcurrency import UserNotifications
 @preconcurrency import WebKit
 
 /// The test line's own mouse and keyboard (TestLine.swift): events made here go to Chimera's page alone, never
@@ -161,6 +162,41 @@ enum TestBoard {
             }
             class_replaceMethod(c, byName, imp_implementationWithBlock(ours), method_getTypeEncoding(m))
         }
+    }
+}
+
+/// macOS's messages in a test: nobody is asked whether Chimera may show any, and none is shown. What would be is said.
+@MainActor
+enum TestMessages {
+    nonisolated(unsafe) static var takes = 0.0  // how long the person takes to answer macOS's question
+    nonisolated(unsafe) static var yes = true
+    private static let center = Center()
+
+    private final class Center: NSObject {
+        @objc weak var delegate: NSObject?
+        @objc(requestAuthorizationWithOptions:completionHandler:) func ask(_ options: UInt, then: @escaping @Sendable (Bool, NSError?) -> Void) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + takes) { then(yes, nil) }
+        }
+        @objc(getNotificationSettingsWithCompletionHandler:) func settings(then: (NSObject) -> Void) { then(Off()) }
+        @objc(addNotificationRequest:withCompletionHandler:) func add(_ r: UNNotificationRequest, then: (@Sendable (NSError?) -> Void)?) {
+            let words = "message: \(r.content.title): \(r.content.body)"
+            DispatchQueue.main.async { MainActor.assumeIsolated { TestLine.answer(["outside": words]) } }
+            then?(nil)
+        }
+    }
+    private final class Off: NSObject { @objc var authorizationStatus = UNAuthorizationStatus.denied.rawValue }
+
+    static func quiet() {
+        let mine: @convention(block) (AnyObject) -> AnyObject = { _ in MainActor.assumeIsolated { center } }
+        if let m = class_getClassMethod(UNUserNotificationCenter.self, #selector(UNUserNotificationCenter.current)) { method_setImplementation(m, imp_implementationWithBlock(mine)) }
+    }
+
+    /// A click on one of Chimera's, whenever it was shown: false when nobody listens for it.
+    static func click() -> Bool {
+        let clicked = #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)), over: @convention(block) () -> Void = {}
+        guard let to = center.delegate, let m = to.method(for: clicked) else { return false }
+        unsafeBitCast(m, to: (@convention(c) (NSObject, Selector, NSObject, NSObject, AnyObject) -> Void).self)(to, clicked, center, NSObject(), over as AnyObject)
+        return true
     }
 }
 

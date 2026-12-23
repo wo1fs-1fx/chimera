@@ -214,9 +214,16 @@ enum TestLine {
         case "logout":
             TestHands.logOut()
             answer(["ok": true])
-        case "patience":  // how long the program gets to stop
-            AppDelegate.patience = Double(rest) ?? 60
+        case "patience":  // how long the program gets to stop, and how long it waits for what the computer tool asks for
+            let n = rest.split(separator: " ").compactMap { Double($0) }
+            (AppDelegate.patience, Desk.patience) = (n.first ?? 60, n.count > 1 ? n[1] : Desk.patience)
             answer(["ok": true])
+        case "messages":  // the person says yes or no to macOS's question about them, after so many seconds
+            let (word, secs) = cut(rest)
+            (TestMessages.yes, TestMessages.takes) = (word == "yes", Double(secs) ?? 0)
+            answer(["ok": true])
+        case "message":  // a click on one that was shown
+            answer(["heard": TestMessages.click()])
         default:
             answer(["error": "no such word: \(word)"])
         }

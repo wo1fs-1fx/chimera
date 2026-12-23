@@ -293,8 +293,14 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     // MARK: The window
 
+    private var fillsLater = false  // it filled the screen before an update, and does again once the person comes to it
+
+    /// Whether it fills the screen, or is about to.
+    var fills: Bool { fillsLater || window?.styleMask.contains(.fullScreen) == true }
+
     /// Shows the window. After an update it comes back as it was: behind what the person is busy with, or
-    /// filling the screen. While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
+    /// filling the screen (from behind it would take the screen from them, so that waits until they come to it).
+    /// While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
     func present(behind: Bool = false, full: Bool = false) {
         guard let window else { return }
         waitForPage()
@@ -305,8 +311,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             MainWindow.comeForward()
             window.makeKeyAndOrderFront(nil)
         }
-        if full && !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        if full && !window.styleMask.contains(.fullScreen) {
+            if behind { fillsLater = true } else { window.toggleFullScreen(nil) }
+        }
         isShown(true)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard fillsLater else { return }
+        fillsLater = false
+        if !fills { window?.toggleFullScreen(nil) }
     }
 
     /// What plays in the page stops while the window is put away, as it does when a browser's is closed, and goes on
@@ -347,6 +361,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     /// behind. A part of a page that fills the screen (a game) goes back into it.
     func putAway(then: @escaping () -> Void = {}) {
         page.closeAllMediaPresentations(completionHandler: nil)  // nil: WebKit would keep a closure without holding it, and call it when it's gone
+        fillsLater = false
         guard let window else { return then() }
         guard window.styleMask.contains(.fullScreen) else {
             window.orderOut(nil)
