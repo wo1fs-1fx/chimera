@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -450,5 +452,43 @@ func TestDocumentsAreLookedAtBeforeOtherProgramsGetThem(t *testing.T) {
 		if err := fitForPrograms(context.Background(), filepath.Join(dir, "own."+kind)); err != nil {
 			t.Errorf("a .%s of textutil's: %v", kind, err)
 		}
+	}
+}
+
+// Docs has the Mac's converter read some kinds of files: those are looked at first too, and what one names on the web
+// isn't asked for.
+func TestDocsLooksAtAFileBeforeTheMacsConverterGetsIt(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	asked := make(chan string, 9)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.Path
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	page := filepath.Join(dir, "terms.doc") // a web page by another name, as programs export them
+	if err := os.WriteFile(page, []byte(`<html><head><link rel="stylesheet" href="`+srv.URL+`/look.css"></head><body><p>The rent is 900.</p><img src="`+srv.URL+`/seen.png"></body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := readDocFile(context.Background(), page, dir)
+	if err != nil || len(pages) != 1 || !strings.Contains(pages[0].Text, "The rent is 900.") {
+		t.Errorf("%v, %v", pages, err)
+	}
+	if len(asked) > 0 {
+		t.Errorf("it asked the web for %s", <-asked)
+	}
+	locked := openFileOf(t, "text", "", `<office:text><text:p>Terms</text:p></office:text>`)
+	for i := range len(locked) - 4 {
+		if string(locked[i:i+4]) == "PK\x01\x02" {
+			locked[i+8] |= 1
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "terms.odt"), locked, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDocFile(context.Background(), filepath.Join(dir, "terms.odt"), dir); err == nil || err.Error() != "it's locked with a password" {
+		t.Errorf("a locked one: %v", err)
 	}
 }

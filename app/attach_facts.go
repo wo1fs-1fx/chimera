@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -837,49 +838,15 @@ func officeFacts(ext string) fileFacts {
 	return x
 }
 
-var (
-	docxParaRe = regexp.MustCompile(`</w:p>`)
-	docxTextRe = regexp.MustCompile(`(?s)<w:t(?:\s[^>]*)?>(.*?)</w:t>`)
-	docxTagRe  = regexp.MustCompile(`<[^>]+>`)
-)
-
-// docxWords is a Word file's text, a paragraph a line.
+// docxWords is a Word file's text as read_file gives it, a paragraph a line ("" for one that can't be read).
 func docxWords(full string) string {
-	r, err := openZipFile(full)
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), docReadTime)
+	defer cancel()
+	t, err := readDocument(ctx, full, readHead(full, 4096), false)
+	if err != nil || len(t.lines) == 0 {
 		return ""
 	}
-	defer r.Close()
-	for _, f := range r.File {
-		if f.Name != "word/document.xml" || f.UncompressedSize64 > 64<<20 {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return ""
-		}
-		b, err := io.ReadAll(io.LimitReader(rc, 64<<20))
-		rc.Close()
-		if err != nil {
-			return ""
-		}
-		var out strings.Builder
-		for _, para := range docxParaRe.Split(string(b), -1) {
-			var line strings.Builder
-			for _, m := range docxTextRe.FindAllStringSubmatch(para, -1) {
-				line.WriteString(m[1])
-			}
-			if t := strings.TrimSpace(xmlUnescape(docxTagRe.ReplaceAllString(line.String(), ""))); t != "" {
-				out.WriteString(t + "\n")
-			}
-		}
-		return out.String()
-	}
-	return ""
-}
-
-func xmlUnescape(s string) string {
-	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&").Replace(s)
+	return strings.Join(t.lines, "\n") + "\n"
 }
 
 // ---------- 3D models ----------

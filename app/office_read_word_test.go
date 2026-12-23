@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image/color"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -212,5 +215,32 @@ func TestWhatIsLeftOutOfAWordFileIsTold(t *testing.T) {
 	b.put(chatHome+"/logo.docx", string(wordWith(t, strings.Repeat(pic("p0"), 300), "", "", rels, map[string]string{"word/media/p0.png": png})))
 	if res, _, _, _ := b.call("convert_file", `{"path": "logo.docx", "save_as": "logo.html"}`); strings.Contains(res, "more aren't") || strings.Count(b.read(chatHome+"/logo.html"), "<img ") != 300 {
 		t.Errorf("a logo 300 times: %s", res)
+	}
+}
+
+// A Word file attached to a message, or in a collection of Docs, reads as read_file gives it.
+func TestAttachedAndIndexedWordFilesReadTheSame(t *testing.T) {
+	cell := func(words string) string { return `<w:tc><w:p>` + wordRun(words, "") + `</w:p></w:tc>` }
+	body := wordPoint("1", "0", "Heading1", "Ending the lease") + wordPoint("1", "1", "", "Two months before.") +
+		`<w:p>` + wordRun("5 × 10", "") + wordRun("6", `<w:vertAlign w:val="superscript"/>`) + wordRun(" cells", "") + `</w:p>` +
+		`<w:tbl><w:tr>` + cell("Rent") + cell("900") + `</w:tr></w:tbl>`
+	dir := t.TempDir()
+	full := filepath.Join(dir, "lease.docx")
+	if err := os.WriteFile(full, wordWith(t, body, listLevels("8", [3]string{"decimal", "%1"}, [3]string{"decimal", "%1.%2"})+listOfKind("1", "8", ""), "", "", nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "# 1 Ending the lease\n1.1 Two months before.\n5 × 10⁶ cells\n| Rent | 900 |\n"
+	if x := readFacts(full, "lease.docx", 1000, func(string) bool { return false }); x.Words != want {
+		t.Errorf("attached:\n%s", x.Words)
+	}
+	pages, err := readDocFile(context.Background(), full, dir)
+	if err != nil || len(pages) != 1 || pages[0].Text != want {
+		t.Errorf("in Docs: %v\n%v", err, pages)
+	}
+	if err := os.WriteFile(full, zipOf(t, map[string]string{"word/document.xml": "<w:docu"}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if x := readFacts(full, "lease.docx", 1000, func(string) bool { return false }); x.Words != "" || !strings.Contains(x.Warn, "couldn't be read") {
+		t.Errorf("a broken one: %q, %q", x.Words, x.Warn)
 	}
 }
