@@ -249,8 +249,16 @@ func TestAComfyUIThatIsntRightIsPutRight(t *testing.T) {
 		t.Errorf("what Python compiled counted as a change: %+v", v)
 	}
 	// Chimera was ended in the middle of putting the code there.
-	os.WriteFile(comfyMark(dir), []byte("unfinished\n"), 0o644)
-	os.Remove(filepath.Join(code, "comfy", "model.py"))
+	if err := comfyStartOver(dir); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(code, "main.py"), []byte("# half of it\n"), 0o644)
+	if _, err := r.app.tools.refreshPlugin(filepath.Join(r.app.dataDir, "plugins", "trellis-3d")); err != nil { // as Chimera's next start does
+		t.Fatal(err)
+	}
+	if v := r.view("trellis"); comfyDir() != "" || v.State != "missing" || !strings.HasPrefix(v.Needs, "ComfyUI") {
+		t.Errorf("one that was cut off counts as there: %+v", v)
+	}
 	if v := r.installed(t, "trellis"); v.State != "ready" || !fileExists(filepath.Join(code, "comfy", "model.py")) {
 		t.Errorf("one that was cut off: %+v", v)
 	}
@@ -264,7 +272,8 @@ func TestTheirModelFilesAreShared(t *testing.T) {
 	theirs := filepath.Join(r.home, ".local", "share", "comfyui", "models")
 	ms := comfyModels["trellis"]
 	body := func(m comfyModel) []byte { return r.host.files[m.Repo+"/"+m.Rev+"/"+m.Path] }
-	// Four of the five: one linked in from elsewhere, one in the folder's old name, one that only has the size.
+	// All five: one linked in from elsewhere, one in the folder's old name, one that only has the size, and one in the
+	// Documents folder, which isn't looked in before Install is clicked (macOS may ask the person about it).
 	put := func(at string, b []byte) {
 		os.MkdirAll(filepath.Dir(at), 0o755)
 		if err := os.WriteFile(at, b, 0o644); err != nil {
@@ -279,6 +288,7 @@ func TestTheirModelFilesAreShared(t *testing.T) {
 	put(ms[2].at(theirs), body(ms[2]))
 	wrong := bytes.Repeat([]byte("x"), int(ms[3].Size))
 	put(ms[3].at(theirs), wrong)
+	put(ms[4].at(filepath.Join(r.home, "Documents", "ComfyUI", "models")), body(ms[4]))
 	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
 	os.Chtimes(ms[2].at(theirs), stamp, stamp)
 
@@ -295,9 +305,9 @@ func TestTheirModelFilesAreShared(t *testing.T) {
 			t.Errorf("%s is wrong", m.name())
 		}
 	}
-	// the archive of the code, and the two models: the one theirs lacks, and the one that wasn't the same
-	if n := r.host.gets.Load(); n != 3 {
-		t.Errorf("%d downloads, want 3", n)
+	// the archive of the code, and the model that wasn't the same
+	if n := r.host.gets.Load(); n != 2 {
+		t.Errorf("%d downloads, want 2", n)
 	}
 	if st, err := os.Lstat(ms[1].at(mine)); err != nil || !st.Mode().IsRegular() {
 		t.Errorf("a link of theirs was linked to: %v", err)
@@ -346,6 +356,7 @@ func TestTheirModelFilesAreShared(t *testing.T) {
 	r.host.slow = nil
 	r.host.mu.Unlock()
 	close(slow)
+	put(ms[2].at(theirs), body(ms[2])) // theirs has it by now: the download is still gone on with, not started over
 	ranges := r.host.ranges.Load()
 	if v := r.installed(t, "trellis"); v.State != "ready" || r.host.ranges.Load() != ranges+1 {
 		t.Errorf("gone on with: %+v, %d Range requests", v, r.host.ranges.Load()-ranges)

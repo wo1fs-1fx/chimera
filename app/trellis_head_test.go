@@ -168,8 +168,10 @@ func TestTheTrellisHeadBringsItsColoursToThePictures(t *testing.T) {
 		}
 	}
 	for side, got := range map[string]out{"from the front": r.Drifted, "from behind": r.Behind} {
-		if g := got.Colours["grey"]; math.Abs(g[0]-g[1]) > 6 || math.Abs(g[1]-g[2]) > 6 {
-			t.Errorf("the grey, pictured %s, got a tint: %v", side, g)
+		for _, grey := range []string{"grey", "iron"} { // from the front the iron can't be seen: the teal it's like must not tint it
+			if g := got.Colours[grey]; math.Abs(g[0]-g[1]) > 6 || math.Abs(g[1]-g[2]) > 6 {
+				t.Errorf("the %s, pictured %s, got a tint: %v", grey, side, g)
+			}
 		}
 	}
 	same := func(what string, got out, want colours) {

@@ -144,9 +144,29 @@ func comfyLockSum() string {
 
 func comfyCode(dir string) string { return filepath.Join(dir, "ComfyUI") }
 
-// comfyMark is the file that says ComfyUI's code is one Chimera put there, and which version ("unfinished" while it's
-// being put there).
+const comfyUnfinished = "unfinished"
+
+// comfyMark is the file that says ComfyUI's code is one Chimera put there, and which version (comfyUnfinished while
+// it's being put there).
 func comfyMark(dir string) string { return filepath.Join(comfyCode(dir), ".chimera-code") }
+
+// comfyStartOver makes room for ComfyUI's code. Nothing of another version stays: what's there is Chimera's own copy, by
+// its mark. The new mark comes first, so a copy cut off half way is known as Chimera's, and as unfinished.
+func comfyStartOver(dir string) error {
+	if err := os.RemoveAll(comfyCode(dir)); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(comfyCode(dir), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(comfyMark(dir), []byte(comfyUnfinished+"\n"), 0o644)
+}
+
+// comfyCutOff says whether Chimera ended as it was putting ComfyUI's code there: what's there isn't all of it.
+func comfyCutOff(dir string) bool {
+	b, _ := os.ReadFile(comfyMark(dir))
+	return strings.TrimSpace(string(b)) == comfyUnfinished
+}
 
 // comfyCodeThere says whether ComfyUI's code is there, at the commit this Chimera pins.
 func comfyCodeThere(dir string) bool {
@@ -331,14 +351,7 @@ func (t *AssetTools) installComfyItself(ctx context.Context, p assetToolPaths, r
 			if treeSum(dir, nil) != comfyTree {
 				return errors.New("what came isn't the version it should be, so it was thrown away (install again to fetch it again)")
 			}
-			// Nothing of another version stays: what's there is Chimera's own copy, by its mark.
-			if err := os.RemoveAll(code); err != nil {
-				return err
-			}
-			if err := os.MkdirAll(code, 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(comfyMark(p.comfy), []byte("unfinished\n"), 0o644)
+			return comfyStartOver(p.comfy)
 		}); err != nil {
 			return false, fmt.Errorf("ComfyUI: %w", err)
 		}

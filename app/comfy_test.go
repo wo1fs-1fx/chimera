@@ -497,6 +497,41 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 		t.Error("it kept a graphics card another model needs")
 	}
 
+	// An engine that starts takes what memory there is, so it goes first there. (This one's server ends at once.)
+	setSys(SysInfo{OS: "darwin", RAMGB: 96, GPUs: []GPUInfo{{Name: "Apple M3 Ultra"}}})
+	b, _ := json.Marshal([]EngineSpec{{ID: "fake", Name: "Fake Flash", Port: freePort(t), Context: 32768, MaxTokens: 8192, Command: []string{"/usr/bin/false"}, StartSeconds: 5}})
+	os.WriteFile(filepath.Join(r.a.dataDir, "engines.json"), b, 0o644)
+	fresh()
+	said = ""
+	if err := r.a.engines.Start(ctx, "fake", func(s string) { said += s }); err == nil || up() || !strings.Contains(said, "Stopping ComfyUI, which is idle") {
+		t.Errorf("an engine started beside it (%v, said %q)", err, said)
+	}
+	// And a chat's model in Ollama that has to be loaded, where there isn't room for both.
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch q.URL.Path {
+		case "/api/version":
+			w.Write([]byte(`{"version": "0.40.21"}`))
+		case "/api/tags":
+			w.Write([]byte(`{"models": [{"name": "big:32b", "model": "big:32b", "size": 20000000000, "details": {"parameter_size": "32B", "quantization_level": "Q4_K_M"}}]}`))
+		case "/api/show":
+			w.Write([]byte(`{"capabilities": ["completion"], "model_info": {"general.architecture": "llama", "llama.context_length": 8192}}`))
+		case "/api/chat":
+			fmt.Fprintf(w, `{"message": {"role": "assistant", "content": "up: %v"}, "done": true, "done_reason": "stop"}`+"\n", up())
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	defer ollama.Close()
+	r.a.ollama = NewOllamaMonitor(r.a, ollama.URL)
+	r.a.ollama.check()
+	freeMemoryNow = func() (int64, bool) { return 10 << 30, true }
+	fresh()
+	words := ""
+	if res := r.a.runLocalPrompt(ctx, submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}}, "", func(ev genEvent) { words += ev.Content }); res.Type != "done" || words != "up: false" {
+		t.Errorf("as a chat's model was loaded it was still up: %+v, %q", res, words)
+	}
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+
 	// In the middle of a job nothing ends it.
 	at := make(chan bool, 1)
 	done := make(chan pluginRunResult, 1)
