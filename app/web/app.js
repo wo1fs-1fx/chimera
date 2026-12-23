@@ -187,7 +187,7 @@ function renderView() {
 function builtWhen(iso, long) {
   const d = new Date(iso);
   if (isNaN(d)) return "";
-  return d.toLocaleString(undefined, long ? { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(undefined, long ? { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(" at ", ", "); // (WebKit's "Dec 22 at 08:34 PM")
 }
 
 function renderBar() {
@@ -2525,7 +2525,7 @@ function mdList(lines) {
   return html;
 }
 function mdTable(rows, sep) {
-  const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+  const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").replace(/\\\|/g, "\0").split("|").map((c) => c.trim().replaceAll("\0", "|")); // (no lookbehind: WebKit before 16.4 won't load a script with one)
   const align = cells(sep).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : ""));
   const al = (k) => (align[k] ? ` style="text-align:${align[k]}"` : "");
   const head = cells(rows[0]);
@@ -7187,6 +7187,7 @@ function renderContext(e, preview) {
     setProp(range, "max", String(steps.length - 1));
     setProp(range, "value", String(Math.max(0, steps.indexOf(sliderAt(e)))));
     range._steps = steps; range._for = e.id;
+    if (window.rangeFill) rangeFill(range); // (webkit.js)
   }
   setText($("#ctx-val"), ctxWordK(preview || sliderAt(e)));
   // For an engine that grows, the slider is how far a chat's window grows before it's compacted.
@@ -7504,7 +7505,7 @@ function renderEngines() {
 const drv = { view: null, picked: new Map(), timer: 0, loading: false, job: "" };
 const fmtDisk = (n) => { n = Number(n || 0); return n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e9 ? `${Math.round(n / 1e9)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} bytes`; };
 const fmtRate = (bps) => `${(Number(bps || 0) / 1e9).toFixed(1)} GB/s`;
-const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(" at ", ", "); } catch { return ""; } };
 
 async function loadDrives(fresh) {
   if (drv.loading) return;
