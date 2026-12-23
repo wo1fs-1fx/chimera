@@ -455,7 +455,9 @@ func (u *Updater) putFile(ctx context.Context, p *updatePackage, n updateNeed) e
 		return err
 	}
 	req.Body = io.NopCloser(&tickReader{r: io.LimitReader(f, fi.Size()-n.Have), tick: func(int) { idle.Reset(updateStall) }})
-	req.ContentLength = fi.Size() - n.Have
+	if req.ContentLength = fi.Size() - n.Have; req.ContentLength == 0 { // the host has it all, and ended before it was looked over
+		req.Body = http.NoBody // (else it goes as a body whose length isn't known)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err

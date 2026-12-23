@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -132,6 +133,79 @@ func TestAnUpdatePutHereIsOfferedInTheNextNetworkToo(t *testing.T) {
 		if n := o.seen.count("POST /v1/update/offer"); n != 1 {
 			t.Errorf("offered %d times in network %d", n, i+1)
 		}
+	}
+}
+
+// An update that came from a network's host is that one's to give on. Put here by hand, it's this computer's too.
+func TestAnUpdateThatCameFromAHostAndIsThenPutHere(t *testing.T) {
+	r := newUpdateRig(t)
+	next := r.another(t)
+	fx2 := r.app(t, stampA)
+	defer fx2.underWay("something")()
+	r.join(t, fx2, "FX2")
+	prog := r.put(t, r.host, stampB)
+	r.host.updates.Send([]string{fx2.config().DeviceID}, false)
+	r.beat(fx2)
+	eventually(t, "it has the update", func() bool { return r.status(fx2).State == updWaiting })
+	next.join(t, fx2, "FX2")
+	next.beat(fx2)
+	if n := next.seen.count("POST /v1/update/offer"); n != 0 || fx2.updates.store.madeAt(stampB).from == "" {
+		t.Errorf("what came from a host was offered (%d times)", n)
+	}
+	store := fx2.updates.store
+	had := store.madeAt(stampB)
+	in, err := store.begin(had.raw, had.sig, nil, "a host", "getting") // it comes from there once more
+	if err == nil {
+		err = in.take(in.files[0], bytes.NewReader(prog))
+	}
+	if err == nil {
+		err = in.keep()
+	}
+	if err != nil || store.madeAt(stampB).from == "" {
+		t.Errorf("it isn't from a host any more: %v", err)
+	}
+	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
+	if _, err := store.add(from, "1.3.0", stampA); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the next network's host to have it", func() bool { next.beat(fx2); return next.host.updates.store.madeAt(stampB) != nil })
+}
+
+// The host's Chimera ended just as the last file of an update had come.
+func TestTheHostGoesOnWithAnUpdateThatWasAllThere(t *testing.T) {
+	for name, c := range map[string]struct {
+		end    string // of the file's name
+		spoilt bool
+		puts   int
+	}{
+		"not looked over yet": {".part", false, 1},
+		"not kept yet":        {"", false, 0},
+		"and it's spoilt":     {".part", true, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUpdateRig(t)
+			fx2 := r.app(t, stampA)
+			prog := r.put(t, fx2, stampB)
+			p, sum := fx2.updates.store.madeAt(stampB), sumOf(prog)
+			in, err := r.host.updates.store.begin(p.raw, p.sig, nil, "FX2", "offered")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.spoilt {
+				prog[len(prog)-2] = '!'
+			}
+			if err := os.WriteFile(in.blob(sum)+c.end, prog, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.join(t, fx2, "FX2")
+			eventually(t, "the host to have it", func() bool { return r.host.updates.store.madeAt(stampB) != nil })
+			if got := r.host.updates.store.madeAt(stampB); !got.whole() || got.from != "FX2" || fileSum(got.blob(sum)) != sum {
+				t.Errorf("what it has: %+v", got)
+			}
+			if n := r.seen.count("PUT /v1/update/files/"); n != c.puts {
+				t.Errorf("sent %d times, want %d", n, c.puts)
+			}
+		})
 	}
 }
 
