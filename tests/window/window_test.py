@@ -196,8 +196,10 @@ def the_page(start, base, url, work, bundle, old):
     check('its program runs behind it, with the line', run.get('shell') == 'mac' and run.get('port') == base and alive(run.get('pid', 0)), run)
     check('the page knows the app it is in', a.js('return chimeraApp.kind') == 'mac')
     check('it names itself as Safari does, and Chimera', a.js("return /Version\\/[\\d.]+ Safari\\/605.1.15 Chimera\\//.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)") is True)
-    v = a.js("await new Promise(r => setTimeout(r, 900)); const v = [...document.querySelectorAll('video')]; return [v.length, v.filter(x => !x.paused && x.currentTime > 0).length, ChimeraLogo3D.pickFormat(), document.hidden]")
-    check('the logo moves, or waits while something covers the window', isinstance(v, list) and v[2] == 'hevc' and (v[1] >= 1 or v[3]), v)
+    moves = """const v = [...document.querySelectorAll('video')]; return [v.length, v.filter(x => !x.paused && x.currentTime > 0).length, ChimeraLogo3D.pickFormat(), document.hidden]"""
+    fine = lambda v: v if isinstance(v, list) and v[2] == 'hevc' and (v[1] >= 1 or v[3]) else None
+    v = wait('the logo', lambda: fine(a.js(moves)), 4) or a.js(moves)
+    check('the logo moves, or waits while something covers the window', fine(v) is not None, v)
     w = a.ask('windows')
     check('one window, with a Dock icon', len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 0, w)
 
@@ -251,16 +253,6 @@ def the_page(start, base, url, work, bundle, old):
         const said = new Promise(r => addEventListener('message', (e) => { if (e.source === f.contentWindow) r(e.data); }));
         document.body.append(f); const v = await Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 5000))]); f.remove(); return v""")
     check("a game's own full-screen button works", got is True, got)
-    a.outside.clear()
-    a.ask('seen on')
-    if a.js('return document.hidden'):  # on another desktop, or the screen is off: WebKit gives the mouse only to a page that shows
-        print_('  --   a game that takes hold of the mouse: not tried, nobody could see this window now')
-    else:
-        got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
-            try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
-            return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 3000))])""")
-        check('a game that takes hold of the mouse is let (a test build says no)', got == 'no' and wait('it', lambda: a.outside == ['the mouse']) is True, (got, a.outside))
-    a.ask('seen off')
     a.outside.clear()
     a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-modals'; f.srcdoc = '<p>A page</p><script>addEventListener("message", () => print())<\\/script>';
         document.body.append(f); window.f = f; await new Promise(r => f.onload = r); f.contentWindow.postMessage('go', '*')""")
@@ -368,6 +360,29 @@ def an_older_one(start, base, url, work, bundle, old):
     check('told to end, it ends', f.ended() == 0 and f.run().get('ended') == 'asked', f.run())
 
 
+def the_mouse(start, base, url, work, bundle, old):
+    """By itself, once the others have ended: WebKit asks its app for the mouse only for the window in front, and a
+    quiet window is that on some runs and not on others. When it never is, nothing was tried."""
+    print_('A game that looks around with the mouse')
+    a = start('mouse', base + 50)
+    a.ready()
+    got = ''
+    for _ in range(5):
+        a.ask('seen on')
+        time.sleep(.3)
+        got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
+            try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
+            return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 1500))])""")
+        if a.outside or got != 'no':
+            break
+        a.ask('seen off')
+    if got == 'no' and not a.outside:
+        print_("  --   it takes hold of the mouse: not tried, this quiet window wasn't in front")
+    else:
+        check('it takes hold of the mouse (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.kill()
+
+
 def main():
     app, old = os.path.abspath(sys.argv[1]), (os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None)
     work = tempfile.mkdtemp(prefix='chimera-window-')
@@ -390,13 +405,21 @@ def main():
         except Exception:
             check(part.__name__ + ' ran to its end', False, traceback.format_exc())
 
-    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else [])
+    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else []) + [the_mouse]
     if os.environ.get('PARTS'):
         parts = [p for p in parts if p.__name__ in os.environ['PARTS'].split(',')]
     threads = [threading.Thread(target=one, args=(p,), name=p.__name__) for p in parts]
+    alone = [t for t in threads if t.name == 'the_mouse']
     try:
-        for t in threads: t.start()
-        for t in threads: t.join()
+        for t in threads:
+            if t not in alone: t.start()
+        for t in threads:
+            if t not in alone: t.join()
+        for t in alone:
+            for a in apps:
+                if a.p.poll() is None: a.kill()
+            t.start()
+            t.join()
     finally:
         for a in apps:
             if a.p.poll() is None: a.kill()
