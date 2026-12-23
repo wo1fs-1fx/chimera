@@ -336,6 +336,22 @@ func TestQuittingStopsHiddenChromes(t *testing.T) {
 	}
 }
 
+// A page that's to be opened just as Chimera quits is told no, and nothing of it crashes the program on its way out.
+func TestAPageOpenedWhileQuittingIsToldNo(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // it's never started
+	chromes.Lock()
+	chromes.closed = true
+	chromes.Unlock()
+	defer func() { chromes.Lock(); chromes.closed = false; chromes.Unlock() }()
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1)) // what's started beside it gets its turn only after it's back
+	for range 400 {
+		if r, why := startPageRig(context.Background(), false); r != nil || !strings.Contains(why, "Chimera is quitting") {
+			t.Fatalf("%v, %q", r, why)
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // what was started beside it has had its turn
+}
+
 // A skill's test that's cut off as Chimera quits isn't kept as how the skill is.
 func TestATestCutOffByQuittingIsntKept(t *testing.T) {
 	s, tested := skillsToTest(t, func(string) string { return "failed" })
