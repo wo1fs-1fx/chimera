@@ -97,6 +97,8 @@ type SessionMessage struct {
 	// WebQueries are the searches made for it (web_chat.go): their results are among DocHits,
 	// collection "web", and their line is in DocsLine.
 	WebQueries []string `json:"web_queries,omitempty"`
+	// WebNone: a small model said it needs nothing from the web, and isn't asked again when it's written again.
+	WebNone bool `json:"web_none,omitempty"`
 	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
