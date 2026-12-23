@@ -62,6 +62,7 @@ type hubDevice struct {
 	online      bool
 	lending     bool
 	draining    bool
+	lendsSoon   bool // it lends again in a moment (heartbeatReq.LendsSoon)
 	slots       int
 	ollamaOK    bool
 	ollamaVer   string
@@ -726,6 +727,9 @@ type heartbeatReq struct {
 	Cable []CableLink `json:"cable,omitempty"`
 	Pairs []PairView  `json:"pairs,omitempty"`
 	Load  *Load       `json:"load,omitempty"` // how hard it's working now (load.go)
+	// It doesn't lend just now, for an update of its Chimera or because it has only started, and does again
+	// by itself: steps wait for it (backSoonLocked).
+	LendsSoon bool `json:"lends_soon,omitempty"`
 
 	updateBeat // how an update of its Chimera goes (update_hub.go)
 }
@@ -745,7 +749,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 		d.lastWork = time.Now()
 	}
 	d.lending = hb.Lending
-	d.draining = hb.Draining
+	d.draining, d.lendsSoon = hb.Draining, hb.LendsSoon
 	d.slots = clampInt(hb.Slots, 1, 8)
 	d.ollamaOK = hb.OllamaOK
 	d.ollamaVer = hb.OllamaVersion
@@ -2234,7 +2238,7 @@ func (h *Hub) monitor() {
 					h.requeueLocked(st, d.Name+" stopped responding", true)
 				}
 			case "queued":
-				if h.possibleLocked(st) {
+				if h.possibleLocked(st) || h.backSoonLocked(st) {
 					st.unrunnable = time.Time{}
 				} else if st.unrunnable.IsZero() {
 					st.unrunnable = now

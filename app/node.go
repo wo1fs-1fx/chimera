@@ -378,6 +378,7 @@ func (n *Node) says(cfg Config) heartbeatReq {
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
 	hb.updateBeat = n.app.updates.beat()
+	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}

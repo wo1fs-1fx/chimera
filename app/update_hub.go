@@ -360,6 +360,22 @@ func (h *Hub) updatesGoing() int {
 	return n
 }
 
+// backSoonLocked says whether a computer that st could run on lends again in a moment (heartbeatReq.LendsSoon):
+// st waits for it then, while it restarts for its update too. Not for one that's gone: once its row would say
+// that it didn't come back, st is like any other that nobody can run.
+func (h *Hub) backSoonLocked(st *hubStep) bool {
+	for _, d := range h.st.Devices {
+		if !d.lendsSoon || time.Since(d.lastSeen) > updateGoneAfter {
+			continue
+		}
+		// (What it lends isn't known again yet when it has only just started.)
+		if _, _, ok := h.fits(d, st); ok || st.Target == d.ID {
+			return true
+		}
+	}
+	return false
+}
+
 // ---------- the files ----------
 
 func (h *Hub) handleUpdateManifest(w http.ResponseWriter, r *http.Request, _ *hubDevice) {

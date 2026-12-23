@@ -208,12 +208,12 @@ func TestLendingSwitchedOffByHandStaysOffAfterAnUpdate(t *testing.T) {
 			r.press(t)
 			r.waits(t, "it's working for FX3")
 			eventually(t, "it finishes up", func() bool { _, stopping := n.Lending(); return stopping })
-			if !r.a.workNow().Lending {
+			if !r.a.workNow().Lending || !n.says(r.a.config()).LendsSoon {
 				t.Error("nobody has switched it off yet")
 			}
 			n.byHand()
 			n.Disconnect(how)
-			if r.a.workNow().Lending {
+			if r.a.workNow().Lending || n.says(r.a.config()).LendsSoon {
 				t.Error("its person switched it off, and others hear that it lends again")
 			}
 			done()
@@ -280,14 +280,14 @@ func TestStartingToLendWaitsForAnUpdate(t *testing.T) {
 	over := make(chan bool)
 	go func() { r.a.lendAtStart(true); close(over) }()
 	time.Sleep(200 * time.Millisecond)
-	if lends() || !r.a.workNow().Lending {
+	if lends() || !r.a.workNow().Lending || !r.a.node.says(r.a.config()).LendsSoon {
 		t.Error("it doesn't wait, or has forgotten that it's to lend")
 	}
 	away(true)
 	r.u.takeUp()
 	time.Sleep(200 * time.Millisecond)
-	if lends() {
-		t.Error("it lends before its Ollama has ever been there")
+	if lends() || !r.a.node.says(r.a.config()).LendsSoon {
+		t.Error("it lends before its Ollama has ever been there, or nobody hears that it's about to")
 	}
 	away(false)
 	select {
@@ -355,3 +355,93 @@ func TestLendingSwitchedOnAgainAsTheLastStepEnds(t *testing.T) {
 type logHook func(line string)
 
 func (h logHook) Write(b []byte) (int, error) { h(string(b)); return len(b), nil }
+
+// ---------- the steps that wait for it ----------
+
+// A chat that waits its turn on FX2 isn't given up because FX2 updates: it waits until FX2 lends again, over its
+// restart too. Not for one that doesn't come back, or whose person has stopped lending.
+func TestAStepWaitsForAComputerThatUpdates(t *testing.T) {
+	r := newWaitRig(t)
+	r.join(t, r.a, "FX2")
+	lends := r.lends(t, r.a)
+	n, done := r.a.node, works(r.a) // it writes a longer answer
+	n.heartbeat()
+	r.hub.mu.Lock()
+	r.hub.stop = make(chan struct{})
+	r.hub.mu.Unlock()
+	over := make(chan bool)
+	go func() { r.hub.monitor(); close(over) }()
+	defer func() { close(r.hub.stop); <-over }()
+	host, err := r.host.node.client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(target string) *hubStep {
+		t.Helper()
+		id, err := host.Submit(t.Context(), submitReq{Model: "qwen3:14b", Target: target, Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.steps[id]
+	}
+	fx2 := r.a.config().DeviceID
+	waits := func(st *hubStep, seen time.Duration) bool { // half a minute later, with FX2's last word so long ago
+		t.Helper()
+		r.hub.mu.Lock()
+		st.unrunnable = time.Now().Add(-31 * time.Second)
+		r.hub.st.Devices[fx2].lastSeen = time.Now().Add(-seen)
+		r.hub.mu.Unlock()
+		status := ""
+		eventually(t, "the hub's next look", func() bool {
+			r.hub.mu.Lock()
+			defer r.hub.mu.Unlock()
+			status = st.Status
+			return st.unrunnable.IsZero() || isTerminal(status)
+		})
+		return status == "queued"
+	}
+	named, any := ask(fx2), ask("")
+	r.press(t)
+	eventually(t, "it finishes up", func() bool { _, stopping := n.Lending(); return stopping })
+	n.heartbeat()
+	if !waits(named, 0) || !waits(any, 0) {
+		t.Error("they're given up while it finishes the step it's at")
+	}
+	if !waits(named, 2*offlineAfter) || !waits(any, 2*offlineAfter) {
+		t.Error("they're given up while it restarts")
+	}
+	// It's back (the update was called off, here), and takes them.
+	n.heartbeat()
+	r.u.callOff()
+	eventually(t, "it lends again", lends)
+	n.heartbeat()
+	done()
+	eventually(t, "it's at the first of them", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return named.Status == "running" || any.Status == "running"
+	})
+
+	// Its person stops lending by hand: it doesn't come back by itself.
+	last := ask(fx2)
+	n.byHand()
+	n.Disconnect("finish")
+	n.heartbeat()
+	if waits(last, 0) {
+		t.Error("it waits for a computer whose person has stopped lending")
+	}
+	// And one that has gone for good, in the middle of its update.
+	n.Disconnect("now")
+	eventually(t, "not a word comes from it any more", func() bool { n.mu.Lock(); defer n.mu.Unlock(); return len(n.running) == 0 })
+	r.hub.mu.Lock()
+	r.hub.st.Devices[fx2].lendsSoon = true
+	last = &hubStep{ID: "s9", Status: "queued", Model: "qwen3:14b", Target: fx2, Created: time.Now(), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+	r.hub.steps["s9"], r.hub.queue = last, append(r.hub.queue, last)
+	r.hub.st.Devices[fx2].models = nil // (it had only just started, and hadn't said what it lends)
+	r.hub.mu.Unlock()
+	if !waits(last, updateGoneAfter-time.Minute) || waits(last, updateGoneAfter+time.Second) {
+		t.Error("it's waited for too short, or for ever")
+	}
+}
