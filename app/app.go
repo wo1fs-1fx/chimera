@@ -198,6 +198,7 @@ func (a *App) Start() {
 	if a.holdsFolder {
 		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
 		a.ssdStart()            // and what one that was killed left of a big model's run (inferssd_engine.go)
+		a.comfy.clearLeft()     // and of a 3D model it was making: the picture (comfy.go)
 	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
