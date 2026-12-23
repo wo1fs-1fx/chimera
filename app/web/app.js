@@ -527,8 +527,9 @@ const BY_NAME_TIP = "Best available, long tasks and Chimera's own jobs then go t
 // An engine (a model outside Ollama, such as one read from an SSD as it runs) among this
 // computer's models, with its Shared switch (SetLend, engines.go). A cable pair's is under Cable pairs.
 function mineEngineHTML(e) {
+  const grows = ladderOf(e) && e.ladder.every((v) => v.id === e.id); // its own window does, and the network gets that too
   const meta = e.status === "missing" ? e.error
-    : ["outside Ollama", e.context ? `up to ${ctxWord(e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
+    : ["outside Ollama", e.context ? `up to ${ctxWord(grows ? e.limit : e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
   const word = e.lend ? "Shared" : "Not shared";
   const right = e.pair ? `<span class="why muted" title="It runs on two computers: share it under Models → Advanced → Cable pairs">${word}</span>`
     : `<label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}><span>${word}</span></label>`;
