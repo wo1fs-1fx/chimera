@@ -11,7 +11,7 @@ const settled = () => new Promise((r) => setTimeout(r, 5));
 // A list with one chat and three groups, and Chimera's answers.
 function list() {
   const p = { said: [], later: [], down: false, chats: [{ id: "c1", title: "River notes" }], groups: ["Work", "Home", "Trips"].map((name, i) => ({ id: `g${i}`, name })) };
-  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; } }, more);
+  const el = (tag, more = {}) => Object.assign({ tag, on: {}, addEventListener(k, f) { this.on[k] = f; }, focus() {}, select() {}, replaceWith(x) { if (p.row.at === this) p.row.at = x; }, get isConnected() { return p.row.at === this; } }, more);
   const name = { textContent: "River notes" }, open = el("button", { name });
   p.row = { at: open };
   const $ = (q, box) => (q.startsWith(".chat-row") ? p.row : q === ".chat-open" ? (box.at === open ? open : null) : q === ".chat-name" ? box.name : null);
