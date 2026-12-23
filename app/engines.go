@@ -3871,7 +3871,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		return ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}, rctx.Err() == nil
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Undo: ts.lastUndo}, rctx.Err() == nil
 	}
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {

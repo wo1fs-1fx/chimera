@@ -176,7 +176,7 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 		t.Fatalf("a new chat has %v, its start keeps %v", names, s.Start.ToolNames)
 	}
 	// Not in a network, no skills, and nothing that isn't built: none of those is offered or told of.
-	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "organize_files", "convert_file", "run_command", "computer", "download_file"} {
+	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "convert_file", "run_command", "computer", "download_file"} {
 		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || strings.Contains(s.Start.Note, "computer opens files") {
 			t.Errorf("%s can't work here, and the chat has it (or its note says so)", n)
 		}
