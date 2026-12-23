@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -371,8 +372,10 @@ func (s *SessionStore) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
 	err := os.Remove(s.path(id))
+	if err == nil || errors.Is(err, os.ErrNotExist) { // a chat that has to stay keeps its pictures
+		_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
+	}
 	if err == nil {
 		s.wroteLocked(id+".json", false)
 	}
@@ -507,7 +510,8 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 			}
 			low := strings.ToLower(m.Content)
 			if i := strings.Index(low, q); i >= 0 {
-				hit, snippet = true, snippetAround(m.Content, i, len(q))
+				from := beforeLower(m.Content, i)
+				hit, snippet = true, snippetAround(m.Content, from, beforeLower(m.Content, i+len(q))-from)
 			}
 		}
 		if hit {
@@ -518,6 +522,19 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
 	return out
+}
+
+// beforeLower is where byte at of strings.ToLower(text) stands in text itself: a few letters (İ, Ⱥ,
+// the Kelvin sign) take more bytes or fewer in lower case.
+func beforeLower(text string, at int) int {
+	n := 0
+	for i, r := range text {
+		if n >= at {
+			return i
+		}
+		n += utf8.RuneLen(unicode.ToLower(r))
+	}
+	return len(text)
 }
 
 // snippetAround is a short piece of text around a match at byte i (of n bytes).

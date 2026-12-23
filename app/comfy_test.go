@@ -590,6 +590,19 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	if res := r.ask(context.Background(), "models", `{"seconds": 0}`, nil); res.OK || !strings.Contains(res.Error, "quitting") {
 		t.Errorf("a run after quitting: %+v", res)
 	}
+
+	// Killed in the middle of a model, Chimera can't put the picture away: the next one does as it starts.
+	left := filepath.Join(c.workDir(), "input", "lantern.png")
+	if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("a picture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	NewComfyUI(r.a).clearLeft()
+	if fileExists(c.workDir()) {
+		t.Error("what a killed copy left is still there")
+	}
 }
 
 // Only the Head it was started for reaches it: another Head that may talk to servers of this computer is kept off its

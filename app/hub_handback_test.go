@@ -91,3 +91,43 @@ func TestAStepForOneComputerEndsWhenItComesBack(t *testing.T) {
 		t.Errorf("FX1 went away: %s, %q", status, why)
 	}
 }
+
+// A step that no other computer can take says which had it and what became of that one, not only that none can.
+func TestAStepNobodyElseCanTakeSaysWhoHadIt(t *testing.T) {
+	h := helperTestHub(t)
+	h.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Sam", online: true, lastSeen: time.Now()}
+	h.st.Devices["x"], h.st.Devices["y"] = lender("x", "Laptop", "Sam", midM), lender("y", "Mini", "Sam", bigM)
+	step := func(id, on string) *hubStep {
+		return &hubStep{ID: id, Model: midM.Name, RequesterID: "a", RequesterOwner: "Sam", Status: "running", Assigned: on, Attempts: 1,
+			Created: time.Now(), LastProgress: time.Now(), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+	}
+	had, stopped, never := step("had", "x"), step("stopped", "x"), step("never", "")
+	h.steps["had"], h.steps["stopped"], h.steps["never"] = had, stopped, never
+	h.requeueLocked(had, "Laptop went offline", true)
+	h.requeueLocked(stopped, "device stopped listening", false) // that one may take it again
+	never.Status, h.queue = "queued", append(h.queue, never)
+	h.st.Devices["x"].lending = false
+	long := time.Now().Add(-time.Minute)
+	had.unrunnable, stopped.unrunnable, never.unrunnable = long, long, long
+	h.stop = make(chan struct{})
+	over := make(chan struct{})
+	go func() { defer close(over); h.monitor() }()
+	defer func() { close(h.stop); <-over }()
+	waitFor(t, "the steps to end", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return isTerminal(had.Status) && isTerminal(stopped.Status) && isTerminal(never.Status)
+	})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	none := "No device that can run this is lending right now."
+	if had.Err != "Laptop went offline. No other device that can run this is lending right now." || stopped.Err != none || never.Err != none {
+		t.Errorf("they say %q, %q and %q", had.Err, stopped.Err, never.Err)
+	}
+}
+
+// The page says that a reply moved to another device once one has it, not while it looks for one
+// (testdata/web_moved_test.js).
+func TestThePageSaysAReplyMovedOnceItHas(t *testing.T) {
+	pageAgrees(t, "web_moved_test.js", nil)
+}

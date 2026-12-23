@@ -22,6 +22,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -431,6 +432,7 @@ func ofOllama(err error) error {
 func hydraWords(err error) string {
 	var bad errBadDownload
 	var ne net.Error
+	noWay := errors.As(err, new(*url.Error)) || errors.As(err, new(*net.OpError)) || errors.Is(err, io.ErrUnexpectedEOF) // (net.Error would be a permission denied, too)
 	switch {
 	case errors.As(err, &bad):
 		return bad.msg
@@ -440,7 +442,7 @@ func hydraWords(err error) string {
 		}
 	case errors.Is(err, syscall.ENOSPC):
 		return "The disk is full. Make some room and try again: it goes on from what it has."
-	case errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF):
+	case noWay:
 		return "GitHub can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has."
 	}
 	return sentence(err.Error())

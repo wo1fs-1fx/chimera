@@ -272,18 +272,19 @@ async function bigAdd(path, anyway, build) {
   renderBigLook(); // its choice rests meanwhile
   bigSay(page ? "Looking at the page, and at how its model would do here…" : "Looking at the file…");
   const long = setTimeout(() => bigSay(page ? "Still looking: the lists at the beginning of its files take a moment…" : bigMac() ? "Looking at the file. If macOS asks whether Chimera may use that drive, click Allow." : "Still looking at the file…"), page ? 6000 : 2500);
-  let ask = "";
+  let ask = "", looked = false;
   try {
     const got = await api("POST", "/api/big-models/add", { path, build: build || "", anyway: !!anyway });
     ask = got.ask || "";
     bigSay("");
-    if (got.look) bigLook = got.look;
+    if ((looked = !!got.look)) bigLook = got.look;
     else if (!ask) { bigLook = null; $("#big-path").value = ""; toast(`${got.name} is here. Pick it in a chat, and it starts with your first message.`); }
   } catch (err) { bigSay(err.message, true); }
   clearTimeout(long);
   parts.forEach((x) => (x.disabled = false));
   bigPicking = "";
   renderBigLook();
+  if (looked) $("#big-look").scrollIntoView({ block: "nearest" }); // the form ends the page, so its card is below the window's edge
   if (ask && confirm(ask)) await bigAdd(path, true);
 }
 $("#big-form").addEventListener("submit", (e) => { e.preventDefault(); bigAdd($("#big-path").value); });

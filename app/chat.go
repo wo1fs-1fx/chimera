@@ -538,6 +538,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
 			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
+				if run.Assets == nil {
+					gen.addNote("That skill builds from models Chimera makes on request, which this chat can't ask for: start a new chat for it, or pick an Ollama model.")
+				}
 				words := noModelsLine
 				if !run.Short {
 					words = engineAssetsWords(g.app, run.Assets, sess.Folder)
@@ -719,8 +722,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
-	// take it first (runPicturesOrHead).
-	if !isEngine && len(req.Attachments) > 0 {
+	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
+	// Head the last time has it readied now: no model was shown it, or told what it shows.
+	onePicture := len(user.Attached) == 1 && pictureFile(user.Attached[0].Path)
+	fromHead := (req.Regenerate || req.EditAt != nil) && onePicture && user.Attached[0].Seen.Sum == "" && user.Attached[0].Shows == ""
+	if !isEngine && (len(req.Attachments) > 0 || fromHead) {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
@@ -738,7 +744,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0 && pictureFile(user.Attached[0].Path):
+	case onePicture && req.Model == "" && len(called) == 0:
 		go func() {
 			giveWay()
 			compactFirst()

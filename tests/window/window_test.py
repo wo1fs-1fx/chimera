@@ -222,6 +222,9 @@ def forget(b):
     subprocess.run(['/usr/bin/defaults', 'delete', id], capture_output=True)
     kept = os.path.expanduser(f'~/Library/Preferences/{id}.plist')
     if os.path.exists(kept): os.remove(kept)
+    for of in ('CACHE', 'TEMP'):  # and folders of that name, for what its page is drawn with
+        place = subprocess.run(['/usr/bin/getconf', f'DARWIN_USER_{of}_DIR'], capture_output=True, text=True).stdout.strip()
+        if place: shutil.rmtree(os.path.join(place, id), ignore_errors=True)
 
 
 def the_page(start, base, url, work, bundle, old):
@@ -457,25 +460,15 @@ def an_older_one(start, base, url, work, bundle, old):
 
 
 def the_mouse(start, base, url, work, bundle, old):
-    """By itself, once the others have ended: WebKit asks its app for the mouse only for the window in front, and a
-    quiet window is that on some runs and not on others. When it never is, nothing was tried."""
+    """WebKit asks its app for the mouse only for the window in front, which a quiet one counts as here."""
     print_('A game that looks around with the mouse')
     a = start('mouse', base)
-    a.ready()
-    got = ''
-    for _ in range(5):
-        a.ask('seen on')
-        time.sleep(.3)
-        got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
-            try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
-            return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 1500))])""")
-        if a.outside or got != 'no':
-            break
-        a.ask('seen off')
-    if got == 'no' and not a.outside:
-        print_("  --   it takes hold of the mouse: not tried, this quiet window wasn't in front")
-    else:
-        check('it takes hold of the mouse (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.ready(); a.ask('seen on'); a.ask('front')
+    time.sleep(.3)
+    got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
+        try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
+        return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 1500))])""")
+    check('it takes hold of the mouse (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
     a.kill()
 
 
@@ -516,7 +509,7 @@ def main():
             for a in apps: a.kill()
             ollama.shutdown()
 
-    waiting = [p for p in parts if p is not the_mouse]
+    waiting = list(parts)
 
     def lane(port):
         while waiting:
@@ -525,7 +518,6 @@ def main():
         threads = [threading.Thread(target=lane, args=(base + 10 * i,)) for i in range(4)]
         for t in threads: t.start()
         for t in threads: t.join()
-        if the_mouse in parts: one(the_mouse, base + 40)
     finally:
         forget(bundle)
     for p in parts:

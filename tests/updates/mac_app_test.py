@@ -329,8 +329,9 @@ def main():
     lap("The power goes in the middle")
     for step, there in (("stop", NEW), ("start", LAST)):
         mac.add(updates[LAST], apps[NEW])
+        chimera = mac.ping().get("pid")
         mac.post("/api/updates/install")
-        ended = wait(f"both parts of the finisher end at {step}", lambda: cut(step), 60)
+        ended = wait(f"both parts of the finisher end at {step}", lambda: cut(step, chimera), 60)
         for pid, _, cmd in ours():  # what it had started already goes with the power too
             if "/Contents/MacOS/" in cmd:
                 os.kill(pid, signal.SIGKILL)
@@ -356,14 +357,17 @@ def main():
     check("and doesn't try", "can't be written to" in str(mac.post("/api/updates/install").get("error")))
 
 
-def cut(step):
+def cut(step, chimera):
     """Ends both parts of the finisher at once when it's at a step. A step may take a few hundredths of a second, so
-    they're looked up beforehand and the plan is read without a pause."""
-    if not mac.plan().get("step"):
+    Chimera is held still while they're looked up, and then the plan is read without a pause."""
+    if mac.plan().get("step") != "ready":
         return False
-    both = [pid for pid, _, cmd in ours() if "--finish-update" in cmd]
-    if len(both) < 2:
-        return False
+    os.kill(chimera, signal.SIGSTOP)
+    both = []
+    for _ in range(100):
+        if len(both) < 2:
+            both = [pid for pid, _, cmd in ours() if "--finish-update" in cmd]
+    os.kill(chimera, signal.SIGCONT)
     end = time.time() + 40
     while time.time() < end:
         if mac.plan().get("step") == step:
@@ -408,5 +412,8 @@ if __name__ == "__main__":
             for d in [d for d in dirs if d.endswith(".app")]:
                 run(LSREGISTER, "-u", os.path.join(root, d))
                 dirs.remove(d)
+        for of in ("CACHE", "TEMP"):  # and keeps folders of its name, for what its page is drawn with
+            place = run("/usr/bin/getconf", f"DARWIN_USER_{of}_DIR")[1]
+            if place: shutil.rmtree(os.path.join(place, ID), ignore_errors=True)
     print(f"\n{checks - failed} of {checks} checks passed in {time.time() - t0:.0f} s")
     sys.exit(1 if failed else 0)

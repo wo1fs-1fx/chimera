@@ -77,7 +77,7 @@ func (c *CableManager) engineSpecs() []EngineSpec {
 		holds := round1(float64(p.GPUBytes) * float64(p.Share) / 100 / 1e9)
 		out = append(out, EngineSpec{
 			ID: p.ID, Name: p.Name,
-			Note: fmt.Sprintf("Runs on this computer and %s together, joined by a Thunderbolt cable: %s holds %d%% of its layers.", peer, peer, p.Share),
+			Note: fmt.Sprintf("Runs on this computer and %s together, joined by a Thunderbolt cable: %s holds %d%% of its layers", peer, peer, p.Share),
 			// -lv 4: at llama.cpp's default verbosity (3) its log doesn't say which device got
 			// what, and pairUsesLayers reads that (Dec 14 2026: a pair that worked on FX2 and FX1
 			// was stopped for want of the line).
@@ -1153,7 +1153,7 @@ func programSize(ctx context.Context, c *CableManager, p cablePeerSeen, name str
 	defer cl.CloseIdleConnections()
 	resp, err := cl.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s didn't answer over the cable (%v)", p.hello.Name, err)
+		return 0, noAnswer(p)
 	}
 	defer resp.Body.Close() // only its size was wanted
 	if resp.StatusCode != 200 {

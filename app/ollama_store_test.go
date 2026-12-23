@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -616,5 +617,69 @@ func TestAnOllamaThatIsntAProgramAnyMoreIsUnpackedAgain(t *testing.T) {
 	}
 	if err := o.ollama.wake(context.Background()); err != nil || !o.ours() {
 		t.Fatalf("it's never made whole: %v", err)
+	}
+}
+
+// On Linux it's downloaded again then: nothing here says which of its files were programs.
+func TestAnOllamaThatIsntAProgramAnyMoreIsDownloadedAgain(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	gh := o.release(t, "linux-amd64")
+	if err := o.ollama.Start(time.Second, true); err != nil && !errors.As(err, new(stillGetting)) {
+		t.Fatal(err)
+	}
+	ready := func() bool { o.ollama.check(); return o.ours() }
+	longWait(t, "Chimera's own", ready)
+	asked := len(gh.ranges())
+	p, _ := o.lastPID(t)
+	_ = syscall.Kill(p, syscall.SIGINT)
+	waitFor(t, "its end", func() bool { return !o.b.runs() })
+	if err := os.Chmod(filepath.Join(o.b.ownDir(), o.b.ownExe()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.ollama.check()
+	for i := 0; i < 2; i++ {
+		_ = o.ollama.wake(context.Background())
+	}
+	longWait(t, "it again", ready)
+	if n := len(gh.ranges()); n != asked+1 {
+		t.Errorf("downloaded %d times more", n-asked)
+	}
+}
+
+// A server that's there and doesn't answer any more is started again without anybody asking for it.
+func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ownStartWait = 6 * time.Second // it's let hang for a third of this, and asked for as long again
+	go o.ollama.loop()
+	longWait(t, "Chimera's own", o.ours)
+	p, _ := o.lastPID(t)
+	_ = syscall.Kill(p, syscall.SIGSTOP)
+	defer syscall.Kill(p, syscall.SIGKILL)
+	o.ollama.Kick()
+	longWait(t, "it to be missed", func() bool { return !o.running() })
+	longWait(t, "another", func() bool { return o.ours() && o.starts() == 2 })
+	gone(t, "the one that hung", p)
+}
+
+// The settings of Ollama's own app, with the files beside them that it leaves open, and without.
+func TestOllamasSettingsAreReadHoweverTheyWereLeft(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("read on a Mac")
+	}
+	home := filepath.Join(t.TempDir(), "a home #1")
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "Library", "Application Support", "Ollama")
+	_ = os.MkdirAll(dir, 0o755)
+	db := filepath.Join(dir, "db.sqlite")
+	runOut(10*time.Second, "/usr/bin/sqlite3", db, "PRAGMA journal_mode=WAL; CREATE TABLE settings (models TEXT, context_length INTEGER); INSERT INTO settings VALUES ('/Volumes/X/models', 131072); PRAGMA wal_checkpoint(TRUNCATE);")
+	want := ollamaAppSettings{Models: "/Volumes/X/models", ContextLength: 131072}
+	if s := readOllamaAppSettings(); s != want {
+		t.Errorf("as its app leaves them: %+v", s)
+	}
+	_ = os.Remove(db + "-wal")
+	_ = os.Remove(db + "-shm")
+	if s := readOllamaAppSettings(); s != want {
+		t.Errorf("closed properly: %+v", s)
 	}
 }

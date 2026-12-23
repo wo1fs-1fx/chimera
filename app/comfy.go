@@ -318,6 +318,9 @@ func waitComfy(ctx context.Context, r *comfyRun, say func(string)) error {
 // workDir is what it writes in: pictures it's given, what it makes, its own notes.
 func (c *ComfyUI) workDir() string { return filepath.Join(c.app.dataDir, "comfyui", "run") }
 
+// clearLeft removes what a copy of Chimera that was ended in the middle of a model left there (Start).
+func (c *ComfyUI) clearLeft() { _ = os.RemoveAll(c.workDir()) }
+
 // launchLocked starts it (with c.mu held).
 func (c *ComfyUI) launchLocked(open bool) (*comfyRun, error) {
 	dir := comfyDir()

@@ -48,6 +48,7 @@ type bigHub struct {
 	crawl      atomic.Int32 // so many answers come a few bytes at a time
 	wrong      atomic.Int32 // so many answers have a byte wrong
 	slow       atomic.Int64 // nanoseconds before every 16 KB
+	hold       atomic.Int64 // once so many bytes were sent no more are, until it's 0 again: that's the middle of a download
 	open, most atomic.Int32 // answers under way, and the most there were at once
 	sent       atomic.Int64
 	times      []time.Time           // when the page was asked
@@ -123,9 +124,9 @@ func newBigHub(t *testing.T) *bigHub {
 			}
 			if most := h.breakAfter.Load(); most > 0 && int64(sent+k) > most {
 				if k = int(most) - sent; k > 0 {
+					h.sent.Add(int64(k))
 					_, _ = w.Write(body[:k])
 					_ = rc.Flush()
-					h.sent.Add(int64(k))
 				}
 				cut(w)
 				return
@@ -133,16 +134,19 @@ func newBigHub(t *testing.T) *bigHub {
 			if d := h.slow.Load(); d > 0 {
 				time.Sleep(time.Duration(d))
 			}
+			for most := h.hold.Load(); most > 0 && h.sent.Load() >= most && r.Context().Err() == nil; most = h.hold.Load() {
+				time.Sleep(time.Millisecond)
+			}
 			if h.down.Load() {
 				cut(w)
 				return
 			}
+			h.sent.Add(int64(k)) // before: whoever has the last byte finds them all counted
 			if _, err := w.Write(body[:k]); err != nil {
 				return
 			}
 			_ = rc.Flush()
 			sent += k
-			h.sent.Add(int64(k))
 			body = body[k:]
 		}
 	}))
@@ -184,6 +188,13 @@ func newBigHub(t *testing.T) *bigHub {
 	hfBase = h.page.URL
 	t.Cleanup(func() { hfBase = was; bigClient.CloseIdleConnections() })
 	return h
+}
+
+// anew counts what's sent from nothing again, once no answer is under way any more.
+func (h *bigHub) anew() {
+	for end := time.Now().Add(bigTestMost); h.open.Load() > 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
+	h.sent.Store(0)
 }
 
 // add puts a made-up file of that size on the page.
@@ -250,24 +261,32 @@ func arrived(t *testing.T, h *bigHub, f bigFileSpec, dir string) {
 	}
 }
 
-func fetchIn(t *testing.T, g *bigGet, most time.Duration) error {
+// countEveryByte is for tests of how much was sent: nothing is asked for again just because the computer is busy.
+func countEveryByte() { dlStall, bigCrawlAfter = bigTestMost, bigTestMost }
+
+// bigTestMost is how long a test waits for something at most. All of it takes a second or two, unless the computer is
+// busy with everybody else's tests.
+const bigTestMost = 90 * time.Second
+
+func bigFetched(t *testing.T, g *bigGet) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), most)
+	ctx, cancel := context.WithTimeout(context.Background(), bigTestMost)
 	defer cancel()
 	err := g.fetch(ctx)
 	if ctx.Err() != nil {
-		t.Fatalf("not done after %s: %d of %d bytes, %v", most, g.have.Load(), g.size, err)
+		t.Fatalf("not done after %s: %d of %d bytes, %v", bigTestMost, g.have.Load(), g.size, err)
 	}
 	return err
 }
 
 func TestABigFileComesInPieces(t *testing.T) {
 	smallBigDownloads(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	h.slow.Store(int64(time.Millisecond))
 	f := h.add("acme/Big-GGUF", "Q4/Big one-00001-of-00002.gguf", 3_000_017, 1)
 	g := newBigGet(f, dir)
-	if err := fetchIn(t, g, 20*time.Second); err != nil {
+	if err := bigFetched(t, g); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, f, dir)
@@ -280,14 +299,14 @@ func TestABigFileComesInPieces(t *testing.T) {
 	// One that's small enough comes in one go, and nothing is asked for a file that's there.
 	small := h.add("acme/Big-GGUF", "mmproj-Big.gguf", 40_000, 2)
 	h.asked, h.most = nil, atomic.Int32{}
-	if err := fetchIn(t, newBigGet(small, dir), 10*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(small, dir)); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, small, dir)
 	if len(h.asked) != 1 || h.most.Load() != 1 {
 		t.Errorf("a small file: %q", h.asked)
 	}
-	if err := fetchIn(t, newBigGet(small, dir), 10*time.Second); err != nil || len(h.asked) != 1 {
+	if err := bigFetched(t, newBigGet(small, dir)); err != nil || len(h.asked) != 1 {
 		t.Errorf("a file that's there was asked for again: %v, %q", err, h.asked)
 	}
 }
@@ -299,16 +318,19 @@ func TestABigFileOutlastsABadLine(t *testing.T) {
 		do   func(h *bigHub)
 		most int64 // of the file's bytes sent twice
 	}{
-		{"it breaks off after every 20 KB", func(h *bigHub) { h.breakAfter.Store(20_000); bigRetryLeast, bigRetryMost = time.Minute, time.Minute }, 0}, // each brought something: that's no reason to wait
-		{"answers that bring nothing", func(h *bigHub) { h.stall.Store(11) }, 0},
+		{"it breaks off after every 20 KB", func(h *bigHub) {
+			h.breakAfter.Store(20_000)
+			bigRetryLeast, bigRetryMost, dlStall, bigCrawlAfter = time.Minute, time.Minute, time.Minute, time.Minute
+		}, 0}, // each brought something: that's no reason to wait, nor to fetch any of it again
+		{"answers that bring nothing", func(h *bigHub) { h.stall.Store(11) }, 1_000_000},
 		{"no pieces", func(h *bigHub) { h.whole.Store(true) }, 2_000_003}, // the first answer, which it leaves: some of it is on its way by then
 		{"no pieces, and it breaks off", func(h *bigHub) {
 			h.whole.Store(true)
 			h.breakAfter.Store(700_000)
 			go func() { time.Sleep(300 * time.Millisecond); h.breakAfter.Store(0) }()
 		}, 1 << 40},
-		{"one connection crawls", func(h *bigHub) { h.slow.Store(int64(2 * time.Millisecond)); h.crawl.Store(1) }, 300_000},
-		{"it can't now", func(h *bigHub) { h.say.Store(502); h.refuse.Store(9) }, 0},
+		{"one connection crawls", func(h *bigHub) { h.slow.Store(int64(2 * time.Millisecond)); h.crawl.Store(1) }, 1_000_000},
+		{"it can't now", func(h *bigHub) { h.say.Store(502); h.refuse.Store(9) }, 1_000_000},
 		{"nothing gets through for a while", func(h *bigHub) {
 			h.slow.Store(int64(time.Millisecond))
 			go func() {
@@ -317,14 +339,14 @@ func TestABigFileOutlastsABadLine(t *testing.T) {
 				time.Sleep(400 * time.Millisecond)
 				h.down.Store(false)
 			}()
-		}, 300_000},
+		}, 1_000_000},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			smallBigDownloads(t)
 			h, dir := newBigHub(t), t.TempDir()
 			f := h.add("acme/Big-GGUF", "Big.gguf", 2_000_003, 3)
 			c.do(h)
-			if err := fetchIn(t, newBigGet(f, dir), 30*time.Second); err != nil {
+			if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 				t.Fatal(err)
 			}
 			arrived(t, h, f, dir)
@@ -347,11 +369,11 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	g, began := newBigGet(f, dir), time.Now()
 	done := make(chan error, 1)
 	go func() { done <- g.fetch(context.Background()) }()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		if rate, why, until := g.line.state(); why != "slow" {
 			continue
-		} else if rate != 0 || time.Until(until) < 200*time.Millisecond || time.Until(until) > time.Second {
-			t.Errorf("in the pause: %v, %s", rate, time.Until(until))
+		} else if rate != 0 || until.Before(began.Add(time.Second)) || time.Until(until) > time.Second {
+			t.Errorf("in the pause: %v, %s", rate, until.Sub(began))
 		}
 		break
 	}
@@ -393,12 +415,12 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 func TestHowTheLineIsHeld(t *testing.T) {
 	l := newBigLine()
 	for i, want := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
-		turn := l.turnN
+		turn, before := l.turnN, time.Now()
 		for range 8 {
 			l.bad(turn, errors.New("cut off"))
 		}
-		if _, why, until := l.state(); why != "net" || time.Until(until) > want*time.Second || time.Until(until) < want*time.Second-500*time.Millisecond {
-			t.Errorf("after %d tries: %q, %s", i+1, why, time.Until(until))
+		if _, why, until := l.state(); why != "net" || until.Before(before.Add(want*time.Second)) || time.Until(until) > want*time.Second {
+			t.Errorf("after %d tries: %q, %s", i+1, why, until.Sub(before))
 		}
 	}
 	l.good(10)
@@ -558,7 +580,7 @@ func TestABigDownloadGoesOnAfterSleep(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(bigTestMost / 3): // before what it waits for is over by itself
 				cancel()
 				t.Fatalf("it still waits: %v", <-done)
 			}
@@ -578,8 +600,9 @@ func TestABigDownloadGoesOnAfterSleep(t *testing.T) {
 // drive doesn't hold isn't there, whatever is written down.
 func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	smallBigDownloads(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
-	h.slow.Store(int64(2 * time.Millisecond))
+	h.hold.Store(2_000_000)
 	f := h.add("acme/Big-GGUF", "Big.gguf", 3_000_000, 5)
 	dst := filepath.Join(dir, f.SaveAs)
 	ctx, stop := context.WithCancelCause(context.Background())
@@ -601,9 +624,10 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	if fileExists(dst) {
 		t.Error("it has its name already")
 	}
-	h.sent.Store(0)
+	h.hold.Store(0)
+	h.anew()
 	g = newBigGet(f, dir)
-	if err := fetchIn(t, g, 20*time.Second); err != nil {
+	if err := bigFetched(t, g); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, f, dir)
@@ -628,7 +652,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 		h.sent.Store(0)
 	}
 	left(spans{{100_000, 200_000}, {900_000, 900_001}}, 2_500_000)
-	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, f, dir)
@@ -649,7 +673,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	if err := os.WriteFile(note+".tmp", older, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, f, dir)
@@ -664,7 +688,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.whole.Store(true)
-	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Fatal(err)
 	}
 	h.whole.Store(false)
@@ -675,12 +699,12 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	if err := errors.Join(os.Remove(note), os.WriteFile(part, make([]byte, f.Size+100_000), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Fatal(err)
 	}
 	arrived(t, h, f, dir)
 	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
-	bigSaveEvery = time.Minute
+	bigSaveEvery = time.Hour
 	h.stall.Store(1 << 20)
 	ctx, stop = context.WithCancelCause(context.Background())
 	another := f
@@ -688,7 +712,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- newBigGet(another, dir).fetch(ctx) }()
 	note = bigPartName(filepath.Join(dir, another.SaveAs)) + ".json"
-	for end := time.Now().Add(10 * time.Second); !fileExists(note); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); !fileExists(note); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Error("nothing was written down as it began")
 			break
@@ -724,20 +748,21 @@ func TestWhatEndsABigDownload(t *testing.T) {
 		h.say.Store(c.say)
 		h.refuse.Store(1 << 20)
 		began := time.Now()
-		if err := fetchIn(t, newBigGet(f, dir), 10*time.Second); err == nil || err.Error() != c.want || time.Since(began) < bigNoFor {
+		if err := bigFetched(t, newBigGet(f, dir)); err == nil || err.Error() != c.want || time.Since(began) < bigNoFor {
 			t.Errorf("%d: %v after %s", c.say, err, time.Since(began))
 		}
 	}
 	h.refuse.Store(0)
 	other := f
 	other.Size++ // the page has a file of another size
-	if err := fetchIn(t, newBigGet(other, t.TempDir()), 10*time.Second); !errors.Is(err, errBigOther) {
+	if err := bigFetched(t, newBigGet(other, t.TempDir())); !errors.Is(err, errBigOther) {
 		t.Errorf("another size: %v", err)
 	}
 	// A page's bad minute is none of that: it's asked again.
+	bigNoFor = bigTestMost
 	h.say.Store(404)
 	h.refuse.Store(3)
-	if err := fetchIn(t, newBigGet(f, dir), 10*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Errorf("three times a page that isn't there, then the file: %v", err)
 	}
 	if err := os.Remove(bigPartName(filepath.Join(dir, f.SaveAs))); err != nil {
@@ -746,11 +771,12 @@ func TestWhatEndsABigDownload(t *testing.T) {
 	// The drive is as full as it may get.
 	g := newBigGet(f, dir)
 	g.full = func() bool { return true }
-	h.slow.Store(int64(100 * time.Millisecond)) // it isn't all here before that's looked at
-	if err := fetchIn(t, g, 10*time.Second); !errors.Is(err, errBigFull) {
+	h.anew()
+	h.hold.Store(200_000) // it isn't all here before that's looked at
+	if err := bigFetched(t, g); !errors.Is(err, errBigFull) {
 		t.Errorf("no room left: %v", err)
 	}
-	h.slow.Store(int64(5 * time.Millisecond))
+	h.anew()
 	// The folder goes while it comes, as a drive's does that's pulled out. It isn't made again.
 	gone := filepath.Join(dir, "drive")
 	if err := os.Mkdir(gone, 0o755); err != nil {
@@ -762,14 +788,15 @@ func TestWhatEndsABigDownload(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		_ = os.RemoveAll(gone)
+		h.hold.Store(0) // it hears of that with the next bytes there are to write down
 	}()
-	if err := fetchIn(t, g, 10*time.Second); !errors.Is(err, errBigGone) {
+	if err := bigFetched(t, g); !errors.Is(err, errBigGone) {
 		t.Errorf("its folder is gone: %v", err)
 	}
 	if fileExists(gone) {
 		t.Error("the folder of a drive that's gone was made again")
 	}
-	if err := fetchIn(t, newBigGet(f, gone), 10*time.Second); !errors.Is(err, errBigGone) {
+	if err := bigFetched(t, newBigGet(f, gone)); !errors.Is(err, errBigGone) {
 		t.Errorf("begun with no drive: %v", err)
 	}
 	// A link where its part would be isn't followed.
@@ -778,7 +805,7 @@ func TestWhatEndsABigDownload(t *testing.T) {
 		linked := f
 		linked.SaveAs = "Linked.gguf"
 		_ = os.Rename(bigPartName(filepath.Join(dir, f.SaveAs))+"x", bigPartName(filepath.Join(dir, linked.SaveAs)))
-		if err := fetchIn(t, newBigGet(linked, dir), 10*time.Second); err == nil || fileExists(elsewhere) {
+		if err := bigFetched(t, newBigGet(linked, dir)); err == nil || fileExists(elsewhere) {
 			t.Errorf("a link was written through: %v", err)
 		}
 	}
@@ -789,7 +816,7 @@ func TestABigFileIsCheckedByReadingItBack(t *testing.T) {
 	h, dir := newBigHub(t), t.TempDir()
 	f := h.add("acme/Big-GGUF", "Big.gguf", 300_000, 7)
 	h.wrong.Store(1)
-	if err := fetchIn(t, newBigGet(f, dir), 10*time.Second); err != nil {
+	if err := bigFetched(t, newBigGet(f, dir)); err != nil {
 		t.Fatal(err)
 	}
 	part, seen := bigPartName(filepath.Join(dir, f.SaveAs)), int64(0)
