@@ -93,6 +93,7 @@ func addSSD(a *App, m ssdModel) EngineSpec {
 	spec := a.ssd.Spec(m)
 	a.engines.mu.Lock()
 	defer a.engines.mu.Unlock()
+	a.engines.reloadLocked() // so that nothing has it made again right after, without this one
 	a.engines.specs = append(a.engines.specs, spec)
 	return spec
 }

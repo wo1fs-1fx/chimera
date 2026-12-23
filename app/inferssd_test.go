@@ -26,7 +26,8 @@ import (
 
 // ---------- a stand-in for the program ----------
 
-// fakeModel is a stand-in's model file: what the program is to do with it, as JSON.
+// fakeModel is a stand-in's model file, or what lies beside a real one (<its name>.fake): what the program is to
+// do with it, as JSON.
 type fakeModel struct {
 	Measure int    `json:"measure,omitempty"` // how long measuring the computer takes, in milliseconds
 	Draft   int    `json:"draft,omitempty"`   // and trying its draft head
@@ -77,7 +78,11 @@ func TestFakeInferSSD(t *testing.T) {
 		}
 	}
 	var m fakeModel
-	b, _ := os.ReadFile(firstOf(opt("-m"), opt("--model"), opt("--ssd-model-facts")))
+	first := firstOf(opt("-m"), opt("--model"), opt("--ssd-model-facts"))
+	b, err := os.ReadFile(first + ".fake")
+	if err != nil {
+		b, _ = os.ReadFile(first)
+	}
 	_ = json.Unmarshal(b, &m)
 	machine := filepath.Join(home, "Library", "Application Support", "inferssd", "machine.json")
 	switch args[0] {
@@ -172,7 +177,7 @@ func TestFakeInferSSD(t *testing.T) {
 	}
 	// The engine the other tests have takes its place, and with it the lock.
 	_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, held.Fd(), syscall.F_SETFD, 0)
-	err := syscall.Exec(os.Args[0], []string{os.Args[0], "-test.run=^TestFakeEngineServer$", "--", "fake-engine", opt("--port"), opt("-m") + ".requests", opt("--context")}, os.Environ())
+	err = syscall.Exec(os.Args[0], []string{os.Args[0], "-test.run=^TestFakeEngineServer$", "--", "fake-engine", opt("--port"), opt("-m") + ".requests", opt("--context")}, os.Environ())
 	say("exec: %v", err)
 	os.Exit(1)
 }
