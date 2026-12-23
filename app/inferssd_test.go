@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image/color"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -33,6 +34,7 @@ type fakeModel struct {
 	Later   string `json:"later,omitempty"`   // or this, once it has been ready for a moment
 	Server  string `json:"server,omitempty"`  // and this into its server's own log
 	Facts   string `json:"facts,omitempty"`   // what it says of its headers
+	Leaves  string `json:"leaves,omitempty"`  // a program of its own, begun like this, stays when it ends and holds its lock on
 }
 
 func writeFakeModel(t *testing.T, file string, m fakeModel) string {
@@ -142,6 +144,12 @@ func TestFakeInferSSD(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(run, "state", "policy-"+id+".json"), []byte("{}"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "server.log"), []byte(m.Server+"\n"), 0o644)
 	fmt.Printf("{\"settings\": %q, \"telemetry\": \"\"}\n", filepath.Join(dir, "settings.ssd"))
+	if proj := os.Getenv("LLAMA_ARG_MMPROJ"); strings.HasSuffix(proj, "-wrong.gguf") {
+		log := "clip_init: unknown projector type: eye\nmtmd_init_from_file: error\nsrv load_model: failed to load multimodal model, '" + proj + "'\nmain: exiting due to model loading error"
+		_ = os.WriteFile(filepath.Join(dir, "server.log"), []byte(log+"\n"), 0o644)
+		say("inferssd: owned native execution failed: server exited before a requested stop; see %s\nLast lines of server.log:\n%s", dir, log)
+		os.Exit(2)
+	}
 	if m.Says != "" {
 		say("%s", m.Says)
 		os.Exit(2)
@@ -152,6 +160,15 @@ func TestFakeInferSSD(t *testing.T) {
 		_ = flag.CommandLine.Parse([]string{"fake-engine", opt("--port"), opt("-m") + ".requests"})
 		TestFakeEngineServer(t)
 		return
+	}
+	if m.Leaves != "" {
+		stays := exec.Command(os.Args[0])
+		stays.Args = append([]string{filepath.Join(filepath.Dir(filepath.Dir(run)), "python3"), "-test.run=^TestFakeLeftover$", "--", "fake-leftover", held.Name() + ".left"}, append(strings.Fields(m.Leaves), filepath.Join(dir, "runtime.json"))...)
+		stays.ExtraFiles, stays.SysProcAttr = []*os.File{held}, &syscall.SysProcAttr{Setsid: true}
+		if err := stays.Start(); err != nil {
+			say("%v", err)
+			os.Exit(1)
+		}
 	}
 	// The engine the other tests have takes its place, and with it the lock.
 	_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, held.Fd(), syscall.F_SETFD, 0)
@@ -606,6 +623,47 @@ func TestABigModelStartsAnswersAndStops(t *testing.T) {
 	}
 }
 
+// With a projector it's shown a chat's pictures, as the person's own engines are. One that its server can't load is
+// left out, and it answers without.
+func TestABigModelSeesPictures(t *testing.T) {
+	a, _ := ssdApp(t)
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "Documents"), 0o755); err != nil { // a chat with files gets a folder there
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	up := uploader(t, a)
+	for name, says := range map[string]string{"mmproj-eye.gguf": "Hello there. I see 1 picture.", "mmproj-wrong.gguf": "Hello there."} {
+		id, proj := strings.TrimSuffix(name, ".gguf"), fakeProjector(t, name, true)
+		first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
+		addSSD(a, ssdModel{ID: id, Name: "M", First: first, Vision: proj, Port: freePort(t), Context: 65536, MaxTokens: 4096})
+		if sees, why := a.engines.Sees(id); !sees {
+			t.Fatalf("%s: %s", name, why)
+		}
+		gen, err := a.gens.Start(chatReq{Message: "what is this?", Model: "engine:" + id, Attachments: []chatAttachment{up("red.png", pngOf(t, flat(100, 50, color.NRGBA{220, 20, 20, 255})))}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := statusesOf(gen)
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(gen.sessionID)
+		reply, req := sess.Messages[1], lastRequest(t, first+".requests")
+		if reply.Content != says || reply.Status != "" {
+			t.Errorf("%s: %+v", name, reply)
+		}
+		if name == "mmproj-eye.gguf" {
+			if req["_mmproj"] != proj || req["_image_max"] != "1024" || reply.Note != "" {
+				t.Errorf("%s: projector %v, %v; note %q", name, req["_mmproj"], req["_image_max"], reply.Note)
+			}
+			continue
+		}
+		if req["_mmproj"] != nil || !strings.Contains(said(), "Starting M again without its vision projector, which its server couldn't load…") ||
+			!strings.HasPrefix(reply.Note, "M couldn't see this chat's pictures in this reply: its server couldn't load its vision projector (") || strings.Contains(reply.Note, "engines.json") {
+			t.Errorf("%s: projector %v, note %q; %s", name, req["_mmproj"], reply.Note, said())
+		}
+	}
+}
+
 // A port something else has isn't taken for the model's own server, as an engine's in engines.json is, and
 // two models never share one.
 func TestABigModelTakesAPortNothingElseHas(t *testing.T) {
@@ -924,6 +982,52 @@ func TestWhatAKilledChimeraLeftIsSeenToAtTheNextStart(t *testing.T) {
 	time.Sleep(3 * time.Second) // well past the time after which what's left is ended
 	if st, why := a.engines.StatusOf("m"); st != "ready" {
 		t.Errorf("the model's own start was taken for something left: %s %s", st, why)
+	}
+}
+
+// Left alone for a while its server stops, and quitting takes all of them along, one that's writing too: soon, and
+// with nothing left behind, though a program of one stays when its server ends (the guardian of a full drive, or
+// one that hangs).
+func TestAnIdleBigModelStopsAndQuittingEndsThemAll(t *testing.T) {
+	a, p := ssdApp(t)
+	quickEnds(t, 30*time.Second, 300*time.Millisecond)
+	dir := t.TempDir()
+	for id, m := range map[string]fakeModel{"one": {}, "guarded": {Leaves: "--guardian --spec"}, "hangs": {Leaves: "-m x --ssd-settings"}} {
+		addSSD(a, ssdModel{ID: id, Name: id, First: writeFakeModel(t, filepath.Join(dir, id+".gguf"), m), Port: freePort(t), Context: 32768})
+	}
+	says := func(id, text string, s *replyTalk) genEvent { return talk(context.Background(), a, id, text, "", s) }
+	if final := says("one", "hello", newTalk()); final.Type != "done" {
+		t.Fatalf("%+v", final)
+	}
+	a.engines.mu.Lock()
+	a.engines.engines["one"].lastUsed = time.Now().Add(-21 * time.Minute)
+	a.engines.mu.Unlock()
+	go a.engines.idleLoop()
+	soon(t, "the idle one to stop", func() bool { st, _ := a.engines.StatusOf("one"); return st == "stopped" })
+	soon(t, "all of it to end", func() bool { return len(leftOver(p)) == 0 })
+
+	for _, id := range []string{"guarded", "hangs"} {
+		if final := says(id, "hello", newTalk()); final.Type != "done" {
+			t.Fatalf("%s: %+v", id, final)
+		}
+	}
+	if left := leftOver(p); len(left) != 2 {
+		t.Fatalf("the programs that stay aren't there: %q", left)
+	}
+	s, done := newTalk(), make(chan genEvent, 1)
+	go func() { done <- says("one", "slow", s) }()
+	<-s.first
+	a.Quit()
+	began := time.Now()
+	a.Shutdown()
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("quitting took %s", took)
+	}
+	if left := leftOver(p); len(left) > 0 {
+		t.Errorf("left: %q", left)
+	}
+	if final := <-done; final.Type != "cancelled" {
+		t.Errorf("the reply: %+v", final)
 	}
 }
 
