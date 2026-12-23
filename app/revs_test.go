@@ -285,6 +285,11 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 	a.apps.mu.Unlock()
 	do("POST", "/api/apps/"+ownCards()[0].ID, `{"on":true}`)
 	check("an app switched on for models", []string{revApps}, nil)
+	if err := a.undos().keep(fileUndo{ID: "u1", Chat: sess.ID}); err != nil {
+		t.Fatal(err)
+	}
+	do("POST", "/api/files-undo", `{"id":"u1"}`)
+	check("what a model did to files put back", []string{revUndos}, nil)
 }
 
 func quotedJSON(s string) string {

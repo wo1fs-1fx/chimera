@@ -145,6 +145,13 @@ class Copy:
                  ("user", "And a page with a clock"), ("assistant", answer("clock")[0][0])]
         self.chat("moons00001", "Moons of Mars", moons, day(1))
         self.chat("tides00001", "Tides", moons[2:4] + moons[:2] + [("user", "And their months?"), ("assistant", long)], day(1.5))
+        tidied = self.chat("tidied0001", "Tidied", [("user", "Tidy my pictures"), ("assistant", "Done.")], day(1.7))
+        with open(tidied) as f:
+            chat = json.load(f)
+        chat["messages"][1]["rounds"] = [{"calls": [{"name": "organize_files", "args": {}, "shown": "Moved 3 files", "result": "Moved 3.", "undo": "u1"}]}]
+        with open(tidied, "w") as f:
+            json.dump(chat, f)
+        self.write("file-undo.json", [{"id": "u1", "chat": "tidied0001", "at": day(1.7), "words": "Moved 3 files", "steps": []}])
         cited = self.chat("cited00001", "Rivers", [("user", "How long is the Nile?"), ("assistant", "It is long [1].")], day(1.8), docs=["d1"], no_web=True)
         with open(cited) as f:
             chat = json.load(f)
@@ -689,6 +696,12 @@ def part_code(c, a, b, phone):
     b.keeps("its own words in the same block", "$('.ce-input').value.startsWith('# from B')")
     b.eval("$('.code.editing [data-code-act=cancel-edit]').click()")
     b.sees("the other window's version once it lets go of its own", "!$('.code.editing') && $('#messages .code pre').textContent.startsWith('# from A')", more="$('#messages .code pre').textContent")
+    # What a model did to files, put back in the other window.
+    for w in (a, b):
+        w.chat("tidied0001")
+        w.sees("Undo under what was done to files", "!!$('#messages .undos [data-undo=u1]')")
+    a.click("#messages .undos [data-undo=u1]")
+    b.sees("that it was undone", "!$('#messages .undos [data-undo]') && $('#messages .undos .file-card.done')", more="$('#messages .undos').outerHTML.slice(0, 300)")
 
 
 def part_unsent(c, a, b, phone):
