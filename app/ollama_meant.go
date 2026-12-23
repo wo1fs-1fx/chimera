@@ -27,9 +27,9 @@ var (
 	endings  = regexp.MustCompile(`^\W*\.?([a-z0-9]{2,5})\W*$`)
 	bareKind = regexp.MustCompile(`^(?:png|jpe?g|gif|webp|heic|tiff?|bmp|mp3|mp4|mov|m4a|wav|pdf|docx?|xlsx?|pptx?|csv|txt|zip)$`)
 
-	// notFound: a command that has another name here. inFolder: a path in one.
-	notFound = regexp.MustCompile(`\b(python|pip): (?:command )?not found|command not found: (python|pip)\b`)
-	inFolder = regexp.MustCompile(`[^\s"'=;|&()]+`)
+	// notFound: a command that has another name here. inFolderWords: a path in one.
+	notFound      = regexp.MustCompile(`\b(python|pip): (?:command )?not found|command not found: (python|pip)\b`)
+	inFolderWords = regexp.MustCompile(`[^\s"'=;|&()]+`)
 )
 
 // runMeant is runOne, with what a model in Ollama means by a call put right.
@@ -255,7 +255,7 @@ func (ts *toolSet) inItsFolder(command, folder string) string {
 	}
 	at := filepath.Join(ts.folder, filepath.FromSlash(in))
 	there := func(p string) bool { _, err := os.Lstat(filepath.Join(at, filepath.FromSlash(p))); return err == nil }
-	return inFolder.ReplaceAllStringFunc(command, func(w string) string {
+	return inFolderWords.ReplaceAllStringFunc(command, func(w string) string {
 		if rest, ok := strings.CutPrefix(strings.TrimPrefix(w, "./"), in+"/"); ok && rest != "" && !there(w) && there(rest) {
 			return rest
 		}
