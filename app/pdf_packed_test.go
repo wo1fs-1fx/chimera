@@ -177,7 +177,8 @@ func TestThePackedPDFReaderDoesWhatACompiledOneDoes(t *testing.T) {
 
 // Wherever the app is, the sandbox lets its reader be read and started, and nothing else in a home folder.
 func TestTheSandboxLetsTheAppsPDFReaderRun(t *testing.T) {
-	for _, app := range []string{"/Users/alex/Applications/Chimera.app", "/Users/alex/My Apps/Chimera.app", "/Volumes/Alex's drive/Chimera.app"} {
+	for _, app := range []string{"/Users/alex/Applications/Chimera.app", "/Users/alex/My Apps/Chimera.app", "/Volumes/Alex's drive/Chimera.app",
+		"/private/var/folders/ab/c0dc1b2x3y4z5w6v7u8t0000gn/X/1B2C3D4E-0000-4000-8000-000000000000/d/Chimera.app"} { // where macOS runs one that was opened in Downloads
 		p := macScriptProfile(app+"/Contents/Helpers/pdfread-0123456789ab", "/private/tmp/chimera-pdf-1")
 		if !strings.Contains(p, "(allow file-read* (subpath \"/private/tmp/chimera-pdf-1\") (subpath "+sbplQuote(app)+"))") {
 			t.Errorf("%s: what it may read: %s", app, p)
