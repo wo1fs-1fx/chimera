@@ -75,10 +75,17 @@ func moveThing(ctx context.Context, from, to string) error {
 	})
 }
 
-// staysToo is a move to another disk that's a copy now: the thing couldn't be taken away where it was.
-type staysToo struct{ why string }
+// staysToo is a move to another disk that left something where the thing was. All of it: then it's a copy now. Or some
+// of it, and then the new one is the only whole one.
+type staysToo struct {
+	why  string
+	some bool
+}
 
 func (e *staysToo) Error() string {
+	if e.some {
+		return "it's there, but some of it couldn't be taken away here: " + e.why
+	}
 	return "it's copied there, but couldn't be taken away here: " + e.why
 }
 
@@ -92,20 +99,24 @@ func moveFar(ctx context.Context, in *heldFolder, name string, out *heldFolder, 
 	}
 	aside := partName(name)
 	if err := in.put(name, in, aside); err != nil {
-		return &staysToo{osWords(err)}
+		return &staysToo{why: osWords(err)}
 	}
 	if err = in.stillAs(aside, was); err == nil {
 		if err = in.removeAll(aside); err == nil {
 			return nil
 		}
-		err = &staysToo{osWords(err)}
+		err = &staysToo{osWords(err), in.stillAs(aside, was) != nil}
 	}
 	var too *staysToo
 	if !errors.As(err, &too) {
 		_ = out.removeAll(as)
 	}
 	if e := in.put(aside, in, name); e != nil && in.there(aside) {
-		err = fmt.Errorf("%w, and it's called `%s` here now", err, aside)
+		called := fmt.Sprintf(", and it's called `%s` there now", aside)
+		if too == nil {
+			return fmt.Errorf("%w%s", err, called)
+		}
+		too.why += called
 	}
 	return err
 }
@@ -134,7 +145,7 @@ func (h *heldFolder) stillAs(name string, was map[string]fileNote) error {
 	case n != len(was):
 		return errSavedMeanwhile
 	case locked != "":
-		return &staysToo{locked + " is locked"}
+		return &staysToo{why: locked + " is locked"}
 	}
 	return nil
 }

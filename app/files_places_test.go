@@ -137,36 +137,40 @@ func TestSortingOntoAStick(t *testing.T) {
 	b.have("Volumes/STICK", "a.jpg", "b.jpg", "old/x.txt")
 }
 
-// Real disks: one that can only be read, a small stick, and a camera's card with a photo protected on it.
-func TestSortingOnRealDisks(t *testing.T) {
+// disk is a real disk in the bench's ~/Volumes, a small image with what fill puts on it. again takes it out and puts it
+// in again.
+func (b *deskBench) disk(name, format, size string, fill func(at string)) (at string, again func(how ...string)) {
+	t := b.t
+	t.Helper()
 	if runtime.GOOS != "darwin" || os.Getenv("CHIMERA_TEST_DISK") == "" {
 		t.Skip("set CHIMERA_TEST_DISK=1 to make small disk images and sort files on them")
 	}
-	disk := func(b *deskBench, name, format, size string, readOnly bool, fill func(at string)) string {
-		dir, _ := filepath.EvalSymlinks(t.TempDir())
-		img, at := filepath.Join(dir, "d.dmg"), filepath.Join(b.home, "Volumes", name)
-		was := macDisks
-		macDisks = filepath.Dir(at)
-		t.Cleanup(func() { macDisks = was })
-		run := func(args ...string) {
-			t.Helper()
-			if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
-				t.Fatalf("%v: %v %s", args, err, out)
-			}
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	img, at := filepath.Join(dir, "d.dmg"), filepath.Join(b.home, "Volumes", name)
+	was := macDisks
+	macDisks = filepath.Dir(at)
+	t.Cleanup(func() { macDisks = was })
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
 		}
-		away := func() { exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", at).Run() }
-		os.MkdirAll(at, 0o755)
-		run("create", "-quiet", "-size", size, "-fs", format, "-volname", name, img)
-		run("attach", "-quiet", "-nobrowse", "-mountpoint", at, img)
-		t.Cleanup(away)
-		fill(at)
-		if readOnly {
-			away()
-			os.MkdirAll(at, 0o755)
-			run("attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", at, img)
-		}
-		return at
 	}
+	put := func(how ...string) {
+		t.Helper()
+		os.MkdirAll(at, 0o755)
+		run(append([]string{"attach", "-quiet", "-nobrowse", "-mountpoint", at, img}, how...)...)
+	}
+	away := func() { exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", at).Run() }
+	run("create", "-quiet", "-size", size, "-fs", format, "-volname", name, img)
+	put()
+	t.Cleanup(away)
+	fill(at)
+	return at, func(how ...string) { t.Helper(); away(); put(how...) }
+}
+
+// Real disks: one that can only be read, a small stick, and a camera's card with a photo protected on it.
+func TestSortingOnRealDisks(t *testing.T) {
 	has := func(at string, want ...string) { // macOS keeps a file's marks beside it there, as ._name
 		t.Helper()
 		for _, p := range want {
@@ -185,7 +189,8 @@ func TestSortingOnRealDisks(t *testing.T) {
 	}
 
 	b := newDeskBench(t)
-	at := disk(b, "CARD", "APFS", "20m", true, photos)
+	at, again := b.disk("CARD", "APFS", "20m", photos)
+	again("-readonly")
 	if !onlyRead(at) || onlyRead(b.home) {
 		t.Errorf("only read: %v, and the home folder %v", onlyRead(at), onlyRead(b.home))
 	}
@@ -199,7 +204,7 @@ func TestSortingOnRealDisks(t *testing.T) {
 	}
 
 	b = newDeskBench(t)
-	at = disk(b, "STICK", "MS-DOS FAT16", "20m", false, photos)
+	at, _ = b.disk("STICK", "MS-DOS FAT16", "20m", photos)
 	if room := roomOn(at); room < 15<<20 || room > 20<<20 {
 		t.Errorf("room for %s on a stick of 20 MB", humanBytes(room))
 	}
@@ -212,7 +217,7 @@ func TestSortingOnRealDisks(t *testing.T) {
 	has(at, "Photos.zip", "Photos/2.jpg", "in/in/a.txt", "lease.txt")
 
 	b = newDeskBench(t)
-	at = disk(b, "EOS", "MS-DOS FAT32", "40m", false, photos)
+	at, _ = b.disk("EOS", "MS-DOS FAT32", "40m", photos)
 	if out, err := exec.Command("/usr/bin/chflags", "uchg", filepath.Join(at, "Photos", "2.jpg")).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -227,6 +232,68 @@ func TestSortingOnRealDisks(t *testing.T) {
 	}
 	b.have("Pictures", "Shoot/1.jpg", "Shoot/2.jpg", "Shoot/3.jpg")
 	has(at, "Photos/1.jpg", "Photos/2.jpg", "Photos/3.jpg")
+}
+
+// A folder moved off a stick, or onto another disk, is there whole, whatever its files are called. What can't be taken
+// away where it was is told as that, and the Undo leaves the whole one alone.
+func TestMovingAFolderBetweenDisks(t *testing.T) {
+	const ue = "Z\u00fcrich" // as a PC or a camera writes it: macOS lists it with the two signs of an old Mac
+	for _, format := range []string{"ExFAT", "MS-DOS FAT32", "HFS+J", "APFS"} {
+		b := newDeskBench(t)
+		at, _ := b.disk("STICK", format, "40m", func(at string) {
+			os.MkdirAll(filepath.Join(at, "Trip", ue), 0o755)
+			for _, n := range []string{"1.jpg", ue + ".jpg", ue + "/" + ue + " empty.txt", ue + "/2.jpg"} {
+				os.WriteFile(filepath.Join(at, "Trip", n), []byte(strings.Repeat("photo", strings.Count(n, "jpg"))), 0o644)
+			}
+			os.Symlink("1.jpg", filepath.Join(at, "Trip", ue+" link"))
+			os.WriteFile(filepath.Join(at, ue+" plan.txt"), []byte("plan"), 0o644)
+		})
+		for _, c := range []struct{ change, want string }{
+			{`{"do": "move", "path": "~/Volumes/STICK/Trip", "to": "~/Pictures/Trip"}`, "Moved `~/Volumes/STICK/Trip` to `~/Pictures/Trip`. The person"},
+			{`{"do": "rename", "path": "~/Volumes/STICK/` + ue + ` plan.txt", "to": "plan.txt"}`, "Renamed "},
+		} {
+			if res, _, bad, _ := b.organize("[" + c.change + "]"); bad || !strings.Contains(res, c.want) {
+				t.Errorf("%s: %s: %s", format, c.change, res)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(at, "Trip")); err == nil || !fileExists(filepath.Join(at, "plan.txt")) {
+			t.Errorf("%s: the stick holds %q", format, treeNow(at))
+		}
+		for _, p := range []string{"1.jpg", ue + ".jpg", ue + " link", ue + "/2.jpg", ue + "/" + ue + " empty.txt"} {
+			if !fileExists(filepath.Join(b.home, "Pictures", "Trip", p)) {
+				t.Errorf("%s: %s didn't come along", format, p)
+			}
+		}
+	}
+
+	b := newDeskBench(t)
+	b.disk("Backup", "APFS", "20m", func(string) {})
+	for _, n := range []string{"1.jpg", "2.jpg", "kept/3.jpg"} {
+		b.put("Pictures/Trip/"+n, "photo "+n)
+	}
+	kept := filepath.Join(b.home, "Pictures", "Trip", "kept")
+	if out, err := exec.Command("/bin/chmod", "+a", "everyone deny delete", kept).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	t.Cleanup(func() { exec.Command("/bin/chmod", "-RN", kept).Run() })
+	res, shown, bad, _ := b.organize(`[{"do": "move", "path": "~/Pictures/Trip", "to": "~/Volumes/Backup/Trip"}]`)
+	if bad || !strings.Contains(res, "What's left at `~/Pictures/Trip` couldn't be taken away (its permissions don't let Chimera at it), and `~/Volumes/Backup/Trip` is the whole one.") ||
+		shown != "Moved `~/Pictures/Trip` to `~/Volumes/Backup/Trip`, but some of it is still where it was" {
+		t.Errorf("%s (%s)", res, shown)
+	}
+	for range 2 { // the whole one stays where it is until its old place is free
+		u := b.undoNow(b.ts.lastUndo)
+		if u.Back != 0 || !strings.Contains(u.words(), "~/Pictures/Trip (some of it stayed there, and is in its way)") || !b.undoOpen(b.ts.lastUndo) {
+			t.Errorf("undone: %s", u.words())
+		}
+		b.have("Volumes/Backup/Trip", "1.jpg", "2.jpg", "kept/3.jpg")
+	}
+	exec.Command("/bin/chmod", "-RN", kept).Run()
+	os.RemoveAll(filepath.Join(b.home, "Pictures", "Trip"))
+	if u := b.undoNow(b.ts.lastUndo); u.words() != "Put back 1 thing." {
+		t.Errorf("undone after that: %s", u.words())
+	}
+	b.have("Pictures/Trip", "1.jpg", "2.jpg", "kept/3.jpg")
 }
 
 // A name macOS wrote with a space or an apostrophe of its own is tried as it writes them, with no look at a folder.

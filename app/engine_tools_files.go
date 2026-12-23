@@ -1585,6 +1585,9 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 	if p.things() == 1 && trouble == nil {
 		words = single(did)
 	}
+	if slices.ContainsFunc(u.Steps, func(d doneStep) bool { return d.Rest }) {
+		words += ", but some of it is still where it was"
+	}
 	shown := words
 	var out strings.Builder
 	switch {
@@ -1687,12 +1690,17 @@ func (p *filePlan) one(ctx context.Context, s *fileStep) (done *doneStep, err er
 		}
 	case "move":
 		var too *staysToo
-		if err := moveThing(ctx, s.from, s.to); errors.As(err, &too) {
+		err := moveThing(ctx, s.from, s.to)
+		switch {
+		case err != nil && !errors.As(err, &too):
+			return nil, err
+		case too != nil && too.some:
+			d.Rest = true
+			p.notes = append(p.notes, fmt.Sprintf("what's left at `%s` couldn't be taken away (%s), and `%s` is the whole one", s.name, too.why, s.toName))
+		case too != nil:
 			s.do = "copy"
 			made()
 			p.notes = append(p.notes, fmt.Sprintf("`%s` is a copy: the one it's of couldn't be taken away (%s)", s.toName, too.why))
-		} else if err != nil {
-			return nil, err
 		}
 	case "copy":
 		if err := copyThing(ctx, s.from, s.to); err != nil {
