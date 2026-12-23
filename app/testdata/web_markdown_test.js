@@ -50,6 +50,7 @@ same("- cut off\n    ```sh\n    ls\n- next", "<ul><li>cut off [sh #-1: ls…]</l
 same("- cut off\n    ```sh\n    ls\n    more", "<ul><li>cut off [sh #-1: ls\nmore…]</li></ul>", { live: true });
 same("- ```js\n  let a", "<ul><li class=\"code-first\">[js #-1: let a…]</li></ul>", { live: true });
 same("- ``` opens a block\n- ``` closes it\n\n```\ncode\n```", "<ul><li>``` opens a block</li><li>``` closes it</li></ul>[ #0: code]"); // words about them are words
+same("- a\n    ```js\n    1\n    ```\n- [x](https://example.com/\u00030\u0003) \u00020\u0002b", `<ul><li>a [js #-1: 1]</li><li>${a(U + "/0", "x")} 0b</li></ul>`); // the marks of what waits aside, in a reply itself
 { // it has neither a preview nor a request to Chimera in it: those are read from the reply's own blocks
   const page = "<!doctype html><html><body>hi</body></html>", ask = '[{"name":"knight","look":"tall"}]';
   check(codeBlock(page, "html", 0, true, {}).includes("data-preview") && !codeBlock(page, "html", -1, true, { among: true }).includes("data-preview"), "a page among the words is code");

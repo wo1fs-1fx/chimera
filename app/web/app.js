@@ -2547,7 +2547,7 @@ function begunInList(words) {
   return false;
 }
 function mdBlocks(text) {
-  const lines = text.split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn
+  const lines = text.replace(/[\u0002\u0003]/g, "").split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn (where \u0003 marks them, as \u0002 does links: a reply's own go)
   let out = "", para = [];
   const flushPara = () => {
     if (!para.length) return;
