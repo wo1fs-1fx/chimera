@@ -205,7 +205,7 @@ func (r *pageRig) light(ctx context.Context) (context.Context, func()) {
 	if runtime.GOOS == "windows" {
 		return ctx, func() { end(nil) }
 	}
-	group := strconv.Itoa(r.h.cmd.Process.Pid)
+	group, most := strconv.Itoa(r.h.cmd.Process.Pid), printMemory
 	go func() {
 		for {
 			select {
@@ -220,8 +220,8 @@ func (r *pageRig) light(ctx context.Context) (context.Context, func()) {
 					held += kb << 10
 				}
 			}
-			if held > printMemory {
-				end(tooHeavy{printMemory})
+			if held > most {
+				end(tooHeavy{most})
 				killGroup(r.h.cmd)
 				return
 			}
