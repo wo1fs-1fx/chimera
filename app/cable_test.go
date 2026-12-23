@@ -419,6 +419,9 @@ func TestACablePairRunsOneModelOnTwoComputers(t *testing.T) {
 				t.Fatalf("the same pair twice: %v", err)
 			}
 			es, ok := a.engines.Spec(spec.ID)
+			if strings.HasSuffix(es.Note, ".") { // the page goes on after it, with a full stop of its own
+				t.Errorf("its note ends in a full stop: %q", es.Note)
+			}
 			if !ok || es.Pair == nil || es.Pair.Peer != "b" || !slices.Contains(es.Command, "40,60") || !slices.Contains(es.Command, "{rpc}") {
 				t.Fatalf("its engine: %+v", es)
 			}

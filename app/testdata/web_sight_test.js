@@ -277,6 +277,11 @@ check(doms["#rail-model"]._html.includes("This chat's pictures go to it as a lin
 chat.sess = begun({ note_for: "ds" });
 page.railModel(blindQw, false);
 check(!doms["#rail-model"]._html.includes("go to it as a line"), "Model: not for a chat begun elsewhere");
+for (const [set, want] of [[{}, "Only your chats here use it; it's never lent."], [{ lend: true }, "Your chats here use it, and so can your network."],
+  [{ lend: true, by_name_only: true }, "Your chats here use it, and so can your network, by its name."]]) {
+  page.railModel({ ...blindQw, ...set }, false);
+  check(doms["#rail-model"]._html.includes(want), `Model: who uses it: ${JSON.stringify(set)}: ${doms["#rail-model"]._html}`);
+}
 // A model in Ollama with its tools on: they're the ones its next message goes with, whatever another engine or an
 // older chat began with, and there's nothing to update. Its own start counts, as an engine's does.
 local = { id: "ollama:tiny:4b", ollama: true, name: "tiny:4b", tools: true, tool_set: 13, tool_names: ["list_files", "read_file", "run_script"] };
