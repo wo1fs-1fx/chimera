@@ -513,6 +513,7 @@ func TestARejectedVMCRoundSaysSoFirst(t *testing.T) {
 	// Rejected for a break: said so, and the BROKEN line follows.
 	rounds[2].Round.Broken = []VMCBroken{{Part: "Track_L", Since: 1, Request: "tracks look right", Change: "Y size 0.70 to 0.90 m"}}
 	rounds[2].Round.Changes = []VMCChange{{Part: "Track_L", Kind: "resized", Words: "Y size 0.70 to 0.90 m"}}
+	l.Settled.Settled = []VMCSettled{{Part: "Track_L", Since: 1, Request: "tracks look right", By: "accepted", State: "holds"}}
 	l = vmcToyLedgerAgain(t, l, rounds)
 	out, _ = l.Brief(l.Budget())
 	lines = vmcLinesOf(out.Text)
@@ -1134,6 +1135,7 @@ func TestAVMCCardIsOfTheFirstBrokenPartThatCanBeSeen(t *testing.T) {
 	last := &rounds[len(rounds)-1].Round
 	// A part settled in round 4 that no view shows, broken first.
 	last.Broken = append([]VMCBroken{{Part: "Hidden_Pin", Since: 4, Change: "moved 0.02 m along +Y"}}, last.Broken...)
+	l.Settled.Settled = append(l.Settled.Settled, VMCSettled{Part: "Hidden_Pin", Since: 4, By: "accepted", State: "broken", BrokenIn: last.N})
 	l = vmcToyLedgerAgain(t, l, rounds)
 	out, err := l.Brief(l.Budget())
 	if err != nil {

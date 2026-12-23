@@ -952,6 +952,7 @@ func TestAVMCSnapWithABrokenSettlementExitsWith3(t *testing.T) {
 	old := vmcSettleFor
 	t.Cleanup(func() { vmcSettleFor = old })
 	vmcSettleFor = func(s *VMCSettledFile, r *VMCRound, cur VMCFacts) {
+		s.Settled = []VMCSettled{{Part: "Sky", Since: 2, Request: "the sky is too dark", By: "accepted", State: "broken", BrokenIn: r.N}}
 		r.Broken = append(r.Broken, VMCBroken{Part: "Sky", Since: 2, Request: "the sky is too dark", Change: "is darker by 40 levels", Back: true})
 	}
 	vmcRepaint(t, proj, vmcBlue, 300)
@@ -971,6 +972,7 @@ func TestAVMCSnapWithABrokenSettlementExitsWith3(t *testing.T) {
 		t.Errorf("the broken round given back exited %d", code)
 	}
 	vmcSettleFor = old
+	runVMC(t, "unsettle", proj, "Sky")
 	if code, _, errOut := runVMC(t, "snap", proj, "--force"); code != 0 {
 		t.Errorf("a round with nothing broken exited %d: %s", code, errOut)
 	}

@@ -1371,6 +1371,7 @@ func (l *VMCLedger) Snap(ctx context.Context, opts VMCSnapOpts) (VMCRound, error
 		}
 		if !opts.Force && sum == last.StateSum && !l.askedNew(asked, markups, lastN, last) {
 			vmcHook("kept")
+			last.Broken = vmcStillSettled(last.Broken, l.Settled.Settled)
 			return last, nil
 		}
 	}
@@ -1404,6 +1405,7 @@ func (l *VMCLedger) Snap(ctx context.Context, opts VMCSnapOpts) (VMCRound, error
 	}
 	vmcHook("kept")
 	if planner == nil && !opts.Force && sum == last.StateSum && !l.askedNew(asked, markups, lastN, last) {
+		last.Broken = vmcStillSettled(last.Broken, l.Settled.Settled)
 		return last, nil
 	}
 	facts, err := r.Render(ctx, l.StateDir(n), rig, l.ViewsDir(n))
@@ -1908,6 +1910,19 @@ func (l *VMCLedger) SettleByHand(ctx context.Context, part, key string, want, to
 	return l.changeSettled(ctx, func(n int, cur VMCFacts) error {
 		return vmcSettleHand(&l.Settled, strings.TrimSpace(part), n, cur, strings.TrimSpace(key), want, tol, strings.TrimSpace(why))
 	})
+}
+
+// vmcStillSettled are the breaks whose settlement still stands. A part unsettled since the round that broke it,
+// or settled again as it is now, isn't to be put back any more: the brief doesn't ask for it, nor does a snap
+// that gives that round back. (The round's own record keeps what it broke.)
+func vmcStillSettled(broken []VMCBroken, settled []VMCSettled) []VMCBroken {
+	var out []VMCBroken
+	for _, b := range broken {
+		if slices.ContainsFunc(settled, func(s VMCSettled) bool { return s.Part == b.Part && s.Since == b.Since }) {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // Unsettle takes part's settlements away.
