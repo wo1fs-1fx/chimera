@@ -190,8 +190,13 @@ func (m *docMaker) slideDocument(content string) (*madeDoc, error) {
 	var ids strings.Builder
 	n, tables, pics := 0, 0, 0
 	add := func(x madeSlide, first bool) error {
+		if err := tooBigTables(x.tables, "PowerPoint", 75, slidesMax*slideTableAt/2); err != nil {
+			return err
+		}
 		for _, part := range s.parts(x, first) {
-			n++
+			if n++; n > slidesMax {
+				return fmt.Errorf("it would take more than the %d slides one file made here can have", slidesMax)
+			}
 			name := fmt.Sprintf("slides/slide%d.xml", n)
 			body, prels := s.slide(part, n)
 			if part.notes != nil {

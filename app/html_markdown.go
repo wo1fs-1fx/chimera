@@ -47,30 +47,41 @@ func htmlTokens(s string) (out []htmlTok) {
 			out = append(out, htmlTok{text: html.UnescapeString(w)})
 		}
 	}
+	from := 0 // the words not given yet start here
+	gt := -1  // the next >: where there's none for long, no < is a tag's
 	for i := 0; i < len(s); {
 		lt := strings.IndexByte(s[i:], '<')
 		if lt < 0 {
-			words(s[i:])
 			break
 		}
-		words(s[i : i+lt])
 		i += lt
 		if strings.HasPrefix(s[i:], "<!--") {
+			words(s[from:i])
 			j := strings.Index(s[i:], "-->")
 			if j < 0 {
-				break
+				return out
 			}
 			i += j + 3
+			from = i
 			continue
 		}
-		e := tagEnd(s, i)
-		if e < 0 {
-			words("<")
+		if gt < i {
+			if gt = strings.IndexByte(s[i:], '>'); gt < 0 {
+				gt = len(s)
+			}
+			gt += i
+		}
+		e := -1
+		if gt-i <= webTagMax {
+			e = tagEnd(s, i)
+		}
+		if e < 0 { // only a sign
 			i++
 			continue
 		}
+		words(s[from:i])
 		tag := s[i:e]
-		i = e
+		i, from = e, e
 		if strings.HasPrefix(tag, "</") {
 			name, _, _ := strings.Cut(strings.ToLower(strings.TrimSuffix(tag[2:], ">")), " ")
 			out = append(out, htmlTok{name: strings.TrimSpace(name), end: true})
@@ -84,11 +95,13 @@ func htmlTokens(s string) (out []htmlTok) {
 		if htmlRaw[name] && !strings.HasSuffix(attrs, "/") {
 			j := indexFold(s[i:], "</"+name)
 			if j < 0 {
-				break
+				return out
 			}
 			i += j
+			from = i
 		}
 	}
+	words(s[from:])
 	return out
 }
 
@@ -146,6 +159,7 @@ type htmlReader struct {
 	bold, italic, struck, code int
 	links                      []string
 	lists                      []htmlList
+	over                       int // lists open past mdDeep: their points stand with the last ones'
 	quote, quoted, head        int // how deep in quotes it is, and was; the heading it's in
 	pre                        *strings.Builder
 	tables                     []*htmlTable // open: nil for one that lays out the page
@@ -282,9 +296,15 @@ func (h *htmlReader) tag(t htmlTok) {
 		}
 		h.flush()
 		if t.end {
-			if n := len(h.lists); n > 0 {
+			if n := len(h.lists); h.over > 0 {
+				h.over--
+			} else if n > 0 {
 				h.lists = h.lists[:n-1]
 			}
+			return
+		}
+		if len(h.lists) > mdDeep {
+			h.over++
 			return
 		}
 		l := htmlList{marked: true}
@@ -411,7 +431,11 @@ func (h *htmlReader) tableOut(t *htmlTable) {
 	var b strings.Builder
 	line := func(r []string) {
 		b.WriteString("|")
-		for i := range wide {
+		full := wide
+		if wide > mdPad {
+			full = len(r)
+		}
+		for i := range full {
 			c := ""
 			if i < len(r) {
 				c = r[i]
@@ -514,11 +538,15 @@ func runsMarkdown(runs []mdRun) string {
 		b.WriteString(lead)
 		out := escapedWords(words)
 		if r.code {
-			f := "`"
-			for strings.Contains(words, f) {
-				f += "`"
+			run, most := 0, 0 // its marks are one more than the most in it
+			for i := 0; i < len(words); i++ {
+				if run++; words[i] != '`' {
+					run = 0
+				}
+				most = max(most, run)
 			}
-			if out = f + words + f; len(f) > 1 {
+			f := strings.Repeat("`", most+1)
+			if out = f + words + f; most > 0 {
 				out = f + " " + words + " " + f
 			}
 		}
@@ -543,7 +571,7 @@ func runsMarkdown(runs []mdRun) string {
 // picTo is a picture's place as Markdown's link takes it.
 func picTo(p string) string {
 	if strings.HasPrefix(p, "data:") {
-		return strings.Join(strings.Fields(p), "")
+		p = strings.Join(strings.Fields(p), "")
 	}
 	return strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29", "\n", "").Replace(p)
 }
@@ -618,6 +646,7 @@ func escapedWords(s string) string {
 		return s
 	}
 	var b strings.Builder
+	links := strings.Contains(s, "](") || strings.Contains(s, "[^")
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch c {
@@ -630,7 +659,7 @@ func escapedWords(s string) string {
 				b.WriteByte('\\')
 			}
 		case '[', ']':
-			if strings.Contains(s, "](") || strings.Contains(s, "[^") {
+			if links {
 				b.WriteByte('\\')
 			}
 		case '<':

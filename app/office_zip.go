@@ -330,6 +330,7 @@ type readAs struct {
 	pics   int
 	sheets []cellSheet
 	cells  int
+	words  int  // bytes of what's in them
 	exact  bool // sheets had formulas, and came as their results
 }
 

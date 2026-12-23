@@ -46,7 +46,7 @@ func commaNumbers(sheets []madeSheet) {
 // wordsSummed is what a model hears of cells that look like numbers and are words, where a formula goes over them.
 func (b *formulaBook) wordsSummed() string {
 	var names []string
-	first := ""
+	first, left := "", 2_000_000 // cells looked at
 	for s := range b.sheets {
 		rows := b.sheets[s].rows
 		for _, row := range rows {
@@ -57,9 +57,13 @@ func (b *formulaBook) wordsSummed() string {
 				for _, m := range sumOverRe.FindAllStringSubmatch(x.text, 20) {
 					from, _ := strconv.Atoi(m[2])
 					to, _ := strconv.Atoi(m[4])
-					for r := max(min(from, to)-1, 0); r < min(max(from, to), len(rows)); r++ {
+					for r := max(min(from, to)-1, 0); r < min(max(from, to), len(rows)) && left > 0; r++ {
+						left--
 						for c := columnOf(m[1]); c <= min(columnOf(m[3]), len(rows[r])-1); c++ {
-							if y := rows[r][c]; y.kind == 't' && nearNumberRe.MatchString(y.text) {
+							if left--; rows[r][c].kind != 't' {
+								continue
+							}
+							if y := rows[r][c]; nearNumberRe.MatchString(y.text) {
 								if n := b.name(s, r, c); !slices.Contains(names, n) && len(names) < 500 {
 									if names = append(names, n); first == "" {
 										first = y.text

@@ -571,8 +571,11 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		}
 		m := madeSheet{name: sh.name}
 		for _, r := range sh.rows {
-			for len(m.rows) < min(r.n, sheetRowsMax)-1 {
-				m.rows = append(m.rows, nil)
+			if gap := min(r.n, sheetRowsMax) - 1 - len(m.rows); gap > 0 {
+				if n += gap; n > 2*sheetCellsMax {
+					return nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
+				}
+				m.rows = append(m.rows, make([][]madeCell, gap)...)
 			}
 			var row []madeCell
 			for _, cell := range r.cells {
@@ -677,7 +680,11 @@ func sheetsMarkdown(sheets []madeSheet, named bool) string {
 				continue
 			}
 			b.WriteString("|")
-			for k := range wide {
+			full := wide
+			if wide > mdPad && !first { // one cell far to the right doesn't fill up every row
+				full = len(r)
+			}
+			for k := range full {
 				t := ""
 				if k < len(r) {
 					t = strings.ReplaceAll(escapedWords(strings.Join(strings.Fields(r[k].text), " ")), "|", `\|`)

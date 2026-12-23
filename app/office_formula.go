@@ -160,11 +160,12 @@ type formulaBook struct {
 	state  map[[3]int]byte // 1 being worked out, 2 done
 	steps  int
 	depth  int
+	words  int // bytes of words the formulas may still come to: a file keeps what each gives
 }
 
 // workOut works out every formula, and says what the ones worth hearing about come to.
 func workOut(sheets []madeSheet) []string {
-	b := &formulaBook{sheets: sheets, names: namesOf(sheets), state: map[[3]int]byte{}, steps: 3_000_000}
+	b := &formulaBook{sheets: sheets, names: namesOf(sheets), state: map[[3]int]byte{}, steps: 3_000_000, words: 16 << 20}
 	var good, bad, words, odd []string
 	n, wrong, asWords, list := 0, 0, 0, ""
 	for s := range sheets { // first each is read by Excel's rules: one it can't read stays the words it is
@@ -309,7 +310,7 @@ func (b *formulaBook) work(s, r, c int) formulaVal {
 			x.result = cellResult{kind: 'e', text: "#NUM!"}
 		}
 	}
-	if x.result.text == notKnown {
+	if b.words -= len(x.result.text); x.result.text == notKnown || b.words < 0 {
 		x.result = cellResult{}
 	}
 	b.state[k] = 2
@@ -454,9 +455,18 @@ func (p *formulaParser) join() (formulaVal, error) {
 		if a.kind == 'e' || c.kind == 'e' {
 			return a, formulaErr(firstNonEmpty(map[bool]string{true: a.text}[a.kind == 'e'], c.text))
 		}
-		a = formulaVal{cellResult: cellResult{kind: 't', text: asWords(a) + asWords(c)}}
+		a, err = textVal(asWords(a) + asWords(c))
 	}
 	return a, err
+}
+
+// textVal is words a formula makes. Past what a cell holds they're an error, as in Excel: joined to themselves row by
+// row, a few letters would fill the memory.
+func textVal(s string) (formulaVal, error) {
+	if len(s) > sheetTextMax && utf8.RuneCountInString(s) > sheetTextMax {
+		return formulaVal{}, formulaErr("#VALUE!")
+	}
+	return formulaVal{cellResult: cellResult{kind: 't', text: s}}, nil
 }
 
 func asWords(v formulaVal) string {
@@ -737,9 +747,6 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		return p.number(args[i])
 	}
 	is := func(n float64) (formulaVal, error) { return formulaVal{cellResult: cellResult{kind: 'n', num: n}}, nil }
-	words := func(s string) (formulaVal, error) {
-		return formulaVal{cellResult: cellResult{kind: 't', text: s}}, nil
-	}
 	yes := func(b bool) (formulaVal, error) {
 		return formulaVal{cellResult: cellResult{kind: 'b', num: map[bool]float64{true: 1}[b]}}, nil
 	}
@@ -1107,9 +1114,16 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		return is(float64(n))
 	case "CONCATENATE", "CONCAT", "LEN", "UPPER", "LOWER", "PROPER", "TRIM", "LEFT", "RIGHT", "MID":
 		var parts []string
+		size := 0
 		for i := range args {
 			if args[i].rng != nil && name == "CONCAT" {
-				if err := p.b.each(*args[i].rng, func(v formulaVal, _, _ int) error { parts = append(parts, asWords(v)); return nil }); err != nil {
+				if err := p.b.each(*args[i].rng, func(v formulaVal, _, _ int) error {
+					parts = append(parts, asWords(v))
+					if size += len(parts[len(parts)-1]); size > 4*sheetTextMax {
+						return formulaErr("#VALUE!")
+					}
+					return nil
+				}); err != nil {
 					return formulaVal{}, err
 				}
 				continue
@@ -1141,6 +1155,7 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 			if err != nil || n < 0 {
 				return fail("#VALUE!")
 			}
+			n = min(n, sheetTextMax)
 			k := min(int(n), len(r))
 			switch name {
 			case "LEFT":
@@ -1153,10 +1168,10 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 					return fail("#VALUE!")
 				}
 				k = min(int(n)-1, len(r))
-				s = string(r[k:min(k+int(l), len(r))])
+				s = string(r[k:min(k+int(min(l, sheetTextMax)), len(r))])
 			}
 		}
-		return words(s)
+		return textVal(s)
 	case "DATE", "YEAR", "MONTH", "DAY", "EDATE", "EOMONTH", "DAYS", "WEEKDAY":
 		x, err := num(0, 0)
 		if err != nil {
