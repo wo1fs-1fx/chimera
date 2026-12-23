@@ -553,6 +553,12 @@ func TestChangingPastTheChatsFolderAsksFirst(t *testing.T) {
 	if _, _, _, asked = b.call("write_file", `{"path": "~/Documents/newer.txt", "content": "x", "mode": "replace"}`); len(asked) != 1 || asked[0].Lines[0] != "It wants to write newer.txt." {
 		t.Errorf("one that isn't there: %+v", asked)
 	}
+	b.ts.refused, b.answer = nil, "once"
+	_, _, _, _ = b.call("read_file", `{"path": "~/Documents/plan.txt"}`)
+	b.answer = "no" // it may write over one it has read without saying so
+	if _, _, _, asked = b.call("write_file", `{"path": "~/Documents/plan.txt", "content": "x"}`); len(asked) != 1 || asked[0].Lines[0] != "It wants to write over plan.txt." {
+		t.Errorf("one it has read: %+v", asked)
+	}
 	b.ts.refused = nil
 	// A yes to changing files there is one to reading them; the version a change replaces is kept.
 	b.answer = "chat"

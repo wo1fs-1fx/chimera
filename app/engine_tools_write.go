@@ -92,6 +92,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		ts.folder, made = folder, folder
 	}
 	does := map[string]string{"replace": "write over", "append": "add to"}[mode] // with one that's there (question)
+	if at := strings.ToLower(firmPath(outside)); mode == "create" && firstOf(ts.wrote[at], ts.readFull[at]) != "" {
+		does = "write over" // one it has read or written: it may without saying so
+	}
 	to, tell, shown, bad := ts.writeTarget(ctx, p, outside, firstOf(does, "write")+" "+thisFile)
 	if bad {
 		return tell, shown, true
