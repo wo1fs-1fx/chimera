@@ -760,6 +760,29 @@ func TestTheHomeFolderShowsOnlyNames(t *testing.T) {
 	}
 }
 
+// A chat's folder that was moved or thrown away since is said to be gone, whichever tool looks for it first.
+func TestAChatsFolderThatIsGone(t *testing.T) {
+	b := newDeskBench(t)
+	if err := os.Rename(b.folder, b.folder+" away"); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string]string{
+		"read_file":    `{"path": "notes.md"}`,
+		"list_files":   `{}`,
+		"search_files": `{"text": "notes"}`,
+		"write_file":   `{"path": "new.txt", "content": "x"}`,
+		"edit_file":    `{"path": "notes.md", "old_string": "a", "new_string": "b"}`,
+		"run_command":  `{"command": "ls"}`,
+	} {
+		if res, shown, bad, asked := b.call(name, args); !bad || len(asked) != 0 || !strings.Contains(res, "This chat's folder") || !strings.Contains(res, "isn't there any more") || !strings.HasSuffix(shown, "the chat's folder isn't there any more") {
+			t.Errorf("%s: asked %d: %s (%s)", name, len(asked), res, shown)
+		}
+	}
+	if fileOrDir(b.folder) {
+		t.Error("the folder was made again")
+	}
+}
+
 // A yes to a folder holds for every file a call takes from there: a document with three pictures of one folder asks
 // about it once. The next call asks again.
 func TestAYesHoldsForAllOfACallsFiles(t *testing.T) {

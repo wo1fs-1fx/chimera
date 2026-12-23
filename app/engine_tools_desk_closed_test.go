@@ -108,6 +108,7 @@ func TestDisksKeepTheirPrivatePlaces(t *testing.T) {
 		"Volumes/alex/Documents/a.txt":        "SECRET? no\n",
 		"Volumes/USB/invoice.txt":             "the invoice\n",
 		"Volumes/USB/private/diary.txt":       "a diary\n",
+		"Volumes/x.txt":                       "beside them\n",
 	} {
 		b.put(p, words)
 	}
@@ -130,7 +131,7 @@ func TestDisksKeepTheirPrivatePlaces(t *testing.T) {
 	}
 	b.ts.refused = nil
 	b.answer = "always"
-	if _, _, bad, asked = b.call("write_file", fmt.Sprintf(`{"path": %q, "content": "x"}`, macDisks+"/x.txt")); bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[1], "This file alone") {
+	if _, _, bad, asked = b.call("write_file", fmt.Sprintf(`{"path": %q, "content": "x", "mode": "replace"}`, macDisks+"/x.txt")); bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[1], "This file alone") {
 		t.Errorf("a file beside the disks: %+v", asked)
 	}
 	b.answer = "no"
@@ -140,6 +141,22 @@ func TestDisksKeepTheirPrivatePlaces(t *testing.T) {
 	b.ts.refused = nil
 	if res, _, bad, asked = b.call("search_files", fmt.Sprintf(`{"path": %q, "text": "x"}`, macDisks)); !bad || len(asked) != 0 || !strings.Contains(res, "every disk is in it") {
 		t.Errorf("a search of every disk: %s", res)
+	}
+	// A disk that isn't plugged in is said to be, and nobody is asked about it.
+	b.answer = "once"
+	stick := macDisks + "/Stick"
+	for name, args := range map[string]string{
+		"read_file":      fmt.Sprintf(`{"path": %q}`, stick+"/a/trip.txt"),
+		"write_file":     fmt.Sprintf(`{"path": %q, "content": "x"}`, stick+"/trip.txt"),
+		"list_files":     fmt.Sprintf(`{"path": %q}`, stick),
+		"organize_files": fmt.Sprintf(`{"changes": [{"do": "move", "path": %q, "to": %q}]}`, b.home+"/Documents/plan.txt", stick+"/"),
+	} {
+		if res, _, bad, asked = b.call(name, args); !bad || len(asked) != 0 || !strings.Contains(res, "is on a disk that isn't there now: it may be unplugged") {
+			t.Errorf("%s on a disk that's away: asked %d: %s", name, len(asked), res)
+		}
+	}
+	if fileOrDir(stick) || b.read("Documents/plan.txt") == "" {
+		t.Error("something was made or taken away for a disk that isn't there")
 	}
 }
 
