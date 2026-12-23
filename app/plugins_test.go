@@ -672,6 +672,37 @@ func TestWorkerNoteReachesTheAsker(t *testing.T) {
 	}
 }
 
+// What a person reads calls them Heads, whatever the code says.
+func TestAPersonReadsOfHeads(t *testing.T) {
+	h, asker := testHubWithPlugins(t, shadowPlugin)
+	step := func(id, target string, private bool) *hubStep {
+		return &hubStep{ID: "s1", Kind: "run_plugin", Plugin: id, Target: target, Private: private, RequesterID: asker.ID,
+			RequesterOwner: asker.Owner, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) { c.DeviceName = "Laptop" })
+	installHead(t, a, "paints", "Paints", false)
+	unnamed := step("paints", "", false)
+	h.assignLocked(unnamed, h.st.Devices["w"], "")
+	_, unwritten := collectPluginFiles(t.TempDir(), pluginOutput{Files: []struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}{{Path: "a.png"}}})
+	for _, c := range []struct{ got, want string }{
+		{h.runnableLocked(step("paints", "", false)), "No device with the paints Head is lending right now."},
+		{h.runnableLocked(step("paints", "", true)), "None of your own devices with the paints Head is lending right now."},
+		{h.runnableLocked(step("paints", "w", false)), "Studio Mac can't run the paints Head."},
+		{unnamed.RunModel, "paints Head"},
+		{a.runPlugin(context.Background(), "s1", "words", nil, nil).Error, "The words Head can't run on Laptop."},
+		{a.runPlugin(context.Background(), "s1", "paints", make([]byte, pluginInputMax+1), nil).Error, "The input is too large for a Head."},
+		{fmt.Sprint(unwritten), "the Head didn't write a.png"},
+	} {
+		if c.got != c.want {
+			t.Errorf("it says %q, not %q", c.got, c.want)
+		}
+	}
+}
+
 // A not_here request (the gate for someone else's Head) never runs on this
 // computer: out of a network, or refused by the hub, it fails instead of
 // falling back to this computer's own model. (This App has no Ollama, so a
