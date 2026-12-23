@@ -140,6 +140,7 @@ type GenManager struct {
 	// between its replies.
 	jobsMu   sync.Mutex
 	chatJobs map[string]*engineJobs
+	starts   sync.Map // the chats a message is being started in (one_start.go)
 }
 
 func NewGenManager(app *App) *GenManager {
@@ -271,11 +272,16 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	store := g.app.sessions
+	started, mine := g.oneStart(req.SessionID)
+	defer started()
 	var sess *Session
 	if req.SessionID != "" {
 		if s, err := store.Get(req.SessionID); err == nil {
 			sess = s
 		}
+	}
+	if !mine {
+		return nil, startedMeanwhile(sess)
 	}
 	// A chat with its visual memory on starts one message at a time, which waits for the snap of its last
 	// reply first, so this message's brief has that round, and is read again after it, as the snap saved its

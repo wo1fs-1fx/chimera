@@ -41,12 +41,14 @@ const liveRemote = () => document.documentElement.classList.contains("remote"); 
 // ---------- the stream ----------
 // connectStream starts it all, once the page is up (app.js's last line).
 function connectStream() {
+  live.touched = Date.now();
   livePutBack();
   document.addEventListener("visibilitychange", liveSight);
   addEventListener("pageshow", (e) => { if (e.persisted) liveConnect(); });
   for (const ev of ["online", "focus"]) addEventListener(ev, () => { if (live.lost && !document.hidden) liveConnect(); });
   const touched = () => { live.touched = Date.now(); };
-  for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, touched, { capture: true, passive: true });
+  const yours = (e) => { if (e.isTrusted !== false) touched(); }; // not words the page puts back itself
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, yours, { capture: true, passive: true });
   addEventListener("blur", () => { touched(); live.left = Date.now(); }); // to another program, or into a page in the chat
   document.addEventListener("dragstart", (e) => { live.dragging = !!(e.target.closest && e.target.closest(".chat-row")); });
   for (const ev of ["dragend", "drop", "pointerdown"]) document.addEventListener(ev, () => { live.dragging = false; }, true);
@@ -57,7 +59,6 @@ function connectStream() {
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { live.pressed = 0; }, true);
   const tree = $("#chat-tree");
   if (tree) tree.addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
-  live.touched = Date.now();
   live.day = new Date().toDateString();
   liveConnect();
   if (document.hidden) liveSight();
@@ -306,12 +307,12 @@ function liveKept(k, set) {
 function liveSame(k, box, rows) {
   if (!live.asking.has(k) || !box) return () => {};
   const open = $$("details[open]", box).map((d) => liveName(d, box));
-  const top = box.scrollTop, first = top > 0 && rows ? $$(rows, box).find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top) : null;
-  const name = first && liveName(first, box), at = first ? first.getBoundingClientRect().top : 0;
+  const top = box.scrollTop, edge = box.getBoundingClientRect().top; // the first rows in sight: one of them may be what went
+  const seen = top > 0 && rows ? $$(rows, box).filter((r) => r.getBoundingClientRect().bottom > edge).slice(0, 8).map((r) => ({ name: liveName(r, box), at: r.getBoundingClientRect().top })) : [];
   return () => {
     for (const q of open) { const d = $(q, box); if (d) d.open = true; }
-    const row = name && $(name, box);
-    if (row) box.scrollTop += row.getBoundingClientRect().top - at;
+    const still = seen.find((r) => $(r.name, box));
+    if (still) box.scrollTop += $(still.name, box).getBoundingClientRect().top - still.at;
     else if (box.scrollTop !== top) box.scrollTop = top;
   };
 }
@@ -687,9 +688,10 @@ function liveChatBefore() {
 async function liveBackIn() {
   const left = live.back;
   if (!left) return;
-  if (view !== "chat") { // its lists are still coming: a few tries, unless you've gone on
-    const t = live.touched;
-    for (const ms of [50, 400, 1200]) setTimeout(() => { if (view === left.view && live.touched === t) document.scrollingElement.scrollTop = left.top; }, ms);
+  if (view !== "chat") { // held there while its lists come, for five seconds, unless you've gone on
+    const t = live.touched, page = document.scrollingElement;
+    const put = (n) => { if (view !== left.view || live.touched !== t) return; page.scrollTop = left.top; if (n < 50) setTimeout(put, 100, n + 1); };
+    put(0);
     return;
   }
   live.back = null;

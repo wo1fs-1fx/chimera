@@ -167,11 +167,16 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 		return nil, errors.New("describe the task first")
 	}
 	store := t.app.sessions
+	started, mine := t.app.gens.oneStart(req.SessionID)
+	defer started()
 	var sess *Session
 	if req.SessionID != "" {
 		if s, err := store.Get(req.SessionID); err == nil {
 			sess = s
 		}
+	}
+	if !mine {
+		return nil, startedMeanwhile(sess)
 	}
 	if sess == nil {
 		sess = store.New()

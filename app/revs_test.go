@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,6 +120,69 @@ func TestAReplyIsKnownBeforeItsChatIsSaved(t *testing.T) {
 	if g, r := under(); g != gens || r != runs {
 		t.Errorf("what couldn't be saved is still counted as being written: %d and %d, then %d and %d", gens, runs, g, r)
 	}
+}
+
+// Two windows send in one chat at the same moment, as messages or as a long task: one is started and is in
+// the chat with its reply, and the others are refused, never saved over each other. A new chat's messages
+// have nobody to wait for, and the chat takes the next message as ever.
+func TestTwoWindowsSendingAtOnceNeverSaveOverEachOther(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	defer func() { a.gens.StopAll(2 * time.Second); a.tasks.CancelAll(); a.tasks.waitKept(2 * time.Second) }()
+	last := ""
+	for round := range 12 {
+		was := saveChat(t, a.sessions, "game", strings.Repeat("a long message about nothing much ", 2000))
+		id := was.ID
+		last = id
+		type res struct {
+			words string
+			err   error
+		}
+		go1, out := make(chan struct{}), make(chan res, 4)
+		for i := range 4 {
+			words := fmt.Sprintf("words %d", i)
+			go func() {
+				<-go1
+				var err error
+				if i == round%4 && round%2 == 0 {
+					_, err = a.tasks.Start(taskReq{SessionID: id, Goal: words})
+				} else {
+					_, err = a.gens.Start(chatReq{SessionID: id, Message: words, Model: "nobody", Here: true})
+				}
+				out <- res{words, err}
+			}()
+		}
+		close(go1)
+		taken := ""
+		for range 4 {
+			switch r := <-out; {
+			case r.err == nil && taken != "":
+				t.Errorf("round %d: both %q and %q were started", round, taken, r.words)
+			case r.err == nil:
+				taken = r.words
+			case !strings.Contains(r.err.Error(), "still being written in this chat"):
+				t.Errorf("round %d: refused with %v", round, r.err)
+			}
+		}
+		now, err := a.sessions.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(was.Messages); len(now.Messages) != n+2 || now.Messages[n].Content != taken {
+			t.Errorf("round %d: %q was started, and the chat has %d messages, ending with %.40q", round, taken, len(now.Messages), now.Messages[len(now.Messages)-2].Content)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+	// Once that reply is over, the chat takes the next message.
+	a.gens.StopAll(2 * time.Second)
+	a.tasks.CancelAll()
+	a.tasks.waitKept(2 * time.Second)
+	gen, err := a.gens.Start(chatReq{SessionID: last, Message: "and one more", Model: "nobody", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFinal(t, gen)
 }
 
 // Whatever a person changes in one window is counted, so the others ask for it.

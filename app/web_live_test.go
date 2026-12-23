@@ -29,11 +29,21 @@ func TestThePageKeepsItselfUpToDate(t *testing.T) {
 	}
 	take("the state", w.next("the state"))
 	w.next("the counts")
+	job := func(j *DriveJob) func() {
+		return func() {
+			a.drives.mu.Lock()
+			a.drives.job = j
+			a.drives.mu.Unlock()
+			a.notify()
+		}
+	}
 	for _, c := range []struct {
 		what   string
 		change func()
 	}{
 		{"a setting", func() { a.updateConfig(func(c *Config) { c.ReplyMax = 8192 }) }},
+		{"a drive at work", job(&DriveJob{Kind: "copy", Title: "Copying a model"})},
+		{"done with it", job(nil)},
 		{"two waiting", func() { set(func(s *NetSnapshot) { s.Queue = 2 }) }},
 		{"more load", func() { set(func(s *NetSnapshot) { s.Devices[0].Load = &Load{GPU: 4, CPU: 7, Mem: 40} }) }},
 		{"busy with other work", func() {
