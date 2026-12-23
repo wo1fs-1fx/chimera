@@ -1242,6 +1242,7 @@ func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet, gpu bool) 
 	// made again (sandboxLinks), then Chimera's data folder hidden (a folder it reads may contain
 	// it), then what it needs inside the data folder bound back.
 	links, reads := sandboxLinks(outside(r, hd))
+	links, inData := programLinks(name, []string{"/home", "/root", "/tmp", realHome()}, r, links, hd)
 	for _, d := range reads {
 		argv = append(argv, "--ro-bind", d, d)
 	}
@@ -1253,6 +1254,9 @@ func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet, gpu bool) 
 	}
 	for _, d := range within(r, hd) {
 		argv = append(argv, "--ro-bind", d, d)
+	}
+	for _, l := range inData {
+		argv = append(argv, "--symlink", l[0], l[1])
 	}
 	for _, d := range w {
 		argv = append(argv, "--bind", d, d)
@@ -1327,6 +1331,44 @@ func sandboxLinks(r []string) (links [][2]string, reads []string) {
 	return links, reads
 }
 
+// programLinks adds the links between a program's name and its file that lie in a folder which starts empty in there
+// (empty), and in none that's bound: a venv's python leads to ~/.local/bin/python3.12, and that one into uv's folder. It
+// has to be started by its name, or a venv's python finds nothing that was installed in it. Those in a folder that's
+// hidden after the others are made come apart.
+func programLinks(name string, empty, bound []string, links [][2]string, hide []string) (all, inHidden [][2]string) {
+	in := func(p string, dirs []string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return d != "" && d != "/" && (insideDir(d, p) || insideDir(resolved(d), p)) })
+	}
+	at, rest := "/", strings.Split(strings.Trim(filepath.Clean(name), "/"), "/")
+	for n := 0; len(rest) > 0 && n < 40; {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		to, err := os.Readlink(next)
+		if err != nil {
+			at = next
+			continue
+		}
+		n++
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(at, to)
+		}
+		made := func(l [2]string) bool { return l[1] == next }
+		if in(next, empty) && !in(next, bound) && !slices.ContainsFunc(links, made) && !slices.ContainsFunc(inHidden, made) {
+			from, err := filepath.Rel(filepath.Dir(next), to)
+			if err != nil {
+				from = to
+			}
+			if in(next, hide) {
+				inHidden = append(inHidden, [2]string{from, next})
+			} else {
+				links = append(links, [2]string{from, next})
+			}
+		}
+		at, rest = "/", append(strings.Split(strings.Trim(to, "/"), "/"), rest...)
+	}
+	return links, inHidden
+}
+
 // linksOnTheWay are the links met on the way to p, each with the real path it leads to.
 func linksOnTheWay(p string) [][2]string {
 	var out [][2]string
@@ -1392,6 +1434,14 @@ func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage s
 		var b strings.Builder
 		b.WriteString("mount --make-rprivate / 2>/dev/null || true; ")
 		homes := existingPaths([]string{"/home", "/root", realHome()})
+		links, reads := sandboxLinks(outside(r, hd)) // (as in bwrapArgs)
+		links, dataLinks := programLinks(name, homes, r, links, hd)
+		r = append(reads, within(r, hd)...)
+		makeLinks := func(links [][2]string) {
+			for _, l := range links { // (one in /tmp is there: it isn't hidden here)
+				fmt.Fprintf(&b, "[ -L %s ] || { mkdir -p %s && ln -s %s %s; } || exit 97; ", sq(l[1]), sq(filepath.Dir(l[1])), sq(l[0]), sq(l[1]))
+			}
+		}
 		// Only what lies in a folder about to be hidden needs binding back in; the rest stays visible.
 		keep := within(append(append([]string{}, r...), w...), append(append([]string{}, homes...), hd...))
 		// make a mount point of the right kind (folder or file) at path
@@ -1437,8 +1487,10 @@ func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage s
 		// needs inside the data folder bound back.
 		hideAll(homes, false)
 		bindBack(false)
+		makeLinks(links)
 		hideAll(hd, true)
 		bindBack(true)
+		makeLinks(dataLinks)
 		for _, d := range within(r, append(append([]string{}, homes...), hd...)) {
 			fmt.Fprintf(&b, "mount -o remount,bind,ro %s 2>/dev/null || true; ", sq(d))
 		}
