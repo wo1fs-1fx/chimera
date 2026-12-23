@@ -587,8 +587,9 @@ func (a *App) joinNetwork(address, invite, owner, deviceName string) error {
 	if a.node != nil {
 		a.node.Disconnect("now")
 	}
+	another := false
 	a.updateConfig(func(c *Config) {
-		if resp.HubID == "" || resp.HubID != c.HubID {
+		if another = resp.HubID == "" || resp.HubID != c.HubID; another {
 			c.HubAddrs = nil // another network's addresses (the heartbeat brings this one's)
 		}
 		c.HubAddress = strings.TrimSpace(address)
@@ -600,12 +601,16 @@ func (a *App) joinNetwork(address, invite, owner, deviceName string) error {
 		c.DeviceName = deviceName
 		c.SetupDone = true
 	})
+	if another {
+		a.updates.leftNetwork()
+	}
 	log.Printf("Joined network %q at %s", resp.NetworkName, address)
 	signal1(a.node.beatNow)
 	return nil
 }
 
 func (a *App) leaveNetwork() {
+	a.node.byHand()  // lending ends with it, also where an update or the start would take it up again
 	a.callOffSteps() // while the hub still knows this computer
 	a.node.Disconnect("now")
 	cfg := a.config()
@@ -617,6 +622,7 @@ func (a *App) leaveNetwork() {
 		}
 	}
 	a.updateConfig(func(c *Config) { c.leaveNet() })
+	a.updates.leftNetwork()
 	a.stopHosting()
 	signal1(a.node.beatNow)
 }
@@ -683,6 +689,7 @@ func (a *App) stopHosting() {
 	if cfg.HubAddress == fmt.Sprintf("127.0.0.1:%d", h.Port()) {
 		a.node.Disconnect("now")
 		a.updateConfig(func(c *Config) { c.leaveNet() })
+		a.updates.leftNetwork()
 	}
 	h.Stop()
 	a.updateConfig(func(c *Config) { c.Hosting = false })

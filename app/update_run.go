@@ -251,6 +251,9 @@ func (u *Updater) heard(snap *NetSnapshot) {
 	}
 	u.Look()
 	cfg := u.app.config()
+	if !cfg.Joined() { // it has left that network while the answer was on its way
+		return
+	}
 	u.mu.Lock()
 	u.net, u.hubCan = snap.Network.Update, contains(snap.Network.Can, canUpdate)
 	o, job, leaving := snap.Update.clean(), u.job, u.leaving
@@ -317,6 +320,30 @@ func (u *Updater) hostTurn(h *Hub) {
 	u.mu.Unlock()
 	if stampTime(built).After(stampTime(u.stamp)) {
 		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true, pressed: at})
+	}
+}
+
+// leftNetwork is for a computer that isn't in the network any more that it was in: an update which that one's host
+// asked for is called off (its person's own goes on), and the next network starts afresh.
+func (u *Updater) leftNetwork() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	theirs := u.job != nil && !u.job.hand
+	u.offers = ""
+	if u.note.HostTurn != "" { // "Update all" was pressed, and there are no others any more that would go first
+		u.note.HostTurn = ""
+		u.keepNoteLocked()
+	}
+	if u.lending.on {
+		u.lending.lent = false
+		u.app.aloneLending.Store(false)
+	}
+	u.mu.Unlock()
+	if theirs {
+		log.Printf("updates: this computer has left the network whose host asked for it")
+		u.callOff()
 	}
 }
 
