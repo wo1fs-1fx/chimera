@@ -90,9 +90,9 @@ func TestAServiceIsStoppedAndStartedBySystemd(t *testing.T) {
 		if err := r.save(); err != nil {
 			t.Fatal(err)
 		}
-		r.done = make(chan error, 1)
+		r.done = make(chan bool, 1)
 		_ = os.WriteFile(r.in("go"), nil, 0o600)
-		go func() { r.done <- r.finish() }()
+		go func() { r.finish(); r.done <- true }()
 		if res := r.ends(); res.OK || !strings.Contains(res.Why, "Access denied") {
 			t.Errorf("the result: %+v", res)
 		}

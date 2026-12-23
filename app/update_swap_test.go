@@ -97,7 +97,7 @@ type swapRig struct {
 	*swapPlan
 	t    *testing.T
 	app  bool
-	done chan error
+	done chan bool
 }
 
 func newSwapRig(t *testing.T, app bool, old, fresh string) *swapRig {
@@ -171,8 +171,8 @@ func (r *swapRig) goes() {
 	if err := r.save(); err != nil {
 		r.t.Fatal(err)
 	}
-	r.done = make(chan error, 1)
-	go func() { r.done <- r.finish() }()
+	r.done = make(chan bool, 1)
+	go func() { r.finish(); r.done <- true }()
 	if r.Step == stepReady {
 		eventually(r.t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 		if err := os.WriteFile(r.in("go"), nil, 0o600); err != nil {
@@ -186,11 +186,8 @@ func (r *swapRig) goes() {
 func (r *swapRig) ends() *swapResult {
 	r.t.Helper()
 	select {
-	case err := <-r.done:
+	case <-r.done:
 		r.done = nil
-		if err != nil {
-			r.t.Fatal(err)
-		}
 	case <-time.After(time.Minute):
 		r.t.Fatal("the finisher didn't end")
 	}
@@ -377,6 +374,33 @@ func TestADiskThatCantExchangeTwoFolders(t *testing.T) {
 	}
 }
 
+// A disk that filled up meanwhile: nothing can be written down any more, and Chimera comes back all the same.
+func TestASwapGoesOnWhenNothingCanBeWrittenDown(t *testing.T) {
+	for _, how := range []string{"good", "crash"} {
+		t.Run(how, func(t *testing.T) {
+			r := newSwapRig(t, true, playChimera(t, "good", stampA), playChimera(t, how, stampB))
+			r.runs(stampA)
+			updates := filepath.Dir(r.file)
+			if err := r.save(); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.WriteFile(finishLock(r.Data), nil, 0o600)
+			if err := os.Chmod(updates, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(updates, 0o700)
+			_ = os.WriteFile(r.in("go"), nil, 0o600)
+			go func() { _ = localCall(t.Context(), r.Port, "POST", "/api/quit", nil, nil) }()
+			r.finish()
+			if how == "good" {
+				r.is("new", stampB, "old")
+			} else {
+				r.is("old", stampA, "")
+			}
+		})
+	}
+}
+
 func TestWhatSomebodyElsePutThereStays(t *testing.T) {
 	r := newSwapRig(t, true, playChimera(t, "good", stampA), playChimera(t, "good", stampB))
 	theirs := filepath.Join(r.Place, "Contents", "MacOS", "chimera")
@@ -398,21 +422,59 @@ func TestTheFinisherDoesNothingUntilItsTold(t *testing.T) {
 	if err := r.save(); err != nil {
 		t.Fatal(err)
 	}
-	r.done = make(chan error, 1)
-	go func() { r.done <- r.finish() }()
+	r.done = make(chan bool, 1)
+	go func() { r.finish(); r.done <- true }()
 	eventually(t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 	if finisherGone(r.Data, 0) {
 		t.Error("nobody would know that it's there")
 	}
 	time.Sleep(100 * time.Millisecond)
 	_ = os.Remove(r.file) // Chimera goes on after all
-	if err := <-r.done; err != nil {
-		t.Fatal(err)
-	}
+	<-r.done
 	r.done = nil
 	r.is("old", stampA, "")
 	if readSwapResult(r.Data) != nil || !finisherGone(r.Data, 0) {
 		t.Error("it did something")
+	}
+}
+
+// On a Mac the window starts the program: its log says when that crashes.
+func TestAMacAppThatCrashesAgainAndAgainIsNoticed(t *testing.T) {
+	p := &swapPlan{Data: t.TempDir()}
+	if p.crashes(nil) != 0 {
+		t.Error("without a log")
+	}
+	say := func(lines ...string) {
+		t.Helper()
+		f, err := os.OpenFile(p.windowLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(f, strings.Join(lines, "\n"))
+		f.Close()
+	}
+	const crash = "2026/12/22 21:59:54 Chimera's program ended (status 3, by itself)"
+	say(crash, crash, crash) // the build before, last week
+	before, err := os.Stat(p.windowLog())
+	if err != nil || p.crashes(before) != 0 {
+		t.Errorf("before it was started: %d, %v", p.crashes(before), err)
+	}
+	say("2026/12/22 22:00:00 started Chimera's program (pid 4)", crash, "2026/12/22 22:00:03 Chimera's program ended (status 0, update)", crash)
+	if n := p.crashes(before); n != 2 {
+		t.Errorf("counted %d", n)
+	}
+	_ = os.Remove(p.windowLog()) // begun anew: it was full
+	say(crash)
+	if n := p.crashes(before); n != 1 {
+		t.Errorf("in a new log: %d", n)
+	}
+	// The words are the window's.
+	swift, err := os.ReadFile("window/mac/Sources/Program.swift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(swift), `", by itself"`) || !strings.Contains(string(swift), `ended (\(how)`) {
+		t.Error("Program.swift says it in other words now")
 	}
 }
 

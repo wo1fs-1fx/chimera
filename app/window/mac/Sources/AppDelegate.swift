@@ -111,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
         case "updating":
             sayWhetherItMayClose()
+        case "quitting":
+            if said.why == "update" { keepWhatsTyped() }
         case "stuck":
             program.leaveStopped()
             let alert = NSAlert()
@@ -154,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// A newer Chimera is about to take this one's place, window and all: its program is told what would be
     /// lost with the window, and whether someone is at it. Nothing is asked of the person.
     private func sayWhetherItMayClose() {
-        main.run("if (typeof chimeraLeaving === 'function') chimeraLeaving()")  // the page keeps what's typed in it
+        keepWhatsTyped()
         main.unsaved(hangs: "a page that doesn't answer") { lost in
             var lost = lost
             if self.asking || self.main.window?.attachedSheet != nil || NSApp.modalWindow != nil { lost = "an open dialog" }
@@ -166,6 +168,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.program.tell("updating " + json)
         }
     }
+
+    /// The page keeps what's typed in it for the window that opens after an update.
+    private func keepWhatsTyped() { main.run("if (typeof chimeraLeaving === 'function') chimeraLeaving()") }
 
     /// Shows a dialog of the app's own and hands over the button that was pressed. Never straight from one of
     /// the main queue's blocks, where most of this runs: a dialog's loop inside one holds up everything else
@@ -249,6 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
             self.missed += 1
             guard self.missed >= 2, self.theirs == port, !self.quitting else { return }
+            // An update is being put in its place: the new one, or if that's no good the old one, comes back.
+            if self.missed < 48, Ask.lastEnded() == "update" { return }
             self.stopWatching()
             // One its person quit stays quit, and this window goes with it.
             if Ask.lastEnded() == "asked" { return self.finish() }

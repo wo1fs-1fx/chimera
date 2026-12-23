@@ -146,7 +146,7 @@ class Computer:
     def start(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("CHIMERA_")}
         env.update(HOME=self.home, CHIMERA_NO_AUTOPOOL="1", CHIMERA_TEST_QUIET="1", CHIMERA_TEST_UPDATE_SECONDS=SECONDS,
-                   CHIMERA_SYSINFO=os.path.join(WORK, "sysinfo.json"))
+                   CHIMERA_SYSINFO=os.path.join(WORK, "sysinfo.json"), CHIMERA_CHROME="/nowhere")
         self.p = subprocess.Popen([self.program] + self.args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         threading.Thread(target=self.p.wait, daemon=True).start()
         return wait(f"{self.name} starts", lambda: self.get("/api/ping"))

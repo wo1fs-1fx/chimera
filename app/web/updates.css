@@ -1,5 +1,5 @@
 /* updates.css: a newer Chimera for the network's computers (updates.js). */
-.updates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; color: var(--pewter); font-size: 13px; }
+.updates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 0 0 12px; color: var(--pewter); font-size: 13px; }
 .updates[hidden] { display: none; }
 .updates .uw { min-width: 0; overflow-wrap: anywhere; }
 .unit .status .upd .uw { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; line-height: 1.35; }
