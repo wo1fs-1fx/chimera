@@ -135,7 +135,7 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 		t.Errorf("parts are left: %v", left)
 	}
 	// Never over another file; a redirect is followed and said; a name of its own.
-	if res, _, bad, asked = b.fetchIt(site.URL + "/on"); bad || !strings.Contains(res, "Saved `report-2.pdf`") || b.read("Documents/Chimera/My chat/report-2.pdf") != aPDF || len(asked) != 1 {
+	if res, _, bad, asked = b.fetchIt(site.URL + "/on"); bad || !strings.Contains(res, "Saved `report-2.pdf`") || b.read("Documents/Chimera/My chat/report-2.pdf") != aPDF || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "report-2.pdf") {
 		t.Errorf("again: %s\n%+v", res, asked)
 	}
 	if res, _, bad, _ = b.fetchIt(site.URL+"/files/report.pdf", "papers/the report"); bad || b.read("Documents/Chimera/My chat/papers/the report.pdf") != aPDF {
@@ -204,11 +204,13 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 		t.Error("a link that isn't the chat's was asked for")
 	}
 	// With nobody to ask, nothing is saved and nothing asked for.
-	ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks}
-	if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "nobody is there to ask") || len(site.asked()) != n {
-		t.Errorf("nobody there: %s", res)
+	for _, p := range []*permits{nil, {app: b.a, chat: b.ts.permits.chat}} {
+		ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: p}
+		if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "nobody is there to ask") || len(site.asked()) != n {
+			t.Errorf("nobody there: %s", res)
+		}
 	}
-	ts = &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: b.ts.permits, offline: true}
+	ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: b.ts.permits, offline: true}
 	if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "Offline") {
 		t.Errorf("Offline: %s", res)
 	}
