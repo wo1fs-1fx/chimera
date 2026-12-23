@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image/jpeg"
@@ -549,6 +550,82 @@ func TestAnEngineWhoseDriveIsGoneSaysSo(t *testing.T) {
 	f := a.engines.Run(context.Background(), "fake", []ChatMessage{{Role: "user", Content: "hi"}}, "", func(genEvent) {})
 	if f.Type != "error" || !strings.Contains(f.Error, "can't find the model") {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// What's wrong with engines.json is said on the page, with the line to look at. The engines from before stay meanwhile.
+func TestAMistakeInEnginesJSONIsSaid(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	file := filepath.Join(a.dataDir, "engines.json")
+	right, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	write := func(list string) {
+		t.Helper()
+		at = at.Add(time.Second)
+		if err := errors.Join(os.WriteFile(file, []byte(list), 0o644), os.Chtimes(file, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stay, none = " Until that's put right, its engines stay as they were.", " Until that's put right, none of its engines are here."
+	for list, want := range map[string]string{
+		"[\n {\"id\": \"x\",\n  \"port\": 80\n  \"command\": [\"x\"]}\n]": "There's a mistake in engines.json, near line 4.",
+		"[\n {\"id\": \"x\", \"note\": \"two\nlines\"}\n]":                "There's a mistake in engines.json, near line 2.",
+		"[\n {\"id\": \"x\"}\n":                                           "There's a mistake in engines.json, near line 2.",
+		"[\n {\"id\": \"x\"},\n {\"id\": \"y\",\n  \"port\": \"80\"}\n]":  "There's a mistake in engines.json, near line 4, at \"port\".",
+		"{\"engines\": []}": "There's a mistake in engines.json, near line 1.",
+		"":                  "There's a mistake in engines.json, near line 1.",
+	} {
+		write(list)
+		if got := a.buildState(); got.EnginesSay != want+stay || len(got.Engines) != 1 {
+			t.Errorf("%q: %q, and %d engines", list, got.EnginesSay, len(got.Engines))
+		}
+		if got := NewApp(a.dataDir, 0, 0, "http://127.0.0.1:1").engines.FileSays(); got != want+none {
+			t.Errorf("%q as Chimera starts: %q", list, got)
+		}
+	}
+	write(string(right))
+	if got := a.buildState(); got.EnginesSay != "" || len(got.Engines) != 1 {
+		t.Errorf("put right: %q, and %d engines", got.EnginesSay, len(got.Engines))
+	}
+
+	// One that can't be an engine is named, and the others are there.
+	var specs []EngineSpec
+	if err := json.Unmarshal(right, &specs); err != nil {
+		t.Fatal(err)
+	}
+	for want, edit := range map[string]func(*EngineSpec){
+		"“Mine” in engines.json is left out: its id can only have small letters, digits, dots and dashes, up to 48 of them.": func(s *EngineSpec) { s.ID = "My Model" },
+		"“Mine” in engines.json is left out: another one before it has its id.":                                              func(s *EngineSpec) { s.ID = "fake" },
+		"“Mine” in engines.json is left out: it has no command.":                                                             func(s *EngineSpec) { s.Command = nil },
+		"“mine” in engines.json is left out: it needs a port, from 1 to 65535.":                                              func(s *EngineSpec) { s.Name, s.Port = "", 0 },
+		"An engine in engines.json is left out: it has no id.":                                                               func(s *EngineSpec) { s.ID, s.Name = "", "" },
+	} {
+		mine := specs[0]
+		mine.ID, mine.Name = "mine", "Mine"
+		edit(&mine)
+		b, _ := json.Marshal([]EngineSpec{specs[0], mine})
+		write(string(b))
+		if got := a.buildState(); got.EnginesSay != want || len(got.Engines) != 1 {
+			t.Errorf("%q, want %q; %d engines", got.EnginesSay, want, len(got.Engines))
+		}
+	}
+	b, _ := json.Marshal([]EngineSpec{{Name: "One"}, specs[0], {ID: "two"}})
+	write(string(b))
+	if got, want := a.engines.FileSays(), "“One” in engines.json is left out: it has no id. “two” in engines.json is left out: it has no command."; got != want {
+		t.Errorf("two of them: %q", got)
+	}
+
+	// A cable pair with the id of one isn't in that file.
+	write(string(right))
+	if err := os.WriteFile(filepath.Join(a.dataDir, "pairs.json"), []byte(`{"pairs":[{"id":"fake","name":"A pair","port":8090,"model":"/nowhere/a.gguf"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	again := NewApp(a.dataDir, 0, 0, "http://127.0.0.1:1")
+	if len(again.cable.engineSpecs()) != 1 || len(again.engines.Views()) != 1 || again.engines.FileSays() != "" {
+		t.Errorf("beside a pair: %+v, %q", again.engines.Views(), again.engines.FileSays())
 	}
 }
 

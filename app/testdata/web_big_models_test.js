@@ -264,6 +264,13 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   await Promise.all([page.bigClick("stop", "qwen4-35b"), page.bigClick("stop", "qwen4-35b")]);
   eq([calls.length, toasts], [1, [["That drive isn't plugged in any more.", true]]], "a second click does nothing, and an error is said");
 
+  // What's wrong with engines.json is said once, above the engines.
+  const drawOwned = new Function("S", "$", "setHTML", "setText", "ollamaWords", `${helpers}\n${line("const plural = ")}\n${fn("renderOwned")}\nrenderOwned();`);
+  const owned = (engines_say) => { const b = {}; drawOwned({ ollama: { status: "stopped" }, engines: [{ id: "fake", name: "Fake", status: "stopped" }], engines_say }, () => b, (e, x) => { e.html = x; }, () => {}, () => ""); return b.html; };
+  h = owned("“<b>” in engines.json is left out: it has no command.");
+  ok(h.startsWith('<p class="blank">“&lt;b&gt;” in engines.json is left out: it has no command.</p><div class="own">') && count(h, "engines.json") === 1, h);
+  ok(owned().startsWith('<div class="own">') && !owned().includes("undefined"), owned());
+
   // Where the rest of the page takes it in.
   for (const [f, needle] of [["renderModels", 'if (typeof renderBigModels === "function") renderBigModels();'], ["renderOwned", 'typeof bigOwned === "function" && bigOwned(e)'], ["renderOwned", "rows.push(...bigOwnedRest())"], ["renderOwned", "bigPaint(box)"], ["render", "bigModelsEnded()"], ["modelWords", "bigCopyBtn(D, m, v)"]]) ok(fn(f).includes(needle), `app.js: ${f} has no ${needle}`);
   const html = web("index.html");

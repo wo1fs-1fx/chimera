@@ -688,6 +688,7 @@ function renderOwned() {
   const box = $("#owned");
   if (!box) return;
   const o = S.ollama, engs = S.engines || [], rows = [];
+  if (S.engines_say) rows.push(`<p class="blank">${esc(S.engines_say)}</p>`); // what's wrong with engines.json
   for (const e of engs) {
     const big = typeof bigOwned === "function" && bigOwned(e); // one Chimera got with a click (big-models.js)
     if (big) { rows.push(big); continue; }

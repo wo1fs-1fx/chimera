@@ -502,6 +502,7 @@ type EngineManager struct {
 	pairsVer  int // the cable pairs' version the list was made with
 	bigsVer   int // and the big models' (bigmodels.go)
 	loadErr   string
+	leftOut   string // in words, as loadErr is (FileSays): the entries that can't be engines
 	modTime   time.Time
 	setsTime  time.Time
 	settings  map[string]engineSetting
@@ -574,12 +575,16 @@ func (m *EngineManager) reloadLocked() {
 		if statErr != nil {
 			m.fileSpecs, m.loadErr = nil, ""
 		} else if b, err := os.ReadFile(m.path); err != nil {
-			m.loadErr = err.Error() // the engines before stay
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // without the file's whole path
+			}
+			m.loadErr = fmt.Sprintf("Chimera can't read engines.json: %v.", err) // the engines before stay
 		} else {
 			var specs []EngineSpec
 			if err := json.Unmarshal(b, &specs); err != nil {
-				m.loadErr = "engines.json: " + err.Error()
-				log.Printf("engines: %s", m.loadErr)
+				m.loadErr = jsonMistake("engines.json", b, err)
+				log.Printf("engines: engines.json: %v", err)
 			} else {
 				m.fileSpecs, m.loadErr = specs, ""
 			}
@@ -600,7 +605,7 @@ func (m *EngineManager) reloadLocked() {
 			specs = append(specs, s)
 		}
 	}
-	m.specs = nil
+	m.specs, m.leftOut = nil, ""
 	seen := map[string]bool{}
 	versions := map[string]int{} // engines per model (familyKey): two or more grow (engine_ladder.go)
 	for _, s := range specs {
@@ -608,9 +613,16 @@ func (m *EngineManager) reloadLocked() {
 			versions[k]++
 		}
 	}
-	for _, s := range specs {
-		if !validEngineID(s.ID) || seen[s.ID] || len(s.Command) == 0 || s.Port <= 0 || s.Port > 65535 {
-			log.Printf("engines: skipping an entry with a bad id, no command or no port (%q)", s.ID)
+	for i, s := range specs {
+		if why := s.wrong(seen); why != "" {
+			log.Printf("engines: skipping %q: %s", s.ID, why)
+			if i < len(m.fileSpecs) {
+				who := "An engine"
+				if name := firstOf(s.Name, s.ID); name != "" {
+					who = "“" + name + "”"
+				}
+				m.leftOut = strings.TrimSpace(fmt.Sprintf("%s %s in engines.json is left out: %s.", m.leftOut, who, why))
+			}
 			continue
 		}
 		if s.Name == "" {
@@ -652,6 +664,60 @@ func (m *EngineManager) reloadLocked() {
 			e.spec = s // a running server keeps going; new settings apply from its next start
 		}
 	}
+}
+
+// wrong says why an entry can't be an engine, beside those seen before it ("" when it can).
+func (s EngineSpec) wrong(seen map[string]bool) string {
+	switch {
+	case s.ID == "":
+		return "it has no id"
+	case !validEngineID(s.ID):
+		return "its id can only have small letters, digits, dots and dashes, up to 48 of them"
+	case seen[s.ID]:
+		return "another one before it has its id"
+	case len(s.Command) == 0:
+		return "it has no command"
+	case s.Port <= 0 || s.Port > 65535:
+		return "it needs a port, from 1 to 65535"
+	}
+	return ""
+}
+
+// FileSays is what's wrong with engines.json, for the page ("" when nothing is).
+func (m *EngineManager) FileSays() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	switch {
+	case m.loadErr != "" && len(m.fileSpecs) > 0:
+		return m.loadErr + " Until that's put right, its engines stay as they were."
+	case m.loadErr != "":
+		return m.loadErr + " Until that's put right, none of its engines are here."
+	}
+	return m.leftOut
+}
+
+// jsonMistake says where a file of the person's isn't JSON, or holds something else than it should.
+func jsonMistake(file string, b []byte, err error) string {
+	at, in := int64(-1), ""
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	if errors.As(err, &syntax) {
+		at = syntax.Offset
+	} else if errors.As(err, &kind) {
+		at = kind.Offset
+		for _, name := range strings.Split(kind.Field, ".") { // 1.port: the second one's
+			if _, err := strconv.Atoi(name); err != nil && name != "" {
+				in = fmt.Sprintf(", at %q", name)
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return fmt.Sprintf("There's a mistake in %s.", file)
+	}
+	line := 1 + bytes.Count(b[:min(max(int(at)-1, 0), len(b))], []byte("\n"))
+	return fmt.Sprintf("There's a mistake in %s, near line %d%s.", file, line, in)
 }
 
 // StatusOf is an engine's status and, when it's in error, why.
