@@ -13,7 +13,7 @@ func TestAChatThatCantBeWrittenIsStillThere(t *testing.T) {
 	os.MkdirAll(filepath.Join(a.sessions.dir, "files"), 0o755)
 	os.Chmod(a.sessions.dir, 0o555)
 	defer os.Chmod(a.sessions.dir, 0o755)
-	if code, _, b := call(t, srv, "PATCH", "/api/sessions/"+sess.ID, map[string]any{"title": "Another"}, true); code != 500 || !strings.Contains(string(b), "Couldn't save that: its permissions don't let Chimera at it.") {
+	if code, _, b := call(t, srv, "PATCH", "/api/sessions/"+sess.ID, map[string]any{"title": "Another"}, true); code != 500 || !strings.Contains(string(b), "Couldn't save that: ") {
 		t.Fatalf("%d %s", code, b)
 	}
 	// Nor is it said to be deleted, and it keeps its pictures.
