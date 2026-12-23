@@ -315,7 +315,7 @@ func (a *App) skillPicker(ctx context.Context, chatModel string, need int) (stri
 	models := a.annotate(a.ollama.State().Models)
 	pick, found := ModelInfo{}, false
 	for _, m := range models {
-		if chatModel != "" && normModel(m.Name) == normModel(chatModel) && m.ForChat() && !a.ollamaBusy(m.Name) {
+		if chatModel != "" && normModel(m.Name) == normModel(chatModel) && m.ForChat() && autoPick(m) && !a.ollamaBusy(m.Name) {
 			pick, found = m, true
 			break
 		}

@@ -705,7 +705,7 @@ function renderOwned() {
     for (const m of ms) {
       const caps = m.caps || [];
       const kind = isHelper(m) ? "Hydra 1.0: plans and reviews long tasks"
-        : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat"].filter(Boolean).join(", ")
+        : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat", m.remote ? `runs on ${m.remote}` : ""].filter(Boolean).join(", ")
           : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
       const busy = removing.has(m.name);
       rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span></div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
@@ -984,8 +984,9 @@ function renderInstalled() {
     const bits = [];
     if (chatty) {
       if (isHelper(m)) bits.push("the network's helper: plans long tasks, reviews them, picks Heads");
-      bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
-      if (m.ctx_max) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
+      if (m.remote) bits.push(`runs on <b>${esc(m.remote)}</b>, not on this computer`);
+      else bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
+      if (m.ctx_max && !m.remote) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
       if (m.tok_s) bits.push(`<b>${Math.round(m.tok_s)}</b> tokens/s measured`);
       else if (m.est_tok_s) bits.push(`about ${Math.round(m.est_tok_s)} tokens/s (estimate)`);
     } else bits.push(esc(fmtGB(m.size)), "not a chat model");
@@ -8234,7 +8235,7 @@ function refreshPickers() {
   const bySize = (a, b) => (b.params_b || 0) - (a.params_b || 0);
   const opt = (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`;
   const groups = [];
-  const local = ollamaModels().filter(forChat).sort(bySize);
+  const local = ollamaModels().filter(forChat).filter((m) => !offline() || !m.remote).sort(bySize); // Offline: none that Ollama has run elsewhere
   const engines = (S.engines || []).filter(ladderLead).map((e) => ({ value: e.model, label: ladderLabel(e) })); // a model's versions as one (engine_ladder.go)
   const ollama = local.map((m) => ({ value: `here:${m.name}`, label: shortModel(m.name) }));
   if (offline()) { // you choose: an engine can be better but much slower than Ollama's models

@@ -73,11 +73,16 @@ func TestFakeOllamaProgram(t *testing.T) {
 		_ = child.Process.Kill()
 		os.Exit(0)
 	}()
-	_ = http.Serve(ln, fakeOllamaAnswers("0.40.21", "tiny:1b"))
+	model := "tiny:1b"
+	if m := os.Getenv("OLLAMA_FAKE_MODEL"); m != "" {
+		model = m
+	}
+	_ = http.Serve(ln, fakeOllamaAnswers("0.40.21", model))
 	os.Exit(0)
 }
 
-// fakeOllamaAnswers is an Ollama with one model. Asked "slowly", it takes its time over the answer.
+// fakeOllamaAnswers is an Ollama with one model, which uses tools with OLLAMA_FAKE_TOOLS set. Asked "slowly", it takes
+// its time over the answer.
 func fakeOllamaAnswers(version, model string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"version": version}) })
@@ -87,8 +92,12 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 	})
 	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": []any{}}) })
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion", "thinking", "vision"}, "thinking": map[string]any{"values": []any{false, "low", "high"}, "default": "low"}, "model_info": map[string]any{
-			"general.architecture": "llama", "llama.context_length": 8192, "llama.block_count": 16, "llama.attention.head_count": 8,
+		caps, window := []string{"completion", "thinking", "vision"}, 8192
+		if os.Getenv("OLLAMA_FAKE_TOOLS") != "" {
+			caps, window = append(caps, "tools"), 32768
+		}
+		writeJSON(w, 200, map[string]any{"capabilities": caps, "thinking": map[string]any{"values": []any{false, "low", "high"}, "default": "low"}, "model_info": map[string]any{
+			"general.architecture": "llama", "llama.context_length": window, "llama.block_count": 16, "llama.attention.head_count": 8,
 			"llama.attention.head_count_kv": 8, "llama.embedding_length": 1024}})
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +151,7 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 	home := t.TempDir()
 	o := &ownOllamaApp{fake: t.TempDir(), port: strconv.Itoa(freePort(t))}
 	for k, v := range map[string]string{"HOME": home, "CHIMERA_TEST_OLLAMA_PORT": o.port, "OLLAMA_HOST": "", "OLLAMA_MODELS": "", "CHIMERA_NO_BUILTIN_OLLAMA": "",
-		"OLLAMA_CONTEXT_LENGTH": "", "OLLAMA_FAKE_DIR": o.fake, "OLLAMA_FAKE_RUN": "1", "OLLAMA_FAKE_DO": "", "MY_SECRET_TOKEN": "not for Ollama", "HTTPS_PROXY": "http://proxy.example.com:3128"} {
+		"OLLAMA_CONTEXT_LENGTH": "", "OLLAMA_FAKE_DIR": o.fake, "OLLAMA_FAKE_RUN": "1", "OLLAMA_FAKE_DO": "", "OLLAMA_FAKE_TOOLS": "", "OLLAMA_FAKE_MODEL": "", "MY_SECRET_TOKEN": "not for Ollama", "HTTPS_PROXY": "http://proxy.example.com:3128"} {
 		t.Setenv(k, v)
 	}
 	os.Unsetenv("OLLAMA_CONTEXT_LENGTH")
@@ -2004,6 +2013,94 @@ func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(o.dataDir, "ollama-models.json")); strings.Contains(string(b), "theirs") {
 			t.Errorf("%s: %s", name, b)
 		}
+	}
+}
+
+// So does a message in a chat that has its tools on: it goes with them, files of any kind may go with it, and the page
+// keeps the switch meanwhile. When there's no Ollama after all, or the model isn't in it any more, the reply says so.
+func TestAChatWithToolsRightAfterChimeraOpensKeepsThem(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 64}
+	t.Setenv("OLLAMA_FAKE_TOOLS", "1")
+	if err := o.ollama.Start(time.Second, false); err != nil {
+		t.Fatal(err)
+	}
+	folder := chatFolderWith(t, nil)
+	again := func(do, model, tools string) {
+		t.Setenv("OLLAMA_FAKE_DO", do)
+		t.Setenv("OLLAMA_FAKE_MODEL", model)
+		t.Setenv("OLLAMA_FAKE_TOOLS", tools)
+		o = o.again(t)
+		o.sys = SysInfo{OS: "macOS", RAMGB: 64}
+		o.ollama.check()
+	}
+	ask := func(req chatReq) (SessionMessage, []string) {
+		t.Helper()
+		gen, err := o.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		replay, ch := gen.Subscribe()
+		for _, ev := range replay {
+			said = append(said, ev.Type+": "+ev.Reason)
+		}
+		for ev := range ch {
+			said = append(said, ev.Type+": "+ev.Reason)
+		}
+		waitSaved(t, o.App, gen)
+		sess, err := o.sessions.Get(gen.sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.Messages[len(sess.Messages)-1], said
+	}
+
+	for name, model := range map[string]string{"by its name": "tiny:1b", "Best available": ""} {
+		again("slow", "", "1")
+		if st := o.buildState(); st.Ollama.Status != "starting" || st.OllamaTools == nil || st.OllamaTools.Best != "tiny:1b" || st.OllamaTools.Models["tiny:1b"].Window != 32768 {
+			t.Fatalf("%s: the page is told %s, %+v", name, st.Ollama.Status, st.OllamaTools)
+		}
+		mux, rr := http.NewServeMux(), httptest.NewRecorder()
+		o.ollamaToolRoutes(mux)
+		mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/tools/suggest", strings.NewReader(`{"text":"what's the biggest file in my downloads?"}`)))
+		if s := rr.Body.String(); !strings.Contains(s, `"offer":true`) {
+			t.Errorf("%s: the switch isn't offered meanwhile: %d %s", name, rr.Code, s)
+		}
+		csv := uploader(t, o.App)("costs.csv", []byte("rent,900\nfood,400\n"))
+		reply, said := ask(chatReq{Message: "What's in it?", Model: model, Here: model != "", ToolsOn: true, Folder: folder, NoWeb: true, Attachments: []chatAttachment{csv}})
+		asked, _ := os.ReadFile(filepath.Join(o.fake, "asked"))
+		if !strings.Contains(strings.Join(said, "\n"), "status: Starting Ollama…") || reply.Status != "" || !strings.HasPrefix(reply.Content, "hello") || reply.Model != "tiny:1b" {
+			t.Errorf("%s: %q, and the reply %s", name, said, mustJSON(reply))
+		}
+		if !strings.Contains(string(asked), `"name":"list_files"`) || !strings.Contains(string(asked), "costs.csv") {
+			t.Errorf("%s: its model was asked %.1500s", name, asked)
+		}
+	}
+
+	os.Remove(filepath.Join(o.fake, "asked"))
+	for _, c := range []struct{ name, do, model, tools, want string }{
+		{"it doesn't start", "die", "", "1", "Ollama didn't start: "},
+		{"the model is gone", "slow", "other:1b", "1", "tiny:1b isn't in Ollama on this computer any more: pick another model."},
+		{"it can't use tools any more", "slow", "", "", "tiny:1b can't use tools."},
+	} {
+		again("", "", "1") // so it's known as it was
+		if err := o.ollama.Start(time.Second, false); err != nil {
+			t.Fatal(err)
+		}
+		again(c.do, c.model, c.tools)
+		reply, _ := ask(chatReq{Message: "What's in the folder?", Model: "tiny:1b", Here: true, ToolsOn: true, Folder: folder, NoWeb: true})
+		if reply.Status != "error" || !strings.HasPrefix(reply.Error, c.want) {
+			t.Errorf("%s: %q %q", c.name, reply.Status, reply.Error)
+		}
+		// So it does when that's seen only once the reply has waited longer for Ollama.
+		if ev := o.engines.ollamaUp(context.Background(), EngineSpec{Name: "tiny:1b", Ollama: &ollamaChatRun{Model: "tiny:1b"}}, func(string) {}); ev == nil || !strings.HasPrefix(ev.Error, c.want) {
+			t.Errorf("%s, later: %+v", c.name, ev)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(o.fake, "asked")); err == nil {
+		t.Errorf("a model was asked all the same: %.300s", b)
 	}
 }
 

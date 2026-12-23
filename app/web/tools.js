@@ -21,7 +21,7 @@ function toolsModel() {
   const v = S && S.ollama_tools, sel = $("#sel-model").value;
   if (!v || engineFor(sel) || $("#chk-task").checked && !$("#task-wrap").hidden) return null;
   const p = pickedModel(sel), name = p.device ? "" : p.model || (offline() ? "" : v.best);
-  const m = name && (S.ollama.models || []).find((x) => x.name === name), has = m && v.models[name];
+  const m = name && ollamaModels().find((x) => x.name === name), has = m && v.models[name]; // of one still coming up, too
   return has ? { m, name, window: has.window || 0, why: has.why || "", small: !!has.small } : null;
 }
 

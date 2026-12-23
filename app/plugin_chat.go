@@ -716,7 +716,7 @@ func fastestChatModel(models []ModelInfo) (ModelInfo, bool) {
 	var best ModelInfo
 	found := false
 	for _, m := range models {
-		if !m.ForChat() || m.Fits == "too_big" {
+		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" {
 			continue
 		}
 		if !found || eta(m) < eta(best) {

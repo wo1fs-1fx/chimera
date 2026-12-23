@@ -242,6 +242,11 @@ func decodeChatImage(img chatImage) ([]byte, string, error) {
 func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if req.Offline {
 		req.Here, req.Target, req.Private = true, "", false
+		for _, m := range g.app.ollama.Offered() {
+			if m.Remote != "" && normModel(m.Name) == normModel(req.Model) {
+				return nil, errors.New(notOffline(m))
+			}
+		}
 	}
 	text := strings.TrimSpace(req.Message)
 	engine, isEngine := engineID(req.Model)
@@ -1539,7 +1544,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	need := historyTokens(history) + 2048 + room + picTokens
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true}
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline}
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}

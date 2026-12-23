@@ -313,6 +313,9 @@ func (d *DocStore) embedModel() string {
 	best := ""
 	for _, m := range d.app.ollama.State().Models {
 		low := strings.ToLower(m.Name)
+		if !autoPick(m) { // it gets the documents' words, and it runs elsewhere
+			continue
+		}
 		if strings.HasPrefix(low, "qwen3-embedding") {
 			if best == "" || strings.Contains(low, "0.6b") {
 				best = m.Name

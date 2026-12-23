@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +46,10 @@ type ModelInfo struct {
 	// (engines.json "by_name_only"). The hub leaves it out of the picks it makes
 	// itself: Best available, Largest, Fastest and long tasks' steps (autoPick).
 	ByNameOnly bool `json:"by_name_only,omitempty"`
+	// Remote is where a model runs that this computer's Ollama only passes a chat on to ("ollama.com" for a cloud
+	// model; "" for one that runs here). It's by name only as well: what Chimera gives a model by itself can be the
+	// person's own files, and they stay on their computers.
+	Remote string `json:"remote,omitempty"`
 
 	// ThinkLevels is how the model's thinking can be set, in Ollama's order ("off", "on",
 	// or levels such as "low" to "max"), and ThinkDefault the one it uses when asked
@@ -89,6 +94,18 @@ func (m ModelInfo) CanChat() bool {
 func (m ModelInfo) ForChat() bool { return m.CanChat() && !isHelperModel(m.Name) }
 
 func (m ModelInfo) SizeGB() float64 { return float64(m.SizeBytes) / 1e9 }
+
+// remoteOf is the server elsewhere that a model of Ollama's runs on, by its name; "" for one that runs here.
+func remoteOf(t ollamaTag) string {
+	if t.RemoteHost == "" && t.RemoteModel == "" {
+		return ""
+	}
+	host := t.RemoteHost
+	if u, err := url.Parse(host); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	return firstOf(shortLine(cleanNoteText(host, true), 60), "another computer")
+}
 
 type OllamaState struct {
 	Status    string      `json:"status"` // checking, running, stopped, missing, starting, installing
@@ -417,7 +434,7 @@ func (m *OllamaMonitor) runChanged() {
 func smallestChatModel(models []ModelInfo) string {
 	best := -1
 	for i, mi := range models {
-		if mi.CanChat() && (best < 0 || mi.SizeBytes < models[best].SizeBytes) {
+		if mi.CanChat() && autoPick(mi) && (best < 0 || mi.SizeBytes < models[best].SizeBytes) {
 			best = i
 		}
 	}
@@ -568,7 +585,9 @@ func (m *OllamaMonitor) check() {
 					ParamSize: t.Details.ParameterSize,
 					ParamsB:   parseParamsB(t.Details.ParameterSize),
 					Quant:     t.Details.QuantizationLevel,
+					Remote:    remoteOf(t),
 				}
+				mi.ByNameOnly = mi.Remote != ""
 				if mi.ParamsB == 0 && t.Size > 0 {
 					mi.ParamsB = round1(float64(t.Size) / 0.6e9) // rough guess for 4-bit models
 				}

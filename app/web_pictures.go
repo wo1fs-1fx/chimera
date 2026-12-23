@@ -1677,7 +1677,7 @@ func (f *picFinder) lookerModel() string {
 		}
 		if _, _, meta := f.gen.Snapshot(); meta.Local && meta.Model != "" {
 			for _, m := range a.annotate(a.ollama.State().Models) {
-				if normModel(m.Name) == normModel(meta.Model) && m.HasCap("vision") && m.HasCap("thinking") && !f.busy(m.Name) {
+				if normModel(m.Name) == normModel(meta.Model) && autoPick(m) && m.HasCap("vision") && m.HasCap("thinking") && !f.busy(m.Name) {
 					f.looker = m.Name
 					return
 				}

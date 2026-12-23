@@ -231,7 +231,7 @@ func (a *App) compactModel() (ModelInfo, error) {
 		var best ModelInfo
 		found := false
 		for _, m := range models {
-			if (!loaded || m.Loaded) && m.ForChat() && m.ParamsB >= 7 && m.Fits != "too_big" && (!found || m.Speed() > best.Speed()) {
+			if (!loaded || m.Loaded) && m.ForChat() && autoPick(m) && m.ParamsB >= 7 && m.Fits != "too_big" && (!found || m.Speed() > best.Speed()) {
 				best, found = m, true
 			}
 		}
