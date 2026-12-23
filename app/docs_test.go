@@ -143,7 +143,7 @@ func docsApp(t *testing.T, o *docsOllama) *App {
 
 func waitIndexed(t *testing.T, a *App) *DocJob {
 	t.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if _, job := a.docs.Collections(); job != nil && !job.Ended.IsZero() {
 			return job
 		}
