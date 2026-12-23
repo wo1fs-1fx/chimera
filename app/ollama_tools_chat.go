@@ -15,6 +15,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -358,14 +359,31 @@ func (a *App) ollamaToolsView(models []ModelInfo) *OllamaToolsView {
 	if best, ok := bestForTools(models, false); ok {
 		v.Best = best.Name
 	}
-	can, facts, skills := a.deskCanView(), a.deskFacts(), a.kitSkills(toolKit{short: true})
-	of := func(sees bool) ([]string, int, int) {
-		kit := a.ollamaKit(can, sees, a.webOn())
-		note := EngineSpec{Name: "a model"}.noteFor(kit, true, facts, skills, ollamaNotes(a.webOn(), ""))
-		v.Set = kit.set
-		return kit.list(), kit.tokens(), kit.tokens() + estimateTokens(note) + roomLineTokens
+	k, web := &a.toolsNow, a.webOn()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.at.IsZero() || k.web != web || time.Since(k.at) > deskCanKeep {
+		can, facts, skills := a.deskCanView(), a.deskFacts(), a.kitSkills(toolKit{short: true})
+		of := func(sees bool) ([]string, int, int) {
+			kit := a.ollamaKit(can, sees, web)
+			note := EngineSpec{Name: "a model"}.noteFor(kit, true, facts, skills, ollamaNotes(web, ""))
+			k.view.Set = kit.set
+			return kit.list(), kit.tokens(), kit.tokens() + estimateTokens(note) + roomLineTokens
+		}
+		k.view.Names, k.view.Tokens, k.view.NoteTokens = of(false)
+		k.view.SeeNames, k.view.SeeTokens, k.view.SeeNote = of(true)
+		k.at, k.web = time.Now(), web
 	}
-	v.Names, v.Tokens, v.NoteTokens = of(false)
-	v.SeeNames, v.SeeTokens, v.SeeNote = of(true)
+	v.Set, v.Names, v.Tokens, v.NoteTokens = k.view.Set, k.view.Names, k.view.Tokens, k.view.NoteTokens
+	v.SeeNames, v.SeeTokens, v.SeeNote = k.view.SeeNames, k.view.SeeTokens, k.view.SeeNote
 	return v
+}
+
+// toolsKept is the view's tools and how much of a window they take, kept as what can work here is (deskCanView): the
+// view goes with every state, and working these out takes a fifth of a millisecond.
+type toolsKept struct {
+	mu   sync.Mutex
+	at   time.Time
+	web  bool
+	view OllamaToolsView
 }

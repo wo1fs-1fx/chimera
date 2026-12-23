@@ -417,3 +417,22 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 		t.Error("the long wording lost its skills with models")
 	}
 }
+
+// What the page is told of these tools goes with every state, several times a second while a reply is written.
+func BenchmarkTheToolsView(b *testing.B) {
+	b.Setenv("HOME", b.TempDir())
+	a := NewApp(b.TempDir(), 0, 0, "http://127.0.0.1:9")
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", OSVersion: "26.2", Chip: "Apple M4 Max", RAMGB: 64, Cores: 16}
+	a.sysMu.Unlock()
+	a.skills.installBuiltins()
+	var models []ModelInfo
+	for i := range 12 {
+		models = append(models, ModelInfo{Name: fmt.Sprintf("model%d:4b", i), Caps: []string{"completion", "tools"}, ParamsB: 4, SizeBytes: 3e9, Context: 131072})
+	}
+	models = a.annotate(models)
+	b.ReportAllocs()
+	for b.Loop() {
+		a.ollamaToolsView(models)
+	}
+}
