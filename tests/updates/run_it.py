@@ -450,8 +450,9 @@ def main():
     # as it ends: twice it's killed while it waits for that, and the third time as it goes on.
     killed = []
     part = lambda: next((pid for pid, cmd in ours() if cmd.endswith(" go-on") and fx1.data in cmd and pid not in killed), None)
-    if at_step(fx1, LAST, ("stop",)):
+    if quits(fx1, LAST):
         os.kill(before, signal.SIGSTOP)
+        at_step(fx1, LAST, ("stop",))
         for _ in range(2):
             pid = wait("the finisher is there", part)
             os.kill(pid, signal.SIGKILL)
@@ -493,6 +494,17 @@ def at_step(c, built, steps, secs=40):
     while time.time() < end:
         plan = c.plan()
         if plan.get("to") == built and plan.get("step") in steps:
+            return True
+    return False
+
+
+def quits(c, built, secs=40):
+    """Waits, without a pause, until a computer's Chimera has said that it quits for an update to a build. It's
+    still there then for a moment, and may not be any more once the finisher is a step further."""
+    end = time.time() + secs
+    while time.time() < end:
+        plan = c.plan()
+        if plan.get("to") == built and os.path.exists(os.path.join(plan["stage"], "go")):
             return True
     return False
 
