@@ -460,6 +460,11 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	if res, _, bad, _ := b.call("run_script", `{"path":"tool.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
 		t.Errorf("run_script: %s", res)
 	}
+	if canFence() {
+		if res, _, bad, _ := b.call("run_command", `{"command":"sh tool.py"}`); !bad || !strings.Contains(res, "`tool.py` was saved from the web and can run, so no command may read or run it") || strings.Contains(res, "Something was refused") {
+			t.Errorf("run_command: %s", res)
+		}
+	}
 	// Whatever its server calls it, it's one when it's saved as one.
 	if res, _, bad, asked := b.fetchIt(site.URL+"/words.txt", "set-up.sh"); bad || !strings.Contains(res, "a file that can run") || len(asked) != 1 || asked[0].Chat != "" || !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "set-up.sh")) {
 		t.Errorf("text saved as a script: %s\n%+v", res, asked)

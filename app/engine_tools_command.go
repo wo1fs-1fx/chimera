@@ -767,6 +767,11 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 			return "`" + n + "` isn't on this Mac: it comes with Apple's command line tools, which only the person can install (xcode-select --install, in the Terminal). Go on without it, and say so at the end."
 		}
 	}
+	for _, p := range run.fence.noRun {
+		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:'"])` + regexp.QuoteMeta(n) + `['"]?: Operation not permitted`).MatchString(out) {
+			return "`" + n + "` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
+		}
+	}
 	if saidShut.MatchString(out) {
 		what := "a command changes files only in the folder it runs in and reads only that, what the command names, and installed languages; it can't install programs on the computer, open apps or sign in anywhere"
 		if c.git.top != "" && c.git.top != c.at.full && strings.Contains(c.line, "git") {
