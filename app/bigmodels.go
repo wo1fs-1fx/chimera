@@ -175,7 +175,15 @@ func bigFileName(s string) bool {
 
 func (b *BigModels) saveLocked() {
 	raw, _ := json.MarshalIndent(bigSaved{Drive: b.drive, Models: b.models}, "", "  ")
-	if err := writeFileAtomic(b.path, raw); err != nil {
+	err := writeFileAtomic(b.path, raw)
+	if err == nil { // and the drive keeps it, or a crash could leave an empty file and nobody knew of the downloads
+		var f *os.File
+		if f, err = os.OpenFile(b.path, os.O_RDWR, 0); err == nil {
+			err = bigKeep(f)
+			f.Close()
+		}
+	}
+	if err != nil {
 		log.Printf("big models: big-models.json can't be written: %v", err)
 	}
 }
@@ -686,7 +694,7 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 		}
 		path := filepath.Join(dir, f.SaveAs)
 		part := bigPartName(path)
-		for _, p := range []string{path, part, part + ".json", part + ".json.tmp", filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))} {
+		for _, p := range append(bigNotes(part), path, part, filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))) {
 			st, err := os.Lstat(p)
 			if err != nil || !st.Mode().IsRegular() {
 				continue
@@ -781,11 +789,13 @@ func (b *BigModels) erased(mounts []string) {
 			continue
 		}
 		b.mu.Lock()
-		if r := b.run; r != nil && r.id == m.ID {
-			b.mu.Unlock()
+		r := b.run
+		if x := b.findLocked(m.ID); x != nil && x.State != bigReady {
+			x.removing = true // so that its download isn't begun again
+		}
+		b.mu.Unlock()
+		if r != nil && r.id == m.ID {
 			r.end(errBigGone)
-		} else {
-			b.mu.Unlock()
 		}
 		var left string
 		mine := m.State == bigReady && b.app.engines.isBig(m.ID)

@@ -46,6 +46,7 @@ var (
 	bigQuietAfter  = 10 * time.Second // nothing came for so long: the page says that it waits
 	bigNoFor       = 10 * time.Minute // how long a page has to say no (it's gone, sign in) before it counts: pages have bad minutes
 	bigBuffer      = int64(1 << 20)   // what a connection gathers before it's written: whole pages, past the file cache
+	bigKeep        = (*os.File).Sync  // has the drive keep what was written to a file
 )
 
 // bigClient fetches the models. It speaks HTTP/1.1 on purpose (that's what the empty map says): with HTTP/2 the
@@ -346,7 +347,7 @@ var rateLimitRe = regexp.MustCompile(`;\s*t=(\d{1,5})(?:\D|$)`)
 // bigGet is one file on its way.
 type bigGet struct {
 	url   string
-	part  string // where it's put together: its name with .incomplete (what's missing of it is in part + ".json")
+	part  string // where it's put together: its name with .incomplete (what's missing of it is in its notes, bigNotes)
 	size  int64
 	sum   string
 	line  *bigLine
@@ -391,22 +392,53 @@ func bigPartHas(dst string, size int64, sum string) int64 {
 	return size - readBigPart(part, size, sum, st.Size()).size()
 }
 
-// readBigPart is what's missing of the file at part, holding that many bytes: all of it when nothing says.
+// bigNotes are where it's written down what's missing of the file at part: the note, and the next one until it has the
+// note's name.
+func bigNotes(part string) []string { return []string{part + ".json", part + ".json.tmp"} }
+
+// readBigPart is what's missing of the file at part, holding that many bytes: all of it when nothing says. A crash, or a
+// drive that's pulled out, may leave one of its notes torn. Whatever is whole was right when it was written, and there's
+// only ever less missing, so the one with the least counts.
 func readBigPart(part string, size int64, sum string, holds int64) spans {
-	var p bigPartFile
-	all := spans{{0, size}}
-	b, err := os.ReadFile(part + ".json")
-	if err != nil || json.Unmarshal(b, &p) != nil || p.Size != size || !strings.EqualFold(p.SHA256, sum) || len(p.Missing) > 1000 {
-		return all
+	missing := spans{{0, size}}
+	for _, note := range bigNotes(part) {
+		if l, ok := readBigNote(note, size, sum); ok && l.size() < missing.size() {
+			missing = l
+		}
 	}
-	out := spans{}
+	return missing.with(span{min(holds, size), size}) // what the file is too short to hold isn't there, whatever is written down
+}
+
+func readBigNote(path string, size int64, sum string) (missing spans, ok bool) {
+	var p bigPartFile
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &p) != nil || p.Size != size || !strings.EqualFold(p.SHA256, sum) || len(p.Missing) > 1000 {
+		return nil, false
+	}
 	for _, s := range p.Missing {
 		if s.From < 0 || s.To > size || s.size() == 0 {
-			return all
+			return nil, false
 		}
-		out = out.with(s)
+		missing = missing.with(s)
 	}
-	return out.with(span{min(holds, size), size}) // what the file is too short to hold isn't there, whatever the list says
+	return missing, true
+}
+
+// writeBigNote writes a note and waits until the drive has it: one that got no further than its name would be empty after
+// a crash.
+func writeBigNote(path string, b []byte) error {
+	_ = os.Remove(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = bigKeep(f)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // fetch gets what's missing of the file and leaves it whole in part. It ends when it has it, when ctx does,
@@ -475,11 +507,11 @@ func (g *bigGet) save() error {
 	b, _ := json.Marshal(bigPartFile{Size: g.size, SHA256: g.sum, Missing: g.missing})
 	g.dirty = false
 	g.mu.Unlock()
-	err := g.f.Sync()
+	err := bigKeep(g.f)
 	if err == nil { // the folder isn't made: on a drive that's gone it would be made on the computer's own
-		tmp := g.part + ".json.tmp"
-		if err = os.WriteFile(tmp, b, 0o644); err == nil {
-			err = os.Rename(tmp, g.part+".json")
+		note := bigNotes(g.part)
+		if err = writeBigNote(note[1], b); err == nil {
+			err = os.Rename(note[1], note[0])
 		}
 	}
 	if err != nil {

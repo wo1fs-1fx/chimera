@@ -349,14 +349,10 @@ func (b *BigModels) canUse(m *bigModel, dir string) (bool, error) {
 			continue
 		}
 		ours := slices.ContainsFunc(m.Files, func(f bigFile) bool {
-			part := bigPartName(f.SaveAs)
-			switch e.Name() {
-			case f.SaveAs:
-				return sizeIs(filepath.Join(dir, f.SaveAs), f.Size)
-			case part, part + ".json", part + ".json.tmp":
+			if part := bigPartName(f.SaveAs); e.Name() == part || slices.Contains(bigNotes(part), e.Name()) {
 				return true
 			}
-			return false
+			return e.Name() == f.SaveAs && sizeIs(filepath.Join(dir, f.SaveAs), f.Size)
 		})
 		if !ours || !e.Type().IsRegular() {
 			return false, nil
@@ -463,9 +459,6 @@ func (b *BigModels) fetchOne(ctx context.Context, m *bigModel, g *bigGet) error 
 		if err := rest(ctx, bigSettle); err != nil {
 			return context.Cause(ctx)
 		}
-		if !m.there() {
-			return errBigGone
-		}
 		if n := g.have.Load(); n > had {
 			had, tries = n, 0
 		}
@@ -512,7 +505,7 @@ func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err er
 			wrong = true
 			log.Printf("big models: %s came out wrong; it's fetched again", path)
 			_ = os.Remove(path)
-			_ = os.Remove(path + ".json")
+			dropBigNotes(path)
 			times := 0
 			b.change(m.ID, func(m *bigModel) { m.Files[i].Wrong++; times = m.Files[i].Wrong })
 			if times >= 2 {
@@ -533,12 +526,18 @@ func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err er
 				}
 				return false, placeErr(err)
 			}
-			_ = os.Remove(path + ".json")
+			dropBigNotes(path)
 		}
 		syncDir(m.Dir)
 		b.change(m.ID, func(m *bigModel) { m.Files[i].OK = true })
 	}
 	return wrong, nil
+}
+
+func dropBigNotes(part string) {
+	for _, note := range bigNotes(part) {
+		_ = os.Remove(note)
+	}
 }
 
 // wantedElsewhere says whether the person's computer has something better to do than reading files back quickly.

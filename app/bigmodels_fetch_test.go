@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -9,15 +10,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -39,6 +44,7 @@ type bigHub struct {
 	wait       atomic.Value // its Retry-After
 	stall      atomic.Int32 // so many answers of the store bring nothing
 	down       atomic.Bool  // nothing gets through: connections are cut before an answer
+	gone       atomic.Value // the part of a path that isn't on its page any more
 	crawl      atomic.Int32 // so many answers come a few bytes at a time
 	wrong      atomic.Int32 // so many answers have a byte wrong
 	slow       atomic.Int64 // nanoseconds before every 16 KB
@@ -51,6 +57,7 @@ type bigHub struct {
 func newBigHub(t *testing.T) *bigHub {
 	h := &bigHub{t: t, files: map[string][]byte{}, long: map[string]int64{}}
 	h.wait.Store("")
+	h.gone.Store("")
 	cut := func(w http.ResponseWriter) {
 		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
 			c.Close()
@@ -164,6 +171,10 @@ func newBigHub(t *testing.T) *bigHub {
 				return
 			}
 			writeErr(w, 401, "Repository not found")
+			return
+		}
+		if v := h.gone.Load().(string); v != "" && strings.Contains(r.URL.Path, v) {
+			http.Error(w, "Entry not found", 404)
 			return
 		}
 		http.Redirect(w, r, h.store.URL+r.URL.Path, http.StatusFound)
@@ -288,9 +299,9 @@ func TestABigFileOutlastsABadLine(t *testing.T) {
 		do   func(h *bigHub)
 		most int64 // of the file's bytes sent twice
 	}{
-		{"it breaks off after every 20 KB", func(h *bigHub) { h.breakAfter.Store(20_000) }, 0},
+		{"it breaks off after every 20 KB", func(h *bigHub) { h.breakAfter.Store(20_000); bigRetryLeast, bigRetryMost = time.Minute, time.Minute }, 0}, // each brought something: that's no reason to wait
 		{"answers that bring nothing", func(h *bigHub) { h.stall.Store(11) }, 0},
-		{"no pieces", func(h *bigHub) { h.whole.Store(true) }, 1 << 20}, // the first answer, which it leaves
+		{"no pieces", func(h *bigHub) { h.whole.Store(true) }, 2_000_003}, // the first answer, which it leaves: some of it is on its way by then
 		{"no pieces, and it breaks off", func(h *bigHub) {
 			h.whole.Store(true)
 			h.breakAfter.Store(700_000)
@@ -336,9 +347,13 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	g, began := newBigGet(f, dir), time.Now()
 	done := make(chan error, 1)
 	go func() { done <- g.fetch(context.Background()) }()
-	time.Sleep(300 * time.Millisecond)
-	if rate, why, until := g.line.state(); rate != 0 || why != "slow" || time.Until(until) < 200*time.Millisecond || time.Until(until) > time.Second {
-		t.Errorf("in the pause: %v, %q, %s", rate, why, time.Until(until))
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if rate, why, until := g.line.state(); why != "slow" {
+			continue
+		} else if rate != 0 || time.Until(until) < 200*time.Millisecond || time.Until(until) > time.Second {
+			t.Errorf("in the pause: %v, %s", rate, time.Until(until))
+		}
+		break
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -370,6 +385,138 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	date := http.Header{"Retry-After": {time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)}}
 	if got := retryAfter(date); got < 50*time.Second || got > time.Minute {
 		t.Errorf("a date: %s", got)
+	}
+}
+
+// Tries that break together are one; the wait grows with each, to half a minute, and is over with the first byte. When
+// nothing has come for a while the page hears that it waits.
+func TestHowTheLineIsHeld(t *testing.T) {
+	l := newBigLine()
+	for i, want := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+		turn := l.turnN
+		for range 8 {
+			l.bad(turn, errors.New("cut off"))
+		}
+		if _, why, until := l.state(); why != "net" || time.Until(until) > want*time.Second || time.Until(until) < want*time.Second-500*time.Millisecond {
+			t.Errorf("after %d tries: %q, %s", i+1, why, time.Until(until))
+		}
+	}
+	l.good(10)
+	if _, why, _ := l.state(); why != "" {
+		t.Errorf("bytes came: %q", why)
+	}
+	l.last = time.Now().Add(-bigQuietAfter - time.Second)
+	if _, why, _ := l.state(); why != "net" {
+		t.Errorf("nothing for a while: %q", why)
+	}
+	l.begin()
+	if _, why, _ := l.state(); why != "" {
+		t.Errorf("another file is asked for: %q", why)
+	}
+	// A page's no counts once it has said so for a good while and nothing else.
+	l.bad(l.turnN, errBigSignIn)
+	l.no = l.no.Add(-bigNoFor)
+	l.good(10)
+	if l.bad(l.turnN, errBigSignIn) {
+		t.Error("a page that gave something meanwhile counts as gone")
+	}
+	l.no = l.no.Add(-bigNoFor)
+	if !l.bad(l.turnN, errBigSignIn) {
+		t.Error("a page that says no all the time doesn't count as gone")
+	}
+}
+
+// What a server's answers mean: a page's no counts, the store's it sends on to is asked again, and another file than the
+// one that's wanted is told from it.
+func TestWhatAnAnswerMeans(t *testing.T) {
+	later := func(after time.Duration, slow bool) func(error) bool {
+		return func(err error) bool {
+			var l errBigLater
+			return errors.As(err, &l) && l.after == after && l.slow == slow
+		}
+	}
+	is := func(want error) func(error) bool {
+		return func(err error) bool { return errors.Is(err, want) || err == want }
+	}
+	for _, c := range []struct {
+		code   int
+		host   string
+		header string // "Name: value"
+		length int64
+		whole  bool // the whole file was asked for, not bytes 10 to 19 of its 100
+		ok     func(error) bool
+	}{
+		{206, "", "Content-Range: bytes 10-19/100", 10, false, is(nil)},
+		{206, "", "Content-Range: bytes 10-19/*", 10, false, is(nil)},
+		{206, "", "", 10, false, later(0, false)},
+		{206, "", "Content-Range: bytes 0-9/100", 10, false, later(0, false)},
+		{206, "", "Content-Range: bytes 10-19/101", 10, false, is(errBigOther)},
+		{200, "", "", 100, false, is(errBigWhole)},
+		{200, "", "", -1, false, is(errBigWhole)},
+		{200, "", "", 101, false, is(errBigOther)},
+		{200, "", "", 100, true, is(nil)},
+		{200, "", "", 99, true, is(errBigOther)},
+		{416, "", "", 0, false, is(errBigOther)},
+		{429, "", "", 0, false, later(bigRetryMost, true)},
+		{429, "", "Retry-After: 7", 0, false, later(7*time.Second, true)},
+		{503, "", "Retry-After: 7", 0, false, later(7*time.Second, false)},
+		{503, "", "", 0, false, later(0, false)},
+		{500, "", "", 0, false, later(0, false)},
+		{408, "", "", 0, false, later(0, false)},
+		{401, "", "", 0, false, is(errBigSignIn)},
+		{403, "store.example", "", 0, false, later(0, false)}, // its address ran out
+		{404, "store.example", "", 0, false, later(0, false)},
+		{404, "", "", 0, false, is(errBigPage{"Hugging Face doesn't have this file any more."})},
+		{400, "", "", 0, false, is(errBigPage{"Hugging Face said 400 Bad Request."})},
+	} {
+		h := http.Header{}
+		if name, v, ok := strings.Cut(c.header, ": "); ok {
+			h.Set(name, v)
+		}
+		res := &http.Response{StatusCode: c.code, Status: fmt.Sprintf("%d %s", c.code, http.StatusText(c.code)), Header: h, ContentLength: c.length,
+			Request: &http.Request{URL: &url.URL{Scheme: "https", Host: cmp.Or(c.host, "page.example"), Path: "/x"}}}
+		if err := bigAnswerOK(res, "https://page.example/x", span{10, 20}, c.whole, 100); !c.ok(err) {
+			t.Errorf("%d %s %q, %d long: %v", c.code, c.host, c.header, c.length, err)
+		}
+	}
+}
+
+// What a drive's error means, and how big the pieces are that the connections take: big ones first, small ones at the
+// end, so that none is left alone with a big one.
+func TestWhatADrivesErrorMeans(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("these are a Mac's and Linux's errors")
+	}
+	there := true
+	g := &bigGet{part: "a.gguf.incomplete", there: func() bool { return there }, claims: map[int]span{}}
+	for _, c := range []struct {
+		err, want error
+	}{{syscall.ENOSPC, errBigFull}, {syscall.EDQUOT, errBigFull}, {syscall.EFBIG, errBigFormat}, {syscall.EIO, errBigDrive}, {syscall.ENOENT, errBigDrive}} {
+		if err := g.driveTrouble(&fs.PathError{Op: "write", Path: "x", Err: c.err}); !errors.Is(err, c.want) {
+			t.Errorf("%v: %v, want %v", c.err, err, c.want)
+		}
+	}
+	there = false
+	if err := g.driveTrouble(&fs.PathError{Op: "write", Path: "x", Err: syscall.EIO}); !errors.Is(err, errBigGone) {
+		t.Errorf("a drive that went: %v", err)
+	}
+	for _, c := range []struct {
+		missing spans
+		want    span
+	}{
+		{spans{{0, 100 << 30}}, span{0, 256 << 20}},
+		{spans{{5, 100 << 30}}, span{5, 256 << 20}}, // up to a whole page
+		{spans{{0, 1 << 30}}, span{0, 32 << 20}},
+		{spans{{0, 64 << 20}}, span{0, 16 << 20}},
+		{spans{{3 << 20, 13 << 20}, {50 << 20, 60 << 20}}, span{3 << 20, 13 << 20}},
+	} {
+		g.missing = c.missing
+		if !g.claim(0) || g.claims[0] != c.want {
+			t.Errorf("of %v: %v, want %v", c.missing, g.claims[0], c.want)
+		}
+	}
+	if !g.claim(1) || g.claims[1] != (span{50 << 20, 60 << 20}) || g.claim(2) {
+		t.Errorf("the next ones: %v", g.claims)
 	}
 }
 
@@ -488,6 +635,67 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	if h.sent.Load() != 100_001+500_000 {
 		t.Errorf("%d bytes sent", h.sent.Load())
 	}
+	// A crash while its note was written: that one is torn, and the next has everything but its name. Or that's an older one.
+	note := bigPartName(dst) + ".json"
+	left(spans{{100_000, 200_000}}, f.Size)
+	if err := errors.Join(os.Rename(note, note+".tmp"), os.WriteFile(note, []byte(`{"size":30`), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if n := bigPartHas(dst, f.Size, f.SHA256); n != f.Size-100_000 {
+		t.Errorf("beside a torn note %d bytes count", n)
+	}
+	older, _ := json.Marshal(bigPartFile{Size: f.Size, SHA256: f.SHA256, Missing: spans{{100_000, 900_000}}})
+	left(spans{{100_000, 200_000}}, f.Size)
+	if err := os.WriteFile(note+".tmp", older, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
+	if h.sent.Load() != 100_000 {
+		t.Errorf("beside an older note %d bytes were sent", h.sent.Load())
+	}
+	// From a server that gives no pieces, what's here isn't written again.
+	left(spans{{100_000, f.Size}}, f.Size)
+	mine := bytes.Clone(h.bytesOf(f))
+	mine[5] ^= 1
+	if err := os.WriteFile(part, mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.whole.Store(true)
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.whole.Store(false)
+	if got, err := os.ReadFile(part); err != nil || !bytes.Equal(got, mine) {
+		t.Errorf("what was here was written again (%v)", err)
+	}
+	// What nobody knows anything about, and is longer besides, is begun anew.
+	if err := errors.Join(os.Remove(note), os.WriteFile(part, make([]byte, f.Size+100_000), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
+	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
+	bigSaveEvery = time.Minute
+	h.stall.Store(1 << 20)
+	ctx, stop = context.WithCancelCause(context.Background())
+	another := f
+	another.SaveAs = "Another.gguf"
+	ended := make(chan error, 1)
+	go func() { ended <- newBigGet(another, dir).fetch(ctx) }()
+	note = bigPartName(filepath.Join(dir, another.SaveAs)) + ".json"
+	for end := time.Now().Add(10 * time.Second); !fileExists(note); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Error("nothing was written down as it began")
+			break
+		}
+	}
+	stop(why)
+	<-ended
 	// What says something else than the file it's for is no help: it's fetched from the start.
 	for _, bad := range []string{"", "{", `{"size":3000000,"sha256":"00","missing":[]}`, `{"size":3000000,"sha256":"` + f.SHA256 + `","missing":[{"from":5,"to":4}]}`,
 		`{"size":3000000,"sha256":"` + f.SHA256 + `","missing":[{"from":-5,"to":4}]}`, `{"size":3000000,"sha256":"` + f.SHA256 + `","missing":[{"from":5,"to":4000000}]}`} {
@@ -538,10 +746,11 @@ func TestWhatEndsABigDownload(t *testing.T) {
 	// The drive is as full as it may get.
 	g := newBigGet(f, dir)
 	g.full = func() bool { return true }
-	h.slow.Store(int64(5 * time.Millisecond))
+	h.slow.Store(int64(100 * time.Millisecond)) // it isn't all here before that's looked at
 	if err := fetchIn(t, g, 10*time.Second); !errors.Is(err, errBigFull) {
 		t.Errorf("no room left: %v", err)
 	}
+	h.slow.Store(int64(5 * time.Millisecond))
 	// The folder goes while it comes, as a drive's does that's pulled out. It isn't made again.
 	gone := filepath.Join(dir, "drive")
 	if err := os.Mkdir(gone, 0o755); err != nil {
@@ -591,6 +800,13 @@ func TestABigFileIsCheckedByReadingItBack(t *testing.T) {
 	cancel()
 	if err := checkBigFile(ctx, part, f.Size, f.SHA256, func(int64) {}, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("stopped: %v", err)
+	}
+	if err := checkBigFile(context.Background(), part, f.Size+1, f.SHA256, func(int64) { t.Error("one of another size was read") }, nil); !errors.Is(err, errBigWrong) {
+		t.Errorf("another size: %v", err)
+	}
+	asked := 0
+	if err := checkBigFile(context.Background(), part, f.Size, f.SHA256, func(int64) {}, func() bool { asked++; return true }); !errors.Is(err, errBigWrong) || asked != 1 {
+		t.Errorf("asked %d times whether the computer is wanted for something else (%v)", asked, err)
 	}
 }
 
