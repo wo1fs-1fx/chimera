@@ -105,6 +105,21 @@ enum TestLine {
         case "reopen":
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             answer(["ok": true])
+        case "clip":  // fills the tests' own clipboard (Desk.board): text, secret, file, picture or none, and what
+            let (kind, what) = cut(rest), board = Desk.board
+            board.clearContents()
+            switch kind {
+            case "text", "secret":
+                board.setString(what, forType: .string)
+                if kind == "secret" { board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
+            case "file": board.writeObjects([URL(fileURLWithPath: what) as NSURL])
+            case "picture": if let image = NSImage(contentsOfFile: what) { board.writeObjects([image]) }
+            default: break
+            }
+            answer(["ok": true])
+        case "desk":  // asks for something as Chimera's program does for the computer tool, and gives its answer
+            guard let said = Said(line: Said.prefix + rest) else { return answer(["error": "not a line of the program's"]) }
+            Desk(tell: { answer(["did": $0]) }, show: {}).take(said)
         case "page-process":  // its pid, for the test to stop
             answer(["value": main.page.value(forKey: "_webProcessIdentifier") ?? 0])
         default:

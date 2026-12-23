@@ -30,13 +30,13 @@ func TestWhenAReminderIsDue(t *testing.T) {
 	}
 	for s, says := range map[string]string{
 		"": "Say when with at", "5": "Say when with at", "soon": "Say when with at", "25:00": "Say when with at", "17:75": "Say when with at", "13 pm": "Say when with at", "every day at 9:00": "Say when with at", "17:30 and 18:30": "Say when with at", "in 20": "Say when with at", "after lunch": "Say when with at", "when the build is done": "Say when with at",
-		"today at 9:00": "That's past already: it's 14:30 now", "2026-12-23 14:00": "That's past already", "2024-01-01": "That's past already", "Feb 30": "There's no such day", "2026-13-40": "There's no such day", "in 500 days": "a year ahead at most", "in 0 minutes": "Say when with at",
+		"today at 9:00": "That's past already: it's 2:30 PM now", "2026-12-23 14:00": "That's past already", "2024-01-01": "That's past already", "Feb 30": "There's no such day", "2026-13-40": "There's no such day", "in 500 days": "a year ahead at most", "in 0 minutes": "Say when with at",
 	} {
 		if got, err := parseWhen(s, now); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q: %s, %v; want %s", s, got, err, says)
 		}
 	}
-	for d, want := range map[time.Duration]string{2 * time.Hour: "today at 16:30", 20 * time.Hour: "tomorrow at 10:30", -20 * time.Hour: "yesterday at 18:30", 50 * time.Hour: "on Friday, December 25, at 16:30", 20 * 24 * time.Hour: "on Tuesday, January 12, 2027, at 14:30"} {
+	for d, want := range map[time.Duration]string{2 * time.Hour: "today at 4:30 PM", 20 * time.Hour: "tomorrow at 10:30 AM", -20 * time.Hour: "yesterday at 6:30 PM", 50 * time.Hour: "on Friday, December 25, at 4:30 PM", 20 * 24 * time.Hour: "on Tuesday, January 12, 2027, at 2:30 PM"} {
 		if got := whenWords(now.Add(d), now); got != want {
 			t.Errorf("in %s: %q, want %q", d, got, want)
 		}

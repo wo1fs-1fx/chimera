@@ -327,6 +327,47 @@ def killed(start, base, url, work, bundle, old):
 
 
 
+def for_the_models(start, base, url, work, bundle, old):
+    print_("What the models' computer tool has it do")
+    # A reminder that was due while Chimera was closed shows as it opens, as a message from the window's own app.
+    os.makedirs(work + '/five')
+    json.dump([{'id': 'r1', 'session': 's', 'text': 'Take out the bins', 'at': '2026-01-05T17:30:00Z'}], open(work + '/five/reminders.json', 'w'))
+    a = start('five', base + 45)
+    check('its page is up', a.ready() is not None)
+    check('a missed reminder shows', wait('the message', lambda: any(o.startswith('message: Reminder for Monday, January 5') and o.endswith(': Take out the bins') for o in a.outside)) is True, a.outside)
+    check('and is done with', wait('it gone', lambda: json.load(open(work + '/five/reminders.json')) == []) is True)
+
+    def desk(what, **more):
+        r = a.ask('desk ' + json.dumps({'type': 'desk', 'id': 7, 'why': what, **more}), 20)
+        word, _, rest = r.get('did', '').partition(' ')
+        return json.loads(rest) if word == 'did' else r
+    file, shot = work + '/clipped', work + '/page.png'
+    a.ask('clip text Dear Alex, the rent is 900 \u2014 due on the 1st.')
+    check('text that was copied, through a file', desk('clipboard', text=file) == {'id': 7, 'ok': True, 'holds': 'text'} and open(file).read() == 'Dear Alex, the rent is 900 \u2014 due on the 1st.' and os.stat(file).st_mode & 0o77 == 0)
+    os.remove(file)
+    a.ask('clip secret hunter2')
+    check("a password isn't read", desk('clipboard', text=file) == {'id': 7, 'ok': True, 'holds': 'secret'} and not os.path.exists(file))
+    a.ask('clip file ' + work + '/home/Downloads')
+    v = desk('clipboard', text=file)
+    check('files are named', v.get('holds') == 'files' and [os.path.realpath(n) for n in v.get('names', [])] == [os.path.realpath(work + '/home/Downloads')], v)
+    a.ask('size 1240 820'); time.sleep(.6)
+    a.ask('shot ' + shot, 20)
+    a.ask('clip picture ' + shot)
+    check('a picture comes as a PNG', desk('clipboard', text=file).get('holds') == 'picture' and open(file, 'rb').read(8) == b'\x89PNG\r\n\x1a\n')
+    a.ask('clip none')
+    check('an empty clipboard is empty', desk('clipboard', text=file) == {'id': 7, 'ok': True, 'holds': ''})
+    v = desk('words', text=shot)
+    check('the words in a picture', v.get('ok') and all(w in v['text'] for w in ('Network', 'Models', 'Settings')), v)
+    check('one that is no picture says so', desk('words', text=work + '/nothing.png').get('why') == "it couldn't be read")
+    v = desk('apps')
+    check('the apps that are open', v.get('ok') and 'ChimeraTests' in v.get('names', []), {'ok': v.get('ok'), 'n': len(v.get('names', []))})
+    v = desk('windows', name='ChimeraTests')
+    check("an app's windows", v.get('ok') and a.ask('windows')['windows'][0]['number'] in v.get('windows', []), v)
+    check('one that has none', desk('windows', name='No Such App') == {'id': 7, 'ok': True, 'windows': []})
+    check('whether the screen may be seen, without asking anyone', isinstance(desk('screen', name='ask').get('ok'), bool))
+    check("what it doesn't know it says", desk('dance') == {'id': 7, 'why': 'unknown'})
+
+
 def an_older_one(start, base, url, work, bundle, old):
     print_("An older Chimera's place")
     start.end.clear()
@@ -369,7 +410,7 @@ def main():
         except Exception:
             check(part.__name__ + ' ran to its end', False, traceback.format_exc())
 
-    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else [])
+    parts = [the_page, in_the_middle, killed, for_the_models] + ([an_older_one] if old else [])
     if os.environ.get('PARTS'):
         parts = [p for p in parts if p.__name__ in os.environ['PARTS'].split(',')]
     threads = [threading.Thread(target=one, args=(p,), name=p.__name__) for p in parts]

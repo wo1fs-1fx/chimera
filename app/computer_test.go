@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -654,6 +655,18 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 	if res, _, bad, _ = b.comp("remind", "x", "in 1 hour"); !bad || !strings.Contains(res, "switched off in System Settings") || len(b.a.reminderList().all()) != 0 {
 		t.Errorf("a reminder with messages off: %s", res)
 	}
+}
+
+func TestThePageShowsWhatWasLeftGoing(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_going_test.js"), filepath.Join("web", "going.js"), filepath.Join("web", "ask.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
 
 func TestAWindowThatDoesntAnswerHoldsNothingUp(t *testing.T) {

@@ -173,7 +173,7 @@ func (a *App) remindLoop() {
 func (a *App) remind(r reminder) {
 	title, text := "Reminder", r.Text
 	if late := time.Since(r.At.Round(0)); late > 2*time.Minute {
-		title = "Reminder for " + whenWords(r.At, time.Now())
+		title = "Reminder for " + strings.TrimPrefix(whenWords(r.At, time.Now()), "on ")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskTime)
 	defer cancel()
@@ -317,7 +317,7 @@ func parseWhen(s string, now time.Time) (time.Time, error) {
 	t := time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, here)
 	if !dated && !t.After(now) {
 		if today && clock {
-			return now, fmt.Errorf("That's past already: it's %s now. %w", now.Format("15:04"), errWhen)
+			return now, fmt.Errorf("That's past already: it's %s now. %w", now.Format("3:04 PM"), errWhen)
 		}
 		t = time.Date(day.Year(), day.Month(), day.Day()+1, hour, minute, 0, 0, here)
 	}
@@ -355,26 +355,26 @@ func howLong(s string) (time.Duration, bool) {
 func checkWhen(t, now time.Time) (time.Time, error) {
 	switch {
 	case !t.After(now):
-		return t, fmt.Errorf("That's past already: it's %s now. %w", now.Format("Monday, January 2, 15:04"), errWhen)
+		return t, fmt.Errorf("That's past already: it's %s now. %w", now.Format("Monday, January 2, 3:04 PM"), errWhen)
 	case t.Sub(now) > reminderAhead:
 		return t, errors.New("A reminder can be a year ahead at most.")
 	}
 	return t, nil
 }
 
-// whenWords is a time as a person says it: "today at 17:30", "tomorrow at 09:00", "on Friday, December 25, at 09:00".
+// whenWords is a time as a person says it: "today at 5:30 PM", "tomorrow at 9:00 AM", "on Friday, December 25, at 9:00 AM".
 func whenWords(t, now time.Time) string {
 	t = t.In(now.Location())
 	day := func(x time.Time) time.Time { return time.Date(x.Year(), x.Month(), x.Day(), 12, 0, 0, 0, time.UTC) }
 	switch days := int(day(t).Sub(day(now)).Hours() / 24); {
 	case days == 0:
-		return "today at " + t.Format("15:04")
+		return "today at " + t.Format("3:04 PM")
 	case days == 1:
-		return "tomorrow at " + t.Format("15:04")
+		return "tomorrow at " + t.Format("3:04 PM")
 	case days == -1:
-		return "yesterday at " + t.Format("15:04")
+		return "yesterday at " + t.Format("3:04 PM")
 	case t.Year() != now.Year():
-		return "on " + t.Format("Monday, January 2, 2006, at 15:04")
+		return "on " + t.Format("Monday, January 2, 2006, at 3:04 PM")
 	}
-	return "on " + t.Format("Monday, January 2, at 15:04")
+	return "on " + t.Format("Monday, January 2, at 3:04 PM")
 }

@@ -711,7 +711,7 @@ func (ts *toolSet) deskRemind(ctx context.Context, d desk, what, at string) (str
 		return "No reminder was set: " + strings.TrimSuffix(err.Error(), ".") + ".", "Couldn't set a reminder", true
 	}
 	ts.reminded++
-	ts.did(fmt.Sprintf("set a reminder for %s: “%s”", t.Format("Jan 2, 15:04"), what), "", false)
+	ts.did(fmt.Sprintf("set a reminder for %s: “%s”", t.Format("Jan 2, 3:04 PM"), what), "", false)
 	ts.app.notify()
 	return fmt.Sprintf("Set for %s: Chimera shows “%s” on the screen then. If Chimera isn't open at that time, it shows when it's next opened. The person can cancel it under this chat's newest reply.", when, what),
 		fmt.Sprintf("Set a reminder for %s: “%s”", when, shortLine(what, 80)), false
