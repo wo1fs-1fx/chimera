@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // linuxChromes is where they are on the PATH, best first. A Chromium that's a snap, as Ubuntu's own is, isn't one
@@ -33,7 +34,7 @@ func linuxChromes(look func(string) (string, error)) (tries []string, snap bool)
 // isSnap says whether a program starts a snap: the ones in /snap/bin are links to the snap command, and Ubuntu's
 // chromium-browser is a script that starts the one there.
 func isSnap(p string) bool {
-	if real, err := filepath.EvalSymlinks(p); err == nil && filepath.Base(real) == "snap" {
+	if real, err := filepath.EvalSymlinks(p); strings.HasPrefix(p, "/snap/") || err == nil && (filepath.Base(real) == "snap" || strings.HasPrefix(real, "/snap/")) {
 		return true
 	}
 	f, err := os.Open(p)

@@ -55,7 +55,7 @@ var blenderBuilds = map[string]blenderBuild{
 
 var blenderSpec = assetToolSpec{ID: "blender", Name: "Blender", SizeGB: 1.3, Anywhere: true, From: "blender.org",
 	What:    "The rig Head puts characters' skeletons and animations on with it, and Chimera makes turntables and web GLBs of 3D models attached for an engine with it. Install gets Blender " + blenderPinned + " from blender.org; a Blender you have already is used when it's 5.0 or newer.",
-	License: "Blender is free software, under the GNU GPL."}
+	License: "Blender is free software, under the GNU GPL.", WhyNot: blenderUnsupported}
 
 // blenderUnsupported says why Chimera can't install Blender on this computer ("" when it can).
 func blenderUnsupported() string {
