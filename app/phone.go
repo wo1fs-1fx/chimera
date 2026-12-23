@@ -161,6 +161,7 @@ func (pm *PhoneManager) saveLocked() {
 		log.Printf("phones: saving: %v", err)
 	}
 	pm.dirty = false
+	pm.app.changed(revPhones)
 }
 
 // sync starts or stops the listener to match the settings.
@@ -172,6 +173,7 @@ func (pm *PhoneManager) sync() {
 	}
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
+	defer pm.app.changed(revPhones)
 	if !cfg.PhoneOn {
 		if pm.srv != nil {
 			_ = pm.srv.Close()
@@ -400,6 +402,7 @@ func (pm *PhoneManager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		pm.mu.Unlock()
+		pm.app.changed(revPhones) // the tries the code has left
 		writeErr(w, http.StatusForbidden, why)
 		return
 	}
@@ -472,6 +475,7 @@ func (pm *PhoneManager) newCode() {
 	pm.mu.Lock()
 	pm.pair = &phonePairing{code: digits, key: randomID(16), until: time.Now().Add(phoneCodeLife)}
 	pm.mu.Unlock()
+	pm.app.changed(revPhones)
 }
 
 func phoneClip(s string, n int) string {

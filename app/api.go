@@ -29,7 +29,7 @@ func (a *App) routes() http.Handler {
 // guard, and paired phones get them through the phone listener's guard (phone.go).
 func (a *App) handler() http.Handler {
 	a.muxOnce.Do(func() { a.mux = a.buildRoutes() })
-	return a.mux
+	return a.live.pokes(a.mux)
 }
 
 func (a *App) buildRoutes() *http.ServeMux {
@@ -295,6 +295,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		}()
 	})
 	a.phoneRoutes(mux)
+	a.liveRoutes(mux)
 	return mux
 }
 
@@ -316,7 +317,13 @@ func (a *App) guard(next http.Handler) http.Handler {
 	})
 }
 
+// handleStream sends the whole state with every change: to a page of an older build. Today's asks for
+// what changed (live.go).
 func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.Query(); q.Has("live") || q.Has("rest") {
+		a.handleLive(w, r)
+		return
+	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unsupported")
@@ -325,7 +332,7 @@ func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
-	if !onPhonePreview(r) { // a window on this computer (leftAlone stays for one)
+	if phoneOf(r) == nil { // a window on this computer (leftAlone stays for one)
 		a.windows.Add(1)
 		defer a.windows.Add(-1)
 	}

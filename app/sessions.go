@@ -213,6 +213,8 @@ type SessionStore struct {
 	mu  sync.Mutex
 	// What List last read of each chat file, so it only rereads the ones that changed.
 	cache map[string]cachedSummary
+	revs  *revs      // counts each change for the open windows (revs.go)
+	watch *chatWatch // and finds those made from outside Chimera
 }
 
 type cachedSummary struct {
@@ -266,7 +268,11 @@ func (s *SessionStore) Save(sess *Session) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.path(sess.ID), b)
+	if err := writeFileAtomic(s.path(sess.ID), b); err != nil {
+		return err
+	}
+	s.wroteLocked(sess.ID+".json", false)
+	return nil
 }
 
 // marshalChat is a chat's file: indented, with <, > and & written as they are. A tool
@@ -286,15 +292,21 @@ func marshalChat(sess *Session) ([]byte, error) {
 
 // Update loads, changes and saves a session atomically.
 func (s *SessionStore) Update(id string, fn func(*Session)) (*Session, error) {
-	return s.update(id, fn, true)
+	return s.update(id, fn, true, false)
+}
+
+// UpdateQuietly is Update for what a reply or a long task has so far, saved every so often as it's
+// written: the windows don't hear of it (revs.go), since they have it from the reply itself.
+func (s *SessionStore) UpdateQuietly(id string, fn func(*Session)) (*Session, error) {
+	return s.update(id, fn, true, true)
 }
 
 // Edit is Update without moving the chat to the top of the list (renaming, moving it to a group).
 func (s *SessionStore) Edit(id string, fn func(*Session)) (*Session, error) {
-	return s.update(id, fn, false)
+	return s.update(id, fn, false, false)
 }
 
-func (s *SessionStore) update(id string, fn func(*Session), touch bool) (*Session, error) {
+func (s *SessionStore) update(id string, fn func(*Session), touch, quiet bool) (*Session, error) {
 	if !validID(id) {
 		return nil, os.ErrNotExist
 	}
@@ -319,6 +331,7 @@ func (s *SessionStore) update(id string, fn func(*Session), touch bool) (*Sessio
 	if err := writeFileAtomic(s.path(id), out); err != nil {
 		return nil, err
 	}
+	s.wroteLocked(id+".json", quiet)
 	return &sess, nil
 }
 
@@ -334,7 +347,11 @@ func (s *SessionStore) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
-	return os.Remove(s.path(id))
+	err := os.Remove(s.path(id))
+	if err == nil {
+		s.wroteLocked(id+".json", false)
+	}
+	return err
 }
 
 // SaveFile keeps a file with a chat and describes it.
@@ -544,7 +561,11 @@ func (s *SessionStore) groupsLocked() []ChatGroup {
 
 func (s *SessionStore) saveGroupsLocked(gs []ChatGroup) error {
 	b, _ := json.MarshalIndent(gs, "", "  ")
-	return writeFileAtomic(s.groupsPath(), b)
+	err := writeFileAtomic(s.groupsPath(), b)
+	if err == nil {
+		s.wroteLocked("groups.json", false)
+	}
+	return err
 }
 
 func (s *SessionStore) Groups() []ChatGroup {

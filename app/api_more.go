@@ -347,6 +347,7 @@ func (a *App) handleLibraryAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apiStatus(err, 502), friendlyNetErr(err, "the hub"))
 		return
 	}
+	a.changed(revLibrary)
 	writeJSON(w, 200, e)
 }
 
@@ -371,6 +372,7 @@ func (a *App) handleLibraryReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signal1(a.node.beatNow) // refresh the library counts
+	a.changed(revLibrary)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }

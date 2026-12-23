@@ -73,6 +73,8 @@ type App struct {
 
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
+	revs  revs     // what changed of all that a window asks for by itself (revs.go)
+	live  liveFeed // and the state, in the parts that changed (live.go)
 
 	// This process as the one that runs here (instance.go, shell.go, resume.go, work.go).
 	holdsFolder  bool         // it holds the data folder's lock and writes running.json (main does; tests don't)
@@ -113,9 +115,11 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.ollama = NewOllamaMonitor(a, url)
 	a.node = NewNode(a)
 	a.sessions = NewSessionStore(dataDir)
+	a.sessions.revs = &a.revs
 	a.gens = NewGenManager(a)
 	a.charactersTurn = make(chan struct{}, 1)
 	a.shelf = newShelf(dataDir)
+	a.shelf.revs = &a.revs
 	a.tasks = NewTaskManager(a)
 	a.perf = NewPerfStore(dataDir)
 	a.jobPace = NewJobPaceStore(dataDir)
@@ -126,6 +130,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.memory = NewMemoryStore(dataDir)
 	a.skills = NewSkillStore(a, dataDir)
 	a.styles = NewStyleStore(dataDir)
+	a.styles.revs = &a.revs
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
 	a.phones = newPhoneManager(a)

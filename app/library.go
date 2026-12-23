@@ -94,6 +94,9 @@ type LibraryStats struct {
 	Flagged    int `json:"flagged"`
 	Jobs       int `json:"jobs"`
 	Feedback   int `json:"feedback"`
+	// Rev goes up with every change, also one that leaves the counts as they were, so an open window
+	// knows to ask for the list again. An older host sends none.
+	Rev int64 `json:"rev,omitempty"`
 }
 
 type library struct {
@@ -105,10 +108,11 @@ type library struct {
 	PluginRuns map[string]*pluginRun `json:"plugin_runs,omitempty"`
 	dirty      bool
 	lastIdle   time.Time
+	rev        int64 // LibraryStats.Rev: starts at the clock, so a host that starts again goes on above its last
 }
 
 func loadLibrary(path string) *library {
-	l := &library{path: path, Entries: map[string]*LibEntry{}}
+	l := &library{path: path, Entries: map[string]*LibEntry{}, rev: time.Now().Unix()}
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, l)
 	}
@@ -134,10 +138,11 @@ func (l *library) save() {
 		return
 	}
 	l.dirty = false
+	l.rev++
 }
 
 func (l *library) stats() LibraryStats {
-	s := LibraryStats{Total: len(l.Entries), Jobs: len(l.Jobs), Feedback: len(l.Feedback)}
+	s := LibraryStats{Total: len(l.Entries), Jobs: len(l.Jobs), Feedback: len(l.Feedback), Rev: l.rev}
 	for _, e := range l.Entries {
 		switch e.Status {
 		case "verified":
