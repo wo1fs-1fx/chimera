@@ -18,6 +18,9 @@ import (
 	"unicode/utf8"
 )
 
+// twinPlay plays a page (a variable, for tests).
+var twinPlay = playPage
+
 // twinLineMark begins the line such a reply goes on from (the page tells it by this: roundHTML).
 const twinLineMark = "[Chimera: before the person gets this, "
 
@@ -200,7 +203,7 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 		if page != "" && runsCode(page) && t.mends < twinMends {
 			t.doing("runs", "Playing the page he wrote in a hidden Chrome…")
 			read := append([]SessionMessage{{Rounds: rounds}}, sess.Messages...)
-			pc := playPage(ctx, page, folder, readTheWeb(read) || readPast(read))
+			pc := twinPlay(ctx, page, folder, readTheWeb(read) || readPast(read))
 			var faults []twinFind
 			if pc.Why == "" && !pc.OK {
 				for _, s := range pc.Problems[:min(len(pc.Problems), twinFinds)] {

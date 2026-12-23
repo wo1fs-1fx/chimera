@@ -108,6 +108,11 @@ func TestRemusReadsAReplyAndRomulusPutsItRight(t *testing.T) {
 	if code, got := put(twinAverage); code != 200 || got["content"] != twinMendedAverage || got["twins"].(map[string]any)["old"] != nil {
 		t.Errorf("forth again: %d %v", code, got)
 	}
+	// Once the person has changed it by hand it's theirs, and nothing takes its place.
+	a.sessions.Edit(sess.ID, func(s *Session) { s.Messages[1].AsWritten, s.Messages[1].Content = s.Messages[1].Content, "mine" })
+	if code, _ := put("mine"); code != 409 {
+		t.Errorf("a reply changed by hand was swapped: %d", code)
+	}
 }
 
 // Without the switch a reply is as it always was. With it, a short answer has nobody read it through, and one that
@@ -129,11 +134,27 @@ func TestWhichRepliesRemusReads(t *testing.T) {
 	} {
 		o.next(toolsSay(c.said), toolsSay("[]"))
 		_, m := send(chatReq{Message: twinAsk, Model: "tiny:4b", Here: true, Twins: c.twins})
-		if reqs, _, _ := o.got(); len(reqs) != c.asked || m.Content != strings.TrimSpace(c.said) && m.Content != c.said || (m.Twins != nil) != (c.asked == 2) {
+		reqs, _, _ := o.got()
+		if len(reqs) == 2 && (reqs[1]["model"] != "tiny:4b" || ctxOf(reqs[1]) != ctxOf(reqs[0])) { // eyes:12b thinks, and is bigger
+			t.Errorf("%s: on one computer Remus is another model: %v", c.name, reqs[1]["model"])
+		}
+		if len(reqs) != c.asked || m.Content != strings.TrimSpace(c.said) && m.Content != c.said || (m.Twins != nil) != (c.asked == 2) {
 			t.Errorf("%s: %d requests, %s", c.name, len(reqs), mustJSON(m.Twins))
 		} else if m.Twins != nil && (m.Twins.Over != "clean" || m.Twins.First != "" || len(m.Twins.Turns) != 1) {
 			t.Errorf("%s: %s", c.name, mustJSON(m.Twins))
 		}
+	}
+}
+
+// A small model may think about its changes, and has the room for that.
+func TestASmallRomulusThinks(t *testing.T) {
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	o.next(toolsSay(twinAverage), toolsSay(twinFinding), toolsSay(twinMending), toolsSay("[]"))
+	_, m := send(chatReq{Message: twinAsk, Model: "tiny:4b", Here: true, Twins: true})
+	reqs, _, _ := o.got()
+	if len(reqs) != 4 || m.Content != twinMendedAverage || reqs[2]["options"].(map[string]any)["num_predict"] != float64(twinRoom+twinThinks) {
+		t.Errorf("%d requests: %v", len(reqs), reqs[2]["options"])
 	}
 }
 
@@ -680,6 +701,12 @@ func TestAScriptThatFailsIsPutRightFirst(t *testing.T) {
 	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != twinMends+1 || m.Content != script("sum(e5)") {
 		t.Errorf("a new failure every time: %d left, %s", left, mustJSON(m.Twins))
 	}
+	// The same one again: another go won't mend it.
+	o.next(toolsSay(script("sum(dayz)")), toolsSay("Fixed.\n\n<<<<<<< FIND\nprint(\"In all\", total)\n=======\nprint(\"In all:\", total)\n>>>>>>> END"), toolsSay("never asked"))
+	_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
+	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != 1 {
+		t.Errorf("the same failure again: %d left, %s", left, mustJSON(m.Twins))
+	}
 	// Switched off in Settings, nothing is run.
 	a.updateConfig(func(c *Config) { c.CheckResults = false })
 	o.next(toolsSay(script("sum(dayz)")), toolsSay("[]"))
@@ -804,6 +831,11 @@ func TestStoppingTheTwoInAReplyWithTools(t *testing.T) {
 		if status := firstOf(m.Status, map[bool]string{true: "error"}[m.Error != ""]); m.Content != "I've written `average.js`." || status != c.status || m.Twins == nil || m.Twins.Over != "stopped" || m.Twins.Doing != "" {
 			t.Errorf("%s, stopped %v: %s", c.doing, c.stop, mustJSON(m))
 		}
+		gen.mu.Lock()
+		if gen.twins.Over != "stopped" || gen.twins.Doing != "" { // as the open window has it
+			t.Errorf("%s, stopped %v: the window has %s", c.doing, c.stop, mustJSON(gen.twins))
+		}
+		gen.mu.Unlock()
 	}
 }
 
@@ -867,10 +899,63 @@ func TestWhichModelRemusIs(t *testing.T) {
 	if m, ok := a.remusHere(14, 500000); ok {
 		t.Errorf("no window that big: %q", m.Name)
 	}
-	a.sysMu.Lock()
-	a.sys.RAMGB = 8
-	a.sysMu.Unlock()
-	if m, ok := a.remusHere(14, 9000); ok {
-		t.Errorf("no memory for it: %q", m.Name)
+	tight := 0.0
+	for gb := 40.0; gb > 8 && tight == 0; gb-- { // a Mac on which it only just fits
+		a.sysMu.Lock()
+		a.sys.RAMGB = gb
+		a.sysMu.Unlock()
+		if slices.ContainsFunc(a.annotate(a.ollama.Offered()), func(m ModelInfo) bool { return m.Name == "eyes:12b" && m.Fits == "tight" }) {
+			tight = gb
+		}
+	}
+	if m, ok := a.remusHere(14, 9000); ok || tight == 0 {
+		t.Errorf("hardly any memory for it, at %v GB: %q", tight, m.Name)
+	}
+}
+
+// Chimera runs a page only when the model hasn't opened it since it last wrote to it; and no turn begins when the
+// window has no room left for one.
+func TestWhenTheTwoLeaveAPageAlone(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	was := twinPlay
+	defer func() { twinPlay = was }()
+	played := 0
+	twinPlay = func(context.Context, string, string, bool) PageCheck { played++; return PageCheck{OK: true} }
+	page := "<!doctype html><html><body><h1>Boats</h1><script>\n" + strings.Repeat("step(1);\n", 200) + "</script></body></html>"
+	dir := chatFolderWith(t, map[string]string{"game.html": page})
+	wrote, looked := ToolCall{Name: "write_file", Args: json.RawMessage(`{"path":"game.html"}`), File: "game.html"}, ToolCall{Name: "check_page", Args: json.RawMessage(`{"path":"game.html"}`)}
+	finds := func(context.Context, string, bool, int, func(genEvent)) (int, string, string) { return 0, "", "" }
+	find := func(_ context.Context, _ string, _ bool, _ int, emit func(genEvent)) (int, string, string) {
+		emit(genEvent{Type: "delta", Content: `[{"code":"<h1>Boats</h1>","happens":"It says nothing of when","fix":""}]`})
+		return 5, "stop", ""
+	}
+	sess := a.sessions.New()
+	if err := a.sessions.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	begin := func() (*generation, func(context.Context, string, []ToolRound, string, int, twinOnce) string) {
+		gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+		return gen, a.gens.twinRounds(gen, chatReq{Model: "eyes:12b", Here: true, Twins: true})
+	}
+	for _, c := range []struct {
+		calls []ToolCall
+		want  int
+	}{{[]ToolCall{wrote}, 1}, {[]ToolCall{wrote, looked}, 0}, {[]ToolCall{wrote, looked, wrote}, 1}} {
+		played = 0
+		if _, twin := begin(); twin(context.Background(), dir, []ToolRound{{Calls: c.calls}}, "Done.", 60000, find) == "" || played != c.want {
+			t.Errorf("%d calls: run %d times", len(c.calls), played)
+		}
+	}
+	gen, twin := begin()
+	if line := twin(context.Background(), dir, []ToolRound{{Calls: []ToolCall{wrote}}}, "Done.", twinRoom, finds); line != "" || gen.twins != nil {
+		t.Errorf("with no room for a turn: %q", line)
+	}
+	gen, twin = begin()
+	rounds := []ToolRound{{Calls: []ToolCall{wrote}}}
+	line := twin(context.Background(), dir, rounds, "Done.", 60000, find)
+	rounds = append(rounds, ToolRound{Text: "Done.", PickUp: line}, ToolRound{Calls: []ToolCall{wrote}})
+	if again := twin(context.Background(), dir, rounds, "Done.", twinRoom, find); line == "" || again != "" || gen.twins == nil || gen.twins.Over != "turns" || gen.twins.Turns[0].Fixed != "He changed game.html." {
+		t.Errorf("out of room after a turn: %q, %s", again, mustJSON(gen.twins))
 	}
 }
