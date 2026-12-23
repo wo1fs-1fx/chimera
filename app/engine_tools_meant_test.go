@@ -45,6 +45,23 @@ func TestADocumentIsntMadeUpInsteadOfRead(t *testing.T) {
 	if res := write("a deed.docx"); !strings.Contains(res, "the person means `~/Documents/House/deed.docx`, which you haven't read") {
 		t.Fatalf("%s", res)
 	}
+	b.says("What's in deed.docx? Then write minutes.docx about it.") // not beside it, and not said to be made from it
+	if res := write("minutes.docx"); !strings.HasPrefix(res, "Wrote") {
+		t.Fatalf("%s", res)
+	}
+	// Two new ones asked for at once aren't made from each other.
+	b.says("Write report.docx and prices.xlsx for the lift, and put the same in \"offer.pdf\"")
+	if res := write("report.docx"); !strings.HasPrefix(res, "Wrote `report.docx`") {
+		t.Fatalf("%s", res)
+	}
+	if res := write("prices.xlsx"); !strings.HasPrefix(res, "Wrote `prices.xlsx`") {
+		t.Fatalf("%s", res)
+	}
+	b.put("Documents/House/lift.docx", "x") // one that's there is
+	b.says("Look at ~/Documents/House/lift.docx: that as a PDF")
+	if res := write("lift offer.pdf"); !strings.Contains(res, "the person means `~/Documents/House/lift.docx`, which you haven't read") {
+		t.Fatalf("%s", res)
+	}
 	// Read in this reply, read or attached earlier, or not what it's about: written at once.
 	b.says("Make a Word document of lease.md please")
 	b.call("read_file", `{"path": "lease.md"}`)

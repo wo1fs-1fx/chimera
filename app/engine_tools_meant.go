@@ -60,6 +60,8 @@ func (ts *toolSet) newestAsk() string {
 var (
 	askedFileRe = regexp.MustCompile(`(?i)[~/\pL\pN][^\s"'“”‘’<>|,;]*\.(?:docx?|docm|xlsx?|xlsm|pptx?|pdf|md|markdown|txt|csv|tsv|rtf|odt|ods|odp|html?|epub)\b`)
 	askWordRe   = regexp.MustCompile(`[\pL\pN_-]+`)
+	// The words before a name that's to be made from: "a PDF of lease.docx", "turn my old lease.docx".
+	madeFromRe = regexp.MustCompile("(?i)\\b(?:of|from|read|open|use|using|convert|turn|translate|summari[sz]e|edit|update|change|fix|correct|finish)\\s+(?:(?:my|the|this|that|our|old|file|document|called|named)\\s+){0,3}[\"'“‘`]?$")
 )
 
 // sawSome keeps that the model has read in a file.
@@ -132,8 +134,10 @@ func (ts *toolSet) notRead(to writeTo) string {
 	if from == "" {
 		why = "the person means `%s`, which you haven't read"
 		if asked := ts.newestAsk(); asked != "" {
-			for _, n := range askedFileRe.FindAllString(asked, 20) {
-				look(n, n)
+			for _, at := range askedFileRe.FindAllStringIndex(asked, 20) { // one they want made isn't there yet
+				if n := asked[at[0]:at[1]]; ts.isThere(n) || madeFromRe.MatchString(asked[max(at[0]-60, 0):at[0]]) {
+					look(n, n)
+				}
 			}
 			words := askWordRe.FindAllString(strings.ToLower(asked), 2000)
 			for _, e := range es { // "turn my notes into a PDF"
@@ -152,6 +156,16 @@ func (ts *toolSet) notRead(to writeTo) string {
 		how = fmt.Sprintf(" To make it a %s as it is, call convert_file with path %q and save_as %q.", ext, from, to.name)
 	}
 	return fmt.Sprintf("`%s` wasn't written yet: "+why+".%s To write something of your own from it, call read_file first.", to.name, from, how)
+}
+
+// isThere says whether there's a file by a name the person wrote, in the chat's folder or by its whole path.
+func (ts *toolSet) isThere(name string) bool {
+	rel, out := ts.leads(name)
+	if out == "" && ts.folder != "" {
+		out = filepath.Join(ts.folder, filepath.FromSlash(rel))
+	}
+	_, err := os.Stat(out)
+	return err == nil
 }
 
 // ---------- undo ----------
