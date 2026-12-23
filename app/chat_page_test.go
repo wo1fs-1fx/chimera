@@ -45,6 +45,9 @@ func TestAChatThatCantBeSavedSaysWhy(t *testing.T) {
 		{"POST", "/api/chat", 409, map[string]any{"session_id": s.ID, "message": "and again"}},
 		{"POST", "/api/task", 409, map[string]any{"session_id": s.ID, "goal": "and again"}},
 		{"PUT", "/api/sessions/" + s.ID + "/messages/1/content", 500, map[string]any{"before": s.Messages[1].Content, "content": "```py\nx = 2\n```"}},
+		{"POST", "/api/feedback", 500, map[string]any{"session_id": s.ID, "index": 1, "rating": 5}},
+		{"DELETE", "/api/sessions/" + s.ID + "/compact", 500, nil},
+		{"POST", "/api/sessions/" + s.ID + "/update-start", 500, nil},
 	} {
 		b, _ := json.Marshal(c.body)
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, bytes.NewReader(b))
