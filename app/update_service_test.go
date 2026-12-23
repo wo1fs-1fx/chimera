@@ -21,6 +21,7 @@ func standInSystemd(t *testing.T, program string, args []string) (dir string) {
 	writeScript(t, filepath.Join(dir, "systemctl"), `#!/bin/sh
 cd '`+dir+`' || exit 4
 if [ "$1 $2" = "--user show" ]; then
+	[ -f falls ] && { echo ActiveState=activating; echo NRestarts=$(($(wc -l < falls))); echo again >> falls; exit 0; }
 	kill -0 "$(cat pid)" 2>/dev/null && echo ActiveState=active || echo ActiveState=failed
 	echo NRestarts=0
 	exit 0
@@ -90,6 +91,15 @@ func TestAServiceIsStoppedAndStartedBySystemd(t *testing.T) {
 		if got := askedOf(dir); got != strings.Join([]string{stop, forget, start, stop, forget, start}, "\n") {
 			t.Errorf("systemd was asked for:\n%s", got)
 		}
+	})
+	t.Run("systemd starts the new one again and again", func(t *testing.T) { // Restart=on-failure, as the guide has it
+		r, dir := service(t, playChimera(t, "crash", stampB))
+		_ = os.WriteFile(filepath.Join(dir, "falls"), nil, 0o600)
+		r.goes()
+		if res := r.ends(); res.OK || !strings.Contains(res.Why, "stopped as soon as it was started") {
+			t.Errorf("the result: %+v", res)
+		}
+		r.is("old", stampA, "")
 	})
 	t.Run("systemd won't stop it", func(t *testing.T) {
 		r, dir := service(t, playChimera(t, "good", stampB))
