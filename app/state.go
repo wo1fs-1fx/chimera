@@ -192,7 +192,7 @@ func (a *App) buildState() UIState {
 		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
 	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{}, a.webOn())) + 64
-	s.Ollama.Models = a.annotate(s.Ollama.Models)
+	s.Ollama.Models, s.Ollama.Known = a.annotate(s.Ollama.Models), a.annotate(s.Ollama.Known)
 	_, noTurn := a.turntableBlender()
 	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))
 	s.Assets = AssetsView{Picture: picture, Mesh: mesh && noTurn == "", Character: character, Computers: computers, Shelf: len(a.shelf.List())}

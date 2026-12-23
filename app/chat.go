@@ -669,7 +669,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			gen.cancelFn = cancel
 		}
 		gen.mu.Unlock()
-		g.app.engines.StopAllTyped(ctx, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }, here)
+		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
+		g.app.engines.StopAllTyped(ctx, say, here)
+		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
+			g.app.ollama.soon(ctx, say)
+		}
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may

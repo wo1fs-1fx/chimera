@@ -305,7 +305,7 @@ function renderOllama() {
       status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
       break;
     case "installing":
-      status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
+      status = `<span class="led amber pulse"></span><span>${ollamaWords().replace("Ollama ready:", "it ready:")}</span>`;
       if (o.getting && o.getting.what === "download") { sub = "It runs your models, and is downloaded once."; buttons = OLLAMA_STOP; }
       break;
     case "stopped":
@@ -695,7 +695,7 @@ function renderOwned() {
     rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
   let note = "";
-  if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models are listed here then.</p>`);
+  if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models show up here once it's running.</p>`);
   else if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. ${o.can_start ? "Start" : "Open"} it from Network.</p>`);
   else {
     const ms = [...o.models].sort((a, b) => (b.size || 0) - (a.size || 0));
@@ -7912,12 +7912,16 @@ function keepChatModel() {
 }
 const chatModel = () => { const c = chat.current && chatModels.get(chat.current); return c ? leadValue(c.value) : null; };
 
+// This computer's Ollama models to pick from. While Chimera's own Ollama is coming up they're the ones
+// it had when it was last seen: a chat keeps its model, and a message sent waits for it.
+const ollamaModels = () => (S.ollama.status === "running" ? S.ollama.models : S.ollama.known) || [];
+
 // The Ollama model a pick names (here: or dev:), the computer it's on and whether that
 // computer's Chimera is too old to pass a Thinking choice on; null for Best available or an engine.
 function pickedOllama(v) {
   const p = pickedModel(v);
   if (p.here) {
-    const m = (S.ollama.models || []).find((x) => x.name === p.model);
+    const m = ollamaModels().find((x) => x.name === p.model);
     return m ? { m, device: S.device.name || "This computer", old: false } : null;
   }
   if (!p.device) return null;
@@ -7990,7 +7994,7 @@ function refreshPickers() {
   const bySize = (a, b) => (b.params_b || 0) - (a.params_b || 0);
   const opt = (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`;
   const groups = [];
-  const local = S.ollama.status === "running" ? S.ollama.models.filter(forChat).sort(bySize) : [];
+  const local = ollamaModels().filter(forChat).sort(bySize);
   const engines = (S.engines || []).filter(ladderLead).map((e) => ({ value: e.model, label: ladderLabel(e) })); // a model's versions as one (engine_ladder.go)
   const ollama = local.map((m) => ({ value: `here:${m.name}`, label: shortModel(m.name) }));
   if (offline()) { // you choose: an engine can be better but much slower than Ollama's models

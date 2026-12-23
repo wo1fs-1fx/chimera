@@ -42,7 +42,7 @@ const total = 1678084821;
 // Chimera's own on a Mac: unpacked, started, running. Nothing to press, nowhere to get it from.
 let p = show({ status: "installing", can_start: true, getting: { what: "unpack", done: 1, total: 9 } });
 ok(p.box === "Getting Ollama ready…" && p.act === "" && p.card === "Getting Ollama ready…" && !p.cardHTML.includes("button"), `unpacked: ${JSON.stringify(p)}`);
-ok(p.list === "Getting Ollama ready… Its models are listed here then.", p.list);
+ok(p.list === "Getting Ollama ready… Its models show up here once it's running.", p.list);
 ok(!lib.ollamaReady() && lib.downloadButton("x:1b").includes("disabled"), "a download can't start yet");
 p = show({ status: "starting", can_start: true });
 ok(p.box === "Starting Ollama…" && p.act === "" && p.card === "Starting Ollama…" && lib.ollamaWords() === "Starting Ollama…", `starting: ${JSON.stringify(p)}`);
@@ -62,9 +62,9 @@ ok(pulls === 1 && toasts.length === 0 && p.which === "", "and is queued");
 
 // A computer with none: downloaded, with how far it is and a Stop; stopped, with how to get it after all.
 p = show({ status: "installing", can_start: true, getting: { what: "download", done: 640300000, total } });
-ok(p.box === "Getting Ollama ready: 640 MB of 1.7 GB It runs your models, and is downloaded once." && p.act.includes('data-act="stop-ollama-download"') && words(p.act) === "Stop", `downloading: ${JSON.stringify(p)}`);
-ok(p.card === "Getting Ollama ready: 640 MB of 1.7 GB Stop" && p.list === "Getting Ollama ready: 640 MB of 1.7 GB. Its models are listed here then.", `${p.card} / ${p.list}`);
-ok(show({ status: "installing", can_start: true, getting: { what: "download", done: 0, total } }).box.startsWith("Getting Ollama ready: 0 MB of 1.7 GB"), "at its start");
+ok(p.box === "Getting it ready: 640 MB of 1.7 GB It runs your models, and is downloaded once." && p.act.includes('data-act="stop-ollama-download"') && words(p.act) === "Stop", `downloading: ${JSON.stringify(p)}`);
+ok(p.card === "Getting Ollama ready: 640 MB of 1.7 GB Stop" && p.list === "Getting Ollama ready: 640 MB of 1.7 GB. Its models show up here once it's running.", `${p.card} / ${p.list}`);
+ok(show({ status: "installing", can_start: true, getting: { what: "download", done: 0, total } }).card.startsWith("Getting Ollama ready: 0 MB of 1.7 GB"), "at its start");
 lib.queuePull("y:1b");
 ok(pulls === 1 && toasts.pop()[0] === "Ollama isn't ready yet. Download it once it is.", "a model's download waits for that");
 p = show({ status: "missing", get_bytes: total });
@@ -84,6 +84,22 @@ ok(p.box === "Not installed Install Ollama, open it once, then come back." && p.
 S.settings.auto_start_ollama = false;
 ok(show({ status: "missing" }).box.includes("switch on Chimera&#39;s own in Settings"), "and Chimera's own switched off");
 ok(show({ status: "checking" }).box === "Checking…", "before the first look");
+
+// While Chimera's own comes up, the models to pick from are those of the last time: a chat keeps its own.
+{
+  const env2 = { S, pickedModel: (v) => v.startsWith("here:") ? { here: true, model: v.slice(5) } : v.startsWith("dev:") ? { device: v.split(":")[1], model: v.split(":").slice(2).join(":") } : { model: v } };
+  const lib2 = new Function(...Object.keys(env2), [line("ollamaModels"), fn("pickedOllama")].join("\n") + "\nreturn { ollamaModels, pickedOllama };")(...Object.values(env2));
+  S.device = { name: "Studio" }; S.network = { devices: [] };
+  const known = [{ name: "qwen3:14b", caps: ["completion", "thinking"] }];
+  S.ollama = { status: "starting", can_start: true, models: [], known };
+  ok(lib2.ollamaModels() === known && lib2.pickedOllama("here:qwen3:14b").m === known[0] && lib2.pickedOllama("here:qwen3:14b").device === "Studio", "offered while it starts");
+  S.ollama = { status: "running", models: [{ name: "llama3.2:3b" }], known };
+  ok(lib2.ollamaModels().length === 1 && lib2.pickedOllama("here:qwen3:14b") === null, "once it runs, only what it has");
+  S.ollama = { status: "stopped", models: [] };
+  ok(lib2.ollamaModels().length === 0 && lib2.pickedOllama("here:qwen3:14b") === null, "none with no Ollama");
+  const pickers = fn("refreshPickers");
+  ok(pickers.includes("ollamaModels().filter(forChat)") && !pickers.includes("S.ollama.models"), "the picker lists those");
+}
 
 ok(html.includes("Use Chimera's own Ollama</span><input type=\"checkbox\" data-setting=\"auto_start_ollama\">") && html.split("auto_start_ollama").length === 2, "the switch, once");
 for (const act of ["open-ollama", "stop-ollama-download"]) ok(app.includes(`case "${act}":`), `${act} does something`);

@@ -382,6 +382,9 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		_ = json.Unmarshal(b, &oldFiles)
 	}
 	oldPass, oldVecs, oldDims, _ := loadDocIndexFiles(dir)
+	if d.app.ollama != nil {
+		_ = d.app.ollama.wake(ctx) // without it the passages would lose their numbers
+	}
 	model := d.embedModel()
 	if c.Model != "" && model != c.Model { // vectors from another model can't be mixed
 		oldFiles = map[string]docFileRec{}

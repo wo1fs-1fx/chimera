@@ -50,6 +50,9 @@ func TestFakeOllamaProgram(t *testing.T) {
 		os.Exit(1)
 	case "slow":
 		time.Sleep(1500 * time.Millisecond)
+	case "taken":
+		fmt.Println("Error: listen tcp " + os.Getenv("OLLAMA_HOST") + ": bind: address already in use")
+		os.Exit(1)
 	}
 	ln, err := net.Listen("tcp", os.Getenv("OLLAMA_HOST"))
 	if err != nil {
@@ -80,12 +83,15 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 	})
 	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": []any{}}) })
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion"}, "model_info": map[string]any{
+		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion", "thinking"}, "model_info": map[string]any{
 			"general.architecture": "llama", "llama.context_length": 8192, "llama.block_count": 16, "llama.attention.head_count": 8,
 			"llama.attention.head_count_kv": 8, "llama.embedding_length": 1024}})
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		if dir := os.Getenv("OLLAMA_FAKE_DIR"); dir != "" {
+			_ = os.WriteFile(filepath.Join(dir, "asked"), b, 0o644)
+		}
 		n := 1
 		if bytes.Contains(b, []byte("slowly")) {
 			n = 15
@@ -110,6 +116,18 @@ type ownOllamaApp struct {
 	fake   string // the stand-in's folder (OLLAMA_FAKE_DIR)
 	port   string
 	opened atomic.Int32 // how often an installed Ollama would have been opened
+}
+
+// again is the same Chimera opened again: the same data folder, port and packed Ollama.
+func (o *ownOllamaApp) again(t *testing.T) *ownOllamaApp {
+	t.Helper()
+	o.Quit()
+	o.b.stop()
+	n := &ownOllamaApp{App: NewApp(o.dataDir, 0, 0, ""), fake: o.fake, port: o.port}
+	n.b = n.ollama.builtin
+	n.b.installed, n.b.anyInstalled, n.b.system, n.b.pins, n.b.exe = o.b.installed, o.b.anyInstalled, o.b.system, o.b.pins, o.b.exe
+	t.Cleanup(func() { n.Quit(); n.b.stop() })
+	return n
 }
 
 func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
@@ -510,6 +528,36 @@ func TestOneThatStopsByItselfComesBack(t *testing.T) {
 	if st := o.ollama.State(); !st.Ours || st.Error != "" {
 		t.Errorf("after it was started by hand: %+v", st)
 	}
+}
+
+// Another program sits on Ollama's port: that's said in plain words, and it's started once the port is free.
+func TestAPortThatsTakenIsSaidPlainly(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	says := "Ollama didn't start: another program on this computer is using port " + o.port + ", which is Ollama's"
+	ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<h1>A page of Alex's</h1>") })}
+	go other.Serve(ln)
+	defer other.Close()
+	o.ollama.check()
+	if err := o.ollama.wake(context.Background()); err == nil || err.Error() != says || o.starts() != 0 {
+		t.Fatalf("it says %v, and %d were started", err, o.starts())
+	}
+	// Or it takes the port just before the server does.
+	other.Close()
+	t.Setenv("OLLAMA_FAKE_DO", "taken")
+	if err := o.ollama.wake(context.Background()); err == nil || err.Error() != says || o.starts() != 1 {
+		t.Fatalf("it says %v, and %d were started", err, o.starts())
+	}
+	if st := o.ollama.State(); st.Status != "stopped" || st.Error != says {
+		t.Errorf("the page is told %+v", st)
+	}
+	t.Setenv("OLLAMA_FAKE_DO", "")
+	go o.ollama.loop()
+	longWait(t, "it to start once the port is free", o.ours)
 }
 
 // What macOS does for the first use of the graphics chip takes longer than Ollama waits for it, on an
@@ -1613,4 +1661,143 @@ func TestThePageSaysHowOllamaIs(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	t.Log(strings.TrimSpace(string(out)))
+}
+
+// Chimera's own Ollama starts with Chimera, so its models aren't there yet when the page opens. The page
+// is given those of the last time meanwhile, and a message sent already waits, on the model it was sent
+// to and with the thinking that was chosen.
+func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
+	first := newOwnOllamaApp(t)
+	first.packed(t, "99.0.1", nil)
+	first.sys = SysInfo{OS: "macOS", RAMGB: 64}
+	if st := first.ollama.State(); len(st.Known) != 0 {
+		t.Fatalf("before it was ever seen: %+v", st)
+	}
+	if err := first.ollama.Start(time.Second, false); err != nil {
+		t.Fatal(err)
+	}
+	if st := first.ollama.State(); len(st.Known) != 0 || len(st.Models) != 1 {
+		t.Fatalf("while it runs, only what it has now counts: %+v", st)
+	}
+	saved, err := os.ReadFile(filepath.Join(first.dataDir, "ollama-models.json"))
+	if err != nil || !strings.Contains(string(saved), "tiny:1b") {
+		t.Fatalf("kept for the next time: %s %v", saved, err)
+	}
+
+	t.Setenv("OLLAMA_FAKE_DO", "slow")
+	o := first.again(t)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 64}
+	o.ollama.check()
+	st := o.buildState().Ollama
+	if st.Status != "starting" || len(st.Models) != 0 || len(st.Known) != 1 || st.Known[0].Name != "tiny:1b" || !st.Known[0].HasCap("thinking") || st.Known[0].CtxMax == 0 || st.Known[0].Loaded {
+		t.Fatalf("the page is told %+v", st)
+	}
+	starts := o.starts()
+	gen, err := o.gens.Start(chatReq{Message: "What colour is the sky?", Model: "tiny:1b", Here: true, Thinking: "off", NoWeb: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	replay, ch := gen.Subscribe()
+	for _, ev := range replay {
+		said = append(said, ev.Type+": "+ev.Reason)
+	}
+	for ev := range ch {
+		said = append(said, ev.Type+": "+ev.Reason)
+	}
+	waitSaved(t, o.App, gen)
+	if o.starts() != starts+1 || !strings.Contains(strings.Join(said, "\n"), "status: Starting Ollama…") {
+		t.Fatalf("%d starts, and the reply's page heard %q", o.starts()-starts, said)
+	}
+	sess, err := o.sessions.Get(gen.sessionID)
+	if err != nil || len(sess.Messages) != 2 || sess.Messages[1].Content != "hello " || sess.Messages[1].Model != "tiny:1b" || sess.Messages[1].ThinkLevel != "off" || !sess.Messages[1].Local {
+		t.Fatalf("the chat: %+v %v", sess, err)
+	}
+	var asked struct {
+		Model string
+		Think any
+	}
+	b, _ := os.ReadFile(filepath.Join(o.fake, "asked"))
+	if err := json.Unmarshal(b, &asked); err != nil || asked.Model != "tiny:1b" || asked.Think != false {
+		t.Fatalf("its model was asked %s (%v)", b, err)
+	}
+	if st := o.ollama.State(); len(st.Known) != 0 || !st.Ours {
+		t.Errorf("once it runs: %+v", st)
+	}
+
+	// Of another computer's Ollama, or one given with --ollama, nothing is kept: it says nothing about
+	// what Chimera's own will have.
+	for name, set := range map[string]func(){"another address": func() { o.ollama.SetURL("http://192.0.2.7:11434") }, "--ollama": func() { o.ollamaOverride = "http://192.0.2.7:11434" }} {
+		set()
+		o.ollama.remember([]ModelInfo{{Name: "theirs:70b"}})
+		if b, _ := os.ReadFile(filepath.Join(o.dataDir, "ollama-models.json")); strings.Contains(string(b), "theirs") {
+			t.Errorf("%s: %s", name, b)
+		}
+	}
+}
+
+// What can go on without Ollama waits only for one that's really about to be up.
+func TestOnlyAnOllamaThatsComingIsWaitedFor(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	var said []string
+	soon := func() time.Duration {
+		said = nil
+		began := time.Now()
+		o.ollama.soon(context.Background(), func(s string) { said = append(said, s) })
+		return time.Since(began)
+	}
+	quiet := func(why string) {
+		t.Helper()
+		starts := o.starts()
+		if took := soon(); took > time.Second || len(said) != 0 || o.starts() != starts {
+			t.Errorf("%s: waited %s, said %q, %d starts", why, took, said, o.starts()-starts)
+		}
+	}
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+	quiet("switched off")
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = true })
+	// It dies again and again: the first two are taken for bad luck, then nobody waits for it.
+	t.Setenv("OLLAMA_FAKE_DO", "die")
+	ownWaits = []time.Duration{time.Millisecond, time.Hour}
+	soon()
+	if len(said) != 1 || o.starts() != 1 {
+		t.Fatalf("one about to be started: said %q, %d starts", said, o.starts())
+	}
+	soon()
+	quiet("failed twice")
+	t.Setenv("OLLAMA_FAKE_DO", "")
+	if err := o.ollama.wake(context.Background()); err != nil {
+		t.Fatalf("what needs one still gets it: %v", err)
+	}
+	quiet("running")
+
+	// A download isn't waited for either.
+	n := newOwnOllamaApp(t)
+	gh := n.release(t, "linux-amd64")
+	gh.hold = make(chan struct{})
+	defer close(gh.hold)
+	began := time.Now()
+	n.ollama.soon(context.Background(), func(s string) { t.Errorf("a download: %q", s) })
+	if time.Since(began) > time.Second {
+		t.Errorf("a download was waited for: %s", time.Since(began))
+	}
+}
+
+// Documents indexed as Chimera opens: without Ollama they would have been read again with no numbers,
+// and searched by their words alone from then on.
+func TestIndexingDocumentsStartsOllama(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"notes.md": "# Pins\n\nGrease the pins every ten hours of work.\n"})
+	if _, err := o.docs.Add("Machines", []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	if job := waitIndexed(t, o.App); job.Phase != "done" || job.Error != "" {
+		t.Fatalf("the job: %+v", job)
+	}
+	if !o.running() || o.starts() != 1 {
+		t.Errorf("Ollama wasn't up for it: %+v, %d starts", o.ollama.State(), o.starts())
+	}
 }

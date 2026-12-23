@@ -488,7 +488,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 			return nil
 		}
 		if i == 4 {
-			return fmt.Errorf("another program on this computer is using port %s, which is Ollama's", ollamaPort())
+			return errPortTaken()
 		}
 		select {
 		case <-time.After(ownSecondLook):
@@ -539,7 +539,11 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 			log.Printf("ollama: another Ollama came first, so that one is used")
 			return nil
 		}
-		return errors.New(firstOf(ollamaEndWords(logPath, p.cmd.ProcessState), "it ended at once"))
+		why := ollamaEndWords(logPath, p.cmd.ProcessState)
+		if strings.Contains(why, "address already in use") || strings.Contains(why, "Only one usage of each socket address") {
+			return errPortTaken()
+		}
+		return errors.New(firstOf(why, "it ended at once"))
 	default:
 	}
 	b.stopServer(p, "its start was called off, or took too long")
@@ -547,6 +551,10 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 		return err
 	}
 	return fmt.Errorf("it wasn't ready after %s%s", ownStartWait, driveWords(b.storeInUse()))
+}
+
+func errPortTaken() error {
+	return fmt.Errorf("another program on this computer is using port %s, which is Ollama's", ollamaPort())
 }
 
 // words names it, for the log: "Chimera's own Ollama 0.40.21", "the installed Ollama 0.41.0".

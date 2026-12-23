@@ -1125,6 +1125,7 @@ label.sf-main, .sf-run { cursor: pointer; }
 .choice strong { font-size: 15px; font-weight: 600; font-stretch: 110%; }
 .choice span { color: var(--pewter); font-size: 12.5px; }
 .setup-ollama { margin: 18px 0 0; font-size: 13px; color: var(--pewter); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.setup-ollama > .led + span { max-width: calc(100% - 24px); } /* a long line stays beside its light */
 .found { display: grid; gap: 6px; margin: 4px 0 14px; }
 .found-head { color: var(--pewter); font-size: 12.5px; margin: 0 0 2px; }
 .found-net {
