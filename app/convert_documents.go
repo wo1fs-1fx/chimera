@@ -1283,7 +1283,8 @@ func (c *converting) rangeNote(from, to, all int) {
 func (c *converting) pdfPages() (string, error) {
 	from, to := c.pageRange()
 	if len(c.src) == 1 && from == 1 && to == 0 {
-		return "", errors.New("nothing about it would change: keep_from and keep_to take some of its pages, and join puts more files after it")
+		one := c.ts.pageAsked()
+		return "", fmt.Errorf("nothing about it would change: for some of its pages give keep_from and keep_to, counted from 1, so page %d alone is keep_from %d with keep_to %d. join puts more files after it", one, one, one)
 	}
 	var ins []string
 	for i := range c.src {

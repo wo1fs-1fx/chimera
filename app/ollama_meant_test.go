@@ -230,11 +230,8 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 		t.Fatalf("a move: %s", res)
 	}
 	b.ts.newest = "Undo that please"
-	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); !bad || !strings.HasSuffix(res, `call organize_files now with changes [{"do": "undo"}].`) || b.read(chat+"old/recipe.txt") == "" {
-		t.Errorf("something else for an undo: %s", res)
-	}
-	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "undo"}]}`); bad || b.read(chat+"recipe.txt") == "" {
-		t.Errorf("the undo: %s", res)
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); bad || !strings.HasPrefix(res, "The person asked to undo the last change, so Chimera did that") || b.read(chat+"recipe.txt") == "" {
+		t.Errorf("something else for an undo: %s", res) // it's undone instead (undoMeant, engine_tools_meant.go)
 	}
 	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "rename", "path": "recipe.txt", "to": "soup.txt"}]}`); bad || b.read(chat+"soup.txt") == "" {
 		t.Errorf("another change after it: %s", res)

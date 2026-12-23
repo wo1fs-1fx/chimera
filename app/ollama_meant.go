@@ -24,7 +24,6 @@ var (
 	hereAsk  = regexp.MustCompile(`(?i)\b(?:this|the|current|same) (?:folder|directory)\b|\b(?:in|from) here\b`)
 	wholeAsk = regexp.MustCompile(`(?i)\b(?:computer|mac|macbook|pc|laptop|machine|disk|drive|home (?:folder|directory)|desktop|downloads|documents|everywhere|anywhere|somewhere)\b|~|\ball (?:of )?my (?:files|folders)\b`)
 	fileName = regexp.MustCompile(`^[^\n/\\]{1,200}\.[A-Za-z0-9]{1,8}$`)
-	undoAsk  = regexp.MustCompile(`(?i)^\W*(?:(?:no|oh|oops|wait|please|sorry|actually|can you|could you)\W+)*(?:undo\b|(?:put|move|change) (?:it|them|that|those|everything) back\b|revert\b|take (?:it|that) back\b)`)
 	endings  = regexp.MustCompile(`^\W*\.?([a-z0-9]{2,5})\W*$`)
 	bareKind = regexp.MustCompile(`^(?:png|jpe?g|gif|webp|heic|tiff?|bmp|mp3|mp4|mov|m4a|wav|pdf|docx?|xlsx?|pptx?|csv|txt|zip)$`)
 
@@ -55,13 +54,6 @@ func (ts *toolSet) runMeant(ctx context.Context, name string, args json.RawMessa
 		} else if tidyPath(a.Path) == "" || tidyPath(a.Path) == "." {
 			more = ts.lookFurther(a.Text) // what's found here may only mention it: a letter about the lease, not the lease
 		}
-	case "organize_files":
-		asks, _ := readChanges(a.Changes)
-		undo := slices.ContainsFunc(asks, func(x fileAsk) bool { return x.do == "undo" })
-		if !undo && !ts.undid && undoAsk.MatchString(ts.newest) && ts.app != nil && ts.permits != nil && ts.app.undos().newest(ts.permits.chat).ID != "" {
-			return "Nothing was changed. They asked you to undo what was changed last: call organize_files now with changes [{\"do\": \"undo\"}].", "Didn't change anything: you asked for an undo", true
-		}
-		ts.undid = ts.undid || undo
 	case "read_file", "look_at", "edit_file":
 		if rel := ts.hereInstead(a.Path); rel != "" {
 			args, a.Path = withArg(name, args, "path", rel), rel
