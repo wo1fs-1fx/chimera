@@ -91,7 +91,7 @@ func NewComfyUI(a *App) *ComfyUI { return &ComfyUI{app: a} }
 // comfyDir is where Chimera's own ComfyUI is installed on this computer ("" when it isn't).
 func comfyDir() string {
 	dir := comfyHome()
-	if dir == "" || !fileExists(filepath.Join(dir, "ComfyUI", "main.py")) || !fileExists(pcVenvPython(dir)) || !fileExists(pcPackagesMark(dir)) {
+	if dir == "" || !fileExists(filepath.Join(dir, "ComfyUI", "main.py")) || comfyCutOff(dir) || !fileExists(pcVenvPython(dir)) || !fileExists(pcPackagesMark(dir)) {
 		return ""
 	}
 	return dir
@@ -312,11 +312,11 @@ func (c *ComfyUI) workDir() string { return filepath.Join(c.app.dataDir, "comfyu
 
 // launchLocked starts it (with c.mu held).
 func (c *ComfyUI) launchLocked(open bool) (*comfyRun, error) {
-	dir := comfyHome()
-	py, main := pcVenvPython(dir), filepath.Join(dir, "ComfyUI", "main.py")
-	if !fileExists(py) || !fileExists(main) {
+	dir := comfyDir()
+	if dir == "" {
 		return nil, errors.New("it isn't installed any more: Models → Browse → Picture and 3D tools → Install")
 	}
+	py, main := pcVenvPython(dir), filepath.Join(dir, "ComfyUI", "main.py")
 	work := c.workDir()
 	_ = os.RemoveAll(work) // what a run before left
 	for _, d := range []string{"input", "output", "temp", "user", "front", "home"} {

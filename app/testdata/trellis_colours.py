@@ -10,9 +10,10 @@ import job  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
-COLOURS = {"teal": (39, 149, 154), "orange": (237, 124, 39), "cream": (237, 228, 203), "grey": (150, 150, 150), "red": (200, 40, 40), "dark": (40, 40, 44)}
+COLOURS = {"teal": (39, 149, 154), "orange": (237, 124, 39), "cream": (237, 228, 203), "grey": (150, 150, 150), "red": (200, 40, 40), "dark": (40, 40, 44), "iron": (95, 95, 95)}
 TOY = [("teal", (0, .55, 0), (.6, .5, .4)), ("orange", (0, 1.05, 0), (.45, .35, .38)), ("cream", (-.05, .58, .21), (.34, .26, .04)),
-       ("grey", (.45, .75, .02), (.3, .12, .12)), ("red", (.1, 1.33, 0), (.1, .22, .1)), ("dark", (0, .15, .05), (.5, .3, .55))]
+       ("grey", (.45, .75, .02), (.3, .12, .12)), ("red", (.1, 1.33, 0), (.1, .22, .1)), ("dark", (0, .15, .05), (.5, .3, .55)),
+       ("iron", (0, .6, -.23), (.3, .3, .08))]  # on its back
 OTHER = [("red", (0, .1, 0), (2, .2, .3)), ("grey", (.8, .5, 0), (.1, .8, .1))]
 SIDES = [((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (-1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
          ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, 1, 0), (1, 0, 0), (0, 0, -1)), ((0, -1, 0), (1, 0, 0), (0, 0, 1))]
@@ -86,10 +87,16 @@ def after(glb, im, out):
     return {"changed": bring is not None, "colours": base_colours(done)}
 
 
+def shown(bring):
+    """The preview's colour for a side of the teal that faces the camera."""
+    flat, normal = Image.new("RGB", (64, 64), wrong["teal"]), Image.new("RGB", (64, 64), (128, 128, 255))
+    return list(job.preview([job.png(flat)], [job.png(normal)], True, bring).getpixel((32, 32)))
+
+
 wrong = {k: drifted(c) for k, c in COLOURS.items()}
 im, out = picture(TOY, 34, 17)
 print(json.dumps({
-    "should": COLOURS, "were": wrong,
+    "should": COLOURS, "were": wrong, "shown": shown(job.to_picture(model(TOY, wrong), im, out)),
     "drifted": after(model(TOY, wrong), im, out),
     "behind": after(model(TOY, wrong), *picture(TOY, -142, 25)),
     "right already": after(model(TOY, COLOURS), im, out),
