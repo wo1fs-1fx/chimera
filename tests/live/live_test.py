@@ -1014,6 +1014,16 @@ def part_phone(c, a, b, phone):
     n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
     p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
     p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    # The reply's stream alone dies without a word, while the page's own line lives: its end shows all the same, and the
+    # page doesn't go on asking for it.
+    p.eval("{ const f = window.fetch; window.__looks = 0; window.fetch = (u, o) => { if (/sessions\\/bread00001$/.test(String(u))) window.__looks++; return f(u, o); }; }")
+    a.say("Say it slowly 20")
+    p.sees("a third message sent on the computer", MSGS + ".length === 8 && chat.busy && /word3/.test(%s)" % SAYS)
+    p.eval("window.__dead = window.__n")
+    p.sees("the end of a reply whose stream died", "!chat.busy && /and done/.test(%s)" % SAYS, 25, SAYS + ".slice(-60)")
+    n = p.eval("window.__looks")
+    time.sleep(3)
+    check("the page doesn't go on asking for a reply that's done", p.eval("window.__looks") - n <= 2, (n, p.eval("window.__looks")))
     p.call("Emulation.setDeviceMetricsOverride", {"width": 382, "height": 678, "deviceScaleFactor": 1, "mobile": True})
     p.eval("setView('library'); openSkill('platformer')")
     p.sees("a skill's page and its code to pick from", "$$('.sk-bar .seg button').length === 2")
