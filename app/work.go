@@ -76,6 +76,9 @@ func (a *App) inTheWay() []workItem {
 	for _, id := range vmcChatsBusy() {
 		add("the visual memory is being updated" + a.inChat(titles, id))
 	}
+	for _, l := range a.commandsGoing() {
+		add("a command is left running" + a.inChat(titles, l.chat) + ": " + shortLine(l.line, 60))
+	}
 	if len(a.charactersTurn) > 0 {
 		add("models and pictures are being made for a chat")
 	}

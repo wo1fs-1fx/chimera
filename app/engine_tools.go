@@ -483,6 +483,7 @@ type toolSet struct {
 	now      string
 	reached  []place
 	refused  []Grant
+	answered AskAnswer // what the person last said, for a question with ticks (allow)
 	shutNow  *shutPlaces
 	readFull map[string]string
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),

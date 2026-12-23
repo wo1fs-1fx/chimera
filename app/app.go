@@ -62,6 +62,7 @@ type App struct {
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
+	commands      commandStore   // commands models left running: servers (command_left.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
 
 	muxOnce sync.Once
@@ -424,6 +425,7 @@ func (a *App) Shutdown() {
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		a.stopAllCommands, // servers models left running
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()
