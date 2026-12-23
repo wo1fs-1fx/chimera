@@ -799,9 +799,7 @@ func replyFile(sess *Session, id string) (int, int, bool) {
 
 func (e *Edit3D) originals() map[string]edit3dOriginal {
 	out := map[string]edit3dOriginal{}
-	if b, err := os.ReadFile(filepath.Join(e.dir, "originals", "index.json")); err == nil {
-		_ = json.Unmarshal(b, &out)
-	}
+	readKept(filepath.Join(e.dir, "originals", "index.json"), &out)
 	return out
 }
 

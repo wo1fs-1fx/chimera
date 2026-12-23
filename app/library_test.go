@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,5 +83,66 @@ func TestTheHostsWordOnAnEntryStands(t *testing.T) {
 	st.onDone(h, st)
 	if e.Status != "unverified" || len(h.lib.Jobs) != 1 {
 		t.Fatalf("the check from before was heard: %+v", e)
+	}
+}
+
+// The lists of the Library and of the 3D editor, each cut short as the computer went down: the next save writes over them, so a copy is kept.
+func TestAListThatCantBeReadIsKept(t *testing.T) {
+	data := t.TempDir()
+	cut := []byte("[{\"id\": \"knight-1\", \"name\": \"kni\x00\x00\x00")
+	write := func(rel string, b []byte) string {
+		p := filepath.Join(data, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a := &App{dataDir: data}
+	for rel, change := range map[string]func(){
+		"shelf/shelf.json": func() {
+			if _, err := newShelf(data).Add(assetMade{assetAsk: assetAsk{Name: "crate", Kind: kindObject, Look: "a crate"}, Data: []byte("glb")}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"styles/grades.json": func() {
+			if err := NewStyleStore(data).save(NewStyleStore(data).load()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"docs/collections.json": func() {
+			d := NewDocStore(a, data)
+			if err := d.saveLocked(); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"skills.json":  func() { NewSkillStore(a, data).saveLocked() },
+		"library.json": func() { loadLibrary(filepath.Join(data, "library.json")).save() },
+		"edit3d/originals/index.json": func() { // what Put back gives
+			if err := (&Edit3D{dir: filepath.Join(data, "edit3d")}).keepOriginal("shelf:crate-1", "crate.glb", []byte("glb"), nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		p := write(rel, cut)
+		change()
+		if b, err := os.ReadFile(p); err != nil || !json.Valid(b) {
+			t.Fatalf("%s: not saved anew: %q, %v", rel, b, err)
+		}
+		if b, err := os.ReadFile(p + ".unreadable"); err != nil || !bytes.Equal(b, cut) {
+			t.Fatalf("%s: what was there isn't kept: %q, %v", rel, b, err)
+		}
+	}
+	// One entry that makes no sense doesn't take the others with it, at this start or the next.
+	p := write("shelf/shelf.json", []byte(`[{"id":"a-1","name":"a","file":"a-1.glb"},{"id":"b-1","name":"b","file":"b-1.glb","facts":{"character":{"bones":23}}},{"id":"c-1","name":"c","file":"c-1.glb"}]`))
+	for range 2 {
+		if l := newShelf(data).List(); len(l) != 3 {
+			t.Fatalf("the shelf shows %d of its 3", len(l))
+		}
+	}
+	if !fileExists(p + ".unreadable") {
+		t.Fatal("the list as it was isn't kept")
 	}
 }

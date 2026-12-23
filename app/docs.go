@@ -121,9 +121,7 @@ var docIDRe = regexp.MustCompile(`^[a-f0-9]{10}$`)
 
 func NewDocStore(a *App, dataDir string) *DocStore {
 	d := &DocStore{app: a, dir: filepath.Join(dataDir, "docs"), loaded: map[string]*docIndex{}, rerankOn: true}
-	if b, err := os.ReadFile(filepath.Join(d.dir, "collections.json")); err == nil {
-		_ = json.Unmarshal(b, &d.cols)
-	}
+	readKept(filepath.Join(d.dir, "collections.json"), &d.cols)
 	return d
 }
 

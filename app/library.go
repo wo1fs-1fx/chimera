@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -115,9 +114,7 @@ type library struct {
 
 func loadLibrary(path string) *library {
 	l := &library{path: path, Entries: map[string]*LibEntry{}, rev: time.Now().Unix()}
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, l)
-	}
+	readKept(path, l)
 	if l.Entries == nil {
 		l.Entries = map[string]*LibEntry{}
 	}
