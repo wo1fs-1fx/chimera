@@ -358,7 +358,7 @@ func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {
 	args := append(append([]string{}, lead...), filepath.Join(p.Dir, p.Manifest.Entry), "--probe")
 	cmd := exec.CommandContext(ctx, interp, args...)
 	cmd.Dir = p.Dir
-	cmd.Env = append(pluginEnv(p.Manifest, "", "", t.Path("blender"), ""), comfyProbeEnv()...)
+	cmd.Env = append(append(pluginEnv(p.Manifest, "", "", t.Path("blender"), ""), t.app.ollamaFor(p.Manifest)...), comfyProbeEnv()...)
 	hideWindow(cmd)
 	out, _ := cmd.Output() // a probe exits 3 when the plugin can't run here; its JSON says why
 	if err := json.Unmarshal(lastJSONLine(out), &pr); err != nil {
@@ -621,7 +621,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if port > 0 {
 		cmd.Env = append(cmd.Env, "CHIMERA_PORT="+strconv.Itoa(port))
 	}
-	cmd.Env = append(cmd.Env, comfy.env()...)
+	cmd.Env = append(append(cmd.Env, a.ollamaFor(p.Manifest)...), comfy.env()...)
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout limitedBuffer
 	stdout.max = pluginOutMax

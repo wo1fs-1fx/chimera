@@ -18,6 +18,7 @@ package main
 // it takes no room), elsewhere linked, or copied when it's on another drive.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -33,6 +34,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -108,7 +110,7 @@ const (
 
 var trellisSpec = assetToolSpec{ID: "trellis", Name: "3D models with textures", Head: "trellis-3d", SizeGB: 10,
 	From: "Hugging Face, GitHub and the Python package index",
-	What: trellisWhat + " About 5 minutes a model on a Mac Studio, and it wants about 24 GB of memory while it works.", License: comfyLicense}
+	What: trellisWhat + " About 5 minutes a model on a Mac Studio, and it wants about 16 GB of memory free while it works.", License: comfyLicense}
 
 var scenesSpec = assetToolSpec{ID: "scenes", Name: "3D scenes from a picture", Head: "room-3d", SizeGB: 29, Deps: []string{"blender", "trellis"},
 	From: "Hugging Face", What: scenesWhat, License: comfyScenesLicense}
@@ -116,14 +118,19 @@ var scenesSpec = assetToolSpec{ID: "scenes", Name: "3D scenes from a picture", H
 // trellisSpecPC is the same on a PC, where PyTorch for CUDA takes more room.
 var trellisSpecPC = assetToolSpec{ID: "trellis", Name: trellisSpec.Name, Head: trellisSpec.Head, SizeGB: 16,
 	From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
-	What: trellisWhat + " One to three minutes a model on a card with 16 GB.", License: comfyLicense}
+	What: trellisWhat + " A few minutes a model on a card with 16 GB.", License: comfyLicense}
 
-// comfyLock is the package list for this computer.
-func comfyLock() string {
-	if assetOnPC() {
-		return comfyLockPC
+// comfyWhyNot says why the two rows can't be installed on this computer ("" when they can): PyTorch's builds for a Mac
+// want macOS 14.
+func (a *App) comfyWhyNot(id string) string {
+	if id != "trellis" && id != "scenes" || !strings.HasPrefix(assetPlatform, "darwin/") {
+		return ""
 	}
-	return comfyLockMac
+	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
+	if v, err := strconv.Atoi(major); err == nil && v < 14 {
+		return "This needs macOS 14 or newer, and this Mac has macOS " + a.sysInfo().OSVersion + "."
+	}
+	return ""
 }
 
 // comfyLockSum is what its Python's mark says once that list is in it.
@@ -137,9 +144,13 @@ func comfyLockSum() string {
 
 func comfyCode(dir string) string { return filepath.Join(dir, "ComfyUI") }
 
+// comfyMark is the file that says ComfyUI's code is one Chimera put there, and which version ("unfinished" while it's
+// being put there).
+func comfyMark(dir string) string { return filepath.Join(comfyCode(dir), ".chimera-code") }
+
 // comfyCodeThere says whether ComfyUI's code is there, at the commit this Chimera pins.
 func comfyCodeThere(dir string) bool {
-	b, err := os.ReadFile(filepath.Join(comfyCode(dir), ".chimera-code"))
+	b, err := os.ReadFile(comfyMark(dir))
 	return err == nil && strings.TrimSpace(string(b)) == comfyTree && fileExists(filepath.Join(comfyCode(dir), "main.py"))
 }
 
@@ -169,13 +180,17 @@ func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 	models, theirs, left := filepath.Join(p.comfy, "models"), 0, int64(0)
 	for _, m := range comfyModels[id] {
 		to := m.at(models)
-		switch {
-		case sizeIs(to, m.Size):
-		case partSize(to+".incomplete", m.Size) == 0 && theirComfyFile(p, m) != "":
-			theirs++
-		default:
-			left += m.Size - partSize(to+".incomplete", m.Size)
+		if sizeIs(to, m.Size) {
+			continue
 		}
+		part := partSize(to+".incomplete", m.Size)
+		if f := theirComfyFile(p, m, false); f != "" && part == 0 {
+			if theirs++; !sameDrive(f, p.comfy) { // a copy of its own, then
+				n.room += m.Size
+			}
+			continue
+		}
+		left += m.Size - part
 	}
 	if left > 0 {
 		n.parts, n.bytes = append(n.parts, "its models ("+gbWords(left)+")"), n.bytes+left
@@ -187,8 +202,9 @@ func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 }
 
 // theirComfyFolders are the models folders of a ComfyUI the person may have set up themselves: where its Heads were told
-// it is, and where it's usually put.
-func theirComfyFolders(p assetToolPaths) []string {
+// it is, and where it's usually put. asked: they've clicked Install. Only then is their Documents folder looked in, where
+// ComfyUI's own app keeps its models: macOS may ask them whether Chimera may, which nothing drawn on a page should.
+func theirComfyFolders(p assetToolPaths, asked bool) []string {
 	var out []string
 	add := func(dir string) {
 		if dir = filepath.Clean(dir); !slices.Contains(out, dir) && dir != filepath.Join(p.comfy, "models") {
@@ -198,15 +214,35 @@ func theirComfyFolders(p assetToolPaths) []string {
 	if d := os.Getenv("COMFYUI_DIR"); d != "" {
 		add(filepath.Join(homePath(d), "models"))
 	}
-	for _, d := range []string{".local/share/comfyui", "ComfyUI", "comfyui", "Documents/ComfyUI"} {
+	for _, d := range []string{".local/share/comfyui", "ComfyUI", "comfyui"} {
 		add(filepath.Join(p.home, filepath.FromSlash(d), "models"))
+	}
+	if asked {
+		add(filepath.Join(p.home, "Documents", "ComfyUI", "models"))
 	}
 	return out
 }
 
+// sameDrive says whether two paths are on one drive (or volume), as far as can be told: a file can then be in both
+// places and take its room once.
+func sameDrive(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.VolumeName(a), filepath.VolumeName(b))
+	}
+	there := func(p string) string { // where it is, or will be: the nearest folder above it that's there
+		for !fileExists(p) && p != filepath.Dir(p) {
+			p = filepath.Dir(p)
+		}
+		return p
+	}
+	x, xok := driveOf(there(a))
+	y, yok := driveOf(there(b))
+	return !xok || !yok || x == y
+}
+
 // theirComfyFile is that model file in the person's own ComfyUI, by its name and size ("" when it isn't there). Two of
 // the folders had other names in older ones.
-func theirComfyFile(p assetToolPaths, m comfyModel) string {
+func theirComfyFile(p assetToolPaths, m comfyModel, asked bool) string {
 	dirs := []string{m.Dir}
 	switch m.Dir {
 	case "diffusion_models":
@@ -214,7 +250,7 @@ func theirComfyFile(p assetToolPaths, m comfyModel) string {
 	case "text_encoders":
 		dirs = append(dirs, "clip")
 	}
-	for _, models := range theirComfyFolders(p) {
+	for _, models := range theirComfyFolders(p, asked) {
 		for _, d := range dirs {
 			if f := filepath.Join(models, d, m.name()); sizeIs(f, m.Size) {
 				return f
@@ -226,17 +262,12 @@ func theirComfyFile(p assetToolPaths, m comfyModel) string {
 
 // installComfy is the install of either row.
 func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPaths, r *assetJobRun) error {
-	c := t.app.comfy
+	c, fresh := t.app.comfy, false
 	if c == nil {
 		return errors.New("this Chimera can't start its own ComfyUI")
 	}
-	resume, err := c.pause(ctx, func(s string) { t.setPhase(r, s) })
-	if err != nil {
-		return err
-	}
-	defer resume()
-	fresh := false
 	if id == "trellis" {
+		var err error
 		if fresh, err = t.installComfyItself(ctx, p, r); err != nil {
 			return err
 		}
@@ -244,63 +275,90 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	if err := t.comfyModelFiles(ctx, comfyModels[id], p, r); err != nil {
 		return err
 	}
-	if fresh && (runtime.GOOS != "windows" || t.app.config().UnsandboxedHeads) {
-		t.setPhase(r, "Starting ComfyUI once to check it (the first start takes about a minute)")
-		nodes := comfyClasses("trellis-3d", "room-3d")
-		if !assetOnPC() {
-			nodes = append(nodes, "ChimeraMPSConv3dFix")
-		}
-		if err := c.check(ctx, nodes); err != nil {
-			if ctx.Err() == nil && !strings.Contains(err.Error(), noSandboxNote) {
-				_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through it again
-				return fmt.Errorf("ComfyUI is installed, but it doesn't work here: %w", err)
-			}
-			return ctx.Err()
-		}
+	if !fresh || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
+		return nil
 	}
-	return nil
+	resume, err := c.pause(ctx, func(s string) { t.setPhase(r, s) })
+	if err != nil {
+		return err
+	}
+	defer resume()
+	t.setPhase(r, "Starting ComfyUI once to check it (the first start takes about a minute)")
+	nodes := comfyClasses("trellis-3d", "room-3d")
+	if !assetOnPC() {
+		nodes = append(nodes, "ChimeraMPSConv3dFix")
+	}
+	err = c.check(ctx, nodes)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err == nil || strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
+		return nil
+	}
+	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through its packages again
+	return fmt.Errorf("ComfyUI is installed, but it doesn't work here: %w", err)
 }
 
-// installComfyItself puts ComfyUI, its Python and its packages in place. fresh says whether anything of it changed.
+// installComfyItself puts ComfyUI, its Python and its packages in place, once nobody is working with it. fresh says
+// whether anything of it changed.
 func (t *AssetTools) installComfyItself(ctx context.Context, p assetToolPaths, r *assetJobRun) (fresh bool, err error) {
 	code := comfyCode(p.comfy)
-	if !comfyCodeThere(p.comfy) || treeSum(code, comfyNotCode) != comfyTree {
+	if fileExists(filepath.Join(code, "main.py")) && !fileExists(comfyMark(p.comfy)) {
+		return false, fmt.Errorf("there's a ComfyUI in %s that Chimera didn't put there. Move it somewhere else, and install this again", code)
+	}
+	codeOK := comfyCodeThere(p.comfy) && treeSum(code, comfyNotCode) == comfyTree
+	var fix []byte
+	fixAt := filepath.Join(code, "custom_nodes", comfyNode, "__init__.py")
+	if !assetOnPC() {
+		if fix, err = builtinHeads.ReadFile("builtin-heads/room-3d/comfyui/" + comfyNode + "/__init__.py"); err != nil {
+			return false, err
+		}
+	}
+	have, _ := os.ReadFile(fixAt)
+	fixOK := assetOnPC() || bytes.Equal(have, fix)
+	packagesOK := comfyPackagesThere(p.comfy)
+	if codeOK && fixOK && packagesOK {
+		return false, nil
+	}
+	resume, err := t.app.comfy.pause(ctx, func(s string) { t.setPhase(r, s) })
+	if err != nil {
+		return false, err
+	}
+	defer resume()
+	if !codeOK {
 		t.setPhase(r, "Downloading ComfyUI (13 MB)")
-		_ = os.Remove(filepath.Join(code, ".chimera-code"))
 		if err := fetchTree(ctx, codeloadBase+"/"+comfyRepo+"/tar.gz/"+comfyCommit, code, func(dir string) error {
 			if treeSum(dir, nil) != comfyTree {
 				return errors.New("what came isn't the version it should be, so it was thrown away (install again to fetch it again)")
 			}
-			return dropOldCode(code, dir)
+			// Nothing of another version stays: what's there is Chimera's own copy, by its mark.
+			if err := os.RemoveAll(code); err != nil {
+				return err
+			}
+			if err := os.MkdirAll(code, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(comfyMark(p.comfy), []byte("unfinished\n"), 0o644)
 		}); err != nil {
 			return false, fmt.Errorf("ComfyUI: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(code, ".chimera-code"), []byte(comfyTree+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(comfyMark(p.comfy), []byte(comfyTree+"\n"), 0o644); err != nil {
 			return false, err
 		}
-		fresh = true
 	}
-	if !assetOnPC() {
-		fix, err := builtinHeads.ReadFile("builtin-heads/room-3d/comfyui/" + comfyNode + "/__init__.py")
-		if err != nil {
+	if !assetOnPC() { // the code's own folder may be a new one
+		if err := os.MkdirAll(filepath.Dir(fixAt), 0o755); err != nil {
 			return false, err
 		}
-		dir := filepath.Join(code, "custom_nodes", comfyNode)
-		if have, err := os.ReadFile(filepath.Join(dir, "__init__.py")); err != nil || string(have) != string(fix) {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return false, err
-			}
-			if err := os.WriteFile(filepath.Join(dir, "__init__.py"), fix, 0o644); err != nil {
-				return false, err
-			}
-			fresh = true
+		if err := os.WriteFile(fixAt, fix, 0o644); err != nil {
+			return false, err
 		}
 	}
-	if comfyPackagesThere(p.comfy) {
-		return fresh, nil
+	if packagesOK {
+		return true, nil
 	}
 	if assetOnPC() {
-		return true, t.pcPythonOf(ctx, p, r, p.comfy, comfyPython, comfyLockPC, "about 70 of them")
+		return true, t.pcPythonOf(ctx, p, r, p.comfy, comfyPython, comfyLockPC, "PyTorch for CUDA and about 70 more")
 	}
 	uv, err := t.uvPath(ctx, p, r)
 	if err != nil {
@@ -336,7 +394,7 @@ func (t *AssetTools) comfyModelFiles(ctx context.Context, all []comfyModel, p as
 	for _, m := range all {
 		if to := m.at(models); !sizeIs(to, m.Size) {
 			todo = append(todo, m)
-			if partSize(to+".incomplete", m.Size) == 0 && theirComfyFile(p, m) != "" {
+			if partSize(to+".incomplete", m.Size) == 0 && theirComfyFile(p, m, true) != "" {
 				theirs = append(theirs, m)
 			} else {
 				rest = append(rest, m)
@@ -351,7 +409,7 @@ func (t *AssetTools) comfyModelFiles(ctx context.Context, all []comfyModel, p as
 		r.prog.reset(sizeOf(theirs))
 		var mu sync.Mutex
 		if err := eachComfyModel(ctx, theirs, func(ctx context.Context, m comfyModel) error {
-			how, err := takeTheirs(ctx, theirComfyFile(p, m), m.at(models), m, &r.prog)
+			how, err := takeTheirs(ctx, theirComfyFile(p, m, true), m.at(models), m, &r.prog)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -403,8 +461,8 @@ func eachComfyModel(ctx context.Context, ms []comfyModel, do func(context.Contex
 }
 
 // takeTheirs has a model file of the person's own ComfyUI at dst too, once its SHA-256 says it's the same one, and says
-// how: cloned (a Mac's drive keeps one copy of the bytes until either file changes), linked (one file with two names),
-// or copied (it's on another drive).
+// how: cloned (a Mac's drive keeps one copy of the bytes until either file changes; cp -c copies between two drives),
+// linked (one file with two names), or copied (it's on another drive).
 func takeTheirs(ctx context.Context, src, dst string, m comfyModel, prog *dlProgress) (how string, err error) {
 	if src == "" {
 		return "", errors.New("it's gone")
@@ -418,7 +476,7 @@ func takeTheirs(ctx context.Context, src, dst string, m comfyModel, prog *dlProg
 	}
 	defer in.Close()
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(h, progWriter{prog}), ctxReader{ctx, in}); err != nil {
+	if _, err := io.CopyBuffer(io.MultiWriter(h, progWriter{prog}), ctxReader{ctx, in}, make([]byte, 4<<20)); err != nil {
 		return "", err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
@@ -515,10 +573,8 @@ func comfyNotCode(rel string, d fs.DirEntry) bool {
 	return rel == ".chimera-code" || rel == "custom_nodes/"+comfyNode || d.Name() == "__pycache__"
 }
 
-// dropOldCode removes what's at dst before another version's files are put there, so nothing of the old one stays.
-func dropOldCode(dst, _ string) error {
-	if !fileExists(filepath.Join(dst, "main.py")) {
-		return nil
-	}
-	return os.RemoveAll(dst)
-}
+// handedOut are the fingerprints (dirHeadSum) of copies of a Head from Chimera's repository that were put in by hand
+// before Chimera carried it, with nothing changed: room-3d 0.2.5, as it was on Dec 5 and Dec 8, whole and as its
+// install.sh copies it. They aren't someone's own: Install brings one up to date. Nothing else touches it.
+var handedOut = map[string][]string{"room-3d": {"1992049121b34ac4c8756267ad20adb2", "8c1484d069f95bed8d5636e4af5a8e74",
+	"2cbff9c51dae039980829358f638e838", "6c1b2343f4440a8c0d3378f07b6c6d1c"}}

@@ -118,6 +118,14 @@ func comfyProbeEnv() []string {
 	return nil
 }
 
+// ollamaFor tells a Head that asks Ollama (it reads OLLAMA_HOST) where the one Chimera uses is.
+func (a *App) ollamaFor(m PluginManifest) []string {
+	if a == nil || a.ollama == nil || !slices.Contains(m.Env, "OLLAMA_HOST") {
+		return nil
+	}
+	return []string{"OLLAMA_HOST=" + a.ollama.Client().Base}
+}
+
 // comfyUse is one Head's run on it. A nil one (a Head that doesn't work through it) does nothing.
 type comfyUse struct {
 	c      *ComfyUI

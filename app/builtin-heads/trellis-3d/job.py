@@ -11,7 +11,7 @@ colours, metal, roughness and bumps onto it (workflows/model_api.json). Here, be
 black as TRELLIS.2 was trained on; after them the model is stood on the ground, its textures packed as JPEGs, and
 four sides of it drawn as a preview.
 """
-import base64, io, json, os, random, re, signal, struct, sys, time, urllib.error
+import base64, io, json, os, random, re, signal, struct, subprocess, sys, time, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -22,6 +22,7 @@ from PIL import Image, ImageFilter, ImageOps  # noqa: E402
 MAX_FILE = 30 << 20   # Chimera takes files up to 32 MB from a Head
 MAX_SIDE = 2048       # the picture is worked on at most this big
 SIDE = 1024           # what TRELLIS.2 looks at
+LEAST = 10            # GB of a Mac's memory free, under which it isn't started: it takes 16, and takes up to 24 where they are
 
 # How many triangles the model keeps, the side of its textures, and how fine the closed surface is that it's thinned
 # from (its bumps are baked from that one too). A bare model has no bumps to show its detail with: it keeps more triangles.
@@ -237,6 +238,18 @@ def make(picture, prefix, seed, faces, texture_px, solid, textured, tell):
     return glb, pics["save_colours"], pics["save_normals"], secs, seen["times"]
 
 
+def free_gb():
+    """Memory macOS could give out now (None elsewhere: a graphics card has its own, and ComfyUI fits itself into it)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=10).stdout
+        page = int(re.search(r"page size of (\d+)", out).group(1))
+        return sum(int(n) for n in re.findall(r"^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)", out, re.M)) * page / 1e9
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
 def stopped(sig, frame):
     """Chimera stops a Head with SIGTERM: this run's job in ComfyUI stops with it."""
     comfy.interrupt()
@@ -271,6 +284,10 @@ def main():
     base = re.sub(r"[^A-Za-z0-9_-]+", "_", os.path.splitext(os.path.basename(img.get("name") or "model"))[0]).strip("_")[:40] or "model"
     prefix = "chimera-%d-%x" % (os.getpid(), random.getrandbits(40))
     t0 = time.time()
+
+    free = free_gb()
+    if free is not None and free < LEAST and not comfy.busy():  # behind another job of ComfyUI's, what that one holds comes back
+        return {"ok": False, "error": "There's only %.0f GB of memory free here, too little for TRELLIS.2, which wants about 16. Close other big programs, or wait for big models to stop, and ask again." % free, "retryable": True}, 3
 
     im = im.convert("RGBA")
     im.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)

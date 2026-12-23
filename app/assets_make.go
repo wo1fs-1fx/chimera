@@ -32,7 +32,9 @@ type assetMaker struct {
 	Draw   string // one that can redraw a given picture (a character over the rig's pose)
 	Mesh   string // a Head that makes a 3D mesh from a picture
 	Rig    string // this computer's rig Head
-	Spare  string // a Head that makes whole textured models, for the shapes when no computer has a mesh Head (spareShapes)
+	// Textured is a Head that makes whole textured models: it makes the shapes only when no computer has a mesh
+	// Head (shapesFromTextured).
+	Textured string
 	// Looker is this computer's lane for the vision model's looks, beside its GPU steps:
 	// a weapon another computer drew isn't held up behind a rig here (Make adds it).
 	Looker bool
@@ -99,14 +101,14 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 		if meshHead(p) && (m.Mesh == "" || !meshKind && slices.Contains(p.TaskKinds, "mesh-generation")) {
 			m.Mesh, meshKind = p.ID, slices.Contains(p.TaskKinds, "mesh-generation")
 		}
-		if m.Spare == "" && texturedHead(p) {
-			m.Spare = p.ID
+		if m.Textured == "" && texturedHead(p) {
+			m.Textured = p.ID
 		}
 	}
 }
 
 func (m assetMaker) useful() bool {
-	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != "" || m.Spare != ""
+	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != "" || m.Textured != ""
 }
 
 // texturedHead says whether a Head makes whole textured models of one object, as TRELLIS.2's does.
@@ -114,15 +116,15 @@ func texturedHead(p PluginInfo) bool {
 	return p.Have && slices.Contains(p.TaskKinds, "textured-3d-model") && slices.Contains(p.Produces, "model/gltf-binary") && acceptsType(p.Accepts, "image/png")
 }
 
-// spareShapes has such Heads make the props' shapes where no computer has a mesh Head: they take minutes for
-// one, and Chimera paints a prop itself.
-func spareShapes(ms []assetMaker) []assetMaker {
-	spare := !slices.ContainsFunc(ms, func(m assetMaker) bool { return m.Mesh != "" })
+// shapesFromTextured has such Heads make the props' shapes where no computer has a mesh Head, and only there: they
+// take minutes for one, and Chimera paints a prop itself.
+func shapesFromTextured(ms []assetMaker) []assetMaker {
+	none := !slices.ContainsFunc(ms, func(m assetMaker) bool { return m.Mesh != "" })
 	for i := range ms {
-		if spare {
-			ms[i].Mesh = ms[i].Spare
+		if none {
+			ms[i].Mesh = ms[i].Textured
 		}
-		ms[i].Spare = ""
+		ms[i].Textured = ""
 	}
 	return slices.DeleteFunc(ms, func(m assetMaker) bool { return !m.useful() })
 }
@@ -151,7 +153,7 @@ func (a *App) assetMakers(scope pluginScope) []assetMaker {
 		out = append(out, here)
 	}
 	if !cfg.Joined() || scope.Offline || a.node == nil {
-		return spareShapes(out)
+		return shapesFromTextured(out)
 	}
 	for _, d := range a.node.devices() {
 		if d.ID == cfg.DeviceID || !d.Online || !d.Lending || d.Draining || !d.OllamaOK {
@@ -166,7 +168,7 @@ func (a *App) assetMakers(scope pluginScope) []assetMaker {
 			out = append(out, m)
 		}
 	}
-	return spareShapes(out)
+	return shapesFromTextured(out)
 }
 
 // assetAbilities is what the computers that can help can do, for words to the model and

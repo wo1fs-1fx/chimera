@@ -132,3 +132,71 @@ func TestTheTrellisHeadTakesOnlyModelsOfOneObject(t *testing.T) {
 		}
 	}
 }
+
+// A game's props are made as they were: by a Head that makes bare shapes, on whichever computer has one. The TRELLIS.2
+// Head, which takes minutes, makes them only where no computer has such a Head.
+func TestTheTrellisHeadMakesPropsOnlyWhenNothingElseCan(t *testing.T) {
+	trellis, mesh, draws := headInRepo(t, "trellis-3d"), headInRepo(t, "hunyuan3d-mac"), headInRepo(t, "zimage-mac")
+	if meshHead(trellis) || !meshHead(mesh) {
+		t.Fatal("the TRELLIS.2 Head counts as one that makes bare shapes")
+	}
+	makers := func(computers ...[]PluginInfo) []assetMaker {
+		var ms []assetMaker
+		for i, heads := range computers {
+			m := assetMaker{Device: strings.Repeat("d", i), Name: "a computer"}
+			m.add(heads)
+			ms = append(ms, m)
+		}
+		return shapesFromTextured(ms)
+	}
+	for _, c := range []struct {
+		computers [][]PluginInfo
+		want      []string
+	}{
+		{[][]PluginInfo{{trellis, mesh, draws}}, []string{"hunyuan3d-mac"}},
+		{[][]PluginInfo{{trellis, draws}, {mesh}}, []string{"", "hunyuan3d-mac"}}, // the other computer makes them
+		{[][]PluginInfo{{trellis, draws}, {draws}}, []string{"trellis-3d", ""}},
+		{[][]PluginInfo{{draws}, {trellis}}, []string{"", "trellis-3d"}},
+		{[][]PluginInfo{{mesh, draws}, {trellis}}, []string{"hunyuan3d-mac"}}, // nothing for the second to do
+	} {
+		var got []string
+		for _, m := range makers(c.computers...) {
+			got = append(got, m.Mesh)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%d computers: the shapes from %q, want %q", len(c.computers), got, c.want)
+		}
+	}
+	gone := trellis
+	gone.Have = false
+	if got := makers([]PluginInfo{gone}); len(got) != 0 {
+		t.Errorf("one that can't run: %+v", got)
+	}
+
+	// On this computer, as the app asks.
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	put := func(ids ...string) {
+		a.tools.mu.Lock()
+		defer a.tools.mu.Unlock()
+		a.tools.plugins = map[string]*installedPlugin{}
+		for _, id := range ids {
+			m, _, err := readManifest(filepath.Join("..", "heads", id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.tools.plugins[id] = &installedPlugin{Dir: t.TempDir(), Probe: pluginProbe{Have: true}, Manifest: m}
+		}
+	}
+	put("zimage-mac", "trellis-3d", "hunyuan3d-mac")
+	if ms := a.assetMakers(pluginScope{Offline: true}); len(ms) != 1 || ms[0].Mesh != "hunyuan3d-mac" {
+		t.Errorf("with both: %+v", ms)
+	}
+	put("zimage-mac", "trellis-3d")
+	ms := a.assetMakers(pluginScope{Offline: true})
+	if len(ms) != 1 || ms[0].Mesh != "trellis-3d" {
+		t.Errorf("with it alone: %+v", ms)
+	}
+	if _, shapes, _, _ := assetAbilities(ms); !shapes {
+		t.Error("with it alone no props can be made")
+	}
+}

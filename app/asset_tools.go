@@ -224,7 +224,10 @@ func (a *App) assetToolWhyNot(s assetToolSpec) string {
 	if s.Anywhere {
 		return blenderUnsupported()
 	}
-	return a.assetToolsWhyNot()
+	if why := a.assetToolsWhyNot(); why != "" {
+		return why
+	}
+	return a.comfyWhyNot(s.ID)
 }
 
 // assetToolPaths is where each part goes, as the Heads look for them (their environment
@@ -1143,11 +1146,11 @@ func (a *App) ownHead(id string) bool {
 		return false
 	}
 	have := cachedHeadSum(dir)
-	if have == embeddedHeadSum(id) {
+	if have == embeddedHeadSum(id) || slices.Contains(handedOut[id], have) && a.headOnDisk(id) {
 		return false
 	}
 	rec := a.builtinHeadsRecord()
-	return rec[id] == "" || have != rec[id] || filepath.Dir(dir) != filepath.Join(a.dataDir, "plugins")
+	return rec[id] == "" || have != rec[id] || resolved(filepath.Dir(dir)) != resolved(filepath.Join(a.dataDir, "plugins"))
 }
 
 // installBuiltinHead puts one of Chimera's own Heads (builtin-heads/) into the heads
@@ -1171,7 +1174,7 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 		have := dirHeadSum(dst)
 		switch {
 		case have == want:
-		case rec[id] != "" && have == rec[id] && filepath.Dir(dst) == plugins:
+		case (rec[id] != "" && have == rec[id] || slices.Contains(handedOut[id], have)) && resolved(filepath.Dir(dst)) == resolved(plugins):
 			if err := writeBuiltinHead(id, dst); err != nil {
 				return "", err
 			}

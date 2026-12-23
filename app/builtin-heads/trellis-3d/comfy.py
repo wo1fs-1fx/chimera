@@ -19,6 +19,8 @@ INSTALL = "Models → Browse → Picture and 3D tools → Install, in Chimera"
 FOLDERS = {"UNETLoader": "diffusion_models", "CLIPLoader": "text_encoders", "VAELoader": "vae", "CLIPVisionLoader": "clip_vision",
            "LoadBackgroundRemovalModel": "background_removal", "LoadMoGeModel": "geometry_estimation"}
 
+_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # it's on this computer: never through a proxy
+
 PROMPT = ""   # this Head's job in ComfyUI, while it's there
 NOW = {"node": "", "step": 0, "steps": 0}  # the node at work in it, and its own progress
 
@@ -139,8 +141,8 @@ def look(workflows, python="", at_least=None):
         if not lacks:
             py = venv_python(mine)
             return {"own": True, "python": py, "missing": [], "read": [mine] + link_dirs(py)}
-    py = python or their_python()
     if up():
+        py = python or their_python()
         theirs = missing_at(at_least or workflows)
         if not py or not os.path.isfile(py):
             theirs.append("no Python with Pillow and numpy for it (looked in ComfyUI's usual folders)")
@@ -172,7 +174,7 @@ def hand_over(python, script, argv, env=None):
 # ---------- talking to it ----------
 
 def _get(path, timeout=30):
-    with urllib.request.urlopen(URL + path, timeout=timeout) as r:
+    with _open(URL + path, timeout=timeout) as r:
         return r.read()
 
 
@@ -182,7 +184,7 @@ def get_json(path, timeout=30):
 
 def post_json(path, body, timeout=60):
     req = urllib.request.Request(URL + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _open(req, timeout=timeout) as r:
         raw = r.read().decode()
         return json.loads(raw) if raw.strip() else {}
 
@@ -206,7 +208,7 @@ def upload(data, name):
     ])
     req = urllib.request.Request(URL + "/upload/image", body, {"Content-Type": "multipart/form-data; boundary=" + boundary})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with _open(req, timeout=120) as r:
             res = json.loads(r.read().decode())
     except urllib.error.URLError as e:
         if _refused(e):
@@ -359,6 +361,15 @@ def interrupt():
             post_json(path, body, timeout=10)
         except Exception:
             pass
+
+
+def busy():
+    """Whether ComfyUI has a job at work or waiting, anyone's."""
+    try:
+        q = get_json("/queue", timeout=10)
+        return bool(q.get("queue_running") or q.get("queue_pending"))
+    except Exception:
+        return False
 
 
 def free():
