@@ -457,7 +457,21 @@ func (h *heldFolder) put(name string, to *heldFolder, as string) error {
 		}
 		return err
 	}
+	to.datedAs(as, st.Size(), st.ModTime())
 	return nil
+}
+
+// datedAs gives a file in the folder the date it had. With every new name macOS gives one on a FAT disk, a camera's card
+// or a small stick, the day's.
+func (h *heldFolder) datedAs(name string, size int64, at time.Time) {
+	st, err := h.lstat(name)
+	if err != nil || h.root == nil || !st.Mode().IsRegular() || st.Size() != size || st.ModTime().Equal(at) || !datesNames(h.dir) {
+		return
+	}
+	if f, err := h.open(name); err == nil {
+		setTime(f, at)
+		f.Close()
+	}
 }
 
 // each goes through a thing in the folder and all that's in it: visit gets each with the open folder it's in, its name

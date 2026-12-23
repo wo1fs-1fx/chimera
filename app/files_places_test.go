@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The chat's own folder is its own however its name was typed, and by a link in it: nothing is asked there, and what
@@ -294,6 +297,66 @@ func TestMovingAFolderBetweenDisks(t *testing.T) {
 		t.Errorf("undone after that: %s", u.words())
 	}
 	b.have("Pictures/Trip", "1.jpg", "2.jpg", "kept/3.jpg")
+}
+
+// A camera's card or a small stick is FAT, and there macOS gives a file the day's date with every new name. Photos go
+// off it all the same, and keep their dates: moved, copied onto it, renamed on it, back out of the Trash, and when they
+// have to stay.
+func TestPhotosOnACameraCardKeepTheirDates(t *testing.T) {
+	summer, fall := time.Date(2026, 7, 14, 18, 30, 0, 0, time.Local), time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local)
+	for _, format := range []string{"MS-DOS FAT32", "MS-DOS FAT16"} {
+		b := newDeskBench(t)
+		old := func(p string) {
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			for _, err := range []error{os.WriteFile(p, []byte("photo"), 0o644), os.Chtimes(p, summer, summer)} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		at, again := b.disk("CARD", format, "40m", func(at string) {
+			for _, n := range []string{"DCIM/1.jpg", "DCIM/2.jpg", "DCIM/3.jpg", "trip/4.jpg", "a.jpg", "b.jpg", "c.jpg"} {
+				old(filepath.Join(at, n))
+			}
+		})
+		again()
+		if !datesNames(at) || datesNames(b.home) { // elsewhere another date is somebody's save
+			t.Errorf("%s: gives files another date: %v, and the home folder %v", format, datesNames(at), datesNames(b.home))
+		}
+		old(filepath.Join(b.home, "Pictures", "d.jpg"))
+		for _, c := range []struct{ change, want string }{
+			{`{"do": "move", "path": "~/Volumes/CARD/DCIM/*.jpg", "to": "~/Pictures/Summer/"}`, "Moved 3"},
+			{`{"do": "move", "path": "~/Volumes/CARD/trip", "to": "~/Pictures/trip"}`, "Moved `~/Volumes/CARD/trip`"},
+			{`{"do": "rename", "path": "~/Volumes/CARD/a.jpg", "to": "beach.jpg"}`, "Renamed"},
+			{`{"do": "copy", "path": "~/Pictures/d.jpg", "to": "~/Volumes/CARD/"}`, "Copied"},
+			{`{"do": "trash", "path": "~/Volumes/CARD/b.jpg"}`, "Put `~/Volumes/CARD/b.jpg` in the Trash"},
+		} {
+			if res, _, bad, _ := b.organize("[" + c.change + "]"); bad || !strings.Contains(res, c.want) {
+				t.Errorf("%s: %s: %s", format, c.change, res)
+			}
+		}
+		if u := b.undoNow(b.ts.lastUndo); u.Back != 1 {
+			t.Errorf("%s: %s", format, u.words())
+		}
+		for _, p := range []string{"Pictures/Summer/1.jpg", "Pictures/Summer/2.jpg", "Pictures/Summer/3.jpg", "Pictures/trip/4.jpg", "Volumes/CARD/beach.jpg", "Volumes/CARD/d.jpg", "Volumes/CARD/b.jpg"} {
+			if st, err := os.Stat(filepath.Join(b.home, p)); err != nil || !st.ModTime().Equal(summer) {
+				t.Errorf("%s: %s: %v %v", format, p, st, err)
+			}
+		}
+		// One that's changed while it's copied stays, with the date it has then.
+		c, n := filepath.Join(at, "c.jpg"), 0
+		ctx := meanwhile{context.Background(), func() {
+			if n++; n == 2 {
+				os.Chtimes(c, fall, fall)
+			}
+		}}
+		if err := moveThing(ctx, c, filepath.Join(b.home, "Pictures", "c.jpg")); !errors.Is(err, errSavedMeanwhile) {
+			t.Errorf("%s: changed while it was copied: %v", format, err)
+		}
+		if st, err := os.Stat(c); err != nil || !st.ModTime().Equal(fall) || b.read("Pictures/c.jpg") != "" {
+			t.Errorf("%s: what had to stay: %v %v", format, st, err)
+		}
+	}
 }
 
 // A name macOS wrote with a space or an apostrophe of its own is tried as it writes them, with no look at a folder.

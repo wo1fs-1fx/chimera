@@ -331,7 +331,12 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		return false, plainly(err)
 	}
 	if trash {
-		err = fromTrash(d.To, d.From)
+		if err = fromTrash(d.To, d.From); err == nil && d.Is != nil { // it may have got the day's date as it went in
+			if in, e := holdFolder(filepath.Dir(d.From)); e == nil {
+				in.datedAs(filepath.Base(d.From), d.Is.Size, d.Is.Time)
+				in.close()
+			}
+		}
 	} else {
 		err = moveThing(ctx, d.To, d.From)
 	}

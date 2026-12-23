@@ -16,6 +16,8 @@ func likeIt(_, to *os.File, st fs.FileInfo, perm fs.FileMode) {
 	setTime(to, st.ModTime())
 }
 
+func datesNames(string) bool { return false }
+
 func isLocked(fs.FileInfo) bool { return false }
 
 func unlock(*heldFolder, string) {}

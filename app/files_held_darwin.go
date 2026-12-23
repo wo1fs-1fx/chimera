@@ -202,6 +202,20 @@ func setFileAttr(f *os.File, name string, b []byte) error {
 
 func keepsNumbers(string) bool { return true }
 
+// datesNames says whether a file on the disk a folder is on gets the day's date with a new name.
+func datesNames(dir string) bool {
+	var st syscall.Statfs_t
+	if syscall.Statfs(dir, &st) != nil {
+		return false
+	}
+	for i, c := range []byte("msdos\x00") {
+		if byte(st.Fstypename[i]) != c {
+			return false
+		}
+	}
+	return true
+}
+
 func bornAt(st fs.FileInfo) time.Time {
 	if s, ok := st.Sys().(*syscall.Stat_t); ok {
 		return time.Unix(s.Birthtimespec.Unix())
