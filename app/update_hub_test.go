@@ -50,6 +50,11 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	}
 	h.heardUpdateLocked(d, says(stampA, nil))
 	state("")
+	d.appVer = "1.4.0"
+	if n, err := h.OrderUpdate(m, []string{"dev1"}); n != 0 || err == nil || !strings.Contains(err.Error(), "a later version already, Chimera 1.4.0") {
+		t.Errorf("one that wouldn't take it is asked: %d, %v", n, err)
+	}
+	d.appVer = "1.3.0"
 	if n, err := h.OrderUpdate(m, nil); n != 1 || err != nil {
 		t.Fatalf("asked %d, %v", n, err)
 	}
@@ -332,6 +337,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		{"another computer's page", nil, "1.3.0", stampA, "", true, true, looking, "Chimera 1.3.0", "", ""},
 		{"the same build", nil, "1.3.1", stampB, "", true, true, host, "", "", ""},
 		{"a later one", nil, "1.3.2", stampC, "", true, true, host, "", "", ""},
+		{"a later version, though it was built before", nil, "1.4.0", stampA, "", true, true, host, "", "", ""},
 		{"1.2.0", nil, "1.2.0", "", "", false, true, host, "Update this one by hand once", "from then on it can.", ""},
 		{"1.2.0, and off", nil, "1.2.0", "", "", false, false, host, "", "", ""},
 		{"never seen", nil, "", "", "", false, false, host, "", "", ""},

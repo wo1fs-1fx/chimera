@@ -82,7 +82,7 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		}
 		return row, true
 	}
-	if ready == nil || built != "" && !stampTime(built).Before(ready.builtTime()) || built == "" && version == "" {
+	if ready == nil || built != "" && !stampTime(built).Before(ready.builtTime()) || built == "" && version == "" || versionLess(ready.Version, version) {
 		return row, false
 	}
 	row = updateRow{State: updOld, Words: "An older build"}
