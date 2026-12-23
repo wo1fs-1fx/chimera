@@ -109,8 +109,22 @@ func TestDustComesWithOneClick(t *testing.T) {
 		!strings.Contains(v.License, "for non-commercial use only: Sandflow gives its weights under CC BY-NC 4.0") {
 		t.Fatalf("before: %+v", v)
 	}
+	var order []string
+	for _, v := range r.app.assetTools.Views() {
+		order = append(order, v.ID)
+	}
+	if i := slices.Index(order, "dust"); i < 1 || order[i+1] != "rig" || slices.Index(order, "hunyuan3d") > i {
+		t.Errorf("its row isn't after those that make 3D models from pictures: %v", order)
+	}
+	// Half of one, from when Chimera ended in the middle of an earlier install, isn't built on.
+	if err := os.MkdirAll(r.dustPlace(".sand3d-new", "src", "old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if v := r.installed(t, "dust"); v.State != "ready" || v.Needs != "" || v.Note != "" {
 		t.Fatalf("after: %+v", v)
+	}
+	if fileExists(r.dustPlace("sand3d", "src", "old")) {
+		t.Error("what an earlier install had left was put in place too")
 	}
 	for _, f := range []string{"gguf/dust-research-v1-9b.Q8_0.gguf", "gguf/dust-research-v1-9b.mmproj-f16.gguf", "sand3d/src/sand3d/__init__.py", "sand3d/LICENSE", "llama.cpp/llama-server", "llama.cpp/libggml.dylib"} {
 		if !fileExists(r.dustPlace(f)) {
@@ -156,6 +170,40 @@ func TestDustComesWithOneClick(t *testing.T) {
 	if v := r.installed(t, "dust"); v.State != "ready" || r.host.gets.Load() != gets+1 {
 		t.Errorf("Sand3D again: %+v, after %d downloads", v, r.host.gets.Load()-gets)
 	}
+	// One that an earlier Chimera had put there makes way for this one's.
+	if err := os.WriteFile(r.dustPlace("llama.cpp", dustMark), []byte("b10001\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.app.dustNeed(r.app.assetToolPaths()); strings.Join(n.parts, ", ") != "llama.cpp" || n.bytes != llamaSize {
+		t.Errorf("with an older llama.cpp of Chimera's: %+v", n)
+	}
+	if v := r.installed(t, "dust"); v.State != "ready" || r.host.gets.Load() != gets+2 {
+		t.Errorf("the newer llama.cpp: %+v, after %d downloads", v, r.host.gets.Load()-gets)
+	}
+	if b, _ := os.ReadFile(r.dustPlace("llama.cpp", dustMark)); string(b) != llamaRelease+"\n" {
+		t.Errorf("it's marked %q", b)
+	}
+}
+
+// Parts somebody put there by hand (they have no mark of Chimera's) are used as they are.
+func TestDustUsesPartsPutThereByHand(t *testing.T) {
+	r := newDustRig(t)
+	for name, text := range map[string]string{"llama.cpp/llama-server": "#!/bin/sh\necho mine\n", "sand3d/src/sand3d/__init__.py": "__version__ = \"1.7.0\"  # mine\n"} {
+		if err := os.MkdirAll(filepath.Dir(r.dustPlace(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.dustPlace(name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := r.installed(t, "dust"); v.State != "ready" || r.host.gets.Load() != 2 {
+		t.Fatalf("%+v, after %d downloads", v, r.host.gets.Load())
+	}
+	for _, name := range []string{"llama.cpp/llama-server", "sand3d/src/sand3d/__init__.py"} {
+		if b, _ := os.ReadFile(r.dustPlace(name)); !strings.Contains(string(b), "mine") {
+			t.Errorf("%s was replaced: %q", name, b)
+		}
+	}
 }
 
 // A Mac with 16 GB gets the smaller Dust, one with less none, and a PC is told it's for Macs. What's there already is used,
@@ -180,9 +228,11 @@ func TestWhichDustAComputerGets(t *testing.T) {
 	r.ram(0)
 	read := readMemory
 	t.Cleanup(func() { readMemory = read })
-	readMemory = func() (memoryRead, bool) { return memoryRead{all: 16 << 30}, true }
-	if v := r.view("dust"); v.SizeGB != 5.9 {
-		t.Errorf("before Chimera has looked at the computer: %+v", v)
+	for all, size := range map[int64]float64{16: 5.9, 64: 10.6} {
+		readMemory = func() (memoryRead, bool) { return memoryRead{all: all << 30}, true }
+		if v := r.view("dust"); v.SizeGB != size {
+			t.Errorf("%d GB, before Chimera has looked at the computer: %+v", all, v)
+		}
 	}
 	r.ram(16)
 	if v := r.installed(t, "dust"); v.State != "ready" || !fileExists(r.dustPlace("gguf", "dust-research-v1-4b.Q8_0.gguf")) || fileExists(r.dustPlace("gguf", "dust-research-v1-9b.Q8_0.gguf")) {
@@ -191,6 +241,14 @@ func TestWhichDustAComputerGets(t *testing.T) {
 	r.ram(96)
 	if v := r.view("dust"); v.State != "ready" || v.Needs != "" {
 		t.Errorf("the smaller one on a bigger Mac: %+v", v)
+	}
+	os.RemoveAll(r.dustPlace("sand3d"))
+	if n := r.app.dustNeed(r.app.assetToolPaths()); strings.Join(n.parts, ", ") != "Sand3D" {
+		t.Errorf("the smaller one is enough there too: %+v", n)
+	}
+	gets := r.host.gets.Load()
+	if v := r.installed(t, "dust"); v.State != "ready" || r.host.gets.Load() != gets+1 || fileExists(r.dustPlace("gguf", "dust-research-v1-9b.Q8_0.gguf")) {
+		t.Errorf("it got the bigger one as well: %+v, after %d downloads", v, r.host.gets.Load()-gets)
 	}
 
 	old := assetPlatform
@@ -215,13 +273,25 @@ func TestWhichDustAComputerGets(t *testing.T) {
 func TestDustCopiesThePairsLlamaCpp(t *testing.T) {
 	r := newDustRig(t)
 	theirs := ownLlamaDir(r.app.dataDir, llamaRelease)
-	if err := os.MkdirAll(theirs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range []string{"llama-server", "ggml-rpc-server"} {
-		if err := os.WriteFile(filepath.Join(theirs, n), []byte("#!/bin/sh\necho 'the one of the pairs'\n"), 0o755); err != nil {
+	need := func() int64 { return r.app.dustNeed(r.app.assetToolPaths()).bytes }
+	all := need()
+	have := func(dir string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		for _, n := range []string{"llama-server", "ggml-rpc-server"} {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\necho 'the one of the pairs'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	have(ownLlamaDir(r.app.dataDir, "b10001"))
+	if r.app.llamaHere() != "" || need() != all {
+		t.Error("another release of it counts as this one")
+	}
+	have(theirs)
+	if need() != all-llamaSize {
+		t.Errorf("it would download %d with it there, and %d without", need(), all)
 	}
 	r.host.mu.Lock()
 	delete(r.host.paths, dustArchivePath)
@@ -262,6 +332,19 @@ func TestDustsInstallThatStopsOrFails(t *testing.T) {
 	fails("llama.cpp: It's downloaded, but its llama-server doesn't start here (exit status 1): dyld: symbol not found")
 	if fileExists(r.dustPlace("llama.cpp")) {
 		t.Error("a llama.cpp that doesn't start was put in place")
+	}
+	// Stopped while it's tried, it's stopped: that isn't a failure.
+	r.serveLlamaCpp(t, "#!/bin/sh\nexec sleep 60\n")
+	if err := r.app.assetTools.Install("dust"); err != nil {
+		t.Fatal(err)
+	}
+	waitWithin(t, "the try", 20*time.Second, func() bool {
+		j := r.view("dust").Job
+		return j != nil && j.Phase == "Starting llama.cpp once to check it"
+	})
+	r.app.assetTools.Stop("dust")
+	if v := r.waitFor(t, "dust", "stopped", "failed"); v.State != "stopped" || v.Note != "" {
+		t.Errorf("stopped in the middle of the try: %+v", v)
 	}
 	llamaSize, llamaSHA256 = size, sum
 	r.host.mu.Lock()
@@ -527,6 +610,31 @@ func TestOllamasIdleModelsMakeRoomForDust(t *testing.T) {
 	}
 	if got := at(3, dustHead) + "|" + at(4, dustHead); got != "small:4b|" {
 		t.Errorf("Chimera's own, which wants 3 GB and its files: %q", got)
+	}
+	// It does so before each of its jobs (this one ends at once: the llama.cpp here is only good for a try).
+	if v := r.installed(t, "dust"); v.State != "ready" {
+		t.Fatalf("%+v", v)
+	}
+	if _, err := a.installBuiltinHead(dustHead); err != nil {
+		t.Fatal(err)
+	}
+	dustTools(t, a, filepath.Join(fakeBlenderApp(t, t.TempDir(), "Blender.app", blenderPinned), "Contents", "MacOS", "Blender"), resolved(findPython()))
+	freeMemoryNow = func() (int64, bool) { return 1e9, true }
+	mu.Lock()
+	gone = nil
+	mu.Unlock()
+	res := a.runPlugin(context.Background(), "s", dustHead, dustAsk("a stool"), nil)
+	mu.Lock()
+	if strings.Join(gone, " ") != "small:4b" {
+		t.Errorf("before a job it let go of %q (the job: %+v)", gone, res)
+	}
+	mu.Unlock()
+	// One of the person's own may be bigger than Chimera's files beside it.
+	if err := os.WriteFile(filepath.Join(a.dataDir, "plugins", dustHead, "run.py"), []byte("print('mine')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := at(20, dustHead); got != "small:4b" || !a.ownHead(dustHead) {
+		t.Errorf("their own Head with Chimera's files there: %q", got)
 	}
 	dustOn = false
 	if got := at(1, dustHead); got != "" {

@@ -270,12 +270,10 @@ func (t *AssetTools) dustLlamaInto(ctx context.Context, next string, p assetTool
 		}
 	} else {
 		archive := p.dustArchive()
-		if !sizeIs(archive, llamaSize) || checkSum(archive, llamaSize, llamaSHA256, false) != nil {
-			t.setPhase(r, "Downloading llama.cpp, which runs the model ("+gbWords(llamaSize)+")")
-			r.prog.reset(llamaSize)
-			if err := fetchChecked(ctx, githubBase+"/ggml-org/llama.cpp/releases/download/"+llamaRelease+"/"+filepath.Base(archive), archive, llamaSize, llamaSHA256, false, &r.prog); err != nil {
-				return err
-			}
+		t.setPhase(r, "Downloading llama.cpp, which runs the model ("+gbWords(llamaSize)+")")
+		r.prog.reset(llamaSize)
+		if err := fetchChecked(ctx, githubBase+"/ggml-org/llama.cpp/releases/download/"+llamaRelease+"/"+filepath.Base(archive), archive, llamaSize, llamaSHA256, false, &r.prog); err != nil {
+			return err
 		}
 		defer os.Remove(archive)
 		if out, err := exec.CommandContext(ctx, "/usr/bin/tar", "-xzf", archive, "-C", next, "--strip-components", "1").CombinedOutput(); err != nil {

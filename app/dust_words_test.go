@@ -106,6 +106,14 @@ func TestDustLeavesTheOthersTheirRequests(t *testing.T) {
 			t.Errorf("%q on a Mac was %s, and with Dust it's %s", q, showRanked(wasMac), showRanked(isMac))
 		}
 	}
+	// Each Head that makes 3D models from pictures goes before it on its own too.
+	for _, id := range []string{"hunyuan3d-mac", "trellis-3d", "hunyuan3d-win"} {
+		for _, q := range models {
+			if cs := pluginCandidatesFrom([]PluginInfo{dust, headInRepo(t, id)}, q, "image/jpeg"); firstID(cs) != id {
+				t.Errorf("%q with %s: %s", q, id, showRanked(cs))
+			}
+		}
+	}
 	alone := []PluginInfo{headInRepo(t, "zimage-mac"), dust}
 	for _, q := range models[:4] {
 		if cs := pluginCandidatesFrom(alone, q, "image/jpeg"); firstID(cs) != dustHead {
