@@ -48,6 +48,9 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		}
 		return ""
 	}
+	if st != nil && st.State == updFailed && ready != nil && stampTime(st.Built).Before(ready.builtTime()) {
+		st = nil // that was an earlier update
+	}
 	if st != nil && st.State != "" {
 		row = updateRow{State: st.State, Words: updateWords(st, online)}
 		switch st.State {
@@ -205,7 +208,7 @@ func (u *Updater) view(snap *NetSnapshot) UpdatesView {
 	v.Mine = mine(true)
 
 	older := v.Mine != nil && v.Mine.State != updUpdated
-	if v.Mine != nil && v.Mine.Press == "update" {
+	if v.Mine != nil && (v.Mine.Press == "update" || v.Mine.Press == "again") {
 		v.All++
 	}
 	if snap != nil {
