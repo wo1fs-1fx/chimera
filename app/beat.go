@@ -369,6 +369,8 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 
 // short is an exchange of what changed.
 func (b *beats) short(ctx context.Context, c *HubClient, hb heartbeatReq, watch bool, now time.Time) (*NetSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, beatShortWait) // pace.go
+	defer cancel()
 	set, err := changedFields(&b.told, &hb, "")
 	if err != nil {
 		return nil, &apiError{Status: 400, Msg: err.Error()}

@@ -281,3 +281,32 @@ func TestATestCutOffByQuittingIsntKept(t *testing.T) {
 		t.Error("the skill counts as failed")
 	}
 }
+
+// A profile that can't be removed at once (something still writes there) is tried again.
+func TestAProfileThatWontGoIsTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("goes by a folder's rights")
+	}
+	dir := filepath.Join(t.TempDir(), "chimera-chrome-1")
+	inside := filepath.Join(dir, "Crashpad")
+	if err := os.MkdirAll(filepath.Join(inside, "pending"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(inside, 0o500); err != nil { // nothing in it can be removed
+		t.Fatal(err)
+	}
+	h := &headless{profile: dir}
+	start := time.Now()
+	chromeEnded(h)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("whoever stopped it waited %s", took)
+	}
+	if !fileExists(dir) {
+		t.Fatal("it went all the same")
+	}
+	go func() { time.Sleep(200 * time.Millisecond); _ = os.Chmod(inside, 0o700) }()
+	stopChromes(false) // waits for it
+	if fileExists(dir) {
+		t.Error("it's still there")
+	}
+}

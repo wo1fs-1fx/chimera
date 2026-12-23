@@ -26,7 +26,7 @@ var chromes = struct {
 	sync.Mutex
 	on      map[*headless]bool // whether it's a skill's test
 	closed  bool               // Chimera quits: none may start any more
-	leaving sync.WaitGroup     // profiles still being removed
+	leaving int                // profiles still being removed
 }{on: map[*headless]bool{}}
 
 type skillsTestKey struct{}
@@ -59,15 +59,16 @@ func (h *headless) start(ctx context.Context) error {
 func chromeEnded(h *headless) {
 	chromes.Lock()
 	delete(chromes.on, h)
-	chromes.leaving.Add(1)
+	chromes.leaving++
 	chromes.Unlock()
+	left := func() { chromes.Lock(); chromes.leaving--; chromes.Unlock() }
 	h.watch.stop()
 	if os.RemoveAll(h.profile) == nil {
-		chromes.leaving.Done()
+		left()
 		return
 	}
 	go func() {
-		defer chromes.leaving.Done()
+		defer left()
 		for _, wait := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, time.Second, 3 * time.Second} {
 			time.Sleep(wait)
 			if os.RemoveAll(h.profile) == nil {
@@ -92,12 +93,14 @@ func stopChromes(last bool) {
 		go func() { defer wg.Done(); h.stop() }()
 	}
 	wg.Wait()
-	gone := make(chan struct{})
-	go func() { chromes.leaving.Wait(); close(gone) }()
-	select {
-	case <-gone:
-	case <-time.After(2 * time.Second): // the next start removes what's left
-	}
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		chromes.Lock()
+		left := chromes.leaving
+		chromes.Unlock()
+		if left == 0 {
+			return
+		}
+	} // the next start removes what's left
 }
 
 func (a *App) stopChromes() { stopChromes(a.holdsFolder) } // tests start more after it
