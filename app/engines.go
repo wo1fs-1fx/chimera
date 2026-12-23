@@ -1482,6 +1482,24 @@ func (m *EngineManager) Name(id string) string {
 	return id
 }
 
+// paramsOf is an engine's size in billions of parameters, as engines.json or its file's name gives it (0: neither).
+func (m *EngineManager) paramsOf(id string) float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.getLocked(id)
+	if !ok {
+		return 0
+	}
+	n := e.spec.ParamsB
+	for _, p := range e.spec.paths() {
+		if n > 0 {
+			break
+		}
+		n = sizeInName(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))
+	}
+	return n
+}
+
 // noToolsSight is why an engine with "tools": false doesn't see: only chats with today's tool
 // set do (its note and definitions have their seeing twins).
 const noToolsSight = `it has no tools ("tools": false in engines.json), and only a chat with tools sees pictures`
@@ -3448,6 +3466,10 @@ type engineRun struct {
 	Permits *permits
 	// NoWeb: the chat is kept off the web (Session.NoWeb), for a model in Ollama with tools.
 	NoWeb bool
+	// Twin: Romulus & Remus (twins_tools.go). Given what the reply has done, its answer and the tokens there's
+	// room for after it, it says what the reply goes on from before the person gets it ("": it's done). self asks
+	// the reply's own server.
+	Twin func(ctx context.Context, folder string, rounds []ToolRound, answer string, room int, self twinOnce) string
 	// For another computer's step (node.go): Lent words what it says without this
 	// computer's folders, MaxTokens caps the reply, thinking included (the asker's
 	// longest reply; 0: as the engine allows), and Sampling goes with each request
@@ -4278,6 +4300,31 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 						continue
 					}
 					status("It stopped after its thinking, with nothing done: asking it to carry on…")
+					continue
+				}
+			}
+			// Remus goes over what it made before the person gets it, and it goes on from what he found.
+			if run.Twin != nil && ts != nil && !loop.over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
+				now := part.prompt
+				if now <= 0 {
+					now = sentEst
+				}
+				room := min(budget0, window-now-estimateTokens(part.thinking+part.content)-512)
+				line := run.Twin(rctx, ts.folder, rounds, part.content, room, m.askAside(e, spec, window, adopted))
+				if rctx.Err() != nil { // stopped as Remus read: the answer is all there
+					ev := finish(part)
+					ev.Type, ev.Error = "done", ""
+					return ev
+				}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: line}
+				next := now + roundTokensWith(rec, pics)
+				if left := min(budget0, window-next-512); line != "" && left >= 1024 {
+					emit(genEvent{Type: "round", Round: &rec})
+					extra = append(extra, roundMessagesWith(rec, pics)...)
+					rounds = append(rounds, rec)
+					sentEst, maxTok = next, left
+					budget = written + budget0 // the room a reply has, again
+					status("Remus went over it, and Romulus is putting right what he's right about…")
 					continue
 				}
 			}

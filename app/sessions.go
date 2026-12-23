@@ -127,6 +127,7 @@ type SessionMessage struct {
 	// On a reply to a message that went with a skill: how the play of the page it wrote
 	// went (page_play.go).
 	PageCheck *PageCheck `json:"page_check,omitempty"`
+	Twins     *TwinWork  `json:"twins,omitempty"` // what Romulus and Remus did with it (twins.go)
 
 	// On a reply that asked for pictures with ![what it shows](picture) (web_pictures.go): what
 	// Chimera found for each, the copies kept with the chat.

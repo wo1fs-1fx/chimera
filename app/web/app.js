@@ -3818,6 +3818,8 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
       + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
@@ -3869,6 +3871,7 @@ function fillAssistant(el, m) {
   fillHelpers(el, m); // what its other computers did for it
   fillThinking(el, m);
   fillPageCheck(el, m);
+  fillTwins(el, m); // what Romulus and Remus did with it (twins.js)
   fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
   fillAsk(el, m); // a question its model's tools have for you (ask.js)
@@ -4578,6 +4581,7 @@ function liveMessage(el) {
         }
         case "rounds": m.rounds = ev.rounds || []; break;
         case "page_check": m.page_check = ev.page_check || null; break;
+        case "twins": m.twins = ev.twins || null; break; // whose turn it is, and what was found (twins.js)
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "vmc": vmcEvent(el, m, ev); break; // the round of the visual memory its work became (vmc_chat.go)
         case "requeued": m.content = ""; m.thinking = ""; m._gaveUp = ev.reason; m._runner = `${String(ev.reason).replace(/\.$/, "")}. Finding another device…`; break;
@@ -5744,6 +5748,7 @@ function chatBody(extra) {
   if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
+  if (twinsOn()) b.twins = true; // Romulus & Remus (twins.js)
 
   if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; }
   return b;
@@ -9902,6 +9907,7 @@ function setTaskMode(on) {
   const loop = on && $("#chk-loop").checked;
   $("#task-badge").hidden = !on; // Long task lives in Session; this says it's on
   $("#task-badge").textContent = loop ? "Long task, until done" : "Long task";
+  syncTwins(); // a long task has a review of its own
   if (S) refreshPickers(); // Thinking hides for a long task
   railSoon();
   $("#prompt").placeholder = on ? "Describe a bigger task. Hydra splits it into steps and runs them on several computers…" : idlePlaceholder();

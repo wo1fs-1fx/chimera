@@ -277,7 +277,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	}
 	now := time.Now()
 	nextReq := chatReq{SessionID: gen.sessionID, Model: req.Model, Target: req.Target, Private: req.Private, Here: req.Here,
-		Offline: req.Offline, Thinking: req.Thinking, Detail: detail}
+		Offline: req.Offline, Thinking: req.Thinking, Detail: detail, Twins: req.Twins}
 	ngen := &generation{id: randomID(6), sessionID: gen.sessionID, status: "running", subs: map[chan genEvent]struct{}{},
 		skillNames: append([]string(nil), gen.skillNames...)}
 	sheet := assetSheet(made, append(failed[:len(failed):len(failed)], unmade...))

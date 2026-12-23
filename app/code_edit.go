@@ -19,6 +19,7 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 		Before  string `json:"before"`  // the reply the change was made to
 		Content string `json:"content"` // and the reply with it
 		Restore bool   `json:"restore"` // or: what the model wrote, back
+		Twins   bool   `json:"twins"`   // or: the reply from before Romulus and Remus changed it, or after, in its place (twins.go)
 	}
 	idx, err := strconv.Atoi(r.PathValue("index"))
 	if err != nil {
@@ -29,7 +30,7 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad request")
 		return
 	}
-	if !req.Restore && (req.Content == "" || len(req.Content) > replyEditMax) {
+	if !req.Restore && !req.Twins && (req.Content == "" || len(req.Content) > replyEditMax) {
 		writeErr(w, 400, "That's not a reply Chimera can keep.")
 		return
 	}
@@ -55,17 +56,26 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 			refused = "That reply has changed since. Open the chat again, then change it."
 		case req.Restore && m.AsWritten == "":
 			refused = "That reply is already as the model wrote it."
+		case req.Twins && (m.Twins == nil || m.Twins.First == "" || m.AsWritten != ""):
+			refused = "There's no other version of that reply."
 		default:
-			content := req.Content
-			if req.Restore {
-				content = m.AsWritten
-			}
-			if m.AsWritten == "" && content != m.Content {
-				m.AsWritten = m.Content
-			}
-			m.Content = content
-			if m.AsWritten == m.Content {
-				m.AsWritten = ""
+			if req.Twins { // the two change places: no change of the person's own, so nothing for AsWritten
+				w := *m.Twins
+				m.Content, w.First = w.First, m.Content
+				m.PageCheck, w.Check, w.Old = w.Check, m.PageCheck, !w.Old
+				m.Twins = &w
+			} else {
+				content := req.Content
+				if req.Restore {
+					content = m.AsWritten
+				}
+				if m.AsWritten == "" && content != m.Content {
+					m.AsWritten = m.Content
+				}
+				m.Content = content
+				if m.AsWritten == m.Content {
+					m.AsWritten = ""
+				}
 			}
 			if idx > 0 && len(s.Messages[idx-1].DocHits) > 0 {
 				m.Cites, _ = docCites(m.Content, len(s.Messages[idx-1].DocHits))
@@ -81,6 +91,6 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 	case refused != "":
 		writeErr(w, 409, refused)
 	default:
-		writeJSON(w, 200, map[string]any{"content": reply.Content, "as_written": reply.AsWritten, "summarized": summarized})
+		writeJSON(w, 200, map[string]any{"content": reply.Content, "as_written": reply.AsWritten, "summarized": summarized, "twins": reply.Twins, "page_check": reply.PageCheck})
 	}
 }

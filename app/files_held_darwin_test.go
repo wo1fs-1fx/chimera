@@ -29,6 +29,8 @@ func TestAFileSavedAnewKeepsWhatItsPersonPutOnIt(t *testing.T) {
 	}
 	about := func(p string) string { // its flags and who may do what
 		_, list, _ := strings.Cut(run("/bin/ls", "-leO", p), "\n")
+		// On a busy Mac ls can't always ask who that is, and prints nobody's id instead of the name.
+		list = strings.ReplaceAll(list, "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE", "user:nobody")
 		return fmt.Sprint(strings.Fields(run("/bin/ls", "-lO", p))[4], list)
 	}
 	for how := range newDeskBench(t).savedAnew() {

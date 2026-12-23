@@ -2,7 +2,7 @@
 
 Everything Chimera does. New here? Start with [Get started](../README.md#get-started).
 
-[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
+[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
 Chimera is an app for macOS, Windows and Linux that runs AI models on your own computer and links computers into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera works in the background, whether its window is open or not.
 
@@ -210,13 +210,13 @@ Six tabs run along the top.
 | **Detail** | Appears when this computer, or one that's connected, can make pictures or 3D models: how many Chimera makes for a game (see [Games with their own 3D models](#games-with-their-own-3d-models)), and how many pictures an engine may have made for a page: 6 at low, 12 at medium, 20 at high, 30 at max. |
 | The ring | With an engine: how full its context window is. Click it for the details. |
 
-Small tags beside them say when **Offline**, **Long task** or **Docs** is on; click one to change it in Session.
+Small tags beside them say when **Offline**, **Long task**, **Romulus & Remus** or **Docs** is on; click one to change it in Session.
 
 **Session**, the panel on the right of a chat (the **Session** button shows or hides it), holds the rest:
 
 | Part | What it shows |
 |---|---|
-| **Model** | **Hydra 1.0** or **Offline**. Hydra 1.0 uses your whole network: other computers' models and Heads, and long tasks. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. With Hydra 1.0 picked, **Send my messages as long tasks** and **Keep going until done** are here too (see [Long tasks](#long-tasks)). |
+| **Model** | **Hydra 1.0** or **Offline**. Hydra 1.0 uses your whole network: other computers' models and Heads, and long tasks. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. With Hydra 1.0 picked, **Send my messages as long tasks** and **Keep going until done** are here too (see [Long tasks](#long-tasks)). **Romulus & Remus** has a second agent check each reply (see [Two agents take turns](#two-agents-take-turns-romulus--remus)). |
 | **Context** | What takes up the window, part by part, as a grid of squares: Chimera's note, the tools, your notes, your messages, its replies, its thinking and so on. With an engine, the slider changes its window, or for a model that grows, how far its chats grow (**Grows to**). **Compact** turns the older part of a long chat into a short summary for the model, so there's room for more: one click, and the line beside it says about how many tokens it sums up. The chat's first message goes whole, and so do its newest one or two exchanges while they're small beside the rest. An engine writes the summary itself with its thinking off, taking its turn like a reply; in another model's chat a model in Ollama on your computer does. **Auto compact** does it by itself, before your next message, each time you've sent as many as you set (10 to begin with), if there's enough to sum up (about 1,000 tokens). It's kept with the chat, and new chats start the way you last left it. The whole chat stays on the page: **See it** shows the summary, and **Undo** sends it all again. |
 | **Folder** | The chat's folder: pages written in the chat load their files from it, an engine's tools read it, and **Save files** writes into it. |
 | **Files it's seen** | The files you attached, what Chimera made of them (turntables, web GLBs), the files the model read, listed, searched, looked at, wrote, ran or checked with its tools, and what it asked your other computers. |
@@ -305,6 +305,24 @@ Planning, reviewing and the "should a Head do this?" check run on **Hydra 1.0** 
 - **Get it** shows when no host has it, on the first computer for one. It downloads Hydra 1.0 from [Chimera's page on GitHub](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) (2.9 GB), checks it and sets it up. **Stop** keeps what has come, and **Go on** carries on from there, also after you quit Chimera or lose the internet. It asks for about 6 GB of free room while it's set up. Your other computers can then copy it from the host.
 
 Only put Hydra 1.0 on computers running Chimera 0.7.0 or newer: an older Chimera treats it as an ordinary chat model. Hydra 1.0 is released under the Apache License 2.0 (`LICENSE-hydra-1.0.txt` on that release). How it was trained and measured: [helper-model/](../helper-model/README.md).
+
+## Two agents take turns: Romulus & Remus
+
+A long task needs several computers to be worth it. This is for one computer, or two. Turn on **Romulus & Remus** in **Session → Model**, and two agents take turns on each of your messages:
+
+1. **Romulus writes the reply**, as the chat's model always does.
+2. **Chimera runs it**, if there's something to run. A web page is opened and used for a few seconds in a hidden browser, and a Python or Blender script runs in the sandbox. What breaks goes straight back to Romulus.
+3. **Remus reads it with fresh eyes.** He gets what you asked for and the work itself, not how it came about, and says what's wrong with it: something you asked for that isn't there, a case the code gets wrong, a sum that doesn't come out. Each time he has to quote the line or the words he means. A point that quotes something that isn't there is left out.
+4. **Romulus puts it right**, with a few small changes, and it's run and read once more.
+
+Remus reads a reply twice at most, and a change that breaks what worked is taken back. A panel under the reply shows whose turn it is. When they're done, **What they found and changed** in it lists every point and what became of it, and **Go back to the first version** swaps the reply for the one Romulus wrote first (press it again to have the changed one).
+
+- **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer, since the reply has to be read and thought about.
+- **With two computers** connected, Remus sits on the other one if it's lending a model that thinks, that isn't a small one beside Romulus's, and that isn't at work already. So each computer holds one model. When the other computer wrote the reply, Remus is a model of this one, if one here is up to it.
+- **Offline** keeps both on this computer.
+- **A model with tools, or an engine,** changes its files itself: Remus reads the files it wrote, and its reply goes on from what he found before you get the answer.
+
+A short answer, or a few lines of code, isn't read through. Long tasks have a review of their own, so the switch is away while **Send my messages as long tasks** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
 
 ## Heads
 

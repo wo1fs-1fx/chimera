@@ -51,6 +51,8 @@ type genEvent struct {
 	PageCheck *PageCheck `json:"page_check,omitempty"`
 	// The pictures the reply asked for, and what's been found for each so far (web_pictures.go).
 	Pictures []ReplyPicture `json:"pictures,omitempty"`
+	// What Romulus and Remus have done with it so far ("twins"; twins.go).
+	Twins *TwinWork `json:"twins,omitempty"`
 	// The reply Chimera started next, after making characters this one asked for (characters.go).
 	Next string `json:"next,omitempty"`
 	// On a replay of a reply whose edits went into the page: the reply as the model wrote it;
@@ -114,6 +116,7 @@ type generation struct {
 	skillNames []string       // the skills its message went with, else its chat's (chatSkills, page_play.go)
 	pageCheck  *PageCheck     // how the play of its page went (page_play.go)
 	pictures   []ReplyPicture // the pictures it asked for, as found so far (web_pictures.go)
+	twins      *TwinWork      // what Romulus and Remus have done with it so far (twins.go)
 	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
@@ -211,6 +214,9 @@ type chatReq struct {
 	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
 	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
+	// Twins: Romulus & Remus (twins.go): once the reply is written a second agent goes over it, and what he
+	// finds is put right.
+	Twins bool `json:"twins,omitempty"`
 }
 
 type chatImage struct {
@@ -479,6 +485,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		req.Compact, req.CompactKeep, auto = true, 0, true
 	}
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50), AutoCompact: auto}
+	if req.Twins {
+		run.Twin = g.twinRounds(gen, req) // Romulus & Remus, for a reply with tools (twins_tools.go)
+	}
 	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
 	// or such a message answered again or changed (page_edit.go).
@@ -849,6 +858,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	}
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
+	g.twinKeep(gen, final)
 	if run.Jobs != nil { // the files other computers are still writing; the rest go on (engine_tools_jobs.go)
 		final = run.Jobs.settle(ctx, final)
 	}
@@ -1307,6 +1317,8 @@ func (gen *generation) emit(ev genEvent) {
 		gen.pageCheck = ev.PageCheck
 	case "pictures":
 		gen.pictures = ev.Pictures
+	case "twins":
+		gen.twins = ev.Twins
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
@@ -1402,6 +1414,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	}
 	if len(gen.pictures) > 0 {
 		replay = append(replay, genEvent{Type: "pictures", GenID: gen.id, Pictures: append([]ReplyPicture(nil), gen.pictures...)})
+	}
+	if gen.twins != nil {
+		replay = append(replay, genEvent{Type: "twins", GenID: gen.id, Twins: gen.twins})
 	}
 	if gen.final != nil {
 		return append(replay, *gen.final), nil
@@ -1618,25 +1633,11 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// asked for things to be made, which it needs. Engines check their own (check_page): their
 	// replies don't come here.
 	if final.Type == "done" && !asked && ctx.Err() == nil {
-		content, _, _ := gen.Snapshot()
-		if page, ok := pageInReply(content); ok && (runsCode(page) || fenceInPage(content, page)) {
-			folder, read := "", []SessionMessage{{Rounds: gen.Rounds()}} // what this reply read with its tools, and the chat before it
-			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
-				folder, read = s.Folder, append(read, s.Messages...)
-			}
-			web, past := readTheWeb(read), readPast(read) // played off the internet then (web_guard.go)
-			gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
-			pc := playPage(ctx, page, folder, web || past)
-			if past && !web {
-				pc.HeldFor = "files"
-			}
-			if fenceInPage(content, page) && pc.Why == "" {
-				pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)
-			}
-			if ctx.Err() == nil {
-				pc.Skills = gen.skillNames
-				gen.emit(genEvent{Type: "page_check", PageCheck: &pc})
-			}
+		g.playReply(ctx, gen)
+		// Then Remus goes over it and Romulus puts right what he finds, in turns (twins.go); a reply with tools
+		// had them before it ended.
+		if req.Twins && gen.tools == nil && final.DoneReason != "length" && ctx.Err() == nil {
+			g.twinTurns(ctx, gen, req, sreq)
 		}
 	}
 	if final.Type == "done" && docHits > 0 {
@@ -1656,6 +1657,35 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		g.saveResult(gen)
 	}
 	g.forgetLater(gen)
+}
+
+// playReply plays the page a finished reply holds, if it runs code or was cut short (page_play.go), and says how that
+// went: nil when there's none to play, or it was stopped.
+func (g *GenManager) playReply(ctx context.Context, gen *generation) *PageCheck {
+	content, _, _ := gen.Snapshot()
+	page, ok := pageInReply(content)
+	if !ok || !runsCode(page) && !fenceInPage(content, page) {
+		return nil
+	}
+	folder, read := "", []SessionMessage{{Rounds: gen.Rounds()}} // what this reply read with its tools, and the chat before it
+	if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
+		folder, read = s.Folder, append(read, s.Messages...)
+	}
+	web, past := readTheWeb(read), readPast(read) // played off the internet then (web_guard.go)
+	gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
+	pc := playPage(ctx, page, folder, web || past)
+	if past && !web {
+		pc.HeldFor = "files"
+	}
+	if fenceInPage(content, page) && pc.Why == "" {
+		pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	pc.Skills = gen.skillNames
+	gen.emit(genEvent{Type: "page_check", PageCheck: &pc})
+	return &pc
 }
 
 // startNext saves a finished reply with Chimera's message after it and the reply to that,
@@ -1703,6 +1733,12 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
+	pair := gen.twins
+	if pair != nil && pair.Over == "" { // it ended while they were at it
+		cut := *pair
+		cut.Doing, cut.Over = "", "stopped"
+		pair = &cut
+	}
 	var edit pageEditJob
 	if gen.edit != nil {
 		edit = *gen.edit
@@ -1736,6 +1772,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			m.Rounds = rounds
 			m.PageCheck = pageCheck
 			m.Pictures = pictures
+			m.Twins = pair
 			m.Makers = makers
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))

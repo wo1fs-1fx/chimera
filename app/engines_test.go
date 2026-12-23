@@ -174,6 +174,14 @@ func TestFakeEngineServer(t *testing.T) {
 			}
 			stop("stop", 12)
 			return
+		case strings.HasPrefix(last, twinLineMark): // told what Remus found (twins_tools.go)
+			delta("content", "You're there at eleven.")
+			stop("stop", 8)
+			return
+		case strings.Contains(last, "as a careful reader who has to rely on it would"): // Remus
+			delta("content", map[bool]string{true: `[]`, false: `[{"quote":"so you're there at ten","wrong":"nine and two hours make eleven","fix":"eleven"}]`}[strings.Contains(last, "These were found before")])
+			stop("stop", 8)
+			return
 		case strings.HasPrefix(last, pickUpLineMark):
 			delta("content", "Here is the answer, from my summary.")
 			stop("stop", 8)

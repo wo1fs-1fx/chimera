@@ -356,6 +356,7 @@
               <option value="off">Detail: off</option><option value="low">Detail: low</option><option value="medium">Detail: medium</option><option value="high">Detail: high</option><option value="max">Detail: max</option></select></label>
             <button type="button" class="task-badge mode-badge" id="mode-badge" hidden title="Offline: only this computer is used. Change it in Session, under Model.">Offline</button>
             <button type="button" class="task-badge" id="task-badge" hidden title="Long task is on: Hydra splits this into steps across your computers. Change it in Session, under Model.">Long task</button>
+            <button type="button" class="task-badge" id="twins-badge" hidden title="Romulus &amp; Remus is on: a second agent checks each reply, and what he finds is put right. Change it in Session, under Model.">Romulus &amp; Remus</button>
             <button type="button" class="task-badge docs-badge" id="docs-badge" hidden title="Docs is on: your messages go with passages from your documents. Change it in Session.">Docs</button>
             <button type="button" class="task-badge docs-badge" id="web-badge" hidden title="This chat's messages go without the web, even those that need current facts. Change it in Session.">Web off</button>
             <span class="cmd-chips" id="cmd-chips"></span>
@@ -386,6 +387,10 @@
               <label class="check" id="task-wrap" title="Hydra splits a bigger task into steps and runs them on several computers at once, then puts the pieces together"><input type="checkbox" id="chk-task"><span>Send my messages as long tasks</span></label>
               <label class="check" id="loop-wrap" hidden title="After each round, a Blender or Python script in the result is run here in a sandbox (when that's on in Settings), and Hydra 1.0 (or else the biggest model) reviews the result; another round improves it until it's good enough"><input type="checkbox" id="chk-loop"><span>Keep going until done</span></label>
               <p class="rail-note" id="task-note" hidden>Hydra plans the job as steps, runs them on several computers and puts the pieces together. Games and pages usually come out better without this.</p>
+            </div>
+            <div class="long-task" id="twins-set">
+              <label class="check" id="twins-wrap" title="Romulus writes the reply and Chimera runs what he made. Remus then reads it through without having seen how it came about, and Romulus puts right what he found. It takes longer. On one computer both use the model that's loaded"><input type="checkbox" id="chk-twins"><span>Romulus &amp; Remus: one makes it, one checks it</span></label>
+              <p class="rail-note" id="twins-note" hidden>Two agents take turns on your message, so it takes longer. On one computer both use the model that's loaded. When another computer is lending one that's up to it, Remus works there.</p>
             </div>
           </details>
           <details class="rail-sec" id="rs-context" open>
@@ -692,6 +697,7 @@
 <script src="app.js"></script>
 <script src="unsaved.js"></script>
 <script src="tools.js"></script>
+<script src="twins.js"></script>
 <script src="asset-tools.js"></script>
 <script src="big-models.js"></script>
 <script src="window.js"></script>

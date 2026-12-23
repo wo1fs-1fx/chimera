@@ -33,12 +33,16 @@ eq(ollamaThinkLevels({ name: "llama3.1:8b", caps: ["completion"], think_levels: 
 eq(ollamaThinkLevels(null), [], "no model");
 // What a message is sent with: the level picked for an engine, and none for one that has no levels, whose picker is hidden
 // with the last model's level still in it.
+let twins = false; // Romulus & Remus
 const els = { "#chk-private": {}, "#sel-think": { value: "low" }, "#think-wrap": { hidden: false }, "#detail-wrap": { hidden: true } };
-const chatBody = new Function("$", "pickedModel", "engineFor", "offline", "chat", fn("chatBody") + "\nreturn chatBody;")(
-  (q) => els[q], () => ({ model: "engine:big" }), (m) => m.startsWith("engine:"), () => false, { current: "c1" });
+const chatBody = new Function("$", "pickedModel", "engineFor", "offline", "chat", "twinsOn", fn("chatBody") + "\nreturn chatBody;")(
+  (q) => els[q], () => ({ model: "engine:big" }), (m) => m.startsWith("engine:"), () => false, { current: "c1" }, () => twins);
 eq(chatBody({}).thinking, "low", "an engine's level");
 els["#think-wrap"].hidden = true;
 eq(chatBody({}).thinking, "", "an engine without levels gets none");
+eq(chatBody({}).twins, undefined, "Romulus & Remus aren't asked for by themselves");
+twins = true;
+eq(chatBody({}).twins, true, "and are with their switch on");
 
 console.log(`${checks - fails}/${checks} checks passed`);
 if (fails) process.exit(1);

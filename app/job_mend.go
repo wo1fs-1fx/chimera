@@ -294,22 +294,31 @@ func (ej *engineJobs) mend(ctx context.Context, j *remoteJob, d DeviceView, m Mo
 // mendedPage is a page with its writer's edits in it, or the whole page when it wrote that out instead.
 func mendedPage(page, answer string) (string, bool) {
 	if edits, why := parsePageEdits(answer); why == "" && len(edits) > 0 {
-		if r := editPage(page, edits); r.Applied > 0 && len(r.Misses) == 0 {
-			return r.Page, true
-		}
-		// Some fit and some don't: each stands for a fault of its own, so the ones that fit go in.
-		text, n := page, 0
-		for _, e := range edits {
-			if r := editPage(text, []pageEdit{e}); r.Applied > 0 && len(r.Misses) == 0 {
-				text, n = r.Page, n+1
-			}
-		}
-		return text, n > 0
+		return editsInto(page, answer)
 	}
 	if body, _, _, ok := jobFileOf(answer, "page.html"); ok && wholePage(body) && len(body) > len(page)*6/10 {
 		return body, true
 	}
 	return page, false
+}
+
+// editsInto is a text with the edits of an answer in it. When some fit and some don't, those that fit go in, since each
+// stands for a fault of its own.
+func editsInto(text, answer string) (string, bool) {
+	edits, why := parsePageEdits(answer)
+	if why != "" || len(edits) == 0 {
+		return text, false
+	}
+	if r := editPage(text, edits); r.Applied > 0 && len(r.Misses) == 0 {
+		return r.Page, true
+	}
+	n := 0
+	for _, e := range edits {
+		if r := editPage(text, []pageEdit{e}); r.Applied > 0 && len(r.Misses) == 0 {
+			text, n = r.Page, n+1
+		}
+	}
+	return text, n > 0
 }
 
 // sumNow is what the job left at its file.

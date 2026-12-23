@@ -1,0 +1,71 @@
+// Run by web_twins_test.go with Node. The Romulus & Remus panel (twinsHTML in web/twins.js): whose turn it is while
+// they're at it, what was found and what became of it, in every way it can end; and that nothing a model or a page
+// says can bring a tag into it.
+"use strict";
+const fs = require("fs"), path = require("path");
+const read = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8");
+const app = read("app.js"), icons = read("icons.js"), twins = read("twins.js");
+const line = (start) => app.split("\n").find((l) => l.startsWith(start));
+const cut = (start) => { const i = app.indexOf(start), j = app.indexOf("\n}\n", i) + 3; if (i < 0) throw new Error(`app.js has moved: ${start}`); return app.slice(i, j); };
+const from = app.indexOf("// The Helpers panel (Dec 21 2026"), to = app.indexOf("// End of the Helpers panel.");
+const till = twins.indexOf("// fillTwins draws the panel");
+if (from < 0 || to < from || till < 0) throw new Error("app.js or twins.js has moved: this check doesn't find its parts");
+const pc = (name, laptop) => ({ id: name, name, info: { laptop } });
+const S = { device: { id: "FX3" }, network: { devices: [pc("FX4"), pc("FX3"), pc("FX2", true)] } }, chat = { current: "c1" };
+const $ = () => ({ checked: false, hidden: false });
+const pre = [cut("function listWords(items) {"), line("const esc = "), line("const plural = "), line("const fmtNum = "), line("const normModel = "), line("const shortModel = ")];
+const { twinsHTML, chi } = new Function("S", "chat", "$", icons + pre.join("\n") + "\n" + app.slice(from, to) + cut("function toolLineHTML(s) {") + cut("function fmtDur(s) {") + cut("function deviceIcon(d) {")
+  + twins.slice(0, till) + "\nreturn { twinsHTML, chi };")(S, chat, $);
+
+let fails = 0, checks = 0;
+const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
+const words = (h) => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+const has = (h, ...ws) => { const w = words(h); for (const x of ws) check(w.includes(x), `"${x}" isn't in: ${w}`); };
+const hasnt = (h, ...ws) => { const w = words(h); for (const x of ws) check(!w.includes(x), `"${x}" is in: ${w}`); };
+
+const here = { model: "qwen3.8:27b" }, there = { model: "good:14b", device: "FX2" };
+const find = { quote: "return sum / list.length;", where: "line 7", wrong: "An empty list gives NaN.", fix: "give 0" };
+const base = { romulus: here, remus: here, secs: 3 };
+
+// While they're at it: whose turn it is, on the small screens.
+let h = twinsHTML({ ...base, doing: "reads" }, true);
+has(h, "Romulus & Remus", "qwen3.8:27b", "reading it", "Goes over it with fresh eyes", "Wrote it");
+hasnt(h, "What they found", "first version");
+check((h.match(/hl-screen/g) || []).length === 2 && /data-helper="twin:Remus"/.test(h) && /st-running[^>]*data-helper="twin:Remus"|data-helper="twin:Remus"[^>]*/.test(h), "two rows, each with its screen");
+h = twinsHTML({ ...base, doing: "fixes", turns: [{ by: "remus", finds: [find], out: 1, secs: 12 }] }, true);
+has(h, "1 thing found", "putting it right", "Remus read it through (12 s) and found 1 thing (1 more left out: it quotes what isn't there):", "Goes through what was found", "Line 7", "return sum / list.length;", "An empty list gives NaN.", "He'd change: give 0");
+hasnt(h, "first version");
+h = twinsHTML({ ...base, doing: "runs", turns: [] }, true);
+has(h, "Chimera is running it");
+
+// Once it's done, in each way it ends.
+const fixed = { by: "remus", finds: [find, { wrong: "It says <b>nothing</b>" }], fixed: "An empty list gives 0 now.", secs: 40 };
+h = twinsHTML({ ...base, over: "clean", secs: 95, tokens: 12400, first: "was", turns: [{ by: "run" }, fixed, { by: "remus", secs: 20 }] }, false);
+has(h, "2 things found · 1 change · 1 min 35 s · 12,400 tokens", "Nothing more to find", "Chimera ran it: no errors.", "Romulus: An empty list gives 0 now.", "found nothing wrong", "Go back to the first version", "read it twice", "1 change", "2 found");
+check(!h.includes("hl-screen") && !h.includes("<b>nothing"), "no screens once it's done, and no tags of theirs");
+has(twinsHTML({ ...base, over: "clean", first: "was", old: true, turns: [fixed] }, false), "You went back to the first version.", "Take the changed version again");
+h = twinsHTML({ ...base, over: "clean", turns: [{ by: "remus", secs: 8 }] }, false);
+has(h, "nothing wrong", "Nothing wrong with it", "read it");
+hasnt(h, "change", "first version", "0 found", "What they found");
+h = twinsHTML({ ...base, over: "broken", back: true, turns: [{ by: "run", finds: [{ wrong: "train is not defined" }], not: "Romulus's changes didn't fit the work, so it stays as it was." }] }, false);
+has(h, "The last change broke what worked, so it was taken back.", "Chimera ran it, and it broke", "train is not defined", "didn't fit the work", "not needed");
+has(twinsHTML({ ...base, over: "broken", turns: [{ by: "run", finds: [{ wrong: "x" }] }] }, false), "It still breaks.");
+has(twinsHTML({ ...base, over: "stopped" }, false), "It was stopped before they were done.");
+has(twinsHTML({ ...base, over: "unread", why: "model runner has unexpectedly stopped" }, false), "Remus couldn't read it: model runner has unexpectedly stopped.", "not read");
+h = twinsHTML({ ...base, over: "kept", turns: [{ by: "remus", finds: [find], not: "Romulus looked at it and left it as it is." }] }, false);
+has(h, "1 thing found", "left it as it is");
+hasnt(h, "1 change");
+
+// Each has a color of its own: Remus lime while he's here, the computer's own when he's on another; its laptop too.
+h = twinsHTML({ ...base, over: "clean" }, false);
+const colors = [...h.matchAll(/data-helper="twin:(\w+)" style="([^"]+)"/g)].map((x) => x[2]);
+check(colors.length === 2 && colors[0] !== colors[1], `two colors: ${colors}`);
+h = twinsHTML({ romulus: here, remus: there, over: "clean" }, false);
+has(h, "good:14b on FX2");
+check(h.includes(chi("laptop", "hl-dev")) && h.includes(chi("computer", "hl-dev")), "the laptop's icon, and this computer's");
+h = twinsHTML({ romulus: { model: "<img src=x onerror=1>", device: "<i>" }, remus: here, over: "unread", why: "<script>", turns: [{ by: "remus", finds: [{ quote: "<b>", where: "<u>", wrong: "<s>", fix: "<em>" }], fixed: "<h1>" }] }, false);
+check(!/<(img|i|script|b|u|s|em|h1)>/.test(h.replace("<b>Romulus &amp; Remus</b>", "")) && !h.includes("<img"), "nothing they say makes a tag");
+check(twinsHTML({}, false).includes("Remus") && twinsHTML({}, true).includes("Remus"), "an empty one is drawn too");
+
+console.log(fails ? `${fails} of ${checks} checks failed` : `${checks} checks passed`);
+process.exit(fails ? 1 : 0);

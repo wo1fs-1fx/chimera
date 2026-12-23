@@ -300,6 +300,7 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 		}
 	}()
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)
+	g.twinKeep(gen, final)
 	if content, _, _ := gen.Snapshot(); final.Type == "done" && final.DoneReason != "length" && strings.TrimSpace(content) == "" {
 		if len(gen.Rounds()) > 0 {
 			gen.addNote(gen.tools.model + " stopped without an answer. What it did with its tools is above.")
