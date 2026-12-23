@@ -24,13 +24,19 @@ check("its status line doesn't say it's doing it already", ctx.runnerLine({ _ask
 check("and does once it's answered", ctx.runnerLine({ _ask: null, _runner: "Running rm -r x…" }) === "Running rm -r x…" && ctx.runnerLine({}) === "Sending…");
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
 
+check("each box of words can say it's cut", ((many + html).match(/<\/(pre|ul)><div class="ask-why" hidden>It goes on/g) || []).length === 4 && !once.includes("It goes on"), many);
+
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.
 const box = { _id: "", hidden: true, innerHTML: "" }, buttons = [{ dataset: { ask: "once" } }, { dataset: { ask: "no" } }];
-ctx.$ = () => box; ctx.$$ = () => buttons;
+const words = [220, 40].map((h) => ({ clientHeight: h, scrollHeight: h === 220 ? 672 : 40, nextElementSibling: { hidden: true }, isConnected: true })); // a long command and a short line
+ctx.$ = () => box; ctx.$$ = (what) => (what.includes("ask-code") ? words : what.includes("data-ask]") ? buttons : []);
+let sized = null;
+ctx.ResizeObserver = class { constructor(f) { sized = f; } observe(target) { sized([{ target }]); } };
 let wake = null;
 ctx.setTimeout = (f) => { wake = f; };
 ctx.fillAsk({}, { status: "pending", _ask: ask });
 check("it comes up", !box.hidden && box.innerHTML.includes("Allow once"));
+check("one that's cut says it goes on, one that isn't doesn't", !words[0].nextElementSibling.hidden && words[1].nextElementSibling.hidden);
 check("its buttons wait a moment", buttons.every((b) => b.disabled));
 wake();
 check("and then can be pressed", buttons.every((b) => !b.disabled));
@@ -40,6 +46,7 @@ ctx.fillAsk({}, { status: "pending", _ask: ask });
 check("drawn again, it's left alone", box.innerHTML.endsWith("as it is -->"));
 ctx.fillAsk({}, { status: "pending", _ask: null });
 check("answered, it goes", box.hidden && box.innerHTML === "");
+sized([{ target: { isConnected: false, nextElementSibling: null } }]); // a browser tells of what was taken away too
 ctx.fillAsk({}, { status: "pending", _ask: ask });
 ctx.fillAsk({}, { status: "cancelled", _ask: ask });
 check("and with the reply's end", box.hidden);
