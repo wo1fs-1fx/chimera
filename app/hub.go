@@ -244,6 +244,7 @@ type hubStep struct {
 	LastProgress time.Time
 	Finished     time.Time
 	unrunnable   time.Time
+	gaveUp       string // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
 	Stats        ChatStats
@@ -2053,7 +2054,10 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 		h.finishLocked(st, nil, "failed", "Gave up after "+fmt.Sprint(st.Attempts)+" tries. Last problem: "+reason)
 		return
 	}
-	st.Status = "queued"
+	st.Status, st.gaveUp = "queued", ""
+	if exclude {
+		st.gaveUp = h.saidByLocked(st.Assigned, reason)
+	}
 	st.Assigned = ""
 	st.Text.Reset()
 	st.Thinking.Reset()
@@ -2239,7 +2243,11 @@ func (h *Hub) monitor() {
 				} else if st.unrunnable.IsZero() {
 					st.unrunnable = now
 				} else if now.Sub(st.unrunnable) > 30*time.Second {
-					h.finishLocked(st, nil, "failed", "No device that can run this is lending right now.")
+					why := "No device that can run this is lending right now."
+					if st.gaveUp != "" { // it had one: which, and what became of it
+						why = st.gaveUp + " No other device that can run this is lending right now."
+					}
+					h.finishLocked(st, nil, "failed", why)
 				}
 				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout {
 					h.finishLocked(st, nil, "failed", "Waited too long for a free device.")
