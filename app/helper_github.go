@@ -435,6 +435,9 @@ func hydraWords(err error) string {
 	case errors.As(err, &bad):
 		return bad.msg
 	case errors.As(err, new(errOllamaSaid)):
+		if errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF) { // it said nothing: it went away
+			return "Ollama stopped while it was taking it in. Try again once Ollama runs: what was downloaded is still here."
+		}
 	case errors.Is(err, syscall.ENOSPC):
 		return "The disk is full. Make some room and try again: it goes on from what it has."
 	case errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF):

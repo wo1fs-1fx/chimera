@@ -375,6 +375,24 @@ func TestWhyHydraDidntCome(t *testing.T) {
 			t.Errorf("%+v", g)
 		}
 	})
+	t.Run("Ollama goes away", func(t *testing.T) {
+		newHydraHost(t)
+		a, fo := hydraApp(t, t.TempDir())
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/blobs/") {
+				io.CopyN(io.Discard, r.Body, 1<<20)
+				srv.CloseClientConnections()
+				return
+			}
+			fo.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		a.ollama.client = NewOllamaClient(srv.URL)
+		if g := fails(t, a); g.Error != "Ollama stopped while it was taking it in. Try again once Ollama runs: what was downloaded is still here." || g.Done != g.Total {
+			t.Errorf("%+v", g)
+		}
+	})
 	t.Run("no Ollama", func(t *testing.T) {
 		gh, _ := newHydraHost(t)
 		a, _ := hydraApp(t, t.TempDir())
