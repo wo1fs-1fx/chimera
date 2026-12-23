@@ -287,12 +287,17 @@ func (s *SessionStore) Save(sess *Session) error {
 // refusedWords is why something asked of a chat wasn't done. When the chat couldn't be written (a full disk) that's Go's
 // own error, which names a call and a path: said in words here.
 func refusedWords(err error) string {
-	var pe *fs.PathError
-	var le *os.LinkError
-	if errors.As(err, &pe) || errors.As(err, &le) {
+	if notWritten(err) {
 		return "This chat couldn't be saved: " + osWords(err) + "."
 	}
 	return err.Error()
+}
+
+// notWritten is whether a chat's change was turned away by the disk, not by Chimera.
+func notWritten(err error) bool {
+	var pe *fs.PathError
+	var le *os.LinkError
+	return errors.As(err, &pe) || errors.As(err, &le)
 }
 
 // marshalChat is a chat's file: indented, with <, > and & written as they are. A tool

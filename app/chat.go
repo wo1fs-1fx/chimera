@@ -125,6 +125,7 @@ type generation struct {
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
 	kept       bool         // finished, and in its chat (saveResult)
+	again      bool         // finished, but its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
@@ -1026,9 +1027,16 @@ func modelWrote(msgs []SessionMessage) map[string]string {
 	return out
 }
 
-// forgetLater drops a finished reply from the ones a window can still follow.
+// forgetLater drops a finished reply from the ones a window can still follow, once it's in its chat.
 func (g *GenManager) forgetLater(gen *generation) {
 	time.AfterFunc(2*time.Minute, func() {
+		gen.mu.Lock()
+		kept := gen.kept
+		gen.mu.Unlock()
+		if !kept {
+			g.forgetLater(gen)
+			return
+		}
 		g.mu.Lock()
 		delete(g.gens, gen.id)
 		g.mu.Unlock()
@@ -1646,9 +1654,14 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 	go g.run(next.gen, next.req, history)
 }
 
-// saveResult writes a finished reply into its chat; then are added after it.
+// saveAgainIn is how long a finished reply whose chat couldn't be written waits before it's tried again.
+var saveAgainIn = 5 * time.Second
+
+// saveResult writes a finished reply into its chat; then are added after it. When the chat can't be written (a full
+// disk) it's tried again until it can: a window has the reply from gen meanwhile, and quitting asks first (writing).
 func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	gen.mu.Lock()
+	again := gen.again
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
@@ -1710,7 +1723,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			default:
 				m.Status, m.Error = "error", final.Error
 			}
-			g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
+			if !again {
+				g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
+			}
 			if jobs {
 				m.JobsReply = gen.id // written again, it takes its jobs with it (dropJobs)
 			}
@@ -1718,11 +1733,15 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 		}
 		s.Messages = append(s.Messages, then...)
 	})
-	if err != nil {
+	if err != nil && !again {
 		log.Printf("saving chat %s: %v", gen.sessionID, err)
 	}
 	gen.mu.Lock()
-	gen.kept = true
+	gen.again = notWritten(err) && !errors.Is(err, os.ErrNotExist)
+	gen.kept = !gen.again
+	if gen.again {
+		time.AfterFunc(saveAgainIn, func() { g.saveResult(gen, then...) })
+	}
 	gen.mu.Unlock()
 	g.app.notify()
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // How the page draws a reply's words where a model's Markdown is a little odd: a link beside other marks, stars
@@ -62,4 +63,56 @@ func TestAChatThatCantBeSavedSaysWhy(t *testing.T) {
 	if now, err := a.sessions.Get(s.ID); err != nil || len(now.Messages) != 2 || now.Messages[1].Content != s.Messages[1].Content {
 		t.Errorf("the chat isn't as it was: %v %v", now, err)
 	}
+}
+
+// A reply that ends while its chat can't be written (the disk is full) is kept and put there once it can be: it was
+// gone without a word when Chimera quit, though the window showed it whole.
+func TestAReplyWaitsForADiskThatTakesIt(t *testing.T) {
+	defer func(d time.Duration) { saveAgainIn = d }(saveAgainIn)
+	saveAgainIn = 100 * time.Millisecond
+	a := NewApp(t.TempDir(), 0, 0, slowOllama(t).URL)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Chip: "Apple M3 Ultra", RAMGB: 96}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	gen, err := a.gens.Start(chatReq{Message: "write on and on", Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "some words", func() bool { c, _, _ := gen.Snapshot(); return strings.Contains(c, "word5 ") })
+	dir := a.sessions.dir
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if err := os.WriteFile(dir+"/x", nil, 0o600); err == nil {
+		t.Skip("this account may write anywhere")
+	}
+	gen.mu.Lock()
+	stop := gen.cancelFn
+	gen.mu.Unlock()
+	stop()
+	waitFor(t, "its end", func() bool { gen.mu.Lock(); defer gen.mu.Unlock(); return gen.again })
+	time.Sleep(3 * saveAgainIn)
+	if work := a.workNow().words(); len(work) != 1 || work[0] != "a reply is being written in “write on and on”" {
+		t.Errorf("not saved yet, and quitting would ask of %q", work)
+	}
+	reply := func() SessionMessage {
+		s, err := a.sessions.Get(gen.sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Messages[len(s.Messages)-1]
+	}
+	if m := reply(); m.Status != "pending" {
+		t.Fatalf("saved all the same? %+v", m)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the reply in its chat", func() bool { return reply().Status == "cancelled" })
+	if m := reply(); !strings.HasPrefix(m.Content, "word0 word1 ") || !strings.Contains(m.Content, "word5 ") {
+		t.Errorf("saved as %q", m.Content)
+	}
+	waitFor(t, "nothing left to save", func() bool { return len(a.inTheWay()) == 0 })
 }
