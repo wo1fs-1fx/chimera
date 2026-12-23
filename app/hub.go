@@ -78,6 +78,7 @@ type hubDevice struct {
 	lastHead    time.Time // when a Head last finished there for the network
 	ownCPU      float64   // how busy its processor was with its own work, at ownAt (load.go's ownWorkLocked)
 	ownAt       time.Time
+	beat        *hubBeat // the last exchange with it (beat.go); nil for an older build
 }
 
 func (d *hubDevice) hasTool(id string) bool {
@@ -505,6 +506,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("POST /v1/join", h.handleJoin)
 	mux.HandleFunc("POST /v1/leave", h.auth(h.handleLeave))
 	mux.HandleFunc("POST /v1/heartbeat", h.auth(h.handleHeartbeat))
+	mux.HandleFunc("POST /v1/beat", h.auth(h.handleHeartbeat)) // only what changed (beat.go)
 	mux.HandleFunc("GET /v1/network", h.auth(h.handleNetwork))
 	mux.HandleFunc("GET /v1/work", h.auth(h.handleWork))
 	mux.HandleFunc("POST /v1/steps", h.auth(h.handleSubmit))
@@ -702,9 +704,8 @@ type heartbeatReq struct {
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
-	var hb heartbeatReq
-	if err := readJSON(r, &hb, 4<<20); err != nil {
-		writeErr(w, 400, "bad heartbeat")
+	hb, was, ok := h.readBeat(w, r, d)
+	if !ok {
 		return
 	}
 	h.mu.Lock()
@@ -747,7 +748,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
 	snap.Network.Helper = h.helperSummary()
-	writeJSON(w, 200, snap)
+	h.answerBeat(w, r, d, hb, was, snap)
 }
 
 func (h *Hub) handleNetwork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -895,7 +896,10 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		if a.Online != b.Online {
 			return a.Online
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		if x, y := strings.ToLower(a.Name), strings.ToLower(b.Name); x != y {
+			return x < y
+		}
+		return a.ID < b.ID // two of one name keep their places
 	})
 	for k, v := range h.st.Balances {
 		name := h.st.Owners[k]

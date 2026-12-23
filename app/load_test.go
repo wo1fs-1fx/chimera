@@ -311,6 +311,7 @@ func TestAComputersLoadReachesTheNetwork(t *testing.T) {
 	r := newReachRig(t)
 	go r.app.loadLoop()
 	waitFor(t, "its first reading", func() bool { return r.app.load.Now() != nil })
+	defer r.app.unsubscribe(r.app.subscribe()) // somebody looks at its page: loads are told nobody else (beat.go)
 	if !r.beat(t) {
 		t.Fatal("the heartbeat didn't reach the hub")
 	}

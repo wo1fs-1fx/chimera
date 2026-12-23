@@ -359,12 +359,15 @@ func TestTheWatchKeepsAComputerInItsNetwork(t *testing.T) {
 		t.Cleanup(func() { *v.p = old })
 	}
 	a := r.app
+	var loops sync.WaitGroup
 	t.Cleanup(func() { // stop the loops before the timings go back (cleanups run last first)
 		a.quitOnce.Do(func() { close(a.quit) })
-		time.Sleep(300 * time.Millisecond)
+		loops.Wait()
 	})
-	go a.node.membershipLoop()
-	go a.staleHubWatch()
+	for _, loop := range []func(){a.node.membershipLoop, a.staleHubWatch} {
+		loops.Add(1)
+		go func() { defer loops.Done(); loop() }()
+	}
 	waitFor(t, "the move to Tailscale", func() bool { return a.config().HubAddress == r.tsAddr && a.node.hubReached() })
 	r.ts.Close() // Tailscale stops at home
 	waitFor(t, "the move back to the home address", func() bool { return a.config().HubAddress == r.homeAddr && a.node.hubReached() })
