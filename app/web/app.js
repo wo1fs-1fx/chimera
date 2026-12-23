@@ -5320,9 +5320,13 @@ async function loadNotesFile(force) {
   railSoon();
 }
 // Edit the folder's notes file in a box, and save it whole.
-function editNotesFile() {
-  const s = railSess(), v = notesFile.view;
-  if (!s || !s.folder || !v || v.error) return;
+async function editNotesFile() {
+  const s = railSess();
+  if (!s || !s.folder) return;
+  const read = () => api("GET", `/api/sessions/${s.id}/notes-file`);
+  let v; // as it is on the disk now: an editor may have changed it since Session read it
+  try { v = await read(); } catch (e) { toast(e.message, true); return; }
+  if (chat.current !== s.id) return;
   const box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
@@ -5344,6 +5348,8 @@ function editNotesFile() {
   $('[data-nf="cancel"]', box).addEventListener("click", close);
   $('[data-nf="save"]', box).addEventListener("click", async () => {
     try {
+      const now = await read();
+      if (now.text !== v.text && !confirm(`${now.name} was changed since you opened it here. Save yours over it?`)) return;
       notesFile.view = await api("PUT", `/api/sessions/${s.id}/notes-file`, { text: ta.value });
       notesFile.for = `${s.id}|${s.folder}`;
       close();
@@ -8519,10 +8525,9 @@ function newDocsDialog() {
       const p = $("#dn-path", box).value.trim();
       if (p && !sources.includes(p)) { sources.push(p); $("#dn-path", box).value = ""; draw(); }
     } else if (what === "make") {
-      const typed = $("#dn-path", box).value.trim();
-      if (typed && !sources.includes(typed)) sources.push(typed);
-      if (!sources.length) { fail("Pick a folder or type a path first."); return; }
-      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources }); close(); loadDocs(); } catch (err) { fail(err.message); }
+      const typed = $("#dn-path", box).value.trim(), all = typed && !sources.includes(typed) ? [...sources, typed] : sources; // a typed one stays in its box, to be put right
+      if (!all.length) { fail("Pick a folder or type a path first."); return; }
+      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources: all }); close(); loadDocs(); } catch (err) { fail(err.message); }
     }
   });
   $("#dn-name", box).focus();
