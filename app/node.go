@@ -93,7 +93,8 @@ func (n *Node) client() (*HubClient, error) {
 func (n *Node) membershipLoop() {
 	for {
 		n.heartbeat()
-		if !n.waitBeat() { // pace.go
+		n.app.load.turn.give() // time to look how hard this computer works (load.go)
+		if !n.waitBeat() {     // pace.go
 			return
 		}
 	}
@@ -377,9 +378,13 @@ func (n *Node) says(cfg Config) heartbeatReq {
 
 // tell sends a heartbeat, and keeps the network as the hub answers it is.
 func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
+	watched := n.beats.watched.Load()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	snap, err := n.beats.exchange(ctx, c, hb, n.app.watching())
 	cancel()
+	if !watched && n.beats.watched.Load() {
+		n.app.load.sooner.give() // somebody looks at the network's computers from now on
+	}
 
 	n.mu.Lock()
 	wasOK, wasErr, wasSnap := n.hubOK, n.hubErr, n.snap

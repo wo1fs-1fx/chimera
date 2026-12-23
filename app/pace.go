@@ -6,8 +6,24 @@ package main
 // computer or another one in the network, brings everything back to the pace it always had.
 
 import (
+	"sync"
 	"time"
 )
+
+// nudge is a word to a loop that waits for one. One that isn't taken yet is enough: more don't add up.
+// Its zero value is ready.
+type nudge struct {
+	once sync.Once
+	c    chan struct{}
+}
+
+// C is where the loop waits.
+func (n *nudge) C() chan struct{} {
+	n.once.Do(func() { n.c = make(chan struct{}, 1) })
+	return n.c
+}
+
+func (n *nudge) give() { signal1(n.C()) }
 
 const (
 	// hubGone is how long the hub hasn't answered when this computer asks for it less often.
@@ -36,8 +52,9 @@ func (a *App) watching() bool {
 }
 
 // looked is called as a window or a phone opens the page: the network's computers are asked for at
-// once, so what it shows of them is of this moment.
+// once, and this one's load is read, so what it shows of them is of this moment.
 func (a *App) looked() {
+	a.load.sooner.give()
 	if a.node != nil {
 		signal1(a.node.beatNow)
 	}

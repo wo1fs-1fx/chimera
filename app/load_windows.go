@@ -31,3 +31,24 @@ func memInUse() int {
 	}
 	return int(s.load)
 }
+
+// procs is every running program's parent and name as they are now, for one look (Toolhelp's list).
+func procs() func(pid int) (ppid int, name string, ok bool) {
+	type one struct {
+		ppid int
+		name string
+	}
+	all := map[int]one{}
+	if h, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0); err == nil {
+		defer syscall.CloseHandle(h)
+		var e syscall.ProcessEntry32
+		e.Size = uint32(unsafe.Sizeof(e))
+		for err = syscall.Process32First(h, &e); err == nil; err = syscall.Process32Next(h, &e) {
+			all[int(e.ProcessID)] = one{int(e.ParentProcessID), syscall.UTF16ToString(e.ExeFile[:])}
+		}
+	}
+	return func(pid int) (int, string, bool) {
+		p, ok := all[pid]
+		return p.ppid, p.name, ok
+	}
+}
