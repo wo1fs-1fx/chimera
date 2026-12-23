@@ -23,6 +23,11 @@ package main
 // kept its memory for its idle minutes, so the next one picked failed on InferSSD's device lock, or,
 // being llama.cpp's, loaded beside it until the Mac swapped. A model in Ollama that's picked next does so
 // too (roomForOllama, Dec 23 2026): Ollama loads it whatever else is up.
+//
+// One that's still starting counts as at work, with the memory it's about to take, and one that began in
+// the same moment is looked at once more before the next begins (startWith): each of Chimera's own big
+// models may take half of the memory. Another computer's step for one of those goes back when there's no
+// room for it beside what's used here (makeWay).
 
 import (
 	"context"
@@ -114,7 +119,7 @@ func (m *EngineManager) stopLeft(id string) {
 }
 
 // inItsWay are the engines up here that engine id, picked for a chat of this computer's own, can't start
-// beside: those that are idle, to be stopped, and those at work, to be waited for. A graphics card of its
+// beside: those that are idle, to be stopped, and those at work or starting, to be waited for. A graphics card of its
 // own holds one engine; InferSSD's share a device lock; else it's a matter of memory. None while id is up
 // already, nor for what was started outside Chimera, which isn't Chimera's to stop.
 func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
