@@ -8288,11 +8288,17 @@ function fillStyleControls(el, id) {
 }
 
 async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+  const round = styles.round, key = `${round}/${id}`, was = styles.grades[key], g = { ...(was || {}), ...change };
+  styles.grades[key] = g; // at once: a star pressed straight from the note's box goes with the note
   try {
     const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
+    if (styles.grades[key] !== g) return; // changed again since: that one's answer counts
     if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+    if (styles.grades[key] !== g) return;
+    if (was) styles.grades[key] = was; else delete styles.grades[key];
+  }
   for (const el of document.querySelectorAll(`[data-style="${CSS.escape(id)}"]`)) fillStyleControls(el, id);
   drawStyleStatus();
 }
@@ -8405,6 +8411,8 @@ function styleKey(e) {
 }
 function closeStyleDlg() {
   if (!styleDlg) return;
+  const at = document.activeElement;
+  if (at && styleDlg.box.contains(at)) at.blur(); // a note being typed is saved: WebKit says nothing of a change in a box that's taken away
   styleDlg.box.remove();
   styleDlg = null;
   document.removeEventListener("keydown", styleKey, true);
