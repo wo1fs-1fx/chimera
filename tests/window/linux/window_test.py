@@ -215,7 +215,7 @@ def the_page_shows_in_a_window_of_its_own(s):
         keep = os.path.join(s.data, "window", "web")
         if s.gtk == "3":
             context = s.view._values["web-context"]
-            assert context.sandbox is True and context.spell == ["en_US"]
+            assert context.sandbox is True and context.spell == ["en_US"] and context.keeps == s.W().CacheModel.DOCUMENT_BROWSER
             assert context.store._values == {"base-data-directory": keep, "base-cache-directory": os.path.join(s.data, "window", "cache")}
         else:
             assert s.view._values["network-session"].keep == keep
@@ -297,6 +297,21 @@ def the_window_remembers_its_size_and_zoom(s):
         assert s.view._values["zoom-level"] == 1
         s.main.win.close()
     s.open(second())
+    # On a smaller screen it isn't bigger than that, and it's as it was again on the big one.
+    s.gi.screens[:] = [(800, 600), (640, 480)]
+
+    def small():
+        yield s.there
+        assert s.main.win.size == (800, 600)
+        s.main.win.close()
+    s.open(small())
+    s.gi.screens[:] = [(1920, 1080)]
+
+    def big():
+        yield s.there
+        assert s.main.win.size == (900, 700)
+        s.main.win.close()
+    s.open(big())
     # Nonsense in the file is no reason not to open.
     for words in ("{", "[]", '{"width": "wide", "height": 1e9, "zoom": true, "careful": 9, "careful_with": 3}'):
         with open(os.path.join(s.data, "window", "window.json"), "w") as f:
@@ -320,6 +335,10 @@ def other_links_go_to_the_browser(s):
         assert v.opens("https://example.com/a") is None and v.opens("mailto:alex@example.com") is None
         yield lambda: len(out) == 2
         assert out == ["https://example.com/a", "mailto:alex@example.com"]
+        # The page's own menu: Open Link in New Window.
+        assert v.opens("https://example.com/menu", False, menu=True) is None and v.opens("file:///etc/passwd", False, menu=True) is None
+        yield lambda: len(out) == 3
+        assert out.pop() == "https://example.com/menu" and len(s.app.windows) == 1
         # What isn't a click, and what isn't the web's.
         for uri, click in (("https://example.com/b", False), ("file:///etc/passwd", True), ("javascript:alert(1)", True), ("smb://x/y", True), ("--help", True)):
             assert v.opens(uri, click) is None
@@ -540,11 +559,17 @@ def downloads_go_to_the_downloads_folder(s):
         assert s.main.note_words.words == "Saved report.pdf" and s.main.note_show.seen()
         assert s.view.loaded == s.chimera.page, "the page stays"
         s.gi.downloads(s.view, "report.pdf", b"again")
-        yield lambda: s.main.note_words.words == "Saved report 2.pdf"
+        s.gi.downloads(s.view, "report.pdf", b"and again, while that one is on its way")
+        assert sorted(s.app.downloads.values()) == [os.path.join(s.downloads, n) for n in ("report 2.pdf", "report 3.pdf")]
+        yield lambda: s.main.note_words.words == "Saved report 3.pdf"
+        with open(os.path.join(s.downloads, "report 2.pdf")) as f:
+            assert f.read() == "again"
+        s.gi.downloads(s.view, "report.pdf", b"4")
+        yield lambda: s.main.note_words.words == "Saved report 4.pdf"
         s.main.note_show.emit("clicked")
         assert not s.main.note_box.seen()
         yield lambda: s.gi.bus_calls
-        assert s.gi.bus_calls[0][3] == "ShowItems" and s.gi.bus_calls[0][4].value == (["file://" + os.path.join(s.downloads, "report 2.pdf").replace(" ", "%20")], "")
+        assert s.gi.bus_calls[0][3] == "ShowItems" and s.gi.bus_calls[0][4].value == (["file://" + os.path.join(s.downloads, "report 4.pdf").replace(" ", "%20")], "")
         # Something no window can show is saved, too.
         s.view.go(s.chimera.page + "odd.thing")
         yield lambda: s.main.note_words.words == "Saved odd.thing"
@@ -620,6 +645,63 @@ def a_folder_is_picked_with_the_desktops_dialog(s):
         s.gi.dialogs[0].choose(os.path.join(s.folder, "empty"))
         yield lambda: r.cancelled
         assert s.main.note_words.words == "That folder has no files in it."
+        s.main.win.close()
+    s.open(steps())
+
+
+@test
+def dropped_files_and_folders_reach_the_page(s):
+    """The page's process is in a sandbox that shows it no files: the window looks into a folder for it."""
+    top = os.path.join(s.folder, "a site")
+    os.makedirs(os.path.join(top, "img"))
+    one = os.path.join(s.folder, "one.txt")
+    for path in (os.path.join(top, "index.html"), os.path.join(top, "img", "a.png"), one):
+        open(path, "w").close()
+
+    def drag(paths):
+        """Something comes over the page, from the desktop's file manager."""
+        if s.gtk == "3":
+            data = s.gi.space("Gtk").SelectionData()
+            data._calls["get_uris"]  # (it's there)
+            data.get_uris = lambda: ["file://" + p.replace(" ", "%20") for p in paths or []]
+            s.view.emit("drag-data-received", None, 5, 5, data, 0, 0)
+        else:
+            c = s.gi.of_class("DropControllerMotion")[-1]
+            assert c in s.view.controllers
+            c.drop = s.gi.space("Gdk").Drop()
+            c.drop.paths = paths
+            c.emit("enter", 5.0, 5.0)
+
+    def told():
+        return [json.loads("[%s]" % w[len("chimeraDragged("):-1]) for w in s.view.ran if w.startswith("chimeraDragged(")]
+
+    def steps():
+        yield s.there
+        if s.gtk == "3":  # with GTK 4 there's always a sandbox
+            assert ("return;" in s.main.scripts.scripts[0].words) and "if (!true) return;" in s.main.scripts.scripts[0].words
+        drag([one])
+        yield lambda: told() == [[s.app.mark, []]]  # files alone: the page takes them as they are
+        drag([top + "/", one])
+        yield lambda: len(told()) == 2
+        assert told()[1] == [s.app.mark, ["a site", "one.txt"]]
+        drag(None)  # some text, meanwhile
+        s.main.scripts.hears(s.app.mark + "dropped")
+        yield lambda: any("folder-attach" in w for w in s.view.ran)
+        s.main.scripts.hears(s.app.mark + "folder")  # the click it makes
+        r = s.view.picks()
+        yield lambda: r.files is not None
+        assert r.files == [os.path.join(top, "index.html"), os.path.join(top, "img", "a.png"), one] and not s.gi.dialogs
+        places = next(w for w in s.view.ran if w.startswith("chimeraFolderPlaces("))
+        assert json.loads("[%s]" % places[len("chimeraFolderPlaces("):-1])[1] == ["a site/index.html", "a site/img/a.png", "one.txt"]
+        # The next folder is picked as ever, and a word that comes late or from another page does nothing.
+        s.main.scripts.hears(s.app.mark + "dropped")
+        s.main.scripts.hears("dropped")
+        s.main.scripts.hears(s.app.mark + "folder")
+        assert s.view.picks().taken and len(s.gi.dialogs) == 1
+        s.gi.dialogs[0].choose(None)
+        drag([os.path.join(s.folder, "gone"), ""])
+        yield lambda: len(told()) == 3
+        assert told()[2] == [s.app.mark, []]
         s.main.win.close()
     s.open(steps())
 

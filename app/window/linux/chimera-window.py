@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 import warnings
 
 NAME = "chimera"  # what the desktop knows it by: chimera.desktop, and the window's app id or class
@@ -74,10 +75,11 @@ PAGE_SCRIPT = """(() => {
   HTMLMediaElement.prototype.canPlayType = function (type) { return /hvc1|hev1/i.test(type) ? "" : can.call(this, type); };
   // WebKitGTK's file dialog picks files, never a folder: the window is told when a folder is meant, and
   // hands over the files in it, whose places in the folder are put on them here.
+  const tell = (word) => window.webkit.messageHandlers.chimera.postMessage(mark + word);
   let places = null, kept = null;
   addEventListener("click", (e) => {
     const t = e.target;
-    if (t instanceof HTMLInputElement && t.type === "file" && t.hasAttribute("webkitdirectory")) window.webkit.messageHandlers.chimera.postMessage(mark + "folder");
+    if (t instanceof HTMLInputElement && t.type === "file" && t.hasAttribute("webkitdirectory")) tell("folder");
   }, true);
   addEventListener("change", (e) => {
     const t = e.target;
@@ -87,6 +89,21 @@ PAGE_SCRIPT = """(() => {
     places = null;
   }, true);
   Object.defineProperty(window, "chimeraFolderPlaces", { value: (key, list) => { if (key === mark) places = list; } });
+  if (!__BOXED__) return;
+  // This page's process is in a sandbox that shows it nothing of the person's files. One that's dropped here is
+  // handed over as it is: looking behind it (webkitGetAsEntry) would only fail. A folder it can't open at all: the
+  // window, which knows what's being dragged (chimeraDragged), hands over the files in it, as for a picked one.
+  DataTransferItem.prototype.webkitGetAsEntry = () => null;
+  let dragged = [];
+  Object.defineProperty(window, "chimeraDragged", { value: (key, names) => { if (key === mark) dragged = names; } });
+  addEventListener("drop", (e) => {
+    const d = e.dataTransfer, names = d ? [...d.files].map((f) => f.name) : [];
+    if (!dragged.length || names.join("/") !== dragged.join("/")) return;
+    dragged = [];
+    kept = d;
+    for (const what of ["files", "items"]) Object.defineProperty(d, what, { value: [] });
+    tell("dropped");
+  }, true);
 })();"""
 
 STYLE = """
@@ -251,9 +268,9 @@ def brief(words, most=1500, lines=24):
     return short if short == words else short.rstrip() + " …"
 
 
-def free_name(name, folder):
-    """Where a download goes: a name that isn't taken there ("report.pdf", then "report 2.pdf"), and that
-    can't lead anywhere else."""
+def free_name(name, folder, taken=()):
+    """Where a download goes: a name that isn't taken there ("report.pdf", then "report 2.pdf"), nor by one
+    that's on its way, and that can't lead anywhere else."""
     name = "".join("-" if c == "/" else c for c in name if c >= " " and c != "\x7f").strip(". ") or "download"
     stem, ext = os.path.splitext(name)
     if len(ext.encode("utf-8", "replace")) > 40:
@@ -262,7 +279,7 @@ def free_name(name, folder):
         stem = stem[:-1]
     path = os.path.join(folder, stem + ext)
     n = 2
-    while os.path.lexists(path):
+    while os.path.lexists(path) or path in taken:
         path = os.path.join(folder, "%s %d%s" % (stem, n, ext))
         n += 1
     return path
@@ -319,6 +336,17 @@ class Kit:
 
     def display(self):
         return self.Gdk.Display.get_default()
+
+    def fit(self, size):
+        """A window's size, no bigger than the biggest screen here: the one it was last on may be gone."""
+        d = self.display()
+        if self.four:
+            screens = d.get_monitors()
+            screens = [screens.get_item(i) for i in range(screens.get_n_items())]
+        else:
+            screens = [d.get_monitor(i) for i in range(d.get_n_monitors())]
+        most = max((s.get_geometry() for s in screens if s is not None), key=lambda g: g.width * g.height, default=None)
+        return size if most is None else (min(size[0], most.width), min(size[1], most.height))
 
     def dress(self):
         """Dark, as Chimera is, with its colours around the page."""
@@ -503,11 +531,36 @@ class Kit:
         self.native = d
         d.show()
 
+    def on_dragged(self, view, hear):
+        """hear(paths) gets the files and folders that are dragged over a page, before they're dropped on it."""
+        if self.four:
+            def entered(c, x, y):
+                drop = c.get_drop()
+                if drop is not None:
+                    drop.read_value_async(self.Gdk.FileList, self.GLib.PRIORITY_DEFAULT, None, read)
+
+            def read(drop, result, *rest):
+                try:
+                    hear([f.get_path() or "" for f in drop.read_value_finish(result).get_files()])
+                except self.GLib.Error:
+                    pass  # something else is dragged
+
+            c = self.Gtk.DropControllerMotion()
+            c.connect("enter", entered)
+            view.add_controller(c)
+        else:
+            def received(view, context, x, y, data, *rest):
+                places = [urllib.parse.urlsplit(u) for u in data.get_uris() or []]
+                if places:
+                    hear([urllib.parse.unquote(p.path) if p.scheme == "file" else "" for p in places])
+            view.connect("drag-data-received", received)
+
     # WebKitGTK.
 
     def start_web(self, data, boxed, level, inspect, version, on_download):
         """What every page here shares: storage in the data folder, a sandbox, the settings."""
         WebKit = self.WebKit
+        self.boxed = self.four or boxed and level < NO_CARD
         keep, cache = os.path.join(data, "window", "web"), os.path.join(data, "window", "cache")
         self.session = None
         if self.four:
@@ -517,8 +570,11 @@ class Kit:
         else:
             store = WebKit.WebsiteDataManager(base_data_directory=keep, base_cache_directory=cache)
             self.context = WebKit.WebContext.new_with_website_data_manager(store)
-            self.context.set_sandbox_enabled(boxed and level < NO_CARD)
+            self.context.set_sandbox_enabled(self.boxed)
             self.context.connect("download-started", on_download)
+        # What's kept beside what Chimera serves: the libraries that games and pages load from the web, not a browser's
+        # gigabyte.
+        self.context.set_cache_model(WebKit.CacheModel.DOCUMENT_BROWSER)
         spell = [n for n in self.GLib.get_language_names() if len(n) == 5 and n[2] == "_"]
         if spell:
             self.context.set_spell_checking_languages(spell)
@@ -585,7 +641,7 @@ class PageWindow:
 
         self.win = Gtk.ApplicationWindow(application=app.application)
         kit.style(self.win, "chimera")
-        self.win.set_default_size(*self.size)
+        self.win.set_default_size(*kit.fit(self.size))
         self.bar = kit.bar(self.titled)
         kit.name(self.win, self.bar, "Chimera")
         self.win.set_titlebar(self.bar)
@@ -693,8 +749,13 @@ class PageWindow:
             self.app.outside(link)
 
     def create(self, view, action):
-        """The page opens a window. (One for somewhere else was sent to the browser by decide.)"""
-        return self.app.open_beside(view)
+        """The page opens a window; one for somewhere else is the browser's. (Most of those went there from decide:
+        "Open Link in New Window" in WebKitGTK's own menu comes straight here.)"""
+        uri = action.get_request().get_uri() or ""
+        if self.may_show(uri):
+            return self.app.open_beside(view)
+        self.app.outside(uri)
+        return None
 
     def permit(self, view, request):
         """What a page may ask for: to hold the mouse in a game, and nothing else."""
@@ -1020,12 +1081,16 @@ class MainWindow(PageWindow):
         self.drawn = False
         self.tries = 0
         self.address = ""
-        self.folder_at = -10
+        self.folder_at = -10  # when the page last asked for a folder
+        self.dragged = []  # what's dragged over the page, when a folder is among it
+        self.handed = ([], 0)  # files that were dropped, for the page to ask for, and since when
         kept = app.kept
         self.size = (int(kept.number("width", 380, 16000, 1340)), int(kept.number("height", 420, 16000, 900)))
         scripts = kit.WebKit.UserContentManager()
         super().__init__(app, kit.web_view(scripts), scripts)
         kit.on_word(scripts, self.word)
+        if kit.boxed:
+            kit.on_dragged(self.view, self.dragging)
         self.view.set_zoom_level(kept.number("zoom", 0.5, 3, 1))
         if kept.all.get("maximized") is True:
             self.win.maximize()
@@ -1072,7 +1137,8 @@ class MainWindow(PageWindow):
     def dress_page(self):
         """What Chimera's page finds in this window (PAGE_SCRIPT), from its next load on."""
         words = PAGE_SCRIPT
-        for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version)):
+        for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version),
+                            ("__BOXED__", self.kit.boxed)):
             words = words.replace(name, json.dumps(value))
         self.scripts.remove_all_scripts()
         self.scripts.add_script(self.kit.own_script(words))
@@ -1150,29 +1216,54 @@ class MainWindow(PageWindow):
     def word(self, words):
         if words == self.app.mark + "folder":
             self.folder_at = time.monotonic()
+        elif words == self.app.mark + "dropped" and self.dragged:
+            dropped, self.dragged = self.dragged, []
+            in_background(lambda: self.kit.GLib.idle_add(self.hand_over, [f for path in dropped for f in (
+                files_in(path) if os.path.isdir(path) else [(path, os.path.basename(path))])]))
 
     def pick_files(self, view, request):
-        if time.monotonic() - self.folder_at > 3:
+        now = time.monotonic()
+        if now - self.folder_at > 3:
             return False
         self.folder_at = -10
+        (dropped, at), self.handed = self.handed, ([], 0)
+        if dropped and now - at < 3:
+            self.give(request, dropped)
+            return True
 
         def picked(folder):
             if folder:
-                in_background(lambda: self.kit.GLib.idle_add(take, files_in(folder)))
+                in_background(lambda: self.kit.GLib.idle_add(self.give, request, files_in(folder)))
             else:
                 request.cancel()
 
-        def take(files):
-            if not files:
-                request.cancel()
-                self.say("That folder has no files in it.")
-                return False
-            places = "chimeraFolderPlaces(%s, %s)" % (json.dumps(self.app.mark), json.dumps([place for _, place in files]))
-            self.run(places, lambda words: request.select_files([path for path, _ in files]))
-            return False
-
         self.kit.folder(self.win, "Choose a folder", picked)
         return True
+
+    def give(self, request, files):
+        """Gives the page the files it asked for, each with its place in their folder."""
+        if files:
+            places = "chimeraFolderPlaces(%s, %s)" % (json.dumps(self.app.mark), json.dumps([place for _, place in files]))
+            self.run(places, lambda words: request.select_files([path for path, _ in files]))
+        else:
+            request.cancel()
+            self.say("That folder has no files in it.")
+        return False
+
+    def dragging(self, paths):
+        """Something is dragged over the page. With a folder in it, the page is told the names: it can't open one."""
+        self.dragged = paths if all(paths) and any(os.path.isdir(p) for p in paths) else []
+        names = [os.path.basename(p.rstrip("/")) for p in self.dragged]
+        self.run("chimeraDragged(%s, %s)" % (json.dumps(self.app.mark), json.dumps(names)))
+
+    def hand_over(self, files):
+        """What was dropped with a folder in it goes to the page as a picked folder does: through its own button."""
+        self.handed = (files, time.monotonic())
+        if files:
+            self.run("document.getElementById('folder-attach').click()")
+        else:
+            self.say("That folder has no files in it.")
+        return False
 
     # The window.
 
@@ -1511,7 +1602,7 @@ class App:
             os.makedirs(folder, exist_ok=True)
         except OSError:
             pass  # it fails, and says why
-        path = free_name(name or "", folder)
+        path = free_name(name or "", folder, self.downloads.values())
         self.downloads[download] = path
         self.kit.download_to(download, path)
         return True

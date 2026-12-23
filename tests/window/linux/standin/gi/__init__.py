@@ -385,6 +385,7 @@ class Bus:
 # ---------- GTK ----------
 
 displays = [True]  # empty it for a computer with nobody at it
+screens = [(1920, 1080)]
 state = {"fullscreen": set()}
 
 
@@ -400,6 +401,33 @@ class DisplayDoes:
 
     def do_get_app_launch_context(self):
         return space("Gdk").AppLaunchContext()
+
+    def do_get_n_monitors(self):
+        return len(screens)
+
+    def do_get_monitor(self, i):
+        m = space("Gdk").Monitor()
+        m.size = screens[i]
+        return m
+
+    def do_get_monitors(self):
+        return Screens()
+
+
+class Screens:
+    def get_n_items(self):
+        return len(screens)
+
+    def get_item(self, i):
+        return DisplayDoes.do_get_monitor(None, i)
+
+
+class MonitorDoes:
+    def do_get_geometry(self):
+        class Rectangle:
+            x = y = 0
+            width, height = self.size
+        return Rectangle
 
 
 class ScreenDoes:
@@ -745,6 +773,34 @@ class ChooserDoes:
         self.emit("response", R.ACCEPT if path else R.CANCEL)
 
 
+class DropsDoes:
+    """What's dragged over a widget: a test sets `drop`, and emits "enter"."""
+    drop = None
+
+    def do_get_drop(self):
+        return self.drop
+
+
+class DropDoes:
+    paths = None  # not files: nothing to read as a list of them
+
+    def do_read_value_async(self, kind, priority, cancellable, done, *data):
+        assert kind is space("Gdk").FileList and priority == 0
+        idle_add(lambda: done(self, self.paths, *data) and False)
+
+    def do_read_value_finish(self, paths):
+        if paths is None:
+            raise Error("No compatible formats to transfer")
+        files = space("Gdk").FileList()
+        files.paths = paths
+        return files
+
+
+class FileListDoes:
+    def do_get_files(self):
+        return [File(p) for p in self.paths]
+
+
 class File:
     def __init__(self, path):
         self.path = path
@@ -849,11 +905,12 @@ class WebViewDoes(WidgetDoes):
         if code != 302:
             self.ended = self.loads
 
-    def opens(self, uri, gesture=True):
-        """The page opens a window: a link with target=_blank, or window.open."""
+    def opens(self, uri, gesture=True, menu=False):
+        """The page opens a window: a link with target=_blank, or window.open; or the person does, with "Open Link in
+        New Window" in the page's own menu, which asks nobody first."""
         W = space(web())
         d = Decision.of(W.NavigationPolicyDecision, uri, True, gesture)
-        if self.emit("decide-policy", d, W.PolicyDecisionType.NEW_WINDOW_ACTION) is True and d.did != "use":
+        if not menu and self.emit("decide-policy", d, W.PolicyDecisionType.NEW_WINDOW_ACTION) is True and d.did != "use":
             return None
         view = self.emit("create", d.do_get_navigation_action())
         if view is not None:
@@ -1148,6 +1205,9 @@ class ContextDoes:
     def do_set_sandbox_enabled(self, on):
         self.sandbox = on
 
+    def do_set_cache_model(self, model):
+        self.keeps = model
+
     def do_set_spell_checking_languages(self, languages):
         self.spell = languages
 
@@ -1203,10 +1263,10 @@ class SettingsBoth(SettingsDoes, SettingsWebDoes):
 
 BEHAVES = {
     "Application": ApplicationDoes, "ActionMap": ActionMapDoes, "SimpleAction": SimpleActionDoes, "Menu": MenuDoes,
-    "Display": DisplayDoes, "Screen": ScreenDoes, "RGBA": ColorDoes, "Settings": SettingsBoth, "CssProvider": CssDoes, "StyleContext": StyleDoes,
+    "Display": DisplayDoes, "Monitor": MonitorDoes, "Screen": ScreenDoes, "RGBA": ColorDoes, "Settings": SettingsBoth, "CssProvider": CssDoes, "StyleContext": StyleDoes,
     "Widget": WidgetDoes, "Box": BoxDoes, "Label": LabelDoes, "Button": ButtonDoes, "Image": ButtonDoes, "MenuButton": WidgetDoes,
     "HeaderBar": HeaderDoes, "Entry": EntryDoes, "SearchEntry": EntryDoes, "Window": WindowDoes, "ApplicationWindow": WindowDoes,
-    "MessageDialog": DialogDoes, "FileChooserNative": ChooserDoes,
+    "MessageDialog": DialogDoes, "FileChooserNative": ChooserDoes, "DropControllerMotion": DropsDoes, "Drop": DropDoes, "FileList": FileListDoes,
     "WebView": WebViewDoes, "PolicyDecision": Decision, "NavigationPolicyDecision": Decision, "ResponsePolicyDecision": Decision,
     "NavigationAction": ActionDoes, "ScriptDialog": ScriptDialogDoes, "UserContentManager": ManagerDoes, "UserScript": ScriptDoes,
     "FindController": FindDoes, "FileChooserRequest": RequestDoes, "PermissionRequest": PermissionDoes, "ContextMenu": ContextMenuDoes,

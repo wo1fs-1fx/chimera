@@ -25,9 +25,9 @@ TAGS = ("void", "bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "
 
 GTK = """Application ApplicationWindow Window HeaderBar MenuButton Button Label Image Box Overlay Spinner SearchEntry
 Entry MessageDialog FileChooserNative CssProvider StyleContext Settings EventControllerKey Align Orientation
-MessageType ButtonsType ResponseType FileChooserAction IconSize PropagationPhase STYLE_PROVIDER_PRIORITY_APPLICATION"""
-GDK = """Display Screen Window RGBA AppLaunchContext ModifierType WindowState KEY_Return KEY_KP_Enter set_program_class"""
-WEB = """WebView WebContext WebsiteDataManager Settings UserContentManager UserScript UserContentInjectedFrames
+MessageType ButtonsType ResponseType FileChooserAction IconSize PropagationPhase DropControllerMotion SelectionData STYLE_PROVIDER_PRIORITY_APPLICATION"""
+GDK = """Display Screen Monitor Window Drop FileList RGBA AppLaunchContext ModifierType WindowState KEY_Return KEY_KP_Enter set_program_class"""
+WEB = """WebView WebContext CacheModel WebsiteDataManager Settings UserContentManager UserScript UserContentInjectedFrames
 UserScriptInjectionTime JavascriptResult PolicyDecisionType NavigationPolicyDecision ResponsePolicyDecision
 NavigationAction NavigationType URIRequest ScriptDialog ScriptDialogType FileChooserRequest PermissionRequest
 PointerLockPermissionRequest ContextMenu ContextMenuItem ContextMenuAction FindController FindOptions LoadEvent
@@ -38,8 +38,8 @@ WANTED = {
     "Pango-1.0": "EllipsizeMode",
     "JavaScriptCore-4.1": "Value",
     "Gio-2.0": """Application ActionMap SimpleAction Menu AppInfo DBusConnection bus_get_sync BusType DBusCallFlags
-ApplicationFlags File AsyncResult""",
-    "GLib-2.0": """set_prgname set_application_name get_language_names get_user_special_dir UserDirectory
+ApplicationFlags File ListModel AsyncResult""",
+    "GLib-2.0": """PRIORITY_DEFAULT set_prgname set_application_name get_language_names get_user_special_dir UserDirectory
 filename_to_uri""",
 }
 

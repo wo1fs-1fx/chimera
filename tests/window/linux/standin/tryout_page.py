@@ -12,13 +12,32 @@ spec = importlib.util.spec_from_file_location("on_ubuntu", os.path.join(os.path.
 tryout = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tryout)
 answers = []
+picks = []
 
 
 def run(view, script):
     for name, words in tryout.IN_PAGE.items():
         if script == words or name == "leave" and script.startswith(words.split("__THERE__")[0]):
             return PAGE[name](view, script)
+    if script == "document.getElementById('folder-attach').click()":
+        view._values["user-content-manager"].hears(mark(view) + "folder")
+        picks.append(view.picks())
     return None  # one of the window's own
+
+
+def mark(view):
+    return re.search(r'const mark = "(\w+:)"', view._values["user-content-manager"].scripts[0].words)[1]
+
+
+def picked(view, *rest):
+    """The files the page got, with the places the window put on them."""
+    places = json.loads("[%s]" % [s for s in view.ran if s.startswith("chimeraFolderPlaces(")][-1][len("chimeraFolderPlaces("):-1])[1]
+    out = []
+    for path, place in zip(picks[-1].files, places):
+        with open(path) as f:
+            words = f.read()
+        out.append([place, len(words), words])
+    return json.dumps(out, separators=(",", ":"))
 
 
 def width(view, *rest):
@@ -27,7 +46,7 @@ def width(view, *rest):
 
 def ask(view, *rest):
     """The page's confirm, confirm and prompt, each once the one before it is answered."""
-    mark = re.search(r'const mark = "(\w+:)"', view._values["user-content-manager"].scripts[0].words)[1]
+    before = mark(view)
     left = [("confirm", "Delete this chat? It's gone then.", ""), ("confirm", "Again?", ""), ("prompt", "A new name:", "Old name")]
     waiting = []
 
@@ -37,7 +56,7 @@ def ask(view, *rest):
             answers.append(d.text if d.kind == "prompt" else d.confirmed)
         if not waiting and left:
             kind, words, typed = left.pop(0)
-            waiting.append(view.asks(kind, mark + words, typed))
+            waiting.append(view.asks(kind, before + words, typed))
         return bool(waiting)
     gi.timeout_add(20, go)
     return "ok"
@@ -70,6 +89,7 @@ PAGE = {
     "chat": lambda *rest: "undefined undefined",
     "save": then(lambda view, script: gi.downloads(view, "a chat.md", b"from the page")),
     "file": then(lambda view, script: view.go(view.loaded + "file", clicked=True)),
+    "picked": picked,
     "outside": then(lambda view, script: view.opens("https://example.com/away")),
     "second": then(lambda view, script: view.opens(view.loaded + "second")),
     "leave": then(lambda view, script: view.go(re.search(r'"(http.*?)"', script)[1])),
