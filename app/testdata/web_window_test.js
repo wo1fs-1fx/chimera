@@ -1,5 +1,5 @@
-// Run by linux_window_test.go with Node. Settings' line about Chimera's own window on Linux (web/window.js), under
-// "Open in its own window" as index.html has it: what it says there, and where it stays as it is.
+// Run by linux_window_test.go with Node. What the page says about Chimera's own window on Linux (web/window.js): the
+// line under "Open in its own window" as index.html has it, and the one under a video that can't play there.
 "use strict";
 const fs = require("fs"), path = require("path");
 const web = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8");
@@ -14,11 +14,12 @@ const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:",
 
 // The page with one line in it; answers are what Chimera says, one for each time it's asked.
 function settings(answers, { chimeraApp, remote } = {}) {
-  const line = { innerHTML: plain }, asked = [];
+  const line = { innerHTML: plain }, asked = [], heard = {};
   let watch = null;
   const document = {
     querySelector: (q) => (q === '[data-setting="app_window"]' ? { closest: () => ({ nextElementSibling: line }) } : null),
     documentElement: { classList: { contains: (c) => c === "remote" && !!remote } },
+    addEventListener: (type, f, capture) => { check(capture === true, `${type} is heard on its way down`); heard[type] = f; },
   };
   const api = async (method, where) => {
     asked.push(`${method} ${where}`);
@@ -27,8 +28,22 @@ function settings(answers, { chimeraApp, remote } = {}) {
     return a;
   };
   class IntersectionObserver { constructor(f) { watch = f; } observe(el) { check(el === line, "it watches the line"); } }
-  new Function("window", "document", "api", "setHTML", "IntersectionObserver", escLine + "\n" + web("window.js"))({ chimeraApp }, document, api, (el, html) => { el.innerHTML = html; }, IntersectionObserver);
-  return { line, asked, see: async (isIntersecting = true) => { if (watch) await watch([{ isIntersecting }]); } };
+  new Function("window", "document", "api", "setHTML", "IntersectionObserver", "HTMLVideoElement", escLine + "\n" + web("window.js"))({ chimeraApp }, document, api, (el, html) => { el.innerHTML = html; }, IntersectionObserver, Video);
+  return { line, asked, heard, see: async (isIntersecting = true) => { if (watch) await watch([{ isIntersecting }]); } };
+}
+
+// A video in a reply, in its figure as app.js draws it.
+class Video {
+  constructor(name, { reads = false, width = 0, figure = true } = {}) {
+    this.videoWidth = width;
+    this.said = [];
+    this.canPlayType = (t) => (reads && /avc1/.test(t) ? "probably" : "");
+    const box = {
+      textContent: `${name} · 2.4 MB Download`, querySelector: (q) => (q === ".needs" && this.said.length ? {} : null),
+      insertAdjacentHTML: (where, html) => { check(where === "beforeend", where); this.said.push(html); },
+    };
+    this.closest = (q) => (figure && q === "figure.video" ? box : null);
+  }
 }
 
 (async () => {
@@ -55,6 +70,19 @@ function settings(answers, { chimeraApp, remote } = {}) {
     await s.see();
     check(s.line.innerHTML === plain && !s.asked.length, `${JSON.stringify(where)}: ${s.line.innerHTML}`);
   }
+
+  // A video that can't play in the window on Linux.
+  const linux = settings([], { chimeraApp: { kind: "linux" } }).heard, says = (v, type = "error") => { linux[type]({ type, target: v }); return v.said.length; };
+  let v = new Video("clip.mp4");
+  check(says(v) === 1 && v.said[0].includes(">sudo apt install gstreamer1.0-libav<"), `it says what's missing: ${v.said}`);
+  check(says(v) === 1 && says(v, "loadedmetadata") === 1, "once");
+  check(says(new Video("clip.mp4"), "loadedmetadata") === 1, "one that has only sound");
+  check(says(new Video("clip.mp4", { width: 640 }), "loadedmetadata") === 0, "not one that plays");
+  check(says(new Video("clip.mp4", { reads: true })) === 0, "not one that fails for another reason");
+  check(says(new Video("clip.webm")) === 0, "nor one of another kind");
+  check(says(new Video("clip.mp4", { figure: false })) === 0, "nor the page's own clips");
+  linux.error({ type: "error", target: { closest: () => { throw new Error("a picture isn't looked at"); } } });
+  for (const chimeraApp of [undefined, { kind: "mac" }]) check(!Object.keys(settings([], { chimeraApp }).heard).length, "a browser, and the Mac, play them");
   console.log(`${checks - fails}/${checks} checks passed`);
   process.exit(fails ? 1 : 0);
 })();

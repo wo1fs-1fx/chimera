@@ -454,6 +454,31 @@ class Kit:
         else:
             widget.connect("key-press-event", lambda w, e: press(e.keyval, bool(e.state & SHIFT)))
 
+    def on_wheel(self, view, turned):
+        """turned(notches) hears the wheel over a page while Ctrl is held, and the page doesn't: below 0 is up."""
+        CTRL = self.Gdk.ModifierType.CONTROL_MASK
+        if self.four:
+            def scrolled(c, across, down):
+                if c.get_current_event_state() & CTRL:
+                    turned(down if c.get_unit() == self.Gdk.ScrollUnit.WHEEL else down / 30)  # a touchpad says points
+                    return True
+                return False
+
+            c = self.Gtk.EventControllerScroll.new(self.Gtk.EventControllerScrollFlags.VERTICAL)
+            c.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
+            c.connect("scroll", scrolled)
+            view.add_controller(c)
+        else:
+            way = self.Gdk.ScrollDirection
+
+            def scrolled(view, e):
+                if e.state & CTRL:
+                    turned(e.delta_y if e.direction == way.SMOOTH else {way.UP: -1, way.DOWN: 1}.get(e.direction, 0))
+                    return True
+                return False
+
+            view.connect("scroll-event", scrolled)
+
     # A window's state.
 
     def on_close(self, win, asked):
@@ -646,6 +671,7 @@ class PageWindow:
         self.asking = False
         self.printing = None
         self.away = None
+        self.notches = 0
         kit, Gtk = self.kit, self.kit.Gtk
 
         self.win = Gtk.ApplicationWindow(application=app.application)
@@ -681,6 +707,7 @@ class PageWindow:
             a.connect("activate", lambda a, p, do=do: do())
             self.win.add_action(a)
         kit.on_close(self.win, self.close)
+        kit.on_wheel(view, self.wheel)
 
         view.connect("decide-policy", self.decide)
         view.connect("create", self.create)
@@ -908,6 +935,13 @@ class PageWindow:
         self.view.set_zoom_level(level)
         return level
 
+    def wheel(self, notches):
+        """Ctrl and the wheel: a step for each notch, or for as many small moves as make one."""
+        self.notches += notches
+        if abs(self.notches) >= 1:
+            self.zoom(-1 if self.notches > 0 else 1)
+            self.notches = 0
+
     def build_find(self):
         """A line under the title bar that finds words in the page."""
         kit, Gtk = self.kit, self.kit.Gtk
@@ -1051,7 +1085,7 @@ MENU = (
     (("New Chat", "win.new-chat"), ("Settings", "win.view-6")),
     (("Find…", "win.find"), ("Print…", "win.print")),
     (("Zoom In", "win.zoom-in"), ("Zoom Out", "win.zoom-out"), ("Actual Size", "win.zoom-none")),
-    (("Reload", "win.reload"), ("Full Screen", "win.full")),
+    (("Reload", "win.reload"), ("Full Screen", "win.full"), ("Open in the Browser", "win.browser")),  # (for a page a driver leaves blank)
     (("Chimera Guide", "win.guide"), ("Show Chimera's Log", "win.log")),
 )
 
@@ -1121,7 +1155,7 @@ class MainWindow(PageWindow):
             return lambda: self.run("if (typeof setView === 'function') setView('%s')" % view)
         new = "if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }"
         return super().actions() + (("new-chat", lambda: self.run(new)), ("guide", lambda: self.app.outside(GUIDE)),
-                                    ("log", self.app.show_log)) + tuple(("view-%d" % (i + 1), go(v)) for i, v in enumerate(VIEWS))
+                                    ("log", self.app.show_log), ("browser", self.app.in_browser)) + tuple(("view-%d" % (i + 1), go(v)) for i, v in enumerate(VIEWS))
 
     def sized(self, width, height):
         if width >= self.least[0] and height >= self.least[1]:
@@ -1390,7 +1424,10 @@ class App:
             os.getpid(), kit.whole, "4" if kit.four else "3", "" if self.boxed else ", no sandbox",
             ", careful %d" % self.level if self.level else ""))
         self.tell({"type": "starting", "careful": self.level})
-        kit.dress()
+        try:
+            kit.dress()
+        except (kit.GLib.Error, TypeError) as e:  # a GTK that won't have them: the window is there without
+            self.log.note("the window's colours: %s" % e)
         inspect = os.environ.get("CHIMERA_WINDOW_INSPECT", "") not in ("", "0")
         kit.start_web(self.data, self.boxed, self.level, inspect, self.version, self.download_started)
         self.application = kit.Gtk.Application(application_id=None, flags=kit.Gio.ApplicationFlags.NON_UNIQUE)
@@ -1486,7 +1523,7 @@ class App:
 
         def answered(which, typed):
             if which == 0:
-                self.outside("http://%s:%d/" % (HOST, self.port))
+                self.in_browser()
                 self.end("the page keeps stopping")
             elif self.main is not None:
                 self.main.reload_now()
@@ -1570,6 +1607,9 @@ class App:
                 self.xdg_open(uri)
 
         Gio.AppInfo.launch_default_for_uri_async(uri, self.kit.display().get_app_launch_context(), None, done)
+
+    def in_browser(self):
+        self.outside("http://%s:%d/" % (HOST, self.port))
 
     def xdg_open(self, what):
         quiet = subprocess.DEVNULL
@@ -1665,20 +1705,27 @@ def take_place(port, data, tries=12):
     return None, False
 
 
+def keep_short(log, most=1 << 20, every=60):
+    """Empties a log that has grown too big, now and then: a graphics driver may complain about every picture it
+    draws, and a window may stay open for weeks."""
+    while True:
+        try:
+            if os.fstat(log).st_size > most:
+                os.ftruncate(log, 0)
+        except OSError:
+            return
+        time.sleep(every)
+
+
 def quiet_output(folder):
     """Hands back a way to talk to the program that started this one, and keeps standard output and error away
     from it: the web's processes inherit those, and outlive that program. What GTK and WebKit complain about goes
     to errors.log."""
     out = os.dup(1)
-    path = os.path.join(folder, "errors.log")
-    try:
-        if os.path.getsize(path) > 1 << 20:
-            os.remove(path)
-    except OSError:
-        pass
     nothing = os.open(os.devnull, os.O_RDWR)
     try:
-        errors = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        errors = os.open(os.path.join(folder, "errors.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        in_background(keep_short, errors)
     except OSError:
         errors = nothing
     os.dup2(nothing, 0)

@@ -34,13 +34,16 @@ PACE = float(os.environ.get("CHIMERA_TRY_PACE") or 1)
 BY_HAND = """What only a person can see:
 
  1. Click Chimera's icon among the apps. Its own window opens, with Chimera's icon in the dock.
+    (The very first time it may be a plain icon: close the window and open it once more.)
  2. Put another window over it and click the icon again: the same window comes forward.
  3. The title bar is as dark as the page, with a menu at its end. Text is sharp, scrolling smooth.
+    (Should the page stay blank: that menu, Open in the Browser. Please send what this script wrote.)
  4. With an engine picked in a chat: + Files, A folder..., pick one. Its files are attached with their places in it.
     Drop another folder on the message box, then two files, and paste a screenshot: they're all attached.
  5. Play a game a model wrote, in full screen: the mouse stays in it, there's sound, Esc leaves it.
  6. Download something from a reply. The title bar says "Saved ..."; Show in Files shows it in its folder.
- 7. Ctrl+P prints, Ctrl+F finds, Ctrl and + makes everything bigger, F11 fills the screen.
+    Copy a reply, and paste it into another program.
+ 7. Ctrl+P prints, Ctrl+F finds, Ctrl and + (or the wheel) makes everything bigger, F11 fills the screen.
  8. Close the window. Chimera goes on (systemctl --user status chimera); the icon brings it back as it was.
  9. Let the computer sleep and wake it: the window still draws.
 10. Settings, Quit Chimera: the window closes with it.
