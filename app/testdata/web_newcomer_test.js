@@ -28,7 +28,7 @@ const chat = { files: [{ path: "a.csv" }] };
 const env = {
   S, $, esc, styles, skills, chat, helperPick: () => "", releasedMonth: () => "", releasedDay: () => "", downloadButton: () => "", gb: String, plural: (n, w) => `${n} ${w}s`, swatchHTML: () => "",
   setHTML: (el, h) => { el.html = h; }, setProp: (el, k, v) => { el[k] = v; }, toolsFilesNeed: () => "", drawStyleStatus: () => {}, styleRound: () => styles.rounds.find((r) => r.id === styles.round),
-  styleFrame: () => "", fitStyleFrames: () => {}, fillStyleControls: () => {}, chi: () => "",
+  styleFrame: () => "", fitStyleFrames: () => {}, fillStyleControls: () => {}, chi: () => "", styleDlg: null, drawCompareCount: () => {},
   noBrowser: () => (S.device.info.os === "Linux" ? " <a>where to get one</a>" : ""), // asset-tools.js's, tested in web_asset_tools_test.js
 };
 const names = ["renderPicks", "renderStyles", "skillStatus", "renderSkills", "attachHint"];
