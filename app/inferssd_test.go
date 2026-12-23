@@ -125,6 +125,7 @@ func TestFakeInferSSD(t *testing.T) {
 		}
 		_ = os.WriteFile(machine, []byte("{}"), 0o644)
 		note("profiles.txt", "done")
+		runtime.KeepAlive(held)
 		os.Exit(0)
 	}
 	// serve
@@ -1062,6 +1063,7 @@ func TestFakeLeftover(t *testing.T) {
 	}
 	fmt.Print("x")
 	time.Sleep(2 * time.Minute)
+	runtime.KeepAlive(f) // Go closes a file nobody uses any more, and the lock would go with it
 	os.Exit(0)
 }
 
