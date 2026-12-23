@@ -353,8 +353,10 @@ func (s *SessionStore) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
 	err := os.Remove(s.path(id))
+	if err == nil || errors.Is(err, os.ErrNotExist) { // a chat that has to stay keeps its pictures
+		_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
+	}
 	if err == nil {
 		s.wroteLocked(id+".json", false)
 	}
