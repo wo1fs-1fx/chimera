@@ -814,6 +814,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 func toolStatus(name string, args json.RawMessage, vision string) string {
 	a, _ := readArgs(name, args)
 	p := strings.TrimSpace(a.Path)
+	if filepath.IsAbs(p) {
+		p = tellPath(p) // as the question about it says it
+	}
 	switch name {
 	case "list_files":
 		if n := strings.TrimSpace(a.Name); n != "" {
