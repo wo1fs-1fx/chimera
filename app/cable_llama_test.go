@@ -731,6 +731,7 @@ func TestAnOlderLlamaCppOfChimerasGoesOnceTheNewerIsThere(t *testing.T) {
 	}
 	put(filepath.Join(in, "b12000"))
 	put(filepath.Join(in, "my-build"))
+	put(filepath.Join(in, ".next")) // unpacked by a Chimera that ended in the middle
 	a := start()
 	if there() != "b12000 my-build" || ownRelease(data, a.cable.programs().Server) != "b12000" {
 		t.Fatalf("with no newer one: %q, used: %+v", there(), a.cable.programs())

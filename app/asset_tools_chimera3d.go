@@ -220,10 +220,10 @@ func c3dChanged(dir string) bool {
 	was, _, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
 	return treeSum(dir, func(rel string, d os.DirEntry) bool {
 		switch rel {
-		case ".venv", ".chimera-code", "chimera3d.json", ".DS_Store":
+		case ".venv", ".chimera-code", "chimera3d.json":
 			return true
 		}
-		return d.Name() == "__pycache__"
+		return d.Name() == "__pycache__" || d.Name() == ".DS_Store" // (the Finder leaves one in every folder it has shown)
 	}) != was
 }
 

@@ -60,6 +60,9 @@ func TestStandInBrowser(t *testing.T) {
 	if os.WriteFile(filepath.Join(profile, "DevToolsActivePort"), fmt.Appendf(nil, "%d\n/browser\n", port), 0o644) != nil {
 		os.Exit(5)
 	}
+	if os.Getenv("STANDIN_BROWSER") == "ends" { // once it's up
+		os.Exit(3)
+	}
 	go func() { _ = http.Serve(ln, mux) }()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -102,6 +105,9 @@ func standInDevTools(w http.ResponseWriter, r *http.Request) {
 		}
 		result := `{}`
 		if m.Method == "Runtime.evaluate" {
+			if os.Getenv("STANDIN_BROWSER") == "ends in a page" {
+				os.Exit(3)
+			}
 			result = `{"result": {"type": "number", "value": 42}}`
 			if os.Getenv("STANDIN_BROWSER") == "blank" {
 				result = `{"result": {"type": "undefined"}}`
@@ -430,6 +436,13 @@ func TestABrowsersInstallThatDoesntGoThrough(t *testing.T) {
 	if v = r.waitFor(t, "chrome", "failed"); v.Note != "it's downloaded, but it didn't work here: a page didn't work in it" {
 		t.Errorf("one whose pages don't work: %+v", v)
 	}
+	for _, when := range []string{"ends", "ends in a page"} { // its connection breaks off, which isn't the internet's
+		t.Setenv("STANDIN_BROWSER", when)
+		must(t, r.app.assetTools.Install("chrome"))
+		if v = r.waitFor(t, "chrome", "failed"); !strings.HasPrefix(v.Note, "it's downloaded, but it didn't work here: Chrome stopped as it ") {
+			t.Errorf("one that %s: %+v", when, v)
+		}
+	}
 	t.Setenv("STANDIN_BROWSER", "")
 	r.installed(t, "chrome")
 	if r.host.gets.Load() != gets {
@@ -479,6 +492,31 @@ func TestAnOlderBrowserOfChimerasIsBroughtUpToDate(t *testing.T) {
 	dropOldChromes()
 	if got := dirNames(t, r.dir); !slices.Equal(got, []string{ownChromeVersion, "notes"}) {
 		t.Errorf("once it has ended: %v", got)
+	}
+}
+
+// What an install that didn't end leaves is gone on from, until the person has a browser of their own: its row is gone
+// then, so it goes.
+func TestAnUnfinishedBrowserMakesRoomForTheirOwn(t *testing.T) {
+	r := newChromeInstall(t)
+	must(t, os.MkdirAll(filepath.Join(r.dir, ".next", "half"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(r.dir, "notes"), 0o755))
+	must(t, os.WriteFile(ownChromeZip()+".incomplete", []byte("half"), 0o644))
+	all := func() (names []string) {
+		entries, _ := os.ReadDir(r.dir)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	dropOldChromes()
+	if got := all(); len(got) != 3 {
+		t.Errorf("with no browser here: %v", got)
+	}
+	personsBrowser(t)
+	dropOldChromes()
+	if got := all(); !slices.Equal(got, []string{"notes"}) {
+		t.Errorf("with one of their own: %v", got)
 	}
 }
 

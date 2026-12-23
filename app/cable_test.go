@@ -821,11 +821,15 @@ func TestLlamaCppsProgramsComeOverTheCable(t *testing.T) {
 	ca.b.cable.forgetPrograms()
 	ca.meet(t)
 	a.cable.DismissJob(j.ID)
+	was := a.cable.version()
 	if j, err = a.cable.GetPrograms("b"); err != nil {
 		t.Fatal(err)
 	}
 	if done = waitCableJob(t, a, j.ID); done.State != "done" {
 		t.Fatalf("the layer server: %+v", done)
+	}
+	if a.cable.version() == was {
+		t.Error("a pair set up before doesn't hear of it")
 	}
 	got := filepath.Join(a.dataDir, "llama.cpp", "ggml-rpc-server")
 	b, _ := os.ReadFile(got)

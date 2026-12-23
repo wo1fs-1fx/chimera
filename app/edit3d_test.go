@@ -65,9 +65,10 @@ func riggedGLB(bones, anims int) []byte {
 // standInStudio is a stand-in for Chimera3D Studio's server: the ready line, /api/open with the token,
 // stopping when its standard input closes. What it's asked goes to log, a line of JSON each. With
 // STANDIN_RIG set it's a Studio that keeps skeletons: GET /api/state lists a rig on its mesh. While there's a file
-// named after the log with .dirty at its end, its crate.glb has changes that aren't saved.
+// named after the log with .dirty at its end, its crate.glb has changes that aren't saved; with .slow, it takes
+// three seconds to open a model.
 const standInStudio = `
-import json, os, sys, threading, http.server
+import json, os, sys, threading, time, http.server
 token = os.environ["C3D_STUDIO_TOKEN"]
 log = open(os.environ["STANDIN_LOG"], "a")
 def say(x):
@@ -93,6 +94,8 @@ class H(http.server.BaseHTTPRequestHandler):
         out = {"ok": False}
         if self.path == "/api/open":
             say({"open": body.get("path")})
+            if os.path.isfile(os.environ["STANDIN_LOG"] + ".slow"):
+                time.sleep(3)
             out = {"ok": os.path.isfile(body.get("path") or ""), "message": "opened"}
         b = json.dumps(out).encode()
         self.send_response(200)

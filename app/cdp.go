@@ -366,6 +366,8 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 	}
 }
 
+var errChromeStopped = errors.New("Chrome stopped as it opened a page")
+
 // pageSocket is the DevTools address of Chrome's first page.
 func (h *headless) pageSocket(ctx context.Context) (string, error) {
 	for {
@@ -387,6 +389,8 @@ func (h *headless) pageSocket(ctx context.Context) (string, error) {
 			}
 		}
 		select {
+		case <-h.exited:
+			return "", errChromeStopped
 		case <-ctx.Done():
 			return "", errors.New("Chrome's page didn't come up in time")
 		case <-time.After(100 * time.Millisecond):

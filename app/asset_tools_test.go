@@ -794,6 +794,35 @@ func TestChimeraFetchesItsOwnUV(t *testing.T) {
 	if _, err := at.uvPath(context.Background(), p, &assetJobRun{}); err != nil || h.gets.Load() != gets {
 		t.Errorf("a second time fetched it again (%v)", err)
 	}
+	// Wanted by an install and by a chat's script in the same moment, it's fetched once.
+	os.Remove(p.uv)
+	h.mu.Lock()
+	h.slow = make(chan struct{})
+	h.mu.Unlock()
+	gets = h.gets.Load()
+	both := make(chan error, 2)
+	fetch := func() {
+		_, err := at.uvPath(context.Background(), p, &assetJobRun{})
+		both <- err
+	}
+	go fetch()
+	part := filepath.Join(filepath.Dir(p.uv), "uv-aarch64-apple-darwin.tar.gz.incomplete")
+	for end := time.Now().Add(20 * time.Second); partSize(part, uvTarSize) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	go fetch()
+	time.Sleep(300 * time.Millisecond)
+	called, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := at.uvPath(called, p, &assetJobRun{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("one that was stopped waited for it: %v", err)
+	}
+	h.mu.Lock()
+	close(h.slow)
+	h.slow = nil
+	h.mu.Unlock()
+	if one, two := <-both, <-both; one != nil || two != nil || h.gets.Load() != gets+2 { // its first half, then the rest
+		t.Errorf("both at once: %v, %v, asked %d times", one, two, h.gets.Load()-gets)
+	}
 	// one that doesn't match its published hash isn't used
 	os.Remove(p.uv)
 	uvTarSHA256 = sha256Hex([]byte("another"))

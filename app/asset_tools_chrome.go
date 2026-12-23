@@ -200,7 +200,10 @@ func (t *AssetTools) installOwnChrome(ctx context.Context, r *assetJobRun) error
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("it's downloaded, but it didn't work here: %w", err) // the download stays, for Try again
+		if why := "it's downloaded, but it didn't work here: " + err.Error(); !driveFull(err) {
+			return errors.New(why) // (a connection it lost is to the browser itself: fetchWords would blame the internet)
+		}
+		return err // the download stays, for Try again
 	}
 	place := filepath.Join(dir, ownChromeVersion)
 	if err := os.RemoveAll(place); err != nil {
@@ -227,13 +230,21 @@ func ownChromeStarts(ctx context.Context, exe string) error {
 		return err
 	}
 	defer h.stop()
+	broke := func(err error) error {
+		select {
+		case <-h.exited:
+			return errChromeStopped
+		case <-time.After(300 * time.Millisecond): // (its end is seen a moment after its connection's)
+			return err
+		}
+	}
 	ws, err := h.pageSocket(ctx)
 	if err != nil {
 		return err
 	}
 	cc, err := cdpDial(ctx, ws)
 	if err != nil {
-		return err
+		return broke(err)
 	}
 	defer cc.close()
 	go func() {
@@ -242,7 +253,7 @@ func ownChromeStarts(ctx context.Context, exe string) error {
 	}()
 	res, err := cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "6 * 7", "returnByValue": true})
 	if err != nil {
-		return err
+		return broke(err)
 	}
 	var v struct {
 		Result struct {
@@ -270,11 +281,21 @@ func (a *App) browserCame() {
 // Not while one of them runs: a little after the next start, then.
 func dropOldChromes() {
 	dir := ownChromeDir()
+	entries, _ := os.ReadDir(dir)
 	_, used := ownChrome()
 	if used == "" {
+		if chromePath() == "" {
+			return // what came of it is gone on from
+		}
+		for _, e := range entries { // the person has a browser of their own by now, and nothing offers to go on with this one
+			if n := e.Name(); n == ".next" || strings.HasPrefix(n, "chrome-") {
+				if err := os.RemoveAll(filepath.Join(dir, n)); err == nil {
+					log.Printf("Removed what an unfinished install of the browser for checking pages left (%s)", n)
+				}
+			}
+		}
 		return
 	}
-	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		v := e.Name()
 		if z, ok := strings.CutPrefix(v, "chrome-"); ok {

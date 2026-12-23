@@ -587,6 +587,7 @@ func llamaStarts(ctx context.Context, dir string) error {
 // dropOldLlamas removes the releases that the one in place takes the place of, unless a pair may be running with one now:
 // at the next start of Chimera, then.
 func (c *CableManager) dropOldLlamas() {
+	_ = os.RemoveAll(filepath.Join(c.app.dataDir, "llama.cpp", ".next")) // unpacked by a Chimera that ended in the middle
 	if _, release := ownLlama(c.app.dataDir); release != llamaRelease {
 		return
 	}

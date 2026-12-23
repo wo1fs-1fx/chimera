@@ -1136,7 +1136,7 @@ func (c *CableManager) GetPrograms(peerID string) (*CableJob, error) {
 				}
 			}
 		}
-		c.forgetPrograms()
+		c.programsChanged() // a pair set up before starts with them
 		c.finishJob(j, jctx, "llama.cpp's "+strings.Join(want, " and ")+" are here now, in Chimera's own folder.", "", err)
 	}()
 	return j, nil

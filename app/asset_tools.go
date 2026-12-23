@@ -436,8 +436,9 @@ type AssetTools struct {
 	run    string
 	cancel context.CancelFunc
 
-	freeShown  int64  // the room on the disk as the page was last told it (freeAsShown)
-	uvOverride string // tests: a stand-in uv
+	freeShown  int64      // the room on the disk as the page was last told it (freeAsShown)
+	uvOverride string     // tests: a stand-in uv
+	uvMu       sync.Mutex // held while uv is looked at or fetched: Python for scripts wants it beside the installs (script_python.go)
 }
 
 type assetJobRun struct {
@@ -766,7 +767,7 @@ func installWords(err error) string { return firstOf(fetchWords(err), err.Error(
 
 // siteName is a download's host as people know it.
 func siteName(host string) string {
-	for _, k := range [][2]string{{"huggingface.co", "Hugging Face"}, {"hf.co", "Hugging Face"}, {"github.com", "GitHub"}, {"githubusercontent.com", "GitHub"}} {
+	for _, k := range [][2]string{{"huggingface.co", "Hugging Face"}, {"hf.co", "Hugging Face"}, {"github.com", "GitHub"}, {"githubusercontent.com", "GitHub"}, {"googleapis.com", "Google"}} {
 		if host == k[0] || strings.HasSuffix(host, "."+k[0]) {
 			return k[1]
 		}
@@ -1060,6 +1061,14 @@ func (t *AssetTools) uvPath(ctx context.Context, p assetToolPaths, r *assetJobRu
 	if t.uvOverride != "" {
 		return t.uvOverride, nil
 	}
+	for !t.uvMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	defer t.uvMu.Unlock()
 	have := exec.CommandContext(ctx, p.uv, "--version")
 	hideWindow(have)
 	if out, err := have.Output(); err == nil && strings.Contains(string(out), " "+uvVersion) {
@@ -1083,6 +1092,9 @@ func (t *AssetTools) uvPath(ctx context.Context, p assetToolPaths, r *assetJobRu
 		return "", fmt.Errorf("uv couldn't be fetched: %w", err)
 	}
 	defer os.Remove(archive)
+	for _, n := range []string{"uv", "uvx"} { // an older one is taken away first: macOS ends a program that was written over in its place
+		_ = os.Remove(filepath.Join(dir, n))
+	}
 	if assetOnWindows() {
 		if err := unzipKeep(archive, dir, func(n string) bool { return n == "uv.exe" || n == "uvx.exe" }); err != nil {
 			return "", fmt.Errorf("uv couldn't be unpacked: %w", err)

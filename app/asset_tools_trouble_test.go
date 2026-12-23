@@ -160,7 +160,7 @@ func TestWhyAnInstallEndedInPlainWords(t *testing.T) {
 			t.Errorf("%v\n got %q\nwant %q", c.err, got, c.want)
 		}
 	}
-	for host, want := range map[string]string{"huggingface.co": "Hugging Face", "cdn-lfs-us-1.hf.co": "Hugging Face", "codeload.github.com": "GitHub", "objects.githubusercontent.com": "GitHub", "nothf.co": "nothf.co", "download.blender.org": "download.blender.org"} {
+	for host, want := range map[string]string{"huggingface.co": "Hugging Face", "cdn-lfs-us-1.hf.co": "Hugging Face", "codeload.github.com": "GitHub", "objects.githubusercontent.com": "GitHub", "storage.googleapis.com": "Google", "nothf.co": "nothf.co", "download.blender.org": "download.blender.org"} {
 		if got := siteName(host); got != want {
 			t.Errorf("%s is %q", host, got)
 		}

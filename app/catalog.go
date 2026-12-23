@@ -109,7 +109,7 @@ var catalog = []CatalogItem{
 	// Apr 28, 2026: NVIDIA's blog (it names it Nemotron 3 Nano Omni 30B-A3B). NVIDIA Open Model Agreement:
 	// its Hugging Face card. No audio: NVIDIA's model hears speech and sees video, but every tag on
 	// ollama.com/library/nemotron3 gives its input as "Text, Image" (Dec 15, 2026).
-	{Tag: "nemotron3:33b", Label: "Nemotron 3 Omni 33B", SizeGB: 21, ParamsB: 33, CtxK: 128, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"vision", "general"}, Released: "2026-04-28", License: "NVIDIA Open Model Agreement", Blurb: "NVIDIA's model for images and text. NVIDIA's own also hears speech and sees video, but Ollama's build takes text and pictures only."},
+	{Tag: "nemotron3:33b", Label: "Nemotron 3 Omni 33B", SizeGB: 27.6, ParamsB: 33, CtxK: 128, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"vision", "general"}, Released: "2026-04-28", License: "NVIDIA Open Model Agreement", Blurb: "NVIDIA's model for images and text. NVIDIA's own also hears speech and sees video, but Ollama's build takes text and pictures only."},
 	// Dec 4, 2026: Qwen's news (github.com/QwenLM/Qwen3.8-Flash-Next) and Unsloth's guide ("Released December 4,
 	// 2026 under Apache 2.0"); Apache 2.0 on its Hugging Face card too. The tag says it requires Ollama
 	// 0.40.21. No DiskOnlyGB: Ollama keeps Qwen 4's lookup table in memory (an 8-bit import into Ollama
@@ -120,7 +120,7 @@ var catalog = []CatalogItem{
 	{Tag: "nemotron-3.5-bolt:74b-a9b", Label: "Nemotron 3.5 Bolt 74B-A9B", SizeGB: 25, ParamsB: 74, ActiveB: 9, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "vision", "planner"}, NoMac: true, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "Fast 74B mixture of experts with vision in 25 GB — Nvidia/AMD only, no Metal build."},
 	{Tag: "gpt-oss:120b", Label: "gpt-oss 120B", SizeGB: 65, ParamsB: 117, ActiveB: 5.1, CtxK: 128, KVKB: 72, Caps: []string{"tools", "thinking"}, Roles: []string{"planner", "reasoning"}, Released: "2025-08-05", License: "Apache 2.0", Blurb: "The network's brain: plans long tasks and reviews work. Needs ~96 GB."},
 	// Oct 15, 2026: NVIDIA's blog (Nemotron 3.5 Super VL) and its Hugging Face card. OpenMDW License 1.1: the card.
-	{Tag: "nemotron-3.5-super:120b", Label: "Nemotron 3.5 Super 120B-A12B", SizeGB: 80, ParamsB: 120, ActiveB: 12, CtxK: 1024, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"planner", "reasoning", "vision"}, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "NVIDIA's 1M-context vision model for a 96 GB machine."},
+	{Tag: "nemotron-3.5-super:120b", Label: "Nemotron 3.5 Super 120B-A12B", SizeGB: 90.2, ParamsB: 120, ActiveB: 12, CtxK: 1024, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"planner", "reasoning", "vision"}, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "NVIDIA's 1M-context vision model for a 96 GB machine."},
 	// Feb 24, 2026: Qwen's news ("Qwen3.5-122B-A10B, Qwen3.5-35B-A3B, and Qwen3.5-27B are released"). Apache 2.0.
 	{Tag: "qwen3.5:122b", Label: "Qwen 3.5 122B", SizeGB: 81, ParamsB: 122, ActiveB: 10, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"planner"}, Released: "2026-02-24", License: "Apache 2.0", Blurb: "Largest option here, with vision. Needs 128 GB."},
 

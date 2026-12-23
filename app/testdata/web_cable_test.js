@@ -142,6 +142,7 @@ const needs = (programs, peer) => text(panel.cableLinksHTML(V(programs, peer)));
 ok(needs(both, { layers: false, llama: { gets: "b13642" } }).includes("It doesn't have llama.cpp's layer server: in Chimera on FX1, press Get llama.cpp in Models → Advanced → Cable pairs."), "FX1 without a layer server: " + needs(both, { layers: false, llama: { gets: "b13642" } }));
 ok(needs(both, { layers: false }).includes("It doesn't have llama.cpp's layer server: put this Chimera on FX1 too, then press Get llama.cpp in Cable pairs there."), "FX1 with an older Chimera: " + needs(both, { layers: false }));
 ok(needs({ ...both, servers: true }, { layers: false, llama: { gets: "b13642" } }).includes("Cable pairs gets it from FX2."), "one that FX2 can send goes on being offered");
+ok(needs({ ...both, servers: true }, { layers: false, server: true, llama: { gets: "b13642" } }).includes("press Get llama.cpp in Models"), "with a llama-server there, FX1's own page has no such button");
 html = panel.cableLinksHTML(V({}, { layers: true, server: true, llama: { gets: "b13642", server: "b13642", layers: "b13642" } }));
 ok(text(html).includes("This computer doesn't have llama.cpp's llama-server, so it can't run a pair: press Get llama.cpp below.") && button(html, "get-programs") === "" && button(html, "setup").includes("disabled"), "FX1's own can't be sent: " + html);
 for (const llama of [{ gets: "b13642", sends: true }, undefined]) {

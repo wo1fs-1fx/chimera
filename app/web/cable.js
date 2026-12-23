@@ -66,7 +66,7 @@ function cableLinksHTML(V) {
     checks.push(p.lends_memory ? `<li class="ok">${esc(p.name)} lends its memory over the cable.</li>`
       : `<li class="no">${esc(p.name)} doesn't lend its memory over the cable yet: in Chimera on ${esc(p.name)}, turn on <b>Lend this computer's memory over the cable</b> in Models → Advanced → Cable pairs.</li>`);
     if (p.layers) checks.push(`<li class="ok">It has llama.cpp's layer server.</li>`);
-    else if (V.programs.layers && V.programs.servers) checks.push(`<li class="no">It doesn't have llama.cpp's layer server: in Chimera on ${esc(p.name)}, Cable pairs gets it from ${esc(V.me)}.</li>`);
+    else if (V.programs.layers && V.programs.servers && !p.server) checks.push(`<li class="no">It doesn't have llama.cpp's layer server: in Chimera on ${esc(p.name)}, Cable pairs gets it from ${esc(V.me)}.</li>`);
     else checks.push(`<li class="no">It doesn't have llama.cpp's layer server: ${llama.gets ? `in Chimera on ${esc(p.name)}, press <b>Get llama.cpp</b> in Models → Advanced → Cable pairs` : `put this Chimera on ${esc(p.name)} too, then press <b>Get llama.cpp</b> in Cable pairs there`}.</li>`);
     if (!V.programs.server) {
       checks.push(p.server && (llama.sends || !llama.gets)

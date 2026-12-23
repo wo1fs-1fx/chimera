@@ -114,9 +114,10 @@ type Edit3D struct {
 	origins []string
 	logTail *studioLog
 
-	edits map[string]*edit3dEdit
-	swept sync.Once // before the first edit: what an earlier Chimera left in work/
-	idle  *time.Timer
+	edits   map[string]*edit3dEdit
+	opening int       // edits that are being opened, which the Studio may take a while for
+	swept   sync.Once // before the first edit: what an earlier Chimera left in work/
+	idle    *time.Timer
 	// studioArgs: tests start a stand-in Studio instead.
 	studioArgs func(home, py string) []string
 }
@@ -199,7 +200,7 @@ func tildePath(p string) string {
 func (e *Edit3D) View() Edit3DView {
 	home, _, why := e.find()
 	e.mu.Lock()
-	open := len(e.edits)
+	open := len(e.edits) + e.opening
 	e.mu.Unlock()
 	return Edit3DView{OK: why == "", Why: why, Where: tildePath(home), Open: open}
 }
@@ -1026,6 +1027,16 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	if ext == ".glb" {
 		ed.Bones, ed.Anims = glbRig(data)
 	}
+	e.startMu.Lock() // (not while Chimera3D is being brought up to date: c3dWhileClosed)
+	e.mu.Lock()
+	e.opening++
+	e.mu.Unlock()
+	e.startMu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.opening--
+		e.mu.Unlock()
+	}()
 	e.swept.Do(func() { _ = os.RemoveAll(filepath.Join(e.dir, "work")) }) // a Chimera that ended in the middle of an edit
 	if err := e.workCopy(ed, data); err != nil {
 		return edit3dReply{}, err
@@ -1329,7 +1340,7 @@ func (e *Edit3D) Close(id string) {
 		}
 		e.idle = time.AfterFunc(edit3dIdle, func() {
 			e.mu.Lock()
-			still := len(e.edits)
+			still := len(e.edits) + e.opening
 			e.mu.Unlock()
 			if still == 0 {
 				e.stop()

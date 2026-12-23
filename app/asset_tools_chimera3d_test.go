@@ -373,7 +373,9 @@ func TestAnOlderChimera3DIsBroughtUpToDate(t *testing.T) {
 		t.Error("the older one didn't stay as it was")
 	}
 
-	// One that starts, while a model is open.
+	// One that starts, while a model is open. The Finder has shown its folders meanwhile.
+	must(t, os.WriteFile(filepath.Join(dir, "chimera3d", ".DS_Store"), []byte("Finder"), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, ".DS_Store"), []byte("Finder"), 0o644))
 	r.serveC3D(t, map[string]string{"chimera3d/studio/__main__.py": standInStudio, "chimera3d/newer.py": ""})
 	folder := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(folder, "crate.glb"), testCard(t, "crate", 1), 0o644))
@@ -395,7 +397,27 @@ func TestAnOlderChimera3DIsBroughtUpToDate(t *testing.T) {
 	if fileExists(filepath.Join(dir, "chimera3d", "newer.py")) {
 		t.Error("it was changed under the model that's open")
 	}
+	// Another is opened as the first is closed, which takes its Studio a moment: that one is waited for as well.
+	slow := os.Getenv("STANDIN_LOG") + ".slow"
+	must(t, os.WriteFile(slow, nil, 0o644))
+	type opened struct {
+		edit3dReply
+		err error
+	}
+	next := make(chan opened, 1)
+	go func() {
+		o, err := r.app.edit3d.Open(t.Context(), edit3dOpenReq{Chat: sess.ID, Path: "crate.glb", Force: true}, windowOrigins("127.0.0.1:7470"))
+		next <- opened{o, err}
+	}()
+	for end := time.Now().Add(20 * time.Second); r.app.edit3d.View().Open < 2 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
 	r.app.edit3d.Close(open.ID)
+	second := <-next
+	if second.err != nil || fileExists(filepath.Join(dir, "chimera3d", "newer.py")) {
+		t.Fatalf("a model opened just then: %v", second.err)
+	}
+	must(t, os.Remove(slow))
+	r.app.edit3d.Close(second.ID)
 	if v := r.waitFor(t, "chimera3d", "ready", "failed"); v.State != "ready" || v.Needs != "" || v.Note != "" {
 		t.Errorf("brought up to date: %+v", v)
 	}
