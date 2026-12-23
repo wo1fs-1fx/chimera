@@ -563,6 +563,28 @@ func TestInstallingModelsWithTexturesOnAPC(t *testing.T) {
 	}
 }
 
+// A Mac with neither Homebrew nor the developer tools has no Python to run a Head's run.py on, until an install fetches
+// uv's: that one is found then. (/usr/bin/python3 without those tools only asks the person to install them.)
+func TestAMacWithNoPythonUsesTheOneAnInstallFetched(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := macPythons(false); slices.Contains(got, "/usr/bin/python3") || len(got) != 2 {
+		t.Errorf("before an install: %v", got)
+	}
+	all := filepath.Join(home, ".local", "share", "uv", "python")
+	real := filepath.Join(all, "cpython-3.12.15-macos-aarch64-none", "bin", "python3.12")
+	os.MkdirAll(filepath.Dir(real), 0o755)
+	os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755)
+	os.Symlink("python3.12", filepath.Join(filepath.Dir(real), "python3"))
+	os.Symlink(filepath.Join(all, "cpython-3.12.15-macos-aarch64-none"), filepath.Join(all, "cpython-3.12-macos-aarch64-none")) // as uv makes one
+	if got := macPythons(false); len(got) != 3 || got[2] != resolved(real) {
+		t.Errorf("after an install: %v, want %s once, last", got, resolved(real))
+	}
+	if got := macPythons(true); len(got) != 4 || got[2] != "/usr/bin/python3" {
+		t.Errorf("with the developer tools: %v", got)
+	}
+}
+
 // PyTorch's builds for a Mac want macOS 14: on an older one the rows say so rather than fail at the download.
 func TestTheComfyRowsWantMacOS14(t *testing.T) {
 	r := newInstallRig(t)

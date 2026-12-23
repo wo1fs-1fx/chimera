@@ -280,6 +280,23 @@ func theirComfyFile(p assetToolPaths, m comfyModel, asked bool) string {
 	return ""
 }
 
+// macPythons are the places a Mac's Python 3 may be, for the Heads' run.py: Homebrew's, python.org's, the developer
+// tools' (without them /usr/bin/python3 only asks the person to install them), and uv's own, which these installs fetch:
+// a Mac with none of the others has that one.
+func macPythons(devTools bool) []string {
+	out := []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3"}
+	if devTools {
+		out = append(out, "/usr/bin/python3")
+	}
+	found, _ := filepath.Glob(filepath.Join(homeDir(), ".local", "share", "uv", "python", "cpython-3.*-macos-aarch64-none", "bin", "python3"))
+	for _, f := range found {
+		if f = resolved(f); !slices.Contains(out, f) { // where it really is: one of them is a link to another
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // installComfy is the install of either row.
 func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPaths, r *assetJobRun) error {
 	c, fresh := t.app.comfy, false
