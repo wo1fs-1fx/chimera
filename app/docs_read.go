@@ -72,7 +72,7 @@ func docKind(path string) (kind, why string) {
 	case ext == ".docx":
 		return "word", ""
 	case ext == ".pdf":
-		if runtime.GOOS != "darwin" {
+		if !readsPDFs() {
 			return "", "PDFs are read on a Mac only"
 		}
 		return "pdf", ""

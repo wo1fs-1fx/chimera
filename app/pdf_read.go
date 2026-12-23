@@ -65,6 +65,14 @@ var (
 	errPDFNoReader = errors.New("this copy of Chimera was built without its PDF reader. The Chimera app from its download page has it; until then, open the PDF in Preview and copy its words from there")
 )
 
+// readsPDFs says whether Chimera can read PDFs here: macOS's own reader does it. (Tests have other computers.)
+var readsPDFs = func() bool { return runtime.GOOS == "darwin" }
+
+// noPDFHere says of a file that it's a PDF where none can be read: nobody is asked then whether it may be.
+func noPDFHere(p string) bool {
+	return !readsPDFs() && strings.EqualFold(filepath.Ext(strings.TrimSpace(p)), ".pdf")
+}
+
 // pdfNoPage is the error for a page a PDF doesn't have.
 type pdfNoPage struct{ pages int }
 
@@ -108,7 +116,7 @@ var pdfCompiler = func() string {
 // source's hash: with macOS 26's document reader where the SDK has it, else without it (an older
 // Mac's SDK doesn't know it).
 func pdfReaderFor(ctx context.Context, dataDir string) (string, error) {
-	if runtime.GOOS != "darwin" {
+	if !readsPDFs() {
 		return "", errPDFMacOnly
 	}
 	name := "pdfread-" + pdfReadVersion
@@ -524,7 +532,7 @@ func pdfCant(rel string, err error) string {
 // what it gives (Chimera's page lines included), read only as far as those go.
 func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want int) (string, string, bool) {
 	couldnt := "Couldn't read `" + rel + "`"
-	if runtime.GOOS != "darwin" {
+	if !readsPDFs() {
 		return pdfCant(rel, errPDFMacOnly), couldnt + ": PDFs are read on a Mac only", true
 	}
 	dataDir := ""
@@ -695,7 +703,7 @@ func pageRange(a, b int) []int {
 // pdfToolFacts is a PDF's facts where read_file can read it: its words come from read_file, which
 // the note and the listing say instead of that its words aren't read.
 func pdfToolFacts(x fileFacts) fileFacts {
-	if x.Format == "PDF" && runtime.GOOS == "darwin" {
+	if x.Format == "PDF" && readsPDFs() {
 		x.Detail, x.Warn = "A page can link to it or show it in an <iframe>; read_file gives its words, page by page", ""
 	}
 	return x
@@ -712,7 +720,7 @@ func (ts *toolSet) lookPDF(ctx context.Context, full, rel string, a toolArgs) (s
 		page = 1
 	}
 	couldnt := fmt.Sprintf("Couldn't look at page %d of `%s`", page, rel)
-	if runtime.GOOS != "darwin" {
+	if !readsPDFs() {
 		return fmt.Sprintf("`%s` is a PDF, and Chimera draws a PDF's pages on a Mac only, so look_at can't look at one here.", rel), couldnt, true
 	}
 	if ts.app == nil || ts.app.dataDir == "" {
@@ -752,7 +760,7 @@ func (ts *toolSet) lookPDF(ctx context.Context, full, rel string, a toolArgs) (s
 // pdfsNotSearched is what search_files says of the PDFs it passed over: read_file gives their
 // words. With before "", a sentence for its "no line has it" answer; else a line of Chimera's.
 func pdfsNotSearched(n int, before string) string {
-	if n == 0 || runtime.GOOS != "darwin" {
+	if n == 0 || !readsPDFs() {
 		return ""
 	}
 	were := fmt.Sprintf("%d PDFs weren't searched", n)

@@ -439,6 +439,7 @@ func convertWay(kind, ext string) func(*converting) (string, error) {
 		if chrome && (kind == filePage || drawsPDF()) && kind != fileSound {
 			return (*converting).pagePicture
 		}
+	case kind == filePDF && !readsPDFs(): // the rest is made from its words
 	case kind == filePDF || kind == fileSheet || kind == fileSlides || kind == filePage || kind == fileWords:
 		switch ext {
 		case ".txt", ".md", ".html", ".docx":
@@ -479,6 +480,8 @@ func cantBecome(kind, ext string) error {
 	switch to := convertKinds[ext]; {
 	case (to == fileSound || to == fileVideo) && (kind == fileSound || kind == fileVideo) && !(kind == fileSound && to == fileVideo):
 		why = " (that needs ffmpeg, which isn't installed)"
+	case kind == filePDF && !readsPDFs():
+		why = " (Chimera reads PDFs on a Mac only)"
 	case ext == ".pdf" && kind != filePicture:
 		why = " (" + noChromePDF + ")"
 	}
