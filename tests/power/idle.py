@@ -4,10 +4,11 @@ It brings up a made-up closed network on this computer: a host and some members,
 data folder, HOME and temporary folder, a stand-in Ollama that lists one model, and the repo's Heads
 with a probe that always says yes, so what goes over the network is as big as in a real one. Every
 member reaches the hub through a counter of bytes. Then it measures twice: with a window open on the
-host (its stream is read, as a page does), and with the window put away.
+host (its stream is read, as a page does), and with none; with --hidden also with one that nobody sees.
 
   python3 tests/power/idle.py <chimera binary> <empty or new work folder> [--members 4] [--seconds 60]
-          [--settle 45] [--port 21400] [--member-binary <an older build>] [--alone] [--changes] [--json <file>]
+          [--settle 45] [--port 21400] [--member-binary <an older build>] [--alone] [--hidden] [--changes]
+          [--json <file>]
 
 For each program: how much of one processor core it used (its own work, and that of the programs it
 started), how many programs it started a minute, how often it woke the processor a second, and the
@@ -160,7 +161,6 @@ def stop(label, p, wait=15):
     try:
         p.wait(wait)
     except subprocess.TimeoutExpired:
-        print("  %s didn't stop in %d s" % (label, wait), flush=True)
         os.killpg(p.pid, signal.SIGKILL)
         p.wait(5)
     return time.time() - t0
@@ -213,17 +213,32 @@ def differ(a, b, at=""):
 
 
 class Window(threading.Thread):
-    """A window open on a computer: its stream, read as a page reads it."""
+    """A window open on a computer: its stream, read as a page reads it (one that nobody sees asks for
+    less). A build that knows only one kind of window takes both for it."""
 
-    def __init__(self, port, changes=False):
+    def __init__(self, port, changes=False, hidden=False):
         super().__init__(daemon=True)
         self.bytes, self.events = 0, 0
         self.changes, self.last, self.counting = {} if changes else None, None, False
         self.c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
-        self.c.request("GET", "/api/stream")
+        self.c.request("GET", "/api/stream?" + ("rest=1" if hidden else "live=1"))
         self.r = self.c.getresponse()
 
+    def tell(self, kind, s):
+        """Counts what an event says changed: a whole state by what differs from the last one, a part of
+        it by the names it has."""
+        if kind == "state":
+            names, self.last = differ(self.last, s), s
+        elif kind == "part":
+            names = [k for k in s.get("set") or {}] + ["network." + k for k in s.get("network") or {}] + list(s.get("gone") or [])
+        else:
+            names = [kind]
+        if self.counting:
+            for k in set(names):
+                self.changes[k] = self.changes.get(k, 0) + 1
+
     def run(self):
+        kind = "state"
         try:
             while True:
                 line = self.r.fp.readline()
@@ -232,12 +247,9 @@ class Window(threading.Thread):
                 self.bytes += len(line)
                 if line.startswith(b"event:"):
                     self.events += 1
+                    kind = line[6:].strip().decode()
                 elif self.changes is not None and line.startswith(b"data:"):
-                    s = json.loads(line[5:])
-                    if self.counting:
-                        for k in set(differ(self.last, s)):
-                            self.changes[k] = self.changes.get(k, 0) + 1
-                    self.last = s
+                    self.tell(kind, json.loads(line[5:]))
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -293,6 +305,7 @@ def main():
     ap.add_argument("--port", type=int, default=21400)
     ap.add_argument("--real-member", action="store_true", help="the first member reads this Mac's own load too")
     ap.add_argument("--alone", action="store_true", help="one computer, in no network and not lending")
+    ap.add_argument("--hidden", action="store_true", help="measure too with a window that's open but that nobody sees")
     ap.add_argument("--changes", action="store_true", help="say which parts of the page's state changed")
     ap.add_argument("--json", default="")
     o = ap.parse_args()
@@ -315,7 +328,8 @@ def main():
             for d in (home, tmp, data):
                 os.makedirs(d)
             heads_into(os.path.join(data, "plugins"), only=None if i < 2 else ("zimage-mac", "hunyuan3d-mac", "rig-transfer"))
-            env = dict(os.environ, HOME=home, TMPDIR=tmp, CHIMERA_NO_AUTOPOOL="1", CHIMERA_NO_DAEMON="1", CHIMERA_CHROME="/nonexistent")
+            env = dict(os.environ, HOME=home, TMPDIR=tmp, CHIMERA_NO_AUTOPOOL="1", CHIMERA_NO_DAEMON="1", CHIMERA_NO_BUILTIN_OLLAMA="1",
+                       CHIMERA_CHROME="/nonexistent")
             env.pop("CHIMERA_SYSINFO", None)
             if i > 0 and not (o.real_member and i == 1):
                 info = os.path.join(work, "sysinfo-%d.json" % i)
@@ -361,19 +375,27 @@ def main():
         out["window"] = measure("A window open" if o.alone else "A window open on the host", chimeras, counters, window, o.seconds)
         window.close()
         time.sleep(15)
+        if o.hidden:
+            window = Window(ui(0), o.changes, hidden=True)
+            window.start()
+            time.sleep(5)
+            window.counting = True
+            out["hidden"] = measure("The window open, but nobody sees it", chimeras, counters, window, o.seconds)
+            window.close()
+            time.sleep(15)
         out["away"] = measure("No window anywhere", chimeras, counters, None, o.seconds)
         if o.json:
             json.dump(out, open(o.json, "w"), indent=1)
     finally:
         if window:
             window.close()
-        for label, p in sorted(procs, key=lambda lp: (lp[0].startswith("ollama"), lp[0] == "host")):
-            t = stop(label, p)
-            if not label.startswith("ollama"):
-                print("  %s stopped in %.1f s" % (label, t), flush=True)
+        took = [(label, stop(label, p)) for label, p in sorted(procs, key=lambda lp: (lp[0].startswith("ollama"), lp[0] == "host"))]
         for c in counters:
             c.ln.close()
         left = [l for l, p in procs if p.poll() is None]
+        for label, t in took:  # said once everything has stopped: whoever reads this may have gone (| head)
+            if not label.startswith("ollama"):
+                print("  %s stopped in %.1f s%s" % (label, t, " (killed: it hadn't after 15 s)" if t > 15 else ""), flush=True)
         print("left running: %s" % (left or "nothing"), flush=True)
 
 
