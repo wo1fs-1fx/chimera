@@ -57,7 +57,7 @@ func (a *App) watching() bool {
 // once, and this one's load is read, so what it shows of them is of this moment.
 func (a *App) looked() {
 	a.load.sooner.give()
-	a.tools.looked()
+	a.tools.pageOpened()
 	a.cable.Kick()
 	if a.node != nil {
 		signal1(a.node.beatNow)

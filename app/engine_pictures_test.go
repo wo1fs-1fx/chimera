@@ -224,9 +224,10 @@ func TestAPictureThatCantBeReadLeavesItsPlaceToTheNext(t *testing.T) {
 // message goes with the line in its pictures' place, and the room line and the reply's budget
 // count that line, not the pictures; a look's picture whose copy is gone the same.
 func TestARepliesRoomCountsPicturesAsTheyreSent(t *testing.T) {
+	onOlderSet(t, toolSetSite)
 	folder, _ := toolFolder(t)
 	os.WriteFile(filepath.Join(folder, "big.png"), pngOf(t, flat(1024, 1024, color.NRGBA{90, 160, 30, 255})), 0o644)
-	a, logPath, _, _, up := seeingApp(t, func(s *EngineSpec) { s.Context = 19968 }) // seventeen tools and the chat, and 8,192 for a reply
+	a, logPath, _, _, up := seeingApp(t, func(s *EngineSpec) { s.Context = 19968 }) // set 12's seventeen tools and the chat, and 8,192 for a reply
 	no := false
 	var six []chatAttachment
 	for i, n := range []string{"a", "b", "c", "d", "e", "f"} {
@@ -465,6 +466,7 @@ func TestAChatThatSeesKeepsItsSightWhenItStartsAgain(t *testing.T) {
 // A reply's notes are added to, not put in place of each other: what a /name left out, what its
 // pictures got, why the engine couldn't see them, and that its tool calls filled its room.
 func TestARepliesNotesAllStay(t *testing.T) {
+	onOlderSet(t, toolSetSite) // from set 13 on one call can't fill the room by itself
 	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 13120, 4096 })
 	a.skills.installBuiltins()
 	var eight []chatAttachment

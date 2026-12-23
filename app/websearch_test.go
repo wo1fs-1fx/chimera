@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -868,9 +869,9 @@ func TestAnEnginesOfflineChatStaysOffTheWeb(t *testing.T) {
 	w := newWebStandIns(t)
 	a, _ := engineApp(t, nil)
 	link := w.site.URL + "/article/mars-moons"
-	first := func(msg string, offline bool) ToolCall {
+	first := func(chat, msg string, offline bool) ToolCall {
 		t.Helper()
-		gen, err := a.gens.Start(chatReq{Message: msg, Model: "engine:fake", Thinking: "off", Offline: offline})
+		gen, err := a.gens.Start(chatReq{SessionID: chat, Message: msg, Model: "engine:fake", Thinking: "off", Offline: offline})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -882,17 +883,27 @@ func TestAnEnginesOfflineChatStaysOffTheWeb(t *testing.T) {
 		}
 		return r.Rounds[0].Calls[0]
 	}
+	// A chat with the web tools, sent Offline later: they say why.
+	hello, err := a.gens.Start(chatReq{Message: "hello", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, hello)
 	for msg, want := range map[string]string{"use web_search mars moons": "Didn't search the web: Offline", "use read_url " + link: "Didn't read a page: Offline"} {
-		if c := first(msg, true); !c.Error || c.Shown != want || !strings.Contains(c.Result, "set this chat to Offline") {
+		if c := first(hello.sessionID, msg, true); !c.Error || c.Shown != want || !strings.Contains(c.Result, "set this chat to Offline") {
 			t.Errorf("%q Offline: %+v", msg, c)
 		}
+	}
+	// One that starts Offline isn't given them.
+	if c := first("", "use web_search mars moons", true); !c.Error || !strings.Contains(c.Result, "There's no web_search in this chat: it couldn't work here when the chat began.") {
+		t.Errorf("a chat that began Offline: %+v", c)
 	}
 	if searched, read := w.asked(); len(searched)+len(read) != 0 {
 		t.Fatalf("an Offline chat reached the web: searched %q, read %q", searched, read)
 	}
 	// The same two in a chat that isn't Offline go out, so the stand-ins would have seen them.
-	first("use web_search mars moons", false)
-	first("use read_url "+link, false)
+	first("", "use web_search mars moons", false)
+	first("", "use read_url "+link, false)
 	if searched, read := w.asked(); len(searched) != 1 || len(read) != 1 {
 		t.Fatalf("not Offline: searched %q, read %q", searched, read)
 	}
@@ -921,10 +932,10 @@ func TestEnginesSearchTheWebThemselves(t *testing.T) {
 		t.Fatalf("the search: %s", shortLine(c.Result, 400))
 	}
 	req := lastRequest(t, logPath)
-	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
+	if names := toolNamesIn(req); !reflect.DeepEqual(names, s.Start.ToolNames) || !slices.Contains(names, "read_url") {
 		t.Fatalf("offered %v", names)
 	}
-	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentenceSite+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
+	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentenceDesk+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	_, c = ask(s.ID, "use read_url "+w.site.URL+"/article/mars-moons?a=1")

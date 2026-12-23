@@ -39,6 +39,9 @@ type Ask struct {
 	Always string    `json:"always,omitempty"` // and what one for every chat does
 	Ticks  []AskTick `json:"ticks,omitempty"`
 	Until  time.Time `json:"until"` // when no answer becomes a no
+	// Fresh: this chat has read the web, so a yes for every chat isn't enough here and isn't offered: only
+	// one given in this chat counts.
+	Fresh bool `json:"-"`
 }
 
 // AskTick is a box in a question: "Let it use the internet".
@@ -57,7 +60,7 @@ type AskAnswer struct {
 
 // Grant is something the person said yes to for longer than once.
 type Grant struct {
-	Kind  string    `json:"kind"`            // read or change (a folder and what's in it), or a tool's own kind: run, app, open
+	Kind  string    `json:"kind"`            // read or change (a folder and what's in it), names (only the names there), or a tool's own kind: run, app, open
 	What  string    `json:"what"`            // the folder's real path, or exactly what was allowed
 	Words string    `json:"words,omitempty"` // for the list in Settings: "Look in ~/Downloads"
 	At    time.Time `json:"at"`
@@ -69,6 +72,8 @@ func (g Grant) covers(need Grant) bool {
 	switch need.Kind {
 	case "read", "change":
 		return (g.Kind == need.Kind || g.Kind == "change") && inDir(g.What, need.What)
+	case "names":
+		return (g.Kind == "names" || g.Kind == "read" || g.Kind == "change") && inDir(g.What, need.What)
 	}
 	return g.Kind == need.Kind && g.What == need.What
 }
@@ -279,7 +284,12 @@ func (p *permits) allowed(need Grant) bool {
 	if p.app.grants != nil && slices.ContainsFunc(p.app.grants.List(), func(g Grant) bool { return g.covers(need) }) {
 		return true
 	}
-	if p.chat == "" || p.app.sessions == nil {
+	return p.allowedHere(need)
+}
+
+// allowedHere says whether need was said yes to in this chat.
+func (p *permits) allowedHere(need Grant) bool {
+	if p == nil || p.app == nil || p.chat == "" || p.app.sessions == nil {
 		return false
 	}
 	sess, err := p.app.sessions.Get(p.chat)
@@ -289,7 +299,7 @@ func (p *permits) allowed(need Grant) bool {
 // permit asks the person for need, unless a yes they gave before covers it, and keeps a yes that's for longer
 // than once. An empty need.Kind is asked every time. The error is what the model reads.
 func (p *permits) permit(ctx context.Context, need Grant, ask Ask) (AskAnswer, error) {
-	if need.Kind != "" && p.allowed(need) {
+	if need.Kind != "" && (p.allowedHere(need) || !ask.Fresh && p.allowed(need)) {
 		return AskAnswer{Yes: true, For: "chat"}, nil
 	}
 	if p == nil || p.gen == nil {
@@ -297,6 +307,9 @@ func (p *permits) permit(ctx context.Context, need Grant, ask Ask) (AskAnswer, e
 	}
 	if need.Kind == "" {
 		ask.Chat, ask.Always = "", ""
+	}
+	if ask.Fresh {
+		ask.Always = ""
 	}
 	ans, err := p.gen.askPerson(ctx, p.app, cleanAsk(ask))
 	if err != nil {

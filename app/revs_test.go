@@ -158,7 +158,7 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 
 	do("PATCH", "/api/sessions/"+sess.ID, `{"title":"Better game"}`)
 	check("a chat renamed", []string{revChats}, []string{sess.ID})
-	do("PATCH", "/api/sessions/"+sess.ID, `{"folder":`+jsonString(folder)+`}`)
+	do("PATCH", "/api/sessions/"+sess.ID, `{"folder":`+quotedJSON(folder)+`}`)
 	check("a chat given a folder", []string{revChats}, []string{sess.ID})
 	do("PUT", "/api/sessions/"+sess.ID+"/notes-file", `{"text":"Metres, please."}`)
 	check("the folder's notes", []string{revNotes}, nil)
@@ -198,7 +198,7 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(docs, "a.md"), []byte("# Notes\n\nA bucket holds 0.3 cubic metres.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	do("POST", "/api/docs", `{"name":"Manuals","sources":[`+jsonString(docs)+`]}`)
+	do("POST", "/api/docs", `{"name":"Manuals","sources":[`+quotedJSON(docs)+`]}`)
 	waitFor(t, "the documents to be read", func() bool {
 		_, job := a.docs.Collections()
 		return job != nil && !job.Ended.IsZero()
@@ -212,7 +212,7 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 	check("a code for a phone", []string{revPhones}, nil)
 }
 
-func jsonString(s string) string {
+func quotedJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }

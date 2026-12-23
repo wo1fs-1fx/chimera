@@ -43,6 +43,16 @@ func staysWhole(c ToolCall, earlier bool) bool {
 	return false
 }
 
+// didSomething says whether a call did something on the computer: called again to see what it said, it would do
+// it again (tool set 13; one of the person's apps, whose name no set has, counts too).
+func didSomething(name string) bool {
+	switch name {
+	case "run_command", "organize_files", "convert_file", "computer", "download_file":
+		return true
+	}
+	return !inToolSet(toolSetVersion, name)
+}
+
 // compactRound is a round as it goes to the model once room is short (see the top of the file);
 // earlier: it's an earlier reply's, not the one being written.
 func compactRound(r ToolRound, earlier bool) ToolRound {
@@ -53,6 +63,9 @@ func compactRound(r ToolRound, earlier bool) ToolRound {
 			again := "Call it again if you need it."
 			if c.Name == "job_results" { // it has been given its answers: they come again by name (jobResults)
 				again = "Call it again with names, the jobs' names, to have their answers again."
+			}
+			if didSomething(c.Name) {
+				again = "It was done then: don't do it again to see this."
 			}
 			own, back, has := strings.Cut(c.Result, jobsBackHead) // what readers found came with it, once
 			c.Result = fmt.Sprintf("[Chimera: taken out of the chat to make room: %s gave back about %s tokens here. %s]",
@@ -110,7 +123,7 @@ func shortStrings(v any) any {
 func callLabel(c ToolCall) string {
 	var args map[string]any
 	if json.Unmarshal(c.Args, &args) == nil {
-		for _, k := range []string{"path", "name", "query", "url", "task"} {
+		for _, k := range []string{"path", "name", "query", "url", "task", "command", "do"} {
 			if s, ok := args[k].(string); ok && s != "" {
 				if len(s) > 80 {
 					s = s[:77] + "..."

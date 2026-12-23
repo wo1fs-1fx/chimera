@@ -695,6 +695,7 @@ func TestAnEngineUsesItsToolsInRounds(t *testing.T) {
 // What the tools give back takes room: when the window fills before the model answers,
 // the reply stops, says why, and keeps its rounds.
 func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
+	onOlderSet(t, toolSetSite) // from set 13 on one call can't fill it: TestAResultTakesAQuarterOfTheRoom
 	folder, _ := toolFolder(t)
 	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 16384 })
 	gen, err := a.gens.Start(chatReq{Message: "use read_file src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
@@ -736,6 +737,7 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 // Souls game test (Dec 4 2026) full-precision Qwen4 filled its 32K window with its own rounds
 // and stopped before it answered.
 func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
+	onOlderSet(t, toolSetSite)
 	folder, _ := toolFolder(t)
 	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 20480 })
 	gen, err := a.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})

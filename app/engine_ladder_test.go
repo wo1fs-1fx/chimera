@@ -665,8 +665,8 @@ func TestASliderSetDownCompactsChatsSooner(t *testing.T) {
 // reading"): its statuses say "compacting", the engine writes the summary with its thinking off, a
 // "compacted" event carries the summary as soon as it's kept, and the reply says it was compacted.
 func TestCompactingShowsAsItsOwnPhase(t *testing.T) {
-	a, _ := engineApp(t, func(s *EngineSpec) { s.Context = 16384 })
-	big := strings.Repeat("All work and no play makes a long chat. ", 1500) // about 20,000 tokens
+	a, _ := engineApp(t, func(s *EngineSpec) { s.Context = 20480 })
+	big := strings.Repeat("All work and no play makes a long chat. ", 1800) // about 24,000 tokens
 	msgs := []ChatMessage{{Role: "user", Content: big}, {Role: "assistant", Content: "Noted."}, {Role: "user", Content: "hello"}}
 	var summary string
 	run := engineRun{Thinking: "off", Compact: func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error) {

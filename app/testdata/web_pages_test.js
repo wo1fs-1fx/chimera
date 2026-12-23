@@ -31,6 +31,9 @@ const m = reply([
 ]);
 same(pagesWritten(m), [{ path: "fox.html", wrote: true }, { path: "old/Page.HTM", wrote: true }, { path: "only-changed.html", wrote: false }], "the pages");
 same(pagesWritten({ role: "assistant" }), [], "a reply with no rounds");
+// One written past the chat's folder (tool set 13) isn't in it to be shown from.
+same(pagesWritten(reply([call("write_file", { path: "~/Desktop/away.html" }, { file: "/Users/alex/Desktop/away.html" }), call("write_file", { path: "C:/Users/alex/away.html" }, { file: "C:\\Users\\alex\\away.html" }), call("write_file", { path: "/in.html" }, { file: "in.html" })])),
+  [{ path: "in.html", wrote: true }], "only the pages in the chat's folder");
 same(pagesWritten(reply([{ name: "write_file", args: "{not json" }])), [], "arguments that don't read");
 
 // Shown under the reply, once it's done; the path escaped.

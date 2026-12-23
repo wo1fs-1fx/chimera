@@ -42,8 +42,8 @@ func (t *ToolScanner) rest() time.Duration {
 	return toolsAlone
 }
 
-// looked is called as the page is opened: what it shows of the tools is a minute old at most.
-func (t *ToolScanner) looked() {
+// pageOpened is called as the page is opened: what it shows of the tools is a minute old at most.
+func (t *ToolScanner) pageOpened() {
 	if t == nil {
 		return
 	}

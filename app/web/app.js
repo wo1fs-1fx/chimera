@@ -119,6 +119,7 @@ function setView(v) {
   if (S) renderView(); // what changed while another one showed
   if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); enterChat(); }
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
+  if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
   drivePoll(v === "models" && modelsTab === "advanced");
   if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   tendMarks(); // the logo's clips play only in the view they're in
@@ -1045,6 +1046,7 @@ function renderSettings() {
   renderLibrarySettings();
   renderMemorySettings();
   if (typeof renderPhoneSettings === "function") renderPhoneSettings(); // phone.js
+  if (typeof renderAllowedSettings === "function") renderAllowedSettings(); // allowed.js
   $$("[data-setting]").forEach((el) => {
     if (document.activeElement === el) return;
     const v = set[el.dataset.setting];
@@ -2691,7 +2693,7 @@ function bundledPage(block) {
 function pagesWritten(m) {
   const pages = new Map();
   for (const r of m.rounds || []) for (const c of r.calls || []) {
-    if (c.error || (c.name !== "write_file" && c.name !== "edit_file")) continue;
+    if (c.error || (c.name !== "write_file" && c.name !== "edit_file") || /^(\/|[A-Za-z]:)/.test(c.file || "")) continue; // one past the chat's folder isn't shown from it
     let a = c.args;
     if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = null; } }
     const p = String(c.file || (a && a.path) || "").trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "");
@@ -3707,7 +3709,8 @@ function roundHTML(r, sid) {
 
 // The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
 const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window", check_site: "window",
-  read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow" };
+  read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow",
+  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download" };
 function callIcon(c) {
   if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
   let a = c.args;
@@ -5123,6 +5126,7 @@ function railFiles() {
     for (const r of m.rounds || []) for (const c of r.calls || []) {
       const a = c.args || {};
       if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
+      if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
       for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
@@ -5132,14 +5136,20 @@ function railFiles() {
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
       if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
         // What it changed and tried: a file it wrote, a script it ran, a page it opened, with how it went.
-        const p = String(a.path || "").replace(/^\.\/+/, "");
+        const p = String(a.path || (a.code && c.file) || "").replace(/^\.\/+/, "");
         const into = c.name === "write_file" || c.name === "edit_file" ? wrote : tried;
         const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" ? "changed" : c.name === "run_script" ? "ran" : "checked";
         const said = String(c.shown || "").replace(/^[^`]*`[^`]*`:?\s*/, "").replace(/^\(|\)$/g, "");
         into.set(`${verb}:${p}`, { p, verb, said, err: c.error, n: ((into.get(`${verb}:${p}`) || {}).n || 0) + 1 });
         continue;
       }
-      const verb = { read_file: "read", look_at: c.picture ? "saw" : "looked at", list_files: "listed" }[c.name] || c.name; // saw: shown the picture itself
+      const verb = { read_file: "read", look_at: c.picture ? "saw" : "looked at", list_files: "listed" }[c.name]; // saw: shown the picture itself
+      if (c.name === "convert_file" || c.name === "download_file") { // a new file
+        const p = String(a.save_as || a.url || ""), v = c.name === "convert_file" ? "made" : "downloaded";
+        wrote.set(`${v}:${p}`, { p, verb: v, said: String(c.shown || ""), err: c.error, n: ((wrote.get(`${v}:${p}`) || {}).n || 0) + 1 });
+        continue;
+      }
+      if (!verb) continue; // what else it did on this computer (organize_files, run_command, computer, an app): the reply says it
       const path = String(a.path || (c.name === "list_files" ? "." : "")).replace(/^\.\/+/, "") || ".";
       if (!used.has(path)) used.set(path, { verbs: new Map(), ok: false, dir: c.name === "list_files" });
       const u = used.get(path);
@@ -5160,7 +5170,7 @@ function railFiles() {
   const name = (p) => `<span class="nm" title="${esc(p)}"><bdi>${esc(p)}</bdi></span>`;
   const list = (rows, more) => `<ul class="rail-list">${rows.slice(0, RAIL_ROWS).join("")}${rows.length > RAIL_ROWS ? `<li class="more"><span></span><span>and ${fmtNum(rows.length - RAIL_ROWS)} more${more || ""}</span></li>` : ""}</ul>`;
   let h = "";
-  const FAILED = { wrote: "couldn't write", replaced: "couldn't replace", "added to": "couldn't add to", ran: "couldn't run", checked: "couldn't check" };
+  const FAILED = { wrote: "couldn't write", replaced: "couldn't replace", "added to": "couldn't add to", ran: "couldn't run", checked: "couldn't check", made: "couldn't make", downloaded: "couldn't download" };
   const did = (map) => [...map.values()].map((x) => `<li${x.err ? ' class="off"' : ""} title="${esc(x.said)}">${badge(x.p)}${name(x.p || "?")}<span class="how">${esc(x.err ? FAILED[x.verb] : x.n > 1 ? `${x.verb} ${x.n}×` : x.verb)}</span></li>`);
   if (skillsUsed.size) {
     const rows = [...skillsUsed].map(([n, how]) => `<li${how === "couldn't read" ? ' class="off"' : ""}><span class="kind">${SKILL_ICON}</span><span class="nm"><button type="button" class="linkish" data-skill-open="${esc(n)}">${esc(n)}</button></span><span class="how">${esc(how)}</span></li>`);
@@ -5358,8 +5368,16 @@ function railConnectors(eng, task) {
       job_results: ["gets what they made", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
       web_search: webTool("searches the web itself"), read_url: webTool("reads pages it finds, or you link to"),
+      organize_files: ["moves, renames, zips and bins files", true],
+      convert_file: ["makes a picture, sound, video or document in another format or size", true],
+      run_command: ["runs commands, asking you first", true],
+      computer: ["opens things, uses the clipboard and takes screenshots, asking you first", true],
+      download_file: webTool("saves what's at a link, asking you first"),
     };
-    const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
+    // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
+    const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
+    if (deskSet) WHAT.list_files = ["lists folders, and finds files by name", true];
+    const rows = names.map((n) => { const [how, on] = WHAT[n] || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
     // Tool set 7 (Dec 9) has set 6's names with a check_page that scrolls (engine_tools_page_scroll.go):
@@ -5373,7 +5391,8 @@ function railConnectors(eng, task) {
     // check_page that opens a page with a query (engine_tools_jobs.go): a set 9 chat is told by its number.
     const thinks = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("start_jobs") && (s.tool_set || 0) < 10 && (eng.tool_set || 0) >= 10);
     const uses = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("check_page") && !plays && (eng.tool_set || 0) >= 11);
-    const hands = uses ? ", lets check_page click, type and press keys on a page" : "";
+    const past = !!(s && !s.legacy && s.tools && s.note_for === eng.id && !deskSet && (eng.tool_set || 0) >= 13);
+    const hands = (uses ? ", lets check_page click, type and press keys on a page" : "") + (past ? ", lets its tools work in other folders once you say yes" : "");
     let upd = "";
     if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
     else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${pages}${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
@@ -5381,11 +5400,12 @@ function railConnectors(eng, task) {
     else if (pdfs) upd = `Its look_at can't be asked for a PDF's page: updating it lets look_at look at a PDF's pages${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (thinks) upd = `Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query${hands}${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (uses) upd = `Its check_page can only look at a page: updating it lets check_page click, type and hold keys on one, at a phone's size too, and job_results give each answer as it lands${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (past) upd = `Its tools stay in its folder: updating it lets them work elsewhere on this computer, once you say yes${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
-      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
+      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)

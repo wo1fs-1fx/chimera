@@ -635,6 +635,7 @@ func (m *EngineManager) getLocked(id string) (*engine, bool) {
 func (m *EngineManager) Views() []EngineView {
 	sight := m.sights() // before taking the lock: it looks at the projectors' files
 	holdsGPU := m.app.separateGPU()
+	can, facts, skillsNow := m.app.deskCanView(), m.app.deskFacts(), m.app.skillIndexFor(toolSetVersion) // what a new chat would get
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
@@ -647,16 +648,20 @@ func (m *EngineManager) Views() []EngineView {
 			BaseContext: s.BaseContext, ContextSteps: contextSteps, Lend: s.Lend, ByNameOnly: s.ByNameOnly, Pair: s.Pair != nil, HoldsGPU: holdsGPU}
 		// A new chat's note and tools: the seeing ones when it would see (ChatStart.Sees).
 		sees := sight[s.ID].sees && s.toolsOn()
-		if note := s.modelNoteStart(s.newChatTools(), sees, !m.app.config().SkillsAuto, m.app.skillIndexFor(s.newChatTools()), ""); note != "" {
+		kit := toolKit{}
+		if s.toolsOn() {
+			kit = m.app.kitWith(can, smallWindow(m.mostContextLocked(s)), sees)
+		}
+		if note := s.noteFor(kit, !m.app.config().SkillsAuto, facts, skillsNow, ""); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if note := s.legacyNote(); note != "" {
 			v.LegacyNoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if s.toolsOn() {
-			v.NoteTokens += toolDefTokensOf(toolSetVersion, sees)
+			v.NoteTokens += kit.tokens()
 			v.Tools = true
-			v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[toolSetVersion], toolSetVersion, toolDefTokensOf(toolSetVersion, sees)
+			v.ToolNames, v.ToolSet, v.ToolTokens = kit.list(), kit.set, kit.tokens()
 		}
 		if s.Vision != "" {
 			v.Sees, v.NoSight = sees, sight[s.ID].why
@@ -3157,7 +3162,12 @@ type engineRun struct {
 	// ToolSet is the chat's tool set (engine_tools.go). 0: the one its Note describes
 	// (each set's note names its tools), or the newest for a nil Note.
 	ToolSet int
-	Offline bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
+	// From tool set 13 on, which wording of it, which of its tools (nil: all) and the cards of the person's
+	// apps the chat started with (engine_tools_desk.go).
+	Short     bool
+	ToolNames []string
+	Cards     []ToolCard
+	Offline   bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
 	// MakeFolder makes the chat a folder and keeps it with the chat, for write_file in
 	// a chat that has none (nil: write_file refuses there, as before Nov 29).
 	MakeFolder func() (string, error)
@@ -3226,6 +3236,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceDesk):
+		return toolSetDesk
 	case strings.Contains(note, toolsSentenceSite):
 		return toolSetSite
 	case strings.Contains(note, toolsSentenceSteps):
@@ -3339,6 +3351,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// saying it can't reach the model, the same way every time, and look_at and check_page say
 	// why (blind).
 	chatSees := run.Sees && tools && seeingSet(set) && run.Pictures != nil
+	kit := toolKit{set: set, sees: chatSees, short: run.Short, names: run.ToolNames, cards: run.Cards} // the same bytes for the whole chat
+	var toolDefs json.RawMessage
+	kitTokens := 0
+	if tools {
+		toolDefs, kitTokens = kit.defs(), kit.tokens()
+	}
 	var seePics *picLoader // the chat's pictures as a server that sees is sent them
 	if chatSees {
 		seePics = newPicLoader(run.Pictures)
@@ -3350,10 +3368,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if note != "" {
 			p += estimateTokens(note) + roomLineTokens
 		}
-		if tools {
-			p += toolDefTokensOf(set, chatSees)
-		}
-		return p
+		return p + kitTokens
 	}
 	// The ladder (engine_ladder.go): the versions of this model and their windows. The reply
 	// starts on the first that holds the chat and room for its request (reserve), and goes up it
@@ -3696,7 +3711,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits}
+			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1)}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3843,6 +3858,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		t0 := time.Now()
 		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
 		result, shown, bad := ts.run(rctx, c.name, c.args)
+		ts.room = max(ts.room-estimateTokens(result), 1)
 		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
 			if ts.lastSaved == nil {
 				ts.lastSaved = map[string]string{}
@@ -3860,7 +3876,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body["model"] = spec.ModelName
 		}
 		if tools {
-			body["tools"] = toolDefsOf(set, chatSees)
+			body["tools"] = toolDefs
 		}
 		for k, v := range run.Sampling {
 			body[k] = v
@@ -3936,7 +3952,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			status("It filled the room it had while still thinking: having it sum up what it had worked out, to go on from there…")
 			sent := append(append([]map[string]any(nil), base...), extra...)
-			summary, failed := m.pickUpSummary(rctx, e, spec, sent, tools, set, chatSees, run.Sampling, adopted, part.thinking, read)
+			summary, failed := m.pickUpSummary(rctx, e, spec, sent, toolDefs, run.Sampling, adopted, part.thinking, read)
 			if rctx.Err() != nil {
 				return finish(enginePart{})
 			}
@@ -3963,6 +3979,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		// A round of tool calls: run them, then ask again with what they gave back.
 		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}
+		// What's left for what the calls give back, in the biggest window the reply may grow into.
+		if ts.room = max(top-sentEst-estimateTokens(part.thinking+part.content)-512, 1); part.prompt > 0 {
+			ts.room = max(top-part.prompt-max(part.completion, 0)-512, 1)
+		}
+		for _, c := range ran {
+			ts.room = max(ts.room-estimateTokens(c.Result), 1)
+		}
 		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
 			call, ok := runCall(c, true)
 			if !ok {
@@ -4034,21 +4057,21 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 // pickUpSummary asks an engine's model, with its thinking off, to sum up its thinking that filled
 // the room it had (pickup.go), after the chat and the rounds so far as they went, so its server
 // reads only what's new. It gives the summary, or why there's none.
-func (m *EngineManager) pickUpSummary(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, tools bool, set int, sees bool,
+func (m *EngineManager) pickUpSummary(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, thinking string, read int) (string, string) {
 	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": pickUpAsk(thinkingExcerpt(thinking, read))}),
 		"stream": true, "max_tokens": pickUpSum, "stream_options": map[string]any{"include_usage": true}}
 	if spec.ModelName != "" {
 		body["model"] = spec.ModelName
 	}
-	if tools {
-		body["tools"] = toolDefsOf(set, sees)
+	if toolDefs != nil {
+		body["tools"] = toolDefs
 	}
 	for k, v := range sampling {
 		body[k] = v
 	}
 	spec.thinkingFields("off", body)
-	part, failed := m.ask(ctx, e, spec, body, tools, adopted, func(string) {}, func(genEvent) {}, nil)
+	part, failed := m.ask(ctx, e, spec, body, toolDefs != nil, adopted, func(string) {}, func(genEvent) {}, nil)
 	if failed != nil {
 		if failed.Error != "" {
 			return "", failed.Error
@@ -4498,6 +4521,8 @@ const (
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
+	case toolSetDesk: // with every tool, and nothing said of the computer: a chat's own is noteFor's
+		return s.noteFor(toolKit{set: set}, false, "", skills, notes)
 	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps, toolSetSite:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
@@ -4564,6 +4589,9 @@ func noteSees(note string) bool { return strings.Contains(note, seesSentence) }
 // 5's note with look_at and check_page as they are for a model that sees, and how a message's
 // pictures come. Without sight, modelNoteWith's word for word.
 func (s EngineSpec) modelNoteSees(set int, sees bool, skills []string, notes string) string {
+	if set == toolSetDesk {
+		return s.noteFor(toolKit{set: set, sees: sees}, false, "", skills, notes)
+	}
 	if sees && seeingSet(set) {
 		return s.modelNoteSkillsSee(set, true, skills, notes)
 	}

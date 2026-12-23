@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -226,10 +227,10 @@ func TestWriteFileMakesTheChatAFolder(t *testing.T) {
 		}
 	}()
 	waitSaved(t, a, gen)
-	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
+	sess, _ := a.sessions.Get(gen.sessionID)
+	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, sess.Start.ToolNames) || !slices.Contains(names, "edit_file") {
 		t.Fatalf("a new chat was offered %v", names)
 	}
-	sess, _ := a.sessions.Get(gen.sessionID)
 	if sess.Folder == "" || !strings.HasPrefix(sess.Folder, home+string(filepath.Separator)) {
 		t.Fatalf("its folder: %q", sess.Folder)
 	}
