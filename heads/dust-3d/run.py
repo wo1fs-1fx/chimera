@@ -421,7 +421,9 @@ class Server:
         r = c.getresponse()
         if r.status != 200:
             raise RuntimeError("llama.cpp's server refused the prompt (%d): %s" % (r.status, r.read()[:400].decode("utf-8", "replace")))
-        text, last, t0, tokens, final, buf, late = [], 0.0, time.time(), 0, {}, b"", False
+        progress(span[0], label)
+        t0 = last = time.time()
+        text, tokens, final, buf, late = [], 0, {}, b"", False
         while not final:
             late = time.time() > until
             if late:

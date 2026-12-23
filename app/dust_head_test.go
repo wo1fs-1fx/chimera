@@ -272,8 +272,12 @@ func TestDustMakesAModelFromWords(t *testing.T) {
 	if json.Unmarshal(raw, &preview); err != nil || preview.Server {
 		t.Errorf("Dust was still in memory while the preview was rendered (%v, %s)", err, raw)
 	}
-	if last := r.steps[len(r.steps)-1]; last.Fraction != 1 || last.Message != "Done" {
-		t.Errorf("its last word: %+v", last)
+	var said []string
+	for _, step := range r.steps {
+		said = append(said, step.Message)
+	}
+	if last := r.steps[len(r.steps)-1]; last.Fraction != 1 || last.Message != "Done" || !slices.Contains(said, "Dust is writing the program") {
+		t.Errorf("what it said on the way: %q", said)
 	}
 }
 
