@@ -20,6 +20,7 @@ const (
 	sheetFormulas = 20        // formulas named under a sheet
 	sheetColsMax  = 16_384    // XFD, the last column there is
 	sheetRowsMax  = 1_048_576 // and the last row
+	sheetCellsMax = 3_000_000 // cells of a file that's converted
 )
 
 // sheetCell is a cell with something in it: its column from 0, and what it says.
@@ -42,6 +43,9 @@ type sheetOut struct {
 
 func newSheet(out *docLines, n, of int, name string, hidden bool) *sheetOut {
 	name = shortLine(docWord(name), 100)
+	if out.as != nil {
+		out.as.sheets = append(out.as.sheets, cellSheet{name: name, hidden: hidden})
+	}
 	s := &sheetOut{out: out, head: len(out.lines), name: fmt.Sprintf("sheet %d of %d: %s", n, of, name)}
 	if hidden {
 		s.name += " (hidden)"
@@ -57,6 +61,14 @@ func (s *sheetOut) row(n int, cells []sheetCell) {
 		return
 	}
 	slices.SortStableFunc(cells, func(a, b sheetCell) int { return a.col - b.col })
+	if as := s.out.as; as != nil {
+		k := len(as.sheets) - 1
+		as.sheets[k].rows = append(as.sheets[k].rows, cellRow{n, slices.Clone(cells)})
+		if as.cells += len(cells); as.cells > sheetCellsMax {
+			s.out.full = true
+		}
+		return
+	}
 	switch gap := n - s.last - 1; {
 	case gap == 1:
 		s.out.add(fmt.Sprintf("[row %d is empty]", n-1))
@@ -85,7 +97,22 @@ func (s *sheetOut) row(n int, cells []sheetCell) {
 	s.last = max(s.last, n)
 }
 
+// cellSheet is a sheet as it is: its rows that have something in them.
+type cellSheet struct {
+	name   string
+	hidden bool
+	rows   []cellRow
+}
+
+type cellRow struct {
+	n     int // from 1
+	cells []sheetCell
+}
+
 func (s *sheetOut) formula(n, col int, f string, bare bool) {
+	if s.out.as != nil {
+		s.out.as.exact = true
+	}
 	if bare {
 		s.bare++
 	}
@@ -317,7 +344,7 @@ type excelReader struct {
 }
 
 func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) {
-	r := &excelReader{ctx: ctx, z: z, out: &docLines{}}
+	r := &excelReader{ctx: ctx, z: z, out: &docLines{as: readAsFrom(ctx)}}
 	rels := z.rels(main)
 	d, err := z.xml(main)
 	if err != nil {

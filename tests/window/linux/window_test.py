@@ -908,6 +908,13 @@ def the_page_gets_a_folder_from_the_desktop(s):
         s.gi.dialogs[0].choose(None)
         yield lambda: len(s.chimera.asked) == 3
         assert s.chimera.asked[2][1] == {"id": 9, "path": ""}
+        assert d.action == s.gi.space("Gtk").FileChooserAction.SELECT_FOLDER
+        s.chimera.says(type="pick", id=10, text="A model's file", file=True)
+        yield lambda: s.gi.dialogs
+        assert s.gi.dialogs[0].action == s.gi.space("Gtk").FileChooserAction.OPEN, "a file, not a folder"
+        s.gi.dialogs[0].choose("/home/alex/a model.gguf")
+        yield lambda: len(s.chimera.asked) == 4
+        assert s.chimera.asked[3][1] == {"id": 10, "path": "/home/alex/a model.gguf"}
         s.main.win.close()
     s.open(steps())
 

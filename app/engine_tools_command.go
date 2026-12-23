@@ -86,8 +86,11 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if l := ts.sameCommand(c); l != nil { // it's running already, or it ended since
 		return ts.tellAgain(l)
 	}
-	if n := ts.app.commands.going(ts.permits.chat); n >= commandsAChat || ts.app.commands.going("") >= commandsAll {
-		return fmt.Sprintf("Nothing was run: %s left running already. Stop one first: run_command with stop and its number.", countOf(n, "command is", "commands are")), "Didn't run " + tick + ": too many are left running", true
+	switch mine, all := ts.app.commands.going(ts.permits.chat), ts.app.commands.going(""); {
+	case mine >= commandsAChat:
+		return fmt.Sprintf("Nothing was run: this chat has left %d servers running, the most it can. Stop one first: run_command with stop and its number.", mine), "Didn't run " + tick + ": too many servers are left running", true
+	case all >= commandsAll:
+		return fmt.Sprintf("Nothing was run: %d servers are left running in the person's chats, the most there can be. Tell them: each has a Stop under its chat.", all), "Didn't run " + tick + ": too many servers are left running in your chats", true
 	}
 	how, online, wide, err := ts.askCommand(ctx, c)
 	if err != nil {
@@ -141,7 +144,7 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		if why := ts.closed(p, false); why != "" {
 			return c, ts.staysClosed(tellPath(p), why, false)
 		}
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && holdsKey(p) {
+		if !macAsksToo(p) && keyIn(p) { // where macOS asks as a file is read: after the person's yes (asAsked)
 			return c, ts.staysClosed(tellPath(p), "it holds a private key", false)
 		}
 		if inHomes(p) == "" || holdsHome(p) || diskTop(p) || toolPlace(p) {
@@ -159,6 +162,11 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		c.project = top
 	}
 	return c, nil
+}
+
+func keyIn(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular() && holdsKey(p)
 }
 
 // inHomes is the part of this computer a person's own things are in that holds p ("": the system's).
@@ -255,6 +263,7 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	if who == "" {
 		who = "the model"
 	}
+	saw := runsFrom(c.words, c.at.full, true).say()
 	runs := runsFrom(c.words, c.at.full, false)
 	ask := Ask{Title: fmt.Sprintf("Let %s run this command?", who), Code: c.line, Yes: "Run it", Chat: "running exactly this command in this folder"}
 	line := func(format string, a ...any) { ask.Lines = append(ask.Lines, fmt.Sprintf(format, a...)) }
@@ -311,7 +320,10 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	if fresh || !fenced {
 		need.Kind = "" // asked about every time
 	}
-	if how, err = ts.allow(ctx, need, ask); err != nil {
+	if how, err = ts.allow(ctx, need, ask); err == nil {
+		err = ts.asAsked(c, saw)
+	}
+	if err != nil {
 		return "", false, false, err
 	}
 	online, wide = ts.answered.Ticks["internet"] && !ts.offline, ts.answered.Ticks["wide"]
@@ -326,6 +338,20 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 		})
 	}
 	return how, online, wide, nil
+}
+
+// asAsked is why a command isn't run though the person said yes: what they were asked about changed meanwhile (a
+// server left running can write in the folder too), or a file it names holds a key.
+func (ts *toolSet) asAsked(c commandAsk, saw string) error {
+	if real, err := filepath.EvalSymlinks(c.at.full); err != nil || real != c.at.full || runsFrom(c.words, c.at.full, true).say() != saw {
+		return &noReach{"Nothing was run: what it runs from changed while the person was asked. Run it again, and they're asked about it as it is now.", "what it runs from changed while you were asked"}
+	}
+	for _, p := range c.reads {
+		if macAsksToo(p) && keyIn(p) {
+			return ts.staysClosed(tellPath(p), "it holds a private key", false)
+		}
+	}
+	return nil
 }
 
 // keysIn is a file at the top of a folder that likely holds keys ("": none).
@@ -468,6 +494,11 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			b.Reset()
 			fmt.Fprintf(&b, "It was stopped by the system or by itself, after %s.", secsWords(secs))
 			shown = fmt.Sprintf("Ran %s: it stopped halfway", tick)
+		}
+		if run.tooBig {
+			b.Reset()
+			fmt.Fprintf(&b, "It took more memory than this computer has, so it was stopped after %s: have it work on less at a time.", secsWords(secs))
+			shown, bad = fmt.Sprintf("Ran %s: it took too much memory, so it was stopped", tick), true
 		}
 	}
 	if online {
@@ -644,6 +675,9 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 	if l.run.over() && !groupThere(l.run.cmd) {
 		ts.app.commands.forget(l)
 		ts.app.notify()
+		if ts.app.commands.wasUnused(l) {
+			return fmt.Sprintf("It isn't running any more: number %d was stopped after some hours in which nobody used it. The same command again starts it afresh.", l.n), tick + " had been stopped: nobody used it", false
+		}
 		return fmt.Sprintf("It isn't running any more: number %d ended by itself, with exit status %d. The same command again starts it afresh. %s", l.n, l.run.exit, printed), tick + " had ended by itself", l.run.exit != 0
 	}
 	return fmt.Sprintf("It's running already: number %d, at %s. %s", l.n, l.url(), printed), "Looked at " + tick + ", which is running at " + l.url(), false

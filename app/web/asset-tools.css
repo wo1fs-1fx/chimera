@@ -9,6 +9,9 @@
 .atool-room { color: var(--lead); font-size: 12px; margin-top: 4px; }
 .atool-room.warn { color: var(--amber); }
 .atool-fine { color: var(--lead); font-size: 11.5px; margin-top: 3px; opacity: .85; }
+.atool-here:empty { display: none; }
+.tool-call > .atool-here { display: block; padding: 0 12px 10px; font-size: 12.5px; color: var(--pewter); }
+.atool-here .err { color: var(--brick); }
 @media (max-width: 640px) {
   .atool { grid-template-columns: 10px minmax(0, 1fr) auto; }
   .atool .own-size { display: none; }

@@ -473,7 +473,7 @@ func (a *App) headLent(id string) bool {
 // pluginEnv is a bare environment, like a test run's, but with the real home
 // folder (a plugin finds its own runtime there; the sandbox still hides the rest).
 func pluginEnv(m PluginManifest, out, cache, blender, stepID string) []string {
-	env := []string{"LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
+	env := append([]string{"LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}, torchLimits...)
 	if h := realHome(); h != "" {
 		env = append(env, "HOME="+h)
 	}
@@ -651,6 +651,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return pluginRunResult{Error: "Couldn't start the plugin: " + err.Error(), Retryable: true}
 	}
 	watch := startWatchdog(cmd, "") // it can't outlive Chimera
+	mem, served := watchMemory(cmd), comfy.watchMemory()
 	var errTail bytes.Buffer
 	sc := bufio.NewScanner(stderr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -680,8 +681,12 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	werr := cmd.Wait()
 	killGroup(cmd) // nothing the plugin started keeps running (or changes its output) after this
 	watch.stop()
+	itself, through := mem.stop(), served.stop()
 	res := pluginRunResult{Seconds: round1(time.Since(start).Seconds())}
 	switch {
+	case itself || through:
+		res.Error, res.Retryable = fmt.Sprintf("The %s plugin took more memory than %s has, so Chimera stopped it.", id, name), true
+		return res
 	case ctx.Err() != nil:
 		res.Cancelled, res.Error = true, "cancelled"
 		return res

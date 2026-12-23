@@ -15,6 +15,7 @@ struct Said: Decodable {
     var work: [String]?
     var why: String?
     var text: String?
+    var file: Bool?
     var id: Int?
     var count: Int?
 

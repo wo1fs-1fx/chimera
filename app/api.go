@@ -81,6 +81,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
+	a.hydraRoutes(mux)                                                // or from its release (helper_github.go)
 
 	mux.HandleFunc("POST /api/settings", a.handleSettings)
 
@@ -224,6 +225,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.docRoutes(mux)
 	a.shelfRoutes(mux)
 	a.assetToolRoutes(mux)
+	a.bigModelRoutes(mux) // models bigger than the memory, run from the drive (bigmodels_api.go)
 	a.edit3dRoutes(mux)
 	a.windowRoutes(mux)
 	a.vmcRoutes(mux) // a chat's visual memory (vmc_chat.go)

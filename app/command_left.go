@@ -40,6 +40,7 @@ type leftCommand struct {
 	folder string // its real path
 	run    *cmdRun
 	used   time.Time // when it was last asked about, by the model or by its page being checked
+	unused bool      // nobody used it for commandIdle, so Chimera stopped it
 }
 
 // url is where it serves.
@@ -93,15 +94,16 @@ func (a *App) keepCommand(chat, line, folder string, run *cmdRun) *leftCommand {
 	l := &leftCommand{id: run.id, n: s.given[chat], chat: chat, line: line, folder: folder, run: run, used: time.Now()}
 	s.list = append(s.list, l)
 	s.mu.Unlock()
-	go a.watchCommand(l)
+	run.mem.stop() // it may run for hours: no looking every second for that long
+	go a.watchCommand(l, commandIdle, commandGone)
 	a.notify()
 	return l
 }
 
-// watchCommand waits for one to end, or to have been of no use for commandIdle.
-func (a *App) watchCommand(l *leftCommand) {
-	defer func() { time.AfterFunc(commandGone, func() { a.commands.forget(l) }) }()
-	every := min(time.Minute, max(commandIdle/8, 10*time.Millisecond))
+// watchCommand waits for one to end, or to have been of no use for idle; gone later it's forgotten.
+func (a *App) watchCommand(l *leftCommand, idle, gone time.Duration) {
+	defer func() { time.AfterFunc(gone, func() { a.commands.forget(l) }) }()
+	every := min(time.Minute, max(idle/8, 10*time.Millisecond))
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -121,9 +123,10 @@ func (a *App) watchCommand(l *leftCommand) {
 		case <-t.C:
 		}
 		a.commands.mu.Lock()
-		used := l.used
+		l.unused = l.run.out.quiet() > idle && time.Since(l.used) > idle
+		stop := l.unused
 		a.commands.mu.Unlock()
-		if l.run.out.quiet() > commandIdle && time.Since(used) > commandIdle {
+		if stop {
 			l.run.stop()
 			a.notify()
 			return
@@ -141,6 +144,13 @@ func (s *commandStore) of(chat string) (out []*leftCommand) {
 		}
 	}
 	return out
+}
+
+// wasUnused says whether one was stopped since nobody used it.
+func (s *commandStore) wasUnused(l *leftCommand) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return l.unused
 }
 
 // touch keeps one from counting as idle.

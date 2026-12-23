@@ -153,6 +153,12 @@ func TestAScriptUsesThePersonsPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.ts.permits = &permits{app: b.a, gen: b.gen, chat: other.ID}
+	soon, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	older := &toolSet{app: b.a, folder: b.folder, set: toolSetSite, permits: b.ts.permits}
+	if p, _, _ := older.pythonFor(soon, []byte("import zz_lamps"), "a.py"); p != python || soon.Err() != nil {
+		t.Error("an older chat's tools ask for one")
+	}
 	if res, _, bad, asked = b.script("import helpers"); bad || len(asked) != 1 || *gets != 1 {
 		t.Errorf("another chat, and a module its own file imports: %s", res)
 	}
@@ -226,6 +232,34 @@ func TestThePackagesForScriptsArePinned(t *testing.T) {
 	}
 	if a := (&App{}); canGetScriptPython() && !strings.HasSuffix(a.deskFacts(), "run_script's Python has "+scriptHas()+".") {
 		t.Errorf("a new chat is told %s", a.deskFacts())
+	}
+}
+
+// It comes as wheels alone, each held to its hash, and one that doesn't start in the sandbox isn't used.
+func TestHowThePythonForScriptsIsFetched(t *testing.T) {
+	if !canGetScriptPython() {
+		t.Skip("none to get here")
+	}
+	b := newDeskBench(t)
+	b.a.assetTools = NewAssetTools(b.a)
+	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+	uv := filepath.Join(t.TempDir(), "uv")
+	if err := os.WriteFile(uv, []byte("#!/bin/sh\necho \"$*\" >> '"+log+"'\n[ \"$1\" = venv ] || exit 0\nfor v; do :; done\nmkdir -p \"$v/bin\" && printf '#!/bin/sh\\necho no packages >&2; exit 1\\n' > \"$v/bin/python\" && chmod 755 \"$v/bin/python\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.a.assetTools.uvOverride = uv
+	err := b.a.fetchScriptPython(context.Background(), dir, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "it doesn't start here") {
+		t.Errorf("one that doesn't start: %v", err)
+	}
+	said, _ := os.ReadFile(log)
+	want := []string{"python install " + scriptPythonVersion, "venv -q --python " + scriptPythonVersion + " " + dir + "/venv",
+		"pip install -q --python " + dir + "/venv/bin/python --require-hashes --only-binary :all: --no-deps --compile-bytecode -r " + dir + "/packages.txt"}
+	if got := strings.Split(strings.TrimSpace(string(said)), "\n"); !slices.Equal(got, want) {
+		t.Errorf("uv was started with\n%s", said)
+	}
+	if list, _ := os.ReadFile(filepath.Join(dir, "packages.txt")); string(list) != scriptPackages {
+		t.Error("the list isn't the pinned one")
 	}
 }
 
@@ -305,6 +339,9 @@ func TestAScriptIsToldWhatTheSandboxKept(t *testing.T) {
 		if want != "" && !strings.Contains(res, want) || want == "" && (strings.Contains(res, others) || strings.Contains(res, "Scripts have no internet") || strings.Contains(res, "isn't installed")) {
 			t.Errorf("%s\n%s", code, res)
 		}
+	}
+	if res, _, _, _ := b.script("import json\njson.loads('{')"); !strings.Contains(res, "JSONDecodeError") || strings.Contains(res, "decoder.py") || !strings.Contains(res, " in Python's own files)") {
+		t.Errorf("an error's steps in Python's own files: %s", res)
 	}
 	b.ts.names = []string{"run_script"}
 	if res, _, _, _ := b.script("import os\nos.system('ls')"); runtime.GOOS == "darwin" && (!strings.Contains(res, "Do it in Python itself.") || strings.Contains(res, "run_command")) {

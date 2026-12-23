@@ -157,6 +157,8 @@ function render() {
   drawn = true;
   renderSetupGate();
   if (view !== "models" && typeof assetToolsEnded === "function") assetToolsEnded(); // an install that ended says so wherever you are
+  hydraEnded();
+  if (view !== "models" && typeof bigModelsEnded === "function") bigModelsEnded(); // a big model that's here now, too
   libraryStatsChanged();
   asksChanged(); // a chat waits for your answer (ask.js)
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
@@ -655,7 +657,7 @@ function renderModels() {
   renderFitPanel();
   renderPicks();
   renderCatalog();
-  renderBuilds();
+  if (typeof renderBigModels === "function") renderBigModels(); // models run from the SSD (big-models.js)
   renderInstalled();
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
@@ -682,11 +684,14 @@ function renderOwned() {
   if (!box) return;
   const o = S.ollama, engs = S.engines || [], rows = [];
   for (const e of engs) {
+    const big = typeof bigOwned === "function" && bigOwned(e); // one Chimera got with a click (big-models.js)
+    if (big) { rows.push(big); continue; }
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
+  if (typeof bigOwnedRest === "function") rows.push(...bigOwnedRest()); // and those on their way
   let note = "";
   if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models show up here once it's running.</p>`);
   else if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. ${o.can_start ? "Start" : "Open"} it from Network.</p>`);
@@ -705,6 +710,7 @@ function renderOwned() {
   }
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
   setHTML(box, rows.join(""));
+  if (typeof bigPaint === "function") bigPaint(box);
 }
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);
@@ -760,20 +766,59 @@ function renderFitPanel() {
     </div>`);
 }
 
-// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy.
+// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy. Where there's
+// none that has it, it comes from Chimera's page on GitHub: this computer's own download, which every window shows
+// (helper_github.go).
 function helperPick() {
   const h = S.helper;
   if (!h) return "";
+  const g = h.get || {};
+  let mid = `<span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span>`, why = "";
   const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
   const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
   else if (dl.progress.helper) act = `<span class="dl" data-dl="helper"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
   else if (h.installing) act = `<span class="fine" title="${inApp ? "Started from your phone, or before this page was loaded again" : "Started from another window, or before this page was reloaded"}">Getting it from the host…</span>`;
-  else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
-  else act = `<span class="fine" title="Its host needs Chimera ${esc(S.version)} and Hydra 1.0 in its Ollama">${S.network.joined ? "Host doesn't have it" : "Join a network"}</span>`;
+  else if (g.state === "running") {
+    dl.progress.hydra = hydraFigures(g);
+    mid = `<span class="dl pget" data-dl="hydra"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
+    act = `<button class="btn small" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
+  } else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
+  else {
+    const all = gb(g.total / 1e9), failed = g.state === "failed";
+    const others = S.hosting.enabled ? " The other computers in your network can then copy it from this one." : S.network.joined ? " Your network's host doesn't have it: once it does, the other computers can copy it from there." : "";
+    const tip = `Downloads it from Chimera's page on GitHub (${all})${g.done ? `, from where it was: ${dlSize(g.done)} of it is here` : ""}. It needs ${gb(g.need_gb)} free while it's set up.${others}`;
+    mid = g.done ? `<span class="pget">${dlSize(g.done)} of ${all}</span>` : `<span class="pdate"></span><span class="psize">${all}</span>`;
+    act = `<button class="btn small" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
+    if (failed) why = `<span class="fine warn perr">${esc(g.error)}</span>`;
+  }
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span><span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span><span class="pact">${act}</span></div>`;
+  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
+}
+
+function hydraFigures(g) {
+  if (g.doing !== "download") return g.doing === "setup" ? { pct: 100, text: "Setting it up…" } : { pct: 0, text: ollamaWords() || "Starting…" };
+  const pct = Math.floor((100 * (g.done || 0)) / g.total);
+  return { pct, text: `${pct}% of ${gb(g.total / 1e9)}` };
+}
+
+async function hydraAsk(what) { // "get" or "stop"
+  const h = S.helper, g = h && h.get;
+  try {
+    await api("POST", `/api/helper/${what}`);
+    hydraGoing = what === "get"; // it may be over before the page hears that it runs,
+    if (hydraGoing && g && S.helper === h) g.state = "running"; // and how an earlier try ended isn't how this one did
+  } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+}
+
+// Its download has ended: said wherever you are.
+let hydraGoing = false;
+function hydraEnded() {
+  const h = S.helper || {}, g = h.get || {};
+  if (hydraGoing && h.installed) toast("Hydra 1.0 is set up on this computer");
+  else if (hydraGoing && g.state === "failed") toast(`Hydra 1.0: ${g.error}`, true);
+  hydraGoing = g.state === "running";
 }
 
 async function getHelper() {
@@ -807,7 +852,7 @@ function renderPicks() {
   setHTML(box, helperPick() + (S.catalog.roles || []).map((r) => {
     const c = items.find((x) => x.tag === r.tag);
     if (!c) {
-      const why = r.role === "images" && !isMac ? "Ollama's image models are Mac only for now. On an Nvidia PC, install the comfyui-image Head (Settings → Heads) and the whole pool can use it."
+      const why = r.role === "images" && !isMac ? "Ollama makes pictures on Macs only. On a PC with an NVIDIA card Z-Image Turbo does: install it above, under Picture and 3D tools, and your whole network can use it."
         : r.role === "planner" ? "Planning needs a big model. Long tasks plan with Hydra 1.0 when a computer has it, or on the biggest model in the network."
         : "Nothing in the list fits well here.";
       return `<div class="pick none"><span class="role">${esc(r.name)}</span><span class="pname">${esc(why)}</span></div>`;
@@ -918,29 +963,6 @@ function renderCatalog() {
       <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}${fitSub ? `<small>${esc(fitSub)}</small>` : ""}</div>
       <div class="cnet">${net}</div>
       <div class="cact">${act}</div>
-    </div>`;
-  }).join(""));
-}
-
-// Builds of models for an engine (llama.cpp or ds4) rather than Ollama. Chimera can't download
-// or set these up, so they're suggestions, each judged on the memory it keeps here: its download
-// less the lookup table the engine leaves on the SSD.
-function renderBuilds() {
-  const box = $("#builds");
-  if (!box) return;
-  const builds = (S.catalog && S.catalog.builds) || [];
-  setProp($("#builds-wrap"), "hidden", !builds.length);
-  const gb1 = (v) => `${Number(v || 0).toFixed(1)} GB`; // close to a computer's limit, a tenth counts
-  setHTML(box, builds.map((b) => {
-    const f = fitOf(b.fit);
-    const disk = b.disk_only_gb ? ` Its ${gb1(b.disk_only_gb)} lookup table stays on the SSD.` : "";
-    const note = b.license_note ? `<p class="cmeta lic">${esc(b.license_note)}</p>` : "";
-    return `<div class="cat build${b.fit === "too_big" ? " dim" : ""}">
-      <div class="cname"><b>${esc(b.label)}</b><span class="tag">${esc(b.quant)}</span>${newMark(b)}<p>${esc(b.blurb + disk)}</p>${releasedHTML(b)}${note}</div>
-      <div class="csize" title="The download">${gb(b.size_gb)}</div>
-      <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}<small>uses ${esc(gb1(b.mem_gb))} in memory</small></div>
-      <div class="cnet"><a href="https://huggingface.co/${esc(b.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(b.repo)}</a><span>for ${esc(b.via)}</span></div>
-      <div class="cact"><span class="fine" title="Chimera can't download these yet: get the files from Hugging Face and describe the model in engines.json (the guide's Your own big model and files says how).">Set up by hand for now</span></div>
     </div>`;
   }).join(""));
 }
@@ -1087,11 +1109,11 @@ function renderLibrarySettings() {
   const plugins = (S.profile && S.profile.plugins) || [], made = S.made_heads || [];
   html += `<h2 class="section-title spaced">Heads</h2>
     <label class="row toggle"><span>Let the pool use my Heads</span><input type="checkbox" data-setting="lend_plugins"></label>
-    <p class="fine">A Head is a tool installed on this computer that the whole pool can call — Perspective's studio shadows, an image generator in ComfyUI, a 3D-mesh maker. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they give it a thumbs up.</p>
+    <p class="fine">A Head is a tool installed on this computer that the whole pool can call: an image generator, a 3D-mesh maker, a program of your own. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they give it a thumbs up.</p>
     ${plugins.length ? `<ul class="plugin-list">${plugins.map((p) => `<li><span class="led ${p.have ? "ice" : "off"}"></span><span class="grow"><b>${esc(p.name)}</b> ${esc(p.version || "")}<span class="detail">${esc(p.have ? p.summary : "Can't run here: " + (p.note || ""))}</span></span><span class="head-btns"><label class="head-lend" title="${S.settings.lend_plugins ? "Lend this Head to the pool: other people's requests can run it here. Your own computers use it either way." : "Turn on Let the pool use my Heads first."}"><input type="checkbox" data-head-lend="${esc(p.id)}" ${S.settings.lend_plugins && (S.settings.head_lending || {})[p.id] !== false ? "checked" : ""} ${S.settings.lend_plugins ? "" : "disabled"}> Lend</label>${made.includes(p.id) ? `<button class="btn small quiet" data-head-edit="${esc(p.id)}">Change</button>` : ""}<button class="btn small quiet" data-head-try="${esc(p.id)}">Try</button></span></li>`).join("")}</ul>
-    <p class="fine">Lend switches a single Head off for other people's requests while you lend the rest. Some Heads start switched off because lending them lends a lot: Mixxer gives each job up to 2 hours of this computer's GPU, and the songs in its song folders.</p>` : `<p class="fine">No Heads installed yet.</p>`}
+    <p class="fine">Lend switches a single Head off for other people's requests while you lend the rest.${plugins.some((p) => p.id === "mixxer") ? " Some Heads start switched off because lending them lends a lot: Mixxer gives each job up to 2 hours of this computer's GPU, and the songs in its song folders." : ""}</p>` : `<p class="fine">No Heads installed yet. Models → Browse has some, for pictures and 3D.</p>`}
     ${(S.profile && S.profile.can_test === false) ? `<label class="row toggle"><span>Run Heads without a sandbox on this computer</span><input type="checkbox" data-setting="unsandboxed_heads" ${S.settings.unsandboxed_heads ? "checked" : ""}></label>
-    <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed by hand; what arrives from the pool is just the picture or words it works on.</p>` : ""}
+    <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed here by you; what arrives from the pool is just the picture or words it works on.</p>` : ""}
     <div class="btn-row"><button class="btn" data-act="make-head">Make a Head</button><button class="btn" data-act="open-plugins">Open heads folder</button></div>`;
   setHTML(box, html);
 }
@@ -1121,8 +1143,8 @@ function renderNetworkSettings() {
   }
   if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
   // Pool address: a hub every device joins on its own, from any network.
-  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
-    <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (your Studio over Tailscale works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
+  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
+    <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (its Tailscale address works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
   setHTML(box, html);
 }
 
@@ -1154,7 +1176,7 @@ function renderMemorySettings() {
     + `<span class="mem-btns"><button type="button" class="btn quiet" data-mem="change" data-id="${esc(e.id)}">Change</button><button type="button" class="btn quiet" data-mem="delete" data-id="${esc(e.id)}">Delete</button></span></li>`).join("");
   setHTML(box, `<h2 class="section-title">Memory</h2>
     <label class="row toggle"><span>New chats start with my memory</span><input type="checkbox" id="mem-on" ${mem.off ? "" : "checked"}></label>
-    <p class="fine">Short notes about you and how you work, for the models you chat with: DeepSeek gets them in Chimera's note to it, Ollama models and your other computers' models as a first message. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so DeepSeek doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
+    <p class="fine">Short notes about you and how you work, for the models you chat with, your other computers' too. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so its model doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
     ${rows ? `<ul class="mem-list">${rows}</ul>` : `<p class="fine">Nothing yet. Add a line here, or start a message with “remember that…”.</p>`}
     <div class="mem-add"><input class="field" id="mem-new" maxlength="600" placeholder="Something to remember, like “I model machines in Blender 5.2”"><button type="button" class="btn" data-mem="add">Add</button></div>
     <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>
@@ -1268,7 +1290,7 @@ async function openChatNotes() {
   const lines = sess ? (sess.messages || []).filter((m) => m.role === "user" && m.notes_line).length : 0;
   if (lines) what += `<p class="fine">Told about a change ${plural(lines, "time")} since. Each one is shown under the message it went with.</p>`;
   const why = () => sess
-    ? (off ? "It keeps what it started with and isn't told about changes. To start it again without notes, pick Update this chat in its menu (DeepSeek then reads the whole chat again)."
+    ? (off ? "It keeps what it started with and isn't told about changes. To start it again without notes, pick Update this chat in its menu (its model then reads the whole chat again)."
       : "Changes to your notes reach it as a line at the end of your next message.")
     : (off ? "It starts without your notes: none of your memory, group notes or folder file." : "It starts with your notes as they are when you send the first message.");
   const box = document.createElement("div");
@@ -1323,7 +1345,7 @@ async function updateChatStart(id) {
     ? "It gets an engine's tools (reading and writing its folder, having pictures looked at, running scripts, checking pages, asking your other computers) and your notes as they are now"
     : "It starts again with Chimera's note, the tools and your notes as they are now";
   const sees = sight && !sess.sees ? `, and ${eng.name} sees the pictures you attach to it from then on` : "";
-  if (!confirm(`${what}${sees}. ${eng ? eng.name : "An engine like DeepSeek"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens${eng && eng.ollama ? "" : `, roughly ${plural(mins, "minute")}`}.\n\nUpdate “${sess.title}”?`)) return;
+  if (!confirm(`${what}${sees}. ${eng ? eng.name : "Its model"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens${eng && eng.ollama ? "" : `, roughly ${plural(mins, "minute")}`}.\n\nUpdate “${sess.title}”?`)) return;
   try {
     await api("POST", `/api/sessions/${id}/update-start`);
     toast("Updated: your next message goes with it");
@@ -1507,7 +1529,7 @@ function filesHTML(m) {
   const views = models.map((f) => {
     const u = fileURL(f, m), sid = m._session || chat.current || "";
     // Edit: Chimera3D Studio over the chat (edit3d.go), which writes it where it's used.
-    const edit = sid && edit3dOK() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
+    const edit = sid && edit3dShown() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
     return `<figure class="model3d" data-src="${esc(u)}" data-file="${esc(f.id)}">
       <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
       <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}</span><span class="grow"></span>${edit}<button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
@@ -1611,8 +1633,10 @@ window.addEventListener("message", async (e) => {
 const EDIT3D_ICON = chi("model");
 let edit3d = null; // the model open in the editor: { id, box, studio, name, chat, dirty, busy }
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
+const edit3dShown = () => edit3dOK() || (typeof canGetEdit === "function" && canGetEdit()); // with no Chimera3D yet, Edit leads to its Install (asset-tools.js)
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
   if (edit3d && !closeEdit3D()) return;
+  if (!edit3dOK()) { getEdit(); return; }
   const box = document.createElement("div");
   box.className = "overlay edit3d-view";
   box.innerHTML = `<div class="dialog edit3d-dlg" role="dialog" aria-modal="true" aria-label="Edit a 3D model">
@@ -1803,7 +1827,8 @@ function attachHint() {
   if (chat.files.every((x) => MODEL_PIC_EXT.test(x.path))) return `Send up to ${PICTURES_MAX} pictures with one message.`;
   const own = typeof toolsFilesNeed === "function" ? toolsFilesNeed() : ""; // a model in Ollama that takes them once it may use this computer (tools.js)
   if (own) return own;
-  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : "Other files go to this computer's own models, and there are none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
+  const best = (S && S.ollama_tools || {}).best; // the one here that can read them with its tools
+  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : best ? `Other files go to a model here that can read them, like ${shortModel(best)}: pick it in Model.` : "Other files go to a model on this computer that can read them, and there's none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
 }
 // What happens to pictures sent to the model picked now (not an engine).
 function picturesHint(n) {
@@ -2079,7 +2104,7 @@ function removeAttachment(key) {
 
 // The paperclip takes files and folders (for an engine), the picture button pictures (for any
 // model, or a Head with Best available, or among an engine's files).
-const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || "Files and folders go to this computer's engines, like DeepSeek: pick one below. Pictures work with any model.";
+const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || `Files and folders go to ${(S && S.engines || []).length ? `this computer's engines, like ${S.engines[0].name}` : "a model on this computer that can read them"}: pick one below. Pictures work with any model.`;
 function syncAttachButton() {
   const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
   files.classList.toggle("dim", !eng);
@@ -3189,7 +3214,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3693,6 +3718,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
+      : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
@@ -3709,7 +3735,7 @@ function roundHTML(r, sid) {
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
         + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
-        + `<pre class="tool-result">${esc(c.result || "")}</pre></details>`;
+        + `<pre class="tool-result">${esc(c.result || "")}</pre>${c.error ? noBrowser(c.result) : ""}</details>`;
     }
     h += "</div>";
   }
@@ -3748,6 +3774,7 @@ function fillAssistant(el, m) {
   fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
   fillAsk(el, m); // a question its model's tools have for you (ask.js)
+  fillUndos(el, m); // what it did to your files, with Undo (files.js)
   const live = m.status === "pending";
   // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
   // press together while the chat is compacted, or move apart while its window grows.
@@ -4357,7 +4384,7 @@ function fillPageCheck(el, m) {
   const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "";
   if (pc.why) {
     box.className = "page-told off";
-    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.</span>`;
+    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
     box.className = "page-told ok";
     box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors.<span class="pt-what">${esc(pc.played || "")}</span></span>`;
@@ -5154,7 +5181,7 @@ function railFiles() {
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
-      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
+      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
@@ -5181,7 +5208,7 @@ function railFiles() {
       u.verbs.set(verb, (u.verbs.get(verb) || 0) + 1);
       if (!c.error) u.ok = true;
     }
-    for (const f of m.files || []) returned.push({ f, m });
+    for (const f of m.files || []) if (!f.tool) returned.push({ f, m }); // what its tools made is listed as that
   }
   const box = $("#rail-files");
   const total = attached.size + made.size + used.size + returned.length + new Set([...wrote.values()].map((x) => x.p)).size + skillsUsed.size;
@@ -5451,7 +5478,7 @@ function railConnectors(eng, task) {
     const theirs = [];
     for (const d of devs) for (const p of (d.profile && d.profile.plugins) || []) if (p.have) theirs.push({ p, d });
     const heads = mine.map((p) => row(true, esc(p.name), "here")).concat(theirs.map(({ p, d }) => row(true, esc(p.name), esc(deviceLabel(d.name, d.owner)))));
-    h += `<div class="rail-group"><div class="rail-sub">Heads</div>${heads.length ? `<ul class="rail-list">${heads.slice(0, RAIL_ROWS).join("")}</ul>` : `<p class="rail-note">None yet. Make one in Settings, Heads.</p>`}</div>`;
+    h += `<div class="rail-group"><div class="rail-sub">Heads</div>${heads.length ? `<ul class="rail-list">${heads.slice(0, RAIL_ROWS).join("")}</ul>` : `<p class="rail-note">None yet. Models, Browse has some for pictures and 3D, and Settings, Heads makes one of your own.</p>`}</div>`;
     const comps = [row(S.ollama.status === "running", `${esc(S.device.name)} (this computer)`, S.ollama.status === "running" ? plural(S.ollama.models.filter(forChat).length, "model") : "Ollama is off")]
       .concat(devs.map((d) => row(true, esc(deviceLabel(d.name, d.owner)), `${plural((d.models || []).filter(forChat).length, "model")}${d.busy ? ", busy" : ""}`)));
     h += `<div class="rail-group"><div class="rail-sub">Computers</div><ul class="rail-list">${comps.join("")}</ul>
@@ -6122,7 +6149,7 @@ function vmcRailHTML(st, o = {}) {
     h += `<div class="vmc-status"><span>${st.snapping ? `<span class="chi-led" data-state="loading" aria-hidden="true"></span>` : ""}${esc(vmcStatusWords(st))}</span>`
       + `${cur && !st.snapping ? `<button type="button" class="btn small quiet" data-vmc-act="snap"${o.busy ? " disabled" : ""} title="Picture it now, without waiting for a reply: for changes you made yourself">Picture it now</button>` : ""}</div>`;
   }
-  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}</p>`;
+  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}${noBrowser(st.error)}</p>`;
   if (rounds.length && main) h += `<div class="rail-group"><div class="rail-sub">Rounds, ${esc(main)} view</div>${vmcFilmHTML(rounds, { sid: o.sid, main })}</div>`;
   if (!rounds.length) return h;
   const parts = (st.parts || []).filter(Boolean);
@@ -7655,8 +7682,9 @@ function speedWords(v) {
 function modelWords(D, v, label) {
   const lines = (v.models || []).map((m) => {
     const e = (D.engines || []).find((x) => x.id === m.engine);
-    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.`;
-    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.`;
+    const off = typeof bigCopyBtn === "function" ? bigCopyBtn(D, m, v) : ""; // one Chimera got with a click, on another drive too (big-models.js)
+    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.${off}`;
+    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.${off}`;
   });
   let offer = "";
   if (v.mount && v.mount !== "/") {
@@ -8186,7 +8214,7 @@ function renderShelf() {
     return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
-      <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dOK() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
+      <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dShown() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
   }).join(""));
 }
 async function removeFromShelf(id, name) {
@@ -8223,6 +8251,7 @@ const styleFrame = (id) => `<iframe src="${styleURL(id)}" loading="lazy" sandbox
 function renderStyles() {
   const grid = $("#style-grid"), sel = $("#style-round");
   if (!grid) return;
+  setProp($("#styles-panel"), "hidden", styles.loaded && !styles.error && !styles.rounds.length); // nothing to grade until a round is made (styles.go)
   const opts = styles.rounds.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
   if (sel._html !== opts) { sel.innerHTML = opts; sel._html = opts; }
   sel.value = styles.round;
@@ -8232,7 +8261,7 @@ function renderStyles() {
   drawStyleStatus();
   if (!styles.loaded) { setHTML(grid, `<p class="blank">Loading…</p>`); return; }
   if (styles.error) { grid._key = ""; setHTML(grid, `<p class="blank">${esc(styles.error)}</p>`); return; }
-  if (!r) { grid._key = ""; setHTML(grid, `<div class="empty"><p>No styles here yet. Claude makes them in rounds from a Claude Code session in this project; each round is a folder of pages, put in the folder Show the folder opens.</p></div>`); return; }
+  if (!r) { grid._key = ""; setHTML(grid, ""); return; }
   const key = r.id + ":" + r.styles.map((s) => s.id).join(",");
   if (grid._key !== key) { // the cards and their frames only when the round changes, so grading doesn't reload them
     grid._key = key;
@@ -8800,7 +8829,7 @@ function renderSkills() {
       <span class="sc-foot"><code>/${esc(sk.name)}</code> · ${esc(skillWho(sk))} · ${plural(pages, "template")} · ${sk.used ? `used ${plural(sk.used, "time")}` : "not used yet"}</span></button>`;
   }).join("");
   const gone = skills.builtins.filter((n) => !skills.list.some((sk) => sk.name === n));
-  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.</p>`)
+  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.${noBrowser()}</p>`)
     + (gone.length ? `<p class="fine sk-wide">Chimera's own that you removed: ${gone.map((n) => `<b>${esc(n)}</b> <button type="button" class="linkish" data-skill-back="${esc(n)}">put back</button>`).join(", ")}</p>` : ""));
 }
 
@@ -8860,7 +8889,7 @@ function drawSkillDialog(keepMain) {
   else if (c && c.pages && c.pages.length) {
     detail = `<ul class="sk-pages">${c.pages.map((p) => `<li class="${p.ok ? "" : "bad"}"><span class="led ${p.ok ? "ice" : "brick"}"></span><span><b>${esc(p.path)}</b> ${p.ok ? "passed" : "failed"} in ${p.secs.toFixed(1)} s${p.test ? ` (${esc(p.test)})` : ", with no test of its own"}${p.said ? `<span class="said">${esc(p.said)}</span>` : ""}${(p.problems || []).map((x) => `<span class="prob">${esc(x)}</span>`).join("")}</span></li>`).join("")}</ul>
       <p class="fine">Tested ${ago(c.at)} in a hidden Chrome, the way a chat shows pages: sandboxed, with its test playing it.</p>`;
-  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}</p>`;
+  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}${noBrowser(c.why)}</p>`;
   else if (sk.builtin && !sk.edited) detail = `<p class="fine">Its test passed when Chimera was built; it's tested again on this computer shortly after Chimera starts.</p>`;
   else if (!sk.checking) detail = `<p class="fine">Not tested yet: models aren't given it until its test passes. Press Test again.</p>`;
   if (!sk.offered && sk.why && !sk.problem && !sk.checking) detail += `<p class="fine warn">Models aren't given it now: ${esc(sk.why)}.</p>`;
@@ -9598,6 +9627,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.oRm !== undefined) { hm.options.splice(Number(t.dataset.oRm), 1); renderHMOptions(); return; }
   switch (t.dataset.act) {
     case "get-helper": getHelper(); return;
+    case "get-hydra": hydraAsk("get"); return;
+    case "stop-hydra": hydraAsk("stop"); return;
     case "open-ollama":
       t.disabled = true;
       try { const r = await api("POST", "/api/ollama/start"); if (!r.getting) toast("Ollama is running"); } catch (err) { toast(err.message, true); }

@@ -354,6 +354,27 @@ func TestMakingAPowerPoint(t *testing.T) {
 	if d = madeOf(t, ".pptx", "# Deck\n\n## One\n\n- a\n\n## Two\n\n- b\n", ""); d.is != "a PowerPoint of 3 slides" {
 		t.Errorf("## lines: %s", d.is)
 	}
+	// Written as small models write them: "Title" as it stands in the tool's words, the slides counted, a ## line for
+	// each under two # lines.
+	for in, want := range map[string]string{
+		"# Title\n# Garden\n\n## Goals\n- a\n\n## Money\n- b\n\n## Next\n- c\n":             "# Garden|# Goals|- a|# Money|- b|# Next|- c",
+		"# Title\nGarden Project\nFor the summer\n\n# Goals\n- a\n":                         "# Garden Project|For the summer|# Goals|- a",
+		"# Slide 1: Garden\nBy Alex\n\n# Slide 2: Goals\n- a\n\n# Slide 3\n## Money\n- b\n": "# Garden|By Alex|# Goals|- a|# Money|- b",
+		"# Title\n\n- the only words\n":                                                     "# Title|- the only words",
+		"# Slide 7: what a slide is\n\n- a\n":                                               "# Slide 7: what a slide is|- a",
+		"# Deck\n\n# Goals\n\n## Soon\n- a\n\n## Later\n- b\n\n# Money\n\n## In\n- c\n":     "# Deck|# Goals|Soon|- a|Later|- b|# Money|In|- c",
+	} {
+		d := madeOf(t, ".pptx", in, "")
+		mustBeSound(t, d)
+		x, err := docOf(t, "deck.pptx", d.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := slices.DeleteFunc(slices.Clone(x.lines), func(l string) bool { return strings.HasPrefix(l, "--- slide ") || l == "" })
+		if got := strings.Join(lines, "|"); got != want {
+			t.Errorf("%q: %s\nnot %s", in, got, want)
+		}
+	}
 	d = madeOf(t, ".pptx", "# Long\n\n"+strings.Repeat("- "+strings.Repeat("many words ", 20)+"\n", 20), "")
 	mustBeSound(t, d)
 	if !strings.HasPrefix(d.is, "a PowerPoint of ") || d.is == "a PowerPoint of 1 slide" || len(d.notes) != 1 || !strings.Contains(d.notes[0], "more words than a slide holds") {
@@ -394,7 +415,7 @@ func TestMakingAPDF(t *testing.T) {
 	t.Run("without a Chrome", func(t *testing.T) {
 		t.Setenv("CHIMERA_CHROME", filepath.Join(dir, "none"))
 		_, err := (&docMaker{ctx: context.Background()}).makeDocument(".pdf", "# Hi")
-		if err == nil || err.Error() != "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with. Write it as .docx or .html instead" {
+		if err == nil || err.Error() != "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"+getChrome()+". Write it as .docx or .html instead" {
 			t.Fatal(err)
 		}
 	})
@@ -470,7 +491,7 @@ func TestWriteFileMakesDocuments(t *testing.T) {
 		t.Fatalf("allowed: %s", res)
 	}
 	t.Setenv("CHIMERA_CHROME", "/nothing")
-	if res, _, bad, _ = b.call("write_file", `{"path": "a.pdf", "content": "Hi"}`); !bad || !strings.Contains(res, "`a.pdf` wasn't written: there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with. Write it as .docx or .html instead.") {
+	if res, _, bad, _ = b.call("write_file", `{"path": "a.pdf", "content": "Hi"}`); !bad || !strings.Contains(res, "`a.pdf` wasn't written: there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"+getChrome()+". Write it as .docx or .html instead.") {
 		t.Fatalf("a PDF with no Chrome: %s", res)
 	}
 	old := &toolSet{app: b.a, folder: b.folder, set: toolSetSite} // an older chat gets a real one too

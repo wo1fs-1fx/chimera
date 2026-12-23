@@ -130,7 +130,7 @@ Open **Models** and choose **Browse**. It recommends a download for each job (ch
   <sub>Models → Browse: for each job, a model that fits this computer with room to spare.</sub>
 </p>
 
-For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 2B for quick replies (Chimera's picks as of December 2026). Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
+For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 4B for quick replies (Chimera's picks as of December 2026). The 4B also answers Chimera's own small questions, such as whether a message needs the web, so it's worth having even beside a big model. Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
 
 Each model says when its maker released it (*Released Dec 2026*) and its licence, and one out in the last 60 days is marked **New**. **Newest first**, above the list, puts the newest at the top, and Chimera remembers that; **By kind** goes back to the usual order.
 
@@ -282,21 +282,10 @@ How it works in detail: [hydra1/README.md](../hydra1/README.md).
 
 Planning, reviewing and the "should a Head do this?" check run on **Hydra 1.0** (`hydra:1.0`): a small model (Qwen3-4B-Instruct-2507 with a trained LoRA, 2.9 GB) made for exactly those three jobs and small enough for every computer to run. Without it those jobs go to the biggest model in the pool, so it's recommended, not required. It never answers chats or works on steps, and the chat's model picker doesn't list it.
 
-**To get it,** on each computer use **Models → Helper → Get from host**. It copies the host's Hydra 1.0 straight into that computer's Ollama. Nothing is downloaded from the internet. The host needs Chimera 0.7.0 or newer and Hydra 1.0 in its own Ollama.
+**To get it,** press the button on its row in **Models → Browse**:
 
-<details>
-<summary><b>No host to copy from? Download it from GitHub (for the first computer)</b></summary>
-
-Download both `.part` files and `Modelfile` from the [v0.7.0 release](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) into one folder. It comes in two parts because GitHub limits a release file to 2 GB. Then, with Ollama running:
-
-```bash
-cat hydra-1.0-q5_k_m.gguf.part-* > hydra-1.0-q5_k_m.gguf
-ollama create hydra:1.0 -f Modelfile
-```
-
-On Windows, join the parts with `copy /b hydra-1.0-q5_k_m.gguf.part-aa + hydra-1.0-q5_k_m.gguf.part-ab hydra-1.0-q5_k_m.gguf` instead of `cat`. To check the download on a Mac, run `shasum -a 256 -c hydra-1.0-SHA256SUMS.txt`.
-
-</details>
+- **Get from host** shows when the computer that hosts your network has Hydra 1.0. It copies the host's straight into this computer's Ollama, over your own network.
+- **Get it** shows when no host has it, on the first computer for one. It downloads Hydra 1.0 from [Chimera's page on GitHub](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) (2.9 GB), checks it and sets it up. **Stop** keeps what has come, and **Go on** carries on from there, also after you quit Chimera or lose the internet. It asks for about 6 GB of free room while it's set up. Your other computers can then copy it from the host.
 
 Only put Hydra 1.0 on computers running Chimera 0.7.0 or newer: an older Chimera treats it as an ordinary chat model. Hydra 1.0 is released under the Apache License 2.0 (`LICENSE-hydra-1.0.txt` on that release). How it was trained and measured: [helper-model/](../helper-model/README.md).
 
@@ -344,6 +333,36 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 - **`TEMPLATE/`** is a skeleton to copy for a Head written by hand.
 
 `hunyuan3d-mac`, `zimage-mac`, `trellis-3d` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win`, `trellis-3d` on a PC and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
+
+## What models can do on your computer
+
+A model on this computer can do more than answer. It can find the lease among your papers, turn a PDF's table into a spreadsheet, sort your downloads, shrink a folder of photos, run a command, remind you at five, or hand a picture to one of your other Chimera apps. It works in its chat's folder, and **asks you before it touches anything else**.
+
+**Who can.** Any [engine](#your-own-big-model-and-files) can, in a new chat. A model in this computer's Ollama can once **Session → Connectors → Let it use this computer** is on. The switch is kept with the chat, and new chats start the way you last left it. When a message plainly needs it (*"what's in my Downloads?"*), a small **Let it use this computer?** under the message box offers it for that chat. Pick a model that's good with tools and not too small: a small one often gets such work wrong, and **Connectors** says so. Models on your other computers never get these tools, and long tasks don't either. A chat that began in an older Chimera gets them with **Update this chat**, in the same place.
+
+**It asks first.** The question stands on the reply, in Chimera's own words: what would happen, where, and with which files. Allow it once, for the rest of the chat or, for a folder, always. **Don't allow** is fine too: the model goes on without it. After three noes in one reply it stops asking, and a question nobody answers in ten minutes counts as a no. You can answer on your phone as well, all but *always*. While a chat waits for you it's marked in your list, and on a Mac the Dock icon shows a number. macOS may ask a question of its own the first time: whether Chimera may open your Desktop, Documents or Downloads.
+
+| It can | How that goes |
+|---|---|
+| **Find and read** | Look through your folders, find a file by its name or by words in it, and read text, PDF, Word, Excel, PowerPoint, RTF and OpenDocument files, and what's in a zip. |
+| **Write** | Make and change files. A name that ends in `.docx`, `.xlsx`, `.pptx` or `.pdf` makes a real document. The version a change replaces is kept in Chimera's data folder, under `write-history`. |
+| **Sort files** | Move, copy, rename, zip, unzip, and put things in the Trash, however many, with one question that shows the whole list. Nothing is written over or deleted for good, and **Undo** under the reply puts back everything you haven't changed since (Chimera keeps the last 20). |
+| **Convert** | Turn pictures, sound, video and documents into other formats or smaller sizes, cut a part out, join several into one. The file it starts from stays as it is. What's possible depends on the programs on the computer. |
+| **Run a script** | Small Python programs for sums, charts and data, sealed off from your files and the internet. The first one that needs it asks whether Chimera may fetch a Python for them (about 90 MB, once). |
+| **Run a command** | A line in the shell, such as `npm test` or `git status`, in the chat's folder or one you allow. It can change files only there, and reaches the internet only when you tick that. A server it starts goes on running, with its address and a **Stop** under the reply, until its chat is deleted, nobody has used it for 4 hours or Chimera quits. |
+| **Use the computer** | Open an app, a file or a link; copy something for you, or read what you copied; see the screen or one app's window (you see that picture first); show a message, or remind you at a time you name. |
+| **Download** | Save what's at a link you gave it, or one it found. A program is saved, and never run. |
+| **Use your other Chimera apps** | See below. |
+
+**What stays closed**, whatever you answer: passwords and keys, browsers, mail and messages, password managers, and Chimera's own data. Your whole home folder is never handed over at once: a model may see the names in it, and opens one folder at a time. In a chat that has read the web an earlier *always* doesn't count, since the idea may have come from a page, so it asks again. And once a model has seen something from outside its folder, a page it writes shows only when you click it, and can't send anything anywhere.
+
+**What takes too much is stopped.** A command that never ends is stopped after two minutes, unless it's a server. And on a Mac, a script, command or tool that fills the computer's memory up is stopped before everything else comes to a standstill. The chat says so.
+
+**What you've allowed** for always is listed in **Settings → Allowed without asking**, with a way to take each back. What models did outside their chats' folders is written down in `actions.jsonl` in the data folder.
+
+**Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.
+
+On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about.
 
 ## Your own big model and files
 

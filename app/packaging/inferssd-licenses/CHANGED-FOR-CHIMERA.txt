@@ -1,0 +1,9 @@
+InferSSD in Chimera
+
+This is InferSSD as its makers release it (https://github.com/wici-ai/inferssd), under the Apache License 2.0:
+see LICENSE and NOTICE beside this file. Chimera's changes: it's packed anew, parts are left out (its installer,
+its downloader's Python packages and second names of its libraries), and a starter is added (bin/inferssd-chimera).
+No file that is in it was changed.
+
+The Python it runs on is under the licence in PYTHON-LICENSE.txt, and the libraries inside that Python under
+those in the other PYTHON files.

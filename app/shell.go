@@ -49,6 +49,7 @@ type shellSays struct {
 	Work    []string `json:"work,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
+	File    bool     `json:"file,omitempty"` // "pick": a file, not a folder
 	ID      int      `json:"id,omitempty"`
 	Count   int      `json:"count,omitempty"`
 }
@@ -205,6 +206,11 @@ func (s *shellLine) askReplace(c runningCopy, work []string) string {
 // pickFolder has the window program show the system's own folder dialog: "" when it's cancelled, ok
 // false when there's no window program to show it.
 func (s *shellLine) pickFolder(ctx context.Context, what string) (path string, ok bool) {
+	return s.pick(ctx, what, false)
+}
+
+// pick is pickFolder, or the same dialog for a file.
+func (s *shellLine) pick(ctx context.Context, what string, file bool) (path string, ok bool) {
 	if s.kindNow() != "mac" {
 		return "", false
 	}
@@ -217,7 +223,7 @@ func (s *shellLine) pickFolder(ctx context.Context, what string) (path string, o
 	id := s.pickNext
 	s.picks[id] = ch
 	s.mu.Unlock()
-	if s.say(shellSays{Type: "pick", ID: id, Text: what}) {
+	if s.say(shellSays{Type: "pick", ID: id, Text: what, File: file}) {
 		select {
 		case path = <-ch:
 			return path, true

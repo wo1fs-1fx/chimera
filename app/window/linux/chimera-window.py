@@ -547,10 +547,11 @@ class Kit:
             field.grab_focus()
         return d
 
-    def folder(self, parent, words, then):
-        """The desktop's own dialog for a folder: then(path), "" when it's cancelled."""
+    def folder(self, parent, words, then, file=False):
+        """The desktop's own dialog for a folder, or for a file: then(path), "" when it's cancelled."""
         Gtk = self.Gtk
-        d = Gtk.FileChooserNative.new(words, parent, Gtk.FileChooserAction.SELECT_FOLDER, "Choose", "Cancel")
+        action = Gtk.FileChooserAction.OPEN if file else Gtk.FileChooserAction.SELECT_FOLDER
+        d = Gtk.FileChooserNative.new(words, parent, action, "Choose", "Cancel")
         d.set_modal(True)
 
         def answer(dialog, which):
@@ -1580,11 +1581,11 @@ class App:
         in_background(ask_chimera, self.port, "/api/window/answer", {"id": said.get("id"), "path": path})
 
     def pick(self, said):
-        """The page's "Pick a folder…", asked through Chimera: the desktop's own dialog, on the window."""
+        """The page's "Pick a folder…" or "Choose a file…", asked through Chimera: the desktop's own dialog, on the window."""
         if self.kit.native is not None:
             return self.answer(said)
         self.show("")
-        self.kit.folder(self.main.win, str(said.get("text") or "Choose a folder"), lambda path: self.answer(said, path))
+        self.kit.folder(self.main.win, str(said.get("text") or "Choose a folder"), lambda path: self.answer(said, path), bool(said.get("file")))
 
     # Outside Chimera.
 

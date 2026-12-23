@@ -145,7 +145,7 @@ func TestSortingFilesPastTheChatsFolderAsksOnce(t *testing.T) {
 	b.have("Downloads/2026", "pic 3.jpg")
 	q := asked[0]
 	if q.Title != "Change 32 things in Downloads?" || q.Lines[0] != "Move 30, rename 1 and put 1 in the Trash." || !slices.Contains(q.Lines, "One name is taken, so that one gets a 2 at its end.") || !slices.Contains(q.Lines, "Nothing is written over, and you can undo it afterwards.") ||
-		len(q.List) != 32 || !slices.Contains(q.List, "Move ~/Downloads/pic 3.jpg to ~/Downloads/2026/pic 3 2.jpg") || q.List[31] != "Put ~/Downloads/setup.dmg in the Trash" || q.Yes != "Do it" || q.Chat != "" || q.Always != "" {
+		len(q.List) != 32 || !slices.Contains(q.List, "Move “~/Downloads/pic 3.jpg” to “~/Downloads/2026/pic 3 2.jpg”") || q.List[31] != "Put ~/Downloads/setup.dmg in the Trash" || q.Yes != "Do it" || q.Chat != "" || q.Always != "" {
 		t.Fatalf("the question: %+v", q)
 	}
 	b.answer = "once"
@@ -353,7 +353,7 @@ func TestWhereAChangeGoes(t *testing.T) {
 		t.Error("a new name without an ending keeps the old one")
 	}
 	// Room is looked at first.
-	p := &filePlan{ts: b.ts, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
+	p := &filePlan{oneAsk: oneAsk{ts: b.ts}, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
 	if why := p.room(); !strings.HasPrefix(why, "there isn't room for it, with ") {
 		t.Errorf("room: %q", why)
 	}
@@ -618,7 +618,7 @@ func TestSortingStopsAtTheFirstTrouble(t *testing.T) {
 		t.Fatalf("%s | %s", res, shown)
 	}
 	b.have("Documents/Chimera/My chat", "notes.md", "shut/b.txt", "c.txt", "x/a.txt")
-	if u, err := b.a.undos().undo(context.Background(), b.ts.lastUndo); err != nil || u.Back != 2 || b.read(chat+"a.txt") != "a" {
+	if u, err := b.a.undos().undo(context.Background(), b.ts.lastUndo); err != nil || u.Back != 1 || b.read(chat+"a.txt") != "a" { // the folder made for it isn't counted
 		t.Fatalf("%+v %v", u, err)
 	}
 	// Stopped by the person: nothing more is done, and no part is left.
@@ -710,4 +710,16 @@ func TestReadingWhatATrashSays(t *testing.T) {
 	if from, got := binNote(append(append(head, byte(len(name)/2), 0, 0, 0), name...)); from != `C:\Users\alex\a.txt` || !got.Equal(at) {
 		t.Errorf("Windows': %q %v", from, got)
 	}
+}
+
+func TestThePageOffersUndo(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_files_test.js"), filepath.Join("web", "files.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

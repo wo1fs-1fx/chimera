@@ -7,7 +7,8 @@ package main
 // words. That PDF, like many printed from a browser or scanned, holds most of its words as
 // pictures: its own text was 152 words over 7 pages, while the drawn pages hold about 1,650.
 //
-// pdf_read.swift, compiled once into the data folder (as Docs' reader was), reads a PDF page by
+// pdf_read.swift, which the Mac app brings compiled (packaging/pdfread.sh; a Chimera without it
+// compiles it once into the data folder, given Apple's command line tools), reads a PDF page by
 // page with macOS's PDFKit: a page's own text when it has its words, else the words of the page
 // as drawn, read by macOS's text recognition (Vision; on macOS 26 its document reader, whose
 // tables come back as rows of cells). Which: a page whose own text has 250 words or more is
@@ -60,6 +61,8 @@ const (
 var (
 	errPDFLocked  = errors.New("it's locked with a password")
 	errPDFMacOnly = errors.New("PDFs are read on a Mac only")
+	// A Chimera built without the reader, on a Mac that can't compile it: the app as it's given out has it.
+	errPDFNoReader = errors.New("this copy of Chimera was built without its PDF reader. The Chimera app from its download page has it; until then, open the PDF in Preview and copy its words from there")
 )
 
 // pdfNoPage is the error for a page a PDF doesn't have.
@@ -75,24 +78,55 @@ var pdfReadVersion = func() string {
 	return hex.EncodeToString(sum[:6])
 }()
 
-// pdfReaderFor is the helper, compiled the first time a PDF is read (a few seconds) and kept in
-// the data folder under its source's hash: with macOS 26's document reader where the SDK has it,
-// else without it (an older Mac's SDK doesn't know it).
+// pdfReaderPacked is the folder of the Mac app that has the reader compiled. Tests name one of their own.
+var pdfReaderPacked = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return pdfHelpersOf(exe)
+}
+
+// pdfHelpersOf is that folder for a program in an app: packaging/pdfread.sh, which puts the reader there,
+// says why it isn't beside the program.
+func pdfHelpersOf(exe string) string {
+	return filepath.Join(filepath.Dir(realDir(exe)), "..", "Helpers")
+}
+
+// pdfCompiler is the Swift compiler the reader can be made with here, or "": without a developer
+// folder, running swiftc would put up macOS's offer to install the tools. (Tests can have none.)
+var pdfCompiler = func() string {
+	swiftc, err := exec.LookPath("swiftc")
+	if err != nil || exec.Command("/usr/bin/xcode-select", "-p").Run() != nil {
+		return ""
+	}
+	return swiftc
+}
+
+// pdfReaderFor is the helper: the one the Mac app brings; else, for a Chimera built without it,
+// compiled the first time a PDF is read (a few seconds) and kept in the data folder under its
+// source's hash: with macOS 26's document reader where the SDK has it, else without it (an older
+// Mac's SDK doesn't know it).
 func pdfReaderFor(ctx context.Context, dataDir string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", errPDFMacOnly
 	}
+	name := "pdfread-" + pdfReadVersion
+	if packed := pdfReaderPacked(); packed != "" {
+		if bin := filepath.Join(packed, name); fileExists(bin) {
+			return bin, nil
+		}
+	}
 	pdfReaderMu.Lock()
 	defer pdfReaderMu.Unlock()
 	dir := filepath.Join(dataDir, "pdf", "bin")
-	bin := filepath.Join(dir, "pdfread-"+pdfReadVersion)
+	bin := filepath.Join(dir, name)
 	if fileExists(bin) {
 		return bin, nil
 	}
-	// Without a developer folder, running swiftc would put up macOS's offer to install the tools.
-	swiftc, err := exec.LookPath("swiftc")
-	if err != nil || exec.Command("/usr/bin/xcode-select", "-p").Run() != nil {
-		return "", errors.New("reading PDFs needs Apple's command line tools (xcode-select --install)")
+	swiftc := pdfCompiler()
+	if swiftc == "" {
+		return "", errPDFNoReader
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

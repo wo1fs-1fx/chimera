@@ -253,7 +253,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		anyFile := isEngine || (!pictures || len(req.Attachments) > ollamaPicturesMax) && g.takesFiles(req)
 		switch {
 		case !anyFile && !pictures:
-			return nil, errors.New("pictures go with a message to any model; other files go to this computer's own models (like DeepSeek): pick one in Model")
+			return nil, errors.New("pictures go with a message to any model; other files go to a model on this computer that can read them: pick one in Model")
 		case !anyFile && len(req.Attachments) > ollamaPicturesMax:
 			return nil, fmt.Errorf("send up to %d pictures with one message", ollamaPicturesMax)
 		case len(req.Images) > 0:

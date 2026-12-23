@@ -25,6 +25,7 @@ type doneStep struct {
 	From  string    `json:"from,omitempty"`
 	To    string    `json:"to,omitempty"` // where it is now; of what's in the Trash, there ("" where that isn't known)
 	Dir   bool      `json:"dir,omitempty"`
+	Way   bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
 	Files int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
 	Bytes int64     `json:"bytes,omitempty"`
 	At    time.Time `json:"at"`
@@ -182,7 +183,7 @@ func undoStep(ctx context.Context, d doneStep) (back bool, err error) {
 			return false, errors.New("there's something in the folder now")
 		}
 		os.Remove(filepath.Join(d.To, ".DS_Store"))
-		return true, os.Remove(d.To)
+		return !d.Way, os.Remove(d.To)
 	case "copy", "zip", "unzip":
 		if err := same(); err != nil {
 			return false, err

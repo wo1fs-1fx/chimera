@@ -143,7 +143,7 @@ func TestToolSetThirteen(t *testing.T) {
 		"short definitions":          {sha(string(deskShortDefs)), "8d1ef4bec346c03f60015936f2ab50ce0806f0f29e279d7efbbcee03dae64140"},
 		"full note":                  {sha(notes["full"]), "35bc496a8766263e3fe9cffdd0bb76991ae70bba9f74ff4659b3c38aefa268de"},
 		"seeing note":                {sha(notes["seeing"]), "c4cdac86656c6ec27d87357035dc9f207567925836be945d9e3a9680bc8f4cdf"},
-		"short note":                 {sha(notes["short"]), "5adc3fea555d29e48409fbdca105049ef1bd36e5bd99caedead06705a66a6d3e"},
+		"short note":                 {sha(notes["short"]), "2f5d2ffaffa7a99d2ec8045ff39a1dbd0d8b84f475b1603c4075ca585f632a23"},
 		"full definitions, by a kit": {sha(string(toolKit{set: toolSetDesk}.defs())), sha(string(engineToolDefsDesk))},
 	} {
 		if c[0] != c[1] {

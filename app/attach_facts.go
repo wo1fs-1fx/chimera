@@ -317,7 +317,7 @@ scan:
 	}
 	if alpha {
 		x.Alpha = "with transparency"
-		if size <= 12<<20 {
+		if size <= 12<<20 && int64(x.Width)*int64(x.Height) <= describePixMax { // a small file can claim a size no memory holds
 			if f, err := os.Open(full); err == nil {
 				if img, err := png.Decode(f); err == nil {
 					x.Alpha = alphaKind(img)
@@ -455,7 +455,14 @@ func gifFacts(full string, size int64) fileFacts {
 		return x
 	}
 	defer f.Close()
-	if size <= 16<<20 {
+	frames, pixels := gifWeight(bufio.NewReader(f))
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return x
+	}
+	if frames > 1 {
+		x.Frames = frames
+	}
+	if size <= 16<<20 && pixels <= gifPixMax {
 		if g, err := gif.DecodeAll(f); err == nil {
 			x.Width, x.Height = g.Config.Width, g.Config.Height
 			if len(g.Image) > 1 {
@@ -474,6 +481,48 @@ func gifFacts(full string, size int64) fileFacts {
 		x.Width, x.Height = c.Width, c.Height
 	}
 	return x
+}
+
+const gifPixMax = 4 * describePixMax // of all its pictures together
+
+// gifWeight counts a GIF's pictures and their pixels without unpacking them: 16 MB can hold hundreds of big ones.
+func gifWeight(r *bufio.Reader) (frames int, pixels int64) {
+	h := make([]byte, 13)
+	if _, err := io.ReadFull(r, h); err != nil {
+		return 0, 0
+	}
+	skip := func(n int) bool { got, _ := r.Discard(n); return got == n }
+	colours := func(flags byte) bool { return flags&0x80 == 0 || skip(3<<(flags&7+1)) }
+	blocks := func() bool { // a length and that many bytes, until a length of 0
+		for {
+			n, err := r.ReadByte()
+			if err != nil || n > 0 && !skip(int(n)) {
+				return false
+			}
+			if n == 0 {
+				return true
+			}
+		}
+	}
+	for ok := colours(h[10]); ok; {
+		kind, err := r.ReadByte()
+		switch {
+		case err != nil:
+			return
+		case kind == 0x21:
+			ok = skip(1) && blocks()
+		case kind == 0x2C:
+			if _, err := io.ReadFull(r, h[:9]); err != nil {
+				return
+			}
+			frames++
+			pixels += int64(binary.LittleEndian.Uint16(h[4:])) * int64(binary.LittleEndian.Uint16(h[6:]))
+			ok = colours(h[8]) && skip(1) && blocks()
+		default:
+			return
+		}
+	}
+	return
 }
 
 func webpFacts(full string, head []byte) fileFacts {
@@ -640,45 +689,53 @@ func ispeSize(head []byte) (int, int) {
 // mp4Facts reads an MP4 or QuickTime file's size in pixels (as it's shown, so
 // a phone video filmed upright is taller than wide) and its length.
 func mp4Facts(full string) (w, h int, secs float64) {
+	if buf := mp4Moov(full); buf != nil {
+		return moovFacts(buf)
+	}
+	return
+}
+
+// mp4Moov is the part of an MP4 or QuickTime file that says what's in it (nil when there's none).
+func mp4Moov(full string) []byte {
 	f, err := os.Open(full)
 	if err != nil {
-		return
+		return nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return
+		return nil
 	}
 	hdr := make([]byte, 16)
 	for off := int64(0); off+8 <= st.Size(); {
 		if _, err := f.ReadAt(hdr[:8], off); err != nil {
-			return
+			return nil
 		}
 		size, hl := int64(binary.BigEndian.Uint32(hdr)), int64(8)
 		if size == 1 {
 			if _, err := f.ReadAt(hdr[8:16], off+8); err != nil {
-				return
+				return nil
 			}
 			size, hl = int64(binary.BigEndian.Uint64(hdr[8:])), 16
 		} else if size == 0 {
 			size = st.Size() - off
 		}
 		if size < hl {
-			return
+			return nil
 		}
 		if string(hdr[4:8]) == "moov" {
 			if size > 64<<20 {
-				return
+				return nil
 			}
 			buf := make([]byte, size-hl)
 			if _, err := f.ReadAt(buf, off+hl); err != nil {
-				return
+				return nil
 			}
-			return moovFacts(buf)
+			return buf
 		}
 		off += size
 	}
-	return
+	return nil
 }
 
 // mp4Boxes calls fn with each box in b.

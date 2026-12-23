@@ -307,6 +307,10 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 	if err != nil {
 		return err.Error(), "Didn't open " + shownPath(pl.name, st.IsDir()) + whyShown(err), true
 	}
+	if pl.outside && st.Mode().IsRegular() && holdsKey(full) { // looked at once there's a yes: macOS may ask as it's read
+		err := ts.staysClosed(pl.name, "it holds a private key", false)
+		return err.Error(), "Couldn't open " + shownPath(pl.name, false) + whyShown(err), true
+	}
 	if st, err = os.Stat(full); err == nil && d.runsWhenOpened(full, st) != "" { // it was changed while the question stood
 		err = errors.New("it isn't the file it was any more")
 	}
@@ -528,6 +532,7 @@ func (ts *toolSet) deskPaste(ctx context.Context, d desk) (string, string, bool)
 		return err.Error(), "Didn't read the clipboard" + whyShown(err), true
 	}
 	ts.did("read the clipboard", how, false)
+	ts.sawPast() // it is the person's own: a page written now is held back
 	switch {
 	case len(c.files) > 0:
 		var names []string
@@ -619,6 +624,7 @@ func (ts *toolSet) deskScreenshot(ctx context.Context, d desk, app string) (stri
 		return err.Error(), "Didn't get to see the screen" + whyShown(err), true
 	}
 	ts.did("saw a screenshot of "+shows, how, false)
+	ts.sawPast() // it is the person's own: a page written now is held back
 	rel, err := ts.keepPicture(png, "screenshot")
 	if err != nil {
 		return "The screenshot couldn't be kept in this chat's folder: " + err.Error() + ".", "Couldn't keep the screenshot", true

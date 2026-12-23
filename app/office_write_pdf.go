@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	pdfPrintTime = 2 * time.Minute
-	noChromePDF  = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
+	pdfPrintTime  = 2 * time.Minute
+	pageAwakeWait = 15 * time.Second // for a page's scripts to let anybody else have a turn
+	noChromePDF   = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
 )
 
 var (
@@ -59,31 +60,17 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 		return err
 	}
 	if chromePath() == "" {
-		return nil, errors.New(noChromePDF + ". Write it as .docx or .html instead")
+		return nil, errors.New(noChromePDF + getChrome() + ". Write it as .docx or .html instead")
 	}
 	r, why := startPageRig(ctx, true)
 	if why != "" {
 		return nil, stopped(errors.New(why + ". Write it as .docx or .html instead"))
 	}
 	defer r.stop()
-	tok, at := "", ""
-	if file != "" {
-		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
-	} else {
-		tok = r.pa.previews.add(html, folder)
-	}
-	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
-	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true}
-	r.cur.Store(log)
+	log, err := r.show(ctx, html, file, folder)
 	defer r.cur.Store(nil)
-	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
-		return nil, stopped(errors.New("Chrome couldn't open the page"))
-	}
-	select {
-	case <-log.loaded:
-	case <-time.After(pageLoadWait):
-	case <-ctx.Done():
-		return nil, stopped(errors.New("the page never finished loading"))
+	if err != nil {
+		return nil, stopped(err)
 	}
 	// Pictures that wait to be scrolled to are asked for now, and everything there is given a moment to show.
 	_, _ = r.cc.call(ctx, "Runtime.evaluate", map[string]any{"awaitPromise": true, "timeout": 10_000, "expression": `(async()=>{
@@ -152,6 +139,39 @@ await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 		is = "a PDF of " + countOf(n, "page", "pages")
 	}
 	return &madeDoc{data: data, is: is}, nil
+}
+
+// show opens a page in the hidden Chrome, or a page file in a folder (its path there), and waits until it has loaded.
+func (r *pageRig) show(ctx context.Context, html, file, folder string) (*pageLog, error) {
+	tok, at := "", ""
+	if file != "" {
+		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
+	} else {
+		tok = r.pa.previews.add(html, folder)
+	}
+	// It stays where it is, an alert is answered, and it opens nothing (keep).
+	r.play.Store(true)
+	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.print = () => {}; window.open = () => null;"})
+	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
+	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
+	r.cur.Store(log)
+	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
+		return log, errors.New("Chrome couldn't open the page")
+	}
+	select {
+	case <-log.loaded:
+	case <-time.After(pageLoadWait):
+	case <-ctx.Done():
+		return log, errors.New("the page never finished loading")
+	}
+	soon, cancel := context.WithTimeout(ctx, pageAwakeWait)
+	defer cancel()
+	if _, err := r.cc.call(soon, "Runtime.evaluate", map[string]any{"expression": "1", "returnByValue": true}); err != nil {
+		return log, errors.New("its scripts never come to an end, so there's nothing to see yet")
+	}
+	return log, nil
 }
 
 // holdsWords says what's in a document made here: " with 3 headings, a table and 2 pictures".

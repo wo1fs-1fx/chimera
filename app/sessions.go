@@ -154,6 +154,8 @@ type SessionFile struct {
 	Path string `json:"path,omitempty"`
 	Was  string `json:"was,omitempty"`
 	By   string `json:"by,omitempty"` // the app of the person's that made it (apps_run.go)
+	// Tool: a model wrote or made it with its tools, and it's a copy of the file itself (engine_tools_made.go).
+	Tool bool `json:"tool,omitempty"`
 }
 
 type Session struct {
