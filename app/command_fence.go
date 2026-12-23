@@ -170,7 +170,9 @@ func (f cmdFence) macProfile() string {
 	rule("deny file-read*", "subpath", f.shut, "")
 	mine := uniquePaths([]string{f.folder, f.tmp, f.cache})
 	reads := uniquePaths(append(slices.Clone(f.reads), mine...))
-	shared := ` (regex #"^/private/tmp/") (regex #"^/private/var/folders/[^/]+/[^/]+/T/(tmp\.|xcrun_db)")` // mktemp's, whatever TMPDIR says
+	shared := ` (regex #"^/private/tmp/") (regex #"^/private/var/folders/[^/]+/[^/]+/T/(tmp\.|xcrun_db)")` + // mktemp's, whatever TMPDIR says
+		// and where Apple's own command line tools put a file together. Other programs' documents pass through there too.
+		` (regex #"^/private/var/folders/[^/]+/[^/]+/T/TemporaryItems(/NSIRD_(textutil|plutil|sips|qlmanage|xcodebuild|swift[^/]*)_[^/]*(/|$)|$)")`
 	rule("allow file-read*", "subpath", reads, shared)
 	rule("allow file-read-metadata", "literal", ancestors(mine), "")
 	b.WriteString("\n(deny file-write*)")

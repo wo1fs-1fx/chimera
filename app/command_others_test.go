@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -171,6 +172,56 @@ fork(__filename).on("exit", (n) => console.log("child", n));
 		if res, _, bad, _ := b.runIt(c[1]); bad || !strings.Contains(res, "```\n"+c[2]+"```") {
 			t.Errorf("%s: %s", c[1], res)
 		}
+	}
+}
+
+// Apple's own tools put a file together in a folder all programs of the person's share. Theirs in it are open to a command,
+// and nobody else's.
+func TestApplesToolsWriteInAFence(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac's fence")
+	}
+	needsFence(t)
+	b := newDeskBench(t)
+	quick(t)
+	b.put("Documents/Chimera/My chat/a.txt", "Dear Sam\n")
+	if res, _, bad, _ := b.runIt("textutil -convert html a.txt && grep -c Sam a.html"); bad || !strings.Contains(res, "```\n1\n```") {
+		t.Errorf("textutil: %s", res)
+	}
+	theirs := filepath.Join(macTemp(), "TemporaryItems", "NSIRD_Letters_"+randomID(4))
+	if err := errors.Join(os.MkdirAll(theirs, 0o700), os.WriteFile(filepath.Join(theirs, "letter.txt"), []byte("my secret plan"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(theirs)
+	at := "T=$(getconf DARWIN_USER_TEMP_DIR)TemporaryItems/" + filepath.Base(theirs) // (a path it names is asked about)
+	for _, line := range []string{at + `; cat "$T/letter.txt"`, at + `; echo x > "$T/new.txt"`} {
+		if res, _, _, _ := b.runIt(line); !strings.Contains(res, "Operation not permitted") || strings.Contains(res, "my secret plan") || fileExists(filepath.Join(theirs, "new.txt")) {
+			t.Errorf("%s: %s", line, res)
+		}
+	}
+	if res, _, _, _ := b.runIt("echo 'swift build: sandbox-exec: sandbox_apply: Operation not permitted'; exit 1"); !strings.Contains(res, "Run it again with --disable-sandbox") {
+		t.Errorf("Swift's own fence: %s", res)
+	}
+}
+
+// A project's own src/users/admin isn't somebody's home folder. A backup's copy of one is, also in a chat's folder.
+func TestAProjectsUsersArentHomeFolders(t *testing.T) {
+	needsFence(t)
+	b := newDeskBench(t)
+	quick(t)
+	const in = "Documents/Chimera/My chat/"
+	b.put(in+"src/users/admin/library/a.ts", "export const a = 1\n")
+	b.put(in+"app/home/alex/.ssh/config", "a made-up one\n")
+	for line, want := range map[string]string{"cat src/users/admin/library/a.ts": "export const a = 1", "cat app/home/alex/.ssh/config": "a made-up one"} {
+		if res, _, bad, _ := b.runIt(line); bad || !strings.Contains(res, want) {
+			t.Errorf("%s: %s", line, res)
+		}
+	}
+	b.put(in+"old/Users/alex/Desktop/a.txt", "x\n")
+	b.put(in+"old/Users/alex/Documents/a.txt", "x\n")
+	b.put(in+"old/Users/alex/.ssh/config", "a real one\n")
+	if res, _, bad, _ := b.runIt("cat old/Users/alex/.ssh/config"); !bad || strings.Contains(res, "a real one") {
+		t.Errorf("a backup's: %s", res)
 	}
 }
 

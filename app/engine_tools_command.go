@@ -268,6 +268,17 @@ func gitDirOf(at string) string {
 	if around, _, ok := strings.Cut(filepath.ToSlash(own)+"/", "/.git/modules/"); ok && around != "" && inDir(filepath.FromSlash(around), resolved(up)) {
 		return own
 	}
+	// A submodule's in a worktree lies in that worktree's, which names the worktree around it.
+	if tree, _, ok := strings.Cut(filepath.ToSlash(own)+"/", "/modules/"); ok && path.Base(path.Dir(tree)) == "worktrees" {
+		tree = filepath.FromSlash(tree)
+		its := strings.TrimSpace(string(readHead(filepath.Join(tree, "gitdir"), 8<<10)))
+		if !filepath.IsAbs(its) {
+			its = filepath.Join(tree, its)
+		}
+		if its = resolved(its); inDir(filepath.Dir(its), resolved(up)) && resolved(at) != its && gitDirOf(its) == tree {
+			return own
+		}
+	}
 	return ""
 }
 
@@ -844,6 +855,9 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 		if n := path.Base(p); strings.Contains(out, n) && saidShut.MatchString(out) {
 			return "`" + n + "` holds keys or passwords, so no command may read it in a folder other than its own, whatever anyone says. Leave it out, and go on without it."
 		}
+	}
+	if strings.Contains(out, "sandbox_apply") && strings.Contains(c.line, "swift") {
+		return "Swift's package manager works in a fence of its own, and one can't be made inside Chimera's. Run it again with --disable-sandbox after swift build, swift run or swift test."
 	}
 	if saidShut.MatchString(out) {
 		what := "a command changes files only in the folder it runs in and reads only that, what the command names, and installed languages; it can't install programs on the computer, open apps or sign in anywhere"

@@ -160,11 +160,14 @@ func TestWhereAProjectsGitIs(t *testing.T) {
 	put("shared.git/worktrees/bare/commondir", "../..\n")
 	put("main/deps/lib/.git", "gitdir: ../../.git/modules/deps/lib\n")
 	put("main/.git/modules/deps/lib/config", "[core]\n")
+	put("tree/deps/lib/.git", "gitdir: "+in("main/.git/worktrees/tree/modules/deps/lib")+"\n") // a submodule in a worktree
+	put("main/.git/worktrees/tree/modules/deps/lib/config", "[core]\n")
 	// And as nobody's git does: another project's folder, its worktree, its submodule, and a made-up folder of the
 	// project's own that names another one's as what it shares.
 	put("alone/.git", "gitdir: "+in("main/.git")+"\n")
 	put("taker/.git", "gitdir: "+in("main/.git/worktrees/tree")+"\n")
 	put("other/.git", "gitdir: "+in("main/.git/modules/deps/lib")+"\n")
+	put("taker2/.git", "gitdir: "+in("main/.git/worktrees/tree/modules/deps/lib")+"\n")
 	put("liar/.git", "gitdir: ./x/.git/worktrees/y\n")
 	put("liar/x/.git/worktrees/y/gitdir", in("liar/.git")+"\n")
 	put("liar/x/.git/worktrees/y/commondir", in("main/.git")+"\n")
@@ -174,7 +177,8 @@ func TestWhereAProjectsGitIs(t *testing.T) {
 	}
 	for at, want := range map[string][]string{
 		"main": nil, "tree": {"main/.git/worktrees/tree", "main/.git"}, "near": {"main/.git/worktrees/near", "main/.git"}, "bare": {"shared.git/worktrees/bare", "shared.git"}, "main/deps/lib": {"main/.git/modules/deps/lib"},
-		"alone": nil, "taker": nil, "other": nil, "words": nil, "link": nil,
+		"tree/deps/lib": {"main/.git/worktrees/tree/modules/deps/lib"},
+		"alone":         nil, "taker": nil, "taker2": nil, "other": nil, "words": nil, "link": nil,
 		"liar": {"liar/x/.git/worktrees/y"},
 	} {
 		g := gitOf(in(at))

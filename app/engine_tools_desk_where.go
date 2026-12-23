@@ -300,13 +300,15 @@ type shutPlaces struct {
 	mine   []string       // this person's home folder, as it's written and by its real path
 	inHome []privatePlace // a home folder's, by their paths in it
 	others []privatePlace // the computer's and Chimera's, by their full paths
+	own    func() string  // the chat's folder
+	looked sync.Map       // folders in it that are called as a home folder is: whether they are one
 }
 
 func (ts *toolSet) shut() *shutPlaces {
 	if ts.shutNow != nil {
 		return ts.shutNow
 	}
-	s := &shutPlaces{}
+	s := &shutPlaces{own: func() string { return foldPath(firstNonEmpty(ts.own(), ts.folder)) }}
 	for _, h := range []string{homeDir(), homeReal()} {
 		if f := foldPath(h); f != "" && !slices.Contains(s.mine, f) {
 			s.mine = append(s.mine, f)
@@ -339,7 +341,7 @@ func (s *shutPlaces) in(f string) (out []privatePlace) {
 	}
 	for _, home := range append(slices.Clone(s.mine), homesOn(f)...) {
 		rel, ok := strings.CutPrefix(f, home+string(filepath.Separator))
-		if !ok {
+		if !ok || !slices.Contains(s.mine, home) && s.projects(home) {
 			continue
 		}
 		for _, p := range s.inHome {
@@ -353,6 +355,25 @@ func (s *shutPlaces) in(f string) (out []privatePlace) {
 		}
 	}
 	return out
+}
+
+// projects says whether a folder that's called as a home folder is, src/users/admin say, is a project's own: it's in the
+// chat's folder, and has nothing of what a home folder has.
+func (s *shutPlaces) projects(home string) bool {
+	if own := s.own(); own == "" || own == home || !closeIn(own, home) {
+		return false
+	}
+	if v, ok := s.looked.Load(home); ok {
+		return v.(bool)
+	}
+	has := 0
+	for _, name := range []string{"Desktop", "Documents", "Downloads", "Library", "Pictures", "AppData", ".config", ".bashrc", ".zshrc", ".profile"} {
+		if fileOrDir(filepath.Join(home, name)) {
+			has++
+		}
+	}
+	s.looked.Store(home, has < 2)
+	return has < 2
 }
 
 // homesOn are the home folders a path leads through, going by their names: /Users/alex, and a backup's copy of
