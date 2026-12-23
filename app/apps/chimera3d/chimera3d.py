@@ -55,24 +55,50 @@ def words(r):
 
 def cleaned(text):
     """The commands as Chimera3D reads them, from the ways models write them down: in a code fence, numbered, with a
-    dash or the program's name in front."""
-    out, left = [], []
-    for line in text.splitlines():
+    dash or the program's name in front, in quotes."""
+    if os.path.isfile(os.path.join(sys.path[0], os.path.basename(__file__))):
+        del sys.path[0]  # this script's own folder, where the program's name stands for the script
+    from chimera3d.registry import split_line, split_script
+
+    def told(line):
+        """A command's words, none when its quotes don't match."""
+        try:
+            return split_line(line)
+        except Exception:
+            return []
+
+    lines, round_all = [], ""
+    for line in text.strip().splitlines():
         line = line.strip()
-        if not line or line.startswith("```") or line.startswith("#"):
+        if line.startswith("```"):
             continue
         line = re.sub(r"^(?:\d+[.)]|[-*•$>])\s+", "", line).strip("`").strip()
-        line = re.sub(r"^c3d\s+(?:do\s+)?", "", line).strip("\"'")
-        for part in [x.strip() for x in line.split(";")]:
-            if not part:
-                continue
-            first = part.split()[0].lower()
-            if first in NOT:
-                answer(False, "%s can't be used here: %s. Leave it out." % (first, NOT[first]))
-            if first in OWN:
-                left.append(first)
+        line = re.sub(r"^c3d\s+(?:do\s+)?", "", line)
+        # No command begins with a quote: one there stands round the line, or round all of them. Any other belongs to
+        # a command's own words.
+        if line[:1] in ("'", '"'):
+            if line[-1] == line[0] and told(line[1:-1]):
+                line = line[1:-1]
             else:
-                out.append(part)
+                line, round_all = line[1:], line[0]
+        elif round_all and line.endswith(round_all) and not told(line):
+            line, round_all = line[:-1], ""
+        lines.append(line)
+    # Cut up as Chimera3D does it itself, until that changes nothing more: what's looked at here is what will run.
+    while True:
+        parts = split_script("\n".join(lines))
+        if parts == lines:
+            break
+        lines = parts
+    out, left = [], []
+    for line in lines:
+        first = (told(line) or [""])[0].lower()
+        if first in NOT:
+            answer(False, "%s can't be used here: %s. Leave it out." % (first, NOT[first]))
+        if first in OWN:
+            left.append(first)
+        else:
+            out.append(line)
     return out, left
 
 

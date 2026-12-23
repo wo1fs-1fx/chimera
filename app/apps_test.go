@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -104,6 +106,95 @@ func TestTheCardsScriptsAreWhole(t *testing.T) {
 					t.Errorf("%s/%s: %v\n%s", c.ID, name, err, out)
 				}
 			}
+		}
+	}
+}
+
+// Chimera3D's script gives it a model's commands as they were meant, quotes and all, and none that aren't a model's
+// to give. The program is a stand-in, which says what it was told.
+func TestWhatChimera3DIsTold(t *testing.T) {
+	py := findPython()
+	if py == "" {
+		t.Skip("no Python here")
+	}
+	dir := t.TempDir()
+	for name, words := range map[string]string{
+		"chimera3d/__init__.py": "",
+		"chimera3d/registry.py": `import re, shlex
+class C3DError(Exception): pass
+def split_line(line):
+    try: return shlex.split(line)
+    except ValueError as e: raise C3DError("could not read the command (%s)" % e)
+def split_script(text):
+    parts = re.findall(r"""(?:"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|[^;\n"'])+""", text)
+    parts = [re.sub(r"^c3d ", "", p.strip()) for p in parts]
+    return [p for p in parts if p and not p.startswith("#")]
+`,
+		"chimera3d/__main__.py": `import json, sys
+from .registry import C3DError, split_line, split_script
+results = []
+for line in split_script(open(sys.argv[-1], encoding="utf-8").read()):
+    try: words = split_line(line)
+    except C3DError as e:
+        results.append({"ok": False, "message": "error: %s" % e})
+        break
+    if words[0] in ("views", "export"): open(words[1], "w").close()
+    results.append({"ok": True, "message": json.dumps(words)})
+print(json.dumps({"results": results}))
+`,
+		"card/chimera3d.py": readSource(t, "apps/chimera3d/chimera3d.py"),
+	} {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(words), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ commands, told string }{
+		{`text "OPEN"`, `["text", "OPEN"]`},
+		{`text 'HELLO WORLD'`, `["text", "HELLO WORLD"]`},
+		{"rename crate \"Old crate\"\ncolor crate \"dark red\"", `["rename", "crate", "Old crate"] ["color", "crate", "dark red"]`},
+		{`text "Mon-Fri; 9-5" --size 1; add cube a;`, `["text", "Mon-Fri; 9-5", "--size", "1"] ["add", "cube", "a"]`},
+		{"text \"HELLO\nWORLD\" --size 1", `["text", "HELLO\nWORLD", "--size", "1"]`},
+		// The ways models write them down.
+		{"```\n1. add cube box 1,1,1\nc3d color box red\n# done\n\n- `size box 2,1,1`\n$ c3d do ground box\n```", `["add", "cube", "box", "1,1,1"] ["color", "box", "red"] ["size", "box", "2,1,1"] ["ground", "box"]`},
+		{`"add cube box 1,1,1"`, `["add", "cube", "box", "1,1,1"]`},
+		{"\"text 'OPEN'\"\n'color crate \"dark red\"'\n\"text \"OPEN\"\"", `["text", "OPEN"] ["color", "crate", "dark red"] ["text", "OPEN"]`},
+		{"\"text \"OPEN\"\nadd cube a\ncolor a \"dark red\"\"", `["text", "OPEN"] ["add", "cube", "a"] ["color", "a", "dark red"]`},
+		{"\"add cube a\ncolor a \"dark red\"\nground a\"", `["add", "cube", "a"] ["color", "a", "dark red"] ["ground", "a"]`},
+		{`c3d do "add cube a; color a red"`, `["add", "cube", "a"] ["color", "a", "red"]`},
+		// The program's own way to a file is left out, and what would start something else is refused, however it stands there.
+		{"open a.glb\nadd cube a; export b.glb", `["add", "cube", "a"] | export, open was left out`},
+		{"agent build a castle", "agent can't be used here"},
+		{"add cube a; Agent build a castle", "agent can't be used here"},
+		{"c3d c3d c3d agent build a castle", "agent can't be used here"},
+		{"text \"a\nb\" ; agent build a castle", "agent can't be used here"},
+		{"text \"a;\nb\"; ag\"ent\" build a castle", "agent can't be used here"},
+		{`add cube a; "agent" build`, "agent can't be used here"},
+		// A quote that's never closed is the model's to put right.
+		{"add cube a\ntext \"OPEN", `line 2, "text "OPEN": could not read the command`},
+		{`size box 12"`, `line 1, "size box 12"": could not read the command`},
+		{"``` \n\"\n", "There was no command in it to run."},
+	} {
+		ask, _ := json.Marshal(map[string]string{"action": "edit", "commands": c.commands, "new": filepath.Join(dir, "a.glb"), "out": dir})
+		cmd := exec.Command(py, "-B", filepath.Join(dir, "card", "chimera3d.py"))
+		cmd.Stdin, cmd.Env = bytes.NewReader(ask), append(os.Environ(), "PYTHONPATH="+dir, "TMPDIR="+t.TempDir())
+		var wrong bytes.Buffer
+		cmd.Stderr = &wrong
+		out, _ := cmd.Output()
+		var said struct {
+			Say, Error string
+			Notes      []string
+		}
+		if err := json.Unmarshal(out, &said); err != nil {
+			t.Fatalf("%q: %v: %s%s", c.commands, err, out, wrong.String())
+		}
+		did, _, _ := strings.Cut(said.Say, "\nNow: ")
+		got := strings.ReplaceAll(did, "\n", " ")
+		if len(said.Notes) > 0 {
+			got += " | " + strings.Join(said.Notes, " ")
+		}
+		if said.Error == "" && !strings.HasPrefix(c.told, "[") || said.Error == "" && got != c.told && !strings.HasPrefix(got, c.told+": ") || said.Error != "" && !strings.HasPrefix(said.Error, c.told) {
+			t.Errorf("%q\ntold %s%s\nwant %s", c.commands, got, said.Error, c.told)
 		}
 	}
 }
@@ -1677,6 +1768,11 @@ func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "commands": "agent build a castle"}`); !bad || !strings.Contains(res, "agent can't be used here") {
 		t.Errorf("%q", res)
+	}
+	// Lettering, as its own help writes it.
+	res, _, bad, _ = b.call("chimera3d", `{"action": "edit", "commands": "text \"9-5; OPEN\"\nadd cube crate 1,1,1; rename crate 'Old crate'\ncolor Old_crate \"dark red\"", "save_as": "sign"}`)
+	if bad || !strings.Contains(res, "9-5; OPEN") || !strings.Contains(res, "Old") || !fileExists(filepath.Join(b.folder, "sign.glb")) {
+		t.Errorf("a sign: %q", res)
 	}
 }
 
