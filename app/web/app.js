@@ -3396,7 +3396,7 @@ function fillThinking(el, m) {
   } else {
     if (live && answering && !m._answerAt) m._answerAt = Date.now();
     const secs = m.think_s || (m._thinkStart && m._answerAt ? (m._answerAt - m._thinkStart) / 1000 : 0);
-    $(".think-title", det).textContent = secs >= 1 ? `Thought for ${fmtDur(secs)}` : secs ? "Thought for a moment" : "Thinking";
+    $(".think-title", det).textContent = secs >= 1 ? `Thought for ${fmtDur(secs)}` : secs ? "Thought for a moment" : "Thought";
     $(".think-time", det).textContent = whole && m.tokens ? `${fmtNum(m.tokens)} tokens in total` : `about ${fmtNum(Math.round(m.thinking.length / 4))} tokens`;
     if (det._mine === undefined) det.open = false;
   }
