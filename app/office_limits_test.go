@@ -114,6 +114,20 @@ func TestWhatAFileMayRepeat(t *testing.T) {
 	if page, n, err := m.markdownPage(strings.Repeat("![A lift](a.png)\n\n", 3)); err != nil || n["picture"] != 2 || strings.Count(page, "<img ") != 2 || !strings.Contains(page, "<i>[A lift]</i>") || len(m.notes) != 1 {
 		t.Fatalf("%d pictures, %q, %v", n["picture"], m.notes, err)
 	}
+	// And once a document's pictures are more than any made here holds, no more of them are read.
+	pagePicsMax = 1
+	m = &docMaker{ctx: context.Background(), near: t.TempDir()}
+	words := ""
+	for i := range 5 {
+		if err := os.WriteFile(filepath.Join(m.near, fmt.Sprintf("%d.png", i)), pngOf(t, block(40+i, 30, orange, blue)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		words += fmt.Sprintf("![A lift](%d.png)\n\n", i)
+	}
+	if _, err := m.makeDocument(".docx", words); err != nil || len(m.pics) != 1 {
+		t.Fatalf("%d pictures were read, %v", len(m.pics), err)
+	}
+	pagePicsMax = was
 	// Word calls a file with a wider table damaged.
 	table := func(cols int) string {
 		return strings.Repeat("a|", cols) + "\n" + strings.Repeat("-|", cols) + "\n1|2\n"

@@ -971,12 +971,8 @@ func (c *converting) asPDF(i int) (string, error) {
 	case filePDF:
 		return c.in(i)
 	case filePicture:
-		p, err := c.picPage(i)
-		if err != nil {
-			return "", err
-		}
 		c.is = "a PDF of 1 page"
-		return out, os.WriteFile(out, picturesAsPDF([]picPage{p}), 0o600)
+		return out, c.pagesOf(out, i, 1)
 	}
 	text := s.ext == ".md" || s.ext == ".markdown" || s.ext == ".txt" || s.ext == ".text" || s.ext == ".log" || s.ext == "" || s.ext == ".csv" || s.ext == ".tsv"
 	if canUse("soffice") && slices.Contains(officeKinds, s.kind) && !text && s.ext != ".epub" {
@@ -1414,8 +1410,8 @@ func sheetPage(sheets []madeSheet) (string, error) {
 
 // ---------- a PDF's pages ----------
 
-// pdfKit works a Mac's PDF kit: "join out in from to in from to…" puts pages together, "draw out in page wide"
-// draws one, "count in" counts them.
+// pdfKit works a Mac's PDF kit: "join out in from to in from to…" puts pages together, "draw out in page wide
+// most" draws one, of most pixels at most, "count in" counts them.
 const pdfKit = `ObjC.import("Quartz"); ObjC.import("Foundation"); ObjC.import("AppKit");
 function run(argv) {
   const open = (p) => $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(p));
@@ -1438,7 +1434,9 @@ function run(argv) {
   if (argv[0] === "count") return "ok " + d.pageCount;
   if (Number(argv[3]) > Number(d.pageCount)) return "past " + d.pageCount;
   const page = d.pageAtIndex(Math.max(Number(argv[3]) || 1, 1) - 1), b = page.boundsForBox(1), aside = Number(page.rotation) % 180 !== 0;
-  const w = aside ? b.size.height : b.size.width, h = aside ? b.size.width : b.size.height, px = Number(argv[4]);
+  const w = Number(aside ? b.size.height : b.size.width), h = Number(aside ? b.size.width : b.size.height);
+  if (!(w > 0 && h > 0)) return "unwritten";
+  const px = Math.max(1, Math.min(Number(argv[4]), Math.floor(Math.sqrt(Number(argv[5]) * w / h)))); // a long narrow page only so wide
   const img = page.thumbnailOfSizeForBox($.NSMakeSize(px, px * h / w), 1);
   return img.TIFFRepresentation.writeToFileAtomically(argv[1], false) ? "ok " + d.pageCount : "unwritten";
 }
@@ -1590,7 +1588,7 @@ func (c *converting) joinPDFs(ins []string) (string, error) {
 	return out, nil
 }
 
-// drawnPage is a PDF's page as a picture px pixels wide.
+// drawnPage is a PDF's page as a picture px pixels wide, or as wide as a long narrow one can be here.
 func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	in, err := c.in(i)
 	if err != nil {
@@ -1599,7 +1597,7 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	var tiff string
 	if canUse("osascript") {
 		tiff = c.made(".tiff")
-		_, err := c.pdf("draw", tiff, in, strconv.Itoa(page), strconv.Itoa(px))
+		_, err := c.pdf("draw", tiff, in, strconv.Itoa(page), strconv.Itoa(px), strconv.Itoa(describePixMax))
 		if err != nil {
 			return nil, err
 		}
@@ -1610,6 +1608,19 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 		tiff = p
 	} else {
 		p := c.made("")
+		if canUse("pdfinfo") {
+			b, _ := c.program(quickTime, nil, "pdfinfo", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), in)
+			if m := pdfSizeRe.FindSubmatch(b); m != nil {
+				w, _ := strconv.ParseFloat(string(m[1]), 64)
+				h, _ := strconv.ParseFloat(string(m[2]), 64)
+				if r := pdfTurnRe.FindSubmatch(b); r != nil && (string(r[1]) == "90" || string(r[1]) == "270") {
+					w, h = h, w
+				}
+				if w > 0 && h > 0 {
+					px = max(1, min(px, int(math.Sqrt(describePixMax*w/h))))
+				}
+			}
+		}
 		if _, err := c.program(convertTime, nil, "pdftoppm", "-png", "-singlefile", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-scale-to-x", strconv.Itoa(px), "-scale-to-y", "-1", in, p); err != nil {
 			return nil, err
 		}
@@ -1621,6 +1632,12 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	}
 	return toNRGBA(img), nil
 }
+
+// What pdfinfo says of one page: "Page    3 size:  612 x 792 pts (letter)", "Page    3 rot:  90".
+var (
+	pdfSizeRe = regexp.MustCompile(`(?m)^Page\s+(?:\d+ )?size:\s+([\d.]+) x ([\d.]+)`)
+	pdfTurnRe = regexp.MustCompile(`(?m)^Page\s+(?:\d+ )?rot:\s+(\d+)`)
+)
 
 // pagesIn is how many pages the i-th file, a PDF, has.
 func (c *converting) pagesIn(i int) (int, error) {
@@ -1668,6 +1685,9 @@ func (c *converting) pdfPictures() (string, error) {
 		img, err := c.drawnPage(0, p, firstOver(c.width, 1600))
 		if err != nil {
 			return "", err
+		}
+		if w := img.Bounds().Dx(); w*100 < c.width*99 && first == "" {
+			c.note("The page is long and narrow, so a picture of it made here is %s pixels wide at most", fmtNum(w))
 		}
 		out := c.made(c.ext)
 		if err := c.writePicture(out, img); err != nil {

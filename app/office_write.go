@@ -56,6 +56,7 @@ type docMaker struct {
 	marked   bool // what it's made from is Markdown, whatever it begins with
 	untagged bool // a PDF without the tags a screen reader goes by: a long table's take ten times its room
 	n        int
+	held     int // bytes of the pictures found so far
 	notes    []string
 }
 
@@ -85,6 +86,9 @@ func (m *docMaker) picture(to string) *docPic {
 		}
 		return p
 	}
+	if m.held > pagePicsMax { // more than any document made here holds, so it's refused: the rest would only fill the memory
+		return nil
+	}
 	if m.pics == nil {
 		m.pics = map[string]*docPic{}
 	}
@@ -94,7 +98,7 @@ func (m *docMaker) picture(to string) *docPic {
 	} else {
 		p = m.readPicture(to)
 	}
-	m.pics[to] = p
+	m.pics[to], m.held = p, m.held+len(p.data)
 	if p.why != "" {
 		name := to
 		if len(name) > 120 {
@@ -165,7 +169,7 @@ func docPicture(ctx context.Context, full string) *docPic {
 	if x.Width == 0 && x.Format != "SVG" && runtime.GOOS == "darwin" {
 		x.Width, x.Height = sipsSize(ctx, full)
 	}
-	if x.Width*x.Height > pictureMost {
+	if pixels(x.Width, x.Height) > pictureMost {
 		return &docPic{why: "it's too big a picture to work on here"}
 	}
 	turned := 0

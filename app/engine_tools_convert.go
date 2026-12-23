@@ -17,11 +17,13 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // convertFileReady: new chats start with it (deskCan).
@@ -32,6 +34,7 @@ const (
 	joinMax      = 200         // files joined into one
 	convertShown = 4           // of what one call makes, on the reply: the rest is in its folder
 	pictureMost  = 300_000_000 // pixels
+	gifMost      = 350_000_000 // and of all of a GIF's pictures together, a byte for each
 )
 
 // What a file is, as conversions go.
@@ -665,8 +668,10 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 	if c.width < 0 || c.width > 16_384 {
 		return m, errors.New("a width is from 1 to 16,384 pixels")
 	}
-	if x, w := c.src[0].x, c.width; w > 0 && c.src[0].kind == filePicture && x.Width > 0 && w*(x.Height*w/x.Width) > pictureMost {
-		return m, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(w), fmtNum(x.Height*w/x.Width))
+	for i := range c.src {
+		if err := c.sized(i); err != nil {
+			return m, err
+		}
 	}
 	way := convertWay(c.src[0].kind, c.ext)
 	if way == nil {
@@ -814,16 +819,46 @@ func (c *converting) look(f place) (srcFile, error) {
 	default:
 		return s, fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of", f.name)
 	}
-	if s.kind == filePicture && s.x.Width == 0 && s.x.Format != "SVG" && canUse("sips") { // a TIFF, a camera's own file
-		s.x.Width, s.x.Height = sipsSize(c.ctx, f.full)
-	}
-	if s.kind == filePicture && s.x.Width*s.x.Height > pictureMost {
-		return s, fmt.Errorf("`%s` is %s × %s pixels, too big a picture to work on here", f.name, fmtNum(s.x.Width), fmtNum(s.x.Height))
-	}
 	if e := endingOf[s.x.Format]; e != "" { // the programs go by the ending
 		s.ext = e
 	}
 	return s, nil
+}
+
+// sized finds out how big a picture is where the beginning of its file doesn't say (a TIFF, a camera's own file), and
+// refuses one too big to work on: a small file can hold a picture that takes all of the memory.
+func (c *converting) sized(i int) error {
+	s := &c.src[i]
+	if s.kind != filePicture {
+		return nil
+	}
+	if s.x.Width == 0 && s.x.Format != "SVG" && canUse("sips") {
+		in, err := c.in(i)
+		if err != nil {
+			return err
+		}
+		said, _ := c.program(time.Minute, nil, "sips", "-g", "pixelWidth", "-g", "pixelHeight", in)
+		if s.x.Width, s.x.Height = sipsSaid(said); c.ctx.Err() != nil {
+			return c.ctx.Err()
+		}
+	}
+	if pixels(s.x.Width, s.x.Height) > pictureMost {
+		return fmt.Errorf("`%s` is %s × %s pixels, too big a picture to work on here", s.name, fmtNum(s.x.Width), fmtNum(s.x.Height))
+	}
+	return nil
+}
+
+// pixels is how many a picture has. Its sides may be anything a file says, past what whole numbers can multiply.
+func pixels(w, h int) float64 { return float64(w) * float64(h) }
+
+// highAt is how high a picture of w × h pixels gets when it's made wide pixels wide. A tall narrow one comes to
+// billions of pixels that way: past most it's refused.
+func highAt(w, h, wide int, most float64) (int, error) {
+	high := max(math.Round(float64(h)*float64(wide)/float64(w)), 1)
+	if float64(wide)*high > most {
+		return 0, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(wide), fmtNum(int(min(high, 1e15))))
+	}
+	return int(high), nil
 }
 
 // endingOf is the ending of a file by what's in it.

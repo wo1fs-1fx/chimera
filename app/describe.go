@@ -645,6 +645,11 @@ func sipsSize(ctx context.Context, full string) (w, h int) {
 	if err != nil {
 		return 0, 0
 	}
+	return sipsSaid(out)
+}
+
+// sipsSaid is the size in what sips says of a picture.
+func sipsSaid(out []byte) (w, h int) {
 	for _, l := range strings.Split(string(out), "\n") { // its path, then "  pixelWidth: 300"…
 		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
 		n, err := strconv.Atoi(strings.TrimSpace(v))

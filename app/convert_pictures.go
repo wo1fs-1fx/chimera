@@ -52,6 +52,19 @@ func (c *converting) picture() (string, error) {
 		c.note("It moves, and the new one is its first picture: .gif keeps it moving")
 	}
 	turned := c.turnedBy(0)
+	w, h := s.x.Width, s.x.Height
+	if turned >= 5 && s.x.Format != "JPEG" { // it lies on its side in the file; a JPEG's are as it's seen
+		w, h = h, w
+	}
+	if c.width > 0 && w > 0 && s.x.Format != "SVG" { // that one is drawn as big as Chrome goes
+		most := float64(pictureMost)
+		if c.ext == ".webp" && !canUse("ffmpeg") {
+			most = describePixMax // the most Chrome draws
+		}
+		if _, err := highAt(w, h, c.width, most); err != nil {
+			return "", err
+		}
+	}
 	// As it is, by the Mac's own tool: nothing to draw, turn or fill in.
 	if f := sipsFormat[c.ext]; f != "" && canUse("sips") && s.x.Format != "SVG" && (turned < 2 || c.ext == ".jpg" || c.ext == ".heic" || c.ext == ".tiff") && !(c.ext == ".jpg" && c.seeThrough(0)) {
 		args := []string{"-s", "format", f}
@@ -64,7 +77,7 @@ func (c *converting) picture() (string, error) {
 				side = "--resampleHeight"
 			}
 			args = append(args, side, fmt.Sprint(c.width))
-			c.sizeNote(s.x.Width)
+			c.sizeNote(w)
 		} else if c.ext == s.ext {
 			return "", errors.New("nothing about it would change: give a width for a smaller one, or another ending")
 		}
@@ -185,7 +198,7 @@ func (c *converting) drawn(i, wide int) (*image.NRGBA, error) {
 			return nil, err
 		}
 		from = c.made(".png")
-		if _, err := c.program(convertTime, nil, "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", in, "-frames:v", "1", from); err != nil {
+		if _, err := c.program(convertTime, nil, "ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-max_pixels", fmt.Sprint(pictureMost), "-i", in, "-frames:v", "1", from); err != nil {
 			return nil, err
 		}
 	default:
@@ -222,7 +235,7 @@ func (c *converting) writePicture(out string, img *image.NRGBA) error {
 	case ".png":
 		err = png.Encode(&b, img)
 	case ".gif":
-		err = writeGIF(&b, []*image.NRGBA{img}, 0)
+		err = writeGIF(&b, []*image.Paletted{gifPicture(img)}, 0)
 	case ".ico", ".icns":
 		c.is = map[string]string{".ico": "an icon for Windows and web pages, 16 to 256 pixels", ".icns": "an icon for a Mac's app, 32 to 1,024 pixels"}[c.ext]
 		if w := max(img.Bounds().Dx(), img.Bounds().Dy()); w < 256 {
@@ -404,6 +417,9 @@ func evalOf(res json.RawMessage, err error, into any) error {
 		if strings.Contains(v.Exception.Exception.Description, "unread") {
 			return errors.New("it can't be read: it may be damaged, or of a kind the hidden Chrome doesn't know")
 		}
+		if strings.Contains(v.Exception.Exception.Description, "too big") {
+			return errors.New("it's more than can be drawn here: a smaller width would do")
+		}
 		return errors.New("the hidden Chrome couldn't draw it")
 	}
 	if json.Unmarshal(v.Result.Value, into) != nil {
@@ -468,10 +484,10 @@ func iconFile(ext string, img *image.NRGBA) []byte {
 // ---------- GIF ----------
 
 // writeGIF writes pictures shown in turn, each for some hundredths of a second (one picture stands still).
-func writeGIF(w *bytes.Buffer, frames []*image.NRGBA, hundredths int) error {
-	g := gif.GIF{}
-	for _, f := range frames {
-		g.Image, g.Delay, g.Disposal = append(g.Image, gifPicture(f)), append(g.Delay, hundredths), append(g.Disposal, gif.DisposalBackground)
+func writeGIF(w *bytes.Buffer, frames []*image.Paletted, hundredths int) error {
+	g := gif.GIF{Image: frames}
+	for range frames {
+		g.Delay, g.Disposal = append(g.Delay, hundredths), append(g.Disposal, gif.DisposalBackground)
 	}
 	return gif.EncodeAll(w, &g)
 }
@@ -571,8 +587,15 @@ func (c *converting) smallerGIF(out string) error {
 		return err
 	}
 	defer f.Close()
-	if _, pixels := gifWeight(bufio.NewReader(f)); pixels > gifPixMax || int64(c.src[0].x.Width)*int64(c.src[0].x.Height) > describePixMax {
+	x := c.src[0].x
+	many, all := gifWeight(bufio.NewReader(f))
+	if all > gifPixMax || pixels(x.Width, x.Height) > describePixMax {
 		return errors.New("it's too big to work on here")
+	}
+	if x.Width > 0 {
+		if _, err := highAt(x.Width, x.Height, c.width, stillMost(many)); err != nil {
+			return err
+		}
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -609,7 +632,7 @@ func (c *converting) smallerGIF(out string) error {
 
 // picturesGIF shows several pictures in turn, half a second each.
 func (c *converting) picturesGIF() (string, error) {
-	var frames []*image.NRGBA
+	var frames []*image.Paletted
 	var size image.Point
 	for i := range c.src {
 		c.say("picture %d of %d…", i+1, len(c.src))
@@ -618,15 +641,17 @@ func (c *converting) picturesGIF() (string, error) {
 			return "", err
 		}
 		if i == 0 {
-			w := firstOver(c.width, min(img.Bounds().Dx(), 800))
-			size = widened(img, w).Bounds().Size()
+			size.X = firstOver(c.width, min(img.Bounds().Dx(), 800))
+			if size.Y, err = highAt(img.Bounds().Dx(), img.Bounds().Dy(), size.X, stillMost(len(c.src))); err != nil {
+				return "", err
+			}
 		}
 		f := min(float64(size.X)/float64(img.Bounds().Dx()), float64(size.Y)/float64(img.Bounds().Dy()))
 		w, h := max(1, int(float64(img.Bounds().Dx())*f+0.5)), max(1, int(float64(img.Bounds().Dy())*f+0.5))
 		frame := image.NewNRGBA(image.Rectangle{Max: size})
 		at := image.Pt((size.X-w)/2, (size.Y-h)/2)
 		draw.Draw(frame, image.Rect(at.X, at.Y, at.X+w, at.Y+h), resample(img, w, h), image.Point{}, draw.Src)
-		frames = append(frames, frame)
+		frames = append(frames, gifPicture(frame))
 	}
 	var b bytes.Buffer
 	if err := writeGIF(&b, frames, 50); err != nil {
@@ -641,20 +666,24 @@ func (c *converting) picturesGIF() (string, error) {
 
 // picturesPDF is a PDF with a page for each picture, as big as the page lets it be.
 func (c *converting) picturesPDF() (string, error) {
-	var pages []picPage
-	for i := range c.src {
-		if len(c.src) > 1 {
-			c.say("page %d of %d…", i+1, len(c.src))
-		}
-		p, err := c.picPage(i)
-		if err != nil {
-			return "", err
-		}
-		pages = append(pages, p)
-	}
-	c.is = "a PDF of " + countOf(len(pages), "page", "pages")
+	c.is = "a PDF of " + countOf(len(c.src), "page", "pages")
 	out := c.made(".pdf")
-	return out, os.WriteFile(out, picturesAsPDF(pages), 0o600)
+	return out, c.pagesOf(out, 0, len(c.src))
+}
+
+// pagesOf writes a PDF of n of the pictures, from the first-th on.
+func (c *converting) pagesOf(out string, first, n int) error {
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = picturesAsPDF(f, n, func(i int) (picPage, error) {
+		if n > 1 {
+			c.say("page %d of %d…", i+1, n)
+		}
+		return c.picPage(first + i)
+	})
+	return errors.Join(err, f.Close())
 }
 
 type picPage struct {
@@ -691,28 +720,44 @@ func (c *converting) picPage(i int) (p picPage, err error) {
 	return picPage{b.Bytes(), img.Bounds().Dx(), img.Bounds().Dy(), false}, nil
 }
 
-// picturesAsPDF writes the PDF itself: a page with a JPEG on it needs little more than its sizes.
-func picturesAsPDF(pages []picPage) []byte {
-	var b bytes.Buffer
+// pdfOut is a PDF being written, and how much of it: each thing in one is found by where it begins.
+type pdfOut struct {
+	w *bufio.Writer
+	n int
+}
+
+func (o *pdfOut) Write(b []byte) (int, error) {
+	o.n += len(b)
+	return o.w.Write(b)
+}
+
+// picturesAsPDF writes the PDF itself, a page for each of n pictures: a page with a JPEG on it needs little more than
+// its sizes. One picture is held at a time, since a hundred photos are more than a gigabyte.
+func picturesAsPDF(to io.Writer, n int, page func(i int) (picPage, error)) error {
+	b := &pdfOut{w: bufio.NewWriter(to)}
 	var at []int
 	obj := func(format string, a ...any) {
-		at = append(at, b.Len())
-		fmt.Fprintf(&b, "%d 0 obj\n", len(at))
-		fmt.Fprintf(&b, format, a...)
-		b.WriteString("\nendobj\n")
+		at = append(at, b.n)
+		fmt.Fprintf(b, "%d 0 obj\n", len(at))
+		fmt.Fprintf(b, format, a...)
+		fmt.Fprint(b, "\nendobj\n")
 	}
-	b.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+	fmt.Fprint(b, "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
 	var kids []string
-	for i := range pages {
+	for i := range n {
 		kids = append(kids, fmt.Sprintf("%d 0 R", 3+3*i))
 	}
 	obj("<< /Type /Catalog /Pages 2 0 R >>")
-	obj("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages))
+	obj("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), n)
 	wide, high := 612.0, 792.0
 	if !letterPaper() {
 		wide, high = 595.28, 841.89
 	}
-	for i, p := range pages {
+	for i := range n {
+		p, err := page(i)
+		if err != nil {
+			return err
+		}
 		pw, ph := wide, high
 		if p.w > p.h {
 			pw, ph = high, wide
@@ -727,16 +772,16 @@ func picturesAsPDF(pages []picPage) []byte {
 		if p.gray {
 			space = "/DeviceGray"
 		}
-		at = append(at, b.Len())
-		fmt.Fprintf(&b, "%d 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n", len(at), p.w, p.h, space, len(p.jpeg))
+		at = append(at, b.n)
+		fmt.Fprintf(b, "%d 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n", len(at), p.w, p.h, space, len(p.jpeg))
 		b.Write(p.jpeg)
-		b.WriteString("\nendstream\nendobj\n")
+		fmt.Fprint(b, "\nendstream\nendobj\n")
 	}
-	table := b.Len()
-	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+	table := b.n
+	fmt.Fprintf(b, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
 	for _, o := range at {
-		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+		fmt.Fprintf(b, "%010d 00000 n \n", o)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, table)
-	return b.Bytes()
+	fmt.Fprintf(b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, table)
+	return b.w.Flush()
 }
