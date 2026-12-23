@@ -65,7 +65,7 @@ func (x madeCell) amount() (n float64, format string, ok bool) {
 	default:
 		return 0, "", false
 	}
-	return n, format, !strings.HasPrefix(format, "date") && format != "time"
+	return n, format, !strings.HasPrefix(format, "date") && !hoursLook(format)
 }
 
 // amountIn is a row's number in a column.

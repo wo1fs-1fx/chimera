@@ -60,7 +60,7 @@ var (
 	pointedRe    = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[1-9]\d{0,2}(?:\.\d{3})+\s*(?:€|kr|zł)?$`)
 	isoDateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?)?$`)
 	slashDateRe  = regexp.MustCompile(`^(\d{1,2})([/.])(\d{1,2})[/.](\d{4})$`)
-	clockRe      = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
+	clockRe      = regexp.MustCompile(`^(\d{1,4}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
 )
 
 // cellOf reads what's written in a cell. semis: the file parts its columns with semicolons, so 3,50 is a number.
@@ -180,10 +180,14 @@ func dateOf(s string) (days float64, format string, ok bool) {
 			}
 			h = h%12 + map[bool]int{true: 12}[strings.EqualFold(m[4], "pm")]
 		}
-		if h > 23 || num(m[2]) > 59 || num(m[3]) > 59 {
+		if num(m[2]) > 59 || num(m[3]) > 59 {
 			return 0, "", false
 		}
-		return float64(h*3600+num(m[2])*60+num(m[3])) / 86400, "time", true
+		format = "time"
+		if h > 23 { // the hours of a week, not a time of the day
+			format = "[h]:mm"
+		}
+		return float64(h*3600+num(m[2])*60+num(m[3])) / 86400, format, true
 	}
 	for _, f := range []string{"Jan 2, 2006", "January 2, 2006", "2 Jan 2006", "2 January 2006", "2-Jan-2006"} {
 		if t, err := time.Parse(f, s); err == nil {
@@ -951,7 +955,7 @@ func (s *sheetMaker) sheet(sh *madeSheet, open bool) (body string, short bool, e
 				look.wrap = true
 			}
 			if x.kind == 'f' {
-				look.format = x.result.format
+				look.format = x.result.look()
 			}
 			at := cellName(i+1, c)
 			style := ""
