@@ -651,6 +651,8 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 		return pl, &noReach{msg, "it's hidden"}
 	case errors.Is(err, fs.ErrNotExist) && rel == "":
 		return pl, &noReach{fmt.Sprintf("This chat's folder (%s) isn't there any more. The person can pick another in Session, Folder.", tellPath(ts.folder)), "the chat's folder isn't there any more"}
+	case errors.Is(err, fs.ErrNotExist) && ts.deadLink(rel):
+		return pl, &noReach{fmt.Sprintf("`%s` is a link to something that isn't there.", rel), "what it links to isn't there"}
 	case errors.Is(err, fs.ErrNotExist):
 		msg := fmt.Sprintf("There's no `%s` in this chat's folder.", rel)
 		root, _ := filepath.EvalSymlinks(ts.folder)

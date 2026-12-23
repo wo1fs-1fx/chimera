@@ -142,6 +142,12 @@ func TestToolsReadOnlyInsideTheChatsFolder(t *testing.T) {
 	if res, _, bad := toolCall(t, ts, "read_file", fmt.Sprintf(`{"path": %q}`, filepath.Join(folder, "notes.txt"))); bad || !strings.Contains(res, "line two") {
 		t.Fatalf("its full path in the folder: %q", res)
 	}
+	if err := os.Symlink(filepath.Join(folder, "nothing.txt"), filepath.Join(folder, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if res, _, bad := toolCall(t, &toolSet{app: &App{}, engine: "Fake Flash", folder: folder, set: toolSetDesk}, "read_file", `{"path": "gone.txt"}`); !bad || res != "`gone.txt` is a link to something that isn't there." {
+		t.Errorf("a link to nothing, in the newest set: %q", res) // "There's no `gone.txt` in this chat's folder. There is `gone.txt`."
+	}
 	for args, want := range map[string]string{
 		`{"path": "logo.png"}`:                   "isn't text (it's a picture, PNG, 40 × 20, transparent background",
 		`{"path": "blob.bin"}`:                   "isn't text",
@@ -153,6 +159,7 @@ func TestToolsReadOnlyInsideTheChatsFolder(t *testing.T) {
 		`{"path": "/etc/hosts"}`:                 "is outside this chat's folder",
 		`{"path": "~/secret.txt"}`:               "is outside this chat's folder",
 		`{"path": "notes.text"}`:                 "There's no `notes.text` in this chat's folder. Close to it: `notes.txt`",
+		`{"path": "gone.txt"}`:                   "`gone.txt` is a link to something that isn't there.",
 		`{"path": "notes.txt", "start_line": 9}`: "has 3 lines, so there's nothing from line 9 on",
 		`{}`:                                     "Say which file",
 		`{"path": 3`:                             "its arguments couldn't be read",
