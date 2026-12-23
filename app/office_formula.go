@@ -3,7 +3,7 @@ package main
 // The formulas of a sheet made here, worked out: sums, averages, prices times pieces, the odd IF and lookup. Excel
 // and the rest work them out again as they open the file, so this is for what only reads it: a preview in Finder,
 // read_file, and the model, which is told what its sums come to and which of its formulas come to nothing. What
-// isn't known here is left to Excel, without a word.
+// isn't known here is left to Excel, and said to be.
 
 import (
 	"errors"
@@ -44,20 +44,24 @@ func (r cellResult) xml() (t, v string) {
 func (r cellResult) says() string {
 	switch r.kind {
 	case 'n':
-		k := cellPlain
+		k, n, sign := cellPlain, r.num, ""
 		switch {
 		case r.format == "date":
 			k = cellDate
 		case r.format == "date and time":
 			k = cellBoth
-		case r.format == "time":
-			k = cellTime
+		case r.format == "time" && n >= 0: // of a day
+			k, n = cellTime, n-math.Floor(n)
+		case hoursLook(r.format):
+			if k = cellElapsed; n < 0 {
+				n, sign = -n, "-"
+			}
 		case strings.HasSuffix(r.format, "%"):
 			k = cellPercent
 		case r.format != "":
-			return shownNumber(r.num, r.format)
+			return shownNumber(r.num, r.look())
 		}
-		return numberText(plainNumber(r.num), cellFormat{k}, false)
+		return sign + numberText(plainNumber(n), cellFormat{k}, false)
 	case 'b':
 		return map[bool]string{true: "TRUE", false: "FALSE"}[r.num != 0]
 	}
@@ -93,6 +97,27 @@ func (l numberLook) format() string {
 	return f + l.after
 }
 
+// look is how a result is shown: like the numbers it comes from, with places enough for its own. $25 for 200 hooks is
+// $0.125 each, which the look of $25 would show as $0.
+func (r cellResult) look() string {
+	n := math.Abs(r.num)
+	if r.kind != 'n' || r.format == "" || hoursLook(r.format) || strings.HasPrefix(r.format, "date") || n >= 1e12 {
+		return r.format
+	}
+	l, least := lookOf(r.format), 2
+	if strings.HasSuffix(r.format, "%") {
+		n, least = n*100, 1
+	}
+	off := func() float64 { return math.Abs(n - math.Round(n*math.Pow10(l.places))/math.Pow10(l.places)) }
+	if off() <= 1e-9*max(n, 1) {
+		return r.format
+	}
+	for l.places = max(l.places, least); l.places < 4 && off() > n/200; {
+		l.places++
+	}
+	return l.format()
+}
+
 // shownNumber is a number the way one of the formats made here shows it.
 func shownNumber(n float64, format string) string {
 	l := lookOf(format)
@@ -112,17 +137,32 @@ func shownNumber(n float64, format string) string {
 	return sign + strings.Trim(l.before, `"`) + whole + strings.Trim(l.after, `"`)
 }
 
+// hoursLook says whether a number is shown as hours and minutes: a time of the day, or so many hours.
+func hoursLook(f string) bool { return f == "time" || f == "[h]:mm" }
+
+// totalLook is the look of a total: five days of 8:00 are 40:00, which as a time of the day would be 16:00.
+func totalLook(f string) string {
+	if f == "time" {
+		return "[h]:mm"
+	}
+	return f
+}
+
 // sumLook is the look of two numbers added: money and a plain number are money, a date and some days a date.
 func sumLook(a, b string) string {
-	date := func(f string) bool { return strings.HasPrefix(f, "date") || f == "time" }
+	date := func(f string) bool { return strings.HasPrefix(f, "date") }
 	switch {
 	case a == b || b == "":
 		return a
 	case a == "":
 		return b
-	case date(a):
+	case hoursLook(a) && hoursLook(b):
+		return "[h]:mm"
+	case date(a) && hoursLook(b) || hoursLook(a) && date(b):
+		return "date and time"
+	case date(a) || hoursLook(a):
 		return a
-	case date(b):
+	case date(b) || hoursLook(b):
 		return b
 	case strings.HasSuffix(a, "%"):
 		return b
@@ -166,8 +206,8 @@ type formulaBook struct {
 // workOut works out every formula, and says what the ones worth hearing about come to.
 func workOut(sheets []madeSheet) []string {
 	b := &formulaBook{sheets: sheets, names: namesOf(sheets), state: map[[3]int]byte{}, steps: 3_000_000, words: 16 << 20}
-	var good, bad, words, odd []string
-	n, wrong, asWords, list := 0, 0, 0, ""
+	var good, bad, words, odd, later []string
+	n, wrong, asWords, left, list := 0, 0, 0, 0, ""
 	for s := range sheets { // first each is read by Excel's rules: one it can't read stays the words it is
 		for r := range sheets[s].rows {
 			for c := range sheets[s].rows[r] {
@@ -184,6 +224,9 @@ func workOut(sheets []madeSheet) []string {
 					continue
 				}
 				x.madeFormula = &madeFormula{file: file}
+				if k.comma == ';' { // as German Excel shows it: it's worked out as the file has it
+					x.text = strings.NewReplacer("_xlfn._xlws.", "", "_xlfn.", "").Replace(file)
+				}
 				for _, f := range k.odd {
 					if !slices.Contains(odd, f) && len(odd) < 6 {
 						odd = append(odd, f)
@@ -202,16 +245,21 @@ func workOut(sheets []madeSheet) []string {
 				if x.kind != 'f' {
 					continue
 				}
-				n++
 				b.work(s, r, c)
-				l := b.name(s, r, c) + " =" + shortLine(x.text, 60) + " gives " + shortLine(x.result.says(), 60)
-				switch {
-				case x.result.kind == 'e':
-					if wrong++; len(bad) < 5 {
-						bad = append(bad, l)
+				l := b.name(s, r, c) + " =" + shortLine(x.text, 60)
+				gives := l + " gives " + shortLine(x.result.says(), 60)
+				switch x.result.kind {
+				case 0:
+					if left++; len(later) < 3 {
+						later = append(later, l)
 					}
-				case x.result.kind != 0:
-					if good = append(good, l); len(good) > 400 {
+				case 'e':
+					if wrong++; len(bad) < 5 {
+						bad = append(bad, gives)
+					}
+				default:
+					n++
+					if good = append(good, gives); len(good) > 400 {
 						good = good[200:]
 					}
 				}
@@ -244,7 +292,9 @@ func workOut(sheets []madeSheet) []string {
 	}
 	if len(good) > 0 { // the last ones are the totals
 		s := "Its " + countOf(n, "formula", "formulas") + " worked out: "
-		if n == 1 {
+		if all := n + wrong + left; all > n {
+			s = fmtNum(n) + " of its " + fmtNum(all) + " formulas worked out: "
+		} else if n == 1 {
 			s = "Its formula worked out: "
 		}
 		show := good[max(len(good)-6, 0):]
@@ -252,6 +302,13 @@ func workOut(sheets []madeSheet) []string {
 			s += "the last of them, "
 		}
 		out = append(out, s+strings.Join(show, "; "))
+	}
+	if left > 0 {
+		s := "Not worked out here: " + strings.Join(later, "; ")
+		if left > len(later) {
+			s += fmt.Sprintf(" and %d more", left-len(later))
+		}
+		out = append(out, s+". Excel does that as it opens the file; a preview shows "+map[bool]string{true: "that cell", false: "those cells"}[left == 1]+" empty")
 	}
 	return out
 }
@@ -438,12 +495,22 @@ func compareVals(a, b formulaVal) int {
 		return rank(a) - rank(b)
 	case a.kind == 't':
 		return strings.Compare(strings.ToLower(a.text), strings.ToLower(b.text))
+	case math.Abs(a.num-b.num) <= 1e-14*math.Abs(a.num) && fifteen(a.num) == fifteen(b.num):
+		return 0
 	case a.num < b.num:
 		return -1
 	case a.num > b.num:
 		return 1
 	}
 	return 0
+}
+
+// fifteen is a number to the fifteen digits a sheet counts with: 0.1 and 0.2 are 0.3, and 0.29 times 100 is 29.
+func fifteen(n float64) float64 {
+	if r, err := strconv.ParseFloat(strconv.FormatFloat(n, 'g', 15, 64), 64); err == nil {
+		return r
+	}
+	return n
 }
 
 func (p *formulaParser) join() (formulaVal, error) {
@@ -550,21 +617,32 @@ func (p *formulaParser) reckon(op byte, a, c formulaVal) (formulaVal, error) {
 		if op == '-' {
 			out.num = x - y
 		}
-		if out.format = sumLook(fa, fc); op == '-' && fa == fc && strings.HasPrefix(fa, "date") { // so many days
+		out.format = sumLook(fa, fc)
+		switch {
+		case op == '-' && strings.HasPrefix(fa, "date") && strings.HasPrefix(fc, "date"): // so many days
 			out.format = ""
+		case fa == "time" && fc == fa && out.num >= 1 && !(a.rng != nil && c.rng != nil && a.rng.r1 == c.rng.r1):
+			out.format = totalLook("time") // hours added up; 22:00 and the 8:00 beside it are the time it ends
 		}
 	case '*':
 		out.num = x * y
-		out.format = firstNonEmpty(fa, fc)
-		if fa != "" && fc != "" {
-			out.format = map[bool]string{true: fc, false: map[bool]string{true: fa}[percent(fc)]}[percent(fa)]
+		switch {
+		case percent(fa): // 25% of 1000 is a number like the 1000
+			out.format = fc
+		case percent(fc):
+			out.format = fa
+		case fa == "" || fc == "":
+			out.format = totalLook(fa + fc)
+		}
+		if hoursLook(out.format) && (dayParts(a, x) || dayParts(c, y)) { // (C2-B2)*24
+			out.format = ""
 		}
 	case '/':
 		if y == 0 {
 			return a, formulaErr("#DIV/0!")
 		}
 		out.num = x / y
-		if fa != fc && !percent(fa) {
+		if fa != fc && !percent(fa) && !(hoursLook(fa) && (hoursLook(fc) || dayParts(c, 1/y))) {
 			out.format = fa
 		}
 	case '^':
@@ -574,6 +652,12 @@ func (p *formulaParser) reckon(op byte, a, c formulaVal) (formulaVal, error) {
 		out.format = ""
 	}
 	return formulaVal{cellResult: out}, nil
+}
+
+// dayParts says whether a time multiplied by n is a plain number of hours, minutes or seconds: *24, *1440, *24*25. In a
+// cell it's how many there are of something.
+func dayParts(v formulaVal, n float64) bool {
+	return v.rng == nil && n >= 24 && math.Abs(n/24-math.Round(n/24)) < 1e-9
 }
 
 func (p *formulaParser) signed() (formulaVal, error) {
@@ -842,7 +926,7 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		}
 		switch {
 		case name == "SUM":
-			out.num = total
+			out.num, out.format = total, totalLook(format)
 		case name == "PRODUCT":
 			out.num, out.format = 1, ""
 			for _, n := range list {
@@ -960,7 +1044,7 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		case "ROUNDUP":
 			x = math.Copysign(math.Ceil(math.Abs(x)*ten-1e-9), x) / ten
 		case "ROUNDDOWN", "TRUNC":
-			x = math.Trunc(x*ten) / ten
+			x = math.Trunc(fifteen(x*ten)) / ten
 		case "INT":
 			x = math.Floor(x)
 		case "ABS":
@@ -982,9 +1066,9 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 			case "MOD":
 				x = x - y*math.Floor(x/y)
 			case "CEILING":
-				x = math.Ceil(x/y) * y
+				x = math.Ceil(fifteen(x/y)) * y
 			case "FLOOR":
-				x = math.Floor(x/y) * y
+				x = math.Floor(fifteen(x/y)) * y
 			}
 		}
 		return formulaVal{cellResult: cellResult{kind: 'n', num: x, format: format}}, nil
@@ -1035,6 +1119,8 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 			}
 		}
 		switch name[0] {
+		case 'S':
+			format = totalLook(format)
 		case 'C':
 			return is(float64(n))
 		case 'A':

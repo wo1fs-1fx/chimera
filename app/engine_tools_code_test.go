@@ -107,4 +107,32 @@ func TestCodeRunsAsAModelWritesIt(t *testing.T) {
 	}
 }
 
+// The full paths a script writes into a file are the chat's folder's, not those of the copy it ran in, which is gone.
+func TestAScriptsPathsAreTheFoldersOwn(t *testing.T) {
+	if !canSandbox() || findPython() == "" {
+		t.Skip("runs Python in the sandbox")
+	}
+	b := newDeskBench(t)
+	b.a.tools.scan()
+	b.put(chatHome+"/one song.mp3", "x")
+	b.put(chatHome+"/two.mp3", "x")
+	code := "import glob, os\nhere = '" + b.folder + "'\nsongs = sorted(glob.glob(here + '/*.mp3'))\n" +
+		"open('songs.m3u8', 'w').write('\\n'.join(songs) + '\\n')\nopen('where.json', 'w').write('{\"in\": \"' + os.getcwd() + '\"}')\n" +
+		"open('kept.dat', 'wb').write(b'\\0' + os.getcwd().encode())\n"
+	args, _ := json.Marshal(map[string]string{"code": code})
+	res, _, bad, _ := b.call("run_script", string(args))
+	if bad || !strings.Contains(res, "`runs/1/songs.m3u8`") {
+		t.Fatalf("%s", res)
+	}
+	if got, want := b.read(chatHome+"/runs/1/songs.m3u8"), b.folder+"/one song.mp3\n"+b.folder+"/two.mp3\n"; got != want {
+		t.Errorf("the songs: %q, not %q", got, want)
+	}
+	if got, want := b.read(chatHome+"/runs/1/where.json"), `{"in": "`+b.folder+`"}`; got != want {
+		t.Errorf("where: %q, not %q", got, want)
+	}
+	if got := b.read(chatHome + "/runs/1/kept.dat"); !strings.HasPrefix(got, "\x00/") || strings.Contains(got, b.folder) { // not text: what's in it may count its bytes
+		t.Errorf("not text: %q", got)
+	}
+}
+
 func jsonNum(n int) string { b, _ := json.Marshal(n); return string(b) }

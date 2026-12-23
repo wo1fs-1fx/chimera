@@ -127,3 +127,91 @@ func TestQuotesInACSV(t *testing.T) {
 		t.Errorf("%d rows in %v", n, time.Since(began))
 	}
 }
+
+// A file with semicolons has decimal commas, unless its numbers can only be meant the English way.
+func TestCommasInAFileWithSemicolons(t *testing.T) {
+	for in, want := range map[string]string{
+		"What;Cost\nRent;$2,450\nFood;$600":                     "2450 600",
+		"What;Cost\nRent;2,450.00\nFood;1,200\nBus;35":          "2450 1200 35",
+		"What;Cost\nHouse;1,234,567\nCar;**35,500**":            "1234567 35500",
+		"What;Cost\nRent;-£2,450\nFood;600":                     "-2450 600",
+		"Pos;Kilo\n1.1;2,450\n1.2;1,200":                        "1.1 2.45 1.2 1.2",
+		"What;Cost\nRent;2,450\nFood;12,50":                     "2.45 12.5",
+		"What;Cost\nRent;$2,450\nFood;12,50":                    "2.45 12.5", // some with a decimal comma: so are the others
+		"What;Cost\nRent;$2,450\nFood;1.250,500":                "2.45 1250.5",
+		"What;Cost\nRent;2.450,00\nFood;1.200\nHouse;1.200.000": "2450 1200 1200000",
+		"What;Kilo;Cost\nCoal;2,5;1.200 €\nOil;3,5;-900 €":      "2.5 1200 3.5 -900",
+		"Pos;Kilo\n1.100;2,5\n1.110;3,5":                        "1.1 2.5 1.11 3.5", // a part's number, perhaps
+		"What;Cost\nRent;1.200":                                 "1.2",
+		"What;When;Cost\nRent;01.05.2026;$2,450\nx;y;z\n":       "46143 2450",
+	} {
+		var got []string
+		for _, r := range csvRows(in) {
+			for _, x := range r {
+				if x.kind == 'n' {
+					got = append(got, plainNumber(x.num))
+				}
+			}
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: %s, not %s", in, s, want)
+		}
+	}
+	if r := csvRows("What;Cost\nCar;**$35,500**"); !r[1][1].bold || r[1][1].num != 35500 {
+		t.Errorf("a bold one: %+v", r[1][1])
+	}
+	if r := csvRows("What;Cost\nRent;2.450,00 €\nFood;1.200 €"); r[2][1].text != "1.200 €" {
+		t.Errorf("not as it's written: %+v", r[2][1])
+	}
+}
+
+// What's in a person's own cells is what it says: a model writes ' before words and ** round bold ones, a file doesn't.
+func TestAPersonsCellsStayAsTheyAre(t *testing.T) {
+	onlyGo(t)
+	b := newDeskBench(t)
+	const theirs = "Song,Year,Hours\n'Til dawn,'90s,38:30\n**x**,'0123,5:15\n\"'=1+1\",=1+1,**12**\n"
+	b.put(chatHome+"/theirs.csv", theirs)
+	x := b.made(`{"path": "theirs.csv", "save_as": "theirs.xlsx"}`, "theirs.xlsx")
+	if got := sheetSays(t, x); got != "Song,Year,Hours|'Til dawn,'90s,38:30|**x**,'0123,05:15|'=1+1,=1+1,**12**" {
+		t.Errorf("%s", got)
+	}
+	if s := zipPart(t, x, "xl/worksheets/sheet1.xml"); strings.Contains(s, "<f>") || !strings.Contains(s, "<v>1.6041666666666667</v>") {
+		t.Errorf("a formula, or its hours aren't a number: %s", s)
+	}
+	// From an Excel file too, and back to a CSV.
+	b.made(`{"path": "theirs.xlsx", "save_as": "again.csv"}`, "again.csv")
+	if got := b.read(chatHome + "/again.csv"); got != "Song,Year,Hours\n'Til dawn,'90s,38:30\n**x**,'0123,05:15\n'=1+1,=1+1,**12**\n" {
+		t.Errorf("%q", got)
+	}
+	// What a model writes is read as it's meant.
+	if got := sheetSays(t, madeOf(t, ".xlsx", theirs, "").data); got != "Song,Year,Hours|Til dawn,90s,38:30|x,0123,05:15|=1+1,2,12" {
+		t.Errorf("a model's: %s", got)
+	}
+}
+
+// A line "# Food, drinks" over rows names their sheet, and "# of boxes, cost" is a row of headings.
+func TestASheetsNameWithAComma(t *testing.T) {
+	for in, want := range map[string]string{
+		"# Travel\nWhat,Cost\nBus,5\n\n# Food, drinks\nWhat,Cost\nCola,2\n":     "Travel 2, Food, drinks 2",
+		"# Food, drinks\nCola,2\nTea,1\n":                                       "Food, drinks 2",
+		"# Food, drinks and more\n\n| What | Cost |\n|---|---|\n| Cola | 2 |\n": "Food, drinks and more 2",
+		"# Food, drinks\nWhat;Cost\nCola;2\n":                                   "Food, drinks 2",
+		"# of boxes,Cost\n3,5\n4,6\n":                                           "Sheet1 3",
+		"# Boxes,Cost\nCola,2\nTea,1\n":                                         "Sheet1 3",
+		"# of boxes, cost\n3,5\n4,6\n":                                          "Sheet1 3",
+		"# of boxes, cost\n3, 5\n4, 6\n":                                        "Sheet1 3",
+		"# Name, first name\nMeyer, Anna\nBrown, Alex\n":                        "Sheet1 3",
+		"Name,Note\nBus,x\n# Later, perhaps\n":                                  "Sheet1 3",
+		"What,Cost\nBus,5\n# Food, drinks\n# Travel\nWhat,Cost\nBus,5\n":        "Sheet1 3, Travel 2",
+	} {
+		sheets, _ := sheetsIn(in)
+		nameSheets(sheets)
+		var got []string
+		for _, s := range sheets {
+			got = append(got, fmt.Sprint(s.name, " ", len(s.rows)))
+		}
+		if g := strings.Join(got, ", "); g != want {
+			t.Errorf("%q: %s, not %s", in, g, want)
+		}
+	}
+}

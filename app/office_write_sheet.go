@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -31,6 +32,7 @@ type madeSheet struct {
 	name string
 	rows [][]madeCell
 	head bool // its first row names the columns
+	mark byte // what parted its cells: a CSV's comma, | in Markdown, 0 in JSON
 }
 
 // madeCell is a cell: what's written, and what it is.
@@ -56,9 +58,10 @@ var (
 	sheetNoteRe  = regexp.MustCompile(`^\[(?:rows? \d+.*(?:is|are) empty|\d+ formulas?:.*)\]$`)
 	numberRe     = regexp.MustCompile(`^([-+−]?)\s*([$€£¥₹]?)\s*([-+−]?)(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d{1,3})?\s*(%|[€£¥₹]|kr|zł)?$`)
 	commaNumRe   = regexp.MustCompile(`^([-+−]?\s*[$€£¥₹]?)\s*(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\s*([€%]|kr|zł)?$`)
+	pointedRe    = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[1-9]\d{0,2}(?:\.\d{3})+\s*(?:€|kr|zł)?$`)
 	isoDateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?)?$`)
 	slashDateRe  = regexp.MustCompile(`^(\d{1,2})([/.])(\d{1,2})[/.](\d{4})$`)
-	clockRe      = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
+	clockRe      = regexp.MustCompile(`^(\d{1,4}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
 )
 
 // cellOf reads what's written in a cell. semis: the file parts its columns with semicolons, so 3,50 is a number.
@@ -178,10 +181,14 @@ func dateOf(s string) (days float64, format string, ok bool) {
 			}
 			h = h%12 + map[bool]int{true: 12}[strings.EqualFold(m[4], "pm")]
 		}
-		if h > 23 || num(m[2]) > 59 || num(m[3]) > 59 {
+		if num(m[2]) > 59 || num(m[3]) > 59 {
 			return 0, "", false
 		}
-		return float64(h*3600+num(m[2])*60+num(m[3])) / 86400, "time", true
+		format = "time"
+		if h > 23 { // the hours of a week, not a time of the day
+			format = "[h]:mm"
+		}
+		return float64(h*3600+num(m[2])*60+num(m[3])) / 86400, format, true
 	}
 	for _, f := range []string{"Jan 2, 2006", "January 2, 2006", "2 Jan 2006", "2 January 2006", "2-Jan-2006"} {
 		if t, err := time.Parse(f, s); err == nil {
@@ -289,7 +296,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 				name = m[1]
 			} else if m := sheetNamedRe.FindStringSubmatch(t); m != nil && !strings.ContainsAny(m[1], ",;\t|") {
 				name = m[1]
-			} else if m := sheetHeadRe.FindStringSubmatch(t); m != nil && !strings.ContainsAny(m[1], ",;\t|") && !oneColumn(lines, i) {
+			} else if m := sheetHeadRe.FindStringSubmatch(t); m != nil && (!strings.ContainsAny(m[1], ",;\t|") || nameWithComma(m[1], lines[i+1:])) && !oneColumn(lines, i) {
 				name = plainRuns((&mdParser{}).inline(m[1]))
 			}
 			if name != "" {
@@ -313,7 +320,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 		}
 		tables, words := tablesIn(p.lines)
 		if tables == nil {
-			s := madeSheet{name: p.name, rows: csvRows(text)}
+			s := madeSheet{name: p.name, rows: csvRows(text), mark: csvComma(text)}
 			if p.name == "" && len(parts) > 1 && !wide(s.rows) { // words over the sheets
 				left = true
 				continue
@@ -324,7 +331,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 		}
 		left = left || words
 		for n, rows := range tables {
-			s := madeSheet{name: p.name, rows: rows, head: true}
+			s := madeSheet{name: p.name, rows: rows, head: true, mark: '|'}
 			if n > 0 && p.name != "" {
 				s.name = fmt.Sprintf("%s %d", p.name, n+1)
 			}
@@ -383,6 +390,21 @@ func wide(rows [][]madeCell) bool {
 	return n > 1
 }
 
+// nameWithComma says whether "# Food, drinks" is a sheet's name and not a row, as "# of boxes,Cost" is: there's a space
+// after its commas, and the row under it is written another way and begins with words.
+func nameWithComma(name string, under []string) bool {
+	if strings.ContainsAny(name, ";\t|") || strings.Count(name, ",") != strings.Count(name, ", ") {
+		return false
+	}
+	for _, l := range under {
+		if l = strings.TrimSpace(l); l != "" {
+			first, _, more := strings.Cut(l, ",")
+			return strings.ContainsAny(l, ";\t|") || more && !strings.Contains(l, ", ") && cellOf(first, false).kind == 't' && !strings.HasPrefix(l, "#")
+		}
+	}
+	return false
+}
+
 // oneColumn says whether a line that starts with "# " is the heading of a file with one column, "# of machines":
 // the first line, with nothing but single cells below.
 func oneColumn(lines []string, at int) bool {
@@ -401,16 +423,26 @@ func oneColumn(lines []string, at int) bool {
 	return n > 0
 }
 
+// fileCell reads a cell of somebody's own file: '90s and **x** are what it says there, not marks as a model writes them.
+func fileCell(s string, semis bool) madeCell {
+	if t := strings.TrimSpace(docWord(s)); strings.HasPrefix(t, "'") || strings.HasPrefix(t, "**") {
+		return madeCell{text: t, kind: 't'}
+	}
+	return cellOf(s, semis)
+}
+
 // csvRows reads CSV, with commas, tabs or semicolons, and forgives what a model leaves out: the quotes around a
 // formula with commas in it, or those inside one.
-func csvRows(text string) [][]madeCell {
+func csvRows(text string) [][]madeCell { return csvCells(text, cellOf) }
+
+func csvCells(text string, cell func(string, bool) madeCell) [][]madeCell {
 	comma := csvComma(text)
 	var out [][]madeCell
 	var row []madeCell // the one on the way: each is kept at its own size
 	i := 0
 	for {
 		f, end := fieldAt(text[i:], comma)
-		row = append(row, cellOf(f, comma == ';'))
+		row = append(row, cell(f, comma == ';'))
 		i += end
 		if i < len(text) && text[i] == comma {
 			i++
@@ -422,10 +454,58 @@ func csvRows(text string) [][]madeCell {
 			out = append(out, slices.Clone(row))
 		}
 		if i >= len(text) {
+			if comma == ';' {
+				numbersAlike(out)
+			}
 			return out
 		}
 		row = row[:0]
 		i++ // past the line's end
+	}
+}
+
+// numbersAlike reads the numbers of a file with semicolons all one way. As a rule they have decimal commas (cellOf).
+// Then 1.200 is twelve hundred where money is meant, or in a column that has such commas. But when none has one and some
+// can only be meant the English way, as $2,450 is, 2,450 is two thousand and not 2.45.
+func numbersAlike(rows [][]madeCell) {
+	var either []*madeCell // those that could be both
+	commas, english := map[int]bool{}, false
+	for _, r := range rows {
+		for c := range r {
+			x := &r[c]
+			if x.kind != 'n' || !strings.Contains(x.text, ",") {
+				continue
+			}
+			switch m := commaNumRe.FindStringSubmatch(x.text); {
+			case m != nil && (len(m[3]) != 3 || strings.Contains(m[2], ".")):
+				commas[c] = true
+			case m != nil:
+				either, english = append(either, x), english || strings.ContainsAny(m[1], "$£¥₹")
+			case numberRe.MatchString(x.text): // 1,234,567 or 2,450.00
+				english = true
+			}
+		}
+	}
+	again := func(x *madeCell, s string) {
+		if n := cellOf(s, false); n.kind == 'n' {
+			n.bold, n.text = x.bold, x.text
+			*x = n
+		}
+	}
+	if len(commas) == 0 {
+		for _, x := range either {
+			if english {
+				again(x, x.text)
+			}
+		}
+		return
+	}
+	for _, r := range rows {
+		for c := range r {
+			if t := r[c].text; strings.Contains(t, ".") && (commas[c] || strings.ContainsAny(t, "$€£¥₹kz")) && pointedRe.MatchString(t) {
+				again(&r[c], strings.ReplaceAll(t, ".", ""))
+			}
+		}
 	}
 }
 
@@ -780,7 +860,8 @@ func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
 	return d, nil
 }
 
-// sheetName is a name as Excel takes one: without the marks it doesn't, 31 letters at most.
+// sheetName is a name as Excel takes one: without the marks it doesn't, 31 letters at most, and not the one it keeps
+// for itself.
 func sheetName(n string) string {
 	n = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if strings.ContainsRune(`[]:*?/\`, r) || r < 0x20 {
@@ -788,11 +869,21 @@ func sheetName(n string) string {
 		}
 		return r
 	}, n)), " ")
-	n = strings.Trim(n, " '")
-	if r := []rune(n); len(r) > 31 {
-		n = strings.Trim(string(r[:31]), " '")
+	n = strings.Trim(cutUnits(strings.Trim(n, " '"), 31), " '")
+	if strings.EqualFold(n, "History") {
+		n += " 1"
 	}
 	return n
+}
+
+// cutUnits cuts words to so many letters as Office counts them: 📊 is two.
+func cutUnits(s string, most int) string {
+	for i, r := range s {
+		if most -= max(utf16.RuneLen(r), 1); most < 0 {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // nameSheets gives every sheet a name Excel takes, each its own.
@@ -800,9 +891,9 @@ func nameSheets(sheets []madeSheet) {
 	taken := map[string]bool{}
 	for i := range sheets {
 		n := firstNonEmpty(sheetName(sheets[i].name), fmt.Sprintf("Sheet%d", i+1))
-		base := []rune(n)
+		base := n
 		for k := 2; taken[strings.ToLower(n)]; k++ {
-			n = strings.TrimSpace(string(base[:min(len(base), 27)])) + " " + strconv.Itoa(k)
+			n = strings.TrimSpace(cutUnits(base, 27)) + " " + strconv.Itoa(k)
 		}
 		taken[strings.ToLower(n)] = true
 		sheets[i].name = n
@@ -901,7 +992,7 @@ func (s *sheetMaker) sheet(sh *madeSheet, open bool) (body string, short bool, e
 				look.wrap = true
 			}
 			if x.kind == 'f' {
-				look.format = x.result.format
+				look.format = x.result.look()
 			}
 			at := cellName(i+1, c)
 			style := ""
@@ -918,8 +1009,9 @@ func (s *sheetMaker) sheet(sh *madeSheet, open bool) (body string, short bool, e
 				fmt.Fprintf(&b, `<c r="%s"%s%s><f>%s</f>%s</c>`, at, style, t, xmlText(x.file), v)
 			default:
 				text := x.text
-				if utf8.RuneCountInString(text) > sheetTextMax {
-					text, short = string([]rune(text)[:sheetTextMax]), true
+				if len(text) > sheetTextMax {
+					text = cutUnits(text, sheetTextMax)
+					short = short || text != x.text
 				}
 				fmt.Fprintf(&b, `<c r="%s"%s t="s"><v>%d</v></c>`, at, style, s.word(text))
 			}

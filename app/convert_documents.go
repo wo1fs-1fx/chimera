@@ -620,7 +620,7 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		if strings.Count(t, string(csvComma(t)))+strings.Count(t, "\n") > 2*sheetCellsMax {
 			return nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
 		}
-		rows := csvRows(strings.TrimRight(t, "\n"))
+		rows := csvCells(strings.TrimRight(t, "\n"), fileCell)
 		if c.plainCells(rows) && c.ext == ".xlsx" {
 			c.note("Cells that start with = stayed words, as they were in the file")
 		}
@@ -669,7 +669,7 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 				for len(row) < cell.col {
 					row = append(row, madeCell{})
 				}
-				row = append(row, cellOf(cell.text, false))
+				row = append(row, fileCell(cell.text, false))
 			}
 			m.rows = append(m.rows, row)
 		}
@@ -1710,6 +1710,7 @@ func (c *converting) pdfPictures() (string, error) {
 		if err != nil {
 			return "", err
 		}
+		img = withinSides(img, c.ext)
 		if w := img.Bounds().Dx(); w*100 < c.width*99 && first == "" {
 			c.note("The page is long and narrow, so a picture of it made here is %s pixels wide at most", fmtNum(w))
 		}

@@ -102,6 +102,7 @@ func TestMarkdownIsReadAsItsMeant(t *testing.T) {
 		{"5. five\n6. six\n\ntext\n\n1. one", "+5. five\n6. six\ntext\n+1. one"},
 		{"> quoted\n> more\nlazy\n>\n> - a\n>> deep\n\nout", "> quoted¶more¶lazy\n> +- a\n> > deep\nout"},
 		{"| Month | Sold | c |\n|:--|--:|:-:|\n| Jan | 3 |\n| a\\|b | `x|y` | **z** | extra |\nafter", "table \"lrc\" Month ; Sold ; c / Jan ; 3 ;  / a|b ; `x|y` ; *z*\nafter"},
+		{"|a|b|c|\n|-|-|-|\n| O`Brien | 5 | D`Angelo |\n| 5` | 3 | 6` |\n| a\\` | 1 | \\`b |\n| `a|b`, `c|d` | (`|`) | x |", "table \"\\x00\\x00\\x00\" a ; b ; c / O`Brien ; 5 ; D`Angelo / 5` ; 3 ; 6` / a` ; 1 ; `b / `a|b`, `c|d` ; (`|`) ; x"},
 		{"a | b\n--- | ---\n1 | 2", "table \"\\x00\\x00\" a ; b / 1 ; 2"},
 		{"not a | table\n---", "h2 not a | table"},
 		{"```\n# no\n- no\n```\n~~~sh\nls | wc\n~~~", "code # no⏎- no\ncode ls | wc"},
@@ -125,7 +126,8 @@ func TestMarkdownIsReadAsItsMeant(t *testing.T) {
 
 // What would take a slow reader minutes is read at once.
 func TestMarkdownMadeToBeSlowIsRead(t *testing.T) {
-	for _, s := range []string{strings.Repeat("*a", 60_000), strings.Repeat("[", 50_000), strings.Repeat("> ", 20_000) + "x", strings.Repeat("`", 40_000) + "a", strings.Repeat("- ", 20_000), strings.Repeat("**a _b ", 20_000), strings.Repeat("|", 30_000) + "\n" + strings.Repeat("|-", 15_000)} {
+	for _, s := range []string{strings.Repeat("*a", 60_000), strings.Repeat("[", 50_000), strings.Repeat("> ", 20_000) + "x", strings.Repeat("`", 40_000) + "a", strings.Repeat("- ", 20_000), strings.Repeat("**a _b ", 20_000), strings.Repeat("|", 30_000) + "\n" + strings.Repeat("|-", 15_000),
+		"[x]: y\n\n" + strings.Repeat("[a ", 60_000) + strings.Repeat("]", 60_000), "[x]: y\n\n" + strings.Repeat("[a ", 60_000) + strings.Repeat("][]", 60_000), strings.Repeat("[a ", 60_000) + strings.Repeat("]", 60_000)} {
 		t0 := time.Now()
 		parseMarkdown(s)
 		if d := time.Since(t0); d > 2*time.Second {
