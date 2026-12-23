@@ -1117,6 +1117,9 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				}
 				return nil
 			}
+			if pl.outside && d.IsDir() && p != dirFull && (isPackage(d.Name()) || ts.closed(p, false) != "") {
+				return filepath.SkipDir
+			}
 			if d.Type().IsRegular() {
 				n++
 				if info, err := d.Info(); err == nil {
@@ -1156,7 +1159,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				if err != nil {
 					return nil
 				}
-				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{p, info})
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{p, info, false})
 				total += info.Size()
 			}
 			if len(files) >= listWalkMax {
@@ -1199,7 +1202,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				continue
 			}
 			if info.Mode().IsRegular() {
-				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{target, info})
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{target, info, pl.outside && !inDir(full, target)})
 				total += info.Size()
 			}
 		}
@@ -1209,7 +1212,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	facts := make([]fileFacts, len(files))
 	deadline := time.Now().Add(4 * time.Second)
 	for _, i := range order {
-		if time.Now().Before(deadline) && !pl.names && !(pl.outside && inCloudOnly(at[i].info)) { // reading one that's in the cloud fetches it
+		if time.Now().Before(deadline) && !pl.names && !at[i].away && !(pl.outside && inCloudOnly(at[i].info)) { // reading one that's in the cloud fetches it
 			facts[i] = quickFacts(at[i].full, files[i].Path, files[i].Bytes)
 		} else {
 			facts[i] = factsByName(files[i].Path)
@@ -1281,6 +1284,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 type listedAt struct {
 	full string
 	info fs.FileInfo
+	away bool // it's past the folder listed, which holds a link to it: nothing in it is read
 }
 
 // quickFacts is what a file is, for a listing: read from its first bytes, without

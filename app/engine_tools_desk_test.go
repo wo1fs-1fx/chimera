@@ -451,7 +451,7 @@ func TestSomePlacesStayClosed(t *testing.T) {
 	b.put(".aws/credentials", "x\n")
 	b.put(".config/gh/hosts.yml", "x\n")
 	closed := []string{"~/.ssh/id_rsa", "~/.ssh", "~/.gnupg/private-keys-v1.d", "~/.aws/credentials", "~/.config/gh/hosts.yml", "~/Documents/project/.env", "~/Downloads/handy.txt", "keys/id_rsa",
-		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx"}
+		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "~/Documents/project/.envrc", "~/Documents/project/.env/lib/x.txt"}
 	switch runtime.GOOS {
 	case "darwin":
 		b.put("Library/Mail/inbox.txt", "x\n")
@@ -647,6 +647,53 @@ func TestAFolderIsntAskedForAsAFile(t *testing.T) {
 	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash read todo.txt?" || asked[0].Chat != "reading ~/todo.txt" || !slices.Contains(asked[0].Lines, "This file alone: ~/todo.txt") || !strings.Contains(res, "rent-free") {
 		t.Fatalf("a file alone: %+v, %s", asked, res)
 	}
+}
+
+// A listing tells nothing of what a link in the folder leads to but its name and size, and doesn't go into a
+// photo library or a closed folder to count what's there.
+func TestAListingStaysInItsFolder(t *testing.T) {
+	b := newDeskBench(t)
+	b.answer = "chat"
+	b.put("Documents/private/plan.png", string(pngOf(t, cutout(64, 48))))
+	b.put("Downloads/stuff/one.txt", "1\n")
+	b.put("Downloads/stuff/Trip.photoslibrary/originals/two.txt", "2\n")
+	b.put("Downloads/stuff/Photo Booth Library/three.txt", "3\n")
+	b.put("Downloads/stuff/Users/sam/.ssh/four.txt", "4\n")
+	for from, to := range map[string]string{"Documents/private/plan.png": "Downloads/linked.png", "Documents/private": "Downloads/linked"} {
+		if err := os.Symlink(filepath.Join(b.home, filepath.FromSlash(from)), filepath.Join(b.home, filepath.FromSlash(to))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, _, bad, _ := b.call("list_files", `{"path": "~/Downloads"}`)
+	if bad || !strings.Contains(res, "~/Downloads/linked.png") || strings.Contains(res, "64") || !strings.Contains(res, "40") { // photo.png's own size is told
+		t.Errorf("a link's facts:\n%s", res)
+	}
+	if line := lineWith(res, "~/Downloads/stuff/"); !strings.Contains(line, "1 file") {
+		t.Errorf("counted: %q", line)
+	}
+	if line := lineWith(res, "~/Downloads/linked/"); strings.Contains(line, "1 file") {
+		t.Errorf("a linked folder was counted: %q", line)
+	}
+	// The whole disk by its other name, and other people's home folders, are no more to look through than this one.
+	for _, dir := range map[string][]string{"darwin": {"/System", "/System/Volumes", "/", "/Users", "/Users/sam"}, "linux": {"/", "/home", "/home/sam"}}[runtime.GOOS] {
+		if !holdsHome(dir) {
+			t.Errorf("%s could be looked through whole", dir)
+		}
+	}
+	for _, dir := range []string{"/Users/Shared", "/System/Library", "/opt", filepath.Join(b.home, "Documents")} {
+		if holdsHome(dir) {
+			t.Errorf("%s counts as a home folder", dir)
+		}
+	}
+}
+
+func lineWith(s, part string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, part) {
+			return l
+		}
+	}
+	return ""
 }
 
 // The home folder is never given whole: it shows the names of what's in it, with one question, and a search

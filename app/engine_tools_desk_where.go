@@ -280,7 +280,7 @@ const appsOwn = "the apps' own files and sign-ins"
 var openLibrary = []string{"Mobile Documents", "CloudStorage", "Fonts", "Logs"}
 
 // closedFile are names of files that hold keys or passwords, wherever they are.
-var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
+var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|\.envrc|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
 
 // sampleEnv are .env files made to be shown.
 var sampleEnv = regexp.MustCompile(`(?i)\.env\.(example|sample|template|dist|defaults?)$`)
@@ -297,53 +297,59 @@ func holdsKey(full string) bool {
 // shutPlaces are the closed places as a path is held against them, folded (foldPath): worked out once a reply,
 // since a walk through a folder asks about every folder in it.
 type shutPlaces struct {
-	mine  []string                  // this person's home folder, as it's written and by its real path
-	homes map[string][]privatePlace // by home folder: this person's, and any other a path led through
+	mine   []string       // this person's home folder, as it's written and by its real path
+	inHome []privatePlace // a home folder's, by their paths in it
+	others []privatePlace // the computer's and Chimera's, by their full paths
 }
 
 func (ts *toolSet) shut() *shutPlaces {
 	if ts.shutNow != nil {
 		return ts.shutNow
 	}
+	s := &shutPlaces{}
+	for _, h := range []string{homeDir(), homeReal()} {
+		if f := foldPath(h); f != "" && !slices.Contains(s.mine, f) {
+			s.mine = append(s.mine, f)
+		}
+	}
+	whose := filepath.Join(string(filepath.Separator), "~") // a home folder, whoever's
+	for _, p := range privatePlaces(whose, "") {
+		if rel, ok := strings.CutPrefix(p.path, whose+string(filepath.Separator)); ok {
+			s.inHome = append(s.inHome, privatePlace{foldPath(rel), p.what})
+		}
+	}
 	dataDir := ""
 	if ts.app != nil {
 		dataDir = ts.app.dataDir
 	}
-	s := &shutPlaces{homes: map[string][]privatePlace{}}
-	for _, home := range []string{homeDir(), homeReal()} {
-		if f := foldPath(home); !slices.Contains(s.mine, f) {
-			s.mine = append(s.mine, f)
-			s.homes[f] = foldPlaces(privatePlaces(home, dataDir))
-		}
+	for _, p := range privatePlaces("", dataDir) {
+		s.others = append(s.others, privatePlace{foldPath(p.path), p.what})
 	}
 	ts.shutNow = s
 	return s
 }
 
-func foldPlaces(list []privatePlace) []privatePlace {
-	for i := range list {
-		list[i].path = foldPath(list[i].path)
-	}
-	return list
-}
-
-// in are the closed places a folded path is in. What's private in this person's home folder is in another's too,
-// and in a backup's copy of one.
+// in are the closed places a folded path is in, by their full paths. What's private in this person's home folder
+// is in another's too, and in a backup's copy of one.
 func (s *shutPlaces) in(f string) (out []privatePlace) {
-	for _, home := range append(slices.Clone(s.mine), homesOn(f)...) {
-		places, ok := s.homes[home]
-		if !ok {
-			places = foldPlaces(privatePlaces(home, ""))
-			s.homes[home] = places
+	for _, p := range s.others {
+		if closeIn(p.path, f) {
+			out = append(out, p)
 		}
-		for _, p := range places {
-			if closeIn(p.path, f) {
-				out = append(out, p)
+	}
+	for _, home := range append(slices.Clone(s.mine), homesOn(f)...) {
+		rel, ok := strings.CutPrefix(f, home+string(filepath.Separator))
+		if !ok {
+			continue
+		}
+		for _, p := range s.inHome {
+			if closeIn(p.path, rel) {
+				out = append(out, privatePlace{filepath.Join(home, p.path), p.what})
 			}
 		}
-		if lib := filepath.Join(home, "library"); runtime.GOOS == "darwin" && home != "" && closeIn(lib, f) && (slices.Contains(s.mine, home) || filepath.Base(filepath.Dir(home)) == "users") &&
-			!slices.ContainsFunc(openLibrary, func(o string) bool { return closeIn(filepath.Join(lib, foldPath(o)), f) }) {
-			out = append(out, privatePlace{lib, appsOwn})
+		if runtime.GOOS == "darwin" && closeIn("library", rel) && (slices.Contains(s.mine, home) || filepath.Base(filepath.Dir(home)) == "users") &&
+			!slices.ContainsFunc(openLibrary, func(o string) bool { return closeIn("library/"+foldPath(o), rel) }) {
+			out = append(out, privatePlace{filepath.Join(home, "library"), appsOwn})
 		}
 	}
 	return out
@@ -363,7 +369,7 @@ func homesOn(p string) (out []string) {
 
 // closeIn is inDir for two clean paths, at less work: a walk asks it of every folder.
 func closeIn(dir, p string) bool {
-	return dir != "" && (p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator)))
+	return dir != "" && strings.HasPrefix(p, dir) && (len(p) == len(dir) || os.IsPathSeparator(p[len(dir)]) || os.IsPathSeparator(dir[len(dir)-1]))
 }
 
 // notAFile is why a path isn't one of a file or a folder on this computer: the system's own doors to its devices
@@ -400,8 +406,10 @@ func (ts *toolSet) closed(full string, change bool) string {
 	if in := ts.shut().in(f); len(in) > 0 {
 		return in[0].what + " are kept there"
 	}
-	if base := filepath.Base(f); closedFile.MatchString(base) && !sampleEnv.MatchString(base) {
-		return "such a file holds keys or passwords"
+	for _, part := range strings.Split(filepath.ToSlash(f), "/") {
+		if closedFile.MatchString(part) && !sampleEnv.MatchString(part) {
+			return "such a file holds keys or passwords"
+		}
 	}
 	if !change {
 		return ""
@@ -489,8 +497,7 @@ func systemPlace(full string) string {
 			return "it's in an app"
 		}
 	}
-	users := map[string]string{"darwin": "/Users", "linux": "/home", "windows": filepath.FromSlash(os.Getenv("SystemDrive") + "/Users")}[runtime.GOOS]
-	if users != "" && inDirFold(users, full) && !inDirFold(homeReal(), full) {
+	if users := usersFolder(); users != "" && inDirFold(users, full) && !inDirFold(homeReal(), full) {
 		if who, _, _ := strings.Cut(relIn(foldPath(users), foldPath(full)), "/"); who != "" && who != "shared" && who != "public" {
 			return "it's another person's"
 		}
@@ -514,9 +521,19 @@ func topOfDisk(full string) bool {
 
 // ---------- folders that are never given whole ----------
 
-// holdsHome says whether a folder is the home folder or has it in it: only names are seen there.
+// holdsHome says whether a folder is the home folder or has it in it: only names are seen there. On a Mac /System
+// has: the whole disk hangs in it by another name (firmPath). Another person's home folder counts too.
 func holdsHome(dir string) bool {
-	return inDirFold(dir, homeReal()) || inDirFold(dir, homeDir())
+	if inDirFold(dir, homeReal()) || inDirFold(dir, homeDir()) || inDirFold(dir, usersFolder()) || runtime.GOOS == "darwin" && inDirFold(dir, "/System/Volumes/Data") {
+		return true
+	}
+	who := foldPath(filepath.Base(dir))
+	return foldPath(filepath.Dir(dir)) == foldPath(usersFolder()) && who != "shared" && who != "public"
+}
+
+// usersFolder is where this computer's home folders are.
+func usersFolder() string {
+	return map[string]string{"darwin": "/Users", "linux": "/home", "windows": filepath.FromSlash(os.Getenv("SystemDrive") + "/Users")}[runtime.GOOS]
 }
 
 // diskTop says whether a folder is the top of a disk.
@@ -702,7 +719,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		case w.dir && isDir && whole && w.names:
 			need.Kind, pl.names = "names", true
 		case w.dir && isDir && whole:
-			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's everything the person has. Name one folder in it, like ~/Documents.", name), "that's the whole home folder"}
+			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Name one folder in it, like ~/Documents.", name), "that's the whole home folder"}
 		case w.dir && isDir && change && diskTop(folder):
 			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		case whole, change && diskTop(folder):
@@ -947,9 +964,11 @@ const (
 // a photo library brings up a question of macOS's own.
 var packages = map[string]bool{".app": true, ".photoslibrary": true, ".musiclibrary": true, ".tvlibrary": true, ".imovielibrary": true, ".fcpbundle": true, ".logicx": true, ".band": true,
 	".bundle": true, ".framework": true, ".xcarchive": true, ".sparsebundle": true, ".rtfd": true, ".pages": true, ".numbers": true, ".key": true, ".lrdata": true, ".lrlibrary": true, ".aplibrary": true,
-	".pkg": true, ".plugin": true, ".kext": true, ".xcodeproj": true, ".playground": true, ".download": true, ".theater": true}
+	".photolibrary": true, ".migratedphotolibrary": true, ".pkg": true, ".plugin": true, ".kext": true, ".xcodeproj": true, ".playground": true, ".download": true, ".theater": true}
 
-func isPackage(name string) bool { return packages[strings.ToLower(filepath.Ext(name))] }
+func isPackage(name string) bool {
+	return packages[strings.ToLower(filepath.Ext(name))] || name == "Photo Booth Library"
+}
 
 // walkNames goes through the names in a folder and the folders inside it, the nearest first. What's hidden,
 // closed or inside a package isn't gone through, nor node_modules. visit says whether to go on. It gives whether
