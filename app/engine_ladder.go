@@ -352,6 +352,9 @@ func (m *EngineManager) FamilyOf(id string) string {
 // ModelNames is the names of engine id and the other versions of its model: a chat's replies from
 // any of them are its own work (keepsReplyWork).
 func (m *EngineManager) ModelNames(id string) []string {
+	if name, ok := ollamaEngineModel(id); ok {
+		return []string{name}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
@@ -377,6 +380,9 @@ func (m *EngineManager) ModelNames(id string) []string {
 // server, and on the versions of one model, which run one at a time, so a reply can move to
 // another of them while it holds the turn.
 func (m *EngineManager) turnLocked(id string) chan struct{} {
+	if _, ok := ollamaEngineModel(id); ok {
+		return make(chan struct{}, 1) // Ollama has its replies wait their turn by itself
+	}
 	key := "engine:" + id
 	for _, s := range m.specs {
 		if s.ID == id {

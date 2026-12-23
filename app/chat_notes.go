@@ -463,7 +463,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool
 		st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards = kit.set, kit.sees, kit.short, kit.names, kit.cards
 	}
 	if kit.has("read_skill") { // sets 3 and on list the skills
-		st.Skills = g.app.skillIndexFor(st.Tools)
+		st.Skills = g.app.kitSkills(kit)
 	}
 	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.
 	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, notesBlock(st.Notes))

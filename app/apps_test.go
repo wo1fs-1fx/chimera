@@ -384,7 +384,7 @@ func TestACardMakesAShortTool(t *testing.T) {
 // ---------- finding them ----------
 
 // macApp makes a stand-in Mac app: its Info.plist and one program.
-func macApp(t *testing.T, at, id, version string) {
+func appsMacApp(t *testing.T, at, id, version string) {
 	t.Helper()
 	for p, words := range map[string]string{
 		"Contents/Info.plist":        "<plist><dict><key>CFBundleIdentifier</key><string>" + id + "</string><key>CFBundleShortVersionString</key><string>" + version + "</string></dict></plist>",
@@ -420,11 +420,11 @@ func TestAppsAreFoundWhereTheyAre(t *testing.T) {
 	}
 	// Another app by that name isn't it.
 	at := filepath.Join(home, "Applications", "chimeraNODE.app")
-	macApp(t, at, "com.example.other", "9.0")
+	appsMacApp(t, at, "com.example.other", "9.0")
 	if h := find(); h.card != nil {
 		t.Errorf("another app by its name was taken for it: %+v", h)
 	}
-	macApp(t, at, "engineering.chimera.node", "1.4")
+	appsMacApp(t, at, "engineering.chimera.node", "1.4")
 	if h := find(); h.path != at || h.version != "1.4" || h.odd || len(h.works) != 4 || h.why != "" {
 		t.Errorf("in ~/Applications: %+v", h)
 	}
@@ -441,7 +441,7 @@ func TestAppsAreFoundWhereTheyAre(t *testing.T) {
 	}
 	for place, taken := range map[string]bool{"Stuff/chimeraNODE.app": true, "Downloads/chimeraNODE.app": false, ".Trash/chimeraNODE.app": false, "Library/Caches/chimeraNODE.app": false, "Documents/Chimera/A chat/chimeraNODE.app": false} {
 		at := filepath.Join(home, place)
-		macApp(t, at, "engineering.chimera.node", "1.4")
+		appsMacApp(t, at, "engineering.chimera.node", "1.4")
 		spotlight = func([]string) []indexedApp { return []indexedApp{{at, "engineering.chimera.node", "1.4"}} }
 		if h := find(); (h.card != nil) != taken || taken && (!h.odd || h.version != "1.4") {
 			t.Errorf("%s: %+v", place, h)
@@ -453,7 +453,7 @@ func TestAppsAreFoundWhereTheyAre(t *testing.T) {
 	card.Find = map[string]appFind{"mac": {Bundle: []string{"engineering.chimera.node"}, Paths: []string{"{clones}/chimeraNODE.app"}}}
 	card.Program = bySystem{"": "{app}/Contents/Resources/*/paint"}
 	at = filepath.Join(home, "Desktop", "chimeraNODE.app")
-	macApp(t, at, "engineering.chimera.node", "1.4")
+	appsMacApp(t, at, "engineering.chimera.node", "1.4")
 	for _, p := range []string{"Contents/Info.plist", "Contents/Resources"} {
 		if err := os.Chmod(filepath.Join(at, p), 0o111); err != nil {
 			t.Fatal(err)
@@ -485,7 +485,7 @@ func TestAnAppsOwnCardCounts(t *testing.T) {
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	put := func(app, id, card string) string {
 		at := filepath.Join(home, "Applications", app)
-		macApp(t, at, id, "3.0")
+		appsMacApp(t, at, id, "3.0")
 		if err := os.WriteFile(filepath.Join(at, "Contents", "Resources", "chimera-card.json"), []byte(card), 0o644); err != nil {
 			t.Fatal(err)
 		}

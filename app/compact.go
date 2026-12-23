@@ -511,7 +511,7 @@ func (a *App) compactPick(sess *Session, by compactBy) (int, error) {
 	if by.reply != "" {
 		least++ // the message being answered always goes as it is
 	}
-	if st := sess.Start; st == nil || st.Engine == "" {
+	if st := sess.Start; st == nil || st.Engine == "" || st.inOllama() {
 		least++
 	}
 	all, err := a.compactPartOf(sess, least, by)

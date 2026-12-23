@@ -619,7 +619,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	if len(copied) > 0 {
 		hint := ""
 		switch {
-		case !pics:
+		case !pics || !ts.has("look_at"):
 		case ts.cantLook() != "":
 			hint = " (look_at can't look at its pictures in this reply: " + ts.cantLook() + ")"
 		default:

@@ -219,6 +219,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.memoryRoutes(mux)
 	a.pageSettingsRoutes(mux) // what the page remembers (page_settings.go)
 	a.skillRoutes(mux)
+	a.ollamaToolRoutes(mux) // tools offered to a model in Ollama (ollama_tools_offer.go)
 	a.styleRoutes(mux)
 	a.docRoutes(mux)
 	a.shelfRoutes(mux)

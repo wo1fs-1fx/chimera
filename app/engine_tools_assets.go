@@ -146,6 +146,9 @@ func (ea *engineAssets) tellMakers(now []makerNow) {
 // is make_assets here, what the chat's Detail allows, who makes them, what the folder
 // has and what's on the shelf (assetsWords' facts for an Ollama chat).
 func (ts *toolSet) assetsWords() string {
+	if ts.short {
+		return noModelsLine // the short wording has no make_assets (ollama_tools_chat.go)
+	}
 	return engineAssetsWords(ts.app, ts.assets, ts.folder)
 }
 

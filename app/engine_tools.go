@@ -475,6 +475,8 @@ type toolSet struct {
 	// What the person last said, for a question with ticks (allow), and how many files download_file saved in this reply.
 	answered  AskAnswer
 	downloads int
+	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
+	noWeb, inOllama bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -719,6 +721,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 				"Asked for a tool this chat doesn't have: " + name, true
 		}
 		return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
+	}
+	if ts.noWeb && webTool(name) { // kept off the web since it began (ollama_tools_chat.go)
+		return ts.offTheWeb(name)
 	}
 	if card, ok := ts.kit().card(name); ok { // one of the person's apps (engine_tools_apps.go)
 		return ts.appTool(ctx, card, args)
@@ -1081,7 +1086,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	if !st.IsDir() {
 		hint := " (or, for a picture, look at it with look_at)"
-		if ts.cantLook() != "" {
+		if !ts.has("look_at") || ts.cantLook() != "" {
 			hint = "" // look_at can't look in this reply
 		}
 		return fmt.Sprintf("`%s` is a file, not a folder: read it with read_file%s.", rel, hint),
@@ -1415,6 +1420,8 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
 		switch {
 		case x.Kind != "picture":
+		case !ts.has("look_at"): // nothing here could look when the chat began (tool set 13)
+			msg += " Nothing in this chat can look at pictures, so say that you couldn't see it."
 		case ts.cantLook() != "":
 			msg += " look_at can't look at it in this reply either: " + ts.cantLook() + "."
 		default:
@@ -1911,7 +1918,7 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 	if !loaded {
 		// The engine is running (this is its reply): only if there's room beside it (the user's choice, Nov 9),
 		// not counting the engine's own idle memory (roomBesideEngines).
-		if ok, why := ts.app.roomBesideEngines(m.SizeBytes); !ok {
+		if ok, why := ts.roomToLook(m.SizeBytes); !ok {
 			ts.noLook = noLookWhy
 			return ts.noRoomToLook(t, m.Name, why),
 				fmt.Sprintf("Couldn't look at %s: no room in memory for %s", t.name, m.Name), true
@@ -2060,6 +2067,8 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 	case seen.Line != "":
 		// Attaching it again would bring back the same line (the cache), so no Stop for that.
 		fmt.Fprintf(&b, " Chimera had %s describe it before, when it was attached here or in another chat: \"What it shows: %s.\" That line is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen.Line), "."))
+	case ts.inOllama:
+		b.WriteString(" Go on without what the picture shows, and say in your answer that it wasn't looked at.")
 	case ts.outside:
 		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. %s was started outside Chimera, which can't stop it to make room for %s.", ts.engine, model)
 	default:
