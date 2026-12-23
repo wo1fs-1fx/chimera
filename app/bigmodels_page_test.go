@@ -243,6 +243,7 @@ func (h *bigHub) lists(pages map[string]hfPage) {
 		}
 		out := []map[string]any{{"type": "directory", "path": "a"}, {"type": "file", "path": "README.md", "size": 12},
 			{"type": "file", "path": "../../evil.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 5}},
+			{"type": "file", "path": "two\nlines-Q4_0.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 6}},
 			{"type": "file", "path": "Endless-Q4_0.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": int64(1) << 61}}}
 		for _, f := range all {
 			out = append(out, map[string]any{"type": "file", "path": f.Path, "size": f.Size, "oid": "1234", "lfs": map[string]any{"oid": f.SHA256, "size": f.Size}})
