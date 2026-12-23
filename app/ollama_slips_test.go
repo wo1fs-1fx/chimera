@@ -123,6 +123,7 @@ func TestACallThatsOnlyShownIsntRun(t *testing.T) {
 		"Show me what a call to organize_files that throws a file away looks like.", "What does a tool call look like?", "Give me an example of a function call in JSON", "How would you call write_file?",
 		"Write out the JSON for a read_file call", "I'm writing a guide on tool calling for local models. Show me one with two arguments.", "Explain the tool call format you use", "What's the syntax of a tool call?",
 		"Document the edit_file tool with an example", "Which arguments does write_file take?", "Print a sample <tool_call> for me", "Write a tutorial about function calling with examples", "How are tool calls written in Mistral's format?",
+		"What does the write_file function take?", "What would that function call look like?", "Which tool calls did you make?", "Write documentation for an API with a write_file function", "Give me an example tool call, I'll put it in my notes", "What's the JSON that write_file wants?",
 	} {
 		for _, f := range forms {
 			if run(asked, f) || run(asked, "Like this:\n\n"+fence(f)) || run(asked, "Here it is:\n"+f+"\nThe path comes first.") {
@@ -139,7 +140,11 @@ func TestACallThatsOnlyShownIsntRun(t *testing.T) {
 				t.Errorf("run: %s", words)
 			}
 		}
-		for _, asked := range []string{"Show me how you would save hello in notes.txt, but don't run it", "Write the call that saves notes.txt. Don't execute anything.", "What would you do to save it? Just say it, without doing it."} {
+		for _, asked := range []string{
+			"Show me how you would save hello in notes.txt, but don't run it", "Write the call that saves notes.txt. Don't execute anything.", "What would you do to save it? Just say it, without doing it.", "Write the JSON that would create a file called x.txt, but don't run it",
+			"Write a function call that saves hello in notes.txt. Don't call it.", "Write down how you would save it, don't run anything", "Explain how to write a script that counts words, but don't run it", "Save hello in notes.txt, but don't do it yet", "Write me an example of it without running it",
+			"Give me the command that saves it. Don't run the command.", "Say what you'd put in notes.txt. Never run anything.",
+		} {
 			if run(asked, "Here:\n"+fence(f)) || run(asked, f) {
 				t.Errorf("%s: %s was run", asked, f)
 			}
@@ -150,12 +155,27 @@ func TestACallThatsOnlyShownIsntRun(t *testing.T) {
 			"Make a function that adds two numbers and save it in add.py", "What's the format of data.csv?", "Give me an example of a haiku and save it as haiku.txt", "What does report.docx look like?", "Fix the function call in main.py",
 			"Show me the function calls in this script", "Convert data.csv to JSON", "Write a letter to Sam, don't call him Sir, and save it", "Write a story, and don't make it too long. Save it as fox.txt", "Use the write_file tool to put hello in notes.txt",
 			"What did I call the boat in notes.txt?", "Explain the lease to me", "Don't tell me how, just do it", "Call Sam's file sam.txt",
+			// The person's own functions and tables are written like a tool's name.
+			"What does the build_index function return?", "How does the parse_config function work?", "Explain the load_config function", "Which files use the get_user function?", "Show me the send_mail function", "Which file calls send_mail?", "What calls send_mail? Show me the line",
+			"Find where the create_user function is defined and explain it", "What parameters does make_request take?", "Which arguments does train_model need?", "What format does export_data write?", "What's the json that save_state writes?", "Describe the schema of the user_accounts table",
+			"What does the xml in feed_new look like?", "What are the parameters of load_model?", "How do I call run_job from another module?", "Give me an example that uses parse_date", "Why does calling do_work twice fail? What happens?", "What happens when I call open_db with no arguments?",
+			"Which document describes the export_all tool?", "Write a guide for the backup_db tool", "Where is the format of my_table described?", "Use the xml in feed_new to make a table", "Which function calls are slow in here?", "How many function calls does the app make?", "Explain the function call in line 20",
+			"What does this function call do?", "Show me an example of a tool call in my notes",
+			// What's written isn't run by being written.
+			"Write a script count.py that counts words, but don't run it", "Write a script that prints the steps to take but don't run it", "Create hello.py. Do not execute it.", "Don't run it, just write the script", "Could you make a JSON file with three names, without running anything?", "Fix the bug in count.py. Never run it, please.", "Make a list of the steps in notes.txt, never executing any of them",
+			"Rename photo.jpg to beach.jpg, don't run anything else",
 		} {
 			for _, words := range []string{f, "Let me save it:\n\n" + fence(f), "I'll call it like this:\n" + fence(f), "Here is the function call to write the file:\n" + fence(f), "Now I can write the file.\n" + f} {
 				if !run(asked, words) {
 					t.Errorf("%s: not run: %s", asked, words)
 				}
 			}
+		}
+	}
+	// Who wants a script written and not run gets it written, not run.
+	for tool, want := range map[string]bool{"write_file": true, "edit_file": true, "run_script": false, "run_command": false, "organize_files": false, "read_file": true} {
+		if got := run("Write a script count.py that counts words, but don't run it", `<tool_call>{"name": "`+tool+`", "arguments": {"path": "count.py"}}</tool_call>`); got != want {
+			t.Errorf("a script written and not run: %s is %v", tool, got)
 		}
 	}
 	// Told not to run anything it may still look.
@@ -209,6 +229,12 @@ func TestAWrittenCallIsRun(t *testing.T) {
 	_, reply = send(chatReq{Message: "Show me what a call to organize_files that throws notes away looks like. Don't run it.", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	if _, _, left := o.got(); left != 1 || reply.Content != shown || len(reply.Rounds) != 0 || !fileExists(filepath.Join(folder, "notes.txt")) {
 		t.Errorf("an example was run: %d left, %s", left, mustJSON(reply))
+	}
+	// A question about a function of theirs, whose name looks like a tool's, isn't one about calls.
+	o.next(toolsSay("```json\n{\"name\": \"search_files\", \"arguments\": {\"text\": \"build_index\"}}\n```"), toolsSay("It returns a map."))
+	_, reply = send(chatReq{Message: "What does the build_index function return?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	if _, _, left := o.got(); left != 0 || reply.Content != "It returns a map." || len(reply.Rounds) != 1 || len(reply.Rounds[0].Calls) != 1 {
+		t.Errorf("a question about code: %d left, %s", left, mustJSON(reply))
 	}
 }
 

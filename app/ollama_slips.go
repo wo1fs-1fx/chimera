@@ -919,13 +919,13 @@ func callsIn(words string, names []string) (out []writtenCall) {
 // model may show what it read in a file or on a page. Nor is an example one, which it may show to somebody who asks
 // what calls look like (asked is their newest message): then it would be done instead of shown.
 func writtenCalls(words string, names []string, quoted func(string) bool, asked string) ([]engineCall, string) {
-	if !strings.ContainsAny(words, "{<(") && !strings.Contains(words, "Action Input:") || wantsCallsShown(asked) {
+	if !strings.ContainsAny(words, "{<(") && !strings.Contains(words, "Action Input:") || wantsCallsShown(asked, names) {
 		return nil, words
 	}
-	held := callHeld.MatchString(askText(asked))
+	held := heldBack(asked)
 	example := func(before, piece string, made []engineCall) bool {
 		return quoted != nil && quoted(piece) || saysLikeThis(before) ||
-			held && slices.ContainsFunc(made, func(c engineCall) bool { return changesThings(c.name, c.args) })
+			slices.ContainsFunc(made, func(c engineCall) bool { return held(c) })
 	}
 	var calls []engineCall
 	var left strings.Builder
@@ -976,11 +976,13 @@ func wordsAfter(words string, found []writtenCall) bool {
 var fenceMarks = regexp.MustCompile("(?m)^[ \t]*```[\\w-]*[ \t]*$")
 
 var (
-	// callTalk is a message that speaks of tool calls, and callShown asks for one to be shown. callIn is one about the
-	// calls in the person's own code.
-	callTalk  = regexp.MustCompile(`\b(?:tool|function)[- ]?(?:calls?|calling|use)\b|<tool_call|\bcall(?:s|ing)?\b[^.?!\n]{0,20}\b[a-z]+_[a-z_]+\b|\b[a-z]+_[a-z_]+ (?:tool|call|function)\b|\b(?:arguments?|parameters?|json|xml|syntax|schema|format|examples?|samples?)\b[^.?!\n]{0,30}\b[a-z]+_[a-z_]+\b`)
-	callShown = regexp.MustCompile(`\b(?:examples?|samples?|looks? like|syntax|format|schema|json|xml|template|document|guide|tutorial|explain|describe|show (?:me|us|one|an?)|write out|spell out|written)\b|\b(?:what|how|which)\b[^.?!\n]*\?`)
-	callIn    = regexp.MustCompile(`\b[\w-]+\.[a-z]\w{0,4}\b|\bin (?:my|this|the|our|that) (?:\w+ )?(?:code|file|script|project|folder|repo|app|page|program|module|class)\b`)
+	// callTalk is a message that speaks of tool calls, and callShown asks for one to be shown. \x00 stands for the name of
+	// one of the chat's tools: the person's functions and tables are written like those (build_index, user_accounts).
+	// callIn is a message about the calls in the person's own code.
+	callTalk  = regexp.MustCompile(`\b(?:tool|function)[- ]?(?:calls?|calling|use)\b|<tool_call|\bcall(?:s|ing)?\b[^.?!\n]{0,20}\x00|\x00 (?:tool|call|function)\b|\b(?:arguments?|parameters?|json|xml|syntax|schema|format|examples?|samples?)\b[^.?!\n]{0,30}\x00`)
+	snakeCase = regexp.MustCompile(`\b[a-z]+_[a-z_]+\b`)
+	callShown = regexp.MustCompile(`\b(?:examples?|samples?|looks? like|syntax|format|schema|json|xml|template|document(?:ation)?|guide|tutorial|explain|describe|show (?:me|us|one|an?)|write out|spell out|written)\b|\b(?:what|how|which)\b[^.?!\n]*\?`)
+	callIn    = regexp.MustCompile(`\b[\w-]+\.[a-z]\w{0,4}\b|\bin (?:my|this|the|our|that) (?:\w+ )?(?:code|file|script|project|folder|repo|app|page|program|module|class)\b|\bcalls? (?:are |is )?(?:\w+ )?in (?:here|line \d+|(?:my|our) (?:notes|documents?))\b|\b(?:this|that|these|those) function calls? (?:do|does|mean|means|return|returns|for)\b|\bcalls? (?:does|do) (?:my|this|the|our|that) (?:\w+ )?(?:code|script|app|page|program|game)\b`)
 	// callHeld: they say not to run it.
 	callHeld = regexp.MustCompile(`\b(?:don'?t|do not|never|without|rather than|instead of) (?:actually |really |yet )?(?:run(?:ning)?|call(?:ing)?|execut(?:e|ing)|invok(?:e|ing)|perform(?:ing)?|do(?:ing)?)(?: (?:it|that|this|them|one|anything|any of (?:it|them)|(?:the|any) (?:calls?|tools?|commands?|scripts?))\b|\W*$|[.,;!?])`)
 	// likeThis is what a model says before an example. When it speaks of itself it's about to do it.
@@ -988,10 +990,45 @@ var (
 	itsOwn   = regexp.MustCompile(`(?i)\b(?:I(?:['’]ll| will|['’]m| am| need| should| have| can|['’]d)|let me|let['’]s)\b`)
 )
 
-// wantsCallsShown says whether the person asks what a call looks like.
-func wantsCallsShown(asked string) bool {
+// wantsCallsShown says whether the person asks what a call looks like. names are the chat's tools.
+func wantsCallsShown(asked string, names []string) bool {
 	s := askText(asked)
-	return callTalk.MatchString(s) && callShown.MatchString(s) && !callIn.MatchString(s)
+	talk := snakeCase.ReplaceAllStringFunc(s, func(w string) string {
+		if slices.Contains(names, w) {
+			return "\x00"
+		}
+		return w
+	})
+	return callTalk.MatchString(talk) && callShown.MatchString(s) && !callIn.MatchString(s)
+}
+
+var (
+	// elseHeld: nothing besides what they ask for ("rename it, and don't run anything else").
+	elseHeld = regexp.MustCompile(`\b(?:anything|any (?:calls?|tools?|commands?|scripts?)) else\b`)
+	// callDone is a callHeld that speaks of what they ask for itself, and not of a program.
+	callDone = regexp.MustCompile(`\b(?:perform|do)(?:ing)?(?: (?:it|that|this|them|one|any|anything|the)\b|\W*$)`)
+	// textAsked asks for something to be written, which is what it says up to its first "that" or the like. callAsked:
+	// that's only the call, or how it's done.
+	textAsked = regexp.MustCompile(`^((?:write|make|create|generate|build|prepare|save|put|add|append|insert|jot|fix|correct|change|update|edit|replace|rewrite)\b.*?)(?:$|[.,;:!?](?:\s|$)| (?:that|which|to|for|of|with|in|from|on|as|so|and|but|i|you|we|it)\b)`)
+	callAsked = regexp.MustCompile(`\b(?:calls?|commands?|json|xml|syntax|examples?|arguments?|parameters?|steps?|instructions?|how|what)$`)
+)
+
+// heldBack says which calls the person said not to make: whatever would change something. But who wants a program
+// written and not run gets it written.
+func heldBack(asked string) func(engineCall) bool {
+	s := elseHeld.ReplaceAllString(askText(asked), "the rest")
+	held := callHeld.FindAllString(s, -1)
+	written := false
+	if len(held) > 0 && !slices.ContainsFunc(held, callDone.MatchString) {
+		todo, _ := plainAsks(callHeld.ReplaceAllString(s, " "))
+		written = slices.ContainsFunc(todo, func(r string) bool {
+			m := textAsked.FindStringSubmatch(r)
+			return m != nil && !callAsked.MatchString(m[1])
+		})
+	}
+	return func(c engineCall) bool {
+		return len(held) > 0 && changesThings(c.name, c.args) && !(written && (c.name == "write_file" || c.name == "edit_file"))
+	}
 }
 
 // saysLikeThis says whether the words before a call end in saying that it's an example.
