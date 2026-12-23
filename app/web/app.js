@@ -799,7 +799,12 @@ function hydraFigures(g) {
 }
 
 async function hydraAsk(what) { // "get" or "stop"
-  try { await api("POST", `/api/helper/${what}`); hydraGoing = what === "get"; } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+  const h = S.helper, g = h && h.get;
+  try {
+    await api("POST", `/api/helper/${what}`);
+    hydraGoing = what === "get"; // it may be over before the page hears that it runs,
+    if (hydraGoing && g && S.helper === h) g.state = "running"; // and how an earlier try ended isn't how this one did
+  } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
 }
 
 // Its download has ended: said wherever you are.

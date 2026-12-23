@@ -114,9 +114,14 @@ ok(toasts.length === 2, "a stop needs no word");
   ok(toasts.length === 2, "stopped, and here some other way: not this download's doing");
   await lib.hydraAsk("get"); lib.hydraEnded(); // over before the page heard that it ran
   ok(toasts.length === 3 && toasts[2][0] === "Hydra 1.0 is set up on this computer", JSON.stringify(toasts));
+  row({ get: get({ state: "failed", error: "The disk is full." }) }); // from an earlier try
+  await lib.hydraAsk("get"); lib.hydraEnded();
+  ok(toasts.length === 3 && lib.helperPick().includes('data-act="stop-hydra"'), "an earlier try's end isn't this one's");
+  row({ get: get({ state: "failed", error: "Ollama couldn't take it in." }) }); lib.hydraEnded();
+  ok(toasts.length === 4 && toasts[3][0] === "Hydra 1.0: Ollama couldn't take it in.", JSON.stringify(toasts));
   refuse = "Hydra 1.0 needs about 6.8 GB free while it's set up, and there's 3.1 GB. Make some room and try again.";
   await lib.hydraAsk("get"); lib.hydraEnded();
-  ok(toasts.length === 4 && toasts[3][0] === `Hydra 1.0: ${refuse}` && toasts[3][1], JSON.stringify(toasts[3]));
+  ok(toasts.length === 5 && toasts[4][0] === `Hydra 1.0: ${refuse}` && toasts[4][1], JSON.stringify(toasts[4]));
   for (const [act, call] of [["get-hydra", 'hydraAsk("get")'], ["stop-hydra", 'hydraAsk("stop")'], ["get-helper", "getHelper()"]]) ok(app.includes(`    case "${act}": ${call}; return;`), `${act}'s click`);
   ok(/^  hydraEnded\(\);$/m.test(fn("render")), "render says when it has ended");
   console.log(`${checks} checks passed`);
