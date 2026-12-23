@@ -8,6 +8,8 @@ What it's told to do is in standin.json beside it:
   "strict"  it refuses a workflow that ComfyUI 0.47.2 would refuse, by the table of its nodes beside it
             (comfyui-nodes-0.47.2.json), and one with a node or an input that isn't in there (STANDIN_STRICT=1 does the same)
   "gives"   a file: the picture SaveImage gives back, when it's there
+  "with"    a Python file beside it that makes them up: picture(workflow, folder of inputs, words) a PNG and
+            sound(workflow, folder of inputs) a WAV (None: the usual one)
 A song is a made-up tune in the tempo and of the length it was asked for: a silent one when its style says "silent", or
 "silent once" and its seed is even.
 A job's workflow is ComfyUI's; a node of class TestJob says how it goes: {"seconds", "stuck" (it ignores a stop),
@@ -41,7 +43,7 @@ except OSError:
 ap = argparse.ArgumentParser(allow_abbrev=False)
 ap.add_argument("--listen", required=True)
 ap.add_argument("--port", type=int, required=True)
-for flag in ("disable-auto-launch", "offline", "disable-metadata", "disable-product-tips", "disable-all-custom-nodes"):
+for flag in ("disable-auto-launch", "offline", "disable-metadata", "disable-product-tips", "disable-all-custom-nodes", "cpu", "cpu-vae"):
     ap.add_argument("--" + flag, action="store_true")
 for flag in ("front-end-root", "models-directory", "input-directory", "output-directory", "temp-directory", "user-directory"):
     ap.add_argument("--" + flag, required=True)
@@ -65,6 +67,11 @@ time.sleep(TOLD.get("slow", 0))
 LOADERS = {"UNETLoader": ("unet_name", "diffusion_models"), "CLIPLoader": ("clip_name", "text_encoders"), "VAELoader": ("vae_name", "vae"),
            "CLIPVisionLoader": ("clip_name", "clip_vision"), "LoadBackgroundRemovalModel": ("bg_removal_name", "background_removal"),
            "LoadMoGeModel": ("model_name", "geometry_estimation")}
+
+WITH, READ = {}, {"words": ""}
+if TOLD.get("with"):
+    with open(os.path.join(HERE, TOLD["with"]), encoding="utf-8") as f:
+        exec(compile(f.read(), TOLD["with"], "exec"), WITH)
 
 TABLE = {}
 if TOLD.get("strict") or os.environ.get("STANDIN_STRICT"):
@@ -132,7 +139,7 @@ def wrong_with(wf):
 def wav(seconds, bpm, seed, silent):
     """A made-up tune as a WAV: a chord and a click on every beat, 48,000 samples a second, two channels."""
     n, r = int(48000 * 60 / bpm), random.Random(seed)
-    root = 110 * 2 ** (r.randrange(12) / 12)
+    root = 110 * 2 ** r.random()
     beat = array.array("h")
     for i in range(n):
         v = sum(math.sin(2 * math.pi * root * f * i / 48000) for f in (1, 1.5, 2.52)) * 0.05 * min(1, (n - i) / 2000) + (r.uniform(-1, 1) * 0.3 * math.exp(-i / 500) if i < 4000 else 0)
@@ -243,12 +250,16 @@ def work(number, pid, wf, extra):
         elif kind == "ConditioningLoader":
             for d in sum(args.extra_model_paths_config, []):
                 with open(os.path.join(os.path.dirname(d), "output", "words", inputs["conditioning_name"]), encoding="utf-8") as f, LOCK:
-                    SEEN.append(["words", f.read()])
+                    READ["words"] = f.read()
+                    SEEN.append(["words", READ["words"]])
         elif kind == "SaveAudio":
             get = lambda c: next(d["inputs"] for d in wf.values() if d["class_type"] == c)
             t = get("TextEncodeAceStepAudio1.5")
             silent = "silent" in t["tags"] and ("silent once" not in t["tags"] or t["seed"] % 2 == 0)
-            out[node] = {"audio": [save(inputs["filename_prefix"], ".flac", wav(get("EmptyAceStep1.5LatentAudio")["seconds"], t["bpm"], t["seed"], silent))]}
+            made = WITH["sound"](wf, args.input_directory) if "sound" in WITH else None
+            out[node] = {"audio": [save(inputs["filename_prefix"], ".flac", made or wav(get("EmptyAceStep1.5LatentAudio")["seconds"], t["bpm"], t["seed"], silent))]}
+        elif kind == "SaveImage" and "picture" in WITH:
+            out[node] = {"images": [save(inputs["filename_prefix"], ".png", WITH["picture"](wf, args.input_directory, READ["words"]))]}
         elif kind == "SaveImage" and TOLD.get("gives") and os.path.isfile(TOLD["gives"]):
             with open(TOLD["gives"], "rb") as f:
                 out[node] = {"images": [save(inputs["filename_prefix"], ".png", f.read())]}

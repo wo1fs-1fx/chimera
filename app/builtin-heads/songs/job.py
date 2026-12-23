@@ -226,6 +226,10 @@ def changed_song(text, img, seed, t0):
         raise kit.Sorry(ONE_PART)
     if ask.get("loop"):
         raise kit.Sorry(LOOP)
+    if made and not song["sung"] and ask.get("sung") is False:
+        del ask["sung"]
+        if not ask:
+            raise kit.Sorry("Nobody sings in it: it's instrumental already.")
     if not ask:
         raise kit.Sorry(WHAT_ELSE)
     notes, did, named = [], [], False

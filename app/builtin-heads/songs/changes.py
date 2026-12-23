@@ -153,7 +153,7 @@ def read(words, was):
         left = ""
 
     voice = w.sung(re.sub(r"\bsongs?\b|\bballads?\b", " ", left, flags=re.I))
-    if voice is False and w._NONE.search(left) and was.get("sung") is not False:
+    if voice is False and w._NONE.search(left):  # also when nobody sings in it already: job.py says so
         out["sung"] = False
         left = w._NONE.sub(" ", left)
     elif voice and was.get("sung") is False:

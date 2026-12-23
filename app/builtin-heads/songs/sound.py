@@ -40,7 +40,18 @@ def _frame(x):
 
 
 def mp3(x, title, recipe):
-    """The sound as an MP3 of the best variable quality, with its title and what it was made from in its notes."""
+    """The sound as an MP3 of the best variable quality, with its title and what it was made from in its notes. An MP3 comes
+    out a little different, and its sharpest moments can go past what fits: then it's written again, that much quieter."""
+    for _ in range(3):
+        out = _mp3(x, title, recipe)
+        top = float(np.abs(read(out)[0]).max())
+        if top <= 1.0:
+            break
+        x = x * np.float32(0.985 / top)
+    return out
+
+
+def _mp3(x, title, recipe):
     b = io.BytesIO()
     with av.open(b, "w", format="mp3", options={"id3v2_version": "4"}) as box:
         box.metadata["title"] = title

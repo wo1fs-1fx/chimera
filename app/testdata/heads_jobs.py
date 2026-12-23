@@ -163,6 +163,12 @@ def songs():
     ok("the person's own words are sung as they are", words["lyrics"] == "[Verse 1]\nWe are the kids of the broken town\nNobody's ever gonna hold us down\nTurn up the radio\nHere we go" and words["tags"].startswith("punk, fast power chords") and words["duration"] == 60.0, words)
     ok("and the reply doesn't repeat them", r["summary"].endswith("It sings your words.") and "broken town" not in r["summary"], r["summary"])
 
+    t = np.arange(48000 * 6) / 48000
+    clicks = np.where(np.mod(t, 0.25) < 0.0004, 1.0, 0.0) * np.sign(np.sin(2 * np.pi * 5000 * t)) * 0.89
+    loud = np.stack([clicks, -clicks]).astype(np.float32)
+    ok("an MP3 never goes past what fits", float(np.abs(sound.read(sound._mp3(loud, "x", {}))[0]).max()) > 1.0 and float(np.abs(sound.read(sound.mp3(loud, "x", {}))[0]).max()) <= 1.0,
+       (float(np.abs(sound.read(sound._mp3(loud, "x", {}))[0]).max()), float(np.abs(sound.read(sound.mp3(loud, "x", {}))[0]).max())))
+
     r, out, _, asked = ask("a lofi beat to study to, 20 seconds")
     words = node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")
     ok("a beat has no voice", words["lyrics"] == "[Instrumental]" and words["language"] == "unknown" and words["tags"].endswith("instrumental") and "words" not in r["summary"], (words, r["summary"]))
@@ -226,6 +232,8 @@ def songs():
     r, out, _, asked = ask("without vocals please", mp3)
     words = node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")
     ok("without its voice", words["lyrics"] == "[Instrumental]" and "vocal" not in words["tags"] and words["tags"].endswith("instrumental"), words)
+    r, _, _, asked = ask("without vocals", got(r, out))
+    refused("what's instrumental already", r, asked, "Nobody sings in it: it's instrumental already.")
     r, out, _, asked = ask("sing about my cat instead", mp3)
     ok("other words to its tune", "My old cat along the gutter" in node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")["lyrics"] and node(workflows(asked)[0], "ReferenceTimbreAudio") and "writer:9b wrote its words:" in r["summary"], r["summary"])
     r, out, _, asked = ask("with these words:\nhello my friend\nthe day is long\nand so am I", mp3)

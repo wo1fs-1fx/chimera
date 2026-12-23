@@ -105,6 +105,7 @@ for q, want in {
     if want is not None:
         is_("asked of a song: %r" % q, changes.read(q, was), want)
 is_("a voice where there's none", changes.read("add singing", dict(was, sung=False)), {"sung": True})
+is_("no voice where there's none", changes.read("without vocals", dict(was, sung=False)), {"sung": False})
 is_("keys move", (changes.moved("A minor", 3), changes.moved("C major", -1), changes.steps_to("A minor", "G minor"), changes.steps_to("A minor", "C major")), ("C minor", "B major", -2, None))
 
 # ---------- Ollama ----------
