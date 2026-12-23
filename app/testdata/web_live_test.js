@@ -338,6 +338,9 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       ["a dialog", (p) => { p.box.edit3d = {}; }, (p) => { p.box.edit3d = null; }], ["a form", (p) => { p.els["#head-maker"] = { hidden: false }; }, (p) => { p.els["#head-maker"].hidden = true; }],
       ["a page with the whole screen", (p) => { p.box.document.fullscreenElement = {}; }, (p) => { p.box.document.fullscreenElement = null; }],
       ["a menu", (p) => { p.els["#menu"] = {}; }, (p) => { delete p.els["#menu"]; }],
+      ["a message that wasn't sent", (p) => { p.box.$$ = (q) => (q === "#messages > .msg.user" ? [{ _m: { role: "user", content: "x" }, nextElementSibling: null }] : []); }, (p) => { p.box.$$ = () => []; }],
+      ["words being typed", (p) => { p.box.document.activeElement = { tagName: "TEXTAREA", dataset: { styleNote: "graphite" }, value: "too green", matches: () => false }; }, (p) => { p.box.document.activeElement = p.box.document.body; }],
+      ["words being typed", (p) => { p.box.S.settings = { pool_addr: "" }; p.box.document.activeElement = { tagName: "INPUT", type: "text", dataset: { setting: "pool_addr" }, value: "100.101", matches: () => false }; }, (p) => { p.box.document.activeElement.value = ""; }],
       ["files", (p) => p.fire("click", { target: { matches: () => true } }), (p) => p.fire("cancel", { target: { matches: () => true } })],
     ]) {
       p = open(); start(p); p.last().say("rev", rev({ built: "two" }));
