@@ -470,6 +470,35 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	}
 }
 
+// A chat's folder in the folder everyone's programs share is that one folder, not what's beside it.
+func TestACommandsFolderInTheSharedOne(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac's fence")
+	}
+	b := newDeskBench(t)
+	quick(t)
+	top := filepath.Join("/private/tmp", "chimera-fence-test-"+randomID(4))
+	defer os.RemoveAll(top)
+	for p, words := range map[string]string{"work/sub/a.txt": "one\n", "work/.env": "KEY=abc\n", "other/b.txt": "theirs\n"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(top, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(top, p), []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.ts.folder = filepath.Join(top, "work")
+	if res, _, bad, _ := b.runIt("ls . && cat sub/a.txt && echo two > sub/b.txt && cat sub/b.txt && pwd"); bad || !strings.Contains(res, "sub\none\ntwo\n"+b.ts.folder) || !strings.Contains(res, "added `sub/b.txt`") {
+		t.Fatalf("in its folder: %s", res)
+	}
+	for _, line := range []string{
+		`perl -e 'my $p = join "/", "", qw(` + strings.ReplaceAll(top[1:], "/", " ") + ` other b.txt); open F, "<", $p or die "closed: $!"; print <F>'`,
+		`perl -e 'my $p = join "/", "", qw(` + strings.ReplaceAll(top[1:], "/", " ") + ` other b.txt); open F, ">", $p or die "closed: $!"; print F "x"'`,
+	} {
+		if res, _, bad, _ := b.runIt(line); !bad || !strings.Contains(res, "closed: Operation not permitted") {
+			t.Errorf("beside it: %s", res)
+		}
+	}
+}
+
 func TestAFencedCommandReachesOnlyItsOwnServers(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("a Mac's fence")
