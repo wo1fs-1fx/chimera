@@ -421,10 +421,14 @@ type toolSet struct {
 	folder  string // the chat's folder ("" when it has none)
 	set     int    // the chat's tool set (0: set 1, the four that read)
 	offline bool   // the chat is Offline: this computer only
-	calls   int
-	writes  int             // write_file and edit_file calls in this reply
-	looker  string          // a vision model this reply loaded into Ollama, to let go of after
-	skills  map[string]bool // skill files read in this reply (read_skill)
+	// inOllama: its model runs in Ollama (ollama_tools.go). noWeb: the chat is kept off the web. searched: the text files
+	// the last search looked through (ollama_finds.go).
+	inOllama, noWeb bool
+	searched        []string
+	calls           int
+	writes          int             // write_file and edit_file calls in this reply
+	looker          string          // a vision model this reply loaded into Ollama, to let go of after
+	skills          map[string]bool // skill files read in this reply (read_skill)
 	// status says what a long call is doing now, on the reply's status line (nil: nowhere).
 	status func(string)
 	// emit tells the reply's page anything else a call has to say while it runs (nil: nobody).
@@ -472,8 +476,6 @@ type toolSet struct {
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
-	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
-	noWeb, inOllama bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -735,7 +737,7 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	case "read_file":
 		return ts.read(ctx, a)
 	case "search_files":
-		return ts.search(ctx, a)
+		return ts.searchNear(ctx, a)
 	case "look_at":
 		return ts.look(ctx, a)
 	case "write_file":
@@ -1547,11 +1549,6 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if strings.TrimSpace(text) == "" {
 		return "Say what to look for: search_files needs text.", "Asked to search for nothing", true
 	}
-	if in := insteadOfHome(a.Path); ts.inOllama && in != "" { // too much at once (ollama_finds.go)
-		a.Path = in
-		res, shown, bad := ts.search(ctx, a)
-		return "The whole home folder is too much at once, so `" + in + "` was searched. " + res, shown, bad
-	}
 	var match func(string) int // where in the line it is, or -1
 	if a.Regex {
 		re, err := regexp.Compile("(?i)" + text)
@@ -1586,7 +1583,6 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		stopped     string
 		perFile     = map[string]int{}
 		searchedOne = false
-		paths, seen []string // every file met, and those whose text was looked through
 	)
 	root, err := filepath.EvalSymlinks(ts.folder) // the paths walked are under the real folder (insideFolder)
 	if err != nil {
@@ -1635,7 +1631,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		}
 		defer f.Close()
 		texts++
-		seen = append(seen, p)
+		ts.searched = append(ts.searched, p)
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 		n := 0
@@ -1665,6 +1661,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		searchedOne = true
 		visit(full)
 	} else {
+		var paths []string
 		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -1718,14 +1715,6 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		msg += pdfsNotSearched(pdfs, "") + awayNotSearched(away)
 		if stopped != "" {
 			msg += " The search " + stopped + "."
-		}
-		if ts.inOllama && !bool(a.Regex) && !searchedOne {
-			msg = capResult(msg + ts.nearest(sctx, text, seen, paths, func(p string) string {
-				if pl.outside {
-					return tellPath(p)
-				}
-				return relIn(root, p)
-			}, pl.outside))
 		}
 		return msg, fmt.Sprintf("Searched for %s: no matches", shortLine(q, 70)), false
 	}

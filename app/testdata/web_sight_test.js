@@ -32,9 +32,9 @@ const railSess = () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.c
 // Session's parts (railConnectors, railModel, railFiles), for one engine on this computer and no
 // network; and what attaching files draws (counted).
 let railList = [], drawn = 0, isOffline = false, local = null; // local: the model in Ollama with its tools on (tools.js)
-const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
+const rail = { toolsEngine: () => local, toolsSwitchHTML: () => "<b>the switch</b>", setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
-  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; }, toolsEngine: () => local, toolsSwitchHTML: () => "<b>the switch</b>" };
+  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
 const code = ['"use strict";', icons, "let S = null;",
   line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
   line("const FOLDER_ICON = "), line("const EYE_ICON = "), line("const CHI_COMPACT = "), part("const FILE_KINDS = ", "// Whether what's attached can go"), line("const ctxWordK = "), line("const ctxNum = "), fn("function fmtDur("), fn("function listWords("),

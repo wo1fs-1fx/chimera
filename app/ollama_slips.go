@@ -103,6 +103,21 @@ func (l *ollamaLoop) again(c engineCall) (ToolCall, bool) {
 	return out, true
 }
 
+// watching is run, which runs a call, with each call noted and one made before not run again.
+func (l *ollamaLoop) watching(run func(engineCall, bool) (ToolCall, bool)) func(engineCall, bool) (ToolCall, bool) {
+	if l == nil {
+		return run
+	}
+	return func(c engineCall, told bool) (ToolCall, bool) {
+		if call, same := l.again(c); same { // made before, with nothing changed since
+			return call, true
+		}
+		call, on := run(c, told)
+		l.did(call)
+		return call, on
+	}
+}
+
 // did notes a call that was run.
 func (l *ollamaLoop) did(c ToolCall) {
 	if l == nil {

@@ -62,8 +62,8 @@ type App struct {
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
+	toolsNow      toolsKept      // the tools a model in Ollama would get in a new chat, as the page last asked (ollama_tools_chat.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
-	toolsNow      toolsKept      // and what a model in Ollama would get of them (ollama_tools_chat.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners

@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,11 +59,69 @@ func insteadOfHome(p string) string {
 	return "~/Documents"
 }
 
-// nearest is what comes closest to a search for text that found no line: searched are the text files it read, and
-// paths every file it met, with name the way each is named to the model.
-func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []string, name func(string) string, outside bool) string {
+// searchNear is search_files, which for a model in Ollama says more when it finds nothing, and looks in the person's
+// Documents when it's asked for the whole home folder.
+func (ts *toolSet) searchNear(ctx context.Context, a toolArgs) (string, string, bool) {
+	if !ts.inOllama {
+		return ts.search(ctx, a)
+	}
+	first := ""
+	if in := insteadOfHome(a.Path); in != "" {
+		a.Path, first = in, "The whole home folder is too much at once, so `"+in+"` was searched. "
+	}
+	ts.searched = nil
+	res, shown, bad := ts.search(ctx, a)
+	if !bad && !bool(a.Regex) && strings.HasPrefix(res, "No line in ") {
+		res = capResult(res + ts.nearest(ctx, a, res))
+	}
+	return first + res, shown, bad
+}
+
+// nearest is what comes closest to a search that found no line in the text files it looked through (ts.searched), what
+// else is there by name, and the next call to make. said is what the search gave: what it names isn't named again.
+func (ts *toolSet) nearest(ctx context.Context, a toolArgs, said string) string {
+	text := a.Text
+	in, outside := ts.leads(a.Path)
+	name := tellPath
+	var paths []string // every file of the chat's folder; past it, only those looked through
+	if outside == "" {
+		root, err := filepath.EvalSymlinks(ts.folder)
+		if err != nil {
+			return ""
+		}
+		name = func(p string) string { return relIn(root, p) }
+		top := filepath.Join(root, filepath.FromSlash(in))
+		if st, err := os.Stat(top); err != nil || !st.IsDir() {
+			return ""
+		}
+		_ = filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return nil
+			case p != top && strings.HasPrefix(d.Name(), "."):
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+			case d.Type().IsRegular() && ts.closed(p, false) == "":
+				if paths = append(paths, p); len(paths) >= listWalkMax || ctx.Err() != nil {
+					return filepath.SkipAll
+				}
+			}
+			return nil
+		})
+		slices.SortFunc(paths, func(a, b string) int {
+			if natLess(a, b) {
+				return -1
+			}
+			return 1
+		})
+	} else if st, err := os.Stat(outside); err != nil || !st.IsDir() {
+		return ""
+	} else {
+		paths = ts.searched
+	}
 	for _, p := range paths { // a file's name isn't among its words
-		if strings.EqualFold(filepath.Base(p), strings.TrimSpace(text)) && ts.closed(p, false) == "" {
+		if strings.EqualFold(filepath.Base(p), strings.TrimSpace(text)) {
 			return fmt.Sprintf(" It's the name of a file there: call read_file with path %q.", name(p))
 		}
 	}
@@ -78,12 +137,12 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 	}
 	var names, lines []string
 	for _, p := range paths {
-		if holds(filepath.Base(p)) > 0 && len(names) < 8 && ts.closed(p, false) == "" {
+		if holds(filepath.Base(p)) > 0 && len(names) < 8 {
 			names = append(names, "`"+name(p)+"`")
 		}
 	}
 	best, read := 0, 0
-	for _, p := range searched {
+	for _, p := range ts.searched {
 		if len(words) == 0 || read > nearRead || ctx.Err() != nil {
 			break
 		}
@@ -118,18 +177,16 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 	var b strings.Builder
 	if len(lines) > 0 {
 		b.WriteString(" These lines come closest:\n" + strings.Join(lines, "\n"))
-	} else if !outside && len(names) == 0 && len(paths) > 0 && len(paths) <= nearFiles {
+	} else if outside == "" && len(names) == 0 && len(paths) > 0 && len(paths) <= nearFiles {
 		// The word it looked for is the model's own: the files' names may tell it where the answer is.
 		var all []string
 		for _, p := range paths {
-			if ts.closed(p, false) == "" {
-				all = append(all, "`"+name(p)+"`")
-			}
+			all = append(all, "`"+name(p)+"`")
 		}
 		b.WriteString(" The folder holds " + strings.Join(all, ", ") + ".")
 	}
-	if len(names) > 0 {
-		b.WriteString(map[bool]string{true: "\n", false: " "}[len(lines) > 0] + "In a file's name: " + strings.Join(names, ", ") + ".")
+	if more := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return strings.Contains(said, n) }); len(more) > 0 {
+		b.WriteString(map[bool]string{true: "\n", false: " "}[len(lines) > 0] + "In a file's name: " + strings.Join(more, ", ") + ".")
 	}
 	word := ""
 	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
@@ -141,7 +198,7 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 	case len(names) > 0 && len(lines) == 0:
 		fmt.Fprintf(&b, "\n[Chimera: next, call read_file with path %q.]", strings.Trim(names[0], "`"))
 	case word == "":
-	case !outside:
+	case outside == "":
 		fmt.Fprintf(&b, "\n[Chimera: if it isn't in one of these, look in their other folders next: call search_files with path \"~/Documents\" and text %q. Don't ask the person first: Chimera does.]", word)
 	case len(lines) == 0:
 		fmt.Fprintf(&b, "\n[Chimera: next, look for another word they may have used for it, or for a file by its name: call list_files with path \"~\" and name %q.]", word)
