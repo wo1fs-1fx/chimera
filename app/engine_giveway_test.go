@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -644,10 +645,26 @@ func TestAnOllamaModelPickedHereGetsTheRoom(t *testing.T) {
 		t.Fatalf("Ollama was asked %v", last["model"])
 	}
 
-	// One at work goes on: its reply isn't cut off.
+	// One at work goes on, for another program too: no answer is cut off.
 	on(mac)
 	free, known = 10<<30, true
 	loaded(false)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[{"is_processing":true}]`)) }))
+	defer other.Close()
+	a.engines.Run(context.Background(), "one", []ChatMessage{{Role: "user", Content: words}}, "off", func(genEvent) {})
+	port := func(p int) int {
+		a.engines.mu.Lock()
+		defer a.engines.mu.Unlock()
+		e := a.engines.engines["one"]
+		was := e.spec.Port
+		e.spec.Port = p
+		return was
+	}
+	its := port(other.Listener.Addr().(*net.TCPAddr).Port)
+	if ev := routes["its own chat"](func(genEvent) {}); ev.Type != "done" || engineStatus(a, "one") != "ready" {
+		t.Errorf("beside one another program uses: %+v; it's %s", ev, engineStatus(a, "one"))
+	}
+	port(its)
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan genEvent, 1)
 	go func() {
