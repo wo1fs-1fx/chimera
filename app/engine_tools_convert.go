@@ -743,7 +743,7 @@ func (ts *toolSet) convertDst(ctx context.Context, j convertJob) (dst, name stri
 			return "", "", errors.New("Chimera couldn't make this chat a folder to put it in")
 		}
 	}
-	to, tell, _, bad := ts.writeTarget(ctx, j.as, "")
+	to, tell, _, bad := ts.writeTarget(ctx, j.as, "", "")
 	if bad {
 		return "", "", errors.New(tell)
 	}

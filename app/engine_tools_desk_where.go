@@ -1069,6 +1069,9 @@ func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 		base = "the disk " + base
 	}
 	var a Ask
+	if isNew && w.make && strings.Contains(w.does, thisFile) { // there's nothing to write over or add to
+		w.does = "write " + thisFile
+	}
 	if w.does != "" {
 		a.Lines = append(a.Lines, "It wants to "+strings.ReplaceAll(w.does, thisFile, askName(w.file))+".")
 	}

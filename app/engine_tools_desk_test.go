@@ -541,6 +541,19 @@ func TestChangingPastTheChatsFolderAsksFirst(t *testing.T) {
 	if q := asked[0]; q.Title != "Let Fake Flash change files in Documents?" || q.Lines[0] != "It wants to write list.txt." || !strings.Contains(q.Lines[1], "Chimera keeps the version a change replaces.") || q.Chat != "reading and changing files in ~/Documents" {
 		t.Fatalf("the question: %+v", q)
 	}
+	// One that's there is written over, or added to, and the question says which.
+	b.answer = "no"
+	for mode, want := range map[string]string{"replace": "It wants to write over plan.txt.", "append": "It wants to add to plan.txt.", "create": "It wants to write plan.txt."} {
+		b.ts.refused = nil
+		if _, _, bad, asked = b.call("write_file", `{"path": "~/Documents/plan.txt", "content": "x", "mode": "`+mode+`"}`); !bad || len(asked) != 1 || asked[0].Lines[0] != want {
+			t.Errorf("%s: %+v", mode, asked)
+		}
+	}
+	b.ts.refused = nil
+	if _, _, _, asked = b.call("write_file", `{"path": "~/Documents/newer.txt", "content": "x", "mode": "replace"}`); len(asked) != 1 || asked[0].Lines[0] != "It wants to write newer.txt." {
+		t.Errorf("one that isn't there: %+v", asked)
+	}
+	b.ts.refused = nil
 	// A yes to changing files there is one to reading them; the version a change replaces is kept.
 	b.answer = "chat"
 	if _, _, bad, _ = b.call("edit_file", `{"path": "~/Documents/plan.txt", "old_string": "The plan", "new_string": "A plan"}`); bad || b.read("Documents/plan.txt") != "A plan.\n" {
