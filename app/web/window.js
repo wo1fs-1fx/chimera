@@ -1,22 +1,23 @@
 // window.js: what the page says about Chimera's own window on a Linux computer (linux_window.go), and the packages it
 // needs there. On a phone and on other systems nothing here does anything.
-// Loaded after app.js and phone.js, whose helpers it uses (api, esc, setHTML; html.remote).
+// Loaded after app.js, whose helpers it uses (api, esc, setHTML).
 
-// Under "Open in its own window" in Settings, seen in a browser: that Chimera has one, or which package gives it one.
-// In that window itself the line stays as it is.
+// Under "Open in its own window" in Settings: that Chimera has one here, or which package gives it one.
 (function () {
   const box = document.querySelector('[data-setting="app_window"]');
   const line = box && box.closest(".row").nextElementSibling;
-  if (!line || window.chimeraApp || document.documentElement.classList.contains("remote")) return;
-  const plain = line.innerHTML;
+  const here = window.chimeraApp ? window.chimeraApp.kind : ""; // which window this is, if it isn't a browser's
+  if (!line || here && here !== "linux") return;
+  const plain = line.innerHTML, own = "Opens in Chimera’s own window. With this off, in your browser.";
+  if (here) { setHTML(line, own); return; }
   // Each time it comes into sight: the package may have been installed since.
   new IntersectionObserver(async (seen) => {
-    if (!seen.some((e) => e.isIntersecting)) return;
+    if (!seen.some((e) => e.isIntersecting) || document.documentElement.classList.contains("remote")) return; // (remote: a phone, phone.js)
     let w;
     try { w = await api("GET", "/api/window"); } catch { return; } // it asks again the next time
     if (w.os !== "linux") return;
     const needs = (w.needs || []).join(" ");
-    setHTML(line, w.own ? "Opens in Chimera’s own window. With this off, in your browser."
+    setHTML(line, w.own ? own
       : needs ? `${plain} For a window of its own: <span class="mono">sudo apt install ${esc(needs)}</span>` : plain);
   }).observe(line);
 })();

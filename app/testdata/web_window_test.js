@@ -7,7 +7,7 @@ const page = web("index.html"), app = web("app.js");
 const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
 const plain = (page.match(/data-setting="app_window"><\/label>\s*<p class="fine">(.*?)<\/p>/) || [])[1];
 if (!escLine || !plain) throw new Error("index.html or app.js has moved: the setting, or esc, isn't where this check looks");
-if (page.indexOf('src="window.js"') < page.indexOf('src="phone.js"')) throw new Error("window.js loads before phone.js, which says whether this is a phone");
+if (page.indexOf('src="window.js"') < page.indexOf('src="app.js"')) throw new Error("window.js loads before app.js, whose helpers it uses");
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -65,7 +65,10 @@ class Video {
   s = settings([{ os: "linux", own: false, needs: ["<img src=x onerror=alert(1)>"] }]);
   await s.see();
   check(!s.line.innerHTML.includes("<img"), `a package can't make a tag: ${s.line.innerHTML}`);
-  for (const where of [{ chimeraApp: { kind: "linux" } }, { chimeraApp: { kind: "mac" } }, { remote: true }]) {
+  s = settings([], { chimeraApp: { kind: "linux" } });
+  await s.see();
+  check(s.line.innerHTML === "Opens in Chimera’s own window. With this off, in your browser." && !s.asked.length, `in that window: ${s.line.innerHTML}`);
+  for (const where of [{ chimeraApp: { kind: "mac" } }, { remote: true }]) {
     s = settings([{ os: "linux", own: true }], where);
     await s.see();
     check(s.line.innerHTML === plain && !s.asked.length, `${JSON.stringify(where)}: ${s.line.innerHTML}`);

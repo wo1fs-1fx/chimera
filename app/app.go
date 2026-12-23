@@ -61,7 +61,6 @@ type App struct {
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
-	own           ownWindow      // its own window on Linux (linux_window.go)
 	comfy         *ComfyUI       // Chimera's own ComfyUI, for the Heads that make 3D models through it (comfy.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
@@ -85,6 +84,7 @@ type App struct {
 	// This process as the one that runs here (instance.go, shell.go, resume.go, work.go).
 	holdsFolder  bool         // it holds the data folder's lock and writes running.json (main does; tests don't)
 	shell        *shellLine   // the window program that started it, if one did
+	own          ownWindow    // the one on Linux, which runs beside it (linux_window.go)
 	resume       *resumeState // what the copy it took the place of was doing
 	runMu        sync.Mutex
 	runNote      runFile      // running.json as last written
