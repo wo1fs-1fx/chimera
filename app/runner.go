@@ -811,6 +811,16 @@ func macSandbox(name string, args []string, dir string, rw ...string) ([]string,
 // their temporary files and caches (what somebody was looking at a moment ago lies there).
 var macHidden = []string{"/Users", "/Volumes", "/private/var/root", "/private/tmp", "/private/var/tmp", "/private/var/folders"}
 
+// macOthersShut keeps what other programs were started with, and their environment, from one in a sandbox: people have
+// their keys there (export OPENAI_API_KEY=…). It can still look at itself and at what it started. Both kinds of rule are
+// needed, since it may read them when either lets it; and "others" are those in other process groups, so its own group is
+// named too. (Closed without saying whose, nohup doesn't start any more. com.apple.sysmond, closed beside it, is what
+// pgrep asks.)
+const macOthersShut = `
+(deny process-info-pidinfo (target others) (target pgrp))
+(allow process-info-pidinfo (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`
+
 // macScriptProfile is the macOS sandbox for a script run with the program name
 // in the throwaway folder dir: no network; the home folder, other volumes and other programs'
 // temporary files (macHidden) unreadable; writes only to dir (and the rw folders); no other programs, no new processes, no
@@ -862,7 +872,7 @@ func macScriptProfile(name, dir string, rw ...string) string {
 (deny file-write*)
 (allow file-write* (subpath %s)%s (literal "/dev/null") (regex #"^/dev/tty") (regex #"^/dev/fd/"))
 (deny appleevent-send)
-(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.pasteboard.1"))
+(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.sysmond"))`+macOthersShut+`
 (deny signal)
 (allow signal (target self))
 (deny process-fork)

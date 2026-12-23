@@ -164,7 +164,7 @@ func (f cmdFence) macProfile() string {
 
 	// Files. The home folders and other disks are closed but for what's named; that a file is there may be seen,
 	// or a tool that looks for its settings on the way up would stop on it.
-	homes := uniquePaths([]string{"/Users", "/Volumes", "/private/var/root", homeDir(), homeReal(), "/private/tmp", "/private/var/folders"})
+	homes := uniquePaths([]string{"/Users", "/Volumes", "/private/var/root", homeDir(), homeReal(), "/private/tmp", "/private/var/tmp", "/private/var/folders"})
 	rule("deny file-read*", "subpath", homes, "")
 	rule("allow file-read-metadata", "subpath", homes, "")
 	rule("deny file-read*", "subpath", f.shut, "")
@@ -193,7 +193,7 @@ func (f cmdFence) macProfile() string {
 		services = append(services, macWebServices...)
 	}
 	b.WriteString("\n(deny mach-lookup)\n(allow mach-lookup" + names("global-name", services) + ` (xpc-service-name "com.apple.MTLCompilerService"))`)
-	b.WriteString("\n(deny appleevent-send)\n(deny job-creation)\n(deny user-preference-write)\n(deny signal)\n(allow signal (target same-sandbox))")
+	b.WriteString("\n(deny appleevent-send)\n(deny job-creation)\n(deny user-preference-write)\n(deny signal)\n(allow signal (target same-sandbox))" + macOthersShut)
 	b.WriteString("\n(deny process-exec*" + names("literal", append(slices.Clone(macNeverRun), f.fakes...)) + ")")
 	return b.String()
 }
