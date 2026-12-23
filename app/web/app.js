@@ -4500,6 +4500,7 @@ function liveMessage(el) {
           else m._runner = ev.local ? `Writing here with ${ev.model}…` : `Writing on ${deviceLabel(ev.device_name, ev.owner)} with ${ev.model}…`;
           break;
         case "status": {
+          if (ev.ask) break; // for a page that can't show the question (permit.go)
           m._fraction = ev.fraction || 0;
           m._phase = ev.phase || ""; // making room (engine_ladder.go): compacting or growing
           const where = m.device && m.plugin ? (m.local ? "Here" : `On ${deviceLabel(m.device, m.owner)}`) : "";

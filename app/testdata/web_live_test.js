@@ -433,6 +433,20 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       stop(p); await p.idle(7000);
       check(again(p) === 1, `and goes on after ${what}`);
     }
+    // Taken back to the version before, whose page doesn't know what this one left for it.
+    let lost = "";
+    p = page({ build: "2026-12-23T11:00:00Z", box: { chimeraUnsaved: () => lost } });
+    p.run("LIVE.calm = 5000; liveLeft = () => ({}); connectStream()");
+    p.els["#prompt"].value = "not sent yet";
+    p.last().say("state", { built: "2026-12-20T16:08:00Z", network: {} });
+    await p.idle(60000);
+    check(!again(p), "an older page would lose what's typed");
+    p.els["#prompt"].value = ""; lost = "code you changed by hand";
+    await p.idle(60000);
+    check(!again(p), "and what was changed by hand");
+    lost = "";
+    await p.idle(7000);
+    check(again(p) === 1, "with nothing to lose it's opened");
     // A game that has the keys, and one that was left a moment ago.
     p = open(); p.box.document.activeElement = { tagName: "IFRAME", matches: () => false }; p.last().say("rev", rev({ built: "two" }));
     await p.idle(3600000);
