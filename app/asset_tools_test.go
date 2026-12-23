@@ -235,6 +235,27 @@ func tarGz(t *testing.T, top string, files map[string]string, links map[string]s
 	return buf.Bytes()
 }
 
+// On Windows a backslash parts folders as a slash does, so it counts as one in what a downloaded archive names: none of it
+// lands outside the folder it's unpacked into.
+func TestAnArchivesNamesStayInsideOnWindows(t *testing.T) {
+	around := t.TempDir()
+	b := tarGz(t, "top", map[string]string{`..\..\evil.txt`: "x", `a/..\..\..\..\evil.txt`: "x", `a\b.txt`: "x", "a/c.txt": "x"}, nil)
+	if err := untarStrip(bytes.NewReader(b), filepath.Join(around, "in"), nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	filepath.WalkDir(around, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(around, p)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if want := []string{"in/a/b.txt", "in/a/c.txt"}; !slices.Equal(got, want) {
+		t.Errorf("unpacked as %q, want %q", got, want)
+	}
+}
+
 // pointAt sends every download to the stand-in, for this test.
 func pointAt(t *testing.T, h *fakeHost) {
 	oldHF, oldGH, oldCL, oldStall := hfBase, githubBase, codeloadBase, dlStall

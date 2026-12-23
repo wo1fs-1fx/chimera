@@ -1197,8 +1197,8 @@ func (s stallReader) Read(b []byte) (int, error) {
 }
 
 // untarStrip unpacks a .tar.gz into dir, without each name's first folder: only plain
-// files and folders, nothing outside dir, 2 GB at most. keep (when given) picks files by
-// their path.
+// files and folders, nothing outside dir (a backslash parts folders too, as it does on
+// Windows), 2 GB at most. keep (when given) picks files by their path.
 func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -1215,7 +1215,7 @@ func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
 		if err != nil {
 			return err
 		}
-		name := strings.TrimPrefix(path.Clean("/"+h.Name), "/")
+		name := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(h.Name, `\`, "/")), "/")
 		if _, rest, ok := strings.Cut(name, "/"); ok {
 			name = rest
 		} else {
