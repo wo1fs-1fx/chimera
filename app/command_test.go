@@ -198,6 +198,30 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 }
 
 // "Allow in this chat" is for one line in one folder, as it was when it was asked about.
+// Every byte of a result is read again and again: a build's hundred files are its folder and how many.
+func TestWhatACommandChangedIsSaidInFewWords(t *testing.T) {
+	many := func(dir string, n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("%sf%02d.o", dir, i))
+		}
+		return out
+	}
+	for want, c := range map[string]folderChanges{
+		"No files changed.": {sure: true},
+		"The folder holds too much to say which files changed.":                                                                      {},
+		"Files: added `a`; changed `b/c`, `b/d`; deleted `e`.":                                                                       {added: []string{"a"}, changed: []string{"b/c", "b/d"}, deleted: []string{"e"}, sure: true},
+		"Files: added `out/f00.o`, `out/f01.o`, `out/f02.o`, `out/f03.o`, `out/f04.o`, `out/f05.o`.":                                 {added: many("out/", 6), sure: true},
+		"Files: added `.venv/`, `build/` (120 files), `src/main.c`; changed `hello`. (The folder holds too much to be sure of all.)": {added: slices.Concat([]string{".venv/"}, many("build/deep/", 120), []string{"src/main.c"}), changed: []string{"hello"}},
+	} {
+		if got := c.words(); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	if got := (folderChanges{added: many("", 100), changed: many("x", 3), sure: true}).words(); !strings.Contains(got, "`f29.o` and 70 more; changed `xf00.o` and 2 more.") {
+		t.Errorf("a hundred in the folder itself: %s", got)
+	}
+}
+
 func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	needsFence(t)
 	b := newDeskBench(t)

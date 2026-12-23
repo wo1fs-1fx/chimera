@@ -765,15 +765,17 @@ func (c folderChanges) words() string {
 		if len(names) == 0 {
 			return ""
 		}
-		show := names[:min(len(names), max(left, 1))]
-		left -= len(show)
 		var out []string
-		for _, n := range show {
-			out = append(out, "`"+n+"`")
+		rest := len(names)
+		for _, e := range inFew(names) {
+			if len(out) > 0 && left <= 0 {
+				break
+			}
+			out, rest, left = append(out, e.says), rest-e.n, left-1
 		}
 		s := what + " " + strings.Join(out, ", ")
-		if n := len(names) - len(show); n > 0 {
-			s += fmt.Sprintf(" and %s more", fmtNum(n))
+		if rest > 0 {
+			s += fmt.Sprintf(" and %s more", fmtNum(rest))
 		}
 		return s
 	}
@@ -788,6 +790,38 @@ func (c folderChanges) words() string {
 		s += " (The folder holds too much to be sure of all.)"
 	}
 	return s
+}
+
+// fewNames is a file, or a folder that holds many of the files.
+type fewNames struct {
+	says string
+	n    int
+}
+
+// inFew says many files in few words: those a build puts into one folder are the folder and how many.
+func inFew(names []string) (out []fewNames) {
+	top := func(n string) string {
+		if len(names) <= 12 {
+			return ""
+		}
+		if d, _, in := strings.Cut(n, "/"); in {
+			return d + "/"
+		}
+		return ""
+	}
+	count := map[string]int{}
+	for _, n := range names {
+		count[top(n)]++
+	}
+	for _, n := range names {
+		switch t := top(n); {
+		case t == "" || count[t] < 5:
+			out = append(out, fewNames{"`" + n + "`", 1})
+		case !slices.ContainsFunc(out, func(e fewNames) bool { return strings.HasPrefix(e.says, "`"+t+"` (") }):
+			out = append(out, fewNames{fmt.Sprintf("`%s` (%s files)", t, fmtNum(count[t])), count[t]})
+		}
+	}
+	return out
 }
 
 // short is the same for the page's line.
