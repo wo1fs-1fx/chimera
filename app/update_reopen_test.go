@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +203,55 @@ func TestAnUpdateGoesOnThoughChimeraIsOpenedAgain(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Error("the one that was opened waits for ever")
+	}
+}
+
+// The new build can't be put in its place, so it never ran: what else runs from the app goes on, a second Chimera on
+// another data folder, say.
+func TestGoingBackEndsOnlyTheNewBuild(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only a Mac's app is more than one program")
+	}
+	open, pause := macOpen, openPause
+	macOpen, openPause = "/usr/bin/false", time.Millisecond // (the one before is then started without its window)
+	defer func() { macOpen, openPause = open, pause }()
+	r := newSwapRig(t, true, playChimera(t, "good", stampA), playChimera(t, "good", stampB))
+	r.How = runsAsApp
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(r.Place, "Contents", "MacOS", "second")
+	if os.Link(exe, second) != nil {
+		if err := copyFileMode(exe, second, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(second, "-test.run=^TestStandInChimera$", "--", "--data-dir", t.TempDir())
+	cmd.Env = append(os.Environ(), "CHIMERA_STANDIN=hang "+stampC)
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	over := make(chan error, 1)
+	go func() { over <- cmd.Wait() }()
+	defer cmd.Process.Kill()
+	eventually(t, "the second one", func() bool { return len(programsIn(r.Place)) == 1 })
+	r.runs(stampA)
+	dir := filepath.Dir(r.Place)
+	if err := os.Chmod(dir, 0o555); err != nil { // so nothing can be put there
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	r.goes()
+	if res := r.ends(); res == nil || res.OK || !strings.Contains(res.Why, "couldn't be put in its place") {
+		t.Errorf("the result: %+v", res)
+	}
+	r.is("old", stampA, "")
+	select {
+	case err := <-over:
+		t.Errorf("the second one was ended (%v)", err)
+	default:
 	}
 }
 

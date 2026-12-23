@@ -405,7 +405,7 @@ func takeUpUpdate(dir string, window bool) {
 	if window {
 		p.Child = os.Getppid()
 	}
-	p.Others = slices.DeleteFunc(programsIn(p.Place), func(pid int) bool { return pid == p.Child || pid == os.Getpid() })
+	p.Others, p.Ran = slices.DeleteFunc(programsIn(p.Place), func(pid int) bool { return pid == p.Child || pid == os.Getpid() }), true
 	cmd, err := (*exec.Cmd)(nil), p.save()
 	if err == nil {
 		cmd, err = whereItRuns(window).finisher(p)

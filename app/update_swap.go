@@ -110,6 +110,7 @@ type swapPlan struct {
 	Why    string `json:"why,omitempty"`    // what went wrong with the new one
 	Child  int    `json:"child,omitempty"`  // the program it started, when it started one itself
 	Others []int  `json:"others,omitempty"` // programs of the same app that aren't its business: a copy on another folder
+	Ran    bool   `json:"ran,omitempty"`    // the new build got as far as being started
 
 	file string
 	pace updateTimes
@@ -430,6 +431,7 @@ func (p *swapPlan) finish() {
 			if err := p.locked(p.putNew); err != nil {
 				p.Why, next = err.Error(), stepBack
 			}
+			p.Ran = next == stepStart
 		case stepStart:
 			next = stepProve
 			if err := p.bringUp(p.To, p.pace.Up); err != nil {
@@ -447,7 +449,9 @@ func (p *swapPlan) finish() {
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)
-			p.stopNew()
+			if p.Ran { // else whatever runs there isn't the new one
+				p.stopNew()
+			}
 			p.Child = 0
 			if err := p.locked(p.putBack); err != nil {
 				log.Printf("the build before couldn't be put back: %v", err)
