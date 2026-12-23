@@ -147,6 +147,7 @@ func (s *SkillStore) saveLocked() {
 	}
 	_ = os.MkdirAll(filepath.Dir(s.path), 0o755)
 	_ = writeSaved(s.path, b, 0o644)
+	s.app.changed(revSkills)
 }
 
 // ---------- SKILL.md ----------
@@ -933,6 +934,7 @@ func (s *SkillStore) queueLocked(name string) {
 	case s.queue <- name:
 		s.queued[name] = true
 		s.cache = nil
+		s.app.changed(revSkills)
 	default:
 	}
 }
@@ -952,6 +954,7 @@ func (s *SkillStore) checkLoop(startDelay time.Duration) {
 		delete(s.queued, name)
 		s.checking[name] = true
 		s.mu.Unlock()
+		s.app.changed(revSkills)
 		if s.app != nil {
 			s.app.notify()
 		}
@@ -959,6 +962,7 @@ func (s *SkillStore) checkLoop(startDelay time.Duration) {
 		s.mu.Lock()
 		delete(s.checking, name)
 		s.mu.Unlock()
+		s.app.changed(revSkills)
 		if s.app != nil {
 			s.app.notify()
 		}

@@ -481,7 +481,7 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 			}
 		}
 		v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
-		v.FreeGB = float64(free) / 1e9
+		v.FreeGB = freeShown(float64(free)/1e9, v.NeedGB)
 	}
 	return v
 }

@@ -200,15 +200,20 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 		user,
 		SessionMessage{Role: "assistant", At: now, Status: "pending", TaskID: run.id, Task: &rec},
 	)
-	if err := store.Save(sess); err != nil {
-		return nil, err
-	}
-	// Set cancel before the run is reachable, so a cancel can never find it unset.
+	// Set cancel before the run is reachable, so a cancel can never find it unset. And reachable
+	// before the chat is saved, as a reply is (GenManager.Start).
 	ctx, cancel := context.WithCancel(context.Background())
 	run.cancel = cancel
 	t.mu.Lock()
 	t.runs[run.id] = run
 	t.mu.Unlock()
+	if err := store.Save(sess); err != nil {
+		cancel()
+		t.mu.Lock()
+		delete(t.runs, run.id)
+		t.mu.Unlock()
+		return nil, err
+	}
 	go func() {
 		// An engine that started as someone typed to it, and that nothing has used, gives way, and
 		// none starts from typing until the task ends: the task's models shouldn't load beside it.
@@ -1275,7 +1280,11 @@ func (t *TaskManager) save(run *taskRun, final bool) {
 		content = run.saved
 	}
 	run.mu.Unlock()
-	_, err := t.app.sessions.Update(run.sessionID, func(s *Session) {
+	update := t.app.sessions.UpdateQuietly
+	if final {
+		update = t.app.sessions.Update
+	}
+	_, err := update(run.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			m := &s.Messages[i]
 			if m.TaskID != run.id {

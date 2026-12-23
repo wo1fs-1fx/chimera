@@ -627,9 +627,6 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
-	if err := g.briefSave(sess, keptN, folderRead); err != nil {
-		return nil, err
-	}
 	gen.skills, gen.skillNames = skills, user.Skills
 	if len(gen.skillNames) == 0 && !toEngine {
 		gen.skillNames = chatSkills(sess) // a page written again later in the chat: its room, its characters
@@ -637,9 +634,17 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if user.By == byChimera {
 		gen.minRoom = skillRoom(sess.Messages) // writing again after Chimera's message
 	}
+	// Known as being written before the chat is saved: another window reads the chat the moment it's
+	// saved (revs.go), and a reply nobody is writing reads as one Chimera was closed on.
 	g.mu.Lock()
 	g.gens[gen.id] = gen
 	g.mu.Unlock()
+	if err := g.briefSave(sess, keptN, folderRead); err != nil {
+		g.mu.Lock()
+		delete(g.gens, gen.id)
+		g.mu.Unlock()
+		return nil, err
+	}
 	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
 	// note says so), in place of a vision model's lines: the same switch (describe).
 	var prep *attachPrep
@@ -993,7 +998,7 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 	if n == saved {
 		return saved
 	}
-	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
+	_, err := g.app.sessions.UpdateQuietly(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.GenID == gen.id && m.Status == "pending" {
 				m.Content, m.Thinking, m.Rounds = content, thinking, rounds
