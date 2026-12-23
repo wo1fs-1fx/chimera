@@ -1633,7 +1633,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .shelf-grid .empty, .shelf-grid .blank { grid-column: 1 / -1; }
 .shelf-card { margin: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; }
 .shelf-card img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; }
-.shelf-card .no-pic { aspect-ratio: 1; display: grid; place-items: center; font-size: 12.5px; color: var(--lead); background: var(--bed); }
+.shelf-card .no-pic { aspect-ratio: 1; display: grid; place-items: center; font-size: 12.5px; color: var(--lead); background: var(--well); }
 .shelf-card figcaption { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px 10px; font-size: 12.5px; color: var(--lead); }
 .shelf-card figcaption b { color: var(--silver); font-size: 13.5px; }
 .shelf-card .sc-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
