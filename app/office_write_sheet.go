@@ -469,7 +469,8 @@ func fieldAt(s string, comma byte) (field string, end int) {
 	}
 	if strings.HasPrefix(rest, `"`) {
 		var b strings.Builder
-		for i := start + 1; i < len(s); i++ {
+		odd, closed, at := false, "", 0
+		for i := start + 1; i < len(s) && !(odd && s[i] == '\n'); i++ {
 			if s[i] != '"' {
 				b.WriteByte(s[i])
 				continue
@@ -481,15 +482,20 @@ func fieldAt(s string, comma byte) (field string, end int) {
 			}
 			if e, ok := ends(i + 1); ok {
 				if strings.HasPrefix(b.String(), "=") && openParens(b.String()) != 0 {
+					closed, at = b.String(), e
 					break // quotes inside a formula, written once instead of twice
 				}
 				return b.String(), e
 			}
 			b.WriteByte('"')
+			odd = true // "Big" lift: then it ends on this line, or was never in quotes
 		}
 		if strings.HasPrefix(b.String(), "=") {
 			if f, e, ok := formula(start + 1); ok {
 				return f, e
+			}
+			if closed != "" { // one with a bracket missing: what's wrong with it is said (checkFormula)
+				return closed, at
 			}
 		}
 		// Quotes that are never closed: the line as it is.

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sheetSays is what an Excel file's cells say, a row after another.
@@ -98,5 +99,31 @@ func TestWhatPartsTheColumns(t *testing.T) {
 		if got := sheetSays(t, madeOf(t, ".xlsx", csv, "").data); got != says {
 			t.Errorf("%q: %s", csv, got)
 		}
+	}
+}
+
+// Quotes at a field's beginning are often a word's own: "Big" lift, 5" pipe. They're looked for on their line, not
+// through the whole file each time.
+func TestQuotesInACSV(t *testing.T) {
+	for csv, says := range map[string]string{
+		"\"Big\" lift,5\n\"Old\" saw,\"a \"\"b\"\"\"x\n": `"""Big"" lift",5|"""Old"" saw","""a """"b""""""x"`,
+		"\"The \"big\" lift\",5\n":                       `"The ""big"" lift",5`,
+		"\"two\nlines\",5\n\"one\",6\n":                  "two lines,5|one,6",
+		"\"never closed,5\nnext,6\n":                     `"""never closed",5|next,6`,
+		"n,sum\n1,\"=IF(A2=\"x\",1,SUM(A2,A2))\"\n2,3\n": "n,sum|1,2|2,3",
+	} {
+		if got := sheetSays(t, madeOf(t, ".xlsx", csv, "").data); got != says {
+			t.Errorf("%q: %s", csv, got)
+		}
+	}
+	// One in quotes that has a bracket missing stays words, and why is told as for one without quotes.
+	for _, f := range []string{`"=SUM(A2:A3"`, `=SUM(A2:A3`} {
+		if d := madeOf(t, ".xlsx", "n\n1\n2\n"+f+"\n", ""); len(d.notes) != 1 || !strings.Contains(d.notes[0], "A4 =`SUM(A2:A3`: a bracket in it isn't closed") {
+			t.Errorf("%s: %q", f, d.notes)
+		}
+	}
+	began := time.Now()
+	if n := len(csvRows(strings.Repeat("\"Big\" lift,5\n", 60_000))); n != 60_001 || time.Since(began) > 5*time.Second {
+		t.Errorf("%d rows in %v", n, time.Since(began))
 	}
 }
