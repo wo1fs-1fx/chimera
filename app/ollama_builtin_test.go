@@ -571,9 +571,7 @@ func TestSwitchedOffItStopsOnceNothingUsesIt(t *testing.T) {
 	o.Quit()
 	o.Shutdown()
 	for what, pid := range map[string]int{"the server": server, "what it started": child} {
-		if alive(pid) {
-			t.Errorf("%s is still there after Chimera quit", what)
-		}
+		gone(t, what, pid) // killed as Chimera quits: macOS takes a moment to clear it away
 	}
 }
 

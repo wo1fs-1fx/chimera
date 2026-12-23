@@ -158,8 +158,8 @@ func (d *DocStore) Get(id string) (DocCollection, bool) {
 }
 
 // cleanDocSources checks the folders and files a collection reads: there, in full, and not
-// the whole disk or the whole home folder.
-func cleanDocSources(in []string) ([]string, error) {
+// the whole disk or the whole home folder. had: what the collection read before, there now or not.
+func cleanDocSources(in []string, had ...string) ([]string, error) {
 	home, _ := os.UserHomeDir()
 	var out []string
 	for _, s := range in {
@@ -177,7 +177,7 @@ func cleanDocSources(in []string) ([]string, error) {
 		if s == "/" || s == home || s == "/Users" || s == "/Volumes" {
 			return nil, fmt.Errorf("%s is too much to read: pick the folders with your documents", s)
 		}
-		if _, err := os.Stat(s); err != nil {
+		if _, err := os.Stat(s); err != nil && !contains(had, s) {
 			return nil, fmt.Errorf("%s isn't there", s)
 		}
 		if !contains(out, s) {
@@ -219,7 +219,8 @@ func (d *DocStore) Edit(id string, name *string, sources []string) (DocCollectio
 	var src []string
 	if sources != nil {
 		var err error
-		if src, err = cleanDocSources(sources); err != nil {
+		was, _ := d.Get(id) // what it reads already may be gone, or on a drive that isn't plugged in: that's for the index to say
+		if src, err = cleanDocSources(sources, was.Sources...); err != nil {
 			return DocCollection{}, err
 		}
 	}
@@ -386,26 +387,48 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		_ = d.app.ollama.wake(ctx) // without it the passages would lose their numbers
 	}
 	model := d.embedModel()
-	if c.Model != "" && model != c.Model { // vectors from another model can't be mixed
-		oldFiles = map[string]docFileRec{}
-	}
+	sameModel := c.Model == "" || model == c.Model // vectors from another model can't be mixed
 	// The files: walk each source, hidden files and links left out.
 	type found struct{ path, name string }
 	var files []found
 	var skipped []docSkip
 	skip := func(p, why string) { skipped = append(skipped, docSkip{Path: p, Why: why}) }
+	have := map[string]bool{} // a folder and one inside it may both be picked: each file is read once
+	add := func(src, p string) {
+		if rel, err := filepath.Rel(filepath.Dir(src), p); err == nil && !have[p] {
+			have[p], files = true, append(files, found{p, rel})
+		}
+	}
+	// What was indexed from a folder that can't be read just now is kept (docs_away.go).
+	kept := map[string]bool{}
+	var keptNotes []string
+	away := func(src, p string, err error) {
+		why, was := awayWhy(p, err), filesUnder(oldFiles, p)
+		if why == "" || len(was) == 0 {
+			skip(p, firstOf(why, "it isn't there any more"))
+			return
+		}
+		for _, f := range was {
+			kept[f] = true
+			add(src, f)
+		}
+		keptNotes = appendNew(keptNotes, why+", so what was indexed from it before is kept."+macDoor(p, err))
+	}
 	for _, src := range c.Sources {
 		st, err := os.Stat(src)
-		if err != nil {
-			skip(src, "it isn't there any more")
+		if err != nil || driveAway(src) != "" {
+			away(src, src, err)
 			continue
 		}
 		if !st.IsDir() {
-			files = append(files, found{src, filepath.Base(src)})
+			add(src, src)
 			continue
 		}
 		_ = filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
 			if err != nil {
+				if !os.IsNotExist(err) {
+					away(src, p, err)
+				}
 				return nil
 			}
 			if p != src && strings.HasPrefix(e.Name(), ".") {
@@ -420,8 +443,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 			if len(files) >= docFilesMax {
 				return filepath.SkipAll
 			}
-			rel, _ := filepath.Rel(src, p)
-			files = append(files, found{p, filepath.Join(filepath.Base(src), rel)})
+			add(src, p)
 			return nil
 		})
 	}
@@ -437,23 +459,26 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		}
 		d.setJob(func(j *DocJob) { j.Done, j.File = i, f.name })
 		st, err := os.Stat(f.path)
-		if err != nil {
+		if err != nil && !kept[f.path] {
 			continue
 		}
-		if old, ok := oldFiles[f.path]; ok && old.Size == st.Size() && old.Mod == st.ModTime().UnixNano() && old.First+old.Count <= len(oldPass) {
+		if old, ok := oldFiles[f.path]; ok && old.First+old.Count <= len(oldPass) && (kept[f.path] || sameModel && old.Size == st.Size() && old.Mod == st.ModTime().UnixNano()) {
 			first := len(pass)
 			for k := old.First; k < old.First+old.Count; k++ {
 				p := oldPass[k]
 				p.Name = f.name
 				pass = append(pass, p)
 				chars += int64(len(p.Text))
-				if model != "" && oldDims > 0 && (k+1)*oldDims <= len(oldVecs) {
+				if model != "" && sameModel && oldDims > 0 && (k+1)*oldDims <= len(oldVecs) {
 					vecs = append(vecs, oldVecs[k*oldDims:(k+1)*oldDims]...)
 				} else if model != "" {
 					todo = append(todo, len(pass)-1)
 				}
 			}
-			recs[f.path] = docFileRec{Size: st.Size(), Mod: st.ModTime().UnixNano(), First: first, Count: len(pass) - first}
+			recs[f.path] = docFileRec{Size: old.Size, Mod: old.Mod, First: first, Count: len(pass) - first}
+			continue
+		}
+		if err != nil { // kept, but its passages aren't there
 			continue
 		}
 		if kind, why := docKind(f.path); kind == "" {
@@ -563,7 +588,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		if len(skipped) > docSkipMax {
 			skipped = skipped[:docSkipMax]
 		}
-		d.cols[i].Skipped, d.cols[i].Note = skipped, note
+		d.cols[i].Skipped, d.cols[i].Note = skipped, strings.TrimSpace(strings.Join(keptNotes, " ")+" "+note)
 	}
 	delete(d.loaded, c.ID)
 	return d.saveLocked()

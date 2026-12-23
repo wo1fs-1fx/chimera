@@ -149,7 +149,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		c, err := a.node.client()
 		if err == nil {
 			sreq := submitReq{Kind: "run_plugin", Plugin: choice.ID, Input: input, Target: req.Target, Private: req.Private,
-				Purpose: "Plugin: " + choice.Name}
+				Purpose: "Head: " + choice.Name}
 			sctx, sc := context.WithTimeout(ctx, 30*time.Second)
 			id, serr := c.Submit(sctx, sreq)
 			sc()

@@ -621,6 +621,11 @@ func (c *CableManager) caller(w http.ResponseWriter, r *http.Request) (DeviceVie
 	return DeviceView{}, false
 }
 
+// noAnswer is what a person is told when nothing answers at the other end of the cable.
+func noAnswer(p cablePeerSeen) error {
+	return fmt.Errorf("%s didn't answer over the cable. Is Chimera open there?", p.hello.Name)
+}
+
 // ask sends a request to a computer at the other end of the cable, as this computer.
 func (c *CableManager) ask(ctx context.Context, p cablePeerSeen, method, path string, body any, out any, timeout time.Duration) error {
 	var rd io.Reader
@@ -638,7 +643,7 @@ func (c *CableManager) ask(ctx context.Context, p cablePeerSeen, method, path st
 	defer cl.CloseIdleConnections()
 	resp, err := cl.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s didn't answer over the cable (%v)", p.hello.Name, err)
+		return noAnswer(p)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

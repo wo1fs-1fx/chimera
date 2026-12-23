@@ -241,7 +241,7 @@ func (a *App) assetToolWhyNot(s assetToolSpec) string {
 	if why := a.assetToolsWhyNot(); why != "" {
 		return why
 	}
-	return a.comfyWhyNot(s.ID)
+	return a.comfyWhyNot(s)
 }
 
 // assetToolPaths is where each part goes, as the Heads look for them (their environment

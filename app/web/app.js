@@ -1145,10 +1145,11 @@ function renderNetworkSettings() {
     if (h.error) html += `<p class="fine" style="color:var(--brick)">${esc(h.error)}</p>`;
   }
   if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
-  // Pool address: a hub every device joins on its own, from any network.
-  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
+  // Pool address: a hub every device joins on its own, from any network. Drawn once, beside the rest: an address
+  // half typed was lost when the rest changed, or saved as far as it went.
+  if (!$("#net-now")) box.innerHTML = `<div id="net-now"></div><label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
     <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (its Tailscale address works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
-  setHTML(box, html);
+  setHTML($("#net-now"), html);
 }
 
 // ---------- your memory (memory.go) ----------
@@ -1539,7 +1540,7 @@ function filesHTML(m) {
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
+    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {
@@ -1856,8 +1857,10 @@ function addFiles(list) {
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
   const added = [];
   for (const x of list) {
-    if (chat.files.some((y) => y.path === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
-    const f = { file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
+    if (chat.files.some((y) => (y.as || y.path) === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
+    let path = x.path; // another file of a name that's there (pasted screenshots are all image.png) gets its own, as it would in the chat's folder
+    for (let n = 2; chat.files.some((y) => y.path === path); n++) path = x.path.replace(/(\.[^./]*)?$/, `-${n}$1`);
+    const f = { file: x.file, path, as: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
     chat.files.push(f);
     added.push(f);
   }
@@ -2510,6 +2513,13 @@ function picOpts(m, live, chat) {
   for (const p of m.pictures || []) byKey.set(picKey(p.desc), p);
   return { byKey, live: !!live, any: !!m.pictures, chat };
 }
+// While a picture comes in it has the room it will take, its line included: at most wide by tall (app.css). Without
+// it a chat opened at its end stood far above it once its pictures were there.
+function picRoom(w, h, wide, tall) {
+  if (!(w > 0 && h > 0)) return "";
+  const k = Math.min(1, (wide - 2) / w, (tall - 2) / h), px = (n) => +(n * k + 2).toFixed(2);
+  return ` data-room style="width:${px(w)}px;height:auto;aspect-ratio:${px(w)}/${px(h)}"`;
+}
 function mdPicture(altEsc, link) {
   const desc = unesc(altEsc).replace(/\s+/g, " ").trim();
   const p = mdPics.byKey.get(picKey(desc));
@@ -2520,7 +2530,7 @@ function mdPicture(altEsc, link) {
     const host = p.page ? hostOf(p.page) : "";
     const from = host ? `<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer" title="${esc(p.title || host)}">${esc(host)}</a>` : "";
     const tip = `${desc}${p.title && p.title !== desc ? ` (${p.title})` : ""}${host ? `, from ${host}` : ""}`;
-    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
+    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"${picRoom(p.w, p.h, ...(role === "row" ? [260, 360] : [112, 168]))}></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
   }
   if (!p ? mdPics.live : p.state === "finding") return { state: "finding", words, html: (role) => `<span class="pic finding ${role}" title="Finding a picture of ${esc(desc)}…"><span class="pic-box"><i class="px picture"></i>Finding a picture…</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
   const why = p && p.why ? `: ${p.why}` : "";
@@ -2551,7 +2561,7 @@ function begunInList(words) {
   return false;
 }
 function mdBlocks(text) {
-  const lines = text.split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn
+  const lines = text.replace(/[\u0002\u0003]/g, "").split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn (where \u0003 marks them, as \u0002 does links: a reply's own go)
   let out = "", para = [];
   const flushPara = () => {
     if (!para.length) return;
@@ -3064,6 +3074,8 @@ function cancelCode(block) {
   const ed = block._edit;
   if (!ed || (ed.ta.value !== ed.from && !confirm("Throw away your changes to this code?"))) return;
   closeCodeEditor(block);
+  const msg = block.closest(".msg"), now = msg && msg._m && blockIn(msg._m.content || "", Number(block.dataset.code));
+  if (now && now.code !== ed.from) { redrawCode(msg, msg._m, block.dataset.code, ed.watching); return; } // changed in another window meanwhile
   if (ed.watching) showPreview(block);
   $('[data-code-act="edit"]', block)?.focus({ preventScroll: true });
 }
@@ -3124,7 +3136,9 @@ function redrawCode(msg, r, changed, watching) {
       const more = $(".code-more", fresh);
       if (more) more.textContent = "Show less";
     }
-    if (old.classList.contains("previewing") || (watching && old.dataset.code === changed)) showing.push(fresh);
+    const shown = old.classList.contains("previewing") || (watching && old.dataset.code === changed);
+    if (!shown && old.innerHTML === fresh.innerHTML) continue; // it's the same: where it's scrolled to and what's selected in it stay
+    if (shown) showing.push(fresh);
     old.replaceWith(fresh);
   }
   for (const b of showing) if (b.dataset.preview) showPreview(b);
@@ -4609,8 +4623,9 @@ const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ na
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
 // What a message calls, in order, once each: the same reading as commandSpans in Go.
+const outsideCode = (text) => String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
 function callsIn(text) {
-  const plain = String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+  const plain = outsideCode(text);
   const known = new Map(commandList().map((c) => [c.name, c])), out = [];
   for (const m of plain.matchAll(/(?:^|\s)\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
     const name = m[1].replace(/\.+$/, ""), end = m.index + m[0].length - (m[1].length - name.length);
@@ -4752,9 +4767,10 @@ function composeCalls() {
   }
   if (!chat.busy) sendFace(false);
 }
+// Takes /name out of the draft where it's a call, with the space after it: the rest, code in it too, stays as typed.
 function removeCall(name) {
-  const ta = $("#prompt"), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])`, "gi");
-  ta.value = ta.value.replace(re, "$1").replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "");
+  const ta = $("#prompt"), plain = outsideCode(ta.value), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])[ \\t]*`, "gi");
+  ta.value = ta.value.replace(re, (m, before, at) => (plain[at + before.length] === "/" ? before : m));
   autosize();
   composeCalls();
   ta.focus();
@@ -4764,8 +4780,9 @@ function useCommand(name) {
   if (skillDlg) closeSkillDialog();
   setView("chat");
   newChat();
-  const ta = $("#prompt");
-  ta.value = `/${name} `;
+  const ta = $("#prompt"), style = (commandList().find((c) => c.name === name) || {}).style;
+  for (const c of draftCalls()) if (c.style === style) removeCall(c.name); // in place of the look picked before
+  ta.value = `/${name} ${ta.value.replace(/^\s+/, "")}`; // what was typed already stays
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   autosize();
@@ -4929,8 +4946,9 @@ function startRename(id) {
     done = true;
     const title = input.value.trim();
     if (save && title && title !== s.title) {
-      try { await api("PATCH", `/api/sessions/${id}`, { title }); } catch (e) { toast(e.message, true); }
+      try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
+    input.replaceWith(open); // the list isn't drawn again when nothing in it changed
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -5014,8 +5032,8 @@ function groupMenu(anchor, gid) {
       try { await api("PATCH", `/api/chat-groups/${gid}`, { name }); } catch (e) { toast(e.message, true); }
       loadSessions();
     }),
-    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(loadSessions), { disabled: chat.groups.indexOf(g) === 0 }),
-    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(loadSessions), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
+    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === 0 }),
+    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
     { sep: true },
     mi("Delete the group, keep its chats", async () => {
       try { await api("DELETE", `/api/chat-groups/${gid}`); } catch (e) { toast(e.message, true); }
@@ -5158,7 +5176,7 @@ function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
   else if (eng) {
-    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note.replace(/\.$/, ""))}` : ""}. ${eng.lend ? "Your network may use it too." : "Only your chats here use it; it isn't lent."}</span>`;
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
     if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;
@@ -5330,8 +5348,6 @@ function railFiles() {
 
 // Your notes in this chat (chat_notes.go): a switch, what it started with, and how often it was told of a change.
 function railNotes() {
-  const typing = $("#rail-mem-new");
-  if (typing && typing.value.trim() && document.activeElement === typing) return; // don't redraw what you're typing in
   const s = railSess(), off = s ? !!s.no_notes : !!chat.noNotes;
   const g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
   const bits = [];
@@ -5400,9 +5416,13 @@ async function loadNotesFile(force) {
   railSoon();
 }
 // Edit the folder's notes file in a box, and save it whole.
-function editNotesFile() {
-  const s = railSess(), v = notesFile.view;
-  if (!s || !s.folder || !v || v.error) return;
+async function editNotesFile() {
+  const s = railSess();
+  if (!s || !s.folder) return;
+  const read = () => api("GET", `/api/sessions/${s.id}/notes-file`);
+  let v; // as it is on the disk now: an editor may have changed it since Session read it
+  try { v = await read(); } catch (e) { toast(e.message, true); return; }
+  if (chat.current !== s.id) return;
   const box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
@@ -5424,6 +5444,8 @@ function editNotesFile() {
   $('[data-nf="cancel"]', box).addEventListener("click", close);
   $('[data-nf="save"]', box).addEventListener("click", async () => {
     try {
+      const now = await read();
+      if (now.text !== v.text && !confirm(`${now.name} was changed since you opened it here. Save yours over it?`)) return;
       notesFile.view = await api("PUT", `/api/sessions/${s.id}/notes-file`, { text: ta.value });
       notesFile.for = `${s.id}|${s.folder}`;
       close();
@@ -5720,7 +5742,7 @@ async function send(opts = {}) {
   const text = own ? ta.value.trim() : opts.text;
   const files = own ? chat.files.slice() : [];
   if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
-    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
@@ -5752,6 +5774,7 @@ async function send(opts = {}) {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text, edit_ask: !!opts.edits };
+  if (up) mine._files = files;
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
@@ -5807,10 +5830,31 @@ async function send(opts = {}) {
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
   if (chat.busy || !chat.current || needsModel()) return;
+  const asked = el.previousElementSibling;
+  if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
   el.replaceWith(fresh);
   await postReply("/api/chat", body, liveMessage(fresh));
+  if (!fresh.isConnected || !liveUnsaved(fresh)) return;
+  fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
+  syncRegen();
+  toast(fresh._m.error, true);
+  liveMark("open");
+}
+
+// A message that never got into the chat (another window's came first, or the connection was gone) goes as a new one:
+// what has its place there by now is somebody else's message, and the chat's last reply isn't its own.
+function sendUnsent(el, text) {
+  const { edit_ask: edits, _files: files } = el._m, said = el.nextElementSibling, ta = $("#prompt");
+  if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; }
+  if (files && (ta.value.trim() || chat.files.length)) { toast("Its files go with it from the message box: send or clear what's there first.", true); return; }
+  if (said && liveUnsaved(said)) said.remove();
+  el.remove();
+  if (!files) { send({ text, edits }); return; }
+  ta.value = text;
+  chat.files = files;
+  send();
 }
 
 // Changes a message of yours and sends it again: what came after it goes.
@@ -5838,6 +5882,7 @@ function editMessage(el) {
     if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
     if (!text || needsModel()) return;
+    if (liveUnsaved(el)) { sendUnsent(el, text); return; }
     let n = el.nextSibling;
     while (n) { const next = n.nextSibling; n.remove(); n = next; }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
@@ -7273,7 +7318,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
@@ -8330,6 +8375,8 @@ function renderStyles() {
     fitStyleFrames(grid);
   }
   for (const card of grid.querySelectorAll(".style-card")) fillStyleControls(card, card.dataset.style);
+  if (styleDlg && styleDlg.kind === "compare") drawCompareCount(); // graded or compared in another window
+  else if (styleDlg) fillStyleControls($(".sd-grade", styleDlg.box), styleDlg.id);
 }
 
 function drawStyleStatus() {
@@ -8356,8 +8403,14 @@ function fillStyleControls(el, id) {
   el.classList.toggle("graded", !!g.stars);
 }
 
-async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+// One change after the other, each from the grade the one before left: a star clicked right after its note was typed keeps the note.
+let styleSaving = Promise.resolve();
+function saveStyleGrade(id, change) {
+  const round = styles.round, save = () => saveStyleChange(round, id, change);
+  return (styleSaving = styleSaving.then(save, save));
+}
+async function saveStyleChange(round, id, change) {
+  const key = `${round}/${id}`, was = styles.grades[key] || {}, g = { ...was, ...change(was) };
   try {
     const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
     if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
@@ -8483,17 +8536,16 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-style-star], [data-style-part], [data-style-open], [data-stdlg]");
   if (!t) return;
   const holder = t.closest("[data-style]"), id = holder ? holder.dataset.style : "";
-  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, { stars: styleGrade(id).stars === n ? 0 : n }); }
+  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, (g) => ({ stars: g.stars === n ? 0 : n })); }
   else if (t.dataset.stylePart) {
-    const p = t.dataset.stylePart, parts = { ...(styleGrade(id).parts || {}) }, v = parts[p] || 0;
-    parts[p] = v === 0 ? 1 : v === 1 ? -1 : 0;
-    saveStyleGrade(id, { parts });
+    const p = t.dataset.stylePart;
+    saveStyleGrade(id, (g) => { const v = (g.parts || {})[p] || 0; return { parts: { ...g.parts, [p]: v === 0 ? 1 : v === 1 ? -1 : 0 } }; });
   } else if (t.dataset.styleOpen) openStyle(t.dataset.styleOpen);
   else if (t.dataset.stdlg) styleDlgAction(t.dataset.stdlg);
 });
 document.addEventListener("change", (e) => {
   const n = e.target.closest("[data-style-note]");
-  if (n) saveStyleGrade(n.dataset.styleNote, { note: n.value });
+  if (n) { const note = n.value; saveStyleGrade(n.dataset.styleNote, () => ({ note })); }
 });
 $("#style-round").addEventListener("change", (e) => {
   styles.round = e.target.value;
@@ -8539,8 +8591,8 @@ function docCard(c) {
   let state = "";
   if (running) state = j.phase === "numbering" ? `Numbering its passages: ${fmtNum(j.done)} of ${fmtNum(j.total)}…` : j.phase === "saving" ? "Saving…" : `Reading ${fmtNum(j.done)} of ${plural(j.total, "file")}${j.file ? `: ${esc(j.file)}` : ""}…`;
   else if (j && j.phase === "failed") state = `<span class="err">Indexing failed: ${esc(j.error)}</span>`;
-  else if (j && j.phase === "stopped") state = "Stopped: what was indexed before is kept.";
   const indexed = c.indexed && !c.indexed.startsWith("0001");
+  if (!running && j && j.phase === "stopped") state = indexed ? "Stopped: what was indexed before is kept." : "Stopped.";
   const facts = indexed ? `${plural(c.files, "file")} · ${plural(c.passages, "passage")} · indexed ${ago(c.indexed)}${c.model ? "" : " · words only"}` : "Not indexed yet";
   const skipped = c.skips ? `<details class="docs-skipped"><summary>${plural(c.skips, "file")} left out</summary><ul>${(c.skipped || []).map((s) => `<li><span class="mono">${esc(homePath(s.path))}</span>: ${esc(s.why)}</li>`).join("")}${c.skips > (c.skipped || []).length ? `<li>and ${fmtNum(c.skips - (c.skipped || []).length)} more</li>` : ""}</ul></details>` : "";
   return `<div class="docs-card" data-doc="${esc(c.id)}">
@@ -8603,10 +8655,9 @@ function newDocsDialog() {
       const p = $("#dn-path", box).value.trim();
       if (p && !sources.includes(p)) { sources.push(p); $("#dn-path", box).value = ""; draw(); }
     } else if (what === "make") {
-      const typed = $("#dn-path", box).value.trim();
-      if (typed && !sources.includes(typed)) sources.push(typed);
-      if (!sources.length) { fail("Pick a folder or type a path first."); return; }
-      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources }); close(); loadDocs(); } catch (err) { fail(err.message); }
+      const typed = $("#dn-path", box).value.trim(), all = typed && !sources.includes(typed) ? [...sources, typed] : sources; // a typed one stays in its box, to be put right
+      if (!all.length) { fail("Pick a folder or type a path first."); return; }
+      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources: all }); close(); loadDocs(); } catch (err) { fail(err.message); }
     }
   });
   $("#dn-name", box).focus();
@@ -8929,7 +8980,10 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
+    const was = (skillFile(d.cur) || {}).text;
     if (!Object.keys(d.edits).length) d.files = r.files || [];
+    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
+    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
     drawSkillDialog(true);
   } catch { /* removed meanwhile */ }
 }
@@ -9201,11 +9255,12 @@ function renderLibrary() {
 }
 
 async function toggleEntry(id) {
-  if (lib.open.has(id)) { lib.open.delete(id); renderLibrary(); return; }
+  const draw = () => { const focus = liveFocus($("#view-library")); renderLibrary(); focus(); }; // it's still what the keys are at
+  if (lib.open.has(id)) { lib.open.delete(id); draw(); return; }
   lib.open.add(id);
-  renderLibrary();
+  draw();
   try { lib.full[id] = await api("GET", `/api/library/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, true); }
-  renderLibrary();
+  draw();
 }
 
 async function libraryAction(id, action) {
@@ -9996,6 +10051,8 @@ $("#chat-search").addEventListener("input", (e) => {
   searchTimer = setTimeout(runSearch, 180);
 });
 $("#chat-search").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; chat.q = ""; runSearch(); } });
+// A picture that's there, or can't be, is as big as it is: the room kept for it (picRoom) goes.
+for (const came of ["load", "error"]) document.addEventListener(came, (e) => { if (e.target.matches && e.target.matches("img[data-room]")) { e.target.removeAttribute("style"); delete e.target.dataset.room; } }, true);
 $("#to-bottom").addEventListener("click", () => { const b = $("#messages"); b.scrollTop = b.scrollHeight; $("#to-bottom").hidden = true; });
 $("#messages").addEventListener("scroll", () => {
   const b = $("#messages");
@@ -10193,10 +10250,13 @@ $("#attachments").addEventListener("change", (e) => {
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });
 $("#prompt").addEventListener("paste", (e) => {
-  const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
+  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
+  // A spreadsheet's cells come with a picture of themselves: they're pasted as their words. (A picture copied from a page has no words but its address.)
+  const words = [...(had.types || [])].includes("text/html") ? had.getData("text/plain").trim() : "";
+  if (words && !/^[a-z][a-z\d+.-]*:\S+$/i.test(words)) return;
   e.preventDefault();
-  takeFiles((attachEngine() ? fs : fs.slice(0, 1)).map((f) => ({ file: f, path: f.name || "pasted" })));
+  takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });
 $("#composer").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
 $("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));
