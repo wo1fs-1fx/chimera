@@ -659,8 +659,18 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 			msg += " The person's own is `" + h + "`."
 		}
 		return pl, &noReach{msg, "it isn't there"}
+	case errors.Is(err, syscall.ENOTDIR) && intoZip(rel) != "":
+		return pl, &noReach{intoZip(rel), "it's in a zip"}
 	}
 	return pl, &noReach{fmt.Sprintf("`%s` can't be opened: %s.", rel, osWords(err)), osWords(err)}
+}
+
+// intoZip is what a model reads when its path goes on into a zip, as if that were a folder ("": it doesn't).
+func intoZip(p string) string {
+	if i := strings.Index(strings.ToLower(p), ".zip/"); i >= 0 {
+		return fmt.Sprintf("`%s` is a zip: read_file lists what's in it, and organize_files unzips it.", p[:i+4])
+	}
+	return ""
 }
 
 // sameInside finds a path in the chat's folder whose names differ only in how they're written (foldName).
@@ -851,6 +861,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		msg := fmt.Sprintf("There's no `%s`.", name)
 		if _, err := os.ReadDir(have); err != nil {
 			msg = fmt.Sprintf("`%s` can't be looked in: %s.%s", tellPath(have), osWords(err), macDoor(have, err))
+			if in := intoZip(name); in != "" && errors.Is(err, syscall.ENOTDIR) {
+				msg = in
+			}
 		} else {
 			msg += ts.nearHere(ctx, have, filepath.Base(real), tellPath)
 		}

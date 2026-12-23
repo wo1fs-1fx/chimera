@@ -100,6 +100,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if err != nil {
 		return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
+	if _, as := olderText(dst, st.Size(), old[:min(len(old), 64<<10)]); as != "" {
+		return fmt.Sprintf("`%s` is text in %s, an older way to save letters, so edit_file can't change it. Read it with read_file and write it whole with write_file, mode replace: it's saved in today's way then.", rel, as), "Couldn't change " + shownP + ": it's in " + as, true
+	}
 	if !utf8.Valid(old) || bytes.IndexByte(old, 0) >= 0 {
 		return fmt.Sprintf("`%s` isn't a text file, so edit_file can't change it.", rel), "Couldn't change " + shownP + ": not text", true
 	}

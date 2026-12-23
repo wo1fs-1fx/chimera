@@ -126,6 +126,28 @@ func (c *converting) writeWords(out, words string, err error) error {
 
 // ---------- their words ----------
 
+// olderText is a text file's words when its letters are written as before UTF-8: in UTF-16, as Windows' Notepad did, or
+// a byte for each, as many programs still save tables. as says which ("": it's no such file). head is its first bytes.
+func olderText(full string, size int64, head []byte) (words, as string) {
+	ext := strings.ToLower(filepath.Ext(full))
+	if size > docWordsMax || textFormat(ext) == "plain text" && ext != ".txt" {
+		return "", ""
+	}
+	switch {
+	case bytes.HasPrefix(head, []byte("\xFE\xFF")), bytes.HasPrefix(head, []byte("\xFF\xFE")):
+		as = "UTF-16"
+	case !utf8.Valid(trimCutRune(head)) && !bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) }):
+		as = "Windows-1252"
+	default:
+		return "", ""
+	}
+	words, err := fileText(full)
+	if err != nil || strings.ContainsRune(words, 0) {
+		return "", ""
+	}
+	return words, as
+}
+
 // fileText is a text file's words, whatever its letters are written in.
 func fileText(full string) (string, error) {
 	st, err := os.Stat(full)

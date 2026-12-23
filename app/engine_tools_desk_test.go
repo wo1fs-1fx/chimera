@@ -975,6 +975,57 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	}
 }
 
+// A path that goes on into a zip is told what to do instead, and a disk's top is listed by paths that are right.
+func TestAPathIntoAZip(t *testing.T) {
+	b := newDeskBench(t)
+	b.put("Documents/Chimera/My chat/in.zip", string(zipOf(t, map[string]string{"a/n.txt": "x"})))
+	b.put("Downloads/Out.ZIP", string(zipOf(t, map[string]string{"a/n.txt": "x"})))
+	for path, zip := range map[string]string{"in.zip/a/n.txt": "in.zip", "~/Downloads/Out.ZIP/a/n.txt": "~/Downloads/Out.ZIP"} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+path+`"}`); !bad || res != "`"+zip+"` is a zip: read_file lists what's in it, and organize_files unzips it." {
+			t.Errorf("%s: %s", path, res)
+		}
+	}
+	if res, _, _, _ := b.call("look_at", `{"path":"in.zip"}`); !strings.Contains(res, "(it's an archive, ZIP") {
+		t.Errorf("look_at: %s", res)
+	}
+	if res, shown, bad, _ := b.call("list_files", `{"path":"/"}`); bad || strings.Contains(res+shown, "//") || !strings.HasPrefix(res, "`/` holds ") {
+		t.Errorf("the disk's top: %s\n%s", shown, res)
+	}
+}
+
+// Text saved as programs did before UTF-8 has words like any other: a table exported on Windows, a note from Notepad.
+func TestTextInOlderLettersIsRead(t *testing.T) {
+	b := newDeskBench(t)
+	dir := "Documents/Chimera/My chat/"
+	b.put(dir+"bank.csv", "Datum,Empf\xe4nger,Betrag\r\n1.3.,B\xe4cker M\xfcller,12 \x80\r\n")
+	b.put(dir+"note.txt", "\xff\xfeG\x00r\x00\xfc\x00\xdf\x00e\x00\r\x00\n\x00z\x00w\x00e\x00i\x00")
+	b.put(dir+"tune.txt", "ab\x01\x02\xff\xe4\x00c")
+	b.put(dir+"more.dat", "Gr\xfc\xdfe")
+	for name, want := range map[string]string{
+		"bank.csv": "`bank.csv` (CSV in Windows-1252, 2 lines, all of it):\nDatum,Empfänger,Betrag\n1.3.,Bäcker Müller,12 €\n",
+		"note.txt": "`note.txt` (plain text in UTF-16, 2 lines, all of it):\nGrüße\nzwei\n",
+	} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+name+`"}`); bad || res != want {
+			t.Errorf("%s: %q", name, res)
+		}
+	}
+	for _, name := range []string{"tune.txt", "more.dat"} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+name+`"}`); !bad || !strings.Contains(res, "isn't text") {
+			t.Errorf("%s: %q", name, res)
+		}
+	}
+	if res, _, bad, _ := b.call("search_files", `{"text":"MÜLLER"}`); bad || !strings.Contains(res, "bank.csv:2: 1.3.,Bäcker Müller,12 €") {
+		t.Errorf("search_files: %q", res)
+	}
+	// Changing a part of it would mix two ways of writing letters; it's written whole, in today's.
+	if res, _, bad, _ := b.call("edit_file", `{"path":"bank.csv","old_string":"Müller","new_string":"Meier"}`); !bad || !strings.Contains(res, "`bank.csv` is text in Windows-1252") {
+		t.Errorf("edit_file: %q", res)
+	}
+	if res, _, bad, _ := b.call("write_file", `{"path":"bank.csv","content":"Datum\nMärz\n"}`); bad || b.read(dir+"bank.csv") != "Datum\nMärz\n" {
+		t.Errorf("write_file: %q", res)
+	}
+}
+
 // Text under the name of a document Chimera makes none of is no document: write_file says so and what to write
 // instead.
 func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
