@@ -902,7 +902,7 @@ def part_newer(c, a, b, phone, one, two):
     mac.sees("what the one before left", "chat.current === 'older00003' && $('#prompt').value === 'words for the next window' && view === 'chat'", 5, "[view, chat.current, $('#prompt').value]")
     caret = "$('#prompt').selectionStart === %d && $('#prompt').selectionEnd === %d && document.activeElement.id === 'prompt'"
     mac.sees("the caret where it was", caret % (6, 9), more="[$('#prompt').selectionStart, $('#prompt').selectionEnd]")
-    mac.eval("$('#prompt').setSelectionRange(0, 0)")  # as WebKit does once the window has taken its page up
+    mac.eval("window.dispatchEvent(new Event('blur')); $('#prompt').setSelectionRange(0, 0)")  # as WebKit does once the window has taken its page up, also behind another program's
     mac.sees("it there again", caret % (6, 9), 1, "[$('#prompt').selectionStart, $('#prompt').selectionEnd]")
     mac.key("Shift")
     mac.eval("$('#prompt').setSelectionRange(0, 0)")
