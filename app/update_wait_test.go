@@ -594,7 +594,7 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	}
 	u.note.Backs[stampB] = updateTries
 	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2b", Built: stampB}})
-	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "went back 3 times there") {
+	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "went back 3 times.") {
 		t.Errorf("asked for once more: %+v", u.st)
 	}
 	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2c", Built: stampC}}) // a later build is another matter

@@ -87,7 +87,7 @@ func (l *windowWords) heardOut(next http.Handler, w http.ResponseWriter, r *http
 // lastWords keeps Chimera there until the page of a window that closes with it has left its words, for a
 // second at most: with nothing else to stop, Chimera would be gone before they come.
 func (u *Updater) lastWords() {
-	if why := u.app.quitWhy; u.app.shell.kindNow() == "" || why != "update" && why != "newer" {
+	if u == nil || u.app.shell.kindNow() == "" || u.app.quitWhy != "update" && u.app.quitWhy != "newer" {
 		return
 	}
 	select {

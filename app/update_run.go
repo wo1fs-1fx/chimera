@@ -274,7 +274,7 @@ func (u *Updater) heard(snap *NetSnapshot) {
 		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updDeclined})
 	case backs >= updateTries: // whoever asks: every try restarts this computer's Chimera twice
 		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updFailed,
-			Error: fmt.Sprintf("That build went back %d times there. Press Update on that computer itself to try it once more.", backs)})
+			Error: fmt.Sprintf("that build went back %d times. To try it once more, press Update on the computer itself.", backs)})
 	default:
 		if job != nil {
 			u.callOff() // a later order takes its place
