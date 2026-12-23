@@ -124,7 +124,9 @@ func (w *childWatch) stop() {
 	w.once.Do(func() {
 		jobsMu.Lock()
 		defer jobsMu.Unlock()
-		delete(jobsOf, w.pid)
+		if jobsOf[w.pid] == w.job { // its number may be another's already
+			delete(jobsOf, w.pid)
+		}
 		_ = syscall.CloseHandle(w.job)
 	})
 }

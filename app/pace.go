@@ -34,6 +34,9 @@ const (
 	beatOut = time.Minute
 	// beatGather is how long what changes here is gathered before the hub is told.
 	beatGather = 500 * time.Millisecond
+	// beatShortWait is how long the hub has to answer one that says only what changed: less than a whole
+	// one's six seconds, so that one lost on the way is made up for as soon as it was at the faster pace.
+	beatShortWait = 4 * time.Second
 )
 
 // beatRest is the heartbeat's pace (beatEvery, 3 s, while it matters; hub_reach.go) while nobody looks

@@ -450,10 +450,7 @@ func findPython() string {
 	var cands []string
 	switch runtime.GOOS {
 	case "darwin":
-		cands = []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3"}
-		if developerTools() {
-			cands = append(cands, "/usr/bin/python3") // only real when the developer tools are installed
-		}
+		cands = []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", applesPython}
 	case "windows":
 		if p, err := exec.LookPath("py"); err == nil {
 			if strings.HasPrefix(programSays(5*time.Second, p, "-3", "--version"), "Python 3") {
@@ -475,6 +472,9 @@ func findPython() string {
 	}
 	for _, c := range cands {
 		p := c
+		if c == applesPython && !developerTools() {
+			continue // only real when the developer tools are installed
+		}
 		if !filepath.IsAbs(c) {
 			lp, err := exec.LookPath(c)
 			if err != nil {

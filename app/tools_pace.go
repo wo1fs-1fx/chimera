@@ -66,23 +66,32 @@ func (t *ToolScanner) probeKept(p *installedPlugin) time.Duration {
 }
 
 // programSays is what a program prints (its version, say), asked again only when its file has changed or
-// ten minutes have passed. One that says nothing may only have been slow: it's asked at the next two
-// looks as well.
+// ten minutes have passed.
 func programSays(timeout time.Duration, p string, args ...string) string {
+	return saysWhile(fileFace(p), timeout, p, args...)
+}
+
+// saysWhile is what a program prints as long as mark, which its answer goes by, is the same. One that
+// says nothing may only have been slow, on a busy computer: it's asked at the next two looks as well,
+// and what it said before stands meanwhile.
+func saysWhile(mark string, timeout time.Duration, p string, args ...string) string {
 	key := strings.Join(append([]string{p}, args...), "\x00")
-	file := fileFace(p)
 	saidMu.Lock()
 	was, ok := said[key]
 	saidMu.Unlock()
-	if ok && was.file == file && time.Since(was.at) < toolSaysFor && (was.words != "" || was.silent >= 3) {
+	same := ok && was.mark == mark
+	if same && time.Since(was.at) < toolSaysFor && (was.silent == 0 || was.silent >= 3) {
 		return was.words
 	}
-	now := programSaid{file: file, at: time.Now(), words: runOut(timeout, p, args...)}
-	if now.words == "" && ok && was.file == file {
-		now.silent = was.silent
-	}
+	now := programSaid{mark: mark, at: time.Now(), words: runOut(timeout, p, args...)}
 	if now.words == "" {
-		now.silent++
+		now.silent = 1
+		if same {
+			now.silent = min(was.silent, 2) + 1
+			if now.silent < 3 {
+				now.words = was.words
+			}
+		}
 	}
 	saidMu.Lock()
 	said[key] = now
@@ -91,7 +100,7 @@ func programSays(timeout time.Duration, p string, args ...string) string {
 }
 
 type programSaid struct {
-	file, words string
+	mark, words string
 	at          time.Time
 	silent      int // how often in a row it said nothing
 }
@@ -114,6 +123,8 @@ func fileFace(p string) string {
 	return fmt.Sprintf("%s %d %d", real, fi.Size(), fi.ModTime().UnixNano())
 }
 
+const applesPython = "/usr/bin/python3"
+
 // developerTools says whether Apple's developer tools are installed: without them a Mac's own python3
 // only offers to install them, in a window. xcode-select knows, and is asked again when one of the
 // places it goes by has changed.
@@ -122,19 +133,8 @@ func developerTools() bool {
 	for _, p := range []string{"/Library/Developer/CommandLineTools", "/Applications/Xcode.app"} {
 		at += "|" + fileFace(p)
 	}
-	devToolsMu.Lock()
-	defer devToolsMu.Unlock()
-	if at != devToolsAt {
-		devToolsHere, devToolsAt = runOut(3*time.Second, "xcode-select", "-p") != "", at
-	}
-	return devToolsHere
+	return saysWhile(at, 3*time.Second, "xcode-select", "-p") != ""
 }
-
-var (
-	devToolsMu   sync.Mutex
-	devToolsAt   = "not asked yet"
-	devToolsHere bool
-)
 
 // comfySeen is the ComfyUI running on this computer, as it was last asked.
 type comfySeen struct {

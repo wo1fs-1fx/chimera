@@ -405,6 +405,7 @@ type AssetTools struct {
 	run    string
 	cancel context.CancelFunc
 
+	freeShown  int64  // the room on the disk as the page was last told it (freeAsShown)
 	uvOverride string // tests: a stand-in uv
 }
 
@@ -426,12 +427,32 @@ func (t *AssetTools) Views() []AssetToolView {
 	}
 	p := t.app.assetToolPaths()
 	free := freeSpace(p.home)
+	t.mu.Lock()
+	t.freeShown = freeAsShown(t.freeShown, free)
+	free = t.freeShown
+	t.mu.Unlock()
 	specs := toolSpecs()
 	out := make([]AssetToolView, 0, len(specs))
 	for _, s := range specs {
 		out = append(out, t.view(s, p, free))
 	}
 	return out
+}
+
+// freeAsShown is a disk's free room as finely as the page shows it. It changes a little all the time,
+// which is no news: the last figure stands until the room is a whole step away from it.
+func freeAsShown(last, free int64) int64 {
+	step := int64(1e6)
+	switch {
+	case free >= 100e9:
+		step = 1e9
+	case free >= 1e9:
+		step = 1e8
+	}
+	if last > 0 && free > last-step && free < last+step {
+		return last
+	}
+	return (free + step/2) / step * step
 }
 
 // view is one tool as the Models page shows it.
