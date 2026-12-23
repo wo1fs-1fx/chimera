@@ -21,7 +21,7 @@
       "what": "add: each with id (its name in formulas), kind (value, note, table, source, group), title, and what fits: input (a number or \"=fuel + hotel\"), body, columns, rows, url, group, links [{\"to\":\"id\"}]. To change one: its id and what changes."}
   ],
   "actions": [
-    {"name": "read", "what": "a board with its results, or without board the list", "effect": "reads", "may": ["board"], "also": ["list", "boards"],
+    {"name": "read", "what": "a board with its results, or without board the list", "effect": "reads", "may": ["board"], "also": ["list", "boards", "list_boards", "read_board"],
       "send": [{"if": "board", "op": "read_board", "board": "{board}"}, {"if": "!board", "op": "list_boards"}]},
     {"name": "create", "what": "a new, empty board", "effect": "changes", "needs": ["board"], "also": ["create_board", "new"], "ask": "make a new board, {board},", "yes": "Make it",
       "send": {"op": "create_board", "title": "{board}"}, "next": "Fill it with add."},

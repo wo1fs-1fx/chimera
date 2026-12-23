@@ -25,9 +25,9 @@
     {"name": "style", "what": "In plain words: old camcorder.", "also": ["look", "effect"]}
   ],
   "actions": [
-    {"name": "projects", "what": "the projects there are, or with project its timeline", "effect": "reads", "may": ["project"], "also": ["list", "read"],
+    {"name": "projects", "what": "the projects there are, or with project its timeline", "effect": "reads", "may": ["project"], "also": ["list", "read", "list_projects", "read_project"],
       "send": {"op": "batch", "ops": [{"if": "!project", "op": "list_projects"}, {"if": "project", "op": "read_project", "project": "{project}"}]}},
-    {"name": "make", "what": "a new project cut from media", "effect": "changes", "needs": ["project", "media"], "may": ["music", "seconds", "shape", "title", "style"], "also": ["create", "new"],
+    {"name": "make", "what": "a new project cut from media", "effect": "changes", "needs": ["project", "media"], "may": ["music", "seconds", "shape", "title", "style"], "also": ["create", "new", "create_project", "cut_to_beat"],
       "ask": "make a new video project, {project},", "yes": "Make it", "shows": true, "new": "{project}.jpg",
       "run": ["--json", "--progress", "--agent", "{model}", "--picture", "{new}", "apply", "-"],
       "send": {"op": "batch", "ops": [
@@ -37,7 +37,7 @@
         {"if": "style", "op": "style", "clip": "all", "style": "{style}"},
         {"op": "contact_sheet"}]},
       "next": "export makes the video of it."},
-    {"name": "look", "what": "a picture of a project's shots", "effect": "reads", "needs": ["project"], "also": ["preview", "show"], "shows": true, "new": "{project}.jpg",
+    {"name": "look", "what": "a picture of a project's shots", "effect": "reads", "needs": ["project"], "also": ["preview", "show", "contact_sheet"], "shows": true, "new": "{project}.jpg",
       "run": ["--json", "--progress", "--agent", "{model}", "--picture", "{new}", "apply", "-"],
       "send": {"op": "batch", "project": "{project}", "ops": [{"op": "contact_sheet"}]}},
     {"name": "export", "what": "the project as an MP4", "effect": "reads", "needs": ["project"], "also": ["export_video", "render", "save"], "new": "{project}.mp4",

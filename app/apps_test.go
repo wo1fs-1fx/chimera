@@ -50,6 +50,19 @@ func TestChimerasOwnCardsCanBeUsed(t *testing.T) {
 			t.Errorf("%s: a script of Chimera's own runs without a fence", c.ID)
 		}
 	}
+	// Apps speak of what they do by names of their own, in answers a model reads: it may call them by those too.
+	for id, names := range map[string]map[string]string{
+		"chimeravfx":  {"contact_sheet": "look", "export_video": "export", "list_projects": "projects", "read_project": "projects", "create_project": "make"},
+		"chimeranode": {"list_boards": "read", "read_board": "read", "create_board": "create", "render": "picture"},
+		"chimeralink": {"devices": "computers"},
+	} {
+		c := cards[slices.IndexFunc(cards, func(c *appCard) bool { return c.ID == id })]
+		for n, want := range names {
+			if a := c.actionLike(n); a == nil || a.Name != want {
+				t.Errorf("%s: %s is %v, not %s", id, n, a, want)
+			}
+		}
+	}
 	// What each does decides what the person is asked: a change here is one to think about.
 	if want := map[string]string{
 		"chimera3d":   " look:tells edit:makes help:tells",
