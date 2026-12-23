@@ -95,9 +95,10 @@ func (n *Node) client() (*HubClient, error) {
 
 func (n *Node) membershipLoop() {
 	for {
+		start := time.Now()
 		n.heartbeat()
-		n.app.load.turn.give() // time to look how hard this computer works (load.go)
-		if !n.waitBeat() {     // pace.go
+		n.app.load.turn.give()  // time to look how hard this computer works (load.go)
+		if !n.waitBeat(start) { // pace.go
 			return
 		}
 	}

@@ -116,8 +116,89 @@ func TestHowOftenALoadIsRead(t *testing.T) {
 	}
 }
 
-// Between readings, a busy processor is noticed: enough of it on any computer, and on one whose card has
-// to be asked by a program, clearly more than before.
+// Between readings, something that begins is noticed: enough of the processor or the GPU in use on any
+// computer, and on one whose card has to be asked by a program, clearly more of the processor than before.
+// It's read at once then, and the hub hears of it.
+func TestAGlanceSeesSomethingBegin(t *testing.T) {
+	var m loadMeter
+	m.add(Load{GPU: 5, CPU: 10, Others: 5})
+	for _, c := range []struct {
+		name          string
+		cpu, gpu      int
+		known, begins bool
+	}{
+		{"nothing", 12, 5, true, false},
+		{"a busy processor", loadNear, 5, true, true},
+		{"a busy GPU", 12, loadNear, true, true},
+		{"a Mac with a little more to do", 10 + loadBegins, 5, true, false},
+		{"a card that isn't asked, and as little more to do", 10 + loadBegins - 1, -1, false, false},
+		{"a card that isn't asked, and clearly more to do", 10 + loadBegins, -1, false, true},
+		{"nothing that can be said", -1, -1, true, false},
+	} {
+		if got := m.begins(c.cpu, c.gpu, c.known); got != c.begins {
+			t.Errorf("%s: something begins: %v", c.name, got)
+		}
+	}
+
+	p := filepath.Join(t.TempDir(), "sys.json")
+	say := func(words string) {
+		if err := os.WriteFile(p, []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CHIMERA_SYSINFO", p)
+	m = loadMeter{}
+	say(`{"load":{"gpu":20,"cpu":3,"mem":60,"others":20}}`)
+	m.lookNow(SysInfo{}, true, false, time.Now())
+	say(`{"load":{"gpu":97,"cpu":30,"mem":60,"others":95}}`)
+	if m.lookNow(SysInfo{}, false, false, time.Now().Add(loadGlance/2)) {
+		t.Error("it looked again before a glance was due")
+	}
+	if !m.lookNow(SysInfo{}, false, false, time.Now().Add(loadGlance)) || m.Now().Others < loadMinds {
+		t.Errorf("a game was started, and the hub doesn't hear of it: %+v", *m.Now())
+	}
+}
+
+// An NVIDIA driver that never says who uses the card (Windows' own, and some laptops') is asked three
+// times, then every ten minutes; and a card that does nothing isn't asked at all.
+func TestADriverThatNeverSaysIsAskedSeldom(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	count, words := filepath.Join(dir, "count"), filepath.Join(dir, "words")
+	smi := filepath.Join(dir, "nvidia-smi")
+	standInProgram(t, smi, count, "cat '"+words+"'")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	say := func(s string) {
+		if err := os.WriteFile(words, []byte("# gpu  pid  type  sm  mem  enc  dec  command\n"+s+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say("Not supported on the device(s)")
+	runOut(time.Minute, smi) // a new program's first start can take a busy Mac a while
+	asked := func() int { return probesIn(count) - 1 }
+	var m loadMeter
+	now := time.Now()
+	for i := range 10 {
+		if got := m.nvidiaOthers(60, now.Add(time.Duration(i)*loadEvery)); got != -1 {
+			t.Fatalf("others use %d of it", got)
+		}
+	}
+	if asked() != 3 {
+		t.Errorf("asked %d times in 40 seconds", asked())
+	}
+	now = now.Add(11 * time.Minute)
+	if got := m.nvidiaOthers(0, now); got != 0 || asked() != 3 {
+		t.Errorf("a card that does nothing: others use %d, asked %d times", got, asked())
+	}
+	say("    0  4242424   G   70   20    -    -   game")
+	if got := m.nvidiaOthers(75, now); got != 70 || asked() != 4 {
+		t.Errorf("it says now: others use %d, asked %d times", got, asked())
+	}
+}
+
+// What the hub chooses by is told at once when it crosses the line, and read often when it's near it.
 func TestTheHubHearsOfAFigureCrossingTheLine(t *testing.T) {
 	quiet, near, game := &Load{GPU: 20, CPU: 5, Others: 20}, &Load{GPU: 49, CPU: 5, Others: 49}, &Load{GPU: 70, CPU: 30, Others: 66}
 	if quiet.sides() != near.sides() || quiet.sides() == game.sides() || (*Load)(nil).sides() == quiet.sides() {

@@ -261,19 +261,24 @@ func (m *loadMeter) glance(now time.Time) bool {
 	}
 	was := m.glanced
 	m.glanced = readCPU()
-	busy := m.glanced.since(was)
-	if busy >= loadNear {
-		return true
-	}
+	cpu := m.glanced.since(was)
 	if runtime.GOOS == "darwin" {
-		return macGPUBusy() >= loadNear
+		return m.begins(cpu, macGPUBusy(), true)
 	}
-	if g, _, ok := amdLinuxLoad("/sys/class/drm"); ok {
-		return g >= loadNear
+	gpu, _, ok := amdLinuxLoad("/sys/class/drm")
+	return m.begins(cpu, gpu, ok)
+}
+
+// begins says whether what a glance saw may be something that begins: enough of the processor or the GPU
+// in use, and where the GPU says nothing by itself (known is false), clearly more of the processor than
+// at the last reading.
+func (m *loadMeter) begins(cpu, gpu int, known bool) bool {
+	if max(cpu, gpu) >= loadNear {
+		return true
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return busy >= max(m.last[len(m.last)-1].CPU, 0)+loadBegins // there's one, or it would be read closely
+	return !known && (len(m.last) == 0 || cpu >= max(m.last[len(m.last)-1].CPU, 0)+loadBegins)
 }
 
 // read takes one reading. It says false when there's nothing to tell yet: what a program or a
