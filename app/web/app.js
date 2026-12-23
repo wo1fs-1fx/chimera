@@ -582,11 +582,11 @@ function renderMine() {
   setHTML(box, engRows + html);
 }
 
-async function setShared(model, on) {
+async function setShared(model, on, box) {
   const cur = (S.settings.unshared || []).filter((m) => normModel(m) !== normModel(model));
   if (!on) cur.push(model);
   try { await api("POST", "/api/settings", { unshared: cur }); }
-  catch (e) { toast(e.message, true); }
+  catch (e) { toast(e.message, true); if (box) box.checked = !on; }
 }
 
 // ---------- downloads ----------
@@ -7759,7 +7759,7 @@ async function setContext(id, tokens) {
     toast(v.running_context && v.running_context !== v.context
       ? `Window set to ${ctxWordK(v.context)}. ${v.name} restarts with it on your next message.`
       : `Window set to ${ctxWordK(v.context)}.`);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { toast(err.message, true); if (S) renderContext(engineFor($("#sel-model").value)); } // (the slider goes back to what's saved)
 }
 
 function renderEngines() {
@@ -9852,7 +9852,7 @@ document.addEventListener("change", async (e) => {
     catch (err) { toast(err.message, true); }
     return;
   }
-  if (el.dataset.share !== undefined) { setShared(el.dataset.share, el.checked); return; }
+  if (el.dataset.share !== undefined) { setShared(el.dataset.share, el.checked, el); return; }
   if (el.dataset.engineLend !== undefined) { setEngineShared(el, el.dataset.engineLend, { lend: el.checked }); return; }
   if (el.dataset.engineByname !== undefined) { setEngineShared(el, el.dataset.engineByname, { by_name_only: el.checked }); return; }
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
@@ -9990,7 +9990,7 @@ $("#rail").addEventListener("click", (e) => {
 $("#rail").addEventListener("keydown", (e) => { if (e.target.id === "rail-mem-new" && e.key === "Enter") { e.preventDefault(); memAction("add", null, e.target); } });
 $("#rail").addEventListener("change", async (e) => {
   if (e.target.id === "rail-mem-on") { // your memory for new chats, as in Settings
-    try { mem = await api("POST", "/api/memory", { off: !e.target.checked }); } catch (err) { toast(err.message, true); }
+    try { mem = await api("POST", "/api/memory", { off: !e.target.checked }); } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
     renderMemorySettings(); railSoon();
     return;
   }
@@ -10335,7 +10335,7 @@ $("#settings-memory").addEventListener("keydown", (e) => { if (e.target.id === "
 $("#settings-memory").addEventListener("change", async (e) => {
   const body = e.target.id === "mem-on" ? { off: !e.target.checked } : e.target.id === "mem-folder" ? { folder_files_off: !e.target.checked } : null;
   if (!body) return;
-  try { mem = await api("POST", "/api/memory", body); } catch (err) { toast(err.message, true); }
+  try { mem = await api("POST", "/api/memory", body); } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
   renderMemorySettings();
 });
 $("#btn-quit").addEventListener("click", async () => {
