@@ -49,6 +49,7 @@ same("a\n```js\n1\n```\n- b\n  ```py\n  2\n  ```\n\n~~~\n3\n~~~", "<p>a</p>[js #
 same("- cut off\n    ```sh\n    ls\n- next", "<ul><li>cut off [sh #-1: ls…]</li><li>next</li></ul>");
 same("- cut off\n    ```sh\n    ls\n    more", "<ul><li>cut off [sh #-1: ls\nmore…]</li></ul>", { live: true });
 same("- ```js\n  let a", "<ul><li class=\"code-first\">[js #-1: let a…]</li></ul>", { live: true });
+same("- ``` opens a block\n- ``` closes it\n\n```\ncode\n```", "<ul><li>``` opens a block</li><li>``` closes it</li></ul>[ #0: code]"); // words about them are words
 { // it has neither a preview nor a request to Chimera in it: those are read from the reply's own blocks
   const page = "<!doctype html><html><body>hi</body></html>", ask = '[{"name":"knight","look":"tall"}]';
   check(codeBlock(page, "html", 0, true, {}).includes("data-preview") && !codeBlock(page, "html", -1, true, { among: true }).includes("data-preview"), "a page among the words is code");

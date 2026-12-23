@@ -2524,7 +2524,7 @@ function mdPicture(altEsc, link) {
 }
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-const LIST_MARK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
+const LIST_MARK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?=(?:`{3,}(?!.*`)|~{3,})\s*[\w+#.-]*\s*$)/; // a list's marker with a block of code beginning beside it: "- ```js", not "- ``` opens a block"
 const FENCE_RE = /^(\s*)(`{3,}(?!.*`)|~{3,})\s*([\w+#.-]*)/;
 // A code block among a message's words, where messageParts takes none: deeper in a list, beside a list's marker, or
 // in a quote. It's drawn like the reply's own, to copy and download; Edit and previews are for those. at is its first
@@ -2542,7 +2542,7 @@ function mdFence(lines, i, at = lines[i]) {
 function begunInList(words) {
   for (const l of words.split("\n").reverse()) {
     if (/^\s*(`{3,}|~{3,})\s*$/.test(l)) return false;
-    if (LIST_MARK.test(l) && FENCE_RE.test(l.replace(LIST_MARK, ""))) return true;
+    if (LIST_MARK.test(l)) return true;
   }
   return false;
 }
