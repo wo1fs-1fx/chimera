@@ -8,6 +8,13 @@ import (
 
 // Which requests reach Dust's Head (its words in heads/dust-3d/plugin.json, dustPlace in asset_tools_dust.go).
 
+// switchDustOn has the row, its Head and its place among the Heads there for one test, whatever dustTried says.
+func switchDustOn(t *testing.T) {
+	was := dustOn
+	dustOn = true
+	t.Cleanup(func() { dustOn = was })
+}
+
 // Requests that name it, in the ways people do.
 var dustNamedRequests = []string{"use dust to make a low-poly wooden chair", "use dust to make a red toy tractor", "dust: a lighthouse on a rock",
 	"ask dust for a small cabin", "with dust, a garden gate", "make a chair with sand3d", "a sand3d program for a shelf bracket", "have dust make a water tower",

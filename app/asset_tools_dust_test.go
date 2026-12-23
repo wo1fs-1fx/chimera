@@ -61,12 +61,6 @@ func newDustRig(t *testing.T) *installRig {
 	return r
 }
 
-func switchDustOn(t *testing.T) {
-	was := dustOn
-	dustOn = true
-	t.Cleanup(func() { dustOn = was })
-}
-
 func (r *installRig) serveSand3D(t *testing.T, init string) {
 	b := tarGz(t, "sand3d-"+sand3dCommit, map[string]string{"src/sand3d/__init__.py": init, "LICENSE": "Apache License 2.0\n", "docs/api.md": "# Sand3D\n"}, nil)
 	r.host.mu.Lock()

@@ -222,13 +222,14 @@ func TestRealBlenderBuildsWhatDustWrites(t *testing.T) {
 			t.Errorf("it doesn't say %q: %+v", want, res.Error)
 		}
 	}
-	// One that calls its own function, saves its own files and returns nothing: the whole of what it built comes back.
-	b.program("import os\nimport sand3d as s3d\n\ndef pair():\n    s3d.box(\"left\", 100, 100, 50)\n    s3d.at(s3d.box(\"right\", 100, 100, 50), x=100)\n\npair()\nopen(os.path.join(os.environ[\"CHIMERA_OUT\"], \"extra.txt\"), \"w\").write(\"x\")\n")
-	res = a.runPlugin(context.Background(), "s", dustHead, dustAsk("a pair of boxes"), nil)
-	if !res.OK || len(res.Files) != 3 {
+	// One that calls its own function, saves its own files and returns nothing: the whole of what it built comes back. Its two
+	// boxes are a millimetre apart, which is near enough to count as one piece.
+	b.program("import os\nimport sand3d as s3d\n\ndef pair():\n    s3d.box(\"left\", 100, 100, 50)\n    s3d.at(s3d.box(\"right\", 100, 100, 50), x=101)\n\npair()\nopen(os.path.join(os.environ[\"CHIMERA_OUT\"], \"extra.txt\"), \"w\").write(\"x\")\n")
+	res = a.runPlugin(context.Background(), "s", dustHead, dustAsk("a double box"), nil)
+	if !res.OK || len(res.Files) != 3 || strings.Contains(res.Summary, "pieces") {
 		t.Fatalf("%+v", res)
 	}
-	if names, size, _ := glbFacts(t, res.Files[0].Data); !strings.Contains(strings.Join(names, " "), "left") || !strings.Contains(strings.Join(names, " "), "right") || math.Abs(size[0]-0.2) > 0.001 {
+	if names, size, _ := glbFacts(t, res.Files[0].Data); !strings.Contains(strings.Join(names, " "), "left") || !strings.Contains(strings.Join(names, " "), "right") || math.Abs(size[0]-0.201) > 0.0005 {
 		t.Errorf("both boxes: %v %v", names, size)
 	}
 }
@@ -236,14 +237,12 @@ func TestRealBlenderBuildsWhatDustWrites(t *testing.T) {
 // Pictures as people have them reach Dust as its card fits them: upright, on white, small, in their own colours.
 func TestRealBlenderFitsPicturesForDust(t *testing.T) {
 	a, b := realDust(t)
-	red, blue := color.NRGBA{200, 30, 30, 255}, color.NRGBA{30, 40, 190, 255}
-	halves := func(w, h int) image.Image { // the left half red, the right half blue
+	red, blue, green, yellow := color.NRGBA{200, 30, 30, 255}, color.NRGBA{30, 40, 190, 255}, color.NRGBA{30, 150, 40, 255}, color.NRGBA{220, 200, 40, 255}
+	quarters := func(w, h int) image.Image { // red and blue above, green and yellow below
 		im := image.NewNRGBA(image.Rect(0, 0, w, h))
 		for y := range h {
 			for x := range w {
-				if im.SetNRGBA(x, y, red); x >= w/2 {
-					im.SetNRGBA(x, y, blue)
-				}
+				im.SetNRGBA(x, y, [2][2]color.NRGBA{{red, blue}, {green, yellow}}[y*2/h][x*2/w])
 			}
 		}
 		return im
@@ -277,8 +276,8 @@ func TestRealBlenderFitsPicturesForDust(t *testing.T) {
 		w, h int
 		at   map[[2]int]color.NRGBA
 	}{
-		{"photo.jpg", jpg(halves(1200, 800), 1), 608, 416, map[[2]int]color.NRGBA{{40, 200}: red, {560, 200}: blue}},
-		{"turned.jpg", jpg(halves(1200, 800), 6), 416, 608, map[[2]int]color.NRGBA{{200, 40}: red, {200, 560}: blue}}, // its left is up
+		{"photo.jpg", jpg(quarters(1200, 800), 1), 608, 416, map[[2]int]color.NRGBA{{40, 40}: red, {560, 40}: blue, {40, 370}: green, {560, 370}: yellow}},
+		{"turned.jpg", jpg(quarters(1200, 800), 6), 416, 608, map[[2]int]color.NRGBA{{40, 40}: green, {370, 40}: red, {40, 560}: yellow, {370, 560}: blue}}, // its left is up
 		{"cut out.png", clear.Bytes(), 96, 64, map[[2]int]color.NRGBA{{4, 4}: white, {48, 32}: red, {90, 60}: white}},
 	} {
 		b.program("mug")
