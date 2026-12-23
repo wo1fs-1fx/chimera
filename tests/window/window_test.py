@@ -246,6 +246,11 @@ def the_page(start, base, url, work, bundle, old):
     a.js("const l = document.createElement('a'); l.href = '/icon-192.png'; l.target = '_blank'; document.body.append(l); l.click(); l.remove()")
     two = wait('a second window', lambda: (lambda w: w if len(w.get('windows', [])) == 2 else None)(a.ask('windows')))
     check("Chimera's own open in a window beside it", two is not None, a.ask('windows'))
+    got = a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.allow = PAGE_MAY;
+        f.src = (await api('POST', '/api/preview', { html: '<!doctype html><title>A game</title><script>parent.postMessage(document.fullscreenEnabled, "*")<\\/script>' })).url;
+        const said = new Promise(r => addEventListener('message', (e) => { if (e.source === f.contentWindow) r(e.data); }));
+        document.body.append(f); const v = await Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 5000))]); f.remove(); return v""")
+    check("a game's own full-screen button works", got is True, got)
     a.outside.clear()
     got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
         try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }

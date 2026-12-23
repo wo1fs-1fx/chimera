@@ -2691,6 +2691,10 @@ function pagesHTML(m, held = false) {
 <div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;
   }).join("");
 }
+// What a page shown in Chimera may use besides scripts. (The stars: such a page has no address of its own, and
+// Safari and Chimera's window on a Mac give a feature named without one only to the frame's address, so a game's
+// own full-screen button did nothing there.)
+const PAGE_MAY = "clipboard-write *; web-share *; fullscreen *";
 // A page from the chat's folder: the server reads it, and what it loads, from there each
 // time it's asked for, so Reload shows the newest version.
 async function showPageFile(block, box) {
@@ -2702,7 +2706,7 @@ async function showPageFile(block, box) {
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
     <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a></div>
-    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}" title="${esc(block.dataset.pagePath)}"></iframe>`;
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="${esc(block.dataset.pagePath)}"></iframe>`;
 }
 
 // Shows a finished page from a chat in a sandboxed frame. The page and the
@@ -2729,7 +2733,7 @@ async function showPreview(block) {
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
     <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a>
     ${chat.current ? `<button type="button" class="btn small quiet" data-code-act="save">Save to folder</button>` : ""}</div>
-    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
 }
 function showCode(block) {
   block.classList.remove("previewing");
@@ -8759,7 +8763,7 @@ async function drawSkillMain() {
     try {
       const r = await api("POST", "/api/preview", { html: text || "", skill: d.name });
       if (skillDlg !== d || !d.play || d.cur !== f.path) return;
-      setHTML($(".sk-play", main), `<iframe title="${esc(f.path)}" sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}"></iframe>`);
+      setHTML($(".sk-play", main), `<iframe title="${esc(f.path)}" sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}"></iframe>`);
       const fr = $(".sk-play iframe", main);
       fr.addEventListener("load", () => { try { fr.focus(); } catch { /* sandboxed */ } });
     } catch (e) { setHTML($(".sk-play", main), `<p class="blank">${esc(e.message)}</p>`); }
