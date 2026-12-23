@@ -191,6 +191,47 @@ func TestWhatsSaidOfAProgramThatFilledTheMemory(t *testing.T) {
 	}
 }
 
+// Blender may take far more for a picture of a scene than it took to build it: what a render cuts up finer.
+func TestABlenderThatFillsTheMemoryIsEnded(t *testing.T) {
+	if runtime.GOOS != "darwin" || !checkSandboxOK() {
+		t.Skip("needs macOS's sandbox")
+	}
+	m := newMadeUpMemory(t)
+	ctx, dir := context.Background(), t.TempDir()
+	slow := filepath.Join(dir, "blender")
+	for p, words := range map[string]string{slow: "#!/usr/bin/perl\nsleep 60;\n", filepath.Join(dir, lookBlend): "a scene"} {
+		if err := os.WriteFile(p, []byte(words), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := checkApp(t, Config{})
+	a.tools.ext["blender"] = ToolInfo{ID: "blender", Have: true, Path: slow, Version: "Blender 5.2.2"}
+	for name, do := range map[string]func() error{
+		"a turntable": func() error {
+			_, err := turnRun(ctx, slow, "", dir, nil, map[string]any{}, time.Minute, func(string, string) {})
+			return err
+		},
+		"a game's model": func() error {
+			_, _, err := finishProp(ctx, slow, nil, nil, finishJob{}, func(string) {})
+			return err
+		},
+		"a visual memory's pictures": func() error { _, err := vmcBlenderRun(ctx, slow, resolved(t.TempDir()), nil, time.Minute); return err },
+		"a long task's scene":        func() error { return a.hydraVMCScene(ctx, "import bpy\n", filepath.Join(dir, "scene.blend")) },
+		"a look": func() error {
+			if renderLook(ctx, slow, dir) != nil {
+				t.Error("a look came back with a picture")
+			}
+			return errTooBig
+		},
+	} {
+		began := time.Now()
+		var err error
+		if m.fillsUp(func() { err = do() }); err != errTooBig || time.Since(began) > 15*time.Second {
+			t.Errorf("%s: %v after %v", name, err, time.Since(began))
+		}
+	}
+}
+
 // A Head that works through ComfyUI does little itself: it's ComfyUI that takes the memory, and that's ended.
 func TestAComfyUIThatFillsTheMemoryIsEnded(t *testing.T) {
 	r := comfyApp(t, nil)

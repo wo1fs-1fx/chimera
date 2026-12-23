@@ -611,7 +611,7 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	start := time.Now()
-	err, tooBig := runWatched(cmd)
+	err = runWatched(cmd)
 	killGroup(cmd) // anything it left behind
 	out := both.String()
 
@@ -627,7 +627,7 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	}
 	res := runResult{Seconds: round1(time.Since(start).Seconds()), Output: hidePaths(out, dir), Stderr: hidePaths(errOut.String(), dir)}
 	switch {
-	case tooBig:
+	case err == errTooBig:
 		res.Summary = "Stopped: it took more memory than this computer has."
 		res.ExitCode = -1
 		res.TooBig = true
@@ -682,16 +682,6 @@ func watchedCommand(ctx context.Context, argv []string, dir string, alive, keep 
 	return cmd
 }
 
-// runWatched runs cmd to its end. tooBig: it was stopped for the memory it took (runaway.go).
-func runWatched(cmd *exec.Cmd) (err error, tooBig bool) {
-	if err := cmd.Start(); err != nil {
-		return err, false
-	}
-	mem := watchMemory(cmd)
-	err = cmd.Wait()
-	return err, mem.stop()
-}
-
 // renderLook renders the scene a checked script saved in dir, in the same sandbox.
 // Anything that goes wrong just means there's no picture to look at. It loads a
 // file the script made, so that file's own code stays off.
@@ -718,7 +708,7 @@ func renderLook(ctx context.Context, blender, dir string) []byte {
 	cctx, cancel := context.WithTimeout(ctx, lookRenderTime)
 	defer cancel()
 	cmd := watchedCommand(cctx, append([]string{"/bin/sh", "-c", watchdog, "chimera-check"}, argv...), dir, alive, keep)
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	if err != nil {
 		return nil

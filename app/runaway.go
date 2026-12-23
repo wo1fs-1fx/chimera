@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os/exec"
 	"slices"
@@ -68,6 +69,21 @@ func (h *hog) stop() bool {
 	defer hogs.Unlock()
 	hogs.list = slices.DeleteFunc(hogs.list, func(x *hog) bool { return x == h })
 	return h.ended.Load()
+}
+
+var errTooBig = errors.New("it took more memory than this computer has, so it was stopped")
+
+// runWatched runs cmd, in a process group of its own, to its end: errTooBig when it was ended for its memory.
+func runWatched(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	mem := watchMemory(cmd)
+	err := cmd.Wait()
+	if mem.stop() {
+		return errTooBig
+	}
+	return err
 }
 
 func lookForHogs() {

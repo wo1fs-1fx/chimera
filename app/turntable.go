@@ -414,7 +414,7 @@ func turnRun(ctx context.Context, blender, cache, folder string, files []string,
 		}
 	}})
 	cmd.Stderr = tail
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	mu.Lock()
 	reason := why
@@ -424,6 +424,8 @@ func turnRun(ctx context.Context, blender, cache, folder string, files []string,
 		return "", ctx.Err()
 	case cctx.Err() == context.DeadlineExceeded:
 		return "", fmt.Errorf("it wasn't done after %s", timeout)
+	case err == errTooBig: // on the processor it would again
+		return "", err
 	case reason != "":
 		return "", errors.New(reason)
 	case err != nil:
