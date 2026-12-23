@@ -347,7 +347,7 @@ var (
 func (d desk) runsWhenOpened(full string, st os.FileInfo) string {
 	base := filepath.Base(full)
 	if st.IsDir() {
-		if strings.HasSuffix(strings.ToLower(base), ".app") {
+		if strings.HasSuffix(strings.ToLower(base), ".app") || d.os == "darwin" && isDir(filepath.Join(full, "Contents", "MacOS")) { // whatever it's called
 			return "is an app that isn't among the installed ones"
 		}
 		if runEnds.MatchString(base) {

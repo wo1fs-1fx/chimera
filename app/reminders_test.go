@@ -62,6 +62,10 @@ func TestARemindersLife(t *testing.T) {
 	if len(list) != 2 || list[0].Text != "Call Alex" || list[1].Session != b.ts.permits.chat {
 		t.Fatalf("kept: %+v", list)
 	}
+	file := filepath.Join(b.a.dataDir, "reminders.json")
+	if on, _ := os.ReadFile(file); !strings.Contains(string(on), "Call Alex") || !strings.Contains(string(on), "Take out the bins") {
+		t.Fatalf("on the disk: %s", on)
+	}
 	if v := b.a.buildState().Reminders; len(v) != 2 || v[0].Text != "Call Alex" || v[0].Session != b.ts.permits.chat || !strings.Contains(v[0].When, " at ") {
 		t.Fatalf("the page gets %+v", v)
 	}
@@ -82,6 +86,13 @@ func TestARemindersLife(t *testing.T) {
 	b.a.handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/reminders/"+list[0].ID+"/cancel", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("cancelled twice: %d", rec.Code)
+	}
+
+	// A file that can't be read is set aside, not written over.
+	bad2 := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	os.WriteFile(filepath.Join(bad2.dataDir, "reminders.json"), []byte("[{"), 0o600)
+	if n := len(bad2.reminderList().all()); n != 0 || !fileOrDir(filepath.Join(bad2.dataDir, "reminders.json.broken")) {
+		t.Errorf("a file that can't be read: %d reminders", n)
 	}
 
 	// Another copy of Chimera on the same folder, later: it shows what was missed with its time, and what's due then.

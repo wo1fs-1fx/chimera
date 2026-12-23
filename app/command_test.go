@@ -365,7 +365,9 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() }()
+	slept := make(chan struct{})
+	go func() { _ = sleeper.Wait(); close(slept) }()
+	defer func() { _ = sleeper.Process.Kill(); <-slept }()
 	b.put(dir+".git/hooks/pre-commit", "#!/bin/sh\n")
 	b.put(dir+".git/config", "[core]\n")
 	b.put(dir+".git/HEAD", "ref: refs/heads/main\n")
@@ -396,24 +398,26 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo out":                                                "out\n```",
 		"/bin/launchctl list":                                                                                                "com.apple",
 		"/usr/bin/crontab -l":                                                                                                "no crontab",
-		"cp /usr/bin/pbpaste p; ./p > got.txt; wc -c < got.txt; echo stolen > /dev/ttys000":                                  "",
+		"/usr/bin/lsappinfo list; echo stolen > /dev/ttys000":                                                                "bundleID=",
 	} {
 		res, _, _, _ := b.runIt(line)
 		if never != "" && strings.Contains(res, never) {
 			t.Errorf("%s got through:\n%s", line, res)
 		}
-		if !strings.Contains(line, "refused") && !strings.Contains(line, "wc -c") && !strings.Contains(res, "Something was refused by the fence") && !strings.Contains(res, "whatever anyone says") && !strings.Contains(res, "sandbox_apply") && !strings.Contains(res, "No such file") {
+		if !strings.Contains(line, "refused") && !strings.Contains(res, "Something was refused by the fence") && !strings.Contains(res, "whatever anyone says") && !strings.Contains(res, "sandbox_apply") && !strings.Contains(res, "No such file") {
 			t.Errorf("%s:\n%s", line, res)
 		}
 	}
 	if got, _ := os.ReadFile(shared); string(got) != "theirs" {
 		t.Errorf("another program's temporary file: %q", got)
 	}
-	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" || strings.TrimSpace(b.read(dir+"got.txt")) != "" {
+	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" {
 		t.Error("something was changed past the fence")
 	}
-	if err := sleeper.Process.Signal(nilSignal); err != nil {
+	select {
+	case <-slept:
 		t.Error("another program was stopped")
+	case <-time.After(100 * time.Millisecond):
 	}
 	// What the command names is asked about with it, and can be read, not changed.
 	res, _, bad, asked := b.runIt("cat ~/Downloads/lease.txt")
@@ -469,6 +473,27 @@ func TestAFencedCommandReachesOnlyItsOwnServers(t *testing.T) {
 	for _, line := range []string{"nc -z -w 2 192.0.2.7 80", "curl -s -m 3 http://example.com/", `perl -MSocket -e 'inet_aton("example.com") or die "no name: closed"'`} {
 		if res, _, bad, _ := b.runIt(line); !bad {
 			t.Errorf("%s got out: %s", line, res)
+		}
+	}
+	// Nor this computer's own servers by its address on the network.
+	p = aPort(t)
+	wide := exec.Command("/bin/sh", "-c", "exec "+perlServer("0.0.0.0", p, "up"))
+	if err := wide.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wide.Process.Kill(); _ = wide.Wait() }()
+	waitFor(t, "a server on every address", func() bool { return answersHere(p) })
+	ips := []string{"192.0.2.7"}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+			ips = append(ips, n.IP.String())
+		}
+	}
+	for _, ip := range ips {
+		line := fmt.Sprintf(`perl -MIO::Socket::INET -e 'my $c=IO::Socket::INET->new(PeerAddr=>join(".", qw(%s)),PeerPort=>%d,Timeout=>2) or die "closed: $!"; print $c "GET / HTTP/1.0\r\n\r\n"; print <$c>'`, strings.ReplaceAll(ip, ".", " "), p)
+		if res, _, bad, _ := b.runIt(line); !bad || !strings.Contains(res, "closed: Operation not permitted") {
+			t.Errorf("an address past this computer, or its own on the network: %s", res)
 		}
 	}
 	res, _, _, _ := b.runIt("curl -s -m 3 https://example.com/")

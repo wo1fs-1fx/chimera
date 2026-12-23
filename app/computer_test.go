@@ -218,7 +218,8 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 	}
 	b.put(in("runs"), "echo hi\n")
 	os.Chmod(filepath.Join(b.folder, "runs"), 0o755)
-	os.MkdirAll(filepath.Join(b.folder, "Tidy.app", "Contents", "MacOS"), 0o755)
+	os.MkdirAll(filepath.Join(b.folder, "Tidy.app"), 0o755)
+	os.MkdirAll(filepath.Join(b.folder, "Pictures", "Contents", "MacOS"), 0o755)
 	os.Symlink(filepath.Join(b.folder, "go.command"), filepath.Join(b.folder, "report.pdf"))
 	b.put(in("song.mp3"), "ID3 a song")
 	noteSavedProgram(b.a.dataDir, filepath.Join(b.folder, "song.mp3")) // one download_file saved as a program
@@ -228,12 +229,13 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 		t.Fatal("the notes weren't opened")
 	}
 	calls()
-	names := []string{"runs", "Tidy.app", "report.pdf", "song.mp3"}
+	names := []string{"runs", "Tidy.app", "./Pictures", "report.pdf", "song.mp3"}
 	for n := range runs {
 		names = append(names, n)
 	}
 	for _, n := range names {
-		if res, _, bad, asked := b.comp("open", n); !bad || len(asked) != 0 || !strings.Contains(res, "Not opened: ") || !strings.Contains(res, "opening it would run it") {
+		res, _, bad, asked := b.comp("open", n)
+		if !bad || len(asked) != 0 || !strings.Contains(res, "Not opened: ") || !strings.Contains(res, "opening it would run it") {
 			t.Errorf("%s: asked %+v, %s", n, asked, res)
 		}
 	}
