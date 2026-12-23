@@ -272,7 +272,9 @@ func TestReadFileReadsAPDF(t *testing.T) {
 	}
 	a1, _ := os.ReadFile(filepath.Join(dir, "in.pdf"))
 	a2, _ := os.ReadFile(filepath.Join(folder, "spec.pdf"))
-	if filepath.Base(cmd.Path) != "sandbox-exec" || !slices.Contains(cmd.Args, filepath.Join(dir, "in.pdf")) || len(a1) == 0 || string(a1) != string(a2) {
+	s1, _ := os.Stat(filepath.Join(dir, "in.pdf"))
+	s2, _ := os.Stat(filepath.Join(folder, "spec.pdf"))
+	if filepath.Base(cmd.Path) != "sandbox-exec" || !slices.Contains(cmd.Args, filepath.Join(dir, "in.pdf")) || len(a1) == 0 || string(a1) != string(a2) || os.SameFile(s1, s2) {
 		t.Errorf("the reader's command: %v", cmd.Args)
 	}
 	done()

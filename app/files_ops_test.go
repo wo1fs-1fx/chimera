@@ -75,6 +75,7 @@ func TestWhatIsSavedDuringAMoveIsntLost(t *testing.T) {
 		},
 		"a file put in":     func(s string) { os.WriteFile(filepath.Join(s, "a2.db"), []byte("new"), 0o600) },
 		"a file taken away": func(s string) { os.Remove(filepath.Join(s, "a.db")) },
+		"a file renamed":    func(s string) { os.Rename(filepath.Join(s, "a.db"), filepath.Join(s, "z.db")) },
 	} {
 		dir := stuffToMove(t)
 		var now map[string]string

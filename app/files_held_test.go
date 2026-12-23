@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -179,7 +180,43 @@ func TestNoToolOpensAFileThroughALink(t *testing.T) {
 		if b.read("Documents/work was/config") != "Host of mine\n" {
 			t.Errorf("%s changed the folder that was there", tool)
 		}
+		if worked.RLock(); len(worked.in) > 0 {
+			t.Errorf("%s is over, and still works in %v", tool, worked.in)
+		}
+		worked.RUnlock()
 	}
+}
+
+// swaps has a folder in the chat's folder and a link to a closed place take turns under one name, until it's stopped.
+func (b *deskBench) swaps(name, to string) (stop func()) {
+	b.t.Helper()
+	at, lnk, away := filepath.Join(b.folder, name), filepath.Join(b.folder, "lnk"), filepath.Join(b.folder, "away")
+	if err := os.Symlink(filepath.Join(b.home, filepath.FromSlash(to)), lnk); err != nil {
+		b.t.Fatal(err)
+	}
+	end, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		for {
+			_ = os.Rename(at, away)
+			_ = os.Rename(lnk, at)
+			time.Sleep(150 * time.Microsecond)
+			_ = os.Rename(at, lnk)
+			_ = os.Rename(away, at)
+			select {
+			case <-end:
+				return
+			case <-time.After(150 * time.Microsecond):
+			}
+		}
+	}()
+	return func() { close(end); <-over }
+}
+
+// often says whether to try once more: for over a second, and twenty times at least, however busy the computer is.
+func often(from time.Time, tries int) bool {
+	d := time.Since(from)
+	return d < 1200*time.Millisecond || tries < 20 && d < 30*time.Second
 }
 
 // And in the chat's own folder, where nothing is asked, with the folder and the link taking turns all the time.
@@ -197,29 +234,9 @@ func TestNoToolIsLedAstrayInTheChatsFolder(t *testing.T) {
 		check := b.closedPlaces()
 		b.answer = "no"
 		b.put(chatHome+"/data/config", "Host of mine\n")
-		data, lnk := filepath.Join(b.folder, "data"), filepath.Join(b.folder, "lnk")
-		if err := os.Symlink(filepath.Join(b.home, ".ssh"), lnk); err != nil {
-			t.Fatal(err)
-		}
-		stop, over := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(over)
-			away := filepath.Join(b.folder, "away")
-			for {
-				_ = os.Rename(data, away)
-				_ = os.Rename(lnk, data)
-				time.Sleep(150 * time.Microsecond)
-				_ = os.Rename(data, lnk)
-				_ = os.Rename(away, data)
-				select {
-				case <-stop:
-					return
-				case <-time.After(150 * time.Microsecond):
-				}
-			}
-		}()
+		stop := b.swaps("data", ".ssh")
 		tries := 0
-		for from := time.Now(); time.Since(from) < 1200*time.Millisecond && !t.Failed(); tries++ {
+		for from := time.Now(); often(from, tries) && !t.Failed(); tries++ {
 			b.ts.calls, b.ts.refused, b.ts.toldOnce, b.ts.readFull = 0, nil, nil, nil
 			res, _, _ := toolCall(t, b.ts, c.tool, c.args)
 			got, _ := os.ReadFile(filepath.Join(b.folder, "got.txt"))
@@ -249,11 +266,23 @@ func TestNoToolIsLedAstrayInTheChatsFolder(t *testing.T) {
 				}
 			}
 		}
-		close(stop)
-		<-over
+		stop()
 		check(c.tool)
-		if tries < 20 {
-			t.Errorf("%s was tried only %d times", c.tool, tries)
+	}
+
+	// The pages of a site are looked for in it, and nowhere a link leads.
+	b := newDeskBench(t)
+	b.put(chatHome+"/data/page.html", "mine")
+	b.put(".ssh/theirs.html", "theirs")
+	for i := range 40 { // looked through first
+		b.put(fmt.Sprintf("%s/a%d/x.txt", chatHome, i), "x")
+	}
+	defer workIn(b.folder)()
+	stop := b.swaps("data", ".ssh")
+	defer stop()
+	for from, tries := time.Now(), 0; often(from, tries*20) && !t.Failed(); tries++ {
+		if p := sitePages(b.folder); slices.Contains(p, "data/theirs.html") {
+			t.Errorf("a site's pages: %q", p)
 		}
 	}
 }
@@ -345,6 +374,14 @@ func TestWhereAnOpenFileIs(t *testing.T) {
 		}
 		if h, err := holdFolder(at("link")); !errors.Is(err, errElsewhere) {
 			t.Errorf("a folder that's a link: %v %v", h, err)
+		}
+	}
+	if runtime.GOOS != "windows" { // nor is a file put, or marked, where a link leads
+		if err := fromTrash(at("other/a.txt"), at("link/back.txt")); !errors.Is(err, errElsewhere) || fileExists(at("other/back.txt")) {
+			t.Errorf("out of the Trash by a link: %v", err)
+		}
+		if err := markFromWeb(at("link/a.txt"), "https://example.com/a.txt"); !errors.Is(err, errElsewhere) {
+			t.Errorf("marked by a link: %v", err)
 		}
 	}
 	if _, err := openReal(at("none.txt")); !errors.Is(err, fs.ErrNotExist) {

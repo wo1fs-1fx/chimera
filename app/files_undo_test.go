@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // undoNow presses Undo for the bench's newest change.
@@ -185,7 +186,6 @@ func TestUndoStaysWhileSomethingIsLeft(t *testing.T) {
 // person is asked, and told which change it is.
 func TestUndoSaysWhichChangeItIs(t *testing.T) {
 	b := newDeskBench(t)
-	b.ts.permits.chat = "abc"
 	for _, n := range []string{"a.png", "b.png"} {
 		b.put(chatHome+"/"+n, n)
 	}
@@ -209,6 +209,14 @@ func TestUndoSaysWhichChangeItIs(t *testing.T) {
 	if res, shown, bad, asked = b.organize(`[{"do": "undo"}]`); bad || len(asked) > 0 || shown != "Undid the last change: put back 1 thing." {
 		t.Fatalf("%s | %s | %+v", res, shown, asked)
 	}
+	// Nor does a call the model makes for "undo that" become an undo of what was sorted before the edit.
+	b.call("edit_file", `{"path": "notes.md", "old_string": "# My notes", "new_string": "# Notes"}`)
+	b.organize(`[{"do": "move", "path": "b.png", "to": "Pictures/"}]`)
+	b.call("edit_file", `{"path": "notes.md", "old_string": "# Notes", "new_string": "# Our notes"}`)
+	b.says("please undo that")
+	if res, _, bad, _ = b.organize(`[{"do": "rename", "path": "Pictures/b.png", "to": "d.png"}]`); bad || !strings.HasPrefix(res, "Renamed `Pictures/b.png` to `d.png`.") {
+		t.Fatalf("%s", res)
+	}
 	// Which calls count: one that wrote a file, not one that failed or only looked.
 	for _, c := range []struct {
 		call ToolCall
@@ -225,6 +233,32 @@ func TestUndoSaysWhichChangeItIs(t *testing.T) {
 		got, ok := changeOf(c.call)
 		if ok != (c.want != "") || ok && got.words() != c.want {
 			t.Errorf("%s: %q %v", c.call.Shown, got.words(), ok)
+		}
+	}
+}
+
+// What replies that go had changed is kept from the first on that can still be put back, less what's undone already.
+func TestWhatIsLeftToUndo(t *testing.T) {
+	b := newDeskBench(t)
+	for id, gone := range map[string]time.Time{"open1": {}, "undone": time.Now(), "open2": {}} {
+		if err := b.a.undos().keep(fileUndo{ID: id, Gone: gone}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	did := func(undo, shown string) SessionMessage {
+		return SessionMessage{Rounds: []ToolRound{{Calls: []ToolCall{{Name: "organize_files", Undo: undo, Shown: shown, File: map[bool]string{true: "a.txt"}[undo == ""]}}}}}
+	}
+	for _, c := range []struct {
+		gone []SessionMessage
+		want []fileChange
+	}{
+		{nil, nil},
+		{[]SessionMessage{did("", "Wrote `a.txt`"), did("undone", "Moved 1"), did("too old", "Moved 2")}, nil},
+		{[]SessionMessage{did("", "Wrote `a.txt`"), did("open1", "Moved 3"), did("undone", "Moved 1"), did("", "Changed `a.txt`")}, []fileChange{{"Moved 3", "open1"}, {"Changed `a.txt`", ""}}},
+		{[]SessionMessage{{Undos: []fileChange{{"Moved 3", "open1"}, {"Wrote `b.txt`", ""}}}, did("open2", "Copied 4")}, []fileChange{{"Moved 3", "open1"}, {"Wrote `b.txt`", ""}, {"Copied 4", "open2"}}},
+	} {
+		if got := b.a.leftToUndo(c.gone); !slices.Equal(got, c.want) {
+			t.Errorf("%s leaves %+v, not %+v", mustJSON(c.gone), got, c.want)
 		}
 	}
 }

@@ -66,11 +66,12 @@ const aKey = "-----BEGIN RSA PRIVATE KEY-----\nabc\n"
 func TestWhatStaysInAnArchive(t *testing.T) {
 	files := []inArchive{{"backup/notes.txt", "notes", 0o644}, {"backup/run.sh", "#!/bin/sh\necho hi\n", 0o755}, {"backup/.env", "TOKEN=1", 0o644}, {"backup/id_rsa", "x", 0o600}, {"backup/server.txt", aKey, 0o644},
 		{"backup/.git/config", "[core]", 0o644}, {"backup/.git/hooks/pre-commit", "#!/bin/sh\n", 0o755}, {"backup/sub/.hidden/a/b.txt", "b", 0o644}, {"backup/sub/c.txt", "c", 0o600}}
-	for name, words := range map[string]string{"backup.zip": zipWith(t, files...), "backup.tar": tarWith(t, files...)} {
+	// (Of a folder macOS asks about, an archive's own first bytes are only looked at after the yes.)
+	for name, words := range map[string]string{"Downloads/backup.zip": zipWith(t, files...), "Downloads/backup.tar": tarWith(t, files...), "Pictures/backup.tar": tarWith(t, files...)} {
 		b := newDeskBench(t)
-		b.put("Downloads/"+name, words)
-		res, shown, bad, asked := b.organize(`[{"do": "unzip", "path": "~/Downloads/` + name + `", "to": "got"}]`)
-		if bad || len(asked) != 1 || !strings.HasPrefix(shown, "Unzipped `~/Downloads/"+name+"` to `got`") {
+		b.put(name, words)
+		res, shown, bad, asked := b.organize(`[{"do": "unzip", "path": "~/` + name + `", "to": "got"}]`)
+		if bad || len(asked) != 1 || !strings.HasPrefix(shown, "Unzipped `~/"+name+"` to `got`") {
 			t.Fatalf("%s: %s", name, res)
 		}
 		for _, want := range []string{"6 files stayed in the zip: ", "backup/.env (hidden)", "backup/id_rsa (such a file holds keys or passwords)", "backup/server.txt (holds a private key)", "backup/.git (hidden, 2 files)", "backup/sub/.hidden (hidden)",
@@ -118,18 +119,20 @@ func TestWhatComesOutIsMarkedAsTheArchiveIs(t *testing.T) {
 	}
 	for _, from := range []bool{true, false} {
 		b := newDeskBench(t)
-		at := b.put(chatHome+"/got.zip", zipWith(t, inArchive{"tool/run.command", "echo hi", 0o755}, inArchive{"tool/in/readme.txt", "x", 0o644}))
-		if from {
+		for _, at := range []string{b.put(chatHome+"/tool.zip", zipWith(t, inArchive{"tool/run.command", "echo hi", 0o755}, inArchive{"tool/in/readme.txt", "x", 0o644})), b.put(chatHome+"/two.zip", zipWith(t, inArchive{"a.txt", "a", 0o644}, inArchive{"b.txt", "b", 0o644}))} {
+			if !from {
+				continue
+			}
 			f, _ := os.OpenFile(at, os.O_RDWR, 0)
 			if err := setFileAttr(f, quarantineMark, []byte(mark)); err != nil {
 				t.Skip("no marks on this disk")
 			}
 			f.Close()
 		}
-		if res, _, bad, _ := b.organize(`[{"do": "unzip", "path": "got.zip"}]`); bad {
+		if res, _, bad, _ := b.organize(`[{"do": "unzip", "path": "tool.zip"}, {"do": "unzip", "path": "two.zip"}]`); bad {
 			t.Fatal(res)
 		}
-		for _, p := range []string{"tool", "tool/run.command", "tool/in", "tool/in/readme.txt"} {
+		for _, p := range []string{"tool", "tool/run.command", "tool/in", "tool/in/readme.txt", "two", "two/a.txt"} {
 			if marked(filepath.Join(b.folder, filepath.FromSlash(p))) != from {
 				t.Errorf("%s is marked %v, the archive %v", p, !from, from)
 			}
