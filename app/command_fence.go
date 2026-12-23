@@ -354,7 +354,7 @@ func toolPlaces(home string) (out []string) {
 		".rbenv", ".rvm", ".gem/ruby", ".rubies", ".sdkman/candidates", ".m2/repository", ".gradle/wrapper", ".gradle/caches", ".jenv", ".dotnet", ".nuget/packages",
 		".composer/vendor", ".ghcup", ".cabal", ".stack", ".opam", ".elan", ".juliaup", ".julia", ".zvm", ".zig", "flutter", ".pub-cache", ".swiftpm", ".swiftly", ".nix-profile", ".pixi/bin", ".pixi/envs",
 	}
-	switch runtime.GOOS {
+	switch commandOS {
 	case "windows": // of AppData, which is closed, what holds programs and no sign-in
 		list = append(list, "AppData/Local/Programs", "AppData/Local/Microsoft/WindowsApps", "AppData/Local/Microsoft/WinGet", "AppData/Local/Python", "AppData/Roaming/Python", "AppData/Roaming/npm", "AppData/Roaming/nvm",
 			"AppData/Local/pnpm", "AppData/Local/Yarn", "AppData/Local/fnm", "AppData/Roaming/fnm", "AppData/Local/fnm_multishells", "AppData/Local/Volta", "AppData/Local/Android/Sdk", "AppData/Roaming/uv/python", "AppData/Roaming/uv/tools")

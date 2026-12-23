@@ -214,6 +214,10 @@ func TestWithoutAFenceTheWordsKeepPlacesClosed(t *testing.T) {
 	b.put(mine+".env.local", "KEY=abc\n")
 	b.put(mine+"a.txt", "a\n")
 	b.put(mine+"config", "mine\n")
+	for _, p := range []string{"Local/Programs/Python/Python312/python.exe", "Roaming/npm/yarn.cmd", "Local/pnpm/pnpm.exe", "Local/Microsoft/WindowsApps/python3.exe", "Roaming/nvm/v20.1.0/node.exe", "Roaming/Acme/sign-in.txt"} {
+		b.put("AppData/"+p, "x\n")
+	}
+	b.put("snap/thunderbird/common/mail.txt", "x\n")
 	b.put("work/server.pem", "-----BEGIN RSA PRIVATE KEY-----\nabc\n")
 	if err := os.Symlink(filepath.Join(b.home, ".aws"), filepath.Join(b.folder, "link")); err != nil {
 		t.Fatal(err)
@@ -223,6 +227,7 @@ func TestWithoutAFenceTheWordsKeepPlacesClosed(t *testing.T) {
 	try := func(system string, fence bool, lines []string, closed bool) {
 		t.Helper()
 		shellOf(t, system)
+		b.ts.shutNow = nil // each system has its own closed places
 		canFence = func() bool { return fence }
 		for _, line := range lines {
 			b.ts.refused = nil
@@ -236,12 +241,13 @@ func TestWithoutAFenceTheWordsKeepPlacesClosed(t *testing.T) {
 		`type ~\work\server.pem`, `type .env.local`, `type .\.env*`, `type $PWD\.env.local`, `type link\config`, `type "` + b.a.dataDir + `\config.json"`}
 	sh := []string{`cat ~/".ssh"/id_rsa`, `cat ~/.a*/config`, `D=.aws; cat ~/$D/config`, `bash -c 'cat ~/.aws/config'`, `echo x >> ~/.ssh/authorized_keys`, `cat .env*`, `cat .e?v.local`, `cat ./{a.txt,.env.local}`, `cat link/config`}
 	may := []string{`cat $where/.aws/config`, `tar -C ~ -cf x.tar .aws`, `for d in .aws .kube; do cat ~/$d/config; done`, `find ~ -name id_rsa`, `find ~ -name '*.kdbx'`}
-	try("windows", false, append(ps, `gc (Join-Path $HOME .aws\config)`, `gci ~ -Recurse -Filter id_rsa | gc`), true)
-	try("linux", false, append(sh, may...), true)
+	try("windows", false, append(ps, `gc (Join-Path $HOME .aws\config)`, `gci ~ -Recurse -Filter id_rsa | gc`, `type ~\AppData\Roaming\Acme\sign-in.txt`), true)
+	try("linux", false, append(sh, append(may, `cat ~/snap/thunderbird/common/mail.txt`)...), true)
 	try("darwin", true, sh, true)
 	try("darwin", true, may, false)
 	fine := []string{`git log --format=%h`, `echo "Your key is in ~/.ssh or ~/.aws" >> README.md`, `git commit -m "~/.kube/config isn't read"`, `ls ~`, `ls *`, `cat config a.txt`, `cat .env.example`, `git add .gitignore`}
-	try("windows", false, append(fine, `type .\a.txt`, `dir ~\Downloads`, `echo $env:PATH`), false)
+	try("windows", false, append(fine, `type .\a.txt`, `dir ~\Downloads`, `echo $env:PATH`, `~\AppData\Local\Programs\Python\Python312\python.exe hello.py`, `& "$HOME\AppData\Roaming\npm\yarn.cmd" build`,
+		`~/AppData/Local/pnpm/pnpm.exe install`, `~\AppData\Local\Microsoft\WindowsApps\python3.exe a.py`, `~\AppData\Roaming\nvm\v20.1.0\node.exe a.js`), false)
 	try("linux", false, append(fine, "cp ~/Downloads/lease.txt .", "touch .env"), false)
 	try("darwin", true, append(fine, "find . -name '.env*'", "ls -d .*", "ls ~/.* | wc -l"), false)
 	if keys := b.read(".ssh/authorized_keys"); keys != "" || b.read(".aws/new") != "" {

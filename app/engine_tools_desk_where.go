@@ -236,7 +236,7 @@ func privatePlaces(home, dataDir string) []privatePlace {
 		add("keys and passwords", ".ssh", ".gnupg", ".password-store", ".aws", ".azure", ".kube", ".docker/config.json", ".config/gh", ".config/glab-cli",
 			".config/gcloud", ".config/op", ".config/rclone", ".config/sops", ".vault-token", ".netrc", "_netrc", ".git-credentials", ".config/git/credentials", ".npmrc", ".pypirc",
 			".pgpass", ".my.cnf", ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".terraform.d/credentials.tfrc.json", ".ollama/id_ed25519")
-		switch runtime.GOOS {
+		switch commandOS {
 		case "darwin":
 			add("keys and passwords", "Library/Keychains", "Library/Group Containers/2BUA8C4S2C.com.1password", "Library/Application Support/1Password",
 				"Library/Application Support/Bitwarden", "Library/Containers/com.bitwarden.desktop", "Library/Application Support/KeePassXC", "Library/Accounts")
@@ -251,14 +251,15 @@ func privatePlaces(home, dataDir string) []privatePlace {
 		case "windows":
 			add(appsOwn, "AppData")
 		default:
-			add("keys and passwords", ".local/share/keyrings", ".local/share/kwalletd", ".config/keepassxc", ".config/1Password", ".config/Bitwarden")
+			add("keys and passwords", ".local/share/keyrings", ".local/share/kwalletd", ".config/keepassxc", ".config/1Password", ".config/Bitwarden", "snap/keepassxc", "snap/1password", "snap/bitwarden")
 			add("a browser's history and sign-ins", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/vivaldi", ".config/opera",
-				"snap/firefox", "snap/chromium", "snap/brave")
-			add("mail and messages", ".thunderbird", ".local/share/evolution", ".config/evolution", ".config/Signal", ".config/Slack", ".config/discord", ".local/share/TelegramDesktop")
+				"snap/firefox", "snap/chromium", "snap/brave", "snap/vivaldi", "snap/opera")
+			add("mail and messages", ".thunderbird", ".local/share/evolution", ".config/evolution", ".config/Signal", ".config/Slack", ".config/discord", ".local/share/TelegramDesktop",
+				"snap/thunderbird", "snap/signal-desktop", "snap/slack", "snap/discord", "snap/telegram-desktop") // Ubuntu's own mail program is a snap
 			add(appsOwn, ".var/app")
 		}
 	}
-	if runtime.GOOS == "darwin" {
+	if commandOS == "darwin" {
 		out = append(out, privatePlace{"/Library/Keychains", "keys and passwords"})
 	}
 	if dataDir != "" {
