@@ -157,6 +157,15 @@ const chat = (over = {}) => {
   const was = c.seen(p); c.parts[1].children[1].h = 80; c.drawn(); same(c.seen(p), was, "in the middle of a long reply, the part of it you're at");
 }
 {
+  // A reply that's written: it grows and the chat goes to its end with it, in one frame and before the scroll is told.
+  const c = chat(), last = c.parts[3].children[2], end = () => c.box.scrollHeight - c.box.clientHeight; c.scroll(1e9);
+  for (const more of [30, 1570, 4]) { last.h += more; c.box.scrollTop = c.box.scrollHeight; c.drawn(); same(c.box.scrollTop, end(), `a chat that follows its reply, ${more} px longer`); }
+  c.parts[1].children[1].h = 512; c.box.scrollTop = c.box.scrollHeight; c.drawn(); same(c.box.scrollTop, end(), "and when a picture further up came in with it");
+  const was = c.seen(last); c.parts[1].children[1].h = 700; c.drawn(); same(c.seen(last), was, "your place there is kept from then on");
+  last.h -= 200; c.drawn(); same(c.box.scrollTop, end(), "one that got shorter ends where it ends");
+  last.h += 5; c.box.scrollTop = 0; c.drawn(); same(c.box.scrollTop, 0, "what goes back to its top is left there");
+}
+{
   const c = chat(); c.scroll(630); const words = c.parts[3].children[1]; // the last reply begins just above: its bar stays at the top whatever happens, so its words count
   const was = c.seen(words); c.parts[3].children[0].h = 90; c.drawn(); same([was > 90, c.seen(words)], [true, was], "a bar that stays at the top isn't what's held on to");
 }

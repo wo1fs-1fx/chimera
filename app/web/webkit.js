@@ -78,6 +78,8 @@
       }
     };
     const sizes = new ResizeObserver(() => {
+      const now = box.scrollTop, was = cut < 0 ? y : cut;
+      if (now > was || (now < was && now + box.clientHeight < box.scrollHeight - 1)) el = null; // the page itself went there just now, as a chat follows the reply being written: that's your place
       if (el && shown(el)) {
         const r = el.getBoundingClientRect(), by = r.top - edge() - at;
         if (Math.abs(by) >= 1 && Math.abs(r.left - left) < 1) box.scrollTop += by; // (not one that went to another column)
