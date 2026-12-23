@@ -172,7 +172,7 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		offline = m.Offline
 	})
 	if err != nil {
-		writeErr(w, 404, "no such chat")
+		writeNotKept(w, err)
 		return
 	}
 	if bad != "" {
