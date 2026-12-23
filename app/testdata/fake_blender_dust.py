@@ -1,7 +1,8 @@
 """A stand-in for Blender, for the tests of the Head dust-3d (heads/dust-3d): it takes what the Head starts Blender with,
 and leaves what the Head's build.py and picture.py would have left. What becomes of a program, the program says itself, in a
-comment: # blender: {"error": "<why it doesn't build>"}, {"pieces": 3, "apart": ["leg"]}, {"dies": "build" or "preview"},
-{"waits": <seconds>} or {"runs": true}, which has it run the program as it is, with out_dir to write into.
+comment: # blender: {"error": "<why it doesn't build>"}, {"pieces": 3, "apart": ["leg"]} (and "kept": true when the Head is to
+keep it all the same), {"dies": "build" or "preview"}, {"waits": <seconds>} or {"runs": true}, which has it run the program as
+it is, with out_dir to write into.
 
 Whether llama.cpp's server is still up while the preview is rendered goes into $CHIMERA_CACHE/preview.json.
 """
@@ -83,7 +84,7 @@ with open(os.path.join(out_dir, name + ".trace.json"), "w") as f:
 facts.update(pieces=does.get("pieces", 1), apart=does.get("apart", []), size_m=[0.4, 0.5, 0.9], parts=["leg", "seat"], triangles=1200, glb=name + ".glb")
 keep()
 print("MODEL_OK", json.dumps(facts), flush=True)
-for _ in range(40 if facts["pieces"] <= 1 else 0):  # the Head has a moment to let Dust go
+for _ in range(40 if facts["pieces"] <= 1 or does.get("kept") else 0):  # a model that's kept: the Head has a moment to let Dust go
     if not server_up():
         break
     time.sleep(0.1)

@@ -362,7 +362,7 @@ class Server:
     def why(self):
         """What its log says went wrong, in one line."""
         text = self.tail(12000)
-        if re.search(r"out ?of ?memory|insufficient memory|failed to allocate", text, re.I):
+        if re.search(r"out ?of ?memory|insufficient memory|(?:failed|unable) to allocate", text, re.I):
             return "there wasn't enough memory for it"
         lines = [l for l in text.splitlines() if l.strip()]
         bad = [l for l in lines if re.search(r"error|failed|abort|unable", l, re.I)]

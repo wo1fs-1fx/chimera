@@ -218,11 +218,11 @@ func (b *dustBench) asked() (out []dustSaw) {
 	return out
 }
 
-func after(args []string, name string) string {
-	if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
-		return args[i+1]
-	}
-	return ""
+// serverArgs is what the real server is to be started with: the whole model on the graphics chip, the card's context for one
+// program at a time, nothing kept in memory besides, and nobody but the Head to hear.
+func (b *dustBench) serverArgs(also ...string) []string {
+	return append([]string{"-m", filepath.Join(b.root, "gguf", "dust-research-v1-9b.Q8_0.gguf"), "--host", "127.0.0.1", "--port", strconv.Itoa(b.port), "-c", "16384", "-ngl", "99",
+		"-np", "1", "-fa", "on", "--cache-ram", "0", "--ctx-checkpoints", "0", "--no-webui"}, also...)
 }
 
 // Words become Dust's own prompt, llama.cpp's server is started with options it has, for this job alone, and the program it
@@ -261,12 +261,8 @@ func TestDustMakesAModelFromWords(t *testing.T) {
 		t.Errorf("the first try isn't greedy, as the card's own runs are: %v", c)
 	}
 	all := b.saw()
-	args := all[0].Started
-	for name, want := range map[string]string{"-c": "16384", "-np": "1", "--cache-ram": "0", "--ctx-checkpoints": "0", "--host": "127.0.0.1", "--port": strconv.Itoa(b.port),
-		"-m": filepath.Join(b.root, "gguf", "dust-research-v1-9b.Q8_0.gguf"), "--mmproj": "", "--image-max-tokens": ""} {
-		if got := after(args, name); got != want {
-			t.Errorf("the server's %s is %q, want %q", name, got, want)
-		}
+	if !slices.Equal(all[0].Started, b.serverArgs()) {
+		t.Errorf("the server was started with %q", all[0].Started)
 	}
 	if s := strings.Join(all[0].Env, " "); strings.Contains(s, "DUST") || strings.Contains(s, "CHIMERA") || strings.Contains(s, "LLAMA") {
 		t.Errorf("the server was told more than it needs: %s", s)
@@ -294,9 +290,8 @@ func TestDustMakesAModelFromAPicture(t *testing.T) {
 		!strings.HasSuffix(asked[0].Prompt, `"joints":false}`+"\n\n<picture><|im_end|>\n<|im_start|>assistant\n") {
 		t.Fatalf("what Dust was asked: %+v", asked)
 	}
-	args := b.saw()[0].Started
-	if after(args, "--mmproj") != filepath.Join(b.root, "gguf", "dust-research-v1-9b.mmproj-f16.gguf") || after(args, "--image-max-tokens") != "256" {
-		t.Errorf("the server: %v", args)
+	if got := b.saw()[0].Started; !slices.Equal(got, b.serverArgs("--mmproj", filepath.Join(b.root, "gguf", "dust-research-v1-9b.mmproj-f16.gguf"), "--image-max-tokens", "256")) {
+		t.Errorf("the server was started with %q", got)
 	}
 	b.answers()
 	if r := b.run("", []byte("nope, no picture"), "", ""); r.OK || r.Retryable || !strings.Contains(r.Error, "Blender couldn't read the picture") {
@@ -323,7 +318,7 @@ func TestDustTriesAgain(t *testing.T) {
 			[]string{"Dust wrote it 2 times (try 1 didn't build (NameError: name 'legs' is not defined)); the model here is from try 2."}},
 		{"all three come apart", []string{dustSays(`{"pieces": 4}`), dustSays(`{"pieces": 2, "apart": ["leg"]}`), dustSays(`{"pieces": 3}`)}, "", "a stool", 3, true,
 			[]string{"try 3 came out in 3 pieces that don't touch", "the model here is from try 2.", "It has 2 pieces that don't touch (leg stand apart): look at it before using it"}},
-		{"several things needn't touch", []string{dustSays(`{"pieces": 3}`)}, "", "a set of three bowls", 1, true, []string{"wrote a Sand3D program"}},
+		{"several things needn't touch", []string{dustSays(`{"pieces": 3, "kept": true}`)}, "", "a set of three bowls", 1, true, []string{"wrote a Sand3D program"}},
 		{"one try", []string{dustSays(`{"pieces": 2, "apart": ["leg"]}`)}, `{"tries": 1}`, "a stool, 1 try", 1, true, []string{"It has 2 pieces that don't touch"}},
 		{"cut off, then whole", []string{dustSays("", `"stop": "limit"`), dustSays("")}, "", "a stool", 2, true, []string{"try 1 was cut off at"}},
 		{"none of them builds", []string{dustSays(`{"error": "ValueError: no"}`)}, "", "a stool", 3, false,
@@ -331,6 +326,8 @@ func TestDustTriesAgain(t *testing.T) {
 		{"the only one doesn't build", []string{dustSays(`{"error": "ValueError: no"}`)}, `{"tries": 1}`, "a stool, 1 try", 1, false, []string{"Dust's program didn't build: try 1 didn't build (ValueError: no)."}},
 		{"Blender ends in the middle", []string{dustSays(`{"dies": "build"}`), dustSays("")}, "", "a stool", 2, true, []string{"try 1 didn't build (Blender stopped"}},
 		{"only the preview fails", []string{dustSays(`{"dies": "preview"}`)}, "", "a stool", 1, true, []string{"wrote a Sand3D program"}},
+		{"a long reason", []string{dustSays(`{"error": "ValueError: ` + strings.Repeat("the leg is too short, ", 20) + ` (its line 33: leg = s3d.box(\"leg\", 1, 1, 1))"}`), dustSays("")}, "", "a stool", 2, true,
+			[]string{"(try 1 didn't build (ValueError: the leg is too short, the leg", "the leg is too short, the…, on its line 33)); the model here is from try 2."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := newDustBench(t, c.answers...)
@@ -357,6 +354,11 @@ func TestDustTriesAgain(t *testing.T) {
 			}
 			if len(seeds) != len(asked) {
 				t.Errorf("the tries share a seed: %v", seeds)
+			}
+			// While the preview of what's kept is rendered, or after the last try, Dust isn't in memory any more.
+			var preview struct{ Server bool }
+			if raw, err := os.ReadFile(filepath.Join(b.root, "cache", "preview.json")); err == nil && (json.Unmarshal(raw, &preview) != nil || preview.Server) {
+				t.Errorf("Dust was still there when the last preview was rendered: %s", raw)
 			}
 			if names := r.names(); c.ok && c.name == "only the preview fails" != (names == "stool.glb stool.py") {
 				t.Errorf("it gave %s", names)
@@ -400,6 +402,20 @@ func TestDustSaysWhatWentWrong(t *testing.T) {
 	}
 	gone(t, b)
 
+	// Memory that runs out all the same is said in words, whichever of the server's own lines say it.
+	for _, says := range []string{
+		"ggml_metal_buffer_init: error: failed to allocate buffer, size =  9091.75 MiB\nllama_model_load: error loading model: unable to allocate MTL0_Mapped buffer\n", // ggml-metal-device.m, llama-model.cpp:2118
+		"llama_model_load: error loading model: unable to allocate MTL0 buffer\n",                                                                                       // llama-model.cpp:2134
+		"error: command buffer 0 failed with status 5\nerror: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory)\n",                             // macOS's own words
+	} {
+		b = newDustBench(t)
+		fails, _ := json.Marshal(says)
+		b.write("llama/standin.json", fmt.Sprintf(`{"log": %q, "fails": %s, "answers": []}`, filepath.Join(b.root, "server.jsonl"), fails), 0o644)
+		if r := b.run("a stool", nil, "", ""); r.OK || !r.Retryable || r.Error != "llama.cpp's server stopped while loading Dust 9B (exit 1): there wasn't enough memory for it" {
+			t.Errorf("no memory: %+v", r)
+		}
+	}
+
 	// One that writes and writes is given up in time.
 	b = newDustBench(t)
 	b.write("llama/standin.json", fmt.Sprintf(`{"log": %q, "load": 0, "pace": 0.2, "answers": [{"then": [%s]}]}`, filepath.Join(b.root, "server.jsonl"), dustSays("")), 0o644)
@@ -408,6 +424,26 @@ func TestDustSaysWhatWentWrong(t *testing.T) {
 	}
 	gone(t, b)
 
+	// So is a program that never ends building.
+	b = newDustBench(t, dustSays(`{"waits": 20}`))
+	if r := b.run("a stool, 1 try", nil, `{"tries": 1}`, "run.BUILD_SECONDS = 1"); r.OK || !strings.Contains(r.Error, "Dust's program didn't build: try 1 took over 1s to build.") {
+		t.Errorf("a program that never ends: %+v", r)
+	}
+	gone(t, b)
+	// The last one that didn't build is kept, where the reply says, to look at.
+	b = newDustBench(t, dustSays(`{"error": "ValueError: no"}`))
+	r := b.run("a stool", nil, "", "")
+	if kept, _ := os.ReadFile(filepath.Join(b.root, "cache", "last-programs", "stool.py")); !strings.Contains(string(kept), "def thing():") || !strings.Contains(r.Error, "The last one is in "+filepath.Join(b.root, "cache", "last-programs")+".") {
+		t.Errorf("the last program: %q (%s)", kept, r.Error)
+	}
+	// A fence Dust puts around its program isn't part of it.
+	b = newDustBench(t, `{"text": "Here it is:\n`+"```python"+`\nimport sand3d as s3d\ns3d.box(\"seat\", 1, 1, 1)\n`+"```"+`\nEnjoy."}`)
+	r = b.run("a stool", nil, "", "")
+	if program, _ := os.ReadFile(filepath.Join(r.dir, "stool.py")); !r.OK || !strings.HasSuffix(string(program), "\nimport sand3d as s3d\ns3d.box(\"seat\", 1, 1, 1)\n") || strings.Contains(string(program), "Enjoy") {
+		t.Errorf("a program in a fence: %q (%+v)", program, r)
+	}
+
+	b = newDustBench(t)
 	for words, says := range map[string]string{"": "Say what object to make", "make a 3d model": "Say what object to make", "turn this into a 3d model": "Say what object to make"} {
 		if r := b.run(words, nil, "", ""); r.OK || r.Retryable || !strings.Contains(r.Error, says) {
 			t.Errorf("%q: %+v", words, r)
@@ -450,6 +486,14 @@ func TestDustGoesByTheMemory(t *testing.T) {
 		if !r.OK && len(b.saw()) != 0 {
 			t.Error("the server was started all the same")
 		}
+	}
+	// A picture goes to a Dust that can see it, though there's room for the bigger one.
+	if err := os.Remove(filepath.Join(b.root, "gguf", "dust-research-v1-9b.mmproj-f16.gguf")); err != nil {
+		t.Fatal(err)
+	}
+	b.answers()
+	if r := b.run("a stool", picture, "", ""); !r.OK || !strings.HasPrefix(r.Summary, "Dust 4B wrote") {
+		t.Errorf("a picture with only the smaller one's projector there: %+v", r)
 	}
 	// Memory that comes free a moment later is waited for.
 	b.answers()
@@ -540,6 +584,21 @@ func TestWhereTheDustHeadLooks(t *testing.T) {
 	}
 	if _, probe = ask(); !probe.Have || slices.Contains(probe.Caps, "picture-to-3d") || !strings.Contains(strings.Join(probe.Missing, ""), "so only words work") {
 		t.Errorf("without the projector: %+v", probe)
+	}
+	if err := os.Remove(filepath.Join(b.root, "gguf", "dust-research-v1-9b.mmproj-f16.gguf")); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.run("this", []byte("a picture"), "", ""); r.OK || !strings.HasPrefix(r.Error, "Dust can't take pictures on this computer: pictures: Dust's vision projector ") || len(b.saw()) != 0 {
+		t.Errorf("a picture without it: %+v", r)
+	}
+	// A Sand3D that Dust doesn't write for, and a Blender too old for Sand3D.
+	put("sand3d/v1.7.0/sand3d/__init__.py", `__version__ = "2.0.0"`)
+	if err := os.Rename(filepath.Join(b.root, "blender", "5.2"), filepath.Join(b.root, "blender", "4.2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, probe = ask(); probe.Have || !strings.HasPrefix(strings.Join(probe.Missing, "; "), "Dust writes for Sand3D 1.7, and ~/chimera-tools/sand3d/v1.7.0 has Sand3D 2.0.0 (") ||
+		!strings.HasSuffix(strings.Join(probe.Missing, "; "), "; Chimera found Blender 4.2, and Sand3D needs 4.5 or newer (5.2 is best)") {
+		t.Errorf("another Sand3D and an old Blender: %+v", probe)
 	}
 }
 

@@ -8,6 +8,7 @@ It's put in a folder as `llama-server` with a `#!` line, beside a standin.json:
 
   {"log": "<a file that gets a line of JSON for each thing that happens>", "load": <seconds until it's ready>,
    "pace": <seconds between two parts of an answer>, "keep": "<a folder that gets the pictures it's shown>",
+   "fails": "<what it says before it gives up at the start>",
    "answers": [{"when": "<words in the prompt>", "then": [<answer>, …]}]}
 
 An answer is {"file": "<a program>"} or {"text": "…"}, and with it maybe "stop": "limit" (cut off), "error": "<words>" (an
@@ -321,6 +322,8 @@ if __name__ == "__main__":
         sys.exit(0)
     ARGS = read_args(sys.argv[1:])
     said({"started": sys.argv[1:], "pid": os.getpid(), "env": sorted(os.environ)})
+    if CONF.get("fails"):
+        fail(CONF["fails"].rstrip("\n"))
     model = gguf(ARGS.get("model") or fail("no model"))
     if "dust" not in model:
         fail("llama_model_load: error loading model: unknown model architecture: 'clip'")

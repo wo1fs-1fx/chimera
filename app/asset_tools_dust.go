@@ -194,7 +194,7 @@ func (a *App) dustNeed(p assetToolPaths) toolNeed {
 	if !p.dustLlama().there() {
 		n.parts, n.room = append(n.parts, "llama.cpp"), n.room+llamaRoom
 		if a.llamaHere() == "" {
-			n.bytes += llamaSize - partSize(p.dustArchive()+".incomplete", llamaSize)
+			n.bytes += llamaSize
 		}
 	}
 	if !p.dustSand3D().there() {
@@ -216,16 +216,12 @@ func (a *App) llamaHere() string {
 	return ownLlamaDir(a.dataDir, llamaRelease)
 }
 
-func (p assetToolPaths) dustArchive() string {
-	return filepath.Join(p.dust(), "llama-"+llamaRelease+"-bin-macos-arm64.tar.gz")
-}
-
 // installDust puts what's missing in place: the small parts first, so that a trouble with one shows before the long
 // download.
 func (t *AssetTools) installDust(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
 	if d := p.dustLlama(); !d.there() {
 		if err := d.put("llama.cpp", func(next string) error { return t.dustLlamaInto(ctx, next, p, r) }); err != nil {
-			return dustErr(ctx, "llama.cpp", err)
+			return fmt.Errorf("llama.cpp: %w", err)
 		}
 	}
 	if d := p.dustSand3D(); !d.there() {
@@ -238,7 +234,7 @@ func (t *AssetTools) installDust(ctx context.Context, p assetToolPaths, r *asset
 				return nil
 			})
 		}); err != nil {
-			return dustErr(ctx, "Sand3D", err)
+			return fmt.Errorf("Sand3D: %w", err)
 		}
 	}
 	if _, ok := dustThere(p); ok {
@@ -252,14 +248,6 @@ func (t *AssetTools) installDust(ctx context.Context, p assetToolPaths, r *asset
 	})
 }
 
-// dustErr says which part an error is about (a stop is a stop).
-func dustErr(ctx context.Context, what string, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return fmt.Errorf("%s: %w", what, err)
-}
-
 // dustLlamaInto puts llama.cpp's programs into next: a copy of the ones Chimera got for cable pairs, else the same build
 // from GitHub. Either starts once before it's used.
 func (t *AssetTools) dustLlamaInto(ctx context.Context, next string, p assetToolPaths, r *assetJobRun) error {
@@ -269,7 +257,7 @@ func (t *AssetTools) dustLlamaInto(ctx context.Context, next string, p assetTool
 			return fmt.Errorf("cp: %v: %s", err, lastLines(string(out), 1))
 		}
 	} else {
-		archive := p.dustArchive()
+		archive := filepath.Join(p.dust(), "llama-"+llamaRelease+"-bin-macos-arm64.tar.gz")
 		t.setPhase(r, "Downloading llama.cpp, which runs the model ("+gbWords(llamaSize)+")")
 		r.prog.reset(llamaSize)
 		if err := fetchChecked(ctx, githubBase+"/ggml-org/llama.cpp/releases/download/"+llamaRelease+"/"+filepath.Base(archive), archive, llamaSize, llamaSHA256, false, &r.prog); err != nil {
