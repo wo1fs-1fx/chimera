@@ -230,7 +230,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			writeErr(w, 404, "no such chat")
 			return
 		} else if err != nil { // it's there, but couldn't be written: a full disk
-			writeErr(w, 500, "Couldn't save that: "+err.Error())
+			writeErr(w, 500, "Couldn't save that: "+osWords(err)+".")
 			return
 		}
 		writeJSON(w, 200, summaryOf(sess))
@@ -253,7 +253,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 		}
 		if n == 0 && why != nil {
-			writeErr(w, 500, "Couldn't delete that: "+why.Error())
+			writeErr(w, 500, "Couldn't delete that: "+osWords(why)+".")
 			return
 		}
 		writeJSON(w, 200, map[string]int{"deleted": n})
