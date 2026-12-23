@@ -33,14 +33,15 @@ func (r *appRun) fenced(prog string, args []string) (argv []string, drop func(),
 	open := append(r.places(f.Read), r.places(f.Write)...)
 	reads = append(reads, pluginReadPaths(r.c.card.ID, open, app.dataDir, "")...)
 	writes = append(writes, pluginReadPaths(r.c.card.ID, r.places(f.Write), app.dataDir, "")...)
+	var given []string // the files where they are
 	for _, v := range r.c.vals {
 		for _, file := range v.files {
 			if r.own[file.full] != "" { // a copy, in the run's own folder
 				continue
 			}
-			reads = append(reads, file.full)
+			given = append(given, file.full)
 			for _, b := range file.beside {
-				reads = append(reads, filepath.Join(filepath.Dir(file.full), filepath.FromSlash(b)))
+				given = append(given, filepath.Join(filepath.Dir(file.full), filepath.FromSlash(b)))
 			}
 		}
 	}
@@ -49,7 +50,7 @@ func (r *appRun) fenced(prog string, args []string) (argv []string, drop func(),
 	case "darwin":
 		argv, _, ok := macPluginSandbox(prog, args, reads, writes, hide, pluginNet{})
 		if ok {
-			argv[2] += r.macRules(f.Net) // the profile stands after sandbox-exec -p
+			argv[2] += macGiven(given) + r.macRules(f.Net) // the profile stands after sandbox-exec -p
 			return argv, drop, true
 		}
 	case "linux":
@@ -57,11 +58,30 @@ func (r *appRun) fenced(prog string, args []string) (argv []string, drop func(),
 		if stage != "" {
 			drop = func() { _ = os.RemoveAll(stage) }
 		}
-		if argv, _, ok := linuxPluginSandbox(prog, args, reads, writes, hide, stage, f.Net == "this computer" || f.Net == "open", false); ok {
+		if argv, _, ok := linuxPluginSandbox(prog, args, append(reads, given...), writes, hide, stage, f.Net == "this computer" || f.Net == "open", false); ok {
 			return argv, drop, true
 		}
 	}
 	return bare, drop, app.config().UnsandboxedHeads
+}
+
+// macGiven lets a program read files by their own paths alone. The fence goes by where a file is, so when a link has been
+// put in one's place, what that leads to stays closed. (Heads' reads are let in with what they lead to.)
+func macGiven(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	rule := func(what string, paths []string) {
+		b.WriteString("\n(allow " + what)
+		for _, p := range paths {
+			fmt.Fprintf(&b, " (literal %s)", sbplQuote(p))
+		}
+		b.WriteString(")")
+	}
+	rule("file-read*", files)
+	rule("file-read-metadata", ancestors(files))
+	return b.String()
 }
 
 // macRules are the rules a card adds to the Heads' profile, which allows no network. Later rules win.

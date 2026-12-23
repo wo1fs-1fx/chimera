@@ -297,7 +297,7 @@ func (l *statusLine) end() {
 // ownFiles sees to it that a program gets the very files the call named, which are those the person said yes to. That
 // can be an hour ago by now, and a program left running in the chat's folder can have put another in one's place since,
 // or a link to one it may not read itself. A program that sends what it's given, and one that no fence keeps from where
-// a link leads (a Mac's does), gets copies of its own. What changes the person's work or opens a window may need the file
+// a link leads (a Mac's does, macGiven), gets copies of its own. What changes the person's work or opens a window may need the file
 // where it is after the call, so there it's looked at once more.
 func (r *appRun) ownFiles(ctx context.Context) (why string) {
 	if r.a.Effect != appSends && r.c.card.Fence != nil && runtime.GOOS == "darwin" && canSandbox() {
