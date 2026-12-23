@@ -269,3 +269,20 @@ func TestThePageDatesTheCatalog(t *testing.T) {
 	}
 	t.Log(strings.TrimSpace(string(out)))
 }
+
+// A speed in tokens is given for a model that writes, and not for one that only draws, speaks or numbers words, downloaded
+// or not: the one that reads aloud was said to do "about 4349 tokens/s here".
+func TestOnlyAModelThatWritesHasASpeed(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.sys, a.ollama.state.Status = SysInfo{OS: "macOS", RAMGB: 96, Chip: "Apple M3 Ultra"}, "running"
+	for _, here := range []bool{false, true} {
+		items, _ := a.catalogFor()
+		for _, c := range items {
+			silent := len(c.Caps) == 1 && contains([]string{"embedding", "image", "audio"}, c.Caps[0])
+			if (c.EstTokS == 0) != silent || c.Installed != here {
+				t.Errorf("%s: about %.0f tokens/s, installed: %v", c.Tag, c.EstTokS, c.Installed)
+			}
+			a.ollama.state.Models = append(a.ollama.state.Models, downloaded(c))
+		}
+	}
+}
