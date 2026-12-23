@@ -490,7 +490,8 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 		head = t.app.tools.Plugin(s.Head)
 	}
 	need := t.needs(s, p)
-	ready := head != nil && head.Err == "" && head.Probe.Have
+	ready := head != nil && head.Err == "" && head.Probe.Have &&
+		!(head.Probe.ComfyUI && comfyDir() == "") // what it works through was taken off this computer since it was asked
 	own, said := s.Head != "" && t.app.ownHead(s.Head), ""
 	switch {
 	case s.ID == "blender":

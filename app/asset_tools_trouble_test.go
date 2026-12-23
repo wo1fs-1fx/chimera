@@ -238,6 +238,12 @@ func TestAnInstallGoneOnWithStillTriesComfyUI(t *testing.T) {
 	if v := r.installed(t, "trellis"); v.State != "ready" || probesIn(starts) != 1 {
 		t.Errorf("and once more by one with nothing to do: %d starts, %+v", probesIn(starts), v)
 	}
+
+	// Taken off this computer by hand: its row says so at once, though its Head isn't asked again for minutes.
+	os.RemoveAll(comfyHome())
+	if v := r.view("trellis"); v.State != "missing" || !strings.HasPrefix(v.Needs, "ComfyUI, Python 3.12 and its packages") {
+		t.Errorf("with its folder gone: %+v", v)
+	}
 }
 
 // Chimera ending as Blender is copied out of its disk image leaves the image attached, and macOS attaches none twice: the
