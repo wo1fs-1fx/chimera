@@ -274,7 +274,7 @@ func (b *BigModels) engineSpecs() []EngineSpec {
 		}
 		start, most, answer := bigWindows(sys.RAMGB, bigBudget(sys), m.KVKB*1000, m.Context)
 		s := b.app.ssd.Spec(ssdModel{ID: m.ID, Name: m.Name, First: m.first(), Vision: m.role("projector"), Port: m.Port,
-			Context: start, MaxTokens: answer, Thinking: m.Thinking, DefaultThinking: m.Start})
+			Context: start, MaxContext: most, MaxTokens: answer, Thinking: m.Thinking, DefaultThinking: m.Start})
 		s.ID, s.Name, s.Port, s.Installed = m.ID, m.Name, m.Port, true
 		s.MaxContext, s.ParamsB = most, m.ParamsB
 		out = append(out, s)
@@ -346,6 +346,19 @@ func (m *EngineManager) setUpAs(same []string) string {
 	return ""
 }
 
+// runsFrom is the engine in engines.json that runs from a file of that name ("" when none does).
+func (m *EngineManager) runsFrom(name string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	for _, s := range m.fileSpecs {
+		if slices.ContainsFunc(s.ModelPaths, func(p string) bool { return strings.EqualFold(filepath.Base(p), name) }) {
+			return firstOf(s.Name, s.ID)
+		}
+	}
+	return ""
+}
+
 // copiesOf are the copies of an engine's model that Chimera made (drives.go), the newest first.
 func (m *EngineManager) copiesOf(id string) []string {
 	m.mu.Lock()
@@ -409,11 +422,13 @@ func (b *BigModels) planned(id string) (*bigModel, error) {
 	look, ok := b.looks[id]
 	b.mu.Unlock()
 	if ok {
-		return look.model.copy(), nil
+		m := look.model.copy()
+		m.Name = b.nameFor(m.Name, m.Files[0].SaveAs) // another build of it may have come since
+		return m, nil
 	}
 	o, ok := bigOfferOf(id)
 	if !ok {
-		return nil, errors.New("There's no such model to download.")
+		return nil, errors.New("Chimera has forgotten that one. Press Add to look at its page again.")
 	}
 	if name := b.app.engines.setUpAs(o.Same); name != "" {
 		return nil, fmt.Errorf("%s is set up on this computer already, in engines.json.", name)
@@ -480,6 +495,10 @@ func (m *bigModel) biggest() (n int64) {
 	}
 	return n
 }
+
+// withHoles lets a file have parts that aren't written yet and take no room. Elsewhere than on Windows every file may
+// (bigmodels_windows.go).
+var withHoles = func(*os.File) {}
 
 // home is the folder for the models on this computer's own drive.
 func (b *BigModels) home() string { return filepath.Join(b.app.dataDir, "models") }

@@ -29,6 +29,7 @@ type bigHub struct {
 	page, store *httptest.Server
 	mu          sync.Mutex
 	files       map[string][]byte // by their address on the page, from /resolve/ on
+	long        map[string]int64  // how long some of them are: past what's in files they're zeros
 	asked       []string          // what the store was asked for: "<path> <range>"
 
 	breakAfter atomic.Int64 // a connection is cut after so many bytes (0: never)
@@ -43,11 +44,12 @@ type bigHub struct {
 	slow       atomic.Int64 // nanoseconds before every 16 KB
 	open, most atomic.Int32 // answers under way, and the most there were at once
 	sent       atomic.Int64
-	times      []time.Time // when the page was asked
+	times      []time.Time           // when the page was asked
+	api        func(path string) any // what its API says of a path (nil: it isn't there)
 }
 
 func newBigHub(t *testing.T) *bigHub {
-	h := &bigHub{t: t, files: map[string][]byte{}}
+	h := &bigHub{t: t, files: map[string][]byte{}, long: map[string]int64{}}
 	h.wait.Store("")
 	cut := func(w http.ResponseWriter) {
 		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
@@ -61,24 +63,34 @@ func newBigHub(t *testing.T) *bigHub {
 		}
 		h.mu.Lock()
 		b, ok := h.files[r.URL.Path]
+		size := max(len(b), int(h.long[r.URL.Path]))
 		h.asked = append(h.asked, r.URL.Path+" "+r.Header.Get("Range"))
 		h.mu.Unlock()
 		if !ok {
 			http.Error(w, "no such file", 404)
 			return
 		}
-		from, to := 0, len(b)
+		from, to := 0, size
 		if v := r.Header.Get("Range"); v != "" && !h.whole.Load() {
 			var last int
-			if _, err := fmt.Sscanf(v, "bytes=%d-%d", &from, &last); err != nil || from > last || last >= len(b) {
-				h.t.Errorf("a range that isn't one: %q of %d bytes", v, len(b))
+			if _, err := fmt.Sscanf(v, "bytes=%d-%d", &from, &last); err != nil || from > last || last >= size {
+				h.t.Errorf("a range that isn't one: %q of %d bytes", v, size)
 			}
 			to = last + 1
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, last, len(b)))
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, last, size))
 			w.Header().Set("Content-Length", strconv.Itoa(to-from))
 			w.WriteHeader(206)
 		} else {
-			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+			w.Header().Set("Content-Length", strconv.Itoa(size))
+		}
+		if to > len(b) {
+			if to-from > 1<<26 {
+				h.t.Errorf("%d bytes asked for at once of %s, which is %d long: nobody needs those", to-from, r.URL.Path, size)
+				cut(w)
+				return
+			}
+			b = append(bytes.Clone(b[min(from, len(b)):]), make([]byte, to-max(from, len(b)))...)
+			from, to = 0, len(b)
 		}
 		n := h.open.Add(1)
 		defer h.open.Add(-1)
@@ -141,6 +153,17 @@ func newBigHub(t *testing.T) *bigHub {
 				w.Header().Set("Retry-After", v)
 			}
 			w.WriteHeader(int(h.say.Load()))
+			return
+		}
+		if at, ok := strings.CutPrefix(r.URL.RequestURI(), "/api/models/"); ok {
+			if said := h.api(at); said != nil {
+				if strings.HasSuffix(at, "?recursive=true") { // a long list comes in parts
+					w.Header().Set("Link", `<`+h.page.URL+`/api/models/`+at+`&cursor=2>; rel="next"`)
+				}
+				writeJSON(w, 200, said)
+				return
+			}
+			writeErr(w, 401, "Repository not found")
 			return
 		}
 		http.Redirect(w, r, h.store.URL+r.URL.Path, http.StatusFound)

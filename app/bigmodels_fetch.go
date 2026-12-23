@@ -417,6 +417,7 @@ func (g *bigGet) fetch(ctx context.Context) error {
 	}
 	defer f.Close()
 	noCache(f)
+	withHoles(f)
 	st, err := f.Stat()
 	if err != nil {
 		return g.driveTrouble(err)

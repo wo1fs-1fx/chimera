@@ -19,11 +19,13 @@ import (
 	"unicode"
 )
 
-// bigAdded is what came of pointing at a model: it's here (ID), or there's a question first (Ask).
+// bigAdded is what came of pointing at a model: it's here (ID), or there's a question first (Ask), or it's a page on
+// Hugging Face, and this is what's on it (Look).
 type bigAdded struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
-	Ask  string `json:"ask,omitempty"`
+	ID   string     `json:"id,omitempty"`
+	Name string     `json:"name,omitempty"`
+	Ask  string     `json:"ask,omitempty"`
+	Look *bigLooked `json:"look,omitempty"`
 }
 
 // Why a file can't be used, in words for the person.
@@ -31,7 +33,31 @@ var (
 	errBigNoGGUF = errors.New("This isn't a model file Chimera can run. It needs a file that ends in .gguf.")
 	errBigHelper = errors.New("This is only a helper file of a model. Pick the model's own file.")
 	errBigCutOff = errors.New("InferSSD can't read this file. It may be made for another program, or cut short.")
+	errBigTable  = errors.New("This build keeps a part of the model, its table, in a file apart, and Chimera can't use one like that yet. Look for a build that has it inside.")
 )
+
+// Add takes what a person put in the field: a model's file on this computer, or a page on Hugging Face (then build is
+// the one of its builds they picked, if they did).
+func (b *BigModels) Add(ctx context.Context, what, build string, anyway bool) (bigAdded, error) {
+	page, is, err := bigPageOf(what)
+	if !is {
+		return b.AddFile(ctx, what, anyway)
+	}
+	if err != nil {
+		return bigAdded{}, err
+	}
+	if why := b.whyNot(); why != "" {
+		return bigAdded{}, errors.New(why)
+	}
+	if build != "" {
+		page.At = build
+	}
+	look, err := b.lookAt(ctx, page)
+	if err != nil {
+		return bigAdded{}, err
+	}
+	return bigAdded{Name: look.Card.Name, Look: &look}, nil
+}
 
 // AddFile has Chimera run a model file the person has, where it is. One that would be too slow to be of use is asked
 // about first; anyway says that they want it nonetheless.
@@ -57,6 +83,9 @@ func (b *BigModels) AddFile(ctx context.Context, path string, anyway bool) (bigA
 	if err := b.app.ssd.Ready(ctx, func(string) {}); err != nil {
 		return bigAdded{}, err
 	}
+	if tableApart(first) {
+		return bigAdded{}, errBigTable
+	}
 	facts, err := b.app.ssd.Facts(ctx, first)
 	if err != nil {
 		return bigAdded{}, err
@@ -72,7 +101,7 @@ func (b *BigModels) AddFile(ctx context.Context, path string, anyway bool) (bigA
 	if fit := bigFitOf(m.size(), bigBudget(sys), b.driveSpeed(first, sys)); fit.State == "too_big" && !anyway {
 		return bigAdded{Name: m.Name, Ask: tooSlowAsk(m.Name, fit)}, nil
 	}
-	m.ID = b.idFor(m.Name)
+	m.ID = b.idFor(m.Name, "")
 	m.Port = b.freePort("")
 	m.Have = m.bytes()
 	b.mu.Lock()
@@ -154,6 +183,23 @@ func ownModelFile(path string) (string, error) {
 		}
 	}
 	return path, nil
+}
+
+// tableApart says whether a model is made to run with a table that isn't in any of its parts.
+func tableApart(first string) bool {
+	parts, err := modelParts(first)
+	if err != nil {
+		return false
+	}
+	madeFor := false
+	for _, p := range parts {
+		l, err := readGGUFFile(p)
+		if err != nil || l.Table {
+			return false
+		}
+		madeFor = madeFor || l.MadeFor
+	}
+	return madeFor
 }
 
 func readErr(path string, err error) error {
@@ -259,7 +305,7 @@ func beside(names []string, stem, prefix string) string {
 // traitsOf is what InferSSD says of a file, as running the model goes by it.
 func traitsOf(f ssdFacts, names ...string) bigTraits {
 	t := bigTraits{Context: f.Context, Thinking: f.Thinking, Start: f.DefaultLevel, AlwaysGB: float64(f.Always) / 1e9, ExpertsGB: float64(f.Experts) / 1e9,
-		TablesGB: float64(f.Tables) / 1e9, TokenGB: float64(f.PerToken) / 1e9}
+		TablesGB: float64(f.Tables) / 1e9, TokenGB: float64(f.PerToken) / 1e9, KVKB: float64(f.ChatToken) / 1e3}
 	if len(t.Thinking) > 0 && !slices.Contains(t.Thinking, t.Start) {
 		t.Start = t.Thinking[len(t.Thinking)-1]
 		if i := slices.Index(t.Thinking, "medium"); i >= 0 {
@@ -287,8 +333,12 @@ func (b *BigModels) nameFor(own, file string) string {
 	if len(name) < 3 {
 		name = firstOf(clean(bigName(file)), "Model")
 	}
+	names := b.app.engines.names()
+	for _, m := range b.all() { // also one on its way: it isn't an engine yet
+		names = append(names, m.Name)
+	}
 	taken := func(n string) bool {
-		return slices.ContainsFunc(b.app.engines.names(), func(x string) bool { return strings.EqualFold(x, n) })
+		return slices.ContainsFunc(names, func(x string) bool { return strings.EqualFold(x, n) })
 	}
 	if out := clean(bigName(file)); taken(name) && out != "" {
 		name = out
@@ -299,8 +349,8 @@ func (b *BigModels) nameFor(own, file string) string {
 	return name
 }
 
-// idFor is a new engine's id for a model's name.
-func (b *BigModels) idFor(name string) string {
+// idFor is a new engine's id for a model's name. first is its first file's SHA-256 ("" when that isn't known).
+func (b *BigModels) idFor(name, first string) string {
 	id := strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'A' && r <= 'Z':
@@ -321,7 +371,7 @@ func (b *BigModels) idFor(name string) string {
 	}
 	taken := func(id string) bool {
 		_, listed := bigOfferOf(id)
-		return listed || b.app.engines.hasID(id) || b.find(id) != nil
+		return listed || b.app.engines.hasID(id) || b.find(id) != nil || b.lookedAnother(id, first)
 	}
 	for n, base := 2, id; taken(id); n++ {
 		id = fmt.Sprintf("%s-%d", base, n)

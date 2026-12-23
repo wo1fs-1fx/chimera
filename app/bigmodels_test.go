@@ -58,6 +58,11 @@ func (s *fakeSSD) Ready(ctx context.Context, say func(string)) error {
 func (s *fakeSSD) Facts(_ context.Context, first string) (ssdFacts, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if parts, err := modelParts(first); err != nil {
+		return ssdFacts{}, err
+	} else if _, err := readGGUFFile(parts[len(parts)-1]); err != nil { // all of it is there to be read, as big as it says
+		return ssdFacts{}, err
+	}
 	if f, ok := s.facts[filepath.Base(first)]; ok {
 		return f, nil
 	}

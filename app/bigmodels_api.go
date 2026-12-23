@@ -66,14 +66,15 @@ func (a *App) bigModelRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/big-models/add", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Path   string `json:"path"`
-			Anyway bool   `json:"anyway"`
+			Path   string `json:"path"`   // a model's file here, or a page on Hugging Face
+			Build  string `json:"build"`  // which of the page's
+			Anyway bool   `json:"anyway"` // though it would be too slow
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
 			return
 		}
-		added, err := a.bigs.AddFile(r.Context(), req.Path, req.Anyway)
+		added, err := a.bigs.Add(r.Context(), req.Path, req.Build, req.Anyway)
 		if err != nil {
 			writeErr(w, 409, err.Error())
 			return
