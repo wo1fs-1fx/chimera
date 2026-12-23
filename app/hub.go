@@ -1900,7 +1900,8 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 			if !t.ollamaOK && !t.lendsEngine(st.Model) { // it lends only its engines now
 				return t.Name + "'s Ollama isn't running."
 			}
-			if st.NeedCtx > 0 {
+			roomy := &hubStep{Model: st.Model, Target: st.Target, Private: st.Private, RequesterOwner: st.RequesterOwner, NeedCaps: st.NeedCaps, Kind: st.Kind, Exclude: st.Exclude}
+			if _, _, ok := h.fits(t, roomy); ok && st.NeedCtx > 0 {
 				return t.Name + " doesn't lend " + what + " with enough room for this much text."
 			}
 			return t.Name + " doesn't lend " + what + "."
