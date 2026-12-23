@@ -58,6 +58,8 @@ type Node struct {
 
 	wake    chan struct{}
 	beatNow chan struct{}
+	stirred chan struct{} // something here changed: the hub may want to hear it (pace.go)
+	beats   beats         // what it told the hub last, and what it was told (beat.go)
 }
 
 func NewNode(app *App) *Node {
@@ -67,6 +69,7 @@ func NewNode(app *App) *Node {
 		usedModels: map[string]bool{},
 		wake:       make(chan struct{}, 1),
 		beatNow:    make(chan struct{}, 1),
+		stirred:    make(chan struct{}, 1),
 	}
 }
 
@@ -88,15 +91,10 @@ func (n *Node) client() (*HubClient, error) {
 // ---------- membership ----------
 
 func (n *Node) membershipLoop() {
-	t := time.NewTicker(beatEvery)
-	defer t.Stop()
 	for {
 		n.heartbeat()
-		select {
-		case <-n.app.quit:
+		if !n.waitBeat() { // pace.go
 			return
-		case <-t.C:
-		case <-n.beatNow:
 		}
 	}
 }
@@ -344,6 +342,11 @@ func (n *Node) heartbeat() {
 	if err != nil {
 		return
 	}
+	n.tell(cfg, c, n.says(cfg))
+}
+
+// says is what this computer tells the hub of itself.
+func (n *Node) says(cfg Config) heartbeatReq {
 	ost := n.app.ollama.State()
 	sys := n.app.sysInfo()
 	n.mu.Lock()
@@ -369,11 +372,17 @@ func (n *Node) heartbeat() {
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
+	return hb
+}
+
+// tell sends a heartbeat, and keeps the network as the hub answers it is.
+func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	snap, err := c.Heartbeat(ctx, hb)
+	snap, err := n.beats.exchange(ctx, c, hb, n.app.watching())
 	cancel()
 
 	n.mu.Lock()
+	wasOK, wasErr, wasSnap := n.hubOK, n.hubErr, n.snap
 	if err != nil {
 		var ae *apiError
 		n.refused = errors.As(err, &ae) && ae.Status == 401
@@ -389,7 +398,7 @@ func (n *Node) heartbeat() {
 	} else {
 		n.hubOK, n.hubErr = true, ""
 		n.downAt, n.refused = time.Time{}, false
-		n.snap = &snap
+		n.snap = snap
 		n.lastBeat = time.Now()
 		if netChanged(cfg, snap.Network) {
 			// The network's name, and its hub's id and addresses (hub_reach.go), kept with the
@@ -411,11 +420,14 @@ func (n *Node) heartbeat() {
 			})
 		}
 	}
+	changed := n.hubOK != wasOK || n.hubErr != wasErr || n.snap != wasSnap
 	n.mu.Unlock()
 	if err == nil {
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
-	n.app.notify()
+	if changed {
+		n.app.notifyPages()
+	}
 }
 
 // netChanged says a heartbeat's view of the network differs from what this computer keeps:

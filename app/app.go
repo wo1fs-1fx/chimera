@@ -477,6 +477,14 @@ func (a *App) sysInfo() SysInfo {
 // ---------- change notifications for the interface ----------
 
 func (a *App) notify() {
+	if a.node != nil {
+		signal1(a.node.stirred) // the network may want to hear it (pace.go)
+	}
+	a.notifyPages()
+}
+
+// notifyPages tells the open pages alone: what the network just said isn't news to it.
+func (a *App) notifyPages() {
 	a.subMu.Lock()
 	defer a.subMu.Unlock()
 	for ch := range a.subs {
@@ -492,6 +500,7 @@ func (a *App) subscribe() chan struct{} {
 	a.subMu.Lock()
 	a.subs[ch] = struct{}{}
 	a.subMu.Unlock()
+	a.looked() // pace.go
 	return ch
 }
 

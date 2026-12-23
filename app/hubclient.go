@@ -96,18 +96,7 @@ func (c *HubClient) call(ctx context.Context, method, path string, in, out any) 
 		return false, nil
 	}
 	if resp.StatusCode >= 400 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		var e struct {
-			Error string `json:"error"`
-		}
-		msg := strings.TrimSpace(string(b))
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			msg = e.Error
-		}
-		if msg == "" {
-			msg = resp.Status
-		}
-		return false, &apiError{Status: resp.StatusCode, Msg: msg}
+		return false, hubSays(resp)
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -117,6 +106,22 @@ func (c *HubClient) call(ctx context.Context, method, path string, in, out any) 
 		_, _ = io.Copy(io.Discard, resp.Body)
 	}
 	return true, nil
+}
+
+// hubSays is the hub's refusal, in its own words.
+func hubSays(resp *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := strings.TrimSpace(string(b))
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	if msg == "" {
+		msg = resp.Status
+	}
+	return &apiError{Status: resp.StatusCode, Msg: msg}
 }
 
 func (c *HubClient) Ping(ctx context.Context) (string, error) {
@@ -143,12 +148,6 @@ func (c *HubClient) Join(ctx context.Context, req joinReq) (joinResp, error) {
 func (c *HubClient) Leave(ctx context.Context) error {
 	_, err := c.call(ctx, "POST", "/v1/leave", map[string]any{}, nil)
 	return err
-}
-
-func (c *HubClient) Heartbeat(ctx context.Context, hb heartbeatReq) (NetSnapshot, error) {
-	var out NetSnapshot
-	_, err := c.call(ctx, "POST", "/v1/heartbeat", hb, &out)
-	return out, err
 }
 
 // Poll waits for work. It returns nil when there's nothing to do.
