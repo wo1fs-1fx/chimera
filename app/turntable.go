@@ -545,7 +545,7 @@ func placeTurntable(folder, dir, from string, old *turnMade, made turnMade) erro
 		}
 	}
 	b, _ := json.MarshalIndent(made, "", " ")
-	return os.WriteFile(filepath.Join(full, turnRecord), b, 0o644)
+	return writeSaved(filepath.Join(full, turnRecord), b, 0o644)
 }
 
 // turnSum is a hash of the files (paths in folder) and their bytes.
