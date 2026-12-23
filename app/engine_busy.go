@@ -52,6 +52,9 @@ func (m *EngineManager) inUse(id string) bool {
 		return false
 	}
 	cmd, port := e.cmd, e.spec.Port
+	if e.spec.SSD != nil {
+		port = e.spec.SSD.port(port) // another program may have had its own as it started
+	}
 	m.mu.Unlock()
 	busy, mute := othersAsk(port)
 	m.mu.Lock()
