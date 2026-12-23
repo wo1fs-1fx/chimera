@@ -99,7 +99,9 @@ func folderHolder(dir string) int {
 	// The number may have gone to another program since.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "ps", "-ww", "-p", strconv.Itoa(r.PID), "-o", "comm=").Output()
+	cmd := exec.CommandContext(ctx, "ps", "-ww", "-p", strconv.Itoa(r.PID), "-o", "comm=")
+	cmd.Env = psEnv()
+	b, err := cmd.Output()
 	if name := filepath.Base(strings.TrimSpace(string(b))); err != nil || !strings.Contains(strings.ToLower(name), "chimera") {
 		return 0
 	}

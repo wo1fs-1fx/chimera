@@ -1,13 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -373,5 +376,90 @@ func TestAppleToolsAreFoundWithoutAskingEachTime(t *testing.T) {
 	}
 	if childrenSoFar(t) != started {
 		t.Error("xcode-select was asked again")
+	}
+}
+
+// A program that was only slow to start, as when the computer has just come up and is busy with much else, is found
+// at a look a few seconds later, not a minute or five after. One that never answers isn't asked again and again.
+func TestASlowProgramIsAskedAgainSoon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts")
+	}
+	soon := askAgainIn
+	askAgainIn = 30 * time.Millisecond
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	asked := filepath.Join(bin, "asked")
+	stand := func(answersAt int) { // it says its version from that time on
+		_ = os.Remove(asked)
+		script := fmt.Sprintf("#!/bin/sh\necho x >> '%s'\nn=$(wc -l < '%s')\n[ $n -ge %d ] && echo 'Blender 5.0.1'\nexit 0\n", asked, asked, answersAt)
+		if err := os.WriteFile(filepath.Join(bin, "blender"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	times := func() int {
+		b, _ := os.ReadFile(asked)
+		return strings.Count(string(b), "x")
+	}
+	looks := func() (*App, func()) {
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		a.tools.comfy.base = "http://127.0.0.1:1"
+		done := make(chan struct{})
+		go func() { a.tools.loop(); close(done) }()
+		return a, func() { a.quitOnce.Do(func() { close(a.quit) }); <-done }
+	}
+
+	stand(2)
+	a, end := looks()
+	waitFor(t, "the slow Blender found", func() bool { return blenderOf(a) == "Blender 5.0.1" })
+	end()
+	if n := times(); n != 2 {
+		t.Errorf("asked %d times", n)
+	}
+
+	stand(1000)
+	_, end = looks()
+	waitFor(t, "three looks", func() bool { return times() >= 3 })
+	time.Sleep(20 * askAgainIn)
+	end()
+	if n := times(); n != 3 {
+		t.Errorf("one that never answers was asked %d times", n)
+	}
+	askAgainIn = soon // (the looks have ended)
+}
+
+func blenderOf(a *App) string {
+	a.tools.mu.Lock()
+	defer a.tools.mu.Unlock()
+	return a.tools.ext["blender"].Version
+}
+
+// An app opened from the Dock has no language set, and ps then spelled out what isn't English in a path.
+func TestProgramsAreFoundWhateverTheirLetters(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("elsewhere ps gives a program's name alone")
+	}
+	for _, v := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
+		t.Setenv(v, "")
+	}
+	dir := filepath.Join(realDir(t.TempDir()), "Zoë 作品.app")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "sleeper")
+	if err := os.Symlink("/bin/sleep", p); err != nil { // (a Mac ends a copy of a program of its own)
+		t.Fatal(err)
+	}
+	cmd := exec.Command(p, "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	plain := func(p string) string { return strings.TrimPrefix(p, "/private") }
+	waitFor(t, "it among the running programs", func() bool {
+		return slices.ContainsFunc(runningPrograms(), func(l string) bool { return plain(strings.TrimSpace(l)) == plain(p) })
+	})
+	if !slices.Contains(programsIn(dir), cmd.Process.Pid) {
+		t.Errorf("not among the programs of its app: %v", programsIn(dir))
 	}
 }
