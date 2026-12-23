@@ -57,6 +57,7 @@ type App struct {
 	styles        *StyleStore    // the style lab's rounds and grades (styles.go)
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
+	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
