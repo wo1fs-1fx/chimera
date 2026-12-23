@@ -1,0 +1,60 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A settings file that a crash left without its words doesn't make this a new computer, nor the host's one a new network.
+func TestAComputerStaysItselfWhenItsFilesAreSpoilt(t *testing.T) {
+	for name, spoilt := range map[string]string{"empty": "", "zeros": strings.Repeat("\x00", 300), "cut off": `{"device_id": "abc", "tok`} {
+		dir := t.TempDir()
+		was := loadConfig(dir)
+		was.HubAddress, was.Token, was.MaxSlots, was.SetupDone = "100.101.102.103:7480", "secret", 2, true
+		if err := saveConfig(dir, was); err != nil {
+			t.Fatal(err)
+		}
+		loadConfig(dir) // a start
+		if err := os.WriteFile(configPath(dir), []byte(spoilt), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c := loadConfig(dir); c.DeviceID != was.DeviceID || c.Token != "secret" || c.MaxSlots != 2 || !c.SetupDone {
+			t.Errorf("%s: %+v", name, c)
+		}
+		if b, err := os.ReadFile(configPath(dir) + ".unreadable"); err != nil || string(b) != spoilt {
+			t.Errorf("%s: the spoilt one isn't kept: %q %v", name, b, err)
+		}
+
+		path := filepath.Join(dir, "hub.json")
+		h := NewHub(path, 1)
+		h.mu.Lock()
+		h.st.Devices["d1"] = &hubDevice{ID: "d1", Name: "Mini", Token: "its token"}
+		h.saveLocked()
+		h.mu.Unlock()
+		NewHub(path, 1)
+		if err := os.WriteFile(path, []byte(spoilt), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if again := NewHub(path, 1); again.HubID() != h.HubID() || again.Invite() != h.Invite() || again.tokens["its token"] != "d1" {
+			t.Errorf("%s: the host came back as another network", name)
+		}
+	}
+
+	// Nothing to fall back on: a new computer, with what a new one has.
+	dir := t.TempDir()
+	if err := os.WriteFile(configPath(dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := loadConfig(dir); !c.AutoStartOllama || !c.AppWindow || c.MaxSlots != 1 || c.DeviceID == "" {
+		t.Errorf("as a new one: %+v", c)
+	}
+	// One value of another kind (another version's) isn't a spoilt file: the rest counts.
+	if err := os.WriteFile(configPath(dir), []byte(`{"device_id": "kept", "max_slots": "two"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := loadConfig(dir); c.DeviceID != "kept" {
+		t.Errorf("another version's: %+v", c)
+	}
+}
