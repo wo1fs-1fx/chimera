@@ -41,12 +41,14 @@ const liveRemote = () => document.documentElement.classList.contains("remote"); 
 // ---------- the stream ----------
 // connectStream starts it all, once the page is up (app.js's last line).
 function connectStream() {
+  live.touched = Date.now();
   livePutBack();
   document.addEventListener("visibilitychange", liveSight);
   addEventListener("pageshow", (e) => { if (e.persisted) liveConnect(); });
   for (const ev of ["online", "focus"]) addEventListener(ev, () => { if (live.lost && !document.hidden) liveConnect(); });
   const touched = () => { live.touched = Date.now(); };
-  for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, touched, { capture: true, passive: true });
+  const yours = (e) => { if (e.isTrusted !== false) touched(); }; // not words the page puts back itself
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, yours, { capture: true, passive: true });
   addEventListener("blur", () => { touched(); live.left = Date.now(); }); // to another program, or into a page in the chat
   document.addEventListener("dragstart", (e) => { live.dragging = !!(e.target.closest && e.target.closest(".chat-row")); });
   for (const ev of ["dragend", "drop", "pointerdown"]) document.addEventListener(ev, () => { live.dragging = false; }, true);
@@ -57,7 +59,6 @@ function connectStream() {
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { live.pressed = 0; }, true);
   const tree = $("#chat-tree");
   if (tree) tree.addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
-  live.touched = Date.now();
   live.day = new Date().toDateString();
   liveConnect();
   if (document.hidden) liveSight();
@@ -687,9 +688,9 @@ function liveChatBefore() {
 async function liveBackIn() {
   const left = live.back;
   if (!left) return;
-  if (view !== "chat") { // its lists are still coming: tried until it's there, unless you've gone on
+  if (view !== "chat") { // held there while its lists come, for five seconds, unless you've gone on
     const t = live.touched, page = document.scrollingElement;
-    const put = (n) => { if (view !== left.view || live.touched !== t || n > 50) return; page.scrollTop = left.top; if (Math.abs(page.scrollTop - left.top) > 1 || n < 3) setTimeout(put, 100, n + 1); };
+    const put = (n) => { if (view !== left.view || live.touched !== t) return; page.scrollTop = left.top; if (n < 50) setTimeout(put, 100, n + 1); };
     put(0);
     return;
   }

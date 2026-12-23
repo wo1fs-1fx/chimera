@@ -267,9 +267,13 @@ class Window(cdp.Chrome):
         self.call("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": mobile})
         if mobile:
             self.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
-        # Whether "Chimera isn't running" was ever shown, over the page's own reloads too.
+        # Chrome keeps a list's place by itself, and a page's over a reload. Safari, which Chimera's window on a Mac
+        # and a phone use, doesn't, so none of the windows here does. And whether "Chimera isn't running" was ever
+        # shown, over the page's own reloads too.
         self.call("Page.addScriptToEvaluateOnNewDocument", {"source": before + """
+          if (top === self) history.scrollRestoration = "manual";
           if (top === self) addEventListener("DOMContentLoaded", () => {
+            document.head.insertAdjacentHTML("beforeend", "<style>* { overflow-anchor: none !important }</style>");
             const g = document.querySelector("#gone");
             if (g) new MutationObserver(() => { if (!g.hidden) sessionStorage.setItem("test-gone", Date.now()); }).observe(g, { attributes: true });
           });"""})
@@ -461,6 +465,10 @@ def part_list(c, a, b, phone):
     c.api("PATCH", "/api/sessions/fresh00001", {"title": "On top"})
     b.sees("a new chat above them", ROW % "fresh00001", more=ROWS + "[0].textContent")
     b.keeps("its place in the list with one more on top", "Math.abs(%s.getBoundingClientRect().top - %f) < 2" % (ROW % "older00010", y), "$('#chat-tree').scrollTop")
+    y = b.eval("%s.getBoundingClientRect().top" % (ROW % "older00010"))
+    c.api("POST", "/api/sessions/delete", {"ids": ["older00009"]})  # the topmost in sight, by a hair
+    b.sees("the row go that the list was held by", "!" + ROW % "older00009")
+    b.keeps("its place in the list all the same", "Math.abs(%s.getBoundingClientRect().top - %f) < 2" % (ROW % "older00010", y), "$('#chat-tree').scrollTop")
     y = b.eval("%s.getBoundingClientRect().top" % (ROW % "older00012"))
     c.api("POST", "/api/sessions/delete", {"ids": ["older00011"]})
     b.sees("one of its rows go", "!" + ROW % "older00011")
@@ -557,6 +565,18 @@ def part_page(c, a, b, phone):
     time.sleep(2)  # saved, and looked at again by both
     for w in (a, b):
         w.keeps("it playing", "window.__plays[0].size === 1 && $$('#messages iframe').length === 1 && %s.length === 4" % MSGS, "window.__plays[0].size")
+    path = os.path.join(c.data, "sessions", "pages00001.json")
+    with open(path) as f:
+        chat = json.load(f)
+    chat["messages"][3]["note"] = "It ran here."
+    with open(os.path.join(c.work, "pages00001.json"), "w") as f:
+        json.dump(chat, f)
+    os.replace(os.path.join(c.work, "pages00001.json"), path)
+    for w in (a, b):
+        w.sees("a note on that reply", "$('#messages > .msg:last-child .note').textContent.includes('It ran here')", 7)
+    time.sleep(0.5)
+    for w in (a, b):
+        w.keeps("its page playing under the note", "window.__plays[0].size === 1 && $$('#messages iframe').length === 1", "window.__plays[0].size")
     # The box under a page that says what to change in it goes with the page: what comes meanwhile waits for it.
     b.click("#messages > .msg:last-child [data-msg-act=change]")
     b.soon("$('.change-form textarea')")
