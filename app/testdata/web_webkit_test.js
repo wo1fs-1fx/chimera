@@ -35,7 +35,7 @@ function style(decl) {
 // The rest of a browser, as much of it as webkit.js touches. `quiet`: whether it can leave a focus ring out when asked;
 // `anchors`: whether it keeps your place in what scrolls by itself, as Chrome does.
 function browser(userAgent, hostname, { sheets = [], quiet = true, anchors = false, boxes = {} } = {}) {
-  const b = { classes: [], on: {}, loaded: [], focused: [], frames: [], sizes: [], kids: [], styles: {} };
+  const b = { classes: [], on: {}, loaded: [], focused: [], frames: [], later: [], sizes: [], kids: [], styles: {} };
   class HTMLElement { focus(o) { if (quiet && o) o.focusVisible; b.focused.push([this.name, o]); b.document.activeElement = this; } }
   b.HTMLElement = HTMLElement;
   b.document = {
@@ -46,7 +46,7 @@ function browser(userAgent, hostname, { sheets = [], quiet = true, anchors = fal
   const seen = (into) => class { constructor(f) { this.f = f; this.of = new Set(); into.push(this); } observe(n) { this.of.add(n); this.list = n; } unobserve(n) { this.of.delete(n); } };
   const given = {
     navigator: { userAgent }, location: { hostname }, document: b.document, window: b.window, CSSStyleRule, HTMLElement, CSS: { supports: (k) => k === "overflow-anchor" && anchors },
-    addEventListener: (k, f) => { b.on[k] = f; }, ResizeObserver: seen(b.sizes), MutationObserver: seen(b.kids), requestAnimationFrame: (f) => b.frames.push(f), getComputedStyle: (e) => ({ position: e.position || "static" }),
+    addEventListener: (k, f) => { b.on[k] = f; }, ResizeObserver: seen(b.sizes), MutationObserver: seen(b.kids), requestAnimationFrame: (f) => b.frames.push(f), setTimeout: (f) => b.later.push(f), getComputedStyle: (e) => ({ position: e.position || "static" }),
   };
   b.focused.length = 0;
   new Function(...Object.keys(given), "with (window) {" + read("webkit.js") + "\n}")(...Object.values(given));
@@ -102,6 +102,9 @@ same(run(AGENTS.window, "127.0.0.1", [{ get cssRules() { throw new Error("Securi
   same(click(make("nothing", { closest: () => null })), [], "a click beside everything");
   same(click(make("Send", { holds: true })), [], "what has the keyboard in it already");
   same(click(make("Share", { closest: () => ({ control: make("its switch") }) })), [["its switch", quietly]], "a switch's words");
+  const press = (t) => { b.focused.length = 0; b.on.mousedown({ target: t }); const at = b.focused.length; b.later.splice(0).forEach((f) => f()); return [at, b.focused.map(([n, o]) => [n, o])]; };
+  same(press(make("Window", { type: "range" })), [0, [["Window", quietly]]], "a slider has the keyboard as soon as it's pressed, once WebKit has taken it from where it was: moved, it can slip from under the mouse and get no click");
+  same([press(make("Window", { type: "range", disabled: true })), press(save)], [[0, []], [0, []]], "one that's off, and a button: not at the press");
   const moved = (from, to, o) => { b.document.activeElement = from; b.focused.length = 0; to.focus(o); return b.focused[0]; };
   same(moved(save, make("a menu's first line")), ["a menu's first line", { focusVisible: false }], "moved on from a clicked button: no ring");
   same(moved(save, make("a line"), { preventScroll: true }), ["a line", { focusVisible: false, preventScroll: true }], "with what else was asked for kept");

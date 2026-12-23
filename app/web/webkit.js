@@ -36,6 +36,8 @@
       const t = e.isTrusted && e.detail > 0 && e.target.closest("button, a[href], summary, select, input, label"), b = (t && t.control) || t;
       if (b && !b.disabled && !b.contains(document.activeElement)) focus.call(b, { preventScroll: true, focusVisible: false });
     }, true);
+    // (a slider as it's pressed: the words it changes can push it from under the mouse, and then it gets no click)
+    addEventListener("mousedown", (e) => { const r = e.target; if (r.type === "range" && !r.disabled) setTimeout(() => focus.call(r, { preventScroll: true, focusVisible: false })); }, true);
     HTMLElement.prototype.focus = function (o) {
       const was = document.activeElement, quiet = was && was !== document.body && !was.matches(":focus-visible") && !this.matches(typed);
       return focus.call(this, quiet ? { focusVisible: false, ...o } : o);
