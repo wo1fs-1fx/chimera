@@ -114,6 +114,7 @@ type Edit3D struct {
 	logTail *studioLog
 
 	edits map[string]*edit3dEdit
+	swept sync.Once // before the first edit: what an earlier Chimera left in work/
 	idle  *time.Timer
 	// studioArgs: tests start a stand-in Studio instead.
 	studioArgs func(home, py string) []string
@@ -432,7 +433,7 @@ func (e *Edit3D) stop() {
 	}
 }
 
-// Stop is for Chimera's quitting.
+// Stop is for Chimera's quitting: the copies being edited go with the Studio.
 func (e *Edit3D) Stop() {
 	e.mu.Lock()
 	if e.idle != nil {
@@ -440,6 +441,7 @@ func (e *Edit3D) Stop() {
 	}
 	e.mu.Unlock()
 	e.stop()
+	_ = os.RemoveAll(filepath.Join(e.dir, "work"))
 }
 
 // call asks the Studio's API, with its token.
@@ -995,6 +997,7 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	if ext == ".glb" {
 		ed.Bones, ed.Anims = glbRig(data)
 	}
+	e.swept.Do(func() { _ = os.RemoveAll(filepath.Join(e.dir, "work")) }) // a Chimera that ended in the middle of an edit
 	if err := e.workCopy(ed, data); err != nil {
 		return edit3dReply{}, err
 	}

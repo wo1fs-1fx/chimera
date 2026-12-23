@@ -450,6 +450,31 @@ func TestEditingAModelPutsItWhereItsUsed(t *testing.T) {
 	}
 }
 
+// The copies the Studio edits go when Chimera quits in the middle of an edit, and what a Chimera that
+// was ended left of them goes before the next edit: they stayed in the data folder for good.
+func TestAnEditCutShortLeavesNoCopies(t *testing.T) {
+	r := newEditRig(t)
+	copies := filepath.Join(r.a.dataDir, "edit3d", "work")
+	must(t, os.MkdirAll(filepath.Join(copies, "0123456789ab", "1"), 0o700))
+	must(t, os.WriteFile(filepath.Join(copies, "0123456789ab", "1", "old.glb"), r.orig, 0o600))
+	var open, second edit3dReply
+	if code := r.post("/api/edit3d/open", map[string]string{"chat": r.sess.ID, "file": r.fileID}, &open); code != 200 {
+		t.Fatalf("open: %d %+v", code, open)
+	}
+	if code := r.post("/api/edit3d/open", map[string]string{"shelf": r.shelfID}, &second); code != 200 {
+		t.Fatalf("a second one: %d %+v", code, second)
+	}
+	ents, err := os.ReadDir(copies)
+	must(t, err)
+	if len(ents) != 2 || !fileExists(r.work(open.ID)) || !fileExists(r.work(second.ID)) {
+		t.Fatalf("while two are edited, their copies and nothing older: %v", ents)
+	}
+	r.a.edit3d.Stop()
+	if fileExists(copies) {
+		t.Fatal("the copies are still there once Chimera has quit")
+	}
+}
+
 // A rigged character: the window is told its skeleton will be lost, and the shelf keeps its rigged
 // copy, since later games animate it.
 func TestARiggedCharacterKeepsItsRigOnTheShelf(t *testing.T) {
