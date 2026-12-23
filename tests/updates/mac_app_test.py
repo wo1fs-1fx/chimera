@@ -412,5 +412,8 @@ if __name__ == "__main__":
             for d in [d for d in dirs if d.endswith(".app")]:
                 run(LSREGISTER, "-u", os.path.join(root, d))
                 dirs.remove(d)
+        for of in ("CACHE", "TEMP"):  # and keeps folders of its name, for what its page is drawn with
+            place = run("/usr/bin/getconf", f"DARWIN_USER_{of}_DIR")[1]
+            if place: shutil.rmtree(os.path.join(place, ID), ignore_errors=True)
     print(f"\n{checks - failed} of {checks} checks passed in {time.time() - t0:.0f} s")
     sys.exit(1 if failed else 0)
