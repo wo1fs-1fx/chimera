@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -193,6 +194,22 @@ func fileURL(p string) string {
 	}
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
+
+// filePath is the path in a file's address (file:///Users/alex/a%20b.pdf, file:///C:/Users/alex/a.pdf); ok is false for
+// anything else, which comes back as it is.
+func filePath(addr string) (p string, ok bool) {
+	if len(addr) < 7 || !strings.EqualFold(addr[:7], "file://") {
+		return addr, false
+	}
+	p = percentByte.ReplaceAllStringFunc(addr[7:], func(x string) string { b, _ := hex.DecodeString(x[1:]); return string(b) })
+	p = strings.TrimPrefix(p, "localhost")
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return p, true
+}
+
+var percentByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 func fileExists(p string) bool {
 	_, err := os.Stat(p)

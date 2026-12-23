@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -83,15 +82,7 @@ var shellEscape = regexp.MustCompile(`\\([ ()&'"\[\]!#$;,])`)
 // tidyPath takes the quotes, a file:// in front, a shell's backslashes and $HOME out of a path.
 func tidyPath(p string) string {
 	p = strings.TrimSpace(strings.Trim(strings.TrimSpace(p), "`\"'"))
-	if u, ok := strings.CutPrefix(p, "file://"); ok {
-		if d, err := url.PathUnescape(u); err == nil {
-			u = d
-		}
-		p = strings.TrimPrefix(u, "localhost")
-		if len(p) > 2 && p[0] == '/' && p[2] == ':' { // /C:/Users/...
-			p = p[1:]
-		}
-	}
+	p, _ = filePath(p)
 	if runtime.GOOS != "windows" {
 		p = shellEscape.ReplaceAllString(p, "$1")
 	}

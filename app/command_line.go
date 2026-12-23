@@ -226,7 +226,7 @@ func namedPaths(words []shellWord, dir string) (out []string) {
 // pathsIn are the paths a word can hold: itself, and what follows an = or a : in it (--out=~/x, src:/data).
 func pathsIn(w string) []string {
 	if strings.Contains(w, "://") {
-		if p, ok := strings.CutPrefix(w, "file://"); ok {
+		if p, ok := filePath(w); ok {
 			return []string{p}
 		}
 		return nil

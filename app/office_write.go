@@ -130,10 +130,11 @@ func (m *docMaker) readPicture(to string) *docPic {
 		}
 		return &docPic{why: "it's on the web, and pictures come from files here" + how}
 	}
-	if u, err := url.PathUnescape(to); err == nil && strings.Contains(to, "%") {
+	if p, ok := filePath(to); ok {
+		to = p
+	} else if u, err := url.PathUnescape(to); err == nil && strings.Contains(to, "%") {
 		to = u
 	}
-	to = strings.TrimPrefix(to, "file://")
 	if m.near != "" && !filepath.IsAbs(filepath.FromSlash(to)) && !strings.HasPrefix(to, "~") {
 		if f, err := insideFolder(m.near, path.Clean(filepath.ToSlash(to))); err == nil && fileExists(f) {
 			return docPicture(m.ctx, f)

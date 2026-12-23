@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -140,13 +139,7 @@ func noExperts(bytes int64) error {
 // or a folder that holds one model.
 func ownModelFile(path string) (string, error) {
 	path = strings.Trim(strings.TrimSpace(path), `"'`)
-	if rest, ok := strings.CutPrefix(path, "file://"); ok { // as a file dragged into the field comes
-		if path = strings.TrimPrefix(rest, "localhost"); strings.Contains(path, "%") {
-			if p, err := url.PathUnescape(path); err == nil {
-				path = p
-			}
-		}
-	}
+	path, _ = filePath(path) // as a file dragged into the field comes
 	path = homePath(path)
 	if path == "" {
 		return "", errors.New("Pick a model's file first.")
