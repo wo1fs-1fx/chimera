@@ -79,6 +79,9 @@ h = draw(real.theirs);
 const theirs = cards(h).find((c) => c.includes("Here already"));
 ok(theirs && theirs.includes("Qwen 3.8 Flash Next") && !theirs.includes("<button") && theirs.includes("in engines.json: My &lt;b&gt;quick&lt;/b&gt; one."), `one they set up themselves: ${theirs}`);
 
+h = page.bigCard({ ...real.mac24.cards[0], here: "yours", here_as: "Mine & <1>" });
+ok(h.includes('title="It\'s under On this computer, as Mine &amp; &lt;1&gt;."') && h.includes("Here already") && !h.includes("<button"), `one they have from elsewhere: ${h}`);
+
 // ---------- a download, on its card and under On this computer ----------
 const base = { id: "qwen4-35b", name: "Qwen 4 35B", offer: "qwen4-35b", bytes: 38200000000 };
 const at = (r) => { const row = { ...base, ...r }; const html = draw(real.mac24, [row]); return { row, card: cards(html).find((c) => c.includes("Qwen 4 35B")), own: page.bigOwnedRest().join(""), line: page.bigLine(row) }; };

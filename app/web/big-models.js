@@ -113,7 +113,7 @@ function bigCard(c, r, cant, more) {
   const coming = r && r.state !== "ready", dim = cant || (c.fit === "too_big" && !r && !c.here);
   let act = "";
   if (r && r.state === "ready") act = `<span class="have" title="It's in the model picker. Remove it under On this computer."><span class="led ice"></span>Installed</span>`;
-  else if (c.here) act = `<span class="have" title="${c.here === "yours" ? `Chimera runs ${esc(c.here_as)} from a file of yours already.` : `It's set up on this computer already, in engines.json${c.here_as ? `: ${esc(c.here_as)}` : ""}.`}"><span class="led ice"></span>Here already</span>`;
+  else if (c.here) act = `<span class="have" title="${c.here === "yours" ? `It's under On this computer, as ${esc(c.here_as)}.` : `It's set up on this computer already, in engines.json${c.here_as ? `: ${esc(c.here_as)}` : ""}.`}"><span class="led ice"></span>Here already</span>`;
   else if (cant) act = "";
   else if (coming && bigComing(r)) act = `${bigBar(r) ? `<span class="dl"><span class="dl-text"></span>${bigBar(r)}</span>` : ""}${bigBtn("stop", c.id, r.state === "readying" ? "Skip this" : "Stop")}`;
   else if (coming) act = `${bigBtn("on", c.id, "Go on", false)}${bigBtn("remove", c.id, "Remove")}`;

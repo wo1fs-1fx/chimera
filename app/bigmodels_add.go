@@ -320,18 +320,20 @@ func traitsOf(f ssdFacts, names ...string) bigTraits {
 	return t
 }
 
+// bigLabel is a name somebody else wrote as one line of up to 60 letters.
+func bigLabel(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || !unicode.IsPrint(r) }), " ")
+	if r := []rune(s); len(r) > 60 {
+		s = strings.TrimSpace(string(r[:60]))
+	}
+	return s
+}
+
 // nameFor is what a model is called here: as its file calls it, else as its file is called, and not as another one.
 func (b *BigModels) nameFor(own, file string) string {
-	clean := func(s string) string {
-		s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || !unicode.IsPrint(r) }), " ")
-		if len([]rune(s)) > 60 {
-			s = strings.TrimSpace(string([]rune(s)[:60]))
-		}
-		return s
-	}
-	name := clean(own)
+	name := bigLabel(own)
 	if len(name) < 3 {
-		name = firstOf(clean(bigName(file)), "Model")
+		name = firstOf(bigLabel(bigName(file)), "Model")
 	}
 	names := b.app.engines.names()
 	for _, m := range b.all() { // also one on its way: it isn't an engine yet
@@ -340,7 +342,7 @@ func (b *BigModels) nameFor(own, file string) string {
 	taken := func(n string) bool {
 		return slices.ContainsFunc(names, func(x string) bool { return strings.EqualFold(x, n) })
 	}
-	if out := clean(bigName(file)); taken(name) && out != "" {
+	if out := bigLabel(bigName(file)); taken(name) && out != "" {
 		name = out
 	}
 	for n, base := 2, name; taken(name); n++ {

@@ -32,8 +32,8 @@ type BigCard struct {
 	Fit         string `json:"fit"` // as the other cards have it: comfortable, slow, too_big, unknown; unsupported with a WhyNot
 	// TokS is what it writes here in tokens a second, as the other cards say it: as it has, once it has answered here.
 	TokS float64 `json:"tok_s,omitempty"`
-	// Here: how it's here already: "engines.json" (the person set it up themselves) or "yours" (a file of theirs that
-	// Chimera runs). One with a row of its own (BigRow.Offer) says there how it stands.
+	// Here: how it's here already: "engines.json" (the person set it up themselves) or "yours" (a file of theirs, or
+	// one from another page). One with a row of its own (BigRow.Offer) says there how it stands.
 	Here   string `json:"here,omitempty"`
 	HereAs string `json:"here_as,omitempty"` // the name it has there
 }

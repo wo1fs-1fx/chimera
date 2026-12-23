@@ -242,7 +242,8 @@ func (h *bigHub) lists(pages map[string]hfPage) {
 			all = all[:half]
 		}
 		out := []map[string]any{{"type": "directory", "path": "a"}, {"type": "file", "path": "README.md", "size": 12},
-			{"type": "file", "path": "../../evil.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 5}}}
+			{"type": "file", "path": "../../evil.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 5}},
+			{"type": "file", "path": "Endless-Q4_0.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": int64(1) << 61}}}
 		for _, f := range all {
 			out = append(out, map[string]any{"type": "file", "path": f.Path, "size": f.Size, "oid": "1234", "lfs": map[string]any{"oid": f.SHA256, "size": f.Size}})
 		}
@@ -324,7 +325,7 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 		second = append(second, f)
 	}
 	about := map[string]any{"id": kolibriPage, "gated": false, "cardData": map[string]any{"license": "apache-2.0"}}
-	h.lists(map[string]hfPage{kolibriPage: {about, files}, kolibriPage + "@v2": {nil, second}, "acme/Words": {},
+	h.lists(map[string]hfPage{kolibriPage: {about, files}, kolibriPage + "@v2": {map[string]any{"cardData": map[string]any{"license": "other", "license_name": strings.Repeat("our-own \n", 50)}}, second}, "acme/Words": {},
 		"acme/Half": {nil, files[1:2]}, "acme/Closed": {map[string]any{"gated": "manual"}, files}})
 	dir := t.TempDir()
 	a := bigApp(t, dir, ssd)
@@ -397,6 +398,9 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 	branch := look("https://huggingface.co/"+kolibriPage+"/tree/v2", "")
 	if m, err := a.bigs.planned(branch.Card.ID); err != nil || len(branch.Builds) != 1 || branch.Page != "https://huggingface.co/"+kolibriPage+"/tree/v2" || m.Files[0].Rev != second[0].Rev || len(m.Files) != 2 {
 		t.Errorf("a branch: %+v, %+v, %v", branch, m, err)
+	}
+	if l := branch.Card.Licence; !strings.HasPrefix(l, "Our own our own ") || len(l) > 60 || strings.Contains(l, "\n") {
+		t.Errorf("its licence: %q", l)
 	}
 	if again := look(branch.Page, "IQ2_S"); again.Page != branch.Page || len(again.Builds) != 1 {
 		t.Errorf("the branch again: %+v", again)
