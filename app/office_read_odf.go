@@ -13,7 +13,7 @@ import (
 
 type odfReader struct {
 	ctx  context.Context
-	d    *xml.Decoder
+	d    *docXML
 	out  *docLines
 	text strings.Builder // the paragraph being read
 	n    int

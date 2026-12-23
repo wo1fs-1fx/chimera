@@ -122,7 +122,7 @@ func (z *docZip) wordWords(ctx context.Context, main string) (*docText, error) {
 	return t, nil
 }
 
-func (r *wordReader) readStyles(d *xml.Decoder) {
+func (r *wordReader) readStyles(d *docXML) {
 	r.styles = map[string]wordStyle{}
 	id, in := "", false
 	var s wordStyle
@@ -184,7 +184,7 @@ func (r *wordReader) readStyles(d *xml.Decoder) {
 	}
 }
 
-func (r *wordReader) readLists(d *xml.Decoder) {
+func (r *wordReader) readLists(d *docXML) {
 	kinds := map[string]wordNumbers{}
 	r.lists = map[string]wordNumbers{}
 	kind, num, level := "", "", 0
@@ -229,7 +229,7 @@ func (r *wordReader) readLists(d *xml.Decoder) {
 }
 
 // body reads paragraphs and tables until the part, or the element until, ends.
-func (r *wordReader) body(d *xml.Decoder, until string) error {
+func (r *wordReader) body(d *docXML, until string) error {
 	var (
 		paras []*wordPara // the one being read, and those it stands in (a text box in a paragraph)
 		cells [][]string  // the row of the table being read, and of those it's in

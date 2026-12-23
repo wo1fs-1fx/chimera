@@ -11,9 +11,12 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -23,7 +26,9 @@ const (
 	docPartMax   = 64 << 20  // one part, unpacked
 	docUnpackMax = 192 << 20 // all of a document's parts together
 	docWordsMax  = 24 << 20  // the words it gives
+	docLinesMax  = 4_000_000 // and their lines, each of which takes more memory than a short one's words
 	zipNamesMax  = 48 << 20  // a zip's own list of its files
+	xmlNamesMax  = 64 << 10  // a tag's names, without what they're given
 )
 
 // What stops a document from being read, as the model is told after "it's".
@@ -37,7 +42,8 @@ var (
 type docZip struct {
 	r     *openZip
 	parts map[string]*zip.File
-	left  int64 // how much more of it may be unpacked
+	left  int64           // how much more of it may be unpacked
+	ctx   context.Context // reading its parts ends with it
 }
 
 // openZip is a zip that's open.
@@ -114,7 +120,7 @@ func openDocZip(full string) (*docZip, error) {
 	if err != nil {
 		return nil, err
 	}
-	z := &docZip{r: r, parts: make(map[string]*zip.File, len(r.File)), left: docUnpackMax}
+	z := &docZip{r: r, parts: make(map[string]*zip.File, len(r.File)), left: docUnpackMax, ctx: context.Background()}
 	for _, f := range r.File {
 		k := partKey(f.Name)
 		if _, there := z.parts[k]; !there {
@@ -138,6 +144,9 @@ func (z *docZip) part(name string) ([]byte, error) {
 	f := z.parts[partKey(name)]
 	if f == nil {
 		return nil, nil
+	}
+	if err := z.ctx.Err(); err != nil {
+		return nil, err
 	}
 	b, err := unzipPart(f, min(docPartMax, z.left))
 	z.left -= int64(len(b))
@@ -168,51 +177,173 @@ func unzipPart(f *zip.File, most int64) ([]byte, error) {
 }
 
 // xml is a part to go through, piece by piece. nil: there's none of that name.
-func (z *docZip) xml(name string) (*xml.Decoder, error) {
+func (z *docZip) xml(name string) (*docXML, error) {
 	b, err := z.part(name)
 	if b == nil || err != nil {
 		return nil, err
 	}
-	return xmlDecoder(b), nil
+	if b = docUTF8(b); len(b) > docPartMax { // letters of a byte may take three
+		return nil, errDocBig
+	}
+	return xmlDecoder(z.ctx, b), nil
 }
 
-// xmlDecoder reads XML the way documents write it: UTF-8 or UTF-16, with whatever it names itself, and
-// forgiving, since a document that's a little off still has its words.
-func xmlDecoder(b []byte) *xml.Decoder {
-	if len(b) > 1 && (b[0] == 0xFE && b[1] == 0xFF || b[0] == 0xFF && b[1] == 0xFE) {
-		b = utf16Text(b[2:], b[0] == 0xFE)
-	}
-	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))))
+// docXML goes through a part's XML the way documents write it, with whatever it names itself, and forgiving, since a
+// document that's a little off still has its words.
+type docXML struct {
+	*xml.Decoder
+	in   *xmlBytes
+	deep int // elements open
+}
+
+func xmlDecoder(ctx context.Context, b []byte) *docXML {
+	in := &xmlBytes{b: b, ctx: ctx}
+	d := xml.NewDecoder(in)
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
-	named := false
-	d.CharsetReader = func(charset string, in io.Reader) (io.Reader, error) {
-		if named { // a second <?xml encoding?> further in: what it turned is turned already
-			return in, nil
-		}
-		named = true
-		switch strings.ToLower(charset) {
-		case "windows-1252", "iso-8859-1", "latin1", "us-ascii":
-			raw, err := io.ReadAll(in)
-			return strings.NewReader(latinText(raw)), err
-		}
-		return in, nil
+	// What its first line says of its letters has been done. Said again further in, it's only words: a small file could
+	// have the rest of it turned, and doubled, once for each.
+	d.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+	return &docXML{Decoder: d, in: in}
+}
+
+// RawToken is the next piece: a tag, or what stands between two.
+func (d *docXML) RawToken() (xml.Token, error) {
+	d.in.piece()
+	t, err := d.Decoder.RawToken()
+	switch t.(type) {
+	case xml.StartElement:
+		d.deep++
+	case xml.EndElement:
+		d.deep--
 	}
-	return d
+	if err == io.EOF && d.deep > 0 { // cut off between two of its pieces
+		err = io.ErrUnexpectedEOF
+	}
+	return t, err
+}
+
+// xmlBytes hands a part's bytes over one by one, as they're asked for. It ends when the reading is stopped, and at a
+// tag with far more names in it than a document writes, each of which takes much more memory than its letters.
+type xmlBytes struct {
+	b     []byte
+	at    int
+	ctx   context.Context
+	in    byte // where the piece is: see below, or the quote what a name is given ends with
+	names int  // the letters of the tag's names so far
+}
+
+const (
+	xmlWords byte = iota // in words, or what isn't a tag
+	xmlBegin             // before the piece's first letter
+	xmlTag               // in a tag
+)
+
+// piece says that a new one begins: words end where the next tag's first letter has been looked at.
+func (x *xmlBytes) piece() {
+	x.in, x.names = xmlBegin, 0
+	if x.at > 0 && x.b[x.at-1] == '<' {
+		x.in = xmlTag
+	}
+}
+
+func (x *xmlBytes) ReadByte() (byte, error) {
+	if x.at >= len(x.b) {
+		return 0, io.EOF
+	}
+	if x.at&0xFFFF == 0 && x.ctx.Err() != nil {
+		return 0, x.ctx.Err()
+	}
+	c := x.b[x.at]
+	x.at++
+	switch x.in {
+	case xmlWords:
+	case xmlBegin:
+		if x.in = xmlWords; c == '<' {
+			x.in = xmlTag
+		}
+	case xmlTag:
+		switch {
+		case x.names == 0 && (c == '!' || c == '?'): // a comment, or what the file is
+			x.in = xmlWords
+		case c == '"' || c == '\'':
+			x.in = c
+		default:
+			if x.names++; x.names > xmlNamesMax {
+				return 0, errDocBroken
+			}
+		}
+	default:
+		if c == x.in {
+			x.in = xmlTag
+		}
+	}
+	return c, nil
+}
+
+func (x *xmlBytes) Read(p []byte) (n int, err error) {
+	for ; n < len(p); n++ {
+		if p[n], err = x.ReadByte(); err != nil {
+			break
+		}
+	}
+	return n, err
+}
+
+var xmlNamedRe = regexp.MustCompile(`^\s*<\?xml\b[^<>]*?\bencoding\s*=\s*["']([\w.:-]+)["']`)
+
+// docUTF8 is a part's bytes as UTF-8, whatever its letters are written in: its first bytes say so.
+func docUTF8(b []byte) []byte {
+	if len(b) > 1 && (b[0] == 0xFE && b[1] == 0xFF || b[0] == 0xFF && b[1] == 0xFE) {
+		return utf16Text(b[2:], b[0] == 0xFE)
+	}
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	if m := xmlNamedRe.FindSubmatch(b[:min(len(b), 400)]); m != nil {
+		name := strings.ToLower(string(m[1]))
+		n, err := strconv.Atoi(strings.TrimPrefix(name, "windows-"))
+		switch {
+		case name == "windows-1252", name == "iso-8859-1", name == "latin1", name == "us-ascii":
+			return byteText(b, 1252)
+		case err == nil && oldLetters[n] != nil:
+			return byteText(b, n)
+		}
+	}
+	return b
 }
 
 func utf16Text(b []byte, big bool) []byte {
-	u := make([]uint16, len(b)/2)
-	for i := range u {
+	at := func(i int) rune {
 		if big {
-			u[i] = binary.BigEndian.Uint16(b[i*2:])
-		} else {
-			u[i] = binary.LittleEndian.Uint16(b[i*2:])
+			return rune(binary.BigEndian.Uint16(b[i:]))
 		}
+		return rune(binary.LittleEndian.Uint16(b[i:]))
 	}
-	out := make([]byte, 0, len(b))
-	for _, r := range utf16.Decode(u) {
+	out := make([]byte, 0, len(b)/2+len(b)/8)
+	for i := 0; i+1 < len(b); i += 2 {
+		r := at(i)
+		if utf16.IsSurrogate(r) && i+3 < len(b) {
+			if both := utf16.DecodeRune(r, at(i+2)); both != utf8.RuneError {
+				r, i = both, i+2
+			}
+		}
 		out = utf8.AppendRune(out, r)
+	}
+	return out
+}
+
+// byteText is a text of a byte a letter as UTF-8. page: the number of its encoding.
+func byteText(b []byte, page int) []byte {
+	var letters [256]rune
+	for c := range letters {
+		letters[c] = oldRune(byte(c), page)
+	}
+	n := 0
+	for _, c := range b {
+		n += utf8.RuneLen(letters[c])
+	}
+	out := make([]byte, 0, n)
+	for _, c := range b {
+		out = utf8.AppendRune(out, letters[c])
 	}
 	return out
 }
@@ -267,7 +398,7 @@ func xmlOn(e xml.StartElement) bool {
 }
 
 // skipElement passes over all that's in the element just started.
-func skipElement(d *xml.Decoder) error {
+func skipElement(d *docXML) error {
 	for depth := 1; depth > 0; {
 		t, err := d.RawToken()
 		if err != nil {
@@ -337,10 +468,11 @@ func relOf(rels map[string]docRel, kind string) string {
 	return best
 }
 
-// docLines gathers a document's words, a line at a time, up to docWordsMax.
+// docLines gathers a document's words, a line at a time, up to docWordsMax and docLinesMax.
 type docLines struct {
 	lines []string
 	size  int
+	read  int    // letters read, which may not be in a line yet
 	full  bool   // there's more than it holds
 	at    string // the page, slide or sheet the lines are on now
 	marks []docMark
@@ -356,6 +488,34 @@ type readAs struct {
 	cells  int
 	words  int  // bytes of what's in them
 	exact  bool // sheets had formulas, and came as their results
+	// what isn't in it: pictures past the most there are, broken ones and too big ones, drawings of kinds not read here,
+	// and whatever comes after a break
+	morePics, badPics, drawings int
+	broke                       bool
+	unread                      string // letters in an old encoding there's no table for here
+}
+
+// leftOut is what of a document isn't in what's made of it.
+func (as *readAs) leftOut() (notes []string) {
+	are := func(n int, one, many string) string {
+		return countOf(n, one+" in it isn't", many+" in it aren't")
+	}
+	if as.morePics > 0 {
+		notes = append(notes, fmt.Sprintf("Its first %d pictures are in it, and %s: that's the most a document made here holds", docPicsMax, countOf(as.morePics, "more isn't", "more aren't")))
+	}
+	if as.badPics > 0 {
+		notes = append(notes, are(as.badPics, "picture", "pictures")+" in what's made: too big, or damaged")
+	}
+	if as.drawings > 0 {
+		notes = append(notes, are(as.drawings, "drawing", "drawings")+" in what's made: charts, and drawings in Windows' own format (.emf, .wmf), aren't read here")
+	}
+	if as.broke {
+		notes = append(notes, "The file is damaged: what comes after the break isn't in it")
+	}
+	if as.unread != "" {
+		notes = append(notes, as.unread)
+	}
+	return notes
 }
 
 type readAsKey struct{}
@@ -375,17 +535,54 @@ func (l *docLines) add(s string) {
 	if l.full {
 		return
 	}
-	if l.size += len(s) + 1; l.size > docWordsMax {
+	if l.size += len(s) + 1; l.size > docWordsMax || len(l.lines) >= docLinesMax {
 		l.full = true
 		return
 	}
 	l.lines = append(l.lines, s)
 }
 
+// takes counts letters as they're read, up to as many as the lines may have. A paragraph or a table's row is a line only
+// once it ends, and a file may have an address, a number or a space once and very many places that write it.
+func (l *docLines) takes(n int) bool {
+	if l.read += n; l.read > docWordsMax {
+		l.full = true
+	}
+	return !l.full
+}
+
+// broken says that a part broke off where the lines are now: in its place for a model, else of what's made of it.
+func (l *docLines) broken(ctx context.Context) {
+	if as := readAsFrom(ctx); as != nil {
+		as.broke = true
+		return
+	}
+	l.add("[the file is damaged here: what comes after this can't be read]")
+}
+
 // section starts a page, slide or sheet: name for a search's match ("slide 3"), head for the line it begins with.
 func (l *docLines) section(name, head string) {
 	l.marks = append(l.marks, docMark{len(l.lines), name})
 	l.add("--- " + head + " ---")
+}
+
+// rowCellsMax is how many cells a table's row has at most: what stands past them is in the last one.
+const rowCellsMax = 1000
+
+// moreWords puts more words into a table's cell.
+func moreWords(cell []byte, s string) []byte {
+	if len(cell) > 0 && s != "" {
+		cell = append(cell, ' ')
+	}
+	return append(cell, s...)
+}
+
+func rowWords(cells [][]byte) []string {
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		out[i] = string(c)
+	}
+	return out
 }
 
 // tableRow is a row of cells as a line: "| a | b |".

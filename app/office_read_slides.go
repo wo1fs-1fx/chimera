@@ -107,7 +107,7 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 }
 
 // slideShapes reads a slide's boxes, in the file's order.
-func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidden bool, err error) {
+func slideShapes(ctx context.Context, d *docXML) (shapes []slideShape, hidden bool, err error) {
 	var (
 		at     []slideShape // the box being read, and the groups it's in
 		para   strings.Builder

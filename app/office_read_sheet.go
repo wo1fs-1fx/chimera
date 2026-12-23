@@ -431,7 +431,7 @@ func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) 
 }
 
 // readShared reads the words the cells share: a cell only has their number.
-func (r *excelReader) readShared(d *xml.Decoder) {
+func (r *excelReader) readShared(d *docXML) {
 	var b strings.Builder
 	size, in := 0, false
 	for n := 0; size < docWordsMax; n++ {
@@ -492,7 +492,7 @@ func excelText(s string) string {
 }
 
 // readFormats reads how each kind of cell shows its number.
-func (r *excelReader) readFormats(d *xml.Decoder) {
+func (r *excelReader) readFormats(d *docXML) {
 	own := map[int]cellFormat{}
 	in := false
 	for {
@@ -527,7 +527,7 @@ func (r *excelReader) readFormats(d *xml.Decoder) {
 	}
 }
 
-func (r *excelReader) sheet(d *xml.Decoder, o *sheetOut) error {
+func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 	var (
 		cells     []sheetCell
 		row, col  int
