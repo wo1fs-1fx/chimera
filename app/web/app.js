@@ -1366,12 +1366,15 @@ async function saveSetting(el) {
   if (el.dataset.type === "int0") v = parseInt(v, 10) || 0;
   if (el.dataset.type === "float") v = Math.max(0, parseFloat(v) || 0);
   try {
-    await api("POST", "/api/settings", { [key]: v });
+    const now = await api("POST", "/api/settings", { [key]: v }); // as it's kept: a name without its spaces, a limit that can't be under 0
     toast("Saved");
+    if (S && now) S.settings = now;
   } catch (e) {
     toast(e.message, true);
-    if (S) renderSettings();
   }
+  if (!S) return;
+  renderSettings();
+  if (document.activeElement === el) el.addEventListener("blur", () => S && renderSettings(), { once: true }); // the box you're still in is left alone until then
 }
 
 // ---------- setup and joining ----------
@@ -2493,7 +2496,9 @@ function mdInline(t) {
   const link = (url, words) => `\u0002${links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}`) - 1}\u0002`;
   t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)(?:[^\s()]|\([^\s()]*\))+|(?:https?:|mailto:)[^)\s]+)\)|(^|[\s(*])(https?:\/\/[^\s<]+)/g, (all, words, to, b, rest) => {
     if (words) return `${link(to, "")}${words}</a>`;
-    const said = unesc(rest), url = (MD_URL.exec(said) || [""])[0];
+    const said = unesc(rest);
+    let url = (MD_URL.exec(said) || [""])[0];
+    while (url && said[url.length] === "]" && url.split("[").length > url.split("]").length) url += "]"; // one it opened itself: docs/[id]
     return url ? `${b}${link(esc(url), esc(url))}</a>${esc(said.slice(url.length))}` : all;
   });
   t = t.replace(/\*\*(?!\*)([^*\n]+|[^\s*](?:[^*\n]|\*(?!\*))*?[^\s*])\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
@@ -4485,7 +4490,7 @@ function fillPageCheck(el, m) {
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
   }
   if (m.as_written) {
-    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what">That was before you changed its code.</span>`;
+    const told = box.lastElementChild, btn = $('[data-msg-act="fixpage"]', told), was = `<span class="pt-what">That was before you changed its code.</span>`;
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
   }
 }
