@@ -487,6 +487,10 @@ func (u *Updater) settle() {
 		u.tidy(plan, plan.pace.Keep) // the one before stays beside it for a while
 	case res != nil && res.ID == plan.ID && !res.OK:
 		log.Printf("updates: the Chimera built %s didn't take this one's place: %s", plan.To, res.Why)
+		u.mu.Lock()
+		backs := map[string]int{plan.To: u.note.Backs[plan.To] + 1} // (an older build's don't matter any more)
+		u.note.Backs = backs
+		u.mu.Unlock()
 		u.over(job, UpdateStatus{State: updFailed, Error: sentence(res.Why)})
 		u.tidy(plan, 0)
 	case !finisherGone(data, 0):

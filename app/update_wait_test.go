@@ -588,6 +588,23 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	if u.st.State != updFailed || u.job != nil {
 		t.Errorf("after another start: %+v", u.st)
 	}
+	// Whoever is the host can ask for it again, but not over and over: each try restarts this Chimera twice.
+	if u.note.Backs[stampB] != 1 {
+		t.Errorf("it went back once, and remembers %v", u.note.Backs)
+	}
+	u.note.Backs[stampB] = updateTries
+	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2b", Built: stampB}})
+	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "went back 3 times there") {
+		t.Errorf("asked for once more: %+v", u.st)
+	}
+	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2c", Built: stampC}}) // a later build is another matter
+	eventually(t, "it takes up a later build's order", func() bool {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return u.st.Order == "o2c" && !strings.Contains(u.st.Error, "went back")
+	})
+	u.callOff()
+	u.work.Wait()
 
 	// The power went: a whole Chimera is in place, and it's the old one. The host's order still stands.
 	s = start(stampA, "o3", nil)
