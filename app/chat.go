@@ -848,12 +848,21 @@ func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer cancel()
+	gen.mu.Lock()
+	gen.cancelFn = cancel // Stop stops the summary too: a model may take a minute or more over it
+	if gen.cancelled {
+		cancel()
+	}
+	gen.mu.Unlock()
 	var c *Compaction
 	var err error
 	for _, keep := range by.keeps() {
-		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil {
+		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil || ctx.Err() != nil {
 			break
 		}
+	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return history // stopped: the reply ends as it starts, and the chat stays whole
 	}
 	if err != nil {
 		if auto {
