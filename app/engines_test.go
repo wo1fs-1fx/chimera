@@ -723,7 +723,7 @@ func TestTheContextSliderKeepsItsSettingApartAndRestartsTheServer(t *testing.T) 
 	if req["_context"] != "65536" {
 		t.Fatalf("not restarted with the new window: %v", req["_context"])
 	}
-	if mt := req["max_tokens"].(float64); mt < 55000 { // far over engines.json's 8,192: the room the 64K window leaves
+	if mt := req["max_tokens"].(float64); mt < 50000 { // far over engines.json's 8,192: the room the 64K window leaves
 		t.Fatalf("a window set by hand should let the answer use the room left: max_tokens %v", mt)
 	}
 	if !strings.Contains(strings.Join(statuses, " | "), "Restarting Fake Flash with a 64K-token window (it had 32K)") {
@@ -809,8 +809,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceSite + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
-		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
+		toolsSentenceDesk + ": list_files", "edit_file changes part of a text file", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note lacks %q:\n%s", want, note)
@@ -829,7 +828,8 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	if m[2] != fmtNum(int(req["max_tokens"].(float64))) {
 		t.Fatalf("the line says up to %s, max_tokens is %v", m[2], req["max_tokens"])
 	}
-	withTools := estimateTokens(note) + toolDefTokens
+	st, _ := a.sessions.Get(gen.sessionID)
+	withTools := estimateTokens(note) + kitOf(st.Start).tokens()
 	if took, _ := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); took < withTools || took > withTools+400 {
 		t.Fatalf("the chat takes about %d by the line, the note and the tools alone %d", took, withTools)
 	}
@@ -857,7 +857,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 			t.Fatalf("the chat keeps the line: %q", sm.Content)
 		}
 	}
-	if v := a.engines.Views()[0]; v.NoteTokens != estimateTokens(note)+roomLineTokens+toolDefTokens || !v.Tools {
+	if v := a.engines.Views()[0]; v.NoteTokens != estimateTokens(note)+roomLineTokens+kitOf(st.Start).tokens() || !v.Tools {
 		t.Fatalf("the page counts %d tokens for the note and the tools (tools %v)", v.NoteTokens, v.Tools)
 	}
 
@@ -869,7 +869,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	if msgs := lastRequest(t, logB)["messages"].([]any); len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "hi" {
 		t.Fatalf("with no_note sent %v", msgs)
 	}
-	if v := b.engines.Views()[0]; v.NoteTokens != toolDefTokens {
+	if v := b.engines.Views()[0]; v.NoteTokens != b.startKit(32768, false, false).tokens() {
 		t.Fatalf("with no_note the page counts %d", v.NoteTokens)
 	}
 

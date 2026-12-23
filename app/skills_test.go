@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -420,14 +421,14 @@ func TestNewEngineChatsListTheSkills(t *testing.T) {
 	waitSaved(t, a, gen)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !strings.Contains(note, toolsSentenceSite+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
+	if !strings.Contains(note, toolsSentenceDesk+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
 		t.Fatalf("the note:\n%s", note)
-	}
-	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
-		t.Fatalf("offered %v", names)
 	}
 	id := gen.sessionID
 	sess, _ := a.sessions.Get(id)
+	if names := toolNamesIn(req); !reflect.DeepEqual(names, sess.Start.ToolNames) || !slices.Contains(names, "read_skill") {
+		t.Fatalf("offered %v", names)
+	}
 	if sess.Start.Tools != toolSetVersion || !reflect.DeepEqual(sess.Start.Skills, []string{"- alpha: Alpha."}) || sess.Start.Note != note {
 		t.Fatalf("its start: %+v", sess.Start)
 	}
@@ -1169,11 +1170,12 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	waitSaved(t, a, g3)
 	_, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0])
 	if !strings.Contains(note, "Use one only when the person asks for it") || !strings.Contains(note, "The skills:\n- alpha: Racing starter.") ||
-		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceSite+": list_files") {
+		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceDesk+": list_files") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	spec, _ := a.engines.Spec("fake")
-	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.modelNoteStart(toolSetVersion, false, true, a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+toolDefTokensOf(toolSetVersion, false) {
+	kit := a.startKit(spec.context(), false, false)
+	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
 	}
 
@@ -1194,7 +1196,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	}
 	waitSaved(t, a, g5)
 	s5, _ := a.sessions.Get(g5.sessionID)
-	if s5.Start.Note != spec.modelNoteSees(toolSetVersion, false, s5.Start.Skills, notesBlock(s5.Start.Notes)) || !strings.Contains(s5.Start.Note, "When a request matches one") {
+	if s5.Start.Note != spec.noteFor(kitOf(s5.Start), false, a.deskFacts(), s5.Start.Skills, notesBlock(s5.Start.Notes)) || !strings.Contains(s5.Start.Note, "When a request matches one") {
 		t.Fatalf("with the switch on, the note:\n%s", s5.Start.Note)
 	}
 

@@ -1094,11 +1094,12 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	var (
 		files   []AttachedFile
-		at      []string // where each is on the disk
+		at      []listedAt // where each is on the disk, and more of it than its path and size
 		folders []folderInfo
 		total   int64
 		cut     bool
 	)
+	counting := time.Now().Add(3 * time.Second) // past the chat's folder: how long folders are counted
 	// countIn counts the files a folder holds, all the way down (hidden ones left out).
 	countIn := func(dirFull string) (int, int64, bool) {
 		n, size, more := 0, int64(0), false
@@ -1118,7 +1119,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 					size += info.Size()
 				}
 			}
-			if n >= listWalkMax {
+			if n >= listWalkMax || pl.outside && time.Now().After(counting) {
 				more = true
 				return filepath.SkipAll
 			}
@@ -1151,7 +1152,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				if err != nil {
 					return nil
 				}
-				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, p)
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{p, info})
 				total += info.Size()
 			}
 			if len(files) >= listWalkMax {
@@ -1194,7 +1195,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				continue
 			}
 			if info.Mode().IsRegular() {
-				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, target)
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, listedAt{target, info})
 				total += info.Size()
 			}
 		}
@@ -1204,8 +1205,8 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	facts := make([]fileFacts, len(files))
 	deadline := time.Now().Add(4 * time.Second)
 	for _, i := range order {
-		if time.Now().Before(deadline) && !pl.names {
-			facts[i] = quickFacts(at[i], files[i].Path, files[i].Bytes)
+		if time.Now().Before(deadline) && !pl.names && !(pl.outside && inCloudOnly(at[i].info)) { // reading one that's in the cloud fetches it
+			facts[i] = quickFacts(at[i].full, files[i].Path, files[i].Bytes)
 		} else {
 			facts[i] = factsByName(files[i].Path)
 		}
@@ -1244,7 +1245,13 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	for _, l := range attachLines(files, facts, order) {
 		text := l.text
 		if x := facts[l.idx]; !l.seq && x.Kind == "text" && x.Detail == "" && files[l.idx].Bytes <= 2<<20 && time.Now().Before(deadline) && !pl.names {
-			text += ", " + countOf(countLines(at[l.idx]), "line", "lines")
+			text += ", " + countOf(countLines(at[l.idx].full), "line", "lines")
+		}
+		if pl.outside && !l.seq { // the person's own files are known by when they came, too
+			text += ", " + at[l.idx].info.ModTime().Format("Jan 2, 2006")
+			if inCloudOnly(at[l.idx].info) {
+				text += ", in the cloud: reading it fetches it"
+			}
 		}
 		lines = append(lines, text)
 	}
@@ -1264,6 +1271,12 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		shown += ", all the way down"
 	}
 	return capResult(strings.Join(out, "\n")), shown, false
+}
+
+// listedAt is where a listed file is, and what the system says of it.
+type listedAt struct {
+	full string
+	info fs.FileInfo
 }
 
 // quickFacts is what a file is, for a listing: read from its first bytes, without
@@ -1547,6 +1560,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		read        int64
 		texts, big  int
 		pdfs        int // PDFs passed over: read_file gives their words (pdf_read.go)
+		away        int // files kept in the cloud, which reading would fetch
 		stopped     string
 		perFile     = map[string]int{}
 		searchedOne = false
@@ -1565,12 +1579,19 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		}
 		r = filepath.ToSlash(r)
 		if pl.outside {
-			if r = tellPath(p); ts.closed(p, false) != "" || holdsKey(p) {
+			if r = tellPath(p); ts.closed(p, false) != "" {
 				return
 			}
 		}
 		info, err := os.Stat(p)
 		if err != nil || !info.Mode().IsRegular() {
+			return
+		}
+		if pl.outside && !searchedOne && inCloudOnly(info) { // a search doesn't fetch them all
+			away++
+			return
+		}
+		if pl.outside && holdsKey(p) {
 			return
 		}
 		if info.Size() > textMax {
@@ -1671,7 +1692,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if big > 0 {
 			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
 		}
-		msg += pdfsNotSearched(pdfs, "")
+		msg += pdfsNotSearched(pdfs, "") + awayNotSearched(away)
 		if stopped != "" {
 			msg += " The search " + stopped + "."
 		}
@@ -1687,6 +1708,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
 		out += n
+	}
+	if n := awayNotSearched(away); n != "" {
+		out += "\n[Chimera:" + n + "]"
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
 }

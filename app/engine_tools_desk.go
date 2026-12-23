@@ -204,6 +204,9 @@ func (ts *toolSet) toolWords() string {
 
 // ---------- what a new chat starts with ----------
 
+// newChatSet is the set a new chat starts with. Tests of how an older set's chats go on put that set here.
+var newChatSet = toolSetVersion
+
 // startKit is what a chat that starts now with an engine gets: window is the most its window can be here, sees
 // whether it's shown pictures, offline whether the chat starts Offline.
 func (a *App) startKit(window int, sees, offline bool) toolKit {
@@ -228,7 +231,10 @@ func (m *EngineManager) mostContextLocked(s EngineSpec) int {
 // that can work. What may come back by itself (a computer that's asleep, an Ollama that's starting) counts as
 // there, since the choice is for the whole chat; what isn't on this computer or was switched off doesn't.
 func (a *App) kitWith(can map[string]bool, window int, sees bool) toolKit {
-	k := toolKit{set: toolSetVersion, sees: sees && seeingSet(toolSetVersion), short: window > 0 && window < deskShortUnder, names: []string{}}
+	if newChatSet < toolSetDesk { // a test of an older set's chats: all of its tools
+		return toolKit{set: newChatSet, sees: sees && seeingSet(newChatSet)}
+	}
+	k := toolKit{set: newChatSet, sees: sees && seeingSet(newChatSet), short: window > 0 && window < deskShortUnder, names: []string{}}
 	for _, n := range k.all() {
 		if n == "look_at" && k.sees || can[n] {
 			k.names = append(k.names, n)
@@ -488,4 +494,12 @@ func (ts *toolSet) findNamed(ctx context.Context, pl place, name string) (string
 		b.WriteString("\n[Chimera:" + short + "]")
 	}
 	return b.String(), fmt.Sprintf("Looked for files named %s: %s", shortLine(q, 60), countOf(len(hits), "found", "found")), false
+}
+
+// awayNotSearched says how many files a search left alone because they're kept in the cloud ("" for none).
+func awayNotSearched(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %s kept in the cloud %s searched: read_file fetches one.", countOf(n, "file", "files"), map[bool]string{true: "wasn't", false: "weren't"}[n == 1])
 }

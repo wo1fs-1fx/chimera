@@ -50,7 +50,7 @@ func deskNote(name string, k toolKit, facts, skillsPara, notes string) string {
 	}
 	t.WriteString("write_file creates or changes a file, and makes real Word, Excel, PowerPoint and PDF files; Chimera keeps the version it replaces, so the person can get it back. " +
 		"edit_file changes part of a text file, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. Several changes to one file go in one call, in its edits. " +
-		"A file you wrote in this chat, unchanged since, can be written over without mode replace. ")
+		"A file you wrote or read all of in this chat, unchanged since, can be written over without mode replace. ")
 	say("organize_files", "organize_files moves, copies, renames, zips and unzips files and puts them in the Trash, every change in one call. ")
 	say("convert_file", "convert_file makes a new file from a picture, sound, video or document: another format, size or length. ")
 	say("run_script", "run_script runs Python in a sandbox on this computer (in Blender when it imports bpy), code you give it or a script from the chat's folder, in a copy of the folder with no internet: "+

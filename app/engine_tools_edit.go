@@ -420,7 +420,7 @@ func (ts *toolSet) editsArg(a toolArgs) (list []oneEdit, bad string) {
 		raw = s
 	}
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, `edits couldn't be read: it isn't a list of changes. Give one like [{"old_string": "…", "new_string": "…"}].`
+		return nil, `edits couldn't be read: it isn't a list of changes. Give a list like [{"old_string": "…", "new_string": "…"}].`
 	}
 	if len(list) > 0 && a.OldString != "" {
 		list = append([]oneEdit{{a.OldString, a.NewString, a.ReplaceAll}}, list...)

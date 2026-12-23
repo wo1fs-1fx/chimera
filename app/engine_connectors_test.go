@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,7 +90,7 @@ func TestToolSetOneStaysAsItWent(t *testing.T) {
 	if !strings.HasPrefix(string(engineToolDefsEdit), strings.TrimSuffix(string(engineToolDefsSkills), "\n]")) {
 		t.Fatal("set 4 doesn't start with set 3's nine, as they were")
 	}
-	if toolSetVersion != toolSetSite || toolDefTokens != toolDefTokensFor(toolSetSite) || toolDefTokensFor(toolSetSite) <= toolDefTokensFor(toolSetSteps) || toolDefTokensFor(toolSetSteps) <= toolDefTokensFor(toolSetThink) || toolDefTokensFor(toolSetThink) <= toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
+	if toolSetVersion != toolSetDesk || toolDefTokens != toolDefTokensFor(toolSetDesk) || toolDefTokensFor(toolSetDesk) <= toolDefTokensFor(toolSetSite) || toolDefTokensFor(toolSetSite) <= toolDefTokensFor(toolSetSteps) || toolDefTokensFor(toolSetSteps) <= toolDefTokensFor(toolSetThink) || toolDefTokensFor(toolSetThink) <= toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
 		toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
 		toolDefTokensFor(toolSetSkills) <= toolDefTokensFor(toolSetMake) || toolDefTokensFor(toolSetMake) <= toolDefTokensFor(toolSetRead) {
 		t.Fatalf("new chats: set %d, %d tokens", toolSetVersion, toolDefTokens)
@@ -175,23 +176,24 @@ func TestAChatKeepsItsToolSet(t *testing.T) {
 	}
 	g2, _ := a.gens.Start(chatReq{SessionID: sess.ID, Message: "use write_file made.txt hello there", Model: "engine:fake", Thinking: "off"})
 	waitSaved(t, a, g2)
-	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
+	s2, _ := a.sessions.Get(sess.ID)
+	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, s2.Start.ToolNames) || !slices.Contains(names, "write_file") {
 		t.Fatalf("the updated chat was offered %v", names)
 	}
 	if b, err := os.ReadFile(filepath.Join(folder, "made.txt")); err != nil || string(b) != "hello there\n" {
 		t.Fatalf("made.txt: %q %v", b, err)
 	}
-	s2, _ := a.sessions.Get(sess.ID)
 	if c := s2.Messages[len(s2.Messages)-1].Rounds[0].Calls[0]; c.Error || c.Shown != "Wrote `made.txt` (new, 1 line)" {
 		t.Fatalf("the write: %+v", c)
 	}
-	if v := a.sessionView(s2); v.ToolSet != toolSetVersion || len(v.ToolNames) != 17 {
+	if v := a.sessionView(s2); v.ToolSet != toolSetVersion || !reflect.DeepEqual(v.ToolNames, s2.Start.ToolNames) {
 		t.Fatalf("after the update the page is told %+v", v)
 	}
 
 	// The engine's own view: what a new chat gets.
-	if v := a.engines.Views()[0]; !reflect.DeepEqual(v.ToolNames, toolSetNames[toolSetVersion]) ||
-		v.NoteTokens != estimateTokens(spec.modelNote())+roomLineTokens+toolDefTokensFor(toolSetVersion) {
+	kit := a.startKit(spec.context(), false, false)
+	if v := a.engines.Views()[0]; !reflect.DeepEqual(v.ToolNames, s2.Start.ToolNames) || v.ToolSet != toolSetVersion ||
+		v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("the engine's view: %v, %d", v.ToolNames, v.NoteTokens)
 	}
 	off, _ := engineApp(t, func(s *EngineSpec) { no := false; s.Tools = &no })

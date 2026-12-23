@@ -133,16 +133,16 @@ func TestToolSetFiveStaysAsItWent(t *testing.T) {
 		"set 5's note, by its sight":             {sha(s.modelNoteSees(toolSetAssets, false, skills, notes)), note},
 		"set 5's note, no notes, by its sight":   {sha(s.modelNoteSees(toolSetAssets, false, nil, "")), bare},
 		"set 5's note, the words before sight":   {sha(s.modelNoteSkillsFor(toolSetAssets, skills, notes)), note},
-		"set 12's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetSite, nil, ""))},
+		"set 13's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetDesk, nil, ""))},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s changed: %s", name, c.got)
 		}
 	}
-	if toolDefTokensOf(toolSetSite, false) != toolDefTokens {
-		t.Errorf("set 12's definitions count %d, not %d", toolDefTokensOf(toolSetSite, false), toolDefTokens)
+	if toolDefTokensOf(toolSetDesk, false) != toolDefTokens {
+		t.Errorf("set 13's definitions count %d, not %d", toolDefTokensOf(toolSetDesk, false), toolDefTokens)
 	}
-	// Sight is sets 5 to 8's alone: the older sets have no seeing twin.
+	// Sight is sets 5 and on's alone: the older sets have no seeing twin.
 	for _, set := range []int{0, toolSetRead, toolSetMake, toolSetSkills, toolSetEdit} {
 		if string(toolDefsOf(set, true)) != string(toolDefsFor(set)) || s.modelNoteSees(set, true, skills, notes) != s.modelNoteWith(set, skills, notes) {
 			t.Errorf("set %d has a seeing twin", set)
@@ -555,7 +555,7 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	sess, _ := a.sessions.Get(gen.sessionID)
 	st := sess.Start
 	spec, _ := a.engines.Spec("fake")
-	if st == nil || !st.Sees || st.Tools != toolSetVersion || st.Note != spec.modelNoteSees(toolSetVersion, true, st.Skills, notesBlock(st.Notes)) {
+	if st == nil || !st.Sees || st.Tools != toolSetVersion || st.Note != spec.noteFor(kitOf(st), true, a.deskFacts(), st.Skills, notesBlock(st.Notes)) || !noteSees(st.Note) {
 		t.Fatalf("its start: %+v", st)
 	}
 	m, reply := sess.Messages[0], sess.Messages[1]
@@ -607,7 +607,8 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	// pictures in their order before one part with the words, the note and the room line.
 	req := lastRequest(t, logPath)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
+	kit := kitOf(st)
+	json.Unmarshal(kit.defs(), &twin) // a chat's start of today
 	if req["_mmproj"] != proj || !reflect.DeepEqual(req["tools"], twin) {
 		t.Fatalf("the request's projector %v, and tools %v", req["_mmproj"], req["tools"] != nil)
 	}
@@ -633,14 +634,14 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	}
 	// The room line counts the pictures (1,272 tokens) with the note and the definitions.
 	took, _ := strconv.Atoi(strings.ReplaceAll(regexp.MustCompile(`takes about ([\d,]+) of`).FindStringSubmatch(m.RoomLine)[1], ",", ""))
-	if least := estimateTokens(st.Note) + toolDefTokensOf(toolSetVersion, true) + 1272; took < least {
+	if least := estimateTokens(st.Note) + kit.tokens() + 1272; took < least {
 		t.Fatalf("the line says %d, the note, definitions and pictures alone %d", took, least)
 	}
-	if v := a.sessionView(sess); !v.Sees || v.ToolTokens != toolDefTokensOf(toolSetVersion, true) || v.NoteTokens != estimateTokens(st.Note)+roomLineTokens+toolDefTokensOf(toolSetVersion, true) {
+	if v := a.sessionView(sess); !v.Sees || v.ToolTokens != kit.tokens() || v.NoteTokens != estimateTokens(st.Note)+roomLineTokens+kit.tokens() {
 		t.Fatalf("the chat's view: sees %v, %d and %d tokens", v.Sees, v.NoteTokens, v.ToolTokens)
 	}
-	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.modelNoteStart(toolSetVersion, true, !a.config().SkillsAuto, a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+toolDefTokensOf(toolSetVersion, true) ||
-		v.ToolTokens != toolDefTokensOf(toolSetVersion, true) {
+	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.noteFor(kit, !a.config().SkillsAuto, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() ||
+		v.ToolTokens != kit.tokens() {
 		t.Fatalf("the engine's view: %+v", v)
 	}
 	images := func(content any) string { // a message's pictures as sent
@@ -754,7 +755,7 @@ func TestASeeingChatWhoseServerCantSeeNow(t *testing.T) {
 	req := reqs[len(reqs)-2] // the round's first request
 	msgs := req["messages"].([]any)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
+	json.Unmarshal(kitOf(&st).defs(), &twin) // what the chat started with
 	if req["_mmproj"] != nil || !reflect.DeepEqual(req["tools"], twin) {
 		t.Fatal("blind, it should keep its definitions, and its server can't have had the projector")
 	}
@@ -1057,7 +1058,7 @@ func TestAChatBegunBlindStaysSoUntilItsUpdated(t *testing.T) {
 	if asked, _ := e.counts(); asked != 1 {
 		t.Fatalf("its picture was looked at %d times", asked)
 	}
-	if v := a.sessionView(sess); v.Sees || v.ToolTokens != toolDefTokens {
+	if v := a.sessionView(sess); v.Sees || v.ToolTokens != kitOf(sess.Start).tokens() {
 		t.Fatalf("its view: %+v", v)
 	}
 
@@ -1072,7 +1073,7 @@ func TestAChatBegunBlindStaysSoUntilItsUpdated(t *testing.T) {
 	req := lastRequest(t, logPath)
 	sess, _ = a.sessions.Get(sess.ID)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
+	json.Unmarshal(kitOf(sess.Start).defs(), &twin) // a chat's start of today
 	if !sess.Start.Sees || req["_mmproj"] != proj || !reflect.DeepEqual(req["tools"], twin) || !noteSees(sess.Start.Note) {
 		t.Fatalf("updated: sees %v, projector %v", sess.Start.Sees, req["_mmproj"])
 	}

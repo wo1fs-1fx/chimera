@@ -18,11 +18,11 @@ import (
 
 // Set 12 (Dec 22 2026) is set 11's sixteen, the same bytes but for start_jobs' (whole pieces, handed over
 // early; a job's page comes back walked through) and edit_file's (several changes at once), and check_site
-// after them; its note counts the seventeen in words no older note holds. New chats get it.
+// after them; its note counts the seventeen in words no older note holds. New chats got it until set 13.
 func TestToolSetTwelve(t *testing.T) {
-	if toolSetVersion != toolSetSite || toolDefTokens != toolDefTokensFor(toolSetSite) || !seeingSet(toolSetSite) ||
+	if !seeingSet(toolSetSite) ||
 		!slices.Equal(toolSetNames[toolSetSite], append(slices.Clone(toolSetNames[toolSetSteps]), "check_site")) {
-		t.Fatalf("new chats: set %d", toolSetVersion)
+		t.Fatalf("set 12's tools: %v", toolSetNames[toolSetSite])
 	}
 	type schema struct {
 		Description string            `json:"description"`
@@ -92,9 +92,6 @@ func TestToolSetTwelve(t *testing.T) {
 				t.Errorf("%q in set 12's note alone (sees %v):\n%s", w, sees, note)
 			}
 		}
-	}
-	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetSite, nil, "") {
-		t.Error("a new chat's note isn't set 12's")
 	}
 	sha := func(b string) string { x := sha256.Sum256([]byte(b)); return hex.EncodeToString(x[:]) }
 	for name, c := range map[string][2]string{

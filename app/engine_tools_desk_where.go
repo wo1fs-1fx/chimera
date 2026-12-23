@@ -165,23 +165,46 @@ func (ts *toolSet) leads(given string) (rel, out string) {
 		return relIn(ts.folder, full), ""
 	}
 	if ts.folder != "" {
-		real, err := filepath.EvalSymlinks(ts.folder)
-		if err != nil {
-			real = ts.folder
-		}
-		for _, root := range []string{filepath.Clean(ts.folder), real} {
-			if inDir(root, full) {
-				return relIn(root, full), ""
-			}
+		if r, ok := ts.inFolder(full); ok {
+			return r, ""
 		}
 		// "/index.html" for the folder's own, when nothing at the top of the disk has that name.
-		if _, err := os.Lstat(full); err != nil && strings.HasPrefix(p, "/") {
-			if in, err := insideFolder(ts.folder, strings.Trim(p, "/")); err == nil && in != "" {
-				return strings.Trim(p, "/"), ""
+		if own := strings.Trim(p, "/"); strings.HasPrefix(p, "/") && own != "" {
+			first, _, _ := strings.Cut(own, "/")
+			if _, err := os.Lstat("/" + first); errors.Is(err, fs.ErrNotExist) {
+				if _, err := insideFolder(ts.folder, own); err == nil {
+					return own, ""
+				}
 			}
 		}
 	}
 	return "", full
+}
+
+// inFolder is a full path from the chat's folder when it leads into it, by whatever way: with other capitals,
+// through a link, by the name the system knows its disk by.
+func (ts *toolSet) inFolder(full string) (string, bool) {
+	real, err := filepath.EvalSymlinks(ts.folder)
+	if err != nil {
+		real = ts.folder
+	}
+	for _, root := range []string{filepath.Clean(ts.folder), real} {
+		if inDir(root, full) {
+			return relIn(root, full), true
+		}
+	}
+	own, err := os.Stat(ts.folder)
+	if err != nil || notAFile(full) != "" {
+		return "", false
+	}
+	for up := full; ; up = filepath.Dir(up) {
+		if st, err := os.Stat(up); err == nil && os.SameFile(st, own) {
+			return relIn(up, full), true
+		}
+		if up == filepath.Dir(up) {
+			return "", false
+		}
+	}
 }
 
 // relIn is a path in a folder, from it: "" for the folder itself.
@@ -296,9 +319,37 @@ func (ts *toolSet) shut() *shutPlaces {
 	return s
 }
 
+// notAFile is why a path isn't one of a file or a folder on this computer: the system's own doors to its devices
+// and programs, and other computers', which a look at them alone would call.
+func notAFile(full string) string {
+	slash := strings.ToLower(filepath.ToSlash(full))
+	if runtime.GOOS == "windows" && strings.HasPrefix(slash, "//") {
+		return "it's on another computer, or no file at all"
+	}
+	for _, d := range []string{"/dev", "/proc", "/sys", "/.vol", "/net", "/network"} {
+		if runtime.GOOS != "windows" && (slash == d || strings.HasPrefix(slash, d+"/")) {
+			return "it isn't a place for files"
+		}
+	}
+	return ""
+}
+
+// firmPath is a Mac's path without the way round its data disk: /System/Volumes/Data/Users is /Users.
+func firmPath(full string) string {
+	const data = "/system/volumes/data"
+	if low := strings.ToLower(full); runtime.GOOS == "darwin" && (low == data || strings.HasPrefix(low, data+"/")) {
+		return "/" + strings.TrimLeft(full[len(data):], "/")
+	}
+	return full
+}
+
 // closed is why a place stays closed ("" when it may be asked for): what's there, in words. change: to change
 // it. full is a real path.
 func (ts *toolSet) closed(full string, change bool) string {
+	if why := notAFile(full); why != "" {
+		return why
+	}
+	full = firmPath(full)
 	s, f := ts.shut(), foldPath(full)
 	for _, p := range s.list {
 		if inDir(p.path, f) {
@@ -493,10 +544,15 @@ func (ts *toolSet) closedHere(full string) string {
 	if err != nil {
 		folder = ts.folder
 	}
-	f, own := foldPath(full), foldPath(folder)
-	for _, p := range ts.shut().list {
+	s, f, own := ts.shut(), foldPath(full), foldPath(folder)
+	for _, p := range s.list {
 		if inDir(p.path, f) && !inDir(p.path, own) { // a chat's folder in one of them is the chat's own
 			return p.what + " are kept there"
+		}
+	}
+	for _, lib := range s.libs {
+		if inDir(lib, f) && !inDir(lib, own) && ts.closed(full, false) != "" {
+			return "the apps' own data, with their sign-ins, is kept there"
 		}
 	}
 	return ""
@@ -531,19 +587,25 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 	var given []Grant // yeses of this call
 	said := ""
 	for range 6 { // a name matched, or a link followed, is looked at again as what it is
+		full = firmPath(full)
+		if why := ts.closed(full, change); why != "" { // before anything is looked at there
+			return place{full: full, name: tellPath(full), outside: true}, ts.staysClosed(tellPath(full), why, change)
+		}
 		real, missing := realPath(full)
+		real = firmPath(real)
 		name := tellPath(real)
 		pl := place{full: real, name: name, outside: true, said: said, missing: len(missing) > 0}
-		for _, p := range []string{full, real} {
-			if why := ts.closed(p, change); why != "" {
-				return pl, ts.staysClosed(name, why, change)
-			}
+		if why := ts.closed(real, change); why != "" {
+			return pl, ts.staysClosed(name, why, change)
 		}
 		if change && topOfDisk(real) {
 			return pl, &noReach{fmt.Sprintf("`%s` would be at the top of the disk, where nothing is written. A path in this chat's folder has no / in front: `%s`.", name, strings.TrimLeft(name, "/")), "it's at the top of the disk"}
 		}
 		st, err := os.Stat(real)
 		isDir := err == nil && st.IsDir()
+		if err == nil && !isDir && !st.Mode().IsRegular() {
+			return pl, ts.staysClosed(name, "it isn't an ordinary file", change)
+		}
 		folder := real // the folder it's in, or the folder it is
 		if !isDir || !w.dir {
 			folder = filepath.Dir(real)
@@ -659,11 +721,29 @@ func permitWords(ans AskAnswer, before bool) string {
 // webRead says whether the chat has read the web, this reply included: what it asks for may be a page's idea.
 func (ts *toolSet) webRead() bool { return ts.webBefore || ts.webSeen }
 
+// noMax is how many times a person says no in one reply before its tools stop asking.
+const noMax = 3
+
+// saidNoTo says whether a no holds for need too: for the same place and what's in it. A no to looking there is
+// one to changing things there; a no to changing them isn't one to looking.
+func saidNoTo(no, need Grant) bool {
+	switch no.Kind {
+	case "read":
+		return (need.Kind == "read" || need.Kind == "change" || need.Kind == "names") && inDir(no.What, need.What)
+	case "change", "names":
+		return no.Kind == need.Kind && inDir(no.What, need.What)
+	}
+	return no.Kind == need.Kind && no.What == need.What
+}
+
 // allow asks the person for need, unless a yes they gave covers it, and says how it was allowed. A no holds for
-// the rest of the reply, for what's in that place too: the person isn't asked twice.
+// the rest of the reply: nobody is asked twice, nor again and again for one thing after another.
 func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, error) {
-	if slices.ContainsFunc(ts.refused, func(g Grant) bool { return g.covers(need) }) {
+	if slices.ContainsFunc(ts.refused, func(no Grant) bool { return saidNoTo(no, need) }) {
 		return "", &noReach{errSaidNo.Error(), "you said no"}
+	}
+	if len(ts.refused) >= noMax && !ts.permits.allowed(need) {
+		return "", &noReach{fmt.Sprintf("Not asked: the person said no %d times in this reply. Go on with what's in this chat's folder, and say at the end what you would have needed.", noMax), "you said no before"}
 	}
 	ask.Fresh = ts.webRead()
 	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
@@ -672,11 +752,7 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	case err == nil:
 		return permitWords(ans, before), nil
 	case errors.Is(err, errSaidNo):
-		no := need
-		if no.Kind == "read" { // no to looking there is no to changing things there
-			no.Kind = "change"
-		}
-		ts.refused = append(ts.refused, no)
+		ts.refused = append(ts.refused, need)
 		ts.did(tellPath(need.What), "no", false)
 		return "", &noReach{err.Error(), "you said no"}
 	case errors.Is(err, errNoAnswer):

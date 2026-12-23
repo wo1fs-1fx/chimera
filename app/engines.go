@@ -661,7 +661,7 @@ func (m *EngineManager) Views() []EngineView {
 		if s.toolsOn() {
 			v.NoteTokens += kit.tokens()
 			v.Tools = true
-			v.ToolNames, v.ToolSet, v.ToolTokens = kit.list(), toolSetVersion, kit.tokens()
+			v.ToolNames, v.ToolSet, v.ToolTokens = kit.list(), kit.set, kit.tokens()
 		}
 		if s.Vision != "" {
 			v.Sees, v.NoSight = sees, sight[s.ID].why
@@ -3716,7 +3716,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: room}
+			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1)}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3984,8 +3984,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		// A round of tool calls: run them, then ask again with what they gave back.
 		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}
-		if ts.room = max(window-sentEst-estimateTokens(part.thinking+part.content)-512, 1); part.prompt > 0 { // what's left for what the calls give back
-			ts.room = max(window-part.prompt-max(part.completion, 0)-512, 1)
+		// What's left for what the calls give back, in the biggest window the reply may grow into.
+		if ts.room = max(top-sentEst-estimateTokens(part.thinking+part.content)-512, 1); part.prompt > 0 {
+			ts.room = max(top-part.prompt-max(part.completion, 0)-512, 1)
 		}
 		for _, c := range ran {
 			ts.room = max(ts.room-estimateTokens(c.Result), 1)
