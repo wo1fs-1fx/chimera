@@ -482,6 +482,26 @@ func TestAppsAreFoundWhereTheyAre(t *testing.T) {
 	}
 }
 
+func TestAnAppsVersionIsReadFromItsFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	at := t.TempDir()
+	c := &appCard{Version: "{app}/about.txt"}
+	for says, want := range map[string]string{
+		"Paint Box, version = \"2.5\"":                   "2.5",
+		"\"\"\"Paints.\"\"\"\n__version__ = \"0.1.0\"\n": "0.1.0",
+		"{\"name\": \"paint\", \"version\": \"1.12.3\"}": "1.12.3",
+		"It has had 3.5 versions":                        "",
+		"":                                               "",
+	} {
+		if err := os.WriteFile(filepath.Join(at, "about.txt"), []byte(says), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := appVersion(c, at); got != want {
+			t.Errorf("%q: %q, want %q", says, got, want)
+		}
+	}
+}
+
 func TestReadingMacOSsIndex(t *testing.T) {
 	apps := readIndex("/Users/alex/My Apps/Deep/Paint Box.app   kMDItemCFBundleIdentifier = com.example.paintbox   kMDItemVersion = (null)\n" +
 		"/Applications/Paint Box.app   kMDItemCFBundleIdentifier = com.example.paintbox   kMDItemVersion = 2.5\n2026 mdfind: a warning\n")
