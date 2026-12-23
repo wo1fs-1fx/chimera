@@ -210,8 +210,10 @@ func workOut(sheets []madeSheet) []string {
 					if wrong++; len(bad) < 5 {
 						bad = append(bad, l)
 					}
-				case x.result.kind != 0 && len(good) < 400:
-					good = append(good, l)
+				case x.result.kind != 0:
+					if good = append(good, l); len(good) > 400 {
+						good = good[200:]
+					}
 				}
 			}
 		}
@@ -1187,7 +1189,7 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		}
 		day := start.AddDate(0, 0, int(x))
 		date := func(t time.Time) (formulaVal, error) {
-			return formulaVal{cellResult: cellResult{kind: 'n', num: math.Round(t.Sub(start).Hours() / 24), format: "date"}}, nil
+			return formulaVal{cellResult: cellResult{kind: 'n', num: float64((t.Unix() - start.Unix()) / 86400), format: "date"}}, nil
 		}
 		switch name {
 		case "DATE":

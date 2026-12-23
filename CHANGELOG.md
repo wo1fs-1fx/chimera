@@ -41,6 +41,15 @@ Chimera stops being a page in Chrome. It opens in **its own window**, brings Oll
 - **Nothing Chimera starts can fill a Mac's memory up.** A script a model wrote, a command, or a picture or 3D tool that takes more and more memory brings a whole Mac to a stop, and then to a restart. Chimera watches for that while one runs, stops the one that does it, and says so in the chat.
 - **A model's download goes on without its page.** Closing the window or opening the page anew used to end it. Now Chimera does the downloading, every window shows how far it is, and an **×** stops it.
 - **Quitting keeps what was written.** A reply that's still being written when Chimera quits keeps what it had so far, where it used to lose up to the last half minute.
+- **Faults of 1.2.0 that are gone.**
+  - With the system's **Reduce motion** on, the page froze for good as soon as a reply was on its way.
+  - A few rare letters (İ, for one) hidden on a web page could end Chimera while a chat read it, and one chat with them ended every search through your chats.
+  - A crash or a power cut could leave a chat or the settings empty. A file is whole on the drive now before it takes its name, and a list that can't be read is put aside, not written over.
+  - A long task failed when the network's host was started again while its parts were put together.
+  - A page with a loop that never ends passed as running without errors. Now the model is told which function and line it's stuck in.
+  - **Write again** didn't look up what the first try hadn't, in your documents or on the web. A picture it was about now goes back to the tool that had it.
+  - A computer that had just begun to lend could wait up to 25 seconds for its first job.
+  - On a Windows PC, picture and 3D tools got accents and other letters garbled.
 
 What came before that, since 1.2.0:
 

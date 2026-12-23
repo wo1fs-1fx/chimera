@@ -340,7 +340,7 @@ func (ts *toolSet) writeTarget(ctx context.Context, p, outside, does string) (to
 	shownP = "`" + rel + "`"
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
-		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP, true
+		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP + ": the chat's folder isn't there any more", true
 	}
 	dst, err := saveTarget(root, rel, false)
 	if err == nil && ts.set >= toolSetDesk {

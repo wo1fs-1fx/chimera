@@ -721,13 +721,16 @@ func (p *mdParser) bracket(s string, end int) (words, to string, n int) {
 	if strings.HasPrefix(rest, "[") {
 		if j := strings.IndexByte(rest[:min(mdNear, len(rest))], ']'); j > 0 {
 			name := rest[1:j]
-			if name == "" {
+			if name == "" && len(words) <= mdNear {
 				name = words
 			}
 			if to := p.refs[strings.ToLower(name)]; to != "" {
 				return words, to, end + 1 + j + 1
 			}
 		}
+	}
+	if len(p.refs) == 0 || len(words) > mdNear {
+		return "", "", 0
 	}
 	if to := p.refs[strings.ToLower(words)]; to != "" {
 		return words, to, end + 1

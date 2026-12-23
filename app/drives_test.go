@@ -525,11 +525,11 @@ func TestModelFilesAndWhereACopyGoes(t *testing.T) {
 		dir  bool
 		want string
 	}{
-		{"/Users/fx/models/DeepSeek-V4.1-Flash-1017/Q8_0/DeepSeek-V4.1-Flash-1017-Q8_0-00001-of-00010.gguf", false, "DeepSeek-V4.1-Flash-1017/Q8_0/DeepSeek-V4.1-Flash-1017-Q8_0-00001-of-00010.gguf"},
+		{"/Users/alex/models/DeepSeek-V4.1-Flash-1017/Q8_0/DeepSeek-V4.1-Flash-1017-Q8_0-00001-of-00010.gguf", false, "DeepSeek-V4.1-Flash-1017/Q8_0/DeepSeek-V4.1-Flash-1017-Q8_0-00001-of-00010.gguf"},
 		{"/Volumes/EnvoyStripe/DeepSeek-V4.1-Flash-1017/Q8_0/x.gguf", false, "DeepSeek-V4.1-Flash-1017/Q8_0/x.gguf"},
-		{"/Users/fx/Downloads/llama/x.gguf", false, "llama/x.gguf"},
-		{"/Users/fx/Models/mlx-model", true, "mlx-model"},
-		{"/Users/fx/Downloads/mlx-model", true, "mlx-model"},
+		{"/Users/alex/Downloads/llama/x.gguf", false, "llama/x.gguf"},
+		{"/Users/alex/Models/mlx-model", true, "mlx-model"},
+		{"/Users/alex/Downloads/mlx-model", true, "mlx-model"},
 	} {
 		if got := modelRel(c.path, c.dir); got != c.want {
 			t.Errorf("modelRel(%s) = %s, want %s", c.path, got, c.want)

@@ -142,7 +142,7 @@ func dateOf(s string) (days float64, format string, ok bool) {
 		if y < 1901 || y > 9999 || int(t.Month()) != m || t.Day() != d {
 			return 0, false
 		}
-		return t.Sub(time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)).Hours() / 24, true
+		return float64(t.Unix()-time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC).Unix()) / 86400, true
 	}
 	num := func(s string) int { n, _ := strconv.Atoi(s); return n }
 	if m := isoDateRe.FindStringSubmatch(s); m != nil {
@@ -463,11 +463,29 @@ func csvComma(text string) byte {
 				}
 			}
 		}
-		if n > most || n == most && n > 0 && c == '\t' {
+		if n > most || n == most && n > 0 && (c == '\t' || c == ';' && best == ',' && commasInNumbers(text)) {
 			best, most = c, n
 		}
 	}
 	return best
+}
+
+// commasInNumbers: every comma of the first lines, past a heading, stands between two digits ("12,50;Rent").
+func commasInNumbers(text string) bool {
+	some := false
+	for k, l := range strings.SplitN(text, "\n", 26) {
+		for i := range len(l) {
+			if l[i] != ',' {
+				continue
+			}
+			if i > 0 && i+1 < len(l) && isDigit(l[i-1]) && isDigit(l[i+1]) {
+				some = true
+			} else if k > 0 {
+				return false
+			}
+		}
+	}
+	return some
 }
 
 // openParens is how many brackets are left open.

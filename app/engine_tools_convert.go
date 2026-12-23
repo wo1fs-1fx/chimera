@@ -85,6 +85,7 @@ type converting struct {
 	is         string  // what it came to: "a JPEG picture, 800 × 600"
 	notes      []string
 	n          int      // files made on the way
+	pics       int      // pictures taken out of the documents it's made from
 	more       []string // and files made besides the one: a picture for each of a PDF's pages
 	page       int      // the first one's page
 }
@@ -209,7 +210,7 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		}
 		from = append(from, pl)
 	}
-	if len(joins) > 0 || len(from) == 1 || !strings.Contains(path.Base(as), "*") {
+	if len(joins) > 0 || !strings.Contains(path.Base(as), "*") {
 		if len(from) > joinMax {
 			return nil, fmt.Errorf("That's %s files, and %d is the most that go into one.", fmtNum(len(from)), joinMax)
 		}
@@ -226,7 +227,7 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 	var out []convertJob
 	for _, pl := range from {
 		base := filepath.Base(pl.full)
-		j, err := ts.convertPlace(ctx, o, []place{pl}, path.Join(path.Dir(as), strings.ReplaceAll(path.Base(as), "*", strings.TrimSuffix(base, filepath.Ext(base)))))
+		j, err := ts.convertPlace(ctx, o, []place{pl}, path.Join(path.Dir(as), strings.ReplaceAll(path.Base(as), "*", ts.stemFor(as, base))))
 		if err != nil {
 			return nil, err
 		}
@@ -236,6 +237,15 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		out = append(out, j)
 	}
 	return out, nil
+}
+
+// stemFor is a file's name for a new one's: in the chat's folder with the marks a name can't have there taken out.
+func (ts *toolSet) stemFor(as, base string) string {
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if _, away := ts.leads(as); away != "" {
+		return stem
+	}
+	return safeAttachName(stem)
 }
 
 // convertMatching are the files a pattern names, in the order people count ("page 2" before "page 10").
@@ -257,7 +267,7 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 	es, _ := readDir(in.full)
 	var out []place
 	for _, e := range es {
-		if e.IsDir() || !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || !slices.ContainsFunc(braced(pattern), func(p string) bool {
+		if e.IsDir() || !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || strings.HasPrefix(e.Name(), "~$") || !slices.ContainsFunc(braced(pattern), func(p string) bool {
 			ok, err := path.Match(strings.ToLower(p), strings.ToLower(e.Name()))
 			return ok && err == nil
 		}) {
@@ -325,7 +335,7 @@ func (ts *toolSet) convertPlace(ctx context.Context, o *oneAsk, from []place, as
 	stem := strings.TrimSuffix(first, filepath.Ext(first))
 	base := path.Base(as)
 	if e := "." + strings.ToLower(strings.TrimPrefix(base, ".")); !strings.Contains(as, "/") && (convertKinds[e] != "" || slices.Contains(convertInto, e)) { // only a format: "jpg", ".jpg"
-		j.as = stem + e
+		j.as = safeAttachName(stem) + e
 	} else if strings.HasSuffix(as, "/") || path.Ext(base) == "" {
 		return j, fmt.Errorf("save_as needs the new file's whole name with its ending, which says the format: `%s`, say.", path.Join(as, stem+".pdf"))
 	}
@@ -655,6 +665,9 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 	if c.width < 0 || c.width > 16_384 {
 		return m, errors.New("a width is from 1 to 16,384 pixels")
 	}
+	if x, w := c.src[0].x, c.width; w > 0 && c.src[0].kind == filePicture && x.Width > 0 && w*(x.Height*w/x.Width) > pictureMost {
+		return m, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(w), fmtNum(x.Height*w/x.Width))
+	}
 	way := convertWay(c.src[0].kind, c.ext)
 	if way == nil {
 		return m, cantBecome(c.src[0].kind, c.ext)
@@ -800,6 +813,9 @@ func (c *converting) look(f place) (srcFile, error) {
 		s.kind = fileWords
 	default:
 		return s, fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of", f.name)
+	}
+	if s.kind == filePicture && s.x.Width == 0 && s.x.Format != "SVG" && canUse("sips") { // a TIFF, a camera's own file
+		s.x.Width, s.x.Height = sipsSize(c.ctx, f.full)
 	}
 	if s.kind == filePicture && s.x.Width*s.x.Height > pictureMost {
 		return s, fmt.Errorf("`%s` is %s × %s pixels, too big a picture to work on here", f.name, fmtNum(s.x.Width), fmtNum(s.x.Height))

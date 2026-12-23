@@ -116,7 +116,7 @@ func totalOff(all [][]madeCell) *offTotal {
 // Neither when there's nothing to add up.
 func offBy(above [][]madeCell, c int, x madeCell) (o *offTotal, right bool) {
 	v, _, _ := x.amount()
-	for _, a := range sumsIn(above, c) {
+	for i, a := range sumsIn(above, c) {
 		if a.n < 2 {
 			continue
 		}
@@ -135,6 +135,20 @@ func offBy(above [][]madeCell, c int, x madeCell) (o *offTotal, right bool) {
 		}
 		if a.formulas {
 			near += 0.005 * float64(a.n)
+		}
+		lo, hi := math.Inf(1), math.Inf(-1)
+		for r := a.from; r <= a.to; r++ {
+			if c < len(above[r]) {
+				if n, _, ok := above[r][c].amount(); ok {
+					lo, hi = min(lo, n), max(hi, n)
+				}
+			}
+		}
+		if i == 0 && lo <= v && v <= hi { // an average weighed some way, a margin, the highest, or what's left: not a sum
+			return nil, true
+		}
+		if strings.HasSuffix(x.format, "%") { // shares are rounded: 33%, 33% and 33% of 100%
+			near += 0.0051 * float64(a.n)
 		}
 		off := math.Abs(v - a.sum)
 		if off <= near || math.Abs(v-a.sum/float64(a.n)) <= near || v == float64(a.n) { // their average, how many there are
@@ -155,6 +169,9 @@ func offBy(above [][]madeCell, c int, x madeCell) (o *offTotal, right bool) {
 func sumsIn(above [][]madeCell, c int) (out []addedUp) {
 	a := addedUp{col: c, to: -1}
 	for r := len(above) - 1; r >= 0; r-- {
+		if r == 0 && a.n > 0 && len(above[0]) > 0 && above[0][0].kind == 't' { // the heading: a year in it isn't one of the numbers
+			break
+		}
 		if c < len(above[r]) {
 			if v, f, ok := above[r][c].amount(); ok {
 				if a.n == 0 {
@@ -179,7 +196,7 @@ func (a addedUp) shown() string {
 	if a.format == "" {
 		return plainNumber(math.Round(a.sum*1e6) / 1e6)
 	}
-	return shownNumber(a.sum, a.format)
+	return cellResult{kind: 'n', num: a.sum, format: a.format}.says()
 }
 
 // sheetsOff says which of an Excel file's totals doesn't add up, and how to write it. "" when they do.

@@ -1211,8 +1211,16 @@ func (p *filePlan) room() string {
 		disks[i].need += s.bytes
 	}
 	for _, d := range disks {
-		if d.need > roomOn(d.at) {
-			return fmt.Sprintf("there isn't room for it, with %s free on that disk.", humanBytes(diskFreeBytes(d.at)))
+		if most := roomOn(d.at); d.need > most {
+			free := diskFreeBytes(d.at)
+			why := fmt.Sprintf("there isn't room for it, with %s free on that disk", humanBytes(free))
+			if d.need <= free {
+				why += fmt.Sprintf(": the last %s stays free", humanBytes(free-most))
+				if !otherDevice(homeDir(), d.at) {
+					why += ", so that the computer goes on working"
+				}
+			}
+			return why + "."
 		}
 	}
 	return ""

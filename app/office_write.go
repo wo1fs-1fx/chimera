@@ -49,12 +49,13 @@ type madeDoc struct {
 
 // docMaker makes one document: it finds its pictures, and remembers what couldn't go in.
 type docMaker struct {
-	ctx   context.Context
-	ts    *toolSet
-	near  string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
-	pics  map[string]*docPic
-	n     int
-	notes []string
+	ctx    context.Context
+	ts     *toolSet
+	near   string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
+	pics   map[string]*docPic
+	marked bool // what it's made from is Markdown, whatever it begins with
+	n      int
+	notes  []string
 }
 
 // docPic is a picture as it goes into a document.
@@ -159,6 +160,12 @@ func docPicture(ctx context.Context, full string) *docPic {
 	x := readFacts(full, filepath.Base(full), st.Size(), func(string) bool { return false })
 	if x.Kind != "picture" {
 		return &docPic{why: "it isn't a picture"}
+	}
+	if x.Width == 0 && x.Format != "SVG" && runtime.GOOS == "darwin" {
+		x.Width, x.Height = sipsSize(ctx, full)
+	}
+	if x.Width*x.Height > pictureMost {
+		return &docPic{why: "it's too big a picture to work on here"}
 	}
 	turned := 0
 	if x.Format == "JPEG" {
@@ -423,7 +430,8 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 		}
 	}()
 	content = unwrapped(content)
-	if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
+	if m.marked { // Markdown already
+	} else if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
 		content = htmlMarkdown(content) // written as a web page: what it says, in the document that's wanted
 	}
 	switch ext {

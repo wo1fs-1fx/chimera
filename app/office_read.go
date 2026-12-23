@@ -145,7 +145,7 @@ func zipNames(files []*zip.File) *docText {
 			folders[strings.TrimSuffix(name, "/")] = true
 			continue
 		}
-		for d := path.Dir(name); d != "." && d != "/" && !folders[d]; d = path.Dir(d) {
+		for d, k := path.Dir(name), 0; d != "." && d != "/" && !folders[d] && k < 64; d, k = path.Dir(d), k+1 {
 			folders[d] = true
 		}
 		n++

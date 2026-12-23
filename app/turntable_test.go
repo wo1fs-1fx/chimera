@@ -341,9 +341,9 @@ func TestRealBlenderMakesATurntable(t *testing.T) {
 
 func TestBlendersKernelCacheIsAPathItCanUse(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/Users/fx/Library/Application Support/Chimera/blender-cache": false, // a space, and under /Users: both crashed Blender
-		"/Users/fx/Library/Caches/Chimera/blender-kernels":            false, // under /Users, which the sandbox hides
-		"/Volumes/Envoy/cache":                           false,
+		"/Users/alex/Library/Application Support/Chimera/blender-cache": false, // a space, and under /Users: both crashed Blender
+		"/Users/alex/Library/Caches/Chimera/blender-kernels":            false, // under /Users, which the sandbox hides
+		"/Volumes/T7/cache":                              false,
 		"/private/tmp/a b/cache":                         false,
 		"/private/tmp/café/cache":                        false,
 		"relative/cache":                                 false,

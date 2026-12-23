@@ -199,7 +199,7 @@ func oldWords(ctx context.Context, full string) (*docText, error) {
 	case has("encryptedpackage"), has("encryptioninfo"):
 		return nil, errDocLocked
 	case has("worddocument"):
-		return o.oldWord()
+		return o.oldWord(ctx)
 	case has("workbook"), has("book"):
 		return o.oldExcel(ctx)
 	case has("powerpoint document"):
@@ -211,7 +211,7 @@ func oldWords(ctx context.Context, full string) (*docText, error) {
 }
 
 // oldWord is an old Word file's words: its text lies in pieces, some a byte a letter, some two.
-func (o *oleFile) oldWord() (*docText, error) {
+func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
 	doc, err := o.stream("WordDocument")
 	if err != nil {
 		return nil, err
@@ -249,6 +249,7 @@ func (o *oleFile) oldWord() (*docText, error) {
 	}
 	pieces := (len(plc) - 4) / 12
 	var text []rune
+	most = min(most, len(doc)) // a table that names the same stretch again and again has no more to say
 	for i := 0; i < pieces && len(text) < most; i++ {
 		from, to := int(binary.LittleEndian.Uint32(plc[i*4:])), int(binary.LittleEndian.Uint32(plc[i*4+4:]))
 		fc := binary.LittleEndian.Uint32(plc[(pieces+1)*4+i*8+2:])
@@ -292,23 +293,28 @@ func (o *oleFile) oldWord() (*docText, error) {
 		}
 		line.Reset()
 	}
-	for _, r := range text {
+	silent := 0 // of those, how many are
+	for i, r := range text {
+		if i%65536 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		switch r {
 		case 0x13:
 			fields = append(fields, true)
+			silent++
 			continue
-		case 0x14:
+		case 0x14, 0x15:
 			if k := len(fields) - 1; k >= 0 {
-				fields[k] = false
-			}
-			continue
-		case 0x15:
-			if k := len(fields) - 1; k >= 0 {
-				fields = fields[:k]
+				if fields[k] {
+					silent--
+				}
+				if fields[k] = false; r == 0x15 {
+					fields = fields[:k]
+				}
 			}
 			continue
 		}
-		if len(fields) > 0 && slices.Contains(fields, true) {
+		if silent > 0 {
 			continue
 		}
 		switch r {
@@ -402,6 +408,20 @@ func (t *oldText) bytes(n int) []byte {
 	return out
 }
 
+// pass goes on n bytes.
+func (t *oldText) pass(n int) {
+	for n > 0 && t.i < len(t.parts) {
+		left := len(t.parts[t.i]) - t.at
+		if left <= 0 {
+			t.i, t.at = t.i+1, 0
+			continue
+		}
+		k := min(n, left)
+		t.at, n = t.at+k, n-k
+	}
+	t.bad = t.bad || n > 0
+}
+
 func (t *oldText) u16() int { return int(binary.LittleEndian.Uint16(t.bytes(2))) }
 
 // letters reads n letters, after the byte that says how they're written.
@@ -458,7 +478,7 @@ func (t *oldText) text(countBytes int) string {
 	}
 	s := t.letters(n, how&1 != 0)
 	if skip := runs*4 + extra; skip > 0 && skip < docPartMax {
-		t.bytes(skip)
+		t.pass(skip)
 	}
 	return s
 }
@@ -492,6 +512,9 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 		size     int
 	)
 	oldRecords(b, 0, func(r oldRecord) bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		t := &oldText{parts: r.parts}
 		p := r.parts[0]
 		switch {

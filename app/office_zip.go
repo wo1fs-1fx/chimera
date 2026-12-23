@@ -185,7 +185,12 @@ func xmlDecoder(b []byte) *xml.Decoder {
 	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))))
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
+	named := false
 	d.CharsetReader = func(charset string, in io.Reader) (io.Reader, error) {
+		if named { // a second <?xml encoding?> further in: what it turned is turned already
+			return in, nil
+		}
+		named = true
 		switch strings.ToLower(charset) {
 		case "windows-1252", "iso-8859-1", "latin1", "us-ascii":
 			raw, err := io.ReadAll(in)

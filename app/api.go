@@ -14,9 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -681,16 +679,14 @@ func (a *App) streamGen(w http.ResponseWriter, r *http.Request, gen *generation)
 }
 
 func openFolder(p string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
+	switch deskOS {
 	case "darwin":
-		cmd = exec.Command("open", p)
+		_ = letGo("open", p)
 	case "windows":
-		cmd = exec.Command("explorer", p)
+		_ = letGo("explorer", p)
 	default:
-		cmd = exec.Command("xdg-open", p)
+		_ = letGo(staying(deskProgram(deskOS, "xdg-open"), p)...)
 	}
-	_ = cmd.Start()
 }
 
 var _ = os.Getenv

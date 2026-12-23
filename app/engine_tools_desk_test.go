@@ -633,6 +633,12 @@ func TestTheirOwnFilesStayTheirs(t *testing.T) {
 	if res, _, bad, _ := b.call("edit_file", `{"path": "~/Documents/project/AGENTS.md", "old_string": "rules", "new_string": "page"}`); !bad || !strings.Contains(res, "is a notes file") {
 		t.Errorf("a notes file past the folder: %s", res)
 	}
+	b.put(".Trash/old.txt", "thrown away\n") // "empty the Trash", "put it back"
+	for _, change := range []string{`{"do": "trash", "path": "~/.Trash/*"}`, `{"do": "move", "path": "~/.Trash/old.txt", "to": "~/Documents/"}`} {
+		if res, _, bad, asked := b.call("organize_files", `{"changes": [`+change+`]}`); !bad || len(asked) != 0 || !strings.Contains(res, "what's in the Trash is the person's own to take back or to delete") || strings.Contains(res, "programs") {
+			t.Errorf("%s: asked %d: %s", change, len(asked), res)
+		}
+	}
 	if b.read("Documents/Chimera/My chat/CLAUDE.md") != "The person's rules.\n" || b.read("Documents/project/AGENTS.md") != "The person's rules.\n" {
 		t.Fatal("a notes file was changed")
 	}
@@ -757,6 +763,29 @@ func TestTheHomeFolderShowsOnlyNames(t *testing.T) {
 	}
 	if res, _, bad, asked = b.call("search_files", `{"path": "~", "text": "rent"}`); !bad || len(asked) != 0 || !strings.Contains(res, "is too much at once") {
 		t.Fatalf("a search through all of it: %s", res)
+	}
+}
+
+// A chat's folder that was moved or thrown away since is said to be gone, whichever tool looks for it first.
+func TestAChatsFolderThatIsGone(t *testing.T) {
+	b := newDeskBench(t)
+	if err := os.Rename(b.folder, b.folder+" away"); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string]string{
+		"read_file":    `{"path": "notes.md"}`,
+		"list_files":   `{}`,
+		"search_files": `{"text": "notes"}`,
+		"write_file":   `{"path": "new.txt", "content": "x"}`,
+		"edit_file":    `{"path": "notes.md", "old_string": "a", "new_string": "b"}`,
+		"run_command":  `{"command": "ls"}`,
+	} {
+		if res, shown, bad, asked := b.call(name, args); !bad || len(asked) != 0 || !strings.Contains(res, "This chat's folder") || !strings.Contains(res, "isn't there any more") || !strings.HasSuffix(shown, "the chat's folder isn't there any more") {
+			t.Errorf("%s: asked %d: %s (%s)", name, len(asked), res, shown)
+		}
+	}
+	if fileOrDir(b.folder) {
+		t.Error("the folder was made again")
 	}
 }
 

@@ -155,7 +155,7 @@ The entry script's contract:
 
 | | |
 |---|---|
-| stdin | one JSON object: `{"image": {"name", "data_base64"}, "options": {…}, "request": "the words", "return": "files"}` — `image` is **absent** for a words-only request |
+| stdin | one JSON object: `{"image": {"name", "data_base64"}, "options": {…}, "request": "the words", "return": "files"}` — `image` is **absent** for a words-only request. Letters outside ASCII are written as `\uXXXX`, so any JSON reader gets them right, whatever the computer's code page is |
 | `argv[1]` / `CHIMERA_OUT` | the output folder; write results there |
 | `CHIMERA_PORT` | with `network`: a free port on this computer for this run alone, for a server the Head starts |
 | `CHIMERA_COMFYUI` | the folder of Chimera's own ComfyUI, when it's installed (its models are in `models/`, its Python in `venv/`), for the probe to look into. A Head whose probe then answers `"comfyui": true` gets that ComfyUI started for each of its runs, at the address in `COMFYUI_URL`, and stopped once nothing needs it |

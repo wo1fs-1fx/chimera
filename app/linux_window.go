@@ -98,7 +98,8 @@ func openLinuxWindow(dir string, port int) bool {
 		if careful > 0 {
 			now = append(slices.Clone(args), "--careful", strconv.Itoa(careful))
 		}
-		cmd := exec.Command(linuxPython, now...)
+		line := staying(linuxPython, now...)
+		cmd := exec.Command(line[0], line[1:]...)
 		cmd.Dir = homeDir()
 		detach(cmd)
 		words, ended, err := startAndHear(cmd)

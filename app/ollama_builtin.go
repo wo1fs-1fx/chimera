@@ -40,6 +40,7 @@ import (
 // Tests shorten these.
 var (
 	ownStartWait  = 60 * time.Second       // how long a start may take: macOS may be asking whether Chimera may read the drive its models are on
+	ownHangs      = 20 * time.Second       // one that has answered and doesn't for this long hangs
 	ownWarmWait   = 3 * time.Minute        // and what macOS does for a program's first use of the graphics chip (warmUp)
 	ownStopWait   = 5 * time.Second        // from asking it to stop to stopping it
 	ownSecondLook = 800 * time.Millisecond // nothing answered: a second look before one is started
@@ -249,7 +250,7 @@ func (b *builtinOllama) tend() {
 	} else if b.downAt.IsZero() {
 		b.downAt = time.Now()
 	}
-	hangs := !up && allowed && p != nil && p.up && time.Since(b.downAt) > ownStartWait/3 // else mind stops it
+	hangs := !up && allowed && p != nil && p.up && time.Since(b.downAt) > ownHangs // else mind stops it
 	b.mu.Unlock()
 	b.theirsAnswers(up && p == nil)
 	switch {
@@ -257,7 +258,7 @@ func (b *builtinOllama) tend() {
 		log.Printf("ollama: another Ollama answers now, so Chimera's own isn't downloaded any further")
 		t.cancel() // what it has of it is kept
 	case quitting || t != nil:
-	case hangs && (ollamaIdleFor() > ownIdle || ollamaSilentFor() > ownStartWait):
+	case hangs && (ollamaIdleFor() > ownIdle || ollamaSilentFor() > 3*ownHangs):
 		// Nothing waits for it, so nothing else would have it started again (bring); or what does would wait for ever.
 		b.begin(false)
 	case p != nil:
@@ -551,7 +552,7 @@ func (b *builtinOllama) bring(ctx context.Context, fetching *bool) error {
 	p, doubt := b.proc, b.doubt
 	b.mu.Unlock()
 	if p != nil { // Chimera's own runs and doesn't answer: a busy moment, or it hangs
-		if b.waitAnswer(ctx, p, ownStartWait/3) {
+		if b.waitAnswer(ctx, p, ownHangs) {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {

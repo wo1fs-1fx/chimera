@@ -683,7 +683,7 @@ func TestAnOllamaThatIsntAProgramAnyMoreIsDownloadedAgain(t *testing.T) {
 func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	o.packed(t, "99.0.1", nil)
-	ownStartWait = 6 * time.Second // it's let hang for a third of this, and asked for as long again
+	ownHangs = 2 * time.Second // it's let hang for this long, and asked for as long again
 	go o.ollama.loop()
 	longWait(t, "Chimera's own", o.ours)
 	p, _ := o.lastPID(t)
@@ -700,7 +700,7 @@ func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
 func TestAReplyDoesntWaitForAnOllamaThatHangs(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	o.packed(t, "99.0.1", nil)
-	ownStartWait = 6 * time.Second
+	ownHangs = 2 * time.Second
 	o.ollama.check()
 	if err := o.ollama.wake(context.Background()); err != nil {
 		t.Fatal(err)
@@ -770,7 +770,7 @@ func TestOneWhoseAddressWasLeftIsntStartedAgain(t *testing.T) {
 	var theirs atomic.Int32
 	theirs.Store(1)
 	portClients = func(string, int) int { return int(theirs.Load()) }
-	ownStartWait = 3 * time.Second // a third of this without an answer is taken for a hang
+	ownHangs = time.Second
 	go o.ollama.loop()
 	longWait(t, "Chimera's own", o.ours)
 	p, _ := o.lastPID(t)
@@ -814,9 +814,9 @@ func TestADriveThatsGoneHoldsNobody(t *testing.T) {
 		t.Fatal("Chimera can't quit")
 	}
 
-	wait, there, answer := ownStoreWait, storeThere, make(chan struct{})
-	defer func() { ownStoreWait, storeThere = wait, there; close(answer) }()
-	storeThere = func(string) bool { <-answer; return false }
+	wait, there, asked, answer := ownStoreWait, storeThere, make(chan struct{}), make(chan struct{})
+	defer func() { <-asked; ownStoreWait, storeThere = wait, there; close(answer) }()
+	storeThere = func(string) bool { close(asked); <-answer; return false }
 	ownStoreWait = 100 * time.Millisecond
 	if got := ownStore(ollamaAppSettings{Models: "/Volumes/Away/models"}); got != "/Volumes/Away/models" {
 		t.Errorf("the folder on it: %q", got)
