@@ -702,6 +702,9 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			b.WriteString(hint + "\n")
 		}
 	}
+	if fenced && looksForOthers.MatchString(c.line) { // an empty list reads as "nothing uses that port"
+		b.WriteString("In here lsof lists only what this command itself started: a program it doesn't list may be running all the same.\n")
+	}
 	switch {
 	case out == "":
 		b.WriteString("It printed nothing.")
@@ -788,6 +791,9 @@ var (
 
 // webFetcher is a command that fetches from the web and may say so with its exit status alone.
 var webFetcher = regexp.MustCompile(`(?:^|[\s;&|(])(?:curl|wget)\s`)
+
+// looksForOthers is a command that asks which programs have a port or a file open.
+var looksForOthers = regexp.MustCompile(`(?:^|[\s;&|(/` + "`" + `])lsof(?:\s|$)`)
 
 const savedNotRun = "`%s` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
 

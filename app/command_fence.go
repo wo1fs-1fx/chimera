@@ -193,7 +193,7 @@ func (f cmdFence) macProfile() string {
 		services = append(services, macWebServices...)
 	}
 	b.WriteString("\n(deny mach-lookup)\n(allow mach-lookup" + names("global-name", services) + ` (xpc-service-name "com.apple.MTLCompilerService"))`)
-	b.WriteString("\n(deny appleevent-send)\n(deny job-creation)\n(deny user-preference-write)\n(deny signal)\n(allow signal (target same-sandbox))")
+	b.WriteString("\n(deny appleevent-send)\n(deny job-creation)\n(deny user-preference-write)\n(deny signal)\n(allow signal (target same-sandbox))" + macOthersShut)
 	b.WriteString("\n(deny process-exec*" + names("literal", append(slices.Clone(macNeverRun), f.fakes...)) + ")")
 	return b.String()
 }

@@ -1114,6 +1114,7 @@ func macPluginSandboxProfile(name string, reads, writes, hide []string, nw plugi
 	// (realpath) needs that, and Metal crashes when it can't resolve where it caches GPU kernels.
 	profile := `(version 1)
 (allow default)` + nw.netRules() + `
+(deny mach-lookup (global-name "com.apple.sysmond"))` + macOthersShut + `
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root"))` +
 		rule("allow file-read*", "subpath", r, "") +
 		rule("deny file-read*", "subpath", hd, "") +
