@@ -8,7 +8,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,7 +20,11 @@ import (
 	"time"
 )
 
-var commandIdle = 4 * time.Hour // how long one is left when nobody uses it (tests set their own)
+var (
+	commandIdle  = 4 * time.Hour  // how long one is left when nobody uses it (tests set their own)
+	commandGone  = time.Hour      // and how long one that ended can still be asked about
+	commandCache = int64(6 << 30) // what the tools' caches may take before they're emptied, as Chimera starts
+)
 
 const (
 	commandsAChat = 4  // left running in one chat
@@ -92,6 +100,7 @@ func (a *App) keepCommand(chat, line, folder string, run *cmdRun) *leftCommand {
 
 // watchCommand waits for one to end, or to have been of no use for commandIdle.
 func (a *App) watchCommand(l *leftCommand) {
+	defer func() { time.AfterFunc(commandGone, func() { a.commands.forget(l) }) }()
 	every := min(time.Minute, max(commandIdle/8, 10*time.Millisecond))
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -303,4 +312,33 @@ func openLeft(l *leftCommand, rest string) (*servedPage, error) {
 	p.base = fmt.Sprintf("http://127.0.0.1:%d/", p.port)
 	p.url = strings.TrimSuffix(p.base, "/") + rest
 	return p, nil
+}
+
+// tidyCommandCache empties the caches commands fill (npm's, Go's, pip's and the like) once they take too much. What
+// they hold comes again when it's needed.
+func (a *App) tidyCommandCache() {
+	dir := filepath.Join(a.dataDir, "command-cache")
+	var total int64
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if st, err := d.Info(); err == nil {
+				total += st.Size()
+			}
+		}
+		return nil
+	})
+	if total <= commandCache || a.commands.going("") > 0 {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { // Go leaves its own unwritable
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		log.Printf("command: its caches (%s) couldn't be emptied: %v", humanBytes(total), err)
+		return
+	}
+	log.Printf("command: emptied the caches commands fill (%s)", humanBytes(total))
 }

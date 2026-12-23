@@ -551,6 +551,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	defer cc.close()
 	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
+	if served != nil {
+		log.folder = "" // what its server has isn't what's in the folder
+	}
 	go func() {
 		for m := range cc.events {
 			if !log.heed(cc, m) { // a dialog is answered, or it would hold the page, and the check with it
@@ -693,6 +696,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	kept, dialogs := log.keptHosts(), append([]string(nil), log.dialogs...)
 	exceptions, errs, warns, failed, logs := append([]string(nil), log.exceptions...), append([]string(nil), log.errors...),
 		append([]string(nil), log.warnings...), append([]string(nil), log.failed...), log.logs
+	for i := range failed {
+		if served != nil {
+			failed[i] = strings.Replace(failed[i], "not in the chat's folder (404)", "its server has nothing there (404)", 1)
+		}
+	}
 	log.mu.Unlock()
 
 	var b strings.Builder
@@ -904,7 +912,11 @@ func (ts *toolSet) keepShot(rel string, png []byte) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
-	name := time.Now().Format("20060102-150405.000") + "-" + strings.ReplaceAll(strings.TrimSuffix(rel, path.Ext(rel)), "/", "__") + ".png"
+	name := strings.ReplaceAll(strings.TrimSuffix(rel, path.Ext(rel)), "/", "__")
+	if strings.Contains(rel, "://") { // a server's page
+		name = safeAttachName(strings.ReplaceAll(strings.Trim(rel[strings.Index(rel, "://")+3:], "/"), "/", "__"))
+	}
+	name = time.Now().Format("20060102-150405.000") + "-" + name + ".png"
 	p := filepath.Join(dir, name)
 	if err := writeSaved(p, png, 0o644); err != nil {
 		return ""

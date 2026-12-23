@@ -182,6 +182,7 @@ func (a *App) Start() {
 	// The Heads the picture and 3D installs put in, brought up to date once the first scan
 	// has found Python (asset_tools.go).
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
+	time.AfterFunc(time.Minute, a.tidyCommandCache)
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()
