@@ -116,6 +116,9 @@ type EngineSpec struct {
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
 	Ollama *ollamaChatRun `json:"-"`
+
+	// SSD: a big model on the InferSSD that's part of Chimera (inferssd_engine.go), never from engines.json.
+	SSD *ssdEngine `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -382,8 +385,13 @@ func (s EngineSpec) thinkingFields(level string, body map[string]any) {
 		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 		return
 	}
-	body["chat_template_kwargs"] = map[string]any{"enable_thinking": true}
-	if level != "on" { // "on" is no effort a server weighs: thinking, as its model does it
+	kwargs := map[string]any{"enable_thinking": true}
+	body["chat_template_kwargs"] = kwargs
+	switch {
+	case level == "on": // no effort a server weighs: thinking, as its model does it
+	case s.SSD != nil: // InferSSD weighs one of its own over the model's: said here, the model's template has it as it is
+		kwargs["reasoning_effort"] = level
+	default:
 		body["reasoning_effort"] = level
 	}
 }
@@ -2229,6 +2237,11 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			status(s)
 		}
 	}
+	if spec.SSD != nil { // the program that's part of Chimera: in its place, with nothing left of its last run
+		if err := spec.SSD.before(ctx, &spec, say); err != nil {
+			return err
+		}
+	}
 	if portBusy(spec.Port) {
 		// Something already answers there: use it if it's a healthy server, but it isn't ours to stop.
 		if m.health(ctx, spec.Port) {
@@ -2344,6 +2357,8 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		where = filepath.Dir(model)
 		if strings.HasPrefix(model, "/Volumes/") {
 			where = strings.SplitN(strings.TrimPrefix(model, "/Volumes/"), "/", 2)[0]
+		} else if spec.SSD != nil {
+			where = "this computer's drive"
 		}
 	}
 	from := " from " + where
@@ -2611,6 +2626,10 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if last == "" {
 			last = endLine(logPath, started) // read before the lock: the server's own log can be long
 		}
+		if spec.SSD != nil {
+			last = spec.SSD.why(logPath, started, last)
+			spec.SSD.over() // nothing of it stays behind
+		}
 		m.mu.Lock()
 		if e.cmd == cmd {
 			starting := e.status == "starting"
@@ -2683,6 +2702,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if line == "" {
 			line = endLine(logPath, started)
 		}
+		if spec.SSD != nil {
+			line = spec.SSD.why(logPath, started, line)
+		}
 		return true, fmt.Errorf("%s didn't start: %s", spec.Name, exitWords(line, proj))
 	}
 
@@ -2733,6 +2755,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			e.sees, e.seesWhy = sees, why
 			m.mu.Unlock()
 			log.Printf("engines: %s is ready after %.0f s", spec.ID, time.Since(started).Seconds())
+			if spec.SSD != nil {
+				spec.SSD.ready()
+			}
 			if m.app.perf != nil { // the network weighs a lent engine that isn't running by it
 				m.app.perf.RecordLoad(enginePrefix+spec.ID, time.Since(started).Seconds())
 			}
@@ -2751,6 +2776,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			return false, fmt.Errorf("%s wasn't ready after %s", spec.Name, spec.startTimeout())
 		}
 		line := fmt.Sprintf("Starting %s%s… (%d s)", spec.Name, from, int(time.Since(started).Seconds()))
+		if spec.SSD != nil { // its first start measures the computer
+			if doing := spec.SSD.doing(logPath); doing != "" {
+				line = fmt.Sprintf("%s (%d s)", doing, int(time.Since(started).Seconds()))
+			}
+		}
 		if w := m.WaitingFor(model); w != "" && !lent {
 			line += " " + w
 		}
@@ -4211,6 +4241,9 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 	}
 	var part enginePart
 	b, _ := json.Marshal(body)
+	if spec.SSD != nil {
+		spec.Port = spec.SSD.port(spec.Port)
+	}
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	start := time.Now()
