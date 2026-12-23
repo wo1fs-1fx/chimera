@@ -14,6 +14,14 @@ function asksChanged() {
   if (LIVE_ASK.list.held()) liveMark("list"); else renderSessions(); // not under a title being typed, say
 }
 
+// askCovers is what the yeses for longer than once cover, by their buttons, to read without resting a mouse on them.
+function askCovers(a, onPhone) {
+  const chat = a.chat && ["“Allow in this chat”", a.chat], always = a.always && !onPhone && ["“Always allow”", a.always];
+  const words = chat && always && chat[1] === always[1] ? [`${chat[0]} and ${always[0]} cover ${chat[1]}.`]
+    : [chat, always].filter(Boolean).map(([button, what]) => `${button} covers ${what}.`);
+  return words.length ? `<div class="ask-covers">${esc(words.join(" "))}</div>` : "";
+}
+
 function askHTML(a, onPhone) {
   const lines = (a.lines || []).map((l) => `<li>${esc(l)}</li>`).join("");
   const ticks = (a.ticks || []).map((t) => `<label class="check"><input type="checkbox" data-ask-tick="${esc(t.id)}" ${t.on ? "checked" : ""}> <span>${esc(t.label)}</span></label>`).join("");
@@ -23,7 +31,7 @@ function askHTML(a, onPhone) {
     + (lines ? `<ul class="ask-lines">${lines}</ul>` : "")
     + ((a.list || []).length ? `<details class="ask-list"><summary>Show them all</summary><ul class="ask-lines">${a.list.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : "")
     + (a.why ? `<div class="ask-why">It says: “${esc(a.why)}”</div>` : "")
-    + ticks
+    + ticks + askCovers(a, onPhone)
     + `<div class="ask-do"><button type="button" class="btn small primary" data-ask="once">${esc(a.yes)}</button>`
     + (a.chat ? `<button type="button" class="btn small" data-ask="chat" title="${esc(a.chat)}">Allow in this chat</button>` : "")
     + (a.always && !onPhone ? `<button type="button" class="btn small" data-ask="always" title="${esc(a.always)}">Always allow</button>` : "")

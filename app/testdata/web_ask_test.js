@@ -15,7 +15,12 @@ check("nothing in it is markup of its own", !/<b>|<i>|<it>|<y>|<internet>/.test(
 check("no attribute ends early", html.includes('data-ask-tick="net&quot;"'), html);
 check("its four buttons, the no last", (html.match(/data-ask="(\w+)"/g) || []).join() === 'data-ask="once",data-ask="chat",data-ask="always",data-ask="no"', html);
 check("a phone isn't offered always", !ctx.askHTML(ask, true).includes('data-ask="always"'));
+const covers = (h) => (h.match(/<div class="ask-covers">(.*?)<\/div>/) || [])[1] || "";
+check("what the longer yeses cover can be read without a mouse", covers(html) === "“Allow in this chat” and “Always allow” cover reading Downloads.", covers(html));
+check("on a phone too, of the one it has", covers(ctx.askHTML(ask, true)) === "“Allow in this chat” covers reading Downloads.", covers(ctx.askHTML(ask, true)));
+check("two that cover different things say so", covers(ctx.askHTML({ ...ask, always: "all <b>" }, false)) === "“Allow in this chat” covers reading Downloads. “Always allow” covers all &lt;b&gt;.");
 const once = ctx.askHTML({ id: "a2", title: "Send it?", yes: "Send it" }, false);
+check("a yes for once needs no such line", !once.includes("ask-covers") && covers(ctx.askHTML({ id: "a4", title: "See it?", yes: "Allow in this chat", always: "seeing it" }, true)) === "");
 check("one asked each time has two", (once.match(/data-ask=/g) || []).length === 2 && once.includes(">Send it</button>"), once);
 check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);

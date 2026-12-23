@@ -10,6 +10,7 @@
 .ask-list .ask-lines { max-height: 300px; }
 .ask-why { margin-top: 8px; color: var(--pewter); font-size: 13px; overflow-wrap: anywhere; }
 .ask .check { margin-top: 10px; }
+.ask-covers { margin-top: 10px; color: var(--pewter); font-size: 13px; overflow-wrap: anywhere; }
 .ask-do { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* What a model did to your files, with Undo (files.js). */
