@@ -32,9 +32,11 @@ func programsIn(app string) []int {
 		return nil
 	}
 	var pids []int
+	// (macOS leaves the /private of /private/tmp and /private/var out of some of its paths.)
+	plain := func(p string) string { return strings.TrimPrefix(p, "/private") }
 	for _, line := range strings.Split(string(out), "\n") {
 		pid, path, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if strings.HasPrefix(strings.TrimSpace(path), realDir(app)+"/") {
+		if strings.HasPrefix(plain(strings.TrimSpace(path)), plain(realDir(app))+"/") {
 			if n, err := strconv.Atoi(pid); err == nil && n != os.Getpid() {
 				pids = append(pids, n)
 			}

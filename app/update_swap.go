@@ -356,10 +356,7 @@ func runFinishUpdate(file string, second bool) int {
 		log.SetPrefix("update: ")
 	}
 	if second {
-		if err := p.finish(); err != nil {
-			log.Printf("%v", err)
-			return 1
-		}
+		p.finish()
 		return 0
 	}
 	exe, err := os.Executable()
@@ -380,10 +377,10 @@ func runFinishUpdate(file string, second bool) int {
 }
 
 // finish takes the plan's steps from where it stands.
-func (p *swapPlan) finish() error {
+func (p *swapPlan) finish() {
 	unlock, ok := lockFolder(finishLock(p.Data))
 	if !ok {
-		return nil // another one is at it
+		return // another one is at it
 	}
 	defer unlock()
 	for {
@@ -391,7 +388,7 @@ func (p *swapPlan) finish() error {
 		switch p.Step {
 		case stepReady:
 			if !p.waitGo() {
-				return nil // Chimera went on instead, or is gone: it clears this away itself
+				return // Chimera went on instead, or is gone: it clears this away itself
 			}
 			next = stepStop
 		case stepStop:
@@ -435,10 +432,12 @@ func (p *swapPlan) finish() error {
 			}
 			next = stepDone
 		default:
-			return nil
+			return
 		}
+		// A step that can't be written down (the disk is full) is taken all the same: Chimera has to come
+		// back, and any step can be taken twice.
 		if err := p.to(next); err != nil {
-			return err
+			log.Printf("%v", err)
 		}
 	}
 }
@@ -524,6 +523,7 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 	}
 	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 	var ended <-chan struct{}
+	logged, _ := os.Stat(p.windowLog())
 	if p.Child == 0 || !pidAlive(p.Child) {
 		var err error
 		if ended, err = p.start(); err != nil {
@@ -541,11 +541,28 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 			ended, over = nil, time.Now()
 		default:
 		}
-		if !over.IsZero() && time.Since(over) > 3*time.Second {
+		if !over.IsZero() && time.Since(over) > 3*time.Second || p.How == runsAsApp && p.crashes(logged) >= 3 {
 			return errors.New("stopped as soon as it was started")
 		}
 	}
 	return fmt.Errorf("didn't answer within %s", fmtSecs(most.Seconds()))
+}
+
+func (p *swapPlan) windowLog() string { return filepath.Join(p.Data, "window.log") }
+
+// crashes is how often a Mac app's program has stopped by itself since its log was as it's given: the window
+// starts it, again and again when it crashes, and says so there (Program.swift).
+func (p *swapPlan) crashes(before os.FileInfo) int {
+	f, err := os.Open(p.windowLog())
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	if now, err := f.Stat(); err == nil && before != nil && before.Size() <= now.Size() { // else it was begun anew
+		_, _ = f.Seek(before.Size(), io.SeekStart)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, 1<<20))
+	return strings.Count(string(b), ", by itself)")
 }
 
 // start starts Chimera: ended closes when the program does, for one that's started from here.
