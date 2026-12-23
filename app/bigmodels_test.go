@@ -34,7 +34,9 @@ type fakeSSD struct {
 	speed    float64 // what it has measured, in GB a second (0: nothing yet)
 	late     int     // so many times it's asked for that before it knows: it looks it up first
 	forgot   []string
-	facts    map[string]ssdFacts // by a file's name
+	facts    map[string]ssdFacts       // by a file's name
+	every    func(ggufLayout) ssdFacts // of any other file, from what it holds
+	told     ssdModel                  // the model it was last asked an engine for
 }
 
 func newFakeSSD(t *testing.T, dir string) *fakeSSD {
@@ -60,6 +62,9 @@ func (s *fakeSSD) Facts(_ context.Context, first string) (ssdFacts, error) {
 	}
 	if f, ok := s.facts[filepath.Base(first)]; ok {
 		return f, nil
+	}
+	if l, _, err := readGGUFModel(first); s.every != nil && err == nil {
+		return s.every(l), nil
 	}
 	return ssdFacts{}, errors.New("InferSSD doesn't know this kind of model yet (made-up).")
 }
@@ -94,6 +99,9 @@ func (s *fakeSSD) Forget(first string) {
 }
 
 func (s *fakeSSD) Spec(m ssdModel) EngineSpec {
+	s.mu.Lock()
+	s.told = m
+	s.mu.Unlock()
 	return EngineSpec{ID: m.ID, Name: m.Name, Port: m.Port, Context: m.Context, MaxTokens: m.MaxTokens, ModelPaths: []string{m.First}, Vision: m.Vision,
 		Command:  []string{s.bin, "-test.run=^TestFakeEngineServer$", "--", "fake-engine", "{port}", s.log},
 		Thinking: m.Thinking, DefaultThinking: m.DefaultThinking, StartSeconds: 30}
@@ -237,6 +245,10 @@ func TestOneClickGetsABigModel(t *testing.T) {
 	if !ok || !spec.Installed || spec.Port < bigFirstPort || spec.Context != 32768 || spec.MaxContext != 131072 || spec.ParamsB != 35 || spec.DefaultThinking != "low" ||
 		spec.Vision != filepath.Join(folder, "mmproj-made-up-35b.gguf") || !spec.Grows {
 		t.Fatalf("its engine: %+v", spec)
+	}
+	if want := (ssdModel{ID: "made-up-35b", Name: "Made Up 35B", First: filepath.Join(folder, "made-up-35b-00001-of-00002.gguf"), Vision: spec.Vision, Port: spec.Port,
+		Context: 32768, MaxContext: 131072, MaxTokens: 16384, Thinking: []string{"off", "low", "high"}, DefaultThinking: "low"}); !reflect.DeepEqual(ssd.told, want) {
+		t.Errorf("InferSSD is told %+v, want %+v", ssd.told, want)
 	}
 	if f := a.engines.Run(context.Background(), "made-up-35b", []ChatMessage{{Role: "user", Content: "hi"}}, "low", func(genEvent) {}); f.Type != "done" {
 		t.Fatalf("its first reply: %+v", f)

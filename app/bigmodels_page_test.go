@@ -380,6 +380,16 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 	if m, err := a.bigs.planned(l.Card.ID); err != nil || m.Build != "IQ3_S" {
 		t.Errorf("the first one now: %+v, %v", m, err)
 	}
+	// It's kept for some hours, not for good.
+	a.bigs.mu.Lock()
+	old := a.bigs.looks[other.Card.ID]
+	old.at = old.at.Add(-bigLookKeeps)
+	a.bigs.looks[other.Card.ID] = old
+	a.bigs.mu.Unlock()
+	look(l.Page, "")
+	if m, err := a.bigs.planned(other.Card.ID); err == nil || len(a.bigs.looks) != 2 {
+		t.Errorf("a card from this morning: %+v, %d kept", m, len(a.bigs.looks))
+	}
 	// A file on the page is its build; a branch is read as it is, and looked at again as that.
 	if one := look("https://huggingface.co/"+kolibriPage+"/blob/main/"+made["IQ2_S"][1].Path, ""); one.Build != "IQ2_S" || len(one.Builds) != 4 || one.Page != kolibriPage {
 		t.Errorf("a file on the page: %+v", one)
@@ -551,5 +561,43 @@ func TestAModelComesFromAPageOnHuggingFace(t *testing.T) {
 	a.bigs.mu.Unlock()
 	if err := a.bigs.Download(id, ""); err == nil || err.Error() != "Chimera has forgotten that one. Press Add to look at its page again." {
 		t.Errorf("a card from long ago: %v", err)
+	}
+}
+
+// Real pages, looked at as a person would have it done: their lists, and the beginnings of a few files (some megabytes).
+// What InferSSD would say of them is made up.
+func TestRealPagesOnHuggingFace(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_NET") != "1" {
+		t.Skip("looks at pages on Hugging Face; CHIMERA_TEST_NET=1 runs it")
+	}
+	quickLooks(t)
+	bigLookWait, dlStall = time.Second, time.Minute
+	ssd := newFakeSSD(t, t.TempDir())
+	ssd.every = func(l ggufLayout) ssdFacts {
+		t.Logf("%s (%s): %.1f GB in %d parts, %d tensors, made for %d tokens", l.Name, l.Arch, float64(l.Bytes)/1e9, l.Parts, l.Tensors, l.Context)
+		return ssdFacts{Kind: l.Arch, Name: l.Name, Context: l.Context, Always: 3e9, Experts: l.Bytes - l.InputBytes - 3e9, Tables: l.InputBytes, PerToken: (l.Bytes - l.InputBytes - 3e9) / 32}
+	}
+	a := bigApp(t, t.TempDir(), ssd)
+	look := func(page string) (*bigLooked, error) {
+		began := time.Now()
+		got, err := a.bigs.Add(context.Background(), page, "", false)
+		t.Logf("%s after %.1f s: %+v, %v", page, time.Since(began).Seconds(), got.Look, err)
+		return got.Look, err
+	}
+	l, err := look("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := a.bigs.planned(l.Card.ID)
+	if err != nil || len(l.Builds) < 5 || !strings.Contains(l.Card.Name, "35B") || l.Card.Bytes < 20e9 || m.role("projector") == "" || !commitRe.MatchString(m.Files[0].Rev) {
+		t.Errorf("%+v, %v", m, err)
+	}
+	for page, want := range map[string]error{"ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF": errBigTable, "acme/there-is-no-such-page-GGUF": errBigNoPage, "meta-llama/Llama-3.1-8B-Instruct": errBigGated} {
+		if _, err := look(page); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", page, err, want)
+		}
+	}
+	if left := inFolder(t, os.TempDir()); len(left) != 0 {
+		t.Errorf("left behind: %q", left)
 	}
 }
