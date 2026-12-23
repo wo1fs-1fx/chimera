@@ -1231,6 +1231,13 @@ func TestOllamaEndsWithChimeraHoweverThatEnds(t *testing.T) {
 		t.Fatal(s)
 	}
 	server, child := o.lastPID(t)
+	t.Cleanup(func() { // a watchdog that doesn't do its work leaves them, and this test shouldn't
+		for _, pid := range []int{server, child} {
+			if alive(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
 	if !alive(server) || !alive(child) {
 		t.Fatal("the stand-in isn't up")
 	}
