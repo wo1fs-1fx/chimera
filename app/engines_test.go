@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -618,6 +619,20 @@ func TestAMistakeInEnginesJSONIsSaid(t *testing.T) {
 	write(string(right))
 	if got := a.buildState(); got.EnginesSay != "" || len(got.Engines) != 1 {
 		t.Errorf("put right: %q, and %d engines", got.EnginesSay, len(got.Engines))
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 { // one it may not read, and then may again
+		write(string(right))
+		for _, c := range []struct {
+			mode os.FileMode
+			want string
+		}{{0, "Chimera can't read engines.json: permission denied." + stay}, {0o644, ""}} {
+			if err := os.Chmod(file, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			if got := a.buildState(); got.EnginesSay != c.want || len(got.Engines) != 1 {
+				t.Errorf("mode %o: %q, and %d engines", c.mode, got.EnginesSay, len(got.Engines))
+			}
+		}
 	}
 
 	// One that can't be an engine is named, and the others are there.

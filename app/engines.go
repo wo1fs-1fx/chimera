@@ -580,6 +580,7 @@ func (m *EngineManager) reloadLocked() {
 				err = pe.Err // without the file's whole path
 			}
 			m.loadErr = fmt.Sprintf("Chimera can't read engines.json: %v.", err) // the engines before stay
+			modTime = time.Time{}                                                // and it's tried again the next time
 		} else {
 			var specs []EngineSpec
 			if err := json.Unmarshal(b, &specs); err != nil {
@@ -605,6 +606,7 @@ func (m *EngineManager) reloadLocked() {
 			specs = append(specs, s)
 		}
 	}
+	was := m.leftOut
 	m.specs, m.leftOut = nil, ""
 	seen := map[string]bool{}
 	versions := map[string]int{} // engines per model (familyKey): two or more grow (engine_ladder.go)
@@ -615,14 +617,15 @@ func (m *EngineManager) reloadLocked() {
 	}
 	for i, s := range specs {
 		if why := s.wrong(seen); why != "" {
-			log.Printf("engines: skipping %q: %s", s.ID, why)
-			if i < len(m.fileSpecs) {
-				who := "An engine"
-				if name := firstOf(s.Name, s.ID); name != "" {
-					who = "“" + name + "”"
-				}
-				m.leftOut = strings.TrimSpace(fmt.Sprintf("%s %s in engines.json is left out: %s.", m.leftOut, who, why))
+			if i >= len(m.fileSpecs) { // a cable pair, with the id of one of these
+				log.Printf("engines: skipping %q: %s", s.ID, why)
+				continue
 			}
+			who := "An engine"
+			if name := firstOf(s.Name, s.ID); name != "" {
+				who = "“" + name + "”"
+			}
+			m.leftOut = strings.TrimSpace(fmt.Sprintf("%s %s in engines.json is left out: %s.", m.leftOut, who, why))
 			continue
 		}
 		if s.Name == "" {
@@ -663,6 +666,9 @@ func (m *EngineManager) reloadLocked() {
 		if e := m.engines[s.ID]; e != nil {
 			e.spec = s // a running server keeps going; new settings apply from its next start
 		}
+	}
+	if m.leftOut != "" && m.leftOut != was {
+		log.Printf("engines: %s", m.leftOut)
 	}
 }
 
