@@ -37,7 +37,7 @@ const stubs = {
 };
 const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("),
   part("// ---------- the visual memory (vmc_chat.go)", "// ---------- a message's files (Save files) ----------"),
-  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody };",
+  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody, vmcPartOptions };",
 ].join("\n");
 const page = new Function("$", "$$", "chat", "document", "confirm", ...Object.keys(stubs), code)($, $$, chat, document, confirm, ...Object.values(stubs));
 
@@ -607,6 +607,14 @@ check(!ctx.ctxBreakHTML({ mine: 3000, replies: 5000 }, 32768).includes("Visual m
   h = page.vmcRailHTML({ ...st, settled: [], rig: { ...st.rig, grid: { origin: [0, 0, 0], cube: 0.25, block: 8, samples: 3 } } }, { sid, on: true });
   has(h, ['data-vmc-act="keep-empty"', "Keep a space empty…"], "a grid: the button");
   // Its dialog, and what it asks Chimera for.
+  // Settle a part…: the list is written again with what matches (WebKit goes on showing hidden choices).
+  const picks = (find, was) => page.vmcPartOptions(["a#order", "footer#foot", "h1#headline", '<i>"bad"</i>'], find, was);
+  h = picks();
+  safe(h, "settle's parts");
+  check((h.match(/<option/g) || []).length === 4 && h.startsWith('<option value="a#order" selected>') && (h.match(/ selected/g) || []).length === 1, `settle's parts, the first picked: ${h}`);
+  check(picks(" FOOT ", "a#order") === '<option value="footer#foot" selected>footer#foot</option>', `settle's parts for "foot": ${picks(" FOOT ", "a#order")}`);
+  check((picks("e", "h1#headline").match(/<option/g) || []).length === 3 && picks("e", "h1#headline").includes('value="h1#headline" selected'), `the part picked stays picked while it matches: ${picks("e", "h1#headline")}`);
+  check(picks("nothing like it", "a#order") === "", "no part matches: nothing to settle by mistake");
   h = page.vmcKeepEmptyHTML(["Fork_L", "Fork_R", '<i>"bad"</i>']);
   safe(h, "the dialog");
   has(h, ['<option value="Fork_L" selected>Fork_L</option>', '<option value="Fork_R" selected>Fork_R</option>', "&lt;i&gt;&quot;bad&quot;&lt;/i&gt;", 'data-ke-how="between" aria-pressed="true"', 'data-ke="x0"', 'data-ke="go"'], "the dialog's parts");

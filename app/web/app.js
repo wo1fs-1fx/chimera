@@ -6561,7 +6561,13 @@ function vmcPickTarget(sid, view) {
   document.body.appendChild(input);
   input.click();
 }
-// Settle a part by hand: a picker of the newest round's parts.
+// Settle a part by hand: a picker of the newest round's parts, the list written again with those that match
+// what's typed (WebKit, which draws Chimera's own window, goes on showing a list's hidden choices).
+function vmcPartOptions(parts, find, was) {
+  const q = String(find || "").trim().toLowerCase(), hits = parts.filter((p) => p.toLowerCase().includes(q));
+  const sel = Math.max(0, hits.indexOf(was));
+  return hits.map((p, i) => `<option value="${esc(p)}"${i === sel ? " selected" : ""}>${esc(p)}</option>`).join("");
+}
 function openVMCSettle(sid) {
   const st = vmcState(sid);
   if (!st) return;
@@ -6573,7 +6579,7 @@ function openVMCSettle(sid) {
     <h2 class="dialog-title" id="vs-title">Settle a part</h2>
     <p>A settled part stays as it is now: a later round that changes it without being asked is caught, and the model is asked to put it back. Unsettle it to free it again.</p>
     <input class="field vs-find" type="search" placeholder="Find a part" aria-label="Find a part" autocomplete="off" spellcheck="false">
-    <select class="field vs-list" size="8" aria-label="Parts">${parts.map((p, i) => `<option value="${esc(p)}"${i ? "" : " selected"}>${esc(p)}</option>`).join("")}</select>
+    <select class="field vs-list" size="8" aria-label="Parts">${vmcPartOptions(parts)}</select>
     <input class="field vs-why" maxlength="300" placeholder="Why (optional)" aria-label="Why">
     <div class="sf-buttons"><button type="button" class="btn quiet" data-vs="cancel">Cancel</button><button type="button" class="btn primary" data-vs="go">Settle it</button></div></div>`;
   document.body.appendChild(box);
@@ -6581,12 +6587,7 @@ function openVMCSettle(sid) {
   const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
   const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener("keydown", key, true);
-  find.addEventListener("input", () => {
-    const q = find.value.trim().toLowerCase();
-    let first = null;
-    for (const o of list.options) { o.hidden = !!q && !o.value.toLowerCase().includes(q); if (!o.hidden && !first) first = o; }
-    if (list.selectedOptions[0] && list.selectedOptions[0].hidden && first) first.selected = true;
-  });
+  find.addEventListener("input", () => { list.innerHTML = vmcPartOptions(parts, find.value, list.value); });
   const go = () => {
     const part = list.value;
     if (!part) return;
