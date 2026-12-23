@@ -364,7 +364,7 @@ func checkWhen(t, now time.Time) (time.Time, error) {
 	case !t.After(now):
 		return t, fmt.Errorf("That's past already: it's %s now. %w", now.Format("Monday, January 2, 3:04 PM"), errWhen)
 	case t.Sub(now) > reminderAhead:
-		return t, errors.New("A reminder can be a year ahead at most.")
+		return t, errors.New("A reminder can be a year ahead at most")
 	}
 	return t, nil
 }
