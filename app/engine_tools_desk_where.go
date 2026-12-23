@@ -659,8 +659,18 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 			msg += " The person's own is `" + h + "`."
 		}
 		return pl, &noReach{msg, "it isn't there"}
+	case errors.Is(err, syscall.ENOTDIR) && intoZip(rel) != "":
+		return pl, &noReach{intoZip(rel), "it's in a zip"}
 	}
 	return pl, &noReach{fmt.Sprintf("`%s` can't be opened: %s.", rel, osWords(err)), osWords(err)}
+}
+
+// intoZip is what a model reads when its path goes on into a zip, as if that were a folder ("": it doesn't).
+func intoZip(p string) string {
+	if i := strings.Index(strings.ToLower(p), ".zip/"); i >= 0 {
+		return fmt.Sprintf("`%s` is a zip: read_file lists what's in it, and organize_files unzips it.", p[:i+4])
+	}
+	return ""
 }
 
 // sameInside finds a path in the chat's folder whose names differ only in how they're written (foldName).
@@ -735,6 +745,9 @@ func homeWord(rel string) string {
 func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error) {
 	change := w.kind == "change"
 	var given []Grant // yeses of this call
+	if w.ask == nil { // (one that gathers its yeses has none yet)
+		given = slices.Clone(ts.given)
+	}
 	said := ""
 	for range 6 { // a name matched, or a link followed, is looked at again as what it is
 		full = firmPath(full)
@@ -747,6 +760,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		pl := place{full: real, name: name, outside: true, said: said, missing: len(missing) > 0}
 		if why := ts.closed(real, change); why != "" {
 			return pl, ts.staysClosed(name, why, change)
+		}
+		if change && filepath.Dir(real) == real {
+			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		}
 		if change && topOfDisk(real) {
 			return pl, &noReach{fmt.Sprintf("`%s` would be at the top of the disk, where nothing is written. A path in this chat's folder has no / in front: `%s`.", name, strings.TrimLeft(name, "/")), "it's at the top of the disk"}
@@ -810,6 +826,12 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			}
 			given, said = append(given, need), how
 			pl.said = how
+			if w.ask == nil {
+				ts.given = append(ts.given, need)
+			}
+		} else if said == "" { // with another file of this call
+			said = "allowed before"
+			pl.said = said
 		}
 		// A folder on the way may have become a link while the question was open: then it's another place.
 		if again, _ := realPath(real); firmPath(again) != real {
@@ -848,6 +870,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		msg := fmt.Sprintf("There's no `%s`.", name)
 		if _, err := os.ReadDir(have); err != nil {
 			msg = fmt.Sprintf("`%s` can't be looked in: %s.%s", tellPath(have), osWords(err), macDoor(have, err))
+			if in := intoZip(name); in != "" && errors.Is(err, syscall.ENOTDIR) {
+				msg = in
+			}
 		} else {
 			msg += ts.nearHere(ctx, have, filepath.Base(real), tellPath)
 		}
@@ -1053,6 +1078,9 @@ func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 		base = "the disk " + base
 	}
 	var a Ask
+	if isNew && w.make && strings.Contains(w.does, thisFile) { // there's nothing to write over or add to
+		w.does = "write " + thisFile
+	}
 	if w.does != "" {
 		a.Lines = append(a.Lines, "It wants to "+strings.ReplaceAll(w.does, thisFile, askName(w.file))+".")
 	}

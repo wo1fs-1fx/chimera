@@ -1739,5 +1739,8 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if how != "" {
 		ts.did("Undid: "+lowerFirst(u.Words), how, back.Back == 0)
 	}
-	return "Undone: " + lowerFirst(u.Words) + ". " + back.words(), "Undid the last change: " + lowerFirst(back.words()), back.Back == 0
+	if back.Back == 0 {
+		return back.words(), "Couldn't undo the last change: " + lowerFirst(back.words()), true
+	}
+	return "Undone: " + lowerFirst(u.Words) + ". " + back.words(), "Undid the last change: " + lowerFirst(back.words()), false
 }

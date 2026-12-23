@@ -353,6 +353,10 @@ func TestMakingAPowerPoint(t *testing.T) {
 	if back := madeOf(t, ".pptx", strings.Join(x.lines, "\n"), dir); back.is != d.is {
 		t.Errorf("read and written again: %s", back.is)
 	}
+	d = madeOf(t, ".pptx", "# Prices\n\n| Machine | A day |\n|---|--:|\n"+strings.Repeat("| Digger | $250 |\n", 20)+"\nNotes: the crane is new.\n", "") // only a table, over several slides
+	if x, _ := docOf(t, "a.pptx", d.data); strings.Count(strings.Join(x.lines, "\n"), "Notes: the crane is new.") != 1 || !strings.Contains(strings.SplitN(strings.Join(x.lines, "\n"), "--- slide 2", 2)[0], "Notes: ") {
+		t.Errorf("a slide that's only a table lost its notes:\n%s", strings.Join(x.lines, "\n"))
+	}
 	if d = madeOf(t, ".pptx", "# Deck\n\n## One\n\n- a\n\n## Two\n\n- b\n", ""); d.is != "a PowerPoint of 3 slides" {
 		t.Errorf("## lines: %s", d.is)
 	}

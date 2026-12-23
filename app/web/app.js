@@ -3894,8 +3894,8 @@ function fillAssistant(el, m) {
   holdCode(body, kept);
   citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
-  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(m._runner || "Sending…") + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
-  else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
+  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(runnerLine(m)) + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
+  else meta.textContent = live ? runnerLine(m) : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);

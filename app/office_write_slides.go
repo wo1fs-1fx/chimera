@@ -304,10 +304,9 @@ func (s *slideMaker) parts(x madeSlide, first bool) []slidePage {
 		}
 	}
 	for i := range out {
-		if i > 0 {
-			out[i].notes = nil
-		}
+		out[i].notes = nil
 	}
+	out[0].notes = p.notes // a slide that's only a table has some too
 	return out
 }
 

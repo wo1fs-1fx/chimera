@@ -541,6 +541,19 @@ func TestChangingPastTheChatsFolderAsksFirst(t *testing.T) {
 	if q := asked[0]; q.Title != "Let Fake Flash change files in Documents?" || q.Lines[0] != "It wants to write list.txt." || !strings.Contains(q.Lines[1], "Chimera keeps the version a change replaces.") || q.Chat != "reading and changing files in ~/Documents" {
 		t.Fatalf("the question: %+v", q)
 	}
+	// One that's there is written over, or added to, and the question says which.
+	b.answer = "no"
+	for mode, want := range map[string]string{"replace": "It wants to write over plan.txt.", "append": "It wants to add to plan.txt.", "create": "It wants to write plan.txt."} {
+		b.ts.refused = nil
+		if _, _, bad, asked = b.call("write_file", `{"path": "~/Documents/plan.txt", "content": "x", "mode": "`+mode+`"}`); !bad || len(asked) != 1 || asked[0].Lines[0] != want {
+			t.Errorf("%s: %+v", mode, asked)
+		}
+	}
+	b.ts.refused = nil
+	if _, _, _, asked = b.call("write_file", `{"path": "~/Documents/newer.txt", "content": "x", "mode": "replace"}`); len(asked) != 1 || asked[0].Lines[0] != "It wants to write newer.txt." {
+		t.Errorf("one that isn't there: %+v", asked)
+	}
+	b.ts.refused = nil
 	// A yes to changing files there is one to reading them; the version a change replaces is kept.
 	b.answer = "chat"
 	if _, _, bad, _ = b.call("edit_file", `{"path": "~/Documents/plan.txt", "old_string": "The plan", "new_string": "A plan"}`); bad || b.read("Documents/plan.txt") != "A plan.\n" {
@@ -741,6 +754,29 @@ func TestTheHomeFolderShowsOnlyNames(t *testing.T) {
 	}
 }
 
+// A yes to a folder holds for every file a call takes from there: a document with three pictures of one folder asks
+// about it once. The next call asks again.
+func TestAYesHoldsForAllOfACallsFiles(t *testing.T) {
+	b := newDeskBench(t)
+	for _, n := range []string{"Pictures/one.png", "Pictures/two.png", "Pictures/more/three.png", "Downloads/four.png"} {
+		b.put(n, string(pngOf(t, cutout(40, 20))))
+	}
+	words, _ := json.Marshal("# Trip\n\n![](~/Pictures/one.png)\n\n![](~/Pictures/two.png)\n\n![](~/Pictures/more/three.png)\n\n![](~/Downloads/four.png)\n")
+	for _, name := range []string{"trip.docx", "again.docx"} {
+		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": `+string(words)+`}`)
+		if bad || !strings.Contains(res, "4 pictures") || len(asked) != 2 || !strings.Contains(asked[0].Title, "Pictures") || !strings.Contains(asked[1].Title, "Downloads") {
+			t.Fatalf("%s: asked %d: %s %+v", name, len(asked), res, asked)
+		}
+	}
+	if kept := b.kept(); len(kept) != 8 || kept[0].Answer != "yes, once" || kept[1].Answer != "allowed before" {
+		t.Errorf("what's kept of it: %+v", kept)
+	}
+	b.answer = "no" // a no isn't asked about again either
+	if res, _, _, asked := b.call("write_file", `{"path": "no.docx", "content": `+string(words)+`}`); len(asked) != 2 || strings.Contains(res, "4 pictures") {
+		t.Errorf("after a no: asked %d: %s", len(asked), res)
+	}
+}
+
 // A tool that asks once for many paths gathers what each needs first, and nothing is asked or kept meanwhile;
 // nobody gives a whole disk to change.
 func TestAToolMayAskOnceForManyPaths(t *testing.T) {
@@ -767,8 +803,8 @@ func TestAToolMayAskOnceForManyPaths(t *testing.T) {
 		t.Fatalf("they need %v; asked %d, kept %d", got, len(b.asks), len(b.kept()))
 	}
 	if runtime.GOOS != "windows" {
-		if _, err := b.ts.reach(context.Background(), "/", wants{kind: "change", dir: true, ask: gather}); err == nil {
-			t.Fatal("the top of the disk to change")
+		if _, err := b.ts.reach(context.Background(), "/", wants{kind: "change", dir: true, ask: gather}); err == nil || err.Error() != "`/` is a whole disk, which is too much at once. Name one folder on it." {
+			t.Fatalf("the top of the disk to change: %v", err)
 		}
 	}
 }
@@ -1006,12 +1042,83 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	}
 }
 
+// What isn't a zip is unpacked by a command, and the model is told so: the words for a person ("attach the folder") are no use to it.
+func TestAnArchiveThatIsntAZip(t *testing.T) {
+	b := newDeskBench(t)
+	for name, with := range map[string]string{"a.tar.gz": "(tar -xf)", "a.tgz": "(tar -xf)", "log.txt.gz": "(gunzip -k)"} {
+		b.put("Documents/Chimera/My chat/"+name, "\x1f\x8b\x08\x00\x00\x00\x00\x00")
+		if res, _, bad, _ := b.call("read_file", `{"path": "`+name+`"}`); !bad || !strings.Contains(res, "A command unpacks it "+with) || strings.Contains(res, "attach") {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
+}
+
+// A path that goes on into a zip is told what to do instead, and a disk's top is listed by paths that are right.
+func TestAPathIntoAZip(t *testing.T) {
+	b := newDeskBench(t)
+	b.put("Documents/Chimera/My chat/in.zip", string(zipOf(t, map[string]string{"a/n.txt": "x"})))
+	b.put("Downloads/Out.ZIP", string(zipOf(t, map[string]string{"a/n.txt": "x"})))
+	for path, zip := range map[string]string{"in.zip/a/n.txt": "in.zip", "~/Downloads/Out.ZIP/a/n.txt": "~/Downloads/Out.ZIP"} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+path+`"}`); !bad || res != "`"+zip+"` is a zip: read_file lists what's in it, and organize_files unzips it." {
+			t.Errorf("%s: %s", path, res)
+		}
+	}
+	if res, _, _, _ := b.call("look_at", `{"path":"in.zip"}`); !strings.Contains(res, "(it's an archive, ZIP") {
+		t.Errorf("look_at: %s", res)
+	}
+	if res, shown, bad, _ := b.call("list_files", `{"path":"/"}`); bad || strings.Contains(res+shown, "//") || !strings.HasPrefix(res, "`/` holds ") {
+		t.Errorf("the disk's top: %s\n%s", shown, res)
+	}
+}
+
+// Text saved as programs did before UTF-8 has words like any other: a table exported on Windows, a note from Notepad.
+func TestTextInOlderLettersIsRead(t *testing.T) {
+	b := newDeskBench(t)
+	dir := "Documents/Chimera/My chat/"
+	b.put(dir+"bank.csv", "Datum,Empf\xe4nger,Betrag\r\n1.3.,B\xe4cker M\xfcller,12 \x80\r\n")
+	b.put(dir+"note.txt", "\xff\xfeG\x00r\x00\xfc\x00\xdf\x00e\x00\r\x00\n\x00z\x00w\x00e\x00i\x00")
+	b.put(dir+"tune.txt", "ab\x01\x02\xff\xe4\x00c")
+	b.put(dir+"log.txt", "Grüße, Bäcker\nM\xc3 und Öl\n") // today's letters, one of them cut in half
+	b.put(dir+"more.dat", "Gr\xfc\xdfe")
+	for name, want := range map[string]string{
+		"bank.csv": "`bank.csv` (CSV in Windows-1252, 2 lines, all of it):\nDatum,Empfänger,Betrag\n1.3.,Bäcker Müller,12 €\n",
+		"note.txt": "`note.txt` (plain text in UTF-16, 2 lines, all of it):\nGrüße\nzwei\n",
+		"log.txt":  "`log.txt` (plain text in UTF-8 with broken letters in it, 2 lines, all of it):\nGrüße, Bäcker\nM\uFFFD und Öl\n",
+	} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+name+`"}`); bad || res != want {
+			t.Errorf("%s: %q", name, res)
+		}
+	}
+	for _, name := range []string{"tune.txt", "more.dat"} {
+		if res, _, bad, _ := b.call("read_file", `{"path":"`+name+`"}`); !bad || !strings.Contains(res, "isn't text") {
+			t.Errorf("%s: %q", name, res)
+		}
+	}
+	if res, _, bad, _ := b.call("search_files", `{"text":"MÜLLER"}`); bad || !strings.Contains(res, "bank.csv:2: 1.3.,Bäcker Müller,12 €") {
+		t.Errorf("search_files: %q", res)
+	}
+	// Changing a part of it would mix two ways of writing letters; it's written whole, in today's.
+	if res, _, bad, _ := b.call("edit_file", `{"path":"bank.csv","old_string":"Müller","new_string":"Meier"}`); !bad || !strings.Contains(res, "`bank.csv` is text in Windows-1252") {
+		t.Errorf("edit_file: %q", res)
+	}
+	if res, _, bad, _ := b.call("edit_file", `{"path":"log.txt","old_string":"Öl","new_string":"Butter"}`); !bad || !strings.Contains(res, "`log.txt` is text in UTF-8 with broken letters in it, so edit_file can't change it.") {
+		t.Errorf("edit_file on a broken one: %q", res)
+	}
+	if res, _, bad, _ := b.call("write_file", `{"path":"bank.csv","content":"Datum\nMärz\n"}`); bad || b.read(dir+"bank.csv") != "Datum\nMärz\n" {
+		t.Errorf("write_file: %q", res)
+	}
+}
+
 // Text under the name of a document Chimera makes none of is no document: write_file says so and what to write
 // instead.
 func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
 	b := newDeskBench(t)
 	for name, to := range map[string]string{"old.doc": ".docx", "old.xls": ".xlsx", "a.odt": ".docx", "a.pages": ".docx", "a.numbers": ".xlsx", "a.key": ".pptx", "Macros.XLSM": ".xlsx", "note.rtf": ".docx"} {
-		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`)
+		words := "Dear Alex,"
+		if name == "a.key" { // slides: text without a heading there is a key, as programs have them
+			words = "# Dear Alex,"
+		}
+		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "`+words+`"}`)
 		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, and Chimera makes none. Write it with a name ending in "+to) {
 			t.Errorf("%s: %s", name, res)
 		}

@@ -450,6 +450,8 @@ type toolSet struct {
 	jobs      *engineJobs
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	stays     bool           // the call just run began something that stays, were it stopped now (leftSome)
+	given     []Grant        // yeses to the call just run: one to a folder holds for all of its files there (past)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
@@ -703,7 +705,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.stays, ts.given = name, nil, false, "", false, nil
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
@@ -726,6 +728,10 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	}
 	return result, shown, bad
 }
+
+// leftSome says whether a call that was stopped in the middle had done something by then: files moved or made, a
+// command or an app that had begun. It's kept on the reply, with what it says and its Undo.
+func (ts *toolSet) leftSome() bool { return ts.stays || ts.lastUndo != "" || ts.lastFile != "" }
 
 // runOne runs a call as it's asked for (runMeant, ollama_meant.go: as a model in Ollama means it).
 func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
@@ -876,12 +882,12 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 	case "organize_files":
 		return "Sorting files…"
 	case "convert_file":
-		return "Making " + shortLine(a.SaveAs, 60) + "…"
+		return "Making " + strings.TrimSuffix(shortLine(a.SaveAs, 60), "…") + "…"
 	case "run_command":
 		if a.Stop != "" {
 			return "Stopping a command…"
 		}
-		return "Running " + shortLine(a.Command, 60) + "…"
+		return "Running " + strings.TrimSuffix(shortLine(a.Command, 60), "…") + "…"
 	case "computer":
 		return computerStatus(strings.ToLower(strings.TrimSpace(a.Do)))
 	case "download_file":
@@ -1089,7 +1095,7 @@ func shownPath(rel string, dir bool) string {
 	case rel == "":
 		return "the chat's folder"
 	case dir:
-		return "`" + rel + "/`"
+		return "`" + strings.TrimSuffix(rel, "/") + "/`" // a disk's top is "/" already
 	}
 	return "`" + rel + "`"
 }
@@ -1133,7 +1139,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		if rel == "" {
 			return name
 		}
-		return rel + "/" + name
+		return strings.TrimSuffix(rel, "/") + "/" + name
 	}
 	type folderInfo struct {
 		rel   string
@@ -1448,6 +1454,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	var src io.Reader
 	var doc *docText // a document's words, or what's in a zip (office_read.go)
 	head := readHead(full, 8<<10)
+	older, as := olderText(full, st.Size(), readHead(full, 64<<10))
 	var page *docText // what a saved web page says (page_words.go)
 	if !code {
 		page = ts.pageWords(pl, st.Size())
@@ -1468,9 +1475,11 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		src = strings.NewReader(strings.Join(doc.lines, "\n"))
 		format = doc.what
+	case as != "":
+		src, format = strings.NewReader(older), textFormat(strings.ToLower(path.Ext(rel)))+" in "+as
 	case !looksText(readHead(full, 64<<10)) || x.Kind == "picture" && x.Format != "SVG" || x.Kind == "video" || x.Kind == "audio" || x.Kind == "font" || x.Kind == "archive":
 		what := factsWords(x, st.Size(), 1)
-		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
+		msg := fmt.Sprintf("`%s` isn't text (it's %s), so there are no words in it to read.", rel, aOr(what))
 		switch {
 		case x.Kind != "picture":
 		case !ts.has("look_at"): // nothing here could look when the chat began (tool set 13)
@@ -1480,7 +1489,14 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		default:
 			msg += " Look at it with look_at instead."
 		}
-		if x.Warn != "" {
+		switch {
+		case x.Kind == "archive" && ts.has("run_command"): // (a .zip's names were given above: organize_files unzips one)
+			with := "tar -xf"
+			if l := strings.ToLower(rel); strings.HasSuffix(l, ".gz") && !strings.HasSuffix(l, ".tar.gz") {
+				with = "gunzip -k"
+			}
+			msg += " A command unpacks it (" + with + "): what's in it can be read then."
+		case x.Warn != "":
 			msg += " " + strings.TrimSuffix(x.Warn, ".") + "."
 		}
 		return msg, "Couldn't read `" + rel + "`: it isn't text", true
@@ -1729,7 +1745,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			pdfs++
 			return
 		}
-		if !looksText(head) {
+		older, as := olderText(p, info.Size(), head)
+		if as == "" && !looksText(head) {
 			return
 		}
 		f, err := os.Open(p)
@@ -1740,6 +1757,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		texts++
 		seen = append(seen, p)
 		sc := bufio.NewScanner(f)
+		if as != "" {
+			sc = bufio.NewScanner(strings.NewReader(older))
+		}
 		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 		n := 0
 		for sc.Scan() {
@@ -1953,7 +1973,7 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	case x.Kind == "picture" && x.Format == "SVG":
 		return fmt.Sprintf("`%s` is an SVG, which is code: read it with read_file.", rel), "Couldn't look at `" + rel + "`: it's an SVG", true
 	case x.Kind != "picture":
-		msg := fmt.Sprintf("`%s` isn't a picture (it's a %s): look_at looks at pictures.", rel, factsWords(x, st.Size(), 1))
+		msg := fmt.Sprintf("`%s` isn't a picture (it's %s): look_at looks at pictures.", rel, aOr(factsWords(x, st.Size(), 1)))
 		if x.Kind == "3d" {
 			msg += " A turntable of it, if there is one (a folder of frames named after it), has pictures to look at."
 		}

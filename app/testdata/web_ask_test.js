@@ -6,7 +6,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ctx = vm.createContext({ esc, S: { asks: [{ session: "s1", gen: "g", title: "t" }] }, $: () => null, $$: () => [], document: { documentElement: { classList: { contains: () => false } } } });
-vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.askHTML = askHTML; this.askedIn = askedIn; this.fillAsk = fillAsk;", ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.askHTML = askHTML; this.askedIn = askedIn; this.fillAsk = fillAsk; this.runnerLine = runnerLine;", ctx);
 
 const ask = { id: "a1", title: "Let <b>it</b> look?", code: "ls \"x\" <y>", lines: ["one <i>", "two"], why: "I \"need\" <it>", yes: "Allow once", chat: "reading Downloads", always: "reading Downloads",
   ticks: [{ id: "net\"", label: "Let it use the <internet>", on: true }] };
@@ -20,6 +20,8 @@ check("one asked each time has two", (once.match(/data-ask=/g) || []).length ===
 check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);
 check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show them all</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
+check("its status line doesn't say it's doing it already", ctx.runnerLine({ _ask: ask, _runner: "Running rm -r x…" }) === "Waiting for your answer…");
+check("and does once it's answered", ctx.runnerLine({ _ask: null, _runner: "Running rm -r x…" }) === "Running rm -r x…" && ctx.runnerLine({}) === "Sending…");
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
 // Its light in the chat list, drawn at once, but not under a title being typed there.
 const drew = [];
@@ -29,13 +31,19 @@ ctx.typing = false; ctx.S = { asks: [] };
 vm.runInContext("asksChanged()", ctx);
 check("the list waits for a title being typed", drew.join() === "later: list,now", drew.join());
 
+check("each box of words can say it's cut", ((many + html).match(/<\/(pre|ul)><div class="ask-why" hidden>It goes on/g) || []).length === 4 && !once.includes("It goes on"), many);
+
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.
 const box = { _id: "", hidden: true, innerHTML: "" }, buttons = [{ dataset: { ask: "once" } }, { dataset: { ask: "no" } }];
-ctx.$ = () => box; ctx.$$ = () => buttons;
+const words = [220, 40].map((h) => ({ clientHeight: h, scrollHeight: h === 220 ? 672 : 40, nextElementSibling: { hidden: true }, isConnected: true })); // a long command and a short line
+ctx.$ = () => box; ctx.$$ = (what) => (what.includes("ask-code") ? words : what.includes("data-ask]") ? buttons : []);
+let sized = null;
+ctx.ResizeObserver = class { constructor(f) { sized = f; } observe(target) { sized([{ target }]); } };
 let wake = null;
 ctx.setTimeout = (f) => { wake = f; };
 ctx.fillAsk({}, { status: "pending", _ask: ask });
 check("it comes up", !box.hidden && box.innerHTML.includes("Allow once"));
+check("one that's cut says it goes on, one that isn't doesn't", !words[0].nextElementSibling.hidden && words[1].nextElementSibling.hidden);
 check("its buttons wait a moment", buttons.every((b) => b.disabled));
 wake();
 check("and then can be pressed", buttons.every((b) => !b.disabled));
@@ -45,6 +53,7 @@ ctx.fillAsk({}, { status: "pending", _ask: ask });
 check("drawn again, it's left alone", box.innerHTML.endsWith("as it is -->"));
 ctx.fillAsk({}, { status: "pending", _ask: null });
 check("answered, it goes", box.hidden && box.innerHTML === "");
+sized([{ target: { isConnected: false, nextElementSibling: null } }]); // a browser tells of what was taken away too
 ctx.fillAsk({}, { status: "pending", _ask: ask });
 ctx.fillAsk({}, { status: "cancelled", _ask: ask });
 check("and with the reply's end", box.hidden);

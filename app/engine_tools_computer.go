@@ -169,7 +169,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 			inFolder = true
 		}
 	}
-	if !inFolder && siteLike.MatchString(what) {
+	if !inFolder && siteLike.MatchString(what) && !d.isApp(ctx, what) {
 		return ts.deskOpenLink(ctx, d, "https://"+what, "https")
 	}
 	if inFolder || strings.ContainsAny(what, "/\\~") {
@@ -204,6 +204,12 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	return "Opened " + app.name + ".", "Opened " + app.name, false
 }
 
+// isApp says whether what reads as a web address is an app here: "Safari.app", "draw.io".
+func (d desk) isApp(ctx context.Context, what string) bool {
+	app, _ := findApp(d.apps(ctx), what)
+	return app.name != "" && (strings.HasSuffix(what, ".app") || strings.EqualFold(app.name, what))
+}
+
 // deskOpenLink opens a link in the person's browser, or in the app it's for.
 func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string) (string, string, bool) {
 	short := shortLine(link, 80)
@@ -225,6 +231,9 @@ func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string
 			link = u
 		}
 		name, need = "a page on "+webHost(link), mayOpen
+		if lines = lookAlike(webHost(link)); lines != nil {
+			need.Kind = ""
+		}
 		if ts.offline && !own {
 			need.Kind = ""
 			lines = append(lines, "This chat is Offline, but your browser isn't: the link goes to "+webHost(link)+".")

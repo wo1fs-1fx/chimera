@@ -39,6 +39,7 @@ type cmdFence struct {
 	keep   []string // in its folder, but never changed: what programs outside the fence start from
 	shut   []string // never read nor changed
 	noRun  []string // programs saved from the web: never read, so never run
+	keys   []string // files that hold keys in the folders it only reads (keysBeside): never read
 	open   []int    // ports on this computer it may reach besides its own servers'
 	closed []int    // ports it may not: in use before it started, and Chimera's own
 	proxy  int      // the port of Chimera's way out (0: no internet)
@@ -194,6 +195,7 @@ func (f cmdFence) macProfile() string {
 	}
 	rule("deny file-read*", "subpath", shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), "") // a private place in a folder it reads
 	rule("deny file-read* file-write* process-exec*", "literal", f.noRun, "")
+	rule("deny file-read*", "literal", f.keys, "")
 	closed := append(slices.Clone(f.keep), shutInside(f.shut, []string{f.folder})...)
 	rule("deny file-write*", "subpath", uniquePaths(closed), "")
 	rule("deny file-write-unlink", "literal", stayPut([]string{f.folder, f.cache}, append(closed, f.noRun...)), "")
@@ -317,7 +319,7 @@ func (f cmdFence) bwrapArgs(bwrap string) []string {
 		}
 	}
 	// Closed places in a folder it was given: an empty folder, or an empty file, stands in for each.
-	closed := slices.Concat(shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), f.noRun)
+	closed := slices.Concat(shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), f.noRun, f.keys)
 	still := stayPut([]string{f.folder, f.cache}, append(slices.Clone(f.keep), closed...))
 	slices.SortStableFunc(still, func(a, b string) int { return len(a) - len(b) })
 	for _, d := range still { // laid over itself, a folder can't be moved or taken away

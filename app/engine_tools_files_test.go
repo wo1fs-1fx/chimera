@@ -595,6 +595,24 @@ func TestUndoingWhatWasSorted(t *testing.T) {
 	if k := b.kept(); k[len(k)-1].What != "Undid: renamed 1" {
 		t.Fatalf("what's kept: %+v", k[len(k)-1])
 	}
+	// One that put nothing back isn't undone: it can be tried again once what was in the way has gone.
+	b.organize(`[{"do": "rename", "path": "a.txt", "to": "z.txt"}]`)
+	id = b.ts.lastUndo
+	b.put(chat+"a.txt", "in the way")
+	res, shown, bad, _ := b.organize(`[{"do": "undo"}]`)
+	if want := "Nothing was put back. Not put back: "; !bad || !strings.HasPrefix(res, want) || strings.Contains(res, "Undone") || !strings.HasPrefix(shown, "Couldn't undo the last change: nothing was put back.") {
+		t.Fatalf("nothing put back: %s | %s", res, shown)
+	}
+	if code, out = post(id); code != 200 || out["back"] != float64(0) || out["left"] != float64(1) {
+		t.Fatalf("nothing put back, by the button: %d %v", code, out)
+	}
+	if open, gone := b.a.undos().state(); !slices.Contains(open, id) || slices.Contains(gone, id) {
+		t.Fatal("it counts as undone")
+	}
+	os.Remove(filepath.Join(b.folder, "a.txt"))
+	if code, out = post(id); code != 200 || out["back"] != float64(1) || b.read(chat+"a.txt") != "a.txt" {
+		t.Fatalf("tried again: %d %v", code, out)
+	}
 	first := ""
 	for i := range undoKept + 1 {
 		b.organize(fmt.Sprintf(`[{"do": "new_folder", "path": "n%d"}]`, i))

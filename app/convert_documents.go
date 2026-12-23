@@ -126,6 +126,48 @@ func (c *converting) writeWords(out, words string, err error) error {
 
 // ---------- their words ----------
 
+// olderText is a text file's words when its letters are written as before UTF-8: in UTF-16, as Windows' Notepad did, or
+// a byte for each, as many programs still save tables. as says which ("": it's no such file). head is its first bytes.
+func olderText(full string, size int64, head []byte) (words, as string) {
+	ext := strings.ToLower(filepath.Ext(full))
+	if size > docWordsMax || textFormat(ext) == "plain text" && ext != ".txt" {
+		return "", ""
+	}
+	switch {
+	case bytes.HasPrefix(head, []byte("\xFE\xFF")), bytes.HasPrefix(head, []byte("\xFF\xFE")):
+		as = "UTF-16"
+	case !utf8.Valid(trimCutRune(head)) && !bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) }):
+		if as = "Windows-1252"; mostlyUTF8(head) {
+			as = brokenUTF8
+		}
+	default:
+		return "", ""
+	}
+	words, err := fileText(full)
+	if err != nil || strings.ContainsRune(words, 0) {
+		return "", ""
+	}
+	return words, as
+}
+
+const brokenUTF8 = "UTF-8 with broken letters in it"
+
+// mostlyUTF8 says whether text that isn't UTF-8 throughout is that with a few bytes broken, and nothing older: more of
+// its letters past plain ones read right than don't.
+func mostlyUTF8(b []byte) bool {
+	n := 0
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		if size > 1 {
+			n++
+		} else if r == utf8.RuneError {
+			n--
+		}
+		b = b[size:]
+	}
+	return n > 0
+}
+
 // fileText is a text file's words, whatever its letters are written in.
 func fileText(full string) (string, error) {
 	st, err := os.Stat(full)
@@ -147,7 +189,9 @@ func fileText(full string) (string, error) {
 	case bytes.HasPrefix(b, []byte("\xFF\xFE")):
 		b = utf16Text(b[2:], false)
 	}
-	if !utf8.Valid(b) { // as older Windows programs write it
+	if !utf8.Valid(b) && mostlyUTF8(b) {
+		b = bytes.ToValidUTF8(b, []byte("\uFFFD"))
+	} else if !utf8.Valid(b) { // as older Windows programs write it
 		b = []byte(latinText(b))
 	}
 	return strings.ReplaceAll(strings.ReplaceAll(string(b), "\r\n", "\n"), "\r", "\n"), nil
