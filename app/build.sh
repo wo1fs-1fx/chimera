@@ -45,12 +45,14 @@ if wants mac; then
   CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build "${FLAGS[@]}" -o "$APPDIR/MacOS/chimera" .
   # The window (window/mac): the program that opens, which starts the one above. Built off a Mac there's
   # none, and Chimera opens in Chrome, Edge or the browser as it did before 1.3.0.
-  PROGRAM=chimera NODOCK=true
+  PROGRAM=chimera NODOCK=true READER=
   if command -v xcrun >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1; then
     PROGRAM=ChimeraApp NODOCK=false
     xcrun swiftc -swift-version 5 -O -whole-module-optimization ${SWIFT_FLAGS:-} -target arm64-apple-macos13.0 \
       -framework AppKit -framework WebKit -framework UserNotifications -framework Vision -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
     xcrun strip -x "$APPDIR/MacOS/$PROGRAM"
+    # Its PDF reader, compiled here: a Mac without Apple's command line tools couldn't (pdf_read.go).
+    READER=$(packaging/pdfread.sh "$OUT/Chimera.app")
   else
     echo "No swiftc here: this Mac app opens in a browser window, not in one of its own."
   fi
@@ -72,6 +74,7 @@ if wants mac; then
   # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
   if command -v codesign >/dev/null 2>&1; then
     [ "$PROGRAM" = chimera ] || codesign --force -s "$SIGN" -i local.chimera.program "$APPDIR/MacOS/chimera"
+    [ -z "$READER" ] || codesign --force -s "$SIGN" -i local.chimera.pdfread "$READER"
     codesign --force -s "$SIGN" "$OUT/Chimera.app"
   else
     python3 packaging/sign_macos.py "$OUT/Chimera.app"
