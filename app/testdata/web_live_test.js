@@ -273,6 +273,16 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
 
   // ---------- a newer Chimera ----------
   {
+    const p = page();
+    p.run("connectStream()");
+    const t = p.run("live.touched");
+    await p.pass(1000);
+    p.fire("input", { isTrusted: false });
+    check(p.run("live.touched") === t, "words the page puts back itself aren't a touch of yours");
+    p.fire("input", { isTrusted: true });
+    check(p.run("live.touched") === t + 1000, "a key of yours is");
+  }
+  {
     const open = (more) => { const p = page(more); p.run("LIVE.calm = 5000; __left = 0; liveLeft = () => { __left++; return { at: Date.now() }; }; connectStream()"); p.last().say("state", { built: "one", network: {} }); return p; };
     const again = (p) => p.log.filter((x) => x[0] === "reload").length;
     let p = open();

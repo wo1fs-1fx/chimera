@@ -4691,10 +4691,11 @@ function useCommand(name) {
 }
 
 // ---------- the chat list ----------
-async function loadSessions() {
+async function loadSessions(held = null) { // held: it's asked for by itself, so it isn't drawn while that says so (live.js)
   const my = ++live.listAsk;
   try {
     const [list, groups] = await Promise.all([api("GET", "/api/sessions"), api("GET", "/api/chat-groups")]);
+    while (held && held()) await new Promise((r) => setTimeout(r, 100));
     if (my > live.listGot) { // not one asked for before the list this window has
       live.listGot = my;
       const folded = new Map(chat.groups.map((g) => [g.id, g.collapsed])); // folded in another window, a group stays open here
