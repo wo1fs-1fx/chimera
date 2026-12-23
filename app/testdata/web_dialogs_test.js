@@ -55,6 +55,22 @@ function dialog(name, given) {
     p.yes = true; await p.$('[data-nf="save"]').fire("click");
     same([disk.text, p.open], ["Mine again.", false], "yes saves it");
   }
+
+  // ---------- the message box: a /name taken out by its chip's ×, and one put in from the Library ----------
+  {
+    const ta = { value: "", focus() {}, setSelectionRange() {} };
+    const list = [{ name: "signal", style: true }, { name: "acid", style: true }, { name: "canvas-game" }];
+    const names = { $: () => ta, skills: { list }, closeStyleDlg() {}, skillDlg: null, setView() {}, newChat() {}, autosize() {}, composeCalls() {} };
+    const code = `${app.slice(app.indexOf("const commandList ="), app.indexOf("// The /name being typed at the cursor"))}\n${fn("function removeCall(")}\n${fn("function useCommand(")}\nreturn { removeCall, useCommand };`;
+    const p = new Function(...Object.keys(names), code)(...Object.values(names));
+    const after = (text, name) => { ta.value = text; p.removeCall(name); return ta.value; };
+    const py = "```py\ndef f(x):\n    if x:\n        return 1  # /canvas-game\n```";
+    same(after(`/canvas-game fix this:\n${py}\nand this /canvas-game.`, "canvas-game"), `fix this:\n${py}\nand this .`, "a name taken out leaves the code beside it as it was");
+    same([after("make /signal a page", "signal"), after("a page /Signal", "signal"), after("see /signal/x `/signal`", "signal")], ["make a page", "a page ", "see /signal/x `/signal`"], "taken out where it's a call, with its space");
+    const used = (text, name) => { ta.value = text; p.useCommand(name); return ta.value; };
+    same([used("", "signal"), used("a page for Maple Farm", "signal"), used("/acid /canvas-game a page for  Maple Farm", "signal")],
+      ["/signal ", "/signal a page for Maple Farm", "/signal /canvas-game a page for  Maple Farm"], "Use in a new chat keeps what was typed, and takes the place of the look picked before");
+  }
   console.log(`${checks - fails}/${checks} dialog checks passed`);
   process.exit(fails ? 1 : 0);
 })();

@@ -4530,8 +4530,9 @@ const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ na
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
 // What a message calls, in order, once each: the same reading as commandSpans in Go.
+const outsideCode = (text) => String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
 function callsIn(text) {
-  const plain = String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+  const plain = outsideCode(text);
   const known = new Map(commandList().map((c) => [c.name, c])), out = [];
   for (const m of plain.matchAll(/(?:^|\s)\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
     const name = m[1].replace(/\.+$/, ""), end = m.index + m[0].length - (m[1].length - name.length);
@@ -4673,9 +4674,10 @@ function composeCalls() {
   }
   if (!chat.busy) sendFace(false);
 }
+// Takes /name out of the draft where it's a call, with the space after it: the rest, code in it too, stays as typed.
 function removeCall(name) {
-  const ta = $("#prompt"), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])`, "gi");
-  ta.value = ta.value.replace(re, "$1").replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "");
+  const ta = $("#prompt"), plain = outsideCode(ta.value), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])[ \\t]*`, "gi");
+  ta.value = ta.value.replace(re, (m, before, at) => (plain[at + before.length] === "/" ? before : m));
   autosize();
   composeCalls();
   ta.focus();
@@ -4685,8 +4687,9 @@ function useCommand(name) {
   if (skillDlg) closeSkillDialog();
   setView("chat");
   newChat();
-  const ta = $("#prompt");
-  ta.value = `/${name} `;
+  const ta = $("#prompt"), style = (commandList().find((c) => c.name === name) || {}).style;
+  for (const c of draftCalls()) if (c.style === style) removeCall(c.name); // in place of the look picked before
+  ta.value = `/${name} ${ta.value.replace(/^\s+/, "")}`; // what was typed already stays
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   autosize();
