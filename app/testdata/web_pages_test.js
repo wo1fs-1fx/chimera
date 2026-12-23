@@ -7,7 +7,8 @@ const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8")
 const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
 const from = app.indexOf("// The pages an engine wrote or changed"), to = app.indexOf("// A page from the chat's folder:");
 if (!escLine || from < 0 || to < from) throw new Error("app.js has moved: the page parts aren't where this check looks");
-const { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages } = new Function(escLine + "\n" + app.slice(from, to) + "\nreturn { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages };")();
+const held = fs.readFileSync(path.join(__dirname, "..", "web", "held.js"), "utf8"), waits = held.slice(held.indexOf("const WAITS"), held.indexOf("// Why a message's pages wait"));
+const { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages } = new Function(escLine + "\n" + waits + app.slice(from, to) + "\nreturn { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages };")();
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };

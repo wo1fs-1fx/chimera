@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -312,6 +313,20 @@ func TestSavingAPageNeedsAFolderAndAsksBeforeReplacing(t *testing.T) {
 	}
 	if fileExists(filepath.Join(filepath.Dir(filepath.Dir(folder)), "evil.html")) || !fileExists(filepath.Join(folder, "evil.html")) {
 		t.Fatal("the page was saved outside the chat's folder")
+	}
+	// A link that something left where Chimera writes first isn't written through.
+	theirs := filepath.Join(t.TempDir(), "theirs.txt")
+	if err := errors.Join(os.WriteFile(theirs, []byte("theirs"), 0o600), os.Symlink(theirs, filepath.Join(folder, "index.html.tmp"))); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, b := call(t, srv, "POST", path, map[string]any{"html": "<p>three</p>", "overwrite": true}, true); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	if b, _ := os.ReadFile(theirs); string(b) != "theirs" || fileOrDir(filepath.Join(folder, "index.html.tmp")) {
+		t.Fatalf("written through a link: %q", b)
+	}
+	if st, err := os.Lstat(filepath.Join(folder, "index.html")); err != nil || !st.Mode().IsRegular() || st.Size() != int64(len("<p>three</p>")) {
+		t.Fatalf("the page: %v %v", st, err)
 	}
 	other := saveChat(t, a.sessions, "no folder", "q")
 	if code, _, _ := call(t, srv, "POST", "/api/sessions/"+other.ID+"/save-page", map[string]any{"html": "x"}, true); code != 409 {

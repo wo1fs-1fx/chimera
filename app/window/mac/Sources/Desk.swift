@@ -146,10 +146,15 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
         let pids = Set(NSWorkspace.shared.runningApplications.filter {
             $0.localizedName == name || $0.bundleURL?.deletingPathExtension().lastPathComponent == name
         }.map { Int($0.processIdentifier) })
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        #if CHIMERA_TESTS // a test's windows are behind the desktop picture (TestLine.outOfSight)
+        let layers = [0, Int(CGWindowLevelForKey(.desktopWindow)) - 1], which: CGWindowListOption = .optionOnScreenOnly
+        #else
+        let layers = [0], which: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        #endif
+        let list = CGWindowListCopyWindowInfo(which, kCGNullWindowID) as? [[String: Any]] ?? []
         return list.filter {
             let box = ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
-            return pids.contains($0[kCGWindowOwnerPID as String] as? Int ?? -1) && $0[kCGWindowLayer as String] as? Int == 0
+            return pids.contains($0[kCGWindowOwnerPID as String] as? Int ?? -1) && layers.contains($0[kCGWindowLayer as String] as? Int ?? -1)
                 && $0[kCGWindowAlpha as String] as? Double ?? 1 > 0 && box.width > 60 && box.height > 60
         }.compactMap { $0[kCGWindowNumber as String] as? Int }
     }

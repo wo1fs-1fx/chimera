@@ -1,6 +1,7 @@
 // Run by asset_tools_test.go with Node. The picture and 3D tools on the Models page
 // (web/asset-tools.js): each state's row, what it offers, the room it needs, words that
-// can't make tags, the shorter list on On this computer, and the line when one is ready.
+// can't make tags, the shorter list on On this computer, the line when one is ready, and the
+// ways there from elsewhere on the page: Edit on a 3D model, and words that need a tool.
 "use strict";
 const fs = require("fs"), path = require("path");
 const web = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8");
@@ -9,17 +10,26 @@ const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
 const durFrom = app.indexOf("function fmtDur(");
 const durTo = app.indexOf("\n}\n", durFrom);
 if (!escLine || durFrom < 0 || durTo < 0) throw new Error("app.js has moved: esc or fmtDur isn't where this check looks");
-const boxes = {}, toasts = [];
+const editLines = app.split("\n").filter((l) => /^const edit3d(OK|Shown) = /.test(l));
+if (editLines.length !== 2) throw new Error("app.js has moved: edit3dOK and edit3dShown aren't where this check looks");
+const boxes = {}, toasts = [], went = [], places = [], asked = [], sent = [];
+let remote = false, clicked = null, answer = true;
 const document = {
   getElementById: (id) => (boxes[id] = boxes[id] || { id, hidden: false, html: "" }),
-  addEventListener: () => {},
+  addEventListener: (type, fn) => { clicked = fn; },
+  querySelectorAll: () => places,
+  querySelector: (sel) => ({ scrollIntoView: () => went.push(sel) }),
+  documentElement: { classList: { contains: (c) => c === "remote" && remote } },
 };
 const setHTML = (el, html) => { el.html = html; };
 const toast = (m) => toasts.push(m);
-const api = async () => ({});
-const page = new Function("document", "setHTML", "toast", "api",
-  "let S = null;\n" + escLine + "\n" + app.slice(durFrom, durTo + 2) + "\n" + web("asset-tools.js") +
-  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow };")(document, setHTML, toast, api);
+const api = async (method, path) => { sent.push(`${method} ${path}`); return {}; };
+const setView = (v) => went.push(v), setModelsTab = (t) => went.push(t);
+const confirm = (words) => { asked.push(words); return answer; };
+const later = [];
+const page = new Function("document", "setHTML", "toast", "api", "setView", "setModelsTab", "confirm", "setTimeout",
+  "let S = null;\n" + escLine + "\n" + editLines.join("\n") + "\n" + app.slice(durFrom, durTo + 2) + "\n" + web("asset-tools.js") +
+  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow, edit3dShown, getEdit, toolPlace, noBrowser };")(document, setHTML, toast, api, setView, setModelsTab, confirm, (fn) => later.push(fn));
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -55,6 +65,9 @@ has(h, ["Not ready", "the model download lacks vae/", ">Check again<"], "nothing
 h = row({ state: "running", job: { state: "running", phase: "Downloading Z-Image Turbo's model from Hugging Face", done: 12.3e9, total: 32.9e9, rate: 48e6, secs: 300 } });
 has(h, ["Installing", "Downloading Z-Image Turbo&#39;s model from Hugging Face: 12.3 GB of 32.9 GB at 48 MB/s, about", "to go", 'style="width:37%"', 'data-atool-stop="zimage">Stop<'], "downloading");
 check(!h.includes("data-atool-install") && !h.includes("Takes about"), "no Install or room line while it runs");
+for (const [rate, words] of [[4.2e5, "at 420 KB/s, about"], [2.44e6, "at 2.4 MB/s, about"], [1.3e9, "at 1.3 GB/s, about"]]) {
+  has(row({ state: "running", job: { state: "running", phase: "Downloading", done: 1e9, total: 9e9, rate } }), [words], "a slow line's speed isn't 0 MB/s");
+}
 h = row({ state: "running", job: { state: "running", phase: "Installing its Python packages", phase_secs: 75 } });
 has(h, ["Installing its Python packages…", "so far."], "a step without bytes, after a while");
 check(!h.includes("pull-bar"), "no bar without bytes");
@@ -107,5 +120,101 @@ page.setS({ asset_tools: [] });
 page.renderAssetTools();
 check(boxes["asset-tools-wrap"].hidden === true, "an older Chimera's state: the part hides");
 
-console.log(`${checks - fails} of ${checks} checks passed`);
-if (fails) process.exit(1);
+// An older one of Chimera's own works until it's brought up to date.
+const c3d = { ...base, id: "chimera3d", name: "Chimera3D Studio", what: "Puts Edit on every 3D model.", size_gb: 0.2, from: "GitHub and the Python package index" };
+const older = { ...c3d, state: "ready", needs: "its newer version", need_gb: 0.115, free_gb: 75, note: "This Chimera has a newer one." };
+h = page.atoolRow(older);
+has(h, ["Ready · Puts Edit on every 3D model.", "This Chimera has a newer one.", 'data-atool-install="chimera3d">Update<', 'data-atool="chimera3d"', "led ice"], "an older one");
+check(!h.includes("Takes about"), "no room line on one that's there");
+has(page.atoolRow(older, true), ["Picture and 3D tool · ready", 'data-atool-install="chimera3d">Update<'], "an older one, on On this computer");
+h = page.atoolRow({ ...c3d, state: "ready", note: "Chimera uses your own, in ~/Developer/Chimera3D." });
+check(h.includes("Chimera uses your own, in ~/Developer/Chimera3D.") && !h.includes("<button"), `the person's own has nothing to press: ${h}`);
+
+// What Install and Update ask first, and that a no is a no.
+const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttribute: (a) => a === "data-atool-install", closest: (sel) => (sel.includes("data-atool-install") ? b : null) }; await clicked({ target: b }); return b; };
+(async () => {
+  page.setS({ asset_tools: [{ ...c3d, state: "missing", needs: "its code and a small Python of its own", need_gb: 0.2, free_gb: 75 }] });
+  answer = false;
+  await press("chimera3d");
+  check(sent.length === 0 && asked[0] === "Install Chimera3D Studio? It adds its code and a small Python of its own, about 200 MB of space in your home folder (this Mac has 75.0 GB free), downloaded from GitHub and the Python package index. You can keep using Chimera meanwhile.", `the question: ${asked[0]}`);
+  answer = true;
+  await press("chimera3d");
+  check(sent[0] === "POST /api/asset-tools/chimera3d/install", `pressed: ${sent}`);
+  page.setS({ asset_tools: [{ ...c3d, state: "failed", note: "GitHub can't be reached from this computer now." }] });
+  const again = await press("chimera3d");
+  check(again.disabled === true, "Try again rests as it's pressed");
+  later.forEach((fn) => fn());
+  check(again.disabled === false, "and can be pressed again, though the row says what it said");
+  page.setS({ asset_tools: [older] });
+  await press("chimera3d");
+  check(asked[2].startsWith("Update Chimera3D Studio? It gets its newer version, about 115 MB of space"), `the question before an update: ${asked[2]}`);
+
+  // Edit on a 3D model: there with Chimera3D, there as the way to its Install without, and not where it can't be.
+  const state = (x, ok) => page.setS({ edit3d: { ok: !!ok }, asset_tools: x ? [x] : [] });
+  const missing = { ...c3d, state: "missing", needs: "its code and a small Python of its own" };
+  state(older, true);
+  check(page.edit3dShown(), "Edit with Chimera3D here");
+  state(missing);
+  check(page.edit3dShown(), "Edit leads to the Install without it");
+  toasts.length = went.length = 0;
+  page.getEdit();
+  check(went.join(" ") === 'browse models #asset-tools [data-atool="chimera3d"]', `where it leads: ${went}`);
+  check(toasts[0] === "Edit opens Chimera3D Studio, which isn't on this Mac yet. Install is on its row here.", `and says: ${toasts}`);
+  state({ ...c3d, state: "missing", note: "Chimera3D is in ~/chimera-tools/Chimera3D, but without the Python of its own." });
+  toasts.length = 0;
+  page.getEdit();
+  check(toasts[0] === "Edit opens Chimera3D Studio, which can't run here yet. Its row here says why.", `with one that can't run: ${toasts}`);
+  state({ ...c3d, state: "unsupported", note: "Not here." });
+  check(!page.edit3dShown(), "no Edit where Chimera3D can't be installed");
+  state(null);
+  check(!page.edit3dShown(), "no Edit from a Chimera without the row");
+  remote = true;
+  state(missing);
+  check(!page.edit3dShown(), "no Edit on a phone");
+  state(older, true);
+  check(!page.edit3dShown(), "no Edit on a phone, whatever the Mac has");
+  remote = false;
+
+  // A place in someone else's words that need a tool.
+  const br = { ...base, id: "chrome", name: "Browser for checking pages", needs: "Google's Chrome for Testing 159 (202 MB download)" };
+  const place = { dataset: { atoolHere: "chrome" }, html: "" };
+  places.push(place);
+  const at = (x) => { page.setS({ asset_tools: x ? [{ ...br, ...x }] : [] }); page.renderAssetTools(); return place.html; };
+  check(at({ state: "missing" }) === '<button type="button" class="btn small" data-atool-install="chrome">Get one (202 MB)</button>', `a place where one is missing: ${place.html}`);
+  check(page.toolPlace("chrome") === `<span class="atool-here" data-atool-here="chrome">${place.html}</span>`, "drawn as it is from the start");
+  check(at({ state: "stopped" }).includes(">Get one (202 MB)<"), "stopped: again");
+  check(at({ state: "waiting", job: { state: "waiting" } }) === "Getting one: it starts when the other install is done.", `waiting: ${place.html}`);
+  check(at({ state: "running", job: { state: "running", done: 60e6, total: 202e6 } }) === "Getting one: 60 MB of 202 MB", `on its way: ${place.html}`);
+  check(at({ state: "running", job: { state: "running" } }) === "Getting one…", `before its bytes are known: ${place.html}`);
+  has(at({ state: "failed", note: "Google said <no>" }), ['<span class="err">Google said &lt;no&gt;</span>', ">Try again (202 MB)<"], "it didn't work");
+  has(at({ state: "failed", note: "it didn't work here", needs: "Google's Chrome for Testing 159, which is downloaded already" }), [">Try again<"], "failed after its download");
+  check(at({ state: "ready", needs: "" }) === "There's one now.", `once it's there: ${place.html}`);
+  check(at({ state: "ready", needs: "its newer version (202 MB download)" }) === "There's one now.", "and there's a newer one");
+  check(at(null) === "", "nothing where there's no such row");
+  place.dataset.atoolHere = "chimera3d";
+  page.setS({ asset_tools: [{ ...c3d, state: "ready" }] });
+  page.renderAssetTools();
+  check(place.html === "", "nothing to say of a tool the words before don't speak of");
+
+  // After words that say there's no Chrome here.
+  const why = "there's no Chrome (or Chromium, or Edge) on this computer to open pages in", on = (os, tools) => page.setS({ device: { info: { os } }, asset_tools: tools });
+  on("macOS", [{ ...br, state: "missing" }]);
+  check(page.noBrowser(why) === ` ${page.toolPlace("chrome")}` && page.noBrowser(why).includes(">Get one (202 MB)<"), "a Mac without one gets its Install");
+  check(page.noBrowser() === page.noBrowser(why), "where the page itself says so");
+  check(page.noBrowser("Chrome couldn't start here (Chrome stopped as it started)") === "", "other words about Chrome get nothing");
+  check(page.noBrowser("") === "", "no words, nothing");
+  on("macOS", []);
+  check(page.noBrowser(why) === "", "a Mac that has one by now");
+  on("Linux", []);
+  check(page.noBrowser(why).replace(/<[^>]+>/g, "") === " Install Google Chrome (google.com/chrome), and Chimera uses it." && page.noBrowser(why).includes('href="https://www.google.com/chrome/" target="_blank" rel="noopener"'), `on Linux: ${page.noBrowser(why)}`);
+  check(page.noBrowser(`${why} (Google Chrome, from google.com/chrome, does it)`) === "", "said once");
+  on("Windows", []);
+  check(page.noBrowser(why) === "", "Windows has Edge");
+
+  // Its row.
+  h = page.atoolRow({ ...br, state: "ready", what: "Chimera plays the pages." }, true);
+  check(h.includes('<span class="sub">Ready</span>'), `it isn't called a picture tool: ${h}`);
+
+  console.log(`${checks - fails} of ${checks} checks passed`);
+  if (fails) process.exit(1);
+})();

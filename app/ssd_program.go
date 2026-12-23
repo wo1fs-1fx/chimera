@@ -17,6 +17,7 @@ type ssdFacts struct {
 	Experts      int64    // bytes read from the drive as they're needed
 	Tables       int64    // bytes of tables on the drive, read a little at a time
 	PerToken     int64    // bytes of experts one token uses
+	ChatToken    int64    // bytes of memory a token of a chat takes (0: its file doesn't say)
 	Draft        bool     // a draft head is inside, which writes ahead
 	Thinking     []string // the levels its template knows, "off" first where it can stop (none: it doesn't say)
 	DefaultLevel string
@@ -29,6 +30,7 @@ type ssdModel struct {
 	Vision          string // its projector's file ("": it doesn't see)
 	Port            int
 	Context         int // the window it starts with
+	MaxContext      int // the longest its chats may grow to here (0: that one)
 	MaxTokens       int // the longest answer
 	Thinking        []string
 	DefaultThinking string
@@ -42,7 +44,7 @@ type ssdProgram interface {
 	Ready(ctx context.Context, say func(string)) error
 	// Facts reads a model's file. An error is in words for the person: "InferSSD doesn't know this kind of model yet (x)."
 	Facts(ctx context.Context, first string) (ssdFacts, error)
-	// Measure has it learn how fast this computer and that drive are, once: a minute or two, with nothing else at work.
+	// Measure has it learn how fast this computer and that drive are, once: a few minutes, with nothing else at work.
 	Measure(ctx context.Context, first string, say func(string)) error
 	// DriveSpeed is what it measured there, in GB a second (0: it hasn't).
 	DriveSpeed(first string) float64

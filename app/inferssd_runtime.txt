@@ -1,0 +1,21 @@
+# The InferSSD that Chimera brings along: which one, where it comes from, and what's in it.
+# inferssd_runtime.go reads this (it's built into Chimera), and so does packaging/inferssd.sh, which makes
+# the file the Mac app carries.
+#
+# To move to a newer one: change the version and the release lines (the sizes and SHA-256 are on its
+# release page), run packaging/inferssd.sh --list, and put the line it prints in place of the "files" line.
+# Raise it on purpose, never "the latest": how it reads a drive and what it keeps change between versions.
+
+version 261222.730
+
+# release <system> <file> <bytes> <sha256>: InferSSD's own files on GitHub (wici-ai/inferssd).
+release darwin-arm64 inferssd-261222.730-macos-arm64.tar.gz 27998229 a729df8e84628a10113e0f5ae0b47169d65119513dabe282002caf44a7766ae0
+release windows-amd64-cuda inferssd-261222.730-windows-x64-cuda.zip 742555212 f444fa47403f5eaecaf9af5c941a173911beb3a563651753dccc2b3d5039d69b
+release windows-amd64-vulkan inferssd-261222.730-windows-x64-vulkan.zip 56685304 e01e0e059549d4fbb653e98956fba3e7d80988e9a4c243d512f57cb2ee196b61
+
+# macos <the oldest version it runs on>
+macos 15.0
+
+# files <how many> <bytes unpacked> <sha256 of FILES>: FILES is the first file in the pack, with one line
+# for each of the others: <sha256> <bytes> <mode> <path>.
+files 890 54287510 8910211f430b54a89c9510d94783e32f3633593f74b83dd5a3dca22e38642e32

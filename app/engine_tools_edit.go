@@ -28,7 +28,7 @@ import (
 )
 
 func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) {
-	p := strings.TrimSpace(a.Path)
+	p, _ := sourceOf(a.Path)
 	if p == "" {
 		return "Say which file: edit_file needs its path in the chat's folder.", "Asked to change a file without saying which", true
 	}

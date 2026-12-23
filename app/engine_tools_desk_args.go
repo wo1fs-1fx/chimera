@@ -64,7 +64,7 @@ var argNames = map[string]map[string]string{
 	"write_file":     {"file": "path", "name": "path", "text": "content", "contents": "content", "body": "content", "file_text": "content", "data": "content"},
 	"edit_file":      {"file": "path", "old_str": "old_string", "old_text": "old_string", "old": "old_string", "find": "old_string", "new_str": "new_string", "new_text": "new_string", "new": "new_string", "replace": "new_string", "replacement": "new_string", "changes": "edits"},
 	"organize_files": {"operations": "changes", "actions": "changes", "moves": "changes", "files": "changes"},
-	"convert_file":   {"file": "path", "input": "path", "source": "path", "from": "path", "output": "save_as", "output_path": "save_as", "to": "save_as", "destination": "save_as", "target": "save_as", "files": "join"},
+	"convert_file":   {"file": "path", "input": "path", "source": "path", "from": "path", "output": "save_as", "output_path": "save_as", "to": "save_as", "destination": "save_as", "target": "save_as", "files": "join", "start": "keep_from", "start_time": "keep_from", "first_page": "keep_from", "end": "keep_to", "end_time": "keep_to", "last_page": "keep_to", "max_width": "width"},
 	"check_page":     {"url": "path", "page": "path", "file": "path"},
 	"run_script":     {"script": "code", "python": "code", "source": "code", "file": "path", "arguments": "args"},
 	"run_command":    {"cmd": "command", "command_line": "command", "code": "command", "path": "folder", "cwd": "folder", "dir": "folder", "directory": "folder", "working_directory": "folder"},

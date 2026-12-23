@@ -78,7 +78,12 @@ var (
 	mdFrontRe  = regexp.MustCompile(`^[\w-]+:(\s|$)`)
 )
 
-const mdDeep = 8 // how deep quotes and lists go
+const (
+	mdDeep  = 8    // how deep quotes and lists go
+	mdNear  = 4000 // how far a tag's or a link's end is looked for: past that it's only a sign
+	mdPad   = 100  // a row shorter than the table's headings is filled up, in a table of up to this many columns
+	mdLooks = 1000 // how many marks back the one is looked for that a look began with
+)
 
 // parseMarkdown reads Markdown into its blocks.
 func parseMarkdown(src string) []mdPiece {
@@ -123,6 +128,7 @@ func parseMarkdown(src string) []mdPiece {
 type mdParser struct {
 	refs map[string]string
 	out  []mdPiece
+	deep int // in how many links and pictures the words being read are
 }
 
 type mdListAt struct {
@@ -332,6 +338,9 @@ func tableCells(l string) []string {
 }
 
 func (p *mdParser) cells(cells []string, wide int) [][]mdRun {
+	if wide > mdPad {
+		wide = min(wide, len(cells))
+	}
 	out := make([][]mdRun, wide)
 	for i := range out {
 		if i < len(cells) {
@@ -346,10 +355,10 @@ func (p *mdParser) cells(cells []string, wide int) [][]mdRun {
 func (p *mdParser) paragraph(lines []string) []mdRun {
 	wrapped := wrappedLines(lines)
 	var out []mdRun
-	text := ""
+	var text strings.Builder
 	flush := func(brk bool) {
-		out = append(out, p.inline(text)...)
-		text = ""
+		out = append(out, p.inline(text.String())...)
+		text.Reset()
 		if brk && len(out) > 0 {
 			out = append(out, mdRun{brk: true})
 		}
@@ -357,11 +366,11 @@ func (p *mdParser) paragraph(lines []string) []mdRun {
 	for i, l := range lines {
 		hard := strings.HasSuffix(l, "  ") || strings.HasSuffix(l, "\\") && !strings.HasSuffix(l, "\\\\")
 		l = strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(l, " "), map[bool]string{true: "\\", false: "\x00"}[hard]))
-		if text != "" {
-			text += " "
+		if text.Len() > 0 {
+			text.WriteByte(' ')
 		}
-		text += l
-		if i < len(lines)-1 && (hard || !wrapped) && !openMark(text) {
+		text.WriteString(l)
+		if i < len(lines)-1 && (hard || !wrapped) && (text.Len() > mdNear || !openMark(text.String())) {
 			flush(true)
 		}
 	}
@@ -410,6 +419,24 @@ type mdMark struct {
 
 // inline reads a line's words: their looks, links, code and pictures.
 func (p *mdParser) inline(s string) []mdRun {
+	p.deep++
+	defer func() { p.deep-- }()
+	var ends map[int]int // where each [ is closed, once there's one
+	last := 0            // the last )
+	link := func(i int) (words, to string, n int) {
+		if p.deep > 4 {
+			return "", "", 0
+		}
+		if ends == nil {
+			ends, last = bracketEnds(s), strings.LastIndexByte(s, ')')
+		}
+		end := ends[i]
+		if end > last && strings.HasPrefix(s[end+1:], "(") {
+			return "", "", 0
+		}
+		return p.bracket(s[i:], end-i)
+	}
+	comments := true // there may be a comment's end further on
 	var runs []mdRun
 	var marks []mdMark
 	var text strings.Builder
@@ -457,14 +484,14 @@ func (p *mdParser) inline(s string) []mdRun {
 			i += n
 			continue
 		case c == '!' && i+1 < len(s) && s[i+1] == '[':
-			if alt, to, n := p.bracket(s[i+1:]); n > 0 && to != "" {
+			if alt, to, n := link(i + 1); n > 0 && to != "" {
 				flush()
 				runs = append(runs, mdRun{text: plainRuns(p.inline(alt)), pic: to})
 				i += 1 + n
 				continue
 			}
 		case c == '[':
-			if words, to, n := p.bracket(s[i:]); n > 0 && to != "" {
+			if words, to, n := link(i); n > 0 && to != "" {
 				flush()
 				for _, r := range p.inline(words) {
 					r.link = to
@@ -475,7 +502,11 @@ func (p *mdParser) inline(s string) []mdRun {
 				continue
 			}
 		case c == '<':
-			if j := strings.IndexByte(s[i:], '>'); j > 1 {
+			j := strings.IndexByte(s[i:min(i+mdNear, len(s))], '>')
+			if j < 0 && len(s) > i+4 && strings.EqualFold(s[i:i+4], "<img") { // its picture may be in it, and long
+				j = strings.IndexByte(s[i:], '>')
+			}
+			if j > 1 {
 				if u := s[i+1 : i+j]; mdURLRe.FindString(u) == u || strings.Contains(u, "@") && !strings.ContainsAny(u, " /<") {
 					flush()
 					to := u
@@ -489,7 +520,7 @@ func (p *mdParser) inline(s string) []mdRun {
 					continue
 				}
 			}
-			if m := mdTagRe.FindStringSubmatch(s[i:]); m != nil {
+			if m := mdTagRe.FindStringSubmatch(s[i : i+j+1]); m != nil {
 				flush()
 				on := m[1] == ""
 				switch strings.ToLower(m[2]) {
@@ -520,11 +551,12 @@ func (p *mdParser) inline(s string) []mdRun {
 				i += len(m[0])
 				continue
 			}
-			if strings.HasPrefix(s[i:], "<!--") {
+			if comments && strings.HasPrefix(s[i:], "<!--") {
 				if j := strings.Index(s[i:], "-->"); j > 0 {
 					i += j + 3
 					continue
 				}
+				comments = false
 			}
 		case c == 'h' && (i == 0 || !letterBefore(s, i)):
 			if u := mdURLRe.FindString(s[i:]); u != "" {
@@ -576,7 +608,7 @@ func (p *mdParser) inline(s string) []mdRun {
 		if !end.closes {
 			continue
 		}
-		for j := k - 1; j >= 0 && end.n > 0; j-- {
+		for j := k - 1; j >= max(k-mdLooks, 0) && end.n > 0; j-- {
 			open := &marks[j]
 			if open.c != end.c || !open.opens || open.n == 0 || (open.closes || end.opens) && (open.n+end.n)%3 == 0 && !(open.n%3 == 0 && end.n%3 == 0) {
 				continue
@@ -616,35 +648,54 @@ func letterBefore(s string, i int) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// bracket reads "[words](to)", "[words][name]" or "[name]" at the start of s: how long it is, 0 when it's none.
-func (p *mdParser) bracket(s string) (words, to string, n int) {
-	depth, end := 0, -1
-	for i := 0; i < len(s) && i < 4000; i++ {
+// bracketEnds is where each [ in s is closed. Read once for all of them: a page of nothing but brackets would be
+// looked through again for each.
+func bracketEnds(s string) map[int]int {
+	ends := map[int]int{}
+	var open []int
+	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
 			i++
-		case '`':
-			if j := strings.IndexByte(s[i+1:], '`'); j >= 0 {
-				i += j + 1
+		case '`': // not in code
+			n := 1
+			for i+n < len(s) && s[i+n] == '`' {
+				n++
 			}
+			if j := strings.Index(s[i+n:], s[i:i+n]); j >= 0 {
+				for i += n + j; i+n < len(s) && s[i+n] == '`'; {
+					i++
+				}
+			}
+			i += n - 1
 		case '[':
-			depth++
+			open = append(open, i)
 		case ']':
-			if depth--; depth == 0 {
-				end = i
+			if k := len(open); k > 0 {
+				ends[open[k-1]] = i
+				open = open[:k-1]
 			}
-		}
-		if end >= 0 {
-			break
 		}
 	}
-	if end < 0 {
+	return ends
+}
+
+// bracket reads "[words](to)", "[words][name]" or "[name]" at the start of s, whose ] is at end: how long it is, 0
+// when it's none.
+func (p *mdParser) bracket(s string, end int) (words, to string, n int) {
+	if end <= 0 {
 		return "", "", 0
 	}
 	words, rest := s[1:end], s[end+1:]
 	if strings.HasPrefix(rest, "(") {
+		if len(rest) > 6 && strings.EqualFold(rest[1:6], "data:") { // a picture in the words themselves
+			if j := strings.IndexByte(rest, ')'); j > 0 {
+				return words, html.UnescapeString(strings.TrimSpace(rest[1:j])), end + 1 + j + 1
+			}
+			return "", "", 0
+		}
 		depth := 0
-		for i := 0; i < len(rest); i++ {
+		for i := 0; i < len(rest) && i < mdNear; i++ {
 			switch rest[i] {
 			case '\\':
 				i++
@@ -668,7 +719,7 @@ func (p *mdParser) bracket(s string) (words, to string, n int) {
 		return "", "", 0
 	}
 	if strings.HasPrefix(rest, "[") {
-		if j := strings.IndexByte(rest, ']'); j > 0 {
+		if j := strings.IndexByte(rest[:min(mdNear, len(rest))], ']'); j > 0 {
 			name := rest[1:j]
 			if name == "" {
 				name = words
@@ -687,6 +738,13 @@ func (p *mdParser) bracket(s string) (words, to string, n int) {
 // joinRuns puts runs that look alike together, and drops empty ones.
 func joinRuns(runs []mdRun) []mdRun {
 	var out []mdRun
+	var more strings.Builder // the words of out's last run, once others have joined it
+	end := func() {
+		if more.Len() > 0 {
+			out[len(out)-1].text = more.String()
+			more.Reset()
+		}
+	}
 	for _, r := range runs {
 		if r.text == "" && r.pic == "" && !r.brk {
 			continue
@@ -695,12 +753,17 @@ func joinRuns(runs []mdRun) []mdRun {
 			a, b := out[k], r
 			a.text, b.text = "", ""
 			if a == b {
-				out[k].text += r.text
+				if more.Len() == 0 {
+					more.WriteString(out[k].text)
+				}
+				more.WriteString(r.text)
 				continue
 			}
 		}
+		end()
 		out = append(out, r)
 	}
+	end()
 	for len(out) > 0 && out[len(out)-1].brk {
 		out = out[:len(out)-1]
 	}

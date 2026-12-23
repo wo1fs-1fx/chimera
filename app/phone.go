@@ -347,7 +347,7 @@ func phoneRefused(r *http.Request) string {
 	if strings.HasPrefix(p, "/api/phone") && p != "/api/phone/forget" {
 		return "Phones are paired from the Mac: Chimera → Settings → Your phone."
 	}
-	if p == "/api/page-settings" {
+	if strings.HasPrefix(p, "/api/page-settings") {
 		return "A phone keeps its own page's settings."
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -358,6 +358,8 @@ func phoneRefused(r *http.Request) string {
 		return "Quit Chimera on the Mac itself: from your phone you couldn't open it again."
 	case p == "/api/pick-folder":
 		return "The folder dialog opens on the Mac: pick it there, or type the folder's path."
+	case p == "/api/pick-file":
+		return "The file dialog opens on the Mac: pick it there, or type the file's path."
 	case p == "/api/open-folder", p == "/api/docs/open", p == "/api/show", strings.HasSuffix(p, "/open-page"):
 		return "That opens a window on the Mac: do it there."
 	case strings.HasPrefix(p, "/api/drives/"):

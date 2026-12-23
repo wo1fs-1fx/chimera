@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -33,7 +32,7 @@ func falseDocument(p, content string) string {
 	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) {
 		return ""
 	}
-	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s instead, and tell the person which it is.", p, k[0], k[1])
+	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s, and tell the person which it is.", p, k[0], k[1])
 }
 
 // documentFrom makes the document a write asks for by its name's ending. d is nil when it's a file of text like any
@@ -59,6 +58,12 @@ func (ts *toolSet) documentFrom(ctx context.Context, to writeTo, content string,
 			return nil, "Stopped before " + name + " was written.", "Stopped writing " + name, true
 		}
 		return nil, fmt.Sprintf("%s wasn't written: %s.", name, strings.TrimSuffix(err.Error(), ".")), "Couldn't write " + name + ": " + shortLine(plainWhy(err), 100), true
+	}
+	if d.off != "" {
+		if ts.tellOnce("total " + strings.ToLower(to.name)) {
+			return nil, fmt.Sprintf("%s wasn't written yet: %s. If it's right as it is, make the same call again.", name, d.off), "Didn't write " + name + " yet: its total didn't add up", true
+		}
+		d.notes = append(d.notes, upperFirst(d.off))
 	}
 	return d, "", "", false
 }
@@ -137,5 +142,3 @@ func unwrapped(content string) string {
 	}
 	return s
 }
-
-var errWebPage = errors.New("its content is a web page: write it as Markdown, headings as # lines and points as - lines")

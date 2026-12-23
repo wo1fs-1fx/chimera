@@ -143,7 +143,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	if program == "" {
-		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it). The person can install it in Chimera, under Models → Browse.", rel), "Couldn't run " + shown + ": no Blender here", true
 	}
 	own := !blender && program == ts.app.ownScriptPython()
 	runner := what
@@ -225,7 +225,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	ts.say(fmt.Sprintf("Running %s in %s, sandboxed…", rel, runner))
 	start := time.Now()
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	secs := time.Since(start).Seconds()
 	clean := func(s string) string { return hidePaths(hidePaths(s, work), base) }
@@ -268,6 +268,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	var verdict, short string
 	bad := timedOut || exit != 0
 	switch {
+	case err == errTooBig:
+		verdict = "It took more memory than this computer has, so it was stopped: have it work on less at a time, or make what it builds coarser."
+		short = "stopped: it took too much memory"
 	case timedOut:
 		verdict = fmt.Sprintf("It was still running after %s, so it was stopped (a loop, a bake or a long render, or waiting for input?).", durWords(timeout))
 		short = "stopped after " + durWords(timeout)

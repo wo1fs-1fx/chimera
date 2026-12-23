@@ -582,7 +582,7 @@ func (a *App) hydraVMCScene(ctx context.Context, script, out string) error {
 	// Blender 5 prints a script's error on stderr, 3.6 on stdout ("Error: Python: Traceback…"): both are kept.
 	both, errs := &tailBuffer{max: 8000}, &tailBuffer{max: 8000}
 	cmd.Stdout, cmd.Stderr = both, io.MultiWriter(both, errs)
-	runErr := cmd.Run()
+	runErr := runWatched(cmd)
 	killGroup(cmd)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -597,6 +597,8 @@ func (a *App) hydraVMCScene(ctx context.Context, script, out string) error {
 		return vmcCopyFile(saved, out)
 	case cctx.Err() == context.DeadlineExceeded:
 		return fmt.Errorf("it was still running after %s", hydraVMCBuildTime)
+	case runErr == errTooBig:
+		return runErr
 	}
 	e, ok := lastPyError(hidePaths(errs.String(), dir))
 	if !ok {

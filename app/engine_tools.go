@@ -449,8 +449,10 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
-	lastUndo  string   // how the call just run is undone (ToolCall.Undo)
-	made      []string // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
+	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
+	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
+	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
 	// outside: the engine was started outside Chimera (a server already on its port, which
 	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
 	outside bool
@@ -487,8 +489,10 @@ type toolSet struct {
 	asking                        string
 	downloads, messages, reminded int
 	openings                      int // things computer opened in this reply
-	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
+	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go);
+	// newest is the person's newest message then (ollama_meant.go).
 	noWeb, inOllama bool
+	newest          string
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -504,6 +508,10 @@ type toolSet struct {
 	opened     bool  // the chat's folder was opened in this reply (openFolder)
 	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
 	readFull   map[string]string
+	// For what the person meant (engine_tools_meant.go): the chat, once it's been looked at; the files read in in
+	// this reply, by their names; and what has been told once.
+	chat            *Session
+	sawIn, toldOnce map[string]bool
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture
@@ -619,6 +627,9 @@ func (n *flexFloat) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
+	if at := secondsOf(s); err != nil && at >= 0 { // a moment, as a player shows it: 1:30
+		f, err = at, nil
+	}
 	if err != nil {
 		return fmt.Errorf("%s isn't a number", string(b))
 	}
@@ -696,7 +707,7 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
-	result, shown, bad := ts.runOne(ctx, name, args)
+	result, shown, bad := ts.runMeant(ctx, name, args)
 	for _, p := range ts.reached { // what it did past the chat's folder
 		ts.did(p.name, p.said, bad)
 	}
@@ -716,6 +727,7 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	return result, shown, bad
 }
 
+// runOne runs a call as it's asked for (runMeant, ollama_meant.go: as a model in Ollama means it).
 func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.lastSaved = ts.jobs.takeSaved(ts)
 	ts.calls++
@@ -1251,6 +1263,9 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		} else {
 			facts[i] = factsByName(files[i].Path)
 		}
+		if pl.outside && facts[i].Kind == "picture" { // what a web page can't show of it, over and over, in a folder of photos
+			facts[i].Warn = ""
+		}
 	}
 	where := shownPath(rel, true)
 	if rel == "" {
@@ -1404,7 +1419,8 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
-	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "read " + thisFile})
+	at, code := sourceOf(a.Path)
+	pl, err := ts.reach(ctx, at, wants{kind: "read", does: "read " + thisFile})
 	full, rel := pl.full, pl.name
 	if err != nil {
 		return err.Error(), "Couldn't read " + shownPath(rel, false) + whyShown(err), true
@@ -1416,6 +1432,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if st.IsDir() {
 		return fmt.Sprintf("%s is a folder: list it with list_files.", shownPath(rel, true)), "Couldn't read " + shownPath(rel, true) + ": it's a folder", true
 	}
+	ts.sawSome(pl)
 	x := quickFacts(full, rel, st.Size())
 	start, want := int(a.StartLine), int(a.MaxLines)
 	if start < 1 {
@@ -1431,7 +1448,13 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	var src io.Reader
 	var doc *docText // a document's words, or what's in a zip (office_read.go)
 	head := readHead(full, 8<<10)
+	var page *docText // what a saved web page says (page_words.go)
+	if !code {
+		page = ts.pageWords(pl, st.Size())
+	}
 	switch {
+	case page != nil:
+		doc, src, format = page, strings.NewReader(strings.Join(page.lines, "\n")), page.what
 	case x.Format == "PDF": // its words, page by page (pdf_read.go)
 		return ts.readPDF(ctx, full, rel, start, want)
 	case isDocument(head) && x.Kind != "3d":
@@ -1517,9 +1540,12 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		if stoppedAt > 0 {
 			why = " (stopped there to keep it short)"
 		}
-		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.]", countOf(n-last, "line", "lines"), why, last+1)
+		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.%s]", countOf(n-last, "line", "lines"), why, last+1, ts.onlyWords(pl, st.Size()))
 	} else if doc != nil && doc.cut {
 		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
+	}
+	if page != nil {
+		out += fmt.Sprintf("[Chimera: this is what the page says. Its code is `%s%s`, for read_file too.]", viewSource, rel)
 	}
 	out += ts.countWithScript(pl, rel, format)
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
@@ -1824,7 +1850,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			msg += " But it's in names: " + namesToo(names, moreNames) + "."
 		}
 		if big > 0 {
-			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
+			msg += " " + tooBigToSearch(big)
 		}
 		msg += pdfsNotSearched(pdfs, "") + docs.words() + awayNotSearched(away)
 		if stopped != "" {
@@ -1861,7 +1887,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		out += "\n[Chimera: the search " + stopped + ". Search a folder or a file inside, or for more words, to narrow it.]"
 	}
 	if big > 0 {
-		out += fmt.Sprintf("\n[Chimera: %s over %s weren't searched.]", countOf(big, "file", "files"), humanBytes(textMax))
+		out += "\n[Chimera: " + tooBigToSearch(big) + "]"
 	}
 	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
 		out += n
@@ -1873,6 +1899,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		out += "\n[Chimera:" + n + "]"
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
+}
+
+func tooBigToSearch(n int) string {
+	return fmt.Sprintf("%s over %s %s searched.", countOf(n, "file", "files"), humanBytes(textMax), map[bool]string{true: "wasn't", false: "weren't"}[n == 1])
 }
 
 // around is a long line cut to about n characters around where its match is.

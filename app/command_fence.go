@@ -126,9 +126,11 @@ func standIns() (out []string) {
 	return out
 }
 
-// macProfile is the fence in sandbox-exec's words. Later rules win, with one trap: when a profile's last rules on
-// a thing say what its first one said ("no network"), sandbox-exec leaves them out, and what came between holds.
-// That's why the network isn't closed with (deny network*) first (TestAFencedCommandReachesOnlyItsOwnServers).
+// macProfile is the fence in sandbox-exec's words. Later rules win, with two traps. When a profile's last rules on
+// a thing say what its first one said ("no network"), sandbox-exec leaves them out, and what came between holds:
+// that's why the network isn't closed with (deny network*) first (TestAFencedCommandReachesOnlyItsOwnServers). And a
+// rule on one kind (file-read-data) wins over every rule on all of them (file-read*), whichever comes later: so
+// files are closed and opened with file-read* alone, but for what may be seen of a closed one (file-read-metadata).
 func (f cmdFence) macProfile() string {
 	var b strings.Builder
 	rule := func(verb, kind string, paths []string, more string) {
@@ -186,13 +188,15 @@ func (f cmdFence) macProfile() string {
 	b.WriteString("\n(deny file-write*)")
 	rule("allow file-write*", "subpath", mine, ` (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/fd/") (literal "/dev/dtracehelper")`+shared)
 	if theirs := append(thereAlready("/private/tmp", ""), thereAlready(macTemp(), "tmp.")...); len(theirs) > 0 { // other programs' things in there
-		rule("deny file-read-data file-read-xattr file-write*", "subpath", theirs, "")
+		rule("deny file-read* file-write*", "subpath", theirs, "")
 		rule("allow file-read*", "subpath", reads, "")
 		rule("allow file-write*", "subpath", mine, "")
 	}
 	rule("deny file-read*", "subpath", shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), "") // a private place in a folder it reads
 	rule("deny file-read* file-write* process-exec*", "literal", f.noRun, "")
-	rule("deny file-write*", "subpath", uniquePaths(append(slices.Clone(f.keep), shutInside(f.shut, []string{f.folder})...)), "")
+	closed := append(slices.Clone(f.keep), shutInside(f.shut, []string{f.folder})...)
+	rule("deny file-write*", "subpath", uniquePaths(closed), "")
+	rule("deny file-write-unlink", "literal", stayPut([]string{f.folder, f.cache}, append(closed, f.noRun...)), "")
 
 	// What programs can have others do for them.
 	services := slices.Clone(macServices)
@@ -222,6 +226,23 @@ func uniquePaths(paths []string) (out []string) {
 		for _, q := range []string{filepath.Clean(p), resolved(p)} {
 			if q != filepath.Dir(q) && !slices.Contains(out, q) {
 				out = append(out, q)
+			}
+		}
+	}
+	return out
+}
+
+// stayPut are the folders that a command can't move or take away: those it was given, and those in them on the way to
+// a place it may not change or run. All of these are known by their paths. With .git moved aside, the hooks in it would
+// lie open under another name; and with a link left where the chat's folder was, everything done there next, by
+// Chimera, by git or by the person, would happen wherever that link leads.
+func stayPut(given, places []string) []string {
+	given = uniquePaths(given)
+	out := slices.Clone(given)
+	for _, p := range uniquePaths(places) {
+		for _, g := range given {
+			for up := filepath.Dir(p); inDir(g, up) && !slices.Contains(out, up); up = filepath.Dir(up) {
+				out = append(out, up)
 			}
 		}
 	}
@@ -289,9 +310,19 @@ func (f cmdFence) bwrapArgs(bwrap string) []string {
 	for _, l := range links {
 		args = append(args, "--symlink", l[0], l[1])
 	}
-	for _, w := range uniquePaths([]string{f.folder, f.tmp, f.cache}) {
+	given := uniquePaths([]string{f.folder, f.tmp, f.cache})
+	for _, w := range given {
 		if there(w) {
 			args = append(args, "--bind", w, w)
+		}
+	}
+	// Closed places in a folder it was given: an empty folder, or an empty file, stands in for each.
+	closed := slices.Concat(shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), f.noRun)
+	still := stayPut([]string{f.folder, f.cache}, append(slices.Clone(f.keep), closed...))
+	slices.SortStableFunc(still, func(a, b string) int { return len(a) - len(b) })
+	for _, d := range still { // laid over itself, a folder can't be moved or taken away
+		if there(d) && !slices.Contains(given, d) {
+			args = append(args, "--bind", d, d)
 		}
 	}
 	for _, k := range f.keep {
@@ -299,8 +330,7 @@ func (f cmdFence) bwrapArgs(bwrap string) []string {
 			args = append(args, "--ro-bind", k, k)
 		}
 	}
-	// Closed places in a folder it was given: an empty folder, or an empty file, stands in for each.
-	for _, s := range slices.Concat(shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), f.noRun) {
+	for _, s := range closed {
 		switch st, err := os.Stat(s); {
 		case err != nil:
 		case st.IsDir():

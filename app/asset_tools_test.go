@@ -8,13 +8,17 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -105,6 +110,7 @@ type fakeHost struct {
 	ranges atomic.Int32      // requests that asked for part of a file
 	gets   atomic.Int32
 	slow   chan struct{} // when set, a file stops after its first half until this closes
+	slowAt string        // only one whose address has this in it
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -113,6 +119,9 @@ func newFakeHost(t *testing.T) *fakeHost {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		h.mu.Lock()
 		slow := h.slow
+		if !strings.Contains(p, h.slowAt) {
+			slow = nil
+		}
 		var b []byte
 		var ok bool
 		if key, cdn := strings.CutPrefix(p, "cdn/"); cdn {
@@ -418,7 +427,7 @@ func newInstallRig(t *testing.T) *installRig {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, k := range []string{"HF_HUB_CACHE", "HUNYUAN3D_MAC_DIR", "U2NET_HOME", "MFLUX_BIN", "CHIMERA_PLUGINS"} {
+	for _, k := range []string{"HF_HUB_CACHE", "HUNYUAN3D_MAC_DIR", "U2NET_HOME", "MFLUX_BIN", "CHIMERA_PLUGINS", "CHIMERA3D_HOME"} {
 		t.Setenv(k, "")
 	}
 	r := &installRig{home: home, log: filepath.Join(t.TempDir(), "uv.log")}
@@ -689,6 +698,28 @@ func TestAnInstallThatStopsOrFails(t *testing.T) {
 	}
 }
 
+// What an install that failed says: words, when there's no internet or no room; else what went wrong.
+func TestAnInstallWithoutInternetOrRoomSaysSo(t *testing.T) {
+	down := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "codeload.github.com", IsNotFound: true}}
+	const noNet = " can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has."
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("Chimera3D: %w", &url.Error{Op: "Get", URL: "https://codeload.github.com/a/b/tar.gz/c", Err: down}), "GitHub" + noNet},
+		{fmt.Errorf("it couldn't be downloaded: %w", down), "What it downloads from" + noNet},
+		{io.ErrUnexpectedEOF, "What it downloads from" + noNet},
+		{errors.New("its Python packages didn't install: uv pip: exit status 2: error: Failed to fetch: `https://pypi.org/simple/numpy/`\n  Caused by: client error (Connect)\n  Caused by: dns error: failed to lookup address information"), "What it downloads from" + noNet},
+		{&os.PathError{Op: "write", Path: "/Users/alex/x.incomplete", Err: syscall.ENOSPC}, "The disk is full. Make some room and try again: it goes on from what it has."},
+		{&url.Error{Op: "Get", URL: "https://github.com/a", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}, ""},
+		{errors.New("github.com said 404 Not Found"), ""},
+	} {
+		if got := fetchWords(c.err); got != c.want {
+			t.Errorf("%v\nis said as %q, want %q", c.err, got, c.want)
+		}
+	}
+}
+
 // TestTheBackgroundRemoverInstallsAlone: rembg's model has a button of its own (the
 // person's ask): it downloads only that, needs no uv and adds no Head.
 func TestTheBackgroundRemoverInstallsAlone(t *testing.T) {
@@ -752,6 +783,8 @@ func TestChimeraFetchesItsOwnUV(t *testing.T) {
 
 // TestAssetToolRoutes: the list, and installs or stops of tools there aren't.
 func TestAssetToolRoutes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // a browser of the person's own
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	h := a.routes()
 	do := func(method, path string, chimera bool) *httptest.ResponseRecorder {
@@ -773,7 +806,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	for _, v := range list {
 		ids = append(ids, v.ID)
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender chimera3d rembg" {
 		t.Fatalf("list: %v", ids)
 	}
 	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
@@ -788,7 +821,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 7 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 8 {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }

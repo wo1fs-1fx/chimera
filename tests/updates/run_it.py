@@ -6,7 +6,8 @@
 It builds a few Chimeras with made-up build times and a key made for this run, starts them as one closed
 network (each on a data folder, home folder and ports of its own) and has them update: one that's writing a
 reply and lending, then all of them with the host last, while the host is killed in the middle of a download
-and another computer is off; then a new build that crashes, one that hangs, and one whose finisher is killed.
+and another computer is off; then a new build that crashes, one that hangs, the power going while one that's no
+good is being tried, and one whose finisher is killed.
 A 1.2.0 is in the network too: --old, or built from the commit it was released with. Needs Go. Safe beside a
 running Chimera. About a minute and a half."""
 import argparse, hashlib, http.client, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
@@ -18,6 +19,7 @@ V120 = "5f8673a"  # the last build without updates over the network
 SECONDS = "5"     # how long a new build gets to answer, and is watched after that (update_swap.go)
 stamp = lambda day: f"2026-12-{day:02d}T10:00:00Z"
 OLD, NEW, CRASH, HANG, LAST = (stamp(d) for d in range(1, 6))
+CUT = "2026-12-04T12:00:00Z"
 SYSTEM = {"darwin": "darwin/arm64", "linux": "linux/amd64", "win32": "windows/amd64"}[sys.platform]
 
 checks = failed = 0
@@ -268,7 +270,7 @@ def main():
     check("a key is made, for its owner alone", code == 0 and os.stat(KEY).st_mode & 0o777 == 0o600, said)
     check("and never over another one", run(TOOL, "--update-key", "make", KEY)[0] == 1)
     public = run(TOOL, "--update-key", "public", KEY)[1]
-    for name, built in (("old", OLD), ("new", NEW), ("last", LAST)):
+    for name, built in (("old", OLD), ("new", NEW), ("cut", CUT), ("last", LAST)):
         PROGRAMS[name] = build(name, built, public)
     VERSION = run(PROGRAMS["new"], "--version")[1].split()[1]
     v120 = ARGS.old
@@ -284,6 +286,7 @@ def main():
     folder, zipped = make_update(PROGRAMS["new"], NEW, "new-update")
     crash, _ = broken("crash", CRASH, public, "exit 3")
     hang, _ = broken("hang", HANG, public, "trap '' TERM; sleep 40")
+    cut, _ = broken("cut-off", CUT, public, f"exec '{PROGRAMS['cut']}' \"$@\" --ui-port 99999")  # (it stops as it starts: there's no such port)
     last, _ = make_update(PROGRAMS["last"], LAST, "last-update")
 
     lap("What isn't taken")
@@ -392,19 +395,33 @@ def main():
 
     lap("New builds that are no good")
     bad = ((crash, CRASH, fx1, "the new build stopped as soon as it was started"), (hang, HANG, fx4, "the new build didn't answer within"))
-    for update, built, on, _ in bad:
+    for update, built, on, says in bad:
         code, said = run(PROGRAMS["new"], "--add-update", update, "--data-dir", host.data)
         check(f"one that {'crashes' if on is fx1 else 'hangs'} is put on the host", code == 0, said)
         wait("it's offered", lambda: host.updates().get("ready", {}).get("built") == built)
         host.post("/api/updates/send", {"devices": [on.id]})
-        wait(f"{on.name} takes it", lambda: on.plan().get("to") == built)
-    for _, _, on, says in bad:
         row = wait(f"{on.name} says that it failed", lambda: (lambda r: r if r.get("state") == "failed" else None)(host.row(on)), 60) or {}
         check(f"{on.name} went back by itself: {row.get('words')}", says in row.get("words", "") and on.built() == NEW and row.get("press") == "again", row)
         check("the build before is in its place again", sha(on.program) == sha(PROGRAMS["new"]))
+    check("the first one's row is about the newer one now", host.row(fx1).get("state") == "old" and host.row(fx1).get("press") == "update", host.row(fx1))
     check("FX1 lends as before", wait("lending", lambda: fx1.get("/api/state")["lending"]["state"] == "connected"))
     time.sleep(4)
     check("and nobody tries again without being asked", fx1.built() == NEW and fx4.built() == NEW and host.row(fx4).get("state") == "failed", host.row(fx4))
+
+    lap("The power goes while one that's no good is being tried")
+    run(PROGRAMS["new"], "--add-update", cut, "--data-dir", host.data)
+    wait("it's offered", lambda: host.updates().get("ready", {}).get("built") == CUT)
+    host.post("/api/updates/send", {"devices": [fx5.id]})
+    if at_step(fx5, CUT, ("start",)):
+        for _ in range(4):  # (all at once, as far as that goes: one may just have started another)
+            for pid, cmd in ours():
+                if fx5.home in cmd:
+                    try: os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError: pass
+    check("it's in its place, and nothing of FX5 runs", sha(fx5.program) != sha(PROGRAMS["new"]) and not [c for _, c in ours() if fx5.home in c], [c for _, c in ours() if fx5.home in c])
+    fx5.start()
+    check("opened again, FX5 goes back by itself", fx5.built() == NEW and sha(fx5.program) == sha(PROGRAMS["new"]), (fx5.built(), fx5.plan()))
+    check("and the host hears why", wait("its row", lambda: host.row(fx5).get("state") == "failed"), host.row(fx5))
 
     lap("The finisher is killed in the middle, three times")
     run(PROGRAMS["new"], "--add-update", last, "--data-dir", host.data)

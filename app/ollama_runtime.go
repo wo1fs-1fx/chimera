@@ -193,7 +193,7 @@ func (b *builtinOllama) ownReady(deep bool) (ollamaRuntime, bool) {
 		}
 	}
 	if deep && strings.HasPrefix(b.system, "darwin") {
-		if err := checkPinned(context.Background(), dir, b.pins.Mac); err != nil {
+		if err := checkPinned(context.Background(), dir, b.pins.Mac, true); err != nil {
 			log.Printf("ollama: Chimera's own isn't whole any more (%v)", err)
 			return rt, false
 		}
@@ -207,8 +207,8 @@ func sizeIsMore(p string) bool {
 }
 
 // checkPinned checks a folder against a list: each file there with its size and hash, and nothing
-// else in it but .ok.
-func checkPinned(ctx context.Context, dir string, files []pinnedFile) error {
+// else in it but .ok. inPlace: its programs are marked as such too, which they are once it's all there.
+func checkPinned(ctx context.Context, dir string, files []pinnedFile, inPlace bool) error {
 	want := map[string]pinnedFile{}
 	for _, f := range files {
 		want[f.Path] = f
@@ -238,6 +238,9 @@ func checkPinned(ctx context.Context, dir string, files []pinnedFile) error {
 				return fmt.Errorf("%s isn't what it should be", name)
 			}
 			return err
+		}
+		if st, err := d.Info(); inPlace && err == nil && f.Mode&0o100 != 0 && st.Mode()&0o100 == 0 { // a backup that was put back may drop it
+			return fmt.Errorf("%s isn't marked as a program any more", name)
 		}
 		seen++
 		return nil
@@ -325,7 +328,7 @@ func (b *builtinOllama) unpackMac(ctx context.Context, pack string) error {
 			}
 			return fmt.Errorf("it couldn't be unpacked: %s", firstOf(lastLines(string(out), 2), err.Error()))
 		}
-		if err := checkPinned(ctx, tmp, b.pins.Mac); err != nil {
+		if err := checkPinned(ctx, tmp, b.pins.Mac, false); err != nil {
 			return fmt.Errorf("what came with Chimera isn't whole: %w", err)
 		}
 		for _, p := range b.pins.Mac {
@@ -645,59 +648,6 @@ func (b *builtinOllama) ollamaVersionOf(exe string) string {
 }
 
 // ---------- the model store ----------
-
-// storeKeeps says whether every whole file in a model store is named by a model this Ollama can read.
-// Ollama tidies its store when it starts: it deletes what no model it knows of uses. A newer Ollama
-// may keep its models in a way an older one can't read, and the older one would then delete them. So
-// where a file isn't accounted for, Chimera's own is started without that tidying (storeEnv).
-func storeKeeps(dir string) bool {
-	blobs, err := os.ReadDir(filepath.Join(dir, "blobs"))
-	if err != nil {
-		return true // no store yet, or none that can be read: nothing here is known to be in danger
-	}
-	used := map[string]bool{}
-	var names func(data []byte, depth int)
-	names = func(data []byte, depth int) {
-		for _, m := range blobNameRe.FindAllSubmatch(data, -1) {
-			blob := "sha256-" + string(m[1])
-			if used[blob] {
-				continue
-			}
-			used[blob] = true
-			if depth > 0 { // a list of manifests names them as files of the store
-				if st, err := os.Stat(filepath.Join(dir, "blobs", blob)); err == nil && st.Size() < 1<<20 {
-					if in, err := os.ReadFile(filepath.Join(dir, "blobs", blob)); err == nil {
-						names(in, depth-1)
-					}
-				}
-			}
-		}
-	}
-	for _, layout := range []string{"manifests", "manifests-v2"} { // all that 0.40.21 reads
-		files, _ := filepath.Glob(filepath.Join(dir, layout, "*", "*", "*", "*"))
-		for _, f := range files {
-			if to, err := filepath.EvalSymlinks(f); err == nil {
-				used[filepath.Base(to)] = true // a newer manifest is a link to a file of the store
-			}
-			if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() && st.Size() < 1<<20 {
-				if data, err := os.ReadFile(f); err == nil {
-					names(data, 2)
-				}
-			}
-		}
-	}
-	for _, e := range blobs {
-		if wholeBlobRe.MatchString(e.Name()) && !used[strings.Replace(e.Name(), ":", "-", 1)] {
-			return false
-		}
-	}
-	return true
-}
-
-var (
-	blobNameRe  = regexp.MustCompile(`sha256[:-]([0-9a-f]{64})`)
-	wholeBlobRe = regexp.MustCompile(`^sha256[-:][0-9a-f]{64}$`)
-)
 
 // ownStore is where a model store is that the person chose, or "" for Ollama's usual place: what
 // $OLLAMA_MODELS says, else the folder set in Ollama's own app.

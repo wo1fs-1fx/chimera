@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -189,5 +191,43 @@ func TestAChatPickedHereRunsOnThisComputer(t *testing.T) {
 	sess, _ = a.sessions.Get(gen.sessionID)
 	if r := sess.Messages[len(sess.Messages)-1]; !strings.Contains(r.Note, "Couldn't reach the network") {
 		t.Fatalf("through the network: %+v", r)
+	}
+}
+
+// Somebody whose only model is one outside Ollama writes a chat without picking it: they're told of it, rather than to
+// download a model.
+func TestAChatWithNothingInOllamaIsToldOfTheEngineHere(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "big.gguf")
+	if err := os.WriteFile(model, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	chat := submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, NeedCtx: 100, NoShift: true}
+	said := func(req submitReq) string {
+		return a.runLocalPrompt(context.Background(), req, "", func(genEvent) {}).Error
+	}
+	const off = "Ollama isn't running on this computer, and you're not in a network yet."
+	if got := said(chat); got != off {
+		t.Errorf("with no engine: %q", got)
+	}
+	engines := fmt.Sprintf(`[{"id":"gone","name":"Gone","command":["/nowhere/run"],"port":8081,"model_paths":["/nowhere/a.gguf"]},
+		{"id":"big","name":"My Big One","command":["/nowhere/run"],"port":8082,"model_paths":[%q]}]`, model)
+	if err := os.WriteFile(filepath.Join(dir, "engines.json"), []byte(engines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := said(chat); got != off+" Pick My Big One under the message box: it doesn't need Ollama." {
+		t.Errorf("with an engine: %q", got)
+	}
+	a.ollama.mu.Lock()
+	a.ollama.state.Status = "running"
+	a.ollama.mu.Unlock()
+	if got := said(chat); got != "This computer has no chat model that fits. Pick My Big One under the message box: it doesn't need Ollama." {
+		t.Errorf("with an Ollama that has no model: %q", got)
+	}
+	task := chat
+	task.NoShift = false // a long task's step: engines don't write those
+	if got := said(task); got != "This computer has no chat model that fits. Download one in Models." {
+		t.Errorf("a long task's: %q", got)
 	}
 }

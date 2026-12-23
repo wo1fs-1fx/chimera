@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -154,6 +155,8 @@ type SessionFile struct {
 	Path string `json:"path,omitempty"`
 	Was  string `json:"was,omitempty"`
 	By   string `json:"by,omitempty"` // the app of the person's that made it (apps_run.go)
+	// Tool: a model wrote or made it with its tools, and it's a copy of the file itself (engine_tools_made.go).
+	Tool bool `json:"tool,omitempty"`
 }
 
 type Session struct {
@@ -279,6 +282,22 @@ func (s *SessionStore) Save(sess *Session) error {
 	}
 	s.wroteLocked(sess.ID+".json", false)
 	return nil
+}
+
+// refusedWords is why something asked of a chat wasn't done. When the chat couldn't be written (a full disk) that's Go's
+// own error, which names a call and a path: said in words here.
+func refusedWords(err error) string {
+	if notWritten(err) {
+		return "This chat couldn't be saved: " + osWords(err) + "."
+	}
+	return err.Error()
+}
+
+// notWritten is whether a chat's change was turned away by the disk, not by Chimera.
+func notWritten(err error) bool {
+	var pe *fs.PathError
+	var le *os.LinkError
+	return errors.As(err, &pe) || errors.As(err, &le)
 }
 
 // marshalChat is a chat's file: indented, with <, > and & written as they are. A tool

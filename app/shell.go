@@ -30,12 +30,13 @@ import (
 type shellSays struct {
 	// Type: "ready" (the interface answers on Port), "other" (another copy runs on this data folder:
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
-	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
+	// answers it, and it's asked again until it's free), "waiting" (for a copy that's still ending, or doesn't
+	// answer: hangs.go), "show" (come forward), "pick" (a folder, with
 	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
 	// "asking" (Count chats wait for the person's answer, Text is the first question), "updating" (may an
 	// update close the window? update_window.go), "desk" (something of this Mac's for the computer tool: Why
 	// says what, and "did" with ID answers it: desk.go), "quitting" (Why), or "stuck" (Text says why it can't
-	// start).
+	// start, PID which copy doesn't answer and may be ended: hangs.go).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
@@ -49,6 +50,7 @@ type shellSays struct {
 	Work    []string `json:"work,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
+	File    bool     `json:"file,omitempty"` // "pick": a file, not a folder
 	ID      int      `json:"id,omitempty"`
 	Count   int      `json:"count,omitempty"`
 }
@@ -205,6 +207,11 @@ func (s *shellLine) askReplace(c runningCopy, work []string) string {
 // pickFolder has the window program show the system's own folder dialog: "" when it's cancelled, ok
 // false when there's no window program to show it.
 func (s *shellLine) pickFolder(ctx context.Context, what string) (path string, ok bool) {
+	return s.pick(ctx, what, false)
+}
+
+// pick is pickFolder, or the same dialog for a file.
+func (s *shellLine) pick(ctx context.Context, what string, file bool) (path string, ok bool) {
 	if s.kindNow() != "mac" {
 		return "", false
 	}
@@ -217,7 +224,7 @@ func (s *shellLine) pickFolder(ctx context.Context, what string) (path string, o
 	id := s.pickNext
 	s.picks[id] = ch
 	s.mu.Unlock()
-	if s.say(shellSays{Type: "pick", ID: id, Text: what}) {
+	if s.say(shellSays{Type: "pick", ID: id, Text: what, File: file}) {
 		select {
 		case path = <-ch:
 			return path, true

@@ -17,11 +17,15 @@ import (
 )
 
 const (
-	pdfPrintTime = 2 * time.Minute
-	noChromePDF  = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
+	pdfPrintTime  = 2 * time.Minute
+	pageAwakeWait = 15 * time.Second // for a page's scripts to let anybody else have a turn
+	noChromePDF   = "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"
 )
 
+var pagePicsMax = 100 << 20 // bytes of the pictures a page is printed with; tests set less
+
 var (
+	pagePartRe  = regexp.MustCompile(`(?is)^\s*<(?:h[1-6]|p|div|table|ul|ol|section|article|main|body)\b[^<>]*>.*</`)
 	wholePageRe = regexp.MustCompile(`(?is)^\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)\b`)
 	pdfPageRe   = regexp.MustCompile(`/Type\s*/Page\b`)
 )
@@ -59,31 +63,17 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 		return err
 	}
 	if chromePath() == "" {
-		return nil, errors.New(noChromePDF + ". Write it as .docx or .html instead")
+		return nil, errors.New(noChromePDF + getChrome() + ". Write it as .docx or .html instead")
 	}
 	r, why := startPageRig(ctx, true)
 	if why != "" {
 		return nil, stopped(errors.New(why + ". Write it as .docx or .html instead"))
 	}
 	defer r.stop()
-	tok, at := "", ""
-	if file != "" {
-		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
-	} else {
-		tok = r.pa.previews.add(html, folder)
-	}
-	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
-	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true}
-	r.cur.Store(log)
+	log, err := r.show(ctx, html, file, folder)
 	defer r.cur.Store(nil)
-	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
-		return nil, stopped(errors.New("Chrome couldn't open the page"))
-	}
-	select {
-	case <-log.loaded:
-	case <-time.After(pageLoadWait):
-	case <-ctx.Done():
-		return nil, stopped(errors.New("the page never finished loading"))
+	if err != nil {
+		return nil, stopped(err)
 	}
 	// Pictures that wait to be scrolled to are asked for now, and everything there is given a moment to show.
 	_, _ = r.cc.call(ctx, "Runtime.evaluate", map[string]any{"awaitPromise": true, "timeout": 10_000, "expression": `(async()=>{
@@ -154,6 +144,39 @@ await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 	return &madeDoc{data: data, is: is}, nil
 }
 
+// show opens a page in the hidden Chrome, or a page file in a folder (its path there), and waits until it has loaded.
+func (r *pageRig) show(ctx context.Context, html, file, folder string) (*pageLog, error) {
+	tok, at := "", ""
+	if file != "" {
+		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
+	} else {
+		tok = r.pa.previews.add(html, folder)
+	}
+	// It stays where it is, an alert is answered, and it opens nothing (keep).
+	r.play.Store(true)
+	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.print = () => {}; window.open = () => null;"})
+	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
+	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
+	r.cur.Store(log)
+	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
+		return log, errors.New("Chrome couldn't open the page")
+	}
+	select {
+	case <-log.loaded:
+	case <-time.After(pageLoadWait):
+	case <-ctx.Done():
+		return log, errors.New("the page never finished loading")
+	}
+	soon, cancel := context.WithTimeout(ctx, pageAwakeWait)
+	defer cancel()
+	if _, err := r.cc.call(soon, "Runtime.evaluate", map[string]any{"expression": "1", "returnByValue": true}); err != nil {
+		return log, errors.New("its scripts never come to an end, so there's nothing to see yet")
+	}
+	return log, nil
+}
+
 // holdsWords says what's in a document made here: " with 3 headings, a table and 2 pictures".
 func holdsWords(n map[string]int) string {
 	var out []string
@@ -178,6 +201,7 @@ type pageMaker struct {
 	lists []string // the open lists, "ul" or "ol", outermost first
 	quote int
 	n     map[string]int
+	size  int // bytes of the pictures in it
 }
 
 // markdownPage is a document as a web page, whole in one file. n: how many of what is in it.
@@ -321,7 +345,11 @@ func (p *pageMaker) table(b mdPiece) {
 			p.b.WriteString("<thead>")
 		}
 		p.b.WriteString("<tr>")
-		for c := range b.rows[0] {
+		full := len(b.rows[0])
+		if full > mdPad { // a very wide table's short rows stay short
+			full = len(r)
+		}
+		for c := range full {
 			p.b.WriteString("<" + tag + align(c) + ">")
 			if c < len(r) {
 				p.b.WriteString(p.runs(r[c]))
@@ -345,7 +373,14 @@ func (p *pageMaker) runs(runs []mdRun) string {
 			continue
 		}
 		if r.pic != "" {
-			if pic := p.picture(r.pic); pic != nil {
+			pic := p.picture(r.pic)
+			if pic != nil {
+				if p.size += len(pic.data); p.size > pagePicsMax {
+					p.note("Its pictures are more than one PDF made here can hold, so the last ones aren't in it")
+					pic = nil
+				}
+			}
+			if pic != nil {
 				p.n["picture"]++
 				kind := map[string]string{"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}[pic.ext]
 				fmt.Fprintf(&b, `<img src="data:%s;base64,%s" alt="%s" width="%d" height="%d">`, kind, base64.StdEncoding.EncodeToString(pic.data), xmlText(r.text), pic.w, pic.h)

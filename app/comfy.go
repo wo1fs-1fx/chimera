@@ -225,6 +225,14 @@ func (u *comfyUse) explain(res *pluginRunResult) {
 	}
 }
 
+// watchMemory watches it for as long as a Head's run uses it.
+func (u *comfyUse) watchMemory() *hog {
+	if u == nil {
+		return nil
+	}
+	return watchMemory(u.r.cmd)
+}
+
 // use has it up for a run, starting it if need be. say is told what's going on.
 func (c *ComfyUI) use(ctx context.Context, say func(string)) (*comfyUse, error) {
 	c.mu.Lock()
@@ -414,6 +422,7 @@ func comfyEnv(work string, open bool) []string {
 	env := []string{"HOME=" + filepath.Join(work, "home"), "LANG=en_US.UTF-8", "TMPDIR=" + temp, "TEMP=" + temp, "TMP=" + temp,
 		"PYTHONNOUSERSITE=1", "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HUB_DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1",
 		"PYTORCH_ENABLE_MPS_FALLBACK=1"} // the few operations Apple's GPU lacks run on the processor
+	env = append(env, torchLimits...)
 	if !open {
 		env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	}

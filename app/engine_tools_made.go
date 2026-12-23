@@ -13,7 +13,7 @@ import (
 
 const (
 	madeShown = 12       // files shown on one reply
-	madeBytes = 64 << 20 // a bigger one is only told of
+	madeBytes = 25 << 20 // a bigger one is only told of
 )
 
 // forThem notes a file a call made for the person.
@@ -42,7 +42,7 @@ func (ts *toolSet) showMade() {
 			continue
 		}
 		f, err := p.app.sessions.SaveFile(p.chat, filepath.Base(full), madeMIME(full), data)
-		if err == nil {
+		if f.Tool = true; err == nil {
 			p.gen.emit(genEvent{Type: "file", File: &f})
 		}
 	}

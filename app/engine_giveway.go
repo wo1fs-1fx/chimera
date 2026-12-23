@@ -140,7 +140,7 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	}
 	for _, o := range others {
 		switch {
-		case room && !(isInferSSD(spec) && isInferSSD(o)):
+		case room && !shareLock(spec, o):
 		case atWork[o.ID]:
 			busy = append(busy, o.ID)
 		default:
@@ -150,6 +150,12 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	sort.Strings(idle)
 	sort.Strings(busy)
 	return idle, busy
+}
+
+// shareLock says whether two engines can't be up at once however much memory there is: InferSSD runs one
+// model at a time from one folder of its own. Each big model of Chimera's own has a folder to itself.
+func shareLock(a, b EngineSpec) bool {
+	return isInferSSD(a) && isInferSSD(b) && a.SSD == nil && b.SSD == nil
 }
 
 // isInferSSD says whether an engine is run by InferSSD, by its command's name (its launchers here are

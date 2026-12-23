@@ -299,9 +299,11 @@ type cableApps struct {
 
 func newCableApps(t *testing.T, binds bool, programs func(dir string, who string)) *cableApps {
 	t.Helper()
-	was := pairPortFirst // away from the ports of engines that really run here
-	pairPortFirst = freePort(t)
-	t.Cleanup(func() { pairPortFirst = was })
+	// Away from the ports of engines that really run here, and from those the system hands out: another test's server that
+	// was given one of these answered for a stand-in that had ended.
+	was, wasLayers, ports := pairPortFirst, pairLayersPort, freePorts(t, 8)
+	pairPortFirst, pairLayersPort = ports, ports+5
+	t.Cleanup(func() { pairPortFirst, pairLayersPort = was, wasLayers })
 	t.Setenv("HOME", t.TempDir()) // no real Ollama store or llama.cpp build is read
 	t.Setenv("OLLAMA_MODELS", t.TempDir())
 	hub := helperTestHub(t)
@@ -325,7 +327,10 @@ func newCableApps(t *testing.T, binds bool, programs func(dir string, who string
 			fakeLlamaPrograms(t, filepath.Join(dir, "llama.cpp"), logPath, binds)
 		}
 		app.cable.addrsF = func() []cableAddr { return []cableAddr{{IP: "127.0.0.1", Iface: "bridge0"}} }
-		app.cable.port = freePort(t)
+		app.cable.port = ports + 6
+		if id == "b" {
+			app.cable.port++
+		}
 		t.Cleanup(app.cable.Stop)
 		t.Cleanup(app.engines.StopAll)
 		return app, logPath
