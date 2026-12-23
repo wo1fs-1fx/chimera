@@ -635,6 +635,46 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	clean("the last", s)
 }
 
+// Its own page says which chat an update waits for; the network only hears that there is one.
+func TestTheNetworkIsntToldWhichChatItIs(t *testing.T) {
+	r := newWaitRig(t)
+	defer r.a.underWay("a reply is being written in “A surprise for Alex”")()
+	defer r.a.underWay("documents are being indexed: Taxes 2026")()
+	r.press(t)
+	r.waits(t, "Taxes 2026")
+	if row := r.u.view(nil).Mine; row == nil || !strings.Contains(row.Tip, "in “A surprise for Alex”") {
+		t.Errorf("its own page: %+v", row)
+	}
+	b, _ := json.Marshal(r.u.beat())
+	if got := string(b); strings.Contains(got, "Alex") || strings.Contains(got, "Taxes") || !strings.Contains(got, `"waiting":["a reply is being written","documents are being indexed"]`) {
+		t.Errorf("the network hears %s", got)
+	}
+}
+
+// While an update holds lending back, a long task of its owner's doesn't switch it on again by itself.
+func TestALongTaskDoesntSwitchLendingOnUnderAnUpdate(t *testing.T) {
+	r := newWaitRig(t)
+	r.a.ollama.SetURL(slowOllama(t).URL)
+	r.a.sys = SysInfo{OS: "linux", RAMGB: 64}
+	r.join(t, r.a, "FX2")
+	r.a.ollama.check()
+	n, cfg := r.a.node, r.a.config()
+	cfg.AutoHelp = true
+	hold := func(on bool) { r.u.mu.Lock(); r.u.lending.on = on; r.u.mu.Unlock() }
+	hold(true)
+	n.autoHelp(cfg, true)
+	time.Sleep(100 * time.Millisecond)
+	n.mu.Lock()
+	lending, helped := n.lending || n.connecting, n.autoHelped
+	n.mu.Unlock()
+	if lending || helped {
+		t.Error("it lends again though it's about to restart")
+	}
+	hold(false)
+	n.autoHelp(cfg, true)
+	eventually(t, "it helps again after that", func() bool { on, _ := n.Lending(); return on })
+}
+
 // What other computers show of this one doesn't name its person: the home folder is ~ there.
 func TestOtherComputersDontSeeWhoseHomeItIs(t *testing.T) {
 	home := realDir(t.TempDir())

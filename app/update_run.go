@@ -201,6 +201,7 @@ func (u *Updater) beat() updateBeat {
 	case cfg.UpdatesOff:
 		b.UpdateNo = updatesOffThere
 	}
+	b.UpdateOver = u.note.Over
 	if u.st.State != "" {
 		st := u.st
 		st.Waiting = nil
@@ -602,7 +603,10 @@ func (u *Updater) over(job updateJob, st UpdateStatus) {
 	st.Order, st.Built, st.Error = job.order, job.built, tildeWords(st.Error)
 	u.mu.Lock()
 	u.job, u.stop, u.st = nil, nil, st
-	u.note.Over, u.note.Status = job.order, &st
+	u.note.Status = &st
+	if !strings.HasPrefix(job.order, pressedHere) {
+		u.note.Over = job.order
+	}
 	delete(u.note.Tries, job.order)
 	u.keepNoteLocked()
 	u.mu.Unlock()

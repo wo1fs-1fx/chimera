@@ -111,12 +111,31 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	m = updateOf(stampC)
 	_, _ = h.OrderUpdate(m, nil)
 	o = d.orderLocked()
-	h.heardUpdateLocked(d, says(stampB, &UpdateStatus{Order: o.ID, Built: stampC, State: updFailed, Error: "no room"}))
+	failed := says(stampB, &UpdateStatus{Order: o.ID, Built: stampC, State: updFailed, Error: "no room"})
+	h.heardUpdateLocked(d, failed)
 	state(updFailed)
+	if d.orderLocked() != nil || h.updatesGoing() != 0 {
+		t.Error("the computer is through with its order, and still gets it")
+	}
 	if n, _ := h.OrderUpdate(m, []string{"dev1"}); n != 1 || d.orderLocked().ID == o.ID {
 		t.Error("a failed one can't be tried again")
 	}
 	state(updAsked) // not the failure of the order before
+	h.heardUpdateLocked(d, failed)
+	state(updAsked)
+
+	// One it's through with, and says no more of: its person pressed something else there, say. The host heard
+	// nothing of how that went, and doesn't wait for it, or show it as begun.
+	over := says(stampB, nil)
+	over.UpdateOver = d.orderLocked().ID
+	h.heardUpdateLocked(d, over)
+	state("")
+	if d.orderLocked() != nil || h.updatesGoing() != 0 {
+		t.Error("the host waits for a computer that's through with its order")
+	}
+	_, _ = h.OrderUpdate(m, nil)
+	h.heardUpdateLocked(d, over)
+	state(updAsked)
 
 	// Taken back: what the computer still says of it isn't shown any more.
 	h.heardUpdateLocked(d, says(stampB, &UpdateStatus{Order: d.orderLocked().ID, Built: stampC, State: updWaiting}))
@@ -278,7 +297,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		{"failed, and since then put on by hand", failed("no room."), "1.3.1", stampB, "", true, true, host, "", "", ""},
 		{"declined", &UpdateStatus{Built: stampB, State: updDeclined}, "1.3.0", stampA, updatesOffThere, true, true, host, "Takes no updates from the network", "", ""},
 		{"off there, on its own page", nil, "1.3.0", stampA, updatesOffThere, true, true, mine, "Chimera 1.3.0", "", "update"},
-		{"off there", nil, "1.3.0", stampA, updatesOffThere, true, true, host, "Can't update itself: updates from the network are switched off there", "", ""},
+		{"off there", nil, "1.3.0", stampA, updatesOffThere, true, true, host, "Takes no updates from the network", "switched off there, in its Settings.", ""},
 	} {
 		row, ok := updateRowOf(c.st, c.version, c.built, c.no, c.can, c.online, c.page == mine, c.page == host, &ready)
 		if ok != (c.words != "") || row.Words != c.words && ok || !strings.Contains(row.Tip, c.tip) || row.Press != c.presses && ok {
