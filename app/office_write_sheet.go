@@ -296,7 +296,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 				name = m[1]
 			} else if m := sheetNamedRe.FindStringSubmatch(t); m != nil && !strings.ContainsAny(m[1], ",;\t|") {
 				name = m[1]
-			} else if m := sheetHeadRe.FindStringSubmatch(t); m != nil && !strings.ContainsAny(m[1], ",;\t|") && !oneColumn(lines, i) {
+			} else if m := sheetHeadRe.FindStringSubmatch(t); m != nil && (!strings.ContainsAny(m[1], ",;\t|") || nameWithComma(m[1], lines[i+1:])) && !oneColumn(lines, i) {
 				name = plainRuns((&mdParser{}).inline(m[1]))
 			}
 			if name != "" {
@@ -390,6 +390,21 @@ func wide(rows [][]madeCell) bool {
 	return n > 1
 }
 
+// nameWithComma says whether "# Food, drinks" is a sheet's name and not a row, as "# of boxes,Cost" is: there's a space
+// after its commas, and the row under it is written another way and begins with words.
+func nameWithComma(name string, under []string) bool {
+	if strings.ContainsAny(name, ";\t|") || strings.Count(name, ",") != strings.Count(name, ", ") {
+		return false
+	}
+	for _, l := range under {
+		if l = strings.TrimSpace(l); l != "" {
+			first, _, more := strings.Cut(l, ",")
+			return strings.ContainsAny(l, ";\t|") || more && !strings.Contains(l, ", ") && cellOf(first, false).kind == 't' && !strings.HasPrefix(l, "#")
+		}
+	}
+	return false
+}
+
 // oneColumn says whether a line that starts with "# " is the heading of a file with one column, "# of machines":
 // the first line, with nothing but single cells below.
 func oneColumn(lines []string, at int) bool {
@@ -408,16 +423,26 @@ func oneColumn(lines []string, at int) bool {
 	return n > 0
 }
 
+// fileCell reads a cell of somebody's own file: '90s and **x** are what it says there, not marks as a model writes them.
+func fileCell(s string, semis bool) madeCell {
+	if t := strings.TrimSpace(docWord(s)); strings.HasPrefix(t, "'") || strings.HasPrefix(t, "**") {
+		return madeCell{text: t, kind: 't'}
+	}
+	return cellOf(s, semis)
+}
+
 // csvRows reads CSV, with commas, tabs or semicolons, and forgives what a model leaves out: the quotes around a
 // formula with commas in it, or those inside one.
-func csvRows(text string) [][]madeCell {
+func csvRows(text string) [][]madeCell { return csvCells(text, cellOf) }
+
+func csvCells(text string, cell func(string, bool) madeCell) [][]madeCell {
 	comma := csvComma(text)
 	var out [][]madeCell
 	var row []madeCell // the one on the way: each is kept at its own size
 	i := 0
 	for {
 		f, end := fieldAt(text[i:], comma)
-		row = append(row, cellOf(f, comma == ';'))
+		row = append(row, cell(f, comma == ';'))
 		i += end
 		if i < len(text) && text[i] == comma {
 			i++

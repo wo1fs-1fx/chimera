@@ -620,7 +620,7 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		if strings.Count(t, string(csvComma(t)))+strings.Count(t, "\n") > 2*sheetCellsMax {
 			return nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
 		}
-		rows := csvRows(strings.TrimRight(t, "\n"))
+		rows := csvCells(strings.TrimRight(t, "\n"), fileCell)
 		if c.plainCells(rows) && c.ext == ".xlsx" {
 			c.note("Cells that start with = stayed words, as they were in the file")
 		}
@@ -669,7 +669,7 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 				for len(row) < cell.col {
 					row = append(row, madeCell{})
 				}
-				row = append(row, cellOf(cell.text, false))
+				row = append(row, fileCell(cell.text, false))
 			}
 			m.rows = append(m.rows, row)
 		}

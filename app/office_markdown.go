@@ -398,7 +398,8 @@ func isTable(lines []string, i int) bool {
 	return len(tableCells(lines[i])) == len(tableCells(lines[i+1]))
 }
 
-// tableCells is a table's line, cut at its bars: not at one that's written \| or stands in code.
+// tableCells is a table's line, cut at its bars: not at one that's written \| or stands in code. The ` of a name, as in
+// O`Brien, or after a number begins no code.
 func tableCells(l string) []string {
 	l = strings.TrimSpace(l)
 	l = strings.TrimPrefix(l, "|")
@@ -411,8 +412,12 @@ func tableCells(l string) []string {
 			b.WriteByte('|')
 			i++
 			continue
+		case c == '\\' && i+1 < len(l) && l[i+1] == '`' && !code:
+			b.WriteByte(c)
+			i++
 		case c == '`':
-			code = !code && strings.Contains(l[i+1:], "`")
+			r, _ := utf8.DecodeLastRuneInString(l[:i])
+			code = !code && !unicode.IsLetter(r) && !unicode.IsDigit(r) && strings.Contains(l[i+1:], "`")
 		case c == '|' && !code:
 			out = append(out, strings.TrimSpace(b.String()))
 			b.Reset()
@@ -818,7 +823,7 @@ func (p *mdParser) bracket(s string, end int) (words, to string, n int) {
 			}
 		}
 	}
-	if len(p.refs) == 0 || len(words) > mdNear {
+	if len(words) > mdNear {
 		return "", "", 0
 	}
 	if to := p.refs[strings.ToLower(words)]; to != "" {
