@@ -113,7 +113,7 @@ var catalog = []CatalogItem{
 	// Dec 4, 2026: Qwen's news (github.com/QwenLM/Qwen3.8-Flash-Next) and Unsloth's guide ("Released December 4,
 	// 2026 under Apache 2.0"); Apache 2.0 on its Hugging Face card too. The tag says it requires Ollama
 	// 0.40.21. No DiskOnlyGB: Ollama keeps Qwen 4's lookup table in memory (an 8-bit import into Ollama
-	// held all 21.8 GB of it, Dec 11 2026); the engine builds below leave it on the SSD.
+	// held all 21.8 GB of it, Dec 11 2026); InferSSD leaves it on the SSD (bigmodels.json).
 	{Tag: "qwen4:35b-a3b", Label: "Qwen 4 35B-A3B", SizeGB: 37, ParamsB: 35, ActiveB: 3, CtxK: 1024, KVKB: 20, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "reasoning", "vision", "planner"}, RecommendedFor: []string{"general", "coding", "reasoning", "vision", "planner"}, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen's newest, and on Qwen's own tests the best open model under 50B for coding and agents. Only 3B is active, so it's quick. Needs Ollama 0.40.21 or newer."},
 	// Oct 15, 2026: NVIDIA's blog ("Super VL and Bolt 74B-A9B are available now") and its Hugging Face card.
 	// OpenMDW License 1.1: the card. Ollama: "Apple Silicon / Metal is not currently supported".
@@ -142,56 +142,6 @@ var catalog = []CatalogItem{
 	// Oct 20, 2026: Gradium's post open-sourcing Phonon (shown in April as a closed beta). Apache 2.0 for the
 	// English 31M, the default tag: the same post (its 40M models aren't for commercial use).
 	{Tag: "phonon", Label: "Phonon TTS", SizeGB: 0.113, ParamsB: 0.031, CtxK: 8, Caps: []string{"audio"}, Roles: []string{"audio"}, MacOnly: true, Released: "2026-10-20", License: "Apache 2.0", Blurb: "Reads text aloud (English) through Ollama's speech API. Apple Silicon only, Ollama 0.40.9+."},
-}
-
-// EngineBuild is a model's files for an engine (llama.cpp or ds4) rather than
-// Ollama. Chimera runs such a model once engines.json describes it, but it
-// doesn't download or set one up, so the Models page shows these as
-// suggestions, each judged on the memory it uses here.
-type EngineBuild struct {
-	Label       string  `json:"label"`
-	Via         string  `json:"via"`  // the engine it runs in: llama.cpp or ds4
-	Repo        string  `json:"repo"` // its Hugging Face repo
-	Quant       string  `json:"quant"`
-	SizeGB      float64 `json:"size_gb"`      // the download
-	DiskOnlyGB  float64 `json:"disk_only_gb"` // the part that stays on the SSD: the lookup table, read a few rows a token
-	ParamsB     float64 `json:"params_b"`
-	ActiveB     float64 `json:"active_b,omitempty"`
-	KVKB        float64 `json:"-"` // as CatalogItem's
-	Released    string  `json:"released,omitempty"`
-	License     string  `json:"license"`
-	LicenseNote string  `json:"license_note,omitempty"` // what a licence that isn't a plain open one asks
-	Blurb       string  `json:"blurb"`
-
-	// For this computer:
-	MemGB  float64 `json:"mem_gb"`  // what it keeps in memory: the download less what stays on the SSD
-	NeedGB float64 `json:"need_gb"` // memory with an 8K context
-	Fit    string  `json:"fit"`     // comfortable, tight, too_big, unknown
-}
-
-const qwenCommunityNote = "Free to use, change and share. A business that offers models as a service, or sells an AI coding or office assistant, needs a separate licence from Qwen to use it commercially; using it inside your own company doesn't."
-
-// Builds of Qwen 4 and Qwen 3.8 Flash Next for an engine, from another Claude agent's picks for this pool
-// (Dec 2026). Each model keeps a lookup table (its n-gram "engram" embedding) that the engine reads only a few
-// rows of per token, so llama.cpp (memory-mapped, with Unsloth's flags) and ds4 leave it on the SSD: that's
-// DiskOnlyGB, the last part of Unsloth's files. Sizes are the files' on Hugging Face (Dec 15, 2026).
-var engineBuilds = []EngineBuild{
-	// Qwen 4 35B-A3B: Dec 4, 2026 and Apache 2.0, as its Ollama entry. unsloth/Qwen4-35B-A3B-GGUF has two parts
-	// a quant, the second the table (11.52 GB; 21.76 GB in the 8-bit), and Unsloth's guide gives the first,
-	// "Weights with engram on disk", as each one's memory. KVKB: Chimera read 20,480 bytes a token from
-	// Qwen 4's config.
-	{Label: "Qwen 4 35B-A3B (3-bit)", Via: "llama.cpp", Repo: "unsloth/Qwen4-35B-A3B-GGUF", Quant: "UD-Q3_K_XL", SizeGB: 30.88, DiskOnlyGB: 11.52, ParamsB: 35, ActiveB: 3, KVKB: 20, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen 4 at 3 bits, the smallest of these."},
-	{Label: "Qwen 4 35B-A3B (4-bit)", Via: "llama.cpp", Repo: "unsloth/Qwen4-35B-A3B-GGUF", Quant: "UD-IQ4_XS", SizeGB: 32.04, DiskOnlyGB: 11.52, ParamsB: 35, ActiveB: 3, KVKB: 20, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen 4 at 4 bits, for a 32 to 36 GB Mac."},
-	{Label: "Qwen 4 35B-A3B (4-bit XL)", Via: "llama.cpp", Repo: "unsloth/Qwen4-35B-A3B-GGUF", Quant: "UD-Q4_K_XL", SizeGB: 36.24, DiskOnlyGB: 11.52, ParamsB: 35, ActiveB: 3, KVKB: 20, Released: "2026-12-04", License: "Apache 2.0", Blurb: "A larger 4-bit Qwen 4, for a 48 GB Mac, or a 16 GB graphics card with 32 GB of RAM, where llama.cpp keeps some of its experts in RAM (--n-cpu-moe)."},
-	{Label: "Qwen 4 35B-A3B (8-bit)", Via: "llama.cpp", Repo: "unsloth/Qwen4-35B-A3B-GGUF", Quant: "UD-Q8_K_XL", SizeGB: 62.29, DiskOnlyGB: 21.76, ParamsB: 35, ActiveB: 3, KVKB: 20, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen 4 at 8 bits, for 64 GB or more."},
-	// Qwen 3.8 Flash Next 125B-A6B: Aug 26, 2026, Qwen's news ("We release Qwen3.8-Flash-Next",
-	// github.com/QwenLM/Qwen3.8-Flash-Next). Qwen Community License 1.0: its Hugging Face card and LICENSE.
-	// unsloth/Qwen3.8-Flash-Next-GGUF has four parts a quant, the fourth the 28.80 GB table.
-	{Label: "Qwen 3.8 Flash Next 125B-A6B", Via: "llama.cpp", Repo: "unsloth/Qwen3.8-Flash-Next-GGUF", Quant: "UD-IQ4_XS", SizeGB: 93.67, DiskOnlyGB: 28.80, ParamsB: 125, ActiveB: 6, Released: "2026-08-26", License: "Qwen Community License 1.0", LicenseNote: qwenCommunityNote, Blurb: "Qwen's 125B with 6B active, the biggest that fits a 96 GB Mac."},
-	{Label: "Qwen 3.8 Flash Next 125B-A6B (3-bit)", Via: "llama.cpp", Repo: "unsloth/Qwen3.8-Flash-Next-GGUF", Quant: "UD-Q3_K_XL", SizeGB: 89.46, DiskOnlyGB: 28.80, ParamsB: 125, ActiveB: 6, Released: "2026-08-26", License: "Qwen Community License 1.0", LicenseNote: qwenCommunityNote, Blurb: "Flash Next at 3 bits, leaving a 96 GB Mac a little room for other work."},
-	// ds4's own (antirez/qwen3.8-flash-next-gguf, one 177.28 GB file): ds4's docs/MODELS.md give 69.74 GiB
-	// (74.88 GB) for its resident weights, before runtime buffers; the rest is its table at 16 bits.
-	{Label: "Qwen 3.8 Flash Next 125B-A6B (ds4)", Via: "ds4", Repo: "antirez/qwen3.8-flash-next-gguf", Quant: "Q4", SizeGB: 177.28, DiskOnlyGB: 102.40, ParamsB: 125, ActiveB: 6, Released: "2026-08-26", License: "Qwen Community License 1.0", LicenseNote: qwenCommunityNote, Blurb: "ds4's own build, the fastest on a Mac in others' tests, which raised the Mac's GPU memory limit (a system setting) to hold it."},
 }
 
 var roleOrder = []string{"planner", "general", "coding", "reasoning", "vision", "audio", "fast", "embeddings", "images"}
@@ -351,22 +301,6 @@ func releasedOn(s string) string {
 		return s
 	}
 	return ""
-}
-
-// engineBuildsFor rates the engine builds for a computer with usable GB for
-// models, on the memory each keeps: its download less the table left on the SSD.
-func engineBuildsFor(usable float64) []EngineBuild {
-	out := make([]EngineBuild, len(engineBuilds))
-	for i, b := range engineBuilds {
-		if b.Released == releaseUnknown {
-			b.Released = ""
-		}
-		mem := b.SizeGB - b.DiskOnlyGB
-		need, fit := memFit(mem, b.KVKB, b.ParamsB, usable)
-		b.MemGB, b.NeedGB, b.Fit = round1(mem), round1(need), fit
-		out[i] = b
-	}
-	return out
 }
 
 // kvGuessBytes is a rough KV cache size per token of context for a model

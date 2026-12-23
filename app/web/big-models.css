@@ -1,0 +1,34 @@
+/* big-models.css: models run from the SSD (big-models.js). Its cards are the catalog's own (.cat) and its rows On this
+   computer's (.own), with a line on a download and its bar. */
+.big-why { color: var(--pewter); font-size: 13px; margin: 0 0 10px; }
+.cat.big .cact { display: grid; justify-items: end; gap: 6px; }
+.cat.big .cact .fine { margin: 0; }
+.cat .cname .cmeta.big-line { color: var(--pewter); font-size: 12.5px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.own .big-line, .own .big-said { color: var(--pewter); font-size: 12.5px; line-height: 1.5; margin-top: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.big-line .err { color: var(--brick); }
+/* One from a page on Hugging Face, under the form: its name may be long, and there's a choice of builds */
+#big-look { margin-top: 12px; }
+#big-look .cname b { white-space: normal; overflow-wrap: anywhere; }
+.big-builds { width: fit-content; max-width: 100%; margin-top: 8px; }
+.big-builds select { min-width: 0; max-width: 100%; }
+.own.big .pull-bar { display: block; margin-top: 6px; max-width: 420px; }
+.own.big .own-main .sub { overflow-wrap: anywhere; }
+#big-form { margin-top: 18px; }
+#big-form .fine.err { color: var(--brick); }
+html.remote #big-pick { display: none; } /* the dialog opens on the computer itself: type the path */
+/* Where a model should go: a row a drive */
+.big-places { display: grid; gap: 6px; margin-top: 14px; }
+.big-place { grid-template-columns: 16px minmax(0, 1fr); cursor: pointer; }
+.big-place input { margin: 0; accent-color: var(--ice); width: 15px; height: 15px; }
+.big-place.no { background: transparent; cursor: default; }
+.big-place.no b { color: var(--pewter); }
+@media (max-width: 640px) {
+  .cat.big { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; } /* its words take the card's whole width */
+  .cat.big .cname { grid-column: 1 / -1; }
+  .cat.big .cfit { grid-area: 2 / 1; }
+  .cat.big .csize { grid-area: 2 / 2; }
+  .cat.big .cnet { grid-area: 3 / 1; }
+  .cat.big .cact { grid-area: 3 / 2; }
+  .own.big { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  .own.big .own-size { display: none; }
+}

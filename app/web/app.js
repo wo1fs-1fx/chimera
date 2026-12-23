@@ -158,6 +158,7 @@ function render() {
   renderSetupGate();
   if (view !== "models" && typeof assetToolsEnded === "function") assetToolsEnded(); // an install that ended says so wherever you are
   hydraEnded();
+  if (view !== "models" && typeof bigModelsEnded === "function") bigModelsEnded(); // a big model that's here now, too
   libraryStatsChanged();
   asksChanged(); // a chat waits for your answer (ask.js)
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
@@ -656,7 +657,7 @@ function renderModels() {
   renderFitPanel();
   renderPicks();
   renderCatalog();
-  renderBuilds();
+  if (typeof renderBigModels === "function") renderBigModels(); // models run from the SSD (big-models.js)
   renderInstalled();
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
@@ -683,11 +684,14 @@ function renderOwned() {
   if (!box) return;
   const o = S.ollama, engs = S.engines || [], rows = [];
   for (const e of engs) {
+    const big = typeof bigOwned === "function" && bigOwned(e); // one Chimera got with a click (big-models.js)
+    if (big) { rows.push(big); continue; }
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
+  if (typeof bigOwnedRest === "function") rows.push(...bigOwnedRest()); // and those on their way
   let note = "";
   if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models show up here once it's running.</p>`);
   else if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. ${o.can_start ? "Start" : "Open"} it from Network.</p>`);
@@ -706,6 +710,7 @@ function renderOwned() {
   }
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
   setHTML(box, rows.join(""));
+  if (typeof bigPaint === "function") bigPaint(box);
 }
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);
@@ -958,29 +963,6 @@ function renderCatalog() {
       <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}${fitSub ? `<small>${esc(fitSub)}</small>` : ""}</div>
       <div class="cnet">${net}</div>
       <div class="cact">${act}</div>
-    </div>`;
-  }).join(""));
-}
-
-// Builds of models for an engine (llama.cpp or ds4) rather than Ollama. Chimera can't download
-// or set these up, so they're suggestions, each judged on the memory it keeps here: its download
-// less the lookup table the engine leaves on the SSD.
-function renderBuilds() {
-  const box = $("#builds");
-  if (!box) return;
-  const builds = (S.catalog && S.catalog.builds) || [];
-  setProp($("#builds-wrap"), "hidden", !builds.length);
-  const gb1 = (v) => `${Number(v || 0).toFixed(1)} GB`; // close to a computer's limit, a tenth counts
-  setHTML(box, builds.map((b) => {
-    const f = fitOf(b.fit);
-    const disk = b.disk_only_gb ? ` Its ${gb1(b.disk_only_gb)} lookup table stays on the SSD.` : "";
-    const note = b.license_note ? `<p class="cmeta lic">${esc(b.license_note)}</p>` : "";
-    return `<div class="cat build${b.fit === "too_big" ? " dim" : ""}">
-      <div class="cname"><b>${esc(b.label)}</b><span class="tag">${esc(b.quant)}</span>${newMark(b)}<p>${esc(b.blurb + disk)}</p>${releasedHTML(b)}${note}</div>
-      <div class="csize" title="The download">${gb(b.size_gb)}</div>
-      <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}<small>uses ${esc(gb1(b.mem_gb))} in memory</small></div>
-      <div class="cnet"><a href="https://huggingface.co/${esc(b.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(b.repo)}</a><span>for ${esc(b.via)}</span></div>
-      <div class="cact"><span class="fine" title="Chimera can't download these yet: get the files from Hugging Face and describe the model in engines.json (the guide's Your own big model and files says how).">Set up by hand for now</span></div>
     </div>`;
   }).join(""));
 }
@@ -7700,8 +7682,9 @@ function speedWords(v) {
 function modelWords(D, v, label) {
   const lines = (v.models || []).map((m) => {
     const e = (D.engines || []).find((x) => x.id === m.engine);
-    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.`;
-    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.`;
+    const off = typeof bigCopyBtn === "function" ? bigCopyBtn(D, m, v) : ""; // one Chimera got with a click, on another drive too (big-models.js)
+    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.${off}`;
+    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.${off}`;
   });
   let offer = "";
   if (v.mount && v.mount !== "/") {

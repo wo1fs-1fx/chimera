@@ -22,6 +22,9 @@ type ggufLayout struct {
 	Name      string // general.name: "Qwen4-35B-A3B-Uncensored"
 	SizeLabel string // general.size_label: "35B-A3B"
 	Kind      string // general.type: "model", or "mmproj" for a vision projector
+	Projector string // that one's kind: "qwen3vl_merger"
+	Table     bool   // it holds a table of its own for every few words (per_layer_token_embd)
+	MadeFor   bool   // it's made to run with one: Qwen4's and DeepSeek V4.1's, which some builds keep in a file apart
 	Context   int    // <arch>.context_length
 	Parts     int    // files it's split into (1 for one file)
 	Tensors   int
@@ -191,6 +194,10 @@ func readGGUFFile(path string) (ggufLayout, error) {
 			out.SizeLabel = s
 		case k == "general.type":
 			out.Kind = s
+		case k == "clip.projector_type" || k == "clip.vision.projector_type":
+			out.Projector = s
+		case strings.HasSuffix(k, ".ple.layers"):
+			out.MadeFor = true
 		case k == "general.alignment" && num > 0 && num <= 1<<16:
 			align = num
 		case k == "split.count" && num > 0 && num < 1000:
@@ -251,6 +258,7 @@ func readGGUFFile(path string) (ggufLayout, error) {
 		out.Params += t.elems
 		if strings.HasPrefix(t.name, "token_embd.") || strings.HasPrefix(t.name, "per_layer_token_embd.") {
 			out.InputBytes += n
+			out.Table = out.Table || t.name[0] == 'p'
 		}
 	}
 	out.Tensors = len(ts)

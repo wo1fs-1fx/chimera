@@ -19,8 +19,8 @@ func TestEveryCatalogModelHasADateAndALicence(t *testing.T) {
 	for _, c := range catalog {
 		all = append(all, entry{c.Tag, c.Released, c.License})
 	}
-	for _, b := range engineBuilds {
-		all = append(all, entry{b.Label, b.Released, b.License})
+	for _, o := range bigOffers() { // and the big ones for the drive (bigmodels.json)
+		all = append(all, entry{o.Name, o.Released, o.Licence})
 	}
 	soon := time.Now().UTC().Add(24 * time.Hour) // a date is a day somewhere
 	for _, e := range all {
@@ -45,12 +45,6 @@ func TestEveryCatalogModelHasADateAndALicence(t *testing.T) {
 	}
 
 	// A date that couldn't be found goes to the page as none.
-	was := engineBuilds
-	defer func() { engineBuilds = was }()
-	engineBuilds = []EngineBuild{{Label: "Someone's build", SizeGB: 10, Released: releaseUnknown, License: "MIT"}}
-	if got := engineBuildsFor(60)[0].Released; got != "" {
-		t.Fatalf("an unknown date went to the page as %q", got)
-	}
 	c := rateCatalogItem(CatalogItem{Tag: "made-up:1b", SizeGB: 1, ParamsB: 1, Released: releaseUnknown, License: "MIT"}, 60, 400, "darwin")
 	if c.Released != "" {
 		t.Fatalf("an unknown date went to the page as %q", c.Released)
@@ -58,7 +52,7 @@ func TestEveryCatalogModelHasADateAndALicence(t *testing.T) {
 }
 
 // Dec 2026, from another Claude agent's picks: four models came in, sixteen they supersede went out,
-// Devstral Small 2 stays, and only the engine builds leave part of themselves on the SSD.
+// Devstral Small 2 stays, and none leaves part of itself on the SSD.
 func TestTheCatalogTakesTheDecemberPicks(t *testing.T) {
 	retired := []string{"llama3.2:3b", "qwen2.5-coder:7b", "qwen2.5-coder:14b", "llama3.2-vision:11b",
 		"deepseek-r1:8b", "deepseek-r1:14b", "deepseek-r1:32b", "magistral:24b", "llama3.3:70b", "qwen3-coder:30b",
@@ -99,20 +93,6 @@ func TestTheCatalogTakesTheDecemberPicks(t *testing.T) {
 		seen[normModel(c.Tag)] = true
 		if c.DiskOnlyGB != 0 { // Ollama keeps a lookup table in memory: an 8-bit Qwen 4 held all of its
 			t.Errorf("%s counts %.1f GB as left on the SSD, which Ollama doesn't do", c.Tag, c.DiskOnlyGB)
-		}
-	}
-	if len(engineBuilds) != 7 {
-		t.Errorf("%d engine builds, want the 7 suggested", len(engineBuilds))
-	}
-	for _, b := range engineBuilds {
-		if b.Repo == "" || b.Quant == "" || (b.Via != "llama.cpp" && b.Via != "ds4") {
-			t.Errorf("%s: repo %q, quant %q, engine %q", b.Label, b.Repo, b.Quant, b.Via)
-		}
-		if b.DiskOnlyGB <= 0 || b.DiskOnlyGB >= b.SizeGB {
-			t.Errorf("%s: %.1f GB of %.1f stays on the SSD", b.Label, b.DiskOnlyGB, b.SizeGB)
-		}
-		if strings.HasPrefix(b.License, "Qwen Community") && b.LicenseNote == "" {
-			t.Errorf("%s: its licence isn't Apache, and nothing says what it asks", b.Label)
 		}
 	}
 }
@@ -249,52 +229,22 @@ func TestRecommendedModelsWinTheirRoles(t *testing.T) {
 	}
 }
 
-// An engine build's fit counts only what it keeps in memory, not the lookup table it leaves on the SSD.
-func TestAnEngineBuildFitsByTheMemoryItUses(t *testing.T) {
-	build := func(builds []EngineBuild, label string) EngineBuild {
-		for _, b := range builds {
-			if b.Label == label {
-				return b
-			}
-		}
-		t.Fatalf("no build %q", label)
-		return EngineBuild{}
-	}
-	// A 36 GB Mac (25.9 GB for models): Qwen 4's 4-bit build keeps 20.5 GB of its 32 GB download in
-	// memory, a tight fit; counting the download, it wouldn't fit at all.
-	b := build(engineBuildsFor(25.9), "Qwen 4 35B-A3B (4-bit)")
-	if b.MemGB != 20.5 || b.Fit != "tight" || b.NeedGB < b.MemGB || b.NeedGB > 25.9 {
-		t.Errorf("on a 36 GB Mac: in memory %.1f GB, needs %.1f GB, %s; want 20.5, a little more, tight", b.MemGB, b.NeedGB, b.Fit)
-	}
-	if _, fit := memFit(b.SizeGB, b.KVKB, b.ParamsB, 25.9); fit != "too_big" {
-		t.Errorf("its whole download fits too (%s), so this shows nothing", fit)
-	}
-	// A 96 GB Mac (77.3 GB): the 8-bit build fits with room to spare, Flash Next at 4 bits is tight
-	// and ds4's build is too big.
-	on96 := engineBuildsFor(77.3)
-	for label, want := range map[string]string{
-		"Qwen 4 35B-A3B (8-bit)":             "comfortable",
-		"Qwen 3.8 Flash Next 125B-A6B":       "tight",
-		"Qwen 3.8 Flash Next 125B-A6B (ds4)": "too_big",
-	} {
-		if got := build(on96, label); got.Fit != want {
-			t.Errorf("on a 96 GB Mac, %s (%.1f GB in memory): %s, want %s", label, got.MemGB, got.Fit, want)
-		}
-	}
-	// A catalog model whose download leaves part of itself on the SSD is rated the same way.
+// A model whose download leaves part of itself on the SSD is judged by what it keeps in memory. On a 36 GB Mac
+// (25.9 GB for models) one that keeps 20.5 of 32 GB is a tight fit; held whole, it doesn't fit at all.
+func TestAModelFitsByTheMemoryItUses(t *testing.T) {
 	c := CatalogItem{Tag: "made-up:35b", SizeGB: 32.04, DiskOnlyGB: 11.52, ParamsB: 35, ActiveB: 3, KVKB: 20, Caps: []string{"tools"}}
 	whole := c
 	whole.DiskOnlyGB = 0
-	if got := rateCatalogItem(c, 25.9, 410, "darwin"); got.Fit != "tight" || got.NeedGB != b.NeedGB {
-		t.Errorf("a catalog model keeping 20.5 GB in memory: %s, needs %.1f GB; want tight, %.1f", got.Fit, got.NeedGB, b.NeedGB)
+	if got := rateCatalogItem(c, 25.9, 410, "darwin"); got.Fit != "tight" || got.NeedGB < 20.5 || got.NeedGB > 25.9 {
+		t.Errorf("a catalog model keeping 20.5 GB in memory: %s, needs %.1f GB; want tight, a little more than 20.5", got.Fit, got.NeedGB)
 	}
 	if got := rateCatalogItem(whole, 25.9, 410, "darwin"); got.Fit != "too_big" {
 		t.Errorf("the same model held whole in memory: %s, want too_big", got.Fit)
 	}
 }
 
-// The page dates the catalog: each model's month, a New mark for the last 60 days, Newest first and the
-// engine builds' part (testdata/web_catalog_test.js, with Node), on the real catalog too.
+// The page dates the catalog: each model's month, a New mark for the last 60 days, and Newest first
+// (testdata/web_catalog_test.js, with Node), on the real catalog too.
 func TestThePageDatesTheCatalog(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -305,7 +255,7 @@ func TestThePageDatesTheCatalog(t *testing.T) {
 		items[i] = rateCatalogItem(c, 77.3, 819, "darwin")
 	}
 	roles := rolesSorted(bestPicks(items))
-	data, err := json.Marshal(map[string]any{"items": items, "roles": roles, "builds": engineBuildsFor(77.3)})
+	data, err := json.Marshal(map[string]any{"items": items, "roles": roles})
 	if err != nil {
 		t.Fatal(err)
 	}

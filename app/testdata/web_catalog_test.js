@@ -1,7 +1,6 @@
 // Run by catalog_test.go with Node, given the catalog as the page gets it. Models → Browse shows the
 // month each model came out ("Released Dec 2026", by its licence), marks those out in the last 60 days
-// New, lists the catalog Newest first when asked (kept between visits) and shows the engine builds,
-// each judged on the memory it uses and set up by hand.
+// New, and lists the catalog Newest first when asked (kept between visits).
 "use strict";
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -27,11 +26,7 @@ for (const [where, needle, what] of [
   ["renderCatalog", 'const tip = dim ? "" : recommendTip(c, picked);', "a card's Recommended mark comes from recommendTip, never on a dimmed card"],
   ["renderCatalog", '${tip ? `<span class="best" title="${esc(tip)}.">Recommended</span>` : ""}', "the mark's tooltip says which jobs"],
   ["renderPicks", "releasedMonth(c.released)", "a pick shows the month it came out"],
-  ["renderBuilds", "<small>uses ${esc(gb1(b.mem_gb))} in memory</small>", "an engine build says the memory it keeps, not its download"],
-  ["renderBuilds", "Set up by hand for now", "an engine build says it's set up by hand"],
-  ["renderBuilds", "https://huggingface.co/${esc(b.repo)}", "an engine build links its repo"],
   ["setCatalogOrder", 'localStorage.setItem("chimera.catalog.order"', "the order is kept between visits"],
-  ["renderModels", "renderBuilds();", "the Models page draws the engine builds"],
 ]) if (!fn(where).includes(needle)) throw new Error("app.js has moved: " + what);
 if (!app.includes('localStorage.getItem("chimera.catalog.order") === "newest"')) throw new Error("app.js has moved: the order kept isn't read back");
 if (NEW_DAYS !== 60) throw new Error(`New lasts ${NEW_DAYS} days, not 60`);
@@ -101,10 +96,6 @@ eq(real.items.filter((c) => !c.license).map((c) => c.tag), [], "every catalog mo
 eq(real.items.filter((c) => releasedNew(c.released, now)).map((c) => c.tag).sort(),
   ["flint-1.1:40b-a2b", "frob/ternary-bonsai-2.5", "inkling-2-mini:26b-a5b", "phonon", "qwen4:35b-a3b"], "New on Dec 15, 2026");
 eq(releasedLine(real.items.find((c) => c.tag === "qwen4:35b-a3b")), "Released Dec 2026 · Apache 2.0", "Qwen 4's line");
-const flash = real.builds.find((b) => b.quant === "UD-IQ4_XS" && /Flash Next/.test(b.label));
-eq(flash && releasedLine(flash), "Released Aug 2026 · Qwen Community License 1.0", "Flash Next's line names its licence");
-eq(!!(flash && flash.license_note), true, "and says what it asks");
-eq(real.builds.every((b) => b.mem_gb > 0 && b.mem_gb < b.size_gb), true, "every engine build keeps less in memory than it downloads");
 const realPicked = pickedRoles(real.roles);
 eq(real.items.filter((c) => recommendTip(c, realPicked)).map((c) => c.tag).sort(),
   ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:4b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
