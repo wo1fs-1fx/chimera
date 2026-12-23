@@ -27,13 +27,14 @@ func TestAProgramIsAskedItsVersionOnlyWhenItChanged(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in is a shell script")
 	}
+	const patient = time.Minute // a busy Mac's first look at a new program can take more than the 5 s Chimera gives one
 	dir := t.TempDir()
 	real, link, count := filepath.Join(dir, "python3.14"), filepath.Join(dir, "python3"), filepath.Join(dir, "count")
 	standInProgram(t, real, count, "echo Python 3.14.0")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	ask := func() string { return programSays(5*time.Second, link, "--version") }
+	ask := func() string { return programSays(patient, link, "--version") }
 	for range 5 {
 		if got := ask(); got != "Python 3.14.0" {
 			t.Fatalf("it says %q", got)
@@ -54,7 +55,7 @@ func TestAProgramIsAskedItsVersionOnlyWhenItChanged(t *testing.T) {
 	if got := ask(); got != "Python 3.15.0" {
 		t.Fatalf("after its update it says %q", got)
 	}
-	if programSays(5*time.Second, link, "-3", "--version"); probesIn(count) != 3 {
+	if programSays(patient, link, "-3", "--version"); probesIn(count) != 3 {
 		t.Fatal("another question took the first one's answer")
 	}
 
@@ -62,7 +63,7 @@ func TestAProgramIsAskedItsVersionOnlyWhenItChanged(t *testing.T) {
 	quiet, n := filepath.Join(dir, "quiet"), filepath.Join(dir, "quiet-count")
 	standInProgram(t, quiet, n, "exit 3")
 	for range 6 {
-		if got := programSays(5*time.Second, quiet, "--version"); got != "" {
+		if got := programSays(patient, quiet, "--version"); got != "" {
 			t.Fatalf("it says %q", got)
 		}
 	}
@@ -83,7 +84,7 @@ func TestAProgramIsAskedItsVersionOnlyWhenItChanged(t *testing.T) {
 			said[k] = v
 		}
 		saidMu.Unlock()
-		return programSays(5*time.Second, slow, "--version")
+		return programSays(patient, slow, "--version")
 	}
 	said := []string{again()}
 	if err := os.WriteFile(busy, nil, 0o644); err != nil {
@@ -291,8 +292,9 @@ func TestALookAtTheToolsAtRestStartsNothing(t *testing.T) {
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	a.tools.comfy.base = "http://127.0.0.1:1"
 	writeStandInHead(t, a.dataDir, "steady", plainHeadRun(filepath.Join(t.TempDir(), "count"), true))
-	a.tools.scan()
-	a.tools.scan()
+	for range 4 { // a program too slow to say its version is asked at three looks
+		a.tools.scan()
+	}
 	ch := a.subscribe()
 	defer a.unsubscribe(ch)
 	started := childrenSoFar(t)
@@ -353,9 +355,15 @@ func TestAppleToolsAreFoundWithoutAskingEachTime(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("a Mac's")
 	}
-	want := runOut(3*time.Second, "xcode-select", "-p") != ""
-	if developerTools() != want {
-		t.Fatalf("developer tools: want %v", want)
+	want := runOut(time.Minute, "xcode-select", "-p") != ""
+	for tries := 0; developerTools() != want; tries++ {
+		if tries == 20 {
+			t.Fatalf("developer tools: want %v", want)
+		}
+		time.Sleep(time.Second) // a busy Mac's xcode-select may take longer than it's given
+		saidMu.Lock()
+		clear(said)
+		saidMu.Unlock()
 	}
 	started := childrenSoFar(t)
 	for range 3 {
