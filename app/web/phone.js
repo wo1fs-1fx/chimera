@@ -481,7 +481,7 @@ function pfWirePad(p, pad) {
 }
 
 // ---------- Settings → Your phone ----------
-const phoneUI = { data: null, at: 0, busy: false, err: "", left: 0, leftAt: 0, addr: 0, me: null, drawn: "" };
+const phoneUI = { data: null, at: 0, busy: false, err: "", left: 0, leftAt: 0, addr: 0, me: null, drawn: "", timer: 0, pace: 0 };
 
 function renderPhoneSettings() {
   const box = $("#settings-phone");
@@ -509,6 +509,7 @@ function phoneLeft() {
 const phoneKind = { name: "Name", lan: "Address", tailscale: "Tailscale" };
 function drawPhone(box) {
   if (!box) return;
+  phoneWatch();
   const d = phoneUI.data;
   let html = `<h2 class="section-title">Your phone</h2>`;
   if (!d) {
@@ -564,17 +565,30 @@ function phoneScreensLine(list) {
   const one = (s) => `${s.w} × ${s.h}${s.segs ? ` (${s.segs.includes("+") ? "halves side by side" : "halves stacked"}: ${s.segs.replace(/x/g, " × ").replace(/[+/]/g, ", ")})` : ""}${s.posture === "folded" ? ", folded" : ""}${s.app ? ", Home Screen app" : ""}${s.edges ? edges(s.edges) : ""}`;
   return `<span class="fine phone-sizes" title="The page's size in CSS pixels as the phone showed it (screen ${esc(String(list[0].sw))} × ${esc(String(list[0].sh))} at ${esc(String(list[0].dpr))}×)">Seen at ${list.slice(0, 6).map((s) => esc(one(s))).join(" · ")}</span>`;
 }
-// The countdown, and what's new (a phone that paired) while Settings shows.
-setInterval(() => {
-  if (PHONE.remote || view !== "settings" || document.hidden) return;
+// The countdown, and what's new (a phone that paired), while Settings can be seen: every second while a code counts
+// down, every 4 seconds while phones may use Chimera, and now and then while they may not.
+function phoneWatch() {
+  const seen = !PHONE.remote && view === "settings" && awake(), d = phoneUI.data;
+  const pace = !seen ? 0 : d && d.on && d.code && phoneLeft().left > 0 ? 1000 : d && !d.on ? 15000 : 4000;
+  if (pace === phoneUI.pace) return;
+  phoneUI.pace = pace;
+  clearInterval(phoneUI.timer);
+  phoneUI.timer = pace ? setInterval(phoneTick, pace) : 0;
+}
+function phoneTick() {
   const el = $("#phone-left");
   if (el && phoneUI.data && phoneUI.data.code) {
     const l = phoneLeft();
     el.textContent = l.text;
     if (l.left <= 0) drawPhone($("#settings-phone"));
   }
-  if (!phoneUI.busy && Date.now() - phoneUI.at > 4000) loadPhone();
-}, 1000);
+  if (!phoneUI.busy && Date.now() - phoneUI.at > 3900) loadPhone();
+}
+{
+  const before = setView;
+  setView = function (v) { before(v); phoneWatch(); };
+}
+onAwake((on) => { phoneWatch(); if (on && view === "settings" && !PHONE.remote && !phoneUI.busy) loadPhone(); });
 
 async function renderThisPhone(box) {
   if (!phoneUI.me && !phoneUI.busy) {

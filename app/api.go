@@ -217,6 +217,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.driveRoutes(mux)
 	a.cableRoutes(mux)
 	a.memoryRoutes(mux)
+	a.pageSettingsRoutes(mux) // what the page remembers (page_settings.go)
 	a.skillRoutes(mux)
 	a.styleRoutes(mux)
 	a.docRoutes(mux)

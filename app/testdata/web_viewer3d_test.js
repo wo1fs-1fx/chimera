@@ -218,5 +218,35 @@ eq(p.mixer.steps[steps], 0, "at its start: the minutes nothing moved don't count
 eq(p.tick(HZ), HZ, "and goes on at every refresh");
 check(Math.abs(p.mixer.byName("Idle").time - 1) < 1e-6, `Idle is 1 s in after a second: ${p.mixer.byName("Idle").time.toFixed(4)} s`);
 
+// ---------- nobody can see it: nothing is drawn, and a clip goes on from where it was ----------
+const see = (on) => p.message({ type: "chimera-3d-awake", on });
+p = page();
+see(false); // mounted below what shows, before the model came
+eq(p.renderers, 0, "being told before the model comes starts nothing");
+p.model();
+eq(p.tick(), 1, "the empty stage is drawn once all the same");
+p.load([{ name: "Walk", duration: 1 }, { name: "Idle", duration: 2 }]);
+eq(p.tick(HZ), 1, "and the model once, so it's there as it scrolls into view");
+eq(p.tick(HZ * 60), 0, "then nothing, though Walk plays");
+see(true);
+eq(p.tick(HZ), HZ, "seen, it walks at every refresh");
+check(Math.abs(p.mixer.byName("Walk").time - (HZ - 1) / HZ) < 0.01, `from where it was, not a minute on: ${p.mixer.byName("Walk").time.toFixed(3)} s`);
+const walked = p.mixer.byName("Walk").time;
+see(false);
+check(p.tick(HZ * 10) <= 1, "scrolled away, or the window covered: at most the frame that was on its way");
+p.resize(700, 500);
+p.controls.drag();
+eq(p.tick(HZ), 0, "a resize meanwhile draws nothing");
+see(true);
+eq(p.tick(), 1, "seen again, it's drawn at once");
+eq(JSON.stringify(p.sizes[p.sizes.length - 1]), "[700,500]", "at its size by then");
+check(p.mixer.byName("Walk").time - walked < 3 / HZ, "and Walk goes on from the same step");
+p.message({ type: "chimera-3d-awake", on: false }, {});
+eq(p.tick(HZ), HZ, "a message from another window doesn't put it to sleep");
+p = page();
+p.model(); p.tick(); p.load(); p.tick();
+see(false); see(true);
+eq(p.tick(HZ), 1, "a still model is drawn once as it's seen again, and left alone");
+
 console.log(`${checks - fails} of ${checks} checks passed`);
 if (fails) process.exit(1);

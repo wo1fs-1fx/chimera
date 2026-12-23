@@ -5,6 +5,7 @@
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
 const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n");
 const fn = (name) => {
   const at = app.search(new RegExp(`(async )?function ${name}\\(`));
   if (at < 0) throw new Error(`app.js has moved: no ${name}`);
@@ -28,11 +29,12 @@ const env = {
   fmtGB: (n) => `${(n / 1e9).toFixed(1)} GB`, isHelper: () => false, canChat: () => true, removing: new Set(), engineLED: () => "off", ctxWordK: String,
 };
 const names = ["ollamaWords", "renderOllama", "renderSetupGate", "queuePull", "downloadButton", "renderOwned"];
-const lib = new Function(...Object.keys(env), [line("dlSize"), line("ollamaReady"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, ${names.join(", ")} };`)(...Object.values(env));
+const which = app.match(/^  const o = S\.ollama;\n  setText\(\$\("#ollama-which"\), .*;$/m)[0]; // Settings' line, a part of renderSettings
+const lib = new Function(...Object.keys(env), [writes, `function renderWhich() {\n${which}\n}`, line("dlSize"), line("ollamaReady"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, renderWhich, ${names.join(", ")} };`)(...Object.values(env));
 const words = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 const show = (o) => {
   S.ollama = { models: [], ...o };
-  lib.renderOllama(); lib.renderSetupGate(); lib.renderOwned();
+  lib.renderOllama(); lib.renderSetupGate(); lib.renderOwned(); lib.renderWhich();
   return { box: words(els["#ollama-status"].html), act: els["#ollama-actions"].html, card: words(els["#su-ollama"].html), cardHTML: els["#su-ollama"].html, list: words(els["#owned"].html), which: els["#ollama-which"].textContent };
 };
 const total = 1678084821;

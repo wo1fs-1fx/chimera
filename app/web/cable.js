@@ -11,8 +11,12 @@ const cab = { view: null, timer: 0, loading: false, job: "" };
 const CAB_LINK = chi("link"), CAB_PLUG = chi("plug"), CAB_TRANSFER = chi("transfer"); // icons.js
 // The loaders' 16 px animations (chimera-handoff/loaders-batch3/micro): borrow on the computer
 // using the other's memory, lend on the one holding layers, orbit while they join up, standby
-// while they rest, error when it stopped.
-const cabMicro = (name, label) => `<img class="cab-micro" src="icons/chimera-micro-${name}-onDark.svg" width="16" height="16" alt="${esc(label || "")}">`;
+// while they rest, error when it stopped. Resting, which can be all day, its middle is a picture of its own that
+// fades in and out (cable.css): a drawing that moves inside is drawn again for every frame.
+const cabMicro = (name, label) => {
+  const img = (n, cls, alt) => `<img${cls} src="icons/chimera-micro-${n}-onDark.svg" width="16" height="16" alt="${esc(alt || "")}">`;
+  return name === "standby" ? `<span class="cab-micro rest">${img("standby", "", label)}${img("standby-lit", "")}</span>` : img(name, ' class="cab-micro"', label);
+};
 const cabGB = (gb) => (gb >= 10 ? `${Math.round(gb)} GB` : `${(Math.round(gb * 10) / 10).toFixed(1)} GB`);
 
 async function loadCable() {
@@ -26,10 +30,12 @@ async function loadCable() {
 function cablePoll(on) {
   clearInterval(cab.timer);
   cab.timer = 0;
-  if (!on) return;
+  cab.on = on;
+  if (!on || !awake()) return;
   loadCable();
-  cab.timer = setInterval(() => { if (!document.hidden) loadCable(); }, 4000);
+  cab.timer = setInterval(loadCable, 4000);
 }
+if (typeof onAwake === "function") onAwake(() => cablePoll(!!cab.on)); // awake.js: not while nobody can see it
 
 // ---------- the panel ----------
 function renderCable() {
@@ -379,8 +385,8 @@ function pairGroups(devices, now = Date.now()) {
 }
 
 // A pair's computer, as pixels.css draws it: its screen fills with their work while they work as one, slower
-// while they join up, and is dark at rest. cable.css runs the cable from one down to the other.
-const tetherHTML = (d, p) => `<span class="px tether ${deviceIcon(d)}${p.state === "ready" ? " on" : p.state === "starting" ? " on joining" : ""}"></span>`;
+// while they join up, and is dark at rest. cable.css runs the cable (.wire) from one down to the other.
+const tetherHTML = (d, p) => `<span class="px tether ${deviceIcon(d)}${p.state === "ready" ? " on" : p.state === "starting" ? " on joining" : ""}"></span><span class="wire"><i></i><i></i></span>`;
 function pairGroupHTML(g) {
   const p = g.pair, w = pairStateWords(p, g.host.name, g.helper.name);
   const working = p.state === "ready" || p.state === "starting";

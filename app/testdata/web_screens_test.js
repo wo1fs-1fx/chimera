@@ -13,8 +13,8 @@ const page = { screens: [], still: false, hidden: false, now: 1000, timers: new 
 const document = { querySelectorAll: () => page.screens, get hidden() { return page.hidden; } };
 const window = { devicePixelRatio: 2, matchMedia: () => ({ matches: page.still }) };
 let timer = 0;
-const s = new Function("document", "window", "performance", "getComputedStyle", "setInterval", "clearInterval", read("screens.js") +
-  "\nreturn { SCR_W, SCR_H, SCR_LIT, SCR_SIZES, SCR_DRAW, scrPicture, scrLight, scrShrink, scrAt, scrCells, drawScreens, playScreens };")(
+const s = new Function("document", "window", "performance", "getComputedStyle", "setInterval", "clearInterval", 'let view = "chat"; const setView = (v) => { view = v; };\n' + read("screens.js") +
+  "\nreturn { SCR_W, SCR_H, SCR_LIT, SCR_SIZES, SCR_DRAW, scrPicture, scrLight, scrShrink, scrAt, scrCells, drawScreens, playScreens, setView };")(
   document, window, { now: () => page.now }, () => ({ color: page.hue }), (f, ms) => { page.timers.set(++timer, { f, ms }); return timer; }, (id) => page.timers.delete(id));
 const { SCR_W: W, SCR_H: H } = s, WORK = ["reading", "thinking", "writing", "drawing", "modeling"], cx = (W - 1) / 2, cy = (H - 1) / 2;
 const lit = (g) => { const out = []; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (g[y * W + x]) out.push([x, y, g[y * W + x]]); return out; };
@@ -124,15 +124,20 @@ page.screens = [canvas("job:a", "writing", other)];
 at(10000);
 check(phase(page.screens[0]) === "open", "another reply's row of that name is its own");
 
-// Nothing is drawn while the window is hidden, and the timer goes with the last of them.
+// Nothing is drawn while the window is hidden or another view shows, and no timer runs; the timer goes with the last
+// of them too.
 const tick = () => [...page.timers.values()].forEach((x) => x.f());
-page.hidden = true; page.now += 5000;
-const before = page.screens[0].draws;
-tick();
-check(page.screens[0].draws === before, "a hidden window draws nothing");
-page.hidden = false;
-tick();
-check(page.screens[0].draws === before + 1 && page.timers.size === 1, "and goes on when it's shown");
+for (const [what, on] of [["a hidden window", (x) => { page.hidden = x; }], ["another view", (x) => s.setView(x ? "network" : "chat")]]) {
+  on(true); page.now += 5000;
+  const before = page.screens[0].draws;
+  tick();
+  check(page.screens[0].draws === before && page.timers.size === 0, `${what}: nothing is drawn, and nothing wakes to see`);
+  s.playScreens();
+  check(page.screens[0].draws === before && page.timers.size === 0, `${what}: nor when the panel changes meanwhile`);
+  on(false);
+  s.playScreens();
+  check(page.screens[0].draws === before + 1 && page.timers.size === 1, `${what}: it goes on when the chat is seen again`);
+}
 page.screens = [];
 tick();
 check(page.timers.size === 0, "with none left the timer ends");

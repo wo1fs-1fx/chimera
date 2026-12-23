@@ -347,6 +347,9 @@ func phoneRefused(r *http.Request) string {
 	if p == "/api/window" || strings.HasPrefix(p, "/api/window/") { // linux_window.go
 		return "That's for Chimera's window on the computer itself."
 	}
+	if p == "/api/page-settings" {
+		return "A phone keeps its own page's settings."
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return ""
 	}

@@ -5,6 +5,7 @@
 "use strict";
 const fs = require("fs"), path = require("path");
 const web = (name) => fs.readFileSync(path.join(__dirname, "..", "web", name), "utf8");
+const writes = web("awake.js").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n");
 const app = web("app.js"), given = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const line = (start) => app.split("\n").find((l) => l.startsWith(start));
 const part = (from, to) => {
@@ -33,7 +34,7 @@ const env = {
 };
 const small = ["const esc = ", "const plural = ", "const fmtGB = ", "const canChat = ", "function agoSec("].map((s) => (s.startsWith("function") ? part(s, "\n}\n") + "\n}" : line(s))).join("\n");
 const rack = [part("function hwLine(info) {", "// ---------- views ----------"), part("// ---------- rack of devices ----------", "function renderInvite() {"), part("function listWords(items) {", "const STAR = "), part("function builtWhen(iso, long) {", "function renderBar() {")].join("\n");
-const make = (withUpdates) => new Function(...Object.keys(env), `${small}\n${rack}\n${withUpdates ? web("updates.js") : ""}
+const make = (withUpdates) => new Function(...Object.keys(env), `${writes}\n${small}\n${rack}\n${withUpdates ? web("updates.js") : ""}
   return { renderRack, unitHTML, ${withUpdates ? "renderUpdates, updatesSetting" : ""} };`)(...Object.values(env));
 const plain = make(false), lib = make(true);
 
