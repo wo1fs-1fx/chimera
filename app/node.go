@@ -564,6 +564,8 @@ func (n *Node) byHand() {
 	n.autoHelped = false
 	n.handsOff = time.Since(n.taskAt) < taskOver
 	n.mu.Unlock()
+	n.app.lendSoon.Store(false) // and how it was before counts no more (lendingWish)
+	n.app.aloneLending.Store(false)
 }
 
 func (n *Node) handLent() int {
@@ -756,11 +758,6 @@ func (n *Node) waitWake(d time.Duration) {
 }
 
 func (n *Node) lendLoop() {
-	defer func() {
-		n.mu.Lock()
-		n.loopActive = false
-		n.mu.Unlock()
-	}()
 	backoff := time.Second
 	for {
 		select {
@@ -773,6 +770,7 @@ func (n *Node) lendLoop() {
 		lending, draining := n.lending, n.draining
 		free := cfg.MaxSlots - len(n.running)
 		running := len(n.running)
+		n.loopActive = lending // under the same lock: whoever switches lending on from here on starts another loop
 		n.mu.Unlock()
 
 		if !lending {
@@ -781,7 +779,7 @@ func (n *Node) lendLoop() {
 		if draining {
 			if running == 0 {
 				n.finishDrain()
-				return
+				continue // it may have been switched on again meanwhile
 			}
 			n.waitWake(time.Second)
 			continue

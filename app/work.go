@@ -52,8 +52,9 @@ func (a *App) lendingWish() bool {
 	if a.aloneLending.Load() || a.lendSoon.Load() {
 		return true
 	}
-	lending, draining := a.node.Lending()
-	return lending && !draining
+	a.node.mu.Lock()
+	defer a.node.mu.Unlock()
+	return a.node.connecting || a.node.lending && !a.node.draining
 }
 
 // inTheWay is everything that would be cut off if Chimera stopped now. Empty: nothing would. An

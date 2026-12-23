@@ -69,27 +69,33 @@ func resumeAfterCrash(dir string) *resumeState {
 // after an update. Anyone switching lending by hand meanwhile has the last word.
 func (a *App) lendAtStart(again bool) {
 	defer a.lendSoon.Store(false)
-	waits := []time.Duration{3 * time.Second}
-	if again {
-		waits = append(waits, 5*time.Second, 15*time.Second, 30*time.Second, 60*time.Second)
+	waits := lendTries
+	if !again {
+		waits = waits[:1]
 	}
 	hand := a.node.handLent()
-	for i, w := range waits {
+	for i := 0; i < len(waits); {
 		select {
-		case <-time.After(w):
+		case <-time.After(waits[i]):
 		case <-a.quit:
 			return
 		}
 		if a.node.handLent() != hand {
 			return
 		}
+		if a.updates.holding() {
+			continue // it's about to restart for another update: the next Chimera lends, or this one if it stays
+		}
 		err := a.node.Connect()
 		if err == nil {
 			return
 		}
 		log.Printf("connect on launch: %v", err)
-		if i == len(waits)-1 && again {
+		if i++; i == len(waits) && again {
 			log.Printf("this computer was lending before; it isn't now")
 		}
 	}
 }
+
+// lendTries is how long lendAtStart waits before each try.
+var lendTries = []time.Duration{3 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, 60 * time.Second}
