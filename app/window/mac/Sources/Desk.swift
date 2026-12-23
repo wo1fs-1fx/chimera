@@ -27,7 +27,9 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
     static var patience: TimeInterval = 18
 
     /// From the start on, a click on a message brings Chimera's window: it may be one from before Chimera was last quit.
-    func listen() { UNUserNotificationCenter.current().delegate = self }
+    func listen() {
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }  // (a program that's no app has none, and asking for it ends it)
+    }
 
     func take(_ said: Said) {
         let id = said.id ?? 0
