@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -35,7 +36,7 @@ var convertProgram = func(name string) string {
 		}
 		return ""
 	case "ffmpeg":
-		return findBinary([]string{"ffmpeg"}, []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg", "/snap/bin/ffmpeg"})
+		return findBinary([]string{"ffmpeg"}, []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"})
 	case "soffice":
 		if runtime.GOOS == "darwin" { // the app's own, not a script that starts it
 			for _, d := range []string{systemApplications, filepath.Join(homeDir(), "Applications")} {
@@ -44,7 +45,7 @@ var convertProgram = func(name string) string {
 				}
 			}
 		}
-		at := []string{"/usr/bin/soffice", "/usr/lib/libreoffice/program/soffice", "/opt/libreoffice/program/soffice", "/snap/bin/libreoffice"}
+		at := []string{"/usr/bin/soffice", "/usr/lib/libreoffice/program/soffice", "/opt/libreoffice/program/soffice"}
 		for _, v := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
 			if d := os.Getenv(v); d != "" {
 				at = append(at, filepath.Join(d, "LibreOffice", "program", "soffice.com"))
@@ -62,6 +63,14 @@ func canUse(names ...string) bool {
 		}
 	}
 	return true
+}
+
+// needsFFmpeg goes after "needs": what's missing where there's no ffmpeg Chimera can use.
+func needsFFmpeg(here string) string {
+	if p, err := exec.LookPath("ffmpeg"); err == nil && isSnap(p) {
+		return "ffmpeg, and Chimera can't use one from the snap store: sudo apt install ffmpeg"
+	}
+	return "ffmpeg, which isn't installed" + here
 }
 
 // errTooLong is a program stopped for taking too long.
@@ -149,6 +158,15 @@ type programErr struct {
 
 func (e *programErr) Error() string {
 	return fmt.Sprintf("%s: %v (fenced in: %v): %s", e.name, e.err, e.fenced, shortLine(lastLines(e.said, 3), 400))
+}
+
+var saidByFence = regexp.MustCompile(`(?m)^(?:bwrap|unshare|sandbox-exec): |snap-confine`)
+
+// notStarted says whether the program never ran: then nothing is known of the person's file.
+func (e *programErr) notStarted() bool {
+	var none *exec.Error
+	var why *os.PathError
+	return errors.As(e.err, &none) || errors.As(e.err, &why) || e.fenced && saidByFence.MatchString(e.said)
 }
 
 // splitLines is bufio.ScanLines for programs that write their progress over and over in one line.

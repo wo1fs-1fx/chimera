@@ -422,7 +422,7 @@ func vmcBlenderPlaces() []string {
 		glob(os.Getenv("ProgramFiles"), "Blender Foundation", "Blender*", "blender.exe")
 		glob(home, "chimera-tools", "blender", "blender-*-windows-*", "blender.exe")
 	default:
-		out = append(out, "/snap/bin/blender", "/usr/bin/blender", "/usr/local/bin/blender")
+		out = append(out, "/snap/bin/blender", inSnap["blender"], "/usr/bin/blender", "/usr/local/bin/blender")
 		glob("/opt", "blender*", "blender")
 		glob(home, "Downloads", "blender-*-linux-*", "blender")
 	}

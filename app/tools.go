@@ -334,18 +334,23 @@ func isCoder(m ModelInfo) bool {
 }
 
 func findBinary(names, extra []string) string {
+	var at []string
 	for _, n := range names {
 		if p, err := exec.LookPath(n); err == nil {
-			return p
+			at = append(at, p)
 		}
 	}
-	for _, p := range extra {
-		if fileExists(p) {
+	for _, p := range append(at, extra...) {
+		if fileExists(p) && !isSnap(p) { // what starts a snap can't in the sandbox Chimera's programs run in
 			return p
 		}
 	}
 	return ""
 }
+
+// inSnap are programs' own files in their snaps, which start without the snap command and so in the sandbox too. (The
+// snaps of Blender and Node.js are open ones, "classic": they'd look into nothing of their own.) Tests have others.
+var inSnap = map[string]string{"blender": "/snap/blender/current/blender", "node": "/snap/node/current/bin/node"}
 
 var blenderVersion = regexp.MustCompile(`Blender (\d+\.\d+(\.\d+)?)`)
 
@@ -363,7 +368,7 @@ func findBlender() (path, version string) {
 		m, _ := filepath.Glob(filepath.Join(parts...))
 		cands = append(cands, m...)
 	}
-	switch runtime.GOOS {
+	switch deskOS {
 	case "darwin":
 		// Versions can sit side by side ("Blender.app", "Blender 2.app", "Blender 4.2.app").
 		for _, root := range []string{systemApplications, filepath.Join(home, "Applications")} {
@@ -376,7 +381,7 @@ func findBlender() (path, version string) {
 		glob(os.Getenv("ProgramFiles"), "Blender Foundation", "Blender*", "blender.exe")
 		glob(home, "chimera-tools", "blender", "blender-*-windows-*", "blender.exe")
 	default:
-		cands = []string{"/snap/bin/blender", "/usr/bin/blender", "/usr/local/bin/blender"}
+		cands = []string{inSnap["blender"], "/usr/bin/blender", "/usr/local/bin/blender"}
 		// Blender for Linux comes as a folder to unpack anywhere: where people do, and Chimera's.
 		glob("/opt", "blender*", "blender")
 		glob(home, "Downloads", "blender-*-linux-*", "blender")
@@ -387,6 +392,8 @@ func findBlender() (path, version string) {
 	if p, err := exec.LookPath("blender"); err == nil {
 		if app := launcherTarget(p); app != "" {
 			p = app // a launcher script (Homebrew's): use the app it starts
+		} else if isSnap(p) {
+			p = inSnap["blender"]
 		}
 		v := blenderVersionOf(p)
 		if v != "" && blenderAtLeast(v, blenderOldest) {
