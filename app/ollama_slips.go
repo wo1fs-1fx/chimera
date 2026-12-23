@@ -387,6 +387,9 @@ const (
 	cantEnd = `(?:$|[.,;:!?)]|\s+(?:on|in|from|or|and|so|but|because|since|unless|without|until|as|to|through|like|including|that|which|right now|directly|here|there|at|for|if|myself|yet)\b)`
 	cantIt  = `(?:it|that|this|them|those|these)(?:$|[.,;:!?)]|\s+(?:from here|directly|right now|so|but|because|since|unless|without|until|myself|yet)\b)`
 	cantAny = `(?:any |the |a |direct |full |real-time |live |physical )*`
+	// What's looked up on the web: the weather and the news by their names, the rest when it's today's or says whose.
+	cantNow  = `(?:(?:real-time|live|current|up-to-date|latest|recent|today['’]?s|tomorrow['’]?s) )`
+	cantNews = `(?:(?:[\w'’-]+ )?(?:weather|forecasts?|news|headlines|exchange rates?|opening (?:hours|times)|traffic)|` + cantNow + `+(?:[\w-]+ )?(?:information|data|prices?|rates?|results?|scores?|schedules?|timetables?|times|hours|events)|(?:train|bus|flight|ferry|tv|cinema|stock|share|market|bitcoin|crypto|gas|fuel|ticket) (?:prices?|rates?|schedules?|timetables?|times|departures|quotes))\b`
 )
 
 var (
@@ -399,7 +402,8 @@ var (
 		regexp.MustCompile(cantNot + `know (?:(?:what|where|which|when|who|how much) )?your (?:[\w'’-]+ ){0,3}?(?:name|password|passcode|pin|address|number|e-?mail|account|balance|salary|income|rent|lease|policy|insurance|appointments?|schedule|calendar|flight|booking|birthday|bill|contract|wi-?fi|files?|folders?|documents?|notes?)\b`),
 	}
 	// cantWeb is that for what's on the web.
-	cantWeb = regexp.MustCompile(cantNot + `(?:(?:have )?` + cantAny + `(?:(?:access to |ability to (?:browse|access|search|use) )?` + cantAny + `(?:internet|web)\b|(?:access to )?` + cantAny + `(?:real-time|live|current|up-to-date|latest) (?:information|data|news|prices?|weather|results?|scores?))|(?:browse|surf|search|access|use) the (?:internet|web)\b|(?:browse|search) online\b|look (?:(?:it|that|this|them|things) up\b|up (?:the |today['’]?s |current )?(?:weather|news|prices?|scores?|results?|exchange rates?)\b))`)
+	cantWeb = regexp.MustCompile(cantNot + `(?:(?:have )?` + cantAny + `(?:(?:access to |ability to (?:browse|access|search|use) )?` + cantAny + `(?:internet|web)\b|(?:access to )?` + cantAny + `(?:real-time|live|current|up-to-date|latest) (?:information|data|news|prices?|weather|results?|scores?)|access to ` + cantAny + cantNews + `)|(?:browse|surf|search|access|use) the (?:internet|web)\b|(?:browse|search) online\b|look (?:(?:it|that|this|them|things) up\b|up (?:the |today['’]?s |current )?(?:weather|news|prices?|scores?|results?|exchange rates?)\b)` +
+		`|(?:have (?:the |any )?(?:ability|capability|means|way) to )?(?:check|look up|access|provide|retrieve|fetch|get|give)(?: you)?(?: with)? ` + cantAny + cantNews + `)`)
 	// cantElse: nothing here holds that. What cantFar names is somewhere else, unless it names something here as well.
 	cantElse = regexp.MustCompile(`(?i)\b(?:conversations?|chats?|history|memor(?:y|ies)|thoughts?|mind|feelings|training)\b`)
 	cantFar  = regexp.MustCompile(`(?i)\b(?:accounts?|subscriptions?|memberships?|orders?|profile|phone|location|camera|microphone|inbox|bank)\b`)
@@ -426,6 +430,9 @@ func cantBegins(words string) string {
 func cantFind(re *regexp.Regexp, words string) bool {
 	for _, at := range re.FindAllStringIndex(words, -1) {
 		rest, _, _ := strings.Cut(words[at[0]:], ".")
+		if re == cantWeb { // the weather for where they are is on the web
+			rest = strings.ReplaceAll(rest, "location", "")
+		}
 		if !cantIf.MatchString(words[:at[0]]) && !cantElse.MatchString(rest) && (!cantFar.MatchString(rest) || cantHere.MatchString(rest)) {
 			return true
 		}
