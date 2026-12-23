@@ -633,6 +633,12 @@ func TestTheirOwnFilesStayTheirs(t *testing.T) {
 	if res, _, bad, _ := b.call("edit_file", `{"path": "~/Documents/project/AGENTS.md", "old_string": "rules", "new_string": "page"}`); !bad || !strings.Contains(res, "is a notes file") {
 		t.Errorf("a notes file past the folder: %s", res)
 	}
+	b.put(".Trash/old.txt", "thrown away\n") // "empty the Trash", "put it back"
+	for _, change := range []string{`{"do": "trash", "path": "~/.Trash/*"}`, `{"do": "move", "path": "~/.Trash/old.txt", "to": "~/Documents/"}`} {
+		if res, _, bad, asked := b.call("organize_files", `{"changes": [`+change+`]}`); !bad || len(asked) != 0 || !strings.Contains(res, "what's in the Trash is the person's own to take back or to delete") || strings.Contains(res, "programs") {
+			t.Errorf("%s: asked %d: %s", change, len(asked), res)
+		}
+	}
 	if b.read("Documents/Chimera/My chat/CLAUDE.md") != "The person's rules.\n" || b.read("Documents/project/AGENTS.md") != "The person's rules.\n" {
 		t.Fatal("a notes file was changed")
 	}

@@ -445,7 +445,9 @@ func (ts *toolSet) closed(full string, change bool) string {
 	if why := systemPlace(full); why != "" {
 		return why
 	}
-	if part := hiddenPart(full); part != "" {
+	if part := hiddenPart(full); strings.HasPrefix(strings.ToLower(part), ".trash") {
+		return "what's in the Trash is the person's own to take back or to delete"
+	} else if part != "" {
 		return "`" + part + "` is hidden, and what programs and the computer itself start from is kept in such files"
 	}
 	return ""
