@@ -691,3 +691,32 @@ func TestAnswersSlowerThanAShortHeartbeatWaits(t *testing.T) {
 		t.Error("a line that's quick again doesn't go back to short ones")
 	}
 }
+
+// A line on which a whole heartbeat takes long because of its size (a phone's hotspot out of data): what follows is
+// short, quick there, and stays so.
+func TestAWholeHeartbeatThatTakesLongIsFollowedByShortOnes(t *testing.T) {
+	was := beatShortWait
+	beatShortWait = 300 * time.Millisecond
+	defer func() { beatShortWait = was }()
+	r := newBeatRig(t)
+	x := r.join(t, "dev1", "FX1")
+	thin := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if q.URL.Path == "/v1/heartbeat" {
+				time.Sleep(beatShortWait * 9 / 10)
+			}
+			h.ServeHTTP(w, q)
+		})
+	}
+	r.wrap.Store(&thin)
+	whole := 0
+	for range 8 {
+		x.beat(t)
+		if r.last().path == "/v1/heartbeat" {
+			whole++
+		}
+	}
+	if whole > 1 {
+		t.Errorf("%d of 8 heartbeats were whole", whole)
+	}
+}

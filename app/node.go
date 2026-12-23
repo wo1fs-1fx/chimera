@@ -1433,7 +1433,7 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		v.State, v.Reason = "paused", "Ollama stopped. Lending resumes when it's back."
 	case n.lending && !n.hubOK && n.unknown:
 		v.State, v.Reason = "paused", n.hubErr
-	case n.lending && !n.hubOK && !n.lastBeat.IsZero():
+	case n.lending && !n.hubOK && !n.downAt.IsZero(): // a heartbeat got no answer
 		v.State, v.Reason = "paused", "Can't reach the network's host right now. Lending resumes when it's back."
 	case n.lending && n.pausedReason != "":
 		v.State, v.Reason = "paused", n.pausedReason

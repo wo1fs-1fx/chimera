@@ -450,3 +450,20 @@ func TestADeadWayAtTheStartIsNoticedAtOnce(t *testing.T) {
 	default:
 	}
 }
+
+// A computer that starts lending while its network's host is off says so, and not that it lends to it.
+func TestLendingToAHostThatIsOffSaysSo(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(func() { a.quitOnce.Do(func() { close(a.quit) }) })
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = "127.0.0.1:1", "tok" })
+	a.node.mu.Lock()
+	a.node.lending = true
+	a.node.mu.Unlock()
+	if v, _, _, _ := a.node.view(true); v.State != "connected" {
+		t.Errorf("before the first heartbeat: %+v", v)
+	}
+	a.node.heartbeat()
+	if v, _, _, _ := a.node.view(true); v.State != "paused" || v.Reason != "Can't reach the network's host right now. Lending resumes when it's back." {
+		t.Errorf("once one got no answer: %+v", v)
+	}
+}

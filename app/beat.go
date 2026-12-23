@@ -306,7 +306,7 @@ type beats struct {
 	mu   sync.Mutex
 	key  string       // which hub, by its address and this computer's token there
 	id   string       // the exchange's name; "" until a hub that gives them has answered
-	slow bool         // the last whole one's answer took about as long as a short one waits
+	slow bool         // the last answer took about as long as a short one waits
 	told heartbeatReq // what this computer said
 	net  *NetSnapshot // and what it was told
 	// off is when each computer that's off was last seen: the hub says how long ago it was once.
@@ -343,10 +343,12 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 	if key := c.key(); key != b.key {
 		b.key, b.id, b.slow, b.net, b.off = key, "", false, nil, nil
 	}
-	now := time.Now().Round(0) // the clock on the wall: a laptop's own count stands still while it sleeps
-	if b.id != "" && !b.slow {
+	began := time.Now()
+	now := began.Round(0) // the clock on the wall: a laptop's own count stands still while it sleeps
+	if b.id != "" {
 		net, err := b.short(ctx, c, hb, watch, now)
 		if err == nil {
+			b.slow = time.Since(began) > beatShortWait*3/4
 			return net, nil
 		}
 		var ae *apiError
@@ -364,7 +366,6 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 	if watch {
 		says = "watch"
 	}
-	began := time.Now()
 	head, err := c.beat(ctx, "/v1/heartbeat", hb, says, &net)
 	if err != nil {
 		return nil, err
@@ -386,8 +387,11 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 
 // short is an exchange of what changed.
 func (b *beats) short(ctx context.Context, c *HubClient, hb heartbeatReq, watch bool, now time.Time) (*NetSnapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, beatShortWait) // pace.go
-	defer cancel()
+	if !b.slow { // else it has as long as a whole one
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, beatShortWait) // pace.go
+		defer cancel()
+	}
 	set, err := changedFields(&b.told, &hb, "")
 	if err != nil {
 		return nil, &apiError{Status: 400, Msg: err.Error()}
