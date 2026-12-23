@@ -468,6 +468,7 @@ func TestBigModelsComeOneAfterTheOther(t *testing.T) {
 // What came out wrong is fetched once more; wrong twice, the person is told, and Go on fetches it again.
 func TestABigModelsWrongFileIsFetchedAgain(t *testing.T) {
 	quickBig(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	o := h.offerOf("made-up-35b", "Made Up 35B", 60, 300_000, 200_000, 90_000)
 	theseOffers(t, o)
