@@ -30,6 +30,7 @@ const (
 	revNotes   = "notes"  // a folder's notes file, written here
 	revGrants  = "grants" // what models may do without asking, in every chat (permit.go)
 	revApps    = "apps"   // the person's other apps, switched on or off for models
+	revUndos   = "undos"  // what a model did to files, put back (files_undo.go)
 )
 
 // revs keeps the counts. The zero one works, and a nil one counts nothing (a store in a test).

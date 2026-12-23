@@ -42,7 +42,7 @@ function page(more = {}) {
     api: async (...x) => { log.push(["api", ...x]); return null; }, toast: (...x) => log.push(["toast", ...x]), railSoon() {}, composeCalls: () => log.push(["calls"]),
   };
   box.myApps = { list: null, busy: false };
-  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone", "Allowed", "Apps"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
+  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone", "Allowed", "Apps", "Undos"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
   box.window = box;
   Object.assign(box, more.box);
   const ctx = vm.createContext(box);
@@ -70,7 +70,7 @@ function page(more = {}) {
     },
   };
 }
-const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes", "grants", "apps"];
+const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes", "grants", "apps", "undos"];
 const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fromEntries(KINDS.map((k) => [k, 1])), ...more });
 
 (async () => {

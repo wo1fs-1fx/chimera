@@ -4949,7 +4949,7 @@ function startRename(id) {
     if (save && title && title !== s.title) {
       try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
-    if (input.isConnected) input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
+    input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });

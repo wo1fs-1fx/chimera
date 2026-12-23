@@ -274,8 +274,9 @@ const LIVE_ASK = {
   notes: { on: () => view === "chat", ask: () => liveNotes(), gap: 700 },
   grants: { on: () => view === "settings", ask: () => loadAllowed(), gap: 700 }, // allowed.js
   apps: { on: () => view === "settings" || (view === "chat" && rail.open && !!myApps.list), held: () => myApps.busy, ask: () => loadApps(), gap: 700 }, // apps.js
+  undos: { on: () => view === "chat", ask: () => loadUndos(), gap: 700 }, // files.js
 };
-const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"], grants: ["grants"], apps: ["apps"] };
+const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"], grants: ["grants"], apps: ["apps"], undos: ["undos"] };
 
 // The counts: which kinds moved since they were heard last. With another run of Chimera, or the first time,
 // anything may have.
