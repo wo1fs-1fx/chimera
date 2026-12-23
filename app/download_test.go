@@ -477,8 +477,13 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 		t.Errorf("run_script: %s", res)
 	}
 	if canFence() {
-		if res, _, bad, _ := b.call("run_command", `{"command":"sh tool.py"}`); !bad || !strings.Contains(res, "`tool.py` was saved from the web and can run, so no command may read or run it") || strings.Contains(res, "Something was refused") {
-			t.Errorf("run_command: %s", res)
+		for line, times := range map[string]int{"sh tool.py": 0, "cd . && FOO=1 ./tool.py --now": 0, "python3 -u tool.py": 0, "cat tool.py": 1} { // what never runs isn't asked about
+			if res, _, bad, asked := b.call("run_command", `{"command":"`+line+`"}`); !bad || len(asked) != times || !strings.Contains(res, "`tool.py` was saved from the web and can run, so no command may read or run it") || strings.Contains(res, "Something was refused") {
+				t.Errorf("%s: asked %d: %s", line, len(asked), res)
+			}
+		}
+		if res, _, bad, asked := b.call("run_command", `{"command":"echo python3 tool.py"}`); bad || len(asked) != 1 || !strings.Contains(res, "python3 tool.py") {
+			t.Errorf("one that only says its name: asked %d: %s", len(asked), res)
 		}
 	}
 	// Whatever its server calls it, it's one when it's saved as one.

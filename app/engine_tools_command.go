@@ -152,6 +152,15 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		}
 		c.reads = append(c.reads, p)
 	}
+	for i, w := range c.words { // sh run.sh: the fence runs no program from the web, so nobody is asked
+		at := filepath.FromSlash(w.text)
+		if !filepath.IsAbs(at) {
+			at = filepath.Join(pl.full, at)
+		}
+		if canFence() && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
+			return c, &noReach{"Nothing was run: " + fmt.Sprintf(savedNotRun, filepath.Base(at)), "it was saved from the web and can run"}
+		}
+	}
 	for _, w := range c.words { // cat .env: a program of the folder reads its own, a model doesn't
 		if base := filepath.Base(filepath.FromSlash(w.text)); !w.writes && closedFile.MatchString(base) && !sampleEnv.MatchString(base) && fileOrDir(filepath.Join(pl.full, filepath.FromSlash(w.text))) {
 			return c, ts.staysClosed(base, "such a file holds keys or passwords", false)
@@ -778,6 +787,24 @@ var (
 // webFetcher is a command that fetches from the web and may say so with its exit status alone.
 var webFetcher = regexp.MustCompile(`(?:^|[\s;&|(])(?:curl|wget)\s`)
 
+const savedNotRun = "`%s` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
+
+// runners are programs that run the file they're given.
+var runners = regexp.MustCompile(`^(?:(?:ba|z|da|k)?sh|source|\.|python[\d.]*|node|ruby|perl|php)$`)
+
+// afterRunner says whether the word that comes after these is the file such a program runs.
+func afterRunner(words []shellWord) bool {
+	for i := len(words) - 1; i >= 0; i-- {
+		if words[i].first {
+			return runners.MatchString(path.Base(words[i].text))
+		}
+		if !strings.HasPrefix(words[i].text, "-") {
+			break
+		}
+	}
+	return false
+}
+
 // commandHint is what a failure likely comes from, when it's the fence.
 func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, online bool) string {
 	if !fenced {
@@ -800,7 +827,7 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	}
 	for _, p := range run.fence.noRun {
 		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:'"])` + regexp.QuoteMeta(n) + `['"]?: Operation not permitted`).MatchString(out) {
-			return "`" + n + "` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
+			return fmt.Sprintf(savedNotRun, n)
 		}
 	}
 	for _, p := range run.fence.keys {
