@@ -158,7 +158,7 @@ enum TestBoard {
         if let m = class_getClassMethod(NSPasteboard.self, byName) {
             let real = unsafeBitCast(method_getImplementation(m), to: (@convention(c) (AnyClass, Selector, NSString) -> NSPasteboard).self)
             let ours: @convention(block) (AnyClass, NSString) -> NSPasteboard = { k, name in
-                name as String == NSPasteboard.Name.general.rawValue ? mine : real(k, byName, name)
+                name as String == NSPasteboard.Name.general.rawValue ? mine : name as String == NSPasteboard.Name.drag.rawValue ? TestDrag.own : real(k, byName, name)
             }
             class_replaceMethod(c, byName, imp_implementationWithBlock(ours), method_getTypeEncoding(m))
         }

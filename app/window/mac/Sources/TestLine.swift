@@ -16,6 +16,7 @@ enum TestLine {
         }.start()
         TestScreen.quiet()
         TestBoard.quiet()
+        TestDrag.quiet()
         answer(["listening": true])
     }
 
@@ -157,6 +158,14 @@ enum TestLine {
             default: break
             }
             answer(["ok": true])
+        case "copied":  // on the page's clipboard: text, files, picture or cells, and what
+            let (kind, what) = cut(rest)
+            TestDrag.copied(kind, what)
+            answer(["ok": true])
+        case "drop":  // x y, and files let go there
+            TestDrag.files(rest, main.page) { answer(["took": $0]) }
+        case "drag":  // x y x2 y2 in the page
+            TestDrag.across(rest, main.page) { answer(["took": $0]) }
         case "desk":  // asks for something as Chimera's program does for the computer tool, and gives its answer
             guard let said = Said(line: Said.prefix + rest) else { return answer(["error": "not a line of the program's"]) }
             Desk(tell: { answer(["did": $0]) }, show: {}).take(said)
