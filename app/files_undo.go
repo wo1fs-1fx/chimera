@@ -26,6 +26,7 @@ type doneStep struct {
 	To    string    `json:"to,omitempty"` // where it is now; of what's in the Trash, there ("" where that isn't known)
 	Dir   bool      `json:"dir,omitempty"`
 	Way   bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
+	Was   bool      `json:"was,omitempty"`   // unzip: into a folder that was there, with nothing in it
 	Files int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
 	Bytes int64     `json:"bytes,omitempty"`
 	At    time.Time `json:"at"`
@@ -141,7 +142,7 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 	var out undone
 	steps := list[i].Steps
 	for k := len(steps) - 1; k >= 0; k-- {
-		back, err := undoStep(ctx, steps[k])
+		back, err := undoStep(ctx, filepath.Dir(s.path), steps[k])
 		switch {
 		case err != nil:
 			out.Not = append(out.Not, fmt.Sprintf("%s (%s)", tellPath(firstNonEmpty(steps[k].From, steps[k].To)), err))
@@ -162,7 +163,7 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 }
 
 // undoStep takes one change back. back: something was put back (a folder that's left isn't counted).
-func undoStep(ctx context.Context, d doneStep) (back bool, err error) {
+func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err error) {
 	there := func(p string) bool { _, err := os.Lstat(p); return err == nil }
 	same := func() error { // what was made is as it was made
 		if !there(d.To) {
@@ -188,8 +189,15 @@ func undoStep(ctx context.Context, d doneStep) (back bool, err error) {
 		if err := same(); err != nil {
 			return false, err
 		}
-		_, err := putInTrash(ctx, d.To)
-		return err == nil, err
+		to, err := putInTrash(ctx, d.To)
+		if err != nil {
+			return false, err
+		}
+		webMoved(dataDir, "trash", d.To, to, nil)
+		if d.Was {
+			_ = os.Mkdir(d.To, 0o755)
+		}
+		return true, nil
 	case "trash":
 		if there(d.From) {
 			return false, errors.New("something has its name now")
@@ -197,8 +205,11 @@ func undoStep(ctx context.Context, d doneStep) (back bool, err error) {
 		if err := os.MkdirAll(filepath.Dir(d.From), 0o755); err != nil {
 			return false, errors.New(osWords(err))
 		}
-		err := fromTrash(d.To, d.From)
-		return err == nil, plainly(err)
+		if err := fromTrash(d.To, d.From); err != nil {
+			return false, plainly(err)
+		}
+		webMoved(dataDir, "move", d.To, d.From, nil)
+		return true, nil
 	}
 	if !there(d.To) {
 		return false, errors.New("it isn't there any more")
@@ -213,7 +224,11 @@ func undoStep(ctx context.Context, d doneStep) (back bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(d.From), 0o755); err != nil {
 		return false, errors.New(osWords(err))
 	}
-	return true, plainly(moveThing(ctx, d.To, d.From))
+	if err := moveThing(ctx, d.To, d.From); err != nil {
+		return false, plainly(err)
+	}
+	webMoved(dataDir, "move", d.To, d.From, nil)
+	return true, nil
 }
 
 // plainly is an error in words, whoever gave it.
@@ -241,6 +256,7 @@ func (a *App) filesRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute) // a window closed in the middle doesn't leave it half done
 		defer cancel()
+		defer a.underWay("files are being put back where they were")()
 		u, err := a.undos().undo(ctx, req.ID)
 		if err != nil {
 			writeErr(w, 409, err.Error())

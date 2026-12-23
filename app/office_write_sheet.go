@@ -672,7 +672,7 @@ func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &madeDoc{data: data, is: "an Excel file with " + countOf(rows, "row", "rows"), notes: said}
+	d := &madeDoc{data: data, is: "an Excel file with " + countOf(rows, "row", "rows"), notes: said, off: sheetsOff(sheets)}
 	if len(sheets) > 1 {
 		names := make([]string, len(sheets))
 		for i, sh := range sheets {

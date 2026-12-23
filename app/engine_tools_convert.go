@@ -150,6 +150,9 @@ func (ts *toolSet) convertFile(ctx context.Context, a toolArgs) (string, string,
 	if why := ts.firstMeant(a); why != "" {
 		return why, shown + " yet: it had the wrong end of what to keep", true
 	}
+	if why := ts.pagesMeant(a); why != "" {
+		return why, shown + " yet: it had other pages than you asked for", true
+	}
 	o := &oneAsk{ts: ts}
 	jobs, err := ts.convertJobs(ctx, o, given, as, joins)
 	if err != nil {
@@ -278,7 +281,7 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 	if _, err := os.Lstat(filepath.Join(in.full, pattern)); err == nil {
 		return nil, nil // a file with a star in its name
 	}
-	return nil, &noReach{fmt.Sprintf("Nothing matches `%s`.", given), "nothing matches"}
+	return nil, &noReach{fmt.Sprintf("Nothing matches `%s`.", given) + ts.namesIn(in.full, in.name), "nothing matches"}
 }
 
 // compareCounted puts names in the order people count: "page 2" before "page 10".

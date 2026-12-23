@@ -232,6 +232,7 @@ type notDone struct {
 	name, why string
 	look      string // the folder past the chat's folder that had to be looked in to know it
 	near      string // the path that isn't there: names like it are told with it
+	in        string // the folder nothing matched in: what it holds is told with it
 }
 
 func (l *notDone) Error() string { return l.why }
@@ -259,7 +260,7 @@ func (p *filePlan) mayTell(ctx context.Context) (no error) {
 		if p.seen[dir] = no == nil && asked <= 2; !p.seen[dir] {
 			for _, l := range p.left {
 				if l.look == dir {
-					l.why, l.look, l.near = fmt.Sprintf("`%s`: you may not look there.", shortLine(l.name, 100)), "", ""
+					l.why, l.look, l.near, l.in = fmt.Sprintf("`%s`: you may not look there.", shortLine(l.name, 100)), "", "", ""
 				}
 			}
 		}
@@ -278,6 +279,15 @@ func (p *filePlan) leftWords(ctx context.Context, most int) string {
 				tell = func(f string) string { return relIn(root, f) }
 			}
 			why += p.ts.nearHere(ctx, filepath.Dir(l.near), filepath.Base(l.near), tell)
+		}
+		if l.in != "" && i < 3 && p.mayLook(l.look) {
+			name := tellPath(l.in)
+			if l.look == "" {
+				if name = relIn(p.inChat(""), l.in); name == "." {
+					name = ""
+				}
+			}
+			why += p.ts.namesIn(l.in, name)
 		}
 		out = append(out, why)
 	}
@@ -422,14 +432,14 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 	for _, a := range asks {
 		one := []fileAsk{a}
 		if a.do != "folder" && strings.ContainsAny(path.Base(tidyPath(a.path)), "*?") {
-			if many, look, ok := p.matching(ctx, a); ok {
+			if many, in, look, ok := p.matching(ctx, a); ok {
 				if one = many; len(many) == 0 {
 					p.asked++
 					why := fmt.Sprintf("Nothing matches `%s`.", shortLine(a.path, 100))
 					if strings.ContainsAny(path.Dir(tidyPath(a.path)), "*?") {
 						why += " A pattern works in one folder: only its last part may have a *."
 					}
-					p.left = append(p.left, &notDone{name: a.path, why: why, look: look})
+					p.left = append(p.left, &notDone{name: a.path, why: why, look: look, in: in})
 				}
 				uses[tidyPath(a.to)] += len(many)
 				p.listed = true
@@ -462,16 +472,16 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 }
 
 // matching are the files a pattern names, "~/Downloads/*.jpg": those in that folder, not the hidden ones, nor the
-// folder they go to. look is the folder, when it's past the chat's.
-func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look string, ok bool) {
+// folder they go to. in is the folder, and look too when it's past the chat's.
+func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, in, look string, ok bool) {
 	given := tidyPath(a.path)
 	dir, pattern := path.Split(given)
 	if full, _, _, err := p.at(ctx, given, false); err == nil && p.isThere(full) {
-		return nil, "", false // a file whose name has a star in it
+		return nil, "", "", false // a file whose name has a star in it
 	}
 	full, _, away, err := p.at(ctx, firstNonEmpty(strings.TrimSuffix(dir, "/"), "."), false)
 	if err != nil {
-		return nil, "", false
+		return nil, "", "", false
 	}
 	if away {
 		look = full
@@ -483,7 +493,7 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look
 		}
 	}
 	if away && p.ts.opens(ctx, full) != nil {
-		return nil, look, true
+		return nil, "", look, true
 	}
 	es, _ := os.ReadDir(full)
 	for _, e := range es {
@@ -503,8 +513,55 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look
 			out[i].to = path.Join(dir, "Archive.zip")
 		}
 	}
-	return out, look, true
+	return out, full, look, true
 }
+
+// namesIn is what a folder holds, for a model whose pattern matched nothing there: asked for the installers, one
+// looked for "*.installer". The newest names come first. name is the folder as it's told, "" for the chat's own.
+func (ts *toolSet) namesIn(full, name string) string {
+	es, err := os.ReadDir(full)
+	if err != nil {
+		return ""
+	}
+	type one struct {
+		name string
+		at   time.Time
+	}
+	var all []one
+	for _, e := range es[:min(len(es), 5000)] {
+		if strings.HasPrefix(e.Name(), ".") || ts.closed(filepath.Join(full, e.Name()), false) != "" {
+			continue
+		}
+		x := one{name: e.Name()}
+		if info, err := e.Info(); err == nil {
+			x.at = info.ModTime()
+		}
+		if e.IsDir() {
+			x.name += "/"
+		}
+		all = append(all, x)
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	slices.SortStableFunc(all, func(a, b one) int { return b.at.Compare(a.at) })
+	names := make([]string, 0, namesMost)
+	for _, x := range all[:min(len(all), namesMost)] {
+		names = append(names, "`"+shortLine(x.name, 80)+"`")
+	}
+	if name != "" {
+		name = shownPath(name, true)
+	} else {
+		name = "This chat's folder"
+	}
+	more := ""
+	if len(all) > len(names) {
+		more = fmt.Sprintf(" and %s older ones, which list_files gives", fmtNum(len(all)-len(names)))
+	}
+	return " " + name + " holds " + strings.Join(names, ", ") + more + "."
+}
+
+const namesMost = 40
 
 // add works out one change. The error is why it's left out.
 func (p *filePlan) add(ctx context.Context, a fileAsk, many bool, all []fileAsk) error {
@@ -1351,6 +1408,9 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
 			ts.moved(s)
+			if ts.app != nil {
+				webMoved(ts.app.dataDir, s.do, s.from, done.To, s.things)
+			}
 		}
 		if len(u.Steps)%25 == 1 {
 			keep(p.steps[:at])
@@ -1506,6 +1566,7 @@ func (p *filePlan) one(ctx context.Context, s *fileStep) (done *doneStep, err er
 			return nil, err
 		}
 		made()
+		d.Was = s.into
 		return d, nil
 	}
 	return nil, errors.New("that can't be done")

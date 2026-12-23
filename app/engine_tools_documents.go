@@ -60,6 +60,12 @@ func (ts *toolSet) documentFrom(ctx context.Context, to writeTo, content string,
 		}
 		return nil, fmt.Sprintf("%s wasn't written: %s.", name, strings.TrimSuffix(err.Error(), ".")), "Couldn't write " + name + ": " + shortLine(plainWhy(err), 100), true
 	}
+	if d.off != "" {
+		if ts.tellOnce("total " + strings.ToLower(to.name)) {
+			return nil, fmt.Sprintf("%s wasn't written yet: %s. If it's right as it is, make the same call again.", name, d.off), "Didn't write " + name + " yet: its total didn't add up", true
+		}
+		d.notes = append(d.notes, upperFirst(d.off))
+	}
 	return d, "", "", false
 }
 

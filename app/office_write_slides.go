@@ -132,7 +132,7 @@ func realTitles(slides []madeSlide) []madeSlide {
 	for i := range slides {
 		s := &slides[i]
 		t := plainRuns(s.title)
-		if m := slideNumRe.FindStringSubmatch(t); m != nil && m[1] == strconv.Itoa(i+1) {
+		if m := slideNumRe.FindStringSubmatch(t); m != nil && (m[1] == strconv.Itoa(i+1) || m[1] == strconv.Itoa(i)) { // or not counting the first
 			if t = strings.TrimSpace(t[len(m[0]):]); t != "" {
 				s.title = []mdRun{{text: t}}
 			} else if len(s.body) > 0 && s.body[0].kind == mdHeading {

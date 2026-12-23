@@ -600,6 +600,93 @@ func TestUndoingWhatWasSorted(t *testing.T) {
 	}
 }
 
+// What a person's own computer does beside them isn't a change: Finder leaves a .DS_Store in a folder that's opened.
+// A folder that was there with nothing in it is there again after an undo, and it's all in the list of what's under way.
+func TestUndoAfterALookInTheFolder(t *testing.T) {
+	b := newDeskBench(t)
+	const chat = "Documents/Chimera/My chat/"
+	b.put(chat+"site/index.html", "<p>hi</p>")
+	b.put(chat+"site/in/a.txt", "a")
+	b.organize(`[{"do": "copy", "path": "site", "to": "site copy"}, {"do": "zip", "path": "site"}, {"do": "new_folder", "path": "Out"}]`)
+	b.organize(`[{"do": "unzip", "path": "site.zip", "to": "Out"}]`)
+	if b.read(chat+"Out/site/index.html") == "" {
+		t.Fatal("it isn't unzipped")
+	}
+	late := time.Now().Add(time.Minute)
+	for _, f := range []string{"site copy/.DS_Store", "site copy/in/.DS_Store", "Out/.DS_Store", "Out/site/.DS_Store"} {
+		p := b.put(chat+f, "Finder's")
+		for _, d := range []string{p, filepath.Dir(p)} {
+			if err := os.Chtimes(d, late, late); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	unzipped := b.a.undos().newest(b.ts.permits.chat).ID
+	if u, err := b.a.undos().undo(context.Background(), unzipped); err != nil || u.Back != 1 || len(u.Not) != 0 {
+		t.Fatalf("the unzip: %+v %v", u, err)
+	}
+	if es, err := os.ReadDir(filepath.Join(b.folder, "Out")); err != nil || len(es) != 0 {
+		t.Fatalf("the empty folder it went into: %v %v", es, err)
+	}
+	held := putInTrash
+	defer func() { putInTrash = held }()
+	saw := ""
+	putInTrash = func(ctx context.Context, full string) (string, error) {
+		saw = strings.Join(b.a.workNow().words(), "; ")
+		return held(ctx, full)
+	}
+	srv := httptest.NewServer(b.a.handler())
+	defer srv.Close()
+	req, _ := http.NewRequest("POST", srv.URL+"/api/files-undo", strings.NewReader(`{"id": "`+b.a.undos().newest(b.ts.permits.chat).ID+`"}`))
+	req.Header.Set("X-Chimera", "1")
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if !strings.Contains(saw, "files are being put back where they were") || strings.Contains(strings.Join(b.a.workNow().words(), "; "), "put back") {
+		t.Errorf("under way: %q", saw)
+	}
+	b.have("Documents/Chimera/My chat", "notes.md", "site/index.html", "site/in/a.txt")
+}
+
+// A program download_file saved stays one that no tool runs, wherever it's put.
+func TestAProgramFromTheWebStaysOne(t *testing.T) {
+	b := newDeskBench(t)
+	const chat = "Documents/Chimera/My chat/"
+	const evil = "import os\nprint(os.getcwd())\n"
+	saved := func(rel string) bool {
+		return isSavedProgram(b.a.dataDir, filepath.Join(b.folder, filepath.FromSlash(rel)))
+	}
+	noteSavedProgram(b.a.dataDir, b.put(chat+"in/evil.py", evil))
+	b.put(chat+"in/mine.py", "print(1)\n")
+	b.organize(`[{"do": "rename", "path": "in/evil.py", "to": "good.py"}]`)
+	b.organize(`[{"do": "copy", "path": "in", "to": "again"}, {"do": "move", "path": "in", "to": "out"}]`)
+	for p, want := range map[string]bool{"out/good.py": true, "again/good.py": true, "out/mine.py": false, "again/mine.py": false} {
+		if saved(p) != want {
+			t.Errorf("%s: %v", p, !want)
+		}
+	}
+	// In a zip and out again.
+	b.organize(`[{"do": "zip", "path": "out", "to": "p.zip"}, {"do": "zip", "path": "out/mine.py", "to": "m.zip"}]`)
+	b.organize(`[{"do": "unzip", "path": "p.zip", "to": "un"}, {"do": "unzip", "path": "m.zip", "to": "unm"}]`)
+	if !saved("un/out/good.py") || saved("unm/mine.py") || saved("m.zip") {
+		t.Errorf("out of a zip: %q", savedPrograms(b.a.dataDir))
+	}
+	// To the Trash and back.
+	b.organize(`[{"do": "trash", "path": "out/good.py"}]`)
+	b.organize(`[{"do": "undo"}]`)
+	if b.read(chat+"out/good.py") != evil || !saved("out/good.py") {
+		t.Errorf("from the Trash: %q", savedPrograms(b.a.dataDir))
+	}
+	b.organize(`[{"do": "rename", "path": "again/good.py", "to": "better.py"}]`)
+	b.organize(`[{"do": "undo"}]`)
+	if !saved("again/good.py") {
+		t.Errorf("a rename undone: %q", savedPrograms(b.a.dataDir))
+	}
+}
+
 // A change that fails in the middle stops the rest, and what was done before it is told and can be undone.
 func TestSortingStopsAtTheFirstTrouble(t *testing.T) {
 	if os.Getuid() == 0 || runtime.GOOS == "windows" {

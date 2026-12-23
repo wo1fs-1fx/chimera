@@ -362,6 +362,7 @@ func TestMakingAPowerPoint(t *testing.T) {
 		"# Slide 1: Garden\nBy Alex\n\n# Slide 2: Goals\n- a\n\n# Slide 3\n## Money\n- b\n": "# Garden|By Alex|# Goals|- a|# Money|- b",
 		"# Title\n\n- the only words\n":                                                     "# Title|- the only words",
 		"# Slide 7: what a slide is\n\n- a\n":                                               "# Slide 7: what a slide is|- a",
+		"# Garden\nBy Alex\n\n# Slide 1: Goals\n- a\n\n# Slide 2: Money\n- b\n":             "# Garden|By Alex|# Goals|- a|# Money|- b",
 		"# Deck\n\n# Goals\n\n## Soon\n- a\n\n## Later\n- b\n\n# Money\n\n## In\n- c\n":     "# Deck|# Goals|Soon|- a|Later|- b|# Money|In|- c",
 	} {
 		d := madeOf(t, ".pptx", in, "")

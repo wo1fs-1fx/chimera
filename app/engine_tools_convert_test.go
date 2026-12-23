@@ -793,8 +793,13 @@ func TestDocumentsOnAMac(t *testing.T) {
 			t.Errorf("%s: %q lacks %q", args, res, want)
 		}
 	}
+	// Asked for one page: told once that it takes them all, and then how that page is named.
 	b.says("Page 1 of report.pdf on its own, please")
-	if res, _, _, _ := b.convert(`{"path": "report.pdf", "save_as": "x.pdf"}`); !strings.Contains(res, "page 1 alone is keep_from 1 with keep_to 1") {
+	res, line, bad, _ = b.convert(`{"path": "report.pdf", "save_as": "x.pdf"}`)
+	if !bad || res != "Nothing was made yet: that takes all of its pages, and the person asked for page 1: keep_from 1 with keep_to 1. If it's what they mean, make the same call again." || line != "Couldn't make `x.pdf` yet: it had other pages than you asked for" {
+		t.Fatalf("%s | %s", res, line)
+	}
+	if res, _, _, _ = b.convert(`{"path": "report.pdf", "save_as": "x.pdf"}`); !strings.Contains(res, "page 1 alone is keep_from 1 with keep_to 1") {
 		t.Fatalf("%s", res)
 	}
 	// The older kinds and back, tables and what's bold kept.
@@ -868,7 +873,7 @@ func TestConvertingPastTheChatsFolderAsksOnce(t *testing.T) {
 		}
 	}
 	b.put("Pictures/key.txt", "-----BEGIN RSA PRIVATE KEY-----\nabc\n")
-	if res, _, _, _ := b.convert(`{"path": "~/Pictures/*.txt", "save_as": "*.md"}`); !strings.Contains(res, "Nothing matches") {
+	if res, _, _, _ := b.convert(`{"path": "~/Pictures/*.txt", "save_as": "*.md"}`); !strings.Contains(res, "Nothing matches `~/Pictures/*.txt`. `~/Pictures/` holds `") {
 		t.Fatalf("a key by a pattern: %s", res)
 	}
 }
