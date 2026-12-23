@@ -70,20 +70,46 @@ func TestACommandASmallModelGetsAlmostRight(t *testing.T) {
 	b := newDeskBench(t)
 	b.ts.inOllama = true
 	b.a.tools = &ToolScanner{ext: map[string]ToolInfo{"python": {Path: "/usr/bin/python3"}}}
+	b.put("Documents/Chimera/My chat/project/test_sums.py", "x")
 	told := func(command, folder, printed string) string {
 		res := "It ended with exit status 1 in 0.1 s.\nIt printed:\n```\n" + printed + "\n```"
 		return strings.TrimPrefix(b.ts.callInstead(t.Context(), "run_command", toolArgs{Command: command, Folder: folder}, res), res)
 	}
 	for _, c := range [][4]string{
-		{"python test_sums.py", "", "/bin/sh: python: command not found", "\n[Chimera: it's called python3 here. Call run_command again now with python3 in place of python.]"},
-		{"pip install x", "", "zsh: command not found: pip", "\n[Chimera: it's called pip3 here. Call run_command again now with pip3 in place of pip.]"},
-		{"python3 project/test_sums.py", "project", "can't open file '/tmp/project/project/test_sums.py': [Errno 2] No such file or directory", "\n[Chimera: it already runs in `project`: leave `project/` out of the command.]"},
-		{"python3 test_sums.py", "project", "can't open file 'test_sums.py': [Errno 2] No such file or directory", ""},
-		{"python3 myproject/a.py", "project", "No such file or directory", ""},
+		{"python test_sums.py", "", "/bin/sh: python: command not found", "\n[Chimera: it's called python3 here. Call run_command again now with command \"python3 test_sums.py\".]"},
+		{"cd x && python -m unittest", "", "/bin/sh: python: command not found", "\n[Chimera: it's called python3 here. Call run_command again now with command \"cd x && python3 -m unittest\".]"},
+		{"pip install x", "", "zsh: command not found: pip", "\n[Chimera: it's called pip3 here. Call run_command again now with command \"pip3 install x\".]"},
 		{"npm test", "", "npm: command not found", ""},
 	} {
 		if got := told(c[0], c[1], c[2]); got != c[3] {
 			t.Errorf("%s in %q: %q", c[0], c[1], got)
+		}
+	}
+	for _, c := range [][3]string{ // the folder it runs in, named once more in its paths
+		{"python3 project/test_sums.py", "project", "python3 test_sums.py"},
+		{"python3 ./project/test_sums.py -v && cat 'project/test_sums.py'", "./project/", "python3 test_sums.py -v && cat 'test_sums.py'"},
+		{"python3 project/none.py", "project", "python3 project/none.py"},
+		{"python3 test_sums.py", "project", "python3 test_sums.py"},
+		{"python3 project/test_sums.py", "", "python3 project/test_sums.py"},
+		{"python3 project/test_sums.py", "~/project", "python3 project/test_sums.py"},
+		{"echo project/", "project", "echo project/"},
+	} {
+		if got := b.ts.inItsFolder(c[0], c[1]); got != c[2] {
+			t.Errorf("%s in %q runs as %s", c[0], c[1], got)
+		}
+	}
+	if got := string(withArg("run_command", json.RawMessage(`{"cmd": "a", "folder": "x"}`), "command", "b && c")); got != `{"command":"b \u0026\u0026 c","folder":"x"}` {
+		t.Errorf("its arguments then: %s", got)
+	}
+	// Code given with a script that's there: it's the script that runs.
+	b.put("Documents/Chimera/My chat/project/test_sums.py", "print('the real one')\n")
+	if py := findPython(); py != "" && canSandbox() {
+		b.a.tools = &ToolScanner{ext: map[string]ToolInfo{"python": {Path: py}}}
+		if res, _, _, _ := b.call("run_script", `{"code": "print('made up')", "path": "project/test_sums.py"}`); !strings.Contains(res, "the real one") || strings.Contains(res, "made up") || !strings.Contains(res, "it's `project/test_sums.py` that ran, not the code given with it") {
+			t.Errorf("code with a script's path: %s", res)
+		}
+		if res, _, _, _ := b.call("run_script", `{"code": "print('mine')", "path": "project/none.py"}`); !strings.Contains(res, "mine") {
+			t.Errorf("code with a path that isn't there: %s", res)
 		}
 	}
 	b.a.tools = nil
@@ -140,5 +166,73 @@ func TestThisFolderIsTheChats(t *testing.T) {
 	os.MkdirAll(filepath.Join(b.home, filepath.FromSlash(chat)), 0o755)
 	if res, _, _, _ := b.call("list_files", `{"path": "~"}`); strings.Contains(res, "where to look first") {
 		t.Errorf("with nothing in the chat's folder: %s", res)
+	}
+}
+
+// The chat's own files come before others of that name, and an undo that's asked for is one.
+func TestTheChatsOwnFilesComeFirst(t *testing.T) {
+	b := newDeskBench(t)
+	const chat = "Documents/Chimera/My chat/"
+	b.ts.inOllama = true
+	for _, p := range []string{chat + "recipe.txt", "Documents/other/recipe.txt", "Documents/other/plan.txt"} {
+		b.put(p, "lentils\n")
+	}
+	b.put(chat+"sea.png", string(pngOf(t, cutout(40, 20))))
+	b.put("Documents/other/hill.png", string(pngOf(t, cutout(40, 20))))
+	b.ts.newest = "Get rid of recipe.txt please"
+	if res, _, _, asked := b.call("search_files", `{"path": "~", "text": "recipe.txt"}`); len(asked) > 0 || !strings.Contains(res, "It's the name of a file there: call read_file with path \"recipe.txt\"") || strings.Contains(res, "other") {
+		t.Errorf("a file here by its name: %s", res)
+	}
+	b.ts.newest = "Move the images there"
+	if res, _, _, asked := b.call("search_files", `{"path": "~/", "text": ".jpg|.jpeg|.png"}`); len(asked) > 0 || !strings.Contains(res, "`sea.png`") || strings.Contains(res, "hill.png") || strings.Contains(res, "call read_file") {
+		t.Errorf("pictures here: %s", res)
+	}
+	if res, _, _, asked := b.call("search_files", `{"path": "~", "text": "png"}`); len(asked) > 0 || !strings.Contains(res, "`sea.png`") {
+		t.Errorf("a kind of file: %s", res)
+	}
+	// One of them put in the home folder is read here, unless there's one there too.
+	if res, _, bad, asked := b.call("read_file", `{"path": "~/recipe.txt"}`); bad || len(asked) > 0 || !strings.Contains(res, "lentils") {
+		t.Errorf("a file here by another path: %s", res)
+	}
+	b.put(chat+"todo.txt", "bread\n") // the home folder has one too
+	if got := b.ts.hereInstead("~/todo.txt") + b.ts.hereInstead("~/none.txt") + b.ts.hereInstead("recipe.txt") + b.ts.hereInstead("/etc/recipe.txt"); got != "" {
+		t.Errorf("a file that's there, or none by that name: %s", got)
+	}
+	b.ts.newest = "Make a folder called Pics and move the images there"
+	if res, _, _, _ := b.call("search_files", `{"path": "~/", "text": ".jpg|.png"}`); !strings.HasSuffix(res, "[Chimera: next, call organize_files with a change for each file that's meant, by its name.]") {
+		t.Errorf("pictures to move: %s", res)
+	}
+	if res, _, bad, _ := b.call("read_file", `{"path": "~/sea.png"}`); !bad || !strings.Contains(res, "It needn't be read to be moved, renamed or copied: call organize_files now") {
+		t.Errorf("a picture to move: %s", res)
+	}
+	b.ts.newest = "What's in the picture?"
+	if res, _, _, _ := b.call("read_file", `{"path": "sea.png"}`); strings.Contains(res, "organize_files") {
+		t.Errorf("a picture to look at: %s", res)
+	}
+	for _, text := range []string{"plan.txt", ".gif", "lentils", "hill"} { // not here, or words to look for everywhere
+		args, _ := json.Marshal(map[string]string{"path": "~", "text": text})
+		if res, _, _, _ := b.call("search_files", string(args)); !strings.Contains(res, "`~/Documents` was searched") {
+			t.Errorf("%s: %s", text, res)
+		}
+	}
+
+	res, _, bad, _ := b.call("organize_files", `{"changes": [{"do": "move", "path": "recipe.txt", "to": "old/"}]}`)
+	if bad || b.read(chat+"old/recipe.txt") == "" {
+		t.Fatalf("a move: %s", res)
+	}
+	b.ts.newest = "Undo that please"
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); !bad || !strings.HasSuffix(res, `call organize_files now with changes [{"do": "undo"}].`) || b.read(chat+"old/recipe.txt") == "" {
+		t.Errorf("something else for an undo: %s", res)
+	}
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "undo"}]}`); bad || b.read(chat+"recipe.txt") == "" {
+		t.Errorf("the undo: %s", res)
+	}
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "rename", "path": "recipe.txt", "to": "soup.txt"}]}`); bad || b.read(chat+"soup.txt") == "" {
+		t.Errorf("another change after it: %s", res)
+	}
+	for said, want := range map[string]bool{"Undo that please": true, "no, put it back": true, "Oops, undo": true, "can you undo the last change?": true, "Move undo.txt to old": false, "Add an undo button to the page": false, "Put the pictures back to back": false} {
+		if undoAsk.MatchString(said) != want {
+			t.Errorf("%q asks for an undo: %v", said, !want)
+		}
 	}
 }

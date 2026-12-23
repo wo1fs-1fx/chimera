@@ -24,10 +24,13 @@ var (
 	hereAsk  = regexp.MustCompile(`(?i)\b(?:this|the|current|same) (?:folder|directory)\b|\b(?:in|from) here\b`)
 	wholeAsk = regexp.MustCompile(`(?i)\b(?:computer|mac|macbook|pc|laptop|machine|disk|drive|home (?:folder|directory)|desktop|downloads|documents|everywhere|anywhere|somewhere)\b|~|\ball (?:of )?my (?:files|folders)\b`)
 	fileName = regexp.MustCompile(`^[^\n/\\]{1,200}\.[A-Za-z0-9]{1,8}$`)
+	undoAsk  = regexp.MustCompile(`(?i)^\W*(?:(?:no|oh|oops|wait|please|sorry|actually|can you|could you)\W+)*(?:undo\b|(?:put|move|change) (?:it|them|that|those|everything) back\b|revert\b|take (?:it|that) back\b)`)
+	endings  = regexp.MustCompile(`^\W*\.?([a-z0-9]{2,5})\W*$`)
+	bareKind = regexp.MustCompile(`^(?:png|jpe?g|gif|webp|heic|tiff?|bmp|mp3|mp4|mov|m4a|wav|pdf|docx?|xlsx?|pptx?|csv|txt|zip)$`)
 
-	// notFound: a command that has another name here. noSuchFile: one that went for a file that isn't there.
-	notFound   = regexp.MustCompile(`\b(python|pip): (?:command )?not found|command not found: (python|pip)\b`)
-	noSuchFile = regexp.MustCompile(`(?i)no such file or directory|can't open file|cannot find (?:the )?(?:file|path|module)`)
+	// notFound: a command that has another name here. inFolder: a path in one.
+	notFound = regexp.MustCompile(`\b(python|pip): (?:command )?not found|command not found: (python|pip)\b`)
+	inFolder = regexp.MustCompile(`[^\s"'=;|&()]+`)
 )
 
 // runMeant is runOne, with what a model in Ollama means by a call put right.
@@ -47,8 +50,28 @@ func (ts *toolSet) runMeant(ctx context.Context, name string, args json.RawMessa
 			more = "\n[Chimera: this is this chat's folder, where to look first. To find a file somewhere else, call list_files with path \"~\" and name a word of its name, like \"lease\".]"
 		}
 	case "search_files":
-		if ts.meansHere(a.Path, false) {
+		if ts.meansHere(a.Path, false) || insteadOfHome(a.Path) != "" && ts.namesHere(ctx, a.Text) {
 			args, _ = json.Marshal(map[string]any{"text": a.Text, "regex": bool(a.Regex)})
+		}
+	case "organize_files":
+		asks, _ := readChanges(a.Changes)
+		undo := slices.ContainsFunc(asks, func(x fileAsk) bool { return x.do == "undo" })
+		if !undo && !ts.undid && undoAsk.MatchString(ts.newest) && ts.app != nil && ts.permits != nil && ts.app.undos().newest(ts.permits.chat).ID != "" {
+			return "Nothing was changed. They asked you to undo what was changed last: call organize_files now with changes [{\"do\": \"undo\"}].", "Didn't change anything: you asked for an undo", true
+		}
+		ts.undid = ts.undid || undo
+	case "read_file", "look_at", "edit_file":
+		if rel := ts.hereInstead(a.Path); rel != "" {
+			args, a.Path = withArg(name, args, "path", rel), rel
+		}
+	case "run_command":
+		if c := ts.inItsFolder(a.Command, a.Folder); c != a.Command {
+			args, a.Command = withArg(name, args, "command", c), c
+		}
+	case "run_script":
+		if rel := ts.scriptHere(a.Path); rel != "" && strings.TrimSpace(a.Code) != "" { // told to run the tests, it gave some of its own as well
+			args, _ = json.Marshal(map[string]any{"path": rel, "args": a.Args})
+			more = "\n[Chimera: it's `" + rel + "` that ran, not the code given with it. To run code, give it without a path.]"
 		}
 	case "write_file":
 		if told := ts.wouldEmpty(a); told != "" {
@@ -57,7 +80,7 @@ func (ts *toolSet) runMeant(ctx context.Context, name string, args json.RawMessa
 	}
 	result, shown, bad := ts.runOne(ctx, name, args)
 	if bad {
-		return ts.callInstead(ctx, name, a, result), shown, bad
+		result = ts.callInstead(ctx, name, a, result)
 	}
 	return result + more, shown, bad
 }
@@ -93,11 +116,37 @@ func (ts *toolSet) wouldEmpty(a toolArgs) string {
 	return "Nothing was written: `" + rel + "` would be left empty. To delete it, " + changeCall("trash", rel, "") + " If they want it empty, give a line break as its content."
 }
 
+// asGiven is words in quotes as a model is to give them: JSON, with & and < as they are.
+func asGiven(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSpace(b.String())
+}
+
+// toSort says whether the person's newest message asks for files to be moved, renamed or the like.
+func (ts *toolSet) toSort() bool {
+	return strings.HasSuffix(callAskedFor(ts.newest, ts.has), "organize_files")
+}
+
+// scriptHere is a Python script of the chat's folder by its path there ("": there's none).
+func (ts *toolSet) scriptHere(p string) string {
+	rel, out := ts.leads(p)
+	if rel == "" || out != "" || ts.folder == "" || strings.ToLower(path.Ext(rel)) != ".py" {
+		return ""
+	}
+	if st, err := os.Lstat(filepath.Join(ts.folder, filepath.FromSlash(rel))); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return rel
+}
+
 // changeCall is a call to organize_files as a model is told to make it.
 func changeCall(do, p, to string) string {
-	c := `{"do": "` + do + `", "path": ` + string(jsonString(p))
+	c := `{"do": "` + do + `", "path": ` + asGiven(p)
 	if to != "" {
-		c += `, "to": ` + string(jsonString(to))
+		c += `, "to": ` + asGiven(to)
 	}
 	return "call organize_files with changes [" + c + "}]."
 }
@@ -105,6 +154,10 @@ func changeCall(do, p, to string) string {
 // callInstead is what a call that went wrong gave (result), or the call that does what was meant.
 func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, result string) string {
 	switch name {
+	case "read_file":
+		if looksPicture(a.Path) && strings.Contains(result, "isn't text (it's a") && ts.toSort() {
+			return "There are no words in `" + tidyPath(a.Path) + "` to read: it's a picture. It needn't be read to be moved, renamed or copied: call organize_files now, with a change for each file that's meant, by its name."
+		}
 	case "edit_file":
 		p := tidyPath(a.Path)
 		old, now := strings.Trim(a.OldString, " \t\r\n`\"'"), strings.Trim(a.NewString, " \t\r\n`\"'")
@@ -130,13 +183,8 @@ func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, res
 		}
 		return result + " This chat's folder holds " + strings.Join(holds, ", ") + ".\n[Chimera: call organize_files again now, with a change for each file that's meant, by its name" + each + ".]"
 	case "run_command":
-		if m := notFound.FindStringSubmatch(result); m != nil && ts.app != nil && ts.app.tools != nil && ts.app.tools.Path("python") != "" {
-			as := firstOf(m[1], m[2])
-			return result + "\n[Chimera: it's called " + as + "3 here. Call run_command again now with " + as + "3 in place of " + as + ".]"
-		}
-		in := strings.Trim(tidyPath(a.Folder), "/")
-		if in != "" && in != "." && noSuchFile.MatchString(result) && regexp.MustCompile(`(?:^|[\s"'=./])`+regexp.QuoteMeta(in)+`/`).MatchString(a.Command) {
-			return result + "\n[Chimera: it already runs in `" + in + "`: leave `" + in + "/` out of the command.]"
+		if again, why := ts.commandAgain(a, result); again != "" {
+			return result + "\n[Chimera: " + why + ". Call run_command again now with command " + asGiven(again) + ".]"
 		}
 	case "computer":
 		do := strings.ToLower(strings.TrimSpace(a.Do))
@@ -148,6 +196,100 @@ func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, res
 		}
 	}
 	return result
+}
+
+// namesHere says whether what a search is for is the name of a file in the chat's folder, or the kinds of files there
+// are in it (".jpg|.png"): the ones here are meant then, whatever else has such a name.
+func (ts *toolSet) namesHere(ctx context.Context, text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	files := ts.filesHere(ctx)
+	if text == "" || len(files) == 0 {
+		return false
+	}
+	has := func(is func(name string) bool) bool {
+		return slices.ContainsFunc(files, func(f string) bool { return is(strings.ToLower(path.Base(strings.Trim(f, "`")))) })
+	}
+	if has(func(n string) bool { return n == text }) {
+		return true
+	}
+	kinds := strings.FieldsFunc(text, func(r rune) bool { return r == '|' || r == ',' || r == ' ' || r == ';' })
+	found := false
+	for _, k := range kinds {
+		m := endings.FindStringSubmatch(k)
+		if m == nil || !strings.ContainsAny(k, ".*") && !bareKind.MatchString(k) {
+			return false
+		}
+		found = found || has(func(n string) bool { return path.Ext(n) == "."+m[1] })
+	}
+	return found
+}
+
+// hereInstead is a file of the chat's folder that a model put in the home folder ("~/sea.png"), where there's none by
+// that name ("": it isn't that).
+func (ts *toolSet) hereInstead(p string) string {
+	full := fullPath(tidyPath(p))
+	if full == "" || ts.folder == "" || !inDir(homeDir(), full) || inDir(ts.folder, full) {
+		return ""
+	}
+	if _, err := os.Lstat(full); err == nil {
+		return ""
+	}
+	rel := relIn(homeDir(), full)
+	if st, err := os.Lstat(filepath.Join(ts.folder, filepath.FromSlash(rel))); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return rel
+}
+
+// inItsFolder is a command without the folder it runs in at the start of its paths: Qwen3 4B gave "python3
+// project/test_sums.py" with the folder "project", and gave it again when it was told.
+func (ts *toolSet) inItsFolder(command, folder string) string {
+	in := strings.Trim(strings.TrimPrefix(tidyPath(folder), "./"), "/")
+	if in == "" || in == "." || ts.folder == "" || fullPath(tidyPath(folder)) != "" {
+		return command
+	}
+	at := filepath.Join(ts.folder, filepath.FromSlash(in))
+	there := func(p string) bool { _, err := os.Lstat(filepath.Join(at, filepath.FromSlash(p))); return err == nil }
+	return inFolder.ReplaceAllStringFunc(command, func(w string) string {
+		if rest, ok := strings.CutPrefix(strings.TrimPrefix(w, "./"), in+"/"); ok && rest != "" && !there(w) && there(rest) {
+			return rest
+		}
+		return w
+	})
+}
+
+// commandAgain is a command that went wrong (result) since a program has another name here, with that name ("": it
+// didn't).
+func (ts *toolSet) commandAgain(a toolArgs, result string) (again, why string) {
+	m := notFound.FindStringSubmatch(result)
+	if m == nil || ts.app == nil || ts.app.tools == nil || ts.app.tools.Path("python") == "" {
+		return "", ""
+	}
+	as := firstOf(m[1], m[2])
+	again = regexp.MustCompile(`(^|[\s;&|(])`+as+`(\s|$)`).ReplaceAllString(a.Command, "${1}"+as+"3${2}")
+	if again == a.Command {
+		return "", ""
+	}
+	return again, "it's called " + as + "3 here"
+}
+
+// withArg is a call's arguments with one of them changed.
+func withArg(tool string, args json.RawMessage, name, to string) json.RawMessage {
+	m := map[string]json.RawMessage{}
+	if json.Unmarshal(args, &m) != nil {
+		return args
+	}
+	for k := range m { // under its own name alone: models have others for it
+		if k != name && argName(tool, k) == name {
+			delete(m, k)
+		}
+	}
+	m[name] = jsonString(to)
+	b, err := json.Marshal(m)
+	if err != nil {
+		return args
+	}
+	return b
 }
 
 // filesHere are the names of the files in the chat's folder and the folders in it, nil when there are too many to

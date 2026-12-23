@@ -177,6 +177,7 @@ var (
 		"Make sea.png 200 pixels wide and save it as sea-small.jpg",
 		"shrink holiday.mp4 so I can send it",
 		"put this table on my clipboard",
+		"Make a folder called Pics and move the images there",
 	}
 	needsNoToolsFour = []string{
 		"what programs are open source?",
@@ -189,6 +190,8 @@ var (
 		"the app should open a calculator when I press C",
 		"delete the second function and rename the first",
 		"copy the style of the header to the footer",
+		"move the images to the left and make them bigger",
+		"put the photos in two columns and move the videos below them",
 	}
 
 	needsNoToolsThree = []string{
@@ -266,29 +269,30 @@ func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
 func TestTheCallThatDoesWhatsAskedFor(t *testing.T) {
 	all := func(string) bool { return true }
 	for s, want := range map[string]string{
-		"what's the biggest file in my downloads?":           `list_files with path "~/Downloads"`,
-		"are there photos of the dog in my pictures folder?": `list_files with path "~/Pictures"`,
-		"rename all the photos in this folder by date":       "list_files to see what's there, and then organize_files",
-		"Rename letter.txt to letter-final.txt":              "organize_files",
-		"zip up the project folder and put it on my desktop": "organize_files",
-		"What's the locker code I just copied?":              `computer with do "paste"`,
-		"copy my shopping list to the clipboard":             `computer with do "copy"`,
-		"open spotify":                                       `computer with do "open"`,
-		"which apps are open right now?":                     `computer with do "running"`,
-		"set a timer for 20 minutes":                         `computer with do "remind"`,
-		"how full is my hard drive?":                         `computer with do "info"`,
-		"look at my screen and tell me what's wrong":         `computer with do "screenshot"`,
-		"run the tests in my project":                        "run_command",
-		"run this python script and tell me what it prints":  "run_script",
-		"resize logo.png to 512 pixels wide":                 "convert_file",
-		"make all the pictures in this folder smaller":       "convert_file",
-		"make me a word document with this week's meal plan": `write_file with a path that ends in ".docx"`,
-		"put this in an excel file for me":                   `write_file with a path that ends in ".xlsx"`,
-		"save this as a PDF":                                 `write_file with a path that ends in ".pdf"`,
-		"download the video from https://example.com/v/123":  "download_file",
-		"find my lease and tell me when it ends":             "", // looked for first
-		"write a poem about my desktop computer":             "",
-		"what should I put in my documents for a visa?":      "",
+		"what's the biggest file in my downloads?":            `list_files with path "~/Downloads"`,
+		"are there photos of the dog in my pictures folder?":  `list_files with path "~/Pictures"`,
+		"rename all the photos in this folder by date":        "list_files to see what's there, and then organize_files",
+		"Rename letter.txt to letter-final.txt":               "organize_files",
+		"zip up the project folder and put it on my desktop":  "organize_files",
+		"Make a folder called Pics and move the images there": "list_files to see what's there, and then organize_files",
+		"What's the locker code I just copied?":               `computer with do "paste"`,
+		"copy my shopping list to the clipboard":              "search_files for what you don't know, and then computer with do \"copy\" and the words themselves as what",
+		"open spotify":                                        `computer with do "open"`,
+		"which apps are open right now?":                      `computer with do "running"`,
+		"set a timer for 20 minutes":                          `computer with do "remind"`,
+		"how full is my hard drive?":                          `computer with do "info"`,
+		"look at my screen and tell me what's wrong":          `computer with do "screenshot"`,
+		"run the tests in my project":                         "run_command",
+		"run this python script and tell me what it prints":   "run_script",
+		"resize logo.png to 512 pixels wide":                  "convert_file",
+		"make all the pictures in this folder smaller":        "convert_file",
+		"make me a word document with this week's meal plan":  `write_file with a path that ends in ".docx"`,
+		"put this in an excel file for me":                    `write_file with a path that ends in ".xlsx"`,
+		"save this as a PDF":                                  `write_file with a path that ends in ".pdf"`,
+		"download the video from https://example.com/v/123":   "download_file",
+		"find my lease and tell me when it ends":              "", // looked for first
+		"write a poem about my desktop computer":              "",
+		"what should I put in my documents for a visa?":       "",
 		"hi": "",
 	} {
 		if got := callAskedFor(s, all); got != want {
