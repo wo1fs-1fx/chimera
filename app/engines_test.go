@@ -629,6 +629,32 @@ func TestAMistakeInEnginesJSONIsSaid(t *testing.T) {
 	}
 }
 
+// An engine that goes from the list just as it's gone through is left out, and nothing worse comes of it.
+func TestAnEngineGoesWhileTheyreListed(t *testing.T) {
+	a, _ := engineApp(t, func(s *EngineSpec) { s.Lend = true })
+	file := filepath.Join(a.dataDir, "engines.json")
+	aside, done := file+".aside", make(chan struct{})
+	go func() {
+		defer close(done)
+		for end := time.Now().Add(time.Second); time.Now().Before(end); {
+			_, _ = os.Rename(file, aside), os.Rename(aside, file)
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			if len(a.engines.Views()) != 1 || len(a.engines.Models()) != 1 || len(a.engines.Lent()) != 1 {
+				t.Error("it's back, and isn't listed")
+			}
+			return
+		default:
+			a.engines.Views()
+			a.engines.Models()
+			a.engines.Lent()
+		}
+	}
+}
+
 func TestEngineModelsAreNamedEngineColonID(t *testing.T) {
 	for in, want := range map[string]string{"engine:deepseek-v4.1-flash": "deepseek-v4.1-flash", "engine:Bad ID": "", "gemma4:12b": "", "engine:": ""} {
 		id, ok := engineID(in)

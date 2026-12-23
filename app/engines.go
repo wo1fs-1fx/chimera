@@ -774,7 +774,10 @@ func (m *EngineManager) Views() []EngineView {
 	m.reloadLocked()
 	out := []EngineView{}
 	for _, s := range m.specs {
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		v := EngineView{ID: s.ID, Model: enginePrefix + s.ID, Name: s.Name, Note: s.Note, Status: e.status, Error: e.err,
 			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
@@ -1084,7 +1087,10 @@ func (m *EngineManager) Models() []EngineModel {
 		if s.Pair != nil {
 			continue // a cable pair's model is read from Ollama's store or a folder of the person's, not a drive of its own
 		}
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		em := EngineModel{ID: s.ID, Name: s.Name, Paths: s.paths(), Copies: map[string]bool{}}
 		for _, p := range s.Copies {
 			em.Copies[p] = true
@@ -1365,7 +1371,10 @@ func (m *EngineManager) Lent() []ModelInfo {
 				continue // its helper isn't at the other end of the cable, or doesn't lend its memory now
 			}
 		}
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		mi := ModelInfo{Name: s.ID, Caps: []string{"completion"}, Context: s.context(), CtxMax: s.context(),
 			Fits: "comfortable", Loaded: e.status == "ready", Engine: true, ParamsB: s.ParamsB, ByNameOnly: s.ByNameOnly}
 		// The most a chat sent to it can grow to: the top of its ladder of lent versions
