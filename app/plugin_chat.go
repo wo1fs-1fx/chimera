@@ -642,6 +642,9 @@ func pluginCandidatesFrom(ps []PluginInfo, text, mime string) []PluginCandidate 
 			Devices: 1, Relevance: rel, Score: pluginPriorStars, match: match})
 	}
 	rankPluginCandidates(out)
+	dustPlace(out, text, func(id string) PluginInfo {
+		return ps[slices.IndexFunc(ps, func(p PluginInfo) bool { return p.ID == id })]
+	})
 	return out
 }
 

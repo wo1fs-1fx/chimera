@@ -21,6 +21,11 @@ w, h = image.size
 if not w or not h:
     print("PICTURE_FAILED Blender couldn't read the picture")
     sys.exit(1)
+real = (w, h)
+if w * h > 2048 * 2048:  # a phone's 48 megapixels would take gigabytes below, and end at 512 pixels all the same
+    k = math.sqrt(2048 * 2048 / (w * h))
+    image.scale(max(1, int(w * k)), max(1, int(h * k)))
+    w, h = image.size
 px = np.empty(w * h * 4, np.float32)
 image.pixels.foreach_get(px)
 a = px.reshape(h, w, 4)[::-1].astype(np.float64)  # Blender keeps the bottom row first
@@ -30,6 +35,8 @@ a = {"2": lambda x: x[:, ::-1], "3": lambda x: x[::-1, ::-1], "4": lambda x: x[:
      "5": lambda x: x.transpose(1, 0, 2), "6": lambda x: np.rot90(x, -1),
      "7": lambda x: x[::-1, ::-1].transpose(1, 0, 2), "8": lambda x: np.rot90(x, 1)}.get(turn, lambda x: x)(a)
 h, w = a.shape[:2]
+if turn in ("5", "6", "7", "8"):  # it was lying on its side
+    real = real[::-1]
 
 # white under what's see-through, as Image.paste(rgba, mask=alpha) on white does
 alpha = np.clip(a[..., 3:4], 0, 1)
@@ -71,4 +78,4 @@ def chunk(kind, data):
 with open(dst, "wb") as f:
     f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
-print("PICTURE_OK %d %d %d %d" % (w, h, W, H))
+print("PICTURE_OK %d %d %d %d" % (*real, W, H))

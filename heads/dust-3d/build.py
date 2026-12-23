@@ -1,6 +1,7 @@
 """Builds a Sand3D program Dust wrote, in Blender: <out>/<name>.glb (Sand3D's own export, in metres), its trace
 (<name>.trace.json: boxes, parts, names), a preview picture (<name>_preview.png) and facts.json, which run.py reads.
-As Dust's model card runs a program: a program that only defines functions gets a call of its first one.
+As Dust's model card runs a program: a program that only defines functions gets a call of its first one. The model is
+told (MODEL_OK and its facts) as soon as it's saved, so that run.py can let Dust go before the preview is rendered.
 
   blender -b --factory-startup --python-exit-code 1 --python build.py -- <program.py> <out_dir> <sand3d_dir> <name>
 """
@@ -29,10 +30,14 @@ def say(fraction, message):
     print("PROGRESS %.3f %s" % (fraction, message), flush=True)
 
 
-def done(code):
+def keep_facts():
     facts["seconds"] = round(time.time() - t0, 1)
     with open(os.path.join(out_dir, "facts.json"), "w") as f:
         json.dump(facts, f, indent=1)
+
+
+def done(code):
+    keep_facts()
     sys.stdout.flush()
     os._exit(code)  # nothing of the program's left to run at exit
 
@@ -64,7 +69,7 @@ try:
         exec(compile(program, os.path.basename(program_path), "exec"), scope)
         if defs and not builds:
             result = scope[defs[0]]()
-except Exception as e:
+except (Exception, SystemExit) as e:
     tb = traceback.format_exc()
     line = ""
     for frame in reversed(traceback.extract_tb(e.__traceback__)):
@@ -113,8 +118,9 @@ for o in meshes:
 
 
 def pieces(objs, share=0.01, most=400):
-    """How many separate pieces the parts make, parts within `share` of the object's longest side (or inside
-    another part's box) counting as joined, and the names in all but the biggest piece. None past `most` parts."""
+    """How many separate pieces the parts make, and the names in all but the biggest piece. Two parts are joined when
+    one goes through the other (an axle in a wheel), when they come within `share` of the object's longest side of each
+    other, or when one is inside the other's box. None past `most` parts."""
     if not objs or len(objs) > most:
         return None, []
     import numpy as np
@@ -144,13 +150,14 @@ def pieces(objs, share=0.01, most=400):
             _, wj, tj, loj, hij = shapes[j]
             if root(i) == root(j) or (loi > hij + tol).any() or (loj > hii + tol).any():
                 continue
-            inside = (loi >= loj - tol).all() and (hii <= hij + tol).all() or (loj >= loi - tol).all() and (hij <= hii + tol).all()
-            for pts, tree in (((wi, tj), (wj, ti)) if not inside else ()):  # from each part to the other
+            joined = (loi >= loj - tol).all() and (hii <= hij + tol).all() or (loj >= loi - tol).all() and (hij <= hii + tol).all()
+            joined = joined or bool(ti.overlap(tj))
+            for pts, tree in (((wi, tj), (wj, ti)) if not joined else ()):  # from each part to the other
                 step = max(1, len(pts) // 300)
                 if any(tree.find_nearest(Vector(v), tol)[0] is not None for v in pts[::step]):
-                    inside = True
+                    joined = True
                     break
-            if inside:
+            if joined:
                 up[root(i)] = root(j)
     groups = {}
     for i in range(len(shapes)):
@@ -168,6 +175,8 @@ except (OSError, ValueError, KeyError, TypeError):
     pass
 facts.update(unit=s3d.units(), parts=sorted({o.name for o in meshes}), triangles=tris,
              glb=os.path.basename(glb), glb_bytes=os.path.getsize(glb))
+keep_facts()
+print("MODEL_OK", json.dumps(facts), flush=True)
 
 # The preview: Cycles on the processor (Workbench and EEVEE want the window server), a three-quarter view from
 # above framing the whole thing, its shadow on a see-through floor.
