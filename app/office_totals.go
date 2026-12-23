@@ -50,7 +50,11 @@ func (x madeCell) amount() (n float64, format string, ok bool) {
 }
 
 // totalOff finds the total of a table that doesn't add up, nil when there's none or it can't be known.
-func totalOff(rows [][]madeCell) *offTotal {
+func totalOff(all [][]madeCell) *offTotal {
+	rows := make([][]madeCell, len(all)) // their first hundred columns: each is gone through from the total up
+	for i, r := range all {
+		rows[i] = r[:min(len(r), 100)]
+	}
 	at, one, alone := -1, madeCell{}, false // its row, and its number when that's in the cell with its name
 	for r, row := range rows {
 		var full []madeCell
@@ -80,9 +84,8 @@ func totalOff(rows [][]madeCell) *offTotal {
 	if at < 0 {
 		return nil
 	}
-	const most = 100 // columns looked at
 	if !alone {
-		for c, x := range rows[at][:min(len(rows[at]), most)] {
+		for c, x := range rows[at] {
 			if _, _, ok := x.amount(); !ok || x.kind == 'f' && !sumRe.MatchString(x.text) {
 				continue
 			}
@@ -97,7 +100,7 @@ func totalOff(rows [][]madeCell) *offTotal {
 		wide = max(wide, len(row))
 	}
 	var last *offTotal
-	for c := range min(wide, most) {
+	for c := range wide {
 		o, right := offBy(rows[:at], c, one)
 		if right {
 			return nil
