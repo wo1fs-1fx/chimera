@@ -428,6 +428,17 @@ func TestSettingsHearsWhatTheWindowNeeds(t *testing.T) {
 	}
 }
 
+// TestSettingsSaysWhatTheWindowNeeds runs the page's part with Node (testdata/web_window_test.js).
+func TestSettingsSaysWhatTheWindowNeeds(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_window_test.js").CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 // ---------- the window program itself, with stand-ins for GTK and WebKitGTK ----------
 
 func python3Here(t *testing.T) string {
