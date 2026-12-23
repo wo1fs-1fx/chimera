@@ -71,3 +71,32 @@ func TestDatesFarAhead(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// What parts a file's columns is known without headings too, when each line has both commas and semicolons.
+func TestWhatPartsTheColumns(t *testing.T) {
+	inRegion(t, "DE")
+	for csv, says := range map[string]string{
+		"2026-01-03;12,50;Rent\n2026-01-04;8,00;Food\n":                         "2026-01-03,12.5,Rent|2026-01-04,8,Food",
+		"Name, Vorname;Betrag\nMeyer, Anna;12,50\nKraus, Ben;8,00\n":            `"Name, Vorname",Betrag|"Meyer, Anna",12.5|"Kraus, Ben",8`,
+		"Meyer, Anna;12\nKraus, Ben;8\n":                                        `"Meyer, Anna",12|"Kraus, Ben",8`,
+		"Name,Vorname;Betrag\nMeyer, Anna;12\n":                                 `"Name,Vorname",Betrag|"Meyer, Anna",12`,
+		"Konto, März 2026\n\nDatum;Betrag\n03.04.2026;12,50\n04.04.2026;8,00\n": `"Konto, März 2026"|[row 2 is empty]|Datum,Betrag|2026-04-03,12.5|2026-04-04,8`,
+		"1,5;2,5\n":                        "1.5,2.5",
+		"Meyer,Anna;12\nKraus,Ben,Dr.;8\n": `"Meyer,Anna",12|"Kraus,Ben,Dr.",8`,
+		// and these are commas, whatever else stands in their cells
+		"Lift, a;b;c\nDrill, c;d\n":                    "Lift,a;b;c|Drill,c;d",
+		"\"Lift; big\", 5\n\"Saw; old\", 7\n":          "Lift; big,5|Saw; old,7",
+		"Lift,a;b\nDrill,c;d\n":                        "Lift,a;b|Drill,c;d",
+		"Lift,a;b;c\nDrill,c;d\n":                      "Lift,a;b;c|Drill,c;d",
+		"Lift,a;b\n":                                   "Lift,a;b",
+		"Item,Tags\nLift, a;b\nDrill, c;d\n":           "Item,Tags|Lift,a;b|Drill,c;d",
+		"Item,Note\n\"Lift; big\",x\n\"Saw; old\",y\n": "Item,Note|Lift; big,x|Saw; old,y",
+		"a,b\tc\nd,e\tf\n":                             `"a,b",c|"d,e",f`,
+		"a;b\tc\nd;e\tf\n":                             "a;b,c|d;e,f",
+		"one\ntwo\n":                                   "one|two",
+	} {
+		if got := sheetSays(t, madeOf(t, ".xlsx", csv, "").data); got != says {
+			t.Errorf("%q: %s", csv, got)
+		}
+	}
+}

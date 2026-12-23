@@ -6,6 +6,7 @@ package main
 // and the model hears what its sums come to.
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -505,52 +506,57 @@ func fieldAt(s string, comma byte) (field string, end int) {
 	return strings.TrimSpace(s[start:]), len(s)
 }
 
-// csvComma is what parts the columns: the mark most lines have.
+// csvComma is what parts the columns: the mark most lines have. Where as many have commas as semicolons, it's the one
+// that stands as often in each of them; and commas that are all in numbers or before a space, "Meyer, Anna;12,50", part
+// nothing.
 func csvComma(text string) byte {
-	best, most := byte(','), 0
-	for _, c := range []byte{',', '\t', ';'} {
-		n, seen := 0, 0
-		for _, l := range strings.SplitN(text, "\n", 30) {
-			if strings.TrimSpace(l) == "" {
-				continue
-			}
-			if seen++; seen > 25 {
-				break
-			}
-			quoted := false
-			for i := range len(l) {
-				if l[i] == '"' {
-					quoted = !quoted
-				}
-				if l[i] == c && !quoted {
-					n++
-					break
-				}
-			}
+	marks := []byte(",\t;")
+	var lines, often [3]int // how many lines have each, and how often each of those
+	alike := [3]bool{true, true, true}
+	parts := [2]bool{} // whether a comma of the first line, or of a later one, can only part columns
+	seen := 0
+	first := strings.SplitN(text, "\n", 30)
+	for _, l := range first[:min(len(first), 29)] { // past those is the rest, in one
+		if strings.TrimSpace(l) == "" {
+			continue
 		}
-		if n > most || n == most && n > 0 && (c == '\t' || c == ';' && best == ',' && commasInNumbers(text)) {
-			best, most = c, n
+		if seen++; seen > 25 {
+			break
 		}
-	}
-	return best
-}
-
-// commasInNumbers: every comma of the first lines, past a heading, stands between two digits ("12,50;Rent").
-func commasInNumbers(text string) bool {
-	some := false
-	for k, l := range strings.SplitN(text, "\n", 26) {
+		var n [3]int
+		quoted := false
 		for i := range len(l) {
-			if l[i] != ',' {
+			if l[i] == '"' {
+				quoted = !quoted
+			}
+			k := bytes.IndexByte(marks, l[i])
+			if k < 0 || quoted {
 				continue
 			}
-			if i > 0 && i+1 < len(l) && isDigit(l[i-1]) && isDigit(l[i+1]) {
-				some = true
-			} else if k > 0 {
-				return false
+			n[k]++
+			if k == 0 && i+1 < len(l) && l[i+1] != ' ' && !(i > 0 && isDigit(l[i-1]) && isDigit(l[i+1])) {
+				parts[min(seen-1, 1)] = true
+			}
+		}
+		for k := range n {
+			if n[k] > 0 {
+				alike[k] = alike[k] && (lines[k] == 0 || n[k] == often[k])
+				lines[k], often[k] = lines[k]+1, n[k]
 			}
 		}
 	}
-	return some
+	best := 0
+	switch {
+	case lines[1] > 0 && lines[1] >= max(lines[0], lines[2]):
+		best = 1
+	case lines[2] > lines[0]:
+		best = 2
+	case lines[2] == lines[0] && lines[2] > 0: // a heading may have any commas
+		if alike[2] && (!alike[0] || !parts[min(seen-1, 1)]) {
+			best = 2
+		}
+	}
+	return marks[best]
 }
 
 // openParens is how many brackets are left open.
