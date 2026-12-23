@@ -86,7 +86,19 @@ Download the file for your system from the [latest release](https://github.com/w
   sudo loginctl enable-linger "$USER"
   ```
 
-  Change `%h/chimera/chimera` to where you put Chimera (`%h` is your home folder). Running `./chimera` still opens its window.
+  Change `%h/chimera/chimera` to where you put Chimera (`%h` is your home folder). Running `./chimera` still opens its window. An app, a file or a page that Chimera opened for you stays open when the service is restarted or updated.
+- **Ubuntu 24.04 and bubblewrap.** That release keeps bubblewrap from making a sandbox until it has an AppArmor profile (25.04 and later bring one). Chimera says so in its questions and in **Settings**. To allow it, put these lines in `/etc/apparmor.d/bwrap`, then run `sudo systemctl reload apparmor`:
+
+  ```
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+    include if exists <local/bwrap>
+  }
+  ```
+
+  A model's next command finds out by itself, Heads and **Settings** within ten minutes.
 - **Laptops.** To keep lending, a laptop has to stay awake on power: **Settings → Power → Automatic Suspend** off when plugged in, and `HandleLidSwitchExternalPower=ignore` in `/etc/systemd/logind.conf` to keep going with the lid closed.
 
 </details>
@@ -98,7 +110,7 @@ Download the file for your system from the [latest release](https://github.com/w
   - A page that asks one question after another has a **Stop This Page** button from its second question on.
   - Sound in a page starts after a click or a key in it, and stops while the window is closed.
   - If another copy of Chimera has stopped answering, the window offers to end it and start.
-- **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
+- **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser. A page that hangs, or asks on and on, is got rid of as on a Mac, with **Ctrl+R** for **⌘R**.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
 Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload. With three or more Chimera windows in one browser, a reply is written out in the one you're at; the others show it once it's done.
@@ -349,12 +361,12 @@ A model on this computer can do more than answer. It can find the lease among yo
 
 | It can | How that goes |
 |---|---|
-| **Find and read** | Look through your folders, find a file by its name or by words in it, and read text, PDF, Word, Excel, PowerPoint, RTF and OpenDocument files, and what's in a zip. |
+| **Find and read** | Look through your folders, find a file by its name or by words in it, and read text, PDF (on a Mac), Word, Excel, PowerPoint, RTF and OpenDocument files, and what's in a zip. |
 | **Write** | Make and change files. A name that ends in `.docx`, `.xlsx`, `.pptx` or `.pdf` makes a real document. The version a change replaces is kept in Chimera's data folder, under `write-history`. |
 | **Sort files** | Move, copy, rename, zip, unzip, and put things in the Trash, however many, with one question that shows the whole list. Nothing is written over or deleted for good, and **Undo** under the reply puts back everything you haven't changed since (Chimera keeps the last 20). Unzipping leaves hidden files, and files that hold keys, in the zip, and says how many. |
-| **Convert** | Turn pictures, sound, video and documents into other formats or smaller sizes, cut a part out, join several into one. The file it starts from stays as it is. What's possible depends on the programs on the computer. |
+| **Convert** | Turn pictures, sound, video and documents into other formats or smaller sizes, cut a part out, join several into one. The file it starts from stays as it is. What's possible depends on the programs on the computer. On Linux, get ffmpeg and LibreOffice from apt (`sudo apt install ffmpeg libreoffice`): the snap store's can't start in Chimera's sandbox. |
 | **Run a script** | Small Python programs for sums, charts and data, sealed off from your files and the internet. The first one that needs it asks whether Chimera may fetch a Python for them (about 90 MB, once). |
-| **Run a command** | A line in the shell, such as `npm test` or `git status`, in the chat's folder or one you allow. It can change files only there, and reaches the internet only when you tick that. A server it starts goes on running, with its address and a **Stop** under the reply, until its chat is deleted, nobody has used it for 4 hours or Chimera quits. |
+| **Run a command** | A line in the shell, such as `npm test` or `git status`, in the chat's folder or one you allow. It can change files only there, and reaches the internet only when you tick that. A server it starts goes on running, also one started in the background of a longer line, with its address and a **Stop** under the reply, until its chat is deleted, nobody has used it for 4 hours or Chimera quits. |
 | **Use the computer** | Open an app, a file or a link; copy something for you, or read what you copied; see the screen or one app's window (you see that picture first); show a message, or remind you at a time you name. |
 | **Download** | Save what's at a link you gave it, or one it found. A program is saved, and never run. |
 | **Use your other Chimera apps** | See below. |
@@ -367,7 +379,7 @@ A model on this computer can do more than answer. It can find the lease among yo
 
 **Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent; **Show them all** lists every file and link that would go. A file from outside the chat's folder that holds a private key is never sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.
 
-On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about. On a Mac a command can't read your files outside its folder, only those its own line names, and never keys among them. It can see which programs run and what they were started with. So think twice before you tick the internet for one if you keep keys in your terminal's settings (`export OPENAI_API_KEY=…`).
+On Windows, and on Linux without `bubblewrap` or where it can't start, there's no fence around commands. The question says so, and every command is asked about. On a Mac a command can't read your files outside its folder, only those its own line names, and never keys among them. It can see which programs run and what they were started with. So think twice before you tick the internet for one if you keep keys in your terminal's settings (`export OPENAI_API_KEY=…`).
 
 ## Your own big model and files
 

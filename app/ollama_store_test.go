@@ -246,11 +246,17 @@ func TestAnOlderOllamaKeepsTheModelsMadeHere(t *testing.T) {
 func TestADriveThatDoesntAnswerHoldsUpNothing(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	o.packed(t, "99.0.1", nil)
-	answered := make(chan struct{})
+	answered, asked := make(chan struct{}), make(chan struct{}, 20)
 	free := sync.OnceFunc(func() { close(answered) })
 	old, look := ownStoreWait, lookAtStore
-	t.Cleanup(func() { free(); ownStoreWait, lookAtStore = old, look })
-	lookAtStore = func(string, time.Time) string { <-answered; return "" }
+	t.Cleanup(func() {
+		free()
+		for len(asked) > 0 { // nobody waits for those that look: they're past asking who does it
+			<-asked
+		}
+		ownStoreWait, lookAtStore = old, look
+	})
+	lookAtStore = func(string, time.Time) string { asked <- struct{}{}; <-answered; return "" }
 	ownStoreWait = 300 * time.Millisecond
 	o.ollama.check()
 	began := time.Now()

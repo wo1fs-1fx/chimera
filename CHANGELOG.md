@@ -50,6 +50,7 @@ Chimera stops being a page in Chrome. It opens in **its own window**, brings Oll
   - **Write again** didn't look up what the first try hadn't, in your documents or on the web. A picture it was about now goes back to the tool that had it.
   - A computer that had just begun to lend could wait up to 25 seconds for its first job.
   - On a Windows PC, picture and 3D tools got accents and other letters garbled.
+  - On Linux, an app, a file or a page Chimera opened was closed again when its service was restarted. And where `bubblewrap` is installed but can't start, as on Ubuntu 24.04, Heads and checks failed without saying why: now Chimera says what's wrong and what helps.
   - **Best available**, an Offline chat or one of Chimera's own jobs could pick a cloud model in Ollama's list, which runs on ollama.com. Now one is used only when you pick it by name.
 
 What came before that, since 1.2.0:
