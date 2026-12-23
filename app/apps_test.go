@@ -988,6 +988,18 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 	if !fileExists(filepath.Join(b.folder, "new", "warm.png")) || b.read("Documents/Chimera/My chat/beach.png") == "PNG" {
 		t.Error("a new folder, or a file written over")
 	}
+	// What belongs together is numbered together.
+	b.put("Documents/Chimera/My chat/song.wav", "x")
+	b.put("Documents/Chimera/My chat/song stems/drums.wav", "x")
+	b.put("Documents/Chimera/My chat/looks/song.png", "x")
+	c := &appCall{ts: b.ts}
+	if got := fmt.Sprint(c.names(b.folder, []string{"song.paint", "song.wav", "other.wav", "song stems/drums.wav", "song stems/bass.wav", "looks/song.png", "looks/other.png"})); got != "[song-2.paint song-2.wav other.wav song stems-2/drums.wav song stems-2/bass.wav looks/song-2.png looks/other.png]" {
+		t.Error(got)
+	}
+	c.where = "new"
+	if got := fmt.Sprint(c.names(b.folder, []string{"song.wav", "warm.png", "looks/a.png"})); got != "[new/song.wav new/warm-2.png looks/a.png]" {
+		t.Error(got)
+	}
 	// Links and hidden files aren't taken, and what it wrote elsewhere stays there.
 	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: more/a.png") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
 		t.Errorf("links: %q", res)

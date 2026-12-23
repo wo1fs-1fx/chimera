@@ -759,17 +759,8 @@ func (c *appCall) bring(said appSaid) (made []appMade, err error) {
 	if err != nil {
 		return nil, errors.New("the chat's folder isn't there any more")
 	}
-	for _, f := range said.files {
-		var parts []string
-		for _, p := range strings.Split(f, "/") {
-			parts = append(parts, safeAttachName(p))
-		}
-		rel := strings.Join(parts, "/")
-		look := parts[0] == appLooks && len(parts) > 1
-		if c.where != "" && !look {
-			rel = c.where + "/" + rel
-		}
-		got, err := putNew(root, rel, filepath.Join(said.out, filepath.FromSlash(f)))
+	for i, rel := range c.names(root, said.files) {
+		got, err := putNew(root, rel, filepath.Join(said.out, filepath.FromSlash(said.files[i])))
 		if err != nil {
 			return made, err
 		}
@@ -778,9 +769,51 @@ func (c *appCall) bring(said appSaid) (made []appMade, err error) {
 		if err != nil {
 			return made, err
 		}
-		made = append(made, appMade{rel: got, full: full, size: st.Size(), look: look})
+		made = append(made, appMade{rel: got, full: full, size: st.Size(), look: strings.HasPrefix(said.files[i], appLooks+"/")})
 	}
 	return made, nil
+}
+
+// names are the paths in the chat's folder for what a run made, none of them taken. What belongs together, a song
+// and its project or a folder of parts, gets one number when one of them needs one.
+func (c *appCall) names(root string, files []string) (out []string) {
+	type place struct{ in, stem, ext, rest string } // where it goes, its name or its folder's, and its path in that folder
+	var at []place
+	for _, f := range files {
+		parts := strings.Split(f, "/")
+		for i := range parts {
+			parts[i] = safeAttachName(parts[i])
+		}
+		p := place{in: c.where}
+		if len(parts) > 1 && parts[0] == appLooks {
+			p.in, parts = appLooks, parts[1:]
+		}
+		if len(parts) == 1 {
+			p.ext = path.Ext(parts[0])
+		}
+		p.stem, p.rest = strings.TrimSuffix(parts[0], p.ext), strings.Join(parts[1:], "/")
+		at = append(at, p)
+	}
+	name := func(p place, n int) string {
+		if n > 1 {
+			p.stem = fmt.Sprintf("%s-%d", p.stem, n)
+		}
+		return path.Join(p.in, p.stem+p.ext)
+	}
+	number := map[place]int{}
+	for _, p := range at {
+		same := place{in: p.in, stem: p.stem}
+		taken := func(o place) bool {
+			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name(o, number[same]))))
+			return err == nil && o.in == p.in && o.stem == p.stem
+		}
+		if number[same] == 0 {
+			for number[same] = 1; number[same] < 100 && slices.ContainsFunc(at, taken); number[same]++ {
+			}
+		}
+		out = append(out, path.Join(name(p, number[same]), p.rest))
+	}
+	return out
 }
 
 // putNew moves a file into the chat's folder under its name, numbered when something there has it.

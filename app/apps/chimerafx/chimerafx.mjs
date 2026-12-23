@@ -26,11 +26,13 @@ function toolNamed(name) {
 }
 const names = () => `Looks: ${colour.map((l) => l.name).join(', ')}.\nTools: ${tools.map((t) => t.name).join(', ')}.`;
 
-// "film grain 30%" is a name and how much of it.
+// "film grain 30%", "30% film grain" and "film grain at strength 0.3" are a name and how much of it.
 function named(words) {
-  const m = /^(.*?)[\s:=]+([+-]?\d+(?:\.\d+)?)\s*(%?)$/.exec(words.trim());
-  if (!m) return { name: words.trim(), amount: null };
-  return { name: m[1], amount: m[3] || Math.abs(Number(m[2])) > 1 ? Number(m[2]) / 100 : Number(m[2]), as: Number(m[2]) };
+  const s = words.replace(/[()]/g, ' ').replace(/\b(at|strength|amount|intensity|opacity)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const after = /^(.*?)[\s:=]*([+-]?\d+(?:\.\d+)?)\s*(%?)$/.exec(s), before = /^([+-]?\d+(?:\.\d+)?)\s*%\s*(.+)$/.exec(s);
+  if (lookNamed(s) || !after && !before) return { name: s, amount: null };
+  const [name, n, percent] = after ? [after[1], Number(after[2]), !!after[3]] : [before[2], Number(before[1]), true];
+  return { name, amount: percent || Math.abs(n) > 1 ? n / 100 : n, as: n, percent };
 }
 
 if (ask.action === 'looks') {
@@ -50,11 +52,23 @@ function main(tool) {
   return tool.params.find((p) => often.includes(p.key) && p.type === 'number') || tool.params.find((p) => p.type === 'number');
 }
 
+// What an amount means for a setting: a plain number is in the tool's own unit, a percentage a part of its range, the
+// way the tool goes by itself (a vignette darkens).
+function setting(p, amount, as, percent) {
+  if (!percent && p.max > 1) return as;
+  if (p.min >= 0) return p.min + (p.max - p.min) * amount;
+  const way = p.default < 0 ? -Math.abs(amount) : amount;
+  return way < 0 ? way * -p.min : way * p.max;
+}
+
 const { formatOf, readImageFile, writeImageFile } = await load('file-editor.mjs');
 if (!existsSync(ask.picture) || !formatOf(ask.picture)) answer({ ok: false, error: 'It opens PNG, JPEG and TIFF pictures.' });
-const notes = [], stack = [];
-for (const words of String(ask.look).split(/[,;+\n]/).filter((s) => s.trim())) {
-  const { name, amount, as } = named(words);
+const notes = [], stack = [], asked = [];
+for (const x of String(ask.look).split(/[,;\n]|\s\+\s|\band\b/).filter((s) => s.trim()).map(named)) {
+  if (!x.name && asked.length) Object.assign(asked[asked.length - 1], { amount: x.amount, as: x.as, percent: x.percent }); // "golden hour, strength 60%"
+  else asked.push(x);
+}
+for (const { name, amount, as, percent } of asked) {
   const look = lookNamed(name);
   if (look) {
     stack.push({ type: 'lut', stage: 'post', params: { lut: { builtin: look.id, v: look.v, title: look.name }, strength: amount === null ? 1 : Math.min(1, Math.max(0, amount)) } });
@@ -62,12 +76,8 @@ for (const words of String(ask.look).split(/[,;+\n]/).filter((s) => s.trim())) {
   }
   const tool = toolNamed(name);
   if (!tool) { notes.push(`There's no "${name}", so it was left out.`); continue; }
-  const params = {}, p = main(tool);
-  if (amount !== null && p) {
-    const want = p.max > 1 && as !== undefined && !/%/.test(words) ? as : p.max > 1 ? p.min + (p.max - p.min) * amount : amount;
-    params[p.key] = Math.min(p.max, Math.max(p.min, want));
-  }
-  stack.push({ type: tool.type, params });
+  const p = main(tool);
+  stack.push({ type: tool.type, params: amount === null || !p ? {} : { [p.key]: Math.min(p.max, Math.max(p.min, setting(p, amount, as, percent))) } });
 }
 const { look, warnings } = engine.look.normalize({ name: 'Look', tools: stack });
 const on = engine.look.allTools(look).filter(engine.look.isActiveTool);
