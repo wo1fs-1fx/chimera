@@ -242,7 +242,7 @@ function renderDeck() {
     else if (!S.network.joined) line = "Your GPU is all yours. Host or join a network to start lending.";
     else line = `Your GPU is all yours. Connect to lend it to ${net}.`;
   } else if (st === "connecting") {
-    line = S.ollama.status === "starting" ? "Opening Ollama…" : "Getting your models ready…";
+    line = ollamaWords() || "Getting your models ready…";
   } else if (st === "connected") {
     line = `Lending ${plural(L.shared, "model")} to ${net}. Keep using this computer for lighter things.`;
   } else if (st === "busy") {
@@ -275,6 +275,22 @@ function renderDeck() {
   renderOllama();
 }
 
+// What's being done about Ollama while none answers, "" when nothing is. Where Chimera has one of
+// its own (ollama_builtin.go) it starts that itself, after unpacking or downloading it the first time.
+function ollamaWords() {
+  const o = S.ollama, g = o.getting || {};
+  if (o.status === "starting") return o.can_start ? "Starting Ollama…" : "Opening Ollama…";
+  if (o.status !== "installing") return "";
+  return g.what === "download" && g.total ? `Getting Ollama ready: ${dlSize(g.done || 0)} of ${dlSize(g.total)}` : "Getting Ollama ready…";
+}
+// A size as downloads are given: 640 MB, 1.7 GB.
+const dlSize = (n) => n >= 999.5e6 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+// Whether something that needs Ollama can go ahead: it's up, or Chimera starts it for that.
+const ollamaReady = () => !!S && (S.ollama.status === "running" || !!S.ollama.can_start && S.ollama.status !== "installing");
+// Its download's Stop, and the button that has it downloaded after all.
+const OLLAMA_STOP = `<button class="btn small" data-act="stop-ollama-download">Stop</button>`;
+const OLLAMA_GET = `<button class="btn primary small" data-act="open-ollama">Get Ollama</button>`;
+
 function renderOllama() {
   const o = S.ollama;
   let status = "", sub = "", buttons = "";
@@ -284,16 +300,26 @@ function renderOllama() {
       sub = o.models.length ? `${plural(o.models.length, "model")} downloaded` : "No models downloaded yet";
       break;
     case "starting":
-      status = `<span class="led amber pulse"></span><span>Opening Ollama…</span>`;
+      status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
+      break;
+    case "installing":
+      status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
+      if (o.getting && o.getting.what === "download") { sub = "It runs your models, and is downloaded once."; buttons = OLLAMA_STOP; }
       break;
     case "stopped":
       status = `<span class="led brick"></span><span>Not running</span>`;
-      sub = "Chimera needs Ollama to lend your GPU.";
-      buttons = `<button class="btn primary small" data-act="open-ollama">Open Ollama</button>`;
+      sub = o.error ? `${o.error}.` : "Chimera needs Ollama to lend your GPU.";
+      buttons = `<button class="btn primary small" data-act="open-ollama">${o.can_start ? "Start" : "Open"} Ollama</button>`;
       break;
     case "missing":
+      if (o.get_bytes) { // none on this computer: Chimera downloads its own, unless that was stopped
+        status = `<span class="led brick"></span><span>Not here yet</span>`;
+        sub = o.error ? `${o.error}.` : `It runs your models. Chimera can get it for you: ${dlSize(o.get_bytes)}, once.`;
+        buttons = OLLAMA_GET;
+        break;
+      }
       status = `<span class="led brick"></span><span>Not installed</span>`;
-      sub = "Install Ollama, open it once, then come back.";
+      sub = S.settings.auto_start_ollama ? "Install Ollama, open it once, then come back." : "Install Ollama, or switch on Chimera's own in Settings (Advanced).";
       buttons = `<a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
       break;
     default:
@@ -301,6 +327,7 @@ function renderOllama() {
   }
   setHTML($("#ollama-status"), `<p class="ollama-status">${status}</p>` + (sub ? `<p class="ollama-sub">${esc(sub)}</p>` : ""));
   setHTML($("#ollama-actions"), buttons);
+  $("#ollama-which").textContent = o.status === "running" ? `Running now: version ${o.version || "?"}, ${o.ours ? "started by Chimera" : "started outside Chimera"}.` : "";
 }
 
 async function toggleLending() {
@@ -572,7 +599,7 @@ function queuePull(tag) {
   const k = normModel(tag);
   if (dl.active && normModel(dl.active) === k) return;
   if (dl.queue.some((t) => normModel(t) === k)) return;
-  if (!S || S.ollama.status !== "running") { toast("Start Ollama first, then download.", true); return; }
+  if (!ollamaReady()) { toast(S && ollamaWords() ? "Ollama isn't ready yet. Download it once it is." : "Start Ollama first, then download.", true); return; }
   dl.queue.push(tag);
   dl.progress[k] = { pct: 0, text: "Waiting…" };
   if (S) render();
@@ -614,7 +641,7 @@ async function runPulls() {
 function downloadButton(tag, label = "Download") {
   const p = dl.progress[normModel(tag)];
   if (p) return `<span class="dl" data-dl="${esc(normModel(tag))}"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
-  const off = !S || S.ollama.status !== "running";
+  const off = !ollamaReady();
   return `<button class="btn small" data-pull="${esc(tag)}" ${off ? 'disabled title="Ollama isn\'t running"' : ""}>${esc(label)}</button>`;
 }
 
@@ -638,7 +665,7 @@ function renderModels() {
   renderInstalled();
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
-  $("#pull-btn").disabled = S.ollama.status !== "running";
+  $("#pull-btn").disabled = !ollamaReady();
 }
 
 // ---------- Models: what's on this computer, what you can get, and the rest behind Advanced ----------
@@ -666,7 +693,8 @@ function renderOwned() {
     rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
   let note = "";
-  if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. Open it from Network.</p>`);
+  if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models are listed here then.</p>`);
+  else if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. ${o.can_start ? "Start" : "Open"} it from Network.</p>`);
   else {
     const ms = [...o.models].sort((a, b) => (b.size || 0) - (a.size || 0));
     for (const m of ms) {
@@ -742,7 +770,7 @@ function helperPick() {
   const h = S.helper;
   if (!h) return "";
   const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
-  const off = S.ollama.status !== "running";
+  const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
   else if (dl.progress.helper) act = `<span class="dl" data-dl="helper"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
@@ -1325,9 +1353,10 @@ function renderSetupGate() {
   let line = "";
   if (o.status === "running" && o.error) line = `<span class="led amber"></span><span>${esc(o.error)}.</span>`;
   else if (o.status === "running") line = `<span class="led ice"></span><span>Ollama is running with ${plural(o.models.length, "model")}.</span>`;
+  else if (ollamaWords()) line = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>${o.getting && o.getting.what === "download" ? OLLAMA_STOP : ""}`;
+  else if (o.status === "missing" && o.get_bytes) line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : `Chimera runs your models with Ollama, and can get it for you: ${dlSize(o.get_bytes)}, once.`}</span>${OLLAMA_GET}`;
   else if (o.status === "missing") line = `<span class="led brick"></span><span>Ollama isn't installed. You'll need it to lend your GPU.</span><a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
-  else if (o.status === "starting") line = `<span class="led amber pulse"></span><span>Opening Ollama…</span>`;
-  else line = `<span class="led brick"></span><span>Ollama isn't running. You'll need it to lend your GPU.</span><button class="btn small" data-act="open-ollama">Open Ollama</button>`;
+  else line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : "Ollama isn't running. You'll need it to lend your GPU."}</span><button class="btn small" data-act="open-ollama">${o.can_start ? "Start" : "Open"} Ollama</button>`;
   setHTML($("#su-ollama"), line);
 }
 
@@ -9468,7 +9497,12 @@ document.addEventListener("click", async (e) => {
     case "get-helper": getHelper(); return;
     case "open-ollama":
       t.disabled = true;
-      try { await api("POST", "/api/ollama/start"); toast("Ollama is running"); } catch (err) { toast(err.message, true); }
+      try { const r = await api("POST", "/api/ollama/start"); if (!r.getting) toast("Ollama is running"); } catch (err) { toast(err.message, true); }
+      t.disabled = false;
+      return;
+    case "stop-ollama-download":
+      t.disabled = true;
+      try { await api("POST", "/api/ollama/stop-download"); } catch (err) { toast(err.message, true); }
       t.disabled = false;
       return;
     case "host": openSetup("first"); return;

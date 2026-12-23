@@ -1,0 +1,88 @@
+// Run by ollama_builtin_test.go with Node. What the page says of Ollama while none answers: Chimera's
+// own being got ready, downloaded or started, or an installed one to open, in the Network page's box,
+// the first-run card, the models' list and the download buttons.
+"use strict";
+const fs = require("fs"), path = require("path");
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+const fn = (name) => {
+  const at = app.search(new RegExp(`(async )?function ${name}\\(`));
+  if (at < 0) throw new Error(`app.js has moved: no ${name}`);
+  return app.slice(at, app.indexOf("\n}\n", at) + 2);
+};
+const line = (name) => {
+  const m = app.match(new RegExp(`^const ${name} = .*;$`, "m"));
+  if (!m) throw new Error(`app.js has moved: no ${name}`);
+  return m[0];
+};
+let checks = 0;
+const ok = (cond, what) => { checks++; if (!cond) throw new Error(what); };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const els = {}, toasts = [], dl = { queue: [], active: null, progress: {} };
+const S = { ollama: { status: "running", models: [] }, settings: { setup_done: true, auto_start_ollama: true }, network: { joined: true }, hosting: { enabled: false }, engines: [] };
+let pulls = 0;
+const env = {
+  S, esc, dl, $: (q) => (els[q] = els[q] || { html: "", textContent: "" }), setHTML: (el, h) => { el.html = h; }, toast: (t, bad) => toasts.push([t, !!bad]),
+  plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, normModel: (s) => s, render: () => {}, runPulls: () => { pulls++; }, openSetup: () => {}, setupStep: "closed",
+  fmtGB: (n) => `${(n / 1e9).toFixed(1)} GB`, isHelper: () => false, canChat: () => true, removing: new Set(), engineLED: () => "off", ctxWordK: String,
+};
+const names = ["ollamaWords", "renderOllama", "renderSetupGate", "queuePull", "downloadButton", "renderOwned"];
+const lib = new Function(...Object.keys(env), [line("dlSize"), line("ollamaReady"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, ${names.join(", ")} };`)(...Object.values(env));
+const words = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const show = (o) => {
+  S.ollama = { models: [], ...o };
+  lib.renderOllama(); lib.renderSetupGate(); lib.renderOwned();
+  return { box: words(els["#ollama-status"].html), act: els["#ollama-actions"].html, card: words(els["#su-ollama"].html), cardHTML: els["#su-ollama"].html, list: words(els["#owned"].html), which: els["#ollama-which"].textContent };
+};
+const total = 1678084821;
+
+// Chimera's own on a Mac: unpacked, started, running. Nothing to press, nowhere to get it from.
+let p = show({ status: "installing", can_start: true, getting: { what: "unpack", done: 1, total: 9 } });
+ok(p.box === "Getting Ollama ready…" && p.act === "" && p.card === "Getting Ollama ready…" && !p.cardHTML.includes("button"), `unpacked: ${JSON.stringify(p)}`);
+ok(p.list === "Getting Ollama ready… Its models are listed here then.", p.list);
+ok(!lib.ollamaReady() && lib.downloadButton("x:1b").includes("disabled"), "a download can't start yet");
+p = show({ status: "starting", can_start: true });
+ok(p.box === "Starting Ollama…" && p.act === "" && p.card === "Starting Ollama…" && lib.ollamaWords() === "Starting Ollama…", `starting: ${JSON.stringify(p)}`);
+p = show({ status: "running", version: "0.40.21", ours: true, models: [] });
+ok(p.box === "Running, version 0.40.21 No models downloaded yet" && p.which === "Running now: version 0.40.21, started by Chimera." && lib.ollamaWords() === "", `running: ${JSON.stringify(p)}`);
+ok(p.card === "Ollama is running with 0 models.", p.card);
+p = show({ status: "running", version: "0.12.3" });
+ok(p.which === "Running now: version 0.12.3, started outside Chimera.", p.which);
+
+// It won't start: why, and a button that tries again. A download from the page has it started too.
+p = show({ status: "stopped", can_start: true, error: "Ollama didn't start: <b>no room</b>" });
+ok(p.box === "Not running Ollama didn&#39;t start: &lt;b&gt;no room&lt;/b&gt;." && words(p.act) === "Start Ollama" && p.act.includes('data-act="open-ollama"'), `won't start: ${JSON.stringify(p)}`);
+ok(p.card === "Ollama didn&#39;t start: &lt;b&gt;no room&lt;/b&gt;. Start Ollama" && p.list.endsWith("Start it from Network."), `${p.card} / ${p.list}`);
+ok(lib.ollamaReady() && !lib.downloadButton("x:1b").includes("disabled"), "a download starts it");
+lib.queuePull("x:1b");
+ok(pulls === 1 && toasts.length === 0 && p.which === "", "and is queued");
+
+// A computer with none: downloaded, with how far it is and a Stop; stopped, with how to get it after all.
+p = show({ status: "installing", can_start: true, getting: { what: "download", done: 640300000, total } });
+ok(p.box === "Getting Ollama ready: 640 MB of 1.7 GB It runs your models, and is downloaded once." && p.act.includes('data-act="stop-ollama-download"') && words(p.act) === "Stop", `downloading: ${JSON.stringify(p)}`);
+ok(p.card === "Getting Ollama ready: 640 MB of 1.7 GB Stop" && p.list === "Getting Ollama ready: 640 MB of 1.7 GB. Its models are listed here then.", `${p.card} / ${p.list}`);
+ok(show({ status: "installing", can_start: true, getting: { what: "download", done: 0, total } }).box.startsWith("Getting Ollama ready: 0 MB of 1.7 GB"), "at its start");
+lib.queuePull("y:1b");
+ok(pulls === 1 && toasts.pop()[0] === "Ollama isn't ready yet. Download it once it is.", "a model's download waits for that");
+p = show({ status: "missing", get_bytes: total });
+ok(p.box === "Not here yet It runs your models. Chimera can get it for you: 1.7 GB, once." && words(p.act) === "Get Ollama" && p.act.includes('data-act="open-ollama"'), `stopped: ${JSON.stringify(p)}`);
+ok(p.card === "Chimera runs your models with Ollama, and can get it for you: 1.7 GB, once. Get Ollama" && !p.cardHTML.includes("ollama.com"), p.card);
+p = show({ status: "missing", get_bytes: total, error: "Chimera couldn't download Ollama: github.com said 503" });
+ok(p.box.includes("couldn&#39;t download Ollama: github.com said 503.") && p.card.includes("said 503."), `it failed: ${p.box}`);
+
+// Where Chimera has none of its own to start, everything is as it was.
+p = show({ status: "stopped", installed: true });
+ok(p.box === "Not running Chimera needs Ollama to lend your GPU." && words(p.act) === "Open Ollama" && p.card === "Ollama isn't running. You'll need it to lend your GPU. Open Ollama" && p.list.endsWith("Open it from Network."), `an installed one: ${JSON.stringify(p)}`);
+lib.queuePull("z:1b");
+ok(!lib.ollamaReady() && toasts.pop()[0] === "Start Ollama first, then download.", "it isn't started for a download");
+ok(show({ status: "starting" }).box === "Opening Ollama…", "opened");
+p = show({ status: "missing" });
+ok(p.box === "Not installed Install Ollama, open it once, then come back." && p.act.includes("https://ollama.com/download") && p.cardHTML.includes("https://ollama.com/download"), `none: ${JSON.stringify(p)}`);
+S.settings.auto_start_ollama = false;
+ok(show({ status: "missing" }).box.includes("switch on Chimera&#39;s own in Settings"), "and Chimera's own switched off");
+ok(show({ status: "checking" }).box === "Checking…", "before the first look");
+
+ok(html.includes("Use Chimera's own Ollama</span><input type=\"checkbox\" data-setting=\"auto_start_ollama\">") && html.split("auto_start_ollama").length === 2, "the switch, once");
+for (const act of ["open-ollama", "stop-ollama-download"]) ok(app.includes(`case "${act}":`), `${act} does something`);
+console.log(`${checks} checks passed`);

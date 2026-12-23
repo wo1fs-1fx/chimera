@@ -368,7 +368,7 @@ func (b *builtinOllama) endedLocked(why string) {
 			lately = append(lately, t)
 		}
 	}
-	b.ended, b.why = lately, why
+	b.ended, b.why = lately, strings.TrimRight(why, ". ")
 	b.next = now.Add(ownWaits[min(len(lately), len(ownWaits))-1])
 }
 
@@ -706,13 +706,17 @@ func (b *builtinOllama) stopGetting() bool {
 	b.mu.Lock()
 	t := b.turn
 	going := t != nil && b.getting == "download"
+	soon := t == nil && b.plan == ollamaFetch // the page shows it already (describe)
 	b.mu.Unlock()
-	if !going {
+	if !going && (!soon || b.declined()) {
 		return false
 	}
+	_ = os.MkdirAll(b.root, 0o755)
 	_ = os.WriteFile(b.declinedFile(), []byte("Ollama's download was stopped in Chimera: it isn't started again by itself.\n"), 0o644)
-	t.cancel()
-	<-t.done
+	if going {
+		t.cancel()
+		<-t.done
+	}
 	log.Printf("ollama: its download was stopped")
 	return true
 }
@@ -737,7 +741,7 @@ func (b *builtinOllama) runs() bool {
 
 // describe adds to the state what Chimera is doing about Ollama itself.
 func (b *builtinOllama) describe(st *OllamaState) {
-	g := b.gettingNow()
+	g, declined := b.gettingNow(), b.declined()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if st.Status == "running" {
@@ -749,10 +753,18 @@ func (b *builtinOllama) describe(st *OllamaState) {
 		st.Status, st.Getting, st.CanStart = "installing", g, true
 	case b.turn != nil:
 		st.Status, st.CanStart = "starting", true
-	case b.plan == ollamaRun && st.Status != "checking":
+	case st.Status == "checking":
+	case b.plan == ollamaRun:
 		st.Status, st.Installed, st.CanStart, st.Error = "stopped", true, true, b.why
-	case b.plan == ollamaFetch && st.Status != "checking":
-		st.Status, st.GetBytes, st.Error = "missing", b.pins.Releases[b.system].Size, b.why
+		if b.why == "" { // nothing went wrong: one of the next looks starts it
+			st.Status = "starting"
+		}
+	case b.plan == ollamaFetch:
+		size := b.pins.Releases[b.system].Size
+		st.Status, st.GetBytes, st.Error = "missing", size, b.why
+		if b.why == "" && !declined {
+			st.Status, st.Getting = "installing", &ollamaGetting{What: "download", Total: size}
+		}
 	}
 }
 
