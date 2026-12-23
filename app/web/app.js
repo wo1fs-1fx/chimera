@@ -6370,7 +6370,9 @@ function vmcShow(sid) {
   if (st && (st.snapping || [...vmc.follow.values()].some((f) => f.sid === sid))) vmcPoll(sid);
 }
 function vmcRefill() {
+  const place = livePlace($("#messages")); // a chat opened at its end stays there as its rounds come in
   for (const el of $$("#messages .msg.assistant")) if (el._m) fillVMC(el, el._m);
+  place();
 }
 // Under a reply: the round it became, or "Picturing…" while it's pictured. Nothing in a chat with it off.
 function fillVMC(el, m) {
