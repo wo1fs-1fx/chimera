@@ -481,7 +481,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	var sent pageNow   // the page as it stands now in what's sent (page_edit.go)
 	if toEngine {
 		predicted, _ = g.app.engines.Sees(engine)
-		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine, req.Offline)
+		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine)
 		run.Note, run.NoTools = &note, !tools
 		if tools && sess.Start != nil && sess.Start.Tools > 0 {
 			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
