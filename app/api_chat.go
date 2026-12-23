@@ -717,5 +717,12 @@ func insideFolder(folder, rel string) (string, error) {
 	if real != root && !strings.HasPrefix(real, root+string(filepath.Separator)) {
 		return "", fmt.Errorf("refused")
 	}
+	if st, err := os.Lstat(real); err == nil && !st.IsDir() && !st.Mode().IsRegular() {
+		return "", errNotOrdinary
+	}
 	return real, nil
 }
+
+// errNotOrdinary is for a pipe or a device, which a command can leave where a file should be: opening a pipe waits for
+// whoever writes it, for good when nobody does.
+var errNotOrdinary = errors.New("it isn't an ordinary file")

@@ -117,6 +117,48 @@ func askParts(s string) []string {
 	return out
 }
 
+// ---------- files there aren't ----------
+
+// What files are said to be in: up to what it is, and with a word after it that makes it a place.
+const (
+	askThings = `\b(?:(?:files?|file ?names?|names|folders?|director(?:y|ies)|photos?|pictures?|images?|videos?|songs?|documents?|pdfs?)(?: [\w'-]+){0,2}?|` + askNamed + `) (?:in|from|inside|within) `
+	askThis   = `(?:(?:your|that|this|these|those) (?:[\w'-]+ ){0,2}?|the (?:(?:first|second|third|last|previous|above|earlier|made-up|whole|entire) )?)`
+	askPlace  = `\b(?: (?:folders?|director(?:y|ies)|projects?|repo(?:sitory)?|disk|drive)\b)?`
+)
+
+var (
+	// askMadeUp: the files it speaks of are in something made up ("the files in your example", "the folders in that
+	// tree"), and askExample in a folder or a project that is. askSaidIn: they're in something that was said, and may
+	// be files here or not.
+	askMadeUp  = regexp.MustCompile(askThings + askThis + `(?:examples?|samples?|exercises?|structures?|hierarchy|trees?|diagrams?|outlines?|layouts?|puzzles?|scenarios?|questions?|sketch(?:es)?|mock-?ups?|illustrations?)` + askPlace)
+	askExample = regexp.MustCompile(`(?:` + askThings + `)?\byour (?:[\w'-]+ ){0,2}?(?:example|sample|made-up|imaginary|fictional|mock) (?:files?|folders?|director(?:y|ies)|projects?|structure|names?)\b`)
+	askSaidIn  = regexp.MustCompile(askThings + askThis + `(?:tables?|answers?|repl(?:y|ies)|messages?|suggestions?|listings?)` + askPlace + `|\b(?:sort|order|rank|group) [^.?!\n]{0,30}?\byou(?:'ve| have)?(?: just)? (?:listed|named|gave|given|showed|shown|mentioned|wrote)\b`)
+	endsPlace  = regexp.MustCompile(`(?:folders?|director(?:y|ies)|projects?|repo(?:sitory)?|disk|drive)$`)
+)
+
+// notMadeUp is a message (askText) without the files it speaks of that are made up, and notInChat without those too
+// that may only have been spoken of. Asked to shorten the names in its own example, a model that did so in words would
+// be sent to the person's files.
+func notMadeUp(s string) string { return askLess(askMadeUp, askExample.ReplaceAllString(s, " … ")) }
+
+func notInChat(s string) string { return askLess(askSaidIn, notMadeUp(s)) }
+
+// askLess leaves out what re finds, unless it's a place: the examples folder may well be here.
+func askLess(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		if endsPlace.MatchString(m) {
+			return m
+		}
+		return " … "
+	})
+}
+
+// ofMadeUp says whether a message speaks of files that are made up.
+func ofMadeUp(text string) bool {
+	s := askText(text)
+	return notMadeUp(s) != s
+}
+
 // ---------- a change to something ----------
 
 var (
@@ -158,6 +200,7 @@ func asksForChange(text string) bool {
 	if pastedAsk.MatchString(s) || holdsText(s) || strings.Contains(text, "```") {
 		return false
 	}
+	s = notMadeUp(s)
 	todo, _ := plainAsks(s)
 	for _, r := range todo {
 		if !askChange.MatchString(r) || askNoChange.MatchString(r) || !askNames.MatchString(s) && (askOurs.MatchString(r) || !askKept.MatchString(s) && !askSaves.MatchString(r)) {

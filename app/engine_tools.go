@@ -1017,12 +1017,11 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 				return "", rel, ts.staysClosed(rel, why, false)
 			}
 		}
-		if st, err := os.Stat(full); err == nil && !st.IsDir() && !st.Mode().IsRegular() { // opening a pipe waits for whoever writes it
-			return "", rel, fmt.Errorf("`%s` isn't an ordinary file.", rel)
-		}
 		return full, rel, nil
 	}
 	switch {
+	case errors.Is(err, errNotOrdinary):
+		return "", rel, fmt.Errorf("`%s` isn't an ordinary file.", rel)
 	case rel == "" && errors.Is(err, fs.ErrNotExist):
 		return "", rel, fmt.Errorf("This chat's folder (%s) isn't there any more.", ts.folder)
 	case errors.Is(err, fs.ErrNotExist):

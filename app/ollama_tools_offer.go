@@ -34,7 +34,8 @@ type toolAsk struct {
 	sure  *regexp.Regexp // how a request reads for a model to be told of the call, when re at its start isn't enough
 }
 
-// What the rules share: files by what people call them, and by their kinds.
+// What the rules share: files by what people call them, and by their kinds. askAbout is what may follow a document
+// that's to be made.
 const (
 	askFiles   = `(?:files?|folders?|documents?|photos?|pictures?|images?|screenshots?|videos?|movies|clips?|recordings?|songs?|mp3s?|mp4s?|pdfs?|scans?|receipts?|invoices?|spreadsheets?|downloads|episodes?|zips?)`
 	askMedia   = `(?:files?|photos?|pictures?|images?|screenshots?|videos?|movies?|clips?|recordings?|songs?|audio|podcasts?|pdfs?|scans?|docx?|heics?|movs?|mp3s?|mp4s?|m4as?|wavs?|pngs?|jpe?gs?|gifs?|webps?)`
@@ -43,6 +44,8 @@ const (
 	askDone    = `(?:$|[?.!,;:]| (?:i|we|and|that|which|in|on|from|by|into|to|with|for|so|please)\b)`
 	askEnds    = `(?:$|[?.!,;:)]| (?:i|we|you|and|or|but|that|which|who|whose|in|on|at|of|off|from|by|into|onto|to|as|with|for|so|please|now|then|there|here|again|too|also|is|are|has|have|was|were|it|they|older|newer|bigger|larger|smaller|shorter|longer|wide|high|tall|under|over|using|called|named|like|than|before|after|together|today|\d)\b)`
 	askNamed   = `[\w-][\w.-]*\.(?:` + askDocs + `|txt|md|log|png|jpe?g|gif|webp|tiff?|bmp|svg|json|html?|css|js|ts|py|sh|go|c|cpp|h|java|rb|rs|ya?ml|toml|ini|xml|blend|glb|obj|fbx|stl|psd|dmg|tar|gz|rar|7z|bak|tmp|old)`
+	askAbout   = `(?: (?:about|containing|listing|showing|comparing|explaining|describing|covering|introducing|titled)\b|` + askEnds + `)`
+	askToPaper = `(?:[\w'-]+ ){0,2}?(?:` + askPapers + `|letters?|reports?) (?:to|into) (?:an? )?\.?(?:pdfs?|word|docx?)` + askEnds
 	askFormat  = `(?:mp3|mp4|m4a|wav|gif|png|jpe?g|webp|pdf|heic|mov)s?`
 	askWhen    = `(?:at (?:\d|noon|midnight)|in (?:\d+|an?|half an?|one|two|three|five|ten|fifteen|twenty|thirty) (?:more )?(?:min|mins|minutes?|hours?|days?|weeks?|secs?|seconds?)|tomorrow|tonight|today|later|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|next (?:week|month)|every (?:day|morning|evening|night|week|month|hour)|\d{1,2}(?::\d\d)? ?(?:am|pm|o'clock)|\d{1,2}:\d\d|this (?:morning|afternoon|evening))`
 	askProgram = `(?:finder|safari|chrome|firefox|spotify|apple music|the music app|notes app|the mail app|messages app|calendar app|the calculator|calculator app|the terminal|system settings|photoshop|blender|microsoft word|excel|powerpoint|preview|vs ?code|xcode|slack|discord|zoom|steam|photo booth)`
@@ -55,8 +58,15 @@ var (
 	askCode  = regexp.MustCompile(askCodeRe)
 	askElse  = regexp.MustCompile(askElseRe)
 	askMoved = regexp.MustCompile(`\b(?:left|right|top|bottom|middle|cent(?:er|re)|side|corner|above|below|under|next to|columns?|rows?|list|pages)\b|` + askElseRe)
-	// askListed: they're in the message.
+	// askWhy is what it's for ("so I can email them", "for Instagram"), or what a document is about: the phone and the
+	// mail in there aren't where the files are. Of files that are to go they may well be (askGone).
+	askWhy = regexp.MustCompile(`(?:,? so(?: that)? (?:i|we|you|they|it)|\bbefore (?:i|we|you|they|it)|\bto (?:e-?mail|send|share|post|upload|attach)|\bfor (?:use|using|posting|sharing|sending|uploading)|\b(?:pdf|docx|xlsx|pptx|(?:word|excel|powerpoint) \w+) (?:about|containing|listing|showing|comparing|explaining|describing|covering|introducing|titled))\b[^.?!\n]*` +
+		`|\bfor (?:(?:my|the|our|your|an?|this|his|her|their) )?(?:[\w'-]+ )?` + askAwayRe)
+	askGone = regexp.MustCompile(`\b(?:delete|trash|remove|erase|throw|get rid|free up|clean up|make (?:room|space))\b`)
+	// askListed: they're in the message, unless it's only their names (askByName) and not to have those put in order.
 	askListed = regexp.MustCompile(`:\s*(?:\S|$)`)
+	askByName = regexp.MustCompile(`^:\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?["'` + "`" + `]?` + askNamed + `["'` + "`" + `]?\s*(?:$|[,;\n]|(?:and|to|into|as)\b)`)
+	askOrder  = regexp.MustCompile(`\b(?:sort|order|organi[sz]e|arrange|group|rank|compare)\b`)
 	// askHere: it speaks of files on this computer. A picture or a song may be anywhere.
 	askHere = regexp.MustCompile(`\b(?:files?|folders?|director(?:y|ies)|downloads|desktop|screenshots?|spreadsheets?|pdfs?|zips?|mp[34]s?|duplicates?|disk|drive|computer|mac|macbook|pc|laptop)\b|~/|/users/|\b(?:my|this|these|those) (?:[\w'-]+ ){0,3}?(?:photos?|pictures?|images?|videos?|clips?|recordings?|documents?|scans?|invoices?|receipts?)\b`)
 	// askNo stands right before what isn't to be done.
@@ -108,11 +118,13 @@ var toolAsks = []toolAsk{
 	{re: regexp.MustCompile(`\b(?:trim|merge|combine|join|split|cut)\b[^.?!\n]{0,50}\b(?:my|all|these|those|this|that|the|two|both|every|each) (?:[\w'-]+ ){0,3}?(?:files?|photos?|pictures?|images?|screenshots?|videos?|clips?|recordings?|audio|podcasts?|pdfs?|scans?|movs?|mp[34]s?|m4as?|wavs?)` + askEnds), needs: []string{"convert_file"}, bare: true, not: askElse},
 	{re: regexp.MustCompile(`\b(?:turn|make|change)\b[^.?!\n]{0,50}\b(?:my|all|these|those|this|that|the|two|both|every|each) (?:[\w'-]+ ){0,3}` + askMedia + `\b[^.?!\n]{0,30}\b(?:into|to|an?) (?:an? )?(?:mp3|mp4|m4a|wav|gif|png|jpe?g|webp|pdf|heic|mov)s?\b`), needs: []string{"convert_file"}, bare: true, not: askCode},
 	{re: regexp.MustCompile(`\bmake\b[^.?!\n]{0,30}\b(?:(?:my|these|all(?: of)? (?:my|the|these)) (?:[\w'-]+ ){0,2}(?:photos|pictures|images|videos)|(?:photos|pictures|images|videos) in (?:this|my|the) folder)\b[^.?!\n]{0,30}\b(?:smaller|bigger|larger|shorter)\b`), needs: []string{"convert_file"}, bare: true, not: askElse},
+	{re: regexp.MustCompile(`\b(?:make|create|build|generate) (?:me )?(?:an?|one) (?:[\w-]+ )?pdf(?: file)? (?:out of|from) (?:all (?:of )?)?(?:my|these|those|the|this|that|two|both) (?:[\w'-]+ ){0,3}?(?:photos?|pictures?|images?|screenshots?|scans?)` + askEnds), needs: []string{"convert_file"}, bare: true, not: askElse},
+	{re: regexp.MustCompile(`\bconvert (?:my|the|this|that|these|those) ` + askToPaper), needs: []string{"convert_file"}, first: true, not: askOfPapers, sure: regexp.MustCompile(`^convert (?:my|these|those) ` + askToPaper)},
 	// a document made
-	{re: regexp.MustCompile(askMaking + `(?:word (?:doc|document|file)|(?:a|an|the) docx(?: file)?|(?:as|into|in) an? word)` + askEnds), needs: []string{"write_file"}, with: `a path that ends in ".docx"`, not: askOfPapers, sure: askPaper(`(?:word (?:doc|document|file)|docx(?: file)?)`, `word`)},
-	{re: regexp.MustCompile(askMaking + `(?:excel (?:file|sheet|spreadsheet|workbook)|(?:a|an|the) xlsx(?: file)?|(?:as|into|in) an? excel)` + askEnds), needs: []string{"write_file"}, with: `a path that ends in ".xlsx"`, not: askOfPapers, sure: askPaper(`(?:excel (?:file|sheet|spreadsheet|workbook)|xlsx(?: file)?)`, `excel`)},
-	{re: regexp.MustCompile(askMaking + `(?:powerpoint (?:file|presentation|deck)|(?:a|an|the) pptx(?: file)?|(?:as|into|in) an? powerpoint)` + askEnds), needs: []string{"write_file"}, with: `a path that ends in ".pptx"`, not: askOfPapers, sure: askPaper(`(?:powerpoint (?:file|presentation|deck)|pptx(?: file)?)`, `powerpoint`)},
-	{re: regexp.MustCompile(askMaking + `(?:(?:as|into|in) an? pdf|an? (?:[\w-]+ )?pdf(?: file)?)(?: about\b|` + askEnds + `)`), needs: []string{"write_file"}, with: `a path that ends in ".pdf"`, not: askOfPapers, sure: askPaper(`pdf(?: file| document)?`, `pdf`)},
+	{re: regexp.MustCompile(askMaking + `(?:word (?:doc|document|file)|(?:a|an|the) docx(?: file)?|(?:as|into|in) an? word)` + askAbout), needs: []string{"write_file"}, with: `a path that ends in ".docx"`, not: askOfPapers, sure: askPaper(`(?:word (?:doc|document|file)|docx(?: file)?)`, `word`)},
+	{re: regexp.MustCompile(askMaking + `(?:excel (?:file|sheet|spreadsheet|workbook)|(?:a|an|the) xlsx(?: file)?|(?:as|into|in) an? excel)` + askAbout), needs: []string{"write_file"}, with: `a path that ends in ".xlsx"`, not: askOfPapers, sure: askPaper(`(?:excel (?:file|sheet|spreadsheet|workbook)|xlsx(?: file)?)`, `excel`)},
+	{re: regexp.MustCompile(askMaking + `(?:powerpoint (?:file|presentation|deck)|(?:a|an|the) pptx(?: file)?|(?:as|into|in) an? powerpoint)` + askAbout), needs: []string{"write_file"}, with: `a path that ends in ".pptx"`, not: askOfPapers, sure: askPaper(`(?:powerpoint (?:file|presentation|deck)|pptx(?: file)?)`, `powerpoint`)},
+	{re: regexp.MustCompile(askMaking + `(?:(?:as|into|in) an? pdf|an? (?:[\w-]+ )?pdf(?: file)?)` + askAbout), needs: []string{"write_file"}, with: `a path that ends in ".pdf"`, not: askOfPapers, sure: askPaper(`pdf(?: file| document)?`, `pdf`)},
 	// commands and code
 	{re: regexp.MustCompile(`\brun (?:this|the|my|that|these|its|it)\b[^.?!\n]{0,24}\b(?:script|python|code|program)` + askEnds), needs: []string{"run_script", "run_command"}, not: regexp.MustCompile(`\bin your (?:head|mind)\b`)},
 	{re: regexp.MustCompile(`\brun (?:this|the|my|that|these|its|it)\b[^.?!\n]{0,24}\b(?:command|tests?|build|server|project)` + askEnds), needs: []string{"run_command", "run_script"}, not: regexp.MustCompile(`\b(?:by|past|through) (?:me|us|you|him|her|them)\b|\bin your (?:head|mind)\b`)},
@@ -144,7 +156,7 @@ const askMaking = `\b(?:make|create|write|export|save|turn|put|generate|build|pr
 var askOfPapers = regexp.MustCompile(`\b(?:viewer|reader|parser|editor|converter|better|worse|difference|than|versus|vs|why|explain|compare)\b|` + askCodeRe + `|` + askAwayRe)
 
 func askPaper(kind, as string) *regexp.Regexp {
-	return regexp.MustCompile(`^(?:(?:make|create|write|generate|build|prepare|give)(?: me| us)? (?:an?|the|one|another) (?:(?:new|nice|short|long|simple|small|little|single|blank|empty|clean|proper|printable|one-page) ){0,2}` + kind + `(?: (?:about|containing|listing|showing|comparing)\b|` + askEnds + `)` +
+	return regexp.MustCompile(`^(?:(?:make|create|write|generate|build|prepare|give)(?: me| us)? (?:an?|the|one|another) (?:(?:new|nice|short|long|simple|small|little|single|blank|empty|clean|proper|printable|one-page) ){0,2}` + kind + askAbout +
 		`|(?:save|export|turn|put|make|convert|write|print|give|get)(?: me| us)? (?:it|this|that|them|these|those|the|my|your|everything)\b(?: [\w'-]+){0,8}? (?:as|into|in|to) an? (?:` + kind + `|` + as + `)` + askEnds + `)`)
 }
 
@@ -158,16 +170,30 @@ var (
 	codeFences = regexp.MustCompile("(?s)```.*?(?:```|$)")
 )
 
+// whereTheyAre is a message with nothing in what it's for (askWhy) that would have the files be somewhere else.
+func whereTheyAre(s string) string {
+	if askGone.MatchString(s) {
+		return s
+	}
+	return askWhy.ReplaceAllStringFunc(s, func(why string) string { return askAway.ReplaceAllString(why, "there") })
+}
+
+// holdsThem says whether the files a message speaks of are in it.
+func holdsThem(s string) bool {
+	at := askListed.FindStringIndex(s)
+	return at != nil && (!askByName.MatchString(s[at[0]:]) || askOrder.MatchString(s))
+}
+
 // asksForTools says whether a message plainly asks for something on this computer that one of the chat's tools (has)
 // could do.
 func asksForTools(text string, has func(string) bool) bool {
-	s := notQuoted(askText(text))
+	s := whereTheyAre(notInChat(notQuoted(askText(text))))
 	if s == "" || howToAsk.MatchString(s) {
 		return false
 	}
 	inReply := makingAsk.MatchString(s) || pastedAsk.MatchString(s)
-	return slices.ContainsFunc(toolAsks, func(a toolAsk) bool {
-		if inReply && !a.place || a.bare && (!askHere.MatchString(s) || askListed.MatchString(s)) || a.not != nil && a.not.MatchString(s) || len(a.needs) > 0 && !slices.ContainsFunc(a.needs, has) {
+	return whatsAskedFor(text, has).call != "" || slices.ContainsFunc(toolAsks, func(a toolAsk) bool {
+		if inReply && !a.place || a.bare && (!askHere.MatchString(s) || holdsThem(s)) || a.not != nil && a.not.MatchString(s) || len(a.needs) > 0 && !slices.ContainsFunc(a.needs, has) {
 			return false
 		}
 		at := a.re.FindStringIndex(s)
@@ -199,7 +225,7 @@ var (
 
 // whatsAskedFor is the call that does what a message asks for beyond doubt (ollama_asked.go).
 func whatsAskedFor(text string, has func(string) bool) plainAsk {
-	s := askText(text)
+	s := whereTheyAre(notInChat(askText(text)))
 	if s == "" || howToAsk.MatchString(s) {
 		return plainAsk{}
 	}
@@ -216,7 +242,7 @@ func whatsAskedFor(text string, has func(string) bool) plainAsk {
 		return ` with path "~/` + strings.ToUpper(f[:1]) + f[1:] + `"`
 	}
 	// Files that aren't named may not be files here: they come in the reply, or they're in the message.
-	bare := askHere.MatchString(s) && !askListed.MatchString(s) && !askLater.MatchString(s) && !makingAsk.MatchString(s) && !pastedAsk.MatchString(s) && !strings.Contains(text, "```")
+	bare := askHere.MatchString(s) && !holdsThem(s) && !askLater.MatchString(s) && !makingAsk.MatchString(s) && !pastedAsk.MatchString(s) && !strings.Contains(text, "```")
 	for _, a := range toolAsks {
 		if len(a.needs) == 0 || a.bare && !bare || a.not != nil && a.not.MatchString(s) || !slices.ContainsFunc(a.needs, has) {
 			continue

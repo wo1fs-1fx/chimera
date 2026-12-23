@@ -220,7 +220,7 @@ func gitOf(dir string) gitPlaces {
 				return g
 			}
 			g.dirs = append(g.dirs, own)
-			if b, err := os.ReadFile(filepath.Join(own, "commondir")); err == nil {
+			if b := readHead(filepath.Join(own, "commondir"), 8<<10); len(b) > 0 {
 				if common := filepath.Join(own, strings.TrimSpace(string(b))); inDir(filepath.Join(common, "worktrees"), own) {
 					g.dirs = append(g.dirs, common)
 				}
@@ -247,8 +247,7 @@ func gitDirOf(at string) string {
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 8<<10 {
 		return ""
 	}
-	b, _ := os.ReadFile(at)
-	to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	to, ok := strings.CutPrefix(strings.TrimSpace(string(readHead(at, 8<<10))), "gitdir: ")
 	if !ok {
 		return ""
 	}
@@ -257,7 +256,7 @@ func gitDirOf(at string) string {
 		to = filepath.Join(up, to)
 	}
 	own := resolved(to)
-	if b, err := os.ReadFile(filepath.Join(own, "gitdir")); err == nil {
+	if b := readHead(filepath.Join(own, "gitdir"), 8<<10); len(b) > 0 {
 		back := strings.TrimSpace(string(b))
 		if !filepath.IsAbs(back) { // git's own worktree.useRelativePaths
 			back = filepath.Join(own, back)
@@ -284,17 +283,20 @@ var gitSettles = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:-\S+\s+)*(?:config|r
 func gitStarts(dir string) map[string]string {
 	found := map[string]string{}
 	look := func(at string) {
-		own := filepath.Join(at, ".git")
+		own := resolved(filepath.Join(at, ".git"))
 		st, err := os.Stat(own)
 		if err != nil {
 			return
 		}
 		if !st.IsDir() { // git goes where the file says, whoever wrote it
-			b, _ := os.ReadFile(own)
-			to, _ := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+			to, ok := strings.CutPrefix(strings.TrimSpace(string(readHead(own, 8<<10))), "gitdir: ")
+			if !ok {
+				return // git can't use it either
+			}
 			if own = to; !filepath.IsAbs(own) {
 				own = filepath.Join(at, own)
 			}
+			own = resolved(own)
 		}
 		name := func(p string) string {
 			if inDir(dir, p) {
@@ -308,7 +310,7 @@ func gitStarts(dir string) map[string]string {
 			if !filepath.IsAbs(common) {
 				common = filepath.Join(own, common)
 			}
-			gits = append(gits, common)
+			gits = append(gits, resolved(common))
 		}
 		for _, own := range gits {
 			hooks, _ := os.ReadDir(filepath.Join(own, "hooks"))

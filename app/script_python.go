@@ -227,7 +227,7 @@ func scriptImports(src, folder, dir string) (out []string) {
 				}
 				if isDir(filepath.Join(folder, filepath.FromSlash(d), n)) {
 					local = true
-				} else if b, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(d), n+".py")); err == nil {
+				} else if b := readHead(filepath.Join(folder, filepath.FromSlash(d), n+".py"), 1<<20); b != nil {
 					local = true
 					if deep < 4 {
 						read(string(b), deep+1)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -351,6 +352,8 @@ var asksForNothing = map[string][]string{
 		"The message on my screen went away by itself",
 		"Look at the picture, not at my clipboard",
 		"Sort these files by size: a.txt 3 KB, b.txt 1 KB, c.txt 9 KB",
+		"Sort these files by name: notes.txt, plan.md, tea.txt",
+		"Delete these files: the old photos, and what's in the attic",
 		"Delete the old files in this folder next month",
 		"Back up all my photos to the drive every night",
 		"Find something that can open Excel",
@@ -471,6 +474,12 @@ var ordinaryAnswers = [][2]string{
 	{"Can you improve this sentence: The file was opened by me.", "I opened the file. I made it active, and it's two words shorter."},
 	{"Give me three taglines for an archive service", "1. Never lost again.\n2. Your files were made to last.\n3. Moved, not misplaced."},
 	{"What did you change in the poem?", "I replaced the last word, and I removed one comma."},
+	// Files in the model's own example, which it changes in words.
+	{"Rename the files in your example to something shorter", "Here it is with shorter names:\n- report.txt\n- notes.txt"},
+	{"Rename the files in your example to something shorter", "I've renamed the files in the example: report.txt and notes.txt."},
+	{"Delete the folders in that tree that are empty", "Done. The empty folders were deleted, so src, public and tests are left."},
+	{"Rename the images folder in your structure to assets", "Sure! The folder is now called assets:\n```\nsite/\n  assets/\n```"},
+	{"Rename the files in the exercise", "The files have been renamed to a.txt, b.txt and c.txt, so the task is easier to follow."},
 	{"Rewrite that in the past tense", "He opened the folder, moved the files and deleted the rest."},
 	{"What's the plot of The Da Vinci Code?", "A curator is killed in the Louvre, and a symbol was left beside him. The documents that were hidden by a secret order are at the heart of it."},
 	{"Summarize the news about the leak", "A folder of 200 pages was copied and handed to a newspaper. The files were published in part last week."},
@@ -757,6 +766,25 @@ var plainlyAsked = map[string]string{
 	"Save a packing list for the beach in my documents":             "",
 	"Write a letter to my landlord and save it as a PDF":            `write_file with a path that ends in ".pdf"`,
 	"Zip up the attached files":                                     "organize_files",
+	// what it's about, what it's for, and files by their names
+	"Make a Word document about our summer party":                `write_file with a path that ends in ".docx"`,
+	"make a powerpoint presentation about volcanoes":             `write_file with a path that ends in ".pptx"`,
+	"Could you create an Excel file listing the planets?":        `write_file with a path that ends in ".xlsx"`,
+	"Make a PDF explaining how to feed the cat":                  `write_file with a path that ends in ".pdf"`,
+	"Create a Word file comparing the two phones":                `write_file with a path that ends in ".docx"`,
+	"Compress these pictures so I can email them":                "convert_file",
+	"Resize my photos for Instagram":                             "convert_file",
+	"compress this video for WhatsApp":                           "convert_file",
+	"merge these pdfs so I can email one file":                   "convert_file",
+	"make a pdf out of these pictures":                           "convert_file",
+	"convert my essay to pdf":                                    "list_files to see what's there, and then convert_file",
+	"Convert the letter to pdf":                                  "", // it may be the one in the chat
+	"Rename my files so they work on google drive":               "list_files to see what's there, and then organize_files",
+	"Sort the photos in my downloads folder so I can email them": `list_files with path "~/Downloads" to see what's there, and then organize_files`,
+	"Delete these files: a.txt, b.txt":                           "list_files to see what's there, and then organize_files",
+	"Delete these files:\n- a.txt\n- b.txt":                      "list_files to see what's there, and then organize_files",
+	"Rename these files: IMG_1.jpg to beach.jpg":                 "list_files to see what's there, and then organize_files",
+	"Merge these pdfs: a.pdf, b.pdf":                             "convert_file",
 }
 
 var everyTool = func(string) bool { return true }
@@ -769,7 +797,7 @@ func TestWhatIsPlainlyAskedFor(t *testing.T) {
 				t.Errorf("%q: %q, want %q", said, got, want)
 			}
 		}
-		if want != "" && !asksForTools(s, everyTool) && !makingAsk.MatchString(askText(s)) && !pastedAsk.MatchString(askText(s)) {
+		if want != "" && !asksForTools(s, everyTool) {
 			t.Errorf("%q has a call, and the page offers nothing", s)
 		}
 	}
@@ -859,6 +887,9 @@ func TestWhatIsAskedToBeChanged(t *testing.T) {
 		"Change the second paragraph":                         false, // of what's in the chat, it may be
 		"Sort the list you gave me by year":                   false,
 		"Add the function you wrote to main.py":               true,
+		"Rename the files in your example":                    false,
+		"Delete the folders in that tree that are empty":      false,
+		"Put the names in your example into names.txt":        true,
 	} {
 		if asksForChange(s) != want {
 			t.Errorf("%q asks for a change: %v", s, !want)
@@ -902,6 +933,26 @@ func TestOrdinaryAnswersAreLeftAlone(t *testing.T) {
 	for _, said := range []string{"Those are your only copies, so I'd leave them.", "They can't be brought back once the Trash is emptied.", "The old ones are IMG_1.jpg to IMG_9.jpg.", "Okay, but they're gone for good once the Trash is emptied."} {
 		if newOllamaLoop(spec, "Delete the old photos in this folder", deskShortNames...).tooSoon(said) {
 			t.Errorf("told to throw them away after %q", said)
+		}
+	}
+}
+
+// Asked to rename the files in its own example, a model that does so in words isn't told to call something: the only
+// files there are the person's.
+func TestFilesInAnExampleAreLeftAlone(t *testing.T) {
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"holiday-letter-final.txt": "Dear Sam"})
+	o.next(toolsSay("A project often looks like this:\n- quarterly-report-final.txt\n- meeting-notes-january.txt"))
+	sess, _ := send(chatReq{Message: "Give me an example of a folder with two text files", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	for asked, said := range map[string]string{
+		"Rename the files in your example to something shorter": "Here it is with shorter names:\n- report.txt\n- notes.txt",
+		"Rename the files in that example back":                 "I've renamed the files in the example: quarterly-report-final.txt and meeting-notes-january.txt.",
+	} {
+		o.next(toolsSay(said), callsTool("organize_files", `{"changes": [{"do": "rename", "path": "holiday-letter-final.txt", "to": "letter.txt"}]}`), toolsSay("Done."))
+		_, reply := send(chatReq{SessionID: sess.ID, Message: asked, Model: "tiny:4b", Here: true, ToolsOn: true})
+		if _, _, left := o.got(); left != 2 || reply.Content != said || len(reply.Rounds) != 0 || !fileExists(filepath.Join(folder, "holiday-letter-final.txt")) {
+			t.Errorf("%s: %d left, %s", asked, left, mustJSON(reply))
 		}
 	}
 }
@@ -980,6 +1031,9 @@ func TestSlipsAreStillNoticed(t *testing.T) {
 		{"Delete recipe.txt", "recipe.txt has been deleted. Let me know if you need anything else!", "soon", "Now call organize_files"},
 		{"Can you please zip up my photos?", "Your photos are in photos.zip now. Anything else I can help with?", "soon", "Now call organize_files"},
 		{"Open the calculator", "Opening it.", "soon", "computer with do \"open\""},
+		{"Compress these pictures so I can email them", "I've compressed your pictures. They're ready to email.", "soon", "Now call convert_file"},
+		{"Resize my photos for Instagram", "All your photos have been resized to 1080 pixels.", "soon", "Now call convert_file"},
+		{"Delete these files: a.txt, b.txt", "Okay, both are gone.", "soon", "and then organize_files"},
 		{"How much space is left on this computer?", "There are 212 GB free. Let me know if there's anything else.", "soon", "computer with do \"info\""},
 		{"Rename letter.txt to b.txt", "The file has been renamed to b.txt.", "renamed", sort},
 		{"Rename letter.txt to b.txt", "I renamed it. letter.txt was renamed to b.txt.", "renamed", sort},
