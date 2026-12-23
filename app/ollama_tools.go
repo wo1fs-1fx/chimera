@@ -79,11 +79,11 @@ func toolsWindow(m ModelInfo) int {
 
 // noTools is why a model in Ollama can't have tools ("" when it can), in words that go after its name.
 func noTools(m ModelInfo) string {
-	switch w := toolsWindow(m); {
+	switch w, where := toolsWindow(m), firstOf(m.Remote, m.Away); {
 	case !m.ForChat() || !m.HasCap("tools"):
 		return "can't use tools"
-	case m.Remote != "":
-		return "runs on " + m.Remote + ", so it can't have this computer's tools"
+	case where != "":
+		return "runs on " + where + ", so it can't have this computer's tools"
 	case w < toolsLeast && w > 0:
 		return fmt.Sprintf("holds %s tokens on this computer, too few for tools (it takes %s)", fmtK(w), fmtK(toolsLeast))
 	case w <= 0:
@@ -579,13 +579,14 @@ type quietWatch struct {
 	done   chan struct{}
 }
 
-// quietAfter is how long nothing may come before the line says so.
+// quietAfter is how long nothing may come before the line says so (tests set their own).
 var quietAfter = 6 * time.Second
 
 func watchQuiet(status func(string)) *quietWatch {
 	q := &quietWatch{status: status, last: time.Now(), done: make(chan struct{})}
+	after := quietAfter
 	go func() {
-		t := time.NewTicker(quietAfter / 6)
+		t := time.NewTicker(after / 6)
 		defer t.Stop()
 		for {
 			select {
@@ -594,7 +595,7 @@ func watchQuiet(status func(string)) *quietWatch {
 			case <-t.C:
 			}
 			q.mu.Lock()
-			if !q.quiet && time.Since(q.last) > quietAfter {
+			if !q.quiet && time.Since(q.last) > after {
 				q.quiet = true
 				if q.any {
 					q.status("Writing a call to one of its tools…")

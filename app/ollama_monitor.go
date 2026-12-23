@@ -50,6 +50,9 @@ type ModelInfo struct {
 	// model; "" for one that runs here). It's by name only as well: what Chimera gives a model by itself can be the
 	// person's own files, and they stay on their computers.
 	Remote string `json:"remote,omitempty"`
+	// Away is the computer this one's Ollama is on, when its address in Settings is another computer's ("" when it's
+	// here). Such a model is used as one here is, but what its tools would read here isn't sent over there (noTools).
+	Away string `json:"-"`
 
 	// ThinkLevels is how the model's thinking can be set, in Ollama's order ("off", "on",
 	// or levels such as "low" to "max"), and ThinkDefault the one it uses when asked

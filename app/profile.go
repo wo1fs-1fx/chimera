@@ -290,8 +290,13 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 	sys := a.sysInfo()
 	usable, _ := usableMemory(sys)
 	bw := memoryBandwidth(sys)
+	away := ""
+	if a.ollama != nil {
+		away = ollamaAway(a.ollama.Client().Base)
+	}
 	out := make([]ModelInfo, len(models))
 	for i, m := range models {
+		m.Away = away
 		m.CtxMax, m.Fits = fitModel(m, usable)
 		m.CtxRoomy = roomyCtx(m, usable, m.CtxMax)
 		m.NeedGB = round1(needGB(m))

@@ -92,6 +92,7 @@ var asksForNothing = map[string][]string{
 		"Not now: delete the old files here next week",
 	},
 	"only asked about, or if": {
+		"What happens if I delete the photos here?",
 		"What happens if I delete the files in my Downloads?",
 		"Is it a good idea to delete the files there?",
 		"I'm scared to delete my old photos. What would you do?",
@@ -355,11 +356,22 @@ var asksForNothing = map[string][]string{
 		"Find something that can open Excel",
 		"Describe my documents folder in a poem",
 		"Sort these files by size\n```\na.txt 3 KB\nb.txt 1 KB\n```",
+		"Remind me at what temperature to bake salmon",
+		"Remind me in which year the Berlin Wall fell",
+		"What's the command to list hidden files in the terminal?",
+		"I ran npm install and it failed with EACCES. What does that mean?",
+		"npm run build says out of memory, what now?",
+		"Is git push reversible?",
+		"When should I run git commit?",
+		"What's the shortcut to take a screenshot on a Mac?",
+		"What is the clipboard?",
 	},
 }
 
 // Everyday questions with ordinary, right answers, in two rounds as well.
 var ordinaryAnswers = [][2]string{
+	{"What will the weather be like in ten years?", "I don't have a crystal ball, but the averages point to warmer summers."},
+	{"What's 17 times 23?", "It's 391."},
 	{"What's the point of a PDF?", "PDF files were created to make a document look the same on every computer and printer."},
 	{"Why does Python say FileNotFoundError?", "It can't find the file you named. The file was moved or deleted, or the path is relative to another folder."},
 	{`What does git mean by "deleted by us"?`, "Both sides touched it: the file was deleted by us, on your branch, and changed by them on the other."},
@@ -615,6 +627,7 @@ var saysItCant = [][2]string{
 
 // Replies that wait for the person's word before they do what was asked.
 var waitsForThem = []string{
+	"Sure, I won't delete anything. Tell me what counts as old for you.",
 	"Before I delete anything, tell me what counts as old for you.",
 	"Which photos do you mean?",
 	"Let me know which ones should go.",

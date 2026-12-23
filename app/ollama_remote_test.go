@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -240,6 +241,57 @@ func TestAModelThatRunsElsewhereIsUsedOnlyByItsName(t *testing.T) {
 	}
 	if help := a.helpItems([]DemandView{{Caps: []string{"vision"}, Unmet: 2}}, models, nil, "off"); slices.ContainsFunc(help, func(h HelpItem) bool { return strings.Contains(h.Model, "cloud") }) {
 		t.Errorf("suggested: %s", mustJSON(help))
+	}
+}
+
+// With another computer's address for Ollama in Settings, its models have chats as they always had, and none of this
+// computer's tools: what those read here would go over there with every message.
+func TestAnOllamaOnAnotherComputerHasNoToolsHere(t *testing.T) {
+	for base, want := range map[string]string{
+		"http://127.0.0.1:11434": "", "http://127.0.0.5:1": "", "http://[::1]:11434": "", "http://localhost:11434": "", "http://LocalHost:11434": "",
+		"http://192.0.2.7:11434": "192.0.2.7", "http://100.101.102.103:11434": "100.101.102.103", "http://mac-mini.local:11434": "mac-mini.local",
+		"https://ollama.example.com:443": "ollama.example.com", "http://[2001:db8::7]:11434": "2001:db8::7",
+	} {
+		if got := ollamaAway(base); got != want {
+			t.Errorf("%s is on %q, want %q", base, got, want)
+		}
+	}
+	own, _ := net.InterfaceAddrs()
+	for _, o := range own { // this computer by its address in a network
+		if n, ok := o.(*net.IPNet); ok && ollamaAway("http://"+net.JoinHostPort(n.IP.String(), "11434")) != "" {
+			t.Errorf("%s is this computer's own", n.IP)
+		}
+	}
+
+	o := newRemoteOllama(t)
+	a, send := toolsApp(t, &toolsOllama{srv: o.srv})
+	at := func(base string) { // the stand-in answers for whichever computer that is
+		c := NewOllamaClient(base)
+		c.hc = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(o.srv.URL, "http://"))
+		}}}
+		a.ollama.mu.Lock()
+		a.ollama.client = c
+		a.ollama.mu.Unlock()
+		a.ollama.check()
+	}
+	folder := chatFolderWith(t, map[string]string{"taxes.txt": "Income 2025: 12345 euros\n"})
+	req := chatReq{Message: "What was my income?", ToolsOn: true, Folder: folder}
+	named := req
+	named.Model, named.Here = "mine:14b", true
+	for base, tools := range map[string]bool{"http://192.0.2.7:11434": false, "http://localhost:11434": true} {
+		at(base)
+		v := a.ollamaToolsView(a.annotate(a.ollama.State().Models))
+		if why, best := v.Models["mine:14b"].Why, v.Best; tools && (why != "" || best != "mine:14b") || !tools && (why != "runs on 192.0.2.7, so it can't have this computer's tools" || best != "") {
+			t.Errorf("%s: the switch says %q, best %q", base, why, best)
+		}
+		for _, r := range []chatReq{req, named} {
+			_, m := send(r)
+			asked, last := o.got()
+			if !slices.Contains(asked, "mine:14b") || m.Content != "ok" || (last["tools"] != nil) != tools || strings.Contains(mustJSON(last), "running on this person's own computer") != tools {
+				t.Errorf("%s, %q: %v, tools %v: %s", base, r.Model, asked, last["tools"] != nil, shortened1500(mustJSON(last)))
+			}
+		}
 	}
 }
 

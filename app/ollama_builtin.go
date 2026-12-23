@@ -89,6 +89,24 @@ func loopbackURL(base string) bool {
 	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
+// ollamaAway is the computer an address leads to when that isn't this one ("" for this one). A name is another
+// computer's: it isn't looked up, since that can take seconds.
+func ollamaAway(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || loopbackURL(base) || strings.EqualFold(u.Hostname(), "localhost") {
+		return ""
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil {
+		own, _ := net.InterfaceAddrs()
+		for _, o := range own {
+			if n, ok := o.(*net.IPNet); ok && n.IP.Equal(ip) {
+				return ""
+			}
+		}
+	}
+	return u.Hostname()
+}
+
 // ollamaPlan is what Chimera could do about an Ollama that doesn't answer.
 type ollamaPlan int
 
