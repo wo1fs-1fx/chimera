@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -228,12 +227,12 @@ while :; do :; done`)
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second): // the watchdog stops it at once; WaitDelay alone takes 5 s
-		defer syscall.Kill(pid, syscall.SIGKILL)
+		defer killProgram(pid)
 		t.Fatal("Stop didn't reach the look's Blender at once")
 	}
 	time.Sleep(600 * time.Millisecond)
-	if err := syscall.Kill(pid, 0); err == nil {
-		syscall.Kill(pid, syscall.SIGKILL)
+	if programRuns(pid) {
+		_ = killProgram(pid)
 		t.Fatalf("its Blender (pid %d) outlived Stop", pid)
 	}
 }
@@ -262,7 +261,7 @@ func TestLookWhatAScriptLeftIsNotAPicture(t *testing.T) {
 	}{
 		{"a symlink to a hidden file", failing, func(p string) error { return os.Symlink(secret.Name(), p) }, ""},
 		{"a symlink to /dev/zero", failing, func(p string) error { return os.Symlink("/dev/zero", p) }, ""},
-		{"a FIFO", failing, func(p string) error { return syscall.Mkfifo(p, 0o600) }, ""},
+		{"a FIFO", failing, pipeFile, ""},
 		{"planted bytes", failing, func(p string) error { return os.WriteFile(p, []byte("not a picture"), 0o600) }, ""},
 		{"a sparse terabyte", failing, func(p string) error {
 			f, err := os.Create(p)

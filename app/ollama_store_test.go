@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -635,7 +634,7 @@ func TestAnOllamaThatIsntAProgramAnyMoreIsUnpackedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ := o.lastPID(t)
-	_ = syscall.Kill(p, syscall.SIGINT)
+	interruptProgram(p)
 	gone(t, "the server", p)
 	waitFor(t, "its end to be noted", func() bool { return !o.b.runs() })
 	for _, f := range []string{ollamaExeName, "llama-server"} {
@@ -664,7 +663,7 @@ func TestAnOllamaThatIsntAProgramAnyMoreIsDownloadedAgain(t *testing.T) {
 	longWait(t, "Chimera's own", ready)
 	asked := len(gh.ranges())
 	p, _ := o.lastPID(t)
-	_ = syscall.Kill(p, syscall.SIGINT)
+	interruptProgram(p)
 	waitFor(t, "its end", func() bool { return !o.b.runs() })
 	if err := os.Chmod(filepath.Join(o.b.ownDir(), o.b.ownExe()), 0o644); err != nil {
 		t.Fatal(err)
@@ -687,8 +686,8 @@ func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
 	go o.ollama.loop()
 	longWait(t, "Chimera's own", o.ours)
 	p, _ := o.lastPID(t)
-	_ = syscall.Kill(p, syscall.SIGSTOP)
-	defer syscall.Kill(p, syscall.SIGKILL)
+	holdProgram(t, p)
+	defer killProgram(p)
 	o.ollama.Kick()
 	longWait(t, "it to be missed", func() bool { return !o.running() })
 	longWait(t, "another", func() bool { return o.ours() && o.starts() == 2 })
@@ -711,18 +710,18 @@ func TestAReplyDoesntWaitForAnOllamaThatHangs(t *testing.T) {
 		return o.runLocalPrompt(ctx, submitReq{Messages: []ChatMessage{{Role: "user", Content: what}}, NeedCtx: 100, Model: "tiny:1b"}, "", emit)
 	}
 	p, _ := o.lastPID(t)
-	_ = syscall.Kill(p, syscall.SIGSTOP)
-	defer syscall.Kill(p, syscall.SIGKILL)
+	holdProgram(t, p)
+	defer killProgram(p)
 	if ev := ask("hello", func(genEvent) {}); ev.Type != "done" || o.starts() != 2 {
 		t.Fatalf("asked while it hangs: %+v, %d starts", ev, o.starts())
 	}
 
 	go o.ollama.loop()
 	q, _ := o.lastPID(t)
-	defer syscall.Kill(q, syscall.SIGKILL)
+	defer killProgram(q)
 	ev := ask("slowly please", func(ev genEvent) {
 		if ev.Type == "delta" {
-			_ = syscall.Kill(q, syscall.SIGSTOP)
+			holdProgram(t, q)
 		}
 	})
 	if ev.Type != "error" || ev.Error != "Ollama ended the reply early" {

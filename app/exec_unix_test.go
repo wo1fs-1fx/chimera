@@ -10,14 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
-
-func groupGone(pgid int) bool { return syscall.Kill(-pgid, 0) != nil }
-
-func programRuns(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 // What Chimera starts ends with it, with what that started, and its folder goes; what it ends itself
 // is left to it.

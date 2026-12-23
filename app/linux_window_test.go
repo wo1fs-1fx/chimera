@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -34,13 +33,16 @@ type windowRig struct {
 
 func newWindowRig(t *testing.T, program string) *windowRig {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-ins are shell scripts")
+	}
 	notes := t.TempDir()
 	r := &windowRig{dir: filepath.Join(t.TempDir(), "Chimera"), runs: filepath.Join(notes, "runs"), pids: filepath.Join(notes, "pids")}
 	t.Cleanup(func() {
 		b, _ := os.ReadFile(r.pids)
 		for _, pid := range strings.Fields(string(b)) {
 			if n, _ := strconv.Atoi(pid); n > 1 {
-				_ = syscall.Kill(n, syscall.SIGKILL)
+				_ = killProgram(n)
 			}
 		}
 	})
@@ -506,12 +508,12 @@ func TestChimeraAndItsLinuxWindow(t *testing.T) {
 			return false
 		}
 		pid, _ := strconv.Atoi(m[1])
-		return syscall.Kill(pid, 0) == nil
+		return programRuns(pid)
 	}
 	t.Cleanup(func() {
 		if m := regexp.MustCompile(`started \(pid (\d+)`).FindStringSubmatch(logged()); m != nil && alive() {
 			pid, _ := strconv.Atoi(m[1])
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = killProgram(pid)
 		}
 	})
 
