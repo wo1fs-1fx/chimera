@@ -702,6 +702,7 @@ func (c *CableManager) startLayers(ctx context.Context, ip, host, hostName, mode
 	if c.app.ollama != nil {
 		c.app.unloadIdleOllama(ctx) // the layers need its memory: Ollama's idle models go
 	}
+	c.app.comfy.LetGo(nil) // and Chimera's own ComfyUI, if it's idle
 	port := pairLayersPort
 	if ln, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port))); err == nil {
 		ln.Close()

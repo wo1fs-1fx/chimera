@@ -200,6 +200,7 @@ func (m *EngineManager) GiveWay(ctx context.Context, need int64, say func(string
 	if m == nil {
 		return
 	}
+	m.app.comfy.GiveWay(ctx, need, say) // Chimera's own ComfyUI, up and idle, goes first: it's back in seconds (comfy.go)
 	card, what := m.app.separateGPU(), "the GPU"
 	if !card && need <= 0 {
 		return

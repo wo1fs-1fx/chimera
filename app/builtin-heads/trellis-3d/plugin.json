@@ -1,0 +1,33 @@
+{
+  "chimera_plugin": 1,
+  "id": "trellis-3d",
+  "name": "TRELLIS.2 textured 3D model from a picture",
+  "version": "0.1.0",
+  "summary": "A textured 3D model (GLB) of the object in one picture: its colours, metal, roughness and bumps as a PBR material, thinned for games, made with TRELLIS.2 on this computer's GPU, with a four-view preview picture.",
+  "when_to_use": "Someone attaches a picture of a single object and asks for a 3D model, mesh, GLB, asset or printable model of it, textured or not — for Blender, a game, AR, 3D printing.",
+  "when_not_to_use": "Rigged or animated characters (the rig Head makes those), pictures of whole scenes, rooms or several objects (the 3D scene Head does those), anything without a picture, or 2D edits like shadows, backgrounds and upscaling.",
+  "tags": ["3d", "3d model", "mesh", "glb", "texture", "textured", "pbr", "trellis", "trellis.2", "image to 3d", "asset", "blender"],
+  "task_kinds": ["textured-3d-model"],
+
+  "accepts": ["image/png", "image/jpeg", "image/webp"],
+  "optional_input": false,
+  "produces": ["model/gltf-binary", "image/png"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "local-ports",
+  "local_ports": [8188],
+  "gpu": true,
+  "env": ["COMFYUI_URL", "TRELLIS3D_PYTHON"],
+  "timeout_s": 7200,
+
+  "options": {
+    "type": "object",
+    "properties": {
+      "detail": {"type": "string", "enum": ["low", "mid", "high"], "description": "how many triangles it keeps and how large its textures are: low (6,000 triangles, for something small in a game), mid (20,000, the default) or high (80,000)"},
+      "texture": {"type": "boolean", "description": "paint it (default yes). No for a plain grey mesh, a 3D print"},
+      "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "a fixed seed to repeat a result"},
+      "remove_background": {"type": "boolean", "description": "cut the object out of its background first (default yes; no only if the picture is already a cut-out)"}
+    }
+  }
+}

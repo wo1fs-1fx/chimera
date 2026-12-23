@@ -15,18 +15,23 @@ This file is what Chimera runs. --probe checks the parts with the standard libra
 the sandbox, so it also finds Blender and the Python to unlock for the run). A run hands over to
 pipeline.py on ComfyUI's own venv Python, which has Pillow and numpy.
 
-Environment: COMFYUI_URL (default http://127.0.0.1:8188), OLLAMA_HOST (default 127.0.0.1:11434),
-ROOM3D_VISION (a vision model in Ollama; default qwen3.5:9b, else any with vision), ROOM3D_BLENDER,
-ROOM3D_PYTHON (default ~/.local/share/comfyui/venv/bin/python).
+Its ComfyUI is Chimera's own, once Models → Browse → Picture and 3D tools has installed it (3D scenes from a
+picture), else one the person runs themselves (comfy.py).
+
+Environment: CHIMERA_COMFYUI and COMFYUI_URL (Chimera sets them for its own ComfyUI), COMFYUI_URL (the person's,
+default http://127.0.0.1:8188), OLLAMA_HOST (default 127.0.0.1:11434), ROOM3D_VISION (a vision model in Ollama;
+default qwen3.5:9b, else any with vision), ROOM3D_BLENDER, ROOM3D_PYTHON (a Python with Pillow and numpy, for a
+ComfyUI of the person's own; default ~/.local/share/comfyui/venv/bin/python).
 """
-import glob, json, os, re, subprocess, sys, urllib.request
+import glob, json, os, re, sys, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import comfy  # noqa: E402  (standard library only)
 
-PY = os.environ.get("ROOM3D_PYTHON") or os.path.expanduser("~/.local/share/comfyui/venv/bin/python")
-WORKFLOWS = {"depth": "depth_api.json", "isolate": "klein_edit_api.json", "make": "image_to_3d_api.json", "words": "concept_api.json"}
+PYTHON = os.path.expanduser(os.environ.get("ROOM3D_PYTHON") or "")
+# The last one draws what's too small in the picture from its words: a ComfyUI of the person's own may do without it.
+WORKFLOWS = [os.path.join(HERE, "workflows", w) for w in ("depth_api.json", "klein_edit_api.json", "image_to_3d_api.json", "concept_api.json")]
 
 
 def ollama_url():
@@ -94,97 +99,33 @@ def vision_model():
     return "", "no model in Ollama can read pictures (get qwen3.5:9b: ollama pull qwen3.5:9b)"
 
 
-def link_dirs(path):
-    """The folders a chain of symlinks passes through, ending with the real Python install it points at (a uv venv's
-    python links to uv's own Python, which macOS's sandbox must be allowed to read; bubblewrap makes the links again)."""
-    dirs, p = [], os.path.abspath(path)
-    for _ in range(16):
-        dirs.append(os.path.dirname(p))
-        if not os.path.islink(p):
-            break
-        t = os.readlink(p)
-        p = os.path.normpath(t if os.path.isabs(t) else os.path.join(os.path.dirname(p), t))
-    real = os.path.realpath(path)
-    dirs.append(os.path.dirname(os.path.dirname(real)))  # .../cpython-3.12.x/bin/python3.12 -> .../cpython-3.12.x
-    return dirs
-
-
-def mps_fix_loaded():
-    """Whether ComfyUI has chimera_mps_fixes (comfyui/chimera_mps_fixes here): its do-nothing node says so."""
-    try:
-        return bool(comfy.get_json("/object_info/ChimeraMPSConv3dFix", timeout=10).get("ChimeraMPSConv3dFix"))
-    except Exception:
-        return False
-
-
-def missing_for(name):
-    """What a workflow needs that ComfyUI here lacks: its node types and the model files its loaders name."""
-    with open(os.path.join(HERE, "workflows", WORKFLOWS[name])) as f:
-        wf = json.load(f)
-    wf.pop("_chimera", None)
-    missing, infos = [], {}
-    for node in wf.values():
-        cls = node["class_type"]
-        if cls not in infos:
-            try:
-                infos[cls] = comfy.get_json("/object_info/" + cls, timeout=10).get(cls)
-            except Exception:
-                infos[cls] = None
-        info = infos[cls]
-        if not info:
-            missing.append("ComfyUI has no %s node (update ComfyUI to v0.47 or later)" % cls)
-            continue
-        req = (info.get("input") or {}).get("required") or {}
-        for k, v in node["inputs"].items():
-            spec = req.get(k)
-            if isinstance(v, str) and v.endswith(".safetensors") and spec and isinstance(spec[0], list) and v not in spec[0]:
-                missing.append("the model file %s isn't in ComfyUI's models folder" % v)
-    return sorted(set(missing))
-
-
 def probe():
-    missing, reads = [], []
-    if not comfy.up():
-        missing.append("ComfyUI isn't answering at %s. Start ComfyUI, or set COMFYUI_URL." % comfy.URL)
-    else:
-        for name in ("depth", "isolate", "make"):
-            missing += missing_for(name)
-        if sys.platform == "darwin" and not mps_fix_loaded():
-            missing.append("ComfyUI on this Mac lacks Chimera's fix for 3D convolutions on Apple's GPU, without which "
-                           "TRELLIS.2 makes no shapes: run install.sh (it puts chimera_mps_fixes into ComfyUI's "
-                           "custom_nodes), then restart ComfyUI")
+    c = comfy.look(WORKFLOWS, PYTHON, WORKFLOWS[:3])
+    missing, reads = list(c["missing"]), list(c["read"])
     model, why = vision_model()
     if not model:
         missing.append(why)
     b = blender()
     if not b:
-        missing.append("Blender isn't installed (looked in ~/Downloads/blender-*-linux-*, /opt, /usr/bin and /Applications; or set ROOM3D_BLENDER)")
+        missing.append("Blender isn't installed (Models → Browse → Picture and 3D tools has it; or set ROOM3D_BLENDER)")
     else:
         real = os.path.realpath(b)
         app = real.split("/Contents/MacOS/")[0] if "/Contents/MacOS/" in real else ""
         reads.append(app or os.path.dirname(real))  # on macOS the whole Blender.app (its Resources too)
-    if not os.path.isfile(PY):
-        missing.append("no Python with Pillow and numpy at %s (set ROOM3D_PYTHON)" % PY)
-    else:
-        ok = subprocess.run([PY, "-c", "import PIL, numpy"], capture_output=True, timeout=60).returncode == 0
-        if not ok:
-            missing.append("%s has no Pillow or numpy" % PY)
-        reads.append(os.path.dirname(os.path.dirname(os.path.abspath(PY))))  # the venv folder, not its python's target
-        reads += [d for d in link_dirs(PY) if d not in reads]  # and the Python it links to (macOS's sandbox needs it)
     caps = [] if missing else ["scene-reconstruction", "room-to-3d", "scene-to-3d"]
-    return {"have": not missing, "caps": caps, "missing": missing, "sandbox": {"read": reads}}
+    return {"have": not missing, "caps": caps, "missing": missing, "comfyui": c["own"], "sandbox": {"read": sorted(set(reads))}}
 
 
 def main():
     if sys.argv[1:2] == ["--probe"]:
         print(json.dumps(probe()))
         return 0
-    if not os.path.isfile(PY):
-        print(json.dumps({"ok": False, "error": "No Python with Pillow and numpy at %s (set ROOM3D_PYTHON)." % PY, "retryable": False}))
+    py = comfy.run_python(PYTHON)
+    if not py:
+        print(json.dumps({"ok": False, "error": "There's no ComfyUI for this on this computer: " + comfy.INSTALL + ".", "retryable": True}))
         return 3
-    b = blender()
-    env = dict(os.environ, ROOM3D_BLENDER_FOUND=b, ROOM3D_OLLAMA=ollama_url())
-    os.execve(PY, [PY, os.path.join(HERE, "pipeline.py")] + sys.argv[1:], env)
+    env = dict(os.environ, ROOM3D_BLENDER_FOUND=blender(), ROOM3D_OLLAMA=ollama_url())
+    comfy.hand_over(py, os.path.join(HERE, "pipeline.py"), sys.argv[1:], env)
 
 
 if __name__ == "__main__":

@@ -1279,7 +1279,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 	starting := status
 	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.needsRoom() {
 		// An engine another computer's step left idle stops before a model here reads the options.
-		n.app.engines.GiveWay(ctx, headRoom, func(msg string) {
+		n.app.engines.GiveWay(keepComfy(ctx, p), headRoom, func(msg string) {
 			smu.Lock()
 			status, dirty = msg, true
 			smu.Unlock()

@@ -603,8 +603,11 @@ func TestInstallingThePictureAnd3DTools(t *testing.T) {
 	// Chimera starting again: the Heads are there but not looked at yet
 	b := NewApp(r.app.dataDir, 0, 0, "http://127.0.0.1:1")
 	for _, v := range b.assetTools.Views() {
-		want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready", "rig": "missing", "blender": "missing"}[v.ID]
-		if v.State != want || v.Needs != "" && v.ID != "rig" && v.ID != "blender" {
+		want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready"}[v.ID]
+		if want == "" {
+			want = "missing"
+		}
+		if v.State != want || (v.Needs != "") != (want == "missing") {
 			t.Errorf("just started, %s: %s (%q), want %s", v.ID, v.State, v.Needs, want)
 		}
 	}
@@ -770,7 +773,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	for _, v := range list {
 		ids = append(ids, v.ID)
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d rig blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
 		t.Fatalf("list: %v", ids)
 	}
 	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
@@ -785,7 +788,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 5 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 7 {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }

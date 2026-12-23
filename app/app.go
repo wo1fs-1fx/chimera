@@ -62,6 +62,7 @@ type App struct {
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
 	own           ownWindow      // its own window on Linux (linux_window.go)
+	comfy         *ComfyUI       // Chimera's own ComfyUI, for the Heads that make 3D models through it (comfy.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 	hubWatch      nudge          // tells staleHubWatch that the network, or the way to it, changed (pace.go)
@@ -138,6 +139,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.styles.revs = &a.revs
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
+	a.comfy = NewComfyUI(a)
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
 	a.grants = NewGrantStore(dataDir)
@@ -435,6 +437,7 @@ func (a *App) Shutdown() {
 		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
 		a.ollama.builtin.stop,
 		a.stopChromes, // the hidden ones that check pages
+		a.comfy.Stop,  // ComfyUI, if a 3D model was made lately
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()

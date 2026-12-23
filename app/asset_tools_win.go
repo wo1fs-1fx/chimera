@@ -69,7 +69,9 @@ var assetToolSpecsPC = []assetToolSpec{
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-win", SizeGB: 15, From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own, on this PC's NVIDIA card; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
+	trellisSpecPC,
 	rigSpec,
+	scenesSpec,
 	blenderSpec,
 	rembgSpec, // the background remover, as on a Mac
 }
@@ -180,11 +182,16 @@ func (t *AssetTools) installHunyuanPC(ctx context.Context, p assetToolPaths, r *
 	return nil
 }
 
-// pcPython makes a tool's own Python on a PC: uv's 3.11, PyTorch for CUDA from PyTorch's index,
-// then the rest of the tool's list from the Python package index (torch is there already, so
+// pcPython makes a tool's own Python 3.11 on a PC.
+func (t *AssetTools) pcPython(ctx context.Context, p assetToolPaths, r *assetJobRun, dir, lock, what string) error {
+	return t.pcPythonOf(ctx, p, r, dir, "3.11", lock, what)
+}
+
+// pcPythonOf makes a tool's own Python on a PC: uv's of that version, PyTorch for CUDA from PyTorch's
+// index, then the rest of the tool's list from the Python package index (torch is there already, so
 // nothing replaces it with PyPI's build, which on Windows has no CUDA and on Linux another CUDA's
 // libraries), then whether PyTorch sees the card.
-func (t *AssetTools) pcPython(ctx context.Context, p assetToolPaths, r *assetJobRun, dir, lock, what string) error {
+func (t *AssetTools) pcPythonOf(ctx context.Context, p assetToolPaths, r *assetJobRun, dir, version, lock, what string) error {
 	if pcPackagesThere(dir, lock) {
 		return nil
 	}
@@ -197,8 +204,8 @@ func (t *AssetTools) pcPython(ctx context.Context, p assetToolPaths, r *assetJob
 		return err
 	}
 	if !pythonRuns(ctx, py) {
-		t.setPhase(r, "Setting up a Python 3.11 of its own")
-		args := []string{"venv", "--seed", "--managed-python", "--python", "3.11"}
+		t.setPhase(r, "Setting up a Python "+version+" of its own")
+		args := []string{"venv", "--seed", "--managed-python", "--python", version}
 		if fileExists(filepath.Join(dir, "venv")) {
 			args = append(args, "--clear")
 		}

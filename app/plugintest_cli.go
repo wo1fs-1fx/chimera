@@ -31,6 +31,8 @@ func runPluginTest(dataDir, pluginDir, outDir string) int {
 	}
 	a := &App{dataDir: dataDir, cfg: Config{DeviceName: friendlyComputerName(), LendPlugins: true}, quit: make(chan struct{})}
 	a.tools = NewToolScanner(a)
+	a.comfy = NewComfyUI(a) // a Head that works through Chimera's own ComfyUI gets it started here too
+	defer a.comfy.Stop()
 	if p := findPython(); p != "" {
 		a.tools.ext["python"] = ToolInfo{ID: "python", Have: true, Path: p}
 	}

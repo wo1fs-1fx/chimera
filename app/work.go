@@ -107,6 +107,9 @@ func (a *App) inTheWay() []workItem {
 	if j := a.cable.Job(); j != nil && j.State == "running" {
 		add("something is being copied over the cable: " + j.Title)
 	}
+	if a.comfy.working() > 0 {
+		add("a 3D model is being made")
+	}
 	for _, name := range a.assetTools.installing() {
 		add(name + " is being installed")
 	}
