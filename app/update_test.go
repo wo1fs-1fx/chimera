@@ -535,6 +535,24 @@ func TestAZipWithMoreInItThanAnUpdate(t *testing.T) {
 	}
 }
 
+// The newest one here is the one that's offered, whichever was added last: the command says so.
+func TestAddingAnOlderUpdateSaysWhichIsOffered(t *testing.T) {
+	key, dir, prog := newTestKey(t), t.TempDir(), []byte("the new program")
+	was := updateKeyExtra
+	updateKeyExtra = publicWords(key)
+	defer func() { updateKeyExtra = was }()
+	made := func(stamp string) string {
+		return writeUpdate(t, key, testManifest(stamp, map[string]updatePlatform{"linux/amd64": oneProgram("chimera", prog)}), prog)
+	}
+	if _, err := newUpdateStore(dir).add(made(stampC), Version, stampA); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs strings.Builder
+	if code := addUpdateCLI(dir, made(stampB), &out, &errs); code != 1 || out.Len() > 0 || !strings.Contains(errs.String(), "a newer one is here already, built "+stampC) {
+		t.Errorf("%d %q %q", code, out.String(), errs.String())
+	}
+}
+
 func TestTheStoreKeepsTwoAndSeesNewOnes(t *testing.T) {
 	key := newTestKey(t)
 	data := t.TempDir()

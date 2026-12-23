@@ -77,7 +77,7 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
-		writeErr(w, 500, err.Error())
+		writeErr(w, 500, refusedWords(err))
 	case refused != "":
 		writeErr(w, 409, refused)
 	default:

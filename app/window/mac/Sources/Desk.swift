@@ -2,8 +2,8 @@ import AppKit
 @preconcurrency import UserNotifications
 @preconcurrency import Vision
 
-/// What Chimera's program has this app do for the models' computer tool (app/desk.go): show a message, read what the
-/// person copied, find an app's windows, ask macOS whether the screen may be captured, read the words in a picture.
+/// What Chimera's program has this app do for the models' computer tool (app/desk.go): open a file, show a message, read
+/// what the person copied, find an app's windows, ask macOS whether the screen may be captured, read the words in a picture.
 /// Chimera's program has asked the person first where that's needed. Each answer goes back as "did {…}", with the
 /// number it was asked with; what's long goes through a file the program names, not down the line.
 @MainActor
@@ -26,6 +26,7 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
         let id = said.id ?? 0
         switch said.why ?? "" {
         case "notify": message(id, title: said.name ?? "Chimera", said.text ?? "", sound: said.count == 1)
+        case "open": open(id, URL(fileURLWithPath: said.text ?? ""))
         case "clipboard": did(id, clipboard(into: said.text ?? ""))
         case "apps": did(id, apps())
         case "windows": did(id, ["ok": true, "windows": windows(of: said.name ?? "")])
@@ -82,6 +83,32 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
         await MainActor.run { show() }
     }
 
+    // MARK: Files
+
+    /// Apps that would run what they're given, install it, or let it change this Mac.
+    private static let runs: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty", "co.zeit.hyper",
+        "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.AutomatorInstaller", "com.apple.shortcuts", "org.python.PythonLauncher", "com.apple.JavaLauncher",
+        "com.apple.installer", "com.apple.DiskImageMounter", "com.apple.systempreferences", "com.apple.InstallAssistant",
+    ]
+
+    /// Opens a file or a folder in the app the person has for it. The app is settled first: a file that's swapped for
+    /// something that runs right after is still only a document to that app.
+    private func open(_ id: Int, _ file: URL) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: file) else { return did(id, ["why": "no app here opens that kind of file"]) }
+        let name = app.deletingPathExtension().lastPathComponent
+        if Desk.runs.contains(Bundle(url: app)?.bundleIdentifier ?? "") { return did(id, ["why": "runs", "text": name]) }
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "file: \(file.path) in \(name)"])
+        did(id, ["ok": true, "text": name])
+        #else
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            let why = error?.localizedDescription
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.did(id, why.map { ["why": $0] } ?? ["ok": true, "text": name]) } }
+        }
+        #endif
+    }
+
     // MARK: The clipboard
 
     /// How password managers and macOS's own Passwords mark what they copy.
@@ -119,10 +146,15 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
         let pids = Set(NSWorkspace.shared.runningApplications.filter {
             $0.localizedName == name || $0.bundleURL?.deletingPathExtension().lastPathComponent == name
         }.map { Int($0.processIdentifier) })
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        #if CHIMERA_TESTS // a test's windows are behind the desktop picture (TestLine.outOfSight)
+        let layers = [0, Int(CGWindowLevelForKey(.desktopWindow)) - 1], which: CGWindowListOption = .optionOnScreenOnly
+        #else
+        let layers = [0], which: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        #endif
+        let list = CGWindowListCopyWindowInfo(which, kCGNullWindowID) as? [[String: Any]] ?? []
         return list.filter {
             let box = ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
-            return pids.contains($0[kCGWindowOwnerPID as String] as? Int ?? -1) && $0[kCGWindowLayer as String] as? Int == 0
+            return pids.contains($0[kCGWindowOwnerPID as String] as? Int ?? -1) && layers.contains($0[kCGWindowLayer as String] as? Int ?? -1)
                 && $0[kCGWindowAlpha as String] as? Double ?? 1 > 0 && box.width > 60 && box.height > 60
         }.compactMap { $0[kCGWindowNumber as String] as? Int }
     }
@@ -140,18 +172,16 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
 
     /// Reads them on this Mac alone, line by line from the top.
     private func words(_ id: Int, in file: String) {
-        let request = VNRecognizeTextRequest { request, _ in
-            let lines = (request.results as? [VNRecognizedTextObservation] ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let text = String(lines.joined(separator: "\n").prefix(20_000))
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.did(id, ["ok": true, "text": text]) } }
-        }
-        request.recognitionLevel = .accurate
-        request.automaticallyDetectsLanguage = true
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try VNImageRequestHandler(url: URL(fileURLWithPath: file)).perform([request])
-            } catch {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.did(id, ["why": "it couldn't be read"]) } }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.automaticallyDetectsLanguage = true
+            var text: String?
+            if (try? VNImageRequestHandler(url: URL(fileURLWithPath: file)).perform([request])) != nil {
+                text = String((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n").prefix(20_000))
+            }
+            DispatchQueue.main.async { [text] in
+                MainActor.assumeIsolated { self.did(id, text.map { ["ok": true, "text": $0] } ?? ["why": "it couldn't be read"]) }
             }
         }
     }

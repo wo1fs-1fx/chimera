@@ -3,7 +3,7 @@
 view by view.
 
     SWIFT_FLAGS="-D CHIMERA_TESTS" ONLY=mac OUT=/tmp/chimera-window app/build.sh
-    python3 tests/window/power.py /tmp/chimera-window/Chimera.app [--join <port of a test Chimera that hosts>] [--secs 12]
+    python3 tests/window/power.py /tmp/chimera-window/Chimera.app [--join <port of a test Chimera that hosts>] [--secs 12] [--ports <the first of 100 free ones>]
 
 Copies of the app (the kind made for window_test.py) sit still in one view each and are measured side by side:
 the window's own program, Chimera's program, and the three WebKit runs for the page (the page, its drawing, its
@@ -26,7 +26,7 @@ def opt(name, d=None):
     return d
 
 
-HOST, SECS = opt('--join'), float(opt('--secs', '12'))
+HOST, SECS, PORTS = opt('--join'), float(opt('--secs', '12')), int(opt('--ports', '0'))
 PARTS = ['window', 'program', 'page', 'drawing', 'network']
 ROWS = [('Network', 'network', True), ('Chat, empty', 'chat', True), ('Models', 'models', True), ('Library', 'library', True), ('Activity', 'activity', True),
         ('Settings', 'settings', True), ('Network, covered', 'network', False), ('Network, put away', 'network', None)]
@@ -44,7 +44,7 @@ def cpu(pid):
 def main():
     work = tempfile.mkdtemp(prefix='chimera-power-')
     bundle = wt.test_bundle(os.path.abspath(args[0]), work)
-    base, apps, got = wt.free_ports(12 * len(ROWS)), [], {}
+    base, apps, got = PORTS or wt.free_ports(12 * len(ROWS)), [], {}
     invite = wt.get(int(HOST), '/api/state')['hosting'] if HOST else None
 
     def one(n, name, view, seen):
@@ -74,7 +74,7 @@ def main():
     finally:
         for a in apps:
             if a.p.poll() is None: a.kill()
-        subprocess.run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', '-u', bundle], capture_output=True)
+        wt.forget(bundle)
         shutil.rmtree(work, ignore_errors=True)
     print(f'percent of one core, over {SECS:.0f} s'.ljust(24), *(p.rjust(9) for p in PARTS), 'all'.rjust(9), '  hidden, animations, videos')
     for name, *_ in ROWS:

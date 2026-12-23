@@ -61,11 +61,7 @@ func (g *GenManager) runPlugin(gen *generation, req chatReq, text string, img *S
 	final := g.app.runPluginChat(ctx, gen, req, text, img, data, picked)
 	gen.emit(final)
 	g.saveResult(gen)
-	time.AfterFunc(2*time.Minute, func() {
-		g.mu.Lock()
-		delete(g.gens, gen.id)
-		g.mu.Unlock()
-	})
+	g.forgetLater(gen)
 }
 
 func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, text string, img *SessionFile, data []byte, picked *pluginChoice) genEvent {

@@ -1,0 +1,22 @@
+#!/bin/sh
+# InferSSD as Chimera starts it: the package this file is in (<package>/bin), on the package's own Python.
+# One thing more than its own bin/inferssd has: --prompt-pass N, a long text read N tokens at a time (-b and
+# -ub of its server), which leaves the reply more of the memory. The released InferSSD has no option for it.
+root=$(cd -P "$(dirname "$0")/.." && pwd)
+export INFERSSD_RESOURCES="$root/engine-resources.json"
+exec "$root/python/bin/python3" -I -c '
+import sys
+sys.argv[0] = "inferssd"
+if "--prompt-pass" in sys.argv:
+    at = sys.argv.index("--prompt-pass")
+    size = int(sys.argv[at + 1])
+    del sys.argv[at:at + 2]
+    from inferssd.launch import typed_command
+    run = typed_command.run
+    def capped(launch):
+        launch.batch = launch.ubatch = min(size, launch.context) if launch.context else size
+        return run(launch)
+    typed_command.run = capped
+from inferssd.cli import main
+sys.exit(main())
+' "$@"

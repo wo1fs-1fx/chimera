@@ -531,7 +531,7 @@ func vmcBlenderRun(ctx context.Context, blender, run string, args []string, limi
 	}})
 	cmd.Stderr = out
 	start := time.Now()
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	said := hidePaths(out.String(), run)
 	mu.Lock()
@@ -555,6 +555,8 @@ func vmcBlenderRun(ctx context.Context, blender, run string, args []string, limi
 		return said, ctx.Err()
 	case cctx.Err() == context.DeadlineExceeded:
 		return said, vmcTimeout{limit}
+	case err == errTooBig:
+		return said, err
 	case reason != "":
 		return said, errors.New(reason)
 	case err != nil:

@@ -148,3 +148,6 @@ func ownFile(os.FileInfo) bool { return true }
 
 // runningCommands isn't asked on Windows: what a running program has open can't be removed there.
 func runningCommands() string { return "" }
+
+// endLeftChromes has nothing to do on Windows: what Chimera starts there ends with it (startWatchdog's job).
+func endLeftChromes(string) int { return 0 }

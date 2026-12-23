@@ -86,8 +86,11 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if l := ts.sameCommand(c); l != nil { // it's running already, or it ended since
 		return ts.tellAgain(l)
 	}
-	if n := ts.app.commands.going(ts.permits.chat); n >= commandsAChat || ts.app.commands.going("") >= commandsAll {
-		return fmt.Sprintf("Nothing was run: %s left running already. Stop one first: run_command with stop and its number.", countOf(n, "command is", "commands are")), "Didn't run " + tick + ": too many are left running", true
+	switch mine, all := ts.app.commands.going(ts.permits.chat), ts.app.commands.going(""); {
+	case mine >= commandsAChat:
+		return fmt.Sprintf("Nothing was run: this chat has left %d servers running, the most it can. Stop one first: run_command with stop and its number.", mine), "Didn't run " + tick + ": too many servers are left running", true
+	case all >= commandsAll:
+		return fmt.Sprintf("Nothing was run: %d servers are left running in the person's chats, the most there can be. Tell them: each has a Stop under its chat.", all), "Didn't run " + tick + ": too many servers are left running in your chats", true
 	}
 	how, online, wide, err := ts.askCommand(ctx, c)
 	if err != nil {
@@ -141,7 +144,7 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		if why := ts.closed(p, false); why != "" {
 			return c, ts.staysClosed(tellPath(p), why, false)
 		}
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && holdsKey(p) {
+		if !macAsksToo(p) && keyIn(p) { // where macOS asks as a file is read: after the person's yes (asAsked)
 			return c, ts.staysClosed(tellPath(p), "it holds a private key", false)
 		}
 		if inHomes(p) == "" || holdsHome(p) || diskTop(p) || toolPlace(p) {
@@ -159,6 +162,11 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		c.project = top
 	}
 	return c, nil
+}
+
+func keyIn(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular() && holdsKey(p)
 }
 
 // inHomes is the part of this computer a person's own things are in that holds p ("": the system's).
@@ -179,7 +187,7 @@ func toolPlace(p string) bool {
 type gitPlaces struct {
 	top  string   // the project's folder
 	dirs []string // its git folder when that's elsewhere (a worktree, a submodule)
-	keep []string // what git itself starts from, which a command doesn't change
+	keep []string // what git itself starts from, which a command doesn't change, whether it's there yet or not
 }
 
 func gitOf(dir string) gitPlaces {
@@ -192,29 +200,22 @@ func gitOf(dir string) gitPlaces {
 		}
 		g.top = up
 		own := at
-		if st.Mode().IsRegular() { // "gitdir: /where/it/is"
-			b, _ := os.ReadFile(at)
-			to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
-			if !ok {
+		if !st.IsDir() { // "gitdir: /where/it/is", or a link there
+			g.keep = append(g.keep, at) // with another in its place, git would start what that one's folder says
+			if own = gitDirOf(at); own == "" {
 				return g
-			}
-			if !filepath.IsAbs(to) {
-				to = filepath.Join(up, to)
-			}
-			own = filepath.Clean(to)
-			if !strings.Contains(filepath.ToSlash(own)+"/", "/.git/") {
-				return g // no git folder: a file made to look like one
 			}
 			g.dirs = append(g.dirs, own)
 			if b, err := os.ReadFile(filepath.Join(own, "commondir")); err == nil {
-				if common := filepath.Join(own, strings.TrimSpace(string(b))); strings.HasSuffix(filepath.ToSlash(common), "/.git") {
+				if common := filepath.Join(own, strings.TrimSpace(string(b))); inDir(filepath.Join(common, "worktrees"), own) {
 					g.dirs = append(g.dirs, common)
 				}
 			}
 		}
 		for _, d := range append([]string{own}, g.dirs...) {
-			for _, n := range []string{"hooks", "config", "config.worktree"} {
-				if p := filepath.Join(d, n); fileOrDir(p) && !slices.Contains(g.keep, p) {
+			// (commondir, where a worktree says that its hooks and settings are the main project's, would work anywhere)
+			for _, n := range []string{"hooks", "config", "config.worktree", "commondir"} {
+				if p := filepath.Join(d, n); !slices.Contains(g.keep, p) {
 					g.keep = append(g.keep, p)
 				}
 			}
@@ -224,11 +225,146 @@ func gitOf(dir string) gitPlaces {
 	return g
 }
 
+// gitDirOf is the git folder that a project's .git file names ("": none that's surely this project's). A command could
+// write such a file and have the next one read any project's history, so it only counts when that folder knows the
+// project too: a worktree's names this very file, and a submodule's lies in the project around it.
+func gitDirOf(at string) string {
+	st, err := os.Lstat(at)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 8<<10 {
+		return ""
+	}
+	b, _ := os.ReadFile(at)
+	to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok {
+		return ""
+	}
+	up := filepath.Dir(at)
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(up, to)
+	}
+	own := resolved(to)
+	if b, err := os.ReadFile(filepath.Join(own, "gitdir")); err == nil {
+		back := strings.TrimSpace(string(b))
+		if !filepath.IsAbs(back) { // git's own worktree.useRelativePaths
+			back = filepath.Join(own, back)
+		}
+		if resolved(back) == resolved(at) {
+			return own
+		}
+	}
+	if around, _, ok := strings.Cut(filepath.ToSlash(own)+"/", "/.git/modules/"); ok && around != "" && inDir(filepath.FromSlash(around), resolved(up)) {
+		return own
+	}
+	return ""
+}
+
 func fileOrDir(p string) bool { _, err := os.Lstat(p); return err == nil }
 
 // gitSettles says whether a command is one of git's own that writes its settings: a new remote, a branch that
 // follows another. Never its hooks.
 var gitSettles = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:-\S+\s+)*(?:config|remote|branch|checkout|switch|submodule|init|fetch|pull|push|worktree|sparse-checkout|lfs|flow)\b`)
+
+// gitStarts are the programs git would start by itself in a folder and in the projects right in it, each with what's
+// known of it: hooks, and programs that a project's own settings name. A command may make a project or fetch one, and
+// what it leaves there for git to start, the person would start without knowing.
+func gitStarts(dir string) map[string]string {
+	found := map[string]string{}
+	look := func(at string) {
+		own := filepath.Join(at, ".git")
+		st, err := os.Stat(own)
+		if err != nil {
+			return
+		}
+		if !st.IsDir() { // git goes where the file says, whoever wrote it
+			b, _ := os.ReadFile(own)
+			to, _ := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+			if own = to; !filepath.IsAbs(own) {
+				own = filepath.Join(at, own)
+			}
+		}
+		name := func(p string) string {
+			if inDir(dir, p) {
+				p = relIn(dir, p)
+			}
+			return "`" + p + "`"
+		}
+		gits := []string{own}
+		if b := readHead(filepath.Join(own, "commondir"), 8<<10); len(b) > 0 { // and takes hooks and settings from there
+			common := strings.TrimSpace(string(b))
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(own, common)
+			}
+			gits = append(gits, common)
+		}
+		for _, own := range gits {
+			hooks, _ := os.ReadDir(filepath.Join(own, "hooks"))
+			for _, h := range hooks {
+				p := filepath.Join(own, "hooks", h.Name())
+				if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && !strings.HasSuffix(h.Name(), ".sample") && (st.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+					found[name(p)] = fmt.Sprint(st.Size(), st.ModTime().UnixNano())
+				}
+			}
+			for _, n := range []string{"config", "config.worktree"} {
+				p := filepath.Join(own, n)
+				for k, v := range gitPrograms(readHead(p, 256<<10)) {
+					found["`"+k+"` in "+name(p)] = v
+				}
+			}
+		}
+	}
+	look(dir)
+	entries, _ := os.ReadDir(dir)
+	for i, e := range entries {
+		if i < 500 && e.IsDir() && e.Name() != ".git" {
+			look(filepath.Join(dir, e.Name()))
+		}
+	}
+	return found
+}
+
+// newStarts are those that weren't there before, or were others ("": none).
+func newStarts(was, is map[string]string) string {
+	var out []string
+	for n, s := range is {
+		if was[n] != s {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	if len(out) > 4 {
+		out = append(out[:3], fmt.Sprintf("%d more", len(out)-3))
+	}
+	return andList(out)
+}
+
+var (
+	gitSection = regexp.MustCompile(`^\s*\[\s*([A-Za-z0-9.-]+)[^\]]*\]`)
+	gitSetting = regexp.MustCompile(`^\s*([A-Za-z][A-Za-z0-9-]*)\s*=\s*"?(.*)$`)
+	gitProgram = regexp.MustCompile(`^(?:core\.(?:fsmonitor|hookspath|sshcommand|editor|pager|askpass|gitproxy|alternaterefscommand)|sequence\.editor|pager\..+|credential\.helper|diff\.(?:external|command|textconv)|merge\.driver|filter\.(?:clean|smudge|process)|(?:difftool|mergetool|browser|man|guitool|trailer)\.(?:cmd|command)|gpg\.program|include(?:if)?\.path|uploadpack\.packobjectshook|interactive\.difffilter|remote\.(?:uploadpack|receivepack|vcs)|init\.templatedir|alias\..+|submodule\.update)$`)
+)
+
+// gitPrograms are the settings in a git config that have git start a program, with their values.
+func gitPrograms(config []byte) map[string]string {
+	out, section := map[string]string{}, ""
+	for _, l := range strings.Split(string(config), "\n") {
+		if g := gitSection.FindStringSubmatch(l); g != nil {
+			section, _, _ = strings.Cut(strings.ToLower(g[1]), ".")
+			l = l[len(g[0]):]
+		}
+		g := gitSetting.FindStringSubmatch(l)
+		if g == nil {
+			continue
+		}
+		k, v := section+"."+strings.ToLower(g[1]), strings.TrimSpace(g[2])
+		switch {
+		case !gitProgram.MatchString(k), v == "", slices.Contains([]string{"true", "false", "yes", "no", "on", "off", "0", "1"}, strings.ToLower(v)):
+		case (section == "alias" || section == "submodule") && v[0] != '!': // a name for git's own commands
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
 
 // ---------- asking ----------
 
@@ -236,6 +372,9 @@ var gitSettles = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:-\S+\s+)*(?:config|r
 func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, online, wide bool, err error) {
 	fenced, fresh := canFence(), ts.webRead()
 	want := ts.app.commands.wanted(ts.permits.chat, c.line, nil)
+	if ts.offline && want == "internet" {
+		want = "" // it won't get it here
+	}
 	g, changed, ok := ts.commandAllowed(c, want)
 	if ok && fenced && !fresh {
 		return "allowed before", g.Internet, g.Wide, nil
@@ -252,6 +391,7 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	if who == "" {
 		who = "the model"
 	}
+	saw := runsFrom(c.words, c.at.full, true).say()
 	runs := runsFrom(c.words, c.at.full, false)
 	ask := Ask{Title: fmt.Sprintf("Let %s run this command?", who), Code: c.line, Yes: "Run it", Chat: "running exactly this command in this folder"}
 	line := func(format string, a ...any) { ask.Lines = append(ask.Lines, fmt.Sprintf(format, a...)) }
@@ -289,13 +429,17 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 		line("macOS may ask you as well, whether Chimera may open that folder.")
 	}
 	if fenced {
-		if want == "internet" {
-			line("Without the internet it failed: tick the box if it may use it.")
+		if ts.offline { // this computer only, commands too
+			line("This chat is Offline, so it gets no internet.")
+		} else {
+			if want == "internet" {
+				line("Without the internet it failed: tick the box if it may use it.")
+			}
+			if keys := keysIn(c.at.full); keys != "" {
+				line("The folder has %s, which may hold keys: with the internet, a program there could send them.", keys)
+			}
+			ask.Ticks = append(ask.Ticks, AskTick{ID: "internet", Label: "Let it use the internet"})
 		}
-		if keys := keysIn(c.at.full); keys != "" {
-			line("The folder has %s, which may hold keys: with the internet, a program there could send them.", keys)
-		}
-		ask.Ticks = append(ask.Ticks, AskTick{ID: "internet", Label: "Let it use the internet"})
 		if want == "wide" || everyAddress.MatchString(c.line) {
 			ask.Ticks = append(ask.Ticks, AskTick{ID: "wide", Label: "Let other devices on your network reach what it serves"})
 		}
@@ -304,10 +448,13 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	if fresh || !fenced {
 		need.Kind = "" // asked about every time
 	}
-	if how, err = ts.allow(ctx, need, ask); err != nil {
+	if how, err = ts.allow(ctx, need, ask); err == nil {
+		err = ts.asAsked(c, saw)
+	}
+	if err != nil {
 		return "", false, false, err
 	}
-	online, wide = ts.answered.Ticks["internet"], ts.answered.Ticks["wide"]
+	online, wide = ts.answered.Ticks["internet"] && !ts.offline, ts.answered.Ticks["wide"]
 	if online || wide {
 		none := ""
 		ts.app.commands.wanted(ts.permits.chat, c.line, &none)
@@ -319,6 +466,20 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 		})
 	}
 	return how, online, wide, nil
+}
+
+// asAsked is why a command isn't run though the person said yes: what they were asked about changed meanwhile (a
+// server left running can write in the folder too), or a file it names holds a key.
+func (ts *toolSet) asAsked(c commandAsk, saw string) error {
+	if real, err := filepath.EvalSymlinks(c.at.full); err != nil || real != c.at.full || runsFrom(c.words, c.at.full, true).say() != saw {
+		return &noReach{"Nothing was run: what it runs from changed while the person was asked. Run it again, and they're asked about it as it is now.", "what it runs from changed while you were asked"}
+	}
+	for _, p := range c.reads {
+		if macAsksToo(p) && keyIn(p) {
+			return ts.staysClosed(tellPath(p), "it holds a private key", false)
+		}
+	}
+	return nil
 }
 
 // keysIn is a file at the top of a folder that likely holds keys ("": none).
@@ -360,8 +521,8 @@ func (ts *toolSet) commandAllowed(c commandAsk, want string) (got runGrant, chan
 		}
 		now := ts.commandGrant(c, have.Internet, have.Wide)
 		if have.what() == now.what() {
-			if want == "internet" && !have.Internet || want == "wide" && !have.Wide {
-				continue // it failed for want of it: asked again
+			if want == "internet" && !have.Internet || want == "wide" && !have.Wide || ts.offline && have.Internet {
+				continue // it failed for want of it, or this chat has none now: asked again
 			}
 			if !ok || have.Internet && !got.Internet {
 				got, ok = have, true
@@ -401,7 +562,7 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	tick := "`" + shortLine(c.line, 80) + "`"
 	done := ts.app.underWay("a command is running" + ts.app.inChat(map[string]string{}, ts.permits.chat))
 	defer done()
-	before := lookAtFolder(c.at.full)
+	before, starts := lookAtFolder(c.at.full), gitStarts(c.at.full)
 	f := ts.commandFence(c)
 	ts.say("Running " + tick + "…")
 	run, err := startCommand(c.line, f, fenced, online, wide)
@@ -462,6 +623,11 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			fmt.Fprintf(&b, "It was stopped by the system or by itself, after %s.", secsWords(secs))
 			shown = fmt.Sprintf("Ran %s: it stopped halfway", tick)
 		}
+		if run.tooBig {
+			b.Reset()
+			fmt.Fprintf(&b, "It took more memory than this computer has, so it was stopped after %s: have it work on less at a time.", secsWords(secs))
+			shown, bad = fmt.Sprintf("Ran %s: it took too much memory, so it was stopped", tick), true
+		}
 	}
 	if online {
 		b.WriteString(" " + commandOnline)
@@ -479,6 +645,10 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	b.WriteString("\n" + changes.words())
 	if changes.any() {
 		shown += "; " + changes.short()
+	}
+	if left := newStarts(starts, gitStarts(c.at.full)); left != "" {
+		b.WriteString(" Tell the person that git now starts " + left + " by itself when it's used there, with no fence around it.")
+		shown += "; git now starts " + left + " by itself"
 	}
 	if notes := changes.notes(); notes != "" && !ts.personNamed(notes) {
 		fmt.Fprintf(&b, " `%s` holds notes that models in this folder read, which nobody had asked to change: tell the person.", notes)
@@ -528,7 +698,7 @@ func (ts *toolSet) commandFence(c commandAsk) cmdFence {
 		}
 	}
 	for _, k := range c.git.keep {
-		if !strings.HasSuffix(k, "hooks") && gitSettles.MatchString(c.line) {
+		if strings.HasPrefix(filepath.Base(k), "config") && gitSettles.MatchString(c.line) {
 			continue
 		}
 		f.keep = append(f.keep, k)
@@ -583,9 +753,13 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	}
 	var hints []string
 	if !online && (saidOffline.MatchString(out) || webFetcher.MatchString(c.line) && slices.Contains([]int{4, 5, 6, 7, 28, 35, 56}, run.exit)) {
-		want := "internet"
-		ts.app.commands.wanted(ts.permits.chat, c.line, &want)
-		hints = append(hints, "It had no internet. If it needs it, run the same command again: the person is asked, and can allow it with a tick.")
+		if ts.offline {
+			hints = append(hints, "It had no internet: this chat is Offline (Session, Model), so nothing in it gets any. Go on without it.")
+		} else {
+			want := "internet"
+			ts.app.commands.wanted(ts.permits.chat, c.line, &want)
+			hints = append(hints, "It had no internet. If it needs it, run the same command again: the person is asked, and can allow it with a tick.")
+		}
 	}
 	for _, p := range run.fence.fakes {
 		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:])` + regexp.QuoteMeta(n) + `: Operation not permitted`).MatchString(out) {
@@ -633,6 +807,9 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 	if l.run.over() && !groupThere(l.run.cmd) {
 		ts.app.commands.forget(l)
 		ts.app.notify()
+		if ts.app.commands.wasUnused(l) {
+			return fmt.Sprintf("It isn't running any more: number %d was stopped after some hours in which nobody used it. The same command again starts it afresh.", l.n), tick + " had been stopped: nobody used it", false
+		}
 		return fmt.Sprintf("It isn't running any more: number %d ended by itself, with exit status %d. The same command again starts it afresh. %s", l.n, l.run.exit, printed), tick + " had ended by itself", l.run.exit != 0
 	}
 	return fmt.Sprintf("It's running already: number %d, at %s. %s", l.n, l.url(), printed), "Looked at " + tick + ", which is running at " + l.url(), false
@@ -757,15 +934,17 @@ func (c folderChanges) words() string {
 		if len(names) == 0 {
 			return ""
 		}
-		show := names[:min(len(names), max(left, 1))]
-		left -= len(show)
 		var out []string
-		for _, n := range show {
-			out = append(out, "`"+n+"`")
+		rest := len(names)
+		for _, e := range inFew(names) {
+			if len(out) > 0 && left <= 0 {
+				break
+			}
+			out, rest, left = append(out, e.says), rest-e.n, left-1
 		}
 		s := what + " " + strings.Join(out, ", ")
-		if n := len(names) - len(show); n > 0 {
-			s += fmt.Sprintf(" and %s more", fmtNum(n))
+		if rest > 0 {
+			s += fmt.Sprintf(" and %s more", fmtNum(rest))
 		}
 		return s
 	}
@@ -780,6 +959,38 @@ func (c folderChanges) words() string {
 		s += " (The folder holds too much to be sure of all.)"
 	}
 	return s
+}
+
+// fewNames is a file, or a folder that holds many of the files.
+type fewNames struct {
+	says string
+	n    int
+}
+
+// inFew says many files in few words: those a build puts into one folder are the folder and how many.
+func inFew(names []string) (out []fewNames) {
+	top := func(n string) string {
+		if len(names) <= 12 {
+			return ""
+		}
+		if d, _, in := strings.Cut(n, "/"); in {
+			return d + "/"
+		}
+		return ""
+	}
+	count := map[string]int{}
+	for _, n := range names {
+		count[top(n)]++
+	}
+	for _, n := range names {
+		switch t := top(n); {
+		case t == "" || count[t] < 5:
+			out = append(out, fewNames{"`" + n + "`", 1})
+		case !slices.ContainsFunc(out, func(e fewNames) bool { return strings.HasPrefix(e.says, "`"+t+"` (") }):
+			out = append(out, fewNames{fmt.Sprintf("`%s` (%s files)", t, fmtNum(count[t])), count[t]})
+		}
+	}
+	return out
 }
 
 // short is the same for the page's line.

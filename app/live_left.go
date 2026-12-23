@@ -21,7 +21,9 @@ const (
 	windowLeftFor = 10 * time.Minute // older than this it's from another time: nobody waits for it
 )
 
-func (a *App) windowLeftPath() string { return filepath.Join(a.dataDir, "window-left.json") }
+func windowLeftIn(dir string) string { return filepath.Join(dir, "window-left.json") }
+
+func (a *App) windowLeftPath() string { return windowLeftIn(a.dataDir) }
 
 // quitsForNewer: Chimera is on its way out for a newer build of itself.
 func (a *App) quitsForNewer() bool {
@@ -52,7 +54,8 @@ func (a *App) handleWindowLeaves(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"kept": true})
 }
 
-// handleWindowTakes gives what the window before left, once; null when there's nothing.
+// handleWindowTakes gives what the window before left, once; null when there's nothing. While a new build is
+// still watched it stays: should the one before come back, its window needs it too (update_swap.go).
 func (a *App) handleWindowTakes(w http.ResponseWriter, r *http.Request) {
 	path := a.windowLeftPath()
 	var left json.RawMessage
@@ -61,7 +64,9 @@ func (a *App) handleWindowTakes(w http.ResponseWriter, r *http.Request) {
 		if err == nil && time.Since(st.ModTime()) < windowLeftFor && json.Valid(b) {
 			left = b
 		}
-		_ = os.Remove(path)
+		if left == nil || !a.updates.watched() {
+			_ = os.Remove(path)
+		}
 	}
 	writeJSON(w, 200, left)
 }

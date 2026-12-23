@@ -64,8 +64,11 @@ var catalog = []CatalogItem{
 	// ---- small and fast (1–4B) ----
 	// Mar 2, 2026: Qwen's news (github.com/QwenLM/Qwen3.8: "Qwen3.5-9B, Qwen3.5-4B, Qwen3.5-2B ... are now
 	// available"). Apache 2.0: its Hugging Face card. The same for the 4B and 9B.
-	{Tag: "qwen3.5:2b", Label: "Qwen 3.5 2B", SizeGB: 2.7, ParamsB: 2, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"fast"}, RecommendedFor: []string{"fast"}, Released: "2026-03-02", License: "Apache 2.0", Blurb: "Tiny and quick. Good for routing, short answers and small machines."},
-	{Tag: "qwen3.5:4b", Label: "Qwen 3.5 4B", SizeGB: 3.3, ParamsB: 4, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"fast", "general", "vision"}, Released: "2026-03-02", License: "Apache 2.0", Blurb: "Small Qwen that also looks at images and thinks step by step, in under 4 GB."},
+	// "Fast" is recommended to be the 4B, not the smaller 2B: Chimera's own small questions (which passages
+	// of a search answer it, what to look up on the web, the words a picture is drawn anew from) go to a chat
+	// model of 3B to 9B (docs_rerank.go), and from 36 GB on nothing else recommended is one.
+	{Tag: "qwen3.5:2b", Label: "Qwen 3.5 2B", SizeGB: 2.7, ParamsB: 2, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"fast"}, Released: "2026-03-02", License: "Apache 2.0", Blurb: "Tiny and quick. Good for routing, short answers and small machines."},
+	{Tag: "qwen3.5:4b", Label: "Qwen 3.5 4B", SizeGB: 3.3, ParamsB: 4, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"fast", "general", "vision"}, RecommendedFor: []string{"fast"}, Released: "2026-03-02", License: "Apache 2.0", Blurb: "Small Qwen that also looks at images and thinks step by step, in under 4 GB."},
 	// Mar 16, 2026: NVIDIA's Hugging Face card ("Release Date: 3/16/2026"; its blog post came a day later).
 	// NVIDIA Nemotron Open Model License: the same card (Ollama's copy names NVIDIA's Open Model License).
 	{Tag: "nemotron-3-nano:4b", Label: "Nemotron 3 Nano 4B", SizeGB: 2.8, ParamsB: 4, CtxK: 256, Caps: []string{"tools", "thinking"}, Roles: []string{"fast", "reasoning"}, Released: "2026-03-16", License: "NVIDIA Nemotron Open Model License", Blurb: "NVIDIA's 4B with switchable reasoning and tool use, built for quick local agents."},

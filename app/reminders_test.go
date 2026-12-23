@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,13 +31,13 @@ func TestWhenAReminderIsDue(t *testing.T) {
 	}
 	for s, says := range map[string]string{
 		"": "Say when with at", "5": "Say when with at", "soon": "Say when with at", "25:00": "Say when with at", "17:75": "Say when with at", "13 pm": "Say when with at", "every day at 9:00": "Say when with at", "17:30 and 18:30": "Say when with at", "in 20": "Say when with at", "after lunch": "Say when with at", "when the build is done": "Say when with at",
-		"today at 9:00": "That's past already: it's 14:30 now", "2026-12-23 14:00": "That's past already", "2024-01-01": "That's past already", "Feb 30": "There's no such day", "2026-13-40": "There's no such day", "in 500 days": "a year ahead at most", "in 0 minutes": "Say when with at",
+		"today at 9:00": "That's past already: it's 2:30 PM now", "2026-12-23 14:00": "That's past already", "2024-01-01": "That's past already", "Feb 30": "There's no such day", "2026-13-40": "There's no such day", "in 500 days": "a year ahead at most", "in 0 minutes": "Say when with at",
 	} {
 		if got, err := parseWhen(s, now); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q: %s, %v; want %s", s, got, err, says)
 		}
 	}
-	for d, want := range map[time.Duration]string{2 * time.Hour: "today at 16:30", 20 * time.Hour: "tomorrow at 10:30", -20 * time.Hour: "yesterday at 18:30", 50 * time.Hour: "on Friday, December 25, at 16:30", 20 * 24 * time.Hour: "on Tuesday, January 12, 2027, at 14:30"} {
+	for d, want := range map[time.Duration]string{2 * time.Hour: "today at 4:30 PM", 20 * time.Hour: "tomorrow at 10:30 AM", -20 * time.Hour: "yesterday at 6:30 PM", 50 * time.Hour: "on Friday, December 25, at 4:30 PM", 20 * 24 * time.Hour: "on Tuesday, January 12, 2027, at 2:30 PM"} {
 		if got := whenWords(now.Add(d), now); got != want {
 			t.Errorf("in %s: %q, want %q", d, got, want)
 		}
@@ -62,6 +63,10 @@ func TestARemindersLife(t *testing.T) {
 	if len(list) != 2 || list[0].Text != "Call Alex" || list[1].Session != b.ts.permits.chat {
 		t.Fatalf("kept: %+v", list)
 	}
+	file := filepath.Join(b.a.dataDir, "reminders.json")
+	if on, _ := os.ReadFile(file); !strings.Contains(string(on), "Call Alex") || !strings.Contains(string(on), "Take out the bins") {
+		t.Fatalf("on the disk: %s", on)
+	}
 	if v := b.a.buildState().Reminders; len(v) != 2 || v[0].Text != "Call Alex" || v[0].Session != b.ts.permits.chat || !strings.Contains(v[0].When, " at ") {
 		t.Fatalf("the page gets %+v", v)
 	}
@@ -84,6 +89,13 @@ func TestARemindersLife(t *testing.T) {
 		t.Errorf("cancelled twice: %d", rec.Code)
 	}
 
+	// A file that can't be read is set aside, not written over.
+	bad2 := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	os.WriteFile(filepath.Join(bad2.dataDir, "reminders.json"), []byte("[{"), 0o600)
+	if n := len(bad2.reminderList().all()); n != 0 || !fileOrDir(filepath.Join(bad2.dataDir, "reminders.json.broken")) {
+		t.Errorf("a file that can't be read: %d reminders", n)
+	}
+
 	// Another copy of Chimera on the same folder, later: it shows what was missed with its time, and what's due then.
 	s := b.a.reminderList()
 	s.mu.Lock()
@@ -100,7 +112,7 @@ func TestARemindersLife(t *testing.T) {
 	t.Cleanup(func() { close(a.quit); <-over; remindLook = was })
 	waitFor(t, "both to show", func() bool { return len(a.reminderList().all()) == 1 })
 	got := calls()
-	if len(got) != 2 || !strings.HasSuffix(got[0], "[--] [Take out the bins] [Reminder for "+whenWords(time.Now().Add(-26*time.Hour), time.Now())+"]") || !strings.HasSuffix(got[1], "[--] [Now] [Reminder]") {
+	if len(got) != 2 || !strings.HasSuffix(got[0], "[--] [Take out the bins] [Reminder from “Sort my files”, for "+strings.TrimPrefix(whenWords(time.Now().Add(-26*time.Hour), time.Now()), "on ")+"]") || !strings.HasSuffix(got[1], "[--] [Now] [Reminder]") {
 		t.Fatalf("shown: %q", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "reminders.json")); strings.Contains(string(b), "bins") || !strings.Contains(string(b), "Later") {
@@ -108,13 +120,15 @@ func TestARemindersLife(t *testing.T) {
 	}
 	// One the system won't show stays in its chat until it's been seen.
 	os.WriteFile(filepath.Join(os.Getenv("CHIMERA_DESK_PROGRAMS"), "fail"), nil, 0o644)
-	if err := a.reminderList().add(reminder{ID: "missed", Session: "s", Text: "Unseen", At: time.Now().Add(50 * time.Millisecond)}); err != nil {
-		t.Fatal(err)
+	for _, r := range []reminder{{ID: "missed", Session: b.ts.permits.chat, Text: "Unseen", At: time.Now().Add(50 * time.Millisecond)}, {ID: "nowhere", Session: "deleted", Text: "Its chat is gone", At: time.Now().Add(20 * time.Millisecond)}} {
+		if err := a.reminderList().add(r); err != nil {
+			t.Fatal(err)
+		}
 	}
 	waitFor(t, "it to be marked", func() bool { v := a.reminderList().views(time.Now()); return len(v) == 2 && v[0].Missed })
 	time.Sleep(200 * time.Millisecond)
-	if n := len(calls()); n != 1 {
-		t.Errorf("it was tried %d times", n)
+	if n := len(calls()); n != 2 {
+		t.Errorf("the two were tried %d times", n)
 	}
 	// So many and no more.
 	for i := len(a.reminderList().all()); i < remindersMax; i++ {
@@ -124,6 +138,31 @@ func TestARemindersLife(t *testing.T) {
 	}
 	if err := a.reminderList().add(reminder{ID: "over", At: time.Now().Add(time.Hour)}); err == nil || len(a.reminderList().all()) != remindersMax {
 		t.Errorf("one too many: %v", err)
+	}
+}
+
+// One that's set while none is waiting, or for sooner than the next, comes when it's due.
+func TestAReminderSetNowComesInTime(t *testing.T) {
+	newDeskBench(t)
+	calls := deskPrograms(t, "darwin", map[string]string{"osascript": ""})
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	over := make(chan struct{})
+	go func() { a.remindLoop(); close(over) }()
+	t.Cleanup(func() { close(a.quit); <-over })
+	for _, text := range []string{"The first", "Before the next"} {
+		time.Sleep(100 * time.Millisecond) // it's waiting by now, for nothing or for the one in an hour
+		if err := a.reminderList().add(reminder{ID: randomID(4), Text: text, At: time.Now().Add(100 * time.Millisecond)}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "it to show", func() bool {
+			return !slices.ContainsFunc(a.reminderList().all(), func(r reminder) bool { return r.Text == text })
+		})
+		if got := calls(); len(got) != 1 || !strings.Contains(got[0], "["+text+"]") {
+			t.Errorf("shown: %q", got)
+		}
+		if err := a.reminderList().add(reminder{ID: randomID(4), Text: "Later", At: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

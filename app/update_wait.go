@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -284,15 +285,20 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 	u.mu.Unlock()
 	u.show(job, UpdateStatus{State: updRestarting})
 	u.lastWord()
-	log.Printf("updates: quitting for the Chimera built %s", plan.To)
-	if err := os.WriteFile(plan.in("go"), nil, 0o600); err != nil {
+	err = os.WriteFile(plan.in("go"), nil, 0o600)
+	if err == nil && !plan.takenOver() {
+		err = errors.New("the new build couldn't take over: what puts it in place has gone")
+	}
+	if err != nil {
 		u.mu.Lock()
 		u.leaving = false
 		u.mu.Unlock()
 		_ = os.Remove(plan.file)
+		_ = os.Remove(plan.in("go"))
 		u.open()
 		return "", err
 	}
+	log.Printf("updates: quitting for the Chimera built %s", plan.To)
 	if plan.How != runsAsUnit { // the finisher has systemd stop that one
 		u.quit(plan)
 	}
@@ -323,22 +329,58 @@ func (u *Updater) lastWord() {
 	}
 }
 
-// startFinisher starts the copy of the new build that puts it in place, outside of anything that ends
-// with this Chimera, and waits until it says it's there.
-func (u *Updater) startFinisher(ctx context.Context, plan *swapPlan) error {
+// finisher starts the copy of the new build that puts it in place, outside of anything that ends with this
+// Chimera.
+func (own ownPlace) finisher(plan *swapPlan) (*exec.Cmd, error) {
 	finish := []string{plan.build("finish"), "--finish-update", plan.file}
-	own := u.runs()
 	switch {
 	case own.How == runsAsUnit:
 		finish = append([]string{"systemd-run", "--user", "--collect", "--quiet", "--unit=chimera-update-" + plan.ID, "--"}, finish...)
 	case own.Scope:
 		finish = append([]string{"systemd-run", "--user", "--scope", "--collect", "--quiet", "--"}, finish...)
 	}
-	cmd, err := startAlone(func() *exec.Cmd {
+	return startAlone(func() *exec.Cmd {
 		c := exec.Command(finish[0], finish[1:]...)
 		c.Dir = plan.Data
 		return c
 	})
+}
+
+// takeUpUpdate goes on with an update that stopped while this build, the new one, was still being tried: the
+// power went, or its person restarted the computer because no window came. Nobody else would put the build
+// before back if this one is no good, so main does this before anything that can go wrong. window says that a
+// window program started this one.
+func takeUpUpdate(dir string, window bool) {
+	data := realDir(dir)
+	p, err := readSwapPlan(planPath(data))
+	if err != nil || buildStamp == "" || p.To != buildStamp || slices.Contains([]string{stepReady, stepReturn, stepDone}, p.Step) || !finisherGone(data, 0) {
+		return
+	}
+	if p.Step != stepBack {
+		p.Step = stepStart // it's in its place, and is watched from its start again
+	}
+	// What ran then is gone, and its numbers may be other programs' now: this one is watched, with its window.
+	p.Child = os.Getpid()
+	if window {
+		p.Child = os.Getppid()
+	}
+	p.Others = slices.DeleteFunc(programsIn(p.Place), func(pid int) bool { return pid == p.Child || pid == os.Getpid() })
+	cmd, err := (*exec.Cmd)(nil), p.save()
+	if err == nil {
+		cmd, err = whereItRuns(window).finisher(p)
+	}
+	if err != nil {
+		log.Printf("updates: this build was still being tried, and what watches it can't go on: %v", err)
+		return
+	}
+	go func() { _ = cmd.Wait() }()
+	log.Printf("updates: this build was still being tried when it was cut off; what watches it goes on")
+}
+
+// startFinisher starts the finisher and waits until it says it's there.
+func (u *Updater) startFinisher(ctx context.Context, plan *swapPlan) error {
+	own := u.runs()
+	cmd, err := own.finisher(plan)
 	if err != nil {
 		return err
 	}
@@ -481,10 +523,8 @@ func (u *Updater) settle() {
 				_ = os.Remove(planPath(data))
 			}
 		}
-		u.sweepStages("")
 		return
 	}
-	u.sweepStages(plan.ID)
 	job := updateJob{order: plan.Order, built: plan.To}
 	switch {
 	case plan.To == u.stamp:
@@ -520,9 +560,16 @@ func (u *Updater) settle() {
 		log.Printf("updates: the update to the Chimera built %s was cut off", plan.To)
 		plan.clear()
 		if strings.HasPrefix(plan.Order, pressedHere) {
-			u.over(job, UpdateStatus{State: updFailed, Error: "It was cut off before it was done."})
+			u.over(job, UpdateStatus{State: updFailed, Error: "it was cut off before it was done."})
 		} // (the host's order still stands, and starts it again)
 	}
+}
+
+// watched says whether this is a new build that the finisher still looks at: the one before may yet come back.
+func (u *Updater) watched() bool {
+	data := realDir(u.app.dataDir)
+	plan, err := readSwapPlan(planPath(data))
+	return err == nil && plan.To == u.stamp && !finisherGone(data, 0)
 }
 
 // tidy clears an update's folder away after a while, once the finisher is through with it.
@@ -538,20 +585,23 @@ func (u *Updater) tidy(plan *swapPlan, after time.Duration) {
 				break
 			}
 		}
-		if p, err := readSwapPlan(plan.file); err == nil && p.ID != plan.ID {
-			return // a later update's
-		}
 		plan.clear()
-		_ = os.Remove(resultPath(plan.Data))
+		if r := readSwapResult(plan.Data); r != nil && r.ID == plan.ID {
+			_ = os.Remove(resultPath(plan.Data))
+		}
 	}()
 }
 
-// sweepStages clears away what updates of this data folder left beside the app, but for one: a finisher
-// that was ended can't do that itself.
-func (u *Updater) sweepStages(but string) {
+// sweepStages clears away what earlier updates of this data folder left beside the app, but for the last one's:
+// a finisher that was ended can't do that itself.
+func (u *Updater) sweepStages() {
 	own := u.runs()
 	if own.Place == "" || own.Why != "" {
 		return
+	}
+	but := ""
+	if p, err := readSwapPlan(planPath(realDir(u.app.dataDir))); err == nil {
+		but = p.ID
 	}
 	dir := filepath.Dir(own.Place)
 	entries, _ := os.ReadDir(dir)

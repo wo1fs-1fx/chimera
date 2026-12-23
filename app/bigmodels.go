@@ -91,6 +91,9 @@ func (m *bigModel) bytes() (n int64) {
 
 // onDisk is how much of it is on its drive, as far as was written down.
 func (m *bigModel) onDisk() (n int64) {
+	if !m.Made {
+		return 0
+	}
 	for _, f := range m.Files {
 		if f.OK || sizeIs(m.path(f), f.Size) {
 			n += f.Size
@@ -475,11 +478,17 @@ func (b *BigModels) add(m *bigModel, to string) error {
 }
 
 func (b *BigModels) goOn(m *bigModel) error {
-	if m.State == bigReady || m.State == bigGetting {
+	lost := m.lost() // then it begins again, in a new folder
+	if m.State == bigReady || m.State == bigGetting && !lost {
 		return nil
 	}
 	if m.Drive == "" || bigMounted(m.Drive) { // one that's away has its room looked at when it's back
 		if why := b.noRoom(m.Drive, m.bytes()-m.onDisk(), m.ID, 0); why != "" {
+			b.change(m.ID, func(m *bigModel) {
+				if m.State == bigFailed {
+					m.Why = why // its card had how much was missing then
+				}
+			})
 			return errors.New(why)
 		}
 	}
@@ -488,6 +497,7 @@ func (b *BigModels) goOn(m *bigModel) error {
 			return
 		}
 		m.State, m.Why, m.Asked = bigGetting, "", time.Now()
+		m.Made = m.Made && !lost
 		for i := range m.Files {
 			m.Files[i].Wrong = 0
 		}
@@ -582,7 +592,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 		b.stopForGood(id)
 		copies = b.app.engines.forgetEngine(id)
 	}
-	if !m.Own {
+	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
 		if m.Drive != "" && !bigMounted(m.Drive) {
 			gone.Left = bigDriveName(m.Drive)
 		} else {

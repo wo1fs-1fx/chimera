@@ -125,12 +125,18 @@ func TestAPickOfTwoTheSameSizeIsTheNewer(t *testing.T) {
 		t.Errorf("marked best: Bonsai 2 %v, Ternary Bonsai 2.5 %v", items[0].Best, items[1].Best)
 	}
 
-	// "fast" takes the smallest, and of two the same size the newer: Nemotron 3 Nano 4B (Mar 16) over Qwen 3.5 4B (Mar 2).
-	if got := pick("fast", get("qwen3.5:4b"), get("nemotron-3-nano:4b")); got != "nemotron-3-nano:4b" {
+	// "fast" takes the smallest, and of two the same size the newer: Nemotron 3 Nano 4B (Mar 16) over Qwen 3.5 4B
+	// (Mar 2), were that not the recommended one.
+	qwen4B := get("qwen3.5:4b")
+	qwen4B.RecommendedFor = nil
+	if got := pick("fast", qwen4B, get("nemotron-3-nano:4b")); got != "nemotron-3-nano:4b" {
 		t.Errorf("fast: picked %s, want nemotron-3-nano:4b", got)
 	}
 	if got := pick("fast", get("nemotron-3-nano:4b"), get("qwen3.5:2b")); got != "qwen3.5:2b" {
 		t.Errorf("fast: picked %s, want the smaller qwen3.5:2b", got)
+	}
+	if got := pick("fast", get("nemotron-3-nano:4b"), get("qwen3.5:2b"), get("qwen3.5:4b")); got != "qwen3.5:4b" {
+		t.Errorf("fast: picked %s, want the recommended qwen3.5:4b", got)
 	}
 	// A bigger model still beats a newer one: Devstral Small 2 24B (Dec 2025) over Qwen 3.5 9B (Mar 2026).
 	if got := pick("coding", qwen9, get("devstral-small-2:24b")); got != "devstral-small-2:24b" {
@@ -156,7 +162,7 @@ func TestRecommendedModelsWinTheirRoles(t *testing.T) {
 	want := map[string][]string{
 		"qwen4:35b-a3b": {"general", "coding", "reasoning", "vision", "planner"},
 		"gemma4:e4b":    {"audio"}, "gemma4:12b": {"audio"}, "gemma4:26b": {"audio"},
-		"qwen3-embedding:0.6b": {"embeddings"}, "qwen3.5:2b": {"fast"},
+		"qwen3-embedding:0.6b": {"embeddings"}, "qwen3.5:4b": {"fast"},
 	}
 	for _, c := range catalog {
 		if strings.Join(c.RecommendedFor, ",") != strings.Join(want[c.Tag], ",") {
@@ -187,13 +193,13 @@ func TestRecommendedModelsWinTheirRoles(t *testing.T) {
 	// A 96 GB Mac: Qwen 4 for coding too, not the bigger Flint 1.1, and the biggest Gemma 4 for audio.
 	check("a 96 GB Mac", picksOn(SysInfo{OS: "macOS", RAMGB: 96, Chip: "Apple M3 Ultra"}, "darwin"), map[string]string{
 		"planner": "qwen4:35b-a3b", "general": "qwen4:35b-a3b", "coding": "qwen4:35b-a3b", "reasoning": "qwen4:35b-a3b",
-		"vision": "qwen4:35b-a3b", "audio": "gemma4:26b", "fast": "qwen3.5:2b", "embeddings": "qwen3-embedding:0.6b",
+		"vision": "qwen4:35b-a3b", "audio": "gemma4:26b", "fast": "qwen3.5:4b", "embeddings": "qwen3-embedding:0.6b",
 		"images": "x/z-image-turbo",
 	})
 	// A 36 GB Mac, where Qwen 4 doesn't fit and Gemma 4 26B only just: the biggest that fit, and Gemma 4 12B.
 	check("a 36 GB Mac", picksOn(SysInfo{OS: "macOS", RAMGB: 36, Chip: "Apple M4 Max"}, "darwin"), map[string]string{
 		"planner": "devstral-small-2:24b", "general": "frob/ternary-bonsai-2.5", "coding": "devstral-small-2:24b",
-		"reasoning": "gpt-oss:20b", "vision": "frob/ternary-bonsai-2.5", "audio": "gemma4:12b", "fast": "qwen3.5:2b",
+		"reasoning": "gpt-oss:20b", "vision": "frob/ternary-bonsai-2.5", "audio": "gemma4:12b", "fast": "qwen3.5:4b",
 		"embeddings": "qwen3-embedding:0.6b", "images": "x/z-image-turbo",
 	})
 

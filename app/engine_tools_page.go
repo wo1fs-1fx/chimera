@@ -480,7 +480,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	chrome := chromePath()
 	if chrome == "" {
-		return "Nothing was checked: check_page opens pages in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer.",
+		return "Nothing was checked: check_page opens pages in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer" + getChrome() + ".",
 			"Couldn't check " + shown + ": no Chrome here", true
 	}
 	var html []byte

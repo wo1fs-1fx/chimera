@@ -330,6 +330,9 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		case saysTooLong(err.Error()):
 			part.tooLong = true
 			return part, &genEvent{Type: "error", Error: tooLongWords(spec)}
+		case saysBadCall(err.Error()):
+			part.badCall = true
+			return part, &genEvent{Type: "error", Error: badCallWords(spec)}
 		}
 		return part, &genEvent{Type: "error", Error: ollamaSays(spec, err)}
 	}
@@ -361,6 +364,10 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 			if saysTooLong(l.Error) {
 				part.tooLong = true
 				return part, &genEvent{Type: "error", Error: tooLongWords(spec)}
+			}
+			if saysBadCall(l.Error) {
+				part.badCall = true
+				return part, &genEvent{Type: "error", Error: badCallWords(spec)}
 			}
 			return part, &genEvent{Type: "error", Error: ollamaSays(spec, fmt.Errorf("%s", l.Error))}
 		}

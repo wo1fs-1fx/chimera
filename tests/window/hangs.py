@@ -1,0 +1,230 @@
+"""A program behind Chimera's window that hangs, can't start, is slow to start or to stop, or says its last word late; a data
+folder that can't be made; the window's place; and the picks of an older Chimera's page, which are in a browser. Parts of
+window_test.py, which runs them."""
+import json, os, subprocess, sys, time, urllib.request
+from window_test import alive, bundle_id, check, forget, made_up, print_, test_bundle, wait
+
+# Stands in for Chimera's program: it does what the file named in PLAY says, a line for each start.
+STAND_IN = '''#!%s
+import json, os, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+plays = open(os.environ['PLAY']).read().splitlines()
+seen = os.environ['PLAY'] + '.seen'
+n = len(open(seen).read().splitlines()) if os.path.exists(seen) else 0
+with open(seen, 'a') as f: f.write(str(os.getpid()) + '\\n')
+word, _, rest = plays[min(n, len(plays) - 1)].partition(' ')
+port = int(sys.argv[sys.argv.index('--ui-port') + 1])
+def say(**m): sys.stdout.write('CHIMERA ' + json.dumps(m) + '\\n'); sys.stdout.flush()
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); }</script>'
+        self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html'); self.end_headers(); self.wfile.write(b)
+    do_POST = do_GET
+    def log_message(self, *a): pass
+if word == 'stuck':  # it can't start, and ends; the number of a copy that's in its way, or 0
+    pid, _, text = rest.partition(' ')
+    say(type='stuck', text=text, **({'pid': int(pid)} if int(pid) else {}))
+    sys.exit(1)
+if word == 'late':  # it ends at once, and its last word comes a moment after that
+    if os.fork() == 0:
+        time.sleep(float(rest)); say(type='other', port=port, name='Chimera')
+    os._exit(0)
+if word == 'waiting': say(type='waiting')
+if word == 'runs':  # and takes that long to stop
+    s = ThreadingHTTPServer(('127.0.0.1', port), Page)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    say(type='ready', port=port, pid=os.getpid())
+for line in sys.stdin:
+    if line.strip() == 'quit':
+        say(type='quitting', why='asked'); time.sleep(float(rest or 0)); break
+''' % sys.executable
+
+
+def stand_in(start, port, work, bundle, name):
+    """A copy of the app with STAND_IN for its program, and what starts it: run(<name>, <a play for each start>, ...)."""
+    b = test_bundle(bundle, work, '-' + name)
+    own = b + '/Contents/MacOS/chimera'
+    os.remove(own)  # another name for the file, never written over
+    with open(own, 'w') as f: f.write(STAND_IN)
+    os.chmod(own, 0o755)
+
+    def script(name, *plays):
+        play = f'{work}/play-{name}'
+        with open(play, 'w') as f: f.write('\n'.join(plays))
+        return play
+    # macOS looks at a new program before its first run, which a busy one takes its time for.
+    subprocess.run([own, '--ui-port', '1'], env=made_up(f'{work}/{name}-first', PLAY=script(name + '-first', 'nothing')), stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+
+    def run(name, *plays, **env):
+        play = script(name, *plays)
+        a = start('hangs-' + name, port, bundle=b, env={'PLAY': play, **env})
+        a.started = lambda: [int(x) for x in open(play + '.seen').read().split()]
+        return a
+    return b, run
+
+
+def shown(a): return wait('the window', lambda: a.ask('windows').get('shown'))
+
+
+def a_program_that_hangs(start, port, url, work, bundle, old):
+    b, run = stand_in(start, port, work, bundle, 'hangs')
+    log = lambda a: open(a.data + '/window.log').read() if os.path.exists(a.data + '/window.log') else ''
+    try:
+        print_("A program that can't start")
+        other = subprocess.Popen(['/bin/sleep', '120'])
+        try:
+            why = "Another copy of Chimera has this data folder open and isn't answering."
+            a = run('stuck', f'stuck {other.pid} {why}', 'runs')
+            d = a.dialog(10); time.sleep(2.5); d2 = a.ask('dialog')
+            check('it says why, once', d['words'] == ["Chimera couldn't start", why] and d2['words'] == d['words'] and len(a.started()) == 1, (d, d2, a.started()))
+            check('the copy in its way can be ended', d['buttons'] == ['Quit', 'End That Copy and Start'], d)
+            a.ask('press End That Copy and Start')
+            check('and Chimera starts then', shown(a) and wait('it gone', lambda: other.poll() is not None) and len(a.started()) == 2 and not a.ask('dialog')['open'], (other.poll(), a.started()))
+        finally:
+            if other.poll() is None: other.kill()
+            other.wait()
+        check('it quits as always', a.quit() == 0)
+        a = run('cannot', "stuck 0 Its data folder couldn't be made.")
+        d = a.dialog(10)
+        check('with nothing in its way, it only says why', d['words'][1:] == ["Its data folder couldn't be made."] and d['buttons'] == ['Quit'], d)
+        a.ask('reopen'); time.sleep(.5)
+        check('a click in the Dock brings no empty window with it', a.ask('windows').get('shown') is False and a.ask('dialog')['words'] == d['words'], (a.ask('windows'), a.ask('dialog')))
+        a.ask('press Quit')
+        check('and goes', a.ended(10) == 0)
+
+        print_('A click in the Dock while Chimera still starts')
+        a = run('starting', 'nothing')
+        time.sleep(.5); a.ask('reopen')
+        check("the window comes, and its spinner turns until there's a page", shown(a) and wait('the spinner', lambda: a.ask('plain').get('turns'), 4) and a.ask('plain').get('words') == [], a.ask('plain'))
+        check('it can be quit like that', a.quit(6) == 0)
+
+        print_('A start that waits for another copy to end')
+        a = run('waiting', 'waiting')
+        ok = shown(a)
+        check('the window says so', ok and a.ask('plain').get('words') == ['Another copy of Chimera is still closing. This one opens as soon as it has.'], a.ask('plain'))
+        check('and closes when told to', a.quit(6) == 0)
+
+        print_('A last word that comes late')
+        import http.server, threading
+        there = http.server.ThreadingHTTPServer(('127.0.0.1', port), type('H', (http.server.BaseHTTPRequestHandler,), {
+            'do_GET': lambda s: (s.send_response(200), s.end_headers(), s.wfile.write(b'{}')), 'log_message': lambda s, *x: None}))
+        threading.Thread(target=there.serve_forever, daemon=True).start()
+        try:
+            a = run('late', 'late 0.3')
+            check("the Chimera that's running already is shown", shown(a) and a.p.poll() is None, (a.p.poll(), log(a)))
+            a.kill()
+        finally:
+            there.shutdown(); there.server_close()
+
+        print_('A program that never stops')
+        a = run('never', 'runs 600')
+        shown(a)
+        a.ask('patience 2')
+        pid = a.started()[0]
+        t = time.time()
+        check("it's ended, so the next start has its place", a.quit(15) == 0 and wait('it gone', lambda: not alive(pid), 3) is True, (round(time.time() - t, 1), alive(pid)))
+        if alive(pid): os.kill(pid, 9)
+
+        print_('Quitting from full screen')
+        a = run('full', 'runs 2.5')
+        shown(a); a.ask('full')
+        full = wait('full screen', lambda: a.ask('windows').get('full'))
+        a.ask('menu Chimera > Quit Chimera')
+        saw, end = [], time.time() + 1.8
+        while time.time() < end:
+            w = a.ask('windows'); saw.append((w.get('shown'), w.get('full'))); time.sleep(.05)
+        check('the window leaves it first, so no black screen stays while Chimera stops', full and (False, True) not in saw and saw[-1:] == [(False, False)], saw)
+        check('and it ends', a.ended(10) == 0)
+        a = run('full2', 'runs')
+        shown(a); a.ask('full'); wait('full screen', lambda: a.ask('windows').get('full'))
+        a.ask('close')
+        check('closing the window does the same', wait('it away', lambda: (lambda w: w['shown'] is False and w['full'] is False)(a.ask('windows'))) is True)
+        a.quit()
+        a = run('full3', 'runs 4')
+        shown(a); a.ask('seen on'); a.ask('front'); wait('its page', lambda: a.js('return document.title') == 'Chimera')
+        a.ask('click 300 300'); time.sleep(2.5)
+        up = a.ask('parts').get('parts')
+        a.ask('key 7 x'); time.sleep(4.5)
+        a.ask('command 12 q')
+        gone = wait('the screen', lambda: a.ask('parts').get('parts') == 0, 2.5)
+        check('a page that hangs on the whole screen gives it back at once', up == 1 and gone is True and a.p.poll() is None, (up, gone, a.p.poll()))
+        check('and it ends then', a.ended(10) == 0)
+    finally:
+        forget(b)
+
+
+def where_it_was(start, port, url, work, bundle, old):
+    print_('The window comes back where it was')
+    b, run = stand_in(start, port, work, bundle, 'place')
+    try:
+        a = run('place', 'runs', CHIMERA_TEST_PLACE='1')
+        shown(a)
+        w = a.ask('windows')
+        a.quit()
+        # On each display, whichever has the person's keyboard just now (macOS would put it there).
+        for n, (x, y, wide, high) in enumerate(w['screens']):
+            was = [x + 180, y + 140, 1200, 800]
+            subprocess.run(['/usr/bin/defaults', 'write', bundle_id(b), 'NSWindow Frame Chimera', ' '.join(str(int(v)) for v in (*was, x, y, wide, high - 25)) + ' '], check=True)
+            a = run(f'place{n}', 'runs', CHIMERA_TEST_PLACE='1')
+            shown(a)
+            w = a.ask('windows')
+            check(f"on the {'display with the keyboard' if w['typing'] == [x, y, wide, high] else 'other display'}", w['windows'][0]['frame'] == was, (was, w))
+            a.quit()
+        if len(w['screens']) < 2: print_('  --   on another display than the one with the keyboard: not tried, this Mac has one')
+        subprocess.run(['/usr/bin/defaults', 'write', bundle_id(b), 'NSWindow Frame Chimera', '90000 90000 1200 800 90000 90000 2560 1415 '], check=True)
+        a = run('placegone', 'runs', CHIMERA_TEST_PLACE='1')
+        shown(a)
+        w = a.ask('windows')
+        x, y, wide, high = w['windows'][0]['frame']
+        check("on a display that's gone, it comes to one that's there", any(s[0] <= x and x + wide <= s[0] + s[2] and s[1] <= y and y + high <= s[1] + s[3] for s in w['screens']), w)
+        a.quit()
+    finally:
+        forget(b)
+
+
+def a_folder_that_cannot_be(start, port, url, work, bundle, old):
+    print_("A data folder that can't be made")
+    file = work + '/nofolder'
+    with open(file, 'w') as f: f.write('a file, not a folder')
+    a = start('nofolder', port)
+    t = time.time()
+    d = a.dialog(12)
+    check('it says so at once, and once', d['words'][:1] == ["Chimera couldn't start"] and d['words'][1:2] and d['words'][1].startswith("Its data folder couldn't be made (") and d['buttons'] == ['Quit'] and time.time() - t < 10, (d, round(time.time() - t, 1)))
+    a.ask('press Quit')
+    check('and ends', a.ended(10) == 0)
+
+
+def picks_from_a_browser(start, port, url, work, bundle, old):
+    print_("What was picked in an older Chimera's page")
+    data, home = work + '/picks', work + '/picks-home'
+    os.makedirs(data); os.makedirs(home + '/bin')
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
+    with open(home + '/bin/open', 'w') as f: f.write(f'#!/bin/sh\necho "$@" >> {home}/opened\n')
+    os.chmod(home + '/bin/open', 0o755)
+    subprocess.run([home + '/bin/open', 'first'], stdin=subprocess.DEVNULL, timeout=90)  # the same first look
+    os.remove(home + '/opened')
+    path = {'PATH': home + '/bin:' + os.environ['PATH']}
+    line = lambda a: a.js("const b = document.querySelector('#bring'); return b ? [b.children[0].textContent, [...b.querySelectorAll('button')].map((x) => x.textContent.trim() || x.title)] : []")
+    a = start('picks', port, env=path)
+    a.ready()
+    got = wait('the offer', lambda: line(a)) or ['', []]
+    check('the window offers to bring it', got[0].startswith('Your picks from Chimera in ') and got[0].endswith(' (model, sizes, the open section) can come along.') and got[1] == ['Bring them', 'Leave them'], got)
+    a.quit()
+    a = start('picks', port, env=path)
+    a.ready()
+    check('also the next time', wait('the offer', lambda: line(a)) == got, line(a))
+    a.js("document.querySelector('#bring .btn').click(); return 1")
+    opened = wait('the browser', lambda: os.path.exists(home + '/opened') and open(home + '/opened').read().strip()) or ''
+    check('Bring them opens the page in the browser, once', opened.count('http://127.0.0.1:%d/' % port) == 1, opened)
+    # The browser's page hands over what only it has (page-settings.js).
+    r = urllib.request.Request(f'http://127.0.0.1:{port}/api/page-settings', json.dumps({'settings': {'chimera.view': 'library', 'chimera.list': '0'}, 'only_new': True}).encode(),
+                               {'X-Chimera': '1', 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36'}, method='PUT')
+    urllib.request.urlopen(r, timeout=10).read()
+    came = wait('the window with them', lambda: a.js("return view === 'library' && localStorage.getItem('chimera.list') === '0' && !document.querySelector('#bring')") is True, 12)
+    time.sleep(.8)
+    check('the window has them then, and says so', came is True and a.js("return document.querySelector('#toast').textContent").endswith(' are here.'), (line(a), a.js("return document.querySelector('#toast').textContent")))
+    a.ask('menu View > Reload'); time.sleep(.5); a.ready(); time.sleep(.4)
+    check('and offers nothing any more', line(a) == [] and a.js('return view') == 'library', line(a))
+
+
+PARTS = [a_program_that_hangs, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]

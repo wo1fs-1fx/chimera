@@ -21,6 +21,7 @@ function askHTML(a, onPhone) {
     + (a.code ? `<pre class="ask-code">${esc(a.code)}</pre>` : "")
     + (a.picture ? `<a class="ask-pic" href="/api/ask-picture/${encodeURIComponent(a.picture)}" target="_blank" rel="noopener" title="Open it large"><img src="/api/ask-picture/${encodeURIComponent(a.picture)}" alt="The picture it would get"></a>` : "")
     + (lines ? `<ul class="ask-lines">${lines}</ul>` : "")
+    + ((a.list || []).length ? `<details class="ask-list"><summary>Show them all</summary><ul class="ask-lines">${a.list.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : "")
     + (a.why ? `<div class="ask-why">It says: “${esc(a.why)}”</div>` : "")
     + ticks
     + `<div class="ask-do"><button type="button" class="btn small primary" data-ask="once">${esc(a.yes)}</button>`

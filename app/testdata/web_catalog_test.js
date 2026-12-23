@@ -98,7 +98,7 @@ eq(real.items.filter((c) => releasedNew(c.released, now)).map((c) => c.tag).sort
 eq(releasedLine(real.items.find((c) => c.tag === "qwen4:35b-a3b")), "Released Dec 2026 · Apache 2.0", "Qwen 4's line");
 const realPicked = pickedRoles(real.roles);
 eq(real.items.filter((c) => recommendTip(c, realPicked)).map((c) => c.tag).sort(),
-  ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:2b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
+  ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:4b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
 eq(recommendTip(real.items.find((c) => c.tag === "qwen4:35b-a3b"), realPicked),
   "Recommended for general, coding, reasoning, images in and planning. This computer's pick for planning, general, coding, reasoning and images in", "Qwen 4's mark on a 96 GB Mac");
 

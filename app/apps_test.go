@@ -663,7 +663,7 @@ func TestWhatACallLeftBehindGoes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	runs := filepath.Join(a.dataDir, "app-runs")
-	for name, age := range map[string]time.Duration{"chimeradaw-1": 30 * time.Hour, "chimeradaw-2": time.Hour} {
+	for name, age := range map[string]time.Duration{"chimeradaw-1": time.Hour, "chimeradaw-2": 30 * time.Hour} { // the old one is come to last
 		dir := filepath.Join(runs, name)
 		if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
 			t.Fatal(err)
@@ -674,10 +674,10 @@ func TestWhatACallLeftBehindGoes(t *testing.T) {
 	}
 	a.apps.Start()
 	a.apps.lookSoon(5 * time.Second)
-	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-1")); i++ {
+	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-2")); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if fileExists(filepath.Join(runs, "chimeradaw-1")) || !fileExists(filepath.Join(runs, "chimeradaw-2")) {
+	if fileExists(filepath.Join(runs, "chimeradaw-2")) || !fileExists(filepath.Join(runs, "chimeradaw-1")) {
 		left, _ := os.ReadDir(runs)
 		t.Errorf("left there: %v", left)
 	}
@@ -798,11 +798,17 @@ func TestAnAppAsksByWhatItDoes(t *testing.T) {
 	if _, asked := ok(`{"action": "tint", "picture": "beach.png"}`); len(asked) != 0 {
 		t.Errorf("a new file in the chat's folder: %+v", asked)
 	}
+	if b.ts.pastSeen {
+		t.Error("it has shown nothing of the person's yet")
+	}
 	// The person's own work: once a chat.
 	b.answer = "once"
 	_, asked := ok(`{"action": "albums"}`)
 	if len(asked) != 1 || asked[0].Title != "Let Fake Flash see your albums in Paint Box?" || asked[0].Yes != "Allow in this chat" || asked[0].Always == "" || asked[0].Chat != "" || fmt.Sprint(asked[0].Lines) != "[A yes lets it see any of them, for the rest of this chat.]" {
 		t.Fatalf("reading: %+v", asked)
+	}
+	if !b.ts.pastSeen { // a page the model writes from now on waits for a click, and can't take them anywhere
+		t.Error("the person's albums don't count as seen")
 	}
 	if res, asked := ok(`{"action": "albums", "album": "Trip"}`); len(asked) != 0 || res != "albums: Trip" {
 		t.Errorf("reading again: %q, %+v", res, asked)

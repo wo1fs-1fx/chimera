@@ -37,6 +37,9 @@ func (m *docMaker) wordDocument(content string) (*madeDoc, error) {
 	if len(blocks) == 0 {
 		return nil, fmt.Errorf("there's nothing in it")
 	}
+	if err := tooBigTables(blocks, "Word", 63, 32_767); err != nil {
+		return nil, err
+	}
 	w := &wordMaker{docMaker: m, links: map[string]string{}, pics: map[*docPic]string{}, n: map[string]int{}}
 	w.rels.add("styles", "styles.xml", false)
 	w.rels.add("numbering", "numbering.xml", false)
@@ -174,6 +177,22 @@ func (w *wordMaker) block(b mdPiece, isTitle, titled bool) {
 		w.n["table"]++
 		w.table(b, in)
 	}
+}
+
+// tooBigTables is what's wrong with a table that's more than an app takes: Word calls a file with one damaged.
+func tooBigTables(blocks []mdPiece, app string, cols, rows int) error {
+	for _, b := range blocks {
+		if b.kind != mdTable {
+			continue
+		}
+		if n := len(b.rows[0]); n > cols {
+			return fmt.Errorf("a table in it has %s columns, and %s's go up to %d. An .xlsx takes it", fmtNum(n), app, cols)
+		}
+		if n := len(b.rows); n > rows {
+			return fmt.Errorf("a table in it has %s rows, and %s's go up to %s. An .xlsx takes it", fmtNum(n), app, fmtNum(rows))
+		}
+	}
+	return nil
 }
 
 // table writes a table: as wide as the text, its columns as their words need.

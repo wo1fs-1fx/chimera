@@ -192,12 +192,14 @@ func (p *swapPlan) to(step string) error {
 }
 
 // clear takes the stage folder and the plan away. The folder has to be one of ours, whatever the plan
-// says.
+// says; and the plan that's written down may be a later update's by now.
 func (p *swapPlan) clear() {
 	if id, _ := stageMark(p.Stage); p.stageOK() && id == p.ID {
 		_ = os.RemoveAll(p.Stage)
 	}
-	_ = os.Remove(p.file)
+	if now, err := readSwapPlan(p.file); err != nil || now.ID == p.ID {
+		_ = os.Remove(p.file)
+	}
 }
 
 // stageMark is what's written in a stage folder: the plan's id, and whose Chimera made it (dataMark).
@@ -373,12 +375,21 @@ func runFinishUpdate(file string, second bool) int {
 		log.Printf("the part that puts the new build in place stopped (%v); starting it again", err)
 		time.Sleep(300 * time.Millisecond)
 	}
+	// Nothing helps. A Chimera has to run all the same: the one before, unless the new one is up already.
+	if p, err = readSwapPlan(file); err == nil && !slices.Contains([]string{stepReady, stepProve, stepDone}, p.Step) {
+		p.Step, p.Why = stepBack, firstOf(p.Why, "what puts the new build in its place stopped again and again")
+		p.finish()
+	}
 	return 1
 }
 
 // finish takes the plan's steps from where it stands.
 func (p *swapPlan) finish() {
 	unlock, ok := lockFolder(finishLock(p.Data))
+	for i := 0; !ok && i < 40; i++ { // (one that only looks whether there's a finisher holds it for a moment)
+		time.Sleep(50 * time.Millisecond)
+		unlock, ok = lockFolder(finishLock(p.Data))
+	}
 	if !ok {
 		return // another one is at it
 	}
@@ -390,6 +401,7 @@ func (p *swapPlan) finish() {
 			if !p.waitGo() {
 				return // Chimera went on instead, or is gone: it clears this away itself
 			}
+			_ = os.Remove(p.in("up")) // Chimera quits once it's gone
 			next = stepStop
 		case stepStop:
 			next = stepPlace
@@ -414,6 +426,8 @@ func (p *swapPlan) finish() {
 			next = stepDone
 			if why := p.prove(); why != "" {
 				p.Why, next = "the new build "+why, stepBack
+			} else {
+				_ = os.Remove(windowLeftIn(p.Data)) // its window has that
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)
@@ -457,6 +471,26 @@ func (p *swapPlan) waitGo() bool {
 		}
 	}
 	return false
+}
+
+// takenOver waits, in the Chimera that's about to quit, until the finisher has heard that: it takes its "up" away
+// and writes down that it goes on (one of the two will do: a disk can be full). False when there's no finisher any
+// more: then Chimera stays, since nobody would bring it back.
+func (p *swapPlan) takenOver() bool {
+	var gone time.Time
+	for ; ; time.Sleep(20 * time.Millisecond) {
+		if now, err := readSwapPlan(p.file); !fileExists(p.in("up")) || err == nil && now.ID == p.ID && now.Step != stepReady {
+			return true
+		}
+		switch {
+		case !finisherGone(p.Data, 0):
+			gone = time.Time{}
+		case gone.IsZero():
+			gone = time.Now()
+		case time.Since(gone) > 2*time.Second: // (its first part starts the second again much sooner)
+			return false
+		}
+	}
 }
 
 // waitStopped waits for the old Chimera to end, and its window with it. It stops its engines on the way,
@@ -521,10 +555,10 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 	if up() {
 		return nil // an earlier try started it, or somebody did
 	}
-	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 	var ended <-chan struct{}
 	logged, _ := os.Stat(p.windowLog())
 	if p.Child == 0 || !pidAlive(p.Child) {
+		saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 		var err error
 		if ended, err = p.start(); err != nil {
 			return fmt.Errorf("couldn't be started: %w", err)
@@ -596,9 +630,16 @@ func (p *swapPlan) unitFalls() func() bool {
 	}
 }
 
+// macOpen opens a Mac's apps, and openPause is how long it's left before it's asked again. (Tests stand in others.)
+var (
+	macOpen   = "/usr/bin/open"
+	openPause = time.Second
+)
+
 // start starts Chimera: ended closes when the program does, for one that's started from here.
 func (p *swapPlan) start() (ended <-chan struct{}, err error) {
 	p.Child = 0
+	args := p.Args
 	switch p.How {
 	case runsAsUnit:
 		for i := 0; ; i++ {
@@ -615,22 +656,25 @@ func (p *swapPlan) start() (ended <-chan struct{}, err error) {
 		}
 	case runsAsApp:
 		p.Others = programsIn(p.Place)
-		for i := 0; ; i++ {
-			out, err := exec.Command("/usr/bin/open", p.openArgs()...).CombinedOutput()
+		for i := 0; i <= 10; i++ {
+			out, err := exec.Command(macOpen, p.openArgs()...).CombinedOutput()
 			if err == nil {
 				return nil, nil
 			}
-			if i == 10 {
+			if i == 10 && p.Step != stepReturn {
 				return nil, fmt.Errorf("%v %s", err, strings.TrimSpace(string(out)))
 			}
-			time.Sleep(time.Second)
+			time.Sleep(openPause)
 		}
+		// macOS won't open the build before either: better that one without a window than none.
+		log.Printf("macOS doesn't open %s; starting its program without a window", p.Place)
+		args = append([]string{"--no-open"}, args...)
 	}
 	program := p.Place
 	if b := p.placed(); b.Program != "" {
 		program = filepath.Join(p.Place, filepath.FromSlash(b.Program))
 	}
-	cmd := exec.Command(program, p.Args...)
+	cmd := exec.Command(program, args...)
 	if fi, err := os.Stat(p.Dir); err == nil && fi.IsDir() {
 		cmd.Dir = p.Dir
 	}

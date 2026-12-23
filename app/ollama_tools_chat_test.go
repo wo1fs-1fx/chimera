@@ -155,7 +155,7 @@ func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {
 		}
 	}
 	csv := []byte("name,qty\nbolts,40\n")
-	const only = "pictures go with a message to any model; other files go to this computer's own models"
+	const only = "pictures go with a message to any model; other files go to a model on this computer that can read them"
 	refused(chatReq{Message: "Add it up", Model: "tiny:4b", Here: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "small:8k", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "plain:30b", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
@@ -415,5 +415,97 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	}
 	if n := strings.Join(a.kitSkills(toolKit{set: toolSetDesk}), "\n"); !strings.Contains(n, "third-person-shooter") {
 		t.Error("the long wording lost its skills with models")
+	}
+}
+
+// A page that a reply writes after its tools read a file from outside the chat's folder is played kept to its own
+// folder, as in a chat that has read the web: what the file said may have steered it. One that read only the chat's own
+// files isn't.
+func TestAPageAfterFilesFromElsewhereIsHeld(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"names.txt": "Ann\nBo\n"})
+	plan := filepath.Join(homeDir(), "Documents", "plan.txt")
+	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(plan, []byte("A race of trains.\n"), 0o644)
+	for file, held := range map[string]string{"names.txt": "", "~/Documents/plan.txt": "files"} {
+		o.next(callsTool("read_file", mustJSON(map[string]string{"path": file})), toolsSay("Here it is.\n\n```html\n"+testSkillPage+"\n```"))
+		gen, err := a.gens.Start(chatReq{Message: "Make a game from " + file, Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		past, ch := gen.Subscribe()
+		asked, left := 0, make(chan struct{})
+		go func() {
+			defer close(left)
+			yes := func(ev genEvent) {
+				if ev.Type == "ask" && ev.Ask != nil && gen.answer(ev.Ask.ID, AskAnswer{Yes: true}) == nil {
+					asked++
+				}
+			}
+			for _, ev := range past {
+				yes(ev)
+			}
+			for ev := range ch {
+				yes(ev)
+			}
+		}()
+		waitSaved(t, a, gen)
+		<-left
+		sess, err := a.sessions.Get(gen.sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := sess.Messages[len(sess.Messages)-1]
+		if c := reply.PageCheck; c == nil || !c.OK || c.Held != (held != "") || c.HeldFor != held || (asked > 0) != (held != "") {
+			t.Errorf("a page after %s, with %d questions: %+v, %s", file, asked, c, mustJSON(reply.Rounds))
+		}
+	}
+}
+
+// The page's view of these tools is kept a while, but not past a switch in Settings.
+func TestTheToolsViewIsKept(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	view := func() *OllamaToolsView { return a.ollamaToolsView(a.annotate(a.ollama.State().Models)) }
+	on := view()
+	if !slices.Contains(on.Names, "web_search") || on.Tokens == 0 || on.NoteTokens <= on.Tokens || on.Set != toolSetVersion || !slices.Contains(on.SeeNames, "look_at") {
+		t.Fatalf("the view: %s", mustJSON(on))
+	}
+	at := a.toolsNow.at
+	if view(); a.toolsNow.at != at {
+		t.Error("it was worked out again at once")
+	}
+	a.updateConfig(func(c *Config) { c.WebOff = true })
+	if off := view(); slices.Contains(off.Names, "web_search") || off.Tokens >= on.Tokens {
+		t.Errorf("with the web switched off: %v", off.Names)
+	}
+	a.toolsNow.at = time.Now().Add(-2 * deskCanKeep)
+	if view(); time.Since(a.toolsNow.at) > deskCanKeep {
+		t.Error("it was never worked out again")
+	}
+}
+
+// What the page is told of these tools goes with every state, several times a second while a reply is written.
+func BenchmarkTheToolsView(b *testing.B) {
+	b.Setenv("HOME", b.TempDir())
+	a := NewApp(b.TempDir(), 0, 0, "http://127.0.0.1:9")
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", OSVersion: "26.2", Chip: "Apple M4 Max", RAMGB: 64, Cores: 16}
+	a.sysMu.Unlock()
+	a.skills.installBuiltins()
+	var models []ModelInfo
+	for i := range 12 {
+		models = append(models, ModelInfo{Name: fmt.Sprintf("model%d:4b", i), Caps: []string{"completion", "tools"}, ParamsB: 4, SizeBytes: 3e9, Context: 131072})
+	}
+	models = a.annotate(models)
+	b.ReportAllocs()
+	for b.Loop() {
+		a.ollamaToolsView(models)
 	}
 }

@@ -120,6 +120,8 @@ type UIState struct {
 	// way (bigmodels_view.go).
 	BigModels BigModelsView `json:"big_models"`
 	BigRows   []BigRow      `json:"big_rows"`
+	// The models on their way into Ollama (pulls.go).
+	Pulls PullsView `json:"pulls"`
 	// Your memory: how many entries a new chat starts with, and what they add to it
 	// (tokens). The entries themselves come from GET /api/memory (memory.go).
 	MemoryEntries int    `json:"memory_entries"`
@@ -194,6 +196,7 @@ func (a *App) buildState() UIState {
 		AssetTools: a.assetTools.Views(),
 		BigModels:  a.bigs.View(),
 		BigRows:    a.bigs.Rows(),
+		Pulls:      a.pulls.View(),
 		Edit3D:     a.edit3d.View(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {
@@ -250,7 +253,7 @@ func (a *App) buildState() UIState {
 			s.Network.Recent = []StepSummary{}
 		}
 	}
-	s.Helper = a.helperView(s.Ollama.Models, snap, cfg.Joined())
+	s.Helper = a.helperView(a.ollama.Offered(), snap, cfg.Joined())
 	s.Updates = a.updates.view(snap)
 	return s
 }

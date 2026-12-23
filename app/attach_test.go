@@ -460,7 +460,7 @@ func TestAnEngineChatGetsItsFilesInItsFolder(t *testing.T) {
 		return chatAttachment{Upload: r.ID, Path: name}
 	}
 	logo := pngOf(t, cutout(40, 20))
-	if _, err := a.gens.Start(chatReq{Message: "x", Model: "gemma4:12b", Attachments: []chatAttachment{up("a.txt", []byte("a"))}}); err == nil || !strings.Contains(err.Error(), "this computer's own models") {
+	if _, err := a.gens.Start(chatReq{Message: "x", Model: "gemma4:12b", Attachments: []chatAttachment{up("a.txt", []byte("a"))}}); err == nil || !strings.Contains(err.Error(), "a model on this computer that can read them") {
 		t.Fatalf("files for a model of the network: %v", err)
 	}
 	gen, err := a.gens.Start(chatReq{Message: "Build a page with my logo", Model: "engine:fake", Thinking: "off",

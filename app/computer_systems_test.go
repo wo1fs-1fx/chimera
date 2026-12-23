@@ -36,7 +36,7 @@ func linuxDesktop(t *testing.T, wayland bool) {
 func TestTheComputerToolOnLinux(t *testing.T) {
 	b := newDeskBench(t)
 	linuxDesktop(t, true)
-	calls := deskPrograms(t, "linux", map[string]string{"xdg-open": "", "gtk-launch": "", "wl-copy": `cat > "$OUT/given"; sleep 5 &`, "notify-send": "",
+	calls := deskPrograms(t, "linux", map[string]string{"xdg-open": "", "gio": "", "wl-copy": `cat > "$OUT/given"; sleep 5 &`, "notify-send": "",
 		"wl-paste": `case "$1" in --list-types) cat "$OUT/types";; *) printf 'from wayland';; esac`, "gnome-screenshot": `cat "$OUT/screen" > "$2"`})
 	put := func(name, s string) {
 		os.WriteFile(filepath.Join(os.Getenv("CHIMERA_DESK_PROGRAMS"), name), []byte(s), 0o644)
@@ -53,7 +53,7 @@ func TestTheComputerToolOnLinux(t *testing.T) {
 	b.ts.webLinks = map[string]bool{webKeyOf("https://example.com/"): true}
 	b.comp("open", "notes.md")
 	b.comp("open", "https://example.com/")
-	if got, want := calls(), []string{"gtk-launch [org.gnome.TextEditor]", "xdg-open [" + b.folder + "/notes.md]", "xdg-open [https://example.com/]"}; !slices.Equal(got, want) {
+	if got, want := calls(), []string{"gio [launch] [" + linuxAppFolders()[0] + "/org.gnome.TextEditor.desktop]", "xdg-open [" + b.folder + "/notes.md]", "xdg-open [https://example.com/]"}; !slices.Equal(got, want) {
 		t.Fatalf("started %q", got)
 	}
 	if res, _, bad, asked := b.comp("open", "hidden thing"); !bad || len(asked) != 0 || !strings.Contains(res, "no app called") {
@@ -95,7 +95,7 @@ func TestTheComputerToolOnLinux(t *testing.T) {
 func TestWhatALinuxDesktopLacksIsSaid(t *testing.T) {
 	b := newDeskBench(t)
 	linuxDesktop(t, false)
-	calls := deskPrograms(t, "linux", map[string]string{"xclip": `case "$*" in *TARGETS*) echo UTF8_STRING;; *-o*) printf 'from x';; *) cat > "$OUT/given";; esac`, "wmctrl": ""})
+	calls := deskPrograms(t, "linux", map[string]string{"gtk-launch": "", "xclip": `case "$*" in *TARGETS*) echo UTF8_STRING;; *-o*) printf 'from x';; *) cat > "$OUT/given";; esac`, "wmctrl": ""})
 	b.answer = "chat"
 	if res, _, bad, _ := b.comp("front", "Firefox"); bad || res != "Brought Firefox to the front." {
 		t.Errorf("front on X11: %s", res)
@@ -103,11 +103,13 @@ func TestWhatALinuxDesktopLacksIsSaid(t *testing.T) {
 	b.answer = "once"
 	b.comp("copy", "x")
 	b.comp("paste", "")
-	if got, want := calls(), []string{"wmctrl [-a] [Firefox]", "xclip [-selection] [clipboard]", "xclip [-selection] [clipboard] [-t] [TARGETS] [-o]", "xclip [-selection] [clipboard] [-o]"}; !slices.Equal(got, want) || given() != "x" {
+	b.comp("open", "firefox")
+	os.Remove(filepath.Join(os.Getenv("CHIMERA_DESK_PROGRAMS"), "gtk-launch"))
+	if got, want := calls(), []string{"wmctrl [-a] [Firefox]", "xclip [-selection] [clipboard]", "xclip [-selection] [clipboard] [-t] [TARGETS] [-o]", "xclip [-selection] [clipboard] [-o]", "gtk-launch [firefox]"}; !slices.Equal(got, want) || given() != "x" {
 		t.Errorf("started %q", got)
 	}
 	for args, says := range map[[2]string]string{
-		{"open", "firefox"}: "neither gtk-launch nor gio", {"open", "notes.md"}: "xdg-open isn't on this computer", {"screenshot", ""}: "gnome-screenshot here (sudo apt install gnome-screenshot)", {"notify", "x"}: "notify-send here (sudo apt install libnotify-bin)",
+		{"open", "firefox"}: "neither gio nor gtk-launch", {"open", "notes.md"}: "xdg-open isn't on this computer", {"screenshot", ""}: "gnome-screenshot here (sudo apt install gnome-screenshot)", {"notify", "x"}: "notify-send here (sudo apt install libnotify-bin)",
 	} {
 		if res, _, bad, _ := b.comp(args[0], args[1]); !bad || !strings.Contains(res, says) {
 			t.Errorf("%v: %s", args, res)

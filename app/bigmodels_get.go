@@ -163,6 +163,22 @@ func (b *BigModels) kick() {
 	go b.work(ctx, b.run)
 }
 
+// coming is the name of the model whose files are on their way ("": none are).
+func (b *BigModels) coming() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.run == nil || b.run.past() {
+		return ""
+	}
+	if m := b.findLocked(b.run.id); m != nil {
+		return m.Name
+	}
+	return ""
+}
+
 func (b *BigModels) isHeld(mount string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

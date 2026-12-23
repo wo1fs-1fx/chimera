@@ -115,16 +115,8 @@ func openAppWindow(u string) bool {
 	args := []string{"--app=" + u, "--window-size=1340,900"}
 	switch runtime.GOOS {
 	case "darwin":
-		for _, name := range []string{"Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium", "Arc"} {
-			for _, dir := range []string{"/Applications", filepath.Join(homeDir(), "Applications")} {
-				if fileExists(filepath.Join(dir, name+".app")) {
-					if name == "Arc" {
-						continue // Arc ignores --app
-					}
-					all := append([]string{"-na", name, "--args"}, args...)
-					return exec.Command("open", all...).Start() == nil
-				}
-			}
+		if name := appBrowser(); name != "" { // picks.go
+			return exec.Command("open", append([]string{"-na", name, "--args"}, args...)...).Start() == nil
 		}
 	case "windows":
 		pf := os.Getenv("ProgramFiles")

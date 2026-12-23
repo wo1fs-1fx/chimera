@@ -6,7 +6,10 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,6 +95,16 @@ func bigDriveName(mount string) string {
 // there says whether a model's drive is plugged in, with its folder on it once that was made.
 func (m *bigModel) there() bool {
 	return m.Drive == "" || bigMounted(m.Drive) && (!m.Made || fileExists(m.Dir))
+}
+
+// lost says whether its drive is plugged in without the folder that was made on it: somebody deleted that, or this is
+// another drive of that name.
+func (m *bigModel) lost() bool {
+	if !m.Made || m.Drive == "" || !bigMounted(m.Drive) {
+		return false
+	}
+	_, err := os.Stat(m.Dir)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // onItsWay is what the other downloads still need on the drive mounted at to.

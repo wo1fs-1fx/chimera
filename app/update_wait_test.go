@@ -32,6 +32,7 @@ if [ "$1" = --finish-update ]; then
   echo x >> "$d/../finishers"
   touch "$d/up"
   while [ -f "$2" ] && [ ! -f "$d/go" ]; do sleep 0.02; done
+  [ -f "$d/../dies" ] || rm -f "$d/up"
 fi
 `, 1))
 	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
@@ -39,6 +40,18 @@ fi
 		t.Fatal(err)
 	}
 	return r
+}
+
+// left is what lies beside the program.
+func (r *waitRig) left() []string {
+	var out []string
+	entries, _ := os.ReadDir(filepath.Dir(r.u.runs().Place))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".Chimera-update-") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 func (r *waitRig) press(t *testing.T) {
@@ -263,6 +276,35 @@ func TestPressedHereTheWindowIsClosedAtOnce(t *testing.T) {
 	if p := r.quits(t); p.Behind || p.Hidden || p.Full {
 		t.Errorf("the plan: %+v", p)
 	}
+}
+
+// The finisher is there when it's started, and gone when it's needed: without it nobody would bring Chimera back.
+func TestWithoutItsFinisherChimeraDoesntQuit(t *testing.T) {
+	r := newWaitRig(t)
+	dies := filepath.Join(filepath.Dir(r.u.runs().Place), "dies")
+	if err := os.WriteFile(dies, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.press(t)
+	eventually(t, "it hears that nobody takes over", func() bool { return r.status(r.a).State == updFailed })
+	if st := r.status(r.a); !strings.Contains(st.Error, "couldn't take over") {
+		t.Errorf("it says %q", st.Error)
+	}
+	r.stays(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	r.u.doorway(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "POST", "/api/chat", nil))
+	if rec.Code != 204 {
+		t.Errorf("the door is still shut: %d", rec.Code)
+	}
+	eventually(t, "nothing of it is left", func() bool {
+		return len(r.left()) == 0 && !fileExists(planPath(realDir(r.a.dataDir))) && !r.u.holding()
+	})
+	// Tried again with one that lives, it goes.
+	_ = os.Remove(dies)
+	r.press(t)
+	r.quits(t)
 }
 
 // What was pressed some time ago waits for a pause: whoever pressed it may be in the middle of a word by now, and
@@ -620,7 +662,7 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	}
 	u.note.Backs[stampB] = updateTries
 	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2b", Built: stampB}})
-	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "went back 3 times.") {
+	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "it went back 3 times. Try again on the computer itself.") {
 		t.Errorf("asked for once more: %+v", u.st)
 	}
 	long := strings.Repeat("x", 5000) // (what an order says is kept, so it's kept short)

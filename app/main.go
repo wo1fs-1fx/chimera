@@ -135,7 +135,9 @@ func main() {
 	if dir == "" {
 		dir = defaultDataDir()
 	}
+	line := stdShellLine(*shellKind)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		line.say(stuckSays(dir, fmt.Errorf("its data folder couldn't be made (%w)", err))) // nobody sees standard error there
 		fmt.Fprintln(os.Stderr, "cannot create data folder:", err)
 		os.Exit(1)
 	}
@@ -154,7 +156,6 @@ func main() {
 	if *drivesList {
 		os.Exit(runDrivesCLI(dir))
 	}
-	line := stdShellLine(*shellKind)
 	setupLogging(dir, line == nil)
 	log.Printf("Chimera %s starting (data folder: %s)", Version, dir)
 
@@ -175,6 +176,8 @@ func main() {
 		}
 	}
 
+	takeUpUpdate(dir, line != nil)
+
 	// Only one Chimera per data folder (instance.go). If an older build is running on it, ask it to
 	// quit and take its place: Chimera lives in the background, so otherwise an update never takes
 	// effect and opening the new app would just bring up the old one's window. Same or newer: show it.
@@ -182,7 +185,9 @@ func main() {
 	if line != nil {
 		ask = line.askReplace
 	}
+	placed := line.untilPlace() // hangs.go
 	place, other, err := claimFolder(dir, *uiPort, ask)
+	placed()
 	if other != nil {
 		if err != nil {
 			log.Printf("%v; opening it instead", err)
@@ -209,7 +214,7 @@ func main() {
 		return
 	}
 	if err != nil {
-		line.say(shellSays{Type: "stuck", Text: sentence(err.Error())})
+		line.say(stuckSays(dir, err)) // hangs.go
 		log.Fatal(err)
 	}
 	defer place.unlock()
@@ -261,6 +266,7 @@ func main() {
 	log.Printf("Shutting down")
 	app.noteEnded(app.quitWhy)
 	line.say(shellSays{Type: "quitting", Why: app.quitWhy})
+	defer endAfter(stopLimit)() // hangs.go
 	app.Shutdown()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -315,14 +321,16 @@ func openMacApp(args []string) bool {
 	}
 	open := []string{bundle}
 	if len(args) > 0 {
-		open = append([]string{"-n", bundle, "--args"}, args...)
+		open = append([]string{"-n", bundle, "--args"}, fullDataDir(args)...) // it runs in "/"
 	}
-	if err := exec.Command("/usr/bin/open", open...).Run(); err != nil {
+	if err := openApp(open...); err != nil {
 		log.Printf("couldn't open %s (%v)", bundle, err)
 		return false
 	}
 	return true
 }
+
+var openApp = func(args ...string) error { return exec.Command("/usr/bin/open", args...).Run() } // tests stand in for it
 
 // macShellName is the window program's name in the Mac app, beside this one's.
 const macShellName = "ChimeraApp"

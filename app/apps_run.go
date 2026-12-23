@@ -162,7 +162,7 @@ func (r *appRun) run(ctx context.Context) appSaid {
 	if err := cmd.Start(); err != nil {
 		return appSaid{say: "it couldn't be started: " + osWords(err) + "."}
 	}
-	watch := startWatchdog(cmd, "") // it ends with Chimera, however Chimera ends
+	watch, mem := startWatchdog(cmd, ""), watchMemory(cmd) // it ends with Chimera, however Chimera ends
 	busy := make(chan struct{})
 	go func() { // how long it's been, while the program says nothing itself
 		t := time.NewTicker(5 * time.Second)
@@ -187,9 +187,12 @@ func (r *appRun) run(ctx context.Context) appSaid {
 	close(busy)
 	watch.stop()
 	killGroup(cmd) // what it started ends with it
+	tooBig := mem.stop()
 	switch {
 	case ctx.Err() != nil:
 		return appSaid{say: "it was stopped."}
+	case tooBig:
+		return appSaid{say: "it took more memory than this computer has, so Chimera stopped it."}
 	case cctx.Err() != nil:
 		return appSaid{say: fmt.Sprintf("it took longer than %s, so Chimera stopped it.", fmtSecs(limit.Seconds()))}
 	case err != nil && sandboxDidNotStart(errs.tail()):

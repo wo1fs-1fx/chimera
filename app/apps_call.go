@@ -94,6 +94,9 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if how != "" {
 		c.ts.did(did+c.sent(), how, !said.ok)
 	}
+	if c.act.Effect == appReads || c.act.Effect == appChanges {
+		c.ts.sawPast() // what it tells is the person's own
+	}
 	if !said.ok {
 		return c.wrong(said), did + ": it didn't work", true
 	}
@@ -699,7 +702,7 @@ func (c *appCall) newName(p *appParam, given string) string {
 
 // inQuotes is a value of the model's in a question: on one line, cut short, in quotes.
 func inQuotes(s string, most int) string {
-	return "“" + strings.NewReplacer("“", "", "”", "").Replace(shortLine(s, most)) + "”"
+	return "“" + strings.NewReplacer("“", "", "”", "", "„", "", "‟", "", `"`, "'").Replace(shortLine(s, most)) + "”"
 }
 
 // orList is "a, b or c".

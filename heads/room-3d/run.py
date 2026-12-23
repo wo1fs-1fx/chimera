@@ -96,7 +96,7 @@ def vision_model():
                     return name, ""
         except Exception:
             continue
-    return "", "no model in Ollama can read pictures (get qwen3.5:9b: ollama pull qwen3.5:9b)"
+    return "", "no model in Ollama can read pictures yet: get qwen3.5:9b (Models → Browse, in Chimera)"
 
 
 def probe():

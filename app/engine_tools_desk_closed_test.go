@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -225,6 +226,51 @@ func TestThreeNoesEndTheQuestionsInAWebChatToo(t *testing.T) {
 		if _, _, bad, asked := b.call("read_file", `{"path": "~/`+d+`/x.txt"}`); !bad || len(asked) != map[bool]int{true: 1}[i < 3] {
 			t.Errorf("%s: %d questions", d, len(asked))
 		}
+	}
+}
+
+// The first search for a file by its name brings up macOS's questions about Desktop, Documents and Downloads. The
+// time the person takes for them isn't the search's: the file is found. A Stop ends the search while one stands.
+func TestAFileIsFoundByNameThoughMacOSAsksFirst(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's questions")
+	}
+	b := newDeskBench(t)
+	b.put("Documents/House/z/rent-2026.txt", "x\n")
+	for i := range 300 { // so the walk looks at the clock
+		b.put(fmt.Sprintf("Documents/House/pics/p%d.txt", i), "x")
+	}
+	open, soon := openPlace, opensSoon
+	t.Cleanup(func() { openPlace, opensSoon = open, soon })
+	var asked []string
+	openPlace, opensSoon = func(p string) {
+		if macAsksToo(p) {
+			asked = append(asked, filepath.Base(p))
+			time.Sleep(300 * time.Millisecond)
+		}
+	}, 10*time.Millisecond
+	found := ""
+	if more := b.ts.walkNames(context.Background(), b.home, 250*time.Millisecond, func(full string, d fs.DirEntry) bool {
+		if strings.HasPrefix(d.Name(), "rent") {
+			found = full
+		}
+		return found == ""
+	}); more || !strings.HasSuffix(found, "rent-2026.txt") || !slices.Contains(asked, "Documents") || slices.Contains(asked, "House") {
+		t.Fatalf("found %q (more: %v) after macOS asked about %v", found, more, asked)
+	}
+
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	openPlace = func(p string) {
+		if macAsksToo(p) {
+			<-held
+		}
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, stop)
+	t0 := time.Now()
+	if more := b.ts.walkNames(ctx, b.home, time.Minute, func(string, fs.DirEntry) bool { return true }); !more || time.Since(t0) > 5*time.Second {
+		t.Errorf("a Stop: more %v after %s", more, time.Since(t0))
 	}
 }
 
