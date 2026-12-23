@@ -41,14 +41,14 @@ same("`a*b*` and ``b`c`` and it`s", "<p><code>a*b*</code> and <code>b`c</code> a
 // ---------- code among the words ----------
 same("- one:\n    ```JS\n    let a = 1;\n\n      let b = 2;\n    ```\n    then this\n- two", "<ul><li>one: [js #-1: let a = 1;\n\n  let b = 2;] then this</li><li>two</li></ul>");
 same("1. a\n   - b\n     ```sh\n     ls\n     ```\n   - c\n2. d", "<ol><li>a<ul><li>b [sh #-1: ls]</li><li>c</li></ul></li><li>d</li></ol>");
-same("1. ```bash\n   npm install\n   ```\n2. Start it:\n   ```bash\n   npm start\n   ```\n\nDone.", "<ol><li>[bash #-1: npm install]</li><li>Start it: [bash #-2: npm start]</li></ol><p>Done.</p>");
+same("1. ```bash\n   npm install\n   ```\n2. Start it:\n   ```bash\n   npm start\n   ```\n\nDone.", "<ol><li class=\"code-first\">[bash #-1: npm install]</li><li>Start it: [bash #-2: npm start]</li></ol><p>Done.</p>");
 same("> Note:\n> ```js\n> let a = 1;\n> ```\n> end", "<blockquote><p>Note:</p>[js #-1: let a = 1;]<p>end</p></blockquote>");
 same("Run:\n```npm install```\nThen make app.js:\n```js\nlet a = 1;\n```\nDone.\n```py\nx\n```", "<p>Run:<br><code>npm install</code><br>Then make app.js:</p>[js #-1: let a = 1;]<p>Done.</p>[py #1: x]");
 // The reply's own blocks are what they were, with their numbers (an edit writes one back by it).
 same("a\n```js\n1\n```\n- b\n  ```py\n  2\n  ```\n\n~~~\n3\n~~~", "<p>a</p>[js #0: 1]<ul><li>b</li></ul>[py #1: 2][ #2: 3]");
 same("- cut off\n    ```sh\n    ls\n- next", "<ul><li>cut off [sh #-1: ls…]</li><li>next</li></ul>");
 same("- cut off\n    ```sh\n    ls\n    more", "<ul><li>cut off [sh #-1: ls\nmore…]</li></ul>", { live: true });
-same("- ```js\n  let a", "<ul><li>[js #-1: let a…]</li></ul>", { live: true });
+same("- ```js\n  let a", "<ul><li class=\"code-first\">[js #-1: let a…]</li></ul>", { live: true });
 { // it has neither a preview nor a request to Chimera in it: those are read from the reply's own blocks
   const page = "<!doctype html><html><body>hi</body></html>", ask = '[{"name":"knight","look":"tall"}]';
   check(codeBlock(page, "html", 0, true, {}).includes("data-preview") && !codeBlock(page, "html", -1, true, { among: true }).includes("data-preview"), "a page among the words is code");

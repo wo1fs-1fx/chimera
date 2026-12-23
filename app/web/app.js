@@ -2621,7 +2621,7 @@ function mdList(lines) {
     let t = it.text, box = "";
     const tm = t.match(/^\[([ xX])\]\s+(.*)$/);
     if (tm) { box = `<span class="task-box${tm[1] !== " " ? " on" : ""}" role="img" aria-label="${tm[1] !== " " ? "done" : "not done"}"></span>`; t = tm[2]; }
-    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : ""].filter(Boolean).join(" ");
+    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : "", t[0] === "\u0003" ? "code-first" : ""].filter(Boolean).join(" ");
     html += `<li${cls ? ` class="${cls}"` : ""}>${box}${h}`;
   }
   while (stack.length) html += `</li></${stack.pop().tag}>`;

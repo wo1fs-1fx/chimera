@@ -445,8 +445,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body > :first-child { margin-top: 0; }
 .msg .body p { margin: 0 0 .75em; max-width: var(--read); }
 .msg .body p:last-child { margin-bottom: 0; }
-.msg .body :is(p, li, h3, h4, h5, h6, th, td), .msg.user .bubble, .edit-form textarea, #prompt { unicode-bidi: plaintext; } /* Arabic and Hebrew run from the right, each paragraph as it starts */
-.msg .body li { text-align: left; } /* beside its mark */
+.msg .body :is(p, h3, h4, h5, h6, th, td), .msg.user .bubble, .edit-form textarea, #prompt { unicode-bidi: plaintext; } /* Arabic and Hebrew run from the right, each paragraph as it starts; not a list's items, whose marks Safari loses then */
 .msg .body h3, .msg .body h4, .msg .body h5, .msg .body h6 { margin: 1.1em 0 .45em; font-stretch: 110%; line-height: 1.3; }
 .msg .body h3 { font-size: 17px; }
 .msg .body h4 { font-size: 15.5px; }
@@ -455,6 +454,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body li { margin: .15em 0; }
 .msg .body li > ul, .msg .body li > ol { margin: .2em 0; }
 .msg .body li.task-item { list-style: none; margin-left: -1.3em; }
+.msg .body li.code-first > .code:first-child { display: inline-block; width: 100%; vertical-align: top; } /* its mark beside the block: Safari gives a block alone none */
 /* Pictures a reply asked for (web_pictures.go): Chimera's copies, found on the web. */
 .msg .body .pic { display: inline-flex; flex-direction: column; gap: 5px; vertical-align: top; margin: 4px 12px 6px 0; max-width: 260px; }
 .msg .body .pic-img { display: block; line-height: 0; }
