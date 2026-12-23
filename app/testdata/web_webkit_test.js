@@ -205,12 +205,13 @@ same(browser(AGENTS.window, "127.0.0.1", { anchors: true }).loaded.length, 0, "a
 // A round choice's size is webkit.css's only where the page gives it none (big-models.css: bigger ones for the drives).
 const sized = [...read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, sel, d]) => sel.includes('type="radio"') && /(?:^|[\s;])(?:width|height|margin):/.test(d)).map(([, sel]) => sel.trim());
 same([sized.length > 0, sized.filter((sel) => !/^:where\(.*\)$/.test(sel))], [true, []], "a round choice's size");
+same(/input\[type="radio"\]\) \{ flex: none;/.test(read("webkit.css")), true, "a round choice stays round beside words that wrap: drawn here, it has no width of its own to keep");
 
 // Where it stands: after every stylesheet, in the head, so nothing is drawn first.
 const html = read("index.html"), at = html.indexOf('<script src="webkit.js"></script>');
 same([at > html.lastIndexOf('<link rel="stylesheet"'), at < html.indexOf("</head>"), html.indexOf('href="webkit.css"') > html.indexOf('href="pixels.css"')], [true, true, true], "in the head, after the stylesheets");
 // And webkit.css counts nowhere else.
-for (const sel of read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@supports[^{]*\{/g, "").split(/\{[^}]*\}/).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.replace(/[}\s]+/g, " ").trim()).filter((s) => s && !s.startsWith("@counter-style "))) {
+for (const sel of read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@(?:supports|media)[^{]*\{/g, "").split(/\{[^}]*\}/).flatMap((s) => s.split(/,(?![^(]*\))/)).map((s) => s.replace(/[}\s]+/g, " ").trim()).filter((s) => s && !s.startsWith("@counter-style "))) {
   same(/^(:where\()?html\.webkit\b/.test(sel), true, `webkit.css: ${sel}`);
 }
 
