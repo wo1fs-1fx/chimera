@@ -262,10 +262,10 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 12 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 13 have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink || set == toolSetSteps || set == toolSetSite
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink || set == toolSetSteps || set == toolSetSite || set == toolSetDesk
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
@@ -283,6 +283,7 @@ const (
 	toolSetThink  = 10 // the same, with a start_jobs that takes a thinking level per job and a check_page that takes a query (Dec 21)
 	toolSetSteps  = 11 // the same, with a check_page that uses the page, at any size, and a job_results that gives each answer as it lands (Dec 21, later)
 	toolSetSite   = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
+	toolSetDesk   = 13 // past the chat's folder, once the person allows it, and organize_files, convert_file, run_command, computer, download_file (Dec 22, night: engine_tools_desk.go)
 )
 
 var toolSetNames = map[int][]string{
@@ -298,11 +299,14 @@ var toolSetNames = map[int][]string{
 	toolSetThink:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetSteps:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetSite:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
+	toolSetDesk:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site", "organize_files", "convert_file", "run_command", "computer", "download_file"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetDesk:
+		return engineToolDefsDesk
 	case toolSetSite:
 		return engineToolDefsSite
 	case toolSetSteps:
@@ -343,6 +347,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetDesk:
+			return engineToolDefsSeesDesk
 		case toolSetSite:
 			return engineToolDefsSeesSite
 		case toolSetSteps:
@@ -466,6 +472,19 @@ type toolSet struct {
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
+	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
+	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
+	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
+	// the person said no to in this reply; and the files it has read whole, by keyOf, to the SHA-256 they had.
+	short    bool
+	names    []string
+	cards    []ToolCard
+	room     int
+	now      string
+	reached  []place
+	refused  []Grant
+	shutNow  *shutPlaces
+	readFull map[string]string
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture
@@ -554,6 +573,23 @@ type toolArgs struct {
 	MaxResults flexInt `json:"max_results"`
 	URL        string  `json:"url"`
 	Start      flexInt `json:"start"`
+	// tool set 13: run_script's code; organize_files; convert_file (download_file has save_as too);
+	// run_command; computer
+	Code     string          `json:"code"`
+	Changes  json.RawMessage `json:"changes"`
+	SaveAs   string          `json:"save_as"`
+	Width    flexInt         `json:"width"`
+	KeepFrom flexFloat       `json:"keep_from"`
+	KeepTo   flexFloat       `json:"keep_to"`
+	Join     flexNames       `json:"join"`
+	Command  string          `json:"command"`
+	Folder   string          `json:"folder"`
+	Stop     flexText        `json:"stop"`
+	Do       string          `json:"do"`
+	What     string          `json:"what"`
+	At       flexText        `json:"at"`
+	// gave is each argument the call had, by the tool's own name for it, one filled in with nothing too.
+	gave map[string]bool
 }
 
 type flexFloat float64
@@ -637,7 +673,14 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
+	ts.now, ts.reached = name, nil
 	result, shown, bad := ts.runOne(ctx, name, args)
+	for _, p := range ts.reached { // what it did past the chat's folder
+		ts.did(p.name, p.said, bad)
+	}
+	if ts.set >= toolSetDesk {
+		result = ts.cap(result)
+	}
 	if ts.calls == toolCallsMax-toolCallsNear {
 		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", toolCallsNear)
 	}
@@ -663,22 +706,27 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 		return fmt.Sprintf("Not run: this reply has made %d tool calls, the most one reply can. Answer with what you have.", toolCallsMax) + going,
 			"Not run: the most tool calls one reply can make", true
 	}
-	if !inToolSet(ts.set, name) {
-		if inToolSet(toolSetVersion, name) {
-			return fmt.Sprintf("There's no tool called %q in this chat: its tools are %s. (Newer chats have more; the person can update this one from its menu.)", name, toolList(ts.set)),
+	if !ts.has(name) {
+		switch {
+		case inToolSet(toolSetVersion, name) && ts.set >= toolSetDesk:
+			return fmt.Sprintf("There's no %s in this chat: it couldn't work here when the chat began. Its tools are %s.", name, ts.toolWords()),
+				"Asked for a tool this chat doesn't have: " + name, true
+		case inToolSet(toolSetVersion, name):
+			return fmt.Sprintf("There's no tool called %q in this chat: its tools are %s. (Newer chats have more; the person can update this one from its menu.)", name, ts.toolWords()),
 				"Asked for a tool this chat doesn't have: " + name, true
 		}
-		return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, toolList(ts.set)), "Asked for a tool there isn't: " + name, true
+		return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
 	}
-	var a toolArgs
-	if s := strings.TrimSpace(string(args)); s != "" && s != "null" && s != "{}" {
-		if err := json.Unmarshal(args, &a); err != nil {
-			return "Not run: its arguments couldn't be read (" + err.Error() + "). Give them as a JSON object.", "Couldn't read what it asked " + name + " for", true
-		}
+	if card, ok := ts.kit().card(name); ok { // one of the person's apps (engine_tools_apps.go)
+		return ts.appTool(ctx, card, args)
+	}
+	a, wrong := readArgs(name, args) // as the model meant them (engine_tools_desk_args.go)
+	if wrong != "" {
+		return wrong, "Couldn't read what it asked " + name + " for", true
 	}
 	switch name {
 	case "list_files":
-		return ts.list(a)
+		return ts.list(ctx, a)
 	case "read_file":
 		return ts.read(ctx, a)
 	case "search_files":
@@ -686,7 +734,7 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	case "look_at":
 		return ts.look(ctx, a)
 	case "write_file":
-		return ts.write(a)
+		return ts.write(ctx, a)
 	case "run_script":
 		return ts.runScript(ctx, a)
 	case "check_page":
@@ -696,7 +744,7 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	case "read_skill":
 		return ts.readSkill(a)
 	case "edit_file":
-		return ts.edit(a)
+		return ts.edit(ctx, a)
 	case "make_assets":
 		return ts.makeAssets(a)
 	case "asset_status":
@@ -711,17 +759,29 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 		return ts.webSearchTool(ctx, a)
 	case "read_url":
 		return ts.readURL(ctx, a)
+	case "organize_files":
+		return ts.organizeFiles(ctx, a)
+	case "convert_file":
+		return ts.convertFile(ctx, a)
+	case "run_command":
+		return ts.runCommand(ctx, a)
+	case "computer":
+		return ts.computerTool(ctx, a)
+	case "download_file":
+		return ts.downloadFile(ctx, a)
 	}
-	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, toolList(ts.set)), "Asked for a tool there isn't: " + name, true
+	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
 }
 
 // toolStatus is what the reply's status line says while a call runs.
 func toolStatus(name string, args json.RawMessage, vision string) string {
-	var a toolArgs
-	_ = json.Unmarshal(args, &a)
+	a, _ := readArgs(name, args)
 	p := strings.TrimSpace(a.Path)
 	switch name {
 	case "list_files":
+		if n := strings.TrimSpace(a.Name); n != "" {
+			return fmt.Sprintf("Looking for files named %q…", shortLine(n, 60))
+		}
 		if p == "" || p == "." {
 			return "Listing the chat's folder…"
 		}
@@ -743,6 +803,9 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 	case "edit_file":
 		return "Changing " + p + "…"
 	case "run_script":
+		if p == "" {
+			p = "Python"
+		}
 		return "Running " + p + " in the sandbox…"
 	case "check_page":
 		return "Opening " + p + " in a hidden browser…"
@@ -773,8 +836,44 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 		return fmt.Sprintf("Searching the web for %q…", shortLine(cleanQuery(a.Query), 60))
 	case "read_url":
 		return "Reading " + webHost(strings.TrimSpace(a.URL)) + "…"
+	case "organize_files":
+		return "Sorting files…"
+	case "convert_file":
+		return "Making " + shortLine(a.SaveAs, 60) + "…"
+	case "run_command":
+		if a.Stop != "" {
+			return "Stopping a command…"
+		}
+		return "Running " + shortLine(a.Command, 60) + "…"
+	case "computer":
+		return computerStatus(strings.ToLower(strings.TrimSpace(a.Do)))
+	case "download_file":
+		return "Downloading from " + webHost(strings.TrimSpace(a.URL)) + "…"
 	}
 	return "Running " + name + "…"
+}
+
+// computerStatus is the computer tool's line, by what it does.
+func computerStatus(do string) string {
+	switch do {
+	case "open":
+		return "Opening it on this computer…"
+	case "running":
+		return "Seeing which apps are open…"
+	case "front":
+		return "Bringing an app forward…"
+	case "copy":
+		return "Copying to the clipboard…"
+	case "paste":
+		return "Reading the clipboard…"
+	case "screenshot":
+		return "Taking a screenshot…"
+	case "notify", "remind":
+		return "Leaving a message on this computer…"
+	case "info":
+		return "Seeing how this computer is…"
+	}
+	return "Asking this computer…"
 }
 
 var errOutside = errors.New("outside")
@@ -829,10 +928,23 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 		return "", "", errors.New("This chat has no folder yet, so there's nothing to read: the person can attach files, or pick a folder for the chat in its menu.")
 	}
 	rel, err = cleanToolPath(ts.folder, p)
+	if err != nil && ts.set >= toolSetDesk { // the tools that work only in the folder: run_script, check_page and the like
+		how := "write it there first"
+		if ts.has("organize_files") {
+			how = "copy it there first, with organize_files"
+		}
+		return "", "", fmt.Errorf("`%s` isn't in this chat's folder, and this works only on what is: %s.", tidyPath(p), how)
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("`%s` is outside this chat's folder (%s): the tools read only inside it.", strings.TrimSpace(p), ts.folder)
 	}
 	full, err = insideFolder(ts.folder, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		if r, ok := ts.sameInside(rel); ok { // there under a name written another way (engine_tools_desk_names.go)
+			rel = r
+			full, err = insideFolder(ts.folder, rel)
+		}
+	}
 	if err == nil {
 		return full, rel, nil
 	}
@@ -848,7 +960,7 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	case err.Error() == "refused":
 		return "", rel, fmt.Errorf("`%s` is hidden or leads out of this chat's folder: the tools read only what's inside it and not hidden.", rel)
 	}
-	return "", rel, fmt.Errorf("`%s` can't be opened: %v", rel, err)
+	return "", rel, fmt.Errorf("`%s` can't be opened: %s.", rel, osWords(err))
 }
 
 // nearNames are up to five names in the folder a missing path was meant to be in
@@ -935,14 +1047,30 @@ func shownPath(rel string, dir bool) string {
 
 // ---------- list_files ----------
 
-func (ts *toolSet) list(a toolArgs) (string, string, bool) {
-	full, rel, err := ts.where(a.Path)
+func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) {
+	find := ""
+	if ts.set >= toolSetDesk {
+		find = strings.TrimSpace(a.Name)
+		if ts.folder == "" && strings.TrimSpace(a.Path) == "" {
+			return "This chat has no folder yet, so there are no files in it: write_file makes one. A folder elsewhere on this computer needs its path, like ~/Downloads.",
+				"Listed the chat's folder: it has none yet", false
+		}
+	}
+	does := "see what's in it"
+	if find != "" {
+		does = "find files named " + askName(find)
+	}
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: does, dir: true, names: true})
+	full, rel := pl.full, pl.name
 	if err != nil {
-		return err.Error(), "Couldn't list " + shownPath(rel, true), true
+		return err.Error(), "Couldn't list " + shownPath(rel, true) + whyShown(err), true
 	}
 	st, err := os.Stat(full)
 	if err != nil {
-		return fmt.Sprintf("%s can't be opened: %v", shownPath(rel, true), err), "Couldn't list " + shownPath(rel, true), true
+		return fmt.Sprintf("%s can't be opened: %s.", shownPath(rel, true), osWords(err)), "Couldn't list " + shownPath(rel, true), true
+	}
+	if find != "" && st.IsDir() {
+		return ts.findNamed(ctx, pl, find)
 	}
 	if !st.IsDir() {
 		hint := " (or, for a picture, look at it with look_at)"
@@ -966,6 +1094,7 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 	}
 	var (
 		files   []AttachedFile
+		at      []string // where each is on the disk
 		folders []folderInfo
 		total   int64
 		cut     bool
@@ -1008,6 +1137,10 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 				}
 				return nil
 			}
+			if pl.outside && d.IsDir() && (ts.closed(p, false) != "" || isPackage(d.Name()) || pl.names) {
+				folders = append(folders, folderInfo{rel: join(relIn(full, p))})
+				return filepath.SkipDir
+			}
 			r, _ := filepath.Rel(full, p)
 			r = join(filepath.ToSlash(r))
 			switch {
@@ -1018,7 +1151,7 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 				if err != nil {
 					return nil
 				}
-				files = append(files, AttachedFile{Path: r, Bytes: info.Size()})
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, p)
 				total += info.Size()
 			}
 			if len(files) >= listWalkMax {
@@ -1028,18 +1161,30 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 			return nil
 		})
 	} else {
-		entries, _ := os.ReadDir(full)
+		entries, err := os.ReadDir(full)
+		if err != nil {
+			return fmt.Sprintf("%s can't be listed: %s.%s", shownPath(rel, true), osWords(err), macDoor(full, err)), "Couldn't list " + shownPath(rel, true) + ": " + osWords(err), true
+		}
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
 			r := join(e.Name())
-			target, err := insideFolder(ts.folder, r) // a link is listed only if it stays inside
+			target, err := "", error(nil)
+			if pl.outside {
+				target, err = filepath.EvalSymlinks(filepath.Join(full, e.Name()))
+			} else {
+				target, err = insideFolder(ts.folder, r) // a link is listed only if it stays inside
+			}
 			if err != nil {
 				continue
 			}
 			info, err := os.Stat(target)
 			if err != nil {
+				continue
+			}
+			if info.IsDir() && pl.outside && (pl.names || isPackage(e.Name()) || !inDir(full, target) || ts.closed(target, false) != "") {
+				folders = append(folders, folderInfo{rel: r, files: -1}) // not looked in
 				continue
 			}
 			if info.IsDir() {
@@ -1049,7 +1194,7 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 				continue
 			}
 			if info.Mode().IsRegular() {
-				files = append(files, AttachedFile{Path: r, Bytes: info.Size()})
+				files, at = append(files, AttachedFile{Path: r, Bytes: info.Size()}), append(at, target)
 				total += info.Size()
 			}
 		}
@@ -1059,9 +1204,8 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 	facts := make([]fileFacts, len(files))
 	deadline := time.Now().Add(4 * time.Second)
 	for _, i := range order {
-		fp := filepath.Join(ts.folder, filepath.FromSlash(files[i].Path))
-		if time.Now().Before(deadline) {
-			facts[i] = quickFacts(fp, files[i].Path, files[i].Bytes)
+		if time.Now().Before(deadline) && !pl.names {
+			facts[i] = quickFacts(at[i], files[i].Path, files[i].Bytes)
 		} else {
 			facts[i] = factsByName(files[i].Path)
 		}
@@ -1069,6 +1213,9 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 	where := shownPath(rel, true)
 	if rel == "" {
 		where = "This chat's folder (" + ts.folder + ")"
+		if ts.set >= toolSetDesk {
+			where = "This chat's folder (" + tellPath(ts.folder) + ")"
+		}
 	}
 	if len(files) == 0 && len(folders) == 0 {
 		return where + " is empty.", "Listed " + shownPath(rel, true) + ": it's empty", false
@@ -1088,13 +1235,16 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 			if f.more {
 				l = fmt.Sprintf("- `%s/` (folder): over %s files", f.rel, fmtNum(f.files))
 			}
+			if f.files < 0 {
+				l = fmt.Sprintf("- `%s/` (folder)", f.rel)
+			}
 			lines = append(lines, l)
 		}
 	}
 	for _, l := range attachLines(files, facts, order) {
 		text := l.text
-		if x := facts[l.idx]; !l.seq && x.Kind == "text" && x.Detail == "" && files[l.idx].Bytes <= 2<<20 && time.Now().Before(deadline) {
-			text += ", " + countOf(countLines(filepath.Join(ts.folder, filepath.FromSlash(files[l.idx].Path))), "line", "lines")
+		if x := facts[l.idx]; !l.seq && x.Kind == "text" && x.Detail == "" && files[l.idx].Bytes <= 2<<20 && time.Now().Before(deadline) && !pl.names {
+			text += ", " + countOf(countLines(at[l.idx]), "line", "lines")
 		}
 		lines = append(lines, text)
 	}
@@ -1106,6 +1256,9 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 		lines = append(lines, fmt.Sprintf("…it holds over %s files; the listing stopped there.", fmtNum(listWalkMax)))
 	}
 	out = append(out, lines...)
+	if pl.names {
+		out = append(out, "[Chimera: these are only names. A folder in it can be looked in by its own path, and with name files are found by name in all of them.]")
+	}
 	shown := fmt.Sprintf("Listed %s: %s, %s", shownPath(rel, true), countOf(len(files), "file", "files"), countOf(len(folders), "folder", "folders"))
 	if a.Recursive {
 		shown += ", all the way down"
@@ -1192,13 +1345,14 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
-	full, rel, err := ts.where(a.Path)
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "read " + askName(path.Base(tidyPath(a.Path)))})
+	full, rel := pl.full, pl.name
 	if err != nil {
-		return err.Error(), "Couldn't read " + shownPath(rel, false), true
+		return err.Error(), "Couldn't read " + shownPath(rel, false) + whyShown(err), true
 	}
 	st, err := os.Stat(full)
 	if err != nil {
-		return fmt.Sprintf("`%s` can't be opened: %v", rel, err), "Couldn't read `" + rel + "`", true
+		return fmt.Sprintf("`%s` can't be opened: %s.", rel, osWords(err)), "Couldn't read `" + rel + "`", true
 	}
 	if st.IsDir() {
 		return fmt.Sprintf("%s is a folder: list it with list_files.", shownPath(rel, true)), "Couldn't read " + shownPath(rel, true) + ": it's a folder", true
@@ -1243,7 +1397,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	default:
 		f, err := os.Open(full)
 		if err != nil {
-			return fmt.Sprintf("`%s` can't be opened: %v", rel, err), "Couldn't read `" + rel + "`", true
+			return fmt.Sprintf("`%s` can't be opened: %s.%s", rel, osWords(err), macDoor(full, err)), "Couldn't read `" + rel + "`: " + osWords(err), true
 		}
 		defer f.Close()
 		src = f
@@ -1265,7 +1419,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 			if more > 0 {
 				s = strings.ToValidUTF8(string(line), "") + fmt.Sprintf(" … [%s more characters on this line]", fmtNum(more))
 			}
-			if body.Len()+len(s) > toolResultMax-400 && got > 0 {
+			if body.Len()+len(s) > ts.resultMax()-400 && got > 0 {
 				stoppedAt = n // read, not given
 				break
 			}
@@ -1301,6 +1455,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
 	if start == 1 && last == n {
 		shown = fmt.Sprintf("Read `%s` (%s)", rel, countOf(n, "line", "lines"))
+		ts.sawWhole(pl)
 	}
 	return out, shown, false
 }
@@ -1366,7 +1521,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if a.Regex {
 		re, err := regexp.Compile("(?i)" + text)
 		if err != nil {
-			return "That isn't a regular expression Go can read: " + err.Error(), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)), true
+			return "That isn't a regular expression it can read: " + strings.TrimPrefix(err.Error(), "error parsing regexp: ") + ". Leave regex out to look for the text as it stands.",
+				fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)), true
 		}
 		match = func(l string) int {
 			if loc := re.FindStringIndex(l); loc != nil {
@@ -1378,9 +1534,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		low := strings.ToLower(text)
 		match = func(l string) int { return strings.Index(strings.ToLower(l), low) }
 	}
-	full, rel, err := ts.where(a.Path)
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "search it for “" + shortLine(text, 60) + "”", dir: true})
+	full, rel := pl.full, pl.name
 	if err != nil {
-		return err.Error(), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)), true
+		return err.Error(), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)) + whyShown(err), true
 	}
 	sctx, cancel := context.WithTimeout(ctx, searchTime)
 	defer cancel()
@@ -1398,12 +1555,20 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if err != nil {
 		root = ts.folder
 	}
+	if pl.outside {
+		root = full
+	}
 	visit := func(p string) {
 		r, err := filepath.Rel(root, p)
 		if err != nil {
 			return
 		}
 		r = filepath.ToSlash(r)
+		if pl.outside {
+			if r = tellPath(p); ts.closed(p, false) != "" || holdsKey(p) {
+				return
+			}
+		}
 		info, err := os.Stat(p)
 		if err != nil || !info.Mode().IsRegular() {
 			return
@@ -1449,7 +1614,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	st, err := os.Stat(full)
 	if err != nil {
-		return fmt.Sprintf("%s can't be opened: %v", shownPath(rel, false), err), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)), true
+		return fmt.Sprintf("%s can't be opened: %s.", shownPath(rel, false), osWords(err)), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)), true
 	}
 	if !st.IsDir() {
 		searchedOne = true
@@ -1465,6 +1630,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 					return filepath.SkipDir
 				}
 				return nil
+			}
+			if pl.outside && d.IsDir() && p != full && (ts.closed(p, false) != "" || isPackage(d.Name()) || d.Name() == "node_modules") {
+				return filepath.SkipDir
 			}
 			if d.Type().IsRegular() {
 				paths = append(paths, p)
@@ -1555,9 +1723,10 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which picture: look_at needs its path in the chat's folder.", "Asked to look at a picture without saying which", true
 	}
-	full, rel, err := ts.where(a.Path)
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "look at " + askName(path.Base(tidyPath(a.Path)))})
+	full, rel := pl.full, pl.name
 	if err != nil {
-		return err.Error(), "Couldn't look at " + shownPath(rel, false), true
+		return err.Error(), "Couldn't look at " + shownPath(rel, false) + whyShown(err), true
 	}
 	st, err := os.Stat(full)
 	if err != nil || st.IsDir() {
@@ -1729,10 +1898,10 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 	fmt.Fprintf(&b, "Nothing looked at %s: the vision model, %s, has no room in memory beside you, %s (%s). ", t.name, model, ts.engine, why)
 	b.WriteString("That's unlikely to change before this reply ends, so don't call look_at again in it.")
 	var others []string
-	if inToolSet(ts.set, "check_page") {
+	if ts.has("check_page") {
 		others = append(others, "check_page's look at a screenshot needs the same model")
 	}
-	if inToolSet(ts.set, "ask_computer") {
+	if ts.has("ask_computer") {
 		others = append(others, "ask_computer passes on words only")
 	}
 	if len(others) > 0 {

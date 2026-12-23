@@ -15,6 +15,7 @@ package main
 // written over without mode replace. Anyone else's file still needs replace.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -34,7 +35,7 @@ const (
 	writeHistoryMax = 400     // versions kept for one folder; the oldest go first
 )
 
-func (ts *toolSet) write(a toolArgs) (string, string, bool) {
+func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool) {
 	p := strings.TrimSpace(a.Path)
 	if p == "" {
 		return "Say which file: write_file needs its path in the chat's folder.", "Asked to write a file without saying which", true
@@ -43,7 +44,14 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 	if why := ts.notesFileRefused(p); why != "" {
 		return fmt.Sprintf("`%s` wasn't written: %s", p, why), "Didn't write " + shownP + ": a notes file, which a model writes only when you ask for it by name", true
 	}
-	if ts.folder == "" && ts.makeFolder == nil {
+	outside := "" // where it goes past the chat's folder, from tool set 13 on (engine_tools_desk_where.go)
+	if ts.set >= toolSetDesk {
+		_, outside = ts.leads(p)
+	}
+	if !a.gave["content"] && a.gave != nil {
+		return "Nothing was written: write_file needs content, what goes in the file.", "Couldn't write " + shownP + ": it gave nothing to write", true
+	}
+	if ts.folder == "" && outside == "" && ts.makeFolder == nil {
 		return "This chat has no folder yet, so there's nowhere to write: the person can pick one (Session, Folder) or attach files, which makes one. " +
 				"Until then, put each file in its own fenced code block with its path in backticks on the line above, and Chimera offers to save them.",
 			"Couldn't write " + shownP + ": the chat has no folder", true
@@ -68,8 +76,11 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 		return fmt.Sprintf("That's %s, over the %s one write can hold: write the file in parts (create, then append).", humanBytes(int64(len(a.Content))), humanBytes(writeMax)),
 			"Couldn't write " + shownP + ": too big", true
 	}
+	if why := falseDocument(p); why != "" {
+		return why, "Didn't write " + shownP + ": plain text under that name would be a broken document", true
+	}
 	made := ""
-	if ts.folder == "" {
+	if ts.folder == "" && outside == "" {
 		folder, err := ts.makeFolder()
 		if err != nil {
 			return fmt.Sprintf("This chat has no folder, and Chimera couldn't make one for it (%v), so nothing was written. "+
@@ -78,26 +89,12 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 		}
 		ts.folder, made = folder, folder
 	}
-	rel, err := cleanToolPath(ts.folder, p)
-	if err == nil {
-		rel, err = cleanSavePath(rel)
+	to, tell, shown, bad := ts.writeTarget(ctx, p, outside)
+	if bad {
+		return tell, shown, true
 	}
-	if err != nil {
-		if errors.Is(err, errOutside) {
-			err = errors.New("it's outside this chat's folder")
-		}
-		return fmt.Sprintf("`%s` can't be written: %s. write_file writes only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
-			"Couldn't write " + shownP, true
-	}
+	rel, root, dst, err := to.name, to.root, to.dst, error(nil)
 	shownP = "`" + rel + "`"
-	root, err := filepath.EvalSymlinks(ts.folder)
-	if err != nil {
-		return fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP, true
-	}
-	dst, err := saveTarget(root, rel, false)
-	if err != nil {
-		return fmt.Sprintf("`%s` can't be written: %s.", rel, err), "Couldn't write " + shownP, true
-	}
 	if other := caseTwin(dst); other != "" {
 		return fmt.Sprintf("`%s` can't be written: there's already `%s` beside it, whose name differs only in capitals, and on this computer's disk they'd be the same file. Use that name, or another.",
 			rel, path.Join(path.Dir(rel), other)), "Couldn't write " + shownP + ": a name like it is there", true
@@ -109,18 +106,20 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 			return fmt.Sprintf("`%s` can't be written: there's a folder or a link by that name.", rel), "Couldn't write " + shownP, true
 		}
 		if old, err = os.ReadFile(dst); err != nil {
-			return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %v", rel, err), "Couldn't write " + shownP, true
+			return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP, true
 		}
 		exists, perm = true, st.Mode().Perm()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Sprintf("`%s` can't be looked at: %v", rel, err), "Couldn't write " + shownP, true
+		return fmt.Sprintf("`%s` can't be looked at: %s.", rel, osWords(err)), "Couldn't write " + shownP, true
 	}
 	own := false // the model's own file, as it left it: written over without mode replace
 	if exists && mode == "create" {
-		sum, was := ts.wrote[strings.ToLower(rel)]
+		sum, was := ts.wrote[strings.ToLower(to.file)]
 		switch {
 		case was && sum == bytesSum(old):
 			mode, own = "replace", true
+		case ts.readFull[strings.ToLower(to.file)] == bytesSum(old): // it has just read all of it: it knows what it writes over
+			mode = "replace"
 		case was:
 			return fmt.Sprintf("`%s` has changed since you wrote it (%s, %s now): someone else changed it, so it wasn't written over. Read it first, then write it with mode replace to write over it (Chimera keeps the old version)%s.",
 				rel, countOf(lineCount(old), "line", "lines"), humanBytes(int64(len(old))), ts.orEdit()), "Didn't write " + shownP + ": it has changed since", true
@@ -138,35 +137,44 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 		data = append(append([]byte(nil), old...), data...)
 	}
 	if exists && string(old) == string(data) {
-		ts.left(rel, data)
+		ts.left(to.file, data)
 		return fmt.Sprintf("`%s` already holds exactly that (%s), so nothing changed.", rel, countOf(lineCount(old), "line", "lines")),
 			"Wrote " + shownP + ": unchanged", false
 	}
 	kept := ""
 	if exists {
-		if kept, err = ts.keepVersion(root, rel, old); err != nil {
-			return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%v).", rel, err), "Couldn't write " + shownP, true
+		if kept, err = ts.keepVersion(root, to.rel, old); err != nil {
+			return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't write " + shownP, true
 		}
 	}
 	if !exists {
-		if dst, err = saveTarget(root, rel, true); err != nil {
-			return fmt.Sprintf("`%s` can't be written: %s.", rel, err), "Couldn't write " + shownP, true
+		if outside != "" {
+			err = os.MkdirAll(root, 0o755)
+		} else {
+			dst, err = saveTarget(root, to.rel, true)
+		}
+		if err != nil {
+			return fmt.Sprintf("`%s` can't be written: %s.", rel, osWords(err)), "Couldn't write " + shownP, true
 		}
 	}
 	// A new file is 0644; a replaced one keeps its own mode. Nothing is made runnable.
 	if err := writeSaved(dst, data, perm); err != nil {
-		return fmt.Sprintf("`%s` couldn't be written: %v", rel, err), "Couldn't write " + shownP, true
+		return fmt.Sprintf("`%s` couldn't be written: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP + ": " + osWords(err), true
 	}
-	ts.left(rel, data)
+	ts.left(to.file, data)
 	lines := lineCount(data)
 	size := humanBytes(int64(len(data)))
-	var out, shown string
+	in := " in this chat's folder"
+	if outside != "" {
+		in = ""
+	}
+	var out string
 	switch {
 	case !exists && mode != "create":
-		out = fmt.Sprintf("Wrote `%s` in this chat's folder: it wasn't there, so it's a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
+		out = fmt.Sprintf("Wrote `%s`"+in+": it wasn't there, so it's a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Wrote %s (new, %s)", shownP, countOf(lines, "line", "lines"))
 	case !exists:
-		out = fmt.Sprintf("Wrote `%s` in this chat's folder: a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
+		out = fmt.Sprintf("Wrote `%s`"+in+": a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Wrote %s (new, %s)", shownP, countOf(lines, "line", "lines"))
 	case mode == "append":
 		added := lineCount([]byte(content))
@@ -180,8 +188,11 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 		out = fmt.Sprintf("Replaced `%s`: it was %s, it's %s now (%s).", rel, countOf(lineCount(old), "line", "lines"), countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Replaced %s (%s)", shownP, countOf(lines, "line", "lines"))
 	}
+	if ts.set >= toolSetDesk && exists && mode == "replace" {
+		out += changedLines(old, data)
+	}
 	if kept != "" {
-		out += " Its old version is kept at " + kept + ", outside the chat's folder, for the person."
+		out += ts.keptWords(kept)
 	}
 	if made != "" {
 		out = "This chat had no folder, so Chimera made one for it, " + made + ", where its pages run from. " + out
@@ -190,20 +201,130 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 	return out, shown, false
 }
 
+// writeTo is the file a write or an edit goes to.
+type writeTo struct {
+	name string // as the model and the page are told it
+	root string // the folder its old versions are kept by: the chat's, or past it the file's own
+	rel  string // its path there
+	dst  string // on the disk
+	file string // as the chat keeps it (left): its path in the chat's folder, or past it the full one
+}
+
+// writeTarget is where write_file writes: in the chat's folder by Save files' rules, or past it (outside, its
+// full path) once the person allows it. bad: it can't, and tell and shown say why.
+func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
+	shownP := "`" + p + "`"
+	if outside != "" {
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + askName(filepath.Base(outside)), make: true})
+		if err != nil {
+			return to, err.Error(), "Couldn't write `" + pl.name + "`" + whyShown(err), true
+		}
+		if pl.missing {
+			if _, err := cleanSavePath(filepath.Base(pl.full)); err != nil {
+				return to, fmt.Sprintf("`%s` can't be written: %s.", pl.name, err), "Couldn't write `" + pl.name + "`", true
+			}
+		}
+		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full}, "", "", false
+	}
+	rel, err := cleanToolPath(ts.folder, p)
+	if ts.set >= toolSetDesk {
+		rel, _ = ts.leads(p)
+		if r, ok := ts.sameInside(rel); ok { // there, under a name written another way
+			rel, err = r, nil
+		}
+	}
+	if err == nil {
+		rel, err = cleanSavePath(rel)
+	}
+	if err != nil {
+		if errors.Is(err, errOutside) {
+			err = errors.New("it's outside this chat's folder")
+		}
+		if ts.set >= toolSetDesk {
+			return to, fmt.Sprintf("`%s` can't be written: %s.", p, err), "Couldn't write " + shownP, true
+		}
+		return to, fmt.Sprintf("`%s` can't be written: %s. write_file writes only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
+			"Couldn't write " + shownP, true
+	}
+	shownP = "`" + rel + "`"
+	root, err := filepath.EvalSymlinks(ts.folder)
+	if err != nil {
+		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP, true
+	}
+	dst, err := saveTarget(root, rel, false)
+	if err == nil && ts.set >= toolSetDesk {
+		if why := ts.closedHere(dst); why != "" {
+			err = errors.New(why)
+		}
+	}
+	if err != nil {
+		return to, fmt.Sprintf("`%s` can't be written: %s.", rel, err), "Couldn't write " + shownP, true
+	}
+	return writeTo{name: rel, root: root, rel: rel, dst: dst, file: rel}, "", "", false
+}
+
 // left keeps what the model has just left in a file: on the call (ToolCall.File and
-// Sum) and for the rest of the reply (ts.wrote).
-func (ts *toolSet) left(rel string, data []byte) {
+// Sum) and for the rest of the reply (ts.wrote). file is its path in the chat's folder, or
+// past it its full one.
+func (ts *toolSet) left(file string, data []byte) {
 	sum := bytesSum(data)
-	ts.lastFile, ts.lastSum = rel, sum
+	ts.lastFile, ts.lastSum = file, sum
 	if ts.wrote == nil {
 		ts.wrote = map[string]string{}
 	}
-	ts.wrote[strings.ToLower(rel)] = sum
+	ts.wrote[strings.ToLower(file)] = sum
+}
+
+// sawWhole keeps that the model has read all of a file, as it is now: it may write over it without saying
+// replace (small models lost a round, and once 12,000 tokens of thinking, to that refusal).
+func (ts *toolSet) sawWhole(pl place) {
+	if ts.set < toolSetDesk {
+		return
+	}
+	file := pl.rel
+	if pl.outside {
+		file = pl.full
+	}
+	if ts.readFull == nil {
+		ts.readFull = map[string]string{}
+	}
+	ts.readFull[strings.ToLower(file)] = fileSum(pl.full)
+}
+
+// keptWords says where a file's old version is.
+func (ts *toolSet) keptWords(kept string) string {
+	if ts.set >= toolSetDesk {
+		return " Its old version is kept at " + tellPath(kept) + ", for the person."
+	}
+	return " Its old version is kept at " + kept + ", outside the chat's folder, for the person."
+}
+
+// changedLines says which lines of a file written over differ, so a model that wrote one it was to change a line
+// of sees what else it changed.
+func changedLines(old, now []byte) string {
+	a, b := strings.Split(string(old), "\n"), strings.Split(string(now), "\n")
+	from := 0
+	for from < len(a) && from < len(b) && a[from] == b[from] {
+		from++
+	}
+	enda, endb := len(a), len(b)
+	for enda > from && endb > from && a[enda-1] == b[endb-1] {
+		enda, endb = enda-1, endb-1
+	}
+	switch {
+	case from == 0 && endb == len(b) && enda == len(a):
+		return " All of it changed."
+	case endb == from:
+		return fmt.Sprintf(" Taken out after line %d: %s.", from, countOf(enda-from, "line", "lines"))
+	case endb-from == 1:
+		return fmt.Sprintf(" What changed is line %d.", from+1)
+	}
+	return fmt.Sprintf(" What changed is in lines %d to %d.", from+1, endb)
 }
 
 // orEdit points to edit_file, for a chat whose tools have it.
 func (ts *toolSet) orEdit() string {
-	if inToolSet(ts.set, "edit_file") {
+	if ts.has("edit_file") {
 		return ", or change only what needs changing with edit_file"
 	}
 	return ""

@@ -28,6 +28,8 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
+// set 13 since Dec 22, night (set 12's tools, past the chat's folder once the person allows it, and five new
+// ones: engine_tools_desk.go); set 12 was set 11 and check_site (Dec 22: engine_tools_site.go);
 // set 11 since Dec 21, later (set 10's tools, with a check_page that opens a page at a phone's size
 // and uses it, and a job_results that gives each answer as it lands: engine_tools_page_steps.go);
 // set 10 was set 9's with a start_jobs that takes a thinking level per job and a
@@ -40,7 +42,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetSite
+const toolSetVersion = toolSetDesk
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -62,6 +64,12 @@ type ChatStart struct {
 	// pictures. Only with today's tool set; a chat from before keeps not seeing until it's
 	// updated ("Update this chat" makes a new start).
 	Sees bool `json:"sees,omitempty"`
+	// From tool set 13 on (engine_tools_desk.go): the short wording of the tools; which of the wording's tools
+	// the chat got (nil: all of them), those that could work here when it began; and the cards of the person's
+	// apps, each with its definition as it was sent.
+	Short     bool       `json:"short,omitempty"`
+	ToolNames []string   `json:"tool_names,omitempty"`
+	Cards     []ToolCard `json:"cards,omitempty"`
 }
 
 // ChatNotes is what a chat is told about you and its work: your memory, its group's
@@ -427,8 +435,9 @@ const chatPagesNote = "This chat shows your reply as Markdown, and a complete we
 // sends it, whether it offers the tools, and whether it sees pictures. The first time a
 // chat goes to an engine, the note is made and kept with the chat (sess.Start), so call
 // it before the chat is saved. sees is whether the engine is to see pictures now
-// (EngineManager.Sees): it decides only a start made here, which keeps it.
-func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note string, tools, chatSees bool) {
+// (EngineManager.Sees), offline whether the message is sent Offline: they decide only a
+// start made here, which keeps them.
+func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool) (note string, tools, chatSees bool) {
 	spec, ok := g.app.engines.Spec(engine)
 	if !ok {
 		return "", false, false // RunWith says there's no such engine
@@ -447,16 +456,17 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 	// started with any more (no tools, or no note): the note and tools as they are now
 	// (the newest set), kept from here. chat.go hands RunWith that set. It sees pictures
 	// only with that set's seeing twin.
-	st.Engine, st.Tools, st.Skills, st.Sees = engine, 0, nil, false
-	if can {
-		st.Tools = toolSetVersion
-		st.Sees = sees && seeingSet(st.Tools)
+	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = engine, 0, nil, false, false, nil, nil
+	kit := toolKit{}
+	if can { // the tools that can work here, now
+		kit = g.app.startKit(g.app.engines.mostContext(engine), sees, offline)
+		st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards = kit.set, kit.sees, kit.short, kit.names, kit.cards
 	}
-	if st.Tools >= toolSetSkills { // sets 3 and on list the skills
+	if kit.has("read_skill") { // sets 3 and on list the skills
 		st.Skills = g.app.skillIndexFor(st.Tools)
 	}
 	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.
-	st.Note = spec.modelNoteStart(st.Tools, st.Sees, !g.app.config().SkillsAuto, st.Skills, notesBlock(st.Notes))
+	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, notesBlock(st.Notes))
 	return st.Note, can, st.Sees
 }
 
@@ -520,7 +530,7 @@ func startTokens(st *ChatStart) int {
 		n = estimateTokens(st.Note) + roomLineTokens
 	}
 	if st.Tools > 0 {
-		n += toolDefTokensOf(st.Tools, st.Sees)
+		n += kitOf(st).tokens()
 	}
 	return n
 }
@@ -552,7 +562,8 @@ func (a *App) sessionView(s *Session) sessionView {
 		v.NoteFamily = a.engines.FamilyOf(s.Start.Engine)
 	}
 	if s.Start.Tools > 0 {
-		v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[s.Start.Tools], s.Start.Tools, toolDefTokensOf(s.Start.Tools, s.Start.Sees)
+		kit := kitOf(s.Start)
+		v.ToolNames, v.ToolSet, v.ToolTokens = kit.list(), s.Start.Tools, kit.tokens()
 		v.Sees = s.Start.Sees
 	}
 	v.NotesTokens = notesTokens(s.Start.Notes)

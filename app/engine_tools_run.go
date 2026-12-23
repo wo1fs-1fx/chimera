@@ -57,6 +57,17 @@ type runStamp struct {
 }
 
 func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, bool) {
+	given := false // code in the call (tool set 13), kept as a file and run as one
+	if ts.set >= toolSetDesk && strings.TrimSpace(a.Code) != "" {
+		rel, why := ts.codeFile(a.Code, a.Path)
+		if why != "" {
+			return why, "Couldn't run the code it gave", true
+		}
+		a.Path, given = rel, true
+	}
+	if strings.TrimSpace(a.Path) == "" && ts.set >= toolSetDesk {
+		return "Say what to run: run_script needs code, or the path of a .py file in the chat's folder.", "Asked to run a script without saying which", true
+	}
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which script: run_script needs its path in the chat's folder.", "Asked to run a script without saying which", true
 	}
@@ -68,7 +79,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	st, err := os.Stat(full)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("`%s` can't be opened: %v", rel, err), "Couldn't run " + shown, true
+		return fmt.Sprintf("`%s` can't be opened: %s.", rel, osWords(err)), "Couldn't run " + shown, true
 	case st.IsDir():
 		return fmt.Sprintf("%s is a folder: run_script runs one .py file.", shownPath(rel, true)), "Couldn't run " + shownPath(rel, true), true
 	case strings.ToLower(path.Ext(rel)) != ".py":
@@ -87,7 +98,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	}
 	src, err := os.ReadFile(full)
 	if err != nil {
-		return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't run " + shown, true
+		return fmt.Sprintf("`%s` can't be read: %s.", rel, osWords(err)), "Couldn't run " + shown, true
 	}
 	blender := importsBpy.Match(src)
 	tool, what := "python", "Python"
@@ -144,7 +155,11 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		args = []string{"-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy, os, sys\n" + hook, "--python", script, "--"}
 		timeout = runBlenderTime
 	} else {
-		args = []string{"-I", "-c", runPythonBoot, script}
+		boot := runPythonBoot
+		if given { // it imports what's in the folder, as a script at its top would
+			boot = strings.Replace(boot, "runpy.run_path", "sys.path.insert(1, os.getcwd())\nrunpy.run_path", 1)
+		}
+		args = []string{"-I", "-c", boot, script}
 	}
 	args = append(args, a.Args...)
 	argv, _, ok := sandboxedWith(program, args, work, scratch)
@@ -253,6 +268,56 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	}
 	bad := timedOut || exit != 0
 	return capResult(b.String()), fmt.Sprintf("Ran %s in %s: %s", shown, what, short), bad
+}
+
+// codeFile keeps code a call gave as a file in the chat's folder, for run_script to run: runs/script-1.py and up,
+// or the path given beside it when nothing is there yet. A chat with no folder gets one. why: it couldn't.
+func (ts *toolSet) codeFile(code, given string) (rel, why string) {
+	if len(code) > runScriptMax {
+		return "", fmt.Sprintf("Nothing was run: that's %s of code, over the %s a script may be here.", humanBytes(int64(len(code))), humanBytes(runScriptMax))
+	}
+	if ts.folder == "" {
+		if ts.makeFolder == nil {
+			return "", "Nothing was run: this chat has no folder for a script to run in, and Chimera can't make one here."
+		}
+		folder, err := ts.makeFolder()
+		if err != nil {
+			return "", "Nothing was run: this chat has no folder for a script to run in, and Chimera couldn't make one (" + osWords(err) + ")."
+		}
+		ts.folder = folder
+	}
+	root, err := filepath.EvalSymlinks(ts.folder)
+	if err != nil {
+		return "", "Nothing was run: this chat's folder isn't there any more."
+	}
+	names := []string{}
+	if g, out := ts.leads(given); strings.TrimSpace(given) != "" && out == "" && strings.EqualFold(path.Ext(g), ".py") {
+		names = append(names, g)
+	}
+	for n := 1; n < 10_000; n++ {
+		names = append(names, fmt.Sprintf("runs/script-%d.py", n))
+	}
+	for _, n := range names {
+		if n, err = cleanSavePath(n); err != nil {
+			continue
+		}
+		dst, err := saveTarget(root, n, false)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if dst, err = saveTarget(root, n, true); err == nil {
+			err = writeSaved(dst, []byte(code), 0o644)
+		}
+		if err != nil {
+			return "", "Nothing was run: Chimera couldn't keep the code in the chat's folder first (" + osWords(err) + ")."
+		}
+		ts.left(n, []byte(code))
+		return n, ""
+	}
+	return "", "Nothing was run: Chimera couldn't keep the code in the chat's folder first."
 }
 
 // errWhere is where a Python error happened in the script's own code, with that line.

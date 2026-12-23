@@ -15,16 +15,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
-func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
+func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) {
 	p := strings.TrimSpace(a.Path)
 	if p == "" {
 		return "Say which file: edit_file needs its path in the chat's folder.", "Asked to change a file without saying which", true
@@ -33,7 +36,11 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 	if why := ts.notesFileRefused(p); why != "" {
 		return fmt.Sprintf("`%s` wasn't changed: %s", p, why), "Didn't change " + shownP + ": a notes file, which a model changes only when you ask for it by name", true
 	}
-	if ts.folder == "" {
+	outside := "" // a file past the chat's folder, from tool set 13 on (engine_tools_desk_where.go)
+	if ts.set >= toolSetDesk {
+		_, outside = ts.leads(p)
+	}
+	if ts.folder == "" && outside == "" {
 		return "This chat has no folder yet, so there's no file to change: write it whole with write_file first (that makes the chat its folder).",
 			"Couldn't change " + shownP + ": the chat has no folder", true
 	}
@@ -53,36 +60,24 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 		return fmt.Sprintf("Not changed: this reply has written or changed files %d times, the most one reply can. Say what's left to change.", writesMax),
 			"Not changed: the most writes one reply can make", true
 	}
-	rel, err := cleanToolPath(ts.folder, p)
-	if err == nil {
-		rel, err = cleanSavePath(rel)
+	to, tell, shown, notThere := ts.editTarget(ctx, p, outside)
+	if notThere {
+		return tell, shown, true
 	}
-	if err != nil {
-		if errors.Is(err, errOutside) {
-			err = errors.New("it's outside this chat's folder")
-		}
-		return fmt.Sprintf("`%s` can't be changed: %s. edit_file changes files only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
-			"Couldn't change " + shownP, true
-	}
+	rel, root, dst := to.name, to.root, to.dst
 	shownP = "`" + rel + "`"
-	root, err := filepath.EvalSymlinks(ts.folder)
-	if err != nil {
-		return fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP, true
-	}
-	dst, err := saveTarget(root, rel, false)
-	if err != nil {
-		return fmt.Sprintf("`%s` can't be changed: %s.", rel, err), "Couldn't change " + shownP, true
-	}
 	st, err := os.Lstat(dst)
 	if errors.Is(err, os.ErrNotExist) {
 		near := ""
-		if names := nearNames(root, rel); len(names) > 0 {
+		if ts.set >= toolSetDesk {
+			near = ts.nearHere(ctx, root, filepath.Base(dst), func(p string) string { return relIn(root, p) })
+		} else if names := nearNames(root, rel); len(names) > 0 {
 			near = " Files with names like it: " + strings.Join(names, ", ") + "."
 		}
 		return fmt.Sprintf("There's no `%s` in this chat's folder to change: write it with write_file.%s", rel, near), "Couldn't change " + shownP + ": it isn't there", true
 	}
 	if err != nil {
-		return fmt.Sprintf("`%s` can't be looked at: %v", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` can't be looked at: %s.", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
 	if !st.Mode().IsRegular() {
 		return fmt.Sprintf("`%s` can't be changed: it's a folder or a link.", rel), "Couldn't change " + shownP, true
@@ -92,14 +87,14 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 	}
 	old, err := os.ReadFile(dst)
 	if err != nil {
-		return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %v", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
 	if !utf8.Valid(old) || bytes.IndexByte(old, 0) >= 0 {
 		return fmt.Sprintf("`%s` isn't a text file, so edit_file can't change it.", rel), "Couldn't change " + shownP + ": not text", true
 	}
 	text := string(old)
 	if len(many) > 0 {
-		return ts.editMany(rel, root, dst, st.Mode().Perm(), old, many)
+		return ts.editMany(to, st.Mode().Perm(), old, many)
 	}
 	find, put := a.OldString, a.NewString
 	if strings.Contains(text, "\r\n") && !strings.Contains(find, "\r\n") { // a Windows file's own line ends
@@ -111,6 +106,9 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 		spans, loose = looseSpans(text, find), true
 	}
 	if len(spans) == 0 {
+		if near := nearLines(text, find); near != "" {
+			return fmt.Sprintf("old_string isn't in `%s`. %s", rel, near), "Couldn't change " + shownP + ": what to change isn't there", true
+		}
 		return fmt.Sprintf("old_string isn't in `%s`%s. Read that part with read_file and copy it exactly, spaces and line breaks included.", rel, firstLineHint(text, find)),
 			"Couldn't change " + shownP + ": what to change isn't there", true
 	}
@@ -140,28 +138,28 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 	b.WriteString(text[last:])
 	data := []byte(b.String())
 	if bytes.Equal(data, old) {
-		ts.left(rel, data)
+		ts.left(to.file, data)
 		return fmt.Sprintf("`%s` already reads that way, so nothing changed.", rel), "Changed " + shownP + ": unchanged", false
 	}
-	kept, err := ts.keepVersion(root, rel, old)
+	kept, err := ts.keepVersion(root, to.rel, old)
 	if err != nil {
-		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%v).", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
 	if err := writeSaved(dst, data, st.Mode().Perm()); err != nil {
-		return fmt.Sprintf("`%s` couldn't be changed: %v", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
-	ts.left(rel, data)
+	ts.left(to.file, data)
 	newText := string(data)
 	from := lineAt(newText, firstAt)
-	to := from + strings.Count(put, "\n")
-	if strings.HasSuffix(put, "\n") && to > from {
-		to--
+	until := from + strings.Count(put, "\n")
+	if strings.HasSuffix(put, "\n") && until > from {
+		until--
 	}
 	where := fmt.Sprintf("line %d", from)
 	if put == "" {
 		where = fmt.Sprintf("taken out at line %d", from)
-	} else if to > from {
-		where = fmt.Sprintf("lines %d to %d", from, to)
+	} else if until > from {
+		where = fmt.Sprintf("lines %d to %d", from, until)
 	}
 	places := countOf(len(spans), "place", "places")
 	out := fmt.Sprintf("Changed `%s` in %s: ", rel, places)
@@ -174,8 +172,125 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 	if loose {
 		out += " (old_string matched once the spaces at the ends of its lines were left out.)"
 	}
-	out += " Its old version is kept at " + kept + ", outside the chat's folder, for the person."
+	out += ts.keptWords(kept)
 	return out, fmt.Sprintf("Changed %s (%s)", shownP, places), false
+}
+
+// editTarget is the file edit_file changes: in the chat's folder, or past it (outside, its full path) once the
+// person allows it. A file that's there is changed whatever characters its name has ("Invoice #12.txt").
+// bad: it can't, and tell and shown say why.
+func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
+	shownP := "`" + p + "`"
+	if outside != "" {
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + askName(filepath.Base(outside))})
+		if err != nil {
+			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
+		}
+		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full}, "", "", false
+	}
+	rel, err := cleanToolPath(ts.folder, p)
+	if ts.set >= toolSetDesk {
+		rel, _ = ts.leads(p)
+		err = nil
+	}
+	if err == nil {
+		if r, ok := ts.sameInside(rel); ok {
+			rel = r
+		} else {
+			rel, err = cleanSavePath(rel)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, errOutside) {
+			err = errors.New("it's outside this chat's folder")
+		}
+		if ts.set >= toolSetDesk {
+			return to, fmt.Sprintf("`%s` can't be changed: %s.", p, err), "Couldn't change " + shownP, true
+		}
+		return to, fmt.Sprintf("`%s` can't be changed: %s. edit_file changes files only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
+			"Couldn't change " + shownP, true
+	}
+	shownP = "`" + rel + "`"
+	root, err := filepath.EvalSymlinks(ts.folder)
+	if err != nil {
+		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP, true
+	}
+	dst, err := saveTarget(root, rel, false)
+	if err == nil && ts.set >= toolSetDesk {
+		if why := ts.closedHere(dst); why != "" {
+			err = errors.New(why)
+		}
+	}
+	if err != nil {
+		return to, fmt.Sprintf("`%s` can't be changed: %s.", rel, err), "Couldn't change " + shownP, true
+	}
+	return writeTo{name: rel, root: root, rel: rel, dst: dst, file: rel}, "", "", false
+}
+
+// nearLines gives the lines of the file most like old_string, as they are, when it isn't there: most misses are
+// a word or a space off, and with the lines at hand the next try fits.
+func nearLines(text, find string) string {
+	from, n := closestLines(text, find)
+	if from < 0 {
+		return ""
+	}
+	part := strings.TrimRight(strings.Join(strings.Split(text, "\n")[from:from+n], "\n"), "\r\n")
+	if len(part) > 2000 {
+		return ""
+	}
+	fence, lines := tickFence(part), fmt.Sprintf("Lines %d to %d are", from+1, from+n)
+	if n == 1 {
+		lines = fmt.Sprintf("Line %d is", from+1)
+	}
+	return fmt.Sprintf("%s the most like it:\n%s\n%s\n%s\nCopy what you mean from there exactly, spaces and line breaks included.", lines, fence, part, fence)
+}
+
+// closestLines is where in text the lines most like find's are, and how many, as long as they're clearly like it
+// (-1: none are).
+func closestLines(text, find string) (from, n int) {
+	want := strings.Split(strings.Trim(find, "\r\n"), "\n")
+	have := strings.Split(text, "\n")
+	if n = len(want); n > 30 || n > len(have) || len(have) > 20_000 || strings.TrimSpace(find) == "" {
+		return -1, 0
+	}
+	words := func(l string) []string {
+		return strings.FieldsFunc(strings.ToLower(l), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	in := map[string]int{}
+	total := 0
+	for _, l := range want {
+		for _, w := range words(l) {
+			in[w]++
+			total++
+		}
+	}
+	if total == 0 {
+		return -1, 0
+	}
+	haves := make([][]string, len(have))
+	for i, l := range have {
+		haves[i] = words(l)
+	}
+	best, at := 0.0, -1
+	for i := 0; i+n <= len(have); i++ {
+		left, hit, all := maps.Clone(in), 0, 0
+		for _, ws := range haves[i : i+n] {
+			for _, w := range ws {
+				all++
+				if left[w] > 0 {
+					left[w]--
+					hit++
+				}
+			}
+		}
+		if score := 2 * float64(hit) / float64(total+all); score > best {
+			best, at = score, i
+		}
+	}
+	if best < 0.6 {
+		return -1, 0
+	}
+	return at, n
 }
 
 // exactSpans is where find is in text, as byte spans that don't overlap.
@@ -305,7 +420,7 @@ func (ts *toolSet) editsArg(a toolArgs) (list []oneEdit, bad string) {
 		raw = s
 	}
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, `edits couldn't be read (` + err.Error() + `). Give a list like [{"old_string": "…", "new_string": "…"}].`
+		return nil, `edits couldn't be read: it isn't a list of changes. Give one like [{"old_string": "…", "new_string": "…"}].`
 	}
 	if len(list) > 0 && a.OldString != "" {
 		list = append([]oneEdit{{a.OldString, a.NewString, a.ReplaceAll}}, list...)
@@ -314,7 +429,8 @@ func (ts *toolSet) editsArg(a toolArgs) (list []oneEdit, bad string) {
 }
 
 // editMany makes several changes to a file, in order, and writes it once: the ones that fit, with why any other doesn't.
-func (ts *toolSet) editMany(rel, root, dst string, mode os.FileMode, old []byte, list []oneEdit) (string, string, bool) {
+func (ts *toolSet) editMany(to writeTo, mode os.FileMode, old []byte, list []oneEdit) (string, string, bool) {
+	rel, root, dst := to.name, to.root, to.dst
 	shownP := "`" + rel + "`"
 	text, crlf := string(old), strings.Contains(string(old), "\r\n")
 	var missed []string
@@ -373,17 +489,17 @@ func (ts *toolSet) editMany(rel, root, dst string, mode os.FileMode, old []byte,
 	}
 	data := []byte(text)
 	if bytes.Equal(data, old) {
-		ts.left(rel, data)
+		ts.left(to.file, data)
 		return fmt.Sprintf("`%s` already reads that way, so nothing changed.%s", rel, not), "Changed " + shownP + ": unchanged", false
 	}
-	kept, err := ts.keepVersion(root, rel, old)
+	kept, err := ts.keepVersion(root, to.rel, old)
 	if err != nil {
-		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%v).", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
 	if err := writeSaved(dst, data, mode); err != nil {
-		return fmt.Sprintf("`%s` couldn't be changed: %v", rel, err), "Couldn't change " + shownP, true
+		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
-	ts.left(rel, data)
+	ts.left(to.file, data)
 	how := "all " + countOf(len(list), "change", "changes") + " made"
 	if len(list) == 1 {
 		how = "the change made"
@@ -391,8 +507,8 @@ func (ts *toolSet) editMany(rel, root, dst string, mode os.FileMode, old []byte,
 	if len(missed) > 0 {
 		how = fmt.Sprintf("%d of %d changes made", len(made), len(list))
 	}
-	out := fmt.Sprintf("Changed `%s`: %s, in %s, and the file is %s (%s).%s Its old version is kept at %s, outside the chat's folder, for the person.",
-		rel, how, countOf(places, "place", "places"), countOf(lineCount(data), "line", "lines"), humanBytes(int64(len(data))), not, kept)
+	out := fmt.Sprintf("Changed `%s`: %s, in %s, and the file is %s (%s).%s",
+		rel, how, countOf(places, "place", "places"), countOf(lineCount(data), "line", "lines"), humanBytes(int64(len(data))), not) + ts.keptWords(kept)
 	shown := fmt.Sprintf("Changed %s (%s)", shownP, countOf(places, "place", "places"))
 	if len(missed) > 0 {
 		shown = fmt.Sprintf("Changed %s (%d of %d changes)", shownP, len(made), len(list))

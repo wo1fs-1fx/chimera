@@ -450,10 +450,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	var sent pageNow   // the page as it stands now in what's sent (page_edit.go)
 	if toEngine {
 		predicted, _ = g.app.engines.Sees(engine)
-		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine)
+		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine, req.Offline)
 		run.Note, run.NoTools = &note, !tools
 		if tools && sess.Start != nil && sess.Start.Tools > 0 {
 			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
+			run.Short, run.ToolNames, run.Cards = sess.Start.Short, sess.Start.ToolNames, sess.Start.Cards
 		}
 		run.AddNote = gen.addNote
 		if tools {
@@ -472,7 +473,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			}
 		}
 		// A chat whose note lists the skills hears once when they've changed since.
-		if st := sess.Start; tools && st != nil && st.Tools >= toolSetSkills && len(sess.Messages) > 0 {
+		if st := sess.Start; tools && st != nil && st.Tools >= toolSetSkills && kitOf(st).has("read_skill") && len(sess.Messages) > 0 {
 			told := toldSkills(sess.Messages, st)
 			if kept.SkillsAfter != nil { // answered again or changed: it keeps the line it went with
 				user.SkillsAfter, told = kept.SkillsAfter, *kept.SkillsAfter
