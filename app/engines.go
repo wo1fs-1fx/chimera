@@ -113,6 +113,8 @@ type EngineSpec struct {
 	// as a pair's server starts (launch), for that start alone.
 	Env     []string `json:"-"`
 	pairEnd func()
+	// SSD: a big model on the InferSSD that's part of Chimera (inferssd_engine.go), never from engines.json.
+	SSD *ssdEngine `json:"-"`
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
 	Ollama *ollamaChatRun `json:"-"`
@@ -382,8 +384,13 @@ func (s EngineSpec) thinkingFields(level string, body map[string]any) {
 		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 		return
 	}
-	body["chat_template_kwargs"] = map[string]any{"enable_thinking": true}
-	if level != "on" { // "on" is no effort a server weighs: thinking, as its model does it
+	kwargs := map[string]any{"enable_thinking": true}
+	body["chat_template_kwargs"] = kwargs
+	switch {
+	case level == "on": // no effort a server weighs: thinking, as its model does it
+	case s.SSD != nil: // InferSSD weighs one of its own over the model's: said here, the model's template has it as it is
+		kwargs["reasoning_effort"] = level
+	default:
 		body["reasoning_effort"] = level
 	}
 }
@@ -2224,6 +2231,11 @@ func portBusy(port int) bool {
 }
 
 func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, status func(string), lent bool) error {
+	if spec.SSD != nil { // the program that's part of Chimera: in its place, with nothing left of its last run
+		if err := spec.SSD.before(ctx, &spec, status); err != nil {
+			return err
+		}
+	}
 	say := func(s string) {
 		if status != nil {
 			status(s)
@@ -2611,6 +2623,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if last == "" {
 			last = endLine(logPath, started) // read before the lock: the server's own log can be long
 		}
+		if spec.SSD != nil {
+			last = spec.SSD.why(logPath, started, last)
+		}
 		m.mu.Lock()
 		if e.cmd == cmd {
 			starting := e.status == "starting"
@@ -2641,6 +2656,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			log.Printf("engines: %s: %s; its vision projector is left out until engines.json or the files change", spec.ID, cacheAbortWhy)
 		}
 		m.changed()
+		if spec.SSD != nil {
+			spec.SSD.over() // nothing of it stays behind
+		}
 	}()
 	log.Printf("engines: started %s (pid %d): %s", spec.ID, cmd.Process.Pid, strings.Join(argv, " "))
 	if proj != "" { // passed in its environment, which the line above doesn't show
@@ -2682,6 +2700,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		}
 		if line == "" {
 			line = endLine(logPath, started)
+		}
+		if spec.SSD != nil {
+			line = spec.SSD.failed(logPath, started, line)
 		}
 		return true, fmt.Errorf("%s didn't start: %s", spec.Name, exitWords(line, proj))
 	}
@@ -2736,6 +2757,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			e.sees, e.seesWhy = sees, why
 			m.mu.Unlock()
 			log.Printf("engines: %s is ready after %.0f s", spec.ID, time.Since(started).Seconds())
+			if spec.SSD != nil {
+				spec.SSD.ready()
+			}
 			if m.app.perf != nil { // the network weighs a lent engine that isn't running by it
 				m.app.perf.RecordLoad(enginePrefix+spec.ID, time.Since(started).Seconds())
 			}
@@ -2754,6 +2778,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			return false, fmt.Errorf("%s wasn't ready after %s", spec.Name, spec.startTimeout())
 		}
 		line := fmt.Sprintf("Starting %s%s… (%d s)", spec.Name, from, int(time.Since(started).Seconds()))
+		if spec.SSD != nil { // its first start measures the computer
+			if doing := spec.SSD.doing(logPath); doing != "" {
+				line = fmt.Sprintf("%s (%d s)", doing, int(time.Since(started).Seconds()))
+			}
+		}
 		if w := m.WaitingFor(model); w != "" && !lent {
 			line += " " + w
 		}
@@ -4230,6 +4259,9 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 	}
 	var part enginePart
 	b, _ := json.Marshal(body)
+	if spec.SSD != nil {
+		spec.Port = spec.SSD.port(spec.Port)
+	}
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	start := time.Now()
@@ -4270,7 +4302,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)))}
 		}
 		hint := ""
-		if tools && res.StatusCode >= 400 && res.StatusCode < 500 {
+		if tools && res.StatusCode >= 400 && res.StatusCode < 500 && spec.SSD == nil {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
 		}
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)), hint)}

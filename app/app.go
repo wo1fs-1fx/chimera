@@ -139,6 +139,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.perf = NewPerfStore(dataDir)
 	a.jobPace = NewJobPaceStore(dataDir)
 	a.tools = NewToolScanner(a)
+	a.ssd = NewInferSSD(a, dataDir)
 	a.cable = NewCableManager(a, dataDir)
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
@@ -194,6 +195,7 @@ func (a *App) Start() {
 	go a.tools.loop()
 	if a.holdsFolder {
 		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
+		a.ssdStart()            // and what one that was killed left of a big model's run (inferssd_engine.go)
 	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end

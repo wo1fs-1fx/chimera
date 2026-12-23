@@ -8,6 +8,8 @@
 #   SIGN=<identity> signs the Mac app with a certificate from the keychain instead of ad hoc
 #   OLLAMA=no       leaves Chimera's own Ollama out of the Mac app (packaging/ollama.sh makes it: a
 #                   191 MB download the first time)
+#   INFERSSD=no     leaves out InferSSD, which runs models bigger than the memory (packaging/inferssd.sh
+#                   makes it: a 28 MB download the first time)
 #   UPDATE_KEY=<file> makes an update of the builds too, signed with this key: update/, and the same as one
 #                   file, Chimera-update.zip. chimera --add-update <either> puts it on a computer, and its
 #                   network gets it from there. (chimera --update-key make <file> makes the key, once.)
@@ -69,6 +71,16 @@ if wants mac; then
   else
     NO_OLLAMA="since packaging/ollama.sh couldn't make it (above)"
   fi
+  # InferSSD, for the models bigger than a computer's memory (inferssd_runtime.go unpacks it), in the same way.
+  if [ "${INFERSSD:-}" = no ]; then
+    NO_INFERSSD="as asked (INFERSSD=no)"
+  elif PACK=$(packaging/inferssd.sh); then
+    cp "$PACK" "$APPDIR/Resources/"
+    mkdir "$APPDIR/Resources/inferssd-licenses"
+    /usr/bin/tar -xJf - -C "$APPDIR/Resources/inferssd-licenses" --strip-components 1 licenses < "$PACK"
+  else
+    NO_INFERSSD="since packaging/inferssd.sh couldn't make it (above)"
+  fi
   chmod +x "$APPDIR/MacOS/"*
   # Sign the programs, then the whole bundle (ad hoc unless SIGN names a certificate). Without this,
   # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
@@ -114,4 +126,8 @@ ls -la "$OUT"
 if [ -n "${NO_OLLAMA:-}" ]; then
   echo
   echo "The Mac app is without Ollama of its own, $NO_OLLAMA. It works, with an Ollama installed on the Mac."
+fi
+if [ -n "${NO_INFERSSD:-}" ]; then
+  echo
+  echo "The Mac app is without InferSSD, $NO_INFERSSD. It works, but not with models bigger than the memory."
 fi

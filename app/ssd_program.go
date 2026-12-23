@@ -17,6 +17,7 @@ type ssdFacts struct {
 	Experts      int64    // bytes read from the drive as they're needed
 	Tables       int64    // bytes of tables on the drive, read a little at a time
 	PerToken     int64    // bytes of experts one token uses
+	ChatToken    int64    // bytes of memory a token of a chat takes (0: its file doesn't say)
 	Draft        bool     // a draft head is inside, which writes ahead
 	Thinking     []string // the levels its template knows, "off" first where it can stop (none: it doesn't say)
 	DefaultLevel string
@@ -29,6 +30,7 @@ type ssdModel struct {
 	Vision          string // its projector's file ("": it doesn't see)
 	Port            int
 	Context         int // the window it starts with
+	MaxContext      int // the longest its chats may grow to here (0: that one)
 	MaxTokens       int // the longest answer
 	Thinking        []string
 	DefaultThinking string
