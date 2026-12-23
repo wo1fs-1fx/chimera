@@ -678,15 +678,19 @@ class PageWindow:
         uri = decision.get_request().get_uri() or ""
         if whole and not self.may_show(uri):
             decision.ignore()  # this window never leaves Chimera
-            link, at = self.clicked
-            if link and not self.may_show(link) and time.monotonic() - at < 30:
-                self.app.outside(link)
-            self.clicked = ("", 0)
+            self.follow_outside()
             return True
         if whole and not decision.is_mime_type_supported():
             decision.download()
             return True
         return False  # an attachment is downloaded, everything else shown
+
+    def follow_outside(self):
+        """The window doesn't go where its page wanted to: a link that was clicked opens in the browser."""
+        link, at = self.clicked
+        self.clicked = ("", 0)
+        if link and not self.may_show(link) and time.monotonic() - at < 30:
+            self.app.outside(link)
 
     def create(self, view, action):
         """The page opens a window. (One for somewhere else was sent to the browser by decide.)"""
@@ -726,8 +730,12 @@ class PageWindow:
 
     def load_failed(self, view, event, uri, error):
         self.failed = True
-        if error.code not in (102, 302):  # (stopped by the rules above or a download, or another load in its place)
+        if error.code in (102, 302):
+            pass  # stopped by the rules above or for a download, or another load came in its place
+        elif self.may_show(uri):
             self.not_loaded(error.message)
+        else:
+            self.follow_outside()  # nothing answers there: the page is still here
         return True  # and none of WebKit's own error pages
 
     def loaded(self):

@@ -333,6 +333,17 @@ def other_links_go_to_the_browser(s):
             v.go(uri, clicked=click)
             yield lambda: v.ended == v.loads
             assert v.loaded == own and len(out) == 3 and not s.main.cover.seen(), uri
+        # The same when nothing answers there: the page stays, and isn't loaded again.
+        s.gi.no_host.append("gone.example")
+        loads = v.loads
+        v.go("http://gone.example/")
+        yield lambda: v.ended == v.loads
+        v.go("http://gone.example/x", clicked=True)
+        yield lambda: len(out) == 4
+        assert out.pop() == "http://gone.example/x"
+        time.sleep(0.05)
+        yield lambda: True
+        assert v.loads == loads + 2 and v.loaded == own and s.main.drawn and not s.main.cover.seen()
         # A page in the page may show the web's.
         v.go("https://example.com/frame", main=False)
         yield lambda: getattr(v, "frames", None) == ["https://example.com/frame"]
@@ -1039,6 +1050,26 @@ def the_script_in_the_page_does_its_part(s):
     for name, value in (("__ORIGIN__", "http://127.0.0.1:7470"), ("__MARK__", "secret:"), ("__VERSION__", "1.3.0")):
         words = words.replace(name, json.dumps(value))
     subprocess.run([node, os.path.join(HERE, "page_script_test.js")], input=words, text=True, check=True, timeout=20)
+
+
+@test
+def the_tryout_for_a_real_desktop_goes_through(s):
+    """on_ubuntu.py from its first line to its last, both sets of packages one after the other: that what it does
+    to the window and says of it is right, before someone runs it at their computer."""
+    program, python = os.path.join(s.folder, "chimera-window.py"), os.path.join(s.folder, "python3")
+    with open(PROGRAM) as f, open(program, "w") as out:
+        out.write(f.read().replace("def sandbox_works():\n", "def sandbox_works():\n    return True\n"))  # 6.0 shows no page without one
+    with open(python, "w") as f:
+        f.write("#!/bin/sh\nshift\nexec '%s' \"$@\"\n" % sys.executable)  # without -I, which keeps the stand-ins out
+    os.chmod(python, 0o755)
+    e = dict(os.environ, CHIMERA_TRY_PYTHON=python, PYTHONPATH=os.path.join(HERE, "standin"), PYTHONDONTWRITEBYTECODE="1", STANDIN_PAGE="tryout_page", STANDIN_SPEED="0.05", CHIMERA_TRY_PACE="0.1",
+             XDG_DATA_HOME=s.folder, TMPDIR=s.folder, WAYLAND_DISPLAY="wayland-0")
+    p = subprocess.run([sys.executable, os.path.join(HERE, "on_ubuntu.py"), "--window", program], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=e, timeout=85)
+    rows = [line for line in p.stdout.split("\n") if line[:4] in ("ok  ", "NO  ", "?   ")]
+    wrong = [r for r in rows if r.startswith("NO") and "videos and sounds" not in r]
+    assert not wrong and len(rows) > 55 and "GTK 3:" in p.stdout and "GTK 4:" in p.stdout, "\n".join(wrong) + "\n---\n" + p.stdout + p.stderr
+    assert "MP4 doesn't, MP3 plays, WAV plays (sudo apt install gstreamer1.0-libav)" in p.stdout and p.returncode == 1, "what doesn't work is said"
+    assert "What only a person can see" in p.stdout and not os.path.exists(s.downloads)
 
 
 # ---------- running them ----------
