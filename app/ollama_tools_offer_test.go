@@ -1,0 +1,270 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Messages that need this computer, and messages that don't, in three rounds: the first was at hand while the rules
+// were written, the other two were written before the rules had been tried on them, and what those got wrong was then
+// put right (ollama_tools_offer.go says how that went).
+var (
+	needsTools = []string{
+		"what's the biggest file in my downloads?",
+		"Can you look in ~/Documents/taxes and tell me which receipts are missing?",
+		"rename all the photos in this folder by the date they were taken",
+		"convert these HEIC photos to jpg",
+		"find my lease and tell me when it ends",
+		"summarize budget.xlsx for me",
+		"read notes.txt and make a to-do list out of it",
+		"what's on my desktop right now",
+		"tidy up my desktop",
+		"open spotify",
+		"what did I just copy?",
+		"take a screenshot and tell me what's wrong with it",
+		"how much disk space do I have left?",
+		"run the tests in my project and tell me what fails",
+		"git status please",
+		"unzip archive.zip into my documents folder",
+		"make me a word document with this week's meal plan",
+		"save this as a PDF",
+		"where did I put my resume",
+		"search my notes for the wifi password",
+		"add up the numbers in expenses.csv",
+		"delete all the old screenshots on my desktop",
+		"remind me to call the dentist at 3pm",
+		"download the video from https://example.com/v/123",
+		"which folder has the most files in it",
+		"resize logo.png to 512 pixels wide",
+		"merge these two PDFs into one",
+		"move the invoices from my downloads to Documents/2026",
+		"run this python script and tell me what it prints",
+		"what's slowing down my mac",
+	}
+	needsNoTools = []string{
+		"hi",
+		"what's the capital of Australia?",
+		"write a poem about my desktop computer",
+		"how do I rename multiple files at once on a mac?",
+		"make a platformer game where a fox collects gems",
+		"convert 5 miles to kilometres",
+		"explain what git rebase does",
+		"build me a landing page for a bakery with a hero picture",
+		"write a python script that renames files by date",
+		"is it safe to delete system32?",
+		"translate this to French: where is the library?",
+		"what are some good movies like Arrival?",
+		"make a folder structure for a React project",
+		"what's the best way to back up my photos?",
+		"sort these names alphabetically: Zoe, Adam, Mia",
+		"give me a recipe for lentil soup",
+		"write an email to my landlord about the broken window",
+		"can you shorten this paragraph?",
+		"what does chmod 755 mean",
+		"my desktop PC has 16 GB of RAM, is that enough for Blender?",
+		"make the title bigger and the background dark",
+		"plan a 3 day trip to Lisbon",
+		"fix the bug in this function: function add(a,b){return a-b}",
+		"how much memory does a 7B model need?",
+		"write a story where a boy finds an old file in his desk",
+		"which laptop should I buy for university?",
+		"create a kanban board app with drag and drop",
+		"turn this into a haiku",
+		"who won the world cup in 2018",
+		"what's the weather in Omaha tomorrow",
+	}
+	needsToolsToo = []string{
+		"can u check my downloads folder for duplicates",
+		"list everything in /Users/alex/projects/shop",
+		"what does invoice-0142.pdf say the total is?",
+		"compress all my videos from the trip so they're under 100 mb",
+		"I can't find my passport scan, where is it?",
+		"copy my shopping list to the clipboard",
+		"open the calculator",
+		"are there any photos of the dog in my pictures folder?",
+		"count how many words are in thesis.docx",
+		"turn my notes folder into one long document",
+		"what files do I have on this computer from last week?",
+		"make a spreadsheet file, an xlsx, of these numbers: 3, 5, 9",
+		"compare contract_v1.docx and contract_v2.docx",
+		"npm install fails, can you run it and look?",
+		"look at my screen and tell me what this error means",
+		"sort my downloads by type into folders",
+		"how full is my hard drive?",
+		"trim the first ten seconds off this video",
+		"go through my documents and find anything about insurance",
+		"set a timer for 20 minutes",
+		"extract the text from scan003.pdf",
+		"clean up the files I don't need any more",
+		"what was the last file I downloaded?",
+		"fix the typos in readme.md",
+		"zip up the project folder and put it on my desktop",
+	}
+	needsNoToolsToo = []string{
+		"thanks, that's great!",
+		"what should I put in my documents for a visa application?",
+		"make it look more like the picture I sent",
+		"design a file upload page with a progress bar",
+		"how can I convert a pdf to word for free",
+		"make a memory card game with 12 pictures",
+		"what is a zip file?",
+		"I want to organize my life better, any tips?",
+		"write a regex that matches file names ending in .pdf",
+		"create a dashboard that shows disk usage as a donut chart",
+		"tell me about the history of photography",
+		"move the button to the left and make it green",
+		"my computer science homework is about binary trees, explain them",
+		"can you open with a joke and then introduce our product?",
+		"what's a good name for a photo editing app?",
+		"combine these two sentences into one",
+		"run through the pros and cons of buying a house",
+		"add a settings screen to the game",
+		"delete the second paragraph",
+		"what are the documents needed to open a bank account in Germany?",
+		"split the bill of 84 dollars between 5 people",
+		"why is my mac so slow lately?",
+		"write a cover letter for a job at a museum",
+		"make the player drop a file when he dies",
+		"show me how a linked list works with a picture",
+		"what's in a caesar salad?",
+		"find three books like Dune",
+		"compress this text to 50 words",
+		"which files does a minimal docker project need?",
+		"give me a list of folders a law firm would use",
+		"explain the difference between png and jpg",
+		"write a powershell script to list large files",
+		"a joke about computers please",
+		"what does the error 'file not found' mean in python",
+		"make a page that plays music when I click a photo",
+	}
+)
+
+var (
+	needsToolsThree = []string{
+		"is there anything in my downloads I can throw away?",
+		"open ~/Desktop/plan.md and add a line about the budget",
+		"make all the pictures in this folder smaller",
+		"find the tax return I saved last year in my documents",
+		"which photos on my mac are the biggest?",
+		"please rename these files so they start with the date",
+		"what's in report-final.docx?",
+		"paste what's on my clipboard and clean it up",
+		"put this in an excel file for me",
+		"can you see my screen?",
+		"check the log file at /Users/alex/Library/Logs/app.log",
+		"back up my photos to the external drive",
+		"convert the recording to mp3",
+		"pull the numbers out of sales.xlsx and tell me the best month",
+		"launch blender",
+		"look through my notes for what Mia said about the roof",
+		"run npm test in the shop folder",
+		"how much battery do I have left",
+		"join these three clips into one video",
+		"write my shopping list into list.txt",
+	}
+	needsNoToolsThree = []string{
+		"good morning",
+		"write a haiku about a folder full of memories",
+		"what's the biggest file you can send by email?",
+		"build a to-do list app that saves to local storage",
+		"my mac won't turn on, what should I do?",
+		"make the text on the screen readable",
+		"summarize the plot of Hamlet",
+		"how do pictures get compressed?",
+		"make three folders of ideas: work, home, and fun",
+		"write a bash script that backs up my photos",
+		"design a poster for a photo exhibition",
+		"open question: is free will real?",
+		"what kind of files does Blender export?",
+		"move on to the next topic",
+		"turn the song into a sad one",
+		"give me the numbers from 1 to 20 in Spanish",
+		"make a web page with a download button for a pdf",
+		"can you check my grammar in this sentence?",
+		"explain how to set a timer in javascript",
+		"find the area of a circle with radius 4",
+	}
+)
+
+// The page offers tools under a message whose words need them, and stays quiet under one whose don't.
+func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
+	all := func(string) bool { return true }
+	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree}} {
+		for i, l := range lists {
+			for _, s := range l {
+				for _, said := range []string{s, strings.ToUpper(s), strings.ReplaceAll(s, "'", "’")} {
+					if asksForTools(said, all) != want {
+						t.Errorf("round %d: %q: offered %v", i+1, said, !want)
+					}
+				}
+			}
+		}
+	}
+	// Only what a chat's tools can do is offered: these need ones that aren't there.
+	files := func(n string) bool { return n == "read_file" || n == "write_file" || n == "run_script" }
+	for s, want := range map[string]bool{
+		"what's the biggest file in my downloads?":          true,
+		"run this python script and tell me what it prints": true,
+		"open spotify":                           false,
+		"remind me to call the dentist at 3pm":   false,
+		"git status please":                      false,
+		"convert these HEIC photos to jpg":       false,
+		"what's on my screen?":                   false,
+		"download it from https://example.com/a": false,
+	} {
+		if asksForTools(s, files) != want {
+			t.Errorf("with files only, %q: offered %v", s, !want)
+		}
+	}
+	// Pasted text isn't read for what it mentions, nor is code.
+	pasted := "Summarize this in one line:\n" + strings.Repeat("The council met on Tuesday to talk about the road. ", 14) + "Smith said the papers are in my downloads folder. " + strings.Repeat("The council met on Tuesday to talk about the road. ", 20)
+	for _, s := range []string{pasted, "Why does this fail?\n```sh\ncd ~/Downloads && git status\n```", "", "   "} {
+		if asksForTools(s, all) {
+			t.Errorf("offered for %.60q", s)
+		}
+	}
+	// It's quick on long and odd text.
+	began := time.Now()
+	for _, s := range []string{strings.Repeat("a", 1<<20), strings.Repeat("rename my ", 1<<16), strings.Repeat("```", 1<<18), strings.Repeat("find my file. ", 1<<15)} {
+		asksForTools(s, all)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}
+
+// The page asks as someone types: what a model here with those tools could do, and nothing when none here can have them.
+func TestTheRouteThatOffersTools(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	mux := http.NewServeMux()
+	a.ollamaToolRoutes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ask := func(text string) string {
+		t.Helper()
+		code, b := notesCall(t, srv, "POST", "/api/tools/suggest", map[string]any{"text": text})
+		if code != 200 {
+			t.Fatalf("%d %s", code, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if got := ask("what's the biggest file in my downloads?"); got != `{"offer":true}` {
+		t.Errorf("their downloads: %s", got)
+	}
+	if got := ask("write a poem"); got != `{"offer":false}` {
+		t.Errorf("a poem: %s", got)
+	}
+	if code, _ := notesCall(t, srv, "POST", "/api/tools/suggest", "not that"); code != 400 {
+		t.Errorf("nonsense: %d", code)
+	}
+	a.ollama.mu.Lock()
+	a.ollama.state.Models = nil
+	a.ollama.mu.Unlock()
+	if got := ask("what's the biggest file in my downloads?"); got != `{"offer":false}` {
+		t.Errorf("with no model that can: %s", got)
+	}
+}

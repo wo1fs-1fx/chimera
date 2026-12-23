@@ -226,6 +226,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.cableRoutes(mux)
 	a.memoryRoutes(mux)
 	a.skillRoutes(mux)
+	a.ollamaToolRoutes(mux) // tools offered to a model in Ollama (ollama_tools_offer.go)
 	a.styleRoutes(mux)
 	a.docRoutes(mux)
 	a.shelfRoutes(mux)
