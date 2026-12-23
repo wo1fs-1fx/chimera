@@ -32,7 +32,8 @@ type shellSays struct {
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
 	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
 	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
-	// "quitting" (Why), or "stuck" (Text says why it can't start).
+	// "asking" (Count chats wait for the person's answer, Text is the first question), "quitting" (Why), or
+	// "stuck" (Text says why it can't start).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
@@ -45,6 +46,7 @@ type shellSays struct {
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
 	ID      int      `json:"id,omitempty"`
+	Count   int      `json:"count,omitempty"`
 }
 
 type shellLine struct {

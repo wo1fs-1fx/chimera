@@ -184,6 +184,8 @@ type Session struct {
 	// it compacted first (sinceCompacted, compact.go). 0: off. The user's ask, Dec 22 2026; until then
 	// "auto_compact" had it done before every reply.
 	CompactEvery int `json:"compact_every,omitempty"`
+	// Allowed is what the person said its model may do past its folder without being asked again (permit.go).
+	Allowed []Grant `json:"allowed,omitempty"`
 }
 
 type SessionSummary struct {

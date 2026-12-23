@@ -232,6 +232,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.assetToolRoutes(mux)
 	a.edit3dRoutes(mux)
 	a.vmcRoutes(mux) // a chat's visual memory (vmc_chat.go)
+	a.permitRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

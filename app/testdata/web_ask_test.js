@@ -1,0 +1,43 @@
+// The box a model's question shows in (web/ask.js): run by TestThePageShowsAQuestion.
+"use strict";
+const fs = require("fs"), vm = require("vm");
+let n = 0, bad = 0;
+const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " + what + (more ? "\n  " + more : "")); } };
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ctx = vm.createContext({ esc, S: { asks: [{ session: "s1", gen: "g", title: "t" }] }, $: () => null, $$: () => [], document: { documentElement: { classList: { contains: () => false } } } });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.askHTML = askHTML; this.askedIn = askedIn; this.fillAsk = fillAsk;", ctx);
+
+const ask = { id: "a1", title: "Let <b>it</b> look?", code: "ls \"x\" <y>", lines: ["one <i>", "two"], why: "I \"need\" <it>", yes: "Allow once", chat: "reading Downloads", always: "reading Downloads",
+  ticks: [{ id: "net\"", label: "Let it use the <internet>", on: true }] };
+const html = ctx.askHTML(ask, false);
+check("nothing in it is markup of its own", !/<b>|<i>|<it>|<y>|<internet>/.test(html), html);
+check("no attribute ends early", html.includes('data-ask-tick="net&quot;"'), html);
+check("its four buttons, the no last", (html.match(/data-ask="(\w+)"/g) || []).join() === 'data-ask="once",data-ask="chat",data-ask="always",data-ask="no"', html);
+check("a phone isn't offered always", !ctx.askHTML(ask, true).includes('data-ask="always"'));
+const once = ctx.askHTML({ id: "a2", title: "Send it?", yes: "Send it" }, false);
+check("one asked each time has two", (once.match(/data-ask=/g) || []).length === 2 && once.includes(">Send it</button>"), once);
+check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
+
+// The box: up while the question is open, its buttons asleep at first, gone when it's over.
+const box = { _id: "", hidden: true, innerHTML: "" }, buttons = [{ dataset: { ask: "once" } }, { dataset: { ask: "no" } }];
+ctx.$ = () => box; ctx.$$ = () => buttons;
+let wake = null;
+ctx.setTimeout = (f) => { wake = f; };
+ctx.fillAsk({}, { status: "pending", _ask: ask });
+check("it comes up", !box.hidden && box.innerHTML.includes("Allow once"));
+check("its buttons wait a moment", buttons.every((b) => b.disabled));
+wake();
+check("and then can be pressed", buttons.every((b) => !b.disabled));
+const was = box.innerHTML;
+box.innerHTML = was + "<!-- as it is -->";
+ctx.fillAsk({}, { status: "pending", _ask: ask });
+check("drawn again, it's left alone", box.innerHTML.endsWith("as it is -->"));
+ctx.fillAsk({}, { status: "pending", _ask: null });
+check("answered, it goes", box.hidden && box.innerHTML === "");
+ctx.fillAsk({}, { status: "pending", _ask: ask });
+ctx.fillAsk({}, { status: "cancelled", _ask: ask });
+check("and with the reply's end", box.hidden);
+
+console.log(`${n - bad}/${n} checks passed`);
+process.exit(bad ? 1 : 0);

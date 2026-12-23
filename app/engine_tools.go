@@ -464,6 +464,8 @@ type toolSet struct {
 	// asked is what the person's own messages in this chat say, for the notes files a model
 	// writes only when the person asks for one by name (notesFileAsked, web_guard.go).
 	asked string
+	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
+	permits *permits
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture

@@ -3188,6 +3188,9 @@ type engineRun struct {
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
+	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
+	// they don't).
+	Permits *permits
 	// For another computer's step (node.go): Lent words what it says without this
 	// computer's folders, MaxTokens caps the reply, thinking included (the asker's
 	// longest reply; 0: as the engine allows), and Sampling goes with each request
@@ -3698,7 +3701,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked}
+			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}

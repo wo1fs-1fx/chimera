@@ -97,6 +97,7 @@ type UIState struct {
 	Network  NetworkView   `json:"network"`
 	Hosting  HostingView   `json:"hosting"`
 	Settings SettingsView  `json:"settings"`
+	Asks     []askRow      `json:"asks,omitempty"` // chats whose model waits for the person's answer (permit.go)
 	DataDir  string        `json:"data_dir"`
 	Profile  DeviceProfile `json:"profile"`
 	Catalog  CatalogView   `json:"catalog"`
@@ -172,6 +173,7 @@ func (a *App) buildState() UIState {
 			WebSearch: a.webView(), HeadLending: a.headLending(cfg),
 		},
 		DataDir:    a.dataDir,
+		Asks:       a.gens.asking(),
 		Profile:    a.profile(),
 		Help:       []HelpItem{},
 		MadeHeads:  a.tools.MadeHeads(),

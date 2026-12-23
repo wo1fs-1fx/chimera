@@ -74,6 +74,9 @@ type genEvent struct {
 	Doing  map[string]string `json:"doing,omitempty"`
 	Makers []makerNow        `json:"makers,omitempty"`
 	Asking *askNow           `json:"asking,omitempty"`
+	// A question for the person ("ask"; none: it's answered, or over) from a tool that reaches past the
+	// chat's folder (permit.go).
+	Ask *Ask `json:"ask,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -122,6 +125,11 @@ type generation struct {
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
 	kept       bool         // finished, and in its chat (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
+	// questions went unanswered.
+	ask     *openAsk
+	askTurn chan struct{}
+	nobody  bool
 }
 
 type GenManager struct {
@@ -451,8 +459,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 			run.Wrote = modelWrote(sess.Messages)
-			run.ReadWeb = readTheWeb(sess.Messages)                  // check_page keeps pages off the internet (web_guard.go)
-			run.Asked = personsWords(sess.Messages, user)            // the notes files they name (web_guard.go)
+			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
+			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
+			run.Permits = &permits{app: g.app, gen: gen, chat: sess.ID}
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
@@ -1281,6 +1290,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	}
 	if len(gen.helpers.makers) > 0 {
 		replay = append(replay, genEvent{Type: "makers", GenID: gen.id, Makers: gen.helpers.makers})
+	}
+	if gen.ask != nil && gen.final == nil {
+		replay = append(replay, genEvent{Type: "ask", GenID: gen.id, Ask: &gen.ask.ask})
 	}
 	if gen.content.Len() > 0 || gen.thinking.Len() > 0 {
 		d := genEvent{Type: "delta", GenID: gen.id, Content: gen.content.String(), Thinking: gen.thinking.String()}

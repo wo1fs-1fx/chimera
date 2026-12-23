@@ -14,6 +14,7 @@ struct Said: Decodable {
     var why: String?
     var text: String?
     var id: Int?
+    var count: Int?
 
     static let prefix = "CHIMERA "
 

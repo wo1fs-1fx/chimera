@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private var waiting: NSAlert?       // "an older Chimera is still at work"
     private var asking = false          // "Quit Chimera?" is on the screen, or about to be
+    private var asked = 0               // chats that wait for the person's answer
     private var quitting = false        // the person said yes, or it's an update
     private var over = false            // nothing is left to stop: the app may go
     private var replyToSystem = false   // the Mac is logging out or shutting down and waits for an answer
@@ -101,6 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             main.present()
         case "pick":
             pickFolder(said)
+        case "asking":  // a chat's model waits for the person's answer: the Dock says so while Chimera isn't in front
+            let waiting = said.count ?? 0
+            if waiting > asked && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+            asked = waiting
+            NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
         case "stuck":
             program.leaveStopped()
             let alert = NSAlert()

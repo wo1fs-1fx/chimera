@@ -172,6 +172,7 @@ function render() {
   renderSetupGate();
   refreshPickers();
   libraryStatsChanged();
+  asksChanged(); // a chat waits for your answer (ask.js)
   paintDownloads();
   if (drv.view) renderDrives();
   if (typeof renderCableJob === "function" && typeof cab !== "undefined" && cab.view) renderCableJob(); // a copy over a cable (cable.js)
@@ -3133,7 +3134,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3685,6 +3686,7 @@ function fillAssistant(el, m) {
   fillPageCheck(el, m);
   fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
+  fillAsk(el, m); // a question its model's tools have for you (ask.js)
   const live = m.status === "pending";
   // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
   // press together while the chat is compacted, or move apart while its window grows.
@@ -4339,6 +4341,7 @@ function liveMessage(el) {
           break;
         case "jobs": m._jobs = ev.reason || ""; m._doing = ev.doing || {}; break; // the jobs an engine handed to your other computers, and what each does now
         case "makers": m.makers = ev.makers || []; break; // your other computers at a game's pictures and models
+        case "ask": m._ask = ev.ask || null; break; // a tool asks you before it goes past the chat's folder (permit.go)
         case "asking": { // whom ask_computer has answering, till its round says what came back
           const asks = m._asks || (m._asks = []), last = asks[asks.length - 1];
           if (ev.asking) asks.splice(last && !last.over ? asks.length - 1 : asks.length, 1, { device: ev.asking.on, model: ev.asking.model || "", task: ev.asking.task || "", doing: ev.asking.doing || "" });
@@ -4661,7 +4664,7 @@ function chatRow(s) {
   return `<div class="chat-row${on ? " on" : ""}${picked ? " picked" : ""}" data-chat="${esc(s.id)}" draggable="${chat.selecting ? "false" : "true"}">
     ${chat.selecting ? `<input type="checkbox" class="pick" data-pick="${esc(s.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(s.title)}">` : ""}
     <button type="button" class="chat-open" data-session="${esc(s.id)}" title="${esc(s.title)}"><span class="chat-name">${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
-    ${s.pending ? `<span class="led ice pulse" title="A reply is being written"></span>` : ""}
+    ${askedIn(s.id) ? `<span class="led amber pulse" title="It's waiting for your answer"></span>` : s.pending ? `<span class="led ice pulse" title="A reply is being written"></span>` : ""}
     ${chat.selecting ? "" : `<button type="button" class="more" data-chat-menu="${esc(s.id)}" aria-label="More for ${esc(s.title)}">${DOTS}</button>`}
   </div>`;
 }

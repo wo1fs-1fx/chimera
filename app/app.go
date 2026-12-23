@@ -61,6 +61,7 @@ type App struct {
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 	load          loadMeter      // how hard this computer is working (load.go)
+	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -130,6 +131,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.assetTools = NewAssetTools(a)
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
+	a.grants = NewGrantStore(dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
