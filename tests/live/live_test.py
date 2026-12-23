@@ -650,7 +650,7 @@ def part_code(c, a, b, phone):
     """A reply's code changed in the other window while this one is at the same block, or reads another."""
     for w in (a, b):
         w.chat("tides00001")
-    edit = "%s.at(-1).querySelectorAll('[data-code-act=edit]')[%d].click()"
+    edit = "%s[1].querySelectorAll('[data-code-act=edit]')[%d].click()"
     b.eval("(() => { const p = $('#messages .code pre'), g = document.createRange(); g.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(g); window.__code = p; })()")
     a.eval(edit % (MSGS, 1))
     a.soon("!!$('.ce-input')")
