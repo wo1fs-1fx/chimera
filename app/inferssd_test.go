@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image/color"
@@ -1592,6 +1593,18 @@ func TestForgettingAModel(t *testing.T) {
 	p.Forget(same)
 	if fileExists(kept("prompts", "Big")) || fileExists(kept("prefix-cache", "Big")) || !fileExists(kept("prompts", "other")) || !fileExists(p.runHome("other")) {
 		t.Error("what went isn't what belonged to it")
+	}
+	moved := "" // from one drive to another: its chats were in the same place all along
+	for _, drive := range []string{"b", "c"} {
+		moved = filepath.Join(dir, drive, "Moved.gguf")
+		p.Spec(ssdModel{ID: "moved", Name: "Moved", First: moved})
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Dir(kept("prompts", "Moved")), 0o755), os.WriteFile(kept("prompts", "Moved"), []byte("x"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	p.Forget(moved)
+	if fileExists(kept("prompts", "Moved")) || len(p.ids) != 1 {
+		t.Errorf("one that was moved keeps its chats: %v", p.ids)
 	}
 	for _, first := range []string{"", "/", "..", "/x/...gguf", "-00001-of-00002.gguf"} { // nothing that isn't a model's name reaches a folder above
 		p.Forget(first)
