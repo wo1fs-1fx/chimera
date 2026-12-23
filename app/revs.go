@@ -41,6 +41,7 @@ type revs struct {
 
 	watching int           // the windows that listen (watchFolders)
 	unwatch  chan struct{} // closed when the last one stops
+	pace     watchPace     // the usual one when it's empty
 
 	heard func(kind, chat string) // a test looks on at the moment of the change
 }
@@ -144,12 +145,14 @@ func (r *revs) unsubscribe(ch chan struct{}) {
 
 // ---------- the folders others put things into ----------
 
-// How often the folders are looked at while a window listens, and how often every file in them is
-// looked at too: a file written over where it is doesn't change its folder's time.
-var (
-	watchEvery = 5 * time.Second
-	watchWhole = 12 // looks
-)
+// watchPace is how often the folders are looked at while a window listens, and which of those looks
+// goes over every file in them too: one written over where it is doesn't change its folder's time.
+type watchPace struct {
+	every time.Duration
+	whole int
+}
+
+var usualWatch = watchPace{every: 5 * time.Second, whole: 12}
 
 // watchFolders looks at the folders someone may put things into from outside Chimera (chats, style
 // rounds and skills copied in) while a window listens, and counts what changed there. The windows
@@ -162,8 +165,11 @@ func (a *App) watchFolders() (done func()) {
 	first := r.watching == 1
 	if first {
 		r.unwatch = make(chan struct{})
+		if r.pace == (watchPace{}) {
+			r.pace = usualWatch
+		}
 	}
-	stop := r.unwatch
+	stop, pace := r.unwatch, r.pace
 	r.mu.Unlock()
 	if first {
 		a.sessions.look(true)
@@ -172,7 +178,7 @@ func (a *App) watchFolders() (done func()) {
 			d.look(true)
 		}
 		go func() {
-			tick := time.NewTicker(watchEvery)
+			tick := time.NewTicker(pace.every)
 			defer tick.Stop()
 			for n := 1; ; n++ {
 				select {
@@ -181,7 +187,7 @@ func (a *App) watchFolders() (done func()) {
 					a.sessions.unwatch(stop, r)
 					return
 				}
-				whole := n%watchWhole == 0
+				whole := n%pace.whole == 0
 				a.sessions.look(whole)
 				for _, d := range dirs {
 					if d.look(whole) {

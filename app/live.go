@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -82,20 +83,32 @@ type liveFeed struct {
 	poked   chan struct{}
 	moved   time.Time // when something last changed, or someone last asked Chimera for something
 
+	pace    livePace     // the usual one when it's empty
 	watched atomic.Int32 // the windows that listen, a phone's too: somebody may be looking
+	built   atomic.Int64 // how many states were made (the tests count them)
 }
 
-// How long changes are gathered before they're sent, and how often the state is looked at for what
-// changes without a word (engines.json edited by hand, a drive pulled out): often while things are
-// going on, seldom once nothing has changed for a while.
+// livePace is how often the state is looked at for what changes without a word (engines.json edited by
+// hand, a drive pulled out): every tick while things are going on, and only every calm once nothing
+// has changed for as long as settled.
+type livePace struct{ tick, calm, settled time.Duration }
+
+var usualPace = livePace{tick: 1500 * time.Millisecond, calm: 5 * time.Second, settled: 15 * time.Second}
+
 const (
-	liveGather  = 60 * time.Millisecond
-	revGather   = 100 * time.Millisecond
-	liveTick    = 1500 * time.Millisecond
-	liveCalm    = 5 * time.Second
-	liveSettled = 15 * time.Second
-	livePing    = 15 * time.Second
+	liveGather = 60 * time.Millisecond // how long changes are gathered before they're sent
+	revGather  = 100 * time.Millisecond
+	livePing   = 15 * time.Second
 )
+
+// freeShown is a disk's free room (GB) as the page shows it: whole from 10 up, and finer near what an
+// install needs. To the byte it changes all the time, and the whole state used to go out with it.
+func freeShown(free, need float64) float64 {
+	if free = round1(free); free >= 10 && free > need+5 {
+		return math.Round(free)
+	}
+	return free
+}
 
 // watchedNow says whether a window that can be seen, or a phone, listens now. A window at rest
 // (hidden) doesn't count: App.windows counts those too.
@@ -137,8 +150,11 @@ func (f *liveFeed) listen(a *App) (ch chan struct{}, done func()) {
 	f.subs[ch] = struct{}{}
 	f.watched.Add(1)
 	if len(f.subs) == 1 {
+		if f.pace == (livePace{}) {
+			f.pace = usualPace
+		}
 		f.stop, f.poked, f.moved = make(chan struct{}), make(chan struct{}, 1), time.Now()
-		go f.run(a, a.subscribe(), f.poked, f.stop)
+		go f.run(a, f.pace, a.subscribe(), f.poked, f.stop)
 	}
 	return ch, func() {
 		f.mu.Lock()
@@ -155,9 +171,9 @@ func (f *liveFeed) listen(a *App) (ch chan struct{}, done func()) {
 	}
 }
 
-func (f *liveFeed) run(a *App, told, poked, stop chan struct{}) {
+func (f *liveFeed) run(a *App, pace livePace, told, poked, stop chan struct{}) {
 	defer a.unsubscribe(told)
-	tick := time.NewTimer(liveTick)
+	tick := time.NewTimer(pace.tick)
 	defer tick.Stop()
 	for {
 		select {
@@ -174,13 +190,18 @@ func (f *liveFeed) run(a *App, told, poked, stop chan struct{}) {
 			default:
 			}
 		}
+		select {
+		case <-stop: // the last window has gone meanwhile
+			return
+		default:
+		}
 		if _, _, err := f.build(a, false); err != nil {
 			log.Printf("interface: the state can't be read: %v", err)
 		}
 		f.mu.Lock()
-		every := liveTick
-		if time.Since(f.moved) > liveSettled {
-			every = liveCalm
+		every := pace.tick
+		if time.Since(f.moved) > pace.settled {
+			every = pace.calm
 		}
 		f.mu.Unlock()
 		tick.Reset(every)
@@ -192,6 +213,7 @@ func (f *liveFeed) run(a *App, told, poked, stop chan struct{}) {
 func (f *liveFeed) build(a *App, whole bool) (all []byte, seq int64, err error) {
 	f.building.Lock()
 	defer f.building.Unlock()
+	f.built.Add(1)
 	st := a.buildState()
 	if whole {
 		if all, err = json.Marshal(st); err != nil {

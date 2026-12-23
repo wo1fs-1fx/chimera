@@ -347,9 +347,8 @@ func TestChatsPutIntoTheFolderFromOutsideAreFound(t *testing.T) {
 
 // The watch runs while a window listens, however many there are, and ends with the last of them.
 func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
-	every, whole := watchEvery, watchWhole
-	watchEvery, watchWhole = 20*time.Millisecond, 3
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.revs.pace = watchPace{every: 20 * time.Millisecond, whole: 3}
 	since := counted(a)
 	one, two := a.watchFolders(), a.watchFolders()
 	write := func(path, text string) {
@@ -395,7 +394,6 @@ func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
 	if k, _ := since(); len(k) > 0 {
 		t.Errorf("counted with no window open: %q", k)
 	}
-	watchEvery, watchWhole = every, whole
 }
 
 // The library's counts can stay the same when an entry is changed: its Rev goes up all the same, and
