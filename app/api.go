@@ -556,6 +556,7 @@ func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
 	} else {
 		writeSSE(w, "", map[string]any{"type": "done"})
 		log.Printf("Pulled %s", req.Model)
+		go a.tools.reprobeNotReady() // a Head may have waited for a model like it (room-3d wants one that reads pictures)
 	}
 	if fl != nil {
 		fl.Flush()
