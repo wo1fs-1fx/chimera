@@ -854,7 +854,7 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {
 		what = tellPath(what)
 	} else if need.Words != "" {
-		what = need.Words
+		what = firstOf(ts.asking, need.Words)
 	}
 	ask.Fresh = ts.webRead()
 	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)

@@ -116,7 +116,7 @@ final class Program {
         Log.note("started Chimera's program (pid \(p.processIdentifier))\(again ? ", again" : "")")
     }
 
-    /// Tells the program something: quit, replace, leave, shown, hidden, picked.
+    /// Tells the program something: quit, replace, leave, shown, hidden, picked, did.
     func tell(_ words: String) {
         guard let input, isRunning else { return }
         // A program that has just gone breaks the pipe: that's an error here, not the end of this app

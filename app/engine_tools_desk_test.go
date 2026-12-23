@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -184,7 +185,7 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 			}
 			continue
 		}
-		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || strings.Contains(s.Start.Note, "computer opens files") {
+		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || n == "computer" && strings.Contains(s.Start.Note, "computer opens files") {
 			t.Errorf("%s can't work here, and the chat has it (or its note says so)", n)
 		}
 	}
@@ -284,6 +285,7 @@ type deskBench struct {
 	asks   []Ask
 	answer string // "once", "chat", "always" or "no"
 	ticks  map[string]bool
+	hold   sync.Mutex // held while a test does something under an open question (whenAsked)
 }
 
 func newDeskBench(t *testing.T) *deskBench {
@@ -321,6 +323,8 @@ func newDeskBench(t *testing.T) *deskBench {
 				if ev.Type != "ask" || ev.Ask == nil {
 					continue
 				}
+				b.hold.Lock()
+				b.hold.Unlock()
 				b.asks = append(b.asks, *ev.Ask)
 				ans := AskAnswer{Yes: b.answer != "no", Ticks: b.ticks}
 				if b.answer == "chat" || b.answer == "always" {

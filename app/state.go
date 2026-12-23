@@ -104,6 +104,8 @@ type UIState struct {
 	Catalog  CatalogView   `json:"catalog"`
 	Help     []HelpItem    `json:"help"`
 	Helper   HelperView    `json:"helper"` // Hydra 1.0, the helper model (helper_share.go)
+	// Reminders are the computer tool's to come, and any the system couldn't show (reminders.go).
+	Reminders []reminderView `json:"reminders,omitempty"`
 	// MadeHeads are the Heads installed here that the Head maker made (it can open them again).
 	MadeHeads []string `json:"made_heads"`
 	// Engines are this computer's own models outside Ollama (engines.go): only its own chats use them.
@@ -176,6 +178,7 @@ func (a *App) buildState() UIState {
 		DataDir:    a.dataDir,
 		Asks:       a.gens.asking(),
 		Commands:   a.commands.views(),
+		Reminders:  a.reminderList().views(time.Now()),
 		Profile:    a.profile(),
 		Help:       []HelpItem{},
 		MadeHeads:  a.tools.MadeHeads(),

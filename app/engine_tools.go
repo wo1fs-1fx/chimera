@@ -472,9 +472,11 @@ type toolSet struct {
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
-	// What the person last said, for a question with ticks (allow), and how many files download_file saved in this reply.
-	answered  AskAnswer
-	downloads int
+	// What the person last said, for a question with ticks (allow), what they're asked about now where a yes could
+	// cover more (allowOne), and how many files download_file saved, messages were shown and reminders set in this reply.
+	answered                      AskAnswer
+	asking                        string
+	downloads, messages, reminded int
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
