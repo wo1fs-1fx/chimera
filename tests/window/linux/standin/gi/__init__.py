@@ -265,6 +265,12 @@ class Loop:
             self.plays, self.until = the_end(), None
 
 
+def waited(seconds):
+    """A step of a test: some time goes by."""
+    end = time.monotonic() + seconds
+    return lambda: time.monotonic() > end
+
+
 def the_end():
     """A test is through: the window should be ending by itself."""
     yield lambda: False
@@ -386,7 +392,7 @@ class Bus:
 
 displays = [True]  # empty it for a computer with nobody at it
 screens = [(1920, 1080)]
-state = {"fullscreen": set()}
+state = {"fullscreen": set(), "active": set()}
 
 
 class DisplayDoes:
@@ -658,6 +664,10 @@ class WindowDoes(WidgetDoes):
     def do_is_fullscreen(self):
         return self in state["fullscreen"]
 
+    def do_is_active(self):
+        """Whether it's the window the person is in: a test says so."""
+        return self in state["active"]
+
     def do_get_window(self):
         return GdkWindow(self) if self._values["visible"] else None
 
@@ -841,6 +851,7 @@ class WebViewDoes(WidgetDoes):
         self.finds = space(web()).FindController()
         self.gone, self.loads, self.ended, self.ran, self.answers = False, 0, 0, [], {"": None}
         self.loaded = None  # the address of the page that shows
+        self.found = ""  # the window's own scripts, as that page found them
 
     def do_load_uri(self, uri):
         self.go(uri)
@@ -905,6 +916,7 @@ class WebViewDoes(WidgetDoes):
             self.frames = getattr(self, "frames", []) + [uri]
             return
         self.loaded = uri
+        self.found = "\n".join(s.words for s in self._values["user-content-manager"].scripts)
         self.emit("load-changed", E.COMMITTED)
         if load != self.loads:
             return self.stopped(uri, 302)

@@ -47,6 +47,8 @@ BY_HAND = """What only a person can see:
  8. Close the window. Chimera goes on (systemctl --user status chimera); the icon brings it back as it was.
  9. Let the computer sleep and wake it: the window still draws.
 10. Settings, Quit Chimera: the window closes with it.
+11. The next time Chimera is updated, leave its window open: the new version shows by itself, in the same chat (its
+    number is beside the logo). With words in the message box it waits, and the title bar offers Reload.
 """
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Chimera</title>

@@ -71,7 +71,7 @@ class Chimera:
                 self.send_response(200)
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                here = {"queue": [{"type": "hello", "port": 1, "pid": me.pid, "version": me.version}], "over": False}
+                here = {"queue": [{"type": "hello", "port": 1, "pid": me.pid, "version": me.version, "built": me.built}], "over": False}
                 me.lines.append(here)
                 try:
                     while not here["over"]:
@@ -85,7 +85,7 @@ class Chimera:
                     pass
                 self.close_connection = True
 
-        self.pid, self.version = 4711, "1.3.0"
+        self.pid, self.version, self.built = 4711, "1.3.0", "Dec 22, 9:38 PM"
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Answers)
         self.server.daemon_threads = True
         self.port = self.server.server_port
@@ -570,7 +570,7 @@ def downloads_go_to_the_downloads_folder(s):
         s.view.go(s.chimera.page + "files/report")
         yield lambda: os.path.exists(os.path.join(s.downloads, "report.pdf"))
         yield lambda: s.main.note_box.seen()
-        assert s.main.note_words.words == "Saved report.pdf" and s.main.note_show.seen()
+        assert s.main.note_words.words == "Saved report.pdf" and s.main.note_button.seen() and s.main.note_button._values["label"] == "Show in Files"
         assert s.view.loaded == s.chimera.page, "the page stays"
         s.gi.downloads(s.view, "report.pdf", b"again")
         s.gi.downloads(s.view, "report.pdf", b"and again, while that one is on its way")
@@ -580,7 +580,7 @@ def downloads_go_to_the_downloads_folder(s):
             assert f.read() == "again"
         s.gi.downloads(s.view, "report.pdf", b"4")
         yield lambda: s.main.note_words.words == "Saved report 4.pdf"
-        s.main.note_show.emit("clicked")
+        s.main.note_button.emit("clicked")
         assert not s.main.note_box.seen()
         yield lambda: s.gi.bus_calls
         assert s.gi.bus_calls[0][3] == "ShowItems" and s.gi.bus_calls[0][4].value == (["file://" + os.path.join(s.downloads, "report 4.pdf").replace(" ", "%20")], "")
@@ -592,7 +592,7 @@ def downloads_go_to_the_downloads_folder(s):
         s.gi.Download_.fails = (401, "No space left on device")
         s.gi.downloads(s.view, "big.zip")
         yield lambda: s.main.note_box.seen()
-        assert s.main.note_words.words == "big.zip couldn't be saved: No space left on device" and not s.main.note_show.seen()
+        assert s.main.note_words.words == "big.zip couldn't be saved: No space left on device" and not s.main.note_button.seen()
         yield lambda: not s.main.note_box.seen()
         s.gi.Download_.fails = (400, "User cancelled the download")
         s.gi.downloads(s.view, "big.zip")
@@ -615,8 +615,8 @@ def the_folder_opens_when_it_cannot_be_shown(s):
         yield s.there
         s.gi.no_app.append("FileManager1")
         s.gi.downloads(s.view, "a.txt")
-        yield lambda: s.main.note_show.seen()
-        s.main.note_show.emit("clicked")
+        yield lambda: s.main.note_button.seen()
+        s.main.note_button.emit("clicked")
         yield lambda: ran
         assert ran == [["xdg-open", s.downloads]]
         s.main.win.close()
@@ -976,8 +976,8 @@ def an_update_or_a_restart_leaves_the_window_open(s):
         old.stop()
         s.chimera = new
         s.running(pid=4712)
-        yield lambda: new.lines and s.view.loaded == new.page
-        assert not s.main.win.gone and s.app.port == new.port
+        yield lambda: new.lines and s.view.loaded == new.page and s.main.drawn
+        assert not s.main.win.gone and s.app.port == new.port and not s.main.cover.seen()
         words = s.main.scripts.scripts[0].words
         assert len(s.main.scripts.scripts) == 1 and '"1.4.0"' in words and '"http://127.0.0.1:%d"' % new.port in words and mark in words
         assert s.app.is_ours(new.page) and not s.app.is_ours(old.page)
@@ -985,6 +985,63 @@ def an_update_or_a_restart_leaves_the_window_open(s):
         s.running(pid=4712, ended="asked")
         new.stop()
         yield lambda: s.app.over
+    s.open(steps())
+    assert s.code == 0
+
+
+@test
+def after_an_update_the_new_page_comes(s):
+    """On the same port, as an update leaves it: the page there is still the older Chimera's."""
+    def comes(version, built):
+        s.chimera.version, s.chimera.built = version, built
+        s.chimera.lines[-1]["over"] = True
+
+    def steps():
+        yield s.there
+        m, v, c = s.main, s.view, s.chimera
+        script = lambda: m.scripts.scripts[0].words
+        # Chimera was only started again: the page finds it by itself.
+        comes("1.3.0", "Dec 22, 9:38 PM")
+        yield lambda: len(c.lines) == 2 and s.app.build
+        yield s.gi.waited(0.05)
+        assert v.loads == 1 and "const back = {};" in script()
+        # A newer one, and nothing here that somebody would miss: its page comes, with the chat that was open.
+        v.answers["scrollTop"] = '{"chat": "aabb", "top": 120}'
+        comes("1.3.0", "Dec 23, 8:00 AM")
+        yield lambda: v.ended == 2
+        assert 'const back = {"chat": "aabb", "top": 120};' in v.found
+        yield lambda: "const back = {};" in script()  # only that one starts there
+        # Someone is writing. It waits, says so, and the button asks before anything is lost.
+        v.answers["scrollTop"] = ""
+        comes("1.4.0", "Dec 24, 8:00 AM")
+        yield lambda: m.note_box.seen()
+        assert m.note_words.words == "Chimera was updated. Reload to see it." and m.note_button._values["label"] == "Reload" and v.loads == 2
+        v.answers["chimeraUnsaved"] = "the message you're writing"
+        m.note_button.emit("clicked")
+        yield lambda: s.gi.dialogs
+        assert s.gi.dialogs[0].says() == ("Reload the page?", "You'd lose the message you're writing.")
+        s.gi.dialogs[0].press("Cancel")
+        # Sent. It comes once its person is elsewhere, not under their eyes.
+        v.answers["scrollTop"], v.answers["chimeraUnsaved"] = "{}", ""
+        s.gi.state["active"].add(m.win)
+        looked = len(v.ran)
+        yield s.gi.waited(1.5)
+        assert v.loads == 2 and len(v.ran) == looked
+        s.gi.state["active"].clear()
+        yield lambda: v.ended == 3
+        assert '"1.4.0"' in v.found and "const back = {};" in v.found and s.app.version == "1.4.0"
+        yield s.gi.waited(1)
+        assert v.loads == 3 and not m.cover.seen()
+        # Reloaded by hand meanwhile: it's the new one.
+        v.answers["scrollTop"] = ""
+        comes("1.5.0", "Dec 25, 8:00 AM")
+        yield lambda: m.note_box.seen()
+        s.gi.press(m.win, "<Control>r")
+        yield lambda: v.ended == 4
+        v.answers["scrollTop"] = "{}"
+        yield s.gi.waited(1.5)
+        assert v.loads == 4
+        m.win.close()
     s.open(steps())
     assert s.code == 0
 
