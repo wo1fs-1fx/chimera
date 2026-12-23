@@ -532,6 +532,7 @@ func (ts *toolSet) deskPaste(ctx context.Context, d desk) (string, string, bool)
 		return err.Error(), "Didn't read the clipboard" + whyShown(err), true
 	}
 	ts.did("read the clipboard", how, false)
+	ts.sawPast() // it is the person's own: a page written now is held back
 	switch {
 	case len(c.files) > 0:
 		var names []string
@@ -623,6 +624,7 @@ func (ts *toolSet) deskScreenshot(ctx context.Context, d desk, app string) (stri
 		return err.Error(), "Didn't get to see the screen" + whyShown(err), true
 	}
 	ts.did("saw a screenshot of "+shows, how, false)
+	ts.sawPast() // it is the person's own: a page written now is held back
 	rel, err := ts.keepPicture(png, "screenshot")
 	if err != nil {
 		return "The screenshot couldn't be kept in this chat's folder: " + err.Error() + ".", "Couldn't keep the screenshot", true

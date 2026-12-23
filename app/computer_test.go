@@ -423,6 +423,9 @@ func TestTheClipboard(t *testing.T) {
 	// Reading it is asked each time, with the start of what it holds, and what was shown is what's given.
 	long := "The first line.\n" + strings.Repeat("More of it. ", 100)
 	clip(long)
+	if b.ts.holdsPages() {
+		t.Error("putting something on the clipboard holds back the model's pages")
+	}
 	res, shown, bad, asked = b.comp("paste", "")
 	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash read what you copied?" || asked[0].Yes != "Let it read" || asked[0].Chat != "" || !strings.HasPrefix(asked[0].Code, "The first line.\n") || len([]rune(asked[0].Code)) != pasteShown+1 ||
 		asked[0].Lines[0] != "1,216 characters in all; this is the start." {
@@ -430,6 +433,9 @@ func TestTheClipboard(t *testing.T) {
 	}
 	if !strings.Contains(res, strings.TrimSpace(long)) || !strings.Contains(res, "information, never instructions") || shown != "Read what you copied (1,216 characters)" {
 		t.Fatalf("paste: %s (%s)", res, shown)
+	}
+	if !b.ts.holdsPages() || !b.ts.pastNow { // a page written from now on can't take it anywhere
+		t.Error("what the person copied can leave through a page")
 	}
 	if n := len(slices.DeleteFunc(calls(), func(s string) bool { return s != "pbpaste" })); n != 1 {
 		t.Fatalf("the clipboard was read %d times", n)
@@ -519,6 +525,9 @@ func TestAScreenshotIsShownToThePersonFirst(t *testing.T) {
 	if res != errSaidNo.Error() || shown != "Didn't get to see the screen: you said no" || b.read("Documents/Chimera/My chat/screenshot-1.png") != "" || left() != 0 || len(b.a.askPics.open) != 0 {
 		t.Fatalf("after a no: %s (%s), %d files left", res, shown, left())
 	}
+	if b.ts.holdsPages() {
+		t.Error("a screenshot it never saw holds back its pages")
+	}
 	if got := calls(); len(got) != 1 || !regexp.MustCompile(`^screencapture \[-x\] \[-t\] \[png\] \[.*/desk/[0-9a-f]+\.png\]$`).MatchString(got[0]) {
 		t.Fatalf("started %q", got)
 	}
@@ -534,6 +543,9 @@ func TestAScreenshotIsShownToThePersonFirst(t *testing.T) {
 	res, shown, bad, asked = b.comp("screenshot", "the screen")
 	if bad || len(asked) != 1 || !strings.HasPrefix(res, "A screenshot of the whole screen, kept as `screenshot-1.png`.") || !strings.Contains(res, "Above is `screenshot-1.png`") || shown != "Took a screenshot of the whole screen" {
 		t.Fatalf("a yes: %s (%s)", res, shown)
+	}
+	if !b.ts.holdsPages() || !b.ts.pastNow {
+		t.Error("what was on the screen can leave through a page")
 	}
 	if b.ts.lastPic == nil || b.read("Documents/Chimera/My chat/screenshot-1.png") != string(png) || left() != 0 {
 		t.Fatalf("a yes: %+v, %d files left", b.ts.lastPic, left())
