@@ -228,3 +228,52 @@ func TestUndoSaysWhichChangeItIs(t *testing.T) {
 		}
 	}
 }
+
+// A reply that sorted files and is written again, or goes as a message before it is changed, leaves its Undo with the
+// reply in its place, for as long as there's something to put back.
+func TestAReplyWrittenAgainKeepsItsUndo(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"a.jpg": "a", "b.jpg": "b"})
+	ask := chatReq{Message: "Go on", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true}
+	o.next(callsTool("organize_files", `{"changes":[{"do":"move","path":"*.jpg","to":"Holiday/"}]}`), callsTool("write_file", `{"path":"done.txt","content":"sorted"}`), toolsSay("Done."))
+	sess, r := send(ask)
+	id := r.Rounds[0].Calls[0].Undo
+	if id == "" {
+		t.Fatalf("nothing was sorted: %s", mustJSON(r))
+	}
+	want := []fileChange{{"Moved 2", id}, {r.Rounds[1].Calls[0].Shown, ""}}
+	o.next(toolsSay("They're sorted already."))
+	_, r = send(chatReq{SessionID: sess.ID, Regenerate: true, Model: "tiny:4b", Here: true})
+	if !slices.Equal(r.Undos, want) || r.Content != "They're sorted already." {
+		t.Fatalf("written again: %s", mustJSON(r))
+	}
+	// A message before it changed: the same, and a window that follows the new reply hears of it as it starts.
+	first := 0
+	o.next(callsTool("organize_files", `{"changes":[{"do":"undo"}]}`), toolsSay("I put them back."))
+	gen, err := a.gens.Start(chatReq{SessionID: sess.ID, EditAt: &first, Message: "And on", Model: "tiny:4b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, _ := gen.Subscribe(); replay[0].Type != "started" || !slices.Equal(replay[0].Undos, want) {
+		t.Errorf("as it starts: %s", mustJSON(replay[0]))
+	}
+	// Its model is told which change that is: a file was written after it.
+	var q *openAsk
+	waitFor(t, "the question", func() bool { gen.mu.Lock(); defer gen.mu.Unlock(); q = gen.ask; return q != nil })
+	if q.ask.Title != "Undo an earlier change to your files?" || !strings.Contains(q.ask.Lines[1], "done.txt") {
+		t.Errorf("asked %+v", q.ask)
+	}
+	if err := gen.answer(q.ask.ID, AskAnswer{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if !fileExists(filepath.Join(folder, "a.jpg")) || fileExists(filepath.Join(folder, "Holiday")) {
+		t.Fatal("they weren't put back")
+	}
+	// Once there's nothing left to put back, it goes with its reply.
+	o.next(toolsSay("As they were."))
+	if _, r = send(chatReq{SessionID: sess.ID, Regenerate: true, Model: "tiny:4b", Here: true}); len(r.Undos) > 0 {
+		t.Errorf("undone already: %s", mustJSON(r.Undos))
+	}
+}

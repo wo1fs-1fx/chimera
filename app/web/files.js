@@ -5,7 +5,8 @@
 const undoState = { open: new Set(), undone: new Set(), words: {} }; // by the ids the calls keep (c.undo)
 let undoTimer = 0;
 
-const undosIn = (m) => (m.status === "pending" ? [] : (m.rounds || []).flatMap((r) => r.calls || []).filter((c) => c.undo));
+// What a reply written in place of another (m.undos) took over from it comes first: that's there at once.
+const undosIn = (m) => [...(m.undos || []), ...(m.status === "pending" ? [] : (m.rounds || []).flatMap((r) => r.calls || []))].filter((c) => c.undo);
 
 function undosHTML(calls) {
   return calls.map((c) => {
@@ -20,9 +21,10 @@ function undosHTML(calls) {
 function fillUndos(el, m) {
   const box = $(".undos", el);
   if (!box) return;
-  const calls = undosIn(m);
-  if (box._m !== m && m.status !== "pending" && (m.rounds || []).some((r) => (r.calls || []).some((c) => c.name === "organize_files"))) {
+  const calls = undosIn(m), ended = m.status !== "pending";
+  if ((box._m !== m || box._ended !== ended) && (calls.length || ended && (m.rounds || []).some((r) => (r.calls || []).some((c) => c.name === "organize_files")))) {
     box._m = m; // a reply seen for the first time, or one that has just ended: it may have undone what an earlier one did
+    box._ended = ended;
     clearTimeout(undoTimer);
     undoTimer = setTimeout(loadUndos, 60);
   }

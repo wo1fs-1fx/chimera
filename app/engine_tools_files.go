@@ -1956,6 +1956,7 @@ func changeOf(c ToolCall) (fileChange, bool) {
 // changesIn are the changes a chat's replies made to files, in order.
 func changesIn(msgs []SessionMessage) (out []fileChange) {
 	for _, m := range msgs {
+		out = append(out, m.Undos...)
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
 				if n, ok := changeOf(c); ok {
@@ -1965,6 +1966,23 @@ func changesIn(msgs []SessionMessage) (out []fileChange) {
 		}
 	}
 	return out
+}
+
+// leftToUndo are the changes of replies that go from their chat (one is written again, or a message before them is
+// changed), from the first on that can still be put back. The reply in their place keeps them: the Undo stays in the
+// chat, and what was done after it is known.
+func (a *App) leftToUndo(gone []SessionMessage) []fileChange {
+	all := changesIn(gone)
+	if !slices.ContainsFunc(all, func(c fileChange) bool { return c.Undo != "" }) {
+		return nil
+	}
+	open, _ := a.undos().state()
+	still := func(c fileChange) bool { return slices.Contains(open, c.Undo) }
+	first := slices.IndexFunc(all, still)
+	if first < 0 {
+		return nil
+	}
+	return slices.DeleteFunc(all[first:], func(c fileChange) bool { return c.Undo != "" && !still(c) })
 }
 
 // changedSince is the newest change the chat made to files after one that organize_files undoes ("" for none).

@@ -575,7 +575,7 @@ function liveDiff(was, m) {
 }
 function liveFacts(m) {
   const w = runWords(m);
-  return JSON.stringify([m.note || "", metaText(m), w.title, w.facts, m.page_check || null, m.vmc_round || 0, liveSome(m.makers), m.edits || "", m.edits_failed || "", (m.rounds || []).length, (m.thinking || "").length]);
+  return JSON.stringify([m.note || "", metaText(m), w.title, w.facts, m.page_check || null, m.vmc_round || 0, liveSome(m.makers), liveSome(m.undos), m.edits || "", m.edits_failed || "", (m.rounds || []).length, (m.thinking || "").length]);
 }
 // Two versions of a reply that differ in their code blocks alone.
 function liveCodeOnly(a, b) {

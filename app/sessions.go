@@ -72,6 +72,10 @@ type SessionMessage struct {
 	Rounds   []ToolRound `json:"rounds,omitempty"`
 	RoomLine string      `json:"room_line,omitempty"`
 
+	// On a reply written in place of others (Write again, a message changed): what they had changed in files, which
+	// can still be put back (leftToUndo, engine_tools_files.go). Its Undo shows under this one.
+	Undos []fileChange `json:"undos,omitempty"`
+
 	// On your message, when your notes changed since the model was last told them
 	// (chat_notes.go): the line it went with, sent the same on later turns, and the
 	// notes as the model knew them after it.
