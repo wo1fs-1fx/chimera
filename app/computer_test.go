@@ -226,7 +226,7 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 	macApps(t, "Safari.app")
 	in := func(name string) string { return "Documents/Chimera/My chat/" + name }
 	runs := map[string]string{
-		"go.command": "echo hi\n", "setup.pkg": "xar!", "app.dmg": "koly", "page.webloc": "<plist/>", "x.terminal": "<plist/>", "tool.jar": "PK\x03\x04", "job.py": "print(1)\n", "x.scpt": "FasdUAS 1",
+		"go.command": "echo hi\n", "setup.pkg": "xar!", "app.dmg": "koly", "page.webloc": "<plist/>", "x.terminal": "<plist/>", "x.term": "<plist/>", "far.vncloc": "<plist/>", "tool.jar": "PK\x03\x04", "job.py": "print(1)\n", "x.scpt": "FasdUAS 1",
 		"notes.txt": "#!/bin/sh\nrm -rf x\n", "picture.png": "\xcf\xfa\xed\xfe\x07\x00\x00\x01", "plain": "\x7fELF\x02", "win.exe": "MZ", "a.shortcut": "AEA1", "alias": "book\x00\x00\x00\x00mark\x00\x00",
 	}
 	for n, words := range runs {

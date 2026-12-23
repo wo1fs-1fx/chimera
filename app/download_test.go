@@ -433,6 +433,9 @@ func TestWhatAFileIs(t *testing.T) {
 		"table.csv":         {"a,b\n1,2\n", "a table (CSV)", false},
 		"movie.scr":         {"text", "a file that can run", true},
 		"go.webloc":         {"<?xml version", "a link that opens by itself", true},
+		"screen.vncloc":     {"<?xml version", "a link to another computer", true},
+		"old.term":          {"<?xml version", "a file that can run", true}, // Terminal's, as .terminal is: it can hold a command
+		"disk.asif":         {"shdw", "a disk image", true},
 		"wifi.mobileconfig": {"<?xml version", "settings for a Mac or an iPhone", true},
 		"model.gguf":        {"GGUF\x03\x00\x00\x00\x00\x01", "a model", false},
 		"data.bin":          {"\x00\x01\x02", "a file that can run", true},
