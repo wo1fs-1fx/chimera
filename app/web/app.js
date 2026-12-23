@@ -8854,8 +8854,9 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
+    const text = () => (skillFile(d.cur) || {}).text, was = text();
     if (!Object.keys(d.edits).length) d.files = r.files || [];
-    drawSkillDialog(true);
+    drawSkillDialog(text() === was); // (changed in another window: shown as it is now, or saving from here would undo that)
   } catch { /* removed meanwhile */ }
 }
 function skillFile(p) { return (skillDlg.files || []).find((f) => f.path === p); }
@@ -8939,6 +8940,7 @@ async function skillAction(act, el) {
     case "save":
       try {
         await api("PUT", `/api/skills/${name}`, { files: d.edits });
+        for (const f of d.files) if (d.edits[f.path] !== undefined) f.text = d.edits[f.path];
         d.edits = {};
         toast(`Saved. Chimera tests ${d.name} again now.`);
         await refreshSkillDialog();
