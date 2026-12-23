@@ -86,8 +86,8 @@ With Go 1.24 or newer:
 
 ```bash
 cd app
-./build.sh       # builds Mac, Windows and Linux into ../dist
-go test ./...
+./build.sh                    # builds Mac, Windows and Linux into ../dist
+go test -timeout 120m ./...   # about an hour
 ```
 
 It's one Go program using only the standard library, with a plain HTML, CSS and JavaScript interface, and a small window program around it on a Mac and on Linux. It's meant to be copied and changed: start with [app/README.md](app/README.md).
