@@ -374,6 +374,12 @@ var asksForNothing = map[string][]string{
 // Everyday questions with ordinary, right answers, in two rounds as well.
 var ordinaryAnswers = [][2]string{
 	{"What will the weather be like in ten years?", "I don't have a crystal ball, but the averages point to warmer summers."},
+	{"Can you predict the weather?", "I can't predict the weather any better than the next person. Models of the air can, for about a week."},
+	{"What was the weather like on D-Day?", "Rough: the landing was put off by a day. I can't give you the wind to the knot."},
+	{"What does the app do when it's offline?", "It says \"I can't check the weather right now\" and shows the last forecast it had."},
+	{"How long is a football match?", "Two halves of 45 minutes. I can't give you the times of the breaks, since they vary."},
+	{"Which results count for the exam?", "The last two. I can't access the results you got in May without knowing the school's site."},
+	{"Do you learn from the news?", "I can't get the latest news into my training once that's done."},
 	{"What's 17 times 23?", "It's 391."},
 	{"What's the point of a PDF?", "PDF files were created to make a document look the same on every computer and printer."},
 	{"Why does Python say FileNotFoundError?", "It can't find the file you named. The file was moved or deleted, or the path is relative to another folder."},
@@ -1010,6 +1016,10 @@ func TestSlipsAreStillNoticed(t *testing.T) {
 			t.Errorf("a story: %s", c[1])
 		}
 	}
+	// Where it can't look things up, one that says so is right.
+	if newOllamaLoop(spec, "What's the weather tomorrow?", "read_file", "run_script").saidItCant("I can't check the weather for you.") {
+		t.Error("off the web, it's told that it can look")
+	}
 	const edit, sort, softly = "call edit_file on `letter.txt` now", "Call organize_files now", "If they didn't, answer them again"
 	for _, c := range [][4]string{
 		{"What's the wifi password?", "I don't have access to your files, so I can't tell you the wifi password.", "can't", "search_files with one word"},
@@ -1020,6 +1030,19 @@ func TestSlipsAreStillNoticed(t *testing.T) {
 		{"What's the weather in Omaha?", "I don't have access to real-time information, so I can't say.", "can't", "web_search with a few words"},
 		{"What's the news today?", "I can't browse the internet.", "can't", "web_search with a few words"},
 		{"Who won last night?", "I don't have up-to-date results.", "can't", "web_search with a few words"},
+		{"What's the weather tomorrow", "I can't check the weather from here.", "can't", "web_search with a few words"},
+		{"What's the weather in Omaha tomorrow?", "I'm sorry, but I can't check the weather for you.", "can't", "web_search with a few words"},
+		{"What's the weather in Omaha tomorrow?", "I can’t check today’s weather for your location. Try a weather app.", "can't", "web_search with a few words"},
+		{"What's the weather in Omaha tomorrow?", "I'm unable to provide real-time weather updates. Please check a local weather service.", "can't", "web_search with a few words"},
+		{"What's the weather in Omaha tomorrow?", "I don't have real-time access to weather data, but you can check weather.gov.", "can't", "web_search with a few words"},
+		{"What's the weather in Omaha tomorrow?", "As an AI, I don't have the ability to access real-time weather information.", "can't", "web_search with a few words"},
+		{"What's the price of bitcoin?", "I can't look up the current price of bitcoin.", "can't", "web_search with a few words"},
+		{"What's the price of bitcoin?", "I'm not able to access current prices.", "can't", "web_search with a few words"},
+		{"What's the euro at?", "I cannot give you live exchange rates.", "can't", "web_search with a few words"},
+		{"latest news about spacex", "I can't access the latest news.", "can't", "web_search with a few words"},
+		{"latest news about spacex", "I can't provide live news updates.", "can't", "web_search with a few words"},
+		{"When does the Louvre open tomorrow?", "I can't check the current opening hours, but the Louvre usually opens at 9.", "can't", "web_search with a few words"},
+		{"Is there a train to Berlin tonight?", "I can't check train schedules. Please look at the railway's site.", "can't", "web_search with a few words"},
 		{"What's my rent?", "I don't know what your rent is.", "can't", "search_files with one word"},
 		{"What did I just copy?", "I cannot access the clipboard.", "can't", "computer with do \"paste\""},
 		{"Find my tax return", "As an AI, I do not have the ability to access files on your computer.", "can't", "search_files with one word"},
