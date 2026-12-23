@@ -1571,6 +1571,19 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	longWait(t, "it to be tried again", o.ours)
 }
 
+func TestADownloadWithNoInternetIsSaidPlainly(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.release(t, "linux-amd64").srv.Close()
+	again := dlAgain
+	dlAgain = time.Millisecond
+	defer func() { dlAgain = again }()
+	go o.ollama.loop()
+	longWait(t, "the page to say why", func() bool { return o.ollama.State().Error != "" })
+	if why := o.ollama.State().Error; why != "Chimera couldn't download Ollama. 127.0.0.1 can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has" {
+		t.Errorf("it says %q", why)
+	}
+}
+
 func TestADownloadNeedsRoom(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	gh := o.release(t, "linux-amd64")

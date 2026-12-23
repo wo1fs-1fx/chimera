@@ -194,7 +194,7 @@ func TestAnOlderPageFollowsItsDownload(t *testing.T) {
 	}) {
 		t.Errorf("a good one: %q", got)
 	}
-	if got = events(ask("bad:1b"), `"type":"error"`); !strings.Contains(got[len(got)-1], "file does not exist") {
+	if got = events(ask("bad:1b"), `"type":"error"`); !strings.Contains(got[len(got)-1], "no model of that name") {
 		t.Errorf("a bad one: %q", got)
 	}
 }

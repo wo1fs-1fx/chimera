@@ -479,6 +479,9 @@ func (b *builtinOllama) begin(byHand bool) *ollamaTurn {
 			b.next = time.Now().Add(fetchWaits[min(b.fetched, len(fetchWaits)-1)])
 			b.fetched++
 			b.why = "Chimera couldn't download Ollama: " + err.Error()
+			if w := fetchWords(err); w != "" {
+				b.why = "Chimera couldn't download Ollama. " + strings.TrimSuffix(w, ".")
+			}
 			t.err = errors.New(b.why)
 		default:
 			b.doubt = true

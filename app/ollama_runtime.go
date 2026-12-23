@@ -329,6 +329,9 @@ func (b *builtinOllama) unpackMac(ctx context.Context, pack string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if strings.Contains(string(out), "No space left on device") {
+				return errors.New("this Mac's disk is full")
+			}
 			return fmt.Errorf("it couldn't be unpacked: %s", firstOf(lastLines(string(out), 2), err.Error()))
 		}
 		if err := checkPinned(ctx, tmp, b.pins.Mac, false); err != nil {
