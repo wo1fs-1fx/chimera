@@ -703,6 +703,51 @@ func TestAPersonReadsOfHeads(t *testing.T) {
 	}
 }
 
+// On Windows a Head's Python reads its job in the PC's own code page. What Chimera writes there means the same in any of
+// them: words with an accent, a curly quote, Japanese or an emoji are neither garbled nor the end of the read.
+func TestAHeadReadsItsJobInAnyCodePage(t *testing.T) {
+	if findPython() == "" || !canSandbox() {
+		t.Skip("runs a Head")
+	}
+	t.Setenv("HOME", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	dir := filepath.Join(a.dataDir, "plugins", "repeats")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"chimera_plugin": 1, "id": "repeats", "name": "Repeats", "version": "1.0.0", "summary": "says it again",
+		"optional_input": true, "accepts": ["image/png"], "produces": ["image/png"], "entry": "run.py", "interpreter": "python3"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "run.py"), []byte(`
+import json, sys
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True}))
+    sys.exit(0)
+raw, said = sys.stdin.buffer.read(), []
+for page in ("cp1252", "cp932", "utf-8"):  # a PC in Spain, one in Japan, and a Mac
+    try:
+        said.append(json.loads(raw.decode(page))["request"])
+    except ValueError as e:
+        said.append(str(e))
+print(json.dumps({"ok": True, "summary": json.dumps(said)}))
+`), 0o644)
+	a.tools.scan()
+	words := "Ángel’s “bär” C:\\new \"ñ\" 日本語 🎸 \u2028 <b>"
+	in, _ := json.Marshal(map[string]any{"request": words})
+	res := a.runPlugin(context.Background(), "s1", "repeats", in, nil)
+	var said []string
+	if !res.OK || json.Unmarshal([]byte(res.Summary), &said) != nil || len(said) != 3 {
+		t.Fatalf("%+v", res)
+	}
+	for i, page := range []string{"Spain", "Japan", "a Mac"} {
+		if said[i] != words {
+			t.Errorf("in %s it reads %q, not %q", page, said[i], words)
+		}
+	}
+	for _, c := range [][2]string{{`{"a": "b"}`, `{"a": "b"}`}, {"", ""}, {"é", `\u00e9`}, {"a\xffb🎸", `a\ufffdb\ud83c\udfb8`}} {
+		if got := string(asciiJSON([]byte(c[0]))); got != c[1] {
+			t.Errorf("%q is written %q, not %q", c[0], got, c[1])
+		}
+	}
+}
+
 // A not_here request (the gate for someone else's Head) never runs on this
 // computer: out of a network, or refused by the hub, it fails instead of
 // falling back to this computer's own model. (This App has no Ollama, so a
