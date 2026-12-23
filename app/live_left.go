@@ -19,7 +19,6 @@ import (
 const (
 	windowLeftMax = 8 << 20
 	windowLeftFor = 10 * time.Minute // older than this it's from another time: nobody waits for it
-	windowLeaves  = 1500 * time.Millisecond
 )
 
 func (a *App) windowLeftPath() string { return filepath.Join(a.dataDir, "window-left.json") }
@@ -31,30 +30,6 @@ func (a *App) quitsForNewer() bool {
 		return a.quitWhy == "update" || a.quitWhy == "newer"
 	default:
 		return false
-	}
-}
-
-// ownWindow counts a window of Chimera's own window program while it listens.
-func (a *App) ownWindow() (done func()) {
-	f := &a.live
-	f.own.Add(1)
-	return func() {
-		if a.quitsForNewer() {
-			f.owed.Store(true)
-		}
-		f.own.Add(-1)
-	}
-}
-
-// waitWindowLeaves gives Chimera's own window a moment to leave its words before everything ends. It takes a
-// few hundredths of a second; a page that doesn't answer isn't waited for longer than d.
-func (a *App) waitWindowLeaves(d time.Duration) {
-	if !a.quitsForNewer() {
-		return
-	}
-	f := &a.live
-	for end := time.Now().Add(d); (f.own.Load() > 0 || f.owed.Load()) && !f.handed.Load() && time.Now().Before(end); {
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -74,7 +49,6 @@ func (a *App) handleWindowLeaves(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "it can't be kept")
 		return
 	}
-	a.live.handed.Store(true)
 	writeJSON(w, 200, map[string]bool{"kept": true})
 }
 

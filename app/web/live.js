@@ -66,7 +66,7 @@ function connectStream() {
 function liveConnect(rest = false) {
   clearTimeout(live.retry);
   if (live.es) live.es.close();
-  const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1${window.chimeraApp ? "&own=1" : ""}`);
+  const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1`);
   Object.assign(live, { es, resting: rest, ok: false, heard: Date.now() });
   const on = (type, take) => es.addEventListener(type, (e) => {
     if (live.es !== es) return;

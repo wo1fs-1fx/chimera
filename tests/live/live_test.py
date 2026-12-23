@@ -195,7 +195,8 @@ class Copy:
                        "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}}, f)
         log = open(os.path.join(self.work, "chimera.out"), "a")
         self.proc = subprocess.Popen([program, "--data-dir", self.data, "--ui-port", str(self.port), "--hub-port", str(self.port + 1), "--no-open",
-                                      "--ollama", "http://127.0.0.1:%d" % (self.port + 3)], stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, cwd=self.work, start_new_session=True)
+                                      "--ollama", "http://127.0.0.1:%d" % (self.port + 3), "--shell", "mac"],  # as Chimera's own window runs it, whose words it waits for
+                                     stdout=log, stderr=log, stdin=subprocess.PIPE, env=env, cwd=self.work, start_new_session=True)
         end = time.time() + 60  # macOS looks a new program over before it runs for the first time
         while time.time() < end:
             try:
