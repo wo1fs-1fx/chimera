@@ -562,7 +562,7 @@ func (n *Node) Connect() error {
 				return fail("Ollama isn't running. Open Ollama first, then Connect.")
 			}
 		default:
-			if err := n.app.ollama.Start(30 * time.Second); err != nil {
+			if err := n.app.ollama.Start(30*time.Second, false); err != nil {
 				if !engines {
 					return fail(err.Error())
 				}

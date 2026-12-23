@@ -1557,11 +1557,11 @@ func bigFiles(files []string) []string {
 
 // ollamaBlobs are Ollama's model files (big ones, on the internal drive).
 func ollamaBlobs() []string {
-	dir := os.Getenv("OLLAMA_MODELS")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".ollama", "models")
+	dirs := storeDirs()
+	if len(dirs) == 0 {
+		return nil
 	}
+	dir := dirs[0]
 	ents, _ := os.ReadDir(filepath.Join(dir, "blobs"))
 	var out []string
 	for _, e := range ents {

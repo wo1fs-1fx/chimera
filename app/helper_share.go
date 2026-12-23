@@ -186,14 +186,7 @@ func fileDigest(path string) (string, error) {
 }
 
 func ollamaModelDirs() []string {
-	var dirs []string
-	if d := os.Getenv("OLLAMA_MODELS"); d != "" {
-		dirs = append(dirs, d)
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".ollama", "models"))
-	}
-	return append(dirs, "/usr/share/ollama/.ollama/models")
+	return append(storeDirs(), "/usr/share/ollama/.ollama/models") // the last: Ollama's own service on Linux
 }
 
 // manifestBlob finds a model's weights through its manifest, in Ollama's older
@@ -423,8 +416,8 @@ func (a *App) installHelper(ctx context.Context, progress func(status string, do
 		a.notify()
 	}()
 
-	if !a.ollama.Running() {
-		return errors.New("Ollama isn't running on this computer.")
+	if err := a.ollama.wake(ctx); err != nil {
+		return errors.New(offWords(err, "Ollama isn't running on this computer."))
 	}
 	c, err := a.node.client()
 	if err != nil {

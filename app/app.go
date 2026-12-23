@@ -421,6 +421,8 @@ func (a *App) Shutdown() {
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
+		a.ollama.builtin.stop,
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()
@@ -492,7 +494,18 @@ func (a *App) subscribe() chan struct{} {
 	a.subMu.Lock()
 	a.subs[ch] = struct{}{}
 	a.subMu.Unlock()
+	a.ollama.Kick() // it may not have been looked at for a while (nextLook)
 	return ch
+}
+
+// watched says whether a page of Chimera's is open somewhere, in a window that isn't put away or on
+// a phone.
+func (a *App) watched() bool {
+	a.subMu.Lock()
+	pages := len(a.subs)
+	a.subMu.Unlock()
+	here := int(a.windows.Load())
+	return pages > here || here > 0 && !a.shell.hidden()
 }
 
 func (a *App) unsubscribe(ch chan struct{}) {
