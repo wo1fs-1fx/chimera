@@ -5,7 +5,7 @@ package main
 // place of the other's with edit_file, took all the words out of a file to delete it, asked for "pictures/" where
 // there were two pictures, and looked through the person's whole home folder for "this folder". None of those does
 // what was asked, and it said each time that it was done. A line that names the call to make puts it right
-// (cantLine), so that's what such a call is answered with.
+// (cantLine), so that's what such a call is answered with, where the person plainly asked for that (ollama_asked.go).
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 
 var (
 	// hereAsk: the person means the chat's folder. wholeAsk: they may mean more of this computer than that.
-	hereAsk  = regexp.MustCompile(`(?i)\b(?:this|the|current|same) (?:folder|directory)\b|\b(?:in|from) here\b`)
+	hereAsk  = regexp.MustCompile(`(?i)\b(?:this|the current) (?:folder|directory)\b|\b(?:in|from) here\b`)
 	wholeAsk = regexp.MustCompile(`(?i)\b(?:computer|mac|macbook|pc|laptop|machine|disk|drive|home (?:folder|directory)|desktop|downloads|documents|everywhere|anywhere|somewhere)\b|~|\ball (?:of )?my (?:files|folders)\b`)
 	fileName = regexp.MustCompile(`^[^\n/\\]{1,200}\.[A-Za-z0-9]{1,8}$`)
 	endings  = regexp.MustCompile(`^\W*\.?([a-z0-9]{2,5})\W*$`)
@@ -105,7 +105,8 @@ func (ts *toolSet) meansHere(place string, list bool) bool {
 }
 
 // wouldEmpty is what a write that takes all the words out of a file in the chat's folder is answered with ("": it
-// doesn't): that's how a small model deletes one.
+// doesn't): that's how a small model deletes one. Told how it's done it does it, so that's said only of a file that's
+// to go.
 func (ts *toolSet) wouldEmpty(a toolArgs) string {
 	if a.Content != "" || !a.gave["content"] || !ts.has("organize_files") || slices.Contains([]string{"append", "add"}, strings.ToLower(strings.TrimSpace(a.Mode))) {
 		return ""
@@ -118,7 +119,11 @@ func (ts *toolSet) wouldEmpty(a toolArgs) string {
 	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 		return ""
 	}
-	return "Nothing was written: `" + rel + "` would be left empty. To delete it, " + changeCall("trash", rel, "") + " If they want it empty, give a line break as its content."
+	del := ""
+	if asksToThrow(ts.newest, rel) {
+		del = " To delete it, " + changeCall("trash", rel, "")
+	}
+	return "Nothing was written: `" + rel + "` would be left empty." + del + " If they want it empty, give a line break as its content."
 }
 
 // asGiven is words in quotes as a model is to give them: JSON, with & and < as they are.
@@ -130,9 +135,11 @@ func asGiven(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// toSort says whether the person's newest message asks for files to be moved, renamed or the like.
+// toSort says whether the person's newest message asks for files to be moved, renamed or the like. Which old photos are
+// to go may have to be seen first.
 func (ts *toolSet) toSort() bool {
-	return strings.HasSuffix(callAskedFor(ts.newest, ts.has), "organize_files")
+	does := whatsAskedFor(ts.newest, ts.has)
+	return does.call == "organize_files" || !does.throws && strings.HasSuffix(does.call, "organize_files")
 }
 
 // scriptHere is a Python script of the chat's folder by its path there ("": there's none).
@@ -168,9 +175,9 @@ func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, res
 		old, now := strings.Trim(a.OldString, " \t\r\n`\"'"), strings.Trim(a.NewString, " \t\r\n`\"'")
 		switch {
 		case !ts.has("organize_files") || len(a.Edits) > 0 || p == "":
-		case old == "" && now == "" && !a.gave["edits"]:
+		case old == "" && now == "" && !gaveMore(a) && asksToThrow(ts.newest, p):
 			return "Nothing was changed. To delete the file, " + changeCall("trash", p, "") + " To change it, give as old_string the text that's there now."
-		case strings.HasPrefix(result, "old_string isn't in") && (old == p || strings.EqualFold(old, path.Base(p))) && fileName.MatchString(now):
+		case strings.HasPrefix(result, "old_string isn't in") && (old == p || strings.EqualFold(old, path.Base(p))) && fileName.MatchString(now) && asksToRename(ts.newest, p, now):
 			return "Nothing was changed: `" + old + "` is the file's name, not words in it. To rename it, " + changeCall("rename", p, now)
 		}
 	case "organize_files":
@@ -201,6 +208,17 @@ func (ts *toolSet) callInstead(ctx context.Context, name string, a toolArgs, res
 		}
 	}
 	return result
+}
+
+// gaveMore says whether an edit came with something besides the text to find and what to put there: the words of the
+// file under another name, say, which it doesn't want gone then.
+func gaveMore(a toolArgs) bool {
+	for k := range a.gave {
+		if !slices.Contains([]string{"path", "old_string", "new_string", "replace_all"}, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // namesHere says whether what a search is for is the name of a file in the chat's folder, or the kinds of files there

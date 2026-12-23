@@ -33,20 +33,23 @@ type ollamaLoop struct {
 	rounds  int
 	nowhere int
 	errors  int
-	fresh   bool   // this round had a call that was run
-	good    bool   // and one that went well
-	last    bool   // it was asked for its last word: no more tools
-	why     string // for the person: why it was
-	cutAt   int    // how many rounds there were when what's sent was last cut
-	asked   string // the person's newest message
-	does    string // the call that does what it asks for, when it plainly asks for something to be done (callAskedFor)
-	made    int    // calls that went well and changed something, a script's runs aside
-	ran     int    // scripts that ran to their end: they work on a copy
-	saw     int    // calls that went well and showed it something
-	file    string // the file it read last
-	claimed bool   // it was asked to do what it said it did
-	refused bool   // the person said no to something it asked for
-	unread  int    // calls Ollama couldn't read that it was asked for again
+	fresh   bool     // this round had a call that was run
+	good    bool     // and one that went well
+	last    bool     // it was asked for its last word: no more tools
+	why     string   // for the person: why it was
+	cutAt   int      // how many rounds there were when what's sent was last cut
+	asked   string   // the person's newest message
+	web     bool     // it can look things up on the web
+	does    plainAsk // the call that does what they plainly asked for (whatsAskedFor)
+	moves   bool     // files are to be moved, renamed or thrown away
+	wants   bool     // something is to be changed (asksForChange)
+	made    int      // calls that went well and changed something, a script's runs aside
+	ran     int      // scripts that ran to their end: they work on a copy
+	saw     int      // calls that went well and showed it something
+	file    string   // the file it read last
+	claimed bool     // it was asked to do what it said it did
+	refused bool     // the person said no to something it asked for
+	unread  int      // calls Ollama couldn't read that it was asked for again
 }
 
 type pastCall struct {
@@ -60,8 +63,10 @@ func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	if spec.Ollama == nil {
 		return nil
 	}
-	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked,
-		does: callAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) })}
+	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"),
+		does:  whatsAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) }),
+		moves: strings.HasSuffix(callAskedFor(asked, func(string) bool { return true }), "organize_files"),
+		wants: asksForChange(asked)}
 }
 
 // ---------- the same call again ----------
@@ -290,43 +295,94 @@ func (l *ollamaLoop) mayRepeat() bool {
 // by its start.
 const cantMark = "[Chimera: you can look"
 
-// cantSay is how local models say they can't see the person's things: "I don't have access to your files", "I'm
-// unable to check your calendar". English only.
-var cantSay = regexp.MustCompile(`(?i)\bI(?:['’]m| am)?\s+(?:(?:currently|also|really|actually|personally|directly)\s+)?(?:do not|don['’]?t|can['’]?t|cannot|can not|unable to|not able to|have no)\s+(?:[\w-]+\s+){0,3}?(?:access|ability|see|view|check|look|open|read|browse|retrieve|search|information|real-time|know (?:your|where|what|which|when))\b`)
+// How local models say they can't get at the person's things: "I don't have access to your files", "I'm unable to
+// check your calendar". What they don't see in what's before them ("I don't see any bugs in it"), or don't know of
+// the world, is an answer. English only.
+const (
+	cantNot = `(?i)\bI(?:['’]m| am)?\s+(?:(?:currently|also|really|actually|personally|directly|still)\s+)?(?:do not|don['’]?t|can['’]?t|cannot|can not|unable to|not able to|have no)\s+(?:(?:currently|actually|really|directly|even)\s+)?`
+	cantOwn = `(?:files?|folders?|director(?:y|ies)|documents?|photos?|pictures?|attachments?|computer|machine|laptop|device|system|disk|drive|desktop|screen|display|clipboard|calendar|reminders?|notes?|downloads|e-?mails?|messages|contacts|records|apps?|applications?|programs?|bills?|invoices?|receipts?|contracts?|letters?)`
+	cantDo  = `(?:view|check|look (?:at|into|in|through)|open|read|access|retrieve|search|browse|use|set|launch|start)`
+	cantEnd = `(?:$|[.,;:!?)]|\s+(?:on|in|from|or|and|so|but|because|since|unless|without|until|as|to|through|like|including|that|which|right now|directly|here|there|at|for|if|myself|yet)\b)`
+	cantIt  = `(?:it|that|this|them|those|these)(?:$|[.,;:!?)]|\s+(?:from here|directly|right now|so|but|because|since|unless|without|until|myself|yet)\b)`
+	cantAny = `(?:any |the |a |direct |full |real-time |live |physical )*`
+)
+
+var (
+	cantSay = []*regexp.Regexp{
+		regexp.MustCompile(cantNot + `(?:have )?` + cantAny + `access to ` + cantAny + `(?:your\b|(?:my|sensitive|personal|private|local|external) |` + cantOwn + cantEnd + `|the (?:[\w-]+ ){1,2}(?:file|folder)` + cantEnd + `|` + cantIt + `)`),
+		regexp.MustCompile(cantNot + `(?:have )?` + cantAny + `(?:ability|capability|capabilities|permission|tools?|means) to (?:directly )?(?:see|view|check|look|open|read|access|retrieve|search|set|take|run|control|launch|copy)\b[^.!?\n]{0,30}\b(?:your|` + cantOwn + `)\b`),
+		regexp.MustCompile(cantNot + `(?:see|` + cantDo + `)(?:,? (?:or|and) (?:see|` + cantDo + `))*(?: inside| through| (?:the )?contents? of| what['’]?s (?:on|in)| what is (?:on|in))? (?:your (?:[\w'’-]+ ){0,3}?` + cantOwn + cantEnd + `|` + cantIt + `)`),
+		regexp.MustCompile(cantNot + cantDo + `(?:,? (?:or|and) ` + cantDo + `)* (?:the |any |local |external )*(?:[\w-]+ )?` + cantOwn + cantEnd),
+		regexp.MustCompile(cantNot + `(?:see|` + cantDo + `) (?:[\w-]+ ){1,3}(?:on|in|from) your (?:[\w-]+ )?(?:computer|device|machine|system|laptop|mac|pc|desktop|drive|disk|files|folders?)\b`),
+		regexp.MustCompile(cantNot + `know (?:(?:what|where|which|when|who|how much) )?your (?:[\w'’-]+ ){0,3}?(?:name|password|passcode|pin|address|number|e-?mail|account|balance|salary|income|rent|lease|policy|insurance|appointments?|schedule|calendar|flight|booking|birthday|bill|contract|wi-?fi|files?|folders?|documents?|notes?)\b`),
+	}
+	// cantWeb is that for what's on the web.
+	cantWeb = regexp.MustCompile(cantNot + `(?:(?:have )?` + cantAny + `(?:(?:access to |ability to (?:browse|access|search|use) )?` + cantAny + `(?:internet|web)\b|(?:access to )?` + cantAny + `(?:real-time|live|current|up-to-date|latest) (?:information|data|news|prices?|weather|results?|scores?))|(?:browse|surf|search|access|use) the (?:internet|web)\b|(?:browse|search) online\b|look (?:(?:it|that|this|them|things) up\b|up (?:the |today['’]?s |current )?(?:weather|news|prices?|scores?|results?|exchange rates?)\b))`)
+	// cantElse: nothing here holds that. What cantFar names is somewhere else, unless it names something here as well.
+	cantElse = regexp.MustCompile(`(?i)\b(?:conversations?|chats?|history|memor(?:y|ies)|thoughts?|mind|feelings|training)\b`)
+	cantFar  = regexp.MustCompile(`(?i)\b(?:accounts?|subscriptions?|memberships?|orders?|profile|phone|location|camera|microphone|inbox|bank)\b`)
+	cantHere = regexp.MustCompile(`(?i)\b(?:files?|folders?|director(?:y|ies)|documents?|photos?|pictures?|notes?|computer|machine|laptop|device|system|disk|drive|desktop|screen|clipboard|records|bills?|information|data|details)\b`)
+	cantIf   = regexp.MustCompile(`(?i)\b(?:if|when|whenever|unless|where|says?|means?)\s*$`)
+)
 
 // saidItCant says whether a reply begins by saying so, before anything was tried in it. In the trials of Dec 22 2026
 // Qwen3 4B answered "What's the wifi password?" that way with the password in the chat's own folder.
 func (l *ollamaLoop) saidItCant(words string) bool {
-	if l == nil || len(l.past) > 0 {
+	if l == nil || len(l.past) > 0 || l.does.call == "" && wantsWords(l.asked) {
 		return false
 	}
-	words, _, _ = strings.Cut(strings.TrimSpace(words), "```")
-	return cantSay.MatchString(words[:min(len(words), 400)])
+	words = cantBegins(words)
+	return l.web && cantFind(cantWeb, words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
 }
 
-// cantOf is what a model says it can't get at, and the call that gets it there.
+// cantBegins is the part of a reply where it would say so.
+func cantBegins(words string) string {
+	words, _, _ = strings.Cut(strings.TrimSpace(words), "```")
+	return notQuoted(words[:min(len(words), 400)])
+}
+
+func cantFind(re *regexp.Regexp, words string) bool {
+	for _, at := range re.FindAllStringIndex(words, -1) {
+		rest, _, _ := strings.Cut(words[at[0]:], ".")
+		if !cantIf.MatchString(words[:at[0]]) && !cantElse.MatchString(rest) && (!cantFar.MatchString(rest) || cantHere.MatchString(rest)) {
+			return true
+		}
+	}
+	return false
+}
+
+// cantOf is what a model says it can't get at, and the call that gets it there. acts: it does something, which the
+// person may not have asked for.
 var cantOf = []struct {
 	re         *regexp.Regexp
 	tool, call string
+	acts       string
 }{
-	{regexp.MustCompile(`(?i)\bclipboard\b`), "computer", `computer with do "paste"`},
-	{regexp.MustCompile(`(?i)\b(?:your|the) screen\b`), "computer", `computer with do "screenshot"`},
-	{regexp.MustCompile(`(?i)\breminders?\b`), "computer", `computer with do "remind"`},
-	{regexp.MustCompile(`(?i)\b(?:open|launch|start)(?:ing)? (?:[\w-]+ ){0,2}(?:apps?|applications?|programs?)\b`), "computer", `computer with do "open"`},
+	{regexp.MustCompile(`(?i)\bclipboard\b`), "computer", `computer with do "paste"`, ""},
+	{regexp.MustCompile(`(?i)\b(?:your|the) screen\b`), "computer", `computer with do "screenshot"`, ""},
+	{regexp.MustCompile(`(?i)\b(?:set|create|make|add|give)(?:ting|ing)? (?:[\w-]+ ){0,2}reminders?\b`), "computer", `computer with do "remind"`, "set a reminder"},
+	{regexp.MustCompile(`(?i)\b(?:open|launch|start)(?:ing)? (?:[\w-]+ ){0,2}(?:apps?|applications?|programs?)\b`), "computer", `computer with do "open"`, "open an app"},
 }
 
 // cantLine has it look, or do what was asked for. words are what it said, names the chat's tools. It names the call to
 // make: told only what its tools could reach, Qwen3 4B still didn't look in 17 of 18 tries, and told this it did in all
 // 18.
 func (l *ollamaLoop) cantLine(words string, names []string) string {
-	call := l.does
+	call := l.does.call
+	words = cantBegins(words)
 	for _, c := range cantOf {
-		if call == "" && c.re.MatchString(words[:min(len(words), 400)]) && slices.Contains(names, c.tool) {
+		if call == "" && c.re.MatchString(words) && slices.Contains(names, c.tool) {
+			if c.acts != "" {
+				return cantMark + " and do things on this computer: to " + c.acts + ", call " + c.call + ". If that's what they asked for, call it now. If it isn't, answer them again.]"
+			}
 			call = c.call
 		}
 	}
 	if call != "" {
-		return cantMark + ", and do it: it's the person's own computer, and they want you to. Now call " + call + "." + yesFirst + "]"
+		return cantMark + ", and do it: it's the person's own computer, and they want you to. Now call " + call + "." + yesFirst(call) + "]"
+	}
+	if l.web && cantFind(cantWeb, words) && slices.Contains(names, "web_search") {
+		return cantMark + ` things up on the web. Do that before you answer: call web_search with a few words of what they asked. If nothing turns up, say that you looked.]`
 	}
 	web := ""
 	if slices.Contains(names, "web_search") {
@@ -337,6 +393,9 @@ func (l *ollamaLoop) cantLine(words string, names []string) string {
 }
 
 // ---------- a reply that says more than was done ----------
+
+// claimEnd is what stands after what was changed: "the file is", not "the file system".
+const claimEnd = `(?:$|[.,;:!?)]|\s+(?:is|are|was|were|has|have|and|but|so|to|into|in|as|at|on|for|you|called|named|now|successfully|there|here)\b)`
 
 // claimSays is a reply saying that something was changed; claimOf is what it says it of, a file or a folder. What
 // follows a word of claimStops isn't what was changed ("I've written a summary of the file"), nor is there a change
@@ -349,9 +408,22 @@ var (
 	claimNot   = regexp.MustCompile(`(?i)^\s+(?:up\b|since\b|before\b|last\b|earlier\b|yesterday\b|(?:on|in|at)\s+(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun))|(?:all\s+)?(?:(?:the|these|those|your)\s+)?(?:numbers|amounts|values|rows|figures|prices|costs|totals|entries)\b)`)
 	claimLines = regexp.MustCompile(`[.!:]\s+|\n+`)
 
+	// Where the person asked for no change, words of that kind mostly tell of files in general, or of what became of
+	// one ("PDF files were created to look the same everywhere", "the file was moved or deleted"). They're a claim
+	// when the model says it of itself (claimSays' first group), or as something just done (claimNow), of a file by
+	// its name (claimNamed) or of the one file there is (claimThing).
+	claimNow   = regexp.MustCompile(`(?i)\b(?:is|are) now\s+(?:successfully\s+)?$|\bsuccessfully\b`)
+	claimDone  = regexp.MustCompile(`(?i)^\W*(?:all )?(?:done|set|finished)\b\W`)
+	claimNamed = regexp.MustCompile("(?i)[\\w-]\\.(?:txt|md|csv|json|html?|py|js|docx?|xlsx?|pptx?|pdf|png|jpe?g)\\b")
+	claimThing = regexp.MustCompile(`(?i)\b(?:the|your|this|that|a|an|new)\s+(?:[\w'’-]+\s+){0,2}?(?:file|folder)` + claimEnd)
+	claimMine  = regexp.MustCompile(`(?i)\b(?:files?|folders?)` + claimEnd + `|\b(?:in|into|to) (?:the |a |your |this )?(?:folder|trash|bin|desktop|downloads)\b`)
+	claimInto  = regexp.MustCompile(`(?i)^\s+(?:to|as|in|into)\s+\S*[\w-]\.\w{2,5}\b`)
+	claimOr    = regexp.MustCompile(`(?i)^(?:,[^.]{0,30})?\s+or\b`)
+	claimIf    = regexp.MustCompile(`(?i)\b(?:if|once|when|after|until|unless|or|whether)\b`)
+	claimIfI   = regexp.MustCompile(`(?i)\b(?:if|once|when|after|until|unless|or|whether)$`)
+
 	// Asked to change something, and having looked at the person's files, a reply is held to looser words: "I found
 	// your list and ticked off milk". claimMay is a sentence that tells of no such thing.
-	claimAsked = regexp.MustCompile(`(?i)\b(?:tick|(?:check|cross) off|put|jot|undo|add|append|insert|fix|correct|rename|change|update|delete|remove|move|copy|edit|replace|save|sort|mark|tidy|clean|rewrite)\b`)
 	claimLoose = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?\b.*?|(?:is|are|was|were|(?:has|have) been)\s+(?:now\s+)?(?:successfully\s+)?)\b(ticked|(?:checked|crossed) off|marked|renamed|moved|deleted|removed|saved|created|updated|edited|changed|added|replaced|corrected|fixed|rewrote|rewritten|copied)\b`)
 	claimCode  = regexp.MustCompile("(?s)```.*?(?:```|$)")
 	claimMay   = regexp.MustCompile(`(?i)\b(?:not|never|nothing|unable|would|could|should|can|cannot|will|if|once|before|unless)\b|n['’]t\b|['’]ll\b`)
@@ -373,40 +445,63 @@ func (l *ollamaLoop) claimsMore(words string) string {
 	return ""
 }
 
+// notNow says whether what stands after such a word tells of when that was, who did it, or what may have happened
+// instead ("was moved or deleted").
+func notNow(after string) bool {
+	by := claimBy.FindStringSubmatch(after)
+	return claimNot.MatchString(after) || claimOr.MatchString(after) || by != nil && !strings.HasSuffix(by[1], "ing")
+}
+
 // saysChanged is what the words say of a file: nothing when there's code in a reply to something else than a change to
 // the person's files, since it tells of that then. A script's run counts for a change, but it works on a copy of the
 // folder: it can't have moved or taken anything away.
 func (l *ollamaLoop) saysChanged(words string) string {
-	asked := l.saw > 0 && claimAsked.MatchString(l.asked)
+	loose := l.saw > 0 && l.wants
 	if strings.Contains(words, "```") {
-		if !asked {
+		if !loose {
 			return ""
 		}
 		words = claimCode.ReplaceAllString(words, "\n") // the list as it would be: small models write it out and stop
 	}
+	words = notQuoted(words)
 	done := func(verb string) string {
 		if verb = strings.ToLower(verb); l.ran > 0 && !movesAway(verb) {
 			return ""
 		}
 		return verb
 	}
+	asked := l.wants && (len(l.past) > 0 || askNames.MatchString(askText(l.asked)))
+	just := claimDone.MatchString(words)
 	for _, s := range claimLines.Split(words, -1) {
 		s = s[strings.LastIndex(s, "?")+1:] // what it asks isn't what it says
 		for _, m := range claimSays.FindAllStringSubmatchIndex(s, -1) {
-			verb, after := done(s[m[4]:m[5]]), s[m[1]:]
-			if by := claimBy.FindStringSubmatch(after); verb == "" || claimNot.MatchString(after) || by != nil && !strings.HasSuffix(by[1], "ing") {
+			verb, before, after := done(s[m[4]:m[5]]), strings.TrimSpace(s[:m[0]]), s[m[1]:]
+			mine := m[2] >= 0
+			if verb == "" || notNow(after) || claimIfI.MatchString(before) || !mine && claimIf.MatchString(before) {
 				continue
 			}
+			into := claimInto.MatchString(after)
 			if at := claimStops.FindStringIndex(after); at != nil {
 				after = after[:at[0]]
 			}
-			if claimOf.MatchString(after) || m[2] < 0 && claimOf.MatchString(s[:m[0]]) {
+			of, one := claimOf, claimOf
+			if !asked { // surer words, then
+				of, one = claimMine, claimThing
+				if !mine && (!just && !into && !claimNow.MatchString(s[:m[4]]) && !claimNow.MatchString(s[m[5]:]) || claimMay.MatchString(s)) {
+					continue
+				}
+				if mine && (makingAsk.MatchString(askText(l.asked)) || wantsWords(l.asked)) {
+					of = claimNamed
+				}
+			}
+			switch {
+			case claimNamed.MatchString(after), !mine && claimNamed.MatchString(before), mine && of.MatchString(after), !mine && (one.MatchString(after) || one.MatchString(before)):
 				return verb
 			}
 		}
-		if asked && !claimMay.MatchString(s) {
-			if m := claimLoose.FindStringSubmatch(s); m != nil && done(m[1]) != "" {
-				return done(m[1])
+		if loose && !claimMay.MatchString(s) {
+			if m := claimLoose.FindStringSubmatchIndex(s); m != nil && !notNow(s[m[1]:]) && done(s[m[2]:m[3]]) != "" {
+				return done(s[m[2]:m[3]])
 			}
 		}
 	}
@@ -418,34 +513,60 @@ func (l *ollamaLoop) saysChanged(words string) string {
 const (
 	// undoneMark begins the line that has a model do what was asked for. The page knows it by its start.
 	undoneMark = "[Chimera: that isn't done yet"
-	yesFirst   = " When it needs the person's yes, Chimera asks them for it."
 	// claimedDone is claimsMore's word for a reply that says it did what was asked for, which nothing in it did.
 	claimedDone = "done"
 )
+
+// yesFirst is about the person's yes, for a model that's told to make a call: some ask for it themselves and wait.
+func yesFirst(call string) string {
+	if strings.HasSuffix(call, "organize_files") {
+		return " In this chat's folder that's done at once. For anything elsewhere Chimera asks the person first."
+	}
+	return " When it needs the person's yes, Chimera asks them for it."
+}
 
 // saidDone is a reply saying so, once it was plainly asked for something to be done (does): "The reminder is set",
 // "I've opened the calculator", "All tests passed".
 var (
 	saidDone = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?(?: just| now| also| successfully)*|(?:has|have) been|was|were|is|are)\s+(?:(?:now|successfully|all|already)\s+)*(?:opened|launched|started|open|running|set(?: up)?|scheduled|added|created|zipped|unzipped|extracted|converted|resized|compressed|shrunk|cropped|rotated|trimmed|merged|joined|downloaded|installed|saved|ran|run|executed|copied|taken|took|put|placed|organi[sz]ed|sorted|tidied|moved|deleted|removed|renamed|backed up)\b|\btests? (?:have |has |all )*(?:passed|pass|succeeded)\b`)
 	willDo   = regexp.MustCompile(`(?i)\bI(?:['’]ll| will) remind you\b`)
+
+	// asksBack is a reply that waits for the person: a question, or "tell me which ones you mean". What many replies
+	// end on (offersMore) isn't that.
+	asksBack = regexp.MustCompile(`(?i)\?|n['’]t (?:sure|certain|clear)\b|(?:^|[.!:\n]\s*)(?:pick|name|give|say|specify|confirm|reply|answer)\b|\b(?:` +
+		`(?:tell|give|show|send) me|let me know|please (?:say|tell|give|share|send|provide|specify|confirm|clarify|choose|pick|paste|upload|attach|list|name|check|reply|answer|describe)|say (?:which|what|when|where|how|yes|so|the word)|(?:need|want|like|have) to know|` +
+		`I(?:['’]ll| will|['’]d| would)?(?: just| only| still)? need (?:you|your|to|more|some|one|a|an|the)|could you|can you|would you|do you|are you|(?:should|shall) (?:I|we|it|they|the)|want me to|which (?:one|ones|files?|of)|(?:once|when(?:ever)?|as soon as) you|` +
+		`if you(?:['’]d)? (?:want|like|wish|agree|prefer|confirm|tell|say|give|share|mean)|before I|just say|waiting for|up to you|your (?:go-ahead|ok|okay|confirmation|permission|choice|call)|depends|question|unclear|unsure|not (?:sure|certain|clear)|` +
+		`(?:can['’]t|cannot|hard to|couldn['’]t) (?:tell|say)|(?:does|did|have|has)(?:n['’]t| not) (?:say|said|tell|told|mention(?:ed)?|give|given|specify|specified|name|named))\b`)
+	offersMore = regexp.MustCompile(`(?i)\b(?:(?:and |please |just )*let me know if (?:you (?:need|have|want) (?:any|more|further|help|something|other|additional)|there(?:['’]s| is) anything|I can|that)[^.!?\n]*|(?:is there |do you need |can I help (?:you )?with )?(?:any(?:thing| other| further| more)?)(?: \w+)? (?:else|help|questions?)\b[^.!?\n]*|if you (?:need|have|want) (?:any|more|further|help|something)[^.!?\n]*|(?:how|what) (?:else )?can I (?:help|do)[^.!?\n]*)[.!?]*`)
+	// Of files that are to go it says that they are, or will be (goes), and has nothing to say against it (doubts).
+	goes   = regexp.MustCompile(`(?i)\b(?:sure|ok|okay|done|gone|certainly|of course|no problem|right away|on it|deleted|removed|trashed|thrown|moved|cleaned|deleting|removing|moving|cleaning)\b|\bI(?:['’]ll| will)(?: now)? (?:delete|remove|move|throw|clean|get|take|do|start|go)\b`)
+	doubts = regexp.MustCompile(`(?i)\b(?:not|cannot|never|careful(?:ly)?|permanent(?:ly)?|undone|undo|recover|back ?up|warning|risk(?:y)?|instead|rather|however|but|hold on|only cop(?:y|ies))\b|n['’]t\b`)
 )
 
 // tooSoon says whether a reply answers a message that plainly asks for something to be done without having called
 // anything, unless it asks the person something: what's on the clipboard or left on the disk can only be made up then.
 func (l *ollamaLoop) tooSoon(words string) bool {
-	return l != nil && l.does != "" && len(l.past) == 0 && strings.TrimSpace(words) != "" && !strings.Contains(claimCode.ReplaceAllString(words, "\n"), "?")
+	if l == nil || l.does.call == "" || len(l.past) > 0 || strings.TrimSpace(words) == "" {
+		return false
+	}
+	words = offersMore.ReplaceAllString(claimCode.ReplaceAllString(words, "\n"), " ")
+	return !asksBack.MatchString(words) && (!l.does.throws || goes.MatchString(words) && !doubts.MatchString(words))
 }
 
 // saysDone says whether a reply claims to have done what was asked for, with no call that went well and does more
 // than look.
 func (l *ollamaLoop) saysDone(words string) bool {
-	if l.does == "" || l.ran > 0 || strings.HasPrefix(l.does, "list_files with") {
+	if l.does.call == "" || l.does.looks || l.ran > 0 {
 		return false
 	}
-	words = claimCode.ReplaceAllString(words, "\n")
+	words = notQuoted(claimCode.ReplaceAllString(words, "\n"))
 	for _, s := range claimLines.Split(words, -1) {
 		s = s[strings.LastIndex(s, "?")+1:]
-		if willDo.MatchString(s) || saidDone.MatchString(s) && !claimMay.MatchString(s) {
+		if l.saw > 0 && strings.Contains(strings.ToLower(s), "already") { // it looked, and it was so
+			continue
+		}
+		if at := saidDone.FindStringIndex(s); willDo.MatchString(s) || at != nil && !claimMay.MatchString(s) && !claimIfI.MatchString(strings.TrimSpace(s[:at[0]])) && !notNow(s[at[1]:]) {
 			return true
 		}
 	}
@@ -453,7 +574,7 @@ func (l *ollamaLoop) saysDone(words string) bool {
 }
 
 func (l *ollamaLoop) undoneLine() string {
-	return undoneMark + ": you haven't called what does it. Now call " + l.does + ", and answer from what it gives." + yesFirst + "]"
+	return undoneMark + ": you haven't called what does it. Now call " + l.does.call + ", and answer from what it gives." + yesFirst(l.does.call) + "]"
 }
 
 func movesAway(verb string) bool {
@@ -472,13 +593,13 @@ func (l *ollamaLoop) claimLine(verb string, names []string) string {
 	if verb == claimedDone {
 		return l.undoneLine()
 	}
-	if movesAway(verb) && !slices.Contains(names, "organize_files") {
+	if movesAway(verb) && !slices.Contains(names, "organize_files") && (l.moves || !l.wants) {
 		return claimMark + ": none of your tools can move, rename or delete a file. Tell the person that it isn't done.]"
 	}
-	if !claimAsked.MatchString(l.asked) { // they may not have wanted one
+	if !l.wants { // they may not have wanted one
 		return claimMark + ": none of your calls changed a file. If the person asked for a change, make it now with a call. If they didn't, answer them again, without saying that something was changed.]"
 	}
-	if movesAway(verb) {
+	if movesAway(verb) && l.moves { // or it says that it took a line out of a list
 		return claimMark + ". Call organize_files now, and answer once its result says it's done.]"
 	}
 	on := ""

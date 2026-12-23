@@ -322,7 +322,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		"```js\n// I don't have access to your files\n```":                                                                 false,
 		strings.Repeat("Bees are lovely, and so are wasps. ", 12) + "I don't have access to your hive, so do have a look.": false,
 	} {
-		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "")
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "", deskShortNames...)
 		if got := l.saidItCant(words); got != want {
 			t.Errorf("%v for %q", got, words)
 		}
@@ -363,13 +363,27 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 			t.Errorf("%s: %s", c.asked, got)
 		}
 	}
-	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
-	o.next(toolsSay("I can't look up the weather."), toolsSay("I can't look up the weather, since this chat is off the web."), toolsSay("not asked for"))
-	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
+	// It's told once: what it says then is its answer. Off the web it isn't sent there.
+	o.next(toolsSay("I can't see your calendar."), toolsSay("I can't see your calendar: I looked, and it isn't here."), toolsSay("not asked for"))
+	_, reply = send(chatReq{Message: "When is my dentist?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
 	reqs, _, left := o.got()
 	m = msgsOf(reqs[1])
-	if last, _ = m[len(m)-1]["content"].(string); left != 1 || strings.Contains(last, "web_search") || reply.Content != "I can't look up the weather, since this chat is off the web." || reply.Note != "" {
-		t.Errorf("off the web: %d left, %q, %s", left, last, mustJSON(reply))
+	if last, _ = m[len(m)-1]["content"].(string); left != 1 || strings.Contains(last, "web_search") || reply.Content != "I can't see your calendar: I looked, and it isn't here." || reply.Note != "" {
+		t.Errorf("told once: %d left, %q, %s", left, last, mustJSON(reply))
+	}
+	// What's on the web is looked up there, and where the chat is off the web it's right that it can't be.
+	o.next(toolsSay("I can't look up the weather."), toolsSay("not asked for"))
+	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
+	if _, _, left = o.got(); left != 1 || reply.Content != "I can't look up the weather." || len(reply.Rounds) != 0 {
+		t.Errorf("off the web: %d left, %s", left, mustJSON(reply))
+	}
+	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "What's the weather?", deskShortNames...)
+	if got := l.cantLine("I don't have real-time information about the weather.", deskShortNames); got != cantMark+" things up on the web. Do that before you answer: call web_search with a few words of what they asked. If nothing turns up, say that you looked.]" {
+		t.Errorf("on the web: %s", got)
+	}
+	// What it says it can't do, which nobody may have asked for, isn't done on its word.
+	if got := l.cantLine("I'm unable to set reminders.", deskShortNames); !strings.HasPrefix(got, cantMark) || !strings.HasSuffix(got, `to set a reminder, call computer with do "remind". If that's what they asked for, call it now. If it isn't, answer them again.]`) {
+		t.Errorf("a reminder nobody asked for: %s", got)
 	}
 	// A chat without its tools has its answer as it is.
 	o.next(toolsSay("I don't have access to your files."), toolsSay("not asked for"))
@@ -559,7 +573,7 @@ func TestAReplyThatAnswersBeforeDoingIt(t *testing.T) {
 		t.Fatalf("%d left, %v: %s", left, err, mustJSON(reply))
 	}
 	m := msgsOf(reqs[1])
-	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != undoneMark+": you haven't called what does it. Now call organize_files, and answer from what it gives."+yesFirst+"]" || strings.Contains(mustJSON(m), "from now on") {
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != undoneMark+": you haven't called what does it. Now call organize_files, and answer from what it gives."+yesFirst("organize_files")+"]" || strings.Contains(mustJSON(m), "from now on") {
 		t.Errorf("how it was asked: %s", mustJSON(m[len(m)-2:]))
 	}
 	// It says so and does nothing, twice: the person is told.
