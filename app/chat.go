@@ -206,6 +206,8 @@ type chatReq struct {
 	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
 	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
+
+	unanswered bool // with Regenerate: the reply was stopped before it had a word, maybe before its message was looked up
 }
 
 type chatImage struct {
@@ -327,8 +329,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	switch {
 	case req.Regenerate:
 		// Write the last reply again: drop it, then answer the message before it once more.
+		req.unanswered = true
 		if i := len(sess.Messages) - 1; i >= 0 && sess.Messages[i].Role == "assistant" {
 			last := sess.Messages[i]
+			req.unanswered = last.Content == "" && last.Thinking == "" && len(last.Rounds) == 0
 			if last.Task != nil || last.TaskID != "" {
 				return nil, errors.New("a long task's result can't be written again from here: start the task again")
 			}
