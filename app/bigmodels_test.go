@@ -633,6 +633,40 @@ func TestRemovingABigModel(t *testing.T) {
 	}
 }
 
+// One that waits for its turn has no folder yet. A folder of its name may be somebody's all the same: another Chimera's,
+// on a drive that came from another computer. It stays when the one that never began is taken off again.
+func TestRemovingOneThatNeverBeganTouchesNothing(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	first, second := h.offerOf("first-1b", "First 1B", 120, 3_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 130, 400_000, 90_000)
+	theseOffers(t, first, second)
+	h.slow.Store(int64(2 * time.Millisecond))
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	theirs := filepath.Join(dir, "models", "Second 2B")
+	if err := os.MkdirAll(theirs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range second.Builds[0].Files {
+		if err := os.WriteFile(filepath.Join(theirs, f.SaveAs), h.bytesOf(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"first-1b", "second-2b"} {
+		if err := a.bigs.Download(id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bigUntil(t, a, "second-2b", "waiting for the first", func(r BigRow) bool { return r.State == "waiting" && r.After == "First 1B" })
+	a.bigs.StopGetting("second-2b")
+	if r := bigRow(a, "second-2b"); r.State != "stopped" || r.Done != 0 { // the page says nothing of it is here yet
+		t.Errorf("%+v", r)
+	}
+	if gone, err := a.bigs.Remove("second-2b"); err != nil || gone.Freed != 0 {
+		t.Errorf("%+v, %v", gone, err)
+	}
+	hasAll(t, h, second, theirs)
+}
+
 // What the person set up themselves stays theirs: a model of the list that's in engines.json already isn't offered again,
 // and an id of theirs counts over one of Chimera's.
 func TestTheirOwnEnginesComeFirst(t *testing.T) {

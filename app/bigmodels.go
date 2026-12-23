@@ -90,6 +90,9 @@ func (m *bigModel) bytes() (n int64) {
 
 // onDisk is how much of it is on its drive, as far as was written down.
 func (m *bigModel) onDisk() (n int64) {
+	if !m.Made {
+		return 0
+	}
 	for _, f := range m.Files {
 		if f.OK || sizeIs(m.path(f), f.Size) {
 			n += f.Size
@@ -572,7 +575,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 		b.stopForGood(id)
 		copies = b.app.engines.forgetEngine(id)
 	}
-	if !m.Own {
+	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
 		if m.Drive != "" && !bigMounted(m.Drive) {
 			gone.Left = bigDriveName(m.Drive)
 		} else {
