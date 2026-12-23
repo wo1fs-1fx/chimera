@@ -891,7 +891,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		label = "a library test run"
 	}
 	if a.Kind == "run_plugin" {
-		label = "the " + a.Plugin + " plugin"
+		label = "the " + a.Plugin + " Head"
 	}
 	// A chat on a lent engine is that engine's from now: it has the GPU, so no more
 	// of Ollama's steps come (lentModels), and it starts once those running finish.
@@ -1269,7 +1269,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 		}
 	}
 	var smu sync.Mutex
-	status, frac, dirty := "Starting the "+a.Plugin+" plugin", 0.0, true
+	status, frac, dirty := "Starting the "+a.Plugin+" Head", 0.0, true
 	post := func() {
 		smu.Lock()
 		msg, f := status, frac
@@ -1369,7 +1369,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 	switch {
 	case res.OK:
 		if res.Summary == "" {
-			res.Summary = fmt.Sprintf("The %s plugin made %s.", a.Plugin, plural(len(res.Files), "file"))
+			res.Summary = fmt.Sprintf("The %s Head made %s.", a.Plugin, plural(len(res.Files), "file"))
 		}
 		pctx, pc := context.WithTimeout(context.Background(), 8*time.Second)
 		_, _ = c.Progress(pctx, a.StepID, res.Summary, "")
