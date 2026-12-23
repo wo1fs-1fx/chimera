@@ -1001,10 +1001,10 @@ const paperEnd = "\ue0f7" // stands where a page ends while Quick Look, which le
 
 // pagesMarked is a copy of a Word file with its page breaks as marks. extra: there's something at the top or the
 // foot of its pages, which Quick Look leaves out too.
-func (c *converting) pagesMarked(in string) (out string, extra bool) {
+func (c *converting) pagesMarked(in string) (out string, extra bool, err error) {
 	z, err := openDocZip(in)
 	if err != nil {
-		return in, false
+		return in, false, err
 	}
 	defer z.close()
 	rels := z.rels("")
@@ -1017,7 +1017,7 @@ func (c *converting) pagesMarked(in string) (out string, extra bool) {
 	}
 	doc, err := z.part(main)
 	if err != nil || len(doc) == 0 {
-		return in, extra
+		return in, extra, err
 	}
 	marked := wordBreakRe.ReplaceAllFunc(doc, func(b []byte) []byte {
 		if bytes.HasPrefix(b, []byte("<w:last")) { // only where Word's last page ended by itself
@@ -1029,14 +1029,14 @@ func (c *converting) pagesMarked(in string) (out string, extra bool) {
 		return append(slices.Clone(b), "<w:r><w:t>"+paperEnd+"</w:t></w:r>"...)
 	})
 	if !bytes.Contains(marked, []byte(paperEnd)) {
-		return in, extra
+		return in, extra, nil
 	}
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
 	for _, f := range z.r.File {
 		if partKey(f.Name) != partKey(main) {
 			if w.Copy(f) != nil {
-				return in, extra
+				return in, extra, nil
 			}
 			continue
 		}
@@ -1046,9 +1046,9 @@ func (c *converting) pagesMarked(in string) (out string, extra bool) {
 	}
 	out = c.made(".docx")
 	if w.Close() != nil || os.WriteFile(out, b.Bytes(), 0o600) != nil {
-		return in, extra
+		return in, extra, nil
 	}
-	return out, extra
+	return out, extra, nil
 }
 
 // quickLook has a Mac's Quick Look draw a Word or PowerPoint file as a page, and readies that for paper.
@@ -1070,7 +1070,10 @@ func (c *converting) quickLook(i int) (string, error) {
 		return page, os.WriteFile(page, append(b, []byte("<style>"+paperLook(map[bool]string{true: "Letter", false: "A4"}[letterPaper()])+"</style>")...), 0o600)
 	}
 	if s.ext == ".docx" || s.ext == ".docm" {
-		marked, extra := c.pagesMarked(in)
+		marked, extra, err := c.pagesMarked(in)
+		if err != nil { // its words can't be read either, and say why
+			return "", err
+		}
 		in = marked
 		if extra && c.ext == ".pdf" {
 			c.note("What stands at the top and the foot of its pages (a page number, say) isn't in it")
@@ -1085,7 +1088,7 @@ func (c *converting) quickLook(i int) (string, error) {
 	}
 	page := filepath.Join(dir, filepath.Base(in)+".qlpreview", "Preview.html")
 	b, err := os.ReadFile(page)
-	if err != nil || len(b) == 0 {
+	if err != nil || strings.TrimSpace(htmlMarkdown(string(b))) == "" {
 		return "", &programErr{name: "qlmanage", err: errors.New("it drew nothing")}
 	}
 	wide := 612
