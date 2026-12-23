@@ -324,8 +324,9 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
   }
 
   // ---------- several windows of one browser ----------
-  {
-    const held = [], took = (name) => held.filter((l) => l.name === name).length;
+  const browser = () => {
+    const held = [], took = (name) => held.filter((l) => l.name === name).length, lines = [];
+    class BroadcastChannel { constructor() { lines.push(this); } postMessage(data) { for (const l of lines) if (l !== this) l.onmessage({ data }); } }
     const locks = { // the browser's own, which its windows share
       query: async () => ({ held: held.map((l) => ({ name: l.name })) }),
       request: (name, how, f) => new Promise((ok, no) => {
@@ -338,7 +339,7 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       }),
     };
     const open = async (front) => {
-      const p = page({ box: { navigator: { locks }, setBusy() {}, detachStream() { const c = p.box.chat; if (c.stream) c.stream.abort(); c.stream = c.busy = null; } } });
+      const p = page({ box: { navigator: { locks }, BroadcastChannel, setBusy() {}, detachStream() { const c = p.box.chat; if (c.stream) c.stream.abort(); c.stream = c.busy = null; } } });
       p.box.document.hasFocus = () => front;
       p.run("connectStream()"); p.last().say("state", { built: "one", network: {} }); await p.pass(1);
       return p;
@@ -350,7 +351,10 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       await p.pass(1);
       return may;
     };
-    const a = await open(true), b = await open(false);
+    return { took, open, follow, oneCloses: () => held.splice(held.findIndex((l) => l.name === "chimera-window"), 1) };
+  };
+  {
+    const { took, open, follow } = browser(), a = await open(true), b = await open(false);
     same([await follow(a), await follow(b), took("chimera-reply")], [true, true, 0], "two windows side by side both follow a reply");
     a.box.detachStream(); b.box.detachStream();
     const c = await open(false);
@@ -367,6 +371,36 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     check(!b.box.chat.stream && took("chimera-reply") === 0, "and none a reply's");
     a.box.document.hidden = false; a.fire("visibilitychange"); await a.pass(1);
     same([a.last().url, took("chimera-rest-1"), took("chimera-rest-2")], ["/api/stream?live=1", 0, 1], "one that's seen again listens, and leaves its place to another");
+  }
+  { // Five and more: the one you're at keeps its connection, and one other. The rest look in every few seconds.
+    const { took, open, oneCloses } = browser(), ws = [];
+    const all = async (ms) => { for (const p of ws) await p.pass(ms); };
+    const kept = () => ws.map((p) => (p.run("!!live.es") ? 1 : 0)).join("");
+    for (let i = 0; i < 4; i++) { ws.push(await open(i === 0)); ws[i].last().say("rev", rev()); await all(1); }
+    same([kept(), took("chimera-other")], ["1111", 0], "four windows have a connection each");
+    ws.push(await open(false)); await all(1);
+    same([kept(), took("chimera-other")], ["11001", 1], "with a fifth the others let go of theirs, but for two");
+    ws[4].last().say("rev", rev()); await all(1);
+    same([kept(), ws[4].run("live.ok"), ws[4].gone.hidden], ["11000", true, true], "the fifth too, once it has heard what's new: nothing is said to be wrong");
+    const c = ws[2];
+    c.box.view = "chat"; c.box.chat.current = "c1"; c.box.$$ = () => [{ _m: { status: "pending" } }];
+    await c.pass(10000); c.log.length = 0;
+    same([c.streams.length, c.last().closed || false], [2, false], "one that let go looks again a few seconds later");
+    c.last().say("state", { built: "one", network: {} }); c.last().say("rev", rev());
+    check(!c.run("live.due.has('open')"), "a reply that another window follows isn't asked after each time");
+    c.last().say("rev", { n: { chats: 2 }, chats: { c1: 2 } });
+    check(c.run("live.due.has('open') && live.due.has('list')"), "what changed is asked for");
+    await c.pass(1000);
+    same([kept(), c.log.some((x) => x[0] === "api" && x[2] === "/api/sessions/c1")], ["11000", true], "with the connection let go of again");
+    ws[0].box.document.hasFocus = () => false; c.box.document.hasFocus = () => true;
+    ws[0].fire("blur"); c.fire("focus"); await all(1);
+    c.last().say("state", { built: "one", network: {} }); c.last().say("rev", rev()); await all(1);
+    same(kept(), "01100", "the one you go to connects at once and stays, and the one you left lets go");
+    ws[1].box.document.hidden = true; ws[1].fire("visibilitychange"); await ws[1].pass(11000);
+    same([took("chimera-other"), took("chimera-rest-1"), ws[1].last().url], [0, 1, "/api/stream?rest=1"], "one that's hidden leaves its place to another");
+    oneCloses(); await ws[3].pass(20000);
+    ws[3].last().say("state", { built: "one", network: {} }); ws[3].last().say("rev", rev()); await all(1);
+    check(ws[3].run("!!live.es && !live.place"), "with one closed there's room for each again");
   }
 
   // ---------- a newer Chimera ----------
