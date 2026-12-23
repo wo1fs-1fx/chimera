@@ -112,3 +112,36 @@ func TestABrokenConnectionIsToldInWords(t *testing.T) {
 		}
 	}
 }
+
+// A message sent the moment Chimera is open waits for it to find out what this computer is: until then every
+// model looks too big, and the chat said that no model here fits.
+func TestAChatWaitsForTheHardwareCheck(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, slowOllama(t).URL)
+	a.ollama.check()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan genEvent, 1)
+	go func() {
+		done <- a.runLocalPrompt(ctx, submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}}, "", func(ev genEvent) {
+			if ev.Type == "delta" {
+				stop()
+			}
+		})
+	}()
+	select {
+	case ev := <-done:
+		t.Fatalf("before the check: %q, %q", ev.Type, ev.Error)
+	case <-time.After(300 * time.Millisecond):
+	}
+	a.sysMu.Lock()
+	a.sys = roomySys
+	a.sysMu.Unlock()
+	select {
+	case ev := <-done:
+		if ev.Type != "cancelled" {
+			t.Errorf("after it: %q, %q", ev.Type, ev.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the check is done, and it still waits")
+	}
+}

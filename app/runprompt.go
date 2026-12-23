@@ -274,6 +274,10 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 		return genEvent{Type: "error", Error: before + sentence(err.Error())}
 	}
 	m, ok := a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
+	// Right after launch the hardware check may not be done, and until it is every model looks too big.
+	for i := 0; !ok && i < 40 && a.sysInfo().OS == "" && rest(ctx, 250*time.Millisecond) == nil; i++ {
+		m, ok = a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
+	}
 	if !ok {
 		return genEvent{Type: "error", Error: "This computer has no chat model that fits. Download one in Models."}
 	}
