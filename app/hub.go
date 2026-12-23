@@ -261,6 +261,15 @@ type waiter struct {
 	ch       chan *hubStep
 }
 
+// dropWaiterLocked has a computer's wait for work end now: it asks again if it still lends. Its heartbeat from just
+// before it began to can come after its first poll, and that poll would go on for 25 s with nobody to give it a step.
+func (h *Hub) dropWaiterLocked(id string) {
+	if wt := h.waiters[id]; wt != nil {
+		delete(h.waiters, id)
+		close(wt.ch)
+	}
+}
+
 type demandEvent struct {
 	At    time.Time
 	Model string // "" = any model
@@ -772,7 +781,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 		h.dirty = true
 	}
 	if !d.lending || d.draining {
-		delete(h.waiters, d.ID)
+		h.dropWaiterLocked(d.ID)
 	}
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
@@ -1492,6 +1501,9 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	defer timer.Stop()
 	select {
 	case st := <-wt.ch:
+		if st == nil { // dropWaiterLocked
+			break
+		}
 		h.mu.Lock()
 		a := h.assignmentFor(st, d)
 		h.mu.Unlock()
@@ -1507,6 +1519,9 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	}
 	select {
 	case st := <-wt.ch: // assigned at the last moment
+		if st == nil {
+			break
+		}
 		if r.Context().Err() != nil {
 			st.Attempts-- // not the device's fault
 			h.requeueLocked(st, "device stopped listening", false)
@@ -2223,7 +2238,7 @@ func (h *Hub) monitor() {
 			if d.online && now.Sub(d.lastSeen) >= offlineAfter {
 				d.online = false
 				d.lending = false
-				delete(h.waiters, d.ID)
+				h.dropWaiterLocked(d.ID)
 				log.Printf("hub: %s went offline", d.Name)
 			}
 		}

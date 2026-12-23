@@ -60,6 +60,46 @@ func TestAComputerTheHubHasntHeardYetWaitsForWork(t *testing.T) {
 	}
 }
 
+// A computer waits for work while the hub hears that it doesn't lend (a heartbeat from just before it did, which came
+// late) or nothing at all for a while: its wait ends, so that it asks again and is given the next step at once.
+func TestAComputerThatWaitsForWorkIsntForgotten(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		h := helperTestHub(t)
+		d := lender("lap", "Laptop", "Sam", midM)
+		d.Token = "tok"
+		h.st.Devices[d.ID], h.tokens[d.Token] = d, d.ID
+		h.stop = make(chan struct{})
+		over := make(chan struct{})
+		go func() { defer close(over); h.monitor() }()
+		t.Cleanup(func() { close(h.stop); <-over })
+		ask := func(method, path, body string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer "+d.Token)
+			w := httptest.NewRecorder()
+			h.routes().ServeHTTP(w, r)
+			return w
+		}
+		answers := make(chan int, 1)
+		go func() { answers <- ask("GET", "/v1/work", "").Code }()
+		waitWithin(t, "it to wait for work", 5*time.Second, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.waiters[d.ID] != nil })
+		if away {
+			h.mu.Lock()
+			d.lastSeen = time.Now().Add(-2 * offlineAfter)
+			h.mu.Unlock()
+		} else if w := ask("POST", "/v1/heartbeat", `{"lending":false,"slots":1,"ollama_ok":true}`); w.Code != 200 {
+			t.Fatalf("a heartbeat: %d %s", w.Code, w.Body)
+		}
+		select {
+		case code := <-answers:
+			if code != 204 {
+				t.Errorf("away %v: its wait ends with %d", away, code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("away %v: it still waits, and nobody gives it a step", away)
+		}
+	}
+}
+
 // lendingTo is a computer that lends one model to a hub that counts how often it's asked for work, and
 // answers the first time that it isn't ready yet, then at once that there's none.
 func lendingTo(t *testing.T) (*Node, *atomic.Int32) {
