@@ -154,6 +154,18 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	// One that its own person pressed there is shown without an order.
 	h.heardUpdateLocked(d, says(stampB, &UpdateStatus{Order: pressedHere + "1", Built: stampC, State: updDownloading}))
 	state(updDownloading)
+
+	// Somebody put a 1.2.0 back on it by hand. It will never say a word of its order, and the host waits for none.
+	h.CancelUpdate(nil)
+	h.heardUpdateLocked(d, says(stampB, nil))
+	if n, _ := h.OrderUpdate(m, nil); n != 1 {
+		t.Fatal("it isn't asked")
+	}
+	h.heardUpdateLocked(d, &heartbeatReq{Name: "FX2", AppVersion: "1.2.0", Built: stampA, Platform: updateHere, Can: []string{"think"}})
+	state("")
+	if d.orderLocked() != nil || h.updatesGoing() != 0 {
+		t.Error("the host waits for a computer that knows nothing of updates")
+	}
 }
 
 func TestWhatAnUpdateIsWaitingForOutlivesTheHost(t *testing.T) {
