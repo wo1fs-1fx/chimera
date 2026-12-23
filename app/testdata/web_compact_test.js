@@ -21,10 +21,10 @@ const railSess = () => chat.sess;
 const localStorage = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); } };
 const listeners = {};
 const page = new Function("$", "$$", "chat", "railSess", "S", "localStorage", "document", "setHTML", "api", "toast", "confirm", "openSession", "chatSees", "drawCompacted", "renderRail", "showCompactSummary",
-  ['"use strict";', icons, line("const esc = "), line("const fmtNum = "), line("const ctxNum = "), line("const CHI_COMPACT = "), line("const PICS_LINE_TOKENS = "), line("const argsLen = "), line("const roomAnim = "),
+  ['"use strict";', icons, line("const esc = "), line("const fmtNum = "), line("const ctxNum = "), line("const CHI_COMPACT = "), line("const PICS_LINE_TOKENS = "), line("const argsLen = "), line("const roomAnim = "), line("const STAYS_WHOLE = "),
     "const vmcBriefSent = () => false, vmcNewestBriefPics = () => null;",
     part("const COMPACT_LEAST = ", "function showCompactSummary("), part("async function compactAction(", "async function setContext("),
-    "return { compactPick, renderCompact, sinceCompacted, setCompactEvery, compactAction, compacting, newChatEvery };"].join("\n"))(
+    "return { compactPick, sumsAlone, renderCompact, sinceCompacted, setCompactEvery, compactAction, compacting, newChatEvery };"].join("\n"))(
   (s) => (s === "#rail-compact" ? box : null), (s) => (s === "#messages .msg" ? shown : s === "#messages .msg.user" ? shown.filter((x) => x._m.role === "user") : []), chat, railSess,
   { engines: [{ id: "fake", name: "Fake Flash" }] }, localStorage, { addEventListener: (k, f) => { listeners[k] = f; } }, (el, h) => { html = h; },
   async (method, url, body, signal) => { asked.push([method, url, body]); return answer(signal); }, (m) => { asked.push(["toast", m]); }, () => true, () => {}, () => false, () => {}, () => {}, () => {});
@@ -40,6 +40,7 @@ for (const c of JSON.parse(fs.readFileSync(process.argv[2], "utf8"))) {
   const cs = open(c.chat), p = page.compactPick(cs);
   check((p ? p.upto : 0) === c.upto, `${c.what}: the page would sum up to ${p ? p.upto : "nothing"}, Chimera to ${c.upto}`);
   check(html.includes('data-compact="now" disabled') === !c.upto, `${c.what}: the button ${c.upto ? "can be pressed" : "can't"}`);
+  check(page.sumsAlone() === c.alone, `${c.what}: the page says ${page.sumsAlone() ? "something" : "nothing"} would be summed up before the next message once it doesn't fit, Chimera ${c.alone ? "something" : "nothing"}`);
 }
 
 // ---------- the button and the switch ----------
@@ -51,6 +52,8 @@ open({ messages: [...talk(4), { role: "assistant", content: "", status: "pending
 check(html.includes("Ready once this reply is done") && html.includes(" disabled"), "not while a reply is written");
 open({ messages: talk(1).map((m) => ({ ...m, content: "Hi." })) });
 check(html.includes("Nothing to sum up yet") && html.includes(" disabled"), "nothing to sum up");
+open({ messages: [], start: { engine: "fake" } });
+check(!page.sumsAlone(), "an empty chat: nothing to sum up before its first message");
 let cs = open({ messages: talk(4), start: { engine: "fake" }, compact: { upto: 6, len: 8, before: 92300, after: 1240 } });
 check(html.includes("Nothing new to sum up yet") && html.includes("Messages 2–6 go as a summary: 90.1K → 1.2K tokens.") && html.includes('data-compact="show"') && html.includes('data-compact="undo"'), `once it's compacted: ${html}`);
 cs = open({ messages: talk(4), start: { engine: "fake" }, compact_every: 10 });
