@@ -947,6 +947,18 @@ def part_phone(c, a, b, phone):
     p.sees("the reply's end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
     p.keeps("to the end of the chat", "$('#messages').scrollHeight - $('#messages').scrollTop - $('#messages').clientHeight < 5")
     check("a phone's page holds one connection of its own", p.eval("!!live.es && live.ok"))
+    # Its Wi-Fi drops for a moment: Chimera is there again, and the stream of the reply has died without a word.
+    p.eval("""(() => { const f = window.fetch; window.__n = window.__dead = 0;
+      window.fetch = async (u, o) => { const r = await f(u, o); if (!/\\/stream$/.test(String(u)) || !r.body) return r;
+        const mine = ++window.__n, gone = () => window.__dead >= mine;
+        return new Response(r.body.pipeThrough(new TransformStream({ transform(x, c) { if (!gone()) c.enqueue(x); }, flush() { return gone() ? new Promise(() => {}) : undefined; } })), { status: r.status, headers: r.headers }); }; })()""")
+    a.say("Say it slowly 40")
+    p.sees("another message sent on the computer", MSGS + ".length === 6 && chat.busy && /word3/.test(%s)" % SAYS)
+    p.eval("window.__dead = window.__n; liveLost()")
+    n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
+    p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
+    p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    p.goto("about:blank")  # it's put away: from here on it doesn't listen either
 
 
 def part_rest(c, a, b, phone):
@@ -970,6 +982,35 @@ def part_rest(c, a, b, phone):
     b.sees("the chat as it is now", "%s.length === %d && /One more/.test(%s)" % (MSGS, n + 2, SAYS), more="[%s.length, live.ok, live.resting]" % MSGS)
     b.sees("the list as it is now", ROW % "knots00001" + ".textContent.includes('Knots and bends')")
     b.sees("the settings as they are now", "S.settings.max_model_gb === 14")
+    # A reply that ends while it's hidden and still listens, before it rests.
+    n += 2
+    b.eval("LIVE.rest = 2500")
+    a.say("Tell me slowly 12")
+    b.sees("the reply begin", "%s.length === %d && chat.busy" % (MSGS, n + 2))
+    b.hide()
+    a.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 6)
+    b.soon("live.resting && live.ok", 5)
+    b.show()
+    b.sees("the reply whole, and that it's done", "!chat.busy && /and done/.test(%s) && !%s.querySelector('.led.pulse')" % (SAYS, ROW % "bread00001"), more="[!!chat.busy, [...live.due], %s]" % SAYS)
+    # Put into the folders while no window is looked at.
+    for w in (a, b):
+        w.eval("LIVE.rest = 300")
+        w.hide()
+    for w in (a, b):
+        w.soon("live.resting && live.ok", 4)
+    time.sleep(0.5)
+    c.chat("while00001", "Put in meanwhile", [("user", "Hi"), ("assistant", "Hello.")], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    shutil.copytree(os.path.join(c.data, "skills", "calculator"), os.path.join(c.data, "skills", "abacus"))
+    with open(os.path.join(c.data, "skills", "abacus", "SKILL.md")) as f:
+        words = f.read()
+    with open(os.path.join(c.data, "skills", "abacus", "SKILL.md"), "w") as f:
+        f.write(words.replace("name: calculator", "name: abacus"))
+    b.show()
+    b.sees("a chat put into the folder while nobody looked", ROW % "while00001")
+    a.open("library")
+    a.show()
+    a.sees("and a skill", "$$('#view-library .skill-card').some((x) => x.textContent.includes('abacus'))", 5, "$$('#view-library .skill-card').length")
+    a.open("chat")
 
 
 def part_again(c, a, b, phone, one):

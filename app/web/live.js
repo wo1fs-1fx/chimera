@@ -23,7 +23,8 @@ const live = {
   retry: 0, watch: 0, gone: 0, sleep: 0, drawn: 0, drawing: false, day: "",
   // The counts as heard last, and which run of Chimera they're from.
   boot: "", n: {},
-  // What changed and isn't asked for yet; what's being asked for; when each was last; when to look again.
+  // What changed and isn't asked for yet; what's being asked for; when each was last; when to look again. Counted
+  // with performance.now(), as pressed and over below: the computer's clock may be put back.
   due: new Set(), asking: new Set(), asked: {}, timer: 0, at: 0,
   // The open chat: which one the page shows, one being opened, what its next look waits for, a reply to follow
   // anew, a chat whose reply this window only followed, and one said to be deleted; the list: which answer is
@@ -34,7 +35,7 @@ const live = {
   newer: "", tried: "", turn: 0, touched: 0, left: 0, leaving: false, back: null, given: null,
   // loads: numbers that came while the Network page didn't show; what the mouse is at: a chat being dragged, the
   // computer's own file dialog, a button held down, and when it last moved over a list; late, a draw that waits.
-  loads: false, dragging: false, picking: false, pressed: 0, over: 0, late: 0,
+  loads: false, dragging: false, picking: false, pressed: 0, over: -Infinity, late: 0,
 };
 const liveRemote = () => document.documentElement.classList.contains("remote"); // a phone (phone.js)
 
@@ -54,9 +55,10 @@ function connectStream() {
   for (const [ev, on] of [["click", true], ["change", false], ["cancel", false]]) { // the computer's own file dialog is up
     document.addEventListener(ev, (e) => { if (e.target.matches && e.target.matches('input[type="file"]')) live.picking = on; }, true);
   }
-  addEventListener("pointerdown", () => { live.pressed = Date.now(); }, true);
+  addEventListener("pointerdown", () => { live.pressed = performance.now(); }, true);
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { live.pressed = 0; }, true);
-  for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
+  for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = performance.now(); }, { passive: true });
+  addEventListener("focus", () => { if (liveStranded()) liveMark("open"); }); // a reply this window only said was being written
   live.day = new Date().toDateString();
   liveConnect();
   if (document.hidden) liveSight();
@@ -85,6 +87,7 @@ function liveUp() {
   Object.assign(live, { ok: true, lost: 0, tries: 0, bye: "" });
   clearTimeout(live.gone);
   $("#gone").hidden = true;
+  if (live.due.size) liveSoon(0); // what changed while the window was hidden, or its connection away
 }
 // No connection: it's tried again quickly at first, since Chimera may only be starting again, then ever more
 // seldom. Refused rather than gone, from a phone: it may not be paired any more.
@@ -93,6 +96,8 @@ function liveLost(refused = false) {
   live.ok = false;
   live.lost = live.lost || Date.now();
   live.tries++;
+  live.again = true; // the stream of a reply it follows may have died too, without a word
+  live.due.add("open");
   if (refused && liveRemote()) {
     fetch("/api/phone/me", { cache: "no-store" }).then((r) => r.json()).then((me) => { if (me && me.paired === false) location.replace("/pair"); }).catch(() => {});
   }
@@ -138,6 +143,7 @@ function liveSight() {
   const away = live.hidden ? Date.now() - live.hidden : 0;
   live.hidden = 0;
   if (live.resting || !live.es || away >= LIVE.rest || Date.now() - live.heard >= LIVE.quiet) { // a phone's timers sleep with it
+    for (const k of ["list", "skills", "styles"]) liveMark(k); // the folders weren't looked at meanwhile, if no other window was (revs.go)
     live.lost = live.tries = 0;
     liveConnect();
   } else { liveSoon(0); liveLoadsSeen(); }
@@ -155,9 +161,9 @@ function liveRest() {
 
 // A button that's drawn again between press and release loses its click, so what comes by itself waits for the
 // release (a moment at most: a browser doesn't always tell of one, on a scroll bar say).
-const livePressed = () => !!live.pressed && Date.now() - live.pressed < 1500;
+const livePressed = () => !!live.pressed && performance.now() - live.pressed < 1500;
 // Nor do a list's rows move while the mouse is on its way to one of them.
-const liveOver = () => Date.now() - live.over < 600;
+const liveOver = () => performance.now() - live.over < 600;
 
 // ---------- the state ----------
 function liveState(st) {
@@ -260,11 +266,11 @@ function liveMark(k) {
 }
 // liveLater asks again after ms, for one that couldn't be had.
 function liveLater(k, ms) {
-  live.asked[k] = Date.now() + ms - LIVE_ASK[k].gap;
+  live.asked[k] = performance.now() + ms - LIVE_ASK[k].gap;
   liveMark(k);
 }
 function liveSoon(ms = LIVE.gather) {
-  const at = Date.now() + ms;
+  const at = performance.now() + ms;
   if (live.at && live.at <= at) return;
   clearTimeout(live.timer);
   live.at = at;
@@ -280,11 +286,11 @@ function liveFlush() {
     const a = LIVE_ASK[k];
     if (live.asking.has(k) || !a.on()) continue;
     if (a.held && a.held()) { next(500); continue; }
-    const wait = (live.asked[k] || 0) + a.gap - Date.now();
+    const wait = (live.asked[k] ?? -Infinity) + a.gap - performance.now();
     if (wait > 0) { next(wait); continue; }
     live.due.delete(k);
     live.asking.add(k);
-    live.asked[k] = Date.now();
+    live.asked[k] = performance.now();
     const held = livePageHeld();
     Promise.resolve().then(a.ask).then(held).catch((e) => console.warn(`${k}:`, e)).finally(() => { live.asking.delete(k); if (live.due.has(k)) liveSoon(); });
   }
@@ -292,7 +298,7 @@ function liveFlush() {
 }
 // A page was opened (setView), and has just asked for all it shows: what else is due on it comes now.
 function liveEntered(v) {
-  for (const k of { chat: ["list"], library: ["library", "skills", "shelf", "styles", "docs"] }[v] || []) { live.due.delete(k); live.asked[k] = Date.now(); }
+  for (const k of { chat: ["list"], library: ["library", "skills", "shelf", "styles", "docs"] }[v] || []) { live.due.delete(k); live.asked[k] = performance.now(); }
   liveLoadsSeen();
   if (live.due.size) liveSoon(0);
 }
