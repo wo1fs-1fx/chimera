@@ -175,7 +175,7 @@ func TestAPersonsCellsStayAsTheyAre(t *testing.T) {
 	if got := sheetSays(t, x); got != "Song,Year,Hours|'Til dawn,'90s,38:30|**x**,'0123,05:15|'=1+1,=1+1,**12**" {
 		t.Errorf("%s", got)
 	}
-	if s := partIn(t, x, "xl/worksheets/sheet1.xml"); strings.Contains(s, "<f>") || !strings.Contains(s, "<v>1.6041666666666667</v>") {
+	if s := zipPart(t, x, "xl/worksheets/sheet1.xml"); strings.Contains(s, "<f>") || !strings.Contains(s, "<v>1.6041666666666667</v>") {
 		t.Errorf("a formula, or its hours aren't a number: %s", s)
 	}
 	// From an Excel file too, and back to a CSV.

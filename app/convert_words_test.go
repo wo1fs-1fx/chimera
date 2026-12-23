@@ -46,3 +46,16 @@ func TestAReadmesTagsAreReadWithIt(t *testing.T) {
 		t.Errorf("%s", d.is)
 	}
 }
+
+// A table's rows aren't all as wide as each other: a title over all of its columns is one cell in a Word file. None of
+// the wider ones loses what stands past the first row.
+func TestATableIsAsWideAsItsWidestRow(t *testing.T) {
+	const table = "| Budget 2026 |\n| Rent | 900 |\n| Food | 120 | a \\| b |"
+	md := tablesMarked(strings.Split("Before\n"+table+"\nAfter\n| One | Two |\n| 1 | 2 |", "\n"))
+	if want := "Before\n\n| Budget 2026 |  |  |\n| --- | --- | --- |\n| Rent | 900 |\n| Food | 120 | a \\| b |\n\nAfter\n\n| One | Two |\n| --- | --- |\n| 1 | 2 |"; md != want {
+		t.Errorf("%s", md)
+	}
+	if got := sayBlocks(parseMarkdown(md)); got != "Before\ntable \"\\x00\\x00\\x00\" Budget 2026 ;  ;  / Rent ; 900 ;  / Food ; 120 ; a | b\nAfter\ntable \"\\x00\\x00\" One ; Two / 1 ; 2" {
+		t.Errorf("%s", got)
+	}
+}

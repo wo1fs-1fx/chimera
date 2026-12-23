@@ -1,32 +1,10 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 )
-
-// partIn is one of the parts of an Office file.
-func partIn(t *testing.T, data []byte, name string) string {
-	t.Helper()
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := z.Open(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
 
 // workedOut is what formulas come to in a sheet, the last row's, and what the model hears of them.
 func workedOut(t *testing.T, sheet string) (says []string, looks []string, notes string) {
@@ -66,7 +44,7 @@ func TestAResultsLook(t *testing.T) {
 		}
 	}
 	d := madeOf(t, ".xlsx", "Cost,Pieces,Each\n$25,200,=A2/B2\n", "")
-	if s := partIn(t, d.data, "xl/styles.xml"); !strings.Contains(s, `formatCode="&quot;$&quot;#,##0.000"`) {
+	if s := zipPart(t, d.data, "xl/styles.xml"); !strings.Contains(s, `formatCode="&quot;$&quot;#,##0.000"`) {
 		t.Errorf("not as the file has it: %s", s)
 	}
 }
@@ -171,7 +149,7 @@ func TestWhatExcelWouldRefuse(t *testing.T) {
 		t.Error("a formula doesn't find the sheet it names")
 	}
 	d := madeOf(t, ".xlsx", "Words\n"+strings.Repeat("a", 32_766)+"📊\n"+strings.Repeat("é", 32_767)+"\n", "")
-	if s := partIn(t, d.data, "xl/sharedStrings.xml"); strings.Contains(s, "📊") || !strings.Contains(s, "<t>"+strings.Repeat("a", 32_766)+"</t>") || !strings.Contains(s, "<t>"+strings.Repeat("é", 32_767)+"</t>") || !strings.Contains(strings.Join(d.notes, " "), "A cell holds 32,767 letters at most") {
+	if s := zipPart(t, d.data, "xl/sharedStrings.xml"); strings.Contains(s, "📊") || !strings.Contains(s, "<t>"+strings.Repeat("a", 32_766)+"</t>") || !strings.Contains(s, "<t>"+strings.Repeat("é", 32_767)+"</t>") || !strings.Contains(strings.Join(d.notes, " "), "A cell holds 32,767 letters at most") {
 		t.Errorf("a cell of too many letters: %v", d.notes)
 	}
 }
