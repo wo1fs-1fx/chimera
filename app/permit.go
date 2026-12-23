@@ -327,6 +327,7 @@ func (p *permits) permit(ctx context.Context, need Grant, ask Ask) (AskAnswer, e
 		_, err = p.app.sessions.Edit(p.chat, func(s *Session) { s.Allowed = addGrant(s.Allowed, need) })
 	case "always":
 		err = p.app.grants.Add(need)
+		p.app.changed(revGrants)
 	}
 	if err != nil { // it's still a yes for now
 		return ans, nil
@@ -423,6 +424,7 @@ func (a *App) permitRoutes(mux *http.ServeMux) {
 			})
 		} else {
 			err = a.grants.Remove(req.Kind, req.What)
+			a.changed(revGrants)
 		}
 		if err != nil {
 			writeErr(w, 404, err.Error())

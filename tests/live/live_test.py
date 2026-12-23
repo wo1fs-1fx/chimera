@@ -136,6 +136,7 @@ class Copy:
             os.makedirs(d)
         self.write("config.json", {"owner": "Alex", "device_name": "Test Mac", "setup_done": True, "auto_start_ollama": False, "web_off": True,
                                    "phone_port": self.port + 2, "app_window": False})
+        self.write("grants.json", [{"kind": "run", "what": w, "words": "Run %s commands" % w, "at": "2026-12-01T10:00:00Z"} for w in ("python3", "node")])
         day = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - n * 86400))
         long = "\n\n".join("Paragraph %d of a long answer, with enough words in it to take up a line or two of the window it's shown in." % i for i in range(1, 9))
         code = "A script:\n\n`one.py`\n```python\nprint(\"one\")\nprint(\"two\")\n```\n\nAnd another:\n\n`two.py`\n```python\nprint(\"three\")\nprint(\"four\")\n```"
@@ -805,12 +806,34 @@ def part_settings(c, a, b, phone):
     b.eval("$('#mem-new').value = ''")
     c.api("POST", "/api/settings", {"max_model_gb": 12})
     b.sees("a setting changed", "String($('[data-setting=max_model_gb]').value) === '12'")
+    # An address half typed beside what changes: it isn't drawn over, nor saved as far as it went.
+    b.eval("setAdvanced('settings', true)")
+    b.write("[data-setting=pool_addr]", "100.101.1")
+    was = b.eval("$('#settings-network .code').textContent")
+    c.api("POST", "/api/network/new-invite")
+    b.sees("a new invite code", "$('#settings-network .code').textContent !== '%s'" % was)
+    b.keeps("the address half typed", "$('[data-setting=pool_addr]').value === '100.101.1' && document.activeElement === $('[data-setting=pool_addr]')", "[$('[data-setting=pool_addr]').value, document.activeElement.outerHTML.slice(0, 80)]")
+    time.sleep(0.5)
+    check("it isn't saved yet", not c.api("GET", "/api/state")["settings"].get("pool_addr"), c.api("GET", "/api/state")["settings"].get("pool_addr"))
+    b.eval("$('[data-setting=pool_addr]').value = ''")
+    # What models may do without asking, taken back in the other window.
+    a.open("settings")
+    a.soon("$$('[data-allowed]').length === 2", 5)
+    b.soon("$$('[data-allowed]').length === 2", 5)
+    a.click("[data-allowed='0']")
+    b.sees("a yes taken back", "$$('[data-allowed]').length === 1", more="$('#settings-allowed').textContent")
     c.api("PATCH", "/api/sessions/knots00001", {"folder": os.path.join(c.work, "folder")})
     a.chat("knots00001")
     a.eval("rail.open || toggleRail()") if a.eval("typeof toggleRail === 'function'") else None
     a.soon("notesFile.view && notesFile.for.startsWith('knots00001') && !notesFile.busy")
     c.api("PUT", "/api/sessions/knots00001/notes-file", {"text": "Ropes are kept in the shed."})
     a.sees("the folder's notes file", "$('#rail-notes').textContent.includes('Ropes are kept in the shed') || JSON.stringify(notesFile.view || {}).includes('Ropes are kept in the shed')", more="JSON.stringify(notesFile)")
+    a.eval("setRail(true); $('#rs-notes').open = true")
+    a.write("#rail-mem-new", "I like st")
+    c.api("POST", "/api/memory/entries", {"text": "Ropes are measured in metres."})
+    a.sees("a new line of the memory in Session", "$('#rail-notes').textContent.includes('Ropes are measured in metres')")
+    a.keeps("the line half typed under it", "$('#rail-mem-new').value === 'I like st' && document.activeElement.id === 'rail-mem-new'", "[$('#rail-mem-new').value, document.activeElement.id]")
+    a.eval("$('#rail-mem-new').value = ''")
 
 
 def part_phone(c, a, b, phone):

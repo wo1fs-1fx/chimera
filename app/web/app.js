@@ -1120,10 +1120,11 @@ function renderNetworkSettings() {
     if (h.error) html += `<p class="fine" style="color:var(--brick)">${esc(h.error)}</p>`;
   }
   if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
-  // Pool address: a hub every device joins on its own, from any network.
-  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
+  // Pool address: a hub every device joins on its own, from any network. Drawn once, beside the rest: an address
+  // half typed was lost when the rest changed, or saved as far as it went.
+  if (!$("#net-now")) box.innerHTML = `<div id="net-now"></div><label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
     <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (your Studio over Tailscale works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
-  setHTML(box, html);
+  setHTML($("#net-now"), html);
 }
 
 // ---------- your memory (memory.go) ----------
@@ -5249,8 +5250,6 @@ function railFiles() {
 
 // Your notes in this chat (chat_notes.go): a switch, what it started with, and how often it was told of a change.
 function railNotes() {
-  const typing = $("#rail-mem-new");
-  if (typing && typing.value.trim() && document.activeElement === typing) return; // don't redraw what you're typing in
   const s = railSess(), off = s ? !!s.no_notes : !!chat.noNotes;
   const g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
   const bits = [];

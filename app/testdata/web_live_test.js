@@ -41,7 +41,8 @@ function page(more = {}) {
     $: (q) => els[q] || null, $$: () => [], render: () => log.push(["render"]), renderRack: () => log.push(["rack"]), fillLoads: () => log.push(["loads"]), awayWords: (d) => (d.elsewhere >= 50 ? "Busy with other work" : ""), deviceStatus: (d) => ({ text: d.online ? "Online" : `Offline ${d.last_seen_sec}` }),
     api: async (...x) => { log.push(["api", ...x]); return null; }, toast: (...x) => log.push(["toast", ...x]), railSoon() {}, composeCalls: () => log.push(["calls"]),
   };
-  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
+  box.myApps = { list: null, busy: false };
+  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone", "Allowed", "Apps"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
   box.window = box;
   Object.assign(box, more.box);
   const ctx = vm.createContext(box);
@@ -69,7 +70,7 @@ function page(more = {}) {
     },
   };
 }
-const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes"];
+const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes", "grants", "apps"];
 const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fromEntries(KINDS.map((k) => [k, 1])), ...more });
 
 (async () => {
@@ -154,9 +155,18 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     p.els["#prompt"].value = "/pla"; p.last().say("rev", { boot: "b1", built: "one", n: { skills: 3 } });
     await p.pass(3000);
     same([p.took(["skills", "calls"]), p.box.skills.loaded], [["calls"], false], "in a chat the skills are read again when a name is typed");
+    p.took(["allowed", "apps"]);
     p.box.view = "settings"; p.last().say("rev", { boot: "b1", built: "one", n: { phones: 3, chats: 3 } });
     await p.pass(1000);
-    same(p.took(asked), ["phone"], "Settings shows the phones");
+    same(p.took([...asked, "allowed", "apps"]).sort(), ["allowed", "apps", "phone"], "Settings shows the phones, and what was due there since the page opened");
+    p.last().say("rev", { boot: "b1", built: "one", n: { grants: 4 } });
+    await p.pass(1000);
+    same(p.took(["allowed", "apps", "phone"]), ["allowed"], "a yes taken back in another window");
+    p.box.myApps.busy = true; p.last().say("rev", { boot: "b1", built: "one", n: { apps: 5 } });
+    await p.pass(1500);
+    same(p.took(["allowed", "apps"]), [], "the apps are being asked for already");
+    p.box.myApps.busy = false; await p.pass(600);
+    same(p.took(["allowed", "apps"]), ["apps"], "so once more after that");
   }
 
   // ---------- the open chat: what changed in a message ----------

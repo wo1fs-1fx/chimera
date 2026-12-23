@@ -274,6 +274,17 @@ func TestEveryChangeAWindowAsksForIsCounted(t *testing.T) {
 
 	do("POST", "/api/phone/code", "")
 	check("a code for a phone", []string{revPhones}, nil)
+
+	if err := a.grants.Add(Grant{Kind: "folder", What: "/tmp/papers"}); err != nil {
+		t.Fatal(err)
+	}
+	do("POST", "/api/grants/remove", `{"kind":"folder","what":"/tmp/papers"}`)
+	check("a yes for every chat taken back", []string{revGrants}, nil)
+	a.apps.mu.Lock()
+	a.apps.here = []appHere{{card: ownCards()[0], path: "/Applications/Made up.app"}}
+	a.apps.mu.Unlock()
+	do("POST", "/api/apps/"+ownCards()[0].ID, `{"on":true}`)
+	check("an app switched on for models", []string{revApps}, nil)
 }
 
 func quotedJSON(s string) string {

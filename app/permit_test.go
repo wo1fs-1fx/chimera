@@ -148,8 +148,12 @@ func TestAModelAsksBeforeItLeavesItsFolder(t *testing.T) {
 	change := Grant{Kind: "change", What: "/Users/alex/Pictures"}
 	put(change)
 	q = nextAsk(t, ch)
+	since := toldParts(a)
 	answerIt(t, a, `{"ask":"`+q.ID+`","yes":true,"for":"always"}`, false)
 	said("always")
+	if k, _ := since(); len(k) != 1 || k[0] != revGrants {
+		t.Errorf("a window that shows what's allowed hears %q", k)
+	}
 	again := &permits{app: &App{grants: NewGrantStore(a.dataDir)}}
 	if !again.allowed(Grant{Kind: "read", What: "/Users/alex/Pictures/2019"}) || again.allowed(Grant{Kind: "run", What: "/Users/alex/Pictures"}) {
 		t.Fatal("allowed for every chat: it isn't there after a restart, or covers something else")
