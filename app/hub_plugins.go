@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -323,6 +324,11 @@ func withoutBrackets(s string) string {
 	return b.String()
 }
 
+// paintsModels: a 3D Head that can give a model its colours on the computer it's on (Hunyuan3D's one-click install can't).
+func paintsModels(c PluginCandidate) bool {
+	return slices.Contains(c.Caps, "textured-model") || slices.Contains(c.Caps, "pbr-texture")
+}
+
 // rankPluginCandidates puts the best candidate first. The most relevant lead,
 // compared before the cap; the star rating decides only between candidates
 // within pluginRatingBand of the most relevant one left, then relevance, uses
@@ -350,6 +356,9 @@ func rankPluginCandidates(cs []PluginCandidate) {
 			}
 			if a.match != b.match {
 				return a.match > b.match
+			}
+			if x, y := paintsModels(a), paintsModels(b); x != y {
+				return x
 			}
 			if a.Uses != b.Uses {
 				return a.Uses > b.Uses

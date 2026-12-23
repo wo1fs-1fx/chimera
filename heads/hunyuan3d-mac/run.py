@@ -89,7 +89,7 @@ def probe():
 
 
 def job_env(cache):
-    env = {k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "TMPDIR", "LANG")}
+    env = {k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "TMPDIR", "LANG") or k.startswith("PYTORCH_")}
     hf = os.path.join(cache, "hf")
     env.update({
         "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
@@ -152,7 +152,7 @@ def run(req, out_dir):
     if not p["have"]:
         return {"ok": False, "error": "Hunyuan3D can't run on this computer: " + "; ".join(p["missing"]), "retryable": True}, 3
     opts = req.get("options") or {}
-    texture = bool(opts.get("texture", True))
+    texture = bool(opts.get("texture", "pbr-texture" in p["caps"]))
     if texture and "pbr-texture" not in p["caps"]:
         return {"ok": False, "error": "Texturing can't run on this computer: " + texture_missing() + ". Ask again for an untextured mesh, or fix that first.", "retryable": True}, 3
     job = {

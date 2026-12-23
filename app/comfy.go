@@ -123,7 +123,10 @@ func (a *App) ollamaFor(m PluginManifest) []string {
 	if a == nil || a.ollama == nil || !slices.Contains(m.Env, "OLLAMA_HOST") {
 		return nil
 	}
-	return []string{"OLLAMA_HOST=" + a.ollama.Client().Base}
+	if base := a.ollama.Client().Base; base != "http://127.0.0.1:11434" {
+		return []string{"OLLAMA_HOST=" + base}
+	}
+	return nil
 }
 
 // comfyUse is one Head's run on it. A nil one (a Head that doesn't work through it) does nothing.

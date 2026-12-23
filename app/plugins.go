@@ -918,6 +918,11 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return l.Buffer.Write(p)
 }
 
+// ReadFrom has io.Copy, which os/exec reads a program with, go through Write: the buffer's own would take everything.
+func (l *limitedBuffer) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{l}, r)
+}
+
 var _ io.Writer = (*limitedBuffer)(nil)
 
 // ---------- the plugin sandbox ----------

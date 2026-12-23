@@ -283,6 +283,7 @@ type assetStep struct {
 	job   *assetJob
 	kind  string // draw, check, rig, picture, mesh, look
 	avoid map[string]bool
+	lost  bool // it went with the network's host once
 	// While it's done: in which lane, on which computer, since when, and what stops it. twin is the same
 	// step on a second computer, once this one took too long (assets_second.go); beaten, that its twin was
 	// done first.
@@ -606,7 +607,11 @@ func (r *assetRun) work(m assetMaker) {
 			r.checkedLocked(s.job, seen, looked)
 		case err != nil:
 			log.Printf("assets: %s failed on %s: %v", doing, where, err)
-			s.avoid[m.Device] = true
+			if err.Error() == stepLost && !s.lost {
+				s.lost = true // once more, there too
+			} else {
+				s.avoid[m.Device] = true
+			}
 			if twin { // the other computer goes on with it
 				s.twin.twin = nil
 			} else if slices.ContainsFunc(r.makers, func(o assetMaker) bool { return s.canRun(o, r) }) {
