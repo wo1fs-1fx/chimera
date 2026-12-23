@@ -23,20 +23,47 @@ enum Local {
     }
 }
 
+/// Chimera's windows. WebKit hands a key back when the page did no more than listen to it (W, A, S and D in a game, Esc
+/// that closed a menu), and a key that nobody takes sounds the Mac's alert. A browser is silent then, and so are these.
+/// The last to hear of such a key is the window's controller, where it has one (MainWindow), else the window.
+final class QuietWindow: NSWindow {
+    override func noResponder(for selector: Selector) { if selector != #selector(NSResponder.keyDown(with:)) { super.noResponder(for: selector) } }
+}
+
 /// What a web view needs from the window it's in: where it may go, its dialogs, files to pick, windows it
 /// opens and what it downloads. Chimera's page and the ones it opens beside it (a picture, a chat's page in a
 /// window of its own) each have one.
 @MainActor
 final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     weak var window: NSWindow?
+    weak var view: WKWebView?
     /// The port Chimera's page is served on: its web views never leave it.
     var port = 0
+    /// A window beside Chimera's, with something in it that isn't Chimera's own page.
+    var aside = false
     var loaded: (() -> Void)?
     var failed: ((Error) -> Void)?
     var crashed: (() -> Void)?
+    /// Told when the page leaves a click or a key without an answer for a few seconds (false), and when it answers again.
+    var answers: ((Bool) -> Void)?
+    /// Brings a window that was put away back, for a dialog.
+    var bringBack: (() -> Void)?
+    /// Told that a page asked to be stopped, and that taking its frame away wasn't enough.
+    var unstoppable: (() -> Void)?
 
-    private var dialogs: [(NSAlert, (NSApplication.ModalResponse) -> Void)] = []
-    private var asking = false
+    /// A dialog of a page's: from which page in a chat ("" is Chimera's own), and what to do with the answer.
+    private final class Dialog {
+        let alert: NSAlert, page: String, answer: (NSApplication.ModalResponse) -> Void
+        var stop: NSButton?  // "Stop This Page"
+        var over = false
+
+        init(_ alert: NSAlert, _ page: String, _ answer: @escaping (NSApplication.ModalResponse) -> Void) { (self.alert, self.page, self.answer) = (alert, page, answer) }
+    }
+    private var dialogs: [Dialog] = []  // the ones that wait for their turn
+    private var open: Dialog?
+    private var insists = (page: "", times: 0, last: 0.0)  // the page that asked last, how often in a row, and when
+    private var stopped: Set<String> = []                  // pages the person stopped
+    private static var opened = -1.0                       // when a page in a chat last opened a window
 
     /// The settings every web view of Chimera's starts with.
     static func configuration() -> WKWebViewConfiguration {
@@ -50,10 +77,20 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         c.preferences.tabFocusesLinks = true
         c.preferences.isFraudulentWebsiteWarningEnabled = false  // it only ever shows this computer
         c.allowsAirPlayForMediaPlayback = false
-        // The page asks this rather than guess from what the web view can do (app.js's inApp).
-        let about = "window.chimeraApp = Object.freeze({ kind: \"mac\", version: \"\(AppInfo.version)\" });"
-        c.userContentController.addUserScript(WKUserScript(source: about, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Sound waits for a click or a key in the page, as in a browser: a chat that an update opens at night stays quiet.
+        c.mediaTypesRequiringUserActionForPlayback = .audio
+        introduce(c.userContentController)
         return c
+    }
+
+    /// What the page is told before it runs, rather than guess it from what the web view can do: what it's shown in
+    /// (app.js's inApp), and whether pages in chats wait for a click this time, and why (held.js): "stuck", "ended" or
+    /// "stopped".
+    static func introduce(_ c: WKUserContentController, held: String = "") {
+        c.removeAllUserScripts()
+        let about = "window.chimeraApp = Object.freeze({ kind: \"mac\", version: \"\(AppInfo.version)\", held: \"\(held)\" });"
+        c.addUserScript(WKUserScript(source: about, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        c.addUserScript(WKUserScript(source: Downloads.oneByOne, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
 
     static func webView(_ configuration: WKWebViewConfiguration) -> WKWebView {
@@ -75,12 +112,15 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         if action.shouldPerformDownload { return decisionHandler(.download) }
         guard let frame = action.targetFrame else { return decisionHandler(.allow) }  // a window of its own: createWebViewWith
         let scheme = url.scheme?.lowercased() ?? ""
-        if Local.isOurs(url, port: port) || scheme == "about" || scheme == "blob" && !frame.isMainFrame {
+        if Local.isOurs(url, port: port) || scheme == "about" || scheme == "blob" && (!frame.isMainFrame || aside) {
             return decisionHandler(.allow)
         }
         if !frame.isMainFrame {
             // A page in the page: a chat's page, a 3D model's viewer, Chimera3D Studio on a port of its own.
-            return decisionHandler(["http", "https", "data"].contains(scheme) ? .allow : .cancel)
+            decisionHandler(["http", "https", "data"].contains(scheme) ? .allow : .cancel)
+            // A contact link in it opens the person's mail or phone program, when they click it.
+            if ["mailto", "tel"].contains(scheme) && action.navigationType == .linkActivated { Local.openOutside(url) }
+            return
         }
         decisionHandler(.cancel)
         if action.navigationType == .linkActivated { Local.openOutside(url) }
@@ -91,12 +131,21 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         let http = response.response as? HTTPURLResponse
         let attached = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         if attached { return decisionHandler(.download) }
+        // "Open Link" in the right-click menu, on a file of Chimera's: the main window only ever holds Chimera's page.
+        if response.isForMainFrame, !aside, let http, let url = http.url, Local.isOurs(url, port: port), url.path != "/" {
+            decisionHandler(.cancel)
+            if http.statusCode < 400 { PageWindow.open(url, port: port) }
+            return
+        }
         if !response.canShowMIMEType { return decisionHandler(response.isForMainFrame ? .download : .cancel) }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { Downloads.take(download, from: self) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { Downloads.take(download, from: self) }
+    /// Download Image and Download Linked File, in the right-click menu. (WebKit's own name for it: an app that doesn't
+    /// answer to it has two items that do nothing.)
+    @objc(_webView:contextMenuDidCreateDownload:) func menuDownload(_ webView: WKWebView, download: WKDownload) { Downloads.take(download, from: self) }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded?() }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error) }
@@ -117,6 +166,12 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if !isChimeras(action.sourceFrame) {
+            // One click opens one window, as in a browser: a page can't fill the person's browser with tabs.
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - PageHost.opened < 1 { return nil }
+            PageHost.opened = now
+        }
         guard let url = action.request.url else { return PageWindow.open(configuration, port: port) }
         let scheme = url.scheme?.lowercased() ?? ""
         if Local.isOurs(url, port: port) || scheme == "about" || scheme == "blob" || url.absoluteString.isEmpty {
@@ -187,7 +242,7 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
         let alert = dialog(message, frame)
         alert.addButton(withTitle: "OK")
-        show(alert) { _ in completionHandler() }
+        show(alert, from: frame) { _ in completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
@@ -195,7 +250,7 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         let alert = dialog(message, frame)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        show(alert) { completionHandler($0 == .alertFirstButtonReturn) }
+        show(alert, from: frame) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
@@ -209,16 +264,17 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        show(alert) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+        show(alert, from: frame) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
     }
 
     /// A page's words as a Mac's own dialog: the question in bold, what follows it below. A page in a chat
     /// is said to be one, so its words aren't taken for Chimera's.
     private func dialog(_ words: String, _ frame: WKFrameInfo) -> NSAlert {
         let alert = NSAlert()
+        // Chimera can be quit, and the Mac shut down, with a page's question open.
+        alert.window.preventsApplicationTerminationWhenModal = false
         let words = String(words.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
-        let from = frame.securityOrigin
-        if frame.isMainFrame && from.host == "127.0.0.1" && from.port == port {
+        if isChimeras(frame) {
             let (head, rest) = PageHost.split(words)
             alert.messageText = head
             alert.informativeText = rest
@@ -227,6 +283,11 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
             alert.informativeText = words
         }
         return alert
+    }
+
+    /// Whether a frame is Chimera's own page, and not one a chat holds.
+    private func isChimeras(_ frame: WKFrameInfo) -> Bool {
+        frame.isMainFrame && frame.securityOrigin.host == "127.0.0.1" && frame.securityOrigin.port == port
     }
 
     /// The first sentence or line of some words, and the rest.
@@ -243,31 +304,81 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Shows a dialog on the window, one at a time. A page waits for its answer, so there always is one.
-    func show(_ alert: NSAlert, then answer: @escaping (NSApplication.ModalResponse) -> Void) {
-        dialogs.append((alert, answer))
+    private func show(_ alert: NSAlert, from frame: WKFrameInfo, then answer: @escaping (NSApplication.ModalResponse) -> Void) {
+        let page = isChimeras(frame) ? "" : frame.request.url?.absoluteString ?? "about:blank"
+        if stopped.contains(page) {
+            // It was stopped, and asks on in a loop: it gets its answers, not too fast, and nobody sees the questions.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { answer(.cancel) }
+            return
+        }
+        dialogs.append(Dialog(alert, page, answer))
         next()
     }
 
     private func next() {
-        guard !asking, !dialogs.isEmpty else { return }
-        guard let window else {
-            let left = dialogs
-            dialogs = []
-            left.forEach { $0.1(.cancel) }
-            return
+        guard open == nil, !dialogs.isEmpty else { return }
+        guard let window else { return dropDialogs() }
+        let one = dialogs.removeFirst()
+        open = one
+        // A page in a chat that asks again and again would hold Chimera for good: from its second question in a row on it
+        // can be stopped.
+        let now = ProcessInfo.processInfo.systemUptime
+        insists = (one.page, one.page == insists.page && now - insists.last < 30 ? insists.times + 1 : 1, now)
+        if !one.page.isEmpty && insists.times > 1 { one.stop = one.alert.addButton(withTitle: "Stop This Page") }
+        if !window.isVisible {
+            if let bringBack { bringBack() } else { window.makeKeyAndOrderFront(nil) }
         }
-        asking = true
-        let (alert, answer) = dialogs.removeFirst()
-        if !window.isVisible { window.makeKeyAndOrderFront(nil) }
         let begin = {
-            alert.beginSheetModal(for: window) { response in
-                answer(response)
-                self.asking = false
-                // The sheet is still going away: the next one waits for it.
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.next() } }
-            }
+            if !one.over { one.alert.beginSheetModal(for: window) { self.close(one, $0) } }
         }
         if window.attachedSheet == nil { begin() } else { waitForSheet(on: window, begin) }
+    }
+
+    private func close(_ one: Dialog, _ response: NSApplication.ModalResponse) {
+        guard !one.over else { return }
+        one.over = true
+        open = nil
+        insists.last = ProcessInfo.processInfo.systemUptime
+        if let stop = one.stop, let n = one.alert.buttons.firstIndex(of: stop), response.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + n { self.stop(one.page) }
+        one.answer(response)
+        // The sheet is still going away: the next one waits for it.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.next() } }
+    }
+
+    /// The page whose question is open: a page in a chat's address, "" for Chimera's own, nil when there's none.
+    var question: String? { open?.page }
+
+    /// The page these questions came from is about to go: each is answered as if it had been cancelled.
+    func dropDialogs() {
+        let left = dialogs
+        dialogs = []
+        left.forEach { $0.answer(.cancel) }
+        guard let one = open else { return }
+        if let window, let sheet = window.attachedSheet, sheet === one.alert.window { window.endSheet(sheet, returnCode: .cancel) }
+        close(one, .cancel)  // unless its sheet has said so already
+    }
+
+    /// Takes a page in a chat away, frame and all (held.js). One that asks in a loop lets nothing else run, Chimera's
+    /// own page included: that one goes with the process it runs in.
+    private func stop(_ page: String) {
+        Log.note("a page in a chat was stopped by the person")
+        stopped.insert(page)
+        if aside { window?.close(); return }
+        var gone = false
+        let name = (try? JSONSerialization.data(withJSONObject: [page])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        view?.evaluateJavaScript("typeof stopPage === 'function' && stopPage(\(name)[0])") { value, _ in gone = value as? Bool ?? false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { if !gone { self.unstoppable?() } } }
+    }
+
+    // MARK: A page that doesn't answer
+
+    @objc(_webViewWebProcessDidBecomeUnresponsive:) func stuck(_ webView: WKWebView) { answers?(false) }
+    @objc(_webViewWebProcessDidBecomeResponsive:) func freed(_ webView: WKWebView) { answers?(true) }
+
+    /// Ends the process a page runs in, whatever it's busy with. WebKit then says that it ended (crashed).
+    static func end(_ view: WKWebView) {
+        let ask = "_webProcessIdentifier"
+        if view.responds(to: Selector((ask))), let pid = view.value(forKey: ask) as? Int32, pid > 0 { kill(pid, SIGKILL) }
     }
 
     /// Another sheet (a file being picked) is on the window: a dialog comes after it.
@@ -288,7 +399,11 @@ final class PageWindow: NSObject, NSWindowDelegate {
     private let host = PageHost()
     private let view: WKWebView
     private var title: NSKeyValueObservation?
+    private var shows: URL?     // Chimera's own address that's in it, nil for one a page made in memory
+    private var ended = -60.0   // when its page's process last ended
+    private var plain: NSView?  // what stands in the page's place then
 
+    @discardableResult
     static func open(_ configuration: WKWebViewConfiguration, port: Int) -> WKWebView {
         let w = PageWindow(configuration, port: port)
         open.append(w)
@@ -296,18 +411,44 @@ final class PageWindow: NSObject, NSWindowDelegate {
         return w.view
     }
 
+    static func open(_ url: URL, port: Int) { open(PageHost.configuration(), port: port).load(URLRequest(url: url)) }
+
     static var any: Bool { !open.isEmpty }
+
+    /// Loads a second window's page again; one that doesn't answer is ended first.
+    static func reload(_ window: NSWindow) {
+        guard let one = open.first(where: { $0.window === window }) else { return }
+        if one.plain != nil { return one.openAgain() }
+        let view = one.view
+        var answered = false
+        view.evaluateJavaScript("1") { _, _ in if !answered { answered = true; view.reload() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                guard !answered else { return }
+                answered = true
+                PageHost.end(view)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { _ = view.reload() } }
+            }
+        }
+    }
 
     /// Closes them all, before Chimera goes.
     static func closeAll() { open.forEach { $0.window.close() } }
 
     private init(_ configuration: WKWebViewConfiguration, port: Int) {
         view = PageHost.webView(configuration)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         super.init()
         host.port = port
         host.window = window
+        host.view = view
+        host.aside = true
+        host.loaded = { [weak self] in
+            guard let self, let url = self.view.url else { return }
+            self.shows = Local.isOurs(url, port: port) ? url : nil
+        }
+        host.crashed = { [weak self] in self?.pageEnded() }
         view.navigationDelegate = host
         view.uiDelegate = host
         window.isReleasedWhenClosed = false
@@ -330,6 +471,25 @@ final class PageWindow: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { self?.window.title = (v.title?.isEmpty ?? true) ? (v.url?.lastPathComponent ?? "Chimera") : v.title! }
         }
         window.initialFirstResponder = view
+    }
+
+    /// Its page's process ended, often with that of Chimera's page, which it can share. A picture is shown again. A page
+    /// from a chat may be what ended it, so that one asks first, and so does anything that ends twice in a minute.
+    private func pageEnded() {
+        host.dropDialogs()
+        let now = ProcessInfo.processInfo.systemUptime, again = now - ended < 60
+        ended = now
+        if let shows, !again, !shows.path.hasPrefix("/preview/") { view.load(URLRequest(url: shows)); return }
+        guard plain == nil, let content = window.contentView else { return }
+        plain = Plain.put("This page stopped", "It may have used too much memory, or kept Chimera's window from answering.", in: content,
+                          button: shows == nil ? nil : "Open It Again", self, #selector(openAgain))
+    }
+
+    @objc private func openAgain() {
+        guard let shows else { return }
+        plain?.removeFromSuperview()
+        plain = nil
+        view.load(URLRequest(url: shows))
     }
 
     func windowWillClose(_ notification: Notification) {
