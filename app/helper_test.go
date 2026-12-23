@@ -440,8 +440,10 @@ func TestHelperStepWaitsBrieflyForAFreeHelper(t *testing.T) {
 	if m, _, ok := h.fits(studio, st); !ok || m != "hydra:1.0" {
 		t.Fatal("when the Studio asks, it gets the step on the helper")
 	}
+	h.mu.Lock()                                            // the hub looks again by itself then too
 	st.Created = time.Now().Add(-helperWait - time.Second) // the Studio didn't ask in time
 	h.dispatchLocked()
+	h.mu.Unlock()
 	if st.Assigned != "l" || st.RunModel != "mid:8b" {
 		t.Fatalf("after the wait the step goes on: got %s on %s", st.RunModel, st.Assigned)
 	}

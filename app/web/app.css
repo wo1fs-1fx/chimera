@@ -251,7 +251,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .chi.unit-ic, .unit .who, .unit .hw, .unit .slots { align-self: start; }
 .unit .name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 15.5px; font-weight: 560; font-stretch: 108%; }
 .unit .name .nm { min-width: 0; max-width: calc(100% - 19px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.unit .owner { color: var(--pewter); font-size: 12.5px; }
+.unit .owner { color: var(--pewter); font-size: 12.5px; overflow-wrap: anywhere; }
 .unit .owner .you { color: var(--ice); }
 .unit .hw { color: var(--pewter); font-size: 12.5px; line-height: 1.35; min-width: 0; }
 .unit .hw b { color: var(--silver); font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

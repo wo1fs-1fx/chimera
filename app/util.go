@@ -181,6 +181,9 @@ func friendlyNetErr(err error, what string) string {
 	if strings.Contains(err.Error(), "no such host") {
 		return "Couldn't find " + what + ". Check the address."
 	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return "The connection to " + what + " broke off."
+	}
 	if strings.Contains(err.Error(), "no route to host") || strings.Contains(err.Error(), "network is unreachable") {
 		return "No route to " + what + ". On a Mac, allow Chimera under System Settings → Privacy & Security → Local Network."
 	}
