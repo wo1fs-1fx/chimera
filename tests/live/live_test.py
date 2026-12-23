@@ -153,6 +153,7 @@ class Copy:
         self.chat("pages00001", "Pages", [("user", "Hello"), ("assistant", "Hi.")], day(1.7))
         self.chat("mixed00001", "Mixed", [("user", "A script and a page"), ("assistant", MIXED % "print(1)")], day(1.9))
         self.chat("bread00001", "Sourdough", [("user", "How long does a sourdough rise?"), ("assistant", "About a day in the fridge.")], day(2))
+        self.chat("rocks00001", "Rocks", [("user", "What is basalt?"), ("assistant", long), ("user", "And granite?"), ("assistant", long), ("user", "And slate?"), ("assistant", long)], day(2.5))
         self.chat("knots00001", "Knots", [("user", "Which knot holds best?"), ("assistant", "A bowline.")], day(3))
         for i in range(30):  # a list long enough to scroll
             self.chat("older%05d" % i, "An older chat %d" % (i + 1), [("user", "Question %d" % i), ("assistant", "Answer %d." % i)], day(40 + i))
@@ -186,6 +187,18 @@ class Copy:
         with open(path, "w") as f:
             json.dump(dict({"id": cid, "title": title, "created": at, "updated": at, "messages": ms}, **more), f)
         return path
+
+    def change(self, cid, i, **what):
+        """Changes a message in a chat's file from outside, as a script would: the file is replaced whole."""
+        path, new = os.path.join(self.data, "sessions", cid + ".json"), os.path.join(self.work, cid + ".json")
+        with open(path) as f:
+            chat = json.load(f)
+        was = dict(chat["messages"][i])
+        chat["messages"][i].update(**what)
+        with open(new, "w") as f:
+            json.dump(chat, f)
+        os.replace(new, path)
+        return was
 
     def start(self, program):
         env = dict(os.environ, HOME=self.home, CHIMERA_NO_AUTOPOOL="1", CHIMERA_NO_DAEMON="1", CHIMERA_CHROME="/no/chrome/here", CHIMERA_WEB_SEARCH_URL="http://127.0.0.1:1/",
@@ -565,13 +578,7 @@ def part_page(c, a, b, phone):
     time.sleep(2)  # saved, and looked at again by both
     for w in (a, b):
         w.keeps("it playing", "window.__plays[0].size === 1 && $$('#messages iframe').length === 1 && %s.length === 4" % MSGS, "window.__plays[0].size")
-    path = os.path.join(c.data, "sessions", "pages00001.json")
-    with open(path) as f:
-        chat = json.load(f)
-    chat["messages"][3]["note"] = "It ran here."
-    with open(os.path.join(c.work, "pages00001.json"), "w") as f:
-        json.dump(chat, f)
-    os.replace(os.path.join(c.work, "pages00001.json"), path)
+    c.change("pages00001", 3, note="It ran here.")
     for w in (a, b):
         w.sees("a note on that reply", "$('#messages > .msg:last-child .note').textContent.includes('It ran here')", 7)
     time.sleep(0.5)
@@ -645,20 +652,23 @@ def part_outside(c, a, b, phone):
     a.chat("mixed00001")
     a.eval(PLAYS)
     a.soon("window.__plays[0]", 6)
-    path = os.path.join(c.data, "sessions", "mixed00001.json")
-    with open(path) as f:
-        chat = json.load(f)
-    def put(**what):
-        chat["messages"][1].update(**what)
-        with open(os.path.join(c.work, "mixed00001.json"), "w") as f:
-            json.dump(chat, f)
-        os.replace(os.path.join(c.work, "mixed00001.json"), path)
-    put(content=MIXED % "print(1)\nprint(2)", as_written=chat["messages"][1]["content"])
+    c.change("mixed00001", 1, content=MIXED % "print(1)\nprint(2)", as_written=MIXED % "print(1)")
     a.sees("other code in its reply, and the page shown again with it", "$('#messages .code pre').textContent.includes('print(2)') && window.__plays[0].size === 2", 7, "window.__plays[0].size")
-    put(note="It ran here.")
+    c.change("mixed00001", 1, note="It ran here.")
     a.sees("a note on it", "$('#messages .note').textContent.includes('It ran here')", 7, "$('#messages .note').textContent")
     time.sleep(0.5)
     a.keeps("the page playing", "window.__plays[0].size === 2 && $$('#messages iframe').length === 1", "window.__plays[0].size")
+    # What you're reading stays where it is when a reply above it grows.
+    a.chat("rocks00001")
+    a.eval("$('#messages').scrollTop += %s[2].getBoundingClientRect().top - $('#messages').getBoundingClientRect().top - 30" % MSGS)
+    y, below = a.eval("[%s[2].getBoundingClientRect().top, $('#messages').scrollHeight - $('#messages').scrollTop - $('#messages').clientHeight]" % MSGS)
+    check("there's more of the chat below", below > 150, below)
+    was = c.change("rocks00001", 1, content="A tide table first.\n\n" + "\n\n".join("Line %d of it." % i for i in range(9)))
+    a.sees("another reply above what it's reading", "%s[1].textContent.includes('Line 8 of it')" % MSGS, 7)
+    a.keeps("its place in the chat", "Math.abs(%s[2].getBoundingClientRect().top - %f) < 2" % (MSGS, y), "[%s[2].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
+    c.change("rocks00001", 1, content=was["content"])
+    a.sees("the first one again", "%s[1].textContent.includes('Paragraph 8')" % MSGS, 7)
+    a.keeps("its place then too", "Math.abs(%s[2].getBoundingClientRect().top - %f) < 2" % (MSGS, y), "[%s[2].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
 
 
 def part_library(c, a, b, phone):
@@ -675,9 +685,8 @@ def part_library(c, a, b, phone):
     b.sees("a skill switched off", "/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)", more="$('[data-skill-open=canvas-game]').textContent")
     c.api("POST", "/api/skills/canvas-game/off", {"off": False})
     b.sees("it on again", "!/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)")
-    col = c.api("POST", "/api/docs", {"name": "Papers", "sources": [os.path.join(c.work, "papers")]})
+    c.api("POST", "/api/docs", {"name": "Papers", "sources": [os.path.join(c.work, "papers")]})
     b.sees("a new collection of documents", "$('#docs-list').textContent.includes('Papers')")
-    c.api("POST", "/api/docs/%s/index" % col["id"])
     b.sees("it indexed", "/2 files/.test($('#docs-list').textContent)", 5, "$('#docs-list').textContent")
     c.api("POST", "/api/library", {"kind": "lesson", "title": "Knead less", "summary": "Bread needs time more than work.", "content": "Let it rest.", "language": "", "tags": ["bread"], "note": ""})
     b.sees("a new library entry", "$('#lib-list').textContent.includes('Knead less')", more="$('#lib-list').textContent.slice(0, 200)")
@@ -689,6 +698,32 @@ def part_library(c, a, b, phone):
     b.sees("it approved", "/Verified/i.test($('#lib-list .entry').textContent)", more="$('#lib-list .entry').textContent")
     b.sees("who approved it, in the opened entry", "/pproved/.test($('#lib-list .entry-body').textContent)", more="$('#lib-list .entry-body').textContent")
     b.keeps("it open, with the focus on it", "$('#lib-list .entry-body pre').textContent === 'Let it rest.' && document.activeElement === $('#lib-list [data-lib-open]')", "document.activeElement.outerHTML.slice(0, 100)")
+    # Your place on the page, though the list you're reading is drawn anew with more above (two: it has two columns).
+    # Not once you've gone on.
+    lesson = lambda n: c.api("POST", "/api/library", {"kind": "lesson", "title": "Lesson %d" % n, "summary": "What lesson %d says." % n, "content": "Let it rest.", "language": "", "tags": ["bread"], "note": ""})
+    for n in range(100, 134):  # a list longer than the window
+        lesson(n)
+    b.sees("the lessons", "$$('#lib-list .entry').length === 35", 5, "$$('#lib-list .entry').length")
+    entry = "[...document.querySelectorAll('#lib-list .entry')].find((x) => x.textContent.includes('Lesson 120'))"
+    b.eval("document.scrollingElement.scrollTop += %s.getBoundingClientRect().top - 60" % entry)
+    y, n, at = b.eval("[%s.getBoundingClientRect().top, [...document.querySelectorAll('#lib-list .entry')].indexOf(%s), document.scrollingElement.scrollTop]" % (entry, entry))
+    lesson(134)
+    lesson(135)
+    b.sees("two more", "$$('#lib-list .entry').length === 37", 5)
+    check("they came in above", b.eval("[...document.querySelectorAll('#lib-list .entry')].indexOf(%s)" % entry) == n + 2 and b.eval("document.scrollingElement.scrollTop") > at + 20,
+          b.eval("[document.scrollingElement.scrollTop, %f, $$('#lib-list .entry').map((x) => x.textContent.trim().slice(0, 24))]" % at))
+    b.keeps("its place on the page", "Math.abs(%s.getBoundingClientRect().top - %f) < 2" % (entry, y), "[%s.getBoundingClientRect().top, %f]" % (entry, y))
+    b.eval("window.__load = loadLibrary; loadLibrary = async () => { await new Promise((r) => setTimeout(r, 900)); return window.__load(); }; 0")  # a slow one
+    lesson(136)
+    lesson(137)
+    b.soon("live.asking.has('library')")
+    time.sleep(0.1)
+    b.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 600, "y": 500, "deltaX": 0, "deltaY": -150})
+    time.sleep(0.3)
+    top = b.eval("document.scrollingElement.scrollTop")
+    b.sees("yet more", "$$('#lib-list .entry').length === 39", 5)
+    b.keeps("where it went on to meanwhile", "document.scrollingElement.scrollTop === %f" % top, "[document.scrollingElement.scrollTop, %f]" % top)
+    b.eval("loadLibrary = window.__load; 0")
     os.makedirs(os.path.join(c.data, "styles", "round-2"))
     with open(os.path.join(c.data, "styles", "round-2", "night.html"), "w") as f:
         f.write("<!doctype html><title>night</title><h1>night</h1>")

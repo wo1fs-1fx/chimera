@@ -283,7 +283,8 @@ function liveFlush() {
     live.due.delete(k);
     live.asking.add(k);
     live.asked[k] = Date.now();
-    Promise.resolve().then(a.ask).catch((e) => console.warn(`${k}:`, e)).finally(() => { live.asking.delete(k); if (live.due.has(k)) liveSoon(); });
+    const held = livePageHeld();
+    Promise.resolve().then(a.ask).then(held).catch((e) => console.warn(`${k}:`, e)).finally(() => { live.asking.delete(k); if (live.due.has(k)) liveSoon(); });
   }
   if (again) liveSoon(again);
 }
@@ -314,6 +315,25 @@ function liveSame(k, box, rows) {
     const still = seen.find((r) => $(r.name, box));
     if (still) box.scrollTop += $(still.name, box).getBoundingClientRect().top - still.at;
     else if (box.scrollTop !== top) box.scrollTop = top;
+  };
+}
+// The page's own place, while a list in it is had again: the first things that begin in sight stay where they are,
+// whatever comes in above them and though they're drawn anew. (What only grows, Chrome and webkit.js see to.) Not
+// once you've gone on, nor by a card that went to another column.
+function livePageHeld() {
+  const page = document.scrollingElement, was = view, t = live.touched, v = $(`#view-${was}`), seen = [];
+  if (was === "chat" || !v || page.scrollTop <= 0) return () => {};
+  for (const el of $$("*", v)) {
+    if (!el.id && !Object.keys(el.dataset).length) continue;
+    const r = el.getBoundingClientRect(), name = r.height && r.top >= 0 && r.top < innerHeight ? liveName(el, v) : "";
+    if (name && $(name, v) === el && seen.push({ name, at: r.top, left: r.left }) === 8) break;
+  }
+  return () => {
+    if (view !== was || live.touched !== t) return;
+    for (const { name, at, left } of seen) {
+      const now = $(name, v), r = now && now.getBoundingClientRect();
+      if (r && r.height && Math.abs(r.left - left) < 1) { page.scrollTop += r.top - at; return; }
+    }
   };
 }
 // How to find something again once its list is drawn anew: by what it's for.
@@ -547,10 +567,11 @@ function liveCited(box) {
   }
 }
 // Your place in the chat. At its end (within 120 px, as while a reply is written) it stays there; further up, the
-// message at the top of the window keeps its place, whatever changed above it.
+// first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window).
 function livePlace(box) {
-  const end = box.scrollHeight - box.scrollTop - box.clientHeight, top = box.getBoundingClientRect().top;
-  const el = $$(":scope > .msg", box).find((x) => x.getBoundingClientRect().bottom > top + 1);
+  const end = box.scrollHeight - box.scrollTop - box.clientHeight, { top, bottom } = box.getBoundingClientRect();
+  const all = $$(":scope > .msg", box).map((x) => [x, x.getBoundingClientRect()]);
+  const [el] = all.find(([, r]) => r.top >= top && r.top < bottom - 20) || all.find(([, r]) => r.bottom > top + 1) || [];
   const at = el ? el.getBoundingClientRect().top : 0, idx = el ? el.dataset.index : "";
   return (added) => {
     if (end < 120) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
