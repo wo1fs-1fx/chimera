@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -682,16 +681,16 @@ func TestAHiddenChromeEndsWithChimera(t *testing.T) {
 	if h.watch == nil {
 		t.Fatal("no watchdog for Chrome")
 	}
-	h.watch.pipe.Close() // as when Chimera is killed
+	loseWatch(h.watch) // as when Chimera is killed
 	select {
 	case <-h.exited:
 	case <-time.After(15 * time.Second):
 		t.Fatal("Chrome kept running after Chimera ended")
 	}
 	waitFor(t, "its profile to go with it", func() bool { return !fileExists(h.profile) })
-	if err := syscall.Kill(-h.cmd.Process.Pid, 0); err == nil {
+	if !groupGone(h.cmd.Process.Pid) {
 		time.Sleep(time.Second) // its helpers go with the group
-		if err := syscall.Kill(-h.cmd.Process.Pid, 0); err == nil {
+		if !groupGone(h.cmd.Process.Pid) {
 			t.Fatal("Chrome's helpers kept running")
 		}
 	}

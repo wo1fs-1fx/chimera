@@ -169,6 +169,12 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if got := calls(); !slices.Equal(got, want) {
 		t.Fatalf("started\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// Windows' own address of a file has a slash before the drive. (Here such a folder can only be the chat's own.)
+	b.put("Documents/Chimera/My chat/C:/Users/a b.pdf", "%PDF-")
+	if res, _, bad, asked = b.comp("open", "file:///C:/Users/a%20b.pdf"); bad || !slices.Equal(calls(), []string{"open [" + b.folder + "/C:/Users/a b.pdf]"}) {
+		t.Fatalf("a file on C: %s", res)
+	}
+	b.ts.openings--
 	// A name that reads as a web address is the app when that's here, and the page when it isn't.
 	os.MkdirAll(filepath.Join(apps, "draw.io.app"), 0o755)
 	for what, want := range map[string]string{"Safari.app": "Safari.app", "photoshop.app": "Adobe Photoshop 2026/Adobe Photoshop 2026.app", "draw.io": "draw.io.app", apps + "/draw.io.app": "draw.io.app"} {

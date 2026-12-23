@@ -183,7 +183,10 @@ func TestAWaitingInstallLooksAtTheRoomAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.waitFor(t, "zimage", "running")
+	waitWithin(t, "the first one's download", 60*time.Second, func() bool {
+		j := r.view("zimage").Job
+		return j != nil && strings.HasPrefix(j.Phase, "Downloading") && j.Done > 0
+	})
 	free.Store(1_900_000_000) // the first took the rest
 	r.host.mu.Lock()
 	r.host.slow = nil

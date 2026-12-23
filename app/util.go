@@ -14,9 +14,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func randomID(nBytes int) string {
@@ -177,10 +180,24 @@ func writeFileFirst(path string, data []byte, toDrive func(*os.File) error) erro
 		err = e
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = renameOver(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// holdsOpen says that a file somebody has open can't be moved or replaced, as on Windows. (Tests say so elsewhere.)
+var holdsOpen = runtime.GOOS == "windows"
+
+// renameOver gives a file its name, where another may be. On Windows a virus scanner, a backup or a search index may have
+// one of the two open for a moment: then it's tried again for about a second.
+func renameOver(from, to string) error {
+	err := rename(from, to)
+	for wait := 10 * time.Millisecond; err != nil && holdsOpen && wait < time.Second; wait *= 2 {
+		time.Sleep(wait)
+		err = rename(from, to)
 	}
 	return err
 }
@@ -193,6 +210,22 @@ func fileURL(p string) string {
 	}
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
+
+// filePath is the path in a file's address (file:///Users/alex/a%20b.pdf, file:///C:/Users/alex/a.pdf); ok is false for
+// anything else, which comes back as it is.
+func filePath(addr string) (p string, ok bool) {
+	if len(addr) < 7 || !strings.EqualFold(addr[:7], "file://") {
+		return addr, false
+	}
+	p = percentByte.ReplaceAllStringFunc(addr[7:], func(x string) string { b, _ := hex.DecodeString(x[1:]); return string(b) })
+	p = strings.TrimPrefix(p, "localhost")
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return p, true
+}
+
+var percentByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 func fileExists(p string) bool {
 	_, err := os.Stat(p)

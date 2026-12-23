@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -252,7 +251,7 @@ func TestStoppingATurntableStopsItsBlenderAndLeavesNoFrames(t *testing.T) {
 	}
 	pid, _ := strconv.Atoi(string(b))
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if !programRuns(pid) {
 			break
 		}
 		if time.Now().After(end) {

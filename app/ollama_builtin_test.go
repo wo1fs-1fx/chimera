@@ -290,7 +290,7 @@ func (o *ownOllamaApp) env(t *testing.T) map[string]string {
 func (o *ownOllamaApp) running() bool { s := o.ollama.State(); return s.Status == "running" }
 func (o *ownOllamaApp) ours() bool    { s := o.ollama.State(); return s.Status == "running" && s.Ours }
 
-func alive(pid int) bool { return pid > 1 && syscall.Kill(pid, 0) == nil }
+func alive(pid int) bool { return pid > 1 && programRuns(pid) }
 
 func gone(t *testing.T, what string, pid int) {
 	t.Helper()
@@ -636,7 +636,7 @@ func TestOneThatStopsByItselfComesBack(t *testing.T) {
 	go o.ollama.loop()
 	longWait(t, "Chimera's own Ollama", o.ours)
 	server, child := o.lastPID(t)
-	if err := syscall.Kill(server, syscall.SIGKILL); err != nil {
+	if err := killProgram(server); err != nil {
 		t.Fatal(err)
 	}
 	gone(t, "what the killed one had started", child) // or it would keep a model's memory for good
@@ -653,7 +653,7 @@ func TestOneThatStopsByItselfComesBack(t *testing.T) {
 	// One that dies at every start is tried a few times, further and further apart, then left for a
 	// good while; the page says why, in its own words.
 	t.Setenv("OLLAMA_FAKE_DO", "die")
-	_ = syscall.Kill(now, syscall.SIGKILL)
+	_ = killProgram(now)
 	longWait(t, "it to give up for now", func() bool {
 		o.b.mu.Lock()
 		defer o.b.mu.Unlock()
@@ -750,7 +750,7 @@ func TestTheGraphicsChipIsReadyBeforeOllamaLooks(t *testing.T) {
 		do(sh)
 		ownWarmWait = 400 * time.Millisecond
 		server, _ := o.lastPID(t)
-		_ = syscall.Kill(server, syscall.SIGKILL)
+		_ = killProgram(server)
 		gone(t, "the server", server)
 		o.ollama.check()
 		began := time.Now()
@@ -761,7 +761,7 @@ func TestTheGraphicsChipIsReadyBeforeOllamaLooks(t *testing.T) {
 	// Quitting doesn't wait for it.
 	ownWarmWait = time.Minute
 	server, _ := o.lastPID(t)
-	_ = syscall.Kill(server, syscall.SIGKILL)
+	_ = killProgram(server)
 	gone(t, "the server", server)
 	o.ollama.check()
 	starts := o.starts()
@@ -871,7 +871,7 @@ func TestAChatStartsOllama(t *testing.T) {
 	// When it can't be started, the reply says why.
 	server, _ := o.lastPID(t)
 	t.Setenv("OLLAMA_FAKE_DO", "die")
-	_ = syscall.Kill(server, syscall.SIGKILL)
+	_ = killProgram(server)
 	gone(t, "the server", server)
 	o.ollama.check()
 	if ev := ask(); ev.Type != "error" || ev.Error != "Ollama didn't start: no graphics card will have it." {
@@ -1118,7 +1118,7 @@ func TestAnUnpackedCopyThatIsntWholeIsMadeAgain(t *testing.T) {
 			t.Fatalf("%s: it isn't whole", why)
 		}
 		p, _ := o.lastPID(t)
-		_ = syscall.Kill(p, syscall.SIGINT)
+		interruptProgram(p)
 		gone(t, "the server", p)
 		waitFor(t, "its end to be noted", func() bool { return !o.b.runs() })
 		o.b.mu.Lock()
@@ -1242,7 +1242,7 @@ func TestOllamaEndsWithChimeraHoweverThatEnds(t *testing.T) {
 	t.Cleanup(func() { // a watchdog that doesn't do its work leaves them, and this test shouldn't
 		for _, pid := range []int{server, child} {
 			if alive(pid) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				_ = killProgram(pid)
 			}
 		}
 	})
@@ -1289,7 +1289,7 @@ func TestANewerInstalledOllamaIsRunInstead(t *testing.T) {
 		t.Error("Chimera's own was unpacked for nothing")
 	}
 	p, _ := o.lastPID(t)
-	_ = syscall.Kill(p, syscall.SIGKILL)
+	_ = killProgram(p)
 	gone(t, "it", p)
 	waitFor(t, "its end to be noted", func() bool { return !o.b.runs() })
 
@@ -1675,7 +1675,7 @@ func TestAStepForAnotherComputerStartsOllama(t *testing.T) {
 	}
 	stop := func() {
 		p, _ := o.lastPID(t)
-		_ = syscall.Kill(p, syscall.SIGKILL)
+		_ = killProgram(p)
 		longWait(t, "its end", func() bool { return !o.b.runs() })
 		o.ollama.check()
 	}

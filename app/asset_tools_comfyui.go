@@ -562,7 +562,7 @@ func takeTheirs(ctx context.Context, src, dst string, m comfyModel, prog *dlProg
 	if !sizeIs(part, m.Size) {
 		return "", errors.New("it came out another size")
 	}
-	return how, os.Rename(part, dst)
+	return how, stubborn(func() error { return os.Rename(part, dst) })
 }
 
 // progWriter counts what's written to it.

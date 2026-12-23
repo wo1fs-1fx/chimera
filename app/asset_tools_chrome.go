@@ -209,7 +209,7 @@ func (t *AssetTools) installOwnChrome(ctx context.Context, r *assetJobRun) error
 	if err := os.RemoveAll(place); err != nil {
 		return err
 	}
-	if err := os.Rename(next, place); err != nil {
+	if err := stubborn(func() error { return os.Rename(next, place) }); err != nil { // it has just run
 		return err
 	}
 	_ = os.Remove(zip)

@@ -536,7 +536,7 @@ func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err er
 			return false, placeErr(err)
 		}
 		if path != dst {
-			if err := os.Rename(path, dst); err != nil {
+			if err := stubborn(func() error { return os.Rename(path, dst) }); err != nil {
 				if !m.there() {
 					return false, errBigGone
 				}

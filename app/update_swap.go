@@ -28,7 +28,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -352,7 +351,7 @@ func copyFileMode(from, to string, mode os.FileMode) error {
 // virus scanner that reads it, can hold a file a little longer.
 func stubborn(do func() error) error {
 	err := do()
-	for i := 0; i < 40 && err != nil && runtime.GOOS == "windows"; i++ {
+	for i := 0; i < 40 && err != nil && holdsOpen; i++ {
 		time.Sleep(500 * time.Millisecond)
 		err = do()
 	}

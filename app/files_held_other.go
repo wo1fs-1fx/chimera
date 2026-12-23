@@ -13,7 +13,7 @@ import (
 func openedAt(*os.File) (string, bool) { return "", false }
 
 func renameIn(a *heldFolder, from string, b *heldFolder, to string) error {
-	return os.Rename(a.at(from), b.at(to))
+	return renameOver(a.at(from), b.at(to)) // util.go
 }
 
 func linkIn(a *heldFolder, name string, b *heldFolder, as string) error {

@@ -2599,7 +2599,7 @@ func vmcAtomicWriteWith(p string, write func(io.Writer) error) (err error) {
 	if err = os.Chmod(tmp, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return renameOver(tmp, p)
 }
 
 // vmcWriteJSON writes v as indented JSON, whole (vmcAtomicWrite), without escaping <, > and & (a brief's

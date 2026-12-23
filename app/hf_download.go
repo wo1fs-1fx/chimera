@@ -252,7 +252,7 @@ func fetchChecked(ctx context.Context, rawURL, dst string, size int64, sum strin
 		prog.add(-counted)
 		return err
 	}
-	return os.Rename(part, dst)
+	return stubborn(func() error { return os.Rename(part, dst) })
 }
 
 // dlAgain is how long a download waits before it's asked again the first time, then twice as long each time (a

@@ -252,7 +252,7 @@ func placeBlender(ctx context.Context, archive string, b blenderBuild, p assetTo
 		if err := os.RemoveAll(dst); err != nil { // a half one from an earlier try
 			return "", err
 		}
-		if err := os.Rename(top, dst); err != nil {
+		if err := stubborn(func() error { return os.Rename(top, dst) }); err != nil {
 			return "", err
 		}
 		return filepath.Join(dst, exe), nil

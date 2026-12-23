@@ -200,6 +200,14 @@ func (r *lineReader) scan(line string, deep int, word func(lineWord)) {
 		have, w = false, lineWord{}
 	}
 	rs := []rune(line)
+	variable := func(i int) bool { // a $ or cmd's %, but in a file's address %2e is a dot
+		if rs[i] != '%' || !r.win {
+			return rs[i] == '$'
+		}
+		next := string(rs[i:min(len(rs), i+80)])
+		_, file := filePath(b.String())
+		return !file || !byteFirst.MatchString(next) || cmdWord.MatchString(next)
+	}
 	for i := 0; i < len(rs); i++ {
 		c := rs[i]
 		switch q := r.quote(c); {
@@ -214,13 +222,13 @@ func (r *lineReader) scan(line string, deep int, word func(lineWord)) {
 				case q == '"' && i+1 < len(rs) && (c == '`' && r.win || c == '\\' && !r.win && strings.ContainsRune("\"\\$`", rs[i+1])):
 					i++
 					put(string(rs[i]))
-				case c == '$', c == '%' && r.win, c == '`' && q == '"':
+				case variable(i), c == '`' && q == '"':
 					i += stands(rs[i:])
 				default:
 					put(string(c))
 				}
 			}
-		case c == '$', c == '%' && r.win, c == '`':
+		case variable(i), c == '`':
 			i += stands(rs[i:])
 		case c == '=' && r.win && w.name != "": // $dir="..."
 			end()
@@ -263,11 +271,13 @@ func (r *lineReader) quote(c rune) rune {
 }
 
 var (
-	shName   = regexp.MustCompile(`^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})`)
-	winName  = regexp.MustCompile(`(?i)^\$(?:(env:\w+|[A-Za-z_]\w*)|\{(env:[^}]+|\w+)\})`)
-	cmdName  = regexp.MustCompile(`^%(?:([^%\s:~*]+)()%|[^%\s]+:[^%]*%|~[a-z]*\d|\d)`)
-	ansiText = regexp.MustCompile(`\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|([0-7]{1,3})|(.))`)
-	saysPath = []string{"echo", "printf", "realpath", "readlink", "cygpath", "write-output", "resolve-path", "convert-path"}
+	shName    = regexp.MustCompile(`^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})`)
+	winName   = regexp.MustCompile(`(?i)^\$(?:(env:\w+|[A-Za-z_]\w*)|\{(env:[^}]+|\w+)\})`)
+	cmdName   = regexp.MustCompile(`^%(?:([^%\s:~*]+)()%|[^%\s]+:[^%]*%|~[a-z]*\d|\d)`)
+	cmdWord   = regexp.MustCompile(`^%[A-Za-z_]\w*%`)
+	byteFirst = regexp.MustCompile(`^%[0-9A-Fa-f]{2}`)
+	ansiText  = regexp.MustCompile(`\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|([0-7]{1,3})|(.))`)
+	saysPath  = []string{"echo", "printf", "realpath", "readlink", "cygpath", "write-output", "resolve-path", "convert-path"}
 )
 
 // stands is what a variable, or another command's output, puts where rs begins: that text (unknownPart where it isn't
@@ -459,8 +469,8 @@ func (r *lineReader) slashes(p string) string {
 // place keeps the place that p names, when it's a path. n says what else is known of it.
 func (r *lineReader) place(p string, n namedPath) {
 	p = r.slashes(p)
-	if len(p) > 7 && strings.EqualFold(p[:7], "file://") {
-		if p = strings.TrimPrefix(p[7:], "localhost"); r.win {
+	if f, ok := filePath(p); ok {
+		if p = r.slashes(f); r.win {
 			p = strings.TrimPrefix(p, "/")
 		}
 	} else if otherScheme.MatchString(p) {

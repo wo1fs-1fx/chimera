@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,12 +156,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if g := schemed.FindStringSubmatch(what); g != nil && !strings.EqualFold(g[1], "file") {
 		return ts.deskOpenLink(ctx, d, what, strings.ToLower(g[1]))
 	}
-	if rest, ok := strings.CutPrefix(what, "file://"); ok { // a file, whatever it's written as
-		if p, err := url.PathUnescape(rest); err == nil {
-			rest = p
-		}
-		what = strings.TrimPrefix(rest, "localhost")
-	}
+	what, _ = filePath(what)
 	inFolder := false // something of that name is in the chat's folder
 	if ts.folder != "" && !strings.HasPrefix(what, "~") && !filepath.IsAbs(filepath.FromSlash(what)) {
 		if _, err := insideFolder(ts.folder, tidyPath(what)); err == nil {

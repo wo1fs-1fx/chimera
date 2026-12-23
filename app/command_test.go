@@ -1250,6 +1250,18 @@ func TestAFolderAsAnAddress(t *testing.T) {
 			t.Errorf("%s: %s, not %s", p, got, want)
 		}
 	}
+	// And the way back, however it was written.
+	for addr, want := range map[string]string{"file:///Users/alex/a%20b.pdf": "/Users/alex/a b.pdf", "file://localhost/home/alex/%C3%BC.pdf": "/home/alex/ü.pdf", "file:///C:/Users/alex/a.pdf": "C:/Users/alex/a.pdf",
+		"FILE:///c%3A/a.pdf": "c:/a.pdf", "file:///home/alex/100%.pdf": "/home/alex/100%.pdf", "file:///": "/"} {
+		if got, ok := filePath(addr); !ok || got != want {
+			t.Errorf("%s: %q, not %q", addr, got, want)
+		}
+	}
+	for _, other := range []string{"/home/alex/a%20b.pdf", "https://example.com/file://x", "file:", ""} {
+		if got, ok := filePath(other); ok || got != other {
+			t.Errorf("%q is a file's address: %q", other, got)
+		}
+	}
 	home := filepath.Join(t.TempDir(), "Alex, Smith")
 	mods := filepath.Join(home, "go", "pkg", "mod", "cache", "download")
 	if err := os.MkdirAll(mods, 0o755); err != nil {

@@ -223,21 +223,16 @@ while :; do :; done`)
 	if pid == 0 {
 		t.Fatal("stand-in never started")
 	}
-	end := func() {
-		if p, err := os.FindProcess(pid); err == nil {
-			_ = p.Kill()
-		}
-	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second): // the watchdog stops it at once; WaitDelay alone takes 5 s
-		defer end()
+		defer killProgram(pid)
 		t.Fatal("Stop didn't reach the look's Blender at once")
 	}
 	time.Sleep(600 * time.Millisecond)
 	if programRuns(pid) {
-		end()
+		_ = killProgram(pid)
 		t.Fatalf("its Blender (pid %d) outlived Stop", pid)
 	}
 }
@@ -266,7 +261,7 @@ func TestLookWhatAScriptLeftIsNotAPicture(t *testing.T) {
 	}{
 		{"a symlink to a hidden file", failing, func(p string) error { return os.Symlink(secret.Name(), p) }, ""},
 		{"a symlink to /dev/zero", failing, func(p string) error { return os.Symlink("/dev/zero", p) }, ""},
-		{"a FIFO", failing, makeFIFO, ""},
+		{"a FIFO", failing, pipeFile, ""},
 		{"planted bytes", failing, func(p string) error { return os.WriteFile(p, []byte("not a picture"), 0o600) }, ""},
 		{"a sparse terabyte", failing, func(p string) error {
 			f, err := os.Create(p)

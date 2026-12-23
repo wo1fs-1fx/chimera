@@ -387,11 +387,11 @@ func (b *builtinOllama) placeOwn(ctx context.Context, fill func(tmp string) erro
 	}
 	dir := b.ownDir()
 	if _, err := os.Lstat(dir); err == nil { // one that isn't whole, or made from another list
-		if err := os.Rename(dir, filepath.Join(tmp, "old")); err != nil {
+		if err := stubborn(func() error { return os.Rename(dir, filepath.Join(tmp, "old")) }); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(in, dir); err != nil {
+	if err := stubborn(func() error { return os.Rename(in, dir) }); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, ".ok"), []byte(strings.Join(ok, "\n")+"\n"), 0o644)
