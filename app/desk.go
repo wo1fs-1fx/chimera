@@ -691,7 +691,11 @@ func (d desk) screenshot(ctx context.Context, app, file string) (shows string, e
 		if app != "" {
 			return "", errors.New("on Windows only the whole screen can be taken: leave what out")
 		}
-		_, err = d.powershell(ctx, "", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $b = New-Object Drawing.Bitmap $s.Width, $s.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $b.Save($env:CHIMERA_FILE, [Drawing.Imaging.ImageFormat]::Png)",
+		// On a screen that shows things bigger (125%, usual on a laptop) Windows tells a program that knows nothing of it a
+		// smaller one, and the picture would be its top left part.
+		const real = `try { Add-Type -Namespace Chimera -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr how); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; ` +
+			`try { $ok = [Chimera.Screen]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { $ok = $false }; if (-not $ok) { [void][Chimera.Screen]::SetProcessDPIAware() } } catch {}; `
+		_, err = d.powershell(ctx, "", real+"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $b = New-Object Drawing.Bitmap $s.Width, $s.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $b.Save($env:CHIMERA_FILE, [Drawing.Imaging.ImageFormat]::Png)",
 			map[string]string{"FILE": file})
 	default:
 		if app != "" {

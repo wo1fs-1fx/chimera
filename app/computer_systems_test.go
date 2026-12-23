@@ -199,6 +199,12 @@ esac`})
 	}
 	// Nothing a model gave is ever part of a script. (And Windows as it comes runs none of its own modules' scripts.)
 	for _, c := range calls() {
+		if strings.Contains(c, "CopyFromScreen") { // the screen's real size is only told once these were called
+			first, then, size := strings.Index(c, "SetProcessDpiAwarenessContext([IntPtr](-4))"), strings.Index(c, "SetProcessDPIAware() }"), strings.Index(c, "System.Windows.Forms")
+			if first < 0 || then < first || size < then {
+				t.Errorf("a screenshot of a screen at 125%% is cut: %s", c)
+			}
+		}
 		if strings.HasPrefix(c, "powershell ") && !strings.Contains(c, "[-ExecutionPolicy] [Bypass]") {
 			t.Errorf("started with %q", c)
 		}
