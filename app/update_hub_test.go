@@ -283,7 +283,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		page                int
 		words, tip, presses string
 	}{
-		{"an older version", nil, "1.3.0", stampA, "", true, true, host, "Chimera 1.3.0", "It runs the Chimera built " + stampA + ".", "update"},
+		{"an older version", nil, "1.3.0", stampA, "", true, true, host, "Chimera 1.3.0", "It runs the Chimera built " + madeAtWords(stampA) + ".", "update"},
 		{"an older build of the same", nil, "1.3.1", stampA, "", true, true, host, "An older build", "", "update"},
 		{"its own page", nil, "1.3.1", stampA, "", true, true, mine, "An older build", "", "update"},
 		{"another computer's page", nil, "1.3.0", stampA, "", true, true, looking, "Chimera 1.3.0", "", ""},

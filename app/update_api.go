@@ -79,7 +79,7 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 	}
 	row = updateRow{State: updOld, Words: "An older build"}
 	if built != "" {
-		row.Tip = "It runs the Chimera built " + built + "."
+		row.Tip = "It runs the Chimera built " + madeAtWords(built) + "."
 	}
 	if version != "" && version != ready.Version {
 		row.Words = "Chimera " + version
@@ -104,6 +104,14 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 }
 
 const updatesOffThere = "updates from the network are switched off there"
+
+// madeAtWords is when a build was made, the way the page says it (builtWhen in app.js).
+func madeAtWords(stamp string) string {
+	if t := stampTime(stamp); !t.IsZero() {
+		return t.Local().Format("Jan 2, 2006, 03:04 PM")
+	}
+	return stamp
+}
 
 // updateWords is how an update goes, in a few words.
 func updateWords(st *UpdateStatus, online bool) string {
