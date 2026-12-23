@@ -90,10 +90,11 @@ func quickBig(t *testing.T) {
 	smallBigDownloads(t)
 	begin, look, settle, glance, port := bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort
 	bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond, freePort(t)
-	backup := noBackup
+	backup, drives := noBackup, bigDrives
 	noBackup = func(string) {}
+	bigDrives = func(context.Context, *DriveManager) []bigPlace { return nil } // never this computer's real ones
 	t.Cleanup(func() {
-		bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort, noBackup = begin, look, settle, glance, port, backup
+		bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort, noBackup, bigDrives = begin, look, settle, glance, port, backup, drives
 	})
 }
 

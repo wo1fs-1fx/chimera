@@ -776,6 +776,9 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 		return EngineView{}, fmt.Errorf("%s takes at most %s tokens", e.spec.Name, fmtK(limit))
 	case e.spec.MaxContext > 0 && tokens > e.spec.MaxContext:
 		m.mu.Unlock()
+		if e.spec.Installed {
+			return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer.", e.spec.Name, fmtK(e.spec.MaxContext))
+		}
 		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer (its max_context in engines.json)", e.spec.Name, fmtK(e.spec.MaxContext))
 	}
 	err := m.changeSettingLocked(id, func(set *engineSetting) {

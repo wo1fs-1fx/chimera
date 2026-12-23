@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,10 +45,11 @@ func (b *BigModels) AddFile(ctx context.Context, path string, anyway bool) (bigA
 	if name := b.app.engines.usesFile(first); name != "" {
 		return bigAdded{}, fmt.Errorf("%s uses that file already.", name)
 	}
-	if l, err := readGGUFFile(first); errors.Is(err, errNotGGUF) {
-		return bigAdded{}, errBigCutOff
-	} else if err != nil {
+	var at *fs.PathError
+	if l, err := readGGUFFile(first); errors.As(err, &at) {
 		return bigAdded{}, readErr(first, err)
+	} else if err != nil {
+		return bigAdded{}, errBigCutOff
 	} else if l.Kind == "mmproj" || l.Arch == "clip" {
 		return bigAdded{}, errBigHelper
 	}
