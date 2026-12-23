@@ -157,6 +157,11 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     p.box.view = "settings"; p.last().say("rev", { boot: "b1", built: "one", n: { phones: 3, chats: 3 } });
     await p.pass(1000);
     same(p.took(asked), ["phone"], "Settings shows the phones");
+    p.box.view = "library"; p.fire("pointerdown"); p.last().say("rev", { boot: "b1", built: "one", n: { shelf: 5 } });
+    await p.pass(1200);
+    same(p.took(asked), [], "nothing is drawn under a button that's pressed");
+    p.fire("pointerup"); await p.pass(200);
+    same(p.took(asked), ["shelf"], "but once it's let go");
   }
 
   // ---------- the open chat: what changed in a message ----------
@@ -282,6 +287,18 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     check(p.run("live.touched") === t, "words the page puts back itself aren't a touch of yours, nor is leaving the window");
     p.fire("input", { isTrusted: true });
     check(p.run("live.touched") === t + 1000, "a key of yours is");
+  }
+  { // Opened again on another page than Chat: its place is held while its lists come, and the page grows.
+    const p = page(), sheet = p.box.document.scrollingElement;
+    p.box.view = "library";
+    p.store.set("chimera-live-left", JSON.stringify({ at: 1e12, view: "library", top: 700, chat: { fresh: true } }));
+    p.run("connectStream()");
+    sheet.scrollTop = 228; // as far down as a short page goes
+    await p.pass(150);
+    check(sheet.scrollTop === 700, `the page is where it was: ${sheet.scrollTop}`);
+    p.fire("wheel"); sheet.scrollTop = 90;
+    await p.pass(500);
+    check(sheet.scrollTop === 90, `till you go on yourself: ${sheet.scrollTop}`);
   }
   {
     const open = (more) => { const p = page(more); p.run("LIVE.calm = 5000; __left = 0; liveLeft = () => { __left++; return { at: Date.now() }; }; connectStream()"); p.last().say("state", { built: "one", network: {} }); return p; };
