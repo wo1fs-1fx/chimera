@@ -246,8 +246,18 @@ def one_that_ends_its_process(start, port, url, work, bundle, old):
 
 def windows_beside_it(start, port, url, work, bundle, old):
     print_("Windows beside Chimera's, whose pages end")
+    signs = []  # of life, from a page that goes on
+
+    class Hears(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *x): pass
+        def do_GET(self): signs.append(self.path); self.send_response(204); self.end_headers()
+    heard = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hears)
+    threading.Thread(target=heard.serve_forever, daemon=True).start()
     seed(work + '/beside', 'Pears', page("""<h1>Twelve pears</h1><script>addEventListener("keydown", (e) => { while (e.key === "x");
-      if (e.key === "b") location.href = "https://example.com/button"; if (e.key === "l") setTimeout(() => { location.href = "https://example.com/later"; }, 2500); })</script>""", 'Pears'))
+      if (e.key === "b") location.href = "https://example.com/button"; if (e.key === "l") setTimeout(() => { location.href = "https://example.com/later"; }, 2500);
+      const go = (n) => { const a = document.createElement("a"); a.href = "https://example.com/" + n; document.body.append(a); a.click(); };
+      if (e.key === "m") for (let i = 0; i < 9; i++) go("one-of-" + i); if (e.key === "p") setTimeout(() => go("pressed-later"), 2500); })
+      addEventListener("keydown", (e) => { if (e.key === "a") setInterval(() => { new Image().src = "http://127.0.0.1:%d/" + performance.now(); }, 100); })</script>""" % heard.server_port, 'Pears'))
     a = start('beside', port)
     a.ready(); a.ask('seen on')
     wait('the page', lambda: frames(a) == 1)
@@ -268,6 +278,10 @@ def windows_beside_it(start, port, url, work, bundle, old):
     check('a button in one opens a website outside, as a link does', wait('it', lambda: a.outside == ['https://example.com/button']) is True, a.outside)
     a.outside.clear(); a.ask('key 37 l'); time.sleep(3.2)
     check("but not by itself, later", a.outside == [] and one(pears)['holds'] == 'Pears | Twelve pears', (a.outside, one(pears)))
+    a.ask('key 35 p'); time.sleep(3.2)
+    check('nor by pressing a link of its own', a.outside == [], a.outside)
+    a.ask('key 46 m'); time.sleep(1)
+    check('one key opens one of them', a.outside == ['https://example.com/one-of-0'], a.outside)
 
     def end(number):
         pid = one(number).get('pid')
@@ -296,7 +310,15 @@ def windows_beside_it(start, port, url, work, bundle, old):
         a.ask('command 13 w')
         return pid, pid == own
     a.js("const p = document.querySelector('#messages .preview-bar a'); if (!p) document.querySelector('#messages [data-code-act=preview]').click(); return 1")
-    wait('the page', lambda: frames(a) == 1); n = len(a.ask('seconds')['windows'])
+    wait('the page', lambda: frames(a) == 1); had = {x['number'] for x in a.ask('seconds')['windows']}
+    a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
+    w = wait('one more', lambda: next((x for x in a.ask('seconds')['windows'] if x['pid'] and x['holds'] == 'Pears | Twelve pears' and x['number'] not in had), None)) or {}
+    a.ask('front second'); a.ask('key 0 a')
+    goes = wait('a sign of life', lambda: len(signs) > 3)
+    a.ask('command 13 w'); time.sleep(1); signs.clear(); time.sleep(1.5)
+    check('one that was at something is over with its window', w and goes and signs == [], (w, goes, len(signs)))
+    heard.shutdown(); heard.server_close()
+    n = len(a.ask('seconds')['windows'])
     a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
     wait('another', lambda: (lambda w: len(w) == n + 1 and w[-1]['pid'] and any(x['holds'] == 'Pears | Twelve pears' and x['number'] != pears for x in w))(a.ask('seconds').get('windows', [])))
     ways = {}

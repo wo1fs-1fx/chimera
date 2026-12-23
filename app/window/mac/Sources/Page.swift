@@ -133,13 +133,24 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         decisionHandler(.cancel)
-        if action.navigationType == .linkActivated || aside && PageHost.pressed(action) { Local.openOutside(url) }
+        if aside ? PageHost.pressed(action) : action.navigationType == .linkActivated { Local.openOutside(url) }
     }
 
-    /// Whether the person did it: a link they clicked, or a button or a form of the page's that goes there.
-    private static func pressed(_ action: WKNavigationAction) -> Bool {
+    /// Whether the person did it: a link they clicked, or a button or a form of the page's that goes there. (A link that a
+    /// script presses by itself is a clicked one for WebKit too: it keeps apart whether there was a click.)
+    private static func byThePerson(_ action: WKNavigationAction) -> Bool {
         let ask = "_isUserInitiated"
-        return action.navigationType == .linkActivated || action.responds(to: Selector((ask))) && action.value(forKey: ask) as? Bool == true
+        return action.responds(to: Selector((ask))) ? action.value(forKey: ask) as? Bool == true : action.navigationType == .linkActivated
+    }
+
+    /// The same, and nothing came of that click yet: one opens one thing outside, as it opens one window.
+    private static func pressed(_ action: WKNavigationAction) -> Bool {
+        guard byThePerson(action) else { return false }
+        let ask = "_userInitiatedAction", use = Selector(("consume"))
+        guard action.responds(to: Selector((ask))), let click = action.value(forKey: ask) as? NSObject, click.responds(to: use) else { return true }
+        if click.value(forKey: "isConsumed") as? Bool == true { return false }
+        click.perform(use)
+        return true
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -582,6 +593,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         view.stopLoading()
+        // Its host goes with it, and WebKit would wait for that one's word on the load below for good: the page would go on,
+        // sound and all, and its process stay, for as long as Chimera runs. Without a host it goes ahead.
+        (view.navigationDelegate, view.uiDelegate) = (nil, nil)
         view.loadHTMLString("", baseURL: nil)  // what plays in it stops
         // One that's busy hears nothing of that, and would go on for as long as Chimera runs. It may be in the process
         // of Chimera's own page, which is held up with it then: its window asks about that.

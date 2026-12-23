@@ -349,7 +349,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     /// filling the screen (from behind it would take the screen from them, so that waits until they come to it).
     /// While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
     func present(behind: Bool = false, full: Bool = false) {
-        guard let window else { return }
+        guard let window, !leaving else { return }  // while it quits nothing brings it back
         waitForPage()
         if window.isMiniaturized { window.deminiaturize(nil) }
         if behind {
