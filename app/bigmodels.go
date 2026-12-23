@@ -470,7 +470,8 @@ func (b *BigModels) add(m *bigModel, to string) error {
 }
 
 func (b *BigModels) goOn(m *bigModel) error {
-	if m.State == bigReady || m.State == bigGetting {
+	lost := m.lost() // then it begins again, in a new folder
+	if m.State == bigReady || m.State == bigGetting && !lost {
 		return nil
 	}
 	if m.Drive == "" || bigMounted(m.Drive) { // one that's away has its room looked at when it's back
@@ -483,6 +484,7 @@ func (b *BigModels) goOn(m *bigModel) error {
 			return
 		}
 		m.State, m.Why, m.Asked = bigGetting, "", time.Now()
+		m.Made = m.Made && !lost
 		for i := range m.Files {
 			m.Files[i].Wrong = 0
 		}

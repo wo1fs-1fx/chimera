@@ -513,6 +513,44 @@ func TestABigDownloadWaitsForItsDrive(t *testing.T) {
 	}
 }
 
+// Somebody deleted its folder, and its drive is plugged in: nobody is asked to plug that in, and Go on begins again.
+func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	o := h.offerOf("made-up-35b", "Made Up 35B", 75, 2_500_000, 300_000, 90_000)
+	theseOffers(t, o)
+	h.slow.Store(int64(10 * time.Millisecond))
+	mount, _ := aDrive(t, "Fast One")
+	folder := filepath.Join(mount, "Made Up 35B")
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	if err := a.bigs.Download("made-up-35b", mount); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	r := bigUntil(t, a, "made-up-35b", "without its folder", isState("failed"))
+	if r.Say != "Its folder isn't on Fast One any more. Press Go on to download it again from the start." || r.Away || r.Done != 0 {
+		t.Errorf("its folder is gone: %+v", r)
+	}
+	h.slow.Store(0)
+	if err := a.bigs.Download("made-up-35b", ""); err != nil { // Go on
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+	hasAll(t, h, o, folder)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if r := bigRow(a, "made-up-35b"); r.State != "ready" || r.Away {
+		t.Errorf("ready, and its folder is gone: %+v", r)
+	}
+	if v := engineView(t, a, "made-up-35b"); v.Status != "missing" || strings.Contains(v.Error, "isn't plugged in") {
+		t.Errorf("its engine: %s, %q", v.Status, v.Error)
+	}
+}
+
 // Room is counted for all that's on its way, with 20 GB to spare on this computer's own drive; when it runs full all the
 // same, the download stops and says how much it needs.
 func TestABigDownloadNeedsRoom(t *testing.T) {
