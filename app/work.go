@@ -112,7 +112,7 @@ func (a *App) inTheWay() []workItem {
 		add(j.underWay())
 	}
 	if a.comfy.working() > 0 {
-		add("a 3D model is being made")
+		add("a " + a.comfyMaking() + " is being made")
 	}
 	for _, name := range a.assetTools.installing() {
 		add(name + " is being installed")

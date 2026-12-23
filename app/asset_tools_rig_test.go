@@ -459,8 +459,8 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 	}
 	var ids []string
 	for _, v := range r.app.assetTools.Views() {
-		if v.ID == dustSpec.ID {
-			continue // on Macs only, and there only once it's tried (asset_tools_dust_test.go)
+		if v.ID == dustSpec.ID || v.ID == "edit" || v.ID == "songs" {
+			continue // Dust 3D: on Macs only, once it's tried (asset_tools_dust_test.go), as for changed pictures and songs (asset_tools_songs_test.go)
 		}
 		ids = append(ids, v.ID)
 		if v.Where != "this PC" || v.State == "unsupported" {

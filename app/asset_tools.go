@@ -142,12 +142,14 @@ var assetToolSpecs = []assetToolSpec{
 	{ID: "zimage", Name: "Z-Image Turbo pictures", Head: "zimage-mac", SizeGB: 34, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Draws pictures from words, and new versions of a picture: game props, plants, ground and sky, and characters' drawings. mflux and its model, on this Mac's GPU.",
 		License: "Z-Image Turbo is under the Apache 2.0 licence."},
+	editSpec, // changing a picture, and songs below (asset_tools_songs.go)
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
 	trellisSpec,
 	rigSpec,
 	scenesSpec,
+	songsSpec,
 	blenderSpec,
 	chimera3dSpec,
 	rembgSpec,
@@ -186,12 +188,13 @@ func assetWhere() string {
 	return "this PC"
 }
 
-// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go).
+// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go), without the rows that stay out of
+// the app for now (asset_tools_songs.go).
 func toolSpecs() []assetToolSpec {
 	if assetOnPC() {
-		return withDust(assetToolSpecsPC)
+		return withDust(rowsShown(assetToolSpecsPC))
 	}
-	return withDust(assetToolSpecs)
+	return withDust(rowsShown(assetToolSpecs))
 }
 
 func assetToolSpecOf(id string) (assetToolSpec, bool) {
@@ -335,7 +338,7 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 		return a.c3dNeed(p)
 	case "chrome":
 		return ownChromeNeed()
-	case "trellis", "scenes":
+	case "trellis", "scenes", "edit", "songs":
 		return a.comfyNeed(id, p)
 	case "dust":
 		return a.dustNeed(p)
@@ -850,7 +853,7 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installOwnChrome(ctx, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
-	case id == "trellis":
+	case id == "trellis" || id == "edit" || id == "songs":
 		err = t.installComfy(ctx, id, p, r)
 	case id == "scenes" && !t.app.ownHead(spec.Head):
 		if err = t.depsReady(spec); err == nil {
@@ -1338,7 +1341,7 @@ func (a *App) ownHead(id string) bool {
 // changed since (as Chimera's own skills are kept up to date, skills.go). Any other Head of
 // that ID, the person's own copy or one they changed, stays as it is.
 func (a *App) installBuiltinHead(id string) (string, error) {
-	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil {
+	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil || headOff(id) {
 		return "", fmt.Errorf("Chimera has no Head called %s", id)
 	}
 	plugins := filepath.Join(a.dataDir, "plugins")

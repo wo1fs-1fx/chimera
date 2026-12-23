@@ -144,7 +144,7 @@ func (a *App) comfyFor(ctx context.Context, p *installedPlugin, progress func(st
 	}
 	say := func(s string) {
 		if progress != nil {
-			progress(s, -1)
+			progress(comfySays(p.Manifest, s), -1)
 		}
 	}
 	a.comfyLetGo(ctx, say) // one of the person's own may hold a graphics card since its last picture (gpu_letgo.go)
@@ -180,6 +180,7 @@ func (a *App) comfyPorts(p *installedPlugin, u *comfyUse, nw *pluginNet) {
 	if u != nil {
 		if len(nw.Only) > 0 {
 			nw.Only = append(nw.Only, u.r.port)
+			nw.Only = append(nw.Only, a.ollamaPort(p.Manifest)...)
 		}
 		return
 	}
@@ -361,6 +362,11 @@ func (c *ComfyUI) launchLocked(open bool) (*comfyRun, error) {
 	if !assetOnPC() { // on a Mac, all but Chimera's fixes for its GPU
 		args = append(args, "--whitelist-custom-nodes", comfyNode)
 	}
+	paths, err := comfyPathsFor(work) // asset_tools_songs.go
+	if err != nil {
+		return fail(err)
+	}
+	args = append(args, paths...)
 	reads, writes := append([]string{dir}, pythonLinks(py)...), []string{work}
 	if open {
 		writes = append(writes, dir)
@@ -773,7 +779,7 @@ func (c *ComfyUI) pause(ctx context.Context, say func(string)) (resume func(), e
 			return resume, nil
 		}
 		if !told {
-			say("Waiting for the 3D model being made with it now")
+			say("Waiting for the " + c.app.comfyMaking() + " being made with it now")
 			told = true
 		}
 		select {

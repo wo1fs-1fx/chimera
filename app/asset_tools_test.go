@@ -804,7 +804,7 @@ func TestAssetToolRoutes(t *testing.T) {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
 	for _, v := range list {
-		if v.ID != dustSpec.ID { // there only once it's tried (asset_tools_dust_test.go)
+		if v.ID != dustSpec.ID && v.ID != "edit" && v.ID != "songs" { // there only once they've been tried (asset_tools_dust_test.go, asset_tools_songs_test.go)
 			ids = append(ids, v.ID)
 		}
 	}
