@@ -210,46 +210,56 @@ func oldWords(ctx context.Context, full string) (*docText, error) {
 	return nil, docCant{is: "a file of an older program, which Chimera doesn't read"}
 }
 
-// oldWord is an old Word file's words: its text lies in pieces, some a byte a letter, some two.
-func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
-	doc, err := o.stream("WordDocument")
-	if err != nil {
-		return nil, err
+// pieces are where an old Word file's text lies: its stream, and the table of the n pieces it's in, their places in the
+// text first (one more than there are), then eight bytes for each.
+func (o *oleFile) pieces() (doc, plc []byte, n int, err error) {
+	if doc, err = o.stream("WordDocument"); err != nil {
+		return nil, nil, 0, err
 	}
 	if len(doc) < 0x1AA {
-		return nil, errDocBroken
+		return nil, nil, 0, errDocBroken
 	}
 	flags := binary.LittleEndian.Uint16(doc[10:])
 	if flags&0x100 != 0 {
-		return nil, errDocLocked
+		return nil, nil, 0, errDocLocked
 	}
 	table, err := o.stream(map[bool]string{false: "0Table", true: "1Table"}[flags&0x200 != 0])
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	at, size := int(binary.LittleEndian.Uint32(doc[0x1A2:])), int(binary.LittleEndian.Uint32(doc[0x1A6:]))
+	if at < 0 || size <= 0 || at > len(table)-size {
+		return nil, nil, 0, errDocBroken
+	}
+	clx := table[at : at+size]
+	for len(clx) > 3 && clx[0] == 1 { // how the pieces look, not what they say
+		skip := 3 + int(binary.LittleEndian.Uint16(clx[1:]))
+		if skip > len(clx) {
+			return nil, nil, 0, errDocBroken
+		}
+		clx = clx[skip:]
+	}
+	if len(clx) < 9 || clx[0] != 2 {
+		return nil, nil, 0, errDocBroken
+	}
+	plc = clx[5:min(5+int(binary.LittleEndian.Uint32(clx[1:])), len(clx))]
+	if len(plc) < 4 {
+		return nil, nil, 0, errDocBroken
+	}
+	return doc, plc, (len(plc) - 4) / 12, nil
+}
+
+// oldWord is an old Word file's words: its text lies in pieces, some a byte a letter, some two.
+func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
+	doc, plc, pieces, err := o.pieces()
 	if err != nil {
 		return nil, err
 	}
 	most := int(binary.LittleEndian.Uint32(doc[0x4C:])) // letters in the document itself, before its footnotes and the like
-	at, n := int(binary.LittleEndian.Uint32(doc[0x1A2:])), int(binary.LittleEndian.Uint32(doc[0x1A6:]))
-	if at < 0 || n <= 0 || at > len(table)-n {
-		return nil, errDocBroken
-	}
-	clx := table[at : at+n]
-	for len(clx) > 3 && clx[0] == 1 { // how the pieces look, not what they say
-		skip := 3 + int(binary.LittleEndian.Uint16(clx[1:]))
-		if skip > len(clx) {
-			return nil, errDocBroken
-		}
-		clx = clx[skip:]
-	}
-	if len(clx) < 5 || clx[0] != 2 {
-		return nil, errDocBroken
-	}
-	plc := clx[5:]
-	if k := int(binary.LittleEndian.Uint32(clx[1:])); k < len(plc) && k >= 0 {
-		plc = plc[:k]
-	}
-	pieces := (len(plc) - 4) / 12
-	var text []rune
-	most = min(most, len(doc)) // a table that names the same stretch again and again has no more to say
+	most = min(most, len(doc))                          // a table that names the same stretch again and again has no more to say
+	more := most > docWordsMax
+	most = min(most, docWordsMax)
+	text := make([]rune, 0, most)
 	for i := 0; i < pieces && len(text) < most; i++ {
 		from, to := int(binary.LittleEndian.Uint32(plc[i*4:])), int(binary.LittleEndian.Uint32(plc[i*4+4:]))
 		fc := binary.LittleEndian.Uint32(plc[(pieces+1)*4+i*8+2:])
@@ -263,7 +273,7 @@ func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
 			if start < 0 || start > len(doc)-count {
 				return nil, errDocBroken
 			}
-			for _, b := range doc[start : start+count] {
+			for _, b := range doc[start : start+min(count, most-len(text))] {
 				text = append(text, latinRune(b))
 			}
 			continue
@@ -271,22 +281,19 @@ func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
 		if start < 0 || start > len(doc)-count*2 {
 			return nil, errDocBroken
 		}
-		u := make([]uint16, count)
+		u := make([]uint16, min(count, most-len(text)))
 		for k := range u {
 			u[k] = binary.LittleEndian.Uint16(doc[start+k*2:])
 		}
 		text = append(text, utf16.Decode(u)...)
 	}
-	if most > 0 && most < len(text) {
-		text = text[:most]
-	}
 	out := &docLines{}
 	var line strings.Builder
-	var cells []string
+	var cells [][]byte
 	wide := 0          // cells in the table's rows: an empty one looks like a row's end
 	fields := []bool{} // for each field open, whether it's still in its instructions
 	end := func() {
-		for _, l := range strings.Split(listed(strings.TrimSpace(docWord(line.String())), 0), "\n") {
+		for l := range strings.SplitSeq(listed(strings.TrimSpace(docWord(line.String())), 0), "\n") {
 			if l = strings.TrimRight(l, " \t"); l != "" {
 				out.add(l)
 			}
@@ -321,13 +328,16 @@ func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
 		case 0x07: // a cell's end, and once more at the end of its row
 			c := strings.TrimSpace(docWord(line.String()))
 			line.Reset()
-			if c == "" && len(cells) > 0 && len(cells) >= wide {
+			switch {
+			case c == "" && len(cells) > 0 && len(cells) >= wide:
 				wide = len(cells)
-				out.add(tableRow(cells))
+				out.add(tableRow(rowWords(cells)))
 				cells = nil
-				continue
+			case len(cells) < rowCellsMax:
+				cells = append(cells, []byte(c))
+			default:
+				cells[len(cells)-1] = moreWords(cells[len(cells)-1], c)
 			}
-			cells = append(cells, c)
 		case '\r', 0x0C:
 			if len(cells) > 0 {
 				line.WriteByte(' ')
@@ -344,9 +354,10 @@ func (o *oleFile) oldWord(ctx context.Context) (*docText, error) {
 		}
 	}
 	if len(cells) > 0 {
-		out.add(tableRow(cells))
+		out.add(tableRow(rowWords(cells)))
 	}
 	end()
+	out.full = out.full || more
 	return out.text("an old Word file's words"), nil
 }
 
@@ -386,6 +397,7 @@ type oldText struct {
 	parts [][]byte
 	i, at int
 	bad   bool
+	fonts []int // whether each font's letters stand above the line (1) or below it (-1)
 }
 
 func (t *oldText) bytes(n int) []byte {
@@ -459,8 +471,8 @@ func (t *oldText) letters(n int, wide bool) string {
 	return string(utf16.Decode(u))
 }
 
-// text reads a string: how many letters it has (in a byte or two), how they're written, then the letters, and
-// passes over how they look.
+// text reads a string: how many letters it has (in a byte or two), how they're written, then the letters, and which
+// fonts they're in.
 func (t *oldText) text(countBytes int) string {
 	n := 0
 	if countBytes == 1 {
@@ -477,10 +489,38 @@ func (t *oldText) text(countBytes int) string {
 		extra = int(int32(binary.LittleEndian.Uint32(t.bytes(4))))
 	}
 	s := t.letters(n, how&1 != 0)
+	if slices.ContainsFunc(t.fonts, func(up int) bool { return up != 0 }) {
+		s, runs = t.raised(s, runs), 0
+	}
 	if skip := runs*4 + extra; skip > 0 && skip < docPartMax {
 		t.pass(skip)
 	}
 	return s
+}
+
+// raised is a string whose fonts are read with it: from which letter on each is.
+func (t *oldText) raised(s string, runs int) string {
+	u := utf16.Encode([]rune(s))
+	var b strings.Builder
+	at, up, was := 0, 0, 0
+	for ; runs >= 0 && !t.bad; runs-- {
+		to, next := len(u), 0
+		if runs > 0 {
+			to = min(max(t.u16(), at), len(u))
+			if f := t.u16(); f < len(t.fonts) {
+				next = t.fonts[f]
+			}
+		}
+		if to > at {
+			b.WriteString(shifted(string(utf16.Decode(u[at:to])), up, was, lastByte(b.String())))
+			was = up
+		}
+		at, up = to, next
+	}
+	if at < len(u) {
+		b.WriteString(string(utf16.Decode(u[at:])))
+	}
+	return b.String()
 }
 
 func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
@@ -505,8 +545,10 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 	var (
 		sheets   []sheet
 		shared   []string
-		own      = map[int]cellFormat{}
-		formats  []cellFormat
+		all      = true // of the words its cells share, the ones there are
+		own      = map[int]cellLook{}
+		formats  []cellLook
+		fonts    []int
 		from1904 bool
 		locked   bool
 		size     int
@@ -515,9 +557,14 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 		if ctx.Err() != nil {
 			return false
 		}
-		t := &oldText{parts: r.parts}
+		t := &oldText{parts: r.parts, fonts: fonts}
 		p := r.parts[0]
 		switch {
+		case r.kind == 0x31 && len(p) >= 10 && len(fonts) < 65_536:
+			if len(fonts) == 4 { // the fourth has no number
+				fonts = append(fonts, 0)
+			}
+			fonts = append(fonts, map[byte]int{1: 1, 2: -1}[p[8]])
 		case r.kind == 0x2F:
 			locked = true
 			return false
@@ -528,7 +575,7 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 			kind := p[5]
 			t.bytes(6)
 			s.name = t.text(1)
-			if kind == 0 { // a sheet, not a chart or a macro
+			if kind == 0 && len(sheets) < 10_000 { // a sheet, not a chart or a macro
 				sheets = append(sheets, s)
 			}
 		case r.kind == 0x41E && len(p) >= 5:
@@ -539,11 +586,17 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 			if !ok {
 				f = builtinFormat(id)
 			}
-			formats = append(formats, f)
+			if len(formats) < 100_000 {
+				formats = append(formats, f)
+			}
 		case r.kind == 0xFC && len(p) >= 8:
 			t.bytes(4)
 			n := int(binary.LittleEndian.Uint32(t.bytes(4)))
-			for i := 0; i < n && !t.bad && size < docWordsMax && t.i < len(t.parts); i++ {
+			for i := 0; i < n && !t.bad && t.i < len(t.parts); i++ {
+				if size > sheetWordsMax {
+					all = false
+					break
+				}
 				s := t.text(2)
 				size += len(s) + 16
 				shared = append(shared, s)
@@ -558,22 +611,32 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 		return nil, errDocBroken
 	}
 	out := &docLines{as: readAsFrom(ctx)}
+	left := len(b) // what's still to go through: no more than there is, also where sheets begin in each other
 	for i, s := range sheets {
+		if out.full || ctx.Err() != nil {
+			break
+		}
 		o := newSheet(out, i+1, len(sheets), s.name, s.hidden)
 		rows := map[int][]sheetCell{}
 		waits := [2]int{-1, -1} // a formula whose result, words, comes in the next record
-		put := func(row, col int, text string) { rows[row] = append(rows[row], sheetCell{col, text}) }
+		cells := 0
+		put := func(row, col int, text string) {
+			rows[row] = append(rows[row], sheetCell{col, text})
+			cells++
+		}
 		number := func(xf int, n float64) string {
-			f := cellFormat{}
+			f := cellLook{}
 			if xf >= 0 && xf < len(formats) {
 				f = formats[xf]
 			}
-			return numberText(plainNumber(n), f, from1904)
+			return f.says(plainNumber(n), from1904, out.as != nil)
 		}
-		cells := 0
 		oldRecords(b, s.at, func(r oldRecord) bool {
 			p := r.parts[0]
-			if cells++; cells%4096 == 0 && ctx.Err() != nil || cells > 4_000_000 {
+			for _, p := range r.parts {
+				left -= 4 + len(p)
+			}
+			if left < 0 || cells > sheetCellsMax || ctx.Err() != nil {
 				return false
 			}
 			u16 := func(at int) int { return int(binary.LittleEndian.Uint16(p[at:])) }
@@ -588,8 +651,10 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 			row, col, xf := u16(0), u16(2), u16(4)
 			switch {
 			case r.kind == 0xFD && len(p) >= 10:
-				if k := int(binary.LittleEndian.Uint32(p[6:])); k >= 0 && k < len(shared) {
+				if k := int(binary.LittleEndian.Uint32(p[6:])); k < len(shared) {
 					put(row, col, shared[k])
+				} else if !all {
+					put(row, col, wordsPastMax)
 				}
 			case r.kind == 0x203 && len(p) >= 14:
 				put(row, col, number(xf, math.Float64frombits(binary.LittleEndian.Uint64(p[6:]))))
@@ -620,9 +685,6 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 			}
 			return true
 		})
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
 		order := make([]int, 0, len(rows))
 		for n := range rows {
 			order = append(order, n)
@@ -632,8 +694,11 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 			o.row(n+1, rows[n])
 		}
 		o.end()
+		out.full = out.full || cells > sheetCellsMax
 	}
-	return out.text(fmt.Sprintf("an old Excel file %s, each row a line of CSV", ofParts(len(sheets), "sheet", "sheets"))), nil
+	t := out.text(fmt.Sprintf("an old Excel file %s, each row a line of CSV", ofParts(len(sheets), "sheet", "sheets")))
+	t.cut = t.cut || !all
+	return t, nil
 }
 
 // oldNumber is a number packed in four bytes: a whole one or the front of one with a point, and maybe a hundred

@@ -25,6 +25,9 @@ const (
 	sheetLineMax  = 1 << 20   // a row's line for a model
 )
 
+// wordsPastMax stands in a cell whose words are past the most a file's cells may share.
+const wordsPastMax = "[more words than are read here]"
+
 // sheetCell is a cell with something in it: its column from 0, and what it says.
 type sheetCell struct {
 	col  int
@@ -103,6 +106,12 @@ func (s *sheetOut) row(n int, cells []sheetCell) {
 	}
 	s.out.add(b.String())
 	s.last = max(s.last, n)
+}
+
+// alike says that the next n rows are as the last one was.
+func (s *sheetOut) alike(n int) {
+	s.out.add(fmt.Sprintf("[rows %d to %d are the same as row %d]", s.last+1, s.last+n, s.last))
+	s.last += n
 }
 
 // cellSheet is a sheet as it is: its rows that have something in them.
@@ -214,33 +223,47 @@ const (
 
 type cellFormat struct{ kind cellKind }
 
+// cellLook is a cell's own format. zeros: one that only fills a number up with zeros, as a ZIP code's 00000 does, each
+// place for a digit a 0 byte and the rest as it shows.
+type cellLook struct {
+	cellFormat
+	zeros string
+}
+
 // builtinFormat is what Excel's own number formats, known by number alone, make of a number.
-func builtinFormat(id int) cellFormat {
+func builtinFormat(id int) cellLook {
+	kind := cellPlain
 	switch {
 	case id == 9, id == 10:
-		return cellFormat{cellPercent}
+		kind = cellPercent
 	case id >= 14 && id <= 17, id >= 27 && id <= 31, id == 34, id == 35, id == 36, id >= 50 && id <= 54, id >= 57 && id <= 58:
-		return cellFormat{cellDate}
+		kind = cellDate
 	case id >= 18 && id <= 21, id == 32, id == 33, id == 45, id == 47, id == 55, id == 56:
-		return cellFormat{cellTime}
+		kind = cellTime
 	case id == 22:
-		return cellFormat{cellBoth}
+		kind = cellBoth
 	case id == 46:
-		return cellFormat{cellElapsed}
+		kind = cellElapsed
 	}
-	return cellFormat{}
+	return cellLook{cellFormat: cellFormat{kind}}
 }
 
 // formatOf is what a number format written out makes of a number: "yyyy-mm-dd" a date, "0.0%" a percentage.
-func formatOf(code string) cellFormat {
-	var b strings.Builder
+func formatOf(code string) cellLook {
+	look := func(k cellKind) cellLook { return cellLook{cellFormat: cellFormat{k}} }
+	var b, zeros strings.Builder
 	elapsed := false
 	for i := 0; i < len(code); i++ {
 		switch c := code[i]; c {
 		case '"': // words of its own
 			for i++; i < len(code) && code[i] != '"'; i++ {
+				zeros.WriteByte(code[i])
 			}
-		case '\\', '_', '*':
+		case '\\':
+			if i++; i < len(code) {
+				zeros.WriteByte(code[i])
+			}
+		case '_', '*':
 			i++
 		case '[': // a colour, a language, a condition, or hours that go on past a day
 			j := strings.IndexByte(code[i:], ']')
@@ -255,31 +278,73 @@ func formatOf(code string) cellFormat {
 		case ';': // what follows is for negative numbers
 			i = len(code)
 		default:
-			b.WriteByte(c)
+			if b.WriteByte(c); c == '0' {
+				c = 0
+			}
+			zeros.WriteByte(c)
 		}
 	}
 	s := strings.ToLower(b.String())
+	if strings.Trim(s, "0- /()") == "" && strings.Count(s, "0") > 1 && len(code) < 100 {
+		return cellLook{zeros: zeros.String()}
+	}
 	if strings.Contains(s, "general") {
-		return cellFormat{}
+		return cellLook{}
 	}
 	if strings.Contains(s, "%") {
-		return cellFormat{cellPercent}
+		return look(cellPercent)
 	}
 	if elapsed {
-		return cellFormat{cellElapsed}
+		return look(cellElapsed)
 	}
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "am/pm", "h"), "a/p", "h")
 	day := strings.ContainsAny(s, "yd")
 	clock := strings.ContainsAny(s, "hs")
 	switch {
 	case day && clock:
-		return cellFormat{cellBoth}
+		return look(cellBoth)
 	case day, !clock && strings.Contains(s, "m"):
-		return cellFormat{cellDate}
+		return look(cellDate)
 	case clock:
-		return cellFormat{cellTime}
+		return look(cellTime)
 	}
-	return cellFormat{}
+	return cellLook{}
+}
+
+// says is a cell's number as the sheet shows it. all: a percentage with every digit it has, for one that goes into a
+// sheet again.
+func (l cellLook) says(v string, from1904, all bool) string {
+	if percent := all && l.kind == cellPercent; percent || l.zeros != "" {
+		switch n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); {
+		case err != nil || math.IsNaN(n) || math.IsInf(n, 0):
+		case percent:
+			return plainNumber(n*100) + "%"
+		case n == math.Trunc(n) && math.Abs(n) < 1e15:
+			return filledUp(n, l.zeros)
+		}
+	}
+	return numberText(v, l.cellFormat, from1904)
+}
+
+// filledUp puts a whole number into a format of zeros: 2139 in 00000 is 02139, 78051120 in 000-00-0000 is 078-05-1120.
+func filledUp(n float64, zeros string) string {
+	digits := strconv.FormatInt(int64(math.Abs(n)), 10)
+	places := strings.Count(zeros, "\x00")
+	digits = strings.Repeat("0", max(places-len(digits), 0)) + digits
+	var b strings.Builder
+	if n < 0 {
+		b.WriteByte('-')
+	}
+	for i := 0; i < len(zeros); i++ {
+		if zeros[i] != 0 {
+			b.WriteByte(zeros[i])
+			continue
+		}
+		k := len(digits) - places + 1 // the first place takes all that are more
+		b.WriteString(digits[:k])
+		digits, places = digits[k:], places-1
+	}
+	return b.String()
 }
 
 // numberText is a cell's number as the sheet shows it. from1904: the workbook counts its days from 1904, as
@@ -348,7 +413,8 @@ type excelReader struct {
 	out      *docLines
 	words    []string // the words its cells share
 	short    bool     // and there are more
-	formats  []cellFormat
+	lost     string   // what stands in a cell whose words weren't read
+	formats  []cellLook
 	from1904 bool
 }
 
@@ -394,25 +460,38 @@ func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) 
 	if len(sheets) == 0 {
 		return nil, errDocBroken
 	}
+	var broke error
+	got := false // some rows
 	if d, err := z.xml(firstNonEmpty(relOf(rels, "sharedStrings"), "xl/sharedStrings.xml")); err != nil {
 		return nil, err
 	} else if d != nil {
-		r.readShared(d)
+		if broke = r.readShared(d); broke != nil {
+			r.lost = "[its words can't be read: the file is damaged]"
+		} else if r.short {
+			r.lost = wordsPastMax
+		}
 	}
 	if d, _ := z.xml(firstNonEmpty(relOf(rels, "styles"), "xl/styles.xml")); d != nil {
 		r.readFormats(d)
 	}
-	var broke error
+	read := map[string]bool{}
 	for i, s := range sheets {
 		o := newSheet(r.out, i+1, len(sheets), s.name, s.hidden)
+		if s.part == "" || read[partKey(s.part)] { // each has a part of its own
+			o.end()
+			continue
+		}
+		read[partKey(s.part)] = true
 		d, err := z.xml(s.part)
 		if err != nil {
 			return nil, err
 		}
-		if d != nil && s.part != "" {
+		if d != nil {
 			if err := r.sheet(d, o); err != nil {
 				broke = err
+				r.out.broken(ctx)
 			}
+			got = got || o.last > 0
 		}
 		o.end()
 		if ctx.Err() != nil {
@@ -422,7 +501,7 @@ func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) 
 			break
 		}
 	}
-	if broke != nil && len(r.out.lines) <= len(sheets) {
+	if broke != nil && !got {
 		return nil, broke
 	}
 	t := r.out.text("an Excel file " + ofParts(len(sheets), "sheet", "sheets") + ", each row a line of CSV")
@@ -431,32 +510,37 @@ func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) 
 }
 
 // readShared reads the words the cells share: a cell only has their number.
-func (r *excelReader) readShared(d *docXML) {
+func (r *excelReader) readShared(d *docXML) error {
 	var b strings.Builder
-	size, in := 0, false
-	for n := 0; size < docWordsMax; n++ {
+	size, in, up, was := 0, false, 0, 0
+	for n := 0; size < sheetWordsMax; n++ {
 		if n%4096 == 0 && r.ctx.Err() != nil {
-			return
+			return r.ctx.Err()
 		}
 		t, err := d.RawToken()
 		if err != nil {
-			return
+			return xmlEnd(err)
 		}
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
 			case "si":
 				b.Reset()
+				up, was = 0, 0
+			case "r": // a stretch that looks alike
+				up, was = 0, up
+			case "vertAlign":
+				up = vertAligns[attr(e, "val")]
 			case "t":
 				in = true
 			case "rPh": // how it's read aloud
-				if skipElement(d) != nil {
-					return
+				if err := skipElement(d); err != nil {
+					return xmlEnd(err)
 				}
 			}
 		case xml.CharData:
 			if in {
-				b.Write(e)
+				b.WriteString(shifted(string(e), up, was, lastByte(b.String())))
 			}
 		case xml.EndElement:
 			switch e.Name.Local {
@@ -469,7 +553,8 @@ func (r *excelReader) readShared(d *docXML) {
 			}
 		}
 	}
-	r.short = size >= docWordsMax
+	r.short = true
+	return nil
 }
 
 // excelText is a cell's words with the marks it writes characters with that XML can't hold (_x000D_).
@@ -493,7 +578,7 @@ func excelText(s string) string {
 
 // readFormats reads how each kind of cell shows its number.
 func (r *excelReader) readFormats(d *docXML) {
-	own := map[int]cellFormat{}
+	own := map[int]cellLook{}
 	in := false
 	for {
 		t, err := d.RawToken()
@@ -532,7 +617,8 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 		cells     []sheetCell
 		row, col  int
 		kind      string // the cell's
-		format    cellFormat
+		format    cellLook
+		up, was   int // where a stretch of its own words stands
 		v, f      strings.Builder
 		into      *strings.Builder
 		isFormula bool
@@ -560,7 +646,7 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 				if _, c := cellPlace(attr(e, "r")); c >= 0 {
 					col = c
 				}
-				kind, format, isFormula = attr(e, "t"), cellFormat{}, false
+				kind, format, isFormula, up, was = attr(e, "t"), cellLook{}, false, 0, 0
 				if s, err := strconv.Atoi(attr(e, "s")); err == nil && s >= 0 && s < len(r.formats) {
 					format = r.formats[s]
 				}
@@ -568,6 +654,10 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 				f.Reset()
 			case "v", "t":
 				into = &v
+			case "r":
+				up, was = 0, up
+			case "vertAlign":
+				up = vertAligns[attr(e, "val")]
 			case "f":
 				into, isFormula = &f, true
 			case "rPh":
@@ -576,8 +666,12 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 				}
 			}
 		case xml.CharData:
-			if into != nil && into.Len() < 1<<20 {
+			switch {
+			case into == nil || into.Len() >= 1<<20:
+			case up == 0:
 				into.Write(e)
+			default:
+				into.WriteString(shifted(string(e), up, was, lastByte(into.String())))
 			}
 		case xml.EndElement:
 			switch e.Name.Local {
@@ -588,9 +682,10 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 				switch kind {
 				case "s":
 					i, err := strconv.Atoi(strings.TrimSpace(text))
-					text = ""
-					if err == nil && i >= 0 && i < len(r.words) {
-						text = r.words[i]
+					if text = ""; err == nil && i >= 0 {
+						if text = r.lost; i < len(r.words) {
+							text = r.words[i]
+						}
 					}
 				case "b":
 					if text != "" {
@@ -601,7 +696,7 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 				case "e", "d":
 				default:
 					if text != "" {
-						text = numberText(text, format, r.from1904)
+						text = format.says(text, r.from1904, r.out.as != nil)
 					}
 				}
 				if isFormula {
@@ -611,7 +706,9 @@ func (r *excelReader) sheet(d *docXML, o *sheetOut) error {
 						text = "=" + f.String()
 					}
 				}
-				cells = append(cells, sheetCell{col, text})
+				if text != "" && col < sheetColsMax && len(cells) < sheetColsMax {
+					cells = append(cells, sheetCell{col, text})
+				}
 			case "row":
 				o.row(row, cells)
 				cells = cells[:0]
