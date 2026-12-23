@@ -1039,7 +1039,7 @@ function renderActivity() {
       : r.requester === "network"
         ? `<b>The library</b> used ${esc(r.worker)}'s <b>${esc(r.worker_device || "device")}</b>`
         : `<b>${asker}</b> used ${r.worker && !sameOwner(r.worker, r.requester) ? `${esc(r.worker)}'s ` : "their "}<b>${esc(r.worker_device || "device")}</b>`;
-    const bits = [r.purpose, r.model, r.tokens ? `${fmtNum(r.tokens)} tokens` : "", r.tok_s ? `${r.tok_s} per second` : "", r.wait_s >= 5 ? `waited ${Math.round(r.wait_s)}s` : "", r.status === "cancelled" ? "stopped early" : ""].filter(Boolean);
+    const bits = [r.purpose, r.model && String(r.purpose || "").endsWith(r.model) ? "" : r.model, r.tokens ? `${fmtNum(r.tokens)} tokens` : "", r.tok_s ? `${r.tok_s} per second` : "", r.wait_s >= 5 ? `waited ${Math.round(r.wait_s)}s` : "", r.status === "cancelled" ? "stopped early" : ""].filter(Boolean);
     const detail = esc(bits.join(", ")) + (r.error ? `. <span class="bad">${esc(r.error)}</span>` : "");
     let amt = `<span class="amt free">0</span>`;
     if (r.free) amt = `<span class="amt free">free</span>`;

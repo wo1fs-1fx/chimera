@@ -96,12 +96,12 @@ func (a *App) buildRoutes() *http.ServeMux {
 			writeErr(w, 400, "bad request")
 			return
 		}
-		if a.hostingView().Enabled {
-			a.stopHosting()
-		}
 		if err := a.joinNetwork(req.Address, req.Invite, req.Owner, req.DeviceName); err != nil {
-			writeErr(w, 409, err.Error())
+			writeErr(w, 409, err.Error()) // a network of its own goes on: a wrong address doesn't cost it that
 			return
+		}
+		if !a.inOwnNetwork() {
+			a.stopHosting()
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})

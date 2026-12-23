@@ -666,11 +666,35 @@ func (a *App) startHostingWith(elected bool) error {
 	local := fmt.Sprintf("127.0.0.1:%d", h.Port())
 	if cfg.HubAddress != local || !cfg.Joined() {
 		if err := a.joinNetwork(local, h.Invite(), cfg.Owner, cfg.DeviceName); err != nil {
+			if !hubAnswers(local) { // it listens, but another program has the port at this address
+				log.Printf("hub: this computer can't reach its own network at %s: %v", local, err)
+				return fmt.Errorf("another program on this computer uses port %d too, so nobody can reach a network hosted here. Close it, then try again", h.Port())
+			}
 			return err
 		}
 	}
 	a.notify()
 	return nil
+}
+
+// inOwnNetwork says whether the network this computer is in is the one it hosts.
+func (a *App) inOwnNetwork() bool {
+	a.hubMu.Lock()
+	h := a.hub
+	a.hubMu.Unlock()
+	return h != nil && h.HubID() == a.config().HubID
+}
+
+// hubAnswers says whether a Chimera's hub answers at an address.
+func hubAnswers(address string) bool {
+	c, err := NewHubClient(address, "")
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, err = c.Ping(ctx)
+	return err == nil
 }
 
 func (a *App) stopHosting() {
