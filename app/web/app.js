@@ -1995,7 +1995,11 @@ async function droppedFiles(dt) {
       for (const c of batch) await walk(c, `${prefix}${en.name}/`);
     }
   };
-  for (const en of entries) await walk(en, "");
+  // One that isn't in a folder is taken as it came: WebKit has no file behind the entry of a picture dragged out of a page.
+  for (const [i, en] of entries.entries()) {
+    if (en.isFile && plain.length === entries.length) out.push(plain[i]);
+    else await walk(en, "");
+  }
   if (out.length > ATTACH_MAX) throw new Error(`That's over ${fmtNum(ATTACH_MAX)} files: attach a smaller folder.`);
   return out;
 }
