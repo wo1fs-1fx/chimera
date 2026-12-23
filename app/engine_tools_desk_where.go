@@ -639,10 +639,9 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 		if why := ts.closedHere(full); why != "" {
 			return pl, ts.staysClosed(rel, why, false)
 		}
-		if st, err := os.Stat(full); err == nil && !st.IsDir() && !st.Mode().IsRegular() { // opening a pipe waits for whoever writes it
-			return pl, &noReach{fmt.Sprintf("`%s` isn't an ordinary file.", rel), "it isn't an ordinary file"}
-		}
 		return pl, nil
+	case errors.Is(err, errNotOrdinary):
+		return pl, &noReach{fmt.Sprintf("`%s` isn't an ordinary file.", rel), "it isn't an ordinary file"}
 	case err.Error() == "refused":
 		if real, e := filepath.EvalSymlinks(filepath.Join(ts.folder, filepath.FromSlash(rel))); e == nil && !strings.Contains("/"+rel, "/.") {
 			return ts.past(ctx, real, w) // a link that leads out: to where it leads

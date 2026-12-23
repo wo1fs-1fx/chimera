@@ -18,6 +18,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"sort"
@@ -190,7 +191,11 @@ func fontFacts(format string) fileFacts {
 	return fileFacts{Kind: "font", Format: format, Detail: "A page uses it with @font-face"}
 }
 
+// readHead is how a file begins, nothing for what isn't one: a pipe (mkfifo .git) would keep Chimera waiting for good.
 func readHead(full string, n int) []byte {
+	if st, err := os.Stat(full); err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
 	f, err := openFile(full)
 	if err != nil {
 		return nil

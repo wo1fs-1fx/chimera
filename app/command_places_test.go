@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -227,6 +229,116 @@ func TestWhatGitWouldStartIsTold(t *testing.T) {
 	if got := newStarts(map[string]string{"`a`": "1"}, many); got != "`b`, `c`, `d` and 2 more" {
 		t.Errorf("many: %s", got)
 	}
+}
+
+// pipeless runs do, which may come to wait on a pipe in dir: then somebody comes to the other end, so that the test ends.
+func pipeless(t *testing.T, what, dir string, do func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { do(); close(done) }()
+	select {
+	case <-done:
+		return
+	case <-time.After(20 * time.Second):
+	}
+	t.Errorf("%s: it waits on a pipe", what)
+	for range 200 {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type()&fs.ModeNamedPipe != 0 {
+				if f, err := os.OpenFile(p, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+					f.Close()
+				}
+			}
+			return nil
+		})
+		select {
+		case <-done:
+			t.FailNow()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.FailNow()
+}
+
+// A pipe or a device that a command leaves where git's files go doesn't keep Chimera waiting, then or at the next command.
+func TestGitsFilesThatArentFiles(t *testing.T) {
+	needsFence(t)
+	for _, line := range []string{
+		"mkfifo .git",
+		"mkdir sub; mkfifo sub/.git",
+		"mkdir -p sub/.git; mkfifo sub/.git/commondir",
+		"mkdir -p sub/.git; mkfifo sub/.git/config",
+		"mkdir -p .git; mkfifo .git/config.worktree .git/hooks",
+		"mkdir g; mkfifo g/gitdir; echo 'gitdir: ./g' > .git",
+		"mkdir -p g/.git/worktrees/w; mkfifo g/.git/worktrees/w/commondir; echo \"$PWD/.git\" > g/.git/worktrees/w/gitdir; echo 'gitdir: ./g/.git/worktrees/w' > .git",
+		"ln -s /dev/zero .git",
+		"mkdir -p sub/.git; ln -s /dev/zero sub/.git/config",
+		"mkdir hooks; echo x > hooks/run; chmod +x hooks/run; mkfifo .git", // no hooks of git's
+	} {
+		b := newDeskBench(t)
+		quick(t)
+		for _, next := range []string{line, "echo next"} {
+			pipeless(t, next, b.folder, func() {
+				if res, _, _, _ := b.runIt(next); !strings.Contains(res, "It ended with exit status 0") || strings.Contains(res, "git now starts") {
+					t.Errorf("%s: %s", next, res)
+				}
+			})
+		}
+	}
+	// Git's folder may be a link: what it would start from there is told all the same.
+	b := newDeskBench(t)
+	if res, _, _, _ := b.runIt(`mkdir -p a/b/.git; printf '[core]\n\tfsmonitor = ./x\n' > a/b/.git/config; ln -s a/b/.git .git`); !strings.Contains(res, "git now starts `core.fsmonitor` in `a/b/.git/config` by itself") {
+		t.Errorf("a link: %s", res)
+	}
+}
+
+// Nor does one where a page's style sheet should be, for the preview or for what looks the page's files through.
+func TestAPipeAmongAPagesFiles(t *testing.T) {
+	a, dir := NewApp(t.TempDir(), 0, 0, ""), t.TempDir()
+	const page = `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><p class="big">Hello</p></body></html>`
+	putFile(t, filepath.Join(dir, "index.html"), page)
+	pipe := filepath.Join(dir, "style.css")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skip(err)
+	}
+	pipeless(t, "the preview", dir, func() {
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest("GET", "/preview/"+a.previews.add(page, dir)+"/style.css", nil))
+		if w.Code != 404 {
+			t.Errorf("the preview: %d", w.Code)
+		}
+	})
+	pipeless(t, "the walk", dir, func() {
+		if f := (&pageWalk{Rel: "index.html"}).classFaults(dir); len(f) != 0 {
+			t.Errorf("%+v", f)
+		}
+	})
+	pipeless(t, "how it begins", dir, func() {
+		if b := readHead(pipe, 100); len(b) != 0 {
+			t.Errorf("%q", b)
+		}
+	})
+	// Nor where a script's module should be, or what Chimera wrote down beside a model.
+	if err := os.Mkdir(filepath.Join(dir, "car-turntable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, "car-web.glb"), "glTF")
+	for _, p := range []string{"helper.py", "car-turntable/" + turnRecord, webRecord("car-web.glb")} {
+		if err := syscall.Mkfifo(filepath.Join(dir, p), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pipeless(t, "a module", dir, func() { scriptImports("import helper", dir, ".") })
+	pipeless(t, "a turntable", dir, func() {
+		if at, was, err := turnDir(dir, "car.obj"); at != "car-turntable-2" || was != nil || err != nil {
+			t.Errorf("%s %v %v", at, was, err)
+		}
+	})
+	pipeless(t, "a web GLB", dir, func() {
+		if at, was, err := webPath(dir, "car.obj"); at != "car-web-2.glb" || was != nil || err != nil {
+			t.Errorf("%s %v %v", at, was, err)
+		}
+	})
 }
 
 // A program that a command leaves behind in a session of its own ends with it, even when it was started with another

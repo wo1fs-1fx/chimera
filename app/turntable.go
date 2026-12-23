@@ -474,8 +474,8 @@ func turnDir(folder, model string) (string, *turnMade, error) {
 		if err != nil || !st.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(full, turnRecord))
-		if err != nil {
+		b := readHead(filepath.Join(full, turnRecord), 1<<20)
+		if b == nil {
 			continue // someone else's folder
 		}
 		var m turnMade

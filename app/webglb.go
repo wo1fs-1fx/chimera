@@ -118,8 +118,8 @@ func webPath(folder, model string) (string, *webMade, error) {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(webRecord(cand))))
-		if err != nil {
+		b := readHead(filepath.Join(root, filepath.FromSlash(webRecord(cand))), 1<<20)
+		if b == nil {
 			continue // someone else's file
 		}
 		var m webMade
