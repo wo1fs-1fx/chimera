@@ -700,7 +700,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	}
 	arrived(t, h, f, dir)
 	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
-	bigSaveEvery = time.Minute
+	bigSaveEvery = time.Hour
 	h.stall.Store(1 << 20)
 	ctx, stop = context.WithCancelCause(context.Background())
 	another := f

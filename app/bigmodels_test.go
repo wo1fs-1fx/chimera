@@ -1091,12 +1091,23 @@ func TestADownloadOntoADriveInChimerasHands(t *testing.T) {
 	release()
 	bigUntil(t, a, "first-1b", "ready", isState("ready"))
 	onIt("second-2b")
+	marked := false
+	a.bigs.mu.Lock()
+	m, run := a.bigs.findLocked("second-2b"), a.bigs.run
+	stop := run.stop
+	run.stop = func(why error) {
+		a.bigs.mu.Lock()
+		marked = m.removing // or it could begin again before it's off the list
+		a.bigs.mu.Unlock()
+		stop(why)
+	}
+	a.bigs.mu.Unlock()
 	a.bigs.erased([]string{mount})
 	a.bigs.mu.Lock()
-	run := a.bigs.run
+	run = a.bigs.run
 	a.bigs.mu.Unlock()
-	if len(a.bigs.Rows()) != 0 || run != nil {
-		t.Errorf("once it's erased: %+v, still at it: %t", a.bigs.Rows(), run != nil)
+	if len(a.bigs.Rows()) != 0 || run != nil || !marked {
+		t.Errorf("once it's erased: %+v, still at it: %t, marked: %t", a.bigs.Rows(), run != nil, marked)
 	}
 }
 
