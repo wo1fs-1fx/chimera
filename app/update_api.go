@@ -66,7 +66,9 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		if built != "" && !stampTime(built).Before(stampTime(st.Built)) {
 			return row, false
 		}
-		row.Tip = st.Error
+		if st.State == updFailed {
+			row.Tip = "Its update failed: " + sentence(firstOf(st.Error, "it didn't say why")) + " It goes on with the build it had."
+		}
 		if ready != nil && stampTime(built).Before(ready.builtTime()) && (no == "" || mine) {
 			row.Press = press("again")
 		}
@@ -90,7 +92,8 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		row.Words = "Update this one by hand once"
 		row.Tip = "Its Chimera" + map[bool]string{true: " " + version}[version != ""] + " doesn't take updates over the network yet. Put the new one on it by hand; from then on it can."
 	case no != "" && !(mine && no == updatesOffThere):
-		row.Words, row.Tip = "Can't update itself: "+no, sentence(no)
+		row.Words = "Can't update itself: " + no
+		row.Tip = "Chimera can't update itself " + map[bool]string{true: "here: ", false: "there: "}[mine] + sentence(no)
 	default:
 		row.Press = press("update")
 	}
