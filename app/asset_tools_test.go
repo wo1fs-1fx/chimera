@@ -425,7 +425,9 @@ tool)
   chmod 755 "$HOME/.local/bin/mflux-generate-z-image-turbo";;
 venv)
   mkdir -p "$last/bin"
-  ln -sf "$FAKE_PY" "$last/bin/python";;
+  rm -f "$last/bin/python"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$FAKE_PY" > "$last/bin/python" # (a link named python to Apple's own opens a window that offers its developer tools)
+  chmod 755 "$last/bin/python";;
 pip) [ -n "$FAKE_PIP_FAILS" ] && { echo "error: no wheels for pymeshlab" >&2; exit 2; };;
 esac
 exit 0
