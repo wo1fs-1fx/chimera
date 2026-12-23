@@ -52,6 +52,7 @@ type cmdRun struct {
 	watch   *exec.Cmd //
 	outside func()    // Linux: the ports outside it may reach
 
+	grace    time.Duration // what it gets when it's asked to stop
 	stopOnce sync.Once
 	stopped  chan struct{} // everything of it is gone
 }
@@ -61,7 +62,7 @@ type closer interface{ Close() error }
 // startCommand starts line in the fence's folder. online gives it the internet, through a way out of its own. The
 // fence's temporary folder and doors are made here, and go when the command is stopped or ends.
 func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, error) {
-	r := &cmdRun{id: randomID(8), out: &cmdOutput{last: time.Now()}, fenced: fenced, wide: wide, tests: testRun.MatchString(line), exited: make(chan struct{}), silent: make(chan struct{}), stopped: make(chan struct{}), exit: -1}
+	r := &cmdRun{id: randomID(8), grace: commandGrace, out: &cmdOutput{last: time.Now()}, fenced: fenced, wide: wide, tests: testRun.MatchString(line), exited: make(chan struct{}), silent: make(chan struct{}), stopped: make(chan struct{}), exit: -1}
 	ok := false
 	defer func() {
 		if !ok {
@@ -182,7 +183,7 @@ func (r *cmdRun) stop() {
 				killTree(r.cmd) // with what it started, while it's known whose that is
 			}
 			_ = terminateGroup(r.cmd)
-			for until := time.Now().Add(commandGrace); time.Now().Before(until) && groupThere(r.cmd); {
+			for until := time.Now().Add(r.grace); time.Now().Before(until) && groupThere(r.cmd); {
 				time.Sleep(20 * time.Millisecond)
 			}
 			killTree(r.cmd)

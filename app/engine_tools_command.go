@@ -644,6 +644,9 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 	if l.run.over() && !groupThere(l.run.cmd) {
 		ts.app.commands.forget(l)
 		ts.app.notify()
+		if ts.app.commands.wasUnused(l) {
+			return fmt.Sprintf("It isn't running any more: number %d was stopped after some hours in which nobody used it. The same command again starts it afresh.", l.n), tick + " had been stopped: nobody used it", false
+		}
 		return fmt.Sprintf("It isn't running any more: number %d ended by itself, with exit status %d. The same command again starts it afresh. %s", l.n, l.run.exit, printed), tick + " had ended by itself", l.run.exit != 0
 	}
 	return fmt.Sprintf("It's running already: number %d, at %s. %s", l.n, l.url(), printed), "Looked at " + tick + ", which is running at " + l.url(), false

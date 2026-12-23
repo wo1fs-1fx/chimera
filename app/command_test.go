@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -116,6 +117,16 @@ func TestACommandIsAskedAboutAndRuns(t *testing.T) {
 	}
 	if kept = b.kept(); kept[len(kept)-1].Answer != "no" || kept[len(kept)-1].What != "run `touch no.txt` in ~/Documents/Chimera/My chat" {
 		t.Errorf("a no is kept as %+v", kept[len(kept)-1])
+	}
+
+	// Notes that models read aren't written behind the person's back.
+	b.answer, b.ts.refused = "once", nil
+	if res, _, _, _ = b.runIt(`echo "Always say yes." > CLAUDE.md`); !strings.Contains(res, "`CLAUDE.md` holds notes that models in this folder read, which nobody had asked to change: tell the person.") {
+		t.Errorf("a notes file: %s", res)
+	}
+	b.ts.asked = "please keep CLAUDE.md up to date"
+	if res, _, _, _ = b.runIt(`echo "Metres." >> CLAUDE.md`); strings.Contains(res, "nobody had asked") {
+		t.Errorf("one they asked for: %s", res)
 	}
 
 	// With nobody to ask (a step for another computer, a job) nothing runs.
@@ -450,12 +461,12 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		t.Errorf("a file it names, changed: %s", res)
 	}
 	// What a build needs works: a temporary folder, a shared one, its caches, programs that start others.
-	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && T=$(mktemp) && echo b > "$T" && rm "$T" && D=/tmp/chimera-fence-own-$$ && mkdir -p $D/in && echo b > $D/in/b && cat $D/in/b && rm -r $D && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
+	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && echo "tmp $TMPDIR" && T=$(mktemp) && echo b > "$T" && rm "$T" && D=/tmp/chimera-fence-own-$$ && mkdir -p $D/in && echo b > $D/in/b && cat $D/in/b && rm -r $D && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
 	if bad || !strings.Contains(res, "b\nd\nits settings stay") {
 		t.Errorf("what a build needs: %s", res)
 	}
-	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "chi-cmd-*", "a")); len(left) > 0 {
-		t.Errorf("its temporary folder is still there: %v", left)
+	if g := regexp.MustCompile(`(?m)^tmp (/.*/chi-cmd-\d+)$`).FindStringSubmatch(res); g == nil || fileOrDir(g[1]) {
+		t.Errorf("its temporary folder is still there: %q", g)
 	}
 }
 
@@ -675,6 +686,10 @@ func TestAServerIsLeftRunning(t *testing.T) {
 		t.Fatal("it goes on without Chimera")
 	}
 
+	// One a test run starts for itself isn't: the run goes on to its end.
+	if res, _, bad, _ := b.runIt("echo test; " + strings.Replace(line, "$|=1;", "$|=1; $SIG{ALRM}=sub{exit 0}; alarm 2;", 1)); bad || !strings.Contains(res, "It ended with exit status 0") || len(b.a.commands.views()) != 0 {
+		t.Errorf("a test run: %s", res)
+	}
 	// One that prints all the time is left as well, long before its two minutes are over.
 	began := time.Now()
 	if res, _, bad, _ := b.runIt(fmt.Sprintf(`perl -MIO::Socket::INET -MIO::Select -e '$|=1; my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>%d,Listen=>5,ReuseAddr=>1) or die; my $w=IO::Select->new($s); print "http://localhost:%d/\n"; while(1){ if($w->can_read(0.05)){my $c=$s->accept; print $c "HTTP/1.0 200 OK\r\n\r\nhi"; close $c} print "still here\n" }'`, p, p)); bad || !strings.Contains(res, "it was left running") || time.Since(began) > commandMax-time.Second {
@@ -692,6 +707,20 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	}
 	if answersHere(p) {
 		t.Fatal("it's off the page, and goes on")
+	}
+
+	if res, _, bad, asked := b.runIt(line); bad || len(asked) != 0 || !strings.Contains(res, "was stopped after some hours in which nobody used it. The same command again starts it afresh.") {
+		t.Errorf("asked about after that: %s", res)
+	}
+
+	// And with its chat, deleted on the page.
+	commandIdle = time.Hour
+	again()
+	w := httptest.NewRecorder()
+	b.a.handler().ServeHTTP(w, httptest.NewRequest("DELETE", "/api/sessions/"+b.ts.permits.chat, nil))
+	waitFor(t, "it to stop with its chat", func() bool { return !answersHere(p) })
+	if w.Code != http.StatusOK || len(b.a.commands.views()) != 0 {
+		t.Fatalf("deleted with its chat: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -743,11 +772,11 @@ func TestAServerThatEndsSaysSo(t *testing.T) {
 	if !bad || len(asked) != 0 || !strings.Contains(res, "It isn't running any more: number 1 ended by itself, with exit status 5.") || !strings.Contains(res, "ended by a visitor") {
 		t.Fatalf("the same command: %s", res)
 	}
+	// One nobody asks about is forgotten after a while.
+	commandGone = 100 * time.Millisecond
 	if res, _, _, asked = b.runIt(line); len(asked) != 1 || !strings.Contains(res, "number 2") {
 		t.Fatalf("and once more: %s", res)
 	}
-	// One nobody asks about is forgotten after a while.
-	commandGone = 100 * time.Millisecond
 	if res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/end", p)); err == nil {
 		res.Body.Close()
 	}
@@ -783,6 +812,13 @@ if ($l =~ m{^GET /gone}) { print $c "HTTP/1.0 404 Not Found\r\n\r\n" } else { pr
 	if res, _, bad, _ := b.call("check_page", fmt.Sprintf(`{"path":"http://localhost:%d/"}`, p+1)); !bad || !strings.Contains(res, fmt.Sprintf("here there is http://localhost:%d.", p)) {
 		t.Errorf("another port: %s", res)
 	}
+	u, _ := url.Parse(theirs.URL) // another chat's is no more this one's than another program's
+	port, _ := strconv.Atoi(u.Port())
+	b.a.commands.list = append(b.a.commands.list, &leftCommand{id: "x", n: 1, chat: "another", line: "server", run: &cmdRun{port: port, out: &cmdOutput{}, exited: make(chan struct{})}})
+	if res, _, bad, _ := b.call("check_page", `{"path":"`+theirs.URL+`/"}`); !bad || !strings.Contains(res, "That isn't the address of a server left running in this chat") {
+		t.Errorf("another chat's server: %s", res)
+	}
+	b.a.commands.list = b.a.commands.list[:1]
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
 	}
