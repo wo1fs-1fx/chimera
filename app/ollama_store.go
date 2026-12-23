@@ -172,7 +172,10 @@ func olderManifest(data []byte) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber() // sizes stay as they are
 	var m map[string]any
-	if dec.Decode(&m) != nil || m["mediaType"] != mediaType {
+	if dec.Decode(&m) != nil {
+		return nil, false
+	}
+	if t, _ := m["mediaType"].(string); t != "" && t != mediaType {
 		return nil, false // a list of manifests: Ollama writes those down in both places itself
 	}
 	layers, ok := m["layers"].([]any)
