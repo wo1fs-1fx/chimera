@@ -143,21 +143,21 @@ const everyone = Object.values(OF).flat(), views = (did) => did.filter((k) => ev
   m.status = "pending"; paint(); frame(); el.isConnected = false; known.view = "chat"; for (const draw of [...paintLate]) draw(true); same([filled, paintLate.size], [[], 0], "one of a chat you've left since isn't drawn");
 }
 
-// ---------- Settings → Your phone: how often it asks ----------
+// ---------- Settings → Your phone: its countdown (a phone that pairs comes by itself, live.js) ----------
 {
-  const known = { view: "settings", on: true, left: 90, paces: [], loads: 0, stopped: 0, shown: [] }, phoneUI = { data: null, at: 0, busy: false, timer: 0, pace: 0 }, PHONE = { remote: false }, subs = [];
+  const known = { on: true, left: 90, paces: [], stopped: 0 }, phoneUI = { data: null, timer: 0 }, PHONE = { remote: false }, subs = [];
   const env = new Proxy({ view: "settings" }, { has: (t, k) => k in t });
-  const src = `with (env) { ${cut(phone, "function phoneWatch() {", "onAwake((on) => {")}${cut(phone, "onAwake((on) => {", "\n").replace("onAwake((on) => {", "")} return { phoneWatch, phoneTick, setView: (v) => setView(v) }; }`;
-  const api = new Function("env", "phoneUI", "PHONE", "awake", "onAwake", "phoneLeft", "setInterval", "clearInterval", "loadPhone", "drawPhone", "$", "Date", "setView", src)(env, phoneUI, PHONE, () => known.on, (f) => subs.push(f), () => ({ left: known.left, text: "" }),
-    (f, ms) => (known.paces.push(ms), known.paces.length), () => { known.stopped++; }, () => { known.loads++; }, () => {}, () => null, { now: () => 1e6 }, (v) => { env.view = v; });
-  const pace = (data, over = {}) => { Object.assign(known, { on: true, left: 90 }, over); phoneUI.data = data; api.phoneWatch(); return phoneUI.pace; };
-  same(pace(null), 4000, "before it knows"); same(pace({ on: true, code: "123456" }), 1000, "a code counting down: every second");
-  same(pace({ on: true, code: "123456" }, { left: 0 }), 4000, "one that's over"); same(pace({ on: true }), 4000, "phones may use Chimera: every 4 seconds, for one that pairs"); same(pace({ on: false }), 15000, "they may not: now and then");
-  same(pace({ on: true, code: "1" }, { on: false }), 0, "nobody sees the page: not at all");
-  const before = known.paces.length; pace({ on: true }); pace({ on: true }); same(known.paces.length - before, 1, "the same pace goes on: nothing is started again");
-  api.setView("chat"); same(phoneUI.pace, 0, "another view: not at all"); api.setView("settings"); same(phoneUI.pace, 4000, "Settings again");
-  known.loads = 0; subs.forEach((f) => f(true)); same(known.loads, 1, "seen again, it asks at once"); env.view = "chat"; subs.forEach((f) => f(true)); same(known.loads, 1, "but only in Settings");
-  PHONE.remote = true; env.view = "settings"; api.phoneWatch(); same(phoneUI.pace, 0, "on a phone, whose Settings has none of this, never");
+  const src = `with (env) { ${cut(phone, "function phoneWatch() {", "onAwake(phoneWatch);")} return { phoneWatch, setView: (v) => setView(v) }; }`;
+  const api = new Function("env", "phoneUI", "PHONE", "awake", "onAwake", "phoneLeft", "setInterval", "clearInterval", "drawPhone", "$", "setView", src)(env, phoneUI, PHONE, () => known.on, (f) => subs.push(f), () => ({ left: known.left, text: "" }),
+    (f, ms) => (known.paces.push(ms), known.paces.length), () => { known.stopped++; }, () => {}, () => null, (v) => { env.view = v; });
+  const ticks = (data, over = {}) => { Object.assign(known, { on: true, left: 90 }, over); phoneUI.data = data; api.phoneWatch(); return !!phoneUI.timer; };
+  const code = { on: true, code: "123456" };
+  same(ticks(null), false, "before it knows"); same([ticks(code), known.paces], [true, [1000]], "a code counting down: every second");
+  ticks(code); same(known.paces.length, 1, "it goes on: nothing is started again");
+  same(ticks(code, { left: 0 }), false, "one that's over"); same(ticks({ on: true }), false, "phones may use Chimera, and no code"); same(ticks({ on: false }), false, "they may not");
+  ticks(code); known.on = false; subs.forEach((f) => f(false)); same(!!phoneUI.timer, false, "nobody sees the page: not at all"); known.on = true; subs.forEach((f) => f(true)); same(!!phoneUI.timer, true, "seen again: it goes on");
+  api.setView("chat"); same(!!phoneUI.timer, false, "another view: not at all"); api.setView("settings"); same(!!phoneUI.timer, true, "Settings again");
+  PHONE.remote = true; api.phoneWatch(); same(!!phoneUI.timer, false, "on a phone, whose Settings has none of this, never");
 }
 
 // ---------- the drives' list ----------
