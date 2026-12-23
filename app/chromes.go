@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -177,6 +178,44 @@ func leftByChrome(dir string, now time.Time) bool {
 	return chrome
 }
 
+// leftChromes is the hidden Chromes among the running programs that no Chimera looks after any more, each with its
+// profile: their Chimera was ended in the moment between starting one and setting its watchdog on it. table is
+// programTable's, tmp the temporary folder.
+func leftChromes(table, tmp string) map[int]string {
+	type program struct {
+		parent, group int
+		command       string
+	}
+	running := map[int]program{}
+	for _, line := range strings.Split(table, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		parent, _ := strconv.Atoi(f[1])
+		group, _ := strconv.Atoi(f[2])
+		if pid > 1 {
+			running[pid] = program{parent, group, strings.Join(f[3:], " ")}
+		}
+	}
+	left := map[int]string{}
+	mark := "--user-data-dir=" + strings.TrimSuffix(tmp, "/") + "/"
+	for pid, p := range running {
+		_, rest, ok := strings.Cut(p.command, mark)
+		name, _, _ := strings.Cut(rest, " ")
+		if !ok || pid != p.group || !chromeProfileRe.MatchString(name) || !strings.Contains(p.command, "--headless=new") {
+			continue
+		}
+		// Whoever looks after what has lost its parent: the first program, or on Linux the person's own systemd.
+		parent, there := running[p.parent]
+		if first, _, _ := strings.Cut(parent.command, " "); p.parent == 1 || !there || filepath.Base(first) == "systemd" {
+			left[pid] = filepath.Join(tmp, name)
+		}
+	}
+	return left
+}
+
 func folderBytes(dir string) (size int64) {
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
@@ -195,6 +234,9 @@ func (a *App) sweepChromesSoon() {
 	case <-a.quit:
 		return
 	case <-time.After(chromeProfileAfter):
+	}
+	if n := endLeftChromes(os.TempDir()); n > 0 { // exec_unix.go
+		log.Printf("Ended %s that a Chimera before this one had left running", countOf(n, "hidden Chrome", "hidden Chromes"))
 	}
 	if n, size := sweepChromes(os.TempDir(), time.Now(), runningCommands); n > 0 {
 		log.Printf("Removed %s that hidden Chromes had left in the temporary folder (%s)", countOf(n, "folder", "folders"), fmt.Sprintf("%d MB", size>>20))

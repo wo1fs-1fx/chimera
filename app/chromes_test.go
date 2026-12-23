@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,6 +102,66 @@ func TestOnlyLeftBehindProfilesAreRemoved(t *testing.T) {
 	}
 	if n, _ := sweepChromes(filepath.Join(tmp, "nowhere"), now, running); n != 0 {
 		t.Error("removed something from a folder that isn't there")
+	}
+}
+
+// A hidden Chrome whose Chimera was ended before its watchdog was there is known by its profile and by having lost
+// its parent; everybody else's Chromes are left alone.
+func TestAHiddenChromeNobodyLooksAfterIsEnded(t *testing.T) {
+	const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --user-data-dir="
+	table := strings.Join([]string{
+		"    1     0     1 /sbin/launchd",
+		"  300     1   300 /usr/lib/systemd/systemd --user",
+		"  400     1   400 /Applications/Chimera.app/Contents/MacOS/chimera",
+		"  501     1   501 " + chrome + "/tmp/x/chimera-chrome-1 about:blank",
+		"  502   501   501 " + chrome + "/tmp/x/chimera-chrome-1 --type=renderer", // the first one's helper
+		"  503   300   503 " + chrome + "/tmp/x/chimera-chrome-3",
+		"  504   400   504 " + chrome + "/tmp/x/chimera-chrome-4 about:blank", // Chimera's, at work
+		"  505     1   505 " + chrome + "/tmp/y/chimera-chrome-5 about:blank", // in another temporary folder
+		"  506     1   506 " + chrome + "/tmp/x/chimera-chrome-mine about:blank",
+		"  507     1   507 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/tmp/x/chimera-chrome-7", // one that shows
+		"  508     1   508 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"  509   999   509 " + chrome + "/tmp/x/chimera-chrome-9", // its parent went as ps looked
+		"nonsense", "",
+	}, "\n")
+	want := map[int]string{501: "/tmp/x/chimera-chrome-1", 503: "/tmp/x/chimera-chrome-3", 509: "/tmp/x/chimera-chrome-9"}
+	for _, tmp := range []string{"/tmp/x", "/tmp/x/"} { // macOS's ends in one
+		if got := leftChromes(table, tmp); !maps.Equal(got, want) {
+			t.Errorf("in %s: %v", tmp, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// For real, with a shell for a Chrome: one that lost its parent, one whose parent is here.
+	tmp := t.TempDir()
+	profile := func(name string) string {
+		dir := filepath.Join(tmp, name)
+		if err := os.MkdirAll(filepath.Join(dir, "Default"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	lost, kept := profile("chimera-chrome-11"), profile("chimera-chrome-12")
+	const sh = `sh -c "sleep 60; :" chrome --headless=new "--user-data-dir=$1"`
+	if out, err := exec.Command("/bin/sh", "-c", "set -m; "+sh+" >/dev/null 2>&1 & echo $!", "x", lost).Output(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	ours := exec.Command("/bin/sh", "-c", "sleep 60; :", "chrome", "--headless=new", "--user-data-dir="+kept)
+	newProcessGroup(ours)
+	if err := ours.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { killGroup(ours); _ = ours.Wait() }()
+	waitFor(t, "both to run", func() bool { return strings.Count(runningCommands(), tmp) == 2 })
+	if n := endLeftChromes(tmp); n != 1 || fileExists(lost) || !fileExists(kept) {
+		t.Errorf("ended %d; their profiles are there: %v %v", n, fileExists(lost), fileExists(kept))
+	}
+	if now := runningCommands(); strings.Contains(now, lost) || !strings.Contains(now, kept) {
+		t.Error("the wrong one was ended, or neither")
+	}
+	if n := endLeftChromes(tmp); n != 0 {
+		t.Errorf("again: %d", n)
 	}
 }
 
