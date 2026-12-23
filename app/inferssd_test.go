@@ -760,6 +760,10 @@ func TestABigModelSeesPictures(t *testing.T) {
 // two models never share one.
 func TestABigModelTakesAPortNothingElseHas(t *testing.T) {
 	a, p := ssdApp(t)
+	free, beside := freeMemoryNow, freeBesideEngineNow // room for both, whatever this computer is doing
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+	freeBesideEngineNow = freeMemoryNow
+	defer func() { freeMemoryNow, freeBesideEngineNow = free, beside }()
 	other, _ := engineApp(t, nil) // a healthy server of another kind
 	if err := other.engines.Start(context.Background(), "fake", nil); err != nil {
 		t.Fatal(err)
@@ -1109,14 +1113,22 @@ func TestAStartWaitsForWhatIsLeftOfTheLastRun(t *testing.T) {
 	server := []string{filepath.Join(p.dir(), "bin", ssdServerName), "-m", "x", "--ssd-settings", filepath.Join(p.runHome("m"), "state", "runs", "0a1b", "settings.ssd")}
 	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
 
+	const waiting = "Waiting for what's left of its last run to end…"
 	left := leaveBehind(t, lock, server...)
-	gone := left.Process
-	time.AfterFunc(2*time.Second, func() { _ = gone.Kill() })
-	s := newTalk()
+	s, gone := newTalk(), left.Process
+	go func() { // it ends by itself once it's waited for
+		for range 400 {
+			if slices.Contains(s.lines(), waiting) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = gone.Kill()
+	}()
 	if final := talk(context.Background(), a, "m", "hello", "", s); final.Type != "done" {
 		t.Fatalf("%+v", final)
 	}
-	if !slices.Contains(s.lines(), "Waiting for what's left of its last run to end…") {
+	if !slices.Contains(s.lines(), waiting) {
 		t.Errorf("%q", s.lines())
 	}
 	a.engines.Stop("m")
