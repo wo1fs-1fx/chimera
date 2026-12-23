@@ -1705,6 +1705,7 @@ func (c *converting) pdfPictures() (string, error) {
 		if err != nil {
 			return "", err
 		}
+		img = withinSides(img, c.ext)
 		if w := img.Bounds().Dx(); w*100 < c.width*99 && first == "" {
 			c.note("The page is long and narrow, so a picture of it made here is %s pixels wide at most", fmtNum(w))
 		}

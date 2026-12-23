@@ -56,12 +56,12 @@ func (c *converting) picture() (string, error) {
 	if turned >= 5 && s.x.Format != "JPEG" { // it lies on its side in the file; a JPEG's are as it's seen
 		w, h = h, w
 	}
-	if c.width > 0 && w > 0 && s.x.Format != "SVG" { // that one is drawn as big as Chrome goes
+	if w > 0 && s.x.Format != "SVG" { // that one is drawn as big as Chrome goes
 		most := float64(pictureMost)
-		if c.ext == ".webp" && !canUse("ffmpeg") {
+		if c.width > 0 && c.ext == ".webp" && !canUse("ffmpeg") {
 			most = describePixMax // the most Chrome draws
 		}
-		if _, err := highAt(w, h, c.width, most); err != nil {
+		if _, err := highAt(w, h, firstOver(c.width, w), most, c.ext); err != nil {
 			return "", err
 		}
 	}
@@ -219,6 +219,27 @@ func firstOver(n, other int) int {
 		return n
 	}
 	return other
+}
+
+// longestSide is how many pixels a picture's side can have in the kinds of file that count them in few bits. macOS's
+// sips makes a longer GIF all the same, with most of the picture missing.
+var longestSide = map[string]int{".jpg": 65_535, ".gif": 65_535, ".webp": 16_383}
+
+func tooLong(w, h int, ext string) error {
+	if side := longestSide[ext]; side > 0 && max(w, h) > side {
+		return fmt.Errorf("it's %s × %s pixels that way, and a %s file's sides end at %s: .png takes it", fmtNum(w), fmtNum(h), ext, fmtNum(side))
+	}
+	return nil
+}
+
+// withinSides is a picture no longer than its kind of file takes.
+func withinSides(img *image.NRGBA, ext string) *image.NRGBA {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	side := longestSide[ext]
+	if side == 0 || max(w, h) <= side {
+		return img
+	}
+	return resample(img, max(1, w*side/max(w, h)), max(1, h*side/max(w, h)))
 }
 
 // writePicture writes a picture in the wanted format.
@@ -593,7 +614,7 @@ func (c *converting) smallerGIF(out string) error {
 		return errors.New("it's too big to work on here")
 	}
 	if x.Width > 0 {
-		if _, err := highAt(x.Width, x.Height, c.width, stillMost(many)); err != nil {
+		if _, err := highAt(x.Width, x.Height, c.width, stillMost(many), c.ext); err != nil {
 			return err
 		}
 	}
@@ -642,7 +663,7 @@ func (c *converting) picturesGIF() (string, error) {
 		}
 		if i == 0 {
 			size.X = firstOver(c.width, min(img.Bounds().Dx(), 800))
-			if size.Y, err = highAt(img.Bounds().Dx(), img.Bounds().Dy(), size.X, stillMost(len(c.src))); err != nil {
+			if size.Y, err = highAt(img.Bounds().Dx(), img.Bounds().Dy(), size.X, stillMost(len(c.src)), c.ext); err != nil {
 				return "", err
 			}
 		}
@@ -712,6 +733,7 @@ func (c *converting) picPage(i int) (p picPage, err error) {
 	if w := firstOver(c.width, pdfPicWide); img.Bounds().Dx() > w {
 		img = widened(img, w)
 	}
+	img = withinSides(img, ".jpg") // it's one in there
 	fillBehind(img, color.NRGBA{255, 255, 255, 255})
 	var b bytes.Buffer
 	if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: jpegGood}); err != nil {

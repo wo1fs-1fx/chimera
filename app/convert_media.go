@@ -523,7 +523,7 @@ func (c *converting) frames() (string, error) {
 			c.note("It's the picture at %s", clockWords(c.from))
 		}
 		if c.width > 0 && s.x.Width > 0 && s.x.Height > 0 {
-			if _, err := highAt(s.x.Width, s.x.Height, c.width, stillMost(1)); err != nil {
+			if _, err := highAt(s.x.Width, s.x.Height, c.width, stillMost(1), c.ext); err != nil {
 				return "", err
 			}
 		}
@@ -562,7 +562,7 @@ func (c *converting) frames() (string, error) {
 	}
 	wide := firstOver(c.width, min(gifWide, firstOver(s.x.Width, gifWide)))
 	if s.x.Width > 0 && s.x.Height > 0 {
-		if _, err := highAt(s.x.Width, s.x.Height, wide, stillMost(n)); err != nil {
+		if _, err := highAt(s.x.Width, s.x.Height, wide, stillMost(n), c.ext); err != nil {
 			return "", fmt.Errorf("%d pictures of it, %s pixels wide, are more than a GIF made here holds: a smaller width would do", n, fmtNum(wide))
 		}
 	}

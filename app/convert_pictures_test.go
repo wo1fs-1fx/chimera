@@ -149,6 +149,7 @@ func TestAWidthHasItsLimits(t *testing.T) {
 		b := newDeskBench(t)
 		b.put(chatHome+"/strip.png", string(pngOf(t, block(1, 1080, orange, blue))))
 		b.put(chatHome+"/line.png", string(pngOf(t, block(1080, 1, orange, blue))))
+		b.put(chatHome+"/tower.png", string(pngOf(t, block(2, 65_600, orange, blue))))
 		b.put(chatHome+"/lying.jpg", strip(1080, 8, 6)) // 8 × 1080 as it's seen
 		b.put(chatHome+"/standing.jpg", strip(8, 1080, 6))
 		b.put(chatHome+"/tall.gif", movingGIF(t, 3, 10, 1000))
@@ -158,6 +159,13 @@ func TestAWidthHasItsLimits(t *testing.T) {
 			b.put(chatHome+"/shots/"+strings.Repeat("s", i+1)+".png", string(pngOf(t, block(10, 10, orange, blue))))
 		}
 		for args, says := range map[string]string{ // each only just too much, so that a build without the limit doesn't fill the memory
+			`{"path": "tower.png", "save_as": "m.gif"}`:                                       "it's 2 × 65,600 pixels that way, and a .gif file's sides end at 65,535: .png takes it",
+			`{"path": "tower.png", "save_as": "n.jpg"}`:                                       "it's 2 × 65,600 pixels that way, and a .jpg file's sides end at 65,535: .png takes it",
+			`{"path": "tower.png", "save_as": "o.jpg", "width": 1}`:                           "",
+			`{"path": "tower.png", "save_as": "p.png", "width": 1}`:                           "",
+			`{"path": "strip.png", "save_as": "q.gif", "width": 61}`:                          "it's 61 × 65,880 pixels that way, and a .gif file's sides end at 65,535: .png takes it",
+			`{"path": "tall.gif", "save_as": "r.gif", "width": 660}`:                          "it's 660 × 66,000 pixels that way, and a .gif file's sides end at 65,535: .png takes it",
+			`{"path": "tower.png", "save_as": "s.pdf"}`:                                       "",
 			`{"path": "strip.png", "save_as": "a.jpg", "width": 600}`:                         "600 pixels wide it would be 648,000 high, too big a picture to make here",
 			`{"path": "strip.png", "save_as": "b.png", "width": 600}`:                         "600 pixels wide it would be 648,000 high, too big a picture to make here",
 			`{"path": "line.png", "save_as": "c.jpg", "width": 1920}`:                         "",
@@ -174,6 +182,9 @@ func TestAWidthHasItsLimits(t *testing.T) {
 			if res, _, bad, _ := b.convert(args); bad != (says != "") || !strings.Contains(res, says) {
 				t.Errorf("%s: %s", args, res)
 			}
+		}
+		if s := b.read(chatHome + "/s.pdf"); !strings.Contains(s, "/Width 1 /Height 65535 ") {
+			t.Error("the tower's PDF doesn't hold it as high as a JPEG goes")
 		}
 		if g, err := gif.DecodeAll(strings.NewReader(b.read(chatHome + "/l.gif"))); err != nil || len(g.Image) != 41 || g.Config.Width != 30 {
 			t.Errorf("the GIF of all of them: %v", err)
@@ -286,11 +297,13 @@ func TestALongNarrowPageIsDrawnAsWideAsFits(t *testing.T) {
 		b := newDeskBench(t)
 		b.put(chatHome+"/receipt.pdf", page("[0 0 90 5000]"))
 		b.put(chatHome+"/letter.pdf", page("[0 0 612 792]"))
+		b.put(chatHome+"/roll.pdf", page("[0 0 2 14000]"))
 		for args, says := range map[string]string{
 			`{"path": "receipt.pdf", "save_as": "a.png"}`:                "a PNG picture, 1039 × 5772",
 			`{"path": "receipt.pdf", "save_as": "b.png", "width": 2000}`: "The page is long and narrow, so a picture of it made here is 1,039 pixels wide at most.",
 			`{"path": "receipt.pdf", "save_as": "c.png", "width": 300}`:  "a PNG picture, 300 × 1666",
 			`{"path": "letter.pdf", "save_as": "e.png", "width": 2000}`:  "a PNG picture, 2000 × 2588",
+			`{"path": "roll.pdf", "save_as": "f.jpg", "width": 10}`:      "The page is long and narrow, so a picture of it made here is 9 pixels wide at most.",
 		} {
 			if res, _, bad, _ := b.convert(args); bad || !strings.Contains(res, says) || strings.Contains(res, "long and narrow") != strings.Contains(says, "long and narrow") {
 				t.Errorf("%s: %s", args, res)

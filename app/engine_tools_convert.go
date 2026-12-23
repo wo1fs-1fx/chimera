@@ -921,12 +921,12 @@ func pixels(w, h int) float64 { return float64(w) * float64(h) }
 
 // highAt is how high a picture of w × h pixels gets when it's made wide pixels wide. A tall narrow one comes to
 // billions of pixels that way: past most it's refused.
-func highAt(w, h, wide int, most float64) (int, error) {
+func highAt(w, h, wide int, most float64, ext string) (int, error) {
 	high := max(math.Round(float64(h)*float64(wide)/float64(w)), 1)
 	if float64(wide)*high > most {
 		return 0, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(wide), fmtNum(int(min(high, 1e15))))
 	}
-	return int(high), nil
+	return int(high), tooLong(wide, int(high), ext)
 }
 
 // endingOf is the ending of a file by what's in it.
