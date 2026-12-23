@@ -76,6 +76,9 @@ func readDocument(ctx context.Context, full string, head []byte, names bool) (t 
 		if r := recover(); r != nil {
 			t, err = nil, errDocBroken
 		}
+		if ctx.Err() != nil { // stopped on the way: what there is of it isn't the whole
+			t, err = nil, ctx.Err()
+		}
 	}()
 	switch {
 	case bytes.HasPrefix(head, []byte(`{\rtf`)):
@@ -88,6 +91,7 @@ func readDocument(ctx context.Context, full string, head []byte, names bool) (t 
 		return nil, err
 	}
 	defer z.close()
+	z.ctx = ctx
 	main := relOf(z.rels(""), "officeDocument")
 	if main == "" || !z.has(main) {
 		for _, p := range []string{"word/document.xml", "xl/workbook.xml", "ppt/presentation.xml"} {
@@ -248,8 +252,11 @@ func (z *docZip) bookWords(ctx context.Context) (*docText, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		words, all := wordsOfPage(strings.ToValidUTF8(string(b), ""))
-		if len(words) == 0 {
+		words, all, err := bookPage(ctx, b)
+		if err != nil {
+			return nil, err
+		}
+		if len(words) == 0 && all {
 			continue
 		}
 		out.section(fmt.Sprintf("part %d", i+1), fmt.Sprintf("part %d of %d", i+1, len(order)))
@@ -264,6 +271,24 @@ func (z *docZip) bookWords(ctx context.Context) (*docText, error) {
 		return nil, errDocBroken
 	}
 	return out.text("a book (EPUB) " + ofParts(len(order), "part", "parts")), nil
+}
+
+// bigPages has one big page at a time read: its words take far more memory on the way than its letters, and a search
+// reads several books at once.
+var bigPages = make(chan struct{}, 1)
+
+// bookPage is what a page of a book says.
+func bookPage(ctx context.Context, b []byte) (words []string, all bool, err error) {
+	if len(b) > 4<<20 {
+		select {
+		case bigPages <- struct{}{}:
+			defer func() { <-bigPages }()
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	words, all = wordsOfPage(strings.ToValidUTF8(string(docUTF8(b)), ""))
+	return words, all, nil
 }
 
 // percentName undoes the %20s of a name written as a link.

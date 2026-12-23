@@ -50,10 +50,7 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 		if d == nil {
 			continue
 		}
-		shapes, hidden, err := slideShapes(ctx, d)
-		if err != nil {
-			broke = err
-		}
+		shapes, hidden, broken := slideShapes(ctx, d)
 		head := fmt.Sprintf("slide %d of %d", i+1, len(slides))
 		if hidden {
 			head += " (hidden)"
@@ -78,6 +75,10 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 				out.add(l)
 				words++
 			}
+		}
+		if broken != nil {
+			broke = broken
+			out.broken(ctx)
 		}
 		if note := relOf(z.rels(part), "notesSlide"); note != "" {
 			if d, _ := z.xml(note); d != nil {
@@ -107,7 +108,7 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 }
 
 // slideShapes reads a slide's boxes, in the file's order.
-func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidden bool, err error) {
+func slideShapes(ctx context.Context, d *docXML) (shapes []slideShape, hidden bool, err error) {
 	var (
 		at     []slideShape // the box being read, and the groups it's in
 		para   strings.Builder
@@ -117,8 +118,10 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 		counts int  // or a number: what its list starts from, plus one
 		nums   [9]struct{ from, n int }
 		skip   bool     // a field that only counts: the slide's number
-		row    []string // a table's
+		row    [][]byte // a table's
 		inCell bool
+		up     int // whether the words being read stand above the line (1) or below it (-1)
+		was    int // and the ones before them
 	)
 	top := func() *slideShape {
 		if len(at) == 0 {
@@ -168,7 +171,19 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 				}
 			case "p":
 				para.Reset()
-				level, bare, counts = 0, false, 0
+				level, bare, counts, up, was = 0, false, 0, 0, 0
+			case "r":
+				up, was = 0, up
+			case "rPr":
+				if n, _ := strconv.Atoi(attr(e, "baseline")); n != 0 {
+					up = max(min(n, 1), -1)
+				}
+			case "oMath":
+				s, err := equation(d, "oMath", 0)
+				para.WriteString(s)
+				if err != nil {
+					return shapes, hidden, xmlEnd(err)
+				}
 			case "pPr":
 				level, _ = strconv.Atoi(attr(e, "lvl"))
 				level = min(max(level, 0), 8)
@@ -186,13 +201,15 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 			case "tab":
 				para.WriteByte(' ')
 			case "tr":
-				row = []string{}
+				row = nil
 			case "tc":
-				row, inCell = append(row, ""), true
+				if inCell = true; len(row) < rowCellsMax {
+					row = append(row, nil)
+				}
 			}
 		case xml.CharData:
 			if text && !skip && para.Len() < 1<<20 {
-				para.Write(e)
+				para.WriteString(shifted(string(e), up, was, lastByte(para.String())))
 			}
 		case xml.EndElement:
 			switch e.Name.Local {
@@ -207,7 +224,7 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 					continue
 				}
 				if inCell && len(row) > 0 {
-					row[len(row)-1] = strings.TrimSpace(row[len(row)-1] + " " + s)
+					row[len(row)-1] = moreWords(row[len(row)-1], s)
 				} else if b := top(); b != nil {
 					switch {
 					case counts > 0:
@@ -231,7 +248,7 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 				inCell = false
 			case "tr":
 				if b := top(); b != nil && len(row) > 0 {
-					b.lines = append(b.lines, tableRow(row))
+					b.lines = append(b.lines, tableRow(rowWords(row)))
 				}
 				row = nil
 			case "sp", "graphicFrame", "pic", "cxnSp":

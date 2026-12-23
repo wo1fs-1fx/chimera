@@ -121,7 +121,11 @@ func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 		if path, err = forProgram(cctx, path, dir); err != nil {
 			return nil, err
 		}
-		out, err := exec.CommandContext(cctx, "/usr/bin/textutil", "-convert", "txt", "-stdout", path).Output()
+		if err := fitForPrograms(cctx, path); err != nil {
+			return nil, err
+		}
+		// -noload: what the file names on the web isn't asked for, which would tell whoever wrote it.
+		out, err := exec.CommandContext(cctx, "/usr/bin/textutil", "-noload", "-convert", "txt", "-stdout", path).Output()
 		if err != nil {
 			return nil, errors.New("textutil couldn't read it")
 		}
