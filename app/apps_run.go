@@ -679,7 +679,7 @@ func (ans appAnswer) read(out []byte, errs string, exit int) appSaid {
 		return appSaid{say: s}
 	}
 	if ans.Kind == "text" {
-		words := doneLines(cleanNoteText(capTail(string(out), 12_000), false))
+		words := cleanNoteText(capTail(string(out), 12_000), false)
 		if exit != 0 {
 			if e := cleanNoteText(capTail(errs, 1500), false); e != "" {
 				words = strings.TrimSpace(words + "\n" + e)
@@ -688,7 +688,7 @@ func (ans appAnswer) read(out []byte, errs string, exit int) appSaid {
 				return lost()
 			}
 		}
-		return appSaid{ok: exit == 0, say: words}
+		return appSaid{ok: exit == 0, say: doneLines(words)}
 	}
 	if ans.Each != "" {
 		var rows []map[string]any
