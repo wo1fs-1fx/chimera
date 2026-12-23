@@ -837,6 +837,53 @@ func TestABigFileIsCheckedByReadingItBack(t *testing.T) {
 	}
 }
 
+// The smallest of the list's files, from the real Hugging Face: over several connections, stopped in the middle and gone
+// on with, it's the published one.
+func TestARealFileComesFromHuggingFace(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_NET") != "1" {
+		t.Skip("downloads 6 MB from Hugging Face; CHIMERA_TEST_NET=1 runs it")
+	}
+	var f bigFileSpec
+	for _, o := range bigOffers() {
+		for _, b := range o.Builds {
+			for _, x := range b.Files {
+				if f.Size == 0 || x.Size < f.Size {
+					f = x
+				}
+			}
+		}
+	}
+	if f.Size > 10<<20 {
+		t.Fatalf("the smallest one, %s, has %d bytes: too many for a test", f.Path, f.Size)
+	}
+	least := bigPieceLeast
+	bigPieceLeast = 1 << 20
+	t.Cleanup(func() { bigPieceLeast = least })
+	dir := t.TempDir()
+	g := newBigGet(f, dir)
+	ctx, stop := context.WithTimeout(context.Background(), bigTestMost)
+	defer stop()
+	go func() {
+		for g.have.Load() < f.Size/4 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	err := g.fetch(ctx)
+	had := bigPartHas(filepath.Join(dir, f.SaveAs), f.Size, f.SHA256)
+	t.Logf("%s: %d of %d bytes, then stopped (%v)", f.Path, had, f.Size, err)
+	if had == 0 {
+		t.Error("nothing was kept")
+	}
+	g = newBigGet(f, dir)
+	if err := bigFetched(t, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBigFile(context.Background(), g.part, f.Size, f.SHA256, func(int64) {}, nil); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestStretchesOfAFile(t *testing.T) {
 	l := spans{{0, 100}}
 	for _, c := range []struct {
