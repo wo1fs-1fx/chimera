@@ -66,7 +66,7 @@ function connectStream() {
 function liveConnect(rest = false) {
   clearTimeout(live.retry);
   if (live.es) live.es.close();
-  const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1`);
+  const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1${window.chimeraApp ? "&own=1" : ""}`);
   Object.assign(live, { es, resting: rest, ok: false, heard: Date.now() });
   const on = (type, take) => es.addEventListener(type, (e) => {
     if (live.es !== es) return;
@@ -306,12 +306,12 @@ function liveKept(k, set) {
 function liveSame(k, box, rows) {
   if (!live.asking.has(k) || !box) return () => {};
   const open = $$("details[open]", box).map((d) => liveName(d, box));
-  const top = box.scrollTop, first = top > 0 && rows ? $$(rows, box).find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top) : null;
-  const name = first && liveName(first, box), at = first ? first.getBoundingClientRect().top : 0;
+  const top = box.scrollTop, edge = box.getBoundingClientRect().top; // the first rows in sight: one of them may be what went
+  const seen = top > 0 && rows ? $$(rows, box).filter((r) => r.getBoundingClientRect().bottom > edge).slice(0, 8).map((r) => ({ name: liveName(r, box), at: r.getBoundingClientRect().top })) : [];
   return () => {
     for (const q of open) { const d = $(q, box); if (d) d.open = true; }
-    const row = name && $(name, box);
-    if (row) box.scrollTop += row.getBoundingClientRect().top - at;
+    const still = seen.find((r) => $(r.name, box));
+    if (still) box.scrollTop += $(still.name, box).getBoundingClientRect().top - still.at;
     else if (box.scrollTop !== top) box.scrollTop = top;
   };
 }
@@ -687,9 +687,10 @@ function liveChatBefore() {
 async function liveBackIn() {
   const left = live.back;
   if (!left) return;
-  if (view !== "chat") { // its lists are still coming: a few tries, unless you've gone on
-    const t = live.touched;
-    for (const ms of [50, 400, 1200]) setTimeout(() => { if (view === left.view && live.touched === t) document.scrollingElement.scrollTop = left.top; }, ms);
+  if (view !== "chat") { // its lists are still coming: tried until it's there, unless you've gone on
+    const t = live.touched, page = document.scrollingElement;
+    const put = (n) => { if (view !== left.view || live.touched !== t || n > 50) return; page.scrollTop = left.top; if (Math.abs(page.scrollTop - left.top) > 1 || n < 3) setTimeout(put, 100, n + 1); };
+    put(0);
     return;
   }
   live.back = null;

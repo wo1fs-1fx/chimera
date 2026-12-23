@@ -413,6 +413,8 @@ func (a *App) staleHubWatch() {
 // that take their time to stop (an engine has 20 seconds) stop side by side. The hub goes last: the
 // other parts still tell it what they give back.
 func (a *App) Shutdown() {
+	// Making way for a newer build: what's typed in Chimera's own window first (live_left.go).
+	a.waitWindowLeaves(windowLeaves)
 	a.tasks.CancelAll()               // a long task keeps its best result so far
 	a.gens.StopAll(shutdownKeepsWait) // and a reply what it has written
 	a.tasks.waitKept(shutdownKeepsWait)

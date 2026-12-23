@@ -123,8 +123,9 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     p.run("connectStream()");
     p.last().say("state", { built: "one", network: {} });
     p.last().say("rev", rev());
+    await p.pass(150);
     same(p.took(asked), [], "changes are gathered first");
-    await p.pass(250);
+    await p.pass(100);
     same(p.took(asked).sort(), ["docs", "library", "shelf", "skills", "styles"], "then what the page shows is asked for");
     p.last().say("rev", { boot: "b1", built: "one", n: { docs: 2, shelf: 2, chats: 2 } });
     await p.pass(250);
@@ -181,6 +182,7 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     diff(saved, { ...saved, rating: 5 }, ["rating"], "a thumb");
     diff({ ...saved, rating: 5 }, { ...saved, rating: 5, rating_sent: true }, ["rating"], "and that it was sent on");
     diff(saved, { ...saved, content: saved.content.replace("1", "2"), as_written: saved.content }, ["code"], "code changed by hand, of the same length");
+    diff({ ...saved, content: saved.content.replace("1", "2"), as_written: saved.content }, { ...saved, content: saved.content.replace("1", "3"), as_written: saved.content }, ["code"], "and once more");
     diff({ ...saved, content: saved.content.replace("1", "2"), as_written: saved.content }, saved, ["code"], "and put back");
     diff(saved, { ...saved, content: "Something else." }, ["words"], "other words");
     diff(saved, { ...saved, note: "It ran here." }, ["facts"], "a note");

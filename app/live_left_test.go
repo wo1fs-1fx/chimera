@@ -9,6 +9,45 @@ import (
 	"time"
 )
 
+// Making way for a newer build, Chimera waits for the words of its own window, which closes with it, and for
+// nothing else: not for a browser's window, not when it just quits, and not for long when nothing comes.
+func TestChimeraWaitsForItsOwnWindowsWords(t *testing.T) {
+	const long, moment = 5 * time.Second, 300 * time.Millisecond
+	for _, c := range []struct {
+		what, stream, why string
+		leaves            bool
+		wait              time.Duration
+		least, most       time.Duration
+	}{
+		{"its own window, that takes its time", "?live=1&own=1", "update", true, long, moment, long - time.Second},
+		{"its own window at rest", "?rest=1&own=1", "newer", true, long, moment, long - time.Second},
+		{"its own window, that says nothing", "?live=1&own=1", "update", false, moment, moment, long - time.Second},
+		{"a browser's window", "?live=1", "update", false, long, 0, moment},
+		{"its own window, but it just quits", "?live=1&own=1", "asked", false, long, 0, moment},
+	} {
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		srv := serveFor(t, a.routes())
+		w := openLive(t, http.DefaultClient, srv.URL+"/api/stream"+c.stream)
+		w.next("something")
+		start := time.Now()
+		a.QuitFor(c.why)
+		if c.leaves {
+			go func() {
+				time.Sleep(moment)
+				req, _ := http.NewRequest("POST", srv.URL+"/api/live/leave", strings.NewReader(`{"text":"half a message"}`))
+				req.Header.Set("X-Chimera", "1")
+				if res, err := http.DefaultClient.Do(req); err == nil {
+					res.Body.Close()
+				}
+			}()
+		}
+		a.waitWindowLeaves(c.wait)
+		if took := time.Since(start); took < c.least || took > c.most || c.leaves != fileExists(a.windowLeftPath()) {
+			t.Errorf("%s: waited %v, words there: %v", c.what, took, fileExists(a.windowLeftPath()))
+		}
+	}
+}
+
 // A window that closes with Chimera as it's brought up to date leaves what was typed in it, and the next
 // one gets it, once. At any other time nothing is taken, and nothing old is given.
 func TestAWindowLeavesItsWordsForTheNext(t *testing.T) {

@@ -86,6 +86,9 @@ type liveFeed struct {
 
 	pace    livePace     // the usual one when it's empty
 	watched atomic.Int32 // the windows that listen, a phone's too: somebody may be looking
+	own     atomic.Int32 // the open windows of Chimera's own window program, which close with it (live_left.go)
+	owed    atomic.Bool  // one of those has heard that it closes, and has what was typed in it to leave
+	handed  atomic.Bool  // it has
 	built   atomic.Int64 // how many states were made (the tests count them)
 }
 
@@ -386,6 +389,9 @@ func (a *App) handleLive(w http.ResponseWriter, r *http.Request) {
 	if phoneOf(r) == nil { // a window on this computer (leftAlone stays for one)
 		a.windows.Add(1)
 		defer a.windows.Add(-1)
+		if r.URL.Query().Get("own") == "1" {
+			defer a.ownWindow()()
+		}
 	}
 	if r.URL.Query().Get("rest") == "1" {
 		says, _ := a.revs.since(-1)
