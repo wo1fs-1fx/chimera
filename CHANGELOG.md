@@ -39,6 +39,7 @@ Chimera stops being a page in Chrome. It opens in **its own window**, brings Oll
 - **Hydra 1.0 with one button.** The first computer of a network had to join two files by hand in a terminal. **Get it** on its row in **Models → Browse** downloads the helper model, checks it and sets it up; the others go on copying it from the host.
 - **The small model Chimera needs is recommended.** Whether a message needs the web, or which passage of your documents answers it, is asked of a small chat model. The recommended downloads left most computers without one, and nobody was told. The pick for quick replies is Qwen 3.5 4B now, which does both.
 - **Nothing Chimera starts can fill a Mac's memory up.** A script a model wrote, a command, or a picture or 3D tool that takes more and more memory brings a whole Mac to a stop, and then to a restart. Chimera watches for that while one runs, stops the one that does it, and says so in the chat.
+- **A model's download goes on without its page.** Closing the window or opening the page anew used to end it. Now Chimera does the downloading, every window shows how far it is, and an **×** stops it.
 - **Quitting keeps what was written.** A reply that's still being written when Chimera quits keeps what it had so far, where it used to lose up to the last half minute.
 
 What came before that, since 1.2.0:

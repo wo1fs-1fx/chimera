@@ -106,7 +106,8 @@ Models run in [Ollama](https://ollama.com), and Chimera looks after that by itse
 - **An Ollama that's already running is used as it is.** Chimera never stops it or changes it.
 - **When none is running, Chimera starts its own,** and stops it again when you quit Chimera. On a Mac it's inside the app (about 50 MB, unpacked to about 480 MB the first time). On Windows and Linux, a computer without any Ollama gets it as a download of about 1.7 GB; **Stop** ends that, and it goes on from where it was when you start it again.
 - **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
-- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it.
+- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it. On Linux the same goes for the service its installer makes; while you have that stopped, Chimera starts one of its own only when something asks for a model.
+- **Ollama in Docker** is used like any other. While it's away Chimera doesn't download one in its place, unless you press **Get Ollama**.
 
 **Settings → Advanced → Ollama** has the switch for it (**Use Chimera's own Ollama**), and says which one is running. An Ollama on another address, set there too, is only used, never started.
 
@@ -122,7 +123,7 @@ If you'd rather choose: **Host a network** starts a pool on this computer and sh
 
 ### 3. Get a model
 
-Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
+Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
 
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
