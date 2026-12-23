@@ -464,12 +464,44 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 			t.Errorf("run_command: %s", res)
 		}
 	}
-	// Moved by a tool, it's still known.
-	if err := os.Rename(filepath.Join(b.folder, "tool.py"), filepath.Join(b.folder, "mine.py")); err != nil {
+	// Renamed, copied, zipped and unzipped, put in a folder that's moved on or taken back by a tool, it's still one.
+	b.put("Documents/Chimera/My chat/notes.md", "print('mine')\n\n\n")
+	known := func(when string, names ...string) {
+		t.Helper()
+		in := savedPrograms(b.a.dataDir)
+		for _, n := range names {
+			full := filepath.Join(b.folder, n)
+			if real, err := filepath.EvalSymlinks(full); err != nil || !isSavedProgram(b.a.dataDir, full) || !slices.ContainsFunc(in, func(p string) bool { r, _ := filepath.EvalSymlinks(p); return r == real }) {
+				t.Errorf("%s: %s isn't known for what it is (%v): %q", when, n, err, in)
+			}
+		}
+		if isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "notes.md")) {
+			t.Errorf("%s: another file is taken for one", when)
+		}
+	}
+	organize := func(changes string) {
+		t.Helper()
+		if res, _, bad, _ := b.call("organize_files", `{"changes":`+changes+`}`); bad {
+			t.Fatalf("%s: %s", changes, res)
+		}
+	}
+	organize(`[{"do":"rename","path":"tool.py","to":"mine.py"},{"do":"copy","path":"mine.py","to":"twin.py"}]`)
+	known("renamed and copied", "mine.py", "twin.py")
+	undone := b.ts.lastUndo
+	organize(`[{"do":"zip","path":"mine.py","to":"pack.zip"}]`)
+	organize(`[{"do":"unzip","path":"pack.zip","to":"out"}]`)
+	known("zipped and unzipped", "out/mine.py")
+	organize(`[{"do":"move","path":"out","to":"further/out"}]`)
+	known("in a folder that was moved", "further/out/mine.py")
+	if res, _, bad, _ := b.call("run_script", `{"path":"further/out/mine.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
+		t.Errorf("run_script: %s", res)
+	}
+	if _, err := b.a.undos().undo(context.Background(), undone); err != nil {
 		t.Fatal(err)
 	}
-	movedSaved(b.a.dataDir, filepath.Join(b.folder, "tool.py"), filepath.Join(b.folder, "mine.py"))
-	if !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "mine.py")) || isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "notes.md")) {
-		t.Error("a moved one isn't known, or another file is taken for one")
+	known("after an undo", "tool.py")
+	b.put("Documents/Chimera/My chat/again.py", "print('from the web')\n") // however it got there
+	if !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "again.py")) {
+		t.Error("the same script under another name isn't known")
 	}
 }

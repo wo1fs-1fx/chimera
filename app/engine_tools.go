@@ -450,6 +450,7 @@ type toolSet struct {
 	jobs      *engineJobs
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
 	// outside: the engine was started outside Chimera (a server already on its port, which

@@ -62,6 +62,10 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 	}
 	if len(asks) == 1 && asks[0].do == "undo" {
 		ts.tellOnce("undo")
+		if was := ts.undoneFor; was != "" { // or the change before that one would go too
+			ts.undoneFor = ""
+			return "It's undone already, by your call before this one: " + was, "It was undone already", false
+		}
 		return ts.undoLast(ctx)
 	}
 	if res, shown, bad, ok := ts.undoMeant(ctx, asks); ok {
@@ -1350,7 +1354,14 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		if done != nil {
 			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
+			ts.undoneFor = "" // the next undo is for this
 			ts.moved(s)
+			switch s.do { // a program from the web stays one under another name, in the Trash and out of a zip
+			case "move", "copy", "trash":
+				movedSaved(ts.app.dataDir, s.from, done.To)
+			case "unzip":
+				unpackedSaved(ts.app.dataDir, s.to)
+			}
 		}
 		if len(u.Steps)%25 == 1 {
 			keep(p.steps[:at])

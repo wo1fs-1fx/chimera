@@ -190,6 +190,7 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 				if at != "" && (inDirFold(at, full) || inDirFold(full, at) && !holdsHome(full) && !inDirFold(full, p.inChat(""))) {
 					res, shown, bad = ts.undoLast(ctx)
 					if !bad {
+						ts.undoneFor = res
 						res = "The person asked to undo the last change, so Chimera did that instead of what you called for. " + res
 					}
 					return res, shown, bad, true

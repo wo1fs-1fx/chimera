@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -633,15 +634,30 @@ func moveInto(from, dst string) error {
 
 var savedMu sync.Mutex
 
+// savedProgram is a program download_file saved: where it is, and what's in it, so that a copy of it is known as well.
+type savedProgram struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	Sum  string `json:"sum"` // SHA-256
+}
+
 func savedList(dataDir string) string { return filepath.Join(dataDir, "saved-programs.json") }
 
 // noteSavedProgram keeps where a program from the web was saved.
 func noteSavedProgram(dataDir, full string) {
+	st, err := os.Stat(full)
+	if err != nil {
+		return
+	}
+	noteSaved(dataDir, savedProgram{full, st.Size(), fileSum(full)})
+}
+
+func noteSaved(dataDir string, more ...savedProgram) {
 	savedMu.Lock()
 	defer savedMu.Unlock()
 	list := readSaved(dataDir)
-	if !slices.Contains(list, full) {
-		list = append(list, full)
+	for _, m := range more {
+		list = append(slices.DeleteFunc(list, func(p savedProgram) bool { return p.Path == m.Path }), m)
 	}
 	if len(list) > 500 {
 		list = list[len(list)-500:]
@@ -653,14 +669,20 @@ func noteSavedProgram(dataDir, full string) {
 	}
 }
 
-func readSaved(dataDir string) (list []string) {
+func readSaved(dataDir string) (list []savedProgram) {
 	if b, err := os.ReadFile(savedList(dataDir)); err == nil {
 		_ = json.Unmarshal(b, &list)
 	}
-	return slices.DeleteFunc(list, func(p string) bool { return !fileOrDir(p) })
+	return list
 }
 
-// isSavedProgram says whether a file is one download_file saved that no tool runs or opens.
+func allSaved(dataDir string) []savedProgram {
+	savedMu.Lock()
+	defer savedMu.Unlock()
+	return readSaved(dataDir)
+}
+
+// isSavedProgram says whether a file is one download_file saved that no tool runs or opens, or a copy of one.
 func isSavedProgram(dataDir, full string) bool {
 	real, err := filepath.EvalSymlinks(full)
 	if err != nil {
@@ -670,30 +692,64 @@ func isSavedProgram(dataDir, full string) bool {
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(savedPrograms(dataDir), func(p string) bool {
-		o, err := os.Stat(p)
-		return err == nil && os.SameFile(st, o)
-	})
+	return sameAsSaved(allSaved(dataDir), real, st)
 }
 
-// movedSaved keeps the list right when a tool moves or renames what it holds (organize_files calls it).
-func movedSaved(dataDir, from, to string) {
-	savedMu.Lock()
-	var list []string
-	if b, err := os.ReadFile(savedList(dataDir)); err == nil {
-		_ = json.Unmarshal(b, &list)
-	}
-	savedMu.Unlock()
+func sameAsSaved(list []savedProgram, full string, st os.FileInfo) bool {
+	like := false
 	for _, p := range list {
-		if inDir(from, p) {
-			noteSavedProgram(dataDir, filepath.Join(to, relIn(from, p)))
+		if o, err := os.Stat(p.Path); err == nil && os.SameFile(st, o) {
+			return true
+		}
+		like = like || p.Sum != "" && st.Mode().IsRegular() && p.Size == st.Size()
+	}
+	if !like { // most files: nothing to read
+		return false
+	}
+	sum := fileSum(full)
+	return sum != "" && slices.ContainsFunc(list, func(p savedProgram) bool { return p.Sum == sum })
+}
+
+// movedSaved keeps the list right when a tool moves, renames or copies what it holds (organize_files, and its undo).
+func movedSaved(dataDir, from, to string) {
+	var more []savedProgram
+	for _, p := range allSaved(dataDir) {
+		if inDir(from, p.Path) {
+			more = append(more, savedProgram{filepath.Join(to, relIn(from, p.Path)), p.Size, p.Sum})
 		}
 	}
+	if len(more) > 0 {
+		noteSaved(dataDir, more...)
+	}
 }
 
-// savedPrograms are the programs download_file saved that are still where it put them.
-func savedPrograms(dataDir string) []string {
-	savedMu.Lock()
-	defer savedMu.Unlock()
-	return readSaved(dataDir)
+// unpackedSaved notes the programs that came back out of a zip in dir.
+func unpackedSaved(dataDir, dir string) {
+	list := allSaved(dataDir)
+	if len(list) == 0 {
+		return
+	}
+	var more []savedProgram
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if st, err := d.Info(); err == nil && sameAsSaved(list, p, st) {
+			more = append(more, savedProgram{p, st.Size(), fileSum(p)})
+		}
+		return nil
+	})
+	if len(more) > 0 {
+		noteSaved(dataDir, more...)
+	}
+}
+
+// savedPrograms are the programs download_file saved, and their copies, that are still there.
+func savedPrograms(dataDir string) (paths []string) {
+	for _, p := range allSaved(dataDir) {
+		if fileOrDir(p.Path) {
+			paths = append(paths, p.Path)
+		}
+	}
+	return paths
 }

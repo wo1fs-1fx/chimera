@@ -234,6 +234,9 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); bad || !strings.HasPrefix(res, "The person asked to undo the last change, so Chimera did that") || b.read(chat+"recipe.txt") == "" {
 		t.Errorf("something else for an undo: %s", res) // it's undone instead (undoMeant, engine_tools_meant.go)
 	}
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "undo"}]}`); bad || !strings.HasPrefix(res, "It's undone already") || !fileExists(filepath.Join(b.folder, "kept")) {
+		t.Errorf("asking for the same undo itself took back the change before too: %s", res)
+	}
 	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "rename", "path": "recipe.txt", "to": "soup.txt"}]}`); bad || b.read(chat+"soup.txt") == "" {
 		t.Errorf("another change after it: %s", res)
 	}
@@ -260,7 +263,8 @@ func TestTheMessageReachesTheTools(t *testing.T) {
 	sess, _ := send(chatReq{Message: "Rename soup.txt to stew.txt", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
 	o.next(callsTool("organize_files", `{"changes": [{"do": "rename", "path": "stew.txt", "to": "old soup.txt"}]}`), callsTool("organize_files", `{"changes": [{"do": "undo"}]}`), toolsSay("It's soup.txt again."))
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "Undo that", Model: "tiny:4b", Here: true})
-	if files, _ := filepath.Glob(filepath.Join(folder, "*")); len(files) != 1 || filepath.Base(files[0]) != "soup.txt" || len(reply.Rounds) != 2 || !reply.Rounds[0].Calls[0].Error {
+	if files, _ := filepath.Glob(filepath.Join(folder, "*")); len(files) != 1 || filepath.Base(files[0]) != "soup.txt" || len(reply.Rounds) != 2 || reply.Rounds[0].Calls[0].Error ||
+		reply.Rounds[1].Calls[0].Error || !strings.HasPrefix(reply.Rounds[1].Calls[0].Result, "It's undone already, by your call before this one: Undone: renamed 1.") {
 		t.Errorf("after the undo: %v, %s", files, mustJSON(reply))
 	}
 }
