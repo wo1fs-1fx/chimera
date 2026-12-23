@@ -53,6 +53,13 @@ func (b *BigModels) Add(ctx context.Context, what, build string, anyway bool) (b
 		page.At = build
 	}
 	look, err := b.lookAt(ctx, page)
+	if errors.Is(err, errBigTable) {
+		for _, o := range bigOffers() { // the list knows how the files of its own go together
+			if slices.ContainsFunc(o.Builds, func(b bigBuild) bool { return strings.EqualFold(b.Files[0].Repo, page.Repo) }) {
+				err = fmt.Errorf("That page's model is %s, which is in the list above.", o.Name)
+			}
+		}
+	}
 	if err != nil {
 		return bigAdded{}, err
 	}
