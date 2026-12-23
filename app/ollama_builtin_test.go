@@ -739,12 +739,18 @@ func TestTheGraphicsChipIsReadyBeforeOllamaLooks(t *testing.T) {
 	gone(t, "the server", server)
 	o.ollama.check()
 	starts := o.starts()
+	var before bytes.Buffer
+	fmt.Fprintln(&before, "the last one's log")
+	_ = os.WriteFile(o.b.logPath(), before.Bytes(), 0o644)
 	turn := o.b.begin(false)
 	time.Sleep(300 * time.Millisecond)
 	began := time.Now()
 	o.b.stop()
 	if <-turn.done; time.Since(began) > 7*time.Second || turn.err == nil || o.starts() != starts {
 		t.Fatalf("quitting took %s: %v, %d starts", time.Since(began), turn.err, o.starts()-starts)
+	}
+	if log, _ := os.ReadFile(o.b.logPath()); len(log) == 0 || before.String() != string(log) { // each start begins a new one
+		t.Fatalf("a server was started for nothing: its log was %q, now %q", before.String(), log)
 	}
 }
 

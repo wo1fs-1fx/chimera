@@ -494,6 +494,9 @@ func (b *builtinOllama) warmUp(ctx context.Context, rt ollamaRuntime) {
 // run starts the server and waits until it answers.
 func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	b.warmUp(ctx, rt)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// The port has to be free. One that's open and doesn't answer may be an Ollama that's busy
 	// starting, so it gets a moment; anything else there is said plainly.
 	addr := "127.0.0.1:" + ollamaPort()
