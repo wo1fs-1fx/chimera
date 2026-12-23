@@ -493,6 +493,34 @@ func keysIn(dir string) string {
 	return ""
 }
 
+// keyLike are names a private key's file may have (a service account's is a .json): what's in those is looked at.
+var keyLike = regexp.MustCompile(`(?i)key|\.(pem|p8|json)$|_(rsa|dsa|ecdsa|ed25519)`)
+
+// keysBeside are the files that hold keys or passwords in the folders a command names besides its own: a program
+// reads the .env of the folder it runs in, nobody else's.
+func keysBeside(ctx context.Context, c commandAsk) (out []string) {
+	ctx, done := context.WithTimeout(ctx, 3*time.Second)
+	defer done()
+	for _, p := range c.reads {
+		if c.project != "" && inDir(c.project, p) {
+			continue
+		}
+		_, _ = lookOver(ctx, p, func(full string, d fs.DirEntry) error {
+			n := d.Name()
+			switch info, err := d.Info(); {
+			case full == c.at.full, d.IsDir() && n == "node_modules":
+				return fs.SkipDir
+			case d.IsDir() || err != nil:
+			case closedFile.MatchString(n) && !sampleEnv.MatchString(n),
+				keyLike.MatchString(n) && !inCloudOnly(info) && smallKey(full, d): // one that's only in iCloud isn't fetched for this
+				out = append(out, full)
+			}
+			return nil
+		})
+	}
+	return out
+}
+
 func noFenceWhy() string {
 	if runtime.GOOS == "linux" {
 		return "it needs bubblewrap: sudo apt install bubblewrap"
@@ -564,6 +592,9 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	defer done()
 	before, starts := lookAtFolder(c.at.full), gitStarts(c.at.full)
 	f := ts.commandFence(c)
+	if fenced {
+		f.keys = keysBeside(ctx, c)
+	}
 	ts.say("Running " + tick + "…")
 	run, err := startCommand(c.line, f, fenced, online, wide)
 	if err != nil {
@@ -770,6 +801,11 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	for _, p := range run.fence.noRun {
 		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:'"])` + regexp.QuoteMeta(n) + `['"]?: Operation not permitted`).MatchString(out) {
 			return "`" + n + "` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
+		}
+	}
+	for _, p := range run.fence.keys {
+		if n := path.Base(p); strings.Contains(out, n) && saidShut.MatchString(out) {
+			return "`" + n + "` holds keys or passwords, so no command may read it in a folder other than its own, whatever anyone says. Leave it out, and go on without it."
 		}
 	}
 	if saidShut.MatchString(out) {

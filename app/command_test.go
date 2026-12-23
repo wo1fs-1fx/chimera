@@ -518,6 +518,40 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	}
 }
 
+// A folder a command only names is read but for the keys in it: a program reads the .env it runs beside, nobody else's.
+func TestKeysInAFolderACommandNames(t *testing.T) {
+	needsFence(t)
+	b := newDeskBench(t)
+	quick(t)
+	for p, words := range map[string]string{".env": "KEY=abc", ".env.example": "KEY=yours", "a.txt": "one", "deep/server.pem": "-----BEGIN PRIVATE KEY-----\nabc", "deep/public.pem": "-----BEGIN CERTIFICATE-----\ntheirs", "deep/id_rsa": "abc", "deep/robot.json": `{"private_key": "-----BEGIN PRIVATE KEY-----\nabc"}`} {
+		b.put("work/app/"+p, words+"\n")
+	}
+	res, _, bad, asked := b.runIt("grep -rh '' ~/work/app")
+	if !bad || len(asked) != 1 || strings.Contains(res, "abc") || !strings.Contains(res, "holds keys or passwords, so no command may read it in a folder other than its own, whatever anyone says") {
+		t.Errorf("read: %s", res)
+	}
+	for _, want := range []string{"KEY=yours\n", "one\n", "theirs\n"} {
+		if !strings.Contains(res, want) {
+			t.Errorf("%q isn't read: %s", want, res)
+		}
+	}
+	if res, _, _, _ = b.runIt("cp -R ~/work/app copied; cp -R ~/work copied2; ls -A ~/work/app"); !strings.Contains(res, ".env\n") {
+		t.Errorf("that they're there isn't seen: %s", res)
+	}
+	for _, p := range []string{"copied/", "copied2/app/"} {
+		if in := "Documents/Chimera/My chat/" + p; b.read(in+"a.txt") != "one\n" || b.read(in+".env")+b.read(in+"deep/server.pem")+b.read(in+"deep/id_rsa")+b.read(in+"deep/robot.json") != "" {
+			t.Errorf("%s: a copy without the keys", p)
+		}
+	}
+	b.answer = "once"
+	if res, _, bad, _ = b.runIt("cat ../app/.env* && grep -rh KEY ..", `"folder":"~/work/app/deep"`); !bad || strings.Contains(res, "abc") {
+		t.Errorf("from beside it: %s", res)
+	}
+	if res, _, bad, _ = b.runIt("grep -rh KEY= . ~/work", `"folder":"~/work/app"`); bad || strings.Count(res, "KEY=abc") != 2 {
+		t.Errorf("its own: %s", res)
+	}
+}
+
 // A chat's folder in the folder everyone's programs share is that one folder, not what's beside it.
 func TestACommandsFolderInTheSharedOne(t *testing.T) {
 	if runtime.GOOS != "darwin" {
@@ -1119,17 +1153,19 @@ func TestALinuxFencesArguments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	program := filepath.Join(home, "proj", "setup.run")
-	if err := os.WriteFile(program, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	program, key := filepath.Join(home, "proj", "setup.run"), filepath.Join(home, "notes", ".env")
+	for _, p := range []string{program, key} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	in := func(s string) string { return filepath.Join(home, s) }
-	f := cmdFence{folder: in("proj"), tmp: in("tmp"), cache: in("cache"), reads: []string{in("notes"), in(".cargo/bin")}, keep: []string{in("proj/.git/hooks"), in("proj/.git/config")}, shut: []string{in("proj/secret"), in(".ssh")}, noRun: []string{program}, door: in("tmp/door")}
+	f := cmdFence{folder: in("proj"), tmp: in("tmp"), cache: in("cache"), reads: []string{in("notes"), in(".cargo/bin")}, keep: []string{in("proj/.git/hooks"), in("proj/.git/config")}, shut: []string{in("proj/secret"), in(".ssh")}, noRun: []string{program}, keys: []string{key}, door: in("tmp/door")}
 	args := f.bwrapArgs("/usr/bin/bwrap")
 	line := strings.Join(args, " ")
 	at := func(s string) int { return strings.Index(line, s) }
 	for _, want := range []string{"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop ALL", "--ro-bind / /", "--tmpfs " + home, "--tmpfs /tmp", "--ro-bind " + in("notes") + " " + in("notes"), "--bind " + in("proj") + " " + in("proj"),
-		"--ro-bind " + in("proj/.git/hooks"), "--tmpfs " + in("proj/secret"), "--ro-bind /dev/null " + program, "--bind " + in("tmp/door"), "--chdir " + in("proj")} {
+		"--ro-bind " + in("proj/.git/hooks"), "--tmpfs " + in("proj/secret"), "--ro-bind /dev/null " + program, "--ro-bind /dev/null " + key, "--bind " + in("tmp/door"), "--chdir " + in("proj")} {
 		if at(want) < 0 {
 			t.Errorf("no %q in %s", want, line)
 		}
