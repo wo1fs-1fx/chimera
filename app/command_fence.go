@@ -126,9 +126,11 @@ func standIns() (out []string) {
 	return out
 }
 
-// macProfile is the fence in sandbox-exec's words. Later rules win, with one trap: when a profile's last rules on
-// a thing say what its first one said ("no network"), sandbox-exec leaves them out, and what came between holds.
-// That's why the network isn't closed with (deny network*) first (TestAFencedCommandReachesOnlyItsOwnServers).
+// macProfile is the fence in sandbox-exec's words. Later rules win, with two traps. When a profile's last rules on
+// a thing say what its first one said ("no network"), sandbox-exec leaves them out, and what came between holds:
+// that's why the network isn't closed with (deny network*) first (TestAFencedCommandReachesOnlyItsOwnServers). And a
+// rule on one kind (file-read-data) wins over every rule on all of them (file-read*), whichever comes later: so
+// files are closed and opened with file-read* alone, but for what may be seen of a closed one (file-read-metadata).
 func (f cmdFence) macProfile() string {
 	var b strings.Builder
 	rule := func(verb, kind string, paths []string, more string) {
@@ -186,7 +188,7 @@ func (f cmdFence) macProfile() string {
 	b.WriteString("\n(deny file-write*)")
 	rule("allow file-write*", "subpath", mine, ` (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/fd/") (literal "/dev/dtracehelper")`+shared)
 	if theirs := append(thereAlready("/private/tmp", ""), thereAlready(macTemp(), "tmp.")...); len(theirs) > 0 { // other programs' things in there
-		rule("deny file-read-data file-read-xattr file-write*", "subpath", theirs, "")
+		rule("deny file-read* file-write*", "subpath", theirs, "")
 		rule("allow file-read*", "subpath", reads, "")
 		rule("allow file-write*", "subpath", mine, "")
 	}

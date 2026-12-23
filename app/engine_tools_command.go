@@ -86,8 +86,11 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if l := ts.sameCommand(c); l != nil { // it's running already, or it ended since
 		return ts.tellAgain(l)
 	}
-	if n := ts.app.commands.going(ts.permits.chat); n >= commandsAChat || ts.app.commands.going("") >= commandsAll {
-		return fmt.Sprintf("Nothing was run: %s left running already. Stop one first: run_command with stop and its number.", countOf(n, "command is", "commands are")), "Didn't run " + tick + ": too many are left running", true
+	switch mine, all := ts.app.commands.going(ts.permits.chat), ts.app.commands.going(""); {
+	case mine >= commandsAChat:
+		return fmt.Sprintf("Nothing was run: this chat has left %d servers running, the most it can. Stop one first: run_command with stop and its number.", mine), "Didn't run " + tick + ": too many servers are left running", true
+	case all >= commandsAll:
+		return fmt.Sprintf("Nothing was run: %d servers are left running in the person's chats, the most there can be. Tell them: each has a Stop under its chat.", all), "Didn't run " + tick + ": too many servers are left running in your chats", true
 	}
 	how, online, wide, err := ts.askCommand(ctx, c)
 	if err != nil {
@@ -644,6 +647,9 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 	if l.run.over() && !groupThere(l.run.cmd) {
 		ts.app.commands.forget(l)
 		ts.app.notify()
+		if ts.app.commands.wasUnused(l) {
+			return fmt.Sprintf("It isn't running any more: number %d was stopped after some hours in which nobody used it. The same command again starts it afresh.", l.n), tick + " had been stopped: nobody used it", false
+		}
 		return fmt.Sprintf("It isn't running any more: number %d ended by itself, with exit status %d. The same command again starts it afresh. %s", l.n, l.run.exit, printed), tick + " had ended by itself", l.run.exit != 0
 	}
 	return fmt.Sprintf("It's running already: number %d, at %s. %s", l.n, l.url(), printed), "Looked at " + tick + ", which is running at " + l.url(), false
