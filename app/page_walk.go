@@ -301,7 +301,7 @@ type siteWalk struct {
 // sitePages are the pages of a folder, its index first: not Chimera's own copies (runs/) nor hidden ones.
 func sitePages(folder string) []string {
 	var out []string
-	_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+	_ = walkDir(folder, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

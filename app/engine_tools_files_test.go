@@ -262,7 +262,7 @@ func TestSortingOpensNothingBeforeTheYes(t *testing.T) {
 		`[{"do": "move", "path": "~/Downloads/old", "to": "~/Documents/old"}]`:                                                         "Moved `~/Downloads/old` to `~/Documents/old`",
 		`[{"do": "trash", "path": "~/Downloads/lease.txt"}]`:                                                                           "in the Trash",
 		`[{"do": "zip", "path": "~/Downloads/old", "to": "old.zip"}]`:                                                                  "`old.zip` holds 1 file",
-		`[{"do": "unzip", "path": "~/Downloads/in.zip", "to": "in"}]`:                                                                  "`in` holds 1 file",
+		`[{"do": "unzip", "path": "~/Downloads/pack", "to": "in"}]`:                                                                    "`in` holds 1 file",
 		`[{"do": "copy", "path": "~/Downloads/project", "to": "project"}]`:                                                             "!`~/Downloads/project` holds `.env`, where keys or passwords are kept, so it doesn't come into the chat's folder.",
 		`[{"do": "copy", "path": "~/Downloads/key.txt", "to": "k.txt"}]`:                                                               "!`~/Downloads/key.txt` holds a private key, so it doesn't come into the chat's folder.",
 		`[{"do": "zip", "path": "~/Downloads/key.txt", "to": "k.zip"}, {"do": "zip", "path": "~/Downloads/lease.txt", "to": "k.zip"}]`: "`k.zip` holds 1 file",
@@ -271,13 +271,14 @@ func TestSortingOpensNothingBeforeTheYes(t *testing.T) {
 		b.put("Downloads/project/.env", "TOKEN=1")
 		b.put("Downloads/project/main.go", "package main")
 		b.put("Downloads/key.txt", aKey)
-		b.put("Downloads/in.zip", zipWith(t, inArchive{"in/a.txt", "a", 0o644}))
+		b.put("Downloads/pack", zipWith(t, inArchive{"in/a.txt", "a", 0o644})) // a zip that doesn't say so in its name
+		b.put("Downloads/in.zip", b.read("Downloads/pack"))
 		mode := func(dir, file os.FileMode) { // folders that can be gone through and not read, and files that can't be
 			t.Helper()
 			for _, d := range []string{"", "old", "project"} {
 				os.Chmod(filepath.Join(b.home, "Downloads", d), dir)
 			}
-			for _, f := range []string{"lease.txt", "old/deed.txt", "in.zip", "key.txt", "project/.env", "project/main.go"} {
+			for _, f := range []string{"lease.txt", "old/deed.txt", "in.zip", "pack", "key.txt", "project/.env", "project/main.go"} {
 				if err := os.Chmod(filepath.Join(b.home, "Downloads", filepath.FromSlash(f)), file); err != nil {
 					t.Fatal(err)
 				}
@@ -293,6 +294,25 @@ func TestSortingOpensNothingBeforeTheYes(t *testing.T) {
 		if strings.Contains(res, "abc") || b.read(chatHome+"/project/.env")+b.read(chatHome+"/k.txt") != "" {
 			t.Errorf("%s brought a key along: %s", changes, res)
 		}
+	}
+
+	// What's in a folder there isn't looked at either: not whether it's empty, nor for a name like the one asked for.
+	b := newDeskBench(t)
+	b.put("Downloads/in.zip", zipWith(t, inArchive{"top/a.txt", "a", 0o644}))
+	if err := os.Mkdir(filepath.Join(b.home, "Downloads", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res, _, bad, _ := b.organize(`[{"do": "unzip", "path": "~/Downloads/in.zip", "to": "~/Downloads/empty"}]`); bad || b.read("Downloads/empty/in/a.txt") != "a" {
+		t.Errorf("into a folder it hasn't looked in: %s", res)
+	}
+	b = newDeskBench(t)
+	b.put("Downloads/rent 2025\u20132026.txt", "900")
+	const rent = `[{"do": "copy", "path": "~/Downloads/rent 2025-2026.txt", "to": "rent.txt"}]`
+	if res, _, bad, asked := b.organize(rent); !bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash look in Downloads?" || !strings.Contains(res, "`~/Downloads/rent 2025\u20132026.txt`.") {
+		t.Errorf("a name like it, the first time: %s (asked %+v)", res, asked)
+	}
+	if res, _, bad, asked := b.organize(rent); bad || len(asked) != 1 || !strings.HasPrefix(asked[0].Title, "Copy \u201crent 2025\u20132026.txt\u201d to ") || b.read(chatHome+"/rent.txt") != "900" {
+		t.Errorf("and once it was let in: %s (asked %+v)", res, asked)
 	}
 }
 

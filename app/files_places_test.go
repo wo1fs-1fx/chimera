@@ -29,6 +29,15 @@ func TestSortingInTheChatsFolderAsItWasTyped(t *testing.T) {
 		return // links want a right of their own there
 	}
 	b := newDeskBench(t)
+	link := filepath.Join(b.home, "to my chat")
+	if err := os.Symlink(b.folder, link); err != nil {
+		t.Fatal(err)
+	}
+	b.ts.folder = link
+	if res, _, bad, asked := b.organize(`[{"do": "copy", "path": "notes.md", "to": "in/"}, {"do": "zip", "path": "in"}]`); bad || len(asked) > 0 {
+		t.Errorf("a folder given by a link: %s, asked %d times", res, len(asked))
+	}
+	b = newDeskBench(t)
 	b.put(chat+"builds/3/out.txt", "o")
 	if err := os.Symlink(filepath.Join("builds", "3"), filepath.Join(b.folder, "latest")); err != nil {
 		t.Fatal(err)
