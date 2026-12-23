@@ -5,7 +5,7 @@ const assert = require("assert");
 const vm = require("vm");
 const script = require("fs").readFileSync(0, "utf8");
 
-function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed = true } = {}) {
+function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed = true, back = {}, more = {} } = {}) {
   const heard = [], said = [], asked = [];
   class HTMLInputElement {
     constructor(attrs = {}) { this.type = "file"; this.attrs = attrs; this.files = []; }
@@ -24,7 +24,8 @@ function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed 
   };
   w.window = w;
   w.top = top ? w : {};
-  vm.runInNewContext(script.replace("__BOXED__", boxed), w);
+  Object.assign(w, more);
+  vm.runInNewContext(script.replace("__BOXED__", boxed).replace("__BACK__", JSON.stringify(back)), w);
   return { w, said, asked, fire: (type, target, more) => heard.filter((h) => h.type === type).forEach((h) => h.f({ target, ...more })), heard };
 }
 
@@ -86,6 +87,19 @@ p.w.chimeraDragged("secret:", false);
 assert.strictEqual(drop(), "left to the page", "something else is dragged");
 p = page({ boxed: false });
 assert.deepStrictEqual([new p.w.DataTransferItem().webkitGetAsEntry(), p.w.chimeraDragged, p.heard.filter((h) => h.type === "drop")], [{ isFile: true }, undefined, []]);
+
+// The page of a newer Chimera, in the place of an older one's: the chat that was open, where it was.
+(async () => {
+  for (const [back, want] of [[{ chat: "aabb", top: 120 }, ["open aabb", "to 120"]], [{ chat: "aabb", top: -1 }, ["open aabb"]], [{}, []]]) {
+    const did = [], box = { set scrollTop(v) { did.push(`to ${v}`); } };
+    p = page({ back, more: { openSession: async (id) => { did.push(`open ${id}`); }, document: { querySelector: (q) => (q === "#messages" ? box : null) }, setTimeout: (f) => f() } });
+    p.fire("DOMContentLoaded");
+    await new Promise((ok) => setImmediate(ok));
+    assert.deepStrictEqual(did, want);
+  }
+  p = page({ back: { chat: "gone", top: 0 }, more: { openSession: async () => { throw new Error("no such chat"); } } });
+  p.fire("DOMContentLoaded"); // nothing comes of it
+})();
 
 // Pages that aren't Chimera's: a chat's (an origin of its own), a page in the page, another address of Chimera's.
 for (const other of [{ origin: "null" }, { top: false }, { path: "/preview/abc/" }, { origin: "http://127.0.0.1:7471" }]) {
