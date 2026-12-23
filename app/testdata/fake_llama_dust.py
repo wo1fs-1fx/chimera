@@ -7,7 +7,8 @@ beside it.
 It's put in a folder as `llama-server` with a `#!` line, beside a standin.json:
 
   {"log": "<a file that gets a line of JSON for each thing that happens>", "load": <seconds until it's ready>,
-   "pace": <seconds between two parts of an answer>, "answers": [{"when": "<words in the prompt>", "then": [<answer>, …]}]}
+   "pace": <seconds between two parts of an answer>, "keep": "<a folder that gets the pictures it's shown>",
+   "answers": [{"when": "<words in the prompt>", "then": [<answer>, …]}]}
 
 An answer is {"file": "<a program>"} or {"text": "…"}, and with it maybe "stop": "limit" (cut off), "error": "<words>" (an
 error halfway), "dies": true (killed halfway) or "waits": <seconds before the first word>. The first request of a start gets
@@ -172,6 +173,9 @@ def check_picture(data):
     w, h, depth, colour = struct.unpack(">IIBB", raw[16:26])
     if w % 32 or h % 32 or w * h > 512 * 512 or (depth, colour) != (8, 2):
         raise Refused("a picture of %d x %d (depth %d, type %d) isn't one the card feeds it" % (w, h, depth, colour))
+    if CONF.get("keep"):
+        with open(os.path.join(CONF["keep"], "shown.png"), "wb") as f:
+            f.write(raw)
     return [w, h]
 
 
