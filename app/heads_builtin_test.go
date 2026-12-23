@@ -403,9 +403,11 @@ func TestLocalPortsSandboxProfile(t *testing.T) {
 		return -1
 	}
 	deny := at("(deny network*)")
-	own := at(`(allow network* (local ip "localhost:50123") (remote ip "localhost:50123"))`)
-	ollama := at(`(allow network* (remote ip "localhost:11434"))`)
-	never := at(`(deny network* (remote ip "localhost:7470") (local ip "localhost:7470") (remote ip "localhost:7480") (local ip "localhost:7480"))`)
+	own := at(`(allow network-bind network-inbound (local ip "localhost:50123"))`)
+	at(`(allow network-outbound (remote ip "localhost:50123"))`)
+	ollama := at(`(allow network-outbound (remote ip "localhost:11434"))`)
+	never := at(`(deny network-outbound (remote ip "localhost:7470") (remote ip "localhost:7480"))`)
+	at(`(deny network-bind network-inbound (local ip "localhost:7470") (local ip "localhost:7480"))`)
 	unix := at("(deny network* (remote unix-socket))")
 	if !(deny < own && own < ollama && ollama < never && never < unix) {
 		t.Fatalf("later rules win: deny all, allow the ports, then deny Chimera's and Unix sockets:\n%s", p)
@@ -415,7 +417,7 @@ func TestLocalPortsSandboxProfile(t *testing.T) {
 	}
 	// "localhost" Heads keep every local server and Unix socket, but never Chimera's own ports.
 	wide := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, pluginNet{Local: true, Deny: []int{7470}})
-	if !strings.Contains(wide, `(allow network* (remote ip "localhost:*"))`) || strings.Index(wide, `(allow network* (remote ip "localhost:*"))`) > strings.Index(wide, `(deny network* (remote ip "localhost:7470")`) {
+	if !strings.Contains(wide, `(allow network-outbound (remote ip "localhost:*"))`) || strings.Index(wide, `(allow network-outbound (remote ip "localhost:*"))`) > strings.Index(wide, `(deny network-outbound (remote ip "localhost:7470")`) {
 		t.Fatalf("a localhost Head: every local port, then Chimera's denied:\n%s", wide)
 	}
 	if s := sandboxHowNet(nw); runtime.GOOS == "darwin" && !strings.Contains(s, "50123 and 11434 only") {
@@ -511,6 +513,22 @@ func TestSandboxNetProbe(t *testing.T) {
 		}
 	}
 	own, other, chimera, sock := args[1], args[2], args[3], args[4]
+	// Out to another computer: a call that isn't refused runs into its time limit (nothing answers at
+	// an address kept for examples). Once as any program calls, once from the port that's its own.
+	for k, from := range map[string]net.Addr{"dial away": nil, "dial away from own": &net.TCPAddr{Port: atoiOr(own)}} {
+		d := net.Dialer{Timeout: 700 * time.Millisecond, LocalAddr: from}
+		c, err := d.Dial("tcp4", "192.0.2.1:80")
+		say(k, err)
+		if err == nil {
+			c.Close()
+		}
+	}
+	u, err := net.Dial("udp4", "192.0.2.1:53")
+	if err == nil {
+		_, err = u.Write([]byte("x"))
+		u.Close()
+	}
+	say("send away", err)
 	ln, err := net.Listen("tcp", "127.0.0.1:"+own)
 	say("listen own", err)
 	if err == nil {
@@ -550,8 +568,11 @@ func TestSandboxNetProbe(t *testing.T) {
 	fmt.Println("PROBE " + string(b))
 }
 
-// TestLocalPortsSandboxLive runs a program in a "local-ports" Head's real macOS sandbox: it
-// may serve and reach its own port, and nothing else on this computer.
+func atoiOr(s string) int { n, _ := strconv.Atoi(s); return n }
+
+// TestLocalPortsSandboxLive runs a program in the real macOS sandbox of the two kinds of Heads that
+// talk to servers. A "local-ports" one may serve and reach its own port, and nothing else on this
+// computer; a "localhost" one every server here but Chimera's; neither anything beyond it.
 func TestLocalPortsSandboxLive(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the macOS sandbox")
@@ -583,33 +604,47 @@ func TestLocalPortsSandboxLive(t *testing.T) {
 	os.Remove(sock)
 	serve("unix", sock)
 	defer os.Remove(sock)
-	own, err := takeHeadPort(nil)
-	if err != nil {
-		t.Fatal(err)
+	var owns [2]int // a port for each of the two
+	for i := range owns {
+		p, err := takeHeadPort(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer releaseHeadPort(p)
+		owns[i] = p
 	}
-	defer releaseHeadPort(own)
 	run := filepath.Join(t.TempDir(), "run")
 	os.MkdirAll(run, 0o755)
-	nw := pluginNet{Local: true, Only: []int{own}, Deny: []int{chimera}}
-	argv, _, ok := macPluginSandbox(os.Args[0], []string{"-test.run=^TestSandboxNetProbe$", "--", "sandbox-net-probe",
-		strconv.Itoa(own), strconv.Itoa(other), strconv.Itoa(chimera), sock}, nil, []string{run}, nil, nw)
-	if !ok {
-		t.Skip("no sandbox here")
-	}
-	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
-	i := strings.Index(string(out), "PROBE ")
-	if i < 0 {
-		t.Fatalf("the probe didn't run (%v):\n%s", err, out)
-	}
-	var res map[string]string
-	if err := json.Unmarshal([]byte(strings.SplitN(string(out[i+6:]), "\n", 2)[0]), &res); err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	want := map[string]string{"listen own": "ok", "dial own": "ok", "dial other": "refused", "dial chimera": "refused",
-		"listen another": "refused", "dial unix": "refused"}
-	for k, v := range want {
-		if res[k] != v {
-			t.Errorf("%s: %q, want %q (all: %v)", k, res[k], v, res)
+	for n, c := range []struct {
+		name string
+		nw   pluginNet
+		want map[string]string
+	}{
+		{"local-ports", pluginNet{Local: true, Only: owns[:1], Deny: []int{chimera}}, map[string]string{"listen own": "ok", "dial own": "ok",
+			"dial other": "refused", "dial chimera": "refused", "listen another": "refused", "dial unix": "refused",
+			"dial away": "refused", "dial away from own": "refused", "send away": "refused"}},
+		{"localhost", pluginNet{Local: true, Deny: []int{chimera}}, map[string]string{"listen own": "ok", "dial own": "ok",
+			"dial other": "ok", "dial chimera": "refused", "listen another": "ok", "dial unix": "ok",
+			"dial away": "refused", "dial away from own": "refused", "send away": "refused"}},
+	} {
+		argv, _, ok := macPluginSandbox(os.Args[0], []string{"-test.run=^TestSandboxNetProbe$", "--", "sandbox-net-probe",
+			strconv.Itoa(owns[n]), strconv.Itoa(other), strconv.Itoa(chimera), sock}, nil, []string{run}, nil, c.nw)
+		if !ok {
+			t.Skip("no sandbox here")
+		}
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		i := strings.Index(string(out), "PROBE ")
+		if i < 0 {
+			t.Fatalf("%s: the probe didn't run (%v):\n%s", c.name, err, out)
+		}
+		var res map[string]string
+		if err := json.Unmarshal([]byte(strings.SplitN(string(out[i+6:]), "\n", 2)[0]), &res); err != nil {
+			t.Fatalf("%s: %v:\n%s", c.name, err, out)
+		}
+		for k, v := range c.want {
+			if res[k] != v {
+				t.Errorf("%s Head, %s: %q, want %q (all: %v)", c.name, k, res[k], v, res)
+			}
 		}
 	}
 }

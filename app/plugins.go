@@ -988,24 +988,32 @@ func (nw pluginNet) netRules() string {
 	}
 	var b strings.Builder
 	b.WriteString("\n(deny network*)")
+	// What it may call is told apart from what it may listen on: a rule for the near end of a
+	// connection ("local ip") also holds for one going out, wherever that one goes, so given for
+	// everything it let a Head on the internet.
 	if len(nw.Only) == 0 { // servers on this computer only; the internet stays off
-		b.WriteString("\n(allow network* (remote ip \"localhost:*\"))\n(allow network* (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))")
+		b.WriteString("\n(allow network-outbound (remote ip \"localhost:*\"))\n(allow network-bind network-inbound (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))")
 	} else {
 		// The run's own port: its servers listen there and it talks to them. The others:
 		// servers it talks to, never listens on.
-		fmt.Fprintf(&b, "\n(allow network* (local ip \"localhost:%d\") (remote ip \"localhost:%d\"))", nw.Only[0], nw.Only[0])
+		fmt.Fprintf(&b, "\n(allow network-bind network-inbound (local ip \"localhost:%d\"))\n(allow network-outbound (remote ip \"localhost:%d\"))", nw.Only[0], nw.Only[0])
 		seen := map[int]bool{nw.Only[0]: true}
 		for _, p := range nw.Only[1:] {
 			if !seen[p] {
 				seen[p] = true
-				fmt.Fprintf(&b, "\n(allow network* (remote ip \"localhost:%d\"))", p)
+				fmt.Fprintf(&b, "\n(allow network-outbound (remote ip \"localhost:%d\"))", p)
 			}
 		}
 	}
 	if len(nw.Deny) > 0 {
-		b.WriteString("\n(deny network*")
+		// (By the same operations as above: a rule for network* gives way to one for a kind of it.)
+		b.WriteString("\n(deny network-outbound")
 		for _, p := range nw.Deny {
-			fmt.Fprintf(&b, " (remote ip \"localhost:%d\") (local ip \"localhost:%d\")", p, p)
+			fmt.Fprintf(&b, " (remote ip \"localhost:%d\")", p)
+		}
+		b.WriteString(")\n(deny network-bind network-inbound")
+		for _, p := range nw.Deny {
+			fmt.Fprintf(&b, " (local ip \"localhost:%d\")", p)
 		}
 		b.WriteString(")")
 	}

@@ -531,7 +531,7 @@ func TestBwrapHidesTheDataFolderAfterTheReads(t *testing.T) {
 // and keeps the network namespace under bubblewrap; everything else stays shut.
 func TestLocalhostNetworkSandbox(t *testing.T) {
 	p := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, pluginNet{Local: true})
-	if !strings.Contains(p, "(deny network*)") || !strings.Contains(p, `(allow network* (remote ip "localhost:*"))`) {
+	if !strings.Contains(p, "(deny network*)") || !strings.Contains(p, `(allow network-outbound (remote ip "localhost:*"))`) || strings.Contains(p, `(allow network* (local ip`) {
 		t.Fatalf("macOS profile should deny the network then allow localhost only:\n%s", p)
 	}
 	off := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, pluginNet{})
