@@ -26,7 +26,7 @@ type hereOllama struct {
 	fails string         // "work" or "combine": that ends in an error, a word in
 	third bool           // its plan has a third step
 	piece string         // what a worker of it answers, if not "A piece."
-	mute  int            // from this piece on its workers say nothing
+	mute  int            // the worker that has this one of its pieces says nothing
 	rooms map[string]int // the window it was asked for as "plan", "work" or "combine"
 }
 
@@ -70,7 +70,7 @@ func newHereOllama(t *testing.T, models string) *hereOllama {
 			if what == "work" && o.piece != "" {
 				reply = o.piece
 			}
-			if n := len(slices.DeleteFunc(slices.Clone(o.asked), func(s string) bool { return !strings.HasPrefix(s, "work") })); what == "work" && o.mute > 0 && n >= o.mute {
+			if n := len(slices.DeleteFunc(slices.Clone(o.asked), func(s string) bool { return !strings.HasPrefix(s, "work") })); what == "work" && o.mute == n {
 				reply, slow = "", nil
 			}
 			if o.rooms == nil {
@@ -1081,6 +1081,44 @@ func TestThePieceThatIsDoneFirstCounts(t *testing.T) {
 				t.Errorf("this computer's Ollama was asked %q", got)
 			}
 		})
+	}
+}
+
+// The other computer gives the piece back while this one is at it too, and nobody else can take it: it isn't begun here
+// once more when this one is done, and the computer is free after that. When nothing has come of it here by then, it is.
+func TestAPieceGivenBackMeanwhileIsDoneOnce(t *testing.T) {
+	for _, comes := range []bool{true, false} {
+		h, studio, own, others := hereNet(t)
+		want := []string{"plan hydra:1.0", "work big:40b low", "work big:40b low", "combine big:40b low"}
+		if !comes {
+			own.mute = 2
+			want = slices.Insert(want, 1, "work big:40b low")
+		}
+		run, mine, theirs := secondGoes(t, own, others, studio)
+		if !comes {
+			hereUntil(t, "it came to nothing here", func() bool { return !studio.node.busyWithOwn() })
+			time.Sleep(100 * time.Millisecond)
+		}
+		h.mu.Lock()
+		for _, st := range h.steps {
+			if st.TaskID == run.id && !isTerminal(st.Status) {
+				h.requeueLocked(st, "the model runner stopped", true)
+			}
+		}
+		h.mu.Unlock()
+		time.Sleep(200 * time.Millisecond) // and Studio has heard so
+		mine <- struct{}{}
+		rec := hereEnds(t, run)
+		for _, s := range rec.Steps {
+			if s.Device != "Studio" || s.Status != "done" || s.Output != "A piece." || s.Too {
+				t.Errorf("comes %v: step %+v", comes, s)
+			}
+		}
+		if got := own.was(); !slices.Equal(got, want) {
+			t.Errorf("comes %v: this computer's Ollama was asked %q", comes, got)
+		}
+		hereUntil(t, "this computer is free", func() bool { return !studio.node.busyWithOwn() })
+		close(theirs)
 	}
 }
 

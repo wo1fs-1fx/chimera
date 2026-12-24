@@ -91,6 +91,7 @@ type herePiece struct {
 	own   ModelInfo // for this model here
 	too   chan ModelInfo
 	again bool // this computer does it too, or has tried to
+	atIt  bool // it's at it now, and nobody has heard yet what came of that
 }
 
 // atStake is how much sooner p may be done if this computer's model m does it too, going by how long its last piece
@@ -183,9 +184,11 @@ func (t *TaskManager) doElsewhere(ctx context.Context, req submitReq, emit func(
 		case second = <-tried:
 			atIt, going = false, !second.done() && !failed
 			tell(genEvent{Type: "too"})
-			t.hereMu.Lock()
-			p.again = second.ev.Type != "cancelled" // somebody needed this computer: later, perhaps
-			t.hereMu.Unlock()
+			if going {
+				t.hereMu.Lock()
+				p.atIt, p.again = false, second.ev.Type != "cancelled" // somebody needed this computer: later, perhaps
+				t.hereMu.Unlock()
+			}
 		}
 		if !going {
 			t.hereMu.Lock()
@@ -248,7 +251,7 @@ func (t *TaskManager) takeBack() bool {
 	t.hereMu.Lock()
 	defer t.hereMu.Unlock()
 	for _, p := range t.waiting {
-		if p.begun {
+		if p.begun || p.atIt {
 			continue
 		}
 		if m, ok := t.takeHere(p.req, time.Since(p.asked) > handsIn); ok {
@@ -273,7 +276,7 @@ func (t *TaskManager) takeBack() bool {
 	}
 	if late != nil {
 		if m, ok := t.takeHere(late.req, true); ok {
-			late.again = true
+			late.again, late.atIt = true, true
 			late.too <- m
 			return true
 		}
