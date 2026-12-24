@@ -57,7 +57,9 @@ type Node struct {
 	usedModels   map[string]bool
 	loopActive   bool
 	pollCancel   context.CancelFunc
-	handled      int // how often lending was switched by hand (byHand)
+	own          bool      // a piece of this computer's own long task is on a model here the network doesn't get (hydra_here.go)
+	ownFail      time.Time // when one last failed here
+	handled      int       // how often lending was switched by hand (byHand)
 
 	wake    chan struct{}
 	beatNow chan struct{}
@@ -776,6 +778,9 @@ func (n *Node) lendLoop() {
 		n.mu.Lock()
 		lending, draining := n.lending, n.draining
 		free := cfg.MaxSlots - len(n.running)
+		if n.own {
+			free = 0
+		}
 		running := len(n.running)
 		n.loopActive = lending // under the same lock: whoever switches lending on from here on starts another loop
 		n.mu.Unlock()
@@ -825,13 +830,17 @@ func (n *Node) lendLoop() {
 		cancel()
 		n.mu.Lock()
 		n.pollCancel = nil
-		stillLending := n.lending && !n.draining
+		stillLending, own := n.lending && !n.draining, n.own
 		n.mu.Unlock()
 
-		if a != nil && !stillLending {
-			// Arrived just as we were disconnecting; hand it back.
+		if a != nil && (!stillLending || own) {
+			// Arrived just as we were disconnecting, or began a piece of our own; hand it back.
+			why := " is disconnecting"
+			if stillLending {
+				why = " is at work on its own long task"
+			}
 			fctx, fc := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = c.Fail(fctx, a.StepID, failReq{Error: n.app.config().DeviceName + " is disconnecting", Retryable: true})
+			_ = c.Fail(fctx, a.StepID, failReq{Error: n.app.config().DeviceName + why, Retryable: true})
 			fc()
 			continue
 		}

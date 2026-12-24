@@ -737,7 +737,7 @@ func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, ro
 		synthReq.Options = map[string]any{"num_predict": room}
 	}
 	var edits strings.Builder // edits are no use to read: the reply keeps showing the result till they're in
-	synthEv := a.runPrompt(ctx, synthReq,
+	synthEv := t.prompt(ctx, synthReq,
 		func(ev genEvent) {
 			run.mu.Lock()
 			switch {
@@ -760,7 +760,7 @@ func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, ro
 			if ev.Type == "assigned" {
 				run.push(true)
 			}
-		}, nil)
+		})
 	if synthEv.Type == "error" || synthEv.Type == "cancelled" {
 		return passResult{}, synthEv
 	}
@@ -870,7 +870,7 @@ func (t *TaskManager) askPlanner(ctx context.Context, run *taskRun, req submitRe
 	run.mu.Lock() // a second ask starts unassigned, not still showing the first one's model
 	run.rec.PlannerDevice, run.rec.PlannerOwner, run.rec.PlannerModel = "", "", ""
 	run.mu.Unlock()
-	ev := t.app.runPrompt(ctx, req, func(ev genEvent) {
+	ev := t.prompt(ctx, req, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			model = ev.Model
@@ -886,7 +886,7 @@ func (t *TaskManager) askPlanner(ctx context.Context, run *taskRun, req submitRe
 		case "requeued":
 			planText.Reset()
 		}
-	}, nil)
+	})
 	ev.Model = model
 	run.mu.Lock()
 	run.rec.Tokens += ev.Tokens
@@ -951,7 +951,7 @@ func (t *TaskManager) askReviewer(ctx context.Context, run *taskRun, req submitR
 	run.mu.Lock() // a second ask starts unassigned, not still showing the first one's model
 	run.rec.ReviewerDevice, run.rec.ReviewerOwner, run.rec.ReviewerModel = "", "", ""
 	run.mu.Unlock()
-	ev := t.app.runPrompt(ctx, req, func(ev genEvent) {
+	ev := t.prompt(ctx, req, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			model = ev.Model
@@ -965,7 +965,7 @@ func (t *TaskManager) askReviewer(ctx context.Context, run *taskRun, req submitR
 			out.Reset()
 			out.WriteString(ev.Content)
 		}
-	}, nil)
+	})
 	ev.Model = model
 	run.mu.Lock()
 	run.rec.Tokens += ev.Tokens
@@ -1178,6 +1178,9 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 	}
 	var out strings.Builder
 	var lastErr, think string
+	if task != "" {
+		think = "low" // it has the text to work through; an engine alone would think nothing, and some models their window full
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		out.Reset()
 		stepReq := submitReq{Private: private, Messages: msgs, Prefer: prefer, NeedCtx: need, Think: think, TaskWork: true,
@@ -1185,7 +1188,7 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 		if room > synthRoom {
 			stepReq.Options = map[string]any{"num_predict": room} // the last round's result stopped at its limit
 		}
-		ev := a.runPrompt(ctx, stepReq,
+		ev := t.prompt(ctx, stepReq,
 			func(ev genEvent) {
 				switch ev.Type {
 				case "assigned":
@@ -1200,7 +1203,7 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 					out.WriteString(ev.Content)
 					update(func(s *hydraStep) { s.Output = out.String() })
 				}
-			}, nil)
+			})
 		switch ev.Type {
 		case "done":
 			if strings.TrimSpace(out.String()) == "" {

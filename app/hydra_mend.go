@@ -346,7 +346,7 @@ func (t *TaskManager) askMend(ctx context.Context, run *taskRun, req taskReq, ro
 	mreq := submitReq{Private: req.Private, Messages: msgs, Prefer: "largest", TaskWork: true,
 		NeedCtx: historyTokens(msgs) + synthRoom, Purpose: "Hydra: repairing the script (round " + itoaSmall(round) + ")"}
 	var reply strings.Builder
-	ev := t.app.runPrompt(ctx, mreq, func(ev genEvent) {
+	ev := t.prompt(ctx, mreq, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			run.mu.Lock()
@@ -359,7 +359,7 @@ func (t *TaskManager) askMend(ctx context.Context, run *taskRun, req taskReq, ro
 			reply.Reset()
 			reply.WriteString(ev.Content)
 		}
-	}, nil)
+	})
 	run.mu.Lock()
 	run.rec.Tokens += ev.Tokens
 	run.rec.Credits += ev.Credits

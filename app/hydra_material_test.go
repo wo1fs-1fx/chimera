@@ -203,7 +203,7 @@ func TestAWorkerThatGivesBackNothingIsAskedAgain(t *testing.T) {
 		}
 		asked[k] = append(asked[k], fmt.Sprint(req["think"]))
 	}
-	if fmt.Sprint(asked) != "map[ALPHA:[<nil> false] BRAVO:[<nil> false]]" {
+	if fmt.Sprint(asked) != "map[ALPHA:[low false] BRAVO:[low false]]" {
 		t.Errorf("the workers were asked to think: %v", asked)
 	}
 	if rec.Tokens < 7*6 { // the plan, four workers and the combine
