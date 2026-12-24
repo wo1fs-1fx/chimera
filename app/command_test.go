@@ -44,6 +44,17 @@ func aPort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// aPortFor is one that isn't a's either: macOS hands them out one after another, and the four after an app's
+// port are kept for it too (ownPorts).
+func aPortFor(t *testing.T, a *App) int {
+	t.Helper()
+	p := aPort(t)
+	for slices.Contains(a.portsOfItsOwn(), p) {
+		p = aPort(t)
+	}
+	return p
+}
+
 // perlServer is a one-line server every Mac and most Linux computers can run.
 func perlServer(host string, port int, says string) string {
 	return fmt.Sprintf(`perl -MIO::Socket::INET -e '$|=1; my $s=IO::Socket::INET->new(LocalAddr=>"%s",LocalPort=>%d,Listen=>5,ReuseAddr=>1) or die "no socket: $!"; print "%s\n"; while(my $c=$s->accept){my $l=<$c>; print "asked $l"; print $c "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Hi</title><h1>hello</h1>"; close $c}'`, host, port, says)
@@ -615,7 +626,7 @@ func TestAFencedCommandReachesOnlyItsOwnServers(t *testing.T) {
 		t.Errorf("Chimera's own, named in the command: %s", res)
 	}
 	// Its own server, and nothing past this computer, by address or by name.
-	p := aPort(t)
+	p := aPortFor(t, b.a)
 	if res, _, bad, _ := b.runIt(fmt.Sprintf(`(%s &) ; sleep 0.5; curl -s http://127.0.0.1:%d/; kill %%1 2>/dev/null; exit 0`, perlServer("127.0.0.1", p, "up"), p)); bad || !strings.Contains(res, "<h1>hello</h1>") {
 		t.Errorf("its own server: %s", res)
 	}
@@ -626,7 +637,7 @@ func TestAFencedCommandReachesOnlyItsOwnServers(t *testing.T) {
 		}
 	}
 	// Nor this computer's own servers by its address on the network.
-	p = aPort(t)
+	p = aPortFor(t, b.a)
 	wide := exec.Command("/bin/sh", "-c", "exec "+perlServer("0.0.0.0", p, "up"))
 	if err := wide.Start(); err != nil {
 		t.Fatal(err)

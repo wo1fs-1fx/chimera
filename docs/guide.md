@@ -354,7 +354,7 @@ Results come back into your chat with a **Save** link. Meshes download as GLB; o
 
 1. Open **Settings → Heads → Open heads folder** (`~/Library/Application Support/Chimera/plugins/` on a Mac, `%AppData%\Chimera\plugins\` on Windows, `~/.config/Chimera/plugins/` on Linux).
 2. Copy the Head's folder in. (Internally a Head is a *plugin*: its folder holds a `plugin.json`.)
-3. Within a minute it appears under **Settings → Heads**. If it says *Can't run here*, the note says what's missing, usually a server to start or a program to install.
+3. Within a minute it appears under **Settings → Heads**. If it says *Can't run here*, the note says what's missing, usually a server to start or a program to install. *It didn't answer within 90 seconds* on a Mac usually means that macOS is asking there whether Chimera may read a folder the Head needs: click **Allow** on that Mac, and the Head is there a few minutes later.
 4. Leave **Let the pool use my Heads** on and press **Connect**. The computer also needs at least one model it lends, because a model there reads each job's settings out of the request. A small fast one is plenty.
 
 ### Make a Head without code

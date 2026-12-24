@@ -584,9 +584,7 @@ func (a *App) saveHead(f headForm) (*installedPlugin, error) {
 	if err := writeFileAtomic(filepath.Join(dir, "plugin.json"), b); err != nil {
 		return nil, err
 	}
-	p, err := a.tools.refreshPlugin(dir)
-	a.tools.Kick() // so a scan that started before this doesn't leave the Head out
-	return p, err
+	return a.tools.refreshPlugin(dir)
 }
 
 // refreshPlugin reads and probes one plugin folder now rather than at the next

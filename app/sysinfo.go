@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,8 +38,9 @@ func runOut(timeout time.Duration, name string, args ...string) string {
 		cmd.Env = psEnv()
 	}
 	hideWindow(cmd)
+	cmd.WaitDelay = 5 * time.Second // something it left behind doesn't hold this up
 	out, err := cmd.Output()
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return ""
 	}
 	return strings.TrimSpace(string(out))

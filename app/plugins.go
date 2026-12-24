@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -128,7 +129,8 @@ type installedPlugin struct {
 	// wasn't answering, or not yet checked, or it stopped or started answering meanwhile;
 	// probeNow), so a probe that failed may have failed only for want of it.
 	noOllama bool
-	fails    int // how many probes in a row said it can't run here
+	fails    int  // how many probes in a row said it can't run here
+	late     bool // its last probe didn't answer in time
 }
 
 // failedWithoutOllama says whether the Head's last probe said it can't run here while
@@ -299,21 +301,36 @@ func (t *ToolScanner) interpreter(m PluginManifest) (string, []string) {
 }
 
 // scanPlugins finds the plugins here and asks those whose turn it is whether they can run; with came,
-// something one may have waited for is here now, so those that couldn't are asked too.
-func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
-	found := map[string]*installedPlugin{}
+// something one may have waited for is here now, so those that couldn't are asked too. A few are asked at
+// once, and each is listed as soon as it has answered. One that takes long (probeSlow) isn't waited for:
+// what hangs, as on a Mac that asks its person something first, holds nobody up. It says whether the list
+// changed, but for the Heads it asked: they say so themselves.
+func (t *ToolScanner) scanPlugins(came bool) (changed bool) {
+	t.mu.Lock()
+	listed := slices.Collect(maps.Keys(t.plugins))
+	t.mu.Unlock()
+	seen := map[string]bool{}
 	sandbox := canSandbox()
+	places := make(chan struct{}, probesAtOnce)
+	var asked sync.WaitGroup
 	for _, dir := range pluginDirs(t.app.dataDir) {
 		m, mod, err := readManifest(dir)
 		if err != nil {
 			log.Printf("plugins: skipping %s: %v", dir, err)
 			continue
 		}
-		if _, dup := found[m.ID]; dup {
+		if seen[m.ID] {
 			continue
 		}
+		seen[m.ID] = true
 		t.mu.Lock()
 		old := t.plugins[m.ID]
+		again, busy := t.asking[m.ID]
+		if busy { // since an earlier look
+			t.asking[m.ID] = again || came
+			t.mu.Unlock()
+			continue
+		}
 		t.mu.Unlock()
 		p := &installedPlugin{Dir: dir, Manifest: m, modTime: mod}
 		// A probe is kept for pluginProbeEvery, unless it failed while Ollama wasn't
@@ -323,11 +340,31 @@ func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 		awaited := old != nil && old.failedWithoutOllama() && t.ollamaAnswering()
 		same := old != nil && old.Dir == dir && old.modTime.Equal(mod)
 		if same && time.Since(old.probedAt) < t.probeKept(old) && !awaited && (old.Probe.Have || !came) {
-			p.Probe, p.Err, p.probedAt, p.noOllama, p.fails = old.Probe, old.Err, old.probedAt, old.noOllama, old.fails
-			if strings.HasPrefix(p.Err, noSandbox) { // said anew below, if it's still so
+			p.Probe, p.Err, p.probedAt, p.noOllama, p.fails, p.late = old.Probe, old.Err, old.probedAt, old.noOllama, old.fails, old.late
+			if strings.HasPrefix(p.Err, noSandbox) { // said anew here, if it's still so
 				p.Err = ""
 			}
-		} else {
+			if !sandbox && p.Err == "" && !t.app.config().UnsandboxedHeads {
+				p.Err = noSandboxNote()
+			}
+			t.mu.Lock()
+			if t.plugins[m.ID] == old { // (else it was asked meanwhile: refreshPlugin)
+				t.plugins[m.ID] = p
+				changed = changed || p.Err != old.Err
+			}
+			t.mu.Unlock()
+			continue
+		}
+		places <- struct{}{}
+		asked.Add(1)
+		leave := sync.OnceFunc(func() { <-places; asked.Done() })
+		slow := time.AfterFunc(probeSlow, leave)
+		t.mu.Lock()
+		t.asking[m.ID] = false
+		t.mu.Unlock()
+		go func() {
+			defer leave()
+			defer slow.Stop()
 			t.probeNow(p)
 			if same && !p.Probe.Have {
 				p.fails += old.fails
@@ -342,13 +379,58 @@ func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 			case awaited:
 				log.Printf("plugins: %s can run here now that Ollama answers", m.ID)
 			}
-		}
-		if !sandbox && p.Err == "" && !t.app.config().UnsandboxedHeads {
-			p.Err = noSandboxNote()
-		}
-		found[m.ID] = p
+			if !sandbox && p.Err == "" && !t.app.config().UnsandboxedHeads {
+				p.Err = noSandboxNote()
+			}
+			t.mu.Lock()
+			again := t.asking[m.ID] && !p.Probe.Have // what it may wait for came while it was asked
+			delete(t.asking, m.ID)
+			if again {
+				p.probedAt = time.Time{}
+			}
+			news := t.plugins[m.ID] == old && fileExists(filepath.Join(dir, "plugin.json")) // not asked, or taken away, meanwhile
+			if news {
+				t.plugins[m.ID] = p
+				news = old == nil || old.Probe.Have != p.Probe.Have || old.Manifest.Version != p.Manifest.Version || old.Err != p.Err
+			}
+			t.mu.Unlock()
+			if news {
+				t.app.notify()
+			}
+			// Ollama may have started answering while this one failed for want of it: the monitor's word
+			// (OllamaAnswers) came before it was listed, so it's asked again.
+			if again || p.failedWithoutOllama() && t.ollamaAnswering() {
+				t.Kick()
+			}
+		}()
 	}
-	return found
+	asked.Wait()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, id := range listed {
+		if !seen[id] {
+			delete(t.plugins, id)
+			changed = true
+		}
+	}
+	return changed
+}
+
+const probesAtOnce = 4 // Heads that are asked whether they can run here
+
+var ( // for tests to change
+	probeSlow = 5 * time.Second  // after that a Head isn't waited for
+	probeMost = 90 * time.Second // and after that it's ended
+	lateAgain = 2 * time.Minute  // then it's asked again: macOS's question goes with whoever it was asked for, and has to be there when its person comes
+)
+
+// lateWords is said of a Head that didn't answer in time.
+func lateWords() string {
+	w := fmt.Sprintf("it didn't answer within %d seconds", int(probeMost.Seconds()))
+	if runtime.GOOS == "darwin" {
+		w += ". If macOS asks on that Mac whether Chimera may read a folder, click Allow"
+	}
+	return w
 }
 
 // probeNow probes p, noting whether this computer's Ollama answered all the while: the
@@ -370,15 +452,28 @@ func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {
 	if interp == "" {
 		return pr, "needs Python 3 on this computer"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), probeMost)
 	defer cancel()
+	go func() {
+		select {
+		case <-t.app.quit: // it doesn't outlive Chimera
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	args := append(append([]string{}, lead...), filepath.Join(p.Dir, p.Manifest.Entry), "--probe")
 	cmd := exec.CommandContext(ctx, interp, args...)
 	cmd.Dir = p.Dir
 	cmd.Env = append(append(pluginEnv(p.Manifest, "", "", t.Path("blender"), ""), t.app.ollamaFor(p.Manifest)...), comfyProbeEnv()...)
-	hideWindow(cmd)
+	newProcessGroup(cmd) // a probe may start programs of its own (its Blender, say), which end with it
+	cmd.Cancel = func() error { killGroup(cmd); return nil }
+	cmd.WaitDelay = 5 * time.Second
 	out, _ := cmd.Output() // a probe exits 3 when the plugin can't run here; its JSON says why
 	if err := json.Unmarshal(lastJSONLine(out), &pr); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			p.late = true
+			return pr, lateWords()
+		}
 		return pr, "its --probe didn't print JSON"
 	}
 	return pr, ""

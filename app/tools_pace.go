@@ -58,8 +58,12 @@ func (t *ToolScanner) pageOpened() {
 
 // probeKept is how long a Head's probe counts. One that can't run here is asked again more and more
 // seldom while nobody has the page open: Ollama and ComfyUI, which such Heads mostly wait for, have it
-// asked at once when they come, as do a new Blender or Python, a change to its folder and Try.
+// asked at once when they come, as do a new Blender or Python, a change to its folder and Try. One that
+// didn't answer at all is asked again soon.
 func (t *ToolScanner) probeKept(p *installedPlugin) time.Duration {
+	if p.late {
+		return lateAgain
+	}
 	if p.Probe.Have || t.app.watching() {
 		return pluginProbeEvery
 	}

@@ -36,13 +36,14 @@ type ToolScanner struct {
 	mu      sync.Mutex
 	ext     map[string]ToolInfo         // apps found on disk / running
 	plugins map[string]*installedPlugin // plugins installed here (see plugins.go)
+	asking  map[string]bool             // those being asked whether they can run; true: once more after that
 	last    time.Time
 	kick    chan struct{}
 	comfy   comfySeen // only the scan's own
 }
 
 func NewToolScanner(app *App) *ToolScanner {
-	return &ToolScanner{app: app, ext: map[string]ToolInfo{}, plugins: map[string]*installedPlugin{}, kick: make(chan struct{}, 1)}
+	return &ToolScanner{app: app, ext: map[string]ToolInfo{}, plugins: map[string]*installedPlugin{}, asking: map[string]bool{}, kick: make(chan struct{}, 1)}
 }
 
 func (t *ToolScanner) Kick() {
@@ -106,25 +107,8 @@ func (t *ToolScanner) scan() {
 	t.mu.Unlock()
 	// Plugins last: their probes use the Python and Blender found above, and one that couldn't
 	// run is asked again when one of those, or ComfyUI, has come.
-	plugins := t.scanPlugins(came)
-	t.mu.Lock()
-	if len(plugins) != len(t.plugins) {
-		changed = true
-	}
-	for id, p := range plugins {
-		if old, ok := t.plugins[id]; !ok || old.Probe.Have != p.Probe.Have || old.Manifest.Version != p.Manifest.Version || old.Err != p.Err {
-			changed = true
-		}
-	}
-	t.plugins = plugins
-	t.mu.Unlock()
-	if changed {
+	if t.scanPlugins(came) || changed {
 		t.app.notify()
-	}
-	// Ollama may have started answering while this scan probed a Head that failed for want
-	// of it: the monitor's word (OllamaAnswers) came before the Head was stored, so scan again.
-	if t.waitingForOllama() {
-		t.Kick()
 	}
 }
 

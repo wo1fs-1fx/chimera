@@ -186,8 +186,8 @@ func TestHeadsSayWhyThereIsNoSandbox(t *testing.T) {
 	}
 	putFile(t, filepath.Join(head, "plugin.json"), `{"chimera_plugin":1,"id":"says","name":"Says","version":"1","summary":"x","produces":["text/plain"],"entry":"run.sh","interpreter":"sh"}`)
 	putFile(t, filepath.Join(head, "run.sh"), `echo '{"have": true}'`)
-	a.tools.plugins = a.tools.scanPlugins(false)
-	p := a.tools.plugins["says"]
+	a.tools.scanPlugins(false)
+	p := a.tools.Plugin("says")
 	if p == nil || !p.Probe.Have || p.Err != "this computer can't sandbox Heads (bubblewrap can't start here: setting up uid map: Permission denied). You can choose to run them without one: Settings → Heads." {
 		t.Fatalf("the Head: %+v", p)
 	}
@@ -209,7 +209,8 @@ func TestHeadsSayWhyThereIsNoSandbox(t *testing.T) {
 	fenceAgain = 0
 	t.Cleanup(func() { fenceAgain = old })
 	fencesAgain()
-	if p := a.tools.scanPlugins(false)["says"]; p == nil || p.Err != "" {
+	a.tools.scanPlugins(false)
+	if p := a.tools.Plugin("says"); p == nil || p.Err != "" {
 		t.Errorf("once there's a sandbox: %+v", p)
 	}
 }
