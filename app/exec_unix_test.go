@@ -29,6 +29,9 @@ func TestAWatchdogEndsWhatChimeraStarted(t *testing.T) {
 		}
 		over = make(chan struct{})
 		go func() { _ = cmd.Wait(); close(over) }()
+		// Both of them run: one the shell is just starting may miss the Ctrl-C, and is only killed 10 s later.
+		up := regexp.MustCompile(`(?m)^\s*\d+\s+\d+\s+` + strconv.Itoa(cmd.Process.Pid) + `\s+sleep 60\s*$`)
+		waitFor(t, "its two programs", func() bool { return len(up.FindAllString(programTable(), -1)) == 2 })
 		return cmd, folder, over
 	}
 	cmd, folder, over := start()
