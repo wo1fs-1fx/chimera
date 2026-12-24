@@ -733,8 +733,9 @@ func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, ro
 	}
 	system += a.namesBlock(ctx, rec.Kind, rec.hydraPlan, rec.Goal)
 	synthMsgs := []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: parts.String()}}
+	need := historyTokens(synthMsgs)
 	synthReq := submitReq{Private: req.Private, Messages: synthMsgs, Prefer: "largest", TaskWork: true,
-		NeedCtx: historyTokens(synthMsgs) + room, Purpose: "Hydra: combining (round " + itoaSmall(round) + ")"}
+		NeedCtx: a.roomOf(need+room, need+resultRoom(editing, sizes, limit, room)), Purpose: "Hydra: combining (round " + itoaSmall(round) + ")"}
 	if room > synthRoom {
 		// The last combine stopped at its output limit: let this one write more.
 		synthReq.Options = map[string]any{"num_predict": room}
@@ -824,6 +825,40 @@ func pieceCap(sizes []int, limit int) int {
 		left -= n
 	}
 	return limit
+}
+
+// resultRoom is the room a combine's reply takes, in tokens: the result holds what its pieces hold, and a model thinks
+// a little before it writes. room, what it had whatever they held, is the least (a hundred answered mails, or a long
+// report, broke off there), and enough for the edits of a later round.
+func resultRoom(editing bool, sizes []int, limit, room int) int {
+	if editing {
+		return room
+	}
+	n := 0
+	for _, s := range sizes {
+		n += min(s, limit) / 3 // as estimateTokens counts
+	}
+	return max(room, n+n/4)
+}
+
+// roomOf is the context a combine asks for: want tokens, or what the biggest model has that could do it with least, if
+// that's less. One half as big that has all it wants is better, since a result that breaks off near its end is no use.
+func (a *App) roomOf(least, want int) int {
+	var able []ModelInfo
+	top := ModelInfo{}
+	for _, m := range append(a.annotate(a.ollama.State().Models), a.node.othersModels()...) {
+		if !m.ForChat() || !autoPick(m) || m.Remote != "" || m.Fits == "too_big" || m.Fault != "" || m.CtxMax < least {
+			continue
+		}
+		able = append(able, m)
+		if m.ParamsB > top.ParamsB {
+			top = m
+		}
+	}
+	if len(able) == 0 || slices.ContainsFunc(able, func(m ModelInfo) bool { return m.CtxMax >= want && 2*m.ParamsB >= top.ParamsB }) {
+		return want
+	}
+	return top.CtxMax
 }
 
 // usefulRefs is the library entries good enough to show the planner.

@@ -23,8 +23,10 @@ type hereOllama struct {
 	srv   *httptest.Server
 	asked []string // "plan big:40b", "work big:40b low", "combine mid:14b"
 	slow  chan struct{}
-	fails string // "work" or "combine": that ends in an error, a word in
-	third bool   // its plan has a third step
+	fails string         // "work" or "combine": that ends in an error, a word in
+	third bool           // its plan has a third step
+	piece string         // what a worker of it answers, if not "A piece."
+	rooms map[string]int // the window it was asked for as "plan", "work" or "combine"
 }
 
 func newHereOllama(t *testing.T, models string) *hereOllama {
@@ -45,6 +47,9 @@ func newHereOllama(t *testing.T, models string) *hereOllama {
 				Model    string        `json:"model"`
 				Messages []ChatMessage `json:"messages"`
 				Think    any           `json:"think"`
+				Options  struct {
+					NumCtx int `json:"num_ctx"`
+				} `json:"options"`
 			}
 			json.Unmarshal(body, &req)
 			what, reply := "work", "A piece."
@@ -61,6 +66,13 @@ func newHereOllama(t *testing.T, models string) *hereOllama {
 			}
 			o.asked = append(o.asked, strings.TrimSpace(what+" "+req.Model+" "+strings.TrimPrefix(fmt.Sprint(req.Think), "<nil>")))
 			slow, fails := o.slow, o.fails
+			if what == "work" && o.piece != "" {
+				reply = o.piece
+			}
+			if o.rooms == nil {
+				o.rooms = map[string]int{}
+			}
+			o.rooms[what] = req.Options.NumCtx
 			o.mu.Unlock()
 			if what == "work" && slow != nil || what == fails { // it begins, and then it takes its time, or breaks off
 				b, _ := json.Marshal(map[string]any{"model": req.Model, "message": map[string]string{"role": "assistant", "content": "A "}})
@@ -441,6 +453,72 @@ func TestACombineThatFailsHereIsTheNetworks(t *testing.T) {
 	}
 	if mine, theirs := own.was(), others.was(); mine[len(mine)-1] != "combine big:40b low" || theirs[len(theirs)-1] != "combine mid:14b" {
 		t.Errorf("this computer's Ollama was asked %q, the other's %q", mine, theirs)
+	}
+}
+
+// The result holds what its pieces hold, so that's the room the combine gets: a hundred answered mails broke off in the
+// 4,096 tokens it had whatever they came to.
+func TestACombineHasRoomForAllOfTheResult(t *testing.T) {
+	_, studio, _, others := hereNet(t)
+	studio.node.Disconnect("now") // all of it is the other computer's then
+	hereTask(t, studio)
+	if n := others.rooms["combine"]; n != 8192 {
+		t.Errorf("two short pieces are put together in a window of %d", n)
+	}
+	others.mu.Lock()
+	others.piece = strings.Repeat("An answered mail. ", 1500) // 27,000 characters, twice: about 18,000 tokens
+	others.mu.Unlock()
+	hereTask(t, studio)
+	if n := others.rooms["combine"]; n != 65536 {
+		t.Errorf("two long ones are put together in a window of %d", n)
+	}
+
+	for _, c := range []struct {
+		sizes       []int
+		limit, want int
+	}{{[]int{300, 300}, 60000, 4096}, {[]int{27000, 27000}, 60000, 22500}, {[]int{90000, 3000}, 57000, 25000}, {nil, 60000, 4096}} {
+		if n := resultRoom(false, c.sizes, c.limit, 4096); n != c.want {
+			t.Errorf("pieces of %v characters: %d tokens, want %d", c.sizes, n, c.want)
+		}
+		if n := resultRoom(true, c.sizes, c.limit, 4096); n != 4096 {
+			t.Errorf("edits to pieces of %v characters: %d tokens", c.sizes, n)
+		}
+	}
+	// By the models of a real network on Dec 24 2026: which has the room decides, and how much of it.
+	for what, c := range map[string]struct {
+		models string
+		want   int
+	}{
+		"the biggest has it all":                               {`{"name":"a","params_b":56.4,"ctx_max":131072}`, 45000},
+		"the biggest hasn't, one half as big has":              {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":35,"ctx_max":262144}`, 45000},
+		"only a small one has":                                 {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":9,"ctx_max":262144}`, 32768},
+		"one that's used only by its name doesn't count":       {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":125,"ctx_max":65536,"by_name_only":true}`, 32768},
+		"the biggest hasn't even the least, the next has more": {`{"name":"a","params_b":56.4,"ctx_max":16384},{"name":"b","params_b":35,"ctx_max":40960}`, 40960},
+		"none has the least: it's asked for all the same":      {`{"name":"a","params_b":56.4,"ctx_max":16384}`, 45000},
+		"the helper model, which plans, puts nothing together": {`{"name":"a","params_b":7,"ctx_max":32768},{"name":"hydra:1.0","params_b":4,"ctx_max":262144}`, 32768},
+		"one that was too big for its computer isn't asked":    {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":60,"ctx_max":262144,"fits":"too_big"}`, 32768},
+		"nor one on somebody's server":                         {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":60,"ctx_max":262144,"remote":"ollama.com"}`, 32768},
+		"nor one that didn't work there":                       {`{"name":"a","params_b":56.4,"ctx_max":32768},{"name":"b","params_b":60,"ctx_max":262144,"fault":"It stopped."}`, 32768},
+	} {
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		var d DeviceView
+		if err := json.Unmarshal([]byte(`{"id":"w","online":true,"lending":true,"models":[`+c.models+`]}`), &d); err != nil {
+			t.Fatal(err)
+		}
+		a.node.mu.Lock()
+		a.node.snap = &NetSnapshot{Devices: []DeviceView{d}}
+		a.node.mu.Unlock()
+		if n := a.roomOf(24000, 45000); n != c.want {
+			t.Errorf("%s: %d, want %d", what, n, c.want)
+		}
+		// This computer's own, which it may not lend, is one of them.
+		a.sys = SysInfo{OS: "macOS", RAMGB: 96, Chip: "Apple M3 Ultra"}
+		a.ollama.mu.Lock()
+		a.ollama.state = OllamaState{Status: "running", Models: []ModelInfo{{Name: "big:60b", ParamsB: 60, SizeBytes: 60e9, Context: 131072, KV: 20480, Caps: []string{"completion"}}}}
+		a.ollama.mu.Unlock()
+		if n := a.roomOf(24000, 45000); n != 45000 {
+			t.Errorf("%s, and one here has it all: %d", what, n)
+		}
 	}
 }
 
