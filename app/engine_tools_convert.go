@@ -611,6 +611,22 @@ type madeOne struct {
 	size    int64
 	notes   []string
 	taken   bool // a name it was to have was taken
+	again   bool // it took the place of one the model had made
+}
+
+// takeAway takes a file away that the model itself left in the chat's folder and nobody changed since, so that what it
+// makes now has its name. Its old version is kept, as write_file does. (A book made four times from its page was "book
+// 2.pdf" each time, and got its name back in two more calls, on Dec 24 2026.)
+func (ts *toolSet) takeAway(full, rel string) bool {
+	old, err := readReal(full)
+	if err != nil || ts.wrote[strings.ToLower(rel)] != bytesSum(old) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(ts.folder)
+	if err == nil {
+		_, err = ts.keepVersion(root, rel, old)
+	}
+	return err == nil && os.Remove(full) == nil
 }
 
 func (ts *toolSet) convertOne(ctx context.Context, j convertJob, a toolArgs, how string) (string, string, bool) {
@@ -636,6 +652,9 @@ func (ts *toolSet) convertOne(ctx context.Context, j convertJob, a toolArgs, how
 	}
 	if m.taken {
 		out += " That name was taken, so it has a number."
+	}
+	if m.again {
+		out += " It took the place of the one you had made there."
 	}
 	for _, n := range m.notes {
 		out += " " + asSentence(n)
@@ -776,6 +795,9 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 	dst, name, err := ts.convertDst(ctx, j)
 	if err != nil {
 		return m, err
+	}
+	if len(all) == 1 && !j.out && !slices.ContainsFunc(c.src, func(s srcFile) bool { return s.full == dst }) {
+		m.again = ts.takeAway(dst, name)
 	}
 	for i, p := range all {
 		to, called := dst, name

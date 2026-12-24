@@ -44,7 +44,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetPart
+const toolSetVersion = toolSetHands
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -107,6 +107,8 @@ func (st *ChatStart) UnmarshalJSON(b []byte) error {
 	switch {
 	case in.Set > 0:
 		st.Tools = in.Set
+	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentenceHands):
+		st.Tools = toolSetHands
 	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentencePart):
 		st.Tools = toolSetPart
 	case st.Tools == toolSetSite && (short || strings.Contains(st.Note, toolsSentenceDesk)):
@@ -318,11 +320,12 @@ func timeLine(t time.Time) string {
 }
 
 // sentNotes is what goes after a message's words and files note: the line on your notes it went
-// with, if any, the date and time it was sent (timeLine), the visual memory's brief it went with
-// (VMCLine, only in a chat with the visual memory on; empty for every other message), and what it
-// told an engine of the jobs its earlier replies left going (JobsLine; empty for every other).
+// with, if any, the date and time it was sent (timeLine), which computers there are (NetLine), the
+// visual memory's brief it went with (VMCLine, only in a chat with the visual memory on; empty for
+// every other message), and what it told an engine of the jobs its earlier replies left going
+// (JobsLine; empty for every other).
 func sentNotes(m SessionMessage) string {
-	return withNotesLine(withNotesLine(withNotesLine(m.NotesLine, m.TimeLine), m.VMCLine), m.JobsLine)
+	return withNotesLine(withNotesLine(withNotesLine(withNotesLine(m.NotesLine, m.TimeLine), m.NetLine), m.VMCLine), m.JobsLine)
 }
 
 func withNotesLine(text, line string) string {

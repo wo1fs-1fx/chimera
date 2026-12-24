@@ -590,9 +590,12 @@ func (a *App) webRead(ctx context.Context, raw string, pdfs bool) (webPage, erro
 		if m := webTitleRe.FindStringSubmatch(text); m != nil {
 			p.Title = plainText(m[1])
 		}
-		page := webChromeRe.ReplaceAllString(text, " ")
+		page, wiki := wikiBody(webChromeRe.ReplaceAllString(text, " "))
 		page = webDropRe.ReplaceAllString(webCommentRe.ReplaceAllString(page, " "), " ")
 		p.Content = webText(dropHidden(page)) // what a visitor sees (web_guard.go)
+		if wiki {
+			p.Content = wikiWords(p.Content)
+		}
 		p.Links = pageLinks(text, final)
 		p.Picture = pagePicture(text, final)
 	case strings.HasPrefix(kind, "text/") || kind == "application/json" || kind == "application/xml" || strings.HasSuffix(kind, "+json") || strings.HasSuffix(kind, "+xml"):

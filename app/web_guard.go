@@ -594,7 +594,7 @@ func readTheWeb(msgs []SessionMessage) bool {
 		}
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
-				if (c.Name == "web_search" || c.Name == "read_url" || c.Name == "download_file") && !c.Error {
+				if (webTool(c.Name) || c.Web) && !c.Error {
 					return true
 				}
 				if c.Name == "run_command" && strings.Contains(c.Result[:min(len(c.Result), 600)], commandOnline) {

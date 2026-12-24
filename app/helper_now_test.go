@@ -103,6 +103,9 @@ func TestJobsSayWhatEachComputerDoesNow(t *testing.T) {
 	for ev := range ch {
 		if ev.Type == "jobs" {
 			told = append(told, ev.Doing["critic"])
+			if at := time.UnixMilli(ev.Began["critic"]); (ev.Doing["critic"] != "") != (time.Since(at) < time.Minute) { // its clock starts there
+				t.Errorf("doing %q, it began at %v", ev.Doing["critic"], at)
+			}
 		}
 	}
 	if want := []string{"", nowReading, nowThinking, nowWriting, nowReading, nowThinking, nowWriting, ""}; !slices.Equal(told, want) && !slices.Equal(told, want[1:]) { // waiting is told when FX1 isn't at it at once

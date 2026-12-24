@@ -305,9 +305,6 @@ func TestAModelLooksCloserAtAPictureOnlyMacOSReads(t *testing.T) {
 // Set 14 is set 13 but for look_at, and for what read_url and download_file say of PDFs, fixed from its first release by
 // its hash; a chat that began with 13 keeps it.
 func TestToolSetFourteen(t *testing.T) {
-	if toolSetVersion != toolSetPart || newChatSet != toolSetPart {
-		t.Fatal("new chats don't get set 14")
-	}
 	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
 	for which, k := range map[string]toolKit{"full": {}, "seeing": {sees: true}, "short": {short: true}} {
 		was, is := k, k

@@ -716,6 +716,12 @@ func pdfToolFacts(x fileFacts) fileFacts {
 func (ts *toolSet) lookPDF(ctx context.Context, full, rel string, a toolArgs) (string, string, bool) {
 	page := int(a.Page)
 	given := page > 0
+	if from, to, ok := pagesArg(a.Pages); ok && ts.set >= toolSetHands && readsPDFs() && ts.app != nil && ts.app.dataDir != "" {
+		if to > from {
+			return ts.lookPages(ctx, full, rel, from, to, a)
+		}
+		page, given = from, true
+	}
 	if !given {
 		page = 1
 	}

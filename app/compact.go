@@ -330,7 +330,7 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 		if i+1 != newest {
 			msg.VMCPictures = nil // its brief's words still go; its pictures don't
 		}
-		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.TimeLine+msg.SkillLine+msg.DocsLine+msg.VMCLine+msg.JobsLine) + 64
+		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.TimeLine+msg.NetLine+msg.SkillLine+msg.DocsLine+msg.VMCLine+msg.JobsLine) + 64
 		if engine == "" {
 			before += picturesTokens(briefPictures(msg), true)
 			continue

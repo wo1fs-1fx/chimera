@@ -108,7 +108,10 @@ type SessionMessage struct {
 	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
-	Cites    []int  `json:"cites,omitempty"`
+	// NetLine: on your message to an engine that can hand out jobs, what it was told of your computers then
+	// (network_line.go), sent after the time line on every later turn as it first went.
+	NetLine string `json:"net_line,omitempty"`
+	Cites   []int  `json:"cites,omitempty"`
 	// The visual memory (vmc_chat.go), only in a chat that has it on: VMCLine is its brief, sent after
 	// the time line on every later turn as it first went; VMCPictures are the brief's pictures, kept
 	// with the chat like a message's own; VMCRound is the round a reply's work became.

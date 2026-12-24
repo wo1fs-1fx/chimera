@@ -85,6 +85,8 @@ type ToolCall struct {
 	Saved map[string]string `json:"saved,omitempty"`
 	// Past: it reached a place past the chat's folder, so pages written from then on wait for a click (web_guard.go).
 	Past bool `json:"past,omitempty"`
+	// Web: what it gave back comes from the web by way of a job that looked things up there (job_hands.go).
+	Web bool `json:"web,omitempty"`
 	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
 	Undo string `json:"undo,omitempty"`
 	// For a model in Ollama that asks for the same again (ollama_slips.go), and never kept: what it read, as it was
@@ -294,6 +296,7 @@ const (
 	toolSetSite   = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
 	toolSetDesk   = 13 // past the chat's folder, once the person allows it, and organize_files, convert_file, run_command, computer, download_file (Dec 22, night: engine_tools_desk.go)
 	toolSetPart   = 14 // the same, with a look_at that shows a part of a picture or page larger (Dec 24: engine_tools_look_part.go)
+	toolSetHands  = 15 // and look_up, find_pictures, with jobs that see, look things up and try things out, and a look_at of several pages at once (Dec 24, later: engine_tools_hands.go)
 )
 
 // deskToolNames are the tools of set 13 and of those after it.
@@ -314,11 +317,14 @@ var toolSetNames = map[int][]string{
 	toolSetSite:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
 	toolSetDesk:   deskToolNames,
 	toolSetPart:   deskToolNames,
+	toolSetHands:  handsToolNames,
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetHands:
+		return engineToolDefsHands
 	case toolSetPart:
 		return engineToolDefsPart
 	case toolSetDesk:
@@ -363,6 +369,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetHands:
+			return engineToolDefsSeesHands
 		case toolSetPart:
 			return engineToolDefsSeesPart
 		case toolSetDesk:
@@ -454,6 +462,11 @@ type toolSet struct {
 	// this chat (from engineRun.Wrote) and this reply: lower-cased path to the SHA-256
 	// of the file as it left it.
 	wrote map[string]string
+	// What this reply has read that neither its model nor its helpers wrote, and what of a document made of it was said to
+	// come from memory (job_memory.go).
+	heard      []string
+	toldMemory map[string]bool
+	toldBlank  bool // it has heard what pages left half empty come from (pdf_blank.go)
 	// runs are the runs this chat's scripts left in its folder's runs/ (engine_tools_run_before.go).
 	runs     map[int]bool
 	toldRuns bool // the model has been told so (keepRun)
@@ -494,12 +507,14 @@ type toolSet struct {
 	// web_search and read_url in this reply (engine_tools_web.go): how many of each, and the
 	// links read_url may read (search results', pages', the person's own), by webKeyOf.
 	webSearches, webReads int
+	picSearches           int // searches of the web its pictures have taken (find_pictures)
 	webLinks              map[string]bool
 	pdfsRead              map[string]bool // PDFs on the web whose words this reply has
 	// webBefore: the chat had something from the web before this reply (readTheWeb); webSeen:
 	// this reply's web_search or read_url gave something. Either way check_page keeps pages
 	// to their own folder and code libraries (web_guard.go).
 	webBefore, webSeen bool
+	webNow             bool // the call that runs gave something from the web by way of a job (ToolCall.Web)
 	// The same for files past the chat's folder: a file somebody sent can hold words meant for a model as a page
 	// can, and what's in the person's own must not leave through a page either. pastNow: the call that runs did.
 	pastBefore, pastSeen, pastNow bool
@@ -591,6 +606,8 @@ type toolArgs struct {
 	// or of a picture to show larger (from set 14 on, the same way: lookPartOf)
 	Page flexInt         `json:"page"`
 	Part json.RawMessage `json:"part"`
+	// and in set 15 several pages at once (pagesArg)
+	Pages json.RawMessage `json:"pages"`
 	// write_file
 	Content string `json:"content"`
 	Mode    string `json:"mode"`
@@ -627,8 +644,10 @@ type toolArgs struct {
 	Style  string          `json:"style"` // how all of a page's pictures are painted (assets_picture.go)
 	// start_jobs; job_results takes wait_seconds too
 	Jobs    json.RawMessage `json:"jobs"`
-	Names   json.RawMessage `json:"names"`
+	Names   json.RawMessage `json:"names"` // look_up's things too
 	WaitFor string          `json:"wait_for"`
+	// find_pictures (engine_tools_hands.go)
+	Pictures json.RawMessage `json:"pictures"`
 	// web_search and read_url
 	Query      string  `json:"query"`
 	MaxResults flexInt `json:"max_results"`
@@ -738,7 +757,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
-	ts.stays, ts.given, ts.readNow, ts.anew = false, nil, fileNow{}, false
+	ts.stays, ts.given, ts.readNow, ts.anew, ts.webNow = false, nil, fileNow{}, false, false
 	defer ts.atWork()()
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
@@ -750,9 +769,17 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	if n, ok := changeOf(ToolCall{Name: name, Result: result, Error: bad, Shown: shown, File: ts.lastFile, Saved: ts.lastSaved, Undo: ts.lastUndo}); ok {
 		ts.changes = append(ts.changes, n)
 	}
+	fromMemory := ""
+	if ts.set >= toolSetHands && !bad {
+		if a, wrong := readArgs(name, args); wrong == "" {
+			ts.sawWords(name, a, result)
+			fromMemory = ts.madeFromMemory(name, a) + ts.blankWords(ctx, name, a)
+		}
+	}
 	if ts.set >= toolSetDesk {
 		result = ts.cap(result)
 	}
+	result += fromMemory
 	if ts.calls == toolCallsMax-toolCallsNear {
 		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", toolCallsNear)
 	}
@@ -849,6 +876,10 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 		return ts.computerTool(ctx, a)
 	case "download_file":
 		return ts.downloadFile(ctx, a)
+	case "look_up":
+		return ts.lookUp(ctx, a)
+	case "find_pictures":
+		return ts.findPictures(ctx, a)
 	}
 	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
 }
@@ -932,6 +963,10 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 		return computerStatus(strings.ToLower(strings.TrimSpace(a.Do)))
 	case "download_file":
 		return "Downloading from " + webHost(strings.TrimSpace(a.URL)) + "…"
+	case "look_up":
+		return "Looking things up in Wikipedia…"
+	case "find_pictures":
+		return "Finding pictures on the web…"
 	}
 	return "Running " + name + "…"
 }

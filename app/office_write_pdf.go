@@ -82,6 +82,104 @@ func tableFit() string {
 })()</script>`, wide-2*0.9)
 }
 
+// flatShadows takes a page's soft shadows away before it's printed, and says "found" when there were some. Chrome puts a
+// blurred shadow into a PDF as a mask that Apple's PDF code doesn't read: of the ones on a page the first is missing and
+// each other one is a grey box as large as its blur (measured Dec 24 2026; a sharp shadow and a drop-shadow filter are
+// fine, but the filter turns the words in what it's on into a picture). A card gets a hairline round it instead.
+const flatShadows = `(() => {
+  const part = (v) => v === "none" ? [] : v.split(/,(?![^(]*\))/);
+  const blurred = (s) => parseFloat((s.replace(/[a-z]+\([^)]*\)/gi, "").match(/-?[\d.]+(?:e-?\d+)?px/g) || [])[2]) > 0;
+  const clear = /^(?:transparent|rgba\(.*,\s*0\))$/;
+  const rules = [];
+  let found = false;
+  const flat = (e, pseudo) => {
+    const s = getComputedStyle(e, pseudo), out = {};
+    if (pseudo && (s.content === "none" || s.content === "normal")) return;
+    for (const p of ["box-shadow", "text-shadow"]) {
+      const all = part(s.getPropertyValue(p)), kept = all.filter((x) => !blurred(x));
+      if (kept.length === all.length) continue;
+      if (p === "box-shadow" && !kept.length && !clear.test(s.backgroundColor) && !/^(?:IMG|VIDEO|CANVAS|svg)$/.test(e.tagName)) kept.push("0 0 0 0.75px rgba(0,0,0,.16)");
+      out[p] = kept.join(",") || "none";
+    }
+    const names = Object.keys(out);
+    if (!names.length) return;
+    found = true;
+    if (!pseudo) return names.forEach((p) => e.style.setProperty(p, out[p], "important"));
+    const id = "chimera-flat-" + rules.length;
+    e.setAttribute(id, "");
+    rules.push("[" + id + "]" + pseudo + "{" + names.map((p) => p + ":" + out[p] + "!important").join(";") + "}");
+  };
+  for (const e of [...document.querySelectorAll("*")].slice(0, 20000)) for (const p of [undefined, "::before", "::after"]) flat(e, p);
+  if (rules.length) document.head.append(Object.assign(document.createElement("style"), { textContent: rules.join("\n") }));
+  return found ? "found" : "none";
+})()`
+
+// cutInPrint lists the boxes of a page that hide what doesn't fit in them (a section as large as a sheet, say) and have
+// words below their edge: on paper nobody can scroll to those.
+const cutInPrint = `(() => {
+  const out = [], seen = [];
+  for (const e of document.querySelectorAll("body *")) {
+    if (out.length > 40) break;
+    if (e.clientHeight < 40 || e.scrollHeight - e.clientHeight < 6 || seen.some((x) => x.contains(e))) continue;
+    if (!/^(?:hidden|clip|auto|scroll)$/.test(getComputedStyle(e).overflowY)) continue;
+    const edge = e.getBoundingClientRect().top + e.clientTop + e.clientHeight, walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), r = document.createRange();
+    let first = "", lost = "";
+    for (let n; (n = walk.nextNode()); ) {
+      const words = n.data.replace(/\s+/g, " ").trim();
+      if (!words || !n.parentElement.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      r.selectNodeContents(n);
+      const lines = [...r.getClientRects()].filter((b) => b.width > 1);
+      if (!lines.length) continue;
+      if (first.length < 50) first += (first ? " " : "") + words;
+      const under = lines.filter((b) => b.top + b.height / 2 > edge).length;
+      if (under) lost += (lost ? " " : "") + words.slice(Math.floor(words.length * (1 - under / lines.length)));
+    }
+    if (lost.length > 3) { seen.push(e); out.push({ In: first, Words: lost }); }
+  }
+  return out;
+})()`
+
+// paperOfPage is what a sheet of the page has room for, in CSS pixels: the size and margins its @page rule asks for, else
+// the paper it's given (inches) and half an inch all round, as printPage prints it.
+const paperOfPage = `(wide, high) => {
+  const names = { letter: [8.5, 11], legal: [8.5, 14], ledger: [11, 17], tabloid: [11, 17], a3: [11.69, 16.54], a4: [8.27, 11.69], a5: [5.83, 8.27], b4: [9.84, 13.9], b5: [6.93, 9.84] };
+  const px = (l) => { const e = document.createElement("div"); e.style.cssText = "position:absolute;visibility:hidden;padding:0;border:0;width:" + l; document.body.append(e); const w = e.getBoundingClientRect().width; e.remove(); return w; };
+  let [w, h] = [wide * 96, high * 96], edge = { Left: 48, Right: 48, Top: 48, Bottom: 48 };
+  const walk = (rules) => {
+    for (const r of rules) {
+      if (r instanceof CSSPageRule) {
+        if (r.selectorText) continue;
+        const said = r.style.getPropertyValue("size").toLowerCase().split(/\s+/).filter(Boolean), named = said.find((s) => names[s]), long = said.filter((s) => /^[\d.]/.test(s));
+        if (named) [w, h] = names[named].map((n) => n * 96);
+        else if (long.length) [w, h] = [px(long[0]), px(long[1] || long[0])];
+        if (said.includes("landscape") && w < h || said.includes("portrait") && w > h) [w, h] = [h, w];
+        for (const k in edge) { const m = r.style["margin" + k]; if (m && m !== "auto") edge[k] = px(m); }
+      } else if (r.cssRules && (!(r instanceof CSSMediaRule) || matchMedia(r.media.mediaText).matches)) walk(r.cssRules);
+    }
+  };
+  for (const s of document.styleSheets) { try { walk(s.cssRules); } catch {} }
+  return { W: w - edge.Left - edge.Right, H: h - edge.Top - edge.Bottom };
+}`
+
+// wideInPrint is what sticks out furthest beyond a sheet's right edge: Chrome then prints every page smaller, until all of
+// it fits. A long link that doesn't wrap is enough.
+const wideInPrint = `(() => {
+  const wide = innerWidth, all = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
+  if (all <= wide + 2) return { What: "", By: 0, All: all };
+  let by = 2, what = "";
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), r = document.createRange();
+  for (let n; (n = walk.nextNode()); ) {
+    if (!n.data.trim()) continue;
+    r.selectNodeContents(n);
+    for (const b of r.getClientRects()) if (b.right + scrollX - wide > by) { by = b.right + scrollX - wide; what = n.data.trim().replace(/\s+/g, " "); }
+  }
+  for (const e of document.querySelectorAll("body *")) {
+    const b = e.getBoundingClientRect();
+    if (b.width && b.right + scrollX - wide > by + 1) { by = b.right + scrollX - wide; what = "the " + e.tagName.toLowerCase() + (e.className && typeof e.className == "string" ? "." + e.className.trim().split(/\s+/)[0] : "") + " " + (e.innerText || e.alt || e.getAttribute("src") || "").trim().replace(/\s+/g, " ").slice(0, 60); }
+  }
+  return { What: what, By: what ? by : 0, All: all };
+})()`
+
 // printPage prints a page, or a page file in a folder (its path there).
 func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 	ctx, cancel := context.WithTimeout(m.ctx, pdfPrintTime)
@@ -115,11 +213,43 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 for (const i of document.querySelectorAll("img[loading=lazy]")) i.loading = "eager";
 const all = Promise.all([document.fonts.ready, ...[...document.images].filter((i) => !i.complete).map((i) => new Promise((ok) => { i.onload = i.onerror = ok; }))]);
 await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
+	_, _ = r.cc.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"media": "print"}) // the look it's printed in
+	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"returnByValue": true, "timeout": 10_000, "expression": flatShadows}); err == nil && strings.Contains(string(res), `"value":"found"`) {
+		m.note("Its soft shadows (box-shadow and text-shadow with a blur) aren't in it: in a PDF a Mac shows them as grey boxes")
+	}
 	wide, high := 8.5, 11.0
 	if !letterPaper() {
 		wide, high = 8.27, 11.69
 	}
-	res, err := r.cc.call(ctx, "Page.printToPDF", map[string]any{"printBackground": true, "preferCSSPageSize": true, "paperWidth": wide, "paperHeight": high,
+	// Measured at the width it's printed at: the paper's that the page asks for, less its margins.
+	sheet := struct{ W, H float64 }{wide*96 - 96, high*96 - 96}
+	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"returnByValue": true, "timeout": 10_000, "expression": fmt.Sprintf("(%s)(%g, %g)", paperOfPage, wide, high)}); evalOf(res, err, &sheet) != nil || sheet.W < 100 || sheet.H < 100 {
+		sheet.W, sheet.H = wide*96-96, high*96-96
+	}
+	_, _ = r.cc.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": int(sheet.W + 0.5), "height": int(sheet.H + 0.5), "deviceScaleFactor": 1, "mobile": false})
+	var over struct {
+		What    string
+		By, All float64
+	}
+	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"returnByValue": true, "timeout": 10_000, "expression": wideInPrint}); evalOf(res, err, &over) == nil && over.By > 0 {
+		m.note(fmt.Sprintf("Something is wider than its paper, so every page of it came out smaller, at about %d%%, with an empty edge: “%s” sticks out on the right. Let that wrap (overflow-wrap: anywhere) or be narrower, and the pages fill the paper again",
+			int(100*sheet.W/over.All), shortLine(over.What, 90)))
+	}
+	var cut []struct{ In, Words string }
+	res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"returnByValue": true, "timeout": 10_000, "expression": cutInPrint})
+	if err = evalOf(res, err, &cut); err == nil && len(cut) > 0 {
+		var said []string
+		for _, c := range cut[:min(len(cut), 6)] {
+			said = append(said, fmt.Sprintf("“%s” in the part that begins “%s”", shortLine(c.Words, 60), shortLine(c.In, 50)))
+		}
+		more := ""
+		if n := len(cut) - len(said); n > 0 {
+			more = fmt.Sprintf(" and in %s more", countOf(n, "place", "places"))
+		}
+		m.note("Words that don't fit in their box are cut off in it: " + strings.Join(said, "; ") + more + ". Give the box more height, or fewer or smaller words, or let it go on on the next page")
+	}
+	_, _ = r.cc.call(ctx, "Emulation.clearDeviceMetricsOverride", nil)
+	res, err = r.cc.call(ctx, "Page.printToPDF", map[string]any{"printBackground": true, "preferCSSPageSize": true, "paperWidth": wide, "paperHeight": high,
 		"marginTop": 0.5, "marginBottom": 0.5, "marginLeft": 0.5, "marginRight": 0.5, "generateTaggedPDF": !m.untagged, "generateDocumentOutline": true, "transferMode": "ReturnAsStream"})
 	var out struct {
 		Stream string `json:"stream"`

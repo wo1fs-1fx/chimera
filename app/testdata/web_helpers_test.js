@@ -16,8 +16,8 @@ const di = app.indexOf("function deviceIcon(d) {"), diEnd = app.indexOf("\n}\n",
 if (pre.some((l) => !l) || from < 0 || to < from || tl < 0 || fd < 0 || di < 0) throw new Error("app.js has moved: the Helpers panel's parts aren't where this check looks");
 const pc = (name, id = name) => ({ id, name });
 const S = { device: pc("FX3"), network: { devices: [pc("FX4"), pc("FX3"), pc("FX1"), pc("FX2")] } }, chat = { current: "c1" };
-const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
-  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack };")(S, chat);
+const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
+  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock };")(S, chat);
 
 const chi = new Function(icons + "\nreturn chi;")();
 
@@ -50,6 +50,17 @@ same(jobLine("world: qwen4 on FX1 is working on it (2 min so far, thinking off),
   { name: "world", state: "running", model: "qwen4", device: "FX1", took: "2 min", think: "off", speed: 0, saveAs: "world.html", note: "it's written, and Chimera walks through it while FX1 fixes what's wrong with it" }, "a job whose page is walked through");
 same(jobLine("world: done by qwen4 on FX1 in 3 min (4,100 tokens at 44.0 a second, thinking off), saved as `world.html` (210 lines); 2 things fixed in it on the way"),
   { name: "world", state: "done", model: "qwen4", device: "FX1", took: "3 min", tokens: 4100, speed: 44, think: "off", saved: "world.html", lines: 210, cut: false, note: "2 things fixed in it on the way" }, "and one that's done, with what was fixed");
+// Since Dec 24 a line says what its model did too (job_hands.go), and that it was stopped as it went round in circles.
+same(jobLine("facts: done by qwen4-uncensored:q4 on FX0 in 15 min (11,866 tokens at 20.8 a second, thinking low), after 13 searches and 7 pages read, saved as `sections/main-3.md` (50 lines)"),
+  { name: "facts", state: "done", model: "qwen4-uncensored:q4", device: "FX0", took: "15 min", tokens: 11866, speed: 20.8, think: "low", saved: "sections/main-3.md", lines: 50, cut: false, note: "", did: "13 searches and 7 pages read" }, "a job that looked things up");
+same(jobLine("play: done by qwen4-code:latest on FX0 in 8 min (5,935 tokens at 21.9 a second, thinking off), after 20 tries on a page; on the way, qwen4-uncensored:q4 on FX0 answered with nothing"),
+  { name: "play", state: "done", model: "qwen4-code:latest", device: "FX0", took: "8 min", tokens: 5935, speed: 21.9, think: "off", saved: "", lines: 0, cut: false, note: "on the way, qwen4-uncensored:q4 on FX0 answered with nothing", did: "20 tries on a page" }, "one that tried it out");
+same(jobLine("play: qwen3.5:9b on FX4 is working on it (6 min so far, 7 tries on a page, thinking off, 53.9 tokens a second)"),
+  { name: "play", state: "running", model: "qwen3.5:9b", device: "FX4", took: "6 min", think: "off", speed: 53.9, saveAs: "", did: "7 tries on a page" }, "one still at it");
+same(jobLine("read: qwen4 on FX4 is working on it (2 min so far, 3 searches, 1 thing looked up and 2 pages read), to be saved as `a.md`"),
+  { name: "read", state: "running", model: "qwen4", device: "FX4", took: "2 min", think: "", speed: 0, saveAs: "a.md", did: "3 searches, 1 thing looked up and 2 pages read" }, "three things it did");
+same(jobLine("play: done by m-b on FX0 in 0 s (1,023 tokens, thinking off), stopped where it began to say the same things over again; on the way, x on FX0 answered with nothing").note,
+  "stopped where it began to say the same things over again; on the way, x on FX0 answered with nothing", "one that went round in circles");
 same(jobLine("sky: not done: FX4 answered with nothing"), { name: "sky", state: "failed", why: "FX4 answered with nothing" }, "a job not done");
 same(jobLine("sky: waiting for a free computer to try again (FX4 answered with nothing)").state, "waiting", "a job waiting");
 same(jobLine("Something else entirely"), null, "a line that isn't a job's");
@@ -57,6 +68,25 @@ same(jobLine("Something else entirely"), null, "a line that isn't a job's");
 // The live line under a reply (engineJobs.movedLocked).
 same([...liveJobs("Your other computers: terrain ✓ · hud on FX1 · sky waiting · old one ✗")], [["terrain", { state: "done" }], ["hud", { state: "running", device: "FX1" }], ["sky", { state: "waiting" }], ["old one", { state: "failed" }]], "the live line");
 same([...liveJobs("")], [], "no line");
+// What an answer has from memory comes in a line of its own (job_memory.go).
+{
+  const [j] = jobResultLines("1 of 1 job is over.\n- facts: done by qwen4 on FX0 in 9 min (900 tokens at 20.0 a second), after 3 searches, saved as `a.md` (9 lines)\n  From memory, in nothing it read: “Tide Forge” (Harbor Patrol), 6,500,000 (Harbor Patrol). Check these, or leave them out.\n  It said beside the file:\n```\nTwo weren't found.\n```\nIt read: https://example.org/a.");
+  same([j.memory, j.walk, j.answer], ["“Tide Forge” (Harbor Patrol), 6,500,000 (Harbor Patrol).", undefined, "Two weren't found."], "what's from memory");
+  const h = helpersHTML({ status: "", rounds: [{ calls: [{ name: "start_jobs", args: { jobs: [{ name: "facts", task: "Check the dates." }] }, result: "1 job is started. Each computer does one at a time:\n- facts: FX0 is working on it (0 s so far)" }, { name: "job_results", args: {}, result: "1 of 1 job is over.\n- facts: done by qwen4 on FX0 in 9 min\n  From memory, in nothing it read: “Tide <b>Forge”. Check these, or leave them out.\n```\nIt was.\n```" }] }] });
+  check(h.includes('<div class="hl-label">From memory, in nothing it read</div><pre class="hl-walk">“Tide &lt;b&gt;Forge”.</pre>') && !h.includes("walked through"), "and on the page: " + h.slice(-700));
+}
+// A helper at work has a clock of its own, from when it began, not from the lead's last look at it.
+{
+  const now = Date.now(), began = now - 12 * 60e3 - 5e3;
+  same([5, 59, 60, 725, 3600, 7500].map((s) => helperClock("reading", now - s * 1000 - 200)), ["reading · 5 s", "reading · 59 s", "reading · 1 min", "reading · 12 min", "reading · 1 h 0 min", "reading · 2 h 5 min"], "its clock");
+  same(helperClock("reading", now + 5000), "reading · 0 s", "a phone whose clock is behind");
+  const m = { status: "pending", rounds: [{ calls: [{ name: "start_jobs", args: { jobs: [{ name: "facts", task: "Check the dates." }] }, result: "1 job is started. Each computer does one at a time:\n- facts: FX4 is working on it (0 s so far)" }] }],
+    _jobs: "Your other computers: facts on FX4", _doing: { facts: "searching" }, _began: { facts: began } };
+  const live = helpersHTML(m), over = helpersHTML({ ...m, status: "", _jobs: "" });
+  check(live.includes(`data-began="${began}" data-say="looking things up">looking things up · 12 min</span>`) && !live.includes("· 0 s"), "the row of one at work: " + live.slice(0, 900));
+  check(!over.includes("data-began") && over.includes("still working when the reply ended"), "and once the reply is over");
+  check(!helpersHTML({ ...m, _began: undefined }).includes("data-began"), "from an older Chimera, without it");
+}
 
 const started = "3 jobs are started. Each computer does one at a time:\n- terrain: FX2 is working on it (0 s so far), to be saved as `src/terrain.js`\n- critic: FX1 is working on it (0 s so far)\n- hud: waiting for a free computer\nThey work while you go on: do your own part now.";
 const results = "2 of 3 jobs are over.\n- terrain: done by qwen4-35b-a3b-q4 on FX2 in 4 min (6,012 tokens at 50.2 a second), saved as `src/terrain.js` (240 lines)\n  It said beside the file:\n```\nHere's the terrain module.\n```\n"
@@ -187,7 +217,7 @@ const shows = (t, key) => (rowOf(t, key).top.match(/<canvas class="hl-screen" da
 const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)</)[1];
 {
   // Its page being walked through and fixed reads and draws as such.
-  for (const [doing, screen, words] of [["checking", "reading", "being checked"], ["fixing", "writing", "fixing"]]) {
+  for (const [doing, screen, words] of [["checking", "reading", "being checked"], ["fixing", "writing", "fixing"], ["searching", "reading", "looking things up"], ["trying", "reading", "trying it out"]]) {
     const t = helpersHTML({ ...live, _jobs: "Your other computers: terrain on FX2 · hud on FX1", _doing: { terrain: doing } });
     check(shows(t, "job:terrain") === `job:terrain ${screen}` && says(t, "job:terrain").startsWith(words), `${doing}: ${shows(t, "job:terrain")}, ${says(t, "job:terrain")}`);
   }

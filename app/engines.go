@@ -201,6 +201,8 @@ type EngineView struct {
 	Grows     bool `json:"grows,omitempty"`
 	Limit     int  `json:"limit,omitempty"`
 	LadderMax int  `json:"ladder_max,omitempty"`
+	// OwnContext is the longest text its model was trained on, when its chats may grow past it (engine_stretch.go).
+	OwnContext int `json:"own_context,omitempty"`
 	// What Chimera's note to the model adds to every request (tokens, counted as Chimera counts):
 	// for a new chat (with its tools), and for a chat from before notes, which has no tools.
 	NoteTokens       int `json:"note_tokens,omitempty"`
@@ -828,6 +830,11 @@ func (m *EngineManager) Views() []EngineView {
 		if lad := m.ladderLocked(s.ID, false); s.Grows && len(lad) > 0 {
 			v.Grows, v.Ladder, v.LadderName = true, lad, ladderName(m.versionsLocked(s.ID, false))
 			v.Limit, v.LadderMax = lad[len(lad)-1].Window, m.ladderTopLocked(s.ID)
+			if p, _ := s.modelPath(); p != "" {
+				if own := m.modelMaxLocked(p); own > 0 && own < v.LadderMax {
+					v.OwnContext = own
+				}
+			}
 			top := s
 			top.Context = v.Limit
 			v.MaxTokens = top.maxTokens() // a reply may grow to the top
@@ -1152,7 +1159,7 @@ func (m *EngineManager) modelMaxLocked(path string) int {
 	if err != nil {
 		return 0
 	}
-	key := fmt.Sprintf("%s|%d", path, st.Size())
+	key := modelKey(path, st.Size())
 	if v, ok := m.modelMax[key]; ok {
 		return v
 	}
@@ -2573,6 +2580,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			where = "this computer's drive"
 		}
 	}
+	spec.Env = append(spec.Env, m.stretchFor(ctx, spec, model)...) // a window past the model's own (engine_stretch.go)
 	from := " from " + where
 	if lent {
 		from = "" // another computer's asker needn't see this one's folders
@@ -3524,6 +3532,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceHands):
+		return toolSetHands
 	case strings.Contains(note, toolsSentencePart):
 		return toolSetPart
 	case strings.Contains(note, toolsSentenceDesk):
@@ -3989,6 +3999,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if top > window {
 			line = roomLineGrows(prompt, window, top, budget)
 		}
+		if tools && set >= toolSetHands {
+			line = eachStep(line)
+		}
 		send = withModelNote(msgs, note, line)
 		if tools {
 			emit(genEvent{Type: "room", Reason: line})
@@ -4104,8 +4117,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		pickUps  int  // times it filled its room while still thinking and went on (pickup.go)
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 		carry    = carryOnNote
+		lastWord bool // it wrote as much as one reply can, and was asked to finish (lastWordLine)
 	)
 	loop := newOllamaLoop(spec, run.Newest, kit.list()...) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
 		r := *spec.Ollama
 		r.Asked, spec.Ollama = run.Newest, &r
@@ -4188,7 +4203,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow, Undo: ts.lastUndo, read: ts.readNow, anew: ts.anew}
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, read: ts.readNow, anew: ts.anew}
 		loop.did(call)
 		return call, ctx.Err() == nil
 	}
@@ -4206,7 +4221,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body[k] = v
 		}
 		spec.thinkingFields(run.Thinking, body)
-		early := &earlyCalls{}
+		early := &earlyCalls{free: ts.takesOnlyWhatsThere}
 		ectx, callOff := context.WithCancel(rctx)
 		early.run = func(c engineCall) (ToolCall, bool) { return runCall(ectx, c, false) }
 		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit, early.complete)
@@ -4216,7 +4231,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ran := early.wait() // calls that handed work over, run while it wrote the rest (engine_early.go)
 		callOff()
 		if len(ran) > 0 && (failed != nil || rctx.Err() != nil) {
-			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}}) // done all the same
+			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: inTurn(ran)}}) // done all the same
 			if failed == nil {
 				return finish(enginePart{})
 			}
@@ -4273,7 +4288,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if round == 0 {
 			final.WaitSecs = part.waitSecs
 		}
-		if len(part.calls) == 0 || !tools || loop.over() || rctx.Err() != nil {
+		if len(part.calls) == 0 || !tools || over() || rctx.Err() != nil {
 			// It stopped after its thinking with no call and no answer (Dec 21 2026: Qwen3.8 Flash Next
 			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
 			thought := strings.TrimSpace(part.thinking) != ""
@@ -4282,7 +4297,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			if loop != nil && !loop.claimed {
 				claim = loop.claimsMore(part.content)
 			}
-			if tools && !run.Lent && (!carried || claim != "") && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
+			if tools && !run.Lent && (!carried || claim != "") && !over() && rctx.Err() == nil && part.finish != "length" &&
 				(cant || soon || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
 				line, now := carryOnLine(part.thinking), part.prompt
 				switch {
@@ -4327,7 +4342,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				}
 			}
 			// Remus goes over what it made before the person gets it, and it goes on from what he found.
-			if run.Twin != nil && !loop.over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
+			if run.Twin != nil && !over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
 				folder := ""
 				if ts != nil {
 					folder = ts.folder
@@ -4361,7 +4376,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			// It filled the room it had while still thinking: it sums up what it had worked
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
-			if pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" ||
+			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" ||
 				loop != nil && run.MaxTokens > 0 && written >= run.MaxTokens-16 { // the longest reply set in Settings stopped it: the person's to raise
 				return finish(part)
 			}
@@ -4408,7 +4423,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			continue
 		}
 		// A round of tool calls: run them, then ask again with what they gave back.
-		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}
+		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs}
 		// What's left for what the calls give back, in the biggest window the reply may grow into.
 		ts.top = top
 		if ts.room = max(top-sentEst-estimateTokens(part.thinking+part.content)-512, 1); part.prompt > 0 {
@@ -4417,15 +4432,25 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		for _, c := range ran {
 			ts.room = max(ts.room-estimateTokens(c.Result), 1)
 		}
-		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
-			call, ok := runCall(rctx, c, true)
+		var left []int
+		for i := range part.calls {
+			if _, ok := ran[i]; !ok {
+				left = append(left, i)
+			}
+		}
+		for len(left) > 0 {
+			k := nextCall(part.calls, left, ts.takesOnlyWhatsThere)
+			i := left[k]
+			left = slices.Delete(left, k, k+1)
+			call, ok := runCall(rctx, part.calls[i], true)
 			if ok || ts.leftSome() {
-				rec.Calls = append(rec.Calls, call)
+				ran[i] = call
 			}
 			if !ok {
 				break // Stop: the calls that finished are kept with the round, and one that had done something by then
 			}
 		}
+		rec.Calls = inTurn(ran)
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})
 		}
@@ -4444,6 +4469,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				used += estimateTokens(c.Result) + 16 + callPictureTokensWith(c, pics)
 			}
 		}
+		// How long an answer may be holds for each step, and a long job's steps together may write several of those. On
+		// Dec 24 2026 the maker of a book had written 65,034 tokens in 41 steps, of the 65,536 its engine allows an answer,
+		// and its reply ended there without a word, two other computers still reading over what it had made.
+		budget = nextBudget(budget, written, budget0, run.MaxTokens)
 		maxTok = min(budget-written, window-used-512)
 		reading, readPhase := "Reading what the tools gave back…", ""
 		// Short of room in the window for its next request (not in the reply's own length): up its
@@ -4478,6 +4507,19 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
 				maxTok = min(budget-written, window-used-512)
 			}
+		}
+		if room := min(lastWordRoom, window-used-512-estimateTokens(lastWordLine(written))); maxTok < 1024 && room >= 1024 && tools && !run.Lent &&
+			(run.MaxTokens <= 0 || written+1024 < run.MaxTokens) { // not where the person set the end
+			rec := ToolRound{PickUp: lastWordLine(written)}
+			emit(genEvent{Type: "round", Round: &rec})
+			extra = append(extra, roundMessagesWith(rec, pics)...)
+			rounds = append(rounds, rec)
+			sentEst += roundTokensWith(rec, pics)
+			lastWord, budget, maxTok = true, written+room, room
+			addNote(fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
+				spec.Name, fmtNum(written), countOf(round+1, "step", "steps")))
+			phased("", "It has written as much as one reply can: having it finish with what it has…")
+			continue
 		}
 		if maxTok < 1024 {
 			// After the reply's other notes (its pictures', say), not in their place.
@@ -5056,7 +5098,7 @@ const (
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetDesk, toolSetPart: // with every tool, and nothing said of the computer: a chat's own is noteFor's
+	case toolSetDesk, toolSetPart, toolSetHands: // with every tool, and nothing said of the computer: a chat's own is noteFor's
 		return s.noteFor(toolKit{set: set}, false, "", skills, notes)
 	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps, toolSetSite:
 		return s.modelNoteSkillsFor(set, skills, notes)
@@ -5319,6 +5361,34 @@ func (s EngineSpec) modelNoteFor(set int, notes string) string {
 		lines = append(lines, notes)
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+// replyRooms is how many times the longest answer all the steps of one reply may write together, and lastWordRoom the
+// room for its last word once it has.
+const (
+	replyRooms   = 4
+	lastWordRoom = 8_192
+)
+
+// nextBudget is how many tokens a reply may have written by the end of its next step: one answer's room (each) more, and
+// replyRooms of those in all, but never past the longest reply the person set in Settings (most, 0 for none).
+func nextBudget(budget, written, each, most int) int {
+	all := each * replyRooms
+	if most > 0 {
+		all = min(all, most)
+	}
+	return max(budget, min(written+each, all))
+}
+
+// lastWordLine asks a reply that has written as much as one can to finish. The page knows it by its start (roundHTML).
+func lastWordLine(written int) string {
+	return lastWordMark + ": it has written as much as one reply can (" + fmtNum(written) + " tokens). Answer the person now, in words, with what there is: " +
+		"what you made and where it is, what you found, and plainly what's left to do. They can ask you to go on.]"
+}
+
+// eachStep is a room line for a reply with tools, whose steps may each be as long as it says (from tool set 15 on).
+func eachStep(line string) string {
+	return strings.Replace(line, " This reply can use up to ", " Each step of your reply can use up to ", 1)
 }
 
 // roomLineTokens is about what roomLine adds to a request (Chimera's count).

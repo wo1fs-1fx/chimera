@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,7 +32,8 @@ const (
 	runCopyFilesMax = 4000    // files of the chat's folder copied for a run
 	runCopyBytesMax = 1 << 30
 	runCopyFileMax  = 512 << 20
-	runBackFilesMax = 40 // what a run made, copied back into runs/<N>/
+	runBackFilesMax = 400 // what a run made, copied back into runs/<N>/
+	runBackNamed    = 40  // and how many of them the model hears of one by one
 	runBackBytesMax = 50 << 20
 	runOutputMax    = 6000 // characters of what it printed given back
 	mendLeast       = 1500 // of code given in a call: one that long and fails is sooner put right than given again
@@ -435,7 +437,7 @@ type runLeft struct {
 
 // copyForRun copies the chat's folder into dst for a run: its files as regular files
 // (a link only if it stays inside the folder), hidden ones left out, up to the limits;
-// the script itself always; then what earlier runs made (earlierRuns; mine: this chat's
+// the script itself always ("": none is run yet); then what earlier runs made (earlierRuns; mine: this chat's
 // own). It gives each copy's size and time, to tell what the run changed.
 func copyForRun(folder, dst, script string, mine map[int]bool, not func(dir string) bool) (map[string]runStamp, runLeft, error) {
 	stamps := map[string]runStamp{}
@@ -527,7 +529,7 @@ func copyForRun(folder, dst, script string, mine map[int]bool, not func(dir stri
 	if err := copyAs(script, script); err != nil {
 		return nil, left, err
 	}
-	if _, ok := stamps[script]; !ok {
+	if _, ok := stamps[script]; !ok && script != "" {
 		return nil, left, errors.New("the script itself couldn't be copied")
 	}
 	var why []string
@@ -618,6 +620,10 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	}
 	n := nextRun(root)
 	dir := fmt.Sprintf("runs/%d", n)
+	if len(made) > runBackNamed { // a page with all its pictures, say: the page is what it was run for, so it goes first
+		made = slices.Clone(made)
+		sort.SliceStable(made, func(i, j int) bool { return made[i].kind != "picture" && made[j].kind == "picture" })
+	}
 	var copied, skipped []string
 	var bytes int64
 	pics := false // a picture look_at can look at was copied
@@ -681,8 +687,14 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		default:
 			hint = " (look_at can look at its pictures)"
 		}
+		if more := len(copied) - runBackNamed; more > 0 {
+			copied = append(copied[:runBackNamed:runBackNamed], fmt.Sprintf("and %d more there", more))
+		}
 		fmt.Fprintf(&b, " "+backInFolder+"%s/%s: %s.", dir, hint, strings.Join(copied, ", "))
 		b.WriteString(ts.keepRun(n))
+	}
+	if more := len(skipped) - runBackNamed; more > 0 {
+		skipped = append(skipped[:runBackNamed:runBackNamed], fmt.Sprintf("and %d more", more))
 	}
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, " Not copied: %s.", strings.Join(skipped, ", "))

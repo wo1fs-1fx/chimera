@@ -1027,6 +1027,12 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .notes-dialog textarea { margin-top: 14px; min-height: 200px; resize: vertical; font-size: 13.5px; line-height: 1.5; }
 .notes-told { font-size: 12.5px; }
 .mem-folder { margin-top: 14px; }
+.dialog.told-dialog { width: min(860px, 100%); }
+.told-dialog .cn-part pre { max-height: min(38vh, 420px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.told-tools { margin: 8px 0 0; max-height: min(38vh, 420px); overflow: auto; font-size: 13px; line-height: 1.5; }
+.told-tools dt { color: var(--silver); font-weight: 600; margin-top: 10px; }
+.told-tools dt:first-child { margin-top: 0; }
+.told-tools dd { margin: 2px 0 0; color: var(--pewter); }
 .cn-switch { margin-top: 14px; }
 .cn-what { display: grid; gap: 8px; margin-top: 12px; }
 .cn-head { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--pewter); }

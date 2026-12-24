@@ -661,3 +661,53 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 		t.Error("the same script under another name isn't known")
 	}
 }
+
+// A picture's own link gives a copy of the picture, as find_pictures would, and nobody is asked. What only looks like one,
+// or what the person wants saved, goes the usual way.
+func TestAPictureIsKeptWithoutAsking(t *testing.T) {
+	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		switch r.URL.Path {
+		case "/cover.png":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(testPicture(t, "png", 512, 640))
+		case "/unnamed": // a server that doesn't say what it is
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(testPicture(t, "jpeg", 300, 200))
+		case "/odd.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			io.WriteString(w, "This is no picture. "+strings.Repeat("Not at all. ", 60))
+		case "/drawing.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"></svg>`)
+		}
+	})
+	b := newDeskBench(t)
+	anew := func(set int, said string) {
+		b.ts = &toolSet{app: b.a, engine: "Fake Flash", folder: b.folder, set: set, permits: b.ts.permits, asked: said}
+	}
+	anew(toolSetHands, "Make me a booklet on the harbor, with pictures from the web")
+	res, shown, bad, asked := b.fetchIt(site.URL+"/cover.png", "pictures/heroes.png")
+	if bad || len(asked) != 0 || !strings.HasPrefix(res, "Saved `pictures/heroes.jpg`: a copy of the picture at that link, 512 × 640, from 127.0.0.1") || !strings.HasPrefix(shown, "Saved a picture from 127.0.0.1") {
+		t.Fatalf("asked %d, %q\n%s", len(asked), shown, res)
+	}
+	data, err := os.ReadFile(filepath.Join(b.folder, "pictures/heroes.jpg"))
+	if err != nil || http.DetectContentType(data) != "image/jpeg" || b.ts.wrote["pictures/heroes.jpg"] != bytesSum(data) || b.ts.lastFile != "pictures/heroes.jpg" || !b.ts.webSeen || b.ts.downloads != 1 {
+		t.Errorf("%v, %d bytes, %v, last %q, %v", err, len(data), b.ts.wrote, b.ts.lastFile, b.ts.webSeen)
+	}
+	if res, _, bad, asked = b.fetchIt(site.URL + "/unnamed"); bad || len(asked) != 0 || !strings.HasPrefix(res, "Saved `pictures/unnamed.jpg`: a copy") {
+		t.Errorf("one its server doesn't name: asked %d\n%s", len(asked), res)
+	}
+	for _, p := range []string{"/odd.jpg", "/drawing.svg"} {
+		if res, _, _, asked = b.fetchIt(site.URL + p); len(asked) != 1 || strings.Contains(res, "a copy of the picture") {
+			t.Errorf("%s: asked %d\n%s", p, len(asked), res)
+		}
+	}
+	anew(toolSetHands, "Download the cover for me")
+	if res, _, _, asked = b.fetchIt(site.URL+"/cover.png", "cover.png"); len(asked) != 1 || !strings.HasPrefix(res, "Saved `cover.png`") {
+		t.Errorf("they want the file: asked %d\n%s", len(asked), res)
+	}
+	anew(toolSetPart, "Make me a booklet on the harbor")
+	if res, _, _, asked = b.fetchIt(site.URL+"/cover.png", "old.png"); len(asked) != 1 || !strings.HasPrefix(res, "Saved `old.png`") {
+		t.Errorf("a chat from before: asked %d\n%s", len(asked), res)
+	}
+}

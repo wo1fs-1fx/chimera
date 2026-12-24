@@ -116,6 +116,7 @@ def split_note(text):
     (without the line on the room left that Chimera adds to the newest message, the
     date and time before it, or the line in place of pictures that couldn't come)."""
     text = re.sub(r"\n*\[Chimera: [^\n]*\]$", "", text)
+    text = re.sub(r"\n*\[Chimera: you run on [^\]]*\]$", "", text)  # which computers there are (network_line.go)
     text = re.sub(r"\n*\[Chimera: on the person's computer it's [^\n]*\]$", "", text)
     if text.startswith(GONE):
         text = text[len(GONE):].lstrip("\n")

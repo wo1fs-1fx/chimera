@@ -237,6 +237,58 @@ func TestAWideTableIsPrintedWhole(t *testing.T) {
 	})
 }
 
+// Soft shadows aren't printed: a Mac shows what Chrome makes of them as grey boxes. Sharp ones stay, and what the page
+// looks like in print is what counts.
+func TestSoftShadowsArentPrinted(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	const look = `<!doctype html><style>div{width:3in;height:1in;background:#fff;margin:.4in}.soft{box-shadow:0 2mm 6mm #0006}h1{text-shadow:0 0 3mm red}.tag::after{content:"new";background:#efe;box-shadow:0 0 4mm #000}
+.sharp{box-shadow:2mm 2mm 0 #c00}.screen{box-shadow:0 0 4mm #000}@media print{.screen{box-shadow:none}}</style>`
+	b := newDeskBench(t)
+	for name, c := range map[string]struct {
+		body string
+		soft bool
+	}{
+		"cards": {`<div class="soft">One</div><div class="soft">Two</div>`, true}, "heading": {`<h1>One</h1><h1>Two</h1>`, true}, "tags": {`<p class="tag">One</p><p class="tag">Two</p>`, true},
+		"sharp": {`<div class="sharp">One</div><div class="sharp">Two</div>`, false}, "on the screen": {`<div class="screen">One</div>`, false},
+	} {
+		b.put(chatHome+"/"+name+".html", look+c.body)
+		res, _, bad, _ := b.convert(`{"path": "` + name + `.html", "save_as": "` + name + `.pdf"}`)
+		pdf := b.read(chatHome + "/" + name + ".pdf")
+		if bad || strings.Contains(res, "Its soft shadows") != c.soft || strings.Contains(pdf, "/SMask") {
+			t.Errorf("%s: a mask in it: %v; %s", name, strings.Contains(pdf, "/SMask"), res)
+		}
+	}
+}
+
+// Words that a box as large as a sheet hides because they don't fit are named: on paper nobody can scroll to them.
+func TestWordsCutOffInPrintAreNamed(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	const look = `<!doctype html><style>@page{size:A4;margin:0}body{margin:0}.sheet{width:210mm;height:297mm;padding:20mm;box-sizing:border-box;overflow:hidden;break-after:page;font:12pt Arial}.gone{display:none}</style>`
+	para := func(n int) string {
+		return strings.Repeat("Mars has two small moons, and both are named for the god's sons. ", n)
+	}
+	b := newDeskBench(t)
+	for name, c := range map[string]struct{ body, want string }{
+		"fits":      {`<section class="sheet"><h1>Mars</h1><p>` + para(10) + `</p></section><section class="sheet"><h1>Venus</h1><p>None.</p></section>`, ""},
+		"too long":  {`<section class="sheet"><h1>Mars</h1><p>` + para(80) + `</p><p>The last words.</p></section><section class="sheet"><h1>Venus</h1><p>None.</p></section>`, "in the part that begins “Mars Mars has two small moons"},
+		"a picture": {`<section class="sheet"><h1>Mars</h1><div style="height:400mm;background:#c40"></div></section>`, ""},
+		"unseen":    {`<section class="sheet"><h1>Mars</h1><div style="height:260mm"></div><p class="gone">Not shown at all.</p><p style="visibility:hidden;margin-top:20mm">Nor is this.</p></section>`, ""},
+		"narrow":    {`<section style="height:120mm;overflow:hidden;padding:10mm;font:12pt Arial"><h2>Mars</h2><p>` + para(40) + `</p></section>`, "in the part that begins “Mars Mars has two"}, // it fits a screen, not the paper
+
+		"goes on": {`<h1>Mars</h1><p>` + para(200) + `</p>`, ""},
+	} {
+		b.put(chatHome+"/"+name+".html", look+c.body)
+		res, _, bad, _ := b.convert(`{"path": "` + name + `.html", "save_as": "` + name + `.pdf"}`)
+		if said := strings.Contains(res, "Words that don't fit in their box are cut off"); bad || said != (c.want != "") || !strings.Contains(res, c.want) || c.want != "" && strings.Contains(res, "Venus") {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
+}
+
 // A page that asks for ever more memory is ended before it has the computer's.
 func TestAPageThatTakesTooMuchMemory(t *testing.T) {
 	if chromePath() == "" {
@@ -258,6 +310,75 @@ for (let i = 0; i < 6; i++) { kept.push(new Uint8Array(5e7).fill(i)); for (const
 		printMemory = was
 		if res, _, bad, _ := b.convert(`{"path": "hungry.html", "save_as": "hungry.` + ext + `"}`); bad {
 			t.Errorf("%s, with room: %s", ext, res)
+		}
+	}
+}
+
+// A page in a folder of its own may show pictures from anywhere in the chat's folder, as it does in the chat.
+func TestAPagesPicturesFromAnotherFolder(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	b := newDeskBench(t)
+	b.put(chatHome+"/pictures/cover.jpg", string(testPicture(t, "jpeg", 300, 400)))
+	b.put(chatHome+"/book/page.html", `<!doctype html><title>Book</title><h1>Mars</h1><img src="../pictures/cover.jpg"><img src="../pictures/none.jpg"><img src="../../../outside.jpg">`)
+	b.put("outside.jpg", string(testPicture(t, "jpeg", 300, 400)))
+	res, _, bad, _ := b.convert(`{"path": "book/page.html", "save_as": "book.pdf"}`)
+	if pdf := b.read(chatHome + "/book.pdf"); bad || strings.Contains(res, "cover.jpg") || !strings.Contains(res, "none.jpg") || !strings.Contains(pdf, "/Width 300") {
+		t.Errorf("%s", res)
+	}
+	if res, _, bad, _ = b.convert(`{"path": "book/page.html", "save_as": "book.png"}`); bad || strings.Contains(res, "cover.jpg") {
+		t.Errorf("as a picture: %s", res)
+	}
+}
+
+// What a model makes once more takes the place of what it had made: its old version is kept. What's anybody else's, or
+// was changed since, keeps its name.
+func TestAFileMadeAgainKeepsItsName(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	b := newDeskBench(t)
+	b.put(chatHome+"/book.html", `<!doctype html><title>Book</title><h1>Mars</h1>`)
+	const again = `{"path": "book.html", "save_as": "book.pdf"}`
+	if res, _, bad, _ := b.convert(again); bad || !strings.HasPrefix(res, "Made `book.pdf` in this chat's folder") || strings.Contains(res, "took the place") {
+		t.Fatalf("at first: %s", res)
+	}
+	first := b.read(chatHome + "/book.pdf")
+	b.put(chatHome+"/book.html", `<!doctype html><title>Book</title><h1>Mars and Venus</h1>`)
+	res, _, bad, _ := b.convert(again)
+	if bad || !strings.HasPrefix(res, "Made `book.pdf` in this chat's folder") || !strings.Contains(res, "It took the place of the one you had made there.") || b.read(chatHome+"/book.pdf") == first {
+		t.Errorf("once more: %s", res)
+	}
+	kept, _ := filepath.Glob(filepath.Join(b.ts.writeHistoryDir(b.folder), "*book.pdf"))
+	if len(kept) != 1 {
+		t.Errorf("its old version isn't kept: %q", kept)
+	}
+	b.put(chatHome+"/book.pdf", "%PDF- somebody else's")
+	if res, _, bad, _ = b.convert(again); bad || !strings.HasPrefix(res, "Made `book 2.pdf`") || b.read(chatHome+"/book.pdf") != "%PDF- somebody else's" {
+		t.Errorf("somebody else's: %s", res)
+	}
+}
+
+// A page with something wider than its paper is printed smaller, all of it: the model is told what sticks out.
+func TestWhatShrinksAPageIsNamed(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	const link = "https://example.org/wiki/A_very_long_name_of_a_page_that_does_not_wrap_anywhere_at_all_and_goes_on_and_on_and_on_for_ever"
+	b := newDeskBench(t)
+	for name, c := range map[string]struct{ page, want string }{
+		"a link":         {`<style>@page{size:letter;margin:0}body{margin:0;font:12pt Arial}p{margin:1in 1in 1in 4in}</style><p>Source: ` + link + `</p>`, "“Source: https://example.org/wiki/A_very_long_name"},
+		"one that wraps": {`<style>@page{size:letter;margin:0}body{margin:0;font:12pt Arial}p{margin:1in 1in 1in 4in;overflow-wrap:anywhere}</style><p>Source: ` + link + `</p>`, ""},
+		"a box":          {`<style>@page{size:letter;margin:1in}</style><div class="card big" style="width:7.5in">The card</div>`, "“the div.card The card” sticks out"},
+		"with room":      {`<style>@media print{@page{size:11in 8.5in;margin:1in}}</style><div class="card" style="width:8.5in">The card</div>`, ""},
+		"landscape":      {`<style>@page{size:A4 landscape;margin:10mm}</style><div style="width:270mm">The card</div>`, ""},
+		"plain":          {`<h1>Mars</h1><p>Two moons.</p>`, ""},
+	} {
+		b.put(chatHome+"/"+name+".html", "<!doctype html>"+c.page)
+		res, _, bad, _ := b.convert(`{"path": "` + name + `.html", "save_as": "` + name + `.pdf"}`)
+		if said := strings.Contains(res, "wider than its paper"); bad || said != (c.want != "") || !strings.Contains(res, c.want) {
+			t.Errorf("%s: %s", name, res)
 		}
 	}
 }

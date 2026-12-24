@@ -20,6 +20,9 @@ const (
 	// A job's page, once it's written (job_mend.go): walked through here, and then fixed by its writer.
 	nowChecking = "checking"
 	nowFixing   = "fixing"
+	// A job with tools (job_hands.go): what it asked for is looked up, or tried out, here.
+	nowSearching = "searching"
+	nowTrying    = "trying"
 )
 
 // nowDoing follows one request on another computer: what it does goes by what comes back from it.

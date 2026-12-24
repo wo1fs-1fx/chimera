@@ -143,7 +143,11 @@ func (a *App) ollamaKit(can map[string]bool, sees, web bool) toolKit {
 
 // webTool says whether a tool goes to the web.
 func webTool(name string) bool {
-	return name == "web_search" || name == "read_url" || name == "download_file"
+	switch name {
+	case "web_search", "read_url", "download_file", "look_up", "find_pictures":
+		return true
+	}
+	return false
 }
 
 // offTheWeb is what a tool for the web says in a chat that was kept off it after it began (Session → Web).

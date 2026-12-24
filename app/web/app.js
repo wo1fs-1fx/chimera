@@ -120,7 +120,7 @@ function setView(v) {
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v}`));
   try { localStorage.setItem("chimera.view", v); } catch { /* private mode */ }
   if (S) renderView(); // what changed while another one showed
-  if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); enterChat(); }
+  if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); playHelperClocks(); enterChat(); }
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
   if (v === "settings" && typeof loadApps === "function") loadApps(); // apps.js
@@ -165,7 +165,7 @@ function render() {
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
   paintDownloads();
 }
-onAwake((on) => { if (on && drawLate) render(); if (on) playScreens(); });
+onAwake((on) => { if (on && drawLate) render(); if (on) { playScreens(); playHelperClocks(); } });
 
 // What each view draws from the state. The library's lists come by themselves (loadLibrary and the rest).
 function renderView() {
@@ -1285,6 +1285,46 @@ function editGroupNotes(g) {
 }
 
 // What a chat gets of your notes (chat_notes.go), and a switch for them in this chat.
+// What the model is told before and beside your words (told.go): Chimera's note, what goes along with a message, and
+// its tools. A new chat's is what it would be told now.
+async function openTold() {
+  const p = pickedModel(), engine = p.model.startsWith("engine:") ? p.model.slice(7) : "", q = new URLSearchParams();
+  if (chat.current) q.set("chat", chat.current);
+  else for (const [k, v] of [["group", chat.group], ["no_notes", chat.noNotes && "1"], ["no_web", chat.noWeb && "1"], ["tools", chatTools() && "1"]]) if (v) q.set(k, v);
+  const here = engine ? null : toolsEngine();
+  if (engine) q.set("engine", engine);
+  else if (here) q.set("ollama", here.id.slice(7));
+  let t;
+  try { t = await api("GET", `/api/told?${q}`); } catch (e) { toast(e.message, true); return; }
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = toldHTML(t);
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-told]");
+    if (e.target === box || (b && b.dataset.told === "close")) close();
+    else if (b && b.dataset.told === "copy") writeClip([t.note, t.lines].filter(Boolean).join("\n\n")).then(() => toast("Copied"), () => toast("Couldn't copy it", true));
+    else if (b && b.dataset.told === "memory") { close(); setView("settings"); $("#settings-memory").scrollIntoView({ block: "start" }); }
+  });
+  $("[data-told=close]", box).focus();
+}
+function toldHTML(t) {
+  const part = (title, body, open) => `<details class="cn-part"${open ? " open" : ""}><summary>${title}</summary>${body}</details>`;
+  const tools = t.tools || [];
+  return `<div class="dialog notes-dialog told-dialog" role="dialog" aria-modal="true" aria-labelledby="told-title">
+    <h2 class="dialog-title" id="told-title">What the model is told</h2>
+    <p class="fine">${t.fresh ? "A new chat with this model starts with this, before your first words." : "Its model reads this before the chat, with every message. A chat keeps the note it began with."}${t.older ? " This one is from an earlier Chimera: <b>Update this chat</b> in its menu brings it up to date." : ""}</p>
+    <div class="cn-what">${t.note ? part("Chimera's note", `<pre>${esc(t.note)}</pre>`, true) : '<p class="fine">No note: this chat is from before Chimera had one.</p>'}
+    ${t.lines ? part(t.fresh ? "Along with your first message" : "Along with your newest message", `<pre>${esc(t.lines)}</pre>`, true) : ""}
+    ${tools.length ? part(`Its ${plural(tools.length, "tool")}`, `<dl class="told-tools">${tools.map((x) => `<dt>${esc(x.name)}</dt><dd>${esc(x.what)}</dd>`).join("")}</dl>`) : ""}</div>
+    <p class="fine">To tell your chats something yourself, add it to your memory or to a group's notes.</p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-told="memory">Edit my memory</button><button type="button" class="btn quiet" data-told="copy">Copy</button><button type="button" class="btn" data-told="close">Done</button></div>
+  </div>`;
+}
+
 async function openChatNotes() {
   const id = chat.current;
   let sess = null;
@@ -2846,7 +2886,7 @@ function readsWeb(m) {
   if (!m) return "";
   if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return "web";
   const calls = (m.rounds || []).flatMap((r) => (r && r.calls) || []).filter(Boolean);
-  if (calls.some((c) => !c.error && (c.name === "web_search" || c.name === "read_url" || c.name === "download_file")
+  if (calls.some((c) => !c.error && (["web_search", "read_url", "download_file", "look_up", "find_pictures"].includes(c.name) || c.web)
     || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))) return "web";
   return calls.some((c) => c.past) ? "files" : "";
 }
@@ -3520,9 +3560,10 @@ function splitWho(w) {
 // jobLine reads one "name: …" line of start_jobs' or job_results' answer (remoteJob.line).
 const JOB_DUR = "((?:\\d+ h )?\\d+ (?:s|min))";
 // Since Dec 21 a line may say the thinking its job was asked for ("thinking low"), while it works,
-// how fast it's writing, and what became of it on the way ("; on the way, …", job_think.go).
-const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?(?:, thinking ([a-z]+))?\\))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:; (.*))?$");
-const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far(?:, thinking ([a-z]+))?(?:, ([\d.]+) tokens a second)?\)(?:, to be saved as `([^`]+)`)?(?:; (.*))?$/;
+// how fast it's writing, and what became of it on the way ("; on the way, …", job_think.go). Since Dec 24 also what it
+// did ("after 13 searches and 7 pages read", job_hands.go), and that it went round in circles (job_circles.go).
+const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?(?:, thinking ([a-z]+))?\\))?(?:, after (.+?))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:, (stopped where it began to say the same things over again))?(?:; (.*))?$");
+const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far(?:, (?!thinking |[\d.]+ tokens a second)(.+?))?(?:, thinking ([a-z]+))?(?:, ([\d.]+) tokens a second)?\)(?:, to be saved as `([^`]+)`)?(?:; (.*))?$/;
 const JOB_FAIL_RE = /^(.+?): not done: (.*)$/;
 const JOB_WAIT_RE = /^(.+?): waiting for (.+)$/;
 function jobLine(line) {
@@ -3530,8 +3571,8 @@ function jobLine(line) {
   const given = s !== (line || "") ? { given: true } : {};
   const num = (x) => (x ? +x.replace(/,/g, "") : 0);
   let g;
-  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, think: g[6] || "", saved: g[7] || "", lines: num(g[8]), cut: !!g[9], note: g[10] || "", ...given };
-  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], think: g[4] || "", speed: g[5] ? +g[5] : 0, saveAs: g[6] || "", ...(g[7] ? { note: g[7] } : {}) };
+  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, think: g[6] || "", saved: g[8] || "", lines: num(g[9]), cut: !!g[10], note: [g[11], g[12]].filter(Boolean).join("; "), ...(g[7] ? { did: g[7] } : {}), ...given };
+  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], think: g[5] || "", speed: g[6] ? +g[6] : 0, saveAs: g[7] || "", ...(g[8] ? { note: g[8] } : {}), ...(g[4] ? { did: g[4] } : {}) };
   if ((g = s.match(JOB_FAIL_RE))) return { name: g[1], state: "failed", why: g[2] };
   if ((g = s.match(JOB_WAIT_RE))) return { name: g[1], state: "waiting", why: g[2] };
   return null;
@@ -3546,9 +3587,14 @@ function jobResultLines(text) {
     const j = jobLine(lines[i].slice(2));
     if (!j) continue;
     let k = i + 1;
-    // What walking through its page came to (job_mend.go), then its words beside the file.
+    // What walking through its page came to (job_mend.go), what its answer has from memory (job_memory.go), then its
+    // words beside the file.
     const walk = [];
-    while (/^  \S/.test(lines[k] || "") && lines[k].trim() !== "It said beside the file:") walk.push(lines[k++].slice(2));
+    while (/^  \S/.test(lines[k] || "") && lines[k].trim() !== "It said beside the file:") {
+      const l = lines[k++].slice(2);
+      if (l.startsWith("From memory, in nothing it read: ")) j.memory = l.slice(33).replace(/ Check these, or leave them out\.$/, "");
+      else walk.push(l);
+    }
     if (walk.length) j.walk = walk.join("\n");
     if ((lines[k] || "").trim() === "It said beside the file:") k++;
     const f = (lines[k] || "").match(/^(`{3,})\s*$/);
@@ -3639,7 +3685,7 @@ function helperRows(m) {
     for (const [name, l] of liveJobs(m._jobs)) {
       const was = jobs.get(name) || { name, task: readerTask(name) };
       if (was.state === "done" || was.state === "failed") continue; // its line in a round said more
-      jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "", doing: (m._doing || {})[name] || "" });
+      jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "", doing: (m._doing || {})[name] || "", began: (m._began || {})[name] || 0 });
     }
     for (const a of m._asks || []) asks.push({ ...a, who: a.device, secs: 0, error: false, answer: "", why: "", pending: !a.over });
   }
@@ -3652,7 +3698,7 @@ const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.maker
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
 // What one at work does at this moment (helper_now.go), as its row says it; its screen draws it (screens.js).
-const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing" };
+const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing", searching: "looking things up", trying: "trying it out" };
 
 // What a job is, in a line: its task's first sentence, said of the helper ("You are writing the lore page"
 // reads "Writing the lore page"); its name when nothing says more.
@@ -3674,17 +3720,17 @@ function helperWho(device, model) {
 }
 
 // What a row's screen shows: what its helper does now, else how it stands (screens.js draws each).
-const helperScreen = (st, doing) => (st === "running" ? ({ checking: "reading", fixing: "writing" }[doing] || (HELPER_DOING[doing] ? doing : "reading")) : { waiting: "waiting", failed: "failed" }[st] || "done");
+const helperScreen = (st, doing) => (st === "running" ? ({ checking: "reading", fixing: "writing", searching: "reading", trying: "reading" }[doing] || (HELPER_DOING[doing] ? doing : "reading")) : { waiting: "waiting", failed: "failed" }[st] || "done");
 
 // A row: who does it and what, and on the right how it's going and the one fact that says most (x.fact); all
 // else about it shows when it's opened. While the reply is being written (x.live) each has a small screen of
 // what its helper does; after, its light.
 function helperRowHTML(key, st, hue, w, x, answer) {
-  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", live = false, doing = "" } = x;
+  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0 } = x;
   const shows = helperScreen(st, doing);
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
     + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
-    + `<span class="hl-state">${esc(words)}</span>`
+    + `<span class="hl-state"${began ? ` data-began="${+began}" data-say="${esc(words)}"` : ""}>${esc(began ? helperClock(words, began) : words)}</span>`
     + (live ? `<canvas class="hl-screen" data-row="${esc(key)}" data-doing="${shows}" aria-hidden="true"></canvas>` : '<span class="hl-dot"></span>')
     + `<span class="hl-does">${esc(does || jobDoes(task, name || "A question"))}</span>`
     + (name || fact ? `<span class="hl-fact">${name ? `<span class="hl-name">${esc(name)}</span>` : ""}${name && fact ? " · " : ""}${toolLineHTML(fact)}</span>` : "") + "</summary>";
@@ -3692,6 +3738,7 @@ function helperRowHTML(key, st, hue, w, x, answer) {
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
   if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
   if (walk) h += `<div class="hl-label">Its page, walked through</div><pre class="hl-walk">${esc(walk)}</pre>`;
+  if (memory) h += `<div class="hl-label">From memory, in nothing it read</div><pre class="hl-walk">${esc(memory)}</pre>`;
   if (answer) h += `<div class="hl-label">What it gave back</div><pre class="hl-answer">${esc(answer)}</pre>`;
   return h + "</details>";
 }
@@ -3727,18 +3774,20 @@ function helpersHTML(m, rows = helperRows(m)) {
     const taken = j.device && j.device !== "a free computer";
     const w = taken ? helperWho(j.device, j.model) : { icon: "hourglass-small", who: j.asked ? `For ${j.asked}` : "Any computer", model: j.askedModel || "" };
     let words = (live && j.state === "running" && HELPER_DOING[j.doing]) || (j.state === "ended" && !taken && "still waiting when the reply ended") || HELPER_STATE[j.state] || j.state || "";
-    if (j.state === "done" || j.state === "running") words += j.took ? ` · ${j.took}` : "";
+    const began = live && j.state === "running" ? j.began || 0 : 0; // its clock goes on by itself (tickHelpers)
+    if ((j.state === "done" || j.state === "running") && !began) words += j.took ? ` · ${j.took}` : "";
     const facts = [];
     if (j.tokens) facts.push(`${fmtNum(j.tokens)} tokens${j.speed ? ` at ${j.speed} a second` : ""}`);
     else if (j.state === "running" && j.speed) facts.push(`${j.speed} tokens a second`);
     if (j.think) facts.push(`thinking ${j.think}`);
+    if (j.did) facts.push(j.state === "done" ? `after ${j.did}` : `${j.did} so far`);
     if (j.saved) facts.push(`saved as \`${j.saved}\`${j.lines ? ` (${plural(j.lines, "line")})` : ""}`);
     else if (j.saveAs && j.state !== "done") facts.push(`to be saved as \`${j.saveAs}\``);
     if (j.cut) facts.push("cut off at its length limit");
     if (j.note) facts.push(j.note);
-    const fact = j.cut ? "cut off" : j.saved ? `\`${j.saved}\`` : j.state === "running" && j.speed ? `${j.speed} tokens a second` : j.tokens ? `${fmtNum(j.tokens)} tokens` : "";
+    const fact = j.cut ? "cut off" : j.saved ? `\`${j.saved}\`` : j.did ? j.did : j.state === "running" && j.speed ? `${j.speed} tokens a second` : j.tokens ? `${fmtNum(j.tokens)} tokens` : "";
     h += helperRowHTML("job:" + j.name, j.state || "waiting", rowHue(j), w,
-      { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", walk: j.walk || "", live, doing: j.doing }, j.answer || "");
+      { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", walk: j.walk || "", memory: j.memory || "", live, doing: j.doing, began }, j.answer || "");
   }
   for (const k of makers) { // a computer drawing or making in 3D for the reply's game (assets_make.go)
     // What it couldn't make is said too, with why: another computer made it then, or none did.
@@ -3771,6 +3820,22 @@ function fillHelpers(el, m) {
   box.innerHTML = helpersHTML(m, rows);
   for (const d of $$("details.helper", box)) if (open.has(d.dataset.helper)) d.open = true;
   playScreens();
+  playHelperClocks();
+}
+
+// The clocks of helpers at work go on by themselves, once a second, while the chat can be seen.
+const helperClock = (words, began) => {
+  const s = Math.max(0, Math.floor((Date.now() - began) / 1000)), m = Math.floor(s / 60);
+  return `${words} · ${s < 60 ? `${s} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`}`;
+};
+let helperTimer = 0;
+function tickHelpers() {
+  const all = $$(".helpers .hl-state[data-began]");
+  for (const el of all) setText(el, helperClock(el.dataset.say, +el.dataset.began));
+  return all.length > 0 && !document.hidden && view === "chat";
+}
+function playHelperClocks() {
+  if (!helperTimer && tickHelpers()) helperTimer = setInterval(() => { if (!tickHelpers()) { clearInterval(helperTimer); helperTimer = 0; } }, 1000);
 }
 
 // jobsLineHTML is the line under a reply while its jobs work, each job in its helper's color.
@@ -3824,6 +3889,7 @@ function roundHTML(r, sid) {
     const said = String(r.pick_up).startsWith("[Chimera: your reply to this stopped after your thinking")
       ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
+      : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: it has written") ? "It had written as much as one reply can, so Chimera had it finish and answer" // engines.go's lastWordLine
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
@@ -3856,7 +3922,7 @@ function roundHTML(r, sid) {
 // The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
 const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window", check_site: "window",
   read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow",
-  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download" };
+  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image" };
 function callIcon(c) {
   if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
   let a = c.args;
@@ -4557,7 +4623,7 @@ function liveMessage(el) {
         case "assets": // how the models an engine asked for are coming along, beside what it writes
           m._assets = ev.reason ? `${ev.reason}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}` : "";
           break;
-        case "jobs": m._jobs = ev.reason || ""; m._doing = ev.doing || {}; break; // the jobs an engine handed to your other computers, and what each does now
+        case "jobs": m._jobs = ev.reason || ""; m._doing = ev.doing || {}; m._began = ev.began || {}; break; // the jobs an engine handed to your other computers, and what each does now
         case "makers": m.makers = ev.makers || []; break; // your other computers at a game's pictures and models
         case "ask": m._ask = ev.ask || null; break; // a tool asks you before it goes past the chat's folder (permit.go)
         case "asking": { // whom ask_computer has answering, till its round says what came back
@@ -5311,7 +5377,8 @@ function railFiles() {
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked (for a tool .*)?/, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
-      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
+      const by = c.name === "organize_files" ? ["moved", "Moved here"] : c.name === "find_pictures" ? ["found", "Found on the web"] : ["another computer", "Written by a job on another computer"];
+      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: by[0], said: by[1], n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
@@ -5570,6 +5637,7 @@ function railConnectors(eng, task) {
       run_command: ["runs commands, asking you first", true],
       computer: ["opens things, uses the clipboard and takes screenshots, asking you first", true],
       download_file: webTool("saves what's at a link, asking you first"),
+      look_up: webTool("looks many things up in Wikipedia at once"), find_pictures: webTool("finds pictures of real things and saves them in the folder"),
     };
     // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
     const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
@@ -7404,7 +7472,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.net_line ? `\n\n${m.net_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
@@ -7501,7 +7569,8 @@ function renderContext(e, preview) {
   // For an engine that grows, the slider is how far a chat's window grows before it's compacted.
   if (wrap._title === undefined) wrap._title = wrap.title;
   setText($("span", wrap), ladderOf(e) ? "Grows to" : "Window");
-  setProp(wrap, "title", ladderOf(e) ? "How far a chat's window grows before Chimera sums up its middle. A chat starts small and grows as it needs; set it lower and chats compact sooner." : wrap._title);
+  setProp(wrap, "title", ladderOf(e) ? "How far a chat's window grows before Chimera sums up its middle. A chat starts small and grows as it needs; set it lower and chats compact sooner."
+    + (e.own_context ? ` Past ${ctxWordK(e.own_context)}, the longest text its model was trained on, its sense of place is stretched to reach further.` : "") : wrap._title);
   // With Chimera's note to the model, as this chat sends it: a chat from before notes has
   // the old note and no tools; one that started has its own (chat_notes.go).
   let tools = !!e.tools, noteT = e.note_tokens || 0, toolT = e.tools ? e.tool_tokens || 0 : 0, notesT = 0;
@@ -7660,7 +7729,7 @@ function spanTokens(els, from, upto, work) {
     if (brief && (m.vmc_pictures || []).length && newestPics === undefined) newestPics = vmcNewestBriefPics(els.map((x) => x._m).filter((x) => x && vmcBriefSent(x, comp)));
     const briefTokens = brief && m === newestPics ? (m.vmc_pictures || []).reduce((n, x) => n + ((x && x.tokens) || 0), 0) : 0;
     // estimateTokens' 64, and compactBefore's own 64 a message
-    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "") + (m.jobs_line || "")) + 128;
+    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.net_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "") + (m.jobs_line || "")) + 128;
     if (sees === undefined) { tokens += briefTokens; continue; } // not an engine's chat: its pictures went only to a model that takes them
     const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
     if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0) + briefTokens;
@@ -10016,6 +10085,7 @@ $("#rail").addEventListener("click", (e) => {
   const b = e.target.closest("[data-rail-act]");
   if (!b) return;
   if (b.dataset.railAct === "notes") openChatNotes();
+  else if (b.dataset.railAct === "told") openTold();
   else if (b.dataset.railAct === "file") editNotesFile();
   else if (b.dataset.railAct === "update" && chat.current) updateChatStart(chat.current);
   else if (b.dataset.railAct === "memory") { setView("settings"); $("#settings-memory").scrollIntoView({ block: "start" }); }

@@ -54,7 +54,7 @@ var argKinds = func() map[string]string {
 // that one, and it's the example when they can't be read.
 var mainArg = map[string]string{"list_files": "path", "read_file": "path", "search_files": "text", "look_at": "path", "write_file": "path", "edit_file": "path",
 	"check_page": "path", "run_script": "code", "run_command": "command", "computer": "do", "download_file": "url", "web_search": "query", "read_url": "url",
-	"read_skill": "name", "ask_computer": "task", "convert_file": "path"}
+	"read_skill": "name", "ask_computer": "task", "convert_file": "path", "look_up": "names", "find_pictures": "pictures"}
 
 // argNames are other names models give an argument, for each tool.
 var argNames = map[string]map[string]string{
@@ -75,6 +75,8 @@ var argNames = map[string]map[string]string{
 	"web_search":     {"q": "query", "text": "query", "search": "query"},
 	"read_url":       {"link": "url", "href": "url"},
 	"read_skill":     {"skill": "name", "skill_name": "name"},
+	"look_up":        {"titles": "names", "things": "names", "articles": "names", "topics": "names", "title": "names", "name": "names", "query": "names"},
+	"find_pictures":  {"images": "pictures", "items": "pictures", "things": "pictures", "names": "pictures", "queries": "pictures", "query": "pictures", "of": "pictures"},
 }
 
 // argName is the name a tool has for an argument a model gave as k.

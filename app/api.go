@@ -182,6 +182,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, list)
 	})
 	mux.HandleFunc("GET /api/sessions/{id}", a.handleGetSession)
+	mux.HandleFunc("GET /api/told", a.handleTold)
 	mux.HandleFunc("DELETE /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := a.deleteChat(r.PathValue("id")); err != nil {
 			writeErr(w, 404, "no such chat")

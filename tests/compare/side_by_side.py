@@ -388,8 +388,9 @@ def main():
             n += 1
             got = both(lambda s: attempt(do, s))
             asked = both(lambda s: s.requests())
+            rooms = [[room(r) for r in q] for q in asked]
             lines = [sorted(s.plain(r) for r in q) if 'task' in name else [s.plain(r) for r in q] for s, q in zip((a, b), asked)]
-            same = lines[0] == lines[1]
+            same = lines[0] == lines[1] and all(n >= o for o, n in zip(*rooms))
             if name.startswith('NEW TOOLS'):
                 size = [[(len(json.dumps(r[1].get('tools') or [])), len(str(r[1]['messages'][0]['content'])), len(r[1].get('tools') or [])) for r in q if r[0] == 'engine'][:1] for q in asked]
                 print(f'  --  {name}: tools, note and number of tools {size[0]} -> {size[1]} bytes')
@@ -409,6 +410,13 @@ def main():
         if KEEP: print('kept:', work)
         else: shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if bad else 0)
+
+
+def room(r):
+    """How long a later step of an engine's reply may be, taken out of its request: no part of what the model reads. Since
+    1.3.4 each step has a whole answer's room, where all the steps of a reply had shared one, so it may only be more."""
+    if r[0] == 'engine' and (r[1].get('messages') or [{}])[-1].get('role') == 'tool': return r[1].pop('max_tokens', 0)
+    return 0
 
 
 def run_both(f, a, b):

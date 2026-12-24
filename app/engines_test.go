@@ -52,6 +52,9 @@ func TestFakeEngineServer(t *testing.T) {
 		if len(args) > 3 {
 			req["_context"] = args[3] // the window it was started with
 		}
+		if y := os.Getenv("LLAMA_ARG_ROPE_SCALING_TYPE"); y != "" { // a window past its model's own
+			req["_stretch"] = y + " " + os.Getenv("LLAMA_ARG_ROPE_SCALE") + " " + os.Getenv("LLAMA_ARG_YARN_ORIG_CTX")
+		}
 		if proj != "" { // what its environment held
 			req["_mmproj"], req["_image_max"] = proj, os.Getenv("LLAMA_ARG_IMAGE_MAX_TOKENS")
 		}
@@ -182,6 +185,18 @@ func TestFakeEngineServer(t *testing.T) {
 			delta("content", map[bool]string{true: `[]`, false: `[{"quote":"so you're there at ten","wrong":"nine and two hours make eleven","fix":"eleven"}]`}[strings.Contains(last, "These were found before")])
 			stop("stop", 8)
 			return
+		case strings.HasPrefix(last, lastWordMark): // it has written as much as one reply can (engines.go)
+			for _, m := range req["messages"].([]any) {
+				if c, _ := m.(map[string]any)["content"].(string); strings.Contains(c, "and won't stop") { // it calls a tool all the same
+					send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "more", "type": "function",
+						"function": map[string]any{"name": "list_files", "arguments": "{}"}}}}}}})
+					stop("tool_calls", 6)
+					return
+				}
+			}
+			delta("content", "The first half is done.")
+			stop("stop", 6)
+			return
 		case strings.HasPrefix(last, pickUpLineMark):
 			delta("content", "Here is the answer, from my summary.")
 			stop("stop", 8)
@@ -224,6 +239,8 @@ func TestFakeEngineServer(t *testing.T) {
 					for i := 0; i < toolCallsMax+10; i++ {
 						calls = append(calls, one("read_file", map[string]any{"path": "notes.txt"}))
 					}
+				case f[1] == "steps" && len(since) < 5: // "use steps <tokens>": five rounds, each as long as that
+					calls = append(calls, one("read_file", map[string]any{"path": "notes.txt", "start_line": len(since)%3 + 1}))
 				case f[1] == "twice" && len(since) < 2:
 					if len(since) == 0 {
 						calls = append(calls, one("read_file", map[string]any{"path": "notes.txt", "start_line": "2"}))
@@ -272,6 +289,17 @@ func TestFakeEngineServer(t *testing.T) {
 						calls = append(calls, one("write_file", map[string]any{"path": brief, "content": "Two towers.\n"}),
 							one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}), one("write_file", map[string]any{"path": "site.css", "content": "a{}\n"}))
 						pause = 1500 * time.Millisecond
+					} else {
+						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60, "wait_for": "all"}))
+					}
+				case f[1] == "hunt" && len(since) < 4: // "use hunt <JSON>": in one turn pictures to find, a brief and the jobs; then wait
+					if len(since) == 0 {
+						calls = append(calls, one("find_pictures", map[string]any{"pictures": []string{"Harbor Tower"}}),
+							one("write_file", map[string]any{"path": "brief.md", "content": "Two towers.\n"}), one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+						if strings.Contains(arg, "LONG") { // and then a long file of its own
+							calls = append(calls, one("write_file", map[string]any{"path": "site.css", "content": "a{}\n"}))
+							pause = 1500 * time.Millisecond
+						}
 					} else {
 						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60, "wait_for": "all"}))
 					}
@@ -328,11 +356,13 @@ func TestFakeEngineServer(t *testing.T) {
 					call(map[string]any{"arguments": string(args[half:])}, false)
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
-				prompt := 100
+				prompt, wrote := 100, 7
 				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "jobsgrow") {
 					prompt = sent / 3 // as a real server counts the whole chat it read
+				} else if len(f) >= 3 && f[1] == "steps" {
+					wrote, _ = strconv.Atoi(f[2])
 				}
-				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": prompt, "completion_tokens": 7},
+				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": prompt, "completion_tokens": wrote},
 					"timings": map[string]float64{"predicted_n": 7, "predicted_per_second": 4}})
 				fmt.Fprint(w, "data: [DONE]\n\n")
 				fl.Flush()
@@ -421,6 +451,9 @@ func asTyped(s string) string {
 		s = s[:i]
 	}
 	if i := strings.LastIndex(s, "\n\n[Chimera: jobs your earlier replies "); i >= 0 && strings.HasSuffix(s, "]") && !strings.Contains(s[i+2:], "\n") {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "\n\n[Chimera: you run on "); i >= 0 && strings.HasSuffix(s, "]") { // the person's computers (network_line.go)
 		s = s[:i]
 	}
 	if i := strings.LastIndex(s, "\n\n[Chimera: on the person's computer it's "); i >= 0 && strings.HasSuffix(s, "]") && !strings.Contains(s[i+2:], "\n") {
@@ -974,7 +1007,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentencePart + ": list_files", "edit_file changes part of a text file", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceHands + ": list_files", "edit_file changes part of a text file", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note lacks %q:\n%s", want, note)
@@ -984,7 +1017,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 		t.Fatal("the request didn't offer the tools")
 	}
 	firstSent := msgs[1].(map[string]any)["content"].(string)
-	room := regexp.MustCompile(`^first question\n\n\[Chimera: on the person's computer it's [^\n\]]+\.\]\n\n\[Chimera: this chat now takes about ([\d,]+) of your 32,768-token window\. This reply can use up to ([\d,]+) tokens, thinking included; it's cut off after that\.\]$`)
+	room := regexp.MustCompile(`^first question\n\n\[Chimera: on the person's computer it's [^\n\]]+\.\]\n\n\[Chimera: this chat now takes about ([\d,]+) of your 32,768-token window\. Each step of your reply can use up to ([\d,]+) tokens, thinking included; it's cut off after that\.\]$`)
 	user := msgs[1].(map[string]any)["content"].(string)
 	m := room.FindStringSubmatch(user)
 	if m == nil {

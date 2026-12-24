@@ -64,6 +64,8 @@ check(readsWeb(hits("web")), "a message sent with web results reads the web");
 check(!readsWeb(hits("docs-1")), "one sent with the person's own docs doesn't");
 check(readsWeb(reply([call("web_search", { query: "x" })])) && readsWeb(reply([call("read_url", { url: "https://a.example/" })])), "an engine's search or read does");
 check(!readsWeb(reply([call("web_search", { query: "x" }, { error: true })])), "a search that didn't work doesn't");
+check(readsWeb(reply([call("look_up", { names: ["x"] })])) && readsWeb(reply([call("find_pictures", { pictures: ["x"] })])), "what it looked up and the pictures it found do");
+check(readsWeb(reply([call("job_results", {}, { web: true })])) && !readsWeb(reply([call("job_results", {})])), "a job's answer does when that job was on the web");
 check(!readsWeb(reply([call("write_file", { path: "a.html" })])) && !readsWeb(null) && !readsWeb({ role: "user" }), "nor anything else");
 const chat = [{ role: "user" }, reply([call("write_file", { path: "a.html" }, { file: "a.html" })]), hits("web"), reply([]), { role: "user" }, reply([call("write_file", { path: "b.html" }, { file: "b.html" })])];
 markHeldPages(chat);

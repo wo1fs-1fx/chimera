@@ -178,6 +178,7 @@ func TestPicturesAreConvertedWithNothingButGo(t *testing.T) {
 			t.Errorf("%s: %q lacks %q", args, res, want)
 		}
 	}
+	b.put(chatHome+"/logo.jpg", b.read(chatHome+"/logo.jpg")+" ") // changed since it was made: somebody else's now
 	res, _, bad, _ = b.convert(`{"path": "plain.png", "save_as": "logo.jpg"}`)
 	if bad || !strings.HasPrefix(res, "Made `logo 2.jpg` in this chat's folder") || !strings.Contains(res, "That name was taken, so it has a number.") {
 		t.Fatalf("%s", res)

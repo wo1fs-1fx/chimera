@@ -117,6 +117,9 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 		}
 		ts.folder = dir
 	}
+	if res, shown, ok := ts.pictureInstead(ctx, f, asked); ok {
+		return res, shown, false
+	}
 	rel, err := ts.saveName(asked, f)
 	if err != nil {
 		return "Nothing was saved: " + err.Error() + ".", "Not downloaded: " + err.Error(), true

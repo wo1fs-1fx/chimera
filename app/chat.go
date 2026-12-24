@@ -71,9 +71,11 @@ type genEvent struct {
 	Phase      string      `json:"phase,omitempty"`
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// What the helpers do right now, for their small screens in the page's Helpers panel (helper_now.go):
-	// Doing, with a "jobs" event, by job; Makers, the other computers making things for a game ("makers");
+	// Doing, with a "jobs" event, by job, and Began, when each at work began (in milliseconds since 1970, for its clock
+	// there); Makers, the other computers making things for a game ("makers");
 	// Asking, the question one is answering ("asking"; none: it's answered).
 	Doing  map[string]string `json:"doing,omitempty"`
+	Began  map[string]int64  `json:"began,omitempty"`
 	Makers []makerNow        `json:"makers,omitempty"`
 	Asking *askNow           `json:"asking,omitempty"`
 	// A question for the person ("ask"; none: it's answered, or over) from a tool that reaches past the
@@ -519,6 +521,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
 					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
+					switch {                                                    // and which computers there are (network_line.go)
+					case req.Regenerate:
+						user.NetLine = kept.NetLine
+					case !req.Offline:
+						user.NetLine = netLineNow(g.app.networkLine(kitOf(sess.Start), !sess.NoWeb), compactedMessages(sess))
+					}
 				}
 			}
 		}

@@ -904,7 +904,7 @@ func callsIn(words string, names []string) (out []writtenCall) {
 			}
 			c := writtenCall{at: m[0], end: from + n, made: made, known: true}
 			for i := range made {
-				made[i].name = toolNamed(made[i].name, names)
+				made[i] = insideCall(made[i], names)
 				c.known = c.known && slices.Contains(names, made[i].name)
 			}
 			all = append(all, c)
@@ -921,6 +921,22 @@ func callsIn(words string, names []string) (out []writtenCall) {
 		out = append(out, c)
 	}
 	return out
+}
+
+// insideCall is a call under the name the chat has for its tool. One to a tool there isn't, whose arguments are a call
+// themselves, is that one: told to write <call>{"name": …}</call>, a job's model called "call" with its server's own marks
+// on Dec 24 2026, a "name" and "arguments" for it, and that went into a file as the chapter it was to write.
+func insideCall(c engineCall, names []string) engineCall {
+	c.name = toolNamed(c.name, names)
+	if slices.Contains(names, c.name) {
+		return c
+	}
+	if name, args, ok := namedCall(c.args); ok {
+		if name = toolNamed(strings.TrimSpace(name), names); slices.Contains(names, name) {
+			return engineCall{name: name, args: args}
+		}
+	}
+	return c
 }
 
 // writtenCalls finds the calls a model wrote into its words instead of making, and gives them with the words that are

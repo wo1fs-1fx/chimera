@@ -73,10 +73,11 @@ type jobBench struct {
 	ds      []DeviceView
 	gate    map[string]chan struct{} // by device id: it answers once this is closed
 	say     func(submitReq, int) genEvent
+	stream  func(submitReq) []string // what it writes, piece by piece, in place of say
 	n       map[string]int
 	now     map[string]int // at work there now
 	most    int            // the most any one had at once
-	stopped int            // jobs stopped while they waited at their gate
+	stopped int            // jobs stopped while they waited at their gate, or wrote
 }
 
 func pc(id, name string, ms ...ModelInfo) DeviceView {
@@ -99,7 +100,7 @@ func newJobBench(t *testing.T, ds ...DeviceView) (*toolSet, *jobBench) {
 		n := b.n[r.Messages[1].Content]
 		b.now[r.Target]++
 		b.most = max(b.most, b.now[r.Target])
-		gate, say := b.gate[r.Target], b.say
+		gate, say, stream := b.gate[r.Target], b.say, b.stream
 		b.mu.Unlock()
 		defer func() { b.mu.Lock(); b.now[r.Target]--; b.mu.Unlock() }()
 		emit(genEvent{Type: "assigned", Model: "m-" + r.Target})
@@ -113,9 +114,26 @@ func newJobBench(t *testing.T, ds ...DeviceView) (*toolSet, *jobBench) {
 				return genEvent{Type: "cancelled"}
 			}
 		}
+		if stream != nil {
+			var all strings.Builder
+			for _, piece := range stream(r) {
+				if ctx.Err() != nil {
+					b.mu.Lock()
+					b.stopped++
+					b.mu.Unlock()
+					return genEvent{Type: "cancelled"}
+				}
+				all.WriteString(piece)
+				emit(genEvent{Type: "delta", Content: piece})
+			}
+			return genEvent{Type: "done", Content: all.String(), Tokens: all.Len() / 3, TokPerSec: 50}
+		}
 		ev := say(r, n)
 		if ev.Type == "done" {
 			emit(genEvent{Type: "delta", Content: ev.Content})
+			if ctx.Err() != nil { // called off by what it wrote
+				return genEvent{Type: "cancelled"}
+			}
 		}
 		return ev
 	}

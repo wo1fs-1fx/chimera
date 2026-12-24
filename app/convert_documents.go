@@ -609,6 +609,21 @@ func (c *converting) besides(i int) string {
 	return ""
 }
 
+// pageAt is a page's path and the folder it's opened from ("" when its pictures may not be read): for one in the chat's
+// folder that's the whole of it, since a page in book/ may well name ../pictures/.
+func (c *converting) pageAt(i int) (file, folder string) {
+	full := c.src[i].full
+	if folder = c.besides(i); folder == "" {
+		return "", ""
+	}
+	if root, err := realPath(c.ts.folder); c.ts.folder != "" && err == nil && inDir(root, full) {
+		if rel, err := filepath.Rel(root, full); err == nil {
+			return filepath.ToSlash(rel), root
+		}
+	}
+	return filepath.Base(full), folder
+}
+
 // ---------- sheets ----------
 
 // sheets are the i-th file's sheets.
@@ -1054,8 +1069,8 @@ func (c *converting) asPDF(i int) (string, error) {
 	}
 	switch {
 	case s.kind == filePage:
-		if folder := c.besides(i); folder != "" {
-			return keep(m.printPage("", filepath.Base(s.full), folder))
+		if file, folder := c.pageAt(i); folder != "" {
+			return keep(m.printPage("", file, folder))
 		}
 		page, err := fileText(s.full)
 		if err != nil {
@@ -1775,7 +1790,8 @@ func (c *converting) pagePicture() (string, error) {
 		s.kind, s.copy, c.is = filePDF, p, ""
 		return c.pdfPictures()
 	}
-	folder, page, file := c.besides(0), "", filepath.Base(s.full)
+	page := ""
+	file, folder := c.pageAt(0)
 	if folder == "" {
 		var err error
 		if page, err = fileText(s.full); err != nil {

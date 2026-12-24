@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -195,7 +196,14 @@ var pictureKindWords = map[string]bool{"picture": true, "photo": true, "photogra
 // (lower case, a plural as one, a movie as a film), and apart the ones holding a digit (a year,
 // a model number), which must match as they are.
 func pictureWords(s string) (words, nums []string) {
-	for _, t := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	s = strings.ToLower(s)
+	for _, w := range warNames {
+		s = w.re.ReplaceAllString(s, w.as)
+	}
+	for _, t := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if n := romanNumbers[t]; n != "" {
+			t = n
+		}
 		if strings.IndexFunc(t, unicode.IsDigit) >= 0 {
 			nums = append(nums, t)
 			continue
@@ -211,6 +219,27 @@ func pictureWords(s string) (words, nums []string) {
 		words = append(words, t)
 	}
 	return words, nums
+}
+
+// warNames are the world wars' names, however they're written, as one word each: Wikipedia's article on "Call of Duty:
+// World War II" is "Call of Duty: WWII", and with the war's number as a sequel's its cover wasn't found.
+var warNames = []struct {
+	re *regexp.Regexp
+	as string
+}{
+	{regexp.MustCompile(`\b(?:world war (?:ii|2|two)|(?:second|2nd) world war|ww ?(?:ii|2))\b`), "wwii"},
+	{regexp.MustCompile(`\b(?:world war (?:i|1|one)|(?:first|1st) world war|ww ?(?:i|1))\b`), "wwi"},
+}
+
+// romanNumbers are the numbers sequels carry: "Black Ops III" isn't "Black Ops 6", and is "Black Ops 3".
+var romanNumbers = map[string]string{"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9", "xi": "11", "xii": "12", "xiii": "13", "xiv": "14", "xv": "15", "xvi": "16"}
+
+// anotherOfThem says whether a title carries a sequel's number that wasn't asked for (nums): "Black Ops 6" for "Black Ops".
+func anotherOfThem(nums, title []string) bool {
+	return slices.ContainsFunc(title, func(n string) bool {
+		v, err := strconv.Atoi(n)
+		return err == nil && v > 1 && v < 100 && !slices.Contains(nums, n)
+	})
 }
 
 // pictureSingular is a word's plural as one (foxes and fox, cities and city, lamps and lamp);
@@ -233,7 +262,7 @@ func pictureSingular(t string) string {
 // also needs four in five of the title's own words (without its words in brackets at the end)
 // among those asked for, so a title that only holds the words (Dec 3: "Godzilla Minus One
 // (soundtrack)" for a made-up "The Minus One", "Where Did Our Love Go (album)" for "A Love
-// Supreme (1964 album)", by the Supremes) isn't taken for it unchecked.
+// Supreme (1964 album)", by the Supremes) isn't taken for it unchecked. Nor is a sequel's.
 func pictureMatch(desc, title, about string) (strong, fair bool) {
 	dw, dn := pictureWords(desc)
 	if len(dw)+len(dn) == 0 {
@@ -247,7 +276,7 @@ func pictureMatch(desc, title, about string) (strong, fair bool) {
 		}
 	}
 	if len(dw) == 0 {
-		return true, true
+		return !anotherOfThem(dn, tn), true
 	}
 	got := 0.0
 	for _, w := range dw {
@@ -259,7 +288,7 @@ func pictureMatch(desc, title, about string) (strong, fair bool) {
 		}
 	}
 	f := got / float64(len(dw))
-	return f >= 0.8 && titleAsked(dw, title), f >= 0.5
+	return f >= 0.8 && titleAsked(dw, title) && !anotherOfThem(dn, tn), f >= 0.5
 }
 
 // titleAsked says whether at least four in five of a title's own words (without its words in
@@ -901,7 +930,7 @@ func commonsPictures(ctx context.Context, desc string) ([]pictureCand, error) {
 		if src == "" {
 			src = info.URL
 		}
-		hits = append(hits, hit{p.Index, pictureCand{src: src, page: info.Page, title: name, from: "commons", check: true, unchecked: strong}})
+		hits = append(hits, hit{p.Index, pictureCand{src: src, alt: wikiThumbOf(src, 0), page: info.Page, title: name, from: "commons", check: true, unchecked: strong}})
 	}
 	sort.Slice(hits, func(a, b int) bool { return hits[a].i < hits[b].i })
 	var cands []pictureCand
@@ -916,6 +945,7 @@ func commonsPictures(ctx context.Context, desc string) ([]pictureCand, error) {
 // when there's no model to check it with (unchecked).
 type pictureCand struct {
 	src, page, title, from string
+	alt                    string // where the same picture can be had when Wikimedia turns src away (wikiThumbOf)
 	check, unchecked       bool
 }
 
@@ -968,7 +998,11 @@ func wikiPicture(ctx context.Context, desc string, h pictureHint, titles map[str
 	if src == "" {
 		return nil, nil
 	}
-	return &pictureCand{src: src, page: wikiPageURL(page.Title), title: page.Title,
+	width := 0
+	if page.Original != nil && src == page.Original.Source {
+		width = page.Original.Width
+	}
+	return &pictureCand{src: src, alt: wikiThumbOf(src, width), page: wikiPageURL(page.Title), title: page.Title,
 		from: "wikipedia", check: !strong || other || body, unchecked: !other && !(body && h.kind != nil)}, nil
 }
 
@@ -1001,7 +1035,10 @@ func wikiTitled(ctx context.Context, want, q string, names []string, titles map[
 			continue
 		}
 		st, fair := pictureMatch(want, p.Title, p.Description)
-		fair = fair || n == q && p.Redirected && !p.ToSection
+		// Wikipedia's own other name for it, also without the words in brackets behind it ("… (video game)"), when no year
+		// asked for speaks against it.
+		fair = fair || p.Redirected && !p.ToSection && (n == q || n == wikiParenStrip(q) && !slices.ContainsFunc(picYearRe.FindAllString(want, -1),
+			func(y string) bool { return !strings.Contains(p.Title+" "+p.Description, y) }))
 		if !fair && kind != nil && !picYearRe.MatchString(p.Title+" "+p.Description) {
 			// The work's article gives no year (Dec 3: "The Bear (TV series)", "American
 			// television series", for "The Bear (2022 TV series)"), so the year asked for can't
@@ -1168,9 +1205,102 @@ type pictureCopy struct {
 	w, h       int
 }
 
+var (
+	wikiFiles     = make(chan struct{}, 1)                                           // Wikimedia's files are fetched one at a time
+	wikiFilesFrom time.Time                                                          // not before this, once it has turned one away (whoever holds wikiFiles reads and sets it)
+	wikiFilesHost = func(host string) bool { return host == "upload.wikimedia.org" } // (variables, for tests)
+	wikiFileWait  = func(retryAfter string) time.Duration {
+		n, _ := strconv.Atoi(strings.TrimSpace(retryAfter))
+		return min(max(time.Duration(n)*time.Second, 2*time.Second), 20*time.Second)
+	}
+)
+
+const wikiFileTries = 5
+
+// wikiThumbOf is where the picture in a file of Wikimedia's can be had too: from the server its thumbnails are on, at a
+// size it keeps, no smaller than the file (width across, 0: not known) up to 960 px ("": it can't).
+func wikiThumbOf(src string, width int) string {
+	u, err := url.Parse(src)
+	if err != nil || u.Hostname() != "upload.wikimedia.org" {
+		return ""
+	}
+	const server = "https://thumb.wikimedia.org"
+	if strings.Contains(u.Path, "/thumb/") {
+		return server + u.EscapedPath()
+	}
+	dir, name := path.Split(u.EscapedPath())
+	at := strings.SplitN(dir, "/", 4) // "", "wikipedia", "en", "0/06/"
+	switch strings.ToLower(path.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".gif":
+	default:
+		return ""
+	}
+	if len(at) != 4 || at[3] == "" {
+		return ""
+	}
+	px := 960
+	if width == 0 {
+		px = 500
+	}
+	for _, w := range []int{500, 330, 250} {
+		if width > 0 && width <= w {
+			px = w
+		}
+	}
+	return fmt.Sprintf("%s/%s/%s/thumb/%s%s/%dpx-%s", server, at[1], at[2], at[3], name, px, name)
+}
+
+// pictureGet fetches a picture's file. Wikimedia's file server hands a program like this one about one file in ten seconds
+// that isn't in its nearest cache, and turns it away for the next ("Retry-After: 10"; measured Dec 24 2026, when 43 covers
+// took a model 219 seconds with three computers waiting for it): its files come one after another, and during such a pause
+// they come from alt, the same picture on the server for thumbnails (wikiThumbOf), else once the pause is over.
+func pictureGet(req *http.Request, alt string) (*http.Response, error) {
+	if !wikiFilesHost(req.URL.Hostname()) {
+		return webHTTP.Do(req)
+	}
+	ctx := req.Context()
+	select {
+	case wikiFiles <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-wikiFiles }()
+	for try := 1; ; try++ {
+		if d := time.Until(wikiFilesFrom); d > 0 {
+			if u, err := webURL(alt); alt != "" && err == nil {
+				other := req.Clone(ctx)
+				if other.URL, err = url.Parse(u); err == nil {
+					other.Host = ""
+					if resp, err := webHTTP.Do(other); err == nil {
+						if resp.StatusCode == 200 {
+							return resp, nil
+						}
+						resp.Body.Close()
+					}
+				}
+				alt = ""
+			}
+			select {
+			case <-time.After(time.Until(wikiFilesFrom)):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		resp, err := webHTTP.Do(req)
+		if err != nil || resp.StatusCode != 429 && resp.StatusCode != 503 {
+			return resp, err
+		}
+		wikiFilesFrom = time.Now().Add(wikiFileWait(resp.Header.Get("Retry-After")))
+		if try == wikiFileTries {
+			return resp, nil
+		}
+		resp.Body.Close()
+	}
+}
+
 // readPicture reads a picture from the web (webHTTP: public addresses only) and makes the chat's
 // copy of it. Refused: what isn't a picture, an SVG, one over pictureBytesMax, an icon.
-func readPicture(ctx context.Context, link string) (pictureCopy, error) {
+func readPicture(ctx context.Context, link, alt string) (pictureCopy, error) {
 	var none pictureCopy
 	u, err := webURL(link)
 	if err != nil {
@@ -1182,7 +1312,7 @@ func readPicture(ctx context.Context, link string) (pictureCopy, error) {
 	}
 	req.Header.Set("User-Agent", webUA)
 	req.Header.Set("Accept", "image/jpeg,image/png,image/webp,image/gif;q=0.9,image/*;q=0.5")
-	resp, err := webHTTP.Do(req)
+	resp, err := pictureGet(req, alt)
 	if err != nil {
 		if ctx.Err() != nil {
 			return none, ctx.Err()
@@ -1194,12 +1324,16 @@ func readPicture(ctx context.Context, link string) (pictureCopy, error) {
 		return none, fmt.Errorf("%s answered %d", webHost(u), resp.StatusCode)
 	}
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if !strings.HasPrefix(kind, "image/") || strings.Contains(kind, "svg") {
+	unnamed := kind == "" || strings.HasSuffix(kind, "/octet-stream") // its bytes say what it is (callofduty.com's covers)
+	if !unnamed && !strings.HasPrefix(kind, "image/") || strings.Contains(kind, "svg") {
 		return none, fmt.Errorf("%s gave %s, not a picture", webHost(u), kind)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, pictureBytesMax+1))
 	if err != nil {
 		return none, err
+	}
+	if is := http.DetectContentType(body); unnamed && !strings.HasPrefix(is, "image/") {
+		return none, fmt.Errorf("%s gave %s, not a picture", webHost(u), firstOf(kind, is))
 	}
 	if len(body) > pictureBytesMax {
 		return none, fmt.Errorf("its picture is over %d MB", pictureBytesMax>>20)
@@ -1293,6 +1427,8 @@ type picFinder struct {
 	pics     []ReplyPicture
 	keys     map[string]int
 	searches int
+	webMost  int               // DuckDuckGo searches it may make (0: pictureWebMax)
+	unread   map[string]string // of a picture there was, why its file couldn't be had
 	scanned  time.Time
 	done     bool // finish has given its answer: anything found later is dropped
 
@@ -1446,7 +1582,7 @@ func (f *picFinder) findOne(i int, desc string) {
 func (f *picFinder) takeSearch() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.searches >= pictureWebMax {
+	if f.searches >= firstPos(f.webMost, pictureWebMax) {
 		return false
 	}
 	f.searches++
@@ -1555,12 +1691,17 @@ func (f *picFinder) find(desc string) ReplyPicture {
 				return p
 			}
 		} else if why == "" {
-			why = fmt.Sprintf("%s had none, and Chimera searches the web for at most %d of a reply's pictures", strings.Replace(where, " or the web", "", 1), pictureWebMax)
+			why = fmt.Sprintf("%s had none, and Chimera searches the web for at most %d of %s pictures", strings.Replace(where, " or the web", "", 1), firstPos(f.webMost, pictureWebMax), map[bool]string{true: "one call's", false: "a reply's"}[f.webMost > 0])
 		}
 	}
+	f.mu.Lock()
+	unread := f.unread[desc]
+	f.mu.Unlock()
 	switch {
 	case f.ctx.Err() != nil:
 		why = pictureStopped
+	case unread != "": // rather than what became of the searches after it
+		why = unread
 	case why == "":
 		why = "no picture of it was found on " + where
 	}
@@ -1626,10 +1767,18 @@ func (f *picFinder) searchCands(desc string, h pictureHint) ([]pictureCand, erro
 // try reads a candidate, has it checked when it must be (with the reply's line about it), and
 // keeps its copy with the chat.
 func (f *picFinder) try(desc string, h pictureHint, c pictureCand) (ReplyPicture, bool) {
-	cp, err := readPicture(f.ctx, c.src)
+	cp, err := readPicture(f.ctx, c.src, c.alt)
 	if err != nil {
 		if f.ctx.Err() == nil {
 			log.Printf("pictures: %q: %v", desc, err)
+			f.mu.Lock()
+			if f.unread[desc] == "" { // of the likeliest one
+				if f.unread == nil {
+					f.unread = map[string]string{}
+				}
+				f.unread[desc] = fmt.Sprintf("there's one at %s, but its file couldn't be had (%v)", firstOf(webHost(c.page), webHost(c.src)), err)
+			}
+			f.mu.Unlock()
 		}
 		return ReplyPicture{}, false
 	}

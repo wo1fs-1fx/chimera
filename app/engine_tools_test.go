@@ -505,6 +505,54 @@ func TestWhatRunScriptSaysOfLookAt(t *testing.T) {
 	}
 }
 
+// A script that makes a page and a folder full of pictures has them all brought back, and the model hears of the page
+// first: of 51 files only 40 came back once, all pictures, and the model couldn't find its page (Dec 24 2026).
+func TestAllAScriptMadeComesBack(t *testing.T) {
+	folder, _ := toolFolder(t)
+	png, err := os.ReadFile(filepath.Join(folder, "logo.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(pictures int) (string, *toolSet) {
+		t.Helper()
+		work := t.TempDir()
+		stamps := map[string]runStamp{}
+		if err := os.MkdirAll(filepath.Join(work, "out/pictures"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range pictures {
+			if err := os.WriteFile(filepath.Join(work, fmt.Sprintf("out/pictures/p%03d.png", i)), png, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(work, "out/index.html"), []byte("<p>All of it</p>\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.RemoveAll(filepath.Join(folder, "runs"))
+		ts := &toolSet{folder: folder, set: toolSetVersion}
+		return ts.copyBack(work, runOutputs(work, stamps)), ts
+	}
+	there := func() (n int) {
+		files, _ := filepath.Glob(filepath.Join(folder, "runs/1/out/pictures/*.png"))
+		return len(files)
+	}
+	got, _ := run(50)
+	if !strings.HasPrefix(got, "It made or changed 51 files. Copied into this chat's folder, in runs/1/ (look_at can look at its pictures): `runs/1/out/index.html` (") ||
+		!strings.Contains(got, "`runs/1/out/pictures/p038.png`") || strings.Contains(got, "p039.png") || !strings.Contains(got, ", and 11 more there.") || strings.Contains(got, "Not copied") {
+		t.Errorf("a page with 50 pictures: %s", got)
+	}
+	if n := there(); n != 50 {
+		t.Errorf("%d of its 50 pictures are there", n)
+	}
+	if got, _ = run(3); !strings.Contains(got, ": `runs/1/out/pictures/p000.png` (") || strings.Contains(got, "more") {
+		t.Errorf("one with three: %s", got)
+	}
+	got, _ = run(runBackFilesMax + 60)
+	if n := there(); n != runBackFilesMax-1 || !strings.Contains(got, "Not copied: `out/pictures/p399.png` (over 400 files)") || !strings.Contains(got, "p438.png` (over 400 files), and 21 more.") {
+		t.Errorf("with too many: %d there, %.300s … %s", n, got, got[max(0, len(got)-300):])
+	}
+}
+
 // Beside a server started outside Chimera, which it adopted and can't stop, a look with no room
 // doesn't tell the person to press Stop on it.
 func TestALookBesideAServerStartedOutsideChimera(t *testing.T) {
@@ -811,6 +859,87 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	}
 	if len(s3.Messages[1].Rounds[0].Calls[0].Result) < 40000 {
 		t.Fatal("the chat's earlier round was changed")
+	}
+}
+
+// How long an engine's answer may be holds for each step of a reply with tools: together they may write four times that.
+// One that has written as much is asked to finish, without its tools, rather than ending without a word.
+func TestALongJobsStepsMayWriteMoreThanOneAnswer(t *testing.T) {
+	folder, _ := toolFolder(t)
+	ask := func(edit func(*EngineSpec), words string) (SessionMessage, []map[string]any) {
+		t.Helper()
+		a, logPath, _ := toolApp(t, func(s *EngineSpec) {
+			s.Context, s.MaxTokens = 131072, 4096
+			if edit != nil {
+				edit(s)
+			}
+		})
+		gen, err := a.gens.Start(chatReq{Message: words, Model: "engine:fake", Thinking: "off", Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(gen.sessionID)
+		return sess.Messages[1], requests(t, logPath)
+	}
+	most := func(r map[string]any) int { n, _ := r["max_tokens"].(float64); return int(n) }
+
+	// Five steps of 3,000 tokens are 15,000 of 16,384: each has the engine's own room, the last what's left of it all.
+	r, reqs := ask(nil, "use steps 3000")
+	if len(reqs) != 6 || r.Cut || r.Status != "" || len(r.Rounds) != 5 || !strings.HasPrefix(r.Content, "Tool said: ") || r.Note != "" {
+		t.Fatalf("%d requests, %d rounds, %q, cut %v, note %q", len(reqs), len(r.Rounds), r.Content, r.Cut, r.Note)
+	}
+	for i, want := range []int{4096, 4096, 4096, 4096, 4096, 16384 - 15000} {
+		if most(reqs[i]) != want {
+			t.Errorf("request %d may write %d tokens, not %d", i+1, most(reqs[i]), want)
+		}
+	}
+	if line := fmt.Sprint(reqs[0]["messages"]); !strings.Contains(line, "Each step of your reply can use up to 4,096 tokens, thinking included; it's cut off after that.]") {
+		t.Errorf("the room it's told of: %.300s", line[max(0, len(line)-300):])
+	}
+
+	// Four of 4,000 leave too little: it's asked for its last word, with its tools as they were so that the server
+	// keeps what it has read.
+	r, reqs = ask(nil, "use steps 4000")
+	if len(reqs) != 5 || r.Cut || r.Status != "" || r.Content != "The first half is done." || len(r.Rounds) != 5 || !strings.HasPrefix(r.Rounds[4].PickUp, lastWordMark+": it has written") ||
+		!strings.Contains(r.Note, "Fake Flash had written as much as one reply can (16,000 tokens in 4 steps), so Chimera asked it to finish") {
+		t.Fatalf("%d requests, %d rounds, %q, cut %v, note %q", len(reqs), len(r.Rounds), r.Content, r.Cut, r.Note)
+	}
+	a, _ := json.Marshal(reqs[3]["tools"])
+	b, _ := json.Marshal(reqs[4]["tools"])
+	if msgs := reqs[4]["messages"].([]any); most(reqs[4]) != lastWordRoom || string(a) != string(b) || len(a) < 100 || msgs[len(msgs)-1].(map[string]any)["content"] != lastWordLine(16000) {
+		t.Errorf("its last word: %d tokens, %v", most(reqs[4]), msgs[len(msgs)-1])
+	}
+
+	// One that calls a tool all the same ends there: nothing more is run.
+	r, reqs = ask(nil, "use steps 4000 and won't stop")
+	if len(reqs) != 5 || len(r.Rounds) != 5 || r.Content != "" || !strings.Contains(r.Note, "asked it to finish") {
+		t.Errorf("one that won't stop: %d requests, %d rounds, %q, note %q", len(reqs), len(r.Rounds), r.Content, r.Note)
+	}
+
+	// The window is still what it is.
+	r, reqs = ask(func(s *EngineSpec) { s.Context, s.MaxTokens = 24576, 0 }, "use steps 3000")
+	for i, q := range reqs {
+		if most(q) > 24576-512 {
+			t.Errorf("request %d may write %d tokens in a window of 24,576", i+1, most(q))
+		}
+	}
+	if r.Status != "" || r.Content == "" {
+		t.Errorf("in a small window: %q, note %q", r.Content, r.Note)
+	}
+}
+
+// Each step has an answer's room, all of them together four times that, and none goes past what the person set.
+func TestHowMuchAReplysStepsMayWrite(t *testing.T) {
+	for _, c := range []struct{ budget, written, each, most, want int }{
+		{4096, 100, 4096, 0, 4196}, {4196, 9000, 4096, 0, 13096}, {13096, 15000, 4096, 0, 16384}, {16384, 16384, 4096, 0, 16384}, // four in all
+		{4096, 4000, 4096, 4096, 4096},                                 // the person's own end
+		{6000, 5000, 6000, 8192, 8192}, {8192, 8000, 6000, 8192, 8192}, // in a small window, too
+		{70000, 60000, 8192, 0, 70000}, // a pick-up's room isn't taken back
+	} {
+		if got := nextBudget(c.budget, c.written, c.each, c.most); got != c.want {
+			t.Errorf("%+v: %d", c, got)
+		}
 	}
 }
 

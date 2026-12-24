@@ -446,9 +446,9 @@ check(railRows([{ role: "user", attached: [pic("a.png", 1, "a"), pic("b.png")] }
   const did = (name, args, more = {}) => ({ name, args, shown: name, result: "ok", ...more });
   rows = railRows([{ role: "assistant", rounds: [{ calls: [did("read_file", { path: "~/Downloads/lease.pdf" }), did("list_files", { path: "~", name: "deed" }), did("convert_file", { path: "a.mov", save_as: "a.mp4" }),
     did("download_file", { url: "https://example.com/x.zip" }), did("run_script", { code: "print(1)" }, { file: "runs/script-1.py" }), did("run_command", { command: "npm test" }), did("computer", { do: "info" }),
-    did("organize_files", { changes: [] }), did("paint_box", {})] }] }]);
+    did("organize_files", { changes: [] }), did("paint_box", {}), did("find_pictures", { pictures: ["x"] }, { saved: { "pictures/x.jpg": "1" } }), did("job_results", {}, { saved: { "b.html": "2" } })] }] }]);
   const html = doms["#rail-files"]._html, all = [...html.matchAll(/<bdi>([^<]*)<\/bdi><\/span><span class="how">([^<]*)<\/span>/g)].map((m) => `${m[1]}: ${m[2]}`).sort();
-  check(JSON.stringify(all) === JSON.stringify(["a.mp4: made", "https://example.com/x.zip: downloaded", "runs/script-1.py: ran", "~/Downloads/lease.pdf: read", "“deed” in ~: searched"]), `what its calls left: ${JSON.stringify(all)}`);
+  check(JSON.stringify(all) === JSON.stringify(["a.mp4: made", "b.html: another computer", "https://example.com/x.zip: downloaded", "pictures/x.jpg: found", "runs/script-1.py: ran", "~/Downloads/lease.pdf: read", "“deed” in ~: searched"]), `what its calls left: ${JSON.stringify(all)}`);
   // An edit that missed says so (it said nothing), and takes nothing from the ones that worked.
   const how = (...errs) => { railRows([{ role: "assistant", rounds: [{ calls: errs.map((error) => did("edit_file", { path: "a.js" }, { error })) }] }]); return (doms["#rail-files"]._html.match(/<bdi>a\.js<\/bdi><\/span><span class="how">([^<]*)</) || [])[1]; };
   for (const [errs, want] of [[[true], "couldn't change"], [[false, true], "changed"], [[false, true, false], "changed 2×"], [[true, false], "changed"]])

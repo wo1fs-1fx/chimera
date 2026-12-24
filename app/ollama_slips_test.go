@@ -847,7 +847,7 @@ func TestThePageKnowsWhatItWasTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{lastWordMark, emptyMark, badCallMark, cantMark, undoneMark, claimMark} {
+	for _, mark := range []string{lastWordMark, lastWordMark + ": it has written", emptyMark, badCallMark, cantMark, undoneMark, claimMark} {
 		if !strings.Contains(string(page), `startsWith("`+mark+`")`) {
 			t.Errorf("the page has no words for %q", mark)
 		}

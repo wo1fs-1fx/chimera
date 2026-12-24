@@ -1,0 +1,670 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// What an answer holds from memory. A model that looks things up fills what it didn't find with what it remembers, and
+// beside dates that are right that reads as true. FX0's Qwen4 wrote about twenty games on Dec 24 2026 once most of their
+// articles had left its window: Black Ops II got a map editor called "Create a Probe", Ghosts soldiers in powered suits.
+// So what its window has no more room for is written down first (makesWay), and every name and figure of a long answer is
+// looked for in all that its model was given and has read (fromMemory). What's in none of that goes back to it, once, to
+// be looked up or taken out, and the lead is told what's left.
+
+const (
+	jobWritesMost = 8 // times one job writes down what it has read before that makes way
+	jobWriteDown  = "[Chimera: what came of your calls is ready, but there's no room for it beside all you've read, so older results make way for it now. " +
+		"First write down what you need of them, with no call in it: %sTake all of it from what stands above, nothing from memory. Then you get the new results.]"
+	jobWriteParts = "each part of your answer whose facts stand above, whole, each between its own <part> and </part>, and in a few lines whatever else you'll need. "
+	jobWriteNotes = "in a few lines, what your answer needs. "
+)
+
+// makesWay says whether what a job's model has read, and wasn't asked to write down yet, would be cut for what's to come.
+func (h *jobHands) makesWay(ctx context.Context, msgs []ChatMessage, got ChatMessage, most int) bool {
+	if h.writes >= jobWritesMost {
+		return false
+	}
+	if at, ok := ctx.Deadline(); ok && time.Until(at) < 2*jobLastWord {
+		return false
+	}
+	after := talkFits(append(slices.Clone(msgs), got), most)
+	for i := max(h.written, 2); i < len(msgs); i++ {
+		if after[i].Content != msgs[i].Content {
+			return true
+		}
+	}
+	return false
+}
+
+// writeDown is what its model is told then.
+func (h *jobHands) writeDown() string {
+	h.writes++
+	if slices.Contains(h.names, "read_url") {
+		return fmt.Sprintf(jobWriteDown, jobWriteParts)
+	}
+	return fmt.Sprintf(jobWriteDown, jobWriteNotes)
+}
+
+// wroteDown takes what it wrote down, and gives what of that stays in its talk. A call in it isn't made: what it leads
+// to may well be in the results it's about to get. A part that was cut off isn't one.
+func (h *jobHands) wroteDown(text string, cut bool) string {
+	if _, before, _, _ := jobCallsIn(text, h.names); strings.TrimSpace(before) != "" {
+		text = before
+	}
+	text = strings.TrimSpace(h.withoutCall(text))
+	if cut {
+		if at := jobPartRe.FindAllStringIndex(text, -1); len(at) > 0 && !jobPartEndRe.MatchString(text[at[len(at)-1][0]:]) {
+			text = strings.TrimSpace(text[:at[len(at)-1][0]])
+		}
+	}
+	h.keepParts(text)
+	return firstOf(text, "Nothing to write down yet.")
+}
+
+const (
+	memoryLeast   = 1_200 // characters of an answer that's looked through
+	memoryFew     = 3     // names and figures from memory that its model isn't asked about
+	memoryShown   = 40
+	memoryForLead = 14
+
+	jobFromMemory = "[Chimera: your answer isn't sent yet. These names and figures in it are in nothing that you were given or have read, so they come from memory, and such details are often wrong:\n%s\n" +
+		"Look up the ones that matter (%s left) and take the others out, with what's said of them. One that you worked out yourself can stay if you say how. " +
+		"Then write each part that changes once more, whole, between <part> and </part>, beginning with the same line as before: it takes the old one's place. Of a part that has to go altogether, write only its first line. Don't write the others again. If nothing has to change, say only that.]"
+)
+
+// heard keeps what a call gave, and all of a page it gave a stretch of, to look the answer's names and figures up in.
+func (h *jobHands) heard(c engineCall, said string) {
+	h.read = append(h.read, withoutItsQuestion(said))
+	if c.name == "read_url" {
+		a, _ := readArgs(c.name, c.args)
+		h.read = append(h.read, pageAsRead(a.URL))
+	}
+}
+
+// fromMemory is what an answer (text) is met with when it holds names and figures that its model never read ("": it
+// stands). given is all it was given with the job. From then on the answer is kept by its sections, so that a changed
+// one takes its old one's place, and rest is what of the text isn't among them.
+func (h *jobHands) fromMemory(ctx context.Context, j *remoteJob, text, given string) (say, rest string) {
+	looks := h.searches + h.facts + h.pages
+	if h.minded || j.sees || !slices.Contains(h.names, "web_search") || looks == 0 && !jobLooksUp.MatchString(j.Task) || j.SaveAs != "" && !jobFileIsText(j.SaveAs) {
+		return "", text
+	}
+	as := *h
+	as.parts = slices.Clone(h.parts)
+	answer, beside := as.putTogether(text, j.SaveAs)
+	if len(answer) < memoryLeast {
+		return "", text
+	}
+	h.minded, h.order = true, given
+	h.parts, h.beside = sectionsOf(answer), beside
+	found := h.unread(answer)
+	if at, ok := ctx.Deadline(); len(found) < memoryFew || h.left() == 0 || ok && time.Until(at) < 2*jobLastWord {
+		return "", ""
+	}
+	log.Printf("jobs: %s: %s from memory", j.Name, countOf(len(found), "name or figure", "names and figures"))
+	return fmt.Sprintf(jobFromMemory, listMissing(found, memoryShown), countOf(h.left(), "call", "calls")), ""
+}
+
+// unread are the names and figures of an answer that its model was neither given nor has read.
+func (h *jobHands) unread(answer string) []saidClaim {
+	body, _ := blockOf(answer)
+	found, _ := newStock(append(slices.Clone(h.read), h.order)...).lookFor(body, false)
+	return found
+}
+
+// takeSections puts sections of a later message that its model wrote without a part's marks in their old ones' places,
+// each known by its heading, and gives what's left of it.
+func (h *jobHands) takeSections(text string) (rest string) {
+	var left, section []string
+	at, level := -1, 0
+	flush := func() {
+		if at >= 0 {
+			h.putPart(at, strings.TrimSpace(strings.Join(section, "\n")))
+		}
+		at, section = -1, nil
+	}
+	for _, l := range strings.Split(partBody(text), "\n") {
+		if n := len(mdHeadingRe.FindString(l)); n > 0 {
+			old := func(p string) bool { return firstLine(p) == firstLine(l) }
+			if slices.ContainsFunc(h.parts, old) {
+				flush() // which may have taken one out
+				at, level = slices.IndexFunc(h.parts, old), n
+			} else if n <= level {
+				flush()
+			}
+		}
+		if at >= 0 {
+			section = append(section, l)
+		} else {
+			left = append(left, l)
+		}
+	}
+	flush()
+	return strings.TrimSpace(strings.Join(left, "\n"))
+}
+
+// stillFromMemory is what a finished answer holds that its model never read, for its lead.
+func (h *jobHands) stillFromMemory(answer string) string {
+	if h == nil || !h.minded {
+		return ""
+	}
+	found := h.unread(answer)
+	if len(found) == 0 {
+		return ""
+	}
+	var say []string
+	for _, c := range found[:min(len(found), memoryForLead)] {
+		say = append(say, c.quoted())
+	}
+	more := ""
+	if n := len(found) - len(say); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return "\n  From memory, in nothing it read: " + strings.Join(say, ", ") + more + ". Check these, or leave them out."
+}
+
+// memoryKept is how many characters of what a reply read are kept to look a document's names and figures up in.
+const memoryKept = 8 << 20
+
+// sawWords keeps what a call gave the lead that neither it nor its helpers wrote.
+func (ts *toolSet) sawWords(name string, a toolArgs, result string) {
+	switch name {
+	case "web_search", "look_up", "read_url":
+		ts.keepRead(withoutItsQuestion(result))
+		if name == "read_url" {
+			ts.keepRead(pageAsRead(a.URL))
+		}
+	case "read_file":
+		if !ts.itsOwn(a.Path) {
+			ts.keepRead(result)
+		}
+	}
+}
+
+// itsOwn says whether a file in the chat's folder is the model's own work, its helpers' or its scripts': no source for
+// what it writes.
+func (ts *toolSet) itsOwn(file string) bool {
+	file = strings.ToLower(tidyPath(file))
+	return ts.wrote[file] != "" || strings.HasPrefix(file, "runs/")
+}
+
+// keepRead keeps some words that were read, the newest of them when it's a lot.
+func (ts *toolSet) keepRead(text string) {
+	ts.heard = append(ts.heard, text)
+	size := 0
+	for i := len(ts.heard) - 1; i >= 0; i-- {
+		if size += len(ts.heard[i]); size > memoryKept {
+			ts.heard = slices.Clone(ts.heard[i+1:])
+			break
+		}
+	}
+}
+
+// itsQuestion is where a search's result repeats what it was asked for. Nobody wrote that: a lead that had searched the
+// web for "Call of Duty Roadkill 2006 iPhone game", which never was, went on to describe it (Dec 24 2026).
+var itsQuestion = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	{regexp.MustCompile(`(?m)^(Web results for|Nothing came back for) "(?:[^"\\\n]|\\.)*"`), "$1 it"},
+	{regexp.MustCompile(`(?m)^## .*\n(?:Not found: |The same article as ).*$`), ""},
+	{regexp.MustCompile(`(?m)^## .* \(its article: (.*)\)$`), "## $1"},
+}
+
+// withoutItsQuestion is what a search gave without the words of the question.
+func withoutItsQuestion(result string) string {
+	for _, q := range itsQuestion {
+		result = q.re.ReplaceAllString(result, q.with)
+	}
+	return result
+}
+
+// pageAsRead is all the words of a page that was read just now.
+func pageAsRead(link string) string {
+	if u, err := webURL(strings.TrimSpace(link)); err == nil {
+		if p, ok := webCacheGet("page " + u); ok {
+			return p.page.Content
+		}
+	}
+	return ""
+}
+
+const jobMadeFromMemory = "\n[Chimera: %s in it %s in nothing that you or your helpers have read in this reply, so %s from memory, and such details are often wrong:\n%s\n" +
+	"Look them up or take them out before you hand it over.%s]"
+
+// madeFromMemory looks a document over that a reply makes after it read the web: the names and figures that nobody read
+// for it, neither its model nor the ones it gave jobs to. Its own words before that were often the least checked of all:
+// a lead that had four helpers look things up on Dec 24 2026 wrote each part's opening from memory.
+func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
+	text, to := "", a.SaveAs
+	switch from := strings.ToLower(path.Ext(a.Path)); {
+	case name == "write_file":
+		text, to = a.Content, a.Path
+	case name != "convert_file" || len(a.Join) > 0:
+		return ""
+	case from == ".html" || from == ".htm" || from == ".md" || from == ".markdown":
+		full, _, err := ts.where(a.Path)
+		if err != nil {
+			return ""
+		}
+		b, err := readReal(full)
+		if err != nil || len(b) > memoryKept {
+			return ""
+		}
+		if text = string(b); from[1] == 'h' {
+			text = webText(text)
+		}
+	}
+	if !slices.Contains([]string{".pdf", ".docx", ".pptx", ".odt", ".rtf", ".epub"}, strings.ToLower(path.Ext(to))) || text == "" {
+		return ""
+	}
+	read := append(slices.Clone(ts.heard), ts.jobs.readings()...)
+	if len(read) == 0 {
+		return ""
+	}
+	found, all := newStock(append(read, ts.asked, ts.newest)...).lookFor(text, true)
+	if len(found) < memoryFew || len(found)*3 > all { // most of it from elsewhere: an earlier reply's reading, the person's own files
+		return ""
+	}
+	var fresh []saidClaim
+	for _, c := range found {
+		if !ts.toldMemory[c.what] {
+			fresh = append(fresh, c)
+		}
+	}
+	if ts.toldMemory == nil {
+		ts.toldMemory = map[string]bool{}
+	}
+	for _, c := range fresh[:min(len(fresh), memoryShown)] {
+		ts.toldMemory[c.what] = true
+	}
+	if len(fresh) == 0 {
+		return fmt.Sprintf("\n[Chimera: %s that you were told of are still in it.]", countOf(len(found), "name or figure from memory", "names and figures from memory"))
+	}
+	still := ""
+	if n := len(found) - len(fresh); n > 0 {
+		still = fmt.Sprintf(" %s that you were told of before %s still in it too.", fmtNum(n), map[bool]string{true: "is", false: "are"}[n == 1])
+	}
+	one := len(fresh) == 1
+	return fmt.Sprintf(jobMadeFromMemory, countOf(len(fresh), "name or figure", "names and figures"), map[bool]string{true: "is", false: "are"}[one], map[bool]string{true: "it comes", false: "they come"}[one],
+		listMissing(fresh, memoryShown), still)
+}
+
+// readings is what the models of a reply's finished jobs have read. What they were given is the lead's own words, and
+// often its own chapters to check; the person's files among that it has kept itself (jobFiles).
+func (ej *engineJobs) readings() (out []string) {
+	if ej == nil {
+		return nil
+	}
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	for _, j := range ej.jobs {
+		out = append(out, j.readings...)
+	}
+	return out
+}
+
+// sectionsOf is a text cut before each of its headings of the level that has the most of them. A text without headings
+// is one.
+func sectionsOf(text string) []string {
+	var count [7]int
+	lines, fence := strings.Split(text, "\n"), ""
+	level := func(l string) int {
+		if m := tickLineRe.FindString(l); m != "" {
+			switch {
+			case fence == "":
+				fence = m
+			case strings.HasPrefix(m, fence):
+				fence = ""
+			}
+			return 0
+		}
+		if fence != "" {
+			return 0
+		}
+		return len(mdHeadingRe.FindString(l)) - 1
+	}
+	for _, l := range lines {
+		if n := level(l); n > 0 {
+			count[n]++
+		}
+	}
+	best := 0
+	for n := 1; n < len(count); n++ {
+		if count[n] > count[max(best, 0)] || best == 0 && count[n] > 0 {
+			best = n
+		}
+	}
+	if best == 0 || count[best] < 2 {
+		return []string{strings.TrimSpace(text)}
+	}
+	var out []string
+	var b strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(b.String()); s != "" {
+			out = append(out, s)
+		}
+		b.Reset()
+	}
+	fence = ""
+	for _, l := range lines {
+		if n := level(l); n > 0 && n <= best {
+			flush()
+		}
+		b.WriteString(l + "\n")
+	}
+	flush()
+	return out
+}
+
+var mdHeadingRe = regexp.MustCompile(`^#{1,6} `)
+
+// saidClaim is a name or a figure of a text, as it's written there, and the heading it stands under.
+type saidClaim struct{ what, under string }
+
+func (c saidClaim) quoted() string {
+	q := "“" + c.what + "”"
+	if c.what[0] >= '0' && c.what[0] <= '9' {
+		q = c.what
+	}
+	if c.under != "" {
+		q += " (" + shortLine(strings.TrimLeft(c.under, "# "), 60) + ")"
+	}
+	return q
+}
+
+// listMissing is a list of them for their model, under the headings they stand under.
+func listMissing(found []saidClaim, most int) string {
+	var b strings.Builder
+	under := "\x00"
+	for i, c := range found {
+		if i == most {
+			fmt.Fprintf(&b, "\n- and %d more", len(found)-most)
+			break
+		}
+		if c.under != under {
+			under = c.under
+			b.WriteString("\n- ")
+			if under != "" {
+				b.WriteString("under `" + shortLine(under, 120) + "`: ")
+			}
+		} else {
+			b.WriteString(", ")
+		}
+		b.WriteString(saidClaim{what: c.what}.quoted())
+	}
+	return strings.TrimPrefix(b.String(), "\n")
+}
+
+// readStock is what was given and read, in the form names and figures are looked up in: its words, and which stand
+// beside each other.
+type readStock struct{ words, pairs map[string]bool }
+
+func newStock(texts ...string) *readStock {
+	s := &readStock{words: map[string]bool{}, pairs: map[string]bool{}}
+	for _, t := range texts {
+		last := ""
+		for _, w := range wordsSaid(t) {
+			if nameLinks[w.is] {
+				continue
+			}
+			s.words[w.is] = true
+			if last != "" {
+				s.pairs[last+" "+w.is] = true
+			}
+			last = w.is
+		}
+	}
+	return s
+}
+
+// saidWord is one word of a text: as it's compared (is), and where it stands.
+type saidWord struct {
+	is       string
+	at, end  int
+	big      bool // it has a capital
+	first    bool // it begins a sentence, a line or a cell
+	apart    bool // more than a space or a hyphen stands before it
+	number   bool
+	shouting bool // all of it capitals
+	owner    bool // it ends as somebody's: Mexico's
+}
+
+var ownerRe = regexp.MustCompile(`['’]s?$`)
+
+var saidWordRe = regexp.MustCompile(`\p{N}+(?:[.,]\p{N}+)*\p{L}*|\p{L}(?:\.\p{L})+\b|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}]+)*`)
+
+func wordsSaid(s string) (out []saidWord) {
+	last := 0
+	for _, m := range saidWordRe.FindAllStringIndex(s, -1) {
+		raw, between := s[m[0]:m[1]], s[last:m[0]]
+		w := saidWord{at: m[0], end: m[1], first: last == 0 || strings.ContainsAny(between, ".!?:;\n|"), apart: strings.Trim(between, " -‑\u00a0") != ""}
+		last = m[1]
+		first, _ := utf8.DecodeRuneInString(raw)
+		w.number = unicode.IsDigit(first)
+		letters, caps := 0, 0
+		for _, r := range raw {
+			if unicode.IsLetter(r) {
+				letters++
+				if unicode.IsUpper(r) {
+					caps++
+				}
+			}
+		}
+		w.big, w.shouting, w.owner = caps > 0, caps == letters && letters > 1, ownerRe.MatchString(raw)
+		if w.number {
+			w.is = strings.ReplaceAll(strings.TrimRightFunc(raw, unicode.IsLetter), ",", "")
+			if w.is == "" {
+				continue
+			}
+		} else {
+			w.is = plainWord(raw)
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// plainWord is a word as it's compared: small letters without marks, no possessive, no plural's s.
+func plainWord(raw string) string {
+	w := foldName(strings.ReplaceAll(raw, ".", ""))
+	if i := strings.IndexByte(w, '\''); i > 0 && len(w)-i <= 2 {
+		w = w[:i]
+	}
+	if !isPlainASCII(w) {
+		w = strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Mn, r) {
+				return -1
+			}
+			return r
+		}, w)
+	}
+	if len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") {
+		w = w[:len(w)-1]
+	}
+	return w
+}
+
+func isPlainASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func wordSet(words string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		m[plainWord(w)] = true
+	}
+	return m
+}
+
+var (
+	// nameLinks are the small words inside a name: Kino der Toten, Down the Rabbit Hole.
+	nameLinks = wordSet("of the a an to der die das des dem den von zu de la le les du del di da el los las")
+	// notNames begin a sentence with a capital, or have one wherever they stand and say nothing that could be wrong.
+	notNames = wordSet(`i the a an this that these those it its he she they we you his her their our your in on at by for from with without after before during while when where
+		as and but or so if then than there here once since until both each every all some many most more few several one two three four five six seven eight nine ten also only even still
+		although though because despite however instead later earlier first second third last next new now not no unlike like among across over under between through against into about
+		monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
+		english american british european asian african north south east west northern southern eastern western america europe asia africa internet web pdf html ok tba tbd n/a note notes source sources
+		wikipedia chimera`)
+	urlRe        = regexp.MustCompile(`\]\([^)\n]*\)|https?://\S+|www\.\S+`)
+	inlineCodeRe = regexp.MustCompile("`[^`\n]*`")
+	lineLabelRe  = regexp.MustCompile(`^[\s>*•+-]*(?:\d+[.)]\s*)?(?:\*\*|__)?[^:*_|\n]{1,40}(?:\*\*|__)?:(?:\*\*|__)?(?:\s|$)`)
+	tableRuleRe  = regexp.MustCompile(`^\s*\|?\s*:?-{2,}`)
+	germanWords  = wordSet("und ist nicht mit ein eine einen auf für wird wurde sich auch bei")
+)
+
+// lookFor finds the names and figures of a text that are in nothing of the stock, in their order, each once, and says how
+// many it holds in all. Its headings and its lines' labels are its own; so are links and code. German has a capital on
+// every noun, so there only figures are looked for. prose: names only in whole sentences, for a page with menus and
+// captions.
+func (s *readStock) lookFor(text string, prose bool) (out []saidClaim, all int) {
+	had := map[string]bool{}
+	german, words := 0, 0
+	for _, w := range wordsSaid(text) {
+		words++
+		if germanWords[w.is] {
+			german++
+		}
+	}
+	english := german*25 < words
+	under, fence := "", ""
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if m := tickLineRe.FindString(l); m != "" {
+			switch {
+			case fence == "":
+				fence = m
+			case strings.HasPrefix(m, fence):
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" {
+			continue
+		}
+		if mdHeadingRe.MatchString(l) {
+			under = strings.TrimSpace(l)
+			continue
+		}
+		if tableRuleRe.MatchString(l) || i+1 < len(lines) && strings.Contains(l, "|") && tableRuleRe.MatchString(lines[i+1]) {
+			continue
+		}
+		l = inlineCodeRe.ReplaceAllString(urlRe.ReplaceAllString(l, "]. "), " , ")
+		l = lineLabelRe.ReplaceAllString(l, "")
+		ws := wordsSaid(l)
+		names := english && (!prose || len(ws) >= 8)
+		add := func(from, to int) { // the words from..to of the line
+			what := strings.TrimRight(ownerRe.ReplaceAllString(l[ws[from].at:ws[to].end], ""), "'’")
+			key := ""
+			for _, w := range ws[from : to+1] {
+				key += " " + w.is
+			}
+			if !had[key] {
+				had[key] = true
+				out = append(out, saidClaim{what: what, under: under})
+			}
+		}
+		for k := 0; k < len(ws); {
+			w := ws[k]
+			if w.number {
+				if len(strings.Trim(w.is, ".")) >= 3 || strings.HasPrefix(l[w.end:], "%") || strings.HasPrefix(l[w.end:], " million") || strings.HasPrefix(l[w.end:], " billion") {
+					if all++; !s.words[w.is] {
+						add(k, k)
+					}
+				}
+				k++
+				continue
+			}
+			if !w.big || !names {
+				k++
+				continue
+			}
+			// The name: this word and those that go on with it.
+			end := k
+			for end+1 < len(ws) && !ws[end+1].apart {
+				if n := ws[end+1]; n.big || n.number {
+					end++
+					continue
+				}
+				link := end + 1
+				for link < len(ws) && !ws[link].apart && !ws[link].big && nameLinks[ws[link].is] {
+					link++
+				}
+				if link > end+1 && link < len(ws) && !ws[link].apart && ws[link].big && link-end <= 3 {
+					end = link
+					continue
+				}
+				break
+			}
+			from := k
+			k, all = end+1, all+1
+			for _, n := range s.notHeld(ws, from, end) {
+				add(n[0], n[1])
+			}
+		}
+	}
+	return out, all
+}
+
+// notHeld are the names among the words from..to, which all belong together, that weren't read. A word that begins a
+// sentence has its capital for that, and what stands after somebody's may be a name of its own: Mexico's Las Almas.
+func (s *readStock) notHeld(ws []saidWord, from, to int) (out [][2]int) {
+	begins := ws[from].first && !ws[from].shouting
+	for from <= to && (notNames[ws[from].is] || nameLinks[ws[from].is] && !ws[from].big) {
+		from, begins = from+1, false
+	}
+	switch n := to - from; {
+	case n < 0, s.holds(ws[from : to+1]):
+		return nil
+	case n == 0:
+		if w := ws[from]; begins || w.end-w.at < 3 || w.shouting && w.end-w.at == 3 {
+			return nil
+		}
+		return [][2]int{{from, from}}
+	}
+	for i := from; i < to; i++ {
+		if ws[i].owner {
+			return append(s.notHeld(ws, from, i), s.notHeld(ws, i+1, to)...)
+		}
+	}
+	if begins && len(s.notHeld(ws, from+1, to)) == 0 {
+		return nil
+	}
+	return [][2]int{{from, to}}
+}
+
+// holds says whether a name was read: all of its words, and at least two of them side by side.
+func (s *readStock) holds(name []saidWord) bool {
+	last, pairs, beside := "", 0, 0
+	for _, w := range name {
+		if nameLinks[w.is] && !w.big {
+			continue
+		}
+		if !s.words[w.is] && !notNames[w.is] {
+			return false
+		}
+		if last != "" {
+			pairs++
+			if s.pairs[last+" "+w.is] {
+				beside++
+			}
+		}
+		last = w.is
+	}
+	return pairs == 0 || beside > 0
+}

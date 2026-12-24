@@ -117,6 +117,9 @@ func kitOf(st *ChatStart) toolKit {
 
 // all are the names of the wording's tools.
 func (k toolKit) all() []string {
+	if k.set >= toolSetHands && k.short {
+		return handsShortNames
+	}
 	if k.set >= toolSetDesk && k.short {
 		return deskShortNames
 	}
@@ -160,6 +163,9 @@ func (k toolKit) defs() json.RawMessage {
 		defs = deskShortDefs
 		if k.set >= toolSetPart {
 			defs = deskShortDefsPart
+		}
+		if k.set >= toolSetHands {
+			defs = deskShortDefsHands
 		}
 	}
 	if k.names == nil && len(k.cards) == 0 {
@@ -284,7 +290,7 @@ func (a *App) deskCan(offline bool) map[string]bool {
 	page := chromePath() != ""
 	can["check_page"], can["check_site"] = page, page
 	web := !offline && a.webOn()
-	can["web_search"], can["read_url"] = web, web
+	can["web_search"], can["read_url"], can["look_up"], can["find_pictures"] = web, web, web, web
 	others := !offline && a.hasOthers()
 	can["ask_computer"], can["start_jobs"], can["job_results"] = others, others, others
 	makes := a.canMakeAssets(offline)
