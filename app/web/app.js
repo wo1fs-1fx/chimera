@@ -391,11 +391,14 @@ function deviceIcon(d) {
   const i = (d && d.info) || {};
   return i.laptop || (i.gpus || []).some((g) => /\b(laptop|mobile|max-q)\b/i.test(g.name || "")) ? "laptop" : "computer";
 }
+// How fast a model is on its computer, as Chimera timed it there and as it has been since (timing.go).
+const perSec = (n) => (n >= 9.95 ? Math.round(n) : +Number(n).toFixed(1));
+const speedTip = (m) => (m.tok_s ? `, writes ${perSec(m.tok_s)} tokens a second there${m.read_s ? ` and reads ${perSec(m.read_s)}` : ""}` : "") + (m.spill ? ", part of it on the processor" : "");
 function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
   const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info), away = awayWords(d);
   const models = (d.models || []).filter(canChat);
   const chips = models.slice(0, 4).map((m) =>
-    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama, one reply at a time" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
+    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama, one reply at a time" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}${speedTip(m)}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
   const more = models.length > 4 ? `<span class="chip more">${models.length - 4} more</span>` : "";
   let slots = "";
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;
@@ -532,7 +535,7 @@ const BY_NAME_TIP = "Best available, long tasks and Chimera's own jobs then go t
 function mineEngineHTML(e) {
   const grows = ladderOf(e) && e.ladder.every((v) => v.id === e.id); // its own window does, and the network gets that too
   const meta = e.status === "missing" ? e.error
-    : ["outside Ollama", e.context ? `up to ${ctxWord(grows ? e.limit : e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
+    : ["outside Ollama", e.context ? `up to ${ctxWord(grows ? e.limit : e.context)} context` : "", e.tok_s ? `${perSec(e.tok_s)} tokens/s` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
   const word = e.lend ? "Shared" : "Not shared";
   const right = e.pair ? `<span class="why muted" title="It runs on two computers: share it under Models → Advanced → Cable pairs">${word}</span>`
     : `<label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}><span>${word}</span></label>`;
@@ -563,20 +566,23 @@ function renderMine() {
   const unshared = new Set((set.unshared || []).map(normModel));
   let lent = 0;
   const html = o.models.map((m) => {
-    const overLimit = set.max_model_gb > 0 && m.size / 1e9 > set.max_model_gb;
-    const chatty = canChat(m);
+    const overLimit = m.over_limit;
+    const chatty = canChat(m), wanted = !unshared.has(normModel(m.name));
     const tooBig = chatty && m.fits === "too_big";
-    const on = chatty && !overLimit && !tooBig && !unshared.has(normModel(m.name));
+    const on = chatty && !overLimit && !tooBig && !m.fault && wanted;
     if (on) lent++;
     const caps = (m.caps || []).filter((c) => c !== "completion" && c !== "tools");
-    const meta = [m.param_size, fmtGB(m.size), chatty && m.ctx_max ? `up to ${ctxWord(m.ctx_max)} context` : "", caps.join(", ")].filter(Boolean).join(", ");
-    const fit = chatty && m.fits === "tight" ? ` <span class="fitnote tight" title="Close to this computer's memory limit">Tight fit</span>` : "";
+    const meta = [m.param_size, fmtGB(m.size), chatty && m.ctx_max ? `up to ${ctxWord(m.ctx_max)} context` : "", chatty && m.tok_s ? `${perSec(m.tok_s)} tokens/s` : "", caps.join(", ")].filter(Boolean).join(", ");
+    const fit = chatty && m.fits === "tight" ? ` <span class="fitnote tight" title="${m.spill ? "Bigger than the graphics card's memory: part of it runs on the processor" : "Close to this computer's memory limit"}">Tight fit</span>` : "";
     let right;
     if (!chatty) right = `<span class="why muted">Not a chat model</span>`;
-    else if (tooBig) right = `<span class="why" title="It would spill out of GPU memory, run slowly and time out">Too big to lend</span>`;
     else if (overLimit) right = `<span class="why">Over your ${set.max_model_gb} GB limit</span>`;
+    else if (tooBig && m.spill === "untimed") right = `<label title="It's bigger than the graphics card's memory, so part of it runs on the processor. Chimera times it while you lend and this computer has nothing else to do, and shares it if it writes 5 tokens a second or more"><input type="checkbox" data-share="${esc(m.name)}" ${wanted ? "checked" : ""}><span>${wanted ? "Shared once timed" : "Not shared"}</span></label>`;
+    else if (tooBig && m.spill === "slow") right = `<span class="why" title="Part of it runs on the processor, and it writes ${perSec(m.tok_s)} tokens a second here. From 5 on it would be shared">Too slow to lend</span>`;
+    else if (tooBig) right = `<span class="why" title="It doesn't fit in this computer's memory">Too big to lend</span>`;
+    else if (m.fault) right = `<span class="why" title="${esc(`Chimera tried it twice: ${m.fault}. Test it again under Models, Advanced`)}">Didn't work</span>`;
     else right = `<label><input type="checkbox" data-share="${esc(m.name)}" ${on ? "checked" : ""}><span>${on ? "Shared" : "Not shared"}</span></label>`;
-    return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span title="${esc(m.name)}">${esc(shortModel(m.name))}</span>${m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;
+    return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span title="${esc(m.name)}">${esc(shortModel(m.name))}</span>${S.timing === m.name ? `<span class="loaded" title="Chimera is finding out how fast it is here">being timed</span>` : m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;
   }).join("");
   note(lent + engLent, o.models.length + engs.length);
   setHTML(box, engRows + html);
@@ -737,7 +743,9 @@ function renderFitPanel() {
   if (info.os === "macOS") where = `${info.chip || "This Mac"} with ${ram} GB of unified memory.`;
   else if (p.accel === "CPU only") where = `No graphics card found, so models run on the processor using ${ram} GB of RAM. Small models only.`;
   else where = `${(gpu.name || "Graphics card").replace(/^NVIDIA GeForce /, "")} with ${Math.round(gpu.vram_gb || 0)} GB of video memory.`;
-  const sub = `${where} Models that need up to ${gb(p.comfort_gb)} (with an 8K context) run with room to spare. Past ${gb(p.max_gb)} they spill onto the CPU, slow down and time out.`;
+  const past = info.os === "macOS" || p.accel === "CPU only" ? "they spill onto the CPU, slow down and time out"
+    : "part of one runs on the processor: slower, and some are still quick enough to share";
+  const sub = `${where} Models that need up to ${gb(p.comfort_gb)} (with an 8K context) run with room to spare. Past ${gb(p.max_gb)} ${past}.`;
   const best = (p.best_for || []).map((b) => b.toLowerCase());
   const usable = p.usable_gb, pos = (v) => Math.max(0, Math.min(100, (v / usable) * 100));
   const comfortPct = pos(p.comfort_gb), maxPct = pos(p.max_gb);
@@ -988,13 +996,16 @@ function renderInstalled() {
       if (m.remote) bits.push(`runs on <b>${esc(m.remote)}</b>, not on this computer`);
       else bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
       if (m.ctx_max && !m.remote) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
-      if (m.tok_s) bits.push(`<b>${Math.round(m.tok_s)}</b> tokens/s measured`);
-      else if (m.est_tok_s) bits.push(`about ${Math.round(m.est_tok_s)} tokens/s (estimate)`);
+      if (m.tok_s) bits.push(`<b>${perSec(m.tok_s)}</b> tokens/s measured${m.read_s ? `, reads <b>${perSec(m.read_s)}</b>` : ""}`);
+      else if (m.est_tok_s && m.fits !== "too_big") bits.push(`about ${Math.round(m.est_tok_s)} tokens/s (estimate)`);
+      if (m.tok_s && m.start_s >= 1) bits.push(`ready in <b>${Math.round(m.start_s)} s</b>`);
+      if (m.spill) bits.push("part of it runs on the processor");
+      if (m.fault) bits.push(`<b class="err">didn't work</b>: ${esc(m.fault)}`);
     } else bits.push(esc(fmtGB(m.size)), "not a chat model");
     const caps = (m.caps || []).filter((c) => !["completion", "tools", "thinking"].includes(c));
     if (caps.length) bits.push(esc(caps.join(", ")));
-    const testing = bench.running === m.name;
-    const btn = chatty && m.fits !== "too_big"
+    const testing = bench.running === m.name || S.timing === m.name;
+    const btn = chatty && (m.fits !== "too_big" || m.spill)
       ? `<button class="btn small quiet" data-bench="${esc(m.name)}" ${bench.running ? "disabled" : ""}>${testing ? "Testing…" : "Test speed"}</button>` : "";
     return `<div class="inst"><span class="iname">${esc(m.name)}${m.loaded ? ' <span class="loaded">in memory</span>' : ""}</span>
       <span>${chatty ? `<span class="ifit"><span class="led ${f.led}"></span>${esc(f.word)}</span> ` : ""}${btn}</span>
@@ -1008,7 +1019,7 @@ async function runBench(name) {
   renderInstalled();
   try {
     const r = await api("POST", "/api/benchmark", { model: name });
-    toast(`${name}: ${r.tok_s} tokens per second on this computer`);
+    toast(r.tok_s ? `${name} writes ${perSec(r.tok_s)} tokens a second here${r.read_s ? ` and reads ${perSec(r.read_s)}` : ""}` : `${name} answered, too briefly to time it`);
   } catch (e) { toast(e.message, true); }
   bench.running = null;
   if (S) renderInstalled();

@@ -25,6 +25,13 @@ function updRowHTML(row, id, name) {
   return `<span class="uw" title="${esc(row.tip || row.words)}">${esc(row.words)}</span>${updButton(row, id, name)}`;
 }
 
+// A newer Chimera by its number, or in words for computers that run another build of the same one.
+function updReady(ids) {
+  const v = S.updates.ready && S.updates.ready.version, devices = (S.network && S.network.devices) || [];
+  const runs = (id) => (id === (S.device && S.device.id) ? S.version : (devices.find((d) => d.id === id) || {}).app_version);
+  return v && ids.some((id) => runs(id) && runs(id) !== v) ? `Chimera ${v} is ready.` : "A newer Chimera is ready.";
+}
+
 // The line above the rack: a newer Chimera is ready, and the button for all that need it. On the page of the
 // network's host that's every computer, elsewhere only the one the page is on.
 function updLineHTML() {
@@ -39,9 +46,9 @@ function updLineHTML() {
     ? `<span>${esc(plural(going.length, "computer"))} to go.</span><button type="button" class="link small" data-upd="cancel-all">Cancel</button>` : "";
   if (!u.ready || toGo) return toGo;
   const from = u.ready.from ? `. It came from ${u.ready.from}` : "";
-  const say = `<span title="${esc(`Chimera ${u.ready.version}, built ${builtWhen(u.ready.built, true)}${from}`)}">A newer Chimera is ready.</span>`;
   const btn = (what, id, word) => `<button type="button" class="btn small" data-upd="${esc(what)}" data-id="${esc(id)}">${esc(word)}</button>`;
   const asks = Object.keys(rows).filter((id) => rows[id].press === "update" || rows[id].press === "again");
+  const say = `<span title="${esc(`Chimera ${u.ready.version}, built ${builtWhen(u.ready.built, true)}${from}`)}">${esc(updReady(asks.length ? asks : [here]))}</span>`;
   if (updOnPhone()) return asks.length || (mine && mine.press === "update") ? say : "";
   if (u.all > 1) return say + btn("all", "", "Update all");
   if (u.all === 1 && asks.length && asks[0] !== here) {
@@ -67,7 +74,7 @@ function renderUpdates() {
   // Settings, under this build's own time.
   const own = $("#upd-app"), mine = S.updates && S.updates.mine;
   if (own) {
-    const said = !mine ? null : mine.state === "old" && mine.press ? { ...mine, words: "A newer Chimera is ready." } : mine;
+    const said = !mine ? null : mine.state === "old" && mine.press ? { ...mine, words: updReady([S.device.id]) } : mine;
     own.hidden = !said;
     setHTML(own, said ? updRowHTML(said, S.device.id, "this computer") : "");
   }

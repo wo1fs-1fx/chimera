@@ -440,8 +440,8 @@ func (a *App) streamTask(w http.ResponseWriter, r *http.Request, run *taskRun) {
 
 // ---------- speed test ----------
 
-// handleBenchmark measures a model's real speed on this computer with a short
-// reply, so routing and the model list use measured numbers.
+// handleBenchmark times a model on this computer now (timing.go), so routing and the model list use
+// measured numbers. Chimera does it by itself for the models it shares.
 func (a *App) handleBenchmark(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Model string `json:"model"`
@@ -472,23 +472,17 @@ func (a *App) handleBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "only chat models can be speed-tested")
 		return
 	}
-	if model.Fits == "too_big" {
-		writeErr(w, 409, "This model is too big for this computer's memory; it would spill onto the CPU.")
+	if model.Fits == "too_big" && model.Spill == "" {
+		writeErr(w, 409, "This model is too big for this computer's memory.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
-	msgs := []ChatMessage{{Role: "user", Content: "In about 150 words, explain why the sky is blue. Plain prose, no lists."}}
-	opts := map[string]any{"num_ctx": 2048, "num_predict": 200, "temperature": 0}
-	stats, err := a.ollama.Client().ChatStream(ctx, model.Name, msgs, opts, nil, func(string, string) {})
-	if err != nil {
+	t, err := a.timeByHand(r.Context(), model)
+	switch {
+	case err != nil:
 		writeErr(w, 502, "The speed test failed: "+err.Error())
-		return
+	case t.Fault != "":
+		writeErr(w, 502, model.Name+" didn't work: "+t.Fault)
+	default:
+		writeJSON(w, 200, map[string]any{"model": model.Name, "tok_s": t.TokS, "read_s": t.ReadS, "load_s": t.LoadS, "on_gpu": t.OnGPU, "missed": t.Missed})
 	}
-	a.perf.Record(model.Name, stats)
-	a.notify()
-	signal1(a.node.beatNow)
-	p := a.perf.Get(model.Name)
-	writeJSON(w, 200, map[string]any{"model": model.Name, "tok_s": round1(stats.TokPerSec()), "avg_tok_s": p.TokS,
-		"load_s": round1(float64(stats.LoadDuration) / 1e9), "prompt_tok_s": p.PromptTokS})
 }

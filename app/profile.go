@@ -136,6 +136,17 @@ type perfEntry struct {
 	LoadS      float64   `json:"load_s"`
 	Runs       int       `json:"runs"`
 	Updated    time.Time `json:"updated"`
+	// Test is what came of timing it with Chimera's own page (timing.go), nil until then.
+	Test *modelTest `json:"test,omitempty"`
+}
+
+// speed is how many tokens a second it writes here, by what it has done, or by its test alone when that was too short
+// for the average.
+func (e perfEntry) speed() float64 {
+	if e.TokS <= 0 && e.Test != nil {
+		return e.Test.TokS
+	}
+	return e.TokS
 }
 
 type PerfStore struct {
@@ -181,9 +192,32 @@ func (p *PerfStore) Record(model string, st ChatStats) {
 	}
 	e.Runs++
 	e.Updated = time.Now()
+	if e.Test != nil && e.Test.Fault != "" { // it works after all: it's timed anew
+		e.Test = nil
+	}
 	p.m[key] = e
 	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
 		_ = writeFileAtomic(p.path, b)
+	}
+}
+
+// RecordTest keeps what timing a model gave (timing.go). Its speed counts as one more reply's, or as the first when the
+// model, its Ollama or the computer isn't what the others were made with.
+func (p *PerfStore) RecordTest(model string, t modelTest, st ChatStats) {
+	p.mu.Lock()
+	key := normModel(model)
+	e := p.m[key]
+	if e.Test != nil && e.Test.Of != t.Of {
+		e = perfEntry{}
+	}
+	e.Test, e.Updated = &t, time.Now()
+	p.m[key] = e
+	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
+		_ = writeFileAtomic(p.path, b)
+	}
+	p.mu.Unlock()
+	if t.Fault == "" {
+		p.Record(model, st)
 	}
 }
 
@@ -287,7 +321,7 @@ func estTokS(sizeGB, activeFrac, bandwidth float64) float64 {
 
 // annotate fills in context limits, fit and speed for this computer's models.
 func (a *App) annotate(models []ModelInfo) []ModelInfo {
-	sys := a.sysInfo()
+	sys, cfg := a.sysInfo(), a.config()
 	usable, _ := usableMemory(sys)
 	bw := memoryBandwidth(sys)
 	away := ""
@@ -300,7 +334,16 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 		m.CtxMax, m.Fits = fitModel(m, usable)
 		m.CtxRoomy = roomyCtx(m, usable, m.CtxMax)
 		m.NeedGB = round1(needGB(m))
-		m.TokS = a.perf.Get(m.Name).TokS
+		p := a.perf.Get(m.Name)
+		m.TokS, m.StartSecs = p.speed(), p.LoadS
+		if t := p.Test; t != nil {
+			m.ReadS, m.Missed = t.ReadS, t.Missed
+			if t.Tries > 1 {
+				m.Fault = t.Fault
+			}
+		}
+		m.spill(sys, p.Test)
+		m.OverLimit = overLendLimit(cfg, sys, m)
 		if m.Remote == "" { // nothing of one that runs elsewhere is read from this computer's memory
 			m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)
 		}

@@ -27,7 +27,8 @@ import (
 
 const (
 	jobPaceRate   = 0.3                 // how fast what's learned follows the latest job (worker_secs' rate)
-	jobPaceTokens = 3000.0              // a job's length in tokens, thinking included, for a model no job has timed
+	jobPaceTokens = 3000.0              // a job's length in tokens, thinking included, for a model no job has timed,
+	jobPaceReads  = 2000.0              // and what it has to read first
 	jobUnproven   = 300.0               // seconds held against a computer and model no job has timed yet
 	jobWasted     = 300.0               // and against one whose job came back with nothing
 	jobSlowShare  = 0.25                // writing at this share of the speed it lists, or less, is far too slow
@@ -220,7 +221,11 @@ func (p *JobPaceStore) cost(d DeviceView, m ModelInfo) float64 {
 	if speed <= 0 {
 		speed = 15
 	}
-	return jobPaceTokens/speed + loadSecs(m) + jobUnproven + workerExtras(m)
+	secs := jobPaceTokens/speed + loadSecs(m) + jobUnproven + workerExtras(m)
+	if m.ReadS > 0 {
+		secs += jobPaceReads / m.ReadS
+	}
+	return secs
 }
 
 // slowWords is what kept d's model m out of jobs, or "".

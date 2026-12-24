@@ -380,7 +380,7 @@ def main():
     words = fx1.get("/api/sessions/" + chat[0]["id"])["messages"][-1]["content"]
     check("the reply is there to its end", words.startswith("word0 word1 ") and words.endswith("the end"), words[-60:])
     wait("it lends again", lambda: fx1.get("/api/state")["lending"]["state"] == "connected")
-    check("its row says so", wait("the row", lambda: host.row(fx1).get("words") == "Updated"))
+    check("its row says so", wait("the row", lambda: host.row(fx1).get("words", "").startswith("Updated to ")))
     check("the program was replaced, and the one before lies beside it", sha(fx1.program) == sha(PROGRAMS["new"]) and any(n.startswith(".Chimera-update-") for n in os.listdir(fx1.bin)), os.listdir(fx1.bin))
     check("it runs as it did", fx1.ping()["pid"] != was and all(a in command(fx1.ping()["pid"]) for a in fx1.args), command(fx1.ping()["pid"]))
 
@@ -479,7 +479,7 @@ def main():
     wait("FX4 is on the last one", lambda: fx4.built() == LAST)
     shows = lambda: f"http://127.0.0.1:{fx4.port}/" in fx4.shown() and again.poll() == 0
     check(f"the one that was opened at step {step!r} shows that one, or is it", again and wait("it", lambda: shows() or fx4.ping().get("pid") == again.pid), (fx4.shown(), again and again.poll()))
-    check("and the host hears that all went well", wait("its row", lambda: host.row(fx4).get("words") == "Updated"), host.row(fx4))
+    check("and the host hears that all went well", wait("its row", lambda: host.row(fx4).get("words", "").startswith("Updated to ")), host.row(fx4))
 
     lap("What's left")
     keeps = [d for d in os.listdir(os.path.join(host.data, "updates")) if re.match(r"\d{8}T\d{6}Z$", d)]

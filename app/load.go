@@ -56,6 +56,8 @@ type Load struct {
 	VRAM   int `json:"vram,omitempty"` // a card's own memory in use
 	Temp   int `json:"temp,omitempty"` // the card, in °C
 	Others int `json:"others"`         // how much of the GPU programs other than Chimera's and Ollama's use
+	// Timing: Chimera is timing one of its models (timing.go), or was a moment ago. That gives way to any step at once.
+	Timing bool `json:"timing,omitempty"`
 }
 
 // loadReading is one reading, and the time it's the average of.
@@ -752,7 +754,7 @@ func (h *Hub) elsewhereLocked(d *hubDevice) int {
 	if d.load.GPU >= 0 {
 		n = min(n, d.load.GPU) // on a PC the two are counted a moment apart: never more than there is
 	}
-	if h.ownNowLocked(d) {
+	if h.ownNowLocked(d) && !d.load.Timing {
 		n = max(n, d.load.GPU)
 	} else if d.Info.OS != "macOS" {
 		// Only macOS counts each program's time on the GPU. What a PC's driver says of its programs is rough:
@@ -777,7 +779,7 @@ func (h *Hub) ownNowLocked(d *hubDevice) bool {
 // the Qwen4 there wrote 2 tokens a second instead of 41; every helper got its next job by its GPU alone.) A
 // computer with nothing to do stays under 30. Smoothed over about 20 seconds: a program that starts isn't work.
 func (h *Hub) ownWorkLocked(d *hubDevice) {
-	if d.load == nil || d.load.CPU < 0 || !h.ownNowLocked(d) || h.headAtWorkLocked(d) {
+	if d.load == nil || d.load.CPU < 0 || d.load.Timing || !h.ownNowLocked(d) || h.headAtWorkLocked(d) {
 		return
 	}
 	now := time.Now()

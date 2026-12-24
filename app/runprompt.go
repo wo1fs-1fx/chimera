@@ -78,7 +78,7 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 	var best ModelInfo
 	bestScore := -1e18
 	for _, m := range models {
-		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" || !hasCaps(m) {
+		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" || m.Fault != "" || !hasCaps(m) {
 			continue
 		}
 		s := m.ParamsB

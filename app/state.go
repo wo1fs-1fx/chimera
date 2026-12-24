@@ -114,6 +114,8 @@ type UIState struct {
 	EnginesSay string `json:"engines_say,omitempty"`
 	// What a message's files for an engine can get here first (attach_prep.go).
 	AttachTools AttachToolsView `json:"attach_tools"`
+	// Timing is the model being timed now (timing.go).
+	Timing string `json:"timing,omitempty"`
 	// What the drives are doing: making a stripe, copying a model (drives.go).
 	DriveJob *DriveJob `json:"drive_job,omitempty"`
 	// What a cable pair's setup is copying over the cable: a model, llama.cpp's programs (cable_pair.go).
@@ -196,6 +198,7 @@ func (a *App) buildState() UIState {
 		MadeHeads:  a.tools.MadeHeads(),
 		Engines:    a.engines.Views(),
 		EnginesSay: a.engines.FileSays(),
+		Timing:     a.timing.Now(),
 		DriveJob:   a.drives.Job(),
 		CableJob:   a.cable.Job(),
 		AssetTools: a.assetTools.Views(),
@@ -313,7 +316,7 @@ func (a *App) helpItems(demand []DemandView, models []ModelInfo, catalogItems []
 			}
 		}
 		switch {
-		case have != nil && (cfg.IsUnshared(have.Name) || (cfg.MaxModelGB > 0 && have.SizeGB() > cfg.MaxModelGB)):
+		case have != nil && (cfg.IsUnshared(have.Name) || have.OverLimit):
 			item.Action, item.Model = "share", have.Name
 			item.Title = "Share " + have.Name + " to help"
 		case have != nil && !helping:

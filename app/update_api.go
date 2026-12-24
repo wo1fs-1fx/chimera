@@ -67,7 +67,12 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 				row.Tip = strings.TrimSpace(row.Tip + " Update was pressed on that computer itself, and Cancel is there too.")
 			}
 			return row, true
-		case updRestarting, updUpdated:
+		case updUpdated:
+			if version != "" {
+				row.Words += " to " + version
+			}
+			return row, true
+		case updRestarting:
 			return row, true
 		}
 		// It's over, and not well. That stays until it's tried again, or runs a newer build.

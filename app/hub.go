@@ -1063,17 +1063,39 @@ func eta(m ModelInfo) float64 {
 	return loadSecs(m) + 500/speed
 }
 
+// etaFor is eta with the time m takes to read what st sends it first, where its computer
+// has timed that (timing.go). A model that runs partly on the processor reads a long text
+// for minutes.
+func etaFor(m ModelInfo, st *hubStep) float64 {
+	if m.ReadS <= 0 {
+		return eta(m)
+	}
+	chars := 0
+	for _, x := range st.Messages {
+		chars += len(x.Content)
+	}
+	return eta(m) + float64(chars)/4/m.ReadS
+}
+
 // loadSecs is how long a model takes to be ready on its device: nothing when it's
-// loaded; for an engine, as long as its server last took to start; otherwise a
-// guess from its size.
+// loaded; else as long as it last took there, or a guess from its size.
 func loadSecs(m ModelInfo) float64 {
 	switch {
 	case m.Loaded:
 		return 0
-	case m.Engine && m.StartSecs > 0:
+	case m.StartSecs > 0:
 		return m.StartSecs
 	}
 	return m.SizeGB() / 2.5
+}
+
+// sizeFor is what a model's size counts for when the biggest is wanted: one that runs partly on its computer's
+// processor is slow, so one that isn't much smaller goes first (as for one close to its memory's limit).
+func sizeFor(m ModelInfo) float64 {
+	if m.Spill != "" {
+		return m.ParamsB * 0.6
+	}
+	return m.ParamsB
 }
 
 func modelOK(m ModelInfo, st *hubStep) bool {
@@ -1172,7 +1194,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 				if st.NeedCtx > 0 && m.CtxMax > 0 && m.CtxMax < st.NeedCtx {
 					return "", 0, false
 				}
-				return m.Name, 10000 - slowedBy(eta(m), away), true
+				return m.Name, 10000 - slowedBy(etaFor(m, st), away), true
 			}
 		}
 		return "", 0, false
@@ -1182,7 +1204,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	if st.PreferModel != "" {
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && d.usable(m) && modelOK(m, st) {
-				return m.Name, preferredScore - slowedBy(eta(m), away), true
+				return m.Name, preferredScore - slowedBy(etaFor(m, st), away), true
 			}
 		}
 		// A free computer that has the helper is about to ask for work (it has
@@ -1205,9 +1227,9 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 		}
 		switch st.Prefer {
 		case "largest":
-			s = sizedBy(m.ParamsB, away)*100 + loaded*50 - slowedBy(eta(m), away)
+			s = sizedBy(sizeFor(m), away)*100 + loaded*50 - slowedBy(etaFor(m, st), away)
 		case "fastest":
-			s = 10000 - slowedBy(eta(m), away)
+			s = 10000 - slowedBy(etaFor(m, st), away)
 		case "worker":
 			s = h.workerScoreLocked(st, d, m)
 		default:
@@ -1215,10 +1237,10 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 			if m.Fits == "tight" {
 				size *= 0.6 // works, but close to the memory limit: prefer roomier choices
 			}
-			s = sizedBy(size, away)*10 + loaded*30 - slowedBy(eta(m), away)
+			s = sizedBy(size, away)*10 + loaded*30 - slowedBy(etaFor(m, st), away)
 		}
 		if s > best {
-			best, model, bestParams = s, m.Name, m.ParamsB
+			best, model, bestParams = s, m.Name, sizeFor(m)
 		}
 	}
 	// Library work isn't urgent: give the network's biggest model a while to
@@ -1264,8 +1286,8 @@ func (h *Hub) largestLocked(st *hubStep) float64 {
 			continue
 		}
 		for _, m := range d.models {
-			if m.ForChat() && d.usable(m) && modelOK(m, st) && autoPick(m) && m.ParamsB > top {
-				top = m.ParamsB
+			if m.ForChat() && d.usable(m) && modelOK(m, st) && autoPick(m) {
+				top = max(top, sizeFor(m))
 			}
 		}
 	}

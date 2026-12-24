@@ -66,6 +66,7 @@ type App struct {
 	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
 	comfy         *ComfyUI       // Chimera's own ComfyUI, for the Heads that make 3D models through it (comfy.go)
 	load          loadMeter      // how hard this computer is working (load.go)
+	timing        modelTimer     // how fast each model is here (timing.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 	hubWatch      nudge          // tells staleHubWatch that the network, or the way to it, changed (pace.go)
 	hubMoved      atomic.Bool    // this computer slept or is on another network: the hub is looked for at once
@@ -222,6 +223,7 @@ func (a *App) Start() {
 	go a.remindLoop()
 	go a.node.membershipLoop()
 	go a.loadLoop()
+	go a.timingLoop()
 	go a.staleHubWatch()
 
 	cfg := a.config()

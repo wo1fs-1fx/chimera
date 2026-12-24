@@ -161,6 +161,10 @@ Open **Chat**, leave **Model** on **Best available** and send a message. Each re
 
 On **Network**, press **Connect**. Your models are now available to the pool, and you earn credits when they're used. Press **Disconnect** any time; if a step is running, Chimera offers to finish it first or stop now (a stopped step goes to another computer that has the same model). Light use of your computer is fine while you're connected, but a big model leaves less memory for you: **Settings → Lending → Largest model to lend** sets a cap.
 
+**Chimera times each model you share, once.** Every model gets the same page to read, a few lines to find in it and some words to write, which takes from a few seconds to a minute or two. Chimera does this by itself while you're connected, once the computer has had nothing to do for a while (never on a laptop's battery), and it stops at once when anything comes. You can use and share the model meanwhile. From then on the pool knows what it really does on that computer: how many tokens a second it writes and reads, how long it takes to start, and whether it can find things in a longer text. Work goes where it will be done soonest, and an engine that hands out jobs is told these figures for every computer. A model is timed again when it, its Ollama or the computer changes. **Models → Advanced → Test speed** times one now.
+
+**A model bigger than your graphics card's memory** runs partly on the processor. Some do that well: a 2017 iMac Pro with an 8 GB card and 32 GB of memory writes 17 to 31 tokens a second with models of 19 to 36 GB. Others crawl. So on a PC Chimera times such a model before it shares it (its row says **Shared once timed**), and shares it when it writes 5 tokens a second or more. The pool gives it work when no model that fits is as good. A Mac has one memory for everything, so there a model has to fit.
+
 ### 6. Add more computers
 
 Do 1 to 3 again on each computer. On the same Wi-Fi they find each other within about 20 seconds: one hosts, the rest join. Press **Connect** on each, and they show up on the **Network** tab. For friends on other networks, see [Connecting over the internet](#connecting-over-the-internet).
@@ -555,7 +559,7 @@ You can set the same in `engines.json` instead: add `"lend": true` to its entry,
 
 While this computer is connected (lending):
 
-- **The pool sees it as one more model** of this computer's, named by its `id` (`qwen3.8-flash-next`), with its window (`context`), whether it thinks, and its speed here once it has written something. Other computers can pick it in their model picker, and **Best available** and long tasks get it when it's the best fit, as they get Ollama's models: the biggest model that can take the step, unless the step wants the fastest. `params_b` is what makes it "biggest", and what its credits are counted by. Without it Chimera takes the size the model's file name gives (35B for `Qwen4-35B-A3B-Q4_K_M.gguf`), else guesses from the file's size. (**Settings → Lending → Largest model to lend** is for Ollama's models: an engine has its own switch.)
+- **The pool sees it as one more model** of this computer's, named by its `id` (`qwen3.8-flash-next`), with its window (`context`), whether it thinks, and its speed here (one that has never answered is timed once, as Ollama's models are). Other computers can pick it in their model picker, and **Best available** and long tasks get it when it's the best fit, as they get Ollama's models: the biggest model that can take the step, unless the step wants the fastest. `params_b` is what makes it "biggest", and what its credits are counted by. Without it Chimera takes the size the model's file name gives (35B for `Qwen4-35B-A3B-Q4_K_M.gguf`), else guesses from the file's size. (**Settings → Lending → Largest model to lend** is for Ollama's models: an engine has its own switch.)
 - **Only by name.** With **Only when someone picks it by name** ticked (`"by_name_only": true` in `engines.json`), the pool runs it only when someone picks it in their model picker. **Best available** and long tasks then go to other models, and so do the jobs Chimera hands out itself, such as the library's. As the biggest model in the pool, an engine streamed from a drive would otherwise get every chat that doesn't name a model, and at 12 to 17 tokens a second a long answer takes minutes. The network's host needs this version of Chimera for that: an older one ignores the setting and picks it as before.
 - **It starts when it's asked for**, as for your own chats, and stops after `idle_minutes` unused. The person waiting sees *Starting Qwen3.8 Flash Next…* meanwhile (about 15 seconds on that laptop). A step for one of Chimera's big models goes back to the network when there's no room for it beside an engine that's up here.
 - **On a computer with a graphics card of its own (NVIDIA or AMD), a running engine has the card.** While you use an engine there (a chat of yours, and the five minutes after it), the computer lends none of its Ollama models and no other engine, and the **Network** page says so. An engine that's up only because the pool used it keeps nothing back: once it's idle, it stops for whatever the pool asks for next, an Ollama model, another engine or a Head, rather than sit out its `idle_minutes` first. An engine that starts first waits for the steps the computer is already running on Ollama for the pool. Set `free_ollama` too, so the models those steps used are unloaded before it starts. A Mac's graphics share its memory with everything else, so a Mac goes on lending its Ollama models beside a running engine, and they compete with it for memory meanwhile. There an engine that only the pool has used stops, once it's idle, when the pool's next model or Head has too little memory beside it.
@@ -901,7 +905,14 @@ You're using one of your engines there, or did in the last five minutes. On a co
 <details>
 <summary><b>A model isn't being lent</b></summary>
 
-A model that barely fits in a computer's memory spills onto the CPU, slows to a crawl and times out, so Chimera doesn't lend models that are too big for the computer. The **Models** tab shows what fits comfortably. **Settings → Lending → Largest model to lend** sets a limit of your own.
+Its row under **This computer** on the **Network** page says why:
+
+- **Too big to lend**: it doesn't fit in the computer's memory. The **Models** tab shows what fits comfortably.
+- **Shared once timed**: it's bigger than the graphics card's memory, so Chimera first finds out how it does ([Lend your computer](#5-lend-your-computer)). That waits until you're connected and the computer has nothing else to do. **Models → Advanced → Test speed** does it now.
+- **Too slow to lend**: it was timed, and writes under 5 tokens a second.
+- **Over your … GB limit**: **Settings → Lending → Largest model to lend** is yours to change.
+- **Didn't work**: Chimera tried it twice, and Ollama couldn't run it or it wrote gibberish. Rest the mouse on the words to see what happened. It's shared again as soon as it works, in a chat or with **Test speed**.
+- **Not shared**: its box is off.
 
 </details>
 
@@ -971,7 +982,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.3.0 now). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.3.1 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
@@ -985,7 +996,7 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
 
    On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
 
-2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+2. **Press Update all.** The host's **Network** page now says that it's ready, by its number: **Chimera 1.3.2 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Meanwhile it goes on lending; it stops only just before it restarts, and what waits for it is answered once it's back. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
 4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. Open Chimera yourself in that moment, and it shows the new one as soon as that's up. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 

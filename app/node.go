@@ -115,14 +115,11 @@ func (n *Node) sharedModels() []ModelInfo {
 	}
 	var out []ModelInfo
 	for _, m := range n.app.annotate(st.Models) {
-		if cfg.IsUnshared(m.Name) {
+		if cfg.IsUnshared(m.Name) || m.OverLimit {
 			continue
 		}
-		if cfg.MaxModelGB > 0 && m.SizeGB() > cfg.MaxModelGB {
-			continue
-		}
-		if m.Fits == "too_big" && m.CanChat() {
-			continue // would spill out of GPU memory and time out
+		if m.CanChat() && (m.Fits == "too_big" || m.Fault != "") {
+			continue // it doesn't fit here, and isn't known to run well all the same; or it didn't work when it was tried (timing.go)
 		}
 		out = append(out, m)
 	}
@@ -378,7 +375,9 @@ func (n *Node) says(cfg Config) heartbeatReq {
 	hb.Models = n.lentModels()
 	hb.Profile = n.lentProfile()
 	hb.Cable, hb.Pairs = n.app.cable.Report()
-	hb.Load = n.app.load.Now()
+	if hb.Load = n.app.load.Now(); hb.Load != nil {
+		hb.Load.Timing = n.app.timing.lately()
+	}
 	hb.updateBeat = n.app.updates.beat()
 	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter() || lending && ost.Status == "starting" // Ollama is on its way back
 	if sys.OS != "" {
@@ -657,6 +656,7 @@ func (n *Node) Connect() error {
 	n.pausedReason = ""
 	n.mu.Unlock()
 	log.Printf("Connected: lending %d model(s)", len(n.lentModels()))
+	n.app.timing.turn.give() // any that nobody has timed are (timing.go)
 	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)

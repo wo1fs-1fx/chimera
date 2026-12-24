@@ -518,6 +518,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.node.clearLendError()
 	signal1(a.node.beatNow)
+	a.timing.turn.give() // one may be shared now that wasn't
 	writeJSON(w, 200, a.buildState().Settings)
 }
 

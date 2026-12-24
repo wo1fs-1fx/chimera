@@ -606,6 +606,28 @@ func deviceModel(d DeviceView, name string) (ModelInfo, bool) {
 	return ModelInfo{}, false
 }
 
+// speedWords is how fast a model is on its computer, as far as that's known: from timing it there and from what it has
+// done since (timing.go), or by a guess.
+func speedWords(m ModelInfo) string {
+	if m.TokS <= 0 {
+		if m.EstTokS <= 0 {
+			return "speed not known yet"
+		}
+		return fmt.Sprintf("likely about %.0f tokens a second, not measured yet", m.EstTokS)
+	}
+	s := fmt.Sprintf("writes %.*f tokens a second", map[bool]int{true: 1, false: 0}[m.TokS < 9.5], m.TokS)
+	if m.ReadS > 0 {
+		s += fmt.Sprintf(" and reads %.0f", m.ReadS)
+	}
+	if !m.Loaded && m.StartSecs >= 15 {
+		s += fmt.Sprintf(", ready after %.0f s", m.StartSecs)
+	}
+	if m.Missed {
+		s += ", but can't find things in a long text (asked for five lines of a list of 120, it got one right at most)"
+	}
+	return s
+}
+
 // rosterWords lists the computers with their chat models, for the model to hand jobs out by: how
 // big and fast each is, how it thinks, and how jobs went there.
 func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
@@ -627,8 +649,8 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 			if m.ParamsB > 0 {
 				facts = append(facts, fmt.Sprintf("%.3gB", m.ParamsB))
 			}
-			if s := m.Speed(); s > 0 {
-				facts = append(facts, fmt.Sprintf("about %.0f tokens a second", s))
+			if t := speedWords(m); t != "" {
+				facts = append(facts, t)
 			}
 			if m.CtxMax > 0 {
 				facts = append(facts, "up to "+fmtK(m.CtxMax)+" of context")
@@ -1301,7 +1323,11 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	req := submitReq{Model: model, Target: d.ID, NotHere: true, NoShift: true, Think: think,
 		Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
 		NeedCtx:  est + room, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
-	go ej.watchSilence(ctx, j, d, jobSilent+time.Duration(est)*time.Second/jobReadRate)
+	rate := jobReadRate
+	if m.ReadS > 0 { // as it was timed there
+		rate = min(rate, max(time.Duration(m.ReadS), 1))
+	}
+	go ej.watchSilence(ctx, j, d, jobSilent+time.Duration(est)*time.Second/rate)
 	var answer, thinking strings.Builder
 	var wrote int // characters it has written so far, thinking too
 	var first, looked time.Time

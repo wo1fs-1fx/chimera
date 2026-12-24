@@ -37,11 +37,22 @@ type ModelInfo struct {
 	TokS       float64 `json:"tok_s,omitempty"`       // measured generation speed here
 	EstTokS    float64 `json:"est_tok_s,omitempty"`   // estimate from memory bandwidth
 
-	// Engine: one of its computer's engines, lent to the network (engines.go), which
-	// runs outside Ollama, from its own server; StartSecs is how long that last took
-	// to start (0: not known yet).
-	Engine    bool    `json:"engine,omitempty"`
+	// What running it here has shown besides (timing.go; 0: not known yet): how many tokens a second it reads, and how
+	// many seconds it takes to be ready when it isn't in memory. Missed: asked for five lines of a page of 120, it
+	// got one right at most. Fault is why it isn't shared: it didn't work when it was tried.
+	ReadS     float64 `json:"read_s,omitempty"`
 	StartSecs float64 `json:"start_s,omitempty"`
+	Missed    bool    `json:"missed,omitempty"`
+	Fault     string  `json:"fault,omitempty"`
+	// Spill is for one that's bigger than the graphics card's memory, so that part of it runs on the processor:
+	// "runs" when it does that well enough to be shared, "slow" when it doesn't, "untimed" until that's known.
+	Spill string `json:"spill,omitempty"`
+	// OverLimit: bigger than this computer lends (overLendLimit), for its own page.
+	OverLimit bool `json:"over_limit,omitempty"`
+
+	// Engine: one of its computer's engines, lent to the network (engines.go), which
+	// runs outside Ollama, from its own server.
+	Engine bool `json:"engine,omitempty"`
 	// ByNameOnly: an engine its computer lends only to steps that ask for it by name
 	// (engines.json "by_name_only"). The hub leaves it out of the picks it makes
 	// itself: Best available, Largest, Fastest and long tasks' steps (autoPick).
@@ -668,6 +679,7 @@ func (m *OllamaMonitor) check() {
 	if changed {
 		m.remember(models)
 		m.app.notify()
+		m.app.timing.turn.give() // a model that nobody has timed, maybe (timing.go)
 	}
 	if cameBack && m.app.node != nil {
 		m.app.node.interruptPoll()

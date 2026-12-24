@@ -190,6 +190,8 @@ type EngineView struct {
 	// ladder knows it: engines with the same one are versions of one model.
 	Ladder []rung `json:"ladder,omitempty"`
 	Family string `json:"family,omitempty"`
+	// TokS is how many tokens a second it writes here, once it has answered or was timed (timing.go).
+	TokS float64 `json:"tok_s,omitempty"`
 	// LadderName is the model's name for its versions together: the model picker shows them as one.
 	LadderName string `json:"ladder_name,omitempty"`
 	// Grows: a chat on it moves up its model's windows (EngineSpec.Grows). Limit is how far, the
@@ -788,6 +790,9 @@ func (m *EngineManager) Views() []EngineView {
 			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
 			BaseContext: s.BaseContext, ContextSteps: contextSteps, Lend: s.Lend, ByNameOnly: s.ByNameOnly, Pair: s.Pair != nil, HoldsGPU: holdsGPU}
+		if m.app != nil && m.app.perf != nil {
+			v.TokS = m.app.perf.Get(enginePrefix + s.ID).speed()
+		}
 		// A new chat's note and tools: the seeing ones when it would see (ChatStart.Sees).
 		sees := sight[s.ID].sees && s.toolsOn()
 		kit := toolKit{}
@@ -938,6 +943,9 @@ func (m *EngineManager) SetLend(id string, lend, byName *bool) (EngineView, erro
 	}
 	log.Printf("engines: %s: shared with the network %v, by name only %v", id, spec.Lend, spec.ByNameOnly)
 	m.changed() // the network hears at once
+	if m.app != nil {
+		m.app.timing.turn.give() // and it's timed if it has never answered (timing.go)
+	}
 	for _, v := range m.Views() {
 		if v.ID == id {
 			return v, nil
@@ -1407,7 +1415,10 @@ func (m *EngineManager) Lent() []ModelInfo {
 		}
 		if m.app != nil && m.app.perf != nil {
 			p := m.app.perf.Get(enginePrefix + s.ID)
-			mi.TokS, mi.StartSecs = p.TokS, p.LoadS
+			mi.TokS, mi.StartSecs, mi.ReadS = p.speed(), p.LoadS, p.PromptTokS
+			if p.Test != nil {
+				mi.Missed = p.Test.Missed
+			}
 		}
 		out = append(out, mi)
 	}
@@ -4083,6 +4094,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		sentEst  = prompt // what's been sent, as Chimera counts it
 		predN    int
 		predSecs float64
+		readN    int // and the tokens it had to read anew, as its server counts them (a chat's earlier part it often still has)
+		readSecs float64
 		pickUps  int  // times it filled its room while still thinking and went on (pickup.go)
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 		carry    = carryOnNote
@@ -4113,7 +4126,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if predSecs > 0 {
 			final.TokPerSec = round2(float64(predN) / predSecs)
 			if m.app.perf != nil { // its speed here, which a lent engine is weighed by (node.go)
-				m.app.perf.Record(spec.perfKey(), ChatStats{EvalCount: predN, EvalDuration: int64(predSecs * 1e9)})
+				m.app.perf.Record(spec.perfKey(), ChatStats{EvalCount: predN, EvalDuration: int64(predSecs * 1e9),
+					PromptEvalCount: readN, PromptEvalDuration: int64(readSecs * 1e9)})
 			}
 		}
 		final.ThinkSecs = part.thinkSecs
@@ -4243,6 +4257,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if part.predN > 0 && part.tokPerSec > 0 {
 			predN += part.predN
 			predSecs += float64(part.predN) / part.tokPerSec
+		}
+		if part.readN >= readsTell && part.readPerSec > 0 {
+			readN += part.readN
+			readSecs += float64(part.readN) / part.readPerSec
 		}
 		if part.prompt > 0 {
 			final.PromptTokens = part.prompt
@@ -4513,6 +4531,8 @@ type enginePart struct {
 	prompt, completion  int
 	predN               int
 	tokPerSec           float64
+	readN               int     // tokens of the prompt it read anew,
+	readPerSec          float64 // and how many a second
 	waitSecs, thinkSecs float64
 	tooLong             bool // Ollama refused the chat: it doesn't fit the window (askOllama)
 	badCall             bool // Ollama couldn't read the call it wrote (askOllama)
@@ -4701,6 +4721,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			if ch.Timings.PredictedN > 0 {
 				part.predN = ch.Timings.PredictedN
 			}
+			part.readN, part.readPerSec = ch.Timings.PromptN, ch.Timings.PromptPerSecond
 		}
 		for _, c := range ch.Choices {
 			if c.FinishReason != nil && *c.FinishReason != "" {

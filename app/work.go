@@ -20,6 +20,8 @@ type workItem struct {
 	Never bool `json:"never,omitempty"`
 	// Others: another computer asked for it, not the person here.
 	Others bool `json:"others,omitempty"`
+	// Elsewhere: another computer does it, so it takes nothing from this one (timing.go).
+	Elsewhere bool `json:"-"`
 }
 
 // workView is GET /api/work.
@@ -73,7 +75,7 @@ func (a *App) inTheWay() []workItem {
 		add("a long task is running" + a.inChat(titles, id))
 	}
 	for id, n := range a.gens.jobsGoing() {
-		add(countOf(n, "job", "jobs") + " on other computers " + map[bool]string{true: "is", false: "are"}[n == 1] + " still going" + a.inChat(titles, id))
+		out = append(out, workItem{What: countOf(n, "job", "jobs") + " on other computers " + map[bool]string{true: "is", false: "are"}[n == 1] + " still going" + a.inChat(titles, id), Elsewhere: true})
 	}
 	for _, id := range vmcChatsBusy() {
 		add("the visual memory is being updated" + a.inChat(titles, id))
@@ -103,7 +105,7 @@ func (a *App) inTheWay() []workItem {
 		out = append(out, workItem{What: "it's holding " + h + "'s layers over the cable", Others: true})
 	}
 	if n := a.hubBusy(); n > 0 {
-		out = append(out, workItem{What: "the network it hosts is working on " + countOf(n, "step", "steps"), Others: true})
+		out = append(out, workItem{What: "the network it hosts is working on " + countOf(n, "step", "steps"), Others: true, Elsewhere: true})
 	}
 
 	if j := a.drives.Job(); j != nil && j.State == "running" {

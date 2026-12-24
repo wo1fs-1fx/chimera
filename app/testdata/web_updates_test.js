@@ -63,12 +63,12 @@ for (const [name, state] of [["the same build everywhere", given.nothing], ["a b
 
 // The host's page, with an update to give: an older computer, one that's asleep, one on 1.2.0, and itself.
 let got = show(given.ready, [...three, pc("old", "FX4", { app_version: "1.2.0" })]);
-check(got.line === "A newer Chimera is ready.|Update all" && got.press.join() === "Update all (all)", `the line above: ${got.line} ${got.press}`);
+check(got.line === "Chimera 1.3.1 is ready.|Update all" && got.press.join() === "Update all (all)", `the line above: ${got.line} ${got.press}`);
 check(/title="Chimera 1\.3\.1, built [^"]*2026[^"]*"/.test(places["#updates"].innerHTML), "its version and time are in its tip");
 check(got.row.a.says === "Chimera 1.3.0|Update" && got.row.a.press.join() === "Update (update a)", `an older one: ${JSON.stringify(got.row.a)}`);
 check(got.row.b.press.join() === "Update (update b)", "one that's asleep can be asked too");
 check(got.row.old.says === "Update this one by hand once" && !got.row.old.press.length, `a 1.2.0: ${JSON.stringify(got.row.old)}`);
-check(got.row.me.press.join() === "Update (update me)" && got.app === "A newer Chimera is ready.|Update", `this one, there and in Settings: ${got.app}`);
+check(got.row.me.press.join() === "Update (update me)" && got.app === "Chimera 1.3.1 is ready.|Update", `this one, there and in Settings: ${got.app}`);
 check(!places["#rack"].innerHTML.includes("Everyone should run the same Chimera version"), "a row doesn't say it twice");
 
 // While they update.
@@ -84,16 +84,26 @@ check(places["#rack"].innerHTML === before && slots.some((s) => text(s.innerHTML
 // How it can end.
 got = show(given.failed, three);
 check(got.row.a.says === "Failed: no room|Try again" && got.row.a.press.join() === "Try again (again a)" && got.row.a.html.includes("It runs the build it had."), `failed: ${JSON.stringify(got.row.a)}`);
-check(got.line === "A newer Chimera is ready.|Update FX1" && got.press.join() === "Update FX1 (again a)", `one computer left: ${got.line} ${got.press}`);
-check(got.row.b.says === "Updated" && !got.row.b.press.length && !got.row.me, `updated: ${JSON.stringify(got.row)}`);
+check(got.line === "Chimera 1.3.1 is ready.|Update FX1" && got.press.join() === "Update FX1 (again a)", `one computer left: ${got.line} ${got.press}`);
+check(got.row.b.says === "Updated to 1.3.1" && !got.row.b.press.length && !got.row.me, `updated: ${JSON.stringify(got.row)}`);
 
 // Another computer's page: a button for itself, none for the others.
 got = show(given.member, [pc("me", "FX2"), pc("a", "FX1")], { hosting: false });
-check(got.line === "A newer Chimera is ready.|Update" && got.press.join() === "Update (update me)" && got.row.me.press.length === 1 && got.row.a.says === "Chimera 1.3.0" && !got.row.a.press.length, `a member's page: ${JSON.stringify(got)}`);
+check(got.line === "Chimera 1.3.1 is ready.|Update" && got.press.join() === "Update (update me)" && got.row.me.press.length === 1 && got.row.a.says === "Chimera 1.3.0" && !got.row.a.press.length, `a member's page: ${JSON.stringify(got)}`);
 
 // A computer on its own has no rack: the line says how it goes.
 got = show(given.alone, [], { joined: false, hosting: false });
-check(got.line === "A newer Chimera is ready.|Update" && got.press.join() === "Update (update me)", `alone: ${got.line}`);
+check(got.line === "Chimera 1.3.1 is ready.|Update" && got.press.join() === "Update (update me)", `alone: ${got.line}`);
+
+// Another build of the same version has no number that tells the two apart. One computer on an older one is enough for it.
+S.version = "1.3.1";
+got = show(given.alone, [], { joined: false, hosting: false });
+check(got.line === "A newer Chimera is ready.|Update" && got.app === "A newer Chimera is ready.|Update", `another build of the same: ${got.line} / ${got.app}`);
+got = show(given.ready, three.map((d) => ({ ...d, app_version: "1.3.1" })));
+check(got.line === "A newer Chimera is ready.|Update all", `on all of them: ${got.line}`);
+got = show(given.ready, three.map((d) => ({ ...d, app_version: d.id === "b" ? "1.3.0" : "1.3.1" })));
+check(got.line === "Chimera 1.3.1 is ready.|Update all" && got.app === "A newer Chimera is ready.|Update", `one of them is on an older one: ${got.line} / ${got.app}`);
+S.version = "1.3.0";
 got = show(given.alone_waiting, [], { joined: false, hosting: false });
 check(got.line === "Waiting: a reply is being written|Cancel" && got.app === got.line, `alone, and waiting: ${got.line}`);
 
@@ -103,7 +113,7 @@ check(!got.press.length && got.app === "Can't update itself: the update holds no
 
 // A phone looks, and presses nothing.
 got = show(given.ready, three, { phone: true });
-check(got.line === "A newer Chimera is ready." && !got.press.length && Object.values(got.row).every((r) => !r.press.length) && !got.app.includes("Update"), `on a phone: ${JSON.stringify(got)}`);
+check(got.line === "Chimera 1.3.1 is ready." && !got.press.length && Object.values(got.row).every((r) => !r.press.length) && !got.app.includes("Update"), `on a phone: ${JSON.stringify(got)}`);
 check(lib.updatesSetting() === "", "and has no switch for it");
 page.phone = false;
 

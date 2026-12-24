@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.1** | not yet | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
 | **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
 | **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
 | **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux and new Heads |
@@ -18,6 +19,14 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.1 (the next update)
+
+- **Chimera knows how fast each model is on each computer.** Once a computer lends, Chimera times each model it shares, by itself, once: the same page to read, a few lines to find in it and some words to write. It waits until the computer has nothing to do (never on a laptop's battery) and stops at once when anything comes. Work then goes where it will be done soonest, long texts included, and an engine that hands out jobs is told what each model writes and reads in a second, how long it takes to start and whether it can find things in a long text. Until now it had a guess from the memory's speed, and for some graphics cards not even that.
+- **PCs share models that are bigger than their graphics card.** Such a model runs partly on the processor, and Chimera called all of them too big to lend. Now it times them first and shares those that write 5 tokens a second or more. On a 2017 iMac Pro with an 8 GB card, models of 19 to 36 GB write 17 to 31.
+- A model that doesn't work isn't given to the other computers any more: after two tries its row on the **Network** page says **Didn't work**, and why.
+- **Romulus & Remus** try more of what you didn't spell out. Remus puts the examples from your message into one check and then writes others for what people will do all the same: another way of writing it, a limit, input that makes no sense. In our tests on four scripts with faults in them, three came out with nothing wrong. When a script breaks in a new place after each repair, Romulus may go on longer.
+- **Every update has a number of its own.** From here on each one counts up, 1.3.1, 1.3.2 and so on, with a few words here on what it changes. The number beside the logo says which Chimera a computer runs. The **Network** page says which one is ready, which one a computer that's behind still runs, and what it was updated to.
 
 ### 1.3.0: an app of its own (not released yet)
 
