@@ -502,7 +502,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	}
 	// The engine was asked with the newest set, which has make_assets, and told what it does.
 	b, _ := os.ReadFile(logPath)
-	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentenceDesk) || !strings.Contains(string(b), "make_assets has Chimera make pictures for a page") {
+	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentencePart) || !strings.Contains(string(b), "make_assets has Chimera make pictures for a page") {
 		t.Error("the engine wasn't given make_assets")
 	}
 }

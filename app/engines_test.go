@@ -974,7 +974,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceDesk + ": list_files", "edit_file changes part of a text file", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentencePart + ": list_files", "edit_file changes part of a text file", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note lacks %q:\n%s", want, note)

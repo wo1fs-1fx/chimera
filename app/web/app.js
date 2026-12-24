@@ -5589,7 +5589,9 @@ function railConnectors(eng, task) {
     const thinks = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("start_jobs") && (s.tool_set || 0) < 10 && (eng.tool_set || 0) >= 10);
     const uses = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("check_page") && !plays && (eng.tool_set || 0) >= 11);
     const past = !!(s && !s.legacy && s.tools && s.note_for === eng.id && !deskSet && (eng.tool_set || 0) >= 13);
-    const hands = (uses ? ", lets check_page click, type and press keys on a page" : "") + (past ? ", lets its tools work in other folders once you say yes" : "");
+    // Tool set 14 (Dec 24) has set 13's names, with a look_at that shows a part of a picture larger (engine_tools_look_part.go).
+    const closer = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("look_at") && (s.tool_set || 0) < 14 && (eng.tool_set || 0) >= 14);
+    const hands = (uses ? ", lets check_page click, type and press keys on a page" : "") + (past ? ", lets its tools work in other folders once you say yes" : "") + (closer ? ", lets look_at look closer at a part of a picture" : "");
     let upd = "";
     if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
     else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${pages}${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
@@ -5598,11 +5600,12 @@ function railConnectors(eng, task) {
     else if (thinks) upd = `Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query${hands}${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (uses) upd = `Its check_page can only look at a page: updating it lets check_page click, type and hold keys on one, at a phone's size too, and job_results give each answer as it lands${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (past) upd = `Its tools stay in its folder: updating it lets them work elsewhere on this computer, once you say yes${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (closer) upd = `Its look_at sees a picture only as a whole: updating it lets look_at look closer at a part of one${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past || closer) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     if (typeof allowedHere === "function") h += allowedHere(s);
     if (!eng.ollama) h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}

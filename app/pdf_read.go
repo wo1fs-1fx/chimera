@@ -730,7 +730,11 @@ func (ts *toolSet) lookPDF(ctx context.Context, full, rel string, a toolArgs) (s
 	}
 	defer os.RemoveAll(dir)
 	png := filepath.Join(dir, "page.png")
-	pages, w, h, err := renderPDFPage(ctx, ts.app.dataDir, full, page, pdfLookPx, png)
+	px := pdfLookPx
+	if part, closer, _ := lookPartOf(a.Part); closer { // drawn as large as the part needs (lookAtPart says what's wrong with one it can't read)
+		px = min(pdfPartPx, max(px, int(float64(px)/max(part.r-part.l, part.b-part.t))))
+	}
+	pages, w, h, err := renderPDFPage(ctx, ts.app.dataDir, full, page, px, png)
 	var np pdfNoPage
 	switch {
 	case ctx.Err() != nil:
@@ -752,7 +756,7 @@ func (ts *toolSet) lookPDF(ctx context.Context, full, rel string, a toolArgs) (s
 	if !given && pages > 1 {
 		t.first = true
 	}
-	return ts.lookAt(ctx, t, a)
+	return ts.lookAtPart(ctx, t, a)
 }
 
 // pdfsNotSearched is what search_files says of the PDFs it passed over: read_file gives their

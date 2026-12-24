@@ -375,6 +375,13 @@ h = connectors(setThirteen, onSet(13, [...basics, "convert_file", "paint_box"]))
 check(!h.includes('data-rail-act="update"') && h.includes("In the chat's folder (it has none yet). Anywhere else on this computer it asks you first. What it writes replaces the file; Chimera keeps the old version."), `a set 13 chat: ${h.slice(-900)}`);
 check(rowOf(h, "list_files").includes("lists folders, and finds files by name") && rowOf(h, "convert_file").includes("in another format or size") && rowOf(h, "paint_box").includes("one of your apps"), "its tools, an app's too");
 has(connectors(setThirteen, onSet(13, basics.slice(0, 7))), ["It started with 7 tools: updating it adds web_search and read_url. "], "one that began without the web");
+// Tool set 14 (Dec 24) has set 13's names, with a look_at that shows a part of a picture larger.
+const setFourteen = { ...setThirteen, tool_set: 14 };
+has(connectors(setFourteen, onSet(13, basics)), ["Its look_at sees a picture only as a whole: updating it lets look_at look closer at a part of one. Fake Next then reads the whole chat again once.", 'data-rail-act="update"'], "a set 13 chat, with a set 14 engine");
+has(connectors(setFourteen, onSet(12, seventeen)), ["Its tools stay in its folder: updating it lets them work elsewhere on this computer, once you say yes. "], "a set 12 chat's own reason first");
+has(connectors(setFourteen, onSet(13, basics.slice(0, 7))), ["updating it adds web_search and read_url, lets look_at look closer at a part of a picture. "], "one that began without the web");
+check(!connectors(setFourteen, onSet(14, basics)).includes('data-rail-act="update"'), "a set 14 chat has nothing to update");
+check(!connectors(setFourteen, onSet(13, basics.filter((n) => n !== "look_at"))).includes("look closer"), "one that has no look_at isn't offered a better one");
 
 // ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
 // Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and

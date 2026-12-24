@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"os"
@@ -270,10 +271,10 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 13 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 and on have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink || set == toolSetSteps || set == toolSetSite || set == toolSetDesk
+	return set >= toolSetAssets && set <= toolSetVersion
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
@@ -292,7 +293,11 @@ const (
 	toolSetSteps  = 11 // the same, with a check_page that uses the page, at any size, and a job_results that gives each answer as it lands (Dec 21, later)
 	toolSetSite   = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
 	toolSetDesk   = 13 // past the chat's folder, once the person allows it, and organize_files, convert_file, run_command, computer, download_file (Dec 22, night: engine_tools_desk.go)
+	toolSetPart   = 14 // the same, with a look_at that shows a part of a picture or page larger (Dec 24: engine_tools_look_part.go)
 )
+
+// deskToolNames are the tools of set 13 and of those after it.
+var deskToolNames = []string{"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site", "organize_files", "convert_file", "run_command", "computer", "download_file"}
 
 var toolSetNames = map[int][]string{
 	toolSetRead:   {"list_files", "read_file", "search_files", "look_at"},
@@ -307,12 +312,15 @@ var toolSetNames = map[int][]string{
 	toolSetThink:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetSteps:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetSite:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
-	toolSetDesk:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site", "organize_files", "convert_file", "run_command", "computer", "download_file"},
+	toolSetDesk:   deskToolNames,
+	toolSetPart:   deskToolNames,
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetPart:
+		return engineToolDefsPart
 	case toolSetDesk:
 		return engineToolDefsDesk
 	case toolSetSite:
@@ -355,6 +363,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetPart:
+			return engineToolDefsSeesPart
 		case toolSetDesk:
 			return engineToolDefsSeesDesk
 		case toolSetSite:
@@ -571,8 +581,10 @@ type toolArgs struct {
 	Text      string   `json:"text"`
 	Regex     flexBool `json:"regex"`
 	Question  string   `json:"question"`
-	// look_at's page of a PDF (tool set 8 says so; the older sets' look_at takes it when given)
-	Page flexInt `json:"page"`
+	// look_at's page of a PDF (tool set 8 says so; the older sets' look_at takes it when given), and the part of it
+	// or of a picture to show larger (from set 14 on, the same way: lookPartOf)
+	Page flexInt         `json:"page"`
+	Part json.RawMessage `json:"part"`
 	// write_file
 	Content string `json:"content"`
 	Mode    string `json:"mode"`
@@ -2020,7 +2032,7 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return msg, "Couldn't look at `" + rel + "`: it isn't a picture", true
 	}
-	return ts.lookAt(ctx, lookTarget{full: full, name: "`" + rel + "`", what: factsWords(x, st.Size(), 1), x: x, size: st.Size()}, a)
+	return ts.lookAtPart(ctx, lookTarget{full: full, name: "`" + rel + "`", what: factsWords(x, st.Size(), 1), x: x, size: st.Size()}, a)
 }
 
 // lookTarget is what look_at looks at: a picture in the chat's folder, or a PDF's page drawn as
@@ -2033,6 +2045,9 @@ type lookTarget struct {
 	size  int64
 	page  int  // a PDF's page (0: a picture)
 	first bool // the page is a PDF's first, looked at since no page was given
+	part  *lookPart
+	all   image.Point // of a part: how large all of the picture is
+	was   string      // and its name
 }
 
 // lookAt looks at a target: shows it to a model that sees, or has the vision model answer about it.
@@ -2045,6 +2060,9 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 		return ts.showPicture(ctx, t, a)
 	}
 	shownQ := fmt.Sprintf("Looked at %s: %s", t.name, shortLine(q, 90))
+	if t.part != nil {
+		shownQ = fmt.Sprintf("Looked closer at %s: %s", t.was, shortLine(q, 90))
+	}
 	m, ok := ts.app.describeModel()
 	if !ok {
 		return "There's no vision model on this computer to look with (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama), so nothing looked at it.",
@@ -2092,6 +2110,9 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 		return fmt.Sprintf("%s said nothing about %s.", m.Name, t.name), shownQ, true
 	}
 	how := fmt.Sprintf("shown to it at most %d pixels across", describePx)
+	if t.part != nil {
+		how = t.part.words() + ", shown to it larger"
+	}
 	if filled != "" {
 		how += fmt.Sprintf(", its see-through parts on %s grey", filled)
 	}
@@ -2113,6 +2134,9 @@ func (t lookTarget) firstPage() string {
 // reply's server can't (ts.blind), it says so.
 func (ts *toolSet) showPicture(ctx context.Context, t lookTarget, a toolArgs) (string, string, bool) {
 	shown := "Looked at " + t.name
+	if t.part != nil {
+		shown = "Looked closer at " + t.was
+	}
 	if q := strings.TrimSpace(a.Question); q != "" {
 		shown += ": " + shortLine(q, 90)
 	}
@@ -2143,14 +2167,25 @@ func (ts *toolSet) showPicture(ctx context.Context, t lookTarget, a toolArgs) (s
 	ts.shown[p.Sum] = t.name
 	ts.lastPic = &p
 	text := fmt.Sprintf("Above is %s (%s), shown to you at %d × %d pixels", t.name, t.what, w, h)
+	if t.part != nil {
+		text = fmt.Sprintf("Above is %s: %s, shown to you at %d × %d pixels, %s", t.name, t.part.words(), w, h, t.larger(w))
+	}
 	if t.x.Frames > 1 {
 		text += ", its first frame"
 	}
 	if filled != "" {
 		text += fmt.Sprintf(". Its see-through parts are filled with plain %s grey, which isn't part of the picture", filled)
 	}
-	if t.page > 0 {
+	switch {
+	case t.part != nil:
+		text += ". For another part, count across and down all of it again, not this one"
+	case t.page > 0:
 		text += ". Small writing may not be readable at that size: read_file gives the page's words"
+		if ts.set >= toolSetPart {
+			text += ", and look_at with part shows a part of the page larger"
+		}
+	case ts.set >= toolSetPart && max(t.x.Width, t.x.Height) >= describePx*3/2:
+		text += ". Small details may be lost at that size: look_at with part shows a part of it larger"
 	}
 	return text + "." + t.firstPage(), shown, false
 }

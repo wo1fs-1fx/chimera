@@ -44,7 +44,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetDesk
+const toolSetVersion = toolSetPart
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -107,6 +107,8 @@ func (st *ChatStart) UnmarshalJSON(b []byte) error {
 	switch {
 	case in.Set > 0:
 		st.Tools = in.Set
+	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentencePart):
+		st.Tools = toolSetPart
 	case st.Tools == toolSetSite && (short || strings.Contains(st.Note, toolsSentenceDesk)):
 		// 1.2.0 saved the chat since, without what it doesn't know: the note still says which tools it's about.
 		st.Tools, st.Short = toolSetDesk, short

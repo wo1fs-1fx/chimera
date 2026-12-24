@@ -468,7 +468,7 @@ func TestNewEngineChatsListTheSkills(t *testing.T) {
 	waitSaved(t, a, gen)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !strings.Contains(note, toolsSentenceDesk+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
+	if !strings.Contains(note, toolsSentencePart+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	id := gen.sessionID
@@ -1222,7 +1222,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	waitSaved(t, a, g3)
 	_, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0])
 	if !strings.Contains(note, "Use one only when the person asks for it") || !strings.Contains(note, "The skills:\n- alpha: Racing starter.") ||
-		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceDesk+": list_files") {
+		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentencePart+": list_files") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	spec, _ := a.engines.Spec("fake")

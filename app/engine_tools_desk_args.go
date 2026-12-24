@@ -58,10 +58,11 @@ var mainArg = map[string]string{"list_files": "path", "read_file": "path", "sear
 
 // argNames are other names models give an argument, for each tool.
 var argNames = map[string]map[string]string{
-	"list_files":     {"directory": "path", "dir": "path", "folder": "path", "folder_path": "path", "pattern": "name", "filter": "name", "glob": "name", "query": "name", "search": "name", "text": "name"},
-	"read_file":      {"file": "path", "offset": "start_line", "start": "start_line", "line": "start_line", "limit": "max_lines", "lines": "max_lines"},
-	"search_files":   {"query": "text", "pattern": "text", "search": "text", "keyword": "text", "directory": "path", "dir": "path", "folder": "path", "file": "path"},
-	"look_at":        {"file": "path", "image": "path", "image_path": "path", "picture": "path", "prompt": "question", "query": "question", "text": "question"},
+	"list_files":   {"directory": "path", "dir": "path", "folder": "path", "folder_path": "path", "pattern": "name", "filter": "name", "glob": "name", "query": "name", "search": "name", "text": "name"},
+	"read_file":    {"file": "path", "offset": "start_line", "start": "start_line", "line": "start_line", "limit": "max_lines", "lines": "max_lines"},
+	"search_files": {"query": "text", "pattern": "text", "search": "text", "keyword": "text", "directory": "path", "dir": "path", "folder": "path", "file": "path"},
+	"look_at": {"file": "path", "image": "path", "image_path": "path", "picture": "path", "prompt": "question", "query": "question", "text": "question",
+		"region": "part", "area": "part", "crop": "part", "box": "part", "bbox": "part", "bbox_2d": "part", "rect": "part"},
 	"write_file":     {"file": "path", "name": "path", "text": "content", "contents": "content", "body": "content", "file_text": "content", "data": "content"},
 	"edit_file":      {"file": "path", "old_str": "old_string", "old_text": "old_string", "old": "old_string", "find": "old_string", "new_str": "new_string", "new_text": "new_string", "new": "new_string", "replace": "new_string", "replacement": "new_string", "changes": "edits"},
 	"organize_files": {"operations": "changes", "actions": "changes", "moves": "changes", "files": "changes"},

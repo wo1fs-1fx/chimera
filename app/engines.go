@@ -3521,6 +3521,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentencePart):
+		return toolSetPart
 	case strings.Contains(note, toolsSentenceDesk):
 		return toolSetDesk
 	case strings.Contains(note, toolsSentenceSite):
@@ -5051,7 +5053,7 @@ const (
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetDesk: // with every tool, and nothing said of the computer: a chat's own is noteFor's
+	case toolSetDesk, toolSetPart: // with every tool, and nothing said of the computer: a chat's own is noteFor's
 		return s.noteFor(toolKit{set: set}, false, "", skills, notes)
 	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps, toolSetSite:
 		return s.modelNoteSkillsFor(set, skills, notes)
@@ -5119,7 +5121,7 @@ func noteSees(note string) bool { return strings.Contains(note, seesSentence) }
 // 5's note with look_at and check_page as they are for a model that sees, and how a message's
 // pictures come. Without sight, modelNoteWith's word for word.
 func (s EngineSpec) modelNoteSees(set int, sees bool, skills []string, notes string) string {
-	if set == toolSetDesk {
+	if set >= toolSetDesk {
 		return s.noteFor(toolKit{set: set, sees: sees}, false, "", skills, notes)
 	}
 	if sees && seeingSet(set) {

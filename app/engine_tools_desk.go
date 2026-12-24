@@ -117,7 +117,7 @@ func kitOf(st *ChatStart) toolKit {
 
 // all are the names of the wording's tools.
 func (k toolKit) all() []string {
-	if k.set == toolSetDesk && k.short {
+	if k.set >= toolSetDesk && k.short {
 		return deskShortNames
 	}
 	return toolSetNames[k.set]
@@ -158,6 +158,9 @@ func (k toolKit) defs() json.RawMessage {
 	defs := toolDefsOf(k.set, k.sees)
 	if k.short {
 		defs = deskShortDefs
+		if k.set >= toolSetPart {
+			defs = deskShortDefsPart
+		}
 	}
 	if k.names == nil && len(k.cards) == 0 {
 		return defs

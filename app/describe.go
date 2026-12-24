@@ -602,6 +602,11 @@ var sipsPath = "/usr/bin/sips"
 // sipsCopy reads a picture Go can't (WebP, HEIC, TIFF, BMP…) with macOS's sips, as a
 // PNG at most describePx across, never enlarged.
 func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error) {
+	return sipsCopyAt(ctx, full, x, describePx)
+}
+
+// sipsCopyAt is sipsCopy at most px across.
+func sipsCopyAt(ctx context.Context, full string, x fileFacts, px int) (image.Image, error) {
 	if runtime.GOOS != "darwin" || !fileExists(sipsPath) {
 		return nil, errors.New("it can't be read here")
 	}
@@ -623,8 +628,8 @@ func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error
 		w, h = sipsSize(cctx, full)
 	}
 	args := []string{"-s", "format", "png"}
-	if w == 0 || h == 0 || max(w, h) > describePx {
-		args = append(args, "-Z", strconv.Itoa(describePx))
+	if w == 0 || h == 0 || max(w, h) > px {
+		args = append(args, "-Z", strconv.Itoa(px))
 	}
 	cmd := exec.CommandContext(cctx, sipsPath, append(args, full, "--out", out)...)
 	hideWindow(cmd)

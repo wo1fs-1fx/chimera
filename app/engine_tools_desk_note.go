@@ -12,6 +12,9 @@ import (
 // toolsSentenceDesk is how set 13's notes name their tools: words no older note holds (toolSetOfNote).
 const toolsSentenceDesk = "Your tools work in this chat's folder and, when the person allows it, on the rest of this computer"
 
+// toolsSentencePart is set 14's.
+const toolsSentencePart = "Your tools work in this chat's folder and, once the person allows it, on the rest of this computer"
+
 // deskPastFolder is what both notes say of working past the chat's folder.
 const deskPastFolder = "If they say no, don't ask again: go on without it. Never say something was done unless a tool's result says so."
 
@@ -21,7 +24,7 @@ func (s EngineSpec) noteFor(k toolKit, calledOnly bool, facts string, skills []s
 	switch {
 	case s.NoNote:
 		return ""
-	case k.set != toolSetDesk:
+	case k.set < toolSetDesk:
 		return s.modelNoteStart(k.set, k.sees, calledOnly, skills, notes)
 	case k.short:
 		return deskNoteShort(s.Name, k, facts, skills, notes)
@@ -41,12 +44,16 @@ func deskNote(name string, k toolKit, facts, skillsPara, notes string) string {
 			t.WriteString(words)
 		}
 	}
-	t.WriteString(toolsSentenceDesk + ": list_files lists what's in a folder, or finds files by their name, " +
+	tools, copied, closer := toolsSentenceDesk, "a copy at most 1,024 pixels across", ""
+	if k.set >= toolSetPart {
+		tools, copied, closer = toolsSentencePart, copied+", or with part, a part of it that large", " (with part, about a part of it seen closer)"
+	}
+	t.WriteString(tools + ": list_files lists what's in a folder, or finds files by their name, " +
 		"read_file reads a file's words (text, code, PDF, Word, Excel, PowerPoint and more), and search_files finds the lines that hold some text. ")
 	if k.sees {
-		say("look_at", "look_at shows you a picture, or a page of a PDF: it comes back to you as the picture itself, a copy at most 1,024 pixels across. ")
+		say("look_at", "look_at shows you a picture, or a page of a PDF: it comes back to you as the picture itself, "+copied+". ")
 	} else {
-		say("look_at", "look_at has a vision model on this computer look at a picture, or at a page of a PDF, and answer your question about it, since you can't see pictures yourself. ")
+		say("look_at", "look_at has a vision model on this computer look at a picture, or at a page of a PDF, and answer your question about it"+closer+", since you can't see pictures yourself. ")
 	}
 	t.WriteString("write_file creates or changes a file, and makes real Word, Excel, PowerPoint and PDF files; Chimera keeps the version it replaces, so the person can get it back. " +
 		"edit_file changes part of a text file, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. Several changes to one file go in one call, in its edits. " +

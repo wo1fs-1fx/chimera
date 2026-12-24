@@ -54,8 +54,8 @@ func deskDefsOf(t *testing.T, b json.RawMessage) (defs []deskDef, names []string
 // and their notes, are fixed by hash from here on.
 func TestToolSetThirteen(t *testing.T) {
 	five := []string{"organize_files", "convert_file", "run_command", "computer", "download_file"}
-	if toolSetVersion != toolSetDesk || newChatSet != toolSetDesk || !seeingSet(toolSetDesk) || !slices.Equal(toolSetNames[toolSetDesk], append(slices.Clone(toolSetNames[toolSetSite]), five...)) {
-		t.Fatalf("new chats: set %d, %v", toolSetVersion, toolSetNames[toolSetDesk])
+	if !seeingSet(toolSetDesk) || !slices.Equal(toolSetNames[toolSetDesk], append(slices.Clone(toolSetNames[toolSetSite]), five...)) {
+		t.Fatalf("set 13 has %v", toolSetNames[toolSetDesk])
 	}
 	reworded := []string{"list_files", "read_file", "search_files", "look_at", "write_file", "edit_file", "run_script"}
 	for _, sees := range []bool{false, true} {
@@ -235,7 +235,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
+	if !s.Start.Short || s.Start.Tools != toolSetPart || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)
