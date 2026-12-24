@@ -27,8 +27,11 @@ func TestAScriptFindsWhatTheOnesBeforeMade(t *testing.T) {
 		return res
 	}
 	first := run("import os\nos.makedirs('runs/crops', exist_ok=True)\nopen('runs/crops/a.txt', 'w').write('one')\nopen('sums.csv', 'w').write('1')\nopen('notes.md', 'a').write('more')")
-	if !strings.Contains(first, "in runs/1/") || !strings.Contains(first, "The next script finds them there, and also where this one put them.") {
+	if !strings.Contains(first, "in runs/1/") || !strings.Contains(first, "The next script finds them there, and also where this one put them. If one belongs in the folder itself, copy it there with organize_files, which asks nobody.") {
 		t.Fatalf("the first: %s", first)
+	}
+	if res, _, bad, asked := b.call("organize_files", `{"changes": [{"do": "copy", "path": "runs/1/sums.csv", "to": "all/sums.csv"}]}`); bad || len(asked) != 0 || b.read(folder+"all/sums.csv") != "1" {
+		t.Errorf("a copy to where it belongs: asked %d, %s", len(asked), res)
 	}
 	second := run("print(open('runs/1/runs/crops/a.txt').read(), open('runs/crops/a.txt').read(), 'more' in open('notes.md').read())\nopen('runs/crops/b.txt', 'w').write('two')\nopen('sums.csv', 'w').write('22')")
 	if !strings.Contains(second, "one one False") { // a file of the folder's own is the folder's
@@ -68,7 +71,11 @@ func TestAScriptFindsWhatTheOnesBeforeMade(t *testing.T) {
 	if got := runsOf([]SessionMessage{{Role: "user"}, reply}); len(got) != 2 || !got[1] || !got[2] {
 		t.Errorf("the runs of the chat: %v", got)
 	}
-	b.ts.runs = nil
+	b.ts.runs, b.ts.toldRuns, b.ts.names = nil, false, []string{"run_script", "read_file"}
+	if res := run("open('t.txt', 'w').write('t')"); !strings.Contains(res, "where this one put them.") || strings.Contains(res, "organize_files") {
+		t.Errorf("without organize_files: %s", res)
+	}
+	b.ts.runs, b.ts.names = nil, nil
 	if res, _, bad, _ := b.call("run_script", `{"code": "print(open('runs/2/sums.csv').read())\nopen('runs/crops/a.txt')"}`); !bad || !strings.Contains(res, "22") || !strings.Contains(res, "No such file") {
 		t.Errorf("in another chat: %s", res)
 	}

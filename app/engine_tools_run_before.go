@@ -101,7 +101,8 @@ func earlierRuns(root string, mine map[int]bool, not func(dir string) bool, brin
 }
 
 // keepRun has the next script find what run n made, and is what the model is told of that, once a reply: it knows its
-// scripts to run in a copy that's gone after.
+// scripts to run in a copy that's gone after. One that had its finished file in runs/ asked the person for a command to
+// copy it to where they wanted it, and waited ten minutes for a yes (Dec 24 2026): organize_files asks nobody there.
 func (ts *toolSet) keepRun(n int) string {
 	if ts.runs == nil {
 		ts.runs = map[int]bool{}
@@ -111,7 +112,11 @@ func (ts *toolSet) keepRun(n int) string {
 		return ""
 	}
 	ts.toldRuns = true
-	return " The next script finds them there, and also where this one put them."
+	told := " The next script finds them there, and also where this one put them."
+	if ts.has("organize_files") {
+		told += " If one belongs in the folder itself, copy it there with organize_files, which asks nobody."
+	}
+	return told
 }
 
 // madeBefore is where a file or folder is that a script of this chat's made as rel, when the chat's folder itself has
