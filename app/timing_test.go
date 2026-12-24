@@ -36,7 +36,8 @@ type timedModel struct {
 	size         int64
 	caps         []string
 	// "": the right answer; "list": the same over several lines each; "miss": only the first is right; "once": so, the first
-	// time; "late": its room is gone before it comes to them; "junk"; "gone": Ollama goes in the middle; or an error of Ollama's
+	// time; "misscut": so each time, and cut off after them; "late" and "aloud": cut off before it comes to them, the second
+	// has thought aloud of them; "junk"; "gone": Ollama goes in the middle; or an error of Ollama's
 	says   string
 	onCard int    // percent
 	params string // "": 4B
@@ -101,7 +102,7 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				if !strings.Contains(want, l[2]) {
 					continue
 				}
-				if (m.says == "miss" || m.says == "once" && !again) && reply != "" { // only the first one is right
+				if (strings.HasPrefix(m.says, "miss") || m.says == "once" && !again) && reply != "" { // only the first one is right
 					l[3] = "7"
 				}
 				if m.says == "list" {
@@ -111,7 +112,10 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				reply += "K-" + l[2] + ": bay " + l[1] + ", " + l[3] + " kg\n"
 			}
 			if m.says == "late" {
-				reply = ""
+				reply = strings.Repeat("A warehouse holds what it is asked to hold. ", 100)
+			}
+			if m.says == "aloud" {
+				reply = "The person wants " + want + ". So:\n1. " + strings.ReplaceAll(want, ", ", "\n2. ") + "\nLet me look for them in the list of 120 bays, one after the other. "
 			}
 			if m.says == "junk" {
 				reply = ""
@@ -139,7 +143,7 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				if was == m.name {
 					load = 5e7
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "done_reason": map[bool]string{true: "length", false: "stop"}[m.says == "late"], "message": map[string]string{"role": "assistant"}, "prompt_eval_count": 2400, "prompt_eval_duration": 2e9,
+				_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "done_reason": map[bool]string{true: "length", false: "stop"}[slices.Contains([]string{"late", "aloud", "misscut"}, m.says)], "message": map[string]string{"role": "assistant"}, "prompt_eval_count": 2400, "prompt_eval_duration": 2e9,
 					"eval_count": n, "eval_duration": int64(float64(n) / 20 * 1e9), "load_duration": load})
 			}
 			if req["keep_alive"] == "0s" {
@@ -718,7 +722,7 @@ func TestASharedEngineIsTimed(t *testing.T) {
 // writes its answer over several lines, nor of one that hadn't come to it when its room was gone, nor after one slip.
 // One that was said to miss things by an older question is asked again, once.
 func TestReadingIsJudgedFairly(t *testing.T) {
-	says := []string{"", "list", "late", "once", "miss"}
+	says := []string{"", "list", "late", "aloud", "once", "miss", "misscut"}
 	var ms []timedModel
 	for i, s := range says {
 		ms = append(ms, timedModel{name: "m" + s + ":4b", digest: fmt.Sprint(i) + "aaa", size: int64(i+1) * 1e9, caps: chatCaps, says: s})
@@ -735,11 +739,11 @@ func TestReadingIsJudgedFairly(t *testing.T) {
 		}
 		return len(o.names()) - before
 	}
-	if n := timed(); n != 7 { // the last two twice
+	if n := timed(); n != 10 { // the last three twice
 		t.Errorf("asked %d times: %v", n, o.names())
 	}
 	for _, m := range a.node.lentModels() {
-		if m.Missed != (m.Name == "mmiss:4b") || m.TokS != 20 || m.Missed != strings.HasPrefix(m.Slip, "K-") {
+		if m.Missed != strings.HasPrefix(m.Name, "mmiss") || m.TokS != 20 || m.Missed != strings.HasPrefix(m.Slip, "K-") {
 			t.Errorf("%s: %+v", m.Name, m)
 		}
 	}
@@ -759,6 +763,16 @@ func TestReadingIsJudgedFairly(t *testing.T) {
 	}
 	if n := timed(); n != 1 || a.perf.Get("m:4b").Test.Missed || !a.perf.Get("mmiss:4b").Test.Missed {
 		t.Errorf("asked %d times: %+v, %+v", n, a.perf.Get("m:4b").Test, a.perf.Get("mmiss:4b").Test)
+	}
+	// One so slow that Chimera stops it was cut off too.
+	timingWrites = 300 * time.Millisecond
+	known := a.ollama.State().Models
+	late := known[slices.IndexFunc(known, func(m ModelInfo) bool { return m.Name == "mlate:4b" })]
+	if why := a.timeOne(timingJob{model: late, of: "another"}); why != "" {
+		t.Fatal(why)
+	}
+	if e := a.perf.Get("mlate:4b"); e.Test.Of != "another" || e.Test.Missed || e.Test.Fault != "" || e.Test.found != -1 || e.Test.TokS == 20 {
+		t.Errorf("stopped as it wrote: %+v", e.Test)
 	}
 }
 
@@ -996,13 +1010,15 @@ func TestThePageAModelIsTimedWith(t *testing.T) {
 		shifted += fmt.Sprintf("bay %d: K-%d, %d kg; ", last.bay, l.crate, l.weight)
 		back += fmt.Sprintf("K-%d:\n- bay %d\n- %d kg\n", l.crate, l.bay, last.weight)
 	}
+	names := strings.SplitAfter(strings.SplitN(p.text, "its weight: ", 2)[1], ".")[0]
+	aloud := "So it's " + names + " Let me look for each of these in the list.\n1. " + strings.ReplaceAll(names, ", ", "\n2. ")
 	for _, c := range []struct {
-		what, reply  string
-		found, named int
+		what, reply string
+		right, told int
 	}{{"right", right + "\nPeople write it down.", timingAsks, timingAsks}, {"a list each", list, timingAsks, timingAsks}, {"a table", table, timingAsks, timingAsks}, {"all on one line", oneLine + "Warehouses are big.", timingAsks, timingAsks}, {"so, the bays first", bayFirst, timingAsks, timingAsks}, {"so, each with another one's", oneSwapped, 0, timingAsks}, {"without the names", bays, timingAsks, 0},
-		{"nearly right", near, 0, timingAsks}, {"without the weights", half, 0, timingAsks}, {"another one's weight", swapped, 0, timingAsks}, {"the last one's weight", back, 0, timingAsks}, {"the last one's bay", shifted, 0, timingAsks}, {"only the example", "K-12345: bay 999, 50 kg", 0, 0}, {"nothing", "", 0, 0}} {
-		if found, named := p.found(c.reply); found != c.found || named != c.named {
-			t.Errorf("%s: %d found and %d named, not %d and %d, in\n%s", c.what, found, named, c.found, c.named, c.reply)
+		{"nearly right", near, 0, timingAsks}, {"without the weights", half, 0, 0}, {"thinking aloud", aloud, 0, 0}, {"another one's weight", swapped, 0, timingAsks}, {"the last one's weight", back, 0, timingAsks}, {"the last one's bay", shifted, 0, timingAsks}, {"only the example", "K-12345: bay 999, 50 kg", 0, 0}, {"nothing", "", 0, 0}} {
+		if right, told := p.found(c.reply); right != c.right || told != c.told {
+			t.Errorf("%s: %d right and %d told, not %d and %d, in\n%s", c.what, right, told, c.right, c.told, c.reply)
 		}
 	}
 	if len(p.lines) != timingAsks || !strings.Contains(p.text, "with its bay and its weight: K-") || !strings.Contains(q.text, "with its bay and its weight, each written like “K-12345: bay 999, 50 kg”: K-") {

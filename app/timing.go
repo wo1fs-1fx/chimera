@@ -85,7 +85,7 @@ type modelTest struct {
 	Page   int    `json:"page,omitempty"`
 	Said   string `json:"said,omitempty"` // how the answer began that missed them
 	cut    bool   // it was stopped before it had said much,
-	full   bool   // or wrote as much as it may,
+	full   bool   // or before it was done,
 	found  int    // or gave this many of the lines it was asked for (-1: there's no telling)
 	// Fault is why it didn't work at all, in Ollama's words or Chimera's, and Tries how often in a row. After the
 	// second it isn't shared until a try, or a chat here, works (sharedModels).
@@ -585,8 +585,8 @@ func (a *App) timeOnce(ctx context.Context, job timingJob, example bool) (t mode
 		t.Fault = "what it wrote was no language: “" + shortLine(strings.TrimSpace(firstOf(said.String(), thought.String())), 80) + "”"
 	}
 	if t.found = -1; !t.cut && strings.TrimSpace(said.String()) != "" {
-		found, named := page.found(said.String())
-		if found >= timingRight || named >= timingRight || !t.full { // else it hadn't come to them yet
+		found, told := page.found(said.String())
+		if found >= timingRight || told >= timingRight || !t.full { // else it hadn't come to them yet
 			t.found, t.Missed = found, found < timingRight
 		}
 	}
@@ -637,7 +637,7 @@ func (w *timedWords) slowly(t *modelTest) (st ChatStats, ok bool) {
 		return st, false
 	}
 	took := max(time.Since(w.first), time.Millisecond)
-	t.TokS, t.cut = max(round1(float64(w.pieces-1)/took.Seconds()), 0.1), w.pieces < 60
+	t.TokS, t.cut, t.full = max(round1(float64(w.pieces-1)/took.Seconds()), 0.1), w.pieces < 60, true
 	return ChatStats{EvalCount: w.pieces - 1, EvalDuration: int64(took)}, true
 }
 
@@ -833,18 +833,19 @@ func newTimingPage(example bool) timingPage {
 }
 
 // crateNamed is a crate's name as a reply writes it.
-var crateNamed = regexp.MustCompile(`K ?[-‐‑–] ?(\d+)`)
+var crateNamed, aNumber = regexp.MustCompile(`K ?[-‐‑–] ?(\d+)`), regexp.MustCompile(`\d+`)
 
-// found is how many of the lines it was asked for a reply gives, and how many of those crates it names at all. What it
-// says of one stands beside its name, or on the few lines below it, up to where it comes to the next. A line that names
-// none may give a bay and its weight too.
-func (p timingPage) found(reply string) (n, named int) {
+// found is how many of the lines it was asked for a reply gives, and of how many of those crates it gives two numbers,
+// right or wrong (one that thinks aloud first names them all and says nothing of them). What it says of one stands
+// beside its name, or on the few lines below it, up to where it comes to the next. A line that names none may give a
+// bay and its weight too.
+func (p timingPage) found(reply string) (right, told int) {
 	says := strings.Split(reply, "\n")
 	has := func(s string, n int) bool {
 		return regexp.MustCompile(`(^|\D)` + strconv.Itoa(n) + `(\D|$)`).MatchString(s)
 	}
 	for _, l := range p.lines {
-		gives, names := false, false
+		gives, tells := false, false
 		for i, s := range says {
 			at := crateNamed.FindAllStringSubmatchIndex(s, -1)
 			gives = gives || len(at) == 0 && has(s, l.bay) && has(s, l.weight)
@@ -852,7 +853,6 @@ func (p timingPage) found(reply string) (n, named int) {
 				if s[m[2]:m[3]] != strconv.Itoa(l.crate) {
 					continue
 				}
-				names = true
 				before, after := s[:m[0]], s[m[1]:]
 				if k > 0 {
 					before = s[at[k-1][1]:m[0]]
@@ -873,16 +873,17 @@ func (p timingPage) found(reply string) (n, named int) {
 				}
 				about := before + " " + after
 				gives = gives || has(about, l.bay) && has(about, l.weight)
+				tells = tells || len(aNumber.FindAllString(about, 2)) == 2
 			}
 		}
 		if gives {
-			n++
+			right++
 		}
-		if names {
-			named++
+		if tells {
+			told++
 		}
 	}
-	return n, named
+	return right, told
 }
 
 // gibberish says whether what a model wrote is no language at all: hardly a letter in it, or one scrap over and
