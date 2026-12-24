@@ -243,14 +243,14 @@ func TestAFarBetterComputerAboutToAskGetsAMoment(t *testing.T) {
 		t.Fatalf("a much better computer is about to ask: it went to %s", st.Assigned)
 	}
 	h.waiters["fx2"] = &waiter{deviceID: "fx2", ch: make(chan *hubStep, 1)}
-	h.dispatchLocked()
+	h.dispatchNow()
 	if st.Assigned != "fx2" {
 		t.Fatalf("when FX2 asks it gets the step, got %q", st.Assigned)
 	}
 	// If it never asks, the step doesn't wait for it.
 	h, st = setup("fx4")
 	st.Created = time.Now().Add(-helperWait - time.Second)
-	h.dispatchLocked()
+	h.dispatchNow()
 	if st.Assigned != "fx4" {
 		t.Fatalf("after the wait the step goes on, got %q", st.Assigned)
 	}
