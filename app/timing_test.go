@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -759,6 +760,15 @@ func TestAComputerThatFrozeOverAModel(t *testing.T) {
 	if err := <-over; err != nil || kept().Begun != "" || kept().Test == nil {
 		t.Errorf("by hand: %v, %+v", err, kept())
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	o.set(func() { o.hold = hold })
+	n = len(o.names())
+	go func() { _, err := a.timeByHand(ctx, job.model); over <- err }()
+	waitTimed(t, "it's timed by hand again", func() bool { return len(o.names()) == n+1 })
+	cancel() // its window was closed
+	if err := <-over; err == nil || kept().Begun != "" {
+		t.Errorf("by hand, and called off: %v, %+v", err, kept())
+	}
 	if m := forRows(a.annotate(a.ollama.State().Models))["big:26b"]; m.Spill != "runs" || m.Fault != "" {
 		t.Errorf("after that: %+v", m)
 	}
@@ -810,8 +820,11 @@ func TestOllamaGoesInTheMiddleOfIt(t *testing.T) {
 	a.perf.RecordTest("heavy:8b", modelTest{Of: "another"}, ChatStats{})
 	job, _, _ := a.timingNext(time.Now())
 	o.srv.Close()
-	if why := a.timeOne(job); why != "Ollama doesn't answer" && why != "Ollama isn't running" || a.perf.Get("heavy:8b").Test.Fault != "" {
+	if why := a.timeOne(job); why != "Ollama doesn't answer" || a.perf.Get("heavy:8b").Test.Fault != "" {
 		t.Errorf("%q, %+v", why, a.perf.Get("heavy:8b").Test)
+	}
+	if got, _, err := a.timeIt(t.Context(), job); err == nil || got.Fault != "" { // it went just now
+		t.Errorf("%v, %+v", err, got)
 	}
 }
 
