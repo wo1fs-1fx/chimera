@@ -123,7 +123,7 @@ func (s *fakeSSD) Spec(m ssdModel) EngineSpec {
 func quickBig(t *testing.T) {
 	smallBigDownloads(t)
 	begin, look, settle, glance, port := bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort
-	bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond, freePort(t)
+	bigBegin, bigLookOut, bigSettle, bigGlance, bigFirstPort = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond, min(freePort(t), 65_000) // (each model has the next free one after it)
 	backup, drives := noBackup, bigDrives
 	noBackup = func(string) {}
 	bigDrives = func(context.Context, *DriveManager) []bigPlace { return nil } // never this computer's real ones
