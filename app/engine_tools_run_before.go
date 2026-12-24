@@ -20,11 +20,13 @@ import (
 	"strings"
 )
 
-// How much of the earlier runs a script's copy gets beside the folder's own files, the newest runs first (variables, for
+// How much of the earlier runs a script's copy gets beside the folder's own files, the newest runs first, and how many
+// files of runs/ are looked at for it: a project of the person's own may keep a hundred thousand there (variables, for
 // tests).
 var (
 	runBeforeFilesMax = 1000
 	runBeforeBytesMax = int64(200 << 20)
+	runBeforeLookMax  = 10_000
 )
 
 // backInFolder is what a model is told of the files a script made that came back (copyBack): the run's folder follows.
@@ -72,10 +74,14 @@ func newestRuns(root string) []string {
 // path in the folder, and one a run of this chat's (mine) made also where that put it. The newest of a name comes
 // first. not keeps a folder out, as it does for the rest of the chat's folder.
 func earlierRuns(root string, mine map[int]bool, not func(dir string) bool, bring func(rel, as string, size int64)) {
+	looked := 0
 	for _, name := range newestRuns(root) {
 		n, err := strconv.Atoi(name)
 		own := err == nil && mine[n]
 		_ = walkDir(filepath.Join(root, "runs", name), func(p string, d fs.DirEntry, err error) error {
+			if looked++; looked > runBeforeLookMax {
+				return filepath.SkipAll
+			}
 			if err != nil {
 				return nil
 			}

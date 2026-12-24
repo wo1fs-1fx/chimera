@@ -140,18 +140,27 @@ func TestWhatAScriptsCopyHasOfEarlierRuns(t *testing.T) {
 		t.Error("what Python keeps for itself came along")
 	}
 
-	defer func(f int, b int64) { runBeforeFilesMax, runBeforeBytesMax = f, b }(runBeforeFilesMax, runBeforeBytesMax)
+	defer func(f int, b int64, l int) { runBeforeFilesMax, runBeforeBytesMax, runBeforeLookMax = f, b, l }(runBeforeFilesMax, runBeforeBytesMax, runBeforeLookMax)
+	inRuns := func(stamps map[string]runStamp) string {
+		var got []string
+		for rel := range stamps {
+			if strings.HasPrefix(rel, "runs/") {
+				got = append(got, rel)
+			}
+		}
+		slices.Sort(got)
+		return fmt.Sprint(got)
+	}
 	runBeforeFilesMax = 3
 	stamps, _, left := get(nil)
-	var got []string
-	for rel := range stamps {
-		if strings.HasPrefix(rel, "runs/") {
-			got = append(got, rel)
-		}
-	}
-	if slices.Sort(got); fmt.Sprint(got) != "[runs/10/a.txt runs/10/deep.txt runs/9/a.txt]" || left.files != 0 {
+	if got := inRuns(stamps); got != "[runs/10/a.txt runs/10/deep.txt runs/9/a.txt]" || left.files != 0 {
 		t.Errorf("three at most: %v, left out %v", got, left)
 	}
+	runBeforeFilesMax, runBeforeLookMax = 1000, 6 // run 10 and its three, run 9 and its first
+	if stamps, _, _ = get(nil); inRuns(stamps) != "[runs/10/a.txt runs/10/deep.txt runs/9/a.txt]" {
+		t.Errorf("six looked at: %v", stamps)
+	}
+	runBeforeLookMax = 1000
 	runBeforeFilesMax, runBeforeBytesMax = 1000, 5
 	stamps, _, _ = get(nil)
 	if _, there := stamps["runs/9/a.txt"]; !there || len(stamps) != 2+3 { // 10's two take four bytes, one of 9's the fifth
