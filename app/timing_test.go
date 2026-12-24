@@ -35,16 +35,18 @@ type timedModel struct {
 	name, digest string
 	size         int64
 	caps         []string
-	says         string // "": the right answer; "miss", "junk", "gone" (Ollama goes in the middle of it), or an error of Ollama's
-	onCard       int    // percent
-	params       string // "": 4B
+	// "": the right answer; "list": the same over several lines each; "miss": only the first is right; "once": so, the first
+	// time; "late": its room is gone before it comes to them; "junk"; "gone": Ollama goes in the middle; or an error of Ollama's
+	says   string
+	onCard int    // percent
+	params string // "": 4B
 }
 
 func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 	t.Helper()
 	o := &timedOllama{version: "0.40.21", models: models, pace: time.Millisecond}
 	line := regexp.MustCompile(`(?m)^Bay (\d+): crate K-(\d+), (\d+) kg`)
-	ask := regexp.MustCompile(`its bay and its weight: ([^.]+)\.`)
+	ask := regexp.MustCompile(`its bay and its weight(?:, each written like “K-12345: bay 999, 50 kg”)?: ([^.]+)\.`)
 	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -74,6 +76,7 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 			m := o.models[i]
 			o.asked = append(o.asked, req)
 			hold, pace, was := o.hold, o.pace, o.loaded
+			again := slices.ContainsFunc(o.asked[:len(o.asked)-1], func(r map[string]any) bool { return r["model"] == m.name })
 			o.mu.Unlock()
 			if strings.HasPrefix(m.says, "error: ") {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -98,10 +101,17 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				if !strings.Contains(want, l[2]) {
 					continue
 				}
-				if m.says == "miss" && reply != "" { // only the first one is right
+				if (m.says == "miss" || m.says == "once" && !again) && reply != "" { // only the first one is right
 					l[3] = "7"
 				}
+				if m.says == "list" {
+					reply += "**K-" + l[2] + "**\n* Bay: " + l[1] + "\n* Weight: " + l[3] + " kg\n\n"
+					continue
+				}
 				reply += "K-" + l[2] + ": bay " + l[1] + ", " + l[3] + " kg\n"
+			}
+			if m.says == "late" {
+				reply = ""
 			}
 			if m.says == "junk" {
 				reply = ""
@@ -129,7 +139,7 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				if was == m.name {
 					load = 5e7
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "message": map[string]string{"role": "assistant"}, "prompt_eval_count": 2400, "prompt_eval_duration": 2e9,
+				_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "done_reason": map[bool]string{true: "length", false: "stop"}[m.says == "late"], "message": map[string]string{"role": "assistant"}, "prompt_eval_count": 2400, "prompt_eval_duration": 2e9,
 					"eval_count": n, "eval_duration": int64(float64(n) / 20 * 1e9), "load_duration": load})
 			}
 			if req["keep_alive"] == "0s" {
@@ -566,9 +576,9 @@ func TestAModelThatDoesntWorkStaysHome(t *testing.T) {
 		t.Error("one try is held against it")
 	}
 	loopTiming(a)
-	waitTimed(t, "all are tried, the bad ones twice", func() bool { return len(o.names()) == 5 && a.timing.Now() == "" })
+	waitTimed(t, "all are tried, the bad ones twice, as is one that misses things", func() bool { return len(o.names()) == 6 && a.timing.Now() == "" })
 	time.Sleep(100 * time.Millisecond)
-	if n := len(o.names()); n != 5 {
+	if n := len(o.names()); n != 6 {
 		t.Errorf("a third try within the hour: %v", o.names())
 	}
 	lent := forRows(a.node.lentModels())
@@ -666,6 +676,19 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	if v := a.engines.Views()[0]; v.TokS != e.speed() {
 		t.Errorf("its card says %v tokens a second, it did %v", v.TokS, e.speed())
 	}
+	// One that was said to miss things by an older question is asked again, and the network hears how its answer began.
+	for page, want := range map[int]bool{0: true, timingPageNow: false} {
+		x := *e.Test
+		x.Missed, x.Page, x.Said = true, page, "K-7: bay 9"
+		a.perf.RecordTest(enginePrefix+"fake", x, ChatStats{})
+		if _, due, _ := a.timingNext(time.Now()); due != want {
+			t.Errorf("page %d: due %v", page, due)
+		}
+		if m := a.engines.Lent()[0]; !m.Missed || m.Slip != "K-7: bay 9" {
+			t.Errorf("page %d: the network gets %+v", page, m)
+		}
+	}
+	a.perf.RecordTest(enginePrefix+"fake", *e.Test, ChatStats{})
 	// One that somebody here has turned to by then stays up.
 	if err := a.engines.StartByHand(t.Context(), "fake"); err != nil {
 		t.Fatal(err)
@@ -688,6 +711,54 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	}
 	if len(a.engines.Holding()) != 1 {
 		t.Error("the engine somebody uses was stopped")
+	}
+}
+
+// Other computers' agents hear of a model that misses what's on a page, so that isn't said lightly: not of one that
+// writes its answer over several lines, nor of one that hadn't come to it when its room was gone, nor after one slip.
+// One that was said to miss things by an older question is asked again, once.
+func TestReadingIsJudgedFairly(t *testing.T) {
+	says := []string{"", "list", "late", "once", "miss"}
+	var ms []timedModel
+	for i, s := range says {
+		ms = append(ms, timedModel{name: "m" + s + ":4b", digest: fmt.Sprint(i) + "aaa", size: int64(i+1) * 1e9, caps: chatCaps, says: s})
+	}
+	o := newTimedOllama(t, ms...)
+	a := timingApp(t, o, aMac)
+	timed := func() (asked int) {
+		t.Helper()
+		before := len(o.names())
+		for job, due, _ := a.timingNext(time.Now()); due; job, due, _ = a.timingNext(time.Now()) {
+			if why := a.timeOne(job); why != "" {
+				t.Fatal(job.model.Name, why)
+			}
+		}
+		return len(o.names()) - before
+	}
+	if n := timed(); n != 7 { // the last two twice
+		t.Errorf("asked %d times: %v", n, o.names())
+	}
+	for _, m := range a.node.lentModels() {
+		if m.Missed != (m.Name == "mmiss:4b") || m.TokS != 20 || m.Missed != strings.HasPrefix(m.Slip, "K-") {
+			t.Errorf("%s: %+v", m.Name, m)
+		}
+	}
+	for i, r := range o.asked { // only a second go has the example
+		text, name := r["messages"].([]any)[0].(map[string]any)["content"].(string), r["model"].(string)
+		if again := i > 0 && o.asked[i-1]["model"] == name; strings.Contains(text, "each written like") != again {
+			t.Errorf("%s, asked again %v: %s", name, again, text[len(text)-400:])
+		}
+	}
+	if n := timed(); n != 0 {
+		t.Errorf("asked %d times more", n)
+	}
+	for name, page := range map[string]int{"m:4b": 0, "mmiss:4b": timingPageNow} { // what the first question said of one
+		x := *a.perf.Get(name).Test
+		x.Missed, x.Page = true, page
+		a.perf.RecordTest(name, x, ChatStats{})
+	}
+	if n := timed(); n != 1 || a.perf.Get("m:4b").Test.Missed || !a.perf.Get("mmiss:4b").Test.Missed {
+		t.Errorf("asked %d times: %+v, %+v", n, a.perf.Get("m:4b").Test, a.perf.Get("mmiss:4b").Test)
 	}
 }
 
@@ -894,8 +965,8 @@ func TestTimingEnds(t *testing.T) {
 }
 
 func TestThePageAModelIsTimedWith(t *testing.T) {
-	p := newTimingPage()
-	q := newTimingPage()
+	p := newTimingPage(false)
+	q := newTimingPage(true)
 	if p.text[:12] == q.text[:12] && strings.SplitN(p.text, "\n", 2)[0] == strings.SplitN(q.text, "\n", 2)[0] {
 		t.Error("two pages begin alike: Ollama may still have the first one read")
 	}
@@ -911,8 +982,31 @@ func TestThePageAModelIsTimedWith(t *testing.T) {
 		near += fmt.Sprintf("K-%d: bay %d1, %d kg\n", l.crate, l.bay, l.weight)
 		half += fmt.Sprintf("K-%d: bay %d\n", l.crate, l.bay)
 	}
-	if a, b, c, d := p.found(right+"\nPeople write it down."), p.found(near), p.found(half), p.found(""); len(p.lines) != timingAsks || a != timingAsks || b+c+d != 0 {
-		t.Errorf("found %d of what's right, %d of what's nearly right, %d without the weight, %d of nothing", a, b, c, d)
+	list, table, swapped, bays := "Here they are.\n\n", "| Crate | Bay | Weight |\n|---|---|---|\n", "", ""
+	oneLine, oneSwapped, bayFirst, shifted, back := "", "", "", "", ""
+	for i, l := range p.lines {
+		next, last := p.lines[(i+1)%len(p.lines)], p.lines[(i+len(p.lines)-1)%len(p.lines)]
+		list += fmt.Sprintf("**K-%d**\n\n* Bay: %d\n* Weight: %d kg\n\n", l.crate, l.bay, l.weight)
+		table += fmt.Sprintf("| K-%d | %d | %d kg |\n", l.crate, l.bay, l.weight)
+		swapped += fmt.Sprintf("K-%d:\n- bay %d\n- %d kg\n", l.crate, l.bay, next.weight) // each has another one's weight, the next in the reply
+		bays += fmt.Sprintf("%d. Bay %d: %d kg\n", i+1, l.bay, l.weight)
+		oneLine += fmt.Sprintf("Bay K-%d: bay %d, %d kg. ", l.crate, l.bay, l.weight)
+		oneSwapped += fmt.Sprintf("K‑%d: bay %d, %d kg; ", l.crate, next.bay, next.weight)
+		bayFirst += fmt.Sprintf("bay %d: K-%d, %d kg; ", l.bay, l.crate, l.weight)
+		shifted += fmt.Sprintf("bay %d: K-%d, %d kg; ", last.bay, l.crate, l.weight)
+		back += fmt.Sprintf("K-%d:\n- bay %d\n- %d kg\n", l.crate, l.bay, last.weight)
+	}
+	for _, c := range []struct {
+		what, reply  string
+		found, named int
+	}{{"right", right + "\nPeople write it down.", timingAsks, timingAsks}, {"a list each", list, timingAsks, timingAsks}, {"a table", table, timingAsks, timingAsks}, {"all on one line", oneLine + "Warehouses are big.", timingAsks, timingAsks}, {"so, the bays first", bayFirst, timingAsks, timingAsks}, {"so, each with another one's", oneSwapped, 0, timingAsks}, {"without the names", bays, timingAsks, 0},
+		{"nearly right", near, 0, timingAsks}, {"without the weights", half, 0, timingAsks}, {"another one's weight", swapped, 0, timingAsks}, {"the last one's weight", back, 0, timingAsks}, {"the last one's bay", shifted, 0, timingAsks}, {"only the example", "K-12345: bay 999, 50 kg", 0, 0}, {"nothing", "", 0, 0}} {
+		if found, named := p.found(c.reply); found != c.found || named != c.named {
+			t.Errorf("%s: %d found and %d named, not %d and %d, in\n%s", c.what, found, named, c.found, c.named, c.reply)
+		}
+	}
+	if len(p.lines) != timingAsks || !strings.Contains(p.text, "with its bay and its weight: K-") || !strings.Contains(q.text, "with its bay and its weight, each written like “K-12345: bay 999, 50 kg”: K-") {
+		t.Errorf("%d lines are asked for: %s\n%s", len(p.lines), p.text[len(p.text)-400:], q.text[len(q.text)-400:])
 	}
 	good := "Bay 71, 318 kg. " + strings.Repeat("People who run a warehouse number every shelf, and whoever moves something writes down where it went. ", 5)
 	for s, want := range map[string]bool{good: false, strings.Repeat("geca", 100): true, strings.Repeat("!!!! ", 100): true, "ok": false, good + strings.Repeat(" gecag", 60): true,
@@ -1050,12 +1144,13 @@ func TestTimingARealModel(t *testing.T) {
 			continue
 		}
 		for range 3 {
-			p, began := newTimingPage(), time.Now()
+			p, began := newTimingPage(false), time.Now()
 			var said, thought strings.Builder
 			var r modelTest
 			_, err := a.timeOllama(t.Context(), m, []ChatMessage{{Role: "user", Content: p.text}}, &said, &thought, &r)
+			found, _ := p.found(said.String())
 			t.Logf("%s in %.1f s: writes %.1f, reads %.0f, ready in %.1f, %d%% on the card, found %d of %d, no language %v, %v\n%s", n, time.Since(began).Seconds(),
-				r.TokS, r.ReadS, r.LoadS, r.OnGPU, p.found(said.String()), timingAsks, gibberish(thought.String()+said.String()), err, shortLine(said.String(), 260))
+				r.TokS, r.ReadS, r.LoadS, r.OnGPU, found, timingAsks, gibberish(thought.String()+said.String()), err, shortLine(said.String(), 260))
 		}
 	}
 }

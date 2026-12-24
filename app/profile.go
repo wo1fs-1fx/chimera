@@ -358,7 +358,7 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 		m.TokS, m.StartSecs = p.speed(), p.LoadS
 		t := p.Test.fits(m)
 		if t != nil {
-			m.ReadS, m.Missed = t.ReadS, t.Missed
+			m.ReadS, m.Missed, m.Slip = t.ReadS, t.Missed, t.Said
 			if t.Tries > 1 {
 				m.Fault = t.Fault
 			}

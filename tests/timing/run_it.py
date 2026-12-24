@@ -45,7 +45,7 @@ def ollama(port, models):
                 loaded.pop(b.get("model"), None)
                 return self.send({"done": True, "response": ""})
             text = "".join(x["content"] for x in b["messages"]); n = len(text) // 3
-            page = re.search(r"its bay and its weight: ([^.]+)\.", text)
+            page = re.search(r"its bay and its weight(?:, each written like [^”]+”)?: ([^.]+)\.", text)
             me = {"model": m["name"], "page": bool(page), "window": (b.get("options") or {}).get("num_ctx"), "from": time.time()}; asked.append(me)
             load = 0 if m["name"] in loaded else m["load"]
             loaded.clear(); loaded[m["name"]] = {"card": m["card"], "ctx": me["window"] or 4096}

@@ -1417,7 +1417,7 @@ func (m *EngineManager) Lent() []ModelInfo {
 			p := m.app.perf.Get(enginePrefix + s.ID)
 			mi.TokS, mi.StartSecs, mi.ReadS = p.speed(), p.LoadS, p.PromptTokS
 			if p.Test != nil {
-				mi.Missed = p.Test.Missed
+				mi.Missed, mi.Slip = p.Test.Missed, p.Test.Said
 			}
 		}
 		out = append(out, mi)

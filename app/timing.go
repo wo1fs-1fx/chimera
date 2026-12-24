@@ -79,10 +79,14 @@ type modelTest struct {
 	ReadS float64 `json:"read_s,omitempty"` // and read this many
 	LoadS float64 `json:"load_s,omitempty"` // the seconds it took to be ready (0: it was in memory)
 	OnGPU int     `json:"on_gpu,omitempty"` // how much of it was in the graphics card's memory, in percent (0: not known)
-	// Missed: it answered, but with hardly any of the lines it was asked for.
-	Missed bool `json:"missed,omitempty"`
-	cut    bool // it was stopped before it had said much,
-	found  int  // or gave this many of the lines it was asked for (-1: none of it was an answer)
+	// Missed: it answered, but with hardly any of the lines it was asked for, twice in a row. Page is the question it
+	// was asked with (timingPageNow).
+	Missed bool   `json:"missed,omitempty"`
+	Page   int    `json:"page,omitempty"`
+	Said   string `json:"said,omitempty"` // how the answer began that missed them
+	cut    bool   // it was stopped before it had said much,
+	full   bool   // or wrote as much as it may,
+	found  int    // or gave this many of the lines it was asked for (-1: there's no telling)
 	// Fault is why it didn't work at all, in Ollama's words or Chimera's, and Tries how often in a row. After the
 	// second it isn't shared until a try, or a chat here, works (sharedModels).
 	Fault string `json:"fault,omitempty"`
@@ -101,6 +105,9 @@ func shortDigest(m ModelInfo) string {
 	d := strings.TrimPrefix(m.Digest, "sha256:")
 	return d[:min(len(d), 12)]
 }
+
+// unfair says whether a model was said to miss things by a question that has been put better since.
+func (t *modelTest) unfair() bool { return t != nil && t.Missed && t.Page != timingPageNow }
 
 // again is when a model with this test is timed again without anything having changed: zero for never.
 func (t *modelTest) again() time.Time {
@@ -203,7 +210,7 @@ func (a *App) timingNext(now time.Time) (job timingJob, due bool, next time.Time
 			of := timedOf(m, st.Version, sys)
 			switch p := a.perf.Get(m.Name); {
 			case p.begunAs(of):
-			case p.Test == nil || p.Test.Of != of:
+			case p.Test == nil || p.Test.Of != of || p.Test.unfair():
 				add(timingJob{model: m, of: of}, m.Name, nil)
 			case p.Test.Fault != "":
 				add(timingJob{model: m, of: of}, m.Name, p.Test)
@@ -231,7 +238,7 @@ func (a *App) timingNext(now time.Time) (job timingJob, due bool, next time.Time
 			p := a.perf.Get(enginePrefix + m.Name)
 			spec, ok := a.engines.Spec(m.Name)
 			of := computerOf(sys)
-			if !ok || spec.Pair != nil || p.TokS > 0 || p.Test != nil && p.Test.Fault == "" || p.begunAs(of) {
+			if !ok || spec.Pair != nil || p.begunAs(of) || (p.TokS > 0 || p.Test != nil && p.Test.Fault == "") && !p.Test.unfair() {
 				continue // two computers' (cable_pair.go), or it's known
 			}
 			add(timingJob{model: m, engine: m.Name, of: of}, enginePrefix+m.Name, p.Test)
@@ -537,12 +544,26 @@ func (a *App) keepTest(key string, t modelTest, st ChatStats) {
 	signal1(a.node.beatNow)
 }
 
-// timeIt runs a model once with timingText and says how it went. An error is of something that says nothing about
-// the model: it was called off, or Ollama went away.
-func (a *App) timeIt(ctx context.Context, job timingJob) (t modelTest, st ChatStats, err error) {
-	page := newTimingPage()
+// timeIt runs a model with a page made for it and says how it went. One that misses what's on it has a second go, with
+// other numbers and an example of a line, since agents on other computers hear of it. An error is of something that
+// says nothing about the model: it was called off, or Ollama went away.
+func (a *App) timeIt(ctx context.Context, job timingJob) (modelTest, ChatStats, error) {
+	t, st, err := a.timeOnce(ctx, job, false)
+	if err != nil || !t.Missed || t.Fault != "" {
+		return t, st, err
+	}
+	u, _, err := a.timeOnce(ctx, job, true)
+	if err != nil {
+		return t, st, err
+	}
+	t.found, t.Missed, t.Said = max(t.found, u.found), u.Missed, u.Said
+	return t, st, nil
+}
+
+func (a *App) timeOnce(ctx context.Context, job timingJob, example bool) (t modelTest, st ChatStats, err error) {
+	page := newTimingPage(example)
 	msgs := []ChatMessage{{Role: "user", Content: page.text}}
-	t = modelTest{At: time.Now(), Of: job.of}
+	t = modelTest{At: time.Now(), Of: job.of, Page: timingPageNow}
 	var said, thought strings.Builder
 	if job.engine != "" {
 		st, err = a.timeEngine(ctx, job.engine, msgs, &said, &thought, &t)
@@ -564,8 +585,14 @@ func (a *App) timeIt(ctx context.Context, job timingJob) (t modelTest, st ChatSt
 		t.Fault = "what it wrote was no language: “" + shortLine(strings.TrimSpace(firstOf(said.String(), thought.String())), 80) + "”"
 	}
 	if t.found = -1; !t.cut && strings.TrimSpace(said.String()) != "" {
-		t.found = page.found(said.String())
-		t.Missed = t.found < timingRight
+		found, named := page.found(said.String())
+		if found >= timingRight || named >= timingRight || !t.full { // else it hadn't come to them yet
+			t.found, t.Missed = found, found < timingRight
+		}
+	}
+	if t.Missed {
+		t.Said = shortLine(said.String(), 160)
+		log.Printf("timing %s: it found %d of %d lines; its answer begins “%s”", a.timedName(job), t.found, timingAsks, t.Said)
 	}
 	return t, st, nil
 }
@@ -686,6 +713,7 @@ func (a *App) timeOllama(ctx context.Context, m ModelInfo, msgs []ChatMessage, s
 		}
 		return slow, nil
 	}
+	t.full = st.DoneReason == "length"
 	if t.TokS = st.TokPerSec(); st.EvalCount < 8 {
 		t.TokS = 0 // too short a reply to go by
 	}
@@ -724,7 +752,7 @@ func (a *App) timeEngine(ctx context.Context, id string, msgs []ChatMessage, sai
 	if final.Type == "done" {
 		// RunWith has kept how fast it wrote, read and started (PerfStore), as it does for every reply.
 		p := a.perf.Get(enginePrefix + id)
-		t.TokS, t.ReadS, t.LoadS = final.TokPerSec, p.PromptTokS, p.LoadS
+		t.TokS, t.ReadS, t.LoadS, t.full = final.TokPerSec, p.PromptTokS, p.LoadS, final.DoneReason == "length"
 		return ChatStats{}, nil
 	}
 	if ctx.Err() == context.Canceled {
@@ -773,9 +801,14 @@ const (
 	// Hydra 1.0 one in four each); one that can't read a page this long finds none (the same Qwen4 on another engine
 	// of Ollama's, Dec 4).
 	timingRight = 2
+	// timingPageNow counts the ways this has been asked and judged. By the first, three models that find things well were
+	// said to miss them (Dec 24 2026: qwen3.5 2B and 9B and Nemotron Cascade 30B, each right about 4 or 5 of 5 in a chat).
+	timingPageNow = 2
 )
 
-func newTimingPage() timingPage {
+// newTimingPage makes one, with an example of how to write a line or without. Small models take the example for a part of
+// what they're asked, so it isn't there at first.
+func newTimingPage(example bool) timingPage {
 	r := rand.New(rand.NewSource(time.Now().UnixNano())) // new numbers each time: nothing Ollama kept of the last one fits
 	goods := []string{"floor tiles", "copper pipe", "paint", "door handles", "cable reels", "roof slates", "work gloves", "hinges", "light bulbs", "sandpaper", "water pumps", "brackets"}
 	crates, weights := r.Perm(9000)[:timingBays], r.Perm(800)[:timingBays]
@@ -789,24 +822,67 @@ func newTimingPage() timingPage {
 		p.lines = append(p.lines, timingLine{crate: 1000 + crates[i], bay: i + 1, weight: 100 + weights[i]})
 		fmt.Fprintf(&asks, "%sK-%d", []string{"", ", "}[min(n, 1)], 1000+crates[i])
 	}
-	fmt.Fprintf(&b, "\nFirst, one short line for each of these crates, with its bay and its weight: %s.\n"+
-		"Then write about 120 words, in plain sentences and without a list, on how the people who run a warehouse keep track of where everything is.", asks.String())
+	like := ""
+	if example { // like none in the list
+		like = ", each written like “K-12345: bay 999, 50 kg”"
+	}
+	fmt.Fprintf(&b, "\nFirst, one short line for each of these crates, with its bay and its weight%s: %s.\n"+
+		"Then write about 120 words, in plain sentences and without a list, on how the people who run a warehouse keep track of where everything is.", like, asks.String())
 	p.text = b.String()
 	return p
 }
 
-// found is how many of the lines it was asked for a reply gives.
-func (p timingPage) found(reply string) (n int) {
+// crateNamed is a crate's name as a reply writes it.
+var crateNamed = regexp.MustCompile(`K ?[-‐‑–] ?(\d+)`)
+
+// found is how many of the lines it was asked for a reply gives, and how many of those crates it names at all. What it
+// says of one stands beside its name, or on the few lines below it, up to where it comes to the next. A line that names
+// none may give a bay and its weight too.
+func (p timingPage) found(reply string) (n, named int) {
 	says := strings.Split(reply, "\n")
-	has := func(line string, n int) bool {
-		return regexp.MustCompile(`(^|\D)` + strconv.Itoa(n) + `(\D|$)`).MatchString(line)
+	has := func(s string, n int) bool {
+		return regexp.MustCompile(`(^|\D)` + strconv.Itoa(n) + `(\D|$)`).MatchString(s)
 	}
 	for _, l := range p.lines {
-		if slices.ContainsFunc(says, func(s string) bool { return has(s, l.bay) && has(s, l.weight) }) {
+		gives, names := false, false
+		for i, s := range says {
+			at := crateNamed.FindAllStringSubmatchIndex(s, -1)
+			gives = gives || len(at) == 0 && has(s, l.bay) && has(s, l.weight)
+			for k, m := range at {
+				if s[m[2]:m[3]] != strconv.Itoa(l.crate) {
+					continue
+				}
+				names = true
+				before, after := s[:m[0]], s[m[1]:]
+				if k > 0 {
+					before = s[at[k-1][1]:m[0]]
+					before = before[strings.LastIndexAny(before, ".;")+1:]
+				}
+				if k+1 < len(at) {
+					after = s[m[1]:at[k+1][0]]
+					if end := strings.LastIndexAny(after, ".;"); end >= 0 {
+						after = after[:end]
+					}
+				} else {
+					for _, below := range says[i+1 : min(i+6, len(says))] {
+						if crateNamed.MatchString(below) {
+							break
+						}
+						after += "\n" + below
+					}
+				}
+				about := before + " " + after
+				gives = gives || has(about, l.bay) && has(about, l.weight)
+			}
+		}
+		if gives {
 			n++
 		}
+		if names {
+			named++
+		}
 	}
-	return n
+	return n, named
 }
 
 // gibberish says whether what a model wrote is no language at all: hardly a letter in it, or one scrap over and

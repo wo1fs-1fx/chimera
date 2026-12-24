@@ -43,6 +43,7 @@ type ModelInfo struct {
 	ReadS     float64 `json:"read_s,omitempty"`
 	StartSecs float64 `json:"start_s,omitempty"`
 	Missed    bool    `json:"missed,omitempty"`
+	Slip      string  `json:"slip,omitempty"` // how the answer began that missed them
 	Fault     string  `json:"fault,omitempty"`
 	// Spill is for one that's bigger than the graphics card's memory, so that part of it runs on the processor:
 	// "runs" when it does that well enough to be shared, "slow" when it doesn't, "untimed" until that's known.
