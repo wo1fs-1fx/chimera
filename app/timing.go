@@ -811,15 +811,19 @@ const (
 func newTimingPage(example bool) timingPage {
 	r := rand.New(rand.NewSource(time.Now().UnixNano())) // new numbers each time: nothing Ollama kept of the last one fits
 	goods := []string{"floor tiles", "copper pipe", "paint", "door handles", "cable reels", "roof slates", "work gloves", "hinges", "light bulbs", "sandpaper", "water pumps", "brackets"}
-	crates, weights := r.Perm(9000)[:timingBays], r.Perm(800)[:timingBays]
+	// No crate weighs what a bay's number could be: one would be taken for the other (found).
+	crates, weights := r.Perm(9000)[:timingBays], r.Perm(899 - timingBays)[:timingBays]
+	for i := range weights {
+		weights[i] += timingBays + 1
+	}
 	var p timingPage
 	var b, asks strings.Builder
 	fmt.Fprintf(&b, "List %d of what stands in a warehouse, one line for each bay:\n\n", 1000+r.Intn(9000))
 	for i := range timingBays {
-		fmt.Fprintf(&b, "Bay %d: crate K-%d, %d kg, %s\n", i+1, 1000+crates[i], 100+weights[i], goods[r.Intn(len(goods))])
+		fmt.Fprintf(&b, "Bay %d: crate K-%d, %d kg, %s\n", i+1, 1000+crates[i], weights[i], goods[r.Intn(len(goods))])
 	}
 	for n, i := range r.Perm(timingBays)[:timingAsks] {
-		p.lines = append(p.lines, timingLine{crate: 1000 + crates[i], bay: i + 1, weight: 100 + weights[i]})
+		p.lines = append(p.lines, timingLine{crate: 1000 + crates[i], bay: i + 1, weight: weights[i]})
 		fmt.Fprintf(&asks, "%sK-%d", []string{"", ", "}[min(n, 1)], 1000+crates[i])
 	}
 	like := ""

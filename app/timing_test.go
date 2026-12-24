@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -986,6 +987,11 @@ func TestThePageAModelIsTimedWith(t *testing.T) {
 	}
 	if n := strings.Count(p.text, "\nBay "); n != timingBays {
 		t.Errorf("%d bays", n)
+	}
+	for _, kg := range regexp.MustCompile(`, (\d+) kg, `).FindAllStringSubmatch(p.text+q.text, -1) {
+		if n, _ := strconv.Atoi(kg[1]); n <= timingBays || n > 899 {
+			t.Errorf("a crate of %d kg: that could be a bay", n)
+		}
 	}
 	right, near, half := "", "", ""
 	for i, l := range p.lines {
