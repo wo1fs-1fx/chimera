@@ -71,7 +71,27 @@ const skillTestKit = `const T = (() => {
   const move = (x, y) => { const el = document.elementFromPoint(x, y) || document.body; pointer("pointermove", x, y, el); mouse("mousemove", x, y, el); };
   const click = async (sel) => { const el = typeof sel === "string" ? document.querySelector(sel) : sel; if (!el) throw new Error("nothing on the page matches " + sel); const r = el.getBoundingClientRect(); await tap(r.left + r.width / 2, r.top + r.height / 2); };
   const assert = (ok, msg) => { if (!ok) throw new Error(msg || "a check failed"); };
-  const until = async (fn, ms = 3000, msg) => { const t0 = performance.now(); for (;;) { let v; try { v = fn(); } catch (e) {} if (v) return v; if (performance.now() - t0 > ms) throw new Error(msg || "waited " + ms + " ms in vain"); await wait(25); } };
+  // It looks at every frame, so that nothing the page shows passes unseen, and its time is the page's, not the clock's: on
+  // a busy computer a second may hold two frames, and a game goes on only in those. A frame counts for 50 ms at most.
+  const until = async (fn, ms = 3000, msg) => {
+    let had = 0, raf = 0, timer = 0;
+    const t0 = performance.now(), most = Math.min(10 * ms, ms + 15000);
+    const got = await new Promise((done) => {
+      const look = () => {
+        let v; try { v = fn(); } catch (e) {}
+        const took = performance.now() - t0;
+        if (v) done([v]); else if (took > ms && (had > ms || took > most)) done(null);
+      };
+      let last = t0;
+      const frame = () => { const now = performance.now(); had += Math.min(now - last, 50); last = now; raf = requestAnimationFrame(frame); look(); };
+      raf = requestAnimationFrame(frame);
+      timer = setInterval(look, 25);
+      look();
+    });
+    cancelAnimationFrame(raf); clearInterval(timer);
+    if (!got) throw new Error(msg || "waited " + ms + " ms in vain");
+    return got[0];
+  };
   return { wait, frames, down, up, key, at, tap, move, click, assert, until };
 })();
 `

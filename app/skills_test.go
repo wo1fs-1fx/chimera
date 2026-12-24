@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -262,6 +263,52 @@ func TestWhatsOfferedAndTheEnginesList(t *testing.T) {
 	}
 	if name, err := s.Import(filepath.Join(root, "beta")); err == nil || name != "" {
 		t.Fatal("importing a skill over one of the same name")
+	}
+}
+
+// On a busy computer a page gets few frames, and a game goes on only in those: a skill's test waits by the page's time and
+// sees every frame, and one that waits for what never comes still ends.
+func TestASkillsTestWaitsByThePagesTime(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	root := t.TempDir()
+	page := func(work int) string { // each frame takes so many ms, and moves the game on by a tenth of a second at most
+		return fmt.Sprintf(`<!doctype html><body><h1>A slow page</h1><script>
+window.time = 0; window.n = 0;
+let last = performance.now();
+(function frame() {
+  const now = performance.now();
+  time += Math.min(0.1, (now - last) / 1000); last = now; n++;
+  while (performance.now() - now < %d);
+  requestAnimationFrame(frame);
+})();
+</script></body>`, work)
+	}
+	slow := writeTestSkill(t, root, "slow", "S.", "", page(300), `
+const from = time;
+await T.until(() => time > from + 0.55, 1000, "it goes on, slowly");
+const at = n;
+for (let k = 1; k < 5; k++) await T.until(() => n === at + k, 1000, "frame " + k + " is seen");
+return "seen";
+`)
+	quick := writeTestSkill(t, root, "quick", "Q.", "", page(0), `
+for (let k = 0; k < 20; k++) { const at = n; await T.until(() => n === at + 3, 1000, "each frame is seen"); }
+const t0 = performance.now();
+let why = "";
+try { await T.until(() => false, 300, "never"); } catch (e) { why = e.message; }
+T.assert(why === "never" && performance.now() - t0 < 2500, "it gives up in time: " + why + " after " + (performance.now() - t0));
+window.requestAnimationFrame = () => 0; // a page that isn't drawn at all
+const t1 = performance.now();
+try { await T.until(() => false, 200); } catch (e) { why = e.message; }
+T.assert(why === "waited 200 ms in vain" && performance.now() - t1 < 6000, "so it does without frames: " + why + " after " + (performance.now() - t1));
+await T.until(() => false, 100, "the line is told");
+`)
+	if c := checkSkillDir(nil, slow); c.Status != "passed" || c.Pages[0].Said != "seen" {
+		t.Errorf("a page with three frames a second: %+v", c)
+	}
+	if c := checkSkillDir(nil, quick); c.Status != "failed" || !strings.Contains(c.Why, "its test failed: the line is told (tests/quick.test.js, line 11)") {
+		t.Errorf("a page with a wait in vain: %+v", c)
 	}
 }
 

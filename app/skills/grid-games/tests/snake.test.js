@@ -2,7 +2,8 @@
 const COLS = 32, ROWS = 16;
 T.assert(window.game && game.state === "title", "it opens on its title screen");
 await T.key("Space");
-await T.until(() => game.state === "playing" && game.snake.length === 4 && game.dir === "right", 1000, "Space starts it, four long, going right");
+// (Food may lie right before it, and be eaten by the time this looks.)
+await T.until(() => game.state === "playing" && game.snake.length === 4 + game.score && game.dir === "right", 1000, "Space starts it, four long, going right");
 const head = () => game.snake[0];
 const away = () => { game.food = { x: COLS - 1, y: 0 }; }; // food out of the snake's way
 away();
@@ -58,7 +59,7 @@ T.assert(game.best >= 1, "the best score is kept");
 // Again; running into itself ends it too
 await T.wait(450);
 await T.key("Space");
-await T.until(() => game.state === "playing" && game.snake.length === 4 && game.score === 0, 1000, "Space plays again from the start");
+await T.until(() => game.state === "playing" && game.snake.length === 4 + game.score && game.score < 3, 1000, "Space plays again from the start");
 away();
 Object.assign(game, { snake: [{ x: 10, y: 5 }, { x: 11, y: 5 }, { x: 11, y: 6 }, { x: 10, y: 6 }, { x: 9, y: 6 }, { x: 9, y: 5 }], dir: "down", turns: [] });
 await T.until(() => game.state === "over", 1000, "running into itself ends it");
