@@ -141,7 +141,11 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 
 	how, err := ts.askDownload(ctx, f, rel)
 	if err != nil {
-		return err.Error(), "Didn't save a file from " + site + whyShown(err), true
+		said := err.Error()
+		if said == errNoAnswer.Error() && f.mime == "application/pdf" && readsPDFs() && ts.has("read_url") {
+			said += " To read it, nobody has to be asked: read_url gives a PDF's words."
+		}
+		return said, "Didn't save a file from " + site + whyShown(err), true
 	}
 	done := ts.app.underWay("a file is being downloaded" + ts.app.inChat(map[string]string{}, ts.permits.chat) + ": " + path.Base(rel))
 	defer done()

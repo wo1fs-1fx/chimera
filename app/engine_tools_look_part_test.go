@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -301,7 +302,8 @@ func TestAModelLooksCloserAtAPictureOnlyMacOSReads(t *testing.T) {
 	}
 }
 
-// Set 14 is set 13 but for look_at, fixed from its first release by its hash; a chat that began with 13 keeps it.
+// Set 14 is set 13 but for look_at, and for what read_url and download_file say of PDFs, fixed from its first release by
+// its hash; a chat that began with 13 keeps it.
 func TestToolSetFourteen(t *testing.T) {
 	if toolSetVersion != toolSetPart || newChatSet != toolSetPart {
 		t.Fatal("new chats don't get set 14")
@@ -315,8 +317,11 @@ func TestToolSetFourteen(t *testing.T) {
 			t.Fatalf("%s: %d tools, and set 13 has %d", which, len(b), len(a))
 		}
 		for i := range a {
-			if name := toolOfDef(a[i]); (a[i] != b[i]) != (name == "look_at") {
+			if name := toolOfDef(a[i]); (a[i] != b[i]) != slices.Contains([]string{"look_at", "read_url", "download_file"}, name) {
 				t.Errorf("%s: %s changed: %v", which, name, a[i] != b[i])
+			}
+			if toolOfDef(a[i]) == "read_url" && !strings.Contains(b[i], "PDF") || toolOfDef(a[i]) == "download_file" && !strings.Contains(b[i], "a PDF, use read_url") {
+				t.Errorf("%s: nothing of PDFs in %s", which, b[i])
 			}
 		}
 		var defs []deskDef
@@ -329,11 +334,11 @@ func TestToolSetFourteen(t *testing.T) {
 		return s.noteFor(toolKit{set: set, sees: sees, short: short}, true, "FACTS", []string{"- platformer: a game"}, "NOTES")
 	}
 	for name, c := range map[string][2]string{
-		"full definitions":    {sha(string(engineToolDefsPart)), "8dd4467ebab0ed2b79062fddcd7b0799838383f3a97f3276b145b420db780ea5"},
-		"seeing definitions":  {sha(string(engineToolDefsSeesPart)), "2669f463438def7d63eddf294cefed1b5269497a1b7fdabdc0b6939324711f0e"},
-		"short definitions":   {sha(string(deskShortDefsPart)), "87dc48146ad45f4b8cb063c6847e5a53b3278d98d9132d4e1f2be725e7b2633a"},
-		"full note":           {sha(note(toolSetPart, false, false)), "2ef7e6498b9b775c4b17fefa67b44e0f7b88ce63a7e63c7f358aa5af97ab0d7a"},
-		"seeing note":         {sha(note(toolSetPart, true, false)), "6ff98433ff2e8b159ada8983c47f0300bc0e45d567c8f2e4d1b226e4f82dab6c"},
+		"full definitions":    {sha(string(engineToolDefsPart)), "197d2abd82e4c3fcf5ac97aa2f559f8ea75e17f55fc45f342536a3b01231b677"},
+		"seeing definitions":  {sha(string(engineToolDefsSeesPart)), "678f2d3e88d2553988b2a935817ca7a2c78f3a6150e50e7f3a2793e06d97ce67"},
+		"short definitions":   {sha(string(deskShortDefsPart)), "57af67599d8400bd234f346bea253a733743c5eb63a7c07559fc21338f4d353f"},
+		"full note":           {sha(note(toolSetPart, false, false)), "c5ba93ad61d445bd736c38e63a42aa42a406de3488e43b5b0ab3a95f10aa47c3"},
+		"seeing note":         {sha(note(toolSetPart, true, false)), "eabedff5c7f1e4aba97598b8d1c269ac7c601bb79a578dd4df85a992e59fb2f6"},
 		"short note, as 13's": {sha(note(toolSetPart, false, true)), sha(note(toolSetDesk, false, true))},
 	} {
 		if c[0] != c[1] {

@@ -35,6 +35,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -76,6 +78,8 @@ type webPage struct {
 	Picture string   `json:"picture,omitempty"` // its main picture (og:image), for a reply's pictures (web_pictures.go)
 	List    int      `json:"list,omitempty"`    // a page that's mostly a list: its entries (Content gives the first Listed, web_chat.go)
 	Listed  int      `json:"listed,omitempty"`
+	Pages   int      `json:"pages,omitempty"` // a PDF's: Content is its words, page by page
+	Ends    string   `json:"ends,omitempty"`  // why those end before its last page
 }
 
 const (
@@ -88,6 +92,9 @@ const (
 	webCacheFor     = 6 * time.Hour
 	webCacheEntries = 400
 )
+
+// webPDFBytes is how big a PDF on the web may be to be read (a variable, for tests).
+var webPDFBytes = 40 << 20
 
 // webSearchGap is the least time between two searches, so DuckDuckGo isn't hurried. (On Dec 2
 // two searches two seconds apart, after a day of tests, were enough for it to ask for proof.)
@@ -518,6 +525,12 @@ func plainText(s string) string {
 // and styles out), its title and its links made whole; plain text, Markdown, CSV, JSON and XML as
 // they are. Anything else is refused with what it is.
 func (a *App) webFetch(ctx context.Context, raw string) (webPage, error) {
+	return a.webRead(ctx, raw, false)
+}
+
+// webRead is webFetch, and with pdfs a PDF's words too. Those can take a while, so only a model that asks for that very
+// link waits for them.
+func (a *App) webRead(ctx context.Context, raw string, pdfs bool) (webPage, error) {
 	if !a.webOn() {
 		return webPage{}, errWebOff
 	}
@@ -564,8 +577,14 @@ func (a *App) webFetch(ctx context.Context, raw string) (webPage, error) {
 		kind = http.DetectContentType(body)
 		kind, _, _ = mime.ParseMediaType(kind)
 	}
-	text := strings.ToValidUTF8(string(body), "")
+	if bytes.HasPrefix(body, []byte("%PDF-")) { // whatever its server calls it
+		kind = "application/pdf"
+	}
 	p := webPage{URL: final}
+	text := ""
+	if kind != "application/pdf" {
+		text = strings.ToValidUTF8(string(body), "")
+	}
 	switch {
 	case kind == "text/html" || kind == "application/xhtml+xml":
 		if m := webTitleRe.FindStringSubmatch(text); m != nil {
@@ -578,8 +597,25 @@ func (a *App) webFetch(ctx context.Context, raw string) (webPage, error) {
 		p.Picture = pagePicture(text, final)
 	case strings.HasPrefix(kind, "text/") || kind == "application/json" || kind == "application/xml" || strings.HasSuffix(kind, "+json") || strings.HasSuffix(kind, "+xml"):
 		p.Content = strings.TrimSpace(text)
+	case kind == "application/pdf" && !pdfs:
+		return webPage{}, fmt.Errorf("%s is a PDF, not a page", webHost(final))
 	case kind == "application/pdf":
-		return webPage{}, fmt.Errorf("%s is a PDF, and read_url reads web pages and text", webHost(final))
+		more, err := io.ReadAll(io.LimitReader(resp.Body, int64(max(0, webPDFBytes+1-len(body)))))
+		if err != nil {
+			return webPage{}, fmt.Errorf("couldn't read %s: %v", webHost(u), err)
+		}
+		if body = append(body, more...); len(body) > webPDFBytes {
+			return webPage{}, fmt.Errorf("%s is a PDF of over %s, more than read_url reads", webHost(final), humanBytes(int64(webPDFBytes)))
+		}
+		if p.Content, p.Pages, p.Ends, err = a.webPDF(ctx, body); err != nil {
+			if ctx.Err() != nil {
+				return webPage{}, ctx.Err()
+			}
+			return webPage{}, fmt.Errorf("%s is a PDF whose words can't be read here: %v", webHost(final), err)
+		}
+		if f, err := url.Parse(final); err == nil && strings.EqualFold(path.Ext(f.Path), ".pdf") {
+			p.Title = path.Base(f.Path)
+		}
 	default:
 		return webPage{}, fmt.Errorf("%s is %s, not a page or text Chimera reads", webHost(final), kind)
 	}
@@ -600,6 +636,51 @@ func (a *App) webFetch(ctx context.Context, raw string) (webPage, error) {
 	countWeb(false)
 	webCachePut(ck, webCached{page: p})
 	return p, nil
+}
+
+// webPDF is the words of a PDF from the web, each page's under a line that says which it is, as read_file gives them;
+// how many pages it has; and why the words end before the last one, if they do. It's read in the sandbox the person's own
+// PDFs are read in, from a folder that's gone right after. So nothing is saved, and nobody has to be asked as they are for
+// download_file: on Dec 24 2026 three replies in one night wanted a flyer or a report only to read it, and went without,
+// since nobody was there to say yes. One had waited ten minutes for that.
+func (a *App) webPDF(ctx context.Context, body []byte) (words string, pages int, ends string, err error) {
+	dir, err := os.MkdirTemp("", "chimera-web-pdf-*")
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "web.pdf")
+	if err := os.WriteFile(file, body, 0o600); err != nil {
+		return "", 0, "", err
+	}
+	rctx, cancel := context.WithTimeout(ctx, pdfReadTime)
+	defer cancel()
+	var b strings.Builder
+	read, full := 0, false
+	err = readPDFPages(rctx, a.dataDir, file, 1, 0, func(p pdfPage) bool {
+		pages, read = p.Pages, p.Page
+		for _, l := range pageLines(p) {
+			b.WriteString(l.text)
+			b.WriteByte('\n')
+		}
+		full = utf8.RuneCountInString(b.String()) >= webPageChars
+		return !full
+	})
+	switch {
+	case read == 0 && rctx.Err() != nil:
+		return "", 0, "", errors.New("its first page took too long")
+	case read == 0 && err != nil:
+		return "", 0, "", err
+	case read == 0:
+		return "", 0, "", errors.New("it has no pages")
+	case read < pages && full:
+		ends = fmt.Sprintf("that's as much of it as read_url gives, up to page %d of %d", read, pages)
+	case read < pages && rctx.Err() != nil:
+		ends = fmt.Sprintf("reading its pages took too long, so this ends at page %d of %d", read, pages)
+	case read < pages:
+		ends = fmt.Sprintf("page %d of %d couldn't be read, so this is as far as its words go", read+1, pages)
+	}
+	return strings.TrimSpace(b.String()), pages, ends, nil
 }
 
 // pageLinks are a page's links, made whole (against its <base> if it has one) and kept only when

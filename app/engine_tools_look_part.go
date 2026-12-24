@@ -22,11 +22,18 @@ import (
 	"strings"
 )
 
-// Tool set 14 is set 13 with a look_at that takes a part. Its short wording says it in fewer words.
+// Tool set 14 is set 13 with a look_at that takes a part, and with a read_url that says it reads PDFs (webPDF,
+// websearch.go), so that no model asks for a download only to read one. Its short wording says it in fewer words.
 var (
-	engineToolDefsPart     = swapDefs(engineToolDefsDesk, map[string]string{"look_at": lookAtPartDef})
-	engineToolDefsSeesPart = swapDefs(engineToolDefsSeesDesk, map[string]string{"look_at": lookAtPartSeeingDef})
-	deskShortDefsPart      = swapDefs(deskShortDefs, map[string]string{"look_at": lookAtPartShortDef})
+	engineToolDefsPart     = swapDefs(engineToolDefsDesk, map[string]string{"look_at": lookAtPartDef, "read_url": readURLPartDef, "download_file": downloadFilePartDef})
+	engineToolDefsSeesPart = swapDefs(engineToolDefsSeesDesk, map[string]string{"look_at": lookAtPartSeeingDef, "read_url": readURLPartDef, "download_file": downloadFilePartDef})
+	deskShortDefsPart      = swapDefs(deskShortDefs, map[string]string{"look_at": lookAtPartShortDef, "read_url": readURLPartShortDef, "download_file": downloadFilePartDef})
+)
+
+const (
+	readURLPartDef      = `{"type":"function","function":{"name":"read_url","description":"Read a web page, or a PDF on the web, from this computer: its title, its text and its links (it doesn't run a page's scripts). Only links from web_search's results, from a page read_url gave, or from the person's messages. A long one comes in parts: start gives the character to go on from.","parameters":{"type":"object","properties":{"url":{"type":"string","description":"The page's or the PDF's link, like https://example.com/docs."},"start":{"type":"integer","description":"The character of its text to start from, for the next part of a long one. Default 0."}},"required":["url"]}}}`
+	readURLPartShortDef = `{"type":"function","function":{"name":"read_url","description":"Read a page, or a PDF, from a link in the person's messages, a search or a page you read.","parameters":{"type":"object","properties":{"url":{"type":"string","description":"The link."},"start":{"type":"integer","description":"Go on from this character of a long one."}},"required":["url"]}}}`
+	downloadFilePartDef = `{"type":"function","function":{"name":"download_file","description":"Save what's at a link into this chat's folder. The person is asked first: to only read a page or a PDF, use read_url. Only links from their messages, a search or a page you read. A program is saved, never run.","parameters":{"type":"object","properties":{"url":{"type":"string","description":"The link."},"save_as":{"type":"string","description":"The file's name. Leave it out to keep its own."}},"required":["url"]}}}`
 )
 
 const (

@@ -221,6 +221,40 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 	_ = site2
 }
 
+// Nobody answers whether a PDF may be saved: the model is told that it can read it without that. It isn't when the person
+// said no, nor of another kind of file.
+func TestAPDFNobodyLetItSaveCanBeRead(t *testing.T) {
+	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if strings.HasSuffix(r.URL.Path, ".pdf") {
+			io.WriteString(w, aPDF)
+		} else {
+			io.WriteString(w, "a,b\n1,2\n")
+		}
+	})
+	old, reads := askWait, readsPDFs
+	t.Cleanup(func() { askWait, readsPDFs = old, reads })
+	askWait = 60 * time.Millisecond
+	for _, c := range []struct {
+		file string
+		mac  bool
+		hint bool
+	}{{"/report.pdf", true, true}, {"/report.pdf", false, false}, {"/table.csv", true, false}} {
+		readsPDFs = func() bool { return c.mac }
+		a, _, p := askingReply(t)
+		u, _ := webURL(site.URL + c.file)
+		ts := &toolSet{app: a, engine: "Fake Flash", set: toolSetPart, folder: t.TempDir(), permits: p, webLinks: map[string]bool{webKeyOf(u): true}}
+		res, _, bad := toolCall(t, ts, "download_file", `{"url": "`+site.URL+c.file+`"}`)
+		if !bad || !strings.HasPrefix(res, "Nobody answered") || strings.Contains(res, "read_url gives a PDF's words") != c.hint {
+			t.Errorf("%+v: %q", c, res)
+		}
+	}
+	b := newDeskBench(t)
+	b.answer = "no"
+	if res, _, bad, asked := b.fetchIt(site.URL + "/report.pdf"); !bad || len(asked) != 1 || strings.Contains(res, "read_url") {
+		t.Errorf("a no: %q", res)
+	}
+}
+
 func TestADownloadNeverLeadsToThisComputer(t *testing.T) {
 	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "THE ROUTER'S PAGE") }))
 	defer inside.Close()

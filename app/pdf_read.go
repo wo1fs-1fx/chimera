@@ -51,8 +51,10 @@ import (
 //go:embed pdf_read.swift
 var pdfReadSwift string
 
+// pdfReadTime is what one read_file or read_url call spends reading pages, at most (a variable, for tests).
+var pdfReadTime = 3 * time.Minute
+
 const (
-	pdfReadTime = 3 * time.Minute // what one read_file call spends reading pages, at most
 	pdfDocsTime = 15 * time.Minute
 	pdfKeepMax  = 400  // PDFs whose words are kept (pdfWords)
 	pdfLookPx   = 2048 // a page drawn for look_at, across its longer side
