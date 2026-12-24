@@ -1487,6 +1487,7 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 		d.online = true
 		d.lending = true
 	}
+	h.neverGotLocked(d)
 	if !h.readyLocked(d) {
 		h.mu.Unlock()
 		// There's nothing for it until its heartbeat comes, or a step the hub still counts there is given up.
@@ -1952,10 +1953,9 @@ func (h *Hub) handleCancel(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		return
 	}
 	switch st.Status {
-	case "queued":
-		h.removeFromQueueLocked(st)
+	case "queued", "assigned": // a computer that has just been given it hears so with its first word, if it ever got it
 		h.finishLocked(st, nil, "cancelled", "")
-	case "assigned", "running":
+	case "running":
 		st.CancelReq = true
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -2087,6 +2087,10 @@ func (st *hubStep) closeSubs() {
 // ---------- lifecycle ----------
 
 func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
+	if st.CancelReq { // whoever asked doesn't want it any more: no other computer need begin it
+		h.finishLocked(st, nil, "cancelled", "")
+		return
+	}
 	if exclude && st.Assigned != "" {
 		st.Exclude[st.Assigned] = true
 		if st.Target == st.Assigned {
@@ -2120,6 +2124,20 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 // handed to it once more.
 func (h *Hub) notPickedUpLocked(st *hubStep, d *hubDevice) {
 	h.requeueLocked(st, d.Name+" didn't pick it up", st.Target != d.ID || st.Attempts > 1)
+}
+
+// neverGotLocked gives out again what d was given and never got: its question for work was called off in that very
+// moment. A computer that does one step at a time asks for another only when it's at none, and says so within a second
+// when it has begun one. Without this the step waited until ackAfter, and so did everything else for d.
+func (h *Hub) neverGotLocked(d *hubDevice) {
+	if d.slots > 1 {
+		return
+	}
+	for _, st := range h.steps {
+		if st.Assigned == d.ID && st.Status == "assigned" && time.Since(st.LastProgress) > time.Second {
+			h.requeueLocked(st, d.Name+" never got it", st.Attempts > 1)
+		}
+	}
 }
 
 // saidByLocked is why a computer gave a step back, as a sentence that names it.

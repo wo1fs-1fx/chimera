@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +23,8 @@ type hereOllama struct {
 	srv   *httptest.Server
 	asked []string // "plan big:40b", "work big:40b low", "combine mid:14b"
 	slow  chan struct{}
-	fails bool // a piece ends in an error, a word in
+	fails string // "work" or "combine": that ends in an error, a word in
+	third bool   // its plan has a third step
 }
 
 func newHereOllama(t *testing.T, models string) *hereOllama {
@@ -52,15 +56,21 @@ func newHereOllama(t *testing.T, models string) *hereOllama {
 				what, reply = "combine", "All of it."
 			}
 			o.mu.Lock()
+			if o.third {
+				reply = strings.Replace(reply, `"}]}`, `"},{"id":"s3","title":"Three","kind":"writing","instructions":"Answer mail three."}]}`, 1)
+			}
 			o.asked = append(o.asked, strings.TrimSpace(what+" "+req.Model+" "+strings.TrimPrefix(fmt.Sprint(req.Think), "<nil>")))
 			slow, fails := o.slow, o.fails
 			o.mu.Unlock()
-			if what == "work" && (slow != nil || fails) { // it begins, and then it takes its time, or breaks off
+			if what == "work" && slow != nil || what == fails { // it begins, and then it takes its time, or breaks off
 				b, _ := json.Marshal(map[string]any{"model": req.Model, "message": map[string]string{"role": "assistant", "content": "A "}})
 				w.Write(append(b, '\n'))
 				w.(http.Flusher).Flush()
 				reply = strings.TrimPrefix(reply, "A ")
-				if fails {
+				if what == fails {
+					if slow != nil {
+						<-slow
+					}
 					w.Write([]byte(`{"error":"the model runner stopped"}` + "\n"))
 					return
 				}
@@ -91,40 +101,80 @@ func hereModel(name, size string, gb int) string {
 	return fmt.Sprintf(`{"name":%q,"model":%q,"size":%d,"digest":%q,"details":{"parameter_size":%q}}`, name, name, int64(gb)*1e9, name, size)
 }
 
-// hereNet is a network of two: Studio, whose big:40b is over what it lends, and Worker with a mid:14b. Both lend.
-func hereNet(t *testing.T) (h *Hub, studio *App, own, others *hereOllama) {
+// hereDeaf has the hub not do anything yet about a step that's called off, as one from before 1.3.2 while its computer
+// is silent.
+var hereDeaf bool
+
+// hereNet is a network of two: Studio, which lends the model that plans while its big:40b is over what it lends, and
+// Worker with a mid:14b. Both lend.
+func hereNet(t *testing.T, more ...string) (h *Hub, studio *App, own, others *hereOllama) {
 	t.Helper()
-	h = helperTestHub(t)
-	hub := httptest.NewServer(h.routes())
-	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() }) // a computer may be asking it for work
-	own = newHereOllama(t, hereModel("big:40b", "40B", 40)+","+hereModel("small:8b", "8B", 5))
-	others = newHereOllama(t, hereModel("mid:14b", "14B", 9))
-	computer := func(id, name string, o *hereOllama, gb float64) *App {
-		a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
-		t.Cleanup(a.engines.StopAll)
-		a.sysMu.Lock()
-		a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
-		a.sysMu.Unlock()
-		a.updateConfig(func(c *Config) {
-			c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner, c.MaxModelGB, c.AutoHelp = hub.URL, "tok-"+id, id, name, "Sam", gb, false
-		})
-		a.ollama.check()
-		h.mu.Lock()
-		h.st.Devices[id] = &hubDevice{ID: id, Name: name, Owner: "Sam", Token: "tok-" + id, lastSeen: time.Now()}
-		h.tokens["tok-"+id] = id
-		h.mu.Unlock()
-		go a.node.membershipLoop()
-		t.Cleanup(func() { a.quitOnce.Do(func() { close(a.quit) }) })
-		if err := a.node.Connect(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.node.Disconnect("now") }) // or its last question to the hub keeps that open for half a minute
-		return a
+	quiet := filepath.Join(t.TempDir(), "sys.json") // or what else runs on the computer the tests are on would count
+	if err := os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	studio = computer("s", "Studio", own, 20)
-	computer("w", "Worker", others, 0)
-	hereUntil(t, "both lend, and Studio knows", func() bool { return len(studio.node.othersModels()) == 1 && hereLends(h, "s") })
+	t.Setenv("CHIMERA_SYSINFO", quiet)
+	h = helperTestHub(t)
+	routes := h.routes()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hereDeaf && strings.HasSuffix(r.URL.Path, "/cancel") {
+			w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		routes.ServeHTTP(w, r)
+		if strings.HasSuffix(r.URL.Path, "/complete") {
+			time.Sleep(200 * time.Millisecond) // whoever asked has the answer before the one that gave it hears so
+		}
+	}))
+	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() }) // a computer may be asking it for work
+	own = newHereOllama(t, strings.Join(append([]string{hereModel("big:40b", "40B", 40), hereModel("hydra:1.0", "4B", 3)}, more...), ","))
+	others = newHereOllama(t, hereModel("mid:14b", "14B", 9))
+	studio = hereJoin(t, h, hub.URL, "s", "Studio", own, 20)
+	hereJoin(t, h, hub.URL, "w", "Worker", others, 0)
+	hereUntil(t, "both lend, and Studio knows", func() bool {
+		signal1(studio.node.beatNow) // or it hears so with its next heartbeat, seconds later
+		return len(studio.node.othersModels()) == 1 && hereLends(h, "s")
+	})
 	return h, studio, own, others
+}
+
+// hereJoin has a computer with that Ollama join the network and lend what's no bigger than gb (0: everything).
+func hereJoin(t *testing.T, h *Hub, hub, id, name string, o *hereOllama, gb float64) *App {
+	t.Helper()
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	t.Cleanup(a.engines.StopAll)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	a.sysMu.Unlock()
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner, c.MaxModelGB, c.AutoHelp = hub, "tok-"+id, id, name, "Sam", gb, false
+	})
+	for model, toks := range map[string]int{"big:40b": 68, "mid:14b": 23} { // as these two have written so far
+		a.perf.Record(model, ChatStats{EvalCount: 10 * toks, EvalDuration: 10e9})
+	}
+	a.ollama.check()
+	h.mu.Lock()
+	h.st.Devices[id] = &hubDevice{ID: id, Name: name, Owner: "Sam", Token: "tok-" + id, lastSeen: time.Now()}
+	h.tokens["tok-"+id] = id
+	h.mu.Unlock()
+	go a.node.membershipLoop()
+	t.Cleanup(func() { a.quitOnce.Do(func() { close(a.quit) }) })
+	if err := a.node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.node.Disconnect("now") }) // or its last question to the hub keeps that open for half a minute
+	return a
+}
+
+// hereLamp is a third computer, which lends nothing that could do a piece: three are begun at once then, as many as
+// there are computers, and one of them waits.
+func hereLamp(t *testing.T, h *Hub, studio *App) {
+	t.Helper()
+	hereJoin(t, h, studio.config().HubAddress, "l", "Lamp", newHereOllama(t, hereModel("hydra:0.1", "4B", 3)), 0)
+	hereUntil(t, "Studio knows all three", func() bool {
+		signal1(studio.node.beatNow)
+		return hereLends(h, "l") && len(studio.node.othersModels()) == 2
+	})
 }
 
 func hereLends(h *Hub, id string) bool {
@@ -146,6 +196,15 @@ func hereUntil(t *testing.T, what string, ok func() bool) {
 // hereTask runs a long task about a text of its own on a and gives its record.
 func hereTask(t *testing.T, a *App) TaskRecord {
 	t.Helper()
+	rec := hereEnds(t, hereStart(t, a))
+	if rec.Phase != "done" {
+		t.Fatalf("the task ended as %q: %s", rec.Phase, rec.Error)
+	}
+	return rec
+}
+
+func hereStart(t *testing.T, a *App) *taskRun {
+	t.Helper()
 	s := a.sessions.New()
 	if err := a.sessions.Save(s); err != nil {
 		t.Fatal(err)
@@ -154,22 +213,24 @@ func hereTask(t *testing.T, a *App) TaskRecord {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rec TaskRecord
+	return run
+}
+
+func hereEnds(t *testing.T, run *taskRun) (rec TaskRecord) {
+	t.Helper()
 	hereUntil(t, "the task is over", func() bool {
 		run.mu.Lock()
 		defer run.mu.Unlock()
 		rec = run.snapshot()
 		return run.finished
 	})
-	if rec.Phase != "done" {
-		t.Fatalf("the task ended as %q: %s", rec.Phase, rec.Error)
-	}
 	return rec
 }
 
 // The computer that asks for a long task does its share of it on its best model, also when that one is too big to
 // lend: a piece while the other computer does the other, and the combine, which asks for the biggest model. The plan
-// goes by the network, to the helper model where there's one.
+// goes by the network, to the helper model, which is this computer's too: it's back a moment before that step is over
+// here, and the first piece is this computer's all the same.
 func TestALongTasksOwnComputerDoesItsShare(t *testing.T) {
 	_, studio, own, others := hereNet(t)
 	free := make(chan struct{}) // so that neither has both pieces: each waits until the other is asked too
@@ -184,10 +245,10 @@ func TestALongTasksOwnComputerDoesItsShare(t *testing.T) {
 		close(free)
 	}()
 	rec := hereTask(t, studio)
-	if got := own.was(); !slices.Equal(got, []string{"work big:40b low", "combine big:40b low"}) {
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low", "combine big:40b low"}) {
 		t.Errorf("this computer's Ollama was asked %q", got)
 	}
-	if got := others.was(); !slices.Equal(got, []string{"plan mid:14b", "work mid:14b low"}) {
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low"}) {
 		t.Errorf("the other computer's was asked %q", got)
 	}
 	on := []string{rec.Steps[0].Device, rec.Steps[1].Device}
@@ -200,6 +261,312 @@ func TestALongTasksOwnComputerDoesItsShare(t *testing.T) {
 	}
 }
 
+// A piece that waits in the network, as every computer is at another, is taken back and done here as soon as this one
+// is free, before the network gives it to a smaller model that this computer lends. One that a computer is at stays
+// where it is.
+func TestAPieceThatWaitsIsTakenBackHere(t *testing.T) {
+	look := ownLook
+	ownLook = time.Hour // nobody needs to look: whoever is done here says so
+	t.Cleanup(func() { ownLook = look })
+	h, studio, own, others := hereNet(t, hereModel("small:8b", "8B", 5))
+	hereLamp(t, h, studio)
+	own.third = true
+	mine, theirs := make(chan struct{}), make(chan struct{}) // each has a piece, and Worker is at its until the two here are done
+	own.slow, others.slow = mine, theirs
+	go func() {
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && len(others.was()) < 1; time.Sleep(10 * time.Millisecond) {
+		}
+		time.Sleep(100 * time.Millisecond) // and Studio has heard so
+		close(mine)
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && len(own.was()) < 3; time.Sleep(10 * time.Millisecond) {
+		}
+		time.Sleep(200 * time.Millisecond) // time enough to take the other computer's away from it too
+		close(theirs)
+	}()
+	rec := hereTask(t, studio)
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low", "work big:40b low", "combine big:40b low"}) {
+		t.Errorf("this computer's Ollama was asked %q", got)
+	}
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low"}) {
+		t.Errorf("the other computer's was asked %q", got)
+	}
+	at := map[string]int{}
+	for _, s := range rec.Steps {
+		at[s.Device]++
+		if s.Status != "done" || s.Output != "A piece." {
+			t.Errorf("step %s is %s, by %s: %q", s.ID, s.Status, s.Device, s.Output)
+		}
+	}
+	if at["Studio"] != 2 || at["Worker"] != 1 {
+		t.Errorf("who did how many: %v", at)
+	}
+	hereUntil(t, "nothing is left in the network", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if !isTerminal(st.Status) {
+				return false
+			}
+		}
+		return true
+	})
+	if !studio.node.beginOwn() {
+		t.Error("this computer still counts as at work")
+	}
+	studio.node.endOwn()
+}
+
+// While somebody uses this computer the network does it all. Once they're done, what still waits there comes here.
+func TestAPieceComesHereOnceTheComputerIsFree(t *testing.T) {
+	look := ownLook
+	ownLook = 20 * time.Millisecond
+	t.Cleanup(func() { ownLook = look })
+	_, studio, own, others := hereNet(t)
+	theirs := make(chan struct{})
+	others.slow = theirs
+	reply := func(on bool) {
+		studio.gens.mu.Lock()
+		defer studio.gens.mu.Unlock()
+		if delete(studio.gens.gens, "g"); on {
+			studio.gens.gens["g"] = &generation{id: "g", sessionID: "c", status: "running"}
+		}
+	}
+	reply(true)
+	go func() {
+		wait := func(ok func() bool) {
+			for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && !ok(); time.Sleep(10 * time.Millisecond) {
+			}
+		}
+		wait(func() bool { return len(others.was()) == 1 })
+		time.Sleep(100 * time.Millisecond) // and the other piece waits
+		if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0"}) {
+			t.Errorf("a reply is being written here, and this computer's Ollama was asked %q", got)
+		}
+		reply(false)
+		wait(func() bool { return len(own.was()) == 2 })
+		time.Sleep(100 * time.Millisecond)
+		close(theirs)
+	}()
+	hereTask(t, studio)
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low", "combine big:40b low"}) {
+		t.Errorf("this computer's Ollama was asked %q", got)
+	}
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low"}) {
+		t.Errorf("the other computer's was asked %q", got)
+	}
+}
+
+// What counts as at work elsewhere, and what still waits for whoever is free first.
+func TestWhenAPieceHasBegunElsewhere(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		heard []genEvent
+		begun bool
+	}{
+		{"nothing yet", nil, false},
+		{"another computer has it", []genEvent{{Type: "queued"}, {Type: "assigned", Device: "w"}, {Type: "delta"}}, true},
+		{"a model this one lends was given it", []genEvent{{Type: "assigned", Device: "me"}}, false},
+		{"the hub is out of reach, so it's being done here", []genEvent{{Type: "assigned", Device: "me", Local: true}}, true},
+		{"its computer gave it back", []genEvent{{Type: "assigned", Device: "w"}, {Type: "requeued"}}, false},
+		{"the line to the hub broke, and it waits again", []genEvent{{Type: "assigned", Device: "w"}, {Type: "queued"}}, false},
+	} {
+		p := &herePiece{}
+		for _, ev := range c.heard {
+			p.hears(ev, "me")
+		}
+		if p.begun != c.begun {
+			t.Errorf("%s: begun is %v", c.what, p.begun)
+		}
+	}
+}
+
+// Stop ends all of it at once, here and elsewhere, and says so.
+func TestALongTaskIsStoppedEverywhere(t *testing.T) {
+	h, studio, own, others := hereNet(t)
+	never := make(chan struct{})
+	own.slow, others.slow = never, never
+	run := hereStart(t, studio)
+	hereUntil(t, "each has a piece", func() bool { return len(own.was()) == 2 && len(others.was()) == 1 })
+	began := time.Now()
+	studio.tasks.Cancel(run.id)
+	rec := hereEnds(t, run)
+	if took := time.Since(began); rec.Phase != "cancelled" || took > 5*time.Second {
+		t.Errorf("the task is %q, %s after Stop", rec.Phase, took)
+	}
+	for _, s := range rec.Steps {
+		if s.Status != "failed" || s.Error != "cancelled" {
+			t.Errorf("step %s is %s: %q", s.ID, s.Status, s.Error)
+		}
+	}
+	if got := append(own.was(), others.was()...); len(got) != 3 {
+		t.Errorf("after Stop: %q", got)
+	}
+	hereUntil(t, "nothing is left in the network, and this computer is free", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if !isTerminal(st.Status) {
+				return false
+			}
+		}
+		return !studio.node.own
+	})
+}
+
+// Only for what it has just done for a task of its own does a piece wait a moment: not while it works for somebody else.
+func TestWhoseStepsAreItsOwn(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) { c.DeviceName = "Studio" })
+	for _, c := range []struct {
+		from string
+		want bool
+	}{{"", false}, {"Studio", true}, {"Studio Laptop", false}, {"Laptop", false}} {
+		a.node.running = map[string]*runningStep{}
+		for i, from := range strings.Fields(c.from) {
+			a.node.running[fmt.Sprint(i)] = &runningStep{RequesterDevice: from}
+		}
+		if got := a.node.onlyOwnSteps(); got != c.want {
+			t.Errorf("steps from %q: %v", c.from, got)
+		}
+	}
+}
+
+// The combine isn't asked for twice, as a step is: one that comes to nothing here is the network's at once, or the whole
+// task would end there.
+func TestACombineThatFailsHereIsTheNetworks(t *testing.T) {
+	_, studio, own, others := hereNet(t)
+	own.fails = "combine"
+	if rec := hereTask(t, studio); rec.SynthModel != "mid:14b" {
+		t.Errorf("%q put it together", rec.SynthModel)
+	}
+	if mine, theirs := own.was(), others.was(); mine[len(mine)-1] != "combine big:40b low" || theirs[len(theirs)-1] != "combine mid:14b" {
+		t.Errorf("this computer's Ollama was asked %q, the other's %q", mine, theirs)
+	}
+}
+
+// As a piece begins here, this computer calls off its question for work. A piece the network gives it in that very
+// moment never gets here, and the hub doesn't know: it isn't waited for, but done here next.
+func TestAPieceLostOnItsWayHereIsDoneHere(t *testing.T) {
+	hereDeaf = true
+	t.Cleanup(func() { hereDeaf = false })
+	h, studio, own, others := hereNet(t, hereModel("small:8b", "8B", 5))
+	busy := make(chan struct{}) // the other computer is at something else
+	others.slow = busy
+	defer close(busy)
+	go studio.runPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Model: "mid:14b"}, func(genEvent) {}, nil)
+	hereUntil(t, "Worker is at work", func() bool { return len(others.was()) == 1 })
+	hereUntil(t, "Studio begins a piece", studio.node.beginOwn)
+	h.mu.Lock()
+	h.waiters["s"] = &waiter{deviceID: "s", ch: make(chan *hubStep, 1)} // the hub hasn't noticed that nobody listens there
+	h.mu.Unlock()
+	given := make(chan string, 9)
+	over := make(chan genEvent, 1)
+	go func() {
+		over <- studio.tasks.prompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Prefer: "worker", TaskWork: true, TaskID: "t", NeedCtx: 4096},
+			func(ev genEvent) {
+				if ev.Type == "assigned" {
+					given <- ev.DeviceName + " " + ev.Model
+				}
+			})
+	}()
+	select {
+	case to := <-given:
+		if to != "Studio small:8b" {
+			t.Fatalf("it was given to %s", to)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hub gave it to nobody")
+	}
+	time.Sleep(50 * time.Millisecond)
+	studio.tasks.endHere()
+	select {
+	case ev := <-over:
+		if got := own.was(); ev.Type != "done" || !slices.Equal(got, []string{"work big:40b low"}) {
+			t.Errorf("it ended as %q, and this computer's Ollama was asked %q", ev.Type, got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("nobody did it")
+	}
+}
+
+// A step that's called off is over at once unless a computer is at it, also when it has just been given to one: that may
+// never have got it, and its place is free again. One whose computer falls silent goes to no other after that.
+func TestAStepCalledOffIsOver(t *testing.T) {
+	h := helperTestHub(t)
+	d := &hubDevice{ID: "d1", Name: "Laptop", Owner: "Sam"}
+	h.st.Devices["d1"] = d
+	step := func(status string) *hubStep {
+		st := &hubStep{ID: status, Status: status, Assigned: "d1", RequesterID: "me", Attempts: 1, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps[status] = st
+		return st
+	}
+	off := func(st *hubStep) {
+		r := httptest.NewRequest("POST", "/v1/steps/"+st.ID+"/cancel", nil)
+		r.SetPathValue("id", st.ID)
+		h.handleCancel(httptest.NewRecorder(), r, &hubDevice{ID: "me"})
+	}
+	given := step("assigned")
+	if off(given); given.Status != "cancelled" || h.activeLocked("d1") != 0 {
+		t.Errorf("just given to a computer: it is %s, and that computer counts %d steps", given.Status, h.activeLocked("d1"))
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/v1/steps/assigned/progress", strings.NewReader("{}"))
+	r.SetPathValue("id", "assigned")
+	if h.handleProgress(w, r, d); !strings.Contains(w.Body.String(), `"cancel":true`) {
+		t.Errorf("its computer hears %s", w.Body)
+	}
+	at := step("running")
+	if off(at); at.Status != "running" || !at.CancelReq {
+		t.Errorf("a computer is at it: it is %s", at.Status)
+	}
+	if h.requeueLocked(at, "Laptop stopped responding", true); at.Status != "cancelled" || len(h.queue) != 0 {
+		t.Errorf("its computer fell silent: it is %s, and %d wait", at.Status, len(h.queue))
+	}
+}
+
+// A computer that does one step at a time and asks for work is at none: what it was given a moment ago never got there,
+// and it's given that again. One that's still on its way, or whose computer does two at a time, stays given.
+func TestAStepThatNeverGotThereIsGivenAgain(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		ago   time.Duration
+		slots int
+		again bool
+	}{
+		{"it never got there", 2 * time.Second, 1, true},
+		{"it's on its way", 0, 1, false},
+		{"its computer does two at a time, and may be at it", 2 * time.Second, 2, false},
+	} {
+		h := helperTestHub(t)
+		d := lender("d1", "Laptop", "Sam", midM)
+		d.slots = c.slots
+		h.st.Devices["d1"] = d
+		st := &hubStep{ID: "x", Model: midM.Name, RequesterID: "me", RequesterOwner: "Sam", Status: "assigned", Assigned: "d1", Attempts: 1, Created: time.Now(),
+			LastProgress: time.Now().Add(-c.ago), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps["x"] = st
+		w := httptest.NewRecorder()
+		h.handleWork(w, httptest.NewRequest("GET", "/v1/work?wait=0", nil), d)
+		if again := w.Code == 200 && strings.Contains(w.Body.String(), `"step_id":"x"`); again != c.again || st.Status != "assigned" || st.Assigned != "d1" || len(st.Exclude) > 0 {
+			t.Errorf("%s: %d %s; the step is %s, on %q", c.what, w.Code, w.Body, st.Status, st.Assigned)
+		}
+	}
+}
+
+// So is one that comes back to the network because its computer couldn't do it.
+func TestAPieceThatFailsElsewhereIsDoneHere(t *testing.T) {
+	look := ownLook
+	ownLook = 20 * time.Millisecond
+	t.Cleanup(func() { ownLook = look })
+	_, studio, own, others := hereNet(t)
+	others.fails = "work"
+	rec := hereTask(t, studio)
+	for _, s := range rec.Steps {
+		if s.Status != "done" || s.Device != "Studio" || s.Output != "A piece." {
+			t.Errorf("step %s is %s, by %s: %q (own %q, others %q)", s.ID, s.Status, s.Device, s.Output, own.was(), others.was())
+		}
+	}
+}
+
 // Somebody who turns to this computer has it: the piece it was at is given up at once, and the network does it.
 func TestAPieceIsGivenUpForWhoeverIsHere(t *testing.T) {
 	look := ownLook
@@ -208,7 +575,7 @@ func TestAPieceIsGivenUpForWhoeverIsHere(t *testing.T) {
 	_, studio, own, others := hereNet(t)
 	own.slow = make(chan struct{}) // its piece takes for ever
 	go func() {
-		for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && len(own.was()) == 0; time.Sleep(10 * time.Millisecond) {
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && len(own.was()) < 2; time.Sleep(10 * time.Millisecond) {
 		}
 		studio.gens.mu.Lock()
 		studio.gens.gens["g"] = &generation{id: "g", sessionID: "c", status: "running"}
@@ -219,10 +586,10 @@ func TestAPieceIsGivenUpForWhoeverIsHere(t *testing.T) {
 	if took := time.Since(began); took > 15*time.Second {
 		t.Errorf("it took %s", took)
 	}
-	if got := own.was(); !slices.Equal(got, []string{"work big:40b low"}) {
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low"}) {
 		t.Errorf("this computer's Ollama was asked %q", got)
 	}
-	if got := others.was(); !slices.Equal(got, []string{"plan mid:14b", "work mid:14b low", "work mid:14b low", "combine mid:14b"}) {
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low", "work mid:14b low", "combine mid:14b"}) {
 		t.Errorf("the other computer's was asked %q", got)
 	}
 	for _, s := range rec.Steps {
@@ -232,22 +599,27 @@ func TestAPieceIsGivenUpForWhoeverIsHere(t *testing.T) {
 	}
 }
 
-// A piece that comes to nothing here is the network's, like one that fails on any other computer.
+// A piece that comes to nothing here is the network's, like one that fails on any other computer. The one that waits
+// for a computer doesn't come here next, nor does any for a while: it may take minutes until such a piece fails.
 func TestAPieceThatFailsHereGoesToTheNetwork(t *testing.T) {
-	_, studio, own, others := hereNet(t)
-	own.fails = true
-	rec := hereTask(t, studio)
-	if got := others.was(); !slices.Equal(got, []string{"plan mid:14b", "work mid:14b low", "work mid:14b low", "combine mid:14b"}) {
-		t.Errorf("the other computer's was asked %q", got)
-	}
-	big := 0
-	for _, w := range own.was() {
-		if strings.Contains(w, "big:40b") {
-			big++
+	h, studio, own, others := hereNet(t)
+	hereLamp(t, h, studio)
+	mine, theirs := make(chan struct{}), make(chan struct{})
+	own.third, own.fails, own.slow, others.slow = true, "work", mine, theirs
+	go func() {
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && (len(own.was()) < 2 || len(others.was()) < 1); time.Sleep(10 * time.Millisecond) {
 		}
+		time.Sleep(100 * time.Millisecond) // each has a piece, and the third waits
+		close(mine)
+		time.Sleep(300 * time.Millisecond)
+		close(theirs)
+	}()
+	rec := hereTask(t, studio)
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low"}) {
+		t.Errorf("this computer's Ollama was asked %q", got)
 	}
-	if big != 1 { // and not once more for a while: such a piece may take minutes to fail
-		t.Errorf("this computer's Ollama was asked %q", own.was())
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low", "work mid:14b low", "work mid:14b low", "combine mid:14b"}) {
+		t.Errorf("the other computer's was asked %q", got)
 	}
 	studio.node.mu.Lock()
 	studio.node.ownFail = time.Now().Add(-ownRest)
@@ -279,13 +651,19 @@ func TestAComputerThatIsntLendingStaysOutOfItsLongTask(t *testing.T) {
 
 // While a piece of its own runs here, it takes no step from the hub, whose model would load beside; after it, it does.
 func TestAComputerAtItsOwnPieceTakesNoStep(t *testing.T) {
-	h, studio, own, _ := hereNet(t)
+	h, studio, own, _ := hereNet(t, hereModel("small:8b", "8B", 5))
+	hereUntil(t, "Studio is asking the hub for work", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.waiters["s"] != nil
+	})
 	if !studio.node.beginOwn() {
 		t.Fatal("it couldn't begin")
 	}
 	if studio.node.beginOwn() {
 		t.Fatal("it began a second piece beside the first")
 	}
+	time.Sleep(100 * time.Millisecond) // the hub has noticed by then that it no longer asks for work
 	done := make(chan genEvent, 1)
 	go func() {
 		done <- studio.runPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Model: "small:8b", Target: "s"}, func(genEvent) {}, nil)
@@ -299,7 +677,7 @@ func TestAComputerAtItsOwnPieceTakesNoStep(t *testing.T) {
 	if got := own.was(); len(got) > 0 {
 		t.Fatalf("it took a step meanwhile: %q", got)
 	}
-	studio.node.endOwn()
+	studio.tasks.endHere()
 	select {
 	case ev := <-done:
 		if ev.Type != "done" {
@@ -313,7 +691,7 @@ func TestAComputerAtItsOwnPieceTakesNoStep(t *testing.T) {
 // Only a model the network doesn't get is this computer's own: over the lending limit, or not shared. What it lends
 // goes by the hub, which knows what every computer does.
 func TestWhichModelIsThisComputersOwn(t *testing.T) {
-	_, studio, _, _ := hereNet(t)
+	_, studio, _, _ := hereNet(t, hereModel("small:8b", "8B", 5))
 	own := func(need int) string {
 		m, _ := studio.ownModel(need, nil)
 		return m.Name
@@ -334,32 +712,77 @@ func TestWhichModelIsThisComputersOwn(t *testing.T) {
 	}
 }
 
-// What goes to this computer's own model, and what doesn't.
+// What goes to this computer's own model, and what doesn't: by the real models of a Mac Studio, a laptop and an old
+// iMac on Dec 24 2026, where 1.3.2 as first built kept the Studio's out, the quickest of them all, since it had yet to
+// be loaded and its memory was nearly full with it.
 func TestWhenThisComputersOwnModelIsWorthIt(t *testing.T) {
 	m := func(b, toks float64, ctx int) ModelInfo {
-		return ModelInfo{Name: fmt.Sprintf("m:%vb", b), ParamsB: b, TokS: toks, CtxMax: ctx, Caps: []string{"completion"}, Fits: "comfortable"}
+		return ModelInfo{Name: fmt.Sprintf("m:%vb", b), ParamsB: b, TokS: toks, CtxMax: ctx, Caps: []string{"completion"}, Fits: "comfortable", Loaded: true}
 	}
+	studio := m(56.4, 68.4, 524288)
+	studio.Loaded, studio.Fits, studio.SizeBytes = false, "tight", 62.4e9
 	byName := m(125, 9, 65536)
 	byName.Engine, byName.ByNameOnly = true, true
+	real := []ModelInfo{m(56.4, 21.4, 32768), m(39.8, 18.3, 16384), m(9, 21.4, 16384), m(1.9, 64.4, 262144), // the iMac's
+		m(9, 51.9, 262144), m(4, 83.8, 65536), byName, m(35, 22.5, 262144)} // the laptop's
 	for _, c := range []struct {
 		what   string
 		own    ModelInfo
 		others []ModelInfo
 		prefer string
+		waits  bool
 		want   bool
 	}{
-		{"the biggest is here", m(57, 68, 65536), []ModelInfo{m(35, 23, 65536), m(9, 54, 65536)}, "largest", true},
-		{"a bigger one is lent", m(30, 68, 65536), []ModelInfo{m(35, 23, 65536)}, "largest", false},
-		{"the bigger one has no room for it", m(30, 68, 65536), []ModelInfo{m(35, 23, 8192)}, "largest", true},
-		{"the bigger one is used only by name", m(57, 68, 65536), []ModelInfo{byName}, "largest", true},
-		{"a piece, and it's the quickest", m(57, 68, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", true},
-		{"a piece, and it's about as quick", m(35, 20, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", true},
-		{"a piece, and it would keep the rest waiting", m(35, 8, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", false},
-		{"nobody else lends a chat model", m(35, 8, 65536), nil, "worker", true},
+		{"the Studio's piece", studio, real, "worker", false, true},
+		{"the Studio's combine", studio, real, "largest", false, true},
+		{"a bigger one is lent", m(30, 68, 65536), []ModelInfo{m(35, 23, 65536)}, "largest", false, false},
+		{"it's lent, and busy", m(30, 68, 65536), []ModelInfo{m(35, 23, 65536)}, "largest", true, false},
+		{"the bigger one has no room for it", m(30, 68, 65536), []ModelInfo{m(35, 23, 8192)}, "largest", false, true},
+		{"the bigger one is used only by name", m(57, 68, 65536), []ModelInfo{byName}, "largest", false, true},
+		{"a piece, and it's about as quick", m(35, 16, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", false, true},
+		{"a piece, and the rest would wait for it", m(35, 14, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", false, false},
+		{"a piece that waits anyway", m(35, 14, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", true, true},
+		{"one that waits, but it would take for ever", m(35, 7, 65536), []ModelInfo{m(35, 23, 65536)}, "worker", true, false},
+		{"only tiny ones are quicker", m(35, 14, 65536), []ModelInfo{m(4, 200, 65536)}, "worker", false, true},
+		{"nobody else lends a chat model", m(35, 8, 65536), nil, "worker", false, true},
 	} {
-		if got := ownIsWorthIt(c.own, c.others, c.prefer, 16384); got != c.want {
+		if got := ownIsWorthIt(c.own, c.others, submitReq{Prefer: c.prefer, NeedCtx: 16384}, c.waits); got != c.want {
 			t.Errorf("%s: %v", c.what, got)
 		}
+	}
+}
+
+// On a computer whose graphics card holds one thing at a time, an engine that a step for the network left idle stops
+// before a piece is done here, as it does for any step (engine_giveway.go).
+func TestAPieceHereHasTheCardToItself(t *testing.T) {
+	a, _, o := cardApp(t)
+	if ev, _ := asLent(a, "one", "echo hi"); ev.Type != "done" || engineStatus(a, "one") != "ready" {
+		t.Fatalf("the engine's step ended as %+v, and it is %s", ev, engineStatus(a, "one"))
+	}
+	m, ok := a.ollamaModel("qwen3:14b")
+	if !ok {
+		t.Fatal("no such model")
+	}
+	ev := a.tasks.doHere(context.Background(), m, submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NeedCtx: 2048}, func(genEvent) {})
+	if last, _ := o.sent(); ev.Type != "done" || engineStatus(a, "one") != "stopped" || last["model"] != "qwen3:14b" {
+		t.Errorf("the piece ended as %+v with the engine %s, and Ollama was asked for %v", ev, engineStatus(a, "one"), last["model"])
+	}
+}
+
+// A slower model of this computer's gets a piece that waits, not one the network has just been asked to do: that may be
+// given to a quicker one the next moment.
+func TestASlowerModelTakesOnlyWhatWaits(t *testing.T) {
+	_, studio, _, _ := hereNet(t)
+	for range 90 {
+		studio.perf.Record("big:40b", ChatStats{EvalCount: 100, EvalDuration: 10e9}) // 10 tokens a second beside 23
+	}
+	for ago, want := range map[time.Duration]bool{0: false, 2 * time.Second: true} {
+		off := false
+		studio.tasks.waiting = []*herePiece{{req: submitReq{Prefer: "worker", NeedCtx: 8192}, asked: time.Now().Add(-ago), stop: func() { off = true }}}
+		if got := studio.tasks.takeBack(); got != want || off != want {
+			t.Errorf("asked for %s ago: taken back is %v, called off there is %v", ago, got, off)
+		}
+		studio.node.endOwn()
 	}
 }
 
@@ -402,6 +825,28 @@ func TestALongTaskKeepsOutOfTheWayHere(t *testing.T) {
 	if a.usedHere(m) {
 		t.Error("the engine has been left alone for an hour: it gives way")
 	}
+	busy := true // by another program, which asks the engine's own port
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `[{"id":0,"is_processing":%v}]`, busy)
+	}))
+	defer srv.Close()
+	a.engines.mu.Lock()
+	port := a.engines.engines["fake"].spec.Port
+	a.engines.engines["fake"].spec.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	a.engines.mu.Unlock()
+	if !a.usedHere(m) {
+		t.Error("another program is using the engine, which won't stop then, and it would load beside it")
+	}
+	if room(80); a.usedHere(m) {
+		t.Error("another program is using the engine, but there's room for both")
+	}
+	busy = false
+	if room(20); a.usedHere(m) {
+		t.Error("nobody is using the engine")
+	}
+	a.engines.mu.Lock()
+	a.engines.engines["fake"].spec.Port = port
+	a.engines.mu.Unlock()
 	if a.wantedHere() {
 		t.Error("an idle engine wants nothing")
 	}

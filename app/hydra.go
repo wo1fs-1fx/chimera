@@ -138,6 +138,9 @@ type TaskManager struct {
 	app  *App
 	mu   sync.Mutex
 	runs map[string]*taskRun
+
+	hereMu  sync.Mutex
+	waiting []*herePiece // pieces the network was asked to do (hydra_here.go)
 }
 
 func NewTaskManager(app *App) *TaskManager {

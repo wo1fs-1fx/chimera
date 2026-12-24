@@ -42,6 +42,14 @@ func othersAsk(port int) (busy, mute bool) {
 	return busy, false
 }
 
+// answersAt is the port an engine's server is on (with the manager's mu held).
+func (e *engine) answersAt() int {
+	if e.spec.SSD != nil {
+		return e.spec.SSD.port(e.spec.Port) // another program may have had its own as it started
+	}
+	return e.spec.Port
+}
+
 // inUse says whether an engine that looks idle is somebody else's just now: it then counts as used, and is looked
 // at again once it has been idle as long as before. One that doesn't say is given that twice, not for ever.
 func (m *EngineManager) inUse(id string) bool {
@@ -51,10 +59,7 @@ func (m *EngineManager) inUse(id string) bool {
 		m.mu.Unlock()
 		return false
 	}
-	cmd, port := e.cmd, e.spec.Port
-	if e.spec.SSD != nil {
-		port = e.spec.SSD.port(port) // another program may have had its own as it started
-	}
+	cmd, port := e.cmd, e.answersAt()
 	m.mu.Unlock()
 	busy, mute := othersAsk(port)
 	m.mu.Lock()
