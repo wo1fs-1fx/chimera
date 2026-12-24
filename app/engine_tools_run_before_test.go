@@ -1,0 +1,199 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A model works on a picture or a table in steps, a script for each. The second finds what the first made, by the path
+// its model was given and where the first put it: on Dec 24 2026 a quarter of a night's scripts broke off there.
+func TestAScriptFindsWhatTheOnesBeforeMade(t *testing.T) {
+	if !canSandbox() || findPython() == "" {
+		t.Skip("runs Python in the sandbox")
+	}
+	b := newDeskBench(t)
+	b.a.tools.scan()
+	const folder = "Documents/Chimera/My chat/"
+	run := func(code string) string {
+		t.Helper()
+		res, _, bad, _ := b.call("run_script", `{"code": `+mustJSON(code)+`}`)
+		if bad {
+			t.Fatalf("%s\n%s", code, res)
+		}
+		return res
+	}
+	first := run("import os\nos.makedirs('runs/crops', exist_ok=True)\nopen('runs/crops/a.txt', 'w').write('one')\nopen('sums.csv', 'w').write('1')\nopen('notes.md', 'a').write('more')")
+	if !strings.Contains(first, "in runs/1/") || !strings.Contains(first, "The next script finds them there, and also where this one put them.") {
+		t.Fatalf("the first: %s", first)
+	}
+	second := run("print(open('runs/1/runs/crops/a.txt').read(), open('runs/crops/a.txt').read(), 'more' in open('notes.md').read())\nopen('runs/crops/b.txt', 'w').write('two')\nopen('sums.csv', 'w').write('22')")
+	if !strings.Contains(second, "one one False") { // a file of the folder's own is the folder's
+		t.Errorf("the second doesn't find them: %s", second)
+	}
+	if !strings.Contains(second, "made or changed 2 files") || strings.Contains(second, "The next script finds") {
+		t.Errorf("what the first made is said to be the second's, or it's told how that is again: %s", second)
+	}
+	if res := run("import os\nprint(open('sums.csv').read(), sorted(os.listdir('runs/crops')))"); !strings.Contains(res, "22 ['a.txt', 'b.txt']") {
+		t.Errorf("the newest of them, and all of them: %s", res)
+	}
+
+	// A tool that reads finds it there too, and says where it is.
+	if res, _, bad, _ := b.call("read_file", `{"path": "sums.csv"}`); bad || !strings.Contains(res, "runs/2/sums.csv") || !strings.Contains(res, "22") {
+		t.Errorf("read_file: %s", res)
+	}
+	if res, _, bad, _ := b.call("list_files", `{"path": "runs/crops"}`); bad || !strings.Contains(res, "b.txt") {
+		t.Errorf("list_files: %s", res)
+	}
+	if full, rel, err := b.ts.where("runs/crops/a.txt"); err != nil || rel != "runs/1/runs/crops/a.txt" || !isFileAt(full) {
+		t.Errorf("a page or a script it made: %q %v", rel, err)
+	}
+	if res, _, bad, _ := b.call("read_file", `{"path": "runs/crops/c.txt"}`); !bad {
+		t.Errorf("one that nothing made: %s", res)
+	}
+	b.put(folder+"sums.csv", "the folder's")
+	if res, _, _, _ := b.call("read_file", `{"path": "sums.csv"}`); !strings.Contains(res, "the folder's") {
+		t.Errorf("read_file, once the folder has one: %s", res)
+	}
+	if res := run("print(open('sums.csv').read())"); !strings.Contains(res, "the folder's") {
+		t.Errorf("a script, once the folder has one: %s", res)
+	}
+
+	// The chat's next reply knows them; another chat that has the same folder finds them only in runs/.
+	reply := SessionMessage{Role: "assistant", Rounds: []ToolRound{{Calls: []ToolCall{{Name: "run_script", Result: first}, {Name: "read_file", Result: strings.ReplaceAll(first, "runs/1/", "runs/7/")}}},
+		{Calls: []ToolCall{{Name: "run_script", Result: "It didn't write any files."}, {Name: "run_script", Result: second}}}}}
+	if got := runsOf([]SessionMessage{{Role: "user"}, reply}); len(got) != 2 || !got[1] || !got[2] {
+		t.Errorf("the runs of the chat: %v", got)
+	}
+	b.ts.runs = nil
+	if res, _, bad, _ := b.call("run_script", `{"code": "print(open('runs/2/sums.csv').read())\nopen('runs/crops/a.txt')"}`); !bad || !strings.Contains(res, "22") || !strings.Contains(res, "No such file") {
+		t.Errorf("in another chat: %s", res)
+	}
+	if res, _, bad, _ := b.call("read_file", `{"path": "runs/crops/a.txt"}`); !bad {
+		t.Errorf("read_file in another chat: %s", res)
+	}
+}
+
+// What of earlier runs a script's copy gets: the newest first, up to a limit, no hidden file, and nothing in the place
+// of the folder's own.
+func TestWhatAScriptsCopyHasOfEarlierRuns(t *testing.T) {
+	folder := t.TempDir()
+	put := func(rel, words string) {
+		t.Helper()
+		p := filepath.Join(folder, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, words := range map[string]string{
+		"s.py": "print(1)", "own.txt": "own", "runs/script-1.py": "1",
+		"runs/2/a.txt": "2", "runs/2/own.txt": "2", "runs/2/deep/b.txt": "2", "runs/2/deep.txt/c.txt": "2", "runs/2/.hidden": "2", "runs/2/__pycache__/m.pyc": "2", "runs/2/secret/k.txt": "2",
+		"runs/10/a.txt": "10", "runs/10/deep.txt": "10", "runs/10/.hidden": "10", "runs/9/a.txt": "9", "runs/9/d.txt": "9", "runs/mine/e.txt": "e",
+	} {
+		put(p, words)
+	}
+	outside := filepath.Join(t.TempDir(), "x.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(folder, "away.txt")); err != nil {
+		t.Skip(err)
+	}
+	put("runs/2/away.txt", "2")
+	get := func(mine map[int]bool) (map[string]runStamp, string, runLeft) {
+		t.Helper()
+		work := t.TempDir()
+		stamps, left, err := copyForRun(folder, work, "s.py", mine, func(p string) bool { return filepath.Base(p) == "secret" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made := runOutputs(work, stamps); len(made) > 0 {
+			t.Errorf("as if the run had made them: %v", made)
+		}
+		return stamps, work, left
+	}
+	read := func(work, rel string) string {
+		d, _ := os.ReadFile(filepath.Join(work, filepath.FromSlash(rel)))
+		return string(d)
+	}
+	stamps, work, _ := get(map[int]bool{2: true, 10: true})
+	for rel, want := range map[string]string{"a.txt": "10", "own.txt": "own", "deep/b.txt": "2", "deep.txt": "10", "runs/2/a.txt": "2", "runs/2/deep.txt/c.txt": "2", "runs/9/a.txt": "9", "d.txt": "",
+		"runs/script-1.py": "1", "script-1.py": "", "away.txt": "", "runs/2/away.txt": "2", "runs/mine/e.txt": "e", "e.txt": "", ".hidden": "", "runs/2/.hidden": "", "secret/k.txt": "", "runs/2/secret/k.txt": ""} {
+		if got := read(work, rel); got != want {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
+	}
+	if _, there := stamps["runs/2/__pycache__/m.pyc"]; there {
+		t.Error("what Python keeps for itself came along")
+	}
+
+	defer func(f int, b int64) { runBeforeFilesMax, runBeforeBytesMax = f, b }(runBeforeFilesMax, runBeforeBytesMax)
+	runBeforeFilesMax = 3
+	stamps, _, left := get(nil)
+	var got []string
+	for rel := range stamps {
+		if strings.HasPrefix(rel, "runs/") {
+			got = append(got, rel)
+		}
+	}
+	if slices.Sort(got); fmt.Sprint(got) != "[runs/10/a.txt runs/10/deep.txt runs/9/a.txt]" || left.files != 0 {
+		t.Errorf("three at most: %v, left out %v", got, left)
+	}
+	runBeforeFilesMax, runBeforeBytesMax = 1000, 5
+	stamps, _, _ = get(nil)
+	if _, there := stamps["runs/9/a.txt"]; !there || len(stamps) != 2+3 { // 10's two take four bytes, one of 9's the fifth
+		t.Errorf("five bytes at most: %v", stamps)
+	}
+}
+
+// The next message of a chat goes on from there, with an engine and with a model in Ollama.
+func TestTheNextMessageFindsWhatAChatsScriptsMade(t *testing.T) {
+	if !canSandbox() || findPython() == "" {
+		t.Skip("runs Python in the sandbox")
+	}
+	files := map[string]string{"make.py": "open('made.txt', 'w').write('forty-two')\n"}
+	last := func(s *Session) ToolCall {
+		t.Helper()
+		r := s.Messages[len(s.Messages)-1].Rounds
+		if len(r) == 0 || len(r[0].Calls) != 1 {
+			t.Fatalf("its rounds: %s", mustJSON(r))
+		}
+		return r[0].Calls[0]
+	}
+
+	a, _ := engineApp(t, nil)
+	a.tools.scan()
+	req := chatReq{Message: "use run_script make.py", Model: "engine:fake", Thinking: "off", Folder: chatFolderWith(t, files)}
+	for i, want := range []string{"in runs/1/", "forty-two"} {
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		if c := last(s); c.Error || !strings.Contains(c.Result, want) {
+			t.Fatalf("an engine's message %d: %s", i+1, c.Result)
+		}
+		req = chatReq{SessionID: s.ID, Message: "use read_file made.txt", Model: "engine:fake", Thinking: "off"}
+	}
+
+	o := newToolsOllama(t)
+	b, send := toolsApp(t, o)
+	b.tools.scan()
+	o.next(callsTool("run_script", `{"path":"make.py"}`), toolsSay("Made."))
+	s, _ := send(chatReq{Message: "Make it", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, files), ToolsOn: true})
+	if c := last(s); c.Error || !strings.Contains(c.Result, "in runs/1/") {
+		t.Fatalf("a model in Ollama: %s", c.Result)
+	}
+	o.next(callsTool("read_file", `{"path":"made.txt"}`), toolsSay("Forty-two."))
+	s, _ = send(chatReq{SessionID: s.ID, Message: "What's in it?", Model: "tiny:4b", Here: true})
+	if c := last(s); c.Error || !strings.Contains(c.Result, "forty-two") {
+		t.Errorf("its next message: %s", c.Result)
+	}
+}

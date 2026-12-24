@@ -164,7 +164,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was run: Chimera couldn't make a folder to run it in (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
 	ts.say("Copying the chat's folder to run " + rel + " in…")
-	stamps, left, err := copyForRun(ts.folder, work, rel, func(p string) bool { return ts.keepOut(p, false) })
+	stamps, left, err := copyForRun(ts.folder, work, rel, ts.runs, func(p string) bool { return ts.keepOut(p, false) })
 	if err != nil {
 		return "Nothing was run: the chat's folder couldn't be copied for it (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
@@ -429,10 +429,10 @@ type runLeft struct {
 }
 
 // copyForRun copies the chat's folder into dst for a run: its files as regular files
-// (a link only if it stays inside the folder), hidden ones and runs/ (earlier runs'
-// outputs) left out, up to the limits; the script itself always. It gives each
-// copy's size and time, to tell what the run changed.
-func copyForRun(folder, dst, script string, not func(dir string) bool) (map[string]runStamp, runLeft, error) {
+// (a link only if it stays inside the folder), hidden ones left out, up to the limits;
+// the script itself always; then what earlier runs made (earlierRuns; mine: this chat's
+// own). It gives each copy's size and time, to tell what the run changed.
+func copyForRun(folder, dst, script string, mine map[int]bool, not func(dir string) bool) (map[string]runStamp, runLeft, error) {
 	stamps := map[string]runStamp{}
 	var left runLeft
 	root, err := filepath.EvalSymlinks(folder)
@@ -445,7 +445,7 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 		left.files++
 		reasons[why] = true
 	}
-	copyOne := func(rel string) error {
+	copyAs := func(rel, as string) error {
 		src, err := insideFolder(folder, rel) // a link that leaves the folder isn't copied
 		if err != nil {
 			return nil
@@ -467,7 +467,7 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 				return nil
 			}
 		}
-		to := filepath.Join(dst, filepath.FromSlash(rel))
+		to := filepath.Join(dst, filepath.FromSlash(as))
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
@@ -488,7 +488,7 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 			return err
 		}
 		if cst, err := os.Stat(to); err == nil {
-			stamps[rel] = runStamp{size: cst.Size(), mod: cst.ModTime()}
+			stamps[as] = runStamp{size: cst.Size(), mod: cst.ModTime()}
 		}
 		total += st.Size()
 		return nil
@@ -514,12 +514,12 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 		if r == script {
 			return nil // copied first, below
 		}
-		return copyOne(r)
+		return copyAs(r, r)
 	})
 	if err != nil {
 		return nil, left, err
 	}
-	if err := copyOne(script); err != nil {
+	if err := copyAs(script, script); err != nil {
 		return nil, left, err
 	}
 	if _, ok := stamps[script]; !ok {
@@ -530,8 +530,18 @@ func copyForRun(folder, dst, script string, not func(dir string) bool) (map[stri
 		why = append(why, r)
 	}
 	sort.Strings(why)
-	left.why = strings.Join(why, "; ")
-	return stamps, left, nil
+	told := runLeft{files: left.files, why: strings.Join(why, "; ")} // an old run's file that finds no room is no news
+	files, bytes := 0, int64(0)
+	earlierRuns(root, mine, not, func(rel, as string, size int64) {
+		if _, there := stamps[as]; there || files >= runBeforeFilesMax || bytes+size > runBeforeBytesMax || as != rel && fileOrDir(filepath.Join(root, filepath.FromSlash(as))) {
+			return
+		}
+		if copyAs(rel, as) == nil { // else a folder is in its place, from a newer run
+			files++
+			bytes += size
+		}
+	})
+	return stamps, told, nil
 }
 
 // scriptMade is a file a run made or changed.
@@ -666,7 +676,8 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		default:
 			hint = " (look_at can look at its pictures)"
 		}
-		fmt.Fprintf(&b, " Copied into this chat's folder, in %s/%s: %s.", dir, hint, strings.Join(copied, ", "))
+		fmt.Fprintf(&b, " "+backInFolder+"%s/%s: %s.", dir, hint, strings.Join(copied, ", "))
+		b.WriteString(ts.keepRun(n))
 	}
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, " Not copied: %s.", strings.Join(skipped, ", "))

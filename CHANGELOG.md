@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, and small repairs |
+| **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, models look closer at pictures and work in steps, and small repairs |
 | **1.3.1** | not yet | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
 | **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
 | **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
@@ -21,10 +21,12 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### 1.3.2: long tasks about your own text, and small repairs (not released yet)
+### 1.3.2: long tasks about your own text, a closer look at pictures, and repairs (not released yet)
 
 - **A long task about something you give it works now.** You could send a contract, a ledger or a pile of mails with a long task, but the computers that did its steps never got to see them: they had only the plan, and asked where the mails were. Now each of them gets your text with its step, and thinks it over a little. A step that comes back empty is asked for once more, and no longer counts as done.
-- **The computer you ask on does its share of a long task.** Its best model is often too big to lend. So the network didn't know of it, and the strongest computer could sit idle while the others worked on its task. While it's connected and you aren't using it, that model takes steps too now, one at a time, and it fetches back the ones that still wait for a computer. It puts the result together when nobody has a bigger model.
+- **The computer you ask on does its share of a long task.** Its best model is often too big to lend. So the network didn't know of it, and the strongest computer could sit idle while the others worked on its task. While it's connected and you aren't using it, that model takes steps too now, one at a time, and it fetches back the ones that still wait for a computer. It puts the result together when nobody has a bigger model, and that last step has room for all of it now, however long it gets.
+- **Models can look closer.** A model got a picture, or a page of a PDF, only as a whole and at most 1,024 pixels across, so small print, a meter or the number painted on a truck was hard to read. One spent half of a long reply writing scripts that enlarged four photos. Now it asks for the part it needs, and sees that part as large as the whole picture before. New chats have it, with engines and with models in Ollama; **Update this chat** brings it to an older one.
+- **A script finds what the ones before it made.** Models work through a picture, a table or a chart in steps, with a small script for each. What a script made came back into the chat's folder, but the next one couldn't open it there, so the model wrote all of it again: in one night's tests that ended a quarter of its scripts. Now a script finds everything the earlier ones made, and so do the tools that read files.
 - **Models are judged fairly at finding things in a long text.** An engine that hands out jobs is told what each model on your computers can do. 1.3.1 could tell it that a model can't find things in a long text when that model had found them and only written them another way, so it was passed over for such work. Now a model gets a second go, with an example of how to write it, and an answer that was cut short isn't judged. The models 1.3.1 said this of are tried again by themselves, once.
 - **Your chat is there again** after an update, or after you stopped a page that hung, also when the computer was too busy to answer at once. The page could stay on **Start a chat** until you clicked your chat.
 - **A skill of your own doesn't fail its test because the computer is busy.** The test sees every picture the page draws now, and counts only the time the page really had. A skill that fails isn't offered to models.

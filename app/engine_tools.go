@@ -454,6 +454,9 @@ type toolSet struct {
 	// this chat (from engineRun.Wrote) and this reply: lower-cased path to the SHA-256
 	// of the file as it left it.
 	wrote map[string]string
+	// runs are the runs this chat's scripts left in its folder's runs/ (engine_tools_run_before.go).
+	runs     map[int]bool
+	toldRuns bool // the model has been told so (keepRun)
 	// The file the call just run wrote or changed, and its sum: RunWith keeps them on
 	// the call (ToolCall.File and Sum).
 	lastFile, lastSum string
@@ -1018,7 +1021,11 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	}
 	full, err = insideFolder(ts.folder, rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		if r, ok := ts.sameInside(rel); ok { // there under a name written another way (engine_tools_desk_names.go)
+		r, ok := ts.sameInside(rel) // there under a name written another way (engine_tools_desk_names.go)
+		if !ok {
+			r, ok = ts.madeBefore(rel) // where a script left it
+		}
+		if ok {
 			rel = r
 			full, err = insideFolder(ts.folder, rel)
 		}

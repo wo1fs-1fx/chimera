@@ -649,7 +649,11 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 	}
 	full, err := insideFolder(ts.folder, rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		if r, ok := ts.sameInside(rel); ok {
+		r, ok := ts.sameInside(rel)
+		if !ok {
+			r, ok = ts.madeBefore(rel)
+		}
+		if ok {
 			rel = r
 			full, err = insideFolder(ts.folder, rel)
 		}

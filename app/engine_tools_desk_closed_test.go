@@ -386,7 +386,7 @@ func TestAChatInTheHomeFolderLeavesPrivatePlacesAlone(t *testing.T) {
 	}
 	work := t.TempDir()
 	b.put("s.py", "print(1)\n")
-	stamps, _, err := copyForRun(b.home, work, "s.py", func(p string) bool { return b.ts.keepOut(p, false) })
+	stamps, _, err := copyForRun(b.home, work, "s.py", nil, func(p string) bool { return b.ts.keepOut(p, false) })
 	if _, mail := stamps[place+"/m.txt"]; err != nil || mail || stamps["Documents/a.txt"].size == 0 {
 		t.Errorf("a script's copy: %v %v", err, stamps)
 	}
