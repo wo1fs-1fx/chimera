@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -330,6 +331,16 @@ func socketFolder(t *testing.T, profile string) string {
 	return ""
 }
 
+// usbOpenedBy counts the USB devices a program has open on this Mac.
+func usbOpenedBy(t *testing.T, pid int) int {
+	t.Helper()
+	out, err := exec.Command("ioreg", "-r", "-l", "-w0", "-c", "AppleUSBHostDeviceUserClient").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(out), fmt.Sprintf(`"IOUserClientCreator" = "pid %d, `, pid))
+}
+
 // A hidden Chrome leaves nothing in the temporary folder: not its profile, nor the folder of its socket, which Chrome
 // itself never removes.
 func TestAHiddenChromeLeavesNothingBehind(t *testing.T) {
@@ -344,10 +355,26 @@ func TestAHiddenChromeLeavesNothingBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.stop()
-	if !slices.ContainsFunc(h.cmd.Args, func(a string) bool {
-		return strings.HasPrefix(a, "--disable-features=") && strings.HasSuffix(a, ",MacAppCodeSignClone")
-	}) {
-		t.Error("on a Mac it copies its whole app at each start")
+	off := ""
+	for _, a := range h.cmd.Args { // Chrome goes by the last such switch alone
+		if s, ok := strings.CutPrefix(a, "--disable-features="); ok {
+			off = s
+		}
+	}
+	for name, does := range map[string]string{
+		"MacAppCodeSignClone":   "it copies its whole app at each start",
+		"WebUsbDeviceDetection": "it opens every USB device at each start, and macOS never closes them again",
+	} {
+		if !slices.Contains(strings.Split(off, ","), name) {
+			t.Errorf("on a Mac %s: %q is off", does, off)
+		}
+	}
+	if runtime.GOOS == "darwin" { // and it looks for them only once it has been up for a second or two
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
+			if n := usbOpenedBy(t, h.cmd.Process.Pid); n > 0 {
+				t.Fatalf("it has opened %d USB devices", n)
+			}
+		}
 	}
 	beside := socketFolder(t, h.profile)
 	h.stop()

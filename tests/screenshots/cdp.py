@@ -72,7 +72,7 @@ class Chrome:
                                       "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
                                       "--use-mock-keychain", "--password-store=basic",  # no keychain question on the person's screen
                                       "--disable-background-networking", "--disable-component-update",  # it fetches nothing for itself
-                                      "--disable-features=Translate,MacAppCodeSignClone", "about:blank"],
+                                      "--disable-features=Translate,MacAppCodeSignClone,WebUsbDeviceDetection", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         url = None
         for _ in range(60):

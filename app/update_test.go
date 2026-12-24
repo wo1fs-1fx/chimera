@@ -253,7 +253,7 @@ func TestOnlyANewerBuildTakesThisOnesPlace(t *testing.T) {
 		{Version, stampA, ""},
 		{Version, stampB, "already"},
 		{Version, stampC, "older"},
-		{"1.3.0", stampC, "older"}, // a version more, but built before
+		{"1.3.0", stampC, "older"},  // a version more, but built before
 		{"99.0.0", stampA, "older"}, // built after, but a version less
 		{"1.3.0", "", "doesn't say when it was built"},
 		{"1.3.0", "yesterday", "doesn't say when it was built"},

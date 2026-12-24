@@ -343,9 +343,11 @@ func tryHeadless(ctx context.Context, chrome string, width, height int, extra ..
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
 		"--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
 		"--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
-		// The last keeps Chrome on a Mac from copying its whole app (1,945 files) to a folder macOS hides at each start,
-		// where the copy stays until the Mac is started again. Without it Chrome is there in half the time.
-		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,MacAppCodeSignClone",
+		// The last two are for Macs. Chrome copies its whole app (1,945 files) to a folder macOS hides at each start, where
+		// the copy stays until the Mac is started again; without that it's there in half the time. And it opens every USB
+		// device, to say when a page could use one, and macOS keeps half of those connections after Chrome has ended, also
+		// until then: 213,000 of them after a day of tests on a Mac with 20 devices.
+		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,MacAppCodeSignClone,WebUsbDeviceDetection",
 		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height)}
 	args = append(append(args, extra...), "about:blank")
 	cmd := chromeCommand(chrome, profile, args)

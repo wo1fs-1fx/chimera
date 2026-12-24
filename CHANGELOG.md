@@ -27,6 +27,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Your chat is there again** after an update, or after you stopped a page that hung, also when the computer was too busy to answer at once. The page could stay on **Start a chat** until you clicked your chat.
 - **A skill of your own doesn't fail its test because the computer is busy.** The test sees every picture the page draws now, and counts only the time the page really had. A skill that fails isn't offered to models.
 - When an install on the **Models** page ended, its row could say **Ready** and still show **Update** for a moment.
+- **The hidden Chrome that tries pages out leaves your USB devices alone.** On a Mac, Chrome opens every one of them each time it starts, and macOS kept half of those connections until the Mac was started again.
 
 ### 1.3.1: every model timed where it runs (not released yet)
 
