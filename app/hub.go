@@ -224,15 +224,16 @@ type hubStep struct {
 	Files          []StepFile      // run_plugin: what it made
 	StatusMsg      string          // run_plugin: what it's doing now
 	Fraction       float64
-	Note           string // the worker's line for the asker (a Head's options it read; a Thinking choice it can't pass on)
-	optionsLeft    bool   // run_plugin: the input has no options, for the worker to read (0.6.1 and newer)
-	Think          string // a chat's Thinking choice (submitReq.Think)
-	NoShift        bool   // a chat stops when its window is full (submitReq.NoShift)
-	Purpose        string // shown to the worker
-	Internal       bool   // made by the hub itself (library jobs); free
-	HostOnly       bool   // only the hosting computer may run it (library review)
-	TaskWork       bool   // part of a Hydra long task (for owner auto-help)
-	TaskID         string // which long task, to spread its steps
+	Note           string  // the worker's line for the asker (a Head's options it read; a Thinking choice it can't pass on)
+	optionsLeft    bool    // run_plugin: the input has no options, for the worker to read (0.6.1 and newer)
+	Think          string  // a chat's Thinking choice (submitReq.Think)
+	NoShift        bool    // a chat stops when its window is full (submitReq.NoShift)
+	Purpose        string  // shown to the worker
+	Internal       bool    // made by the hub itself (library jobs); free
+	HostOnly       bool    // only the hosting computer may run it (library review)
+	TaskWork       bool    // part of a Hydra long task (for owner auto-help)
+	TaskID         string  // which long task, to spread its steps
+	likely         float64 // how many tokens a step takes, as far as the hub knew when it was first weighed (stepTokensLocked)
 	onDone         func(h *Hub, st *hubStep)
 
 	Status       string // queued, assigned, running, done, failed, cancelled
@@ -2166,8 +2167,8 @@ func (h *Hub) finishLocked(st *hubStep, worker *hubDevice, status, errMsg string
 	if worker != nil && st.Kind == "run_plugin" {
 		worker.lastHead = st.Finished
 	}
-	if worker != nil && status == "done" {
-		h.noteWorkerStepLocked(st, worker)
+	if worker != nil && (status == "done" || status == "cancelled") {
+		h.noteWorkerStepLocked(st, worker, status)
 	}
 	if worker != nil && !st.Internal && (status == "done" || status == "cancelled") {
 		st.Credits, st.Free = h.chargeLocked(st, worker)

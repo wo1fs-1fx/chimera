@@ -89,7 +89,7 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 		case "fastest":
 			s = m.Speed()
 		case "worker":
-			s = -workerGuess(m)
+			s = -workerGuess(m, workerStepTokens)
 		}
 		if s > bestScore {
 			best, bestScore = m, s

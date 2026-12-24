@@ -158,6 +158,11 @@ func TestLeftoverAndTinyModelsArentPicked(t *testing.T) {
 	if m, _, _ := h.fits(h.st.Devices["x"], step); m != "qwen3:14b" {
 		t.Fatalf("timed and tiny against untimed and proper: %s", m)
 	}
+	// Or to one that's really slow.
+	h.st.WorkerSecs[workerKey("x", "qwen3:14b")] = 1500
+	if m, _, _ := h.fits(h.st.Devices["x"], step); m != "qwen3:14b" {
+		t.Fatalf("timed and tiny against slow and proper: %s", m)
+	}
 	// But a computer with only a tiny model still counts, so a step can run.
 	only := lender("x", "Small", "Bob", qwen352M)
 	if m, _, ok := h.fits(only, step); !ok || m != qwen352M.Name {
@@ -220,6 +225,78 @@ func TestTheHubLearnsWhatAStepTakes(t *testing.T) {
 	var back hubState
 	if err := json.Unmarshal(b, &back); err != nil || back.WorkerSecs[key] != before {
 		t.Fatalf("%v %v", err, back.WorkerSecs)
+	}
+}
+
+// A model that never did a step is weighed by how long steps really are here, not by a short one: the one that has
+// shown what it can do on a computer keeps getting them there, until another promises to be quicker.
+func TestAnUntriedModelIsWeighedByRealSteps(t *testing.T) {
+	qwen := ModelInfo{Name: "qwen4:q4", ParamsB: 35, Fits: "comfortable", TokS: 22, SizeBytes: 22e9, Loaded: true}
+	other := func(name string, speed float64) ModelInfo {
+		return ModelInfo{Name: name, ParamsB: 30, Fits: "comfortable", TokS: speed, SizeBytes: 19e9, Loaded: true} // timed by itself (timing.go)
+	}
+	for _, c := range []struct {
+		what   string
+		speed  float64
+		proven map[string]float64
+		want   string
+	}{
+		{"as quick a writer, never tried", 20, map[string]float64{"imac|qwen4:q4": 186, "fx4|bonsai-2:27b": 115}, "qwen4:q4"},
+		{"one that writes much quicker, never tried", 60, map[string]float64{"imac|qwen4:q4": 186, "fx4|bonsai-2:27b": 115}, "nemotron:30b"},
+		{"both tried", 60, map[string]float64{"imac|qwen4:q4": 186, "imac|nemotron:30b": 700}, "qwen4:q4"},
+		{"nobody has done any yet: the quicker writer", 25, nil, "nemotron:30b"},
+	} {
+		h := helperTestHub(t)
+		h.st.Devices["imac"] = lender("imac", "iMac", "Sam", other("nemotron:30b", c.speed), qwen)
+		h.st.Devices["fx4"] = lender("fx4", "FX4", "Sam", other("bonsai-2:27b", 33))
+		h.st.WorkerSecs = c.proven
+		if m, _, _ := h.fits(h.st.Devices["imac"], &hubStep{Prefer: "worker", Exclude: map[string]bool{}}); m != c.want {
+			t.Errorf("%s: %s", c.what, m)
+		}
+	}
+	h := helperTestHub(t)
+	h.st.Devices["a"] = lender("a", "A", "Sam", other("x:30b", 10), other("y:30b", 20), other("z:30b", 30), ModelInfo{Name: "v:30b", ParamsB: 30, EstTokS: 99}, ModelInfo{Name: "w:30b", ParamsB: 30, EstTokS: 99})
+	if got := h.stepTokensLocked(); got != workerStepTokens {
+		t.Errorf("before any step: %v tokens", got)
+	}
+	h.st.WorkerSecs = map[string]float64{"a|x:30b": 400, "a|y:30b": 450, "a|z:30b": 100, "a|v:30b": 1e6, "a|w:30b": 1e6, "gone|x:30b": 1e6}
+	if got := h.stepTokensLocked(); got != 4000 {
+		t.Errorf("after some: %v tokens, not the middle one's 4000", got)
+	}
+	h.st.WorkerSecs = map[string]float64{"a|x:30b": 20}
+	if got := h.stepTokensLocked(); got != workerStepTokens {
+		t.Errorf("after a short one: %v tokens", got)
+	}
+}
+
+// A step that's called off tells how long it takes when it had been at it for longer than that: a model that never
+// comes to an end would be given the next one otherwise. One that's called off early tells nothing.
+func TestAStepCalledOffLateTellsHowLongItTakes(t *testing.T) {
+	key := workerKey("imac", "nemotron:30b")
+	for _, c := range []struct {
+		what  string
+		known float64 // seconds a step of it takes; 0: none yet
+		after time.Duration
+		want  float64
+	}{
+		{"it never did one, and should have been done long ago", 0, 600 * time.Second, 600},
+		{"it never did one, and may have been about to", 0, 30 * time.Second, 0},
+		{"much later than its last ones", 100, 600 * time.Second, 250},
+		{"sooner than its last ones", 100, 60 * time.Second, 100},
+	} {
+		h := helperTestHub(t)
+		d := lender("imac", "iMac", "Sam", ModelInfo{Name: "nemotron:30b", ParamsB: 30, Fits: "comfortable", TokS: 20, SizeBytes: 19e9, Loaded: true})
+		h.st.Devices["imac"] = d
+		if c.known > 0 {
+			h.st.WorkerSecs = map[string]float64{key: c.known}
+		}
+		st := &hubStep{Prefer: "worker", RunModel: "nemotron:30b", AssignedAt: time.Now().Add(-c.after), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.mu.Lock()
+		h.finishLocked(st, d, "cancelled", "")
+		h.mu.Unlock()
+		if got := h.st.WorkerSecs[key]; got < c.want-1 || got > c.want+1 {
+			t.Errorf("%s: %v, not %v", c.what, got, c.want)
+		}
 	}
 }
 

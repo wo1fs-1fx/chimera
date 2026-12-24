@@ -13,16 +13,18 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	// A step's usual length, for a model nobody has timed yet.
+	// A step's usual length, for a model that hasn't done one yet, as long as nothing better is known (stepTokensLocked).
 	workerStepTokens = 1500
-	// Below this size a model is a last resort, behind even one nobody has timed.
+	// Below this size a model is a last resort, behind even one nobody has timed
+	// and one that takes a quarter of an hour over a step.
 	workerMinParams = 8.0
-	workerSmallCost = 1000.0
+	workerSmallCost = 10000.0
 	// How much a model nobody has timed counts against it: enough that a
 	// proven one wins, so leftover test models don't get real work on paper speed.
 	workerUnproven  = 600.0
@@ -38,14 +40,14 @@ const (
 	workerLearnRate = 0.3
 )
 
-// workerGuess is the seconds a worker step should take with a model that hasn't
-// been timed, with what counts against it.
-func workerGuess(m ModelInfo) float64 {
+// workerGuess is the seconds a worker step of that many tokens should take with
+// a model that hasn't done one, with what counts against it.
+func workerGuess(m ModelInfo, tokens float64) float64 {
 	speed := m.Speed()
 	if speed <= 0 {
 		speed = 15
 	}
-	secs := workerStepTokens / speed
+	secs := tokens / speed
 	if m.TokS <= 0 {
 		secs += workerUnproven
 	}
@@ -69,19 +71,45 @@ func workerKey(deviceID, model string) string {
 	return fmt.Sprintf("%s|%s", deviceID, normModel(model))
 }
 
-// workerCostLocked is the seconds a worker step would take with m on d, spread
-// aside: the time it has really been taking there, else a guess.
-func (h *Hub) workerCostLocked(d *hubDevice, m ModelInfo) float64 {
+// workerCostLocked is the seconds st would take with m on d, spread aside: the
+// time a worker step has really been taking there, else a guess.
+func (h *Hub) workerCostLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 {
 	if secs, ok := h.st.WorkerSecs[workerKey(d.ID, m.Name)]; ok {
 		return secs + workerLoad(m) + workerExtras(m)
 	}
-	return workerGuess(m)
+	if st.likely == 0 {
+		st.likely = h.stepTokensLocked()
+	}
+	return workerGuess(m, st.likely)
+}
+
+// stepTokensLocked is how many tokens' time a worker step has been taking, with
+// what it reads and thinks: of the models that have done some, the middle one's.
+// Beside those, a model that never did one looked quick when its step was taken
+// for a short one. Since every model is timed by itself (timing.go) that held for
+// all of them, and each task was handed to yet another untried one: on Dec 24
+// 2026 one of those thought for half an hour about a piece that the computer's
+// proven model does in three minutes.
+func (h *Hub) stepTokensLocked() float64 {
+	var took []float64
+	for _, d := range h.st.Devices {
+		for _, m := range d.models {
+			if secs, ok := h.st.WorkerSecs[workerKey(d.ID, m.Name)]; ok && m.TokS > 0 {
+				took = append(took, secs*m.TokS)
+			}
+		}
+	}
+	if len(took) == 0 {
+		return workerStepTokens
+	}
+	slices.Sort(took)
+	return max(took[len(took)/2], workerStepTokens)
 }
 
 // taskStepsOnLocked is how many of st's task's worker steps went to device id.
 // workerScoreLocked is what fits ranks a worker step by: higher is better.
 func (h *Hub) workerScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 {
-	return -slowedBy(h.workerCostLocked(d, m), h.elsewhereLocked(d)) - workerSpreadCost*float64(min(h.taskStepsOnLocked(st, d.ID), workerSpreadMax))
+	return -slowedBy(h.workerCostLocked(st, d, m), h.elsewhereLocked(d)) - workerSpreadCost*float64(min(h.taskStepsOnLocked(st, d.ID), workerSpreadMax))
 }
 
 // workerAboutToAskLocked says whether a computer that's free but not asking for
@@ -125,13 +153,21 @@ func (h *Hub) taskStepsOnLocked(st *hubStep, id string) int {
 // noteWorkerStepLocked learns from a finished worker step how long that model
 // takes on that computer, loading and thinking included, which is what counts.
 // A model that ran out of room or said nothing did it quickly, which mustn't
-// read as being quick.
-func (h *Hub) noteWorkerStepLocked(st *hubStep, worker *hubDevice) {
+// read as being quick. A step that was called off says something only when it had
+// been going for longer than was to be expected: it takes at least that long.
+func (h *Hub) noteWorkerStepLocked(st *hubStep, worker *hubDevice, status string) {
 	if st.Prefer != "worker" || st.AssignedAt.IsZero() || st.RunModel == "" {
 		return
 	}
 	secs := st.Finished.Sub(st.AssignedAt).Seconds()
-	if st.Stats.DoneReason == "length" || strings.TrimSpace(st.Text.String()) == "" {
+	switch {
+	case status == "cancelled":
+		for _, m := range worker.models {
+			if normModel(m.Name) == normModel(st.RunModel) && secs <= h.workerCostLocked(st, worker, m) {
+				return
+			}
+		}
+	case st.Stats.DoneReason == "length" || strings.TrimSpace(st.Text.String()) == "":
 		secs += workerWasted
 	}
 	if h.st.WorkerSecs == nil {
