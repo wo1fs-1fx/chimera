@@ -20,7 +20,7 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### 1.3.1 (the next update)
+### 1.3.1: every model timed where it runs (not released yet)
 
 - **Chimera knows how fast each model is on each computer.** Once a computer lends, Chimera times each model it shares, by itself, once: the same page to read, a few lines to find in it and some words to write. It waits until the computer has nothing to do (never on a laptop's battery) and stops at once when anything comes. Work then goes where it will be done soonest, long texts included, and an engine that hands out jobs is told what each model writes and reads in a second, how long it takes to start and whether it can find things in a long text. Until now it had a guess from the memory's speed, and for some graphics cards not even that. A big model that runs from your SSD is timed too, once you switch **Shared** on for it.
 - **PCs share models that are bigger than their graphics card.** Such a model runs partly on the processor, and Chimera called all of them too big to lend. Now it times them first and shares those that write 5 tokens a second or more. On a 2017 iMac Pro with an 8 GB card, models of 19 to 36 GB write 17 to 31.
