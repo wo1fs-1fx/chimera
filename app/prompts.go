@@ -107,7 +107,7 @@ One thing is different for this task: every worker also gets the person's whole 
 // How many tokens a plan has room for, and how many one by another model than Hydra 1.0 may take at most.
 const (
 	planRoom = 2048
-	planMost = 4096
+	planMost = 8192
 )
 
 // A long task's text from taskTextLeast characters on holds what its steps are about: the mails, the ledger, the

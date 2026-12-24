@@ -605,12 +605,13 @@ func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, ro
 		run.mu.Unlock()
 	}
 	planReq := planRequest(req, round, prior, critique, useful)
+	first := planReq
 	if planReq.PreferModel == "" {
-		planReq = planByAnother(planReq, req.Goal)
+		first = planByAnother(planReq, req.Goal)
 	}
-	plan, planEv, ok := t.askPlanner(ctx, run, planReq)
-	if !ok && planEv.Type != "cancelled" && ctx.Err() == nil && planReq.PreferModel != "" && isHelperModel(planEv.Model) {
-		// Second chance: the helper's plan couldn't be read (or its step failed),
+	plan, planEv, ok := t.askPlanner(ctx, run, first)
+	if !ok && ctx.Err() == nil && (planEv.Type == "done" || planEv.Type != "cancelled" && isHelperModel(planEv.Model)) {
+		// Second chance: the plan couldn't be read (or the helper's step failed),
 		// so ask the biggest model once before giving up.
 		log.Printf("hydra: %s didn't return a usable plan; asking the biggest model", planEv.Model)
 		plan, planEv, ok = t.askPlanner(ctx, run, planByAnother(planReq, req.Goal))

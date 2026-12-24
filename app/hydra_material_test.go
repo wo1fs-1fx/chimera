@@ -234,10 +234,10 @@ func TestAnotherModelPlansWithoutCopyingTheText(t *testing.T) {
 	system := func(req map[string]any) string {
 		return req["messages"].([]any)[0].(map[string]any)["content"].(string)
 	}
-	hydra := func(what string, req map[string]any) {
+	trained := func(what string, req map[string]any, model string) {
 		t.Helper()
-		if _, told := req["think"]; req["model"] != "hydra:1.0" || system(req) != hydraPlannerPrompt || told || req["options"].(map[string]any)["num_predict"] != nil {
-			t.Errorf("%s: Hydra was asked in other words than it knows: model %v, think %v, options %v\n%s", what, req["model"], req["think"], req["options"], system(req))
+		if _, told := req["think"]; req["model"] != model || system(req) != hydraPlannerPrompt || told || req["options"].(map[string]any)["num_predict"] != nil {
+			t.Errorf("%s: asked in other words than Hydra knows: model %v, think %v, options %v\n%s", what, req["model"], req["think"], req["options"], system(req))
 		}
 	}
 	another := func(what string, req map[string]any, note string) {
@@ -254,15 +254,17 @@ func TestAnotherModelPlansWithoutCopyingTheText(t *testing.T) {
 		what   string
 		goal   string
 		muddle int
-		note   string // what the model after Hydra is told besides
-		alone  bool   // it's the only one asked
+		note   string // what the model after the first is told besides
+		first  string // the model asked first in Hydra's words ("": none is)
 	}{
-		{"a long text", rules(400), 0, planLongText, true},
-		{"a text Hydra can plan", rules(20), 0, "", false},
-		{"a text whose plan came out muddled", rules(20), 1, planLongText, false},
-		{"a few words whose plan came out muddled", materialGoal, 1, "", false},
+		{"a long text", rules(400), 0, planLongText, ""},
+		{"a long text whose plan came out muddled", rules(400), 1, planLongText, ""},
+		{"a text Hydra can plan", rules(20), 0, "", "hydra:1.0"},
+		{"a text whose plan came out muddled", rules(20), 1, planLongText, "hydra:1.0"},
+		{"a few words whose plan came out muddled", materialGoal, 1, "", "hydra:1.0"},
+		{"a text whose plan came out muddled where there's no Hydra", rules(20), 1, planLongText, "qwen3:14b"},
 	} {
-		o := &materialOllama{helper: true, muddle: c.muddle}
+		o := &materialOllama{helper: c.first != "qwen3:14b", muddle: c.muddle}
 		rec := materialTask(t, o, c.goal)
 		if len(rec.Steps) != 2 {
 			t.Fatalf("%s: %d steps", c.what, len(rec.Steps))
@@ -270,11 +272,12 @@ func TestAnotherModelPlansWithoutCopyingTheText(t *testing.T) {
 		if len(o.plans) != 1+c.muddle {
 			t.Fatalf("%s: a plan was asked for %d times", c.what, len(o.plans))
 		}
-		if !c.alone {
-			hydra(c.what, o.plans[0])
-		}
-		if c.alone || c.muddle > 0 {
-			another(c.what, o.plans[len(o.plans)-1], c.note)
+		for i, req := range o.plans {
+			if i == 0 && c.first != "" {
+				trained(c.what, req, c.first)
+			} else {
+				another(c.what, req, c.note)
+			}
 		}
 	}
 	req := planRequest(taskReq{Goal: rules(20)}, 1, "", "", nil)

@@ -130,7 +130,7 @@ func TestPlanRequestIsWhatOnePassSends(t *testing.T) {
 			t.Fatalf("%s: the stand-in's reply isn't a plan, so the round has to stop: %+v", c.name, ev)
 		}
 		asked := o.requests()
-		if len(asked) != 1 {
+		if len(asked) != 2 { // what isn't a plan is asked for once more, in other words (planByAnother)
 			t.Fatalf("%s: %d requests", c.name, len(asked))
 		}
 		var got promptRequestJSON
