@@ -1686,7 +1686,9 @@ func TestAVMCLockWhoseFolderGoesSaysSo(t *testing.T) {
 	}
 }
 
-// So does a folder made in one that's being taken away.
+// So does a folder made in one that's being taken away. It stops soon after it has seen that: macOS (26.2) never gives
+// back the place such a folder took in its table of files in use, not before the Mac is started again. 20,000 tries left
+// 14,000 of its 263,168 places taken, a day of test rounds all of them, and then no program could open a file.
 func TestAVMCFolderWhoseParentGoesSaysSo(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows words it in its own way")
@@ -1705,7 +1707,7 @@ func TestAVMCFolderWhoseParentGoesSaysSo(t *testing.T) {
 		}
 	}()
 	went := 0
-	for range 20000 {
+	for i := 0; i < 20000 && went < 40; i++ {
 		made, err := vmcMakeFolder(dir)
 		switch {
 		case errors.Is(err, errVMCGone):
