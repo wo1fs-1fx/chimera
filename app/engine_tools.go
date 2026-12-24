@@ -481,6 +481,8 @@ type toolSet struct {
 	// noLook is why a look had no room in this reply ("" while none was refused, or once one
 	// worked): read_file, list_files and run_script then don't send the model back to look_at.
 	noLook string
+	// lookedAt is what look_at was last asked about in this reply, as the model wrote its path.
+	lookedAt string
 	// sees: the chat sees pictures (ChatStart.Sees) and its engine's server takes them now, so
 	// look_at and check_page show it the picture itself, kept with the chat in pictures; blind
 	// is why not, when the chat sees and this reply's server can't (they say so then, with no
@@ -2011,9 +2013,13 @@ func around(l string, at, n int) string {
 const lookAtSystem = "You look at a picture for someone who can't see it, and answer their question about it. Be concrete and plain, say only what you can see, and say so when you can't tell."
 
 func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) {
+	if strings.TrimSpace(a.Path) == "" && (a.Page > 0 || len(a.Part) > 0) { // another page, or a part: of the one before
+		a.Path = ts.lookedAt
+	}
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which picture: look_at needs its path in the chat's folder.", "Asked to look at a picture without saying which", true
 	}
+	ts.lookedAt = a.Path
 	if noPDFHere(a.Path) {
 		return ts.lookPDF(ctx, "", strings.TrimSpace(a.Path), a)
 	}

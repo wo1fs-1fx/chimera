@@ -331,6 +331,23 @@ func TestLookAtAPDFsPage(t *testing.T) {
 	if res, shown, bad := toolCall(t, ts, "look_at", `{"path": "spec.pdf", "page": 9}`); !bad || res != "`spec.pdf` has 2 pages, so there's no page 9." || shown != "Couldn't look at page 9 of `spec.pdf`" {
 		t.Errorf("no such page: %q (%s)", res, shown)
 	}
+	// A page or a part with no path is one of what it looked at before in this reply; a question alone isn't.
+	if res, shown, bad := toolCall(t, ts, "look_at", `{"page": 1}`); bad || !strings.HasPrefix(res, "Page 1 of `spec.pdf` was shown to you") {
+		t.Errorf("a page of the same: %q (%s)", res, shown)
+	}
+	ts.set = toolSetPart
+	if res, shown, bad := toolCall(t, ts, "look_at", `{"part": [0, 0, 1000, 300]}`); bad || !strings.HasPrefix(res, "Above is a part of page 1 of `spec.pdf`") {
+		t.Errorf("a part of the same: %q (%s)", res, shown)
+	}
+	ts.set = toolSetPDF
+	for _, c := range []struct {
+		ts   *toolSet
+		args string
+	}{{ts, `{"question": "What is it?"}`}, {&toolSet{app: a, folder: folder, set: toolSetPDF, sees: true}, `{"page": 2}`}} {
+		if res, _, bad := toolCall(t, c.ts, "look_at", c.args); !bad || !strings.HasPrefix(res, "Say which picture") {
+			t.Errorf("%s: %q", c.args, res)
+		}
+	}
 	if got := toolStatus("look_at", []byte(`{"path": "spec.pdf", "page": 2}`), ""); got != "Looking at page 2 of spec.pdf…" {
 		t.Errorf("its status line: %q", got)
 	}
