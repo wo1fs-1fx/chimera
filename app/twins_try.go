@@ -89,15 +89,20 @@ const twinScriptChecks = `Someone asked for the code below in these words:
 
 You didn't write it: you try it out. Write checks that use it the way it was asked for and look at what comes back. They are run with Python beside the code, once it has run to its end.
 
-Answer with one ` + "```python" + ` block and nothing else, at most 8 checks, each like this:
+Answer with one ` + "```python" + ` block and nothing else, 5 to 10 checks, like these two:
 
-def check_two_days():
-    "2 days is 172800 seconds"
-    got = seconds("2 days")
-    assert got == 172800, f"it gave {got!r}"
+def check_examples():
+    "the examples in the request"
+    for text, want in [("2 days", 172800), ("90 s", 90)]:
+        got = seconds(text)
+        assert got == want, f"{text!r} gave {got!r}, not {want}"
+
+def check_nonsense():
+    "it refuses what isn't a duration"
+    assert raises(ValueError, seconds, "banana")
 
 - The code's own functions and variables are there by their names. raises(ValueError, seconds, "nonsense") checks that a call raises that error, and printed is all that the code printed.
-- One check for each thing that was asked for, every example in the request first of all. Then the cases most likely to go wrong: nothing, one or very many of something, the first and the last, odd input.
+- The examples in the request go first, all of them in one check. Then one check for each other thing that was asked for. Then at least three for what the request doesn't spell out and people will do all the same: the other ways to write the same thing, nothing, one or very many of something, the first and the last, and what has to be refused.
 - Work out what should come back by yourself, from what was asked for, and never from what the code does: it may have it wrong, and that's what the checks are for. A check that's wrong itself sends the writer the wrong way, so leave out what you can't be sure of.`
 
 var (

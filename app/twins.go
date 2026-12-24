@@ -33,7 +33,8 @@ import (
 
 const (
 	twinReads  = 2       // times Remus reads a reply's work
-	twinMends  = 6       // times Romulus goes back to it, what Chimera's own run found included
+	twinMends  = 6       // times Romulus goes back to it, what Chimera's own run found included,
+	twinGoes   = 12      // and when each time it breaks somewhere new: a run shows only the first thing that fails
 	twinFinds  = 8       // finds he gets at a time
 	twinWords  = 900     // characters: an answer in words alone that's shorter has nobody read it through
 	twinCode   = 15      // lines: nor has less code than that
@@ -400,6 +401,7 @@ type twins struct {
 	turn  time.Time // when this turn began
 	reads int
 	mends int
+	past  int        // of those, the ones that got it past what broke before
 	given []twinFind // what Remus gave before
 
 	checks string          // what he wrote to try it out with (twins_try.go),
@@ -769,6 +771,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 	// The version that did best: it ran, and the fewest of Remus's checks came out wrong on it.
 	good, goodPlay, fewest := "", (*PageCheck)(nil), 0
 	var broke, meant []twinFind // what went wrong the last time; and what Romulus says is as it should be
+	hit := map[string]bool{}    // everything that broke it so far
 	same := 0                   // times it went wrong the same way in a row,
 	againFor := ""              // and what he's told of his last answer to that
 	// The work before his last change, with what he had been told of it and what he changed, while it isn't known whether
@@ -821,6 +824,13 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			r.faults = nil
 		}
 		faults, told := r.faults, r.told()
+		further := len(faults) > 0 // it breaks where it hasn't before: his last answer got it past the one that was there
+		for _, f := range faults {
+			if hit[f.Wrong] {
+				further = false
+			}
+			hit[f.Wrong] = true
+		}
 		var wrong []twinCheck
 		doing := "It broke when Chimera ran it: Romulus is putting it right…"
 		switch {
@@ -886,7 +896,10 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 				return "turns" // the same checks for the third time: they, or the work, stay wrong
 			}
 		}
-		if t.mends == twinMends || time.Since(t.began) > twinTime {
+		if further && t.mends > 0 {
+			t.past++
+		}
+		if t.mends == twinGoes || t.mends-t.past >= twinMends || time.Since(t.began) > twinTime {
 			return map[bool]string{true: "broken", false: "turns"}[len(faults) > 0 && len(wrong) == 0]
 		}
 		t.mends++

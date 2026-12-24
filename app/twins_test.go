@@ -747,11 +747,19 @@ func TestAScriptThatFailsIsPutRightFirst(t *testing.T) {
 	if w = m.Twins; len(w.Turns) != 2 || w.Turns[0].By != "run" || len(w.Turns[0].Finds) != 0 || w.Turns[1].By != "remus" || w.Over != "clean" {
 		t.Errorf("one that runs: %s", mustJSON(w))
 	}
-	// A new failure every time: six goes at it, and the reply says it still breaks.
-	o.next(toolsSay(script("sum(a1)")), edit("sum(a1)", "sum(b2)"), edit("sum(b2)", "sum(c3)"), edit("sum(c3)", "sum(d4)"), edit("sum(d4)", "sum(e5)"), edit("sum(e5)", "sum(f6)"), edit("sum(f6)", "sum(g7)"), toolsSay("never asked"))
-	_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
-	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != twinMends+1 || m.Content != script("sum(g7)") {
-		t.Errorf("a new failure every time: %d left, %s", left, mustJSON(m.Twins))
+	// A new failure every time: each go gets it further, so he has more of them than six, but not for ever. Two failures
+	// by turns get it nowhere: six it is, and the reply says it still breaks.
+	name := func(i int) string { return fmt.Sprintf("sum(a%d)", i) }
+	for _, c := range []struct{ goes, names int }{{twinGoes, 100}, {twinMends + 1, 2}} {
+		says := []toolsReply{toolsSay(script(name(0)))}
+		for i := range c.goes {
+			says = append(says, edit(name(i%c.names), name((i+1)%c.names)))
+		}
+		o.next(append(says, toolsSay("never asked"))...)
+		_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
+		if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != c.goes+1 || m.Content != script(name(c.goes%c.names)) {
+			t.Errorf("%d goes, %d failures: %d left, %s", c.goes, c.names, left, mustJSON(m.Twins))
+		}
 	}
 	// The same one again: he has one more go, and may think then. The third time that's it.
 	other := func(was, is string) toolsReply {

@@ -534,7 +534,7 @@ def check_nonsense():
 	if left != 1 || len(reqs) != 3 || w == nil || w.Over != "clean" || len(w.Turns) != 3 || w.Turns[1].Finds[0].Wrong != "5 km is 5000: ValueError: no such unit: km (line 6 of the code)" || len(w.Turns[2].Right) != 3 {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
 	}
-	if q := lastOf(reqs[1]); !strings.Contains(q, "def check_two_days():") || !strings.Contains(q, "The file `the code`:\n```\nUNITS = {") {
+	if q := lastOf(reqs[1]); !strings.Contains(q, "def check_examples():") || !strings.Contains(q, "The file `the code`:\n```\nUNITS = {") {
 		t.Errorf("how he's asked for checks:\n%s", q)
 	}
 	// He looks it over and writes no check: he's asked for them once more.
