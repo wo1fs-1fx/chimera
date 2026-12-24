@@ -37,6 +37,7 @@ type hydraStep struct {
 	Credits      float64   `json:"credits,omitempty"`
 	Free         bool      `json:"free,omitempty"`
 	Local        bool      `json:"local,omitempty"`
+	Too          bool      `json:"too,omitempty"` // this computer is at it as well, since that one takes so long (hydra_here.go)
 	Note         string    `json:"note,omitempty"`
 	Error        string    `json:"error,omitempty"`
 	FromLibrary  string    `json:"from_library,omitempty"`
@@ -141,6 +142,10 @@ type TaskManager struct {
 
 	hereMu  sync.Mutex
 	waiting []*herePiece // pieces the network was asked to do (hydra_here.go)
+	last    struct {     // the last piece this computer's own model did: of which task, and how long it took
+		task string
+		took time.Duration
+	}
 }
 
 func NewTaskManager(app *App) *TaskManager {
@@ -1252,6 +1257,8 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 					update(func(s *hydraStep) { s.Device, s.Owner, s.Model, s.Local = ev.DeviceName, ev.Owner, ev.Model, ev.Local })
 				case "note":
 					update(func(s *hydraStep) { s.Note = ev.Reason })
+				case "too":
+					update(func(s *hydraStep) { s.Too = ev.Local })
 				case "delta":
 					out.WriteString(ev.Content)
 					update(func(s *hydraStep) { s.Output = out.String() })
@@ -1274,7 +1281,7 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 				continue
 			}
 			update(func(s *hydraStep) {
-				s.Status, s.Output, s.Finished = "done", out.String(), time.Now()
+				s.Status, s.Output, s.Finished, s.Too = "done", out.String(), time.Now(), false
 				s.Tokens, s.TokS, s.Credits, s.Free = ev.Tokens, ev.TokPerSec, ev.Credits, ev.Free
 			})
 			run.mu.Lock()

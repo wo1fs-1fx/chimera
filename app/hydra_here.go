@@ -10,10 +10,15 @@ package main
 // hub, as before; a piece that still waits there for a computer when this one is free again is taken back and done
 // here. While somebody uses this computer all of it is the network's. Whoever turns to it has it within a second: the
 // piece is given up, and goes to the network, as one does that comes to nothing here.
+//
+// With nothing left to take it does one too that another computer is at, when that takes much longer there: whichever
+// is done first counts, and the other is called off. A task is done when its last piece is, and with 96 mails in six
+// pieces the quickest computer had done four and stood idle while the slowest was still at its first.
 
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +34,12 @@ const (
 
 // ownRest is how long this computer keeps out of its long tasks once a piece has failed here.
 const ownRest = 10 * time.Minute
+
+// secondLeast is how long another computer has to have been at a piece before this one does it too (a variable, for
+// tests), and pieceLikely how many tokens a piece takes, as long as this computer hasn't done one of the same task.
+var secondLeast = 30 * time.Second
+
+const pieceLikely = 3000
 
 // ownLook is how often a piece that's done here looks whether somebody needs the computer, and one that waits in the
 // network whether this computer is free (a variable, for tests).
@@ -74,8 +85,26 @@ type herePiece struct {
 	asked time.Time
 	stop  func()    // calls it off there
 	begun bool      // a computer is at it
+	since time.Time // from then on
+	speed float64   // with a model that writes so many tokens a second (0: this computer's, or not known)
 	taken bool      // it was taken back
 	own   ModelInfo // for this model here
+	too   chan ModelInfo
+	again bool // this computer does it too, or has tried to
+}
+
+// atStake is how much sooner p may be done if this computer's model m does it too, going by how long its last piece
+// took (0: it did none yet): it would be done here first, or it should have been done there by now.
+func (p *herePiece) atStake(m ModelInfo, took time.Duration) time.Duration {
+	at := time.Since(p.since)
+	if !p.begun || p.again || p.req.Prefer != "worker" || at < secondLeast || p.speed <= 0 || m.Speed() < p.speed {
+		return 0
+	}
+	if took == 0 {
+		took = time.Duration(pieceLikely / m.Speed() * float64(time.Second))
+	}
+	there := time.Duration(float64(took) * m.Speed() / p.speed)
+	return max(there-at-took, at-there, 0)
 }
 
 // hears keeps up with what becomes of p in the network; me is this computer. A piece that's given to a model this
@@ -84,18 +113,19 @@ type herePiece struct {
 func (p *herePiece) hears(ev genEvent, me string) {
 	switch ev.Type {
 	case "assigned":
-		p.begun = ev.Local || ev.Device != me
+		p.begun, p.since = ev.Local || ev.Device != me, time.Now()
 	case "queued", "requeued":
 		p.begun = false
 	}
 }
 
 // doElsewhere has the network do req. As long as it waits there for a computer it's this one's too: as soon as that is
-// free it's called off there, and here is true, with the model to do it.
+// free it's called off there, and here is true, with the model to do it. When a slow computer has it and this one has
+// nothing else to do, both are at it, and the first to be done has done it.
 func (t *TaskManager) doElsewhere(ctx context.Context, req submitReq, emit func(genEvent)) (ev genEvent, m ModelInfo, here bool) {
 	there, stop := context.WithCancel(ctx)
 	defer stop()
-	p := &herePiece{req: req, asked: time.Now(), stop: stop}
+	p := &herePiece{req: req, asked: time.Now(), stop: stop, too: make(chan ModelInfo, 1)}
 	t.hereMu.Lock()
 	t.waiting = append(t.waiting, p)
 	t.hereMu.Unlock()
@@ -114,37 +144,105 @@ func (t *TaskManager) doElsewhere(ctx context.Context, req submitReq, emit func(
 	me := t.app.config().DeviceID
 	var line sync.Mutex
 	left := false // nobody listens to the network any more
+	tell := func(ev genEvent) {
+		line.Lock()
+		defer line.Unlock()
+		if !left {
+			emit(ev)
+		}
+	}
 	over := make(chan genEvent, 1)
 	go func() {
 		over <- t.app.runPrompt(there, req, func(ev genEvent) {
 			t.hereMu.Lock()
-			p.hears(ev, me)
-			t.hereMu.Unlock()
-			line.Lock()
-			defer line.Unlock()
-			if !left {
-				emit(ev)
+			if p.hears(ev, me); ev.Type == "assigned" {
+				p.speed = t.app.node.speedOf(ev.Device, ev.Model)
 			}
+			t.hereMu.Unlock()
+			tell(ev)
 		}, nil)
 	}()
-	select {
-	case ev = <-over:
-	case <-there.Done():
-		if ctx.Err() != nil {
-			ev = <-over // all of it was stopped: once that has been passed on
+	mine, drop := context.WithCancel(ctx)
+	defer drop()
+	var second secondGo
+	tried := make(chan secondGo, 1)
+	for atIt, going := false, true; going; {
+		select {
+		case ev = <-over:
+			going = false
+		case <-there.Done():
+			if ctx.Err() != nil {
+				ev = <-over // all of it was stopped: once that has been passed on
+			}
+			going = false
+		case m := <-p.too:
+			atIt = true
+			tell(genEvent{Type: "too", Local: true})
+			go func() { tried <- t.doToo(mine, m, req) }()
+		case second = <-tried:
+			atIt, going = false, !second.done()
+			tell(genEvent{Type: "too"})
+			t.hereMu.Lock()
+			p.again = second.ev.Type != "cancelled" // somebody needed this computer: later, perhaps
+			t.hereMu.Unlock()
+		}
+		if !going {
+			t.hereMu.Lock()
+			t.waiting = slices.DeleteFunc(t.waiting, func(q *herePiece) bool { return q == p })
+			t.hereMu.Unlock()
+			if drop(); atIt {
+				<-tried // before anything else is to be done here
+			}
+			select {
+			case <-p.too: // it was to be done here too in that very moment
+				t.endHere()
+			default:
+			}
 		}
 	}
-	t.hereMu.Lock()
-	t.waiting = slices.DeleteFunc(t.waiting, func(q *herePiece) bool { return q == p })
-	t.hereMu.Unlock()
 	line.Lock()
 	left = true
 	line.Unlock()
+	if second.done() {
+		emit(second.given)
+		emit(genEvent{Type: "replay", Content: second.text})
+		return second.ev, ModelInfo{}, false
+	}
 	// Taken back, it isn't waited for there: a computer that had been given it just then may take a while to hear so.
 	return ev, p.own, p.taken
 }
 
-// takeBack gives this computer, if it's free, to the first piece that waits in the network, and says whether one took it.
+// secondGo is what became of a piece that this computer did too while another was at it.
+type secondGo struct {
+	ev, given genEvent
+	text      string
+}
+
+// done says whether it can stand for the other computer's: all of it is there.
+func (g secondGo) done() bool {
+	return g.ev.Type == "done" && g.ev.DoneReason != "length" && strings.TrimSpace(g.text) != ""
+}
+
+// doToo has m do req here while another computer is at it. Nobody hears of it until it's done.
+func (t *TaskManager) doToo(ctx context.Context, m ModelInfo, req submitReq) (g secondGo) {
+	var text strings.Builder
+	g.ev = t.doHere(ctx, m, req, func(ev genEvent) {
+		switch ev.Type {
+		case "assigned":
+			g.given = ev
+		case "replay", "requeued":
+			text.Reset()
+			fallthrough
+		case "delta":
+			text.WriteString(ev.Content)
+		}
+	})
+	g.text = text.String()
+	return g
+}
+
+// takeBack gives this computer, if it's free, to the first piece that waits in the network, else to the one at another
+// computer for which that's worth most, and says whether one took it.
 func (t *TaskManager) takeBack() bool {
 	t.hereMu.Lock()
 	defer t.hereMu.Unlock()
@@ -155,6 +253,27 @@ func (t *TaskManager) takeBack() bool {
 		if m, ok := t.takeHere(p.req, time.Since(p.asked) > handsIn); ok {
 			p.own, p.taken = m, true
 			p.stop()
+			return true
+		}
+	}
+	var late *herePiece
+	most := time.Duration(0)
+	for _, p := range t.waiting {
+		if !p.begun || p.again || time.Since(p.since) < secondLeast {
+			continue
+		}
+		took := time.Duration(0)
+		if t.last.task == p.req.TaskID {
+			took = t.last.took
+		}
+		if m, ok := t.app.ownModel(p.req.NeedCtx+taskThinkRoom, p.req.NeedCaps); ok && p.atStake(m, took) > most {
+			late, most = p, p.atStake(m, took)
+		}
+	}
+	if late != nil {
+		if m, ok := t.takeHere(late.req, true); ok {
+			late.again = true
+			late.too <- m
 			return true
 		}
 	}
@@ -198,9 +317,15 @@ func (t *TaskManager) doHere(ctx context.Context, m ModelInfo, req submitReq, em
 	if !m.Loaded { // an engine that was left idle makes room, as for a step for the network
 		t.app.engines.GiveWay(here, roomFor(m.SizeBytes), nil)
 	}
+	began := time.Now()
 	ev := t.app.runLocalPrompt(here, req, "", emit)
-	if ev.Type == "error" {
+	switch ev.Type {
+	case "error":
 		t.app.node.ownFailed() // before the next in line gets the computer
+	case "done":
+		t.hereMu.Lock()
+		t.last.task, t.last.took = req.TaskID, time.Since(began)
+		t.hereMu.Unlock()
 	}
 	return ev
 }
@@ -334,6 +459,26 @@ func (n *Node) othersModels() []ModelInfo {
 	return out
 }
 
+// speedOf is how many tokens a second that model of another computer writes, as that lends it now: 0 if it isn't known.
+func (n *Node) speedOf(device, model string) float64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.snap == nil || device == n.app.config().DeviceID {
+		return 0
+	}
+	for _, d := range n.snap.Devices {
+		if d.ID != device {
+			continue
+		}
+		for _, m := range d.Models {
+			if m.Name == model {
+				return m.Speed()
+			}
+		}
+	}
+	return 0
+}
+
 // onlyOwnSteps says whether all this computer does for the network now is something it asked for itself.
 func (n *Node) onlyOwnSteps() bool {
 	me := n.app.config().DeviceName
@@ -360,6 +505,12 @@ func (n *Node) beginOwn() bool {
 		n.pollCancel() // it's asking the hub for work right now
 	}
 	return true
+}
+
+func (n *Node) busyWithOwn() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.own
 }
 
 func (n *Node) ownFailed() {

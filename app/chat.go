@@ -18,7 +18,7 @@ import (
 )
 
 type genEvent struct {
-	Type         string  `json:"type"` // started, note, queued, assigned, delta, replay, requeued, done, error, cancelled, folder (the chat got one: Reason)
+	Type         string  `json:"type"` // started, note, queued, assigned, delta, replay, requeued, done, error, cancelled, folder (the chat got one: Reason), too (a long task's own computer does a piece too, or no longer: Local; hydra_here.go)
 	GenID        string  `json:"gen_id,omitempty"`
 	SessionID    string  `json:"session_id,omitempty"`
 	Content      string  `json:"content,omitempty"`

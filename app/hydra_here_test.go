@@ -26,6 +26,7 @@ type hereOllama struct {
 	fails string         // "work" or "combine": that ends in an error, a word in
 	third bool           // its plan has a third step
 	piece string         // what a worker of it answers, if not "A piece."
+	mute  int            // from this piece on its workers say nothing
 	rooms map[string]int // the window it was asked for as "plan", "work" or "combine"
 }
 
@@ -68,6 +69,9 @@ func newHereOllama(t *testing.T, models string) *hereOllama {
 			slow, fails := o.slow, o.fails
 			if what == "work" && o.piece != "" {
 				reply = o.piece
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(o.asked), func(s string) bool { return !strings.HasPrefix(s, "work") })); what == "work" && o.mute > 0 && n >= o.mute {
+				reply, slow = "", nil
 			}
 			if o.rooms == nil {
 				o.rooms = map[string]int{}
@@ -965,5 +969,261 @@ func TestALongTaskKeepsOutOfTheWayHere(t *testing.T) {
 		if a.usedHere(m) != w.here || a.wantedHere() != w.here {
 			t.Errorf("a reply is going on, %s: in use is %v, wanted is %v", w.what, a.usedHere(m), a.wantedHere())
 		}
+	}
+}
+
+// secondGoes begins a long task of two pieces: this computer has done its own, and is at the other computer's too, which
+// that never ends (until theirs is closed). A send on mine ends the piece this one is at.
+func secondGoes(t *testing.T, own, others *hereOllama, studio *App) (run *taskRun, mine, theirs chan struct{}) {
+	t.Helper()
+	look, least := ownLook, secondLeast
+	ownLook, secondLeast = 20*time.Millisecond, 0
+	t.Cleanup(func() { ownLook, secondLeast = look, least })
+	mine, theirs = make(chan struct{}, 9), make(chan struct{})
+	own.slow, others.slow = mine, theirs
+	run = hereStart(t, studio)
+	hereUntil(t, "each has a piece", func() bool { return len(own.was()) == 2 && len(others.was()) == 1 })
+	time.Sleep(100 * time.Millisecond) // and Studio has heard so
+	mine <- struct{}{}
+	hereUntil(t, "this computer is at the other piece too", func() bool { return len(own.was()) == 3 })
+	return run, mine, theirs
+}
+
+// The last piece is at a computer that takes for ever over it, and the one that asked has done all it could take: it
+// does that one too, and is done first. The slow one is told to stop.
+func TestAPieceASlowComputerIsAtIsDoneHereToo(t *testing.T) {
+	h, studio, own, others := hereNet(t)
+	own.piece = "A Studio's piece."
+	run, mine, theirs := secondGoes(t, own, others, studio)
+	defer close(theirs)
+	hereUntil(t, "the step says that both are at it", func() bool {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		return slices.ContainsFunc(run.rec.Steps, func(s hydraStep) bool { return s.Too && s.Status == "running" && s.Device == "Worker" })
+	})
+	began := time.Now()
+	mine <- struct{}{}
+	rec := hereEnds(t, run)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it took %s after this computer was done", took)
+	}
+	if got := own.was(); rec.Phase != "done" || !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low", "work big:40b low", "combine big:40b low"}) {
+		t.Errorf("it ended as %q, and this computer's Ollama was asked %q", rec.Phase, got)
+	}
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low"}) {
+		t.Errorf("the other computer's was asked %q", got)
+	}
+	for _, s := range rec.Steps {
+		if s.Status != "done" || s.Device != "Studio" || s.Model != "big:40b" || !s.Local || s.Output != "A Studio's piece." || s.Tokens != 9 || s.Too {
+			t.Errorf("step %s: %+v", s.ID, s)
+		}
+	}
+	hereUntil(t, "nothing is left in the network, and this computer is free", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if !isTerminal(st.Status) {
+				return false
+			}
+		}
+		return !studio.node.busyWithOwn()
+	})
+}
+
+// The other computer is done first after all: its piece counts, and this one drops its own at once, for the combine.
+// So it is when this one's comes to nothing, and when somebody needs the computer meanwhile.
+func TestThePieceThatIsDoneFirstCounts(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		asked int // how many pieces this computer's Ollama is asked for in all
+	}{{"the other is first", 2}, {"nothing comes of it here", 2}, {"somebody needs this computer", 3}} {
+		t.Run(c.what, func(t *testing.T) {
+			_, studio, own, others := hereNet(t)
+			if c.what == "nothing comes of it here" {
+				own.mute = 2
+			}
+			run, _, theirs := secondGoes(t, own, others, studio)
+			tooIs := func(want bool) func() bool {
+				return func() bool {
+					run.mu.Lock()
+					defer run.mu.Unlock()
+					return want == slices.ContainsFunc(run.rec.Steps, func(s hydraStep) bool { return s.Too })
+				}
+			}
+			switch reply := map[string]*generation{"g": {id: "g", sessionID: "c", status: "running"}}; c.what {
+			case "nothing comes of it here":
+				hereUntil(t, "it's given up here", func() bool { return !studio.node.busyWithOwn() && tooIs(false)() })
+				time.Sleep(200 * time.Millisecond) // time enough to try it again
+			case "somebody needs this computer":
+				use := func(g map[string]*generation) {
+					studio.gens.mu.Lock()
+					defer studio.gens.mu.Unlock()
+					studio.gens.gens = g
+				}
+				use(reply)
+				hereUntil(t, "it's given up here", func() bool { return !studio.node.busyWithOwn() && tooIs(false)() })
+				use(map[string]*generation{})
+				hereUntil(t, "it's tried again", func() bool { return len(own.was()) == 4 })
+			}
+			began := time.Now()
+			close(theirs)
+			rec := hereEnds(t, run)
+			if took := time.Since(began); rec.Phase != "done" || took > 5*time.Second {
+				t.Fatalf("it ended as %q (%s), %s after the other was done", rec.Phase, rec.Error, took)
+			}
+			at := []string{rec.Steps[0].Device, rec.Steps[1].Device}
+			slices.Sort(at)
+			if !slices.Equal(at, []string{"Studio", "Worker"}) || rec.Steps[0].Output != "A piece." || rec.Steps[1].Output != "A piece." || !tooIs(false)() {
+				t.Errorf("the steps: %+v", rec.Steps)
+			}
+			want := append([]string{"plan hydra:1.0"}, slices.Repeat([]string{"work big:40b low"}, c.asked)...)
+			if got := own.was(); !slices.Equal(got, append(want, "combine big:40b low")) {
+				t.Errorf("this computer's Ollama was asked %q", got)
+			}
+		})
+	}
+}
+
+// When doing a piece too pays: it would be done here first, or it should have been done there by now. Not when the
+// other is about to be done, writes quicker, has hardly begun, or isn't known.
+func TestWhenASecondGoPays(t *testing.T) {
+	m := ModelInfo{Name: "big:40b", TokS: 60}
+	piece := func(ago time.Duration, speed float64) *herePiece {
+		return &herePiece{req: submitReq{Prefer: "worker"}, begun: true, since: time.Now().Add(-ago), speed: speed}
+	}
+	const s = time.Second
+	for _, c := range []struct {
+		what string
+		p    *herePiece
+		took time.Duration
+		pays bool
+	}{
+		{"it takes four times as long there, and is a third through", piece(120*s, 15), 90 * s, true},
+		{"it takes four times as long there, and is nearly through", piece(300*s, 15), 90 * s, false},
+		{"it should have been done long ago", piece(400*s, 15), 90 * s, true},
+		{"as quick a computer has just begun", piece(40*s, 60), 90 * s, false},
+		{"as quick a computer has been at it for much longer than this one would", piece(200*s, 60), 90 * s, true},
+		{"a quicker one has", piece(200*s, 70), 90 * s, false},
+		{"it has hardly begun there", piece(10*s, 15), 90 * s, false},
+		{"how quick that one is isn't known, or it's this one", piece(400*s, 0), 90 * s, false},
+		{"this one hasn't done any yet", piece(60*s, 15), 0, true},
+		{"this one hasn't done any yet, and that one is nearly through", piece(170*s, 15), 0, false},
+	} {
+		if got := c.p.atStake(m, c.took); (got > 0) != c.pays {
+			t.Errorf("%s: %s", c.what, got)
+		}
+	}
+	for what, change := range map[string]func(p *herePiece){
+		"it waits":                      func(p *herePiece) { p.begun = false },
+		"it's done here too already":    func(p *herePiece) { p.again = true },
+		"it's the combine, or a repair": func(p *herePiece) { p.req.Prefer = "largest" },
+	} {
+		p := piece(400*s, 15)
+		if change(p); p.atStake(m, 90*s) != 0 {
+			t.Errorf("%s: it pays", what)
+		}
+	}
+}
+
+// What this computer did too stands for the other's only when all of it is there.
+func TestWhatCanStandForTheOthersPiece(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		g    secondGo
+		done bool
+	}{
+		{"all of it", secondGo{ev: genEvent{Type: "done", DoneReason: "stop"}, text: "A piece."}, true},
+		{"it thought and said nothing", secondGo{ev: genEvent{Type: "done", DoneReason: "stop"}, text: " \n"}, false},
+		{"it was cut off", secondGo{ev: genEvent{Type: "done", DoneReason: "length"}, text: "A pie"}, false},
+		{"it failed", secondGo{ev: genEvent{Type: "error"}, text: "A pie"}, false},
+		{"it was given up", secondGo{ev: genEvent{Type: "cancelled"}, text: "A pie"}, false},
+	} {
+		if c.g.done() != c.done {
+			t.Errorf("%s: done is %v", c.what, !c.done)
+		}
+	}
+}
+
+// Of the pieces that others are at, this computer does the one too for which that's worth most, going by how long its
+// last piece of the same task took.
+func TestWhichPieceIsDoneHereToo(t *testing.T) {
+	_, studio, _, _ := hereNet(t)
+	tm := studio.tasks
+	piece := func(ago time.Duration) *herePiece {
+		return &herePiece{req: submitReq{Prefer: "worker", TaskID: "t"}, begun: true, since: time.Now().Add(-ago), speed: 23, too: make(chan ModelInfo, 1)}
+	}
+	for _, c := range []struct {
+		what string
+		last string // the task of this computer's last piece, which took 100 s; the others need three times as long
+		ago  []time.Duration
+		want int
+	}{
+		{"the one with most to do", "t", []time.Duration{150 * time.Second, 40 * time.Second, 100 * time.Second}, 1},
+		{"the one that should have been done long ago", "t", []time.Duration{250 * time.Second, 900 * time.Second, 40 * time.Second}, 1},
+		{"none, when it's nearly done", "t", []time.Duration{250 * time.Second}, -1},
+		{"it goes by what's likely when its last piece was another task's", "another", []time.Duration{250 * time.Second}, 0},
+		{"none that has hardly begun", "t", []time.Duration{10 * time.Second}, -1},
+	} {
+		var ps []*herePiece
+		for _, ago := range c.ago {
+			ps = append(ps, piece(ago))
+		}
+		tm.hereMu.Lock()
+		tm.waiting, tm.last.task, tm.last.took = ps, c.last, 100*time.Second
+		tm.hereMu.Unlock()
+		took, got := tm.takeBack(), -1
+		for i, p := range ps {
+			select {
+			case m := <-p.too:
+				if got = i; m.Name != "big:40b" || !p.again {
+					t.Errorf("%s: with %s, again %v", c.what, m.Name, p.again)
+				}
+			default:
+			}
+		}
+		if got != c.want || took != (c.want >= 0) || studio.node.busyWithOwn() != took {
+			t.Errorf("%s: %d (%v), at work: %v", c.what, got, took, studio.node.busyWithOwn())
+		}
+		tm.hereMu.Lock()
+		tm.waiting = nil
+		tm.hereMu.Unlock()
+		studio.node.endOwn()
+	}
+}
+
+// Once the other computer is done this one is free again before anybody hears of it: what comes next may be the
+// combine, which is for its model. How long a piece took here is kept for the next look.
+func TestAfterASecondGoThisComputerIsFree(t *testing.T) {
+	look, least := ownLook, secondLeast
+	ownLook, secondLeast = 20*time.Millisecond, 0
+	t.Cleanup(func() { ownLook, secondLeast = look, least })
+	_, studio, own, others := hereNet(t)
+	theirs := make(chan struct{})
+	own.slow, others.slow = make(chan struct{}), theirs
+	hereUntil(t, "Studio begins a piece", studio.node.beginOwn)
+	over := make(chan bool, 1)
+	go func() {
+		ev := studio.tasks.prompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Prefer: "worker", TaskWork: true, TaskID: "t", NeedCtx: 4096}, func(genEvent) {})
+		over <- ev.Type == "done" && !studio.node.busyWithOwn()
+	}()
+	hereUntil(t, "Worker is at it", func() bool { return len(others.was()) == 1 })
+	time.Sleep(100 * time.Millisecond) // and Studio has heard so
+	studio.tasks.endHere()
+	hereUntil(t, "so is Studio", func() bool { return len(own.was()) == 1 })
+	close(theirs)
+	if !<-over {
+		t.Error("it ended otherwise, or this computer was still at it")
+	}
+	if studio.tasks.last.took != 0 {
+		t.Error("what was given up counts as done")
+	}
+	own.mu.Lock()
+	own.slow = nil
+	own.mu.Unlock()
+	if ev := studio.tasks.prompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Prefer: "worker", TaskWork: true, TaskID: "t", NeedCtx: 4096}, func(genEvent) {}); ev.Type != "done" || !ev.Local {
+		t.Errorf("the next: %+v", ev)
+	}
+	if l := studio.tasks.last; l.task != "t" || l.took <= 0 || l.took > 5*time.Second {
+		t.Errorf("the last piece here: %+v", l)
 	}
 }

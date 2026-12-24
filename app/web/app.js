@@ -4043,7 +4043,7 @@ function stepSub(s, t) {
   // The computer that has it, in its color in this chat (helperHue).
   const at = (words, hue) => `<span class="hl-who" style="${hueVars(hue || HERE_HUE)}">${esc(words)}</span>`;
   const where = s.device ? (s.local ? `${at("Here")} with ${esc(s.model)}` : `${at(`On ${deviceLabel(s.device, s.owner)}`, helperHue(s.device, s.model))} with ${esc(s.model)}`) : "";
-  if (s.status === "running") return `<span class="ssub">${where ? where + ", writing…" : "Waiting for a free device…"}</span>`;
+  if (s.status === "running") return `<span class="ssub">${where ? where + (s.too ? `, and ${at("here")} too, writing…` : ", writing…") : "Waiting for a free device…"}</span>`;
   if (s.status === "done") {
     const cut = t && (t.cut_steps || []).includes(s.id) ? ", cut off at its output limit" : "";
     return `<span class="ssub">${where}${s.tokens ? `, ${fmtNum(s.tokens)} tokens` : ""}${s.free ? ", free" : s.credits ? `, ${fmtCredits(s.credits)} credits` : ""}${cut}</span>`;
