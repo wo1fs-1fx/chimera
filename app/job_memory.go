@@ -648,15 +648,19 @@ func (s *readStock) notHeld(ws []saidWord, from, to int) (out [][2]int) {
 	return [][2]int{{from, to}}
 }
 
-// holds says whether a name was read: all of its words, and at least two of them side by side.
+// holds says whether a name was read: all of its words, and at least two of them side by side. A single name with a year,
+// a date or an abbreviation beside it is only a short way to write what stood there in more words: Normandy 1944, NA Nov 16.
 func (s *readStock) holds(name []saidWord) bool {
-	last, pairs, beside := "", 0, 0
+	last, pairs, beside, names := "", 0, 0, 0
 	for _, w := range name {
 		if nameLinks[w.is] && !w.big {
 			continue
 		}
 		if !s.words[w.is] && !notNames[w.is] {
 			return false
+		}
+		if !w.number && !notNames[w.is] && !(w.shouting && w.end-w.at <= 5) {
+			names++
 		}
 		if last != "" {
 			pairs++
@@ -666,5 +670,5 @@ func (s *readStock) holds(name []saidWord) bool {
 		}
 		last = w.is
 	}
-	return pairs == 0 || beside > 0
+	return names < 2 || beside > 0
 }

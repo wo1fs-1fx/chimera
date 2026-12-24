@@ -129,9 +129,9 @@ func expertHits(of, use int, share float64) float64 {
 }
 
 // bigWindows are the windows a model starts with and can grow to on this computer, and its longest answer, in
-// tokens: made for of them, with a chat's token taking kv bytes of the memory it gets. A chat never takes more
-// than a quarter of that.
-func bigWindows(ramGB, budget float64, kv float64, made int) (start, most, answer int) {
+// tokens: made for of them (stretch when it reads well past that), with a chat's token taking kv bytes of the memory
+// it gets. A chat never takes more than a quarter of that.
+func bigWindows(ramGB, budget float64, kv float64, made, stretch int) (start, most, answer int) {
 	switch {
 	case ramGB >= 60:
 		start, answer = 131072, 65536
@@ -144,7 +144,11 @@ func bigWindows(ramGB, budget float64, kv float64, made int) (start, most, answe
 		kv = bigKVGuess
 	}
 	most = 32768
-	for _, n := range []int{65536, 131072, 262144} {
+	steps := []int{65536, 131072, 262144}
+	if made > 0 && stretch > made {
+		steps, made = append(steps, stretch), stretch
+	}
+	for _, n := range steps {
 		if float64(n)*kv <= budget*1e9/4 {
 			most = n
 		}

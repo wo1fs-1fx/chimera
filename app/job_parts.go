@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -253,13 +254,111 @@ func blockOf(text string) (body, words string) {
 	return b[0].Body, strings.TrimSpace(strings.Join(append(slices.Clone(lines[:b[0].Start-1]), lines[min(b[0].End+1, len(lines)):]...), "\n"))
 }
 
-// keepPart keeps one part. One that begins as an earlier one does is that one, written better.
+// keepPart keeps one part. What an earlier one has too is that, written better.
 func (h *jobHands) keepPart(p string) {
-	if i := slices.IndexFunc(h.parts, func(q string) bool { return firstLine(q) == firstLine(p) }); i >= 0 {
+	i := slices.IndexFunc(h.parts, func(q string) bool { return firstLine(q) == firstLine(p) })
+	if i >= 0 && (h.minded || h.code || !mdHeadingRe.MatchString(p)) {
 		h.putPart(i, p)
-	} else {
+	} else if p = h.anew(p); p != "" {
 		h.parts = append(h.parts, p)
 	}
+}
+
+// anew puts the sections of a part that an earlier one has too in the old ones' places, and gives the rest of it. A
+// model that had written ten of 31 verdicts began its list again, and each of the ten stood in the file twice (Dec 24
+// 2026). Two sections are one when they have the same heading under the same ones, and are about the same thing: each
+// game of a book has its "Story". Two parts that begin alike begin with the same thing. One that's only mentioned again,
+// in a few words, stays as it was.
+func (h *jobHands) anew(p string) string {
+	if h.code || len(h.parts) == 0 {
+		return p
+	}
+	title := firstLine(h.parts[0]) // of all of it, which later parts leave out
+	old, at := make([][]string, len(h.parts)), map[string][2]int{}
+	for i, q := range h.parts {
+		old[i] = sectionsOf(q)
+		for k, key := range sectionKeys(old[i], title) {
+			if key != "" {
+				at[key] = [2]int{i, k}
+			}
+		}
+	}
+	now := sectionsOf(p)
+	var rest []string
+	again := false
+	for i, key := range sectionKeys(now, title) {
+		w, was := at[key]
+		if key == "" || !was {
+			rest = append(rest, now[i])
+			continue
+		}
+		before := &old[w[0]][w[1]]
+		same := aboutTheSame(*before, now[i])
+		if same == 0 && (i > 0 || w[1] > 0) {
+			rest = append(rest, now[i])
+			continue
+		}
+		if again = true; same != 2 {
+			*before = now[i]
+		}
+	}
+	if !again {
+		return p
+	}
+	for i := range h.parts {
+		h.parts[i] = strings.Join(old[i], "\n\n")
+	}
+	return strings.Join(rest, "\n\n")
+}
+
+// sectionKeys is what each section of a part is known by: its heading, and the ones it stands under in that part.
+func sectionKeys(sections []string, title string) []string {
+	keys := make([]string, len(sections))
+	var under [7]string
+	for i, s := range sections {
+		head := firstLine(s)
+		n := len(mdHeadingRe.FindString(head)) - 1
+		if n <= 0 {
+			continue // words before the first heading
+		}
+		for k := n; k < len(under); k++ {
+			under[k] = ""
+		}
+		if head != title {
+			under[n] = head
+		}
+		keys[i] = strings.Join(under[:n], "\n") + "\n" + head
+	}
+	return keys
+}
+
+// aboutTheSame says of two sections with one heading whether they're about the same thing: 0, they aren't; 1, the later
+// one is it written anew; 2, the later one only mentions it.
+func aboutTheSame(before, now string) int {
+	words := func(s string) map[string]bool {
+		out := map[string]bool{}
+		_, s, _ = strings.Cut(strings.TrimSpace(s), "\n")
+		for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			if len(w) > 3 {
+				out[w] = true
+			}
+		}
+		return out
+	}
+	a, b := words(before), words(now)
+	if len(b)*3 < len(a) {
+		return 2
+	}
+	both := 0
+	for w := range b {
+		if a[w] {
+			both++
+		}
+	}
+	if both*5 < min(len(a), len(b))*2 {
+		return 0
+	}
+	return 1
 }
 
 // putPart puts a part in an old one's place. Once its model was asked to put its answer right (fromMemory), a heading
@@ -300,7 +399,9 @@ func (h *jobHands) putTogether(text, rel string) (answer, beside string) {
 	case h.onceMore(rest):
 		return partBody(rest), ""
 	case partKind(rest) == partKind(h.parts[0]) || utf8.RuneCountInString(rest) > 1200:
-		h.parts = append(h.parts, partBody(rest))
+		if p := h.anew(partBody(rest)); p != "" {
+			h.parts = append(h.parts, p)
+		}
 	default:
 		beside = rest
 	}
@@ -312,15 +413,21 @@ func (h *jobHands) putTogether(text, rel string) (answer, beside string) {
 	return answer, beside
 }
 
-// onceMore says whether a last message holds all the parts again: how most of them begin stands in it.
+// onceMore says whether a last message holds all of it again: how most of its sections begin stands in it.
 func (h *jobHands) onceMore(text string) bool {
-	n := 0
+	n, all := 0, 0
 	for _, p := range h.parts {
-		if strings.Contains(text, firstLine(p)) {
-			n++
+		sections := []string{p}
+		if !h.code {
+			sections = sectionsOf(p)
+		}
+		for _, s := range sections {
+			if all++; strings.Contains(text, firstLine(s)) {
+				n++
+			}
 		}
 	}
-	return n > len(h.parts)/2
+	return n > all/2
 }
 
 // partKind is how a text begins: a heading, a tag, or words.

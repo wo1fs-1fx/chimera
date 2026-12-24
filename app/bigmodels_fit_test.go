@@ -105,19 +105,22 @@ func TestWhatFitsIsSlowOrTooBig(t *testing.T) {
 func TestTheWindowsOfABigModel(t *testing.T) {
 	for _, c := range []struct {
 		ram, kv             float64
-		made                int
+		made, stretch       int
 		start, most, answer int
 	}{
-		{16, 31e3, 262144, 32768, 65536, 16384},
-		{24, 31e3, 262144, 32768, 65536, 16384},
-		{36, 31e3, 262144, 65536, 131072, 32768},
-		{64, 31e3, 262144, 131072, 262144, 65536},
-		{96, 22e3, 1048576, 131072, 262144, 65536},
-		{16, 8e3, 1048576, 32768, 262144, 16384},
-		{16, 0, 1048576, 32768, 32768, 16384}, // nobody measured it: carefully
-		{96, 31e3, 16384, 16384, 16384, 8192}, // made for no more
+		{16, 31e3, 262144, 0, 32768, 65536, 16384},
+		{24, 31e3, 262144, 0, 32768, 65536, 16384},
+		{36, 31e3, 262144, 524288, 65536, 131072, 32768},
+		{64, 31e3, 262144, 0, 131072, 262144, 65536},
+		{96, 22e3, 1048576, 0, 131072, 262144, 65536},
+		{16, 8e3, 1048576, 0, 32768, 262144, 16384},
+		{16, 0, 1048576, 0, 32768, 32768, 16384},          // nobody measured it: carefully
+		{96, 31e3, 16384, 0, 16384, 16384, 8192},          // made for no more
+		{96, 31e3, 262144, 524288, 131072, 262144, 65536}, // twice what it was made for would be more than a quarter
+		{128, 31e3, 262144, 524288, 131072, 524288, 65536},
+		{128, 31e3, 262144, 0, 131072, 262144, 65536},
 	} {
-		start, most, answer := bigWindows(c.ram, bigBudget(SysInfo{OS: "macOS", RAMGB: c.ram}), c.kv, c.made)
+		start, most, answer := bigWindows(c.ram, bigBudget(SysInfo{OS: "macOS", RAMGB: c.ram}), c.kv, c.made, c.stretch)
 		if start != c.start || most != c.most || answer != c.answer {
 			t.Errorf("%.0f GB, %.0f bytes a token, made for %d: %d to %d, answers of %d; want %d to %d, %d", c.ram, c.kv, c.made, start, most, answer, c.start, c.most, c.answer)
 		}

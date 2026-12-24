@@ -44,6 +44,7 @@ type bigBuild struct {
 type bigTraits struct {
 	ParamsB   float64  `json:"params_b,omitempty"`
 	Context   int      `json:"context,omitempty"` // the longest window it was made for
+	Stretch   int      `json:"stretch,omitempty"` // and one past that which we saw it read well in, its sense of place stretched (engine_stretch.go)
 	KVKB      float64  `json:"kv_kb,omitempty"`   // what a token of a chat takes of the memory (0: nobody measured it)
 	Thinking  []string `json:"thinking,omitempty"`
 	Start     string   `json:"start,omitempty"` // the level it starts with

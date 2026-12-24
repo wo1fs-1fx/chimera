@@ -52,6 +52,7 @@ type jobHands struct {
 	asked int      // times it was told that it said it would make one, and didn't
 	late  int      // times it asked for one after its last, and was told to write its answer
 	parts []string // of its answer, written on the way (job_parts.go)
+	code  bool     // the answer is a page or a program, in which nothing is a heading
 	temp  string   // the copy of the folder it tries things in ("": the folder itself)
 	given string   // the page or script it's to check, by its path
 	seen  string   // what it said of that before it had used it (tryIt)
@@ -677,7 +678,7 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 	j.SaveAs = strings.TrimSpace(firstOf(k.SaveAs, k.Path)) // checked further on (jobTarget)
 	web := ts.webForJobs() == "" && (k.Web != nil && bool(*k.Web) || k.Web == nil && jobLooksUp.MatchString(j.Task))
 	if names := j.handsFor(web, page, script, reads); len(names) > 0 {
-		j.hands = &jobHands{ts: ts.forJob(j, names), names: names}
+		j.hands = &jobHands{ts: ts.forJob(j, names), names: names, code: !jobFileIsText(j.SaveAs)}
 		if page && slices.Contains(names, "check_page") || script && slices.Contains(names, "run_script") {
 			j.hands.given = given
 		}

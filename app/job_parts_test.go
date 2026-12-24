@@ -90,6 +90,39 @@ func TestAnAnswerInParts(t *testing.T) {
 			t.Errorf("%s: %q, beside %q", name, got, beside)
 		}
 	}
+	// A list begun again: what was there gets its newer words where it stood, and the rest follows. Things that only have a
+	// heading in common stay apart, and one that's only mentioned stays as it was.
+	const first = "# Verdicts\n\n## Harbor Patrol\nIt's by Example Works, from March 2004, for Windows and phones, with sources.\n\n## Night Ferry\nMade in 2019 by Otto Lind's studio, which never made another one after that, so the date stands.\n\n## Sources\nThe article about Harbor Patrol."
+	for name, c := range map[string]struct {
+		before []string
+		last   string
+		want   string
+	}{
+		"begun again": {[]string{"<part>" + first + "</part>"}, "<part>## Harbor Patrol\nExample Works, March 2004, Windows and phones.\n\n## Night Ferry\n(as before)\n\n## Coin Run\nIt never came out.</part>",
+			"# Verdicts\n\n## Harbor Patrol\nExample Works, March 2004, Windows and phones.\n\n## Night Ferry\nMade in 2019 by Otto Lind's studio, which never made another one after that, so the date stands.\n\n## Sources\nThe article about Harbor Patrol.\n\n## Coin Run\nIt never came out."},
+		"in the last message, without marks": {[]string{"<part>" + first + "</part>"}, "# Verdicts\n\n## Harbor Patrol\nExample Works, March 2004, Windows and phones.\n\n## Coin Run\n" + strings.TrimSpace(strings.Repeat("It goes on. ", 110)),
+			"# Verdicts\n\n## Harbor Patrol\nExample Works, March 2004, Windows and phones.\n\n## Night Ferry\nMade in 2019 by Otto Lind's studio, which never made another one after that, so the date stands.\n\n## Sources\nThe article about Harbor Patrol.\n\n## Coin Run\n" + strings.TrimSpace(strings.Repeat("It goes on. ", 110))},
+		"each with a story": {[]string{"<part>## Harbor Patrol\n### Story\nA guard watches the harbor.\n### Legacy\nIt sold well.</part>"}, "<part>## Night Ferry\n### Story\nA guard watches the harbor.\n### Legacy\nIt sold well.</part>",
+			"## Harbor Patrol\n### Story\nA guard watches the harbor.\n### Legacy\nIt sold well.\n\n## Night Ferry\n### Story\nA guard watches the harbor.\n### Legacy\nIt sold well."},
+		"another's story, its name left out": {[]string{"<part>## Harbor Patrol\n### Story\nA guard watches the harbor all night long.\n### Legacy\nIt sold well.</part>"}, "<part>### Story\nThree children cross the river without paying.</part>",
+			"## Harbor Patrol\n### Story\nA guard watches the harbor all night long.\n### Legacy\nIt sold well.\n\n### Story\nThree children cross the river without paying."},
+		"only its first, in other words": {[]string{"<part>## Harbor Patrol\nIt never came out anywhere.\n\n## Night Ferry\nMade in 2019.</part>"}, "<part>## Harbor Patrol\nExample Works made this one.</part>",
+			"## Harbor Patrol\nExample Works made this one.\n\n## Night Ferry\nMade in 2019."},
+	} {
+		h := &jobHands{}
+		for _, b := range c.before {
+			h.keepParts(b)
+		}
+		if got, _ := h.putTogether(c.last, "a.md"); got != c.want {
+			t.Errorf("%s:\n%q\nwant\n%q", name, got, c.want)
+		}
+	}
+	h := &jobHands{code: true} // in a program nothing is a heading
+	h.keepParts("<part># Helpers\nimport math\nimport random\n\n# Main\nprint(1)</part>")
+	h.keepParts("<part># More\nx = 2\n\n# Helpers\nimport math\nimport random</part>")
+	if len(h.parts) != 2 || h.parts[1] != "# More\nx = 2\n\n# Helpers\nimport math\nimport random" {
+		t.Errorf("a program: %q", h.parts)
+	}
 	if got, beside := (*jobHands)(nil).putTogether("As it is.", ""); got != "As it is." || beside != "" {
 		t.Errorf("a job without tools: %q %q", got, beside)
 	}

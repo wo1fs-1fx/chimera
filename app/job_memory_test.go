@@ -34,6 +34,7 @@ wrote the music. The U.S. release came later, and 27 levels were cut.`
 		"shouted":                     {"NATO sent the U.S. ships to help the US.", []string{"NATO"}},
 		"German":                      {"Das Spiel ist mit einem Kapitän und einer Mannschaft im Hafen, und die Musik ist nicht von Orth, sondern von 1987.", []string{"1987"}},
 		"said twice":                  {"In Kazakhstan, and in Kazakhstan again.", []string{"Kazakhstan"}},
+		"short ways to write it":      {"It came from Acme 2021, for Meridian U.S. 3, with Alves 27, Golden Meridian and Acme 1984.", []string{"Golden Meridian", "Acme 1984"}},
 	} {
 		var got []string
 		for _, f := range missingIn(read, c.said) {
