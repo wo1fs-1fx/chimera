@@ -20,6 +20,9 @@ type materialOllama struct {
 	workers []map[string]any // each worker's request, as it came
 	combine string
 	silent  map[string]int // how often a step still gives back nothing, by a word of its instructions
+	helper  bool           // Hydra 1.0 is there too
+	muddle  int            // how many plans still come out as something nobody can read
+	plans   []map[string]any
 }
 
 func (o *materialOllama) reply(req map[string]any) string {
@@ -34,6 +37,11 @@ func (o *materialOllama) reply(req map[string]any) string {
 	system, user := word(0), word(len(ms)-1)
 	switch {
 	case strings.HasPrefix(system, "You are Hydra, the planner"):
+		o.plans = append(o.plans, req)
+		if o.muddle > 0 {
+			o.muddle--
+			return "Here are the mails once more:"
+		}
 		return `{"title":"Mails","kind":"writing","summary":"Answers to two mails.","steps":[` +
 			`{"id":"s1","title":"First mail","kind":"writing","instructions":"Answer mail ALPHA by the rules.","depends_on":[]},` +
 			`{"id":"s2","title":"Second mail","kind":"writing","instructions":"Answer mail BRAVO by the rules.","depends_on":[]}]}`
@@ -66,7 +74,11 @@ func materialTask(t *testing.T, o *materialOllama, goal string) TaskRecord {
 		case "/api/version":
 			w.Write([]byte(`{"version":"0.40.21"}`))
 		case "/api/tags":
-			w.Write([]byte(`{"models":[{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"digest":"q","details":{"parameter_size":"14.8B"}}]}`))
+			helper := ""
+			if o.helper {
+				helper = `,{"name":"hydra:1.0","model":"hydra:1.0","size":2900000000,"digest":"h","details":{"parameter_size":"4.0B"}}`
+			}
+			w.Write([]byte(`{"models":[{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"digest":"q","details":{"parameter_size":"14.8B"}}` + helper + `]}`))
 		case "/api/show":
 			w.Write([]byte(`{"capabilities":["completion","thinking"],"model_info":{"qwen3.context_length":40960}}`))
 		case "/api/ps":
@@ -208,5 +220,65 @@ func TestAWorkerThatGivesBackNothingIsAskedAgain(t *testing.T) {
 	}
 	if rec.Tokens < 7*6 { // the plan, four workers and the combine
 		t.Errorf("%d tokens counted", rec.Tokens)
+	}
+}
+
+// Hydra 1.0 plans with the very words it was trained on. A text too long for it is planned by another model, as is a
+// task whose plan it muddled: one that would think the whole of it through first and copy it into its steps, until its
+// window was full, as over 96 mails on Dec 24 2026. That one doesn't think, stops in time, and knows that the workers
+// have the text, when they have it.
+func TestAnotherModelPlansWithoutCopyingTheText(t *testing.T) {
+	rules := func(n int) string {
+		return materialGoal + "\n\n" + strings.Repeat("Rule: money goes back within 45 days of delivery, and never the shipping.\n", n) + "\nMail ALPHA: the jacket is too big\nMail BRAVO: the stove leaks"
+	}
+	system := func(req map[string]any) string {
+		return req["messages"].([]any)[0].(map[string]any)["content"].(string)
+	}
+	hydra := func(what string, req map[string]any) {
+		t.Helper()
+		if _, told := req["think"]; req["model"] != "hydra:1.0" || system(req) != hydraPlannerPrompt || told || req["options"].(map[string]any)["num_predict"] != nil {
+			t.Errorf("%s: Hydra was asked in other words than it knows: model %v, think %v, options %v\n%s", what, req["model"], req["think"], req["options"], system(req))
+		}
+	}
+	another := func(what string, req map[string]any, note string) {
+		t.Helper()
+		opts := req["options"].(map[string]any)
+		if req["model"] != "qwen3:14b" || req["think"] != false || opts["num_predict"] != float64(planMost) || system(req) != hydraPlannerPrompt+note {
+			t.Errorf("%s: model %v, think %v, options %v\n%s", what, req["model"], req["think"], opts, system(req))
+		}
+		if most := opts["num_ctx"].(float64); most < float64(len(userWords(req))/4+planMost) {
+			t.Errorf("%s: a window of %v tokens", what, most)
+		}
+	}
+	for _, c := range []struct {
+		what   string
+		goal   string
+		muddle int
+		note   string // what the model after Hydra is told besides
+		alone  bool   // it's the only one asked
+	}{
+		{"a long text", rules(400), 0, planLongText, true},
+		{"a text Hydra can plan", rules(20), 0, "", false},
+		{"a text whose plan came out muddled", rules(20), 1, planLongText, false},
+		{"a few words whose plan came out muddled", materialGoal, 1, "", false},
+	} {
+		o := &materialOllama{helper: true, muddle: c.muddle}
+		rec := materialTask(t, o, c.goal)
+		if len(rec.Steps) != 2 {
+			t.Fatalf("%s: %d steps", c.what, len(rec.Steps))
+		}
+		if len(o.plans) != 1+c.muddle {
+			t.Fatalf("%s: a plan was asked for %d times", c.what, len(o.plans))
+		}
+		if !c.alone {
+			hydra(c.what, o.plans[0])
+		}
+		if c.alone || c.muddle > 0 {
+			another(c.what, o.plans[len(o.plans)-1], c.note)
+		}
+	}
+	req := planRequest(taskReq{Goal: rules(20)}, 1, "", "", nil)
+	if planByAnother(req, rules(20)); req.Messages[0].Content != hydraPlannerPrompt {
+		t.Error("what Hydra was asked changed with what the other is")
 	}
 }

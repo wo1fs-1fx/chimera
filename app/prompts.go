@@ -97,6 +97,19 @@ The plan (you are the step marked →):
 If something you need from another step is missing, make a sensible assumption and state it in one line.`, plan.Title, plan.Summary, outline.String(), rules)
 }
 
+// planLongText goes after hydraPlannerPrompt, which stays as Hydra 1.0 was trained on it, for another model that plans a
+// task with a long text of the person's (planByAnother). Six steps: the computers of a network differ in speed, and a
+// quick one has done its first while a slow one is still at it.
+const planLongText = `
+
+One thing is different for this task: every worker also gets the person's whole message, word for word. So don't copy any of it into a step. Name the part the step is about, like "mails 1 to 16" or "section 3", and say what to give back. When it's the same work on many items (mails, rows, pages), share them out over 6 steps of equal size that don't depend on each other: some computers are quicker than others, and take the next step when they're done.`
+
+// How many tokens a plan has room for, and how many one by another model than Hydra 1.0 may take at most.
+const (
+	planRoom = 2048
+	planMost = 4096
+)
+
 // A long task's text from taskTextLeast characters on holds what its steps are about: the mails, the ledger, the
 // contract, the code. A plan names those and copies none of them, so every worker gets the text itself, up to
 // taskTextMost of it. A shorter one is an order the plan repeats, and its workers get what they always got.

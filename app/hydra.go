@@ -605,13 +605,15 @@ func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, ro
 		run.mu.Unlock()
 	}
 	planReq := planRequest(req, round, prior, critique, useful)
+	if planReq.PreferModel == "" {
+		planReq = planByAnother(planReq, req.Goal)
+	}
 	plan, planEv, ok := t.askPlanner(ctx, run, planReq)
 	if !ok && planEv.Type != "cancelled" && ctx.Err() == nil && planReq.PreferModel != "" && isHelperModel(planEv.Model) {
 		// Second chance: the helper's plan couldn't be read (or its step failed),
 		// so ask the biggest model once before giving up.
 		log.Printf("hydra: %s didn't return a usable plan; asking the biggest model", planEv.Model)
-		planReq.PreferModel = ""
-		plan, planEv, ok = t.askPlanner(ctx, run, planReq)
+		plan, planEv, ok = t.askPlanner(ctx, run, planByAnother(planReq, req.Goal))
 	}
 	if planEv.Type == "error" || planEv.Type == "cancelled" {
 		return passResult{}, planEv
@@ -886,9 +888,25 @@ func planRequest(req taskReq, round int, prior, critique string, useful []LibEnt
 	userMsg += refsBlock(useful)
 	planMsgs := []ChatMessage{{Role: "system", Content: hydraPlannerPrompt}, {Role: "user", Content: userMsg}}
 	planReq := submitReq{Private: req.Private, Messages: planMsgs, Prefer: "largest", TaskWork: true,
-		Format: json.RawMessage(`"json"`), NeedCtx: historyTokens(planMsgs) + 2048, Purpose: "Hydra: planning (round " + itoaSmall(round) + ")"}
+		Format: json.RawMessage(`"json"`), NeedCtx: historyTokens(planMsgs) + planRoom, Purpose: "Hydra: planning (round " + itoaSmall(round) + ")"}
 	planReq.PreferModel = helperFor(planReq.NeedCtx) // Hydra 1.0 when it's around and the plan fits it
 	return planReq
+}
+
+// planByAnother is a planning request for a model that isn't Hydra 1.0, when the text is too long for that or its plan
+// can't be read. Left to itself such a model thinks the whole task through first, and it copies the text into its steps,
+// since the prompt Hydra was trained on says that a worker sees nothing else. On Dec 24 2026 one filled its window that
+// way over 96 mails in five minutes, and the task ended without a plan. So it doesn't think, knows that every worker
+// has the text, and stops after planMost tokens.
+func planByAnother(req submitReq, goal string) submitReq {
+	req.PreferModel, req.Think = "", "off"
+	req.Options = map[string]any{"num_predict": planMost}
+	req.NeedCtx += planMost - planRoom
+	if taskForWorker(goal) != "" {
+		req.Messages = slices.Clone(req.Messages)
+		req.Messages[0].Content += planLongText
+	}
+	return req
 }
 
 // readPlan reads a planner's reply: a plan with at least one step, not yet cleaned.
