@@ -34,6 +34,7 @@ const (
 	runBackFilesMax = 40 // what a run made, copied back into runs/<N>/
 	runBackBytesMax = 50 << 20
 	runOutputMax    = 6000 // characters of what it printed given back
+	mendLeast       = 1500 // of code given in a call: one that long and fails is sooner put right than given again
 )
 
 // How long a run may take (variables, for tests): as a long task's check allows.
@@ -309,6 +310,10 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 			b.WriteString(hint + "\n")
 		}
 		out = ownTrace(out)
+	}
+
+	if given && bad && len(src) >= mendLeast && ts.has("edit_file") {
+		b.WriteString("It's kept as `" + rel + "`: put it right there with edit_file and run it again by that path, instead of giving all of it once more.\n")
 	}
 
 	// What it made: copied back into the folder for look_at, the page and the person.

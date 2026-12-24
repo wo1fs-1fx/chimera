@@ -197,3 +197,40 @@ func TestTheNextMessageFindsWhatAChatsScriptsMade(t *testing.T) {
 		t.Errorf("its next message: %s", c.Result)
 	}
 }
+
+// Code given in a call that fails is kept in runs/. A long one's model is told to change it there: on Dec 24 2026 one gave
+// all of the 30 KB that held its 96 answers again, for one word.
+func TestALongScriptThatFailsIsPutRightWhereItIs(t *testing.T) {
+	if !canSandbox() || findPython() == "" {
+		t.Skip("runs Python in the sandbox")
+	}
+	b := newDeskBench(t)
+	b.a.tools.scan()
+	const told = "It's kept as `runs/script-1.py`: put it right there with edit_file and run it again by that path, instead of giving all of it once more."
+	long := "# " + strings.Repeat("an answer ", 150) + "\nassert 1 + 1 == 3\nprint('all right')"
+	code := func(s string) string { return `{"code": ` + mustJSON(s) + `}` }
+	if res, _, bad, _ := b.call("run_script", code(long)); !bad || !strings.Contains(res, told) {
+		t.Fatalf("a long one: %s", res)
+	}
+	if res, _, bad, _ := b.call("edit_file", `{"path": "runs/script-1.py", "old_string": "== 3", "new_string": "== 2"}`); bad {
+		t.Fatalf("the change: %s", res)
+	}
+	if res, _, bad, _ := b.call("run_script", `{"path": "runs/script-1.py"}`); bad || !strings.Contains(res, "all right") || strings.Contains(res, "It's kept as") {
+		t.Errorf("once it's right: %s", res)
+	}
+	for what, call := range map[string]string{"a short one": code("assert 1 + 1 == 3"), "one that works": code(strings.Replace(long, "== 3", "== 2", 1)), "a file of the folder's": `{"path": "sums.py"}`} {
+		b.put("Documents/Chimera/My chat/sums.py", long)
+		if res, _, _, _ := b.call("run_script", call); strings.Contains(res, "It's kept as") {
+			t.Errorf("%s: %s", what, res)
+		}
+	}
+	b.ts.names = []string{"run_script", "read_file"} // tools a model has without edit_file
+	if res, _, _, _ := b.call("run_script", code(long)); strings.Contains(res, "It's kept as") {
+		t.Errorf("without edit_file: %s", res)
+	}
+	// Or it mends it with a few lines of Python, as that model wanted to.
+	b.ts.names = nil
+	if res, _, bad, _ := b.call("run_script", code("s = open('runs/script-1.py').read()\nexec(s.replace('all right', 'mended'))")); bad || !strings.Contains(res, "mended") {
+		t.Errorf("a script that reads the one before: %s", res)
+	}
+}
