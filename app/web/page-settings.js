@@ -9,12 +9,14 @@
   let store = null, kept = null;
   try { store = window.localStorage; } catch { /* a browser that keeps nothing */ }
   if (!store) return;
-  try { // waited for, since app.js reads these next: Chimera is on this computer and has them in memory
-    const r = new XMLHttpRequest();
-    r.open("GET", "/api/page-settings", false);
-    r.send();
-    if (r.status === 200) kept = JSON.parse(r.responseText).settings;
-  } catch { /* it's closing, or it's older than this */ }
+  for (let n = 0, r; n < 2 && !(r && r.status); n++) { // once more when no answer came at all
+    try { // waited for, since app.js reads these next: Chimera is on this computer and has them in memory
+      r = new XMLHttpRequest();
+      r.open("GET", "/api/page-settings", false);
+      r.send();
+      if (r.status === 200) kept = JSON.parse(r.responseText).settings;
+    } catch { /* it's closing, or it's older than this */ }
+  }
   if (!kept) return;
 
   const ours = (k) => k.startsWith("chimera.") && k !== "chimera.cable.seen"; // when a cable was last seen is about this moment

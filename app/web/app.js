@@ -4656,6 +4656,11 @@ function liveTask(el) {
 async function enterChat() {
   if (!skills.loaded) loadSkills().then(composeCalls); // the names / calls
   await loadSessions();
+  for (let ms = 250; !live.listGot; ms = Math.min(2 * ms, 4000)) { // it couldn't be had: your chat opens from it, so it's asked for till it's here
+    await new Promise((r) => setTimeout(r, ms));
+    if (view !== "chat") return; // back on this page, it's looked for again
+    if (!live.listGot) await loadSessions();
+  }
   await live.given; // what the page before this one left (live.js)
   const unsent = !chat.current && $$("#messages > .msg.user").some(liveUnsaved); // a new chat's first message that couldn't be sent stays
   if (!chat.current && !unsent && chat.sessions[0] && !chat.fresh) await openSession(liveChatBefore() || chat.sessions[0].id);
@@ -5658,8 +5663,11 @@ async function openSession(id) {
   let sess;
   live.opening = id;
   try { sess = await api("GET", `/api/sessions/${id}`); }
-  catch (e) { if (e.status === 404) liveDeleted(id); else toast(e.message, true); return; }
-  finally { if (live.opening === id) live.opening = ""; }
+  catch (e) {
+    if (e.status === 404) liveDeleted(id);
+    else { toast(e.message, true); if (chat.current === id) liveLater("open", 1500); } // looked for again, till it's here
+    return;
+  } finally { if (live.opening === id) live.opening = ""; }
   if (chat.current !== id) return; // another was opened meanwhile
   chat.sess = sessFields(sess);
   renderChatHead();

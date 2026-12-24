@@ -1168,6 +1168,42 @@ def part_again(c, a, b, phone, one):
         w.keeps("quiet about it", "!sessionStorage.getItem('test-gone') && $('#gone').hidden")
 
 
+def part_first(c, a, b, phone, browser, home):
+    """A request may fail once or a few times (its connection was just being closed, the computer has no time for it): the
+    page opens where it should all the same."""
+    c.api("PUT", "/api/page-settings", {"settings": {"chimera.view": "chat"}})
+    newest, other = [s["id"] for s in c.api("GET", "/api/sessions")[:2]]
+    fails = """{ const real = window.fetch; window.failing = %s; window.failed = [];
+      window.fetch = (u, o) => { const p = new URL(u, location.href).pathname; if (failing[p] > 0) { failing[p]--; failed.push(p); return Promise.reject(new TypeError("Load failed")); } return real(u, o); };
+      const send = XMLHttpRequest.prototype.send, open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (m, u, ...more) { this.at = u; return open.call(this, m, u, ...more); };
+      XMLHttpRequest.prototype.send = function (b) { if (failing[this.at] > 0) { failing[this.at]--; failed.push(this.at); throw new Error("NetworkError"); } return send.call(this, b); }; }"""
+    said = "[failed, view, chat.current, live.shown, live.listGot, $('#messages').textContent.trim().slice(0, 80)]"
+    shows = "live.shown === '%s' && !!$('#messages > .msg')"
+
+    def window(name, left):
+        return Window(browser, name, home, browser.call("Target.createBrowserContext")["browserContextId"], before=fails % json.dumps(left))
+
+    def gone(w):
+        check("%s had no page errors" % w.name, not w.errors, w.errors[:3])
+        browser.call("Target.closeTarget", {"targetId": w.target})
+    for what, left in (("the chats", {"/api/sessions": 1}), ("the groups, three times", {"/api/chat-groups": 3}), ("its own settings", {"/api/page-settings": 1}), ("the chat itself, three times", {"/api/sessions/" + newest: 3})):
+        w = window("One without " + what, left)
+        w.sees("the chat all the same", "!!S && failed.length === %d && view === 'chat' && " % sum(left.values()) + shows % newest, 14, said)
+        if what == "the chats":
+            w.eval("failing['/api/sessions/%s'] = 2; openSession('%s')" % (other, other))
+            w.sees("another chat that didn't come at once", "failed.length === 3 && " + shows % other, 8, said)
+        gone(w)
+    w = window("One left meanwhile", {"/api/sessions": 3})
+    w.until("!!S && failed.length > 0", 8)
+    w.eval("setView('models')")
+    time.sleep(3)
+    w.keeps("the page that was picked, and leaves the chat for later", "view === 'models' && !chat.current", said)
+    w.eval("setView('chat')")
+    w.sees("the chat, once it's back there", shows % newest, 12, said)
+    gone(w)
+
+
 def part_newer(c, a, b, phone, one, two):
     """A newer Chimera takes the program's place while a message is half typed."""
     for w in (a, b):
@@ -1293,7 +1329,7 @@ def main():
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
         parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
-                 ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
+                 ("rest", part_rest), ("first", part_first), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):
                 continue
@@ -1302,7 +1338,7 @@ def main():
             for w in windows:  # a part that broke off leaves nothing to the next
                 w.eval("$('#prompt').value = ''; closeMenu()")
             try:
-                run(c, *windows, phone, *{"again": (one,), "newer": (one, two)}.get(name, ()))
+                run(c, *windows, phone, *{"first": (browser, home), "again": (one,), "newer": (one, two)}.get(name, ()))
             except Exception as e:  # the parts after it run all the same
                 check("%s went to its end" % name, False, "".join(traceback.format_exception(e))[-1500:])
             if os.environ.get("LIVE_SLOW"):
