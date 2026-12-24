@@ -166,10 +166,11 @@ func (t *TaskManager) doElsewhere(ctx context.Context, req submitReq, emit func(
 	defer drop()
 	var second secondGo
 	tried := make(chan secondGo, 1)
-	for atIt, going := false, true; going; {
+	for atIt, failed, going := false, false, true; going; {
 		select {
 		case ev = <-over:
-			going = false
+			failed = ev.Type == "error"
+			going = failed && atIt // nobody there can do it: this one may
 		case <-there.Done():
 			if ctx.Err() != nil {
 				ev = <-over // all of it was stopped: once that has been passed on
@@ -180,7 +181,7 @@ func (t *TaskManager) doElsewhere(ctx context.Context, req submitReq, emit func(
 			tell(genEvent{Type: "too", Local: true})
 			go func() { tried <- t.doToo(mine, m, req) }()
 		case second = <-tried:
-			atIt, going = false, !second.done()
+			atIt, going = false, !second.done() && !failed
 			tell(genEvent{Type: "too"})
 			t.hereMu.Lock()
 			p.again = second.ev.Type != "cancelled" // somebody needed this computer: later, perhaps

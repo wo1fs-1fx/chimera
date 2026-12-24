@@ -1084,6 +1084,58 @@ func TestThePieceThatIsDoneFirstCounts(t *testing.T) {
 	}
 }
 
+// The network gives the piece up while this computer is at it too: what's being written here isn't thrown away for that.
+// Only when nothing comes of it here either is it asked for once more.
+func TestAPieceTheNetworkGivesUpGoesOnHere(t *testing.T) {
+	for _, needed := range []bool{false, true} {
+		h, studio, own, others := hereNet(t)
+		run, mine, theirs := secondGoes(t, own, others, studio)
+		h.mu.Lock()
+		for _, st := range h.steps {
+			if st.TaskID == run.id && !isTerminal(st.Status) {
+				h.finishLocked(st, nil, "failed", "No device that can run this is lending right now.")
+			}
+		}
+		h.mu.Unlock()
+		close(theirs)
+		time.Sleep(300 * time.Millisecond) // time enough to begin anew
+		if got := append(own.was(), others.was()...); len(got) != 4 {
+			t.Errorf("needed %v: it was asked for at once more: %q", needed, got)
+		}
+		by, there := []string{"Studio", "Studio"}, 1
+		if needed { // somebody turns to this computer, so nothing comes of it here
+			by, there = []string{"Studio", "Worker"}, 2
+			studio.gens.mu.Lock()
+			studio.gens.gens["g"] = &generation{id: "g", sessionID: "c", status: "running"}
+			studio.gens.mu.Unlock()
+		} else {
+			mine <- struct{}{}
+		}
+		rec := hereEnds(t, run)
+		at := []string{rec.Steps[0].Device, rec.Steps[1].Device}
+		if slices.Sort(at); rec.Phase != "done" || !slices.Equal(at, by) || rec.Steps[0].Output != "A piece." || rec.Steps[1].Output != "A piece." {
+			t.Errorf("needed %v: it ended as %q, %+v", needed, rec.Phase, rec.Steps)
+		}
+		if got := others.was(); len(slices.DeleteFunc(got, func(s string) bool { return !strings.HasPrefix(s, "work") })) != there {
+			t.Errorf("needed %v: the other computer's Ollama was asked %q", needed, others.was())
+		}
+	}
+	_, studio, _, _ := hereNet(t) // with this one not at it, that's the end of it at once
+	over := make(chan genEvent, 1)
+	go func() {
+		ev, _, _ := studio.tasks.doElsewhere(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Target: "gone", TaskWork: true, TaskID: "t"}, func(genEvent) {})
+		over <- ev
+	}()
+	select {
+	case ev := <-over:
+		if ev.Type != "error" {
+			t.Errorf("for a computer that's gone: %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("for a computer that's gone: it waits for ever")
+	}
+}
+
 // When doing a piece too pays: it would be done here first, or it should have been done there by now. Not when the
 // other is about to be done, writes quicker, has hardly begun, or isn't known.
 func TestWhenASecondGoPays(t *testing.T) {
