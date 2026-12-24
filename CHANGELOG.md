@@ -50,6 +50,7 @@ Chimera stops being a page in Chrome. It opens in **its own window**, brings Oll
   - A page with a loop that never ends passed as running without errors. Now the model is told which function and line it's stuck in.
   - **Write again** didn't look up what the first try hadn't, in your documents or on the web. A picture it was about now goes back to the tool that had it.
   - A computer that had just begun to lend could wait up to 25 seconds for its first job.
+  - On a Mac, every update made macOS ask again whether Chimera may read your Documents or an external drive, and what needed them waited for a click. All builds carry one signature now, so your answer stays.
   - On a Windows PC, picture and 3D tools got accents and other letters garbled.
   - On Linux, an app, a file or a page Chimera opened was closed again when its service was restarted. And where `bubblewrap` is installed but can't start, as on Ubuntu 24.04, Heads and checks failed without saying why: now Chimera says what's wrong and what helps.
   - Copying an engine's model to another drive replaced a different file of the same name there without a word. When macOS couldn't make or take apart a stripe, the copies on its drives were forgotten though nothing had been erased.

@@ -56,7 +56,7 @@ One Go program (standard library only) with a plain HTML/CSS/JS interface embedd
 | `chromes.go` | The hidden Chromes that run now; none outlives Chimera or leaves its profile behind |
 | `runaway.go`, `runaway_darwin.go` | Ends a script, command, Head or app that fills a Mac's memory up, before the Mac goes down with it, and keeps PyTorch to what the Mac has |
 | `web/` | The interface (Archivo font, OFL licence in `web/fonts`) |
-| `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `ollama.sh` (the Ollama the Mac app carries), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
+| `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `ollama.sh` (the Ollama the Mac app carries), `signature.sh` (the signature every build of the Mac app carries, so macOS takes them for one app and keeps what its person allowed), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
 
 ## Fit and context
 
@@ -117,6 +117,6 @@ Set `CHIMERA_SYSINFO` to a JSON file with a `SysInfo` to pretend to be other har
 
 ## Building
 
-`./build.sh` makes the Mac app (its Swift window needs Apple's command line tools; signed ad hoc, or with `SIGN=<identity>`), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and the Linux program into `../dist`. Its head lists the settings: `OUT`, `ONLY`, `SIGN`, `OLLAMA=no`, `INFERSSD=no`, and `UPDATE_KEY`, which also makes a signed update of the three. Built somewhere without `swiftc`, the Mac app opens in a browser window as it did before 1.3.0.
+`./build.sh` makes the Mac app (its Swift window needs Apple's command line tools; signed with the signature in `SIGN_KEY`'s file, which `packaging/signature.sh make <file>` makes once, or with `SIGN=<identity>`; with neither it's signed ad hoc, and to macOS each build is another app that has to ask for Documents and drives again), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and the Linux program into `../dist`. Its head lists the settings: `OUT`, `ONLY`, `SIGN_KEY`, `SIGN`, `OLLAMA=no`, `INFERSSD=no`, and `UPDATE_KEY`, which also makes a signed update of the three. Built somewhere without `swiftc`, the Mac app opens in a browser window as it did before 1.3.0.
 
 Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for networks nearby and from being found by others.

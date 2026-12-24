@@ -991,7 +991,7 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
 
 A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
 
-On a Mac, macOS asks again after an update whether Chimera may read an external drive, since to macOS each build is a new app. An engine whose model lies on such a drive waits until you click **Allow**, and its line says so.
+On a Mac, macOS asks once, when Chimera first needs to, whether it may read your Documents, Desktop or Downloads, or an external drive. Click **Allow**; updates keep your answer. Until somebody answers, whatever needs that folder waits: a chat whose files are there, or an engine whose model lies on the drive, whose line says so.
 
 ### By hand
 
@@ -1005,7 +1005,7 @@ To check that it worked, look beside the logo at the top left. It shows the vers
 
 `app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) and InferSSD (28 MB) to put into the Mac app; `OLLAMA=no` and `INFERSSD=no` leave them out.
 
-**Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating).
+**Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating). For Macs make a signature too, also once: `app/packaging/signature.sh make <file>`, and build with `SIGN_KEY=<file>` as well. macOS then takes every build for the same app and keeps what you allowed it; without it, it asks again after each update. Keep that file as safe as the key: whoever has it can make an app that macOS takes for Chimera.
 
 To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_icons.py chimera_icon.png` (needs Pillow). The interface's pixel icons, lights and small animations (`app/web/icons.js`, part of `app/web/pixels.css` and `app/web/icons/px-*.png`) come from `app/packaging/make_pixels.py`.
 

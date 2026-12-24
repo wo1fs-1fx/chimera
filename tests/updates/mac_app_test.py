@@ -7,12 +7,14 @@ It builds the app with a key and build times made up for this run, under a name 
 opens it as Finder would (/usr/bin/open), so macOS sees an app that changes itself. It updates with its window
 put away and with it open, and to builds that crash and hang; then both parts of the finisher are ended in the
 middle, as if the power had gone; and it runs from a folder it can't write to. Its windows open behind what's on
-the screen, and it has a data folder, home folder and ports of its own. Needs Go and swiftc. About a minute and
-a half."""
+the screen, and it has a data folder, home folder and ports of its own. The first app is signed ad hoc, as they
+all were before they had a signature of their own (packaging/signature.sh); the ones after it carry one, made for
+this run. Needs Go and swiftc. About a minute and a half."""
 import argparse, http.client, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "..", "app")
+SIGNATURE = os.path.join(APP, "packaging", "signature.sh")
 ID = "local.chimera.updates-test"
 SECONDS = "8"
 stamp = lambda day: f"2026-12-{day:02d}T10:00:00Z"
@@ -126,9 +128,16 @@ def build_all():
     with open(os.path.join(BUILDS, "windows.swift"), "w") as f:
         f.write(WINDOWS)
     subprocess.run(["swiftc", "-o", os.path.join(BUILDS, "windows"), os.path.join(BUILDS, "windows.swift")], check=True)
-    env = {**os.environ, "SWIFT_FLAGS": "-D CHIMERA_TESTS", "ONLY": "mac", "OUT": os.path.join(BUILDS, "out"), "STAMP": FIRST, "UPDATE_KEY": KEY}
+    signature = os.path.join(BUILDS, "signature.pem")
+    run(SIGNATURE, "make", signature)
+    name = run(SIGNATURE, "name", signature)[1]
+    env = {**os.environ, "SWIFT_FLAGS": "-D CHIMERA_TESTS", "ONLY": "mac", "OUT": os.path.join(BUILDS, "out"), "STAMP": FIRST, "UPDATE_KEY": KEY, "SIGN_KEY": signature}
     subprocess.run(["bash", os.path.join(APP, "build.sh")], env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     check("build.sh makes the app and its update", os.path.exists(os.path.join(BUILDS, "out", "Chimera-update.zip")) and os.path.exists(os.path.join(BUILDS, "out", "update", "manifest.sig")))
+    known = lambda app: (re.findall(r"designated => (.*)", run("codesign", "-d", "-r-", app)[1]) or [""])[0]
+    out = os.path.join(BUILDS, "out", "Chimera.app")
+    check("signed with its own signature, the app and the programs in it", len(name) == 40 and all(f'certificate leaf = H"{name.lower()}"' in known(p) for p in
+          [out, os.path.join(out, "Contents", "MacOS", "chimera"), *(os.path.join(out, "Contents", "Helpers", h) for h in os.listdir(os.path.join(out, "Contents", "Helpers")))]), known(out))
     apps, updates = {}, {}
     for built, breaks in ((FIRST, ""), (NEW, ""), (LAST, ""), (CRASH, "os.Exit(3)"), (HANG, "signal.Ignore(syscall.SIGTERM)\n\ttime.Sleep(time.Hour)")):
         app = os.path.join(BUILDS, built[:10], "Try.app")
@@ -159,8 +168,9 @@ def build_all():
         info.update(CFBundleIdentifier=ID, CFBundleName="ChimeraUpdatesTest", CFBundleDisplayName="ChimeraUpdatesTest", ChimeraBuilt=built)
         with open(p, "wb") as f:
             plistlib.dump(info, f)
-        run("codesign", "--force", "-s", "-", "-i", ID + ".program", program)
-        code, said = run("codesign", "--force", "-s", "-", app)
+        sign = ["codesign", "--force", "-s", "-"] if built == FIRST else [SIGNATURE, "with", signature]
+        run(*sign, "-i", ID + ".program", program)
+        code, said = run(*sign, app)
         if code:
             raise SystemExit(said)
         apps[built] = app
@@ -169,6 +179,10 @@ def build_all():
             code, said = run(TOOL, "--make-update", KEY, built, updates[built], updates[built] + ".zip", f"darwin/arm64={app}")
             if code:
                 raise SystemExit(said)
+    # What macOS keeps with a permission is what it knows the app by, which the next build has to fit.
+    asked = known(apps[NEW])
+    fits = {b: run("codesign", "--verify", "-R=" + asked, apps[b])[0] == 0 for b in (FIRST, NEW, LAST)}
+    check("macOS takes the signed builds for one app, and the first for another", fits == {FIRST: False, NEW: True, LAST: True}, (asked, fits))
     return apps, updates
 
 

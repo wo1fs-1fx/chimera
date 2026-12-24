@@ -5,7 +5,10 @@
 #
 #   OUT=<folder>    builds there instead of ../dist
 #   ONLY=mac        builds one system's (mac, windows or linux) and makes no zips
-#   SIGN=<identity> signs the Mac app with a certificate from the keychain instead of ad hoc
+#   SIGN_KEY=<file> signs the Mac app with the signature in this file, the same on every build: macOS then takes them
+#                   for one app and doesn't ask its person again after an update. (packaging/signature.sh make <file>
+#                   makes it, once.)
+#   SIGN=<identity> signs it with a certificate from the keychain. (With neither it's signed ad hoc.)
 #   OLLAMA=no       leaves Chimera's own Ollama out of the Mac app (packaging/ollama.sh makes it: a
 #                   191 MB download the first time)
 #   INFERSSD=no     leaves out InferSSD, which runs models bigger than the memory (packaging/inferssd.sh
@@ -16,6 +19,8 @@
 set -euo pipefail
 UPDATE_KEY=${UPDATE_KEY:-}
 [ -z "$UPDATE_KEY" ] || UPDATE_KEY=$(cd "$(dirname "$UPDATE_KEY")" && pwd)/$(basename "$UPDATE_KEY")
+SIGN_KEY=${SIGN_KEY:-}
+[ -z "$SIGN_KEY" ] || SIGN_KEY=$(cd "$(dirname "$SIGN_KEY")" && pwd)/$(basename "$SIGN_KEY")
 cd "$(dirname "$0")"
 VERSION=$(grep -E '^const Version' main.go | sed -E 's/.*"(.*)".*/\1/')
 OUT=${OUT:-../dist}
@@ -82,12 +87,14 @@ if wants mac; then
     NO_INFERSSD="since packaging/inferssd.sh couldn't make it (above)"
   fi
   chmod +x "$APPDIR/MacOS/"*
-  # Sign the programs, then the whole bundle (ad hoc unless SIGN names a certificate). Without this,
-  # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
+  # Sign the programs, then the whole bundle. Without this, Macs that receive the app over AirDrop,
+  # Messages or a download say it's "damaged".
   if command -v codesign >/dev/null 2>&1; then
-    [ "$PROGRAM" = chimera ] || codesign --force -s "$SIGN" -i local.chimera.program "$APPDIR/MacOS/chimera"
-    [ -z "$READER" ] || codesign --force -s "$SIGN" -i local.chimera.pdfread "$READER"
-    codesign --force -s "$SIGN" "$OUT/Chimera.app"
+    sign() { if [ -n "$SIGN_KEY" ]; then packaging/signature.sh with "$SIGN_KEY" "$@"; else codesign --force -s "$SIGN" "$@"; fi; }
+    [ "$PROGRAM" = chimera ] || sign -i local.chimera.program "$APPDIR/MacOS/chimera"
+    [ -z "$READER" ] || sign -i local.chimera.pdfread "$READER"
+    sign "$OUT/Chimera.app"
+    [ -n "$SIGN_KEY" ] || [ "$SIGN" != - ] || [ -z "$UPDATE_KEY" ] || AD_HOC=1
   else
     python3 packaging/sign_macos.py "$OUT/Chimera.app"
   fi
@@ -130,4 +137,8 @@ fi
 if [ -n "${NO_INFERSSD:-}" ]; then
   echo
   echo "The Mac app is without InferSSD, $NO_INFERSSD. It works, but not with models bigger than the memory."
+fi
+if [ -n "${AD_HOC:-}" ]; then
+  echo
+  echo "The Mac app is signed ad hoc: after this update macOS asks again on every Mac what Chimera may read. SIGN_KEY=<file> keeps what was allowed."
 fi
