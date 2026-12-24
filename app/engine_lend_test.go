@@ -509,7 +509,11 @@ func TestAnotherComputersChatRunsOnALentEngine(t *testing.T) {
 	offered := func() []ModelInfo {
 		hub.mu.Lock()
 		defer hub.mu.Unlock()
-		return append([]ModelInfo(nil), hub.st.Devices["w"].models...)
+		d := hub.st.Devices["w"]
+		if !d.lending { // it says so in a heartbeat of its own
+			return nil
+		}
+		return append([]ModelInfo(nil), d.models...)
 	}
 	waitOffered := func(what string, ok func([]ModelInfo) bool) {
 		t.Helper()
@@ -596,7 +600,8 @@ func TestALentEngineThatFailsHandsTheStepBack(t *testing.T) {
 	defer lendApp.node.Disconnect("now")
 	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		hub.mu.Lock()
-		ok := hasModel(hub.st.Devices["w"].models, "fake")
+		d := hub.st.Devices["w"]
+		ok := d.lending && hasModel(d.models, "fake") // it says so in a heartbeat of its own
 		hub.mu.Unlock()
 		if ok {
 			break
