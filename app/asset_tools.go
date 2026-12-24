@@ -525,6 +525,9 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 	case s.Head == "": // nothing to probe: what's on disk says
 		ready = len(need.parts) == 0
 	}
+	if ready && s.Now != nil && len(need.parts) > 0 {
+		need = t.needs(s, p) // an install may have ended since that was looked at
+	}
 	older := ready && s.Now != nil && len(need.parts) > 0 // it works, and there's a newer one
 	v.Job = t.jobView(s.ID)
 	switch {

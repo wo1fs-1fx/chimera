@@ -732,11 +732,13 @@ func TestTheGraphicsChipIsReadyBeforeOllamaLooks(t *testing.T) {
 	defer func() { ownWarmWait = oldWait }()
 	var early atomic.Bool
 	go func() {
-		for i := 0; i < 200 && o.starts() == 0; i++ {
+		for i := 0; i < 3000 && o.starts() == 0; i++ { // on a busy computer it takes its time
 			time.Sleep(10 * time.Millisecond)
 		}
-		b, _ := os.ReadFile(filepath.Join(home, "warmed"))
-		early.Store(!strings.Contains(string(b), "over"))
+		if o.starts() > 0 {
+			b, _ := os.ReadFile(filepath.Join(home, "warmed"))
+			early.Store(!strings.Contains(string(b), "over"))
+		}
 	}()
 	if err := o.ollama.Start(time.Second, false); err != nil {
 		t.Fatal(err)

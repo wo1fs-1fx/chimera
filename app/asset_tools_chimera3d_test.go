@@ -27,6 +27,27 @@ func newC3DInstall(t *testing.T) *installRig {
 	return r
 }
 
+// What's missing and whether it works are looked at one after the other: an install that ends between the two doesn't
+// make a row that's ready and has something to update.
+func TestARowDrawnAsItsInstallEnds(t *testing.T) {
+	r := newC3DInstall(t)
+	if v := r.installed(t, "chimera3d"); v.State != "ready" {
+		t.Fatalf("%+v", v)
+	}
+	s, _ := assetToolSpecOf("chimera3d")
+	dir, now := r.c3d(), s.Now
+	must(t, os.Rename(dir, dir+"-away"))
+	r.app.edit3d.forget()
+	s.Now = func(a *App) (bool, string) { // what an install does as it ends
+		must(t, os.Rename(dir+"-away", dir))
+		a.edit3d.forget()
+		return now(a)
+	}
+	if v := r.app.assetTools.view(s, r.app.assetToolPaths(), 500e9); v.State != "ready" || v.Needs != "" || v.NeedGB != 0 {
+		t.Errorf("%+v", v)
+	}
+}
+
 // serveC3D puts a Chimera3D of these files on the stand-in GitHub, as the one this Chimera installs.
 func (r *installRig) serveC3D(t *testing.T, files map[string]string) {
 	t.Helper()
