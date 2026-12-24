@@ -995,7 +995,7 @@ func TestAnUpdateDoesntSendInferSSDAgain(t *testing.T) {
 		put(name, text)
 	}
 	put("Contents/MacOS/chimera", scriptChimera("1.3.0", stampA))
-	files["Contents/MacOS/chimera"] = scriptChimera("1.3.1", stampB)
+	files["Contents/MacOS/chimera"] = scriptChimera(Version, stampB)
 	var all [][]byte
 	for _, text := range files {
 		all = append(all, []byte(text))

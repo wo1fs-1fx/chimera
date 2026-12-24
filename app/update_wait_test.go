@@ -26,7 +26,7 @@ func newWaitRig(t *testing.T) *waitRig {
 	r := &waitRig{updateRig: newUpdateRig(t)}
 	r.a = r.app(t, stampA)
 	r.u = r.a.updates
-	prog := []byte(strings.Replace(scriptChimera("1.3.1", stampB), "\n", `
+	prog := []byte(strings.Replace(scriptChimera(Version, stampB), "\n", `
 d=$(dirname "$0")
 if [ "$1" = --finish-update ]; then
   echo x >> "$d/../finishers"
@@ -795,7 +795,7 @@ func TestAComputerByItselfNoticesAnUpdate(t *testing.T) {
 	if v := a.updates.view(nil); v.Ready != nil {
 		t.Fatalf("there's one already: %+v", v)
 	}
-	prog := []byte(scriptChimera("1.3.1", stampB))
+	prog := []byte(scriptChimera(Version, stampB))
 	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
 	other := newUpdateStore(a.dataDir) // chimera --add-update, which couldn't reach the one that runs
 	other.keys = a.updates.store.keys

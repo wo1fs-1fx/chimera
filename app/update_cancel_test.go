@@ -139,7 +139,7 @@ func TestAFileTheDiskSpoiltIsPutRight(t *testing.T) {
 	r := newUpdateRig(t)
 	fx2 := r.app(t, stampA)
 	r.join(t, fx2, "FX2")
-	prog := []byte(scriptChimera("1.3.1", stampB) + "#" + strings.Repeat("x", 1<<20) + "\n")
+	prog := []byte(scriptChimera(Version, stampB) + "#" + strings.Repeat("x", 1<<20) + "\n")
 	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
 	spoil := func(a *App) string {
 		t.Helper()

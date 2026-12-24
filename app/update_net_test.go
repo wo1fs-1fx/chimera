@@ -147,7 +147,7 @@ func (r *updateRig) beat(a *App) {
 // put gives a computer an update made at stamp, and returns the new program's bytes.
 func (r *updateRig) put(t *testing.T, a *App, stamp string) []byte {
 	t.Helper()
-	prog := []byte(scriptChimera("1.3.1", stamp) + "#" + strings.Repeat("x", 3<<20) + "\n")
+	prog := []byte(scriptChimera(Version, stamp) + "#" + strings.Repeat("x", 3<<20) + "\n")
 	from := writeUpdate(t, r.key, testManifest(stamp, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
 	if _, err := a.updates.store.add(from, a.updates.version, a.updates.stamp); err != nil {
 		t.Fatal(err)
@@ -381,7 +381,7 @@ func TestAComputerTakesNothingItShouldnt(t *testing.T) {
 	fx2 := r.app(t, stampB)
 	r.join(t, fx2, "FX2")
 	r.put(t, r.host, stampC)
-	prog := []byte(scriptChimera("1.3.1", stampC))
+	prog := []byte(scriptChimera(Version, stampC))
 	send := func(raw, sig []byte) {
 		f := func(w http.ResponseWriter, q *http.Request, next http.Handler) {
 			if q.URL.Path == "/v1/update/manifest" {
@@ -476,11 +476,11 @@ func TestTheNewBuildIsTriedBeforeAnythingStops(t *testing.T) {
 		}
 	}
 	try(stampB, "#!/bin/sh\nexit 7\n", "doesn't run on this computer")
-	try(stampC, scriptChimera("1.3.1", stampB), "isn't the one it should be")
+	try(stampC, scriptChimera(Version, stampB), "isn't the one it should be")
 	// A later one was put in its place by hand while this one runs.
-	writeScript(t, place, scriptChimera("1.3.1", "2027-01-01T00:00:00Z"))
+	writeScript(t, place, scriptChimera(Version, "2027-01-01T00:00:00Z"))
 	before, _ = os.ReadFile(place)
-	try(stampD, scriptChimera("1.3.1", stampD), "put in its place already")
+	try(stampD, scriptChimera(Version, stampD), "put in its place already")
 	// No room beside it.
 	writeScript(t, place, scriptChimera("1.3.0", stampA))
 	before, _ = os.ReadFile(place)
@@ -492,12 +492,12 @@ func TestTheNewBuildIsTriedBeforeAnythingStops(t *testing.T) {
 		}
 		return 1 << 40
 	}
-	try("2026-12-23T11:00:00Z", scriptChimera("1.3.1", "2026-12-23T11:00:00Z"), "isn't room on the disk")
+	try("2026-12-23T11:00:00Z", scriptChimera(Version, "2026-12-23T11:00:00Z"), "isn't room on the disk")
 	diskFree = was
 	if os.Getuid() != 0 {
 		_ = os.Chmod(filepath.Dir(place), 0o555)
 		defer os.Chmod(filepath.Dir(place), 0o755)
-		try("2026-12-23T12:00:00Z", scriptChimera("1.3.1", "2026-12-23T12:00:00Z"), "can't be written to")
+		try("2026-12-23T12:00:00Z", scriptChimera(Version, "2026-12-23T12:00:00Z"), "can't be written to")
 	}
 }
 

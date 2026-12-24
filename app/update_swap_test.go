@@ -61,7 +61,7 @@ func TestStandInChimera(t *testing.T) {
 		b, _ := json.Marshal(r)
 		_ = os.WriteFile(filepath.Join(data, "resumed."+updateName(stamp)), b, 0o644)
 	}
-	run := runFile{PID: os.Getpid(), Port: port, Version: "1.3.1", Built: stamp, Started: time.Now()}
+	run := runFile{PID: os.Getpid(), Port: port, Version: Version, Built: stamp, Started: time.Now()}
 	writeRunFile(data, run)
 	end := func(why string) {
 		run.Ended = why
@@ -76,7 +76,7 @@ func TestStandInChimera(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, pingView{App: "chimera", Version: "1.3.1", Built: stamp, PID: os.Getpid(), Data: dataMark(data)})
+		writeJSON(w, 200, pingView{App: "chimera", Version: Version, Built: stamp, PID: os.Getpid(), Data: dataMark(data)})
 	})
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -93,7 +93,7 @@ func playChimera(t *testing.T, how, stamp string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("#!/bin/sh\n[ \"$1\" = --version ] && echo chimera 1.3.1 built %s && exit\nCHIMERA_STANDIN='%s %s' exec '%s' -test.run='^TestStandInChimera$' -- \"$@\"\n", stamp, how, stamp, exe)
+	return fmt.Sprintf("#!/bin/sh\n[ \"$1\" = --version ] && echo chimera "+Version+" built %s && exit\nCHIMERA_STANDIN='%s %s' exec '%s' -test.run='^TestStandInChimera$' -- \"$@\"\n", stamp, how, stamp, exe)
 }
 
 // swapRig is an old Chimera that runs, and a new one that lies ready beside it.
@@ -111,7 +111,7 @@ func newSwapRig(t *testing.T, app bool, old, fresh string) *swapRig {
 	}
 	dir, data := realDir(t.TempDir()), realDir(t.TempDir())
 	_ = os.Mkdir(filepath.Join(data, "updates"), 0o755)
-	p := &swapPlan{Format: planFormat, ID: randomID(6), Order: "o1", From: stampA, To: stampB, Version: "1.3.1", At: time.Now(),
+	p := &swapPlan{Format: planFormat, ID: randomID(6), Order: "o1", From: stampA, To: stampB, Version: Version, At: time.Now(),
 		Data: data, Port: freePorts(t, uiPortTries), Place: filepath.Join(dir, "chimera"), How: runsPlain, Dir: dir,
 		Lending: true, Hidden: true, Step: stepReady, file: planPath(data),
 		pace: updateTimes{Stop: 5 * time.Second, Up: 25 * time.Second, Prove: time.Second, Away: 400 * time.Millisecond, End: 500 * time.Millisecond}}

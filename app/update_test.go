@@ -55,7 +55,7 @@ func macApp(files map[string]string) updatePlatform {
 }
 
 func testManifest(built string, systems map[string]updatePlatform) updateManifest {
-	return updateManifest{Format: 1, App: "chimera", Version: "1.3.1", Built: built, Platforms: systems}
+	return updateManifest{Format: 1, App: "chimera", Version: Version, Built: built, Platforms: systems}
 }
 
 func signed(t *testing.T, key ed25519.PrivateKey, m any) (raw, sig []byte) {
@@ -247,14 +247,14 @@ func TestASignedUpdateIsStillLookedOver(t *testing.T) {
 }
 
 func TestOnlyANewerBuildTakesThisOnesPlace(t *testing.T) {
-	m := testManifest(stampB, nil) // 1.3.1
+	m := testManifest(stampB, nil)
 	for _, c := range []struct{ version, stamp, says string }{
 		{"1.3.0", stampA, ""},
-		{"1.3.1", stampA, ""},
-		{"1.3.1", stampB, "already"},
-		{"1.3.1", stampC, "older"},
+		{Version, stampA, ""},
+		{Version, stampB, "already"},
+		{Version, stampC, "older"},
 		{"1.3.0", stampC, "older"}, // a version more, but built before
-		{"1.4.0", stampA, "older"}, // built after, but a version less
+		{"99.0.0", stampA, "older"}, // built after, but a version less
 		{"1.3.0", "", "doesn't say when it was built"},
 		{"1.3.0", "yesterday", "doesn't say when it was built"},
 	} {
