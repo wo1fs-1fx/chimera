@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -311,6 +312,124 @@ func TestATestCutOffByQuittingIsntKept(t *testing.T) {
 	}
 	if skillStatusOf(s, "one") != "" {
 		t.Error("the skill counts as failed")
+	}
+}
+
+// socketFolder is the folder a running hidden Chrome keeps its socket in, in the temporary folder.
+func socketFolder(t *testing.T, profile string) string {
+	t.Helper()
+	at := ""
+	waitFor(t, "Chrome's link to its socket", func() bool {
+		at, _ = os.Readlink(filepath.Join(profile, "SingletonSocket"))
+		return at != ""
+	})
+	if in := filepath.Dir(at); fileExists(in) {
+		return in
+	}
+	t.Fatalf("no folder for %q", at)
+	return ""
+}
+
+// A hidden Chrome leaves nothing in the temporary folder: not its profile, nor the folder of its socket, which Chrome
+// itself never removes.
+func TestAHiddenChromeLeavesNothingBehind(t *testing.T) {
+	chrome := chromePath()
+	if chrome == "" || runtime.GOOS == "windows" {
+		t.Skip("no Chrome here, or one that keeps no socket")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := startHeadless(ctx, chrome, 400, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.stop()
+	if !slices.ContainsFunc(h.cmd.Args, func(a string) bool {
+		return strings.HasPrefix(a, "--disable-features=") && strings.HasSuffix(a, ",MacAppCodeSignClone")
+	}) {
+		t.Error("on a Mac it copies its whole app at each start")
+	}
+	beside := socketFolder(t, h.profile)
+	h.stop()
+	stopChromes(false) // waits for what's still being removed
+	for _, p := range []string{h.profile, beside} {
+		if fileExists(p) {
+			t.Errorf("%s stayed", p)
+		}
+	}
+}
+
+// One that stops as it starts is started once more, and no more than that.
+func TestAChromeThatStopsAsItStartsIsStartedAgain(t *testing.T) {
+	chrome := chromePath()
+	if chrome == "" || runtime.GOOS == "windows" {
+		t.Skip("no Chrome here, or no scripts to stand in for one")
+	}
+	dir := t.TempDir()
+	standIn := func(name, then string) (path, starts string) {
+		path, starts = filepath.Join(dir, name), filepath.Join(dir, name+".starts")
+		script := "#!/bin/sh\necho >> '" + starts + "'\n" + then + "\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path, starts
+	}
+	started := func(file string) int { b, _ := os.ReadFile(file); return strings.Count(string(b), "\n") }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	once, starts := standIn("once", `[ $(wc -l < "$0.starts") -gt 1 ] && exec '`+chrome+`' "$@"; exit 6`)
+	h, err := startHeadless(ctx, once, 400, 300)
+	if err != nil || started(starts) != 2 {
+		t.Fatalf("%v, after %d starts", err, started(starts))
+	}
+	h.stop()
+	never, starts := standIn("never", "exit 6")
+	if _, err := startHeadless(ctx, never, 400, 300); err == nil || err.Error() != "Chrome stopped as it started" || started(starts) != 2 {
+		t.Errorf("one that never starts: %v, after %d starts", err, started(starts))
+	}
+}
+
+// Of what a profile's link leads to, only what Chrome puts there goes, and its folder only when nothing else is in it.
+func TestOnlyChromesOwnGoesWithAProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Chrome makes no such link there")
+	}
+	tmp := t.TempDir()
+	profile := func(name, to string) string {
+		dir := filepath.Join(tmp, name)
+		if err := errors.Join(os.Mkdir(dir, 0o700), os.Symlink(to, filepath.Join(dir, "SingletonSocket"))); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	folder := func(name string, files ...string) string {
+		dir := filepath.Join(tmp, name)
+		err := os.Mkdir(dir, 0o700)
+		for _, f := range files {
+			err = errors.Join(err, os.WriteFile(filepath.Join(dir, f), nil, 0o600))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	alone, shared, other := folder("a.Chrome.Abc123", "SingletonSocket", "SingletonCookie"), folder("b.Chrome.Abc123", "SingletonSocket", "SingletonCookie", "letter.txt"), folder("mine", "letter.txt")
+	for _, dir := range []string{profile("1", filepath.Join(alone, "SingletonSocket")), profile("2", filepath.Join(shared, "SingletonSocket")),
+		profile("3", filepath.Join(other, "letter.txt")), profile("4", filepath.Join(tmp, "nowhere", "SingletonSocket"))} {
+		if err := dropProfile(dir); err != nil || fileExists(dir) {
+			t.Errorf("%s: %v, there: %v", filepath.Base(dir), err, fileExists(dir))
+		}
+	}
+	if fileExists(alone) {
+		t.Error("the socket's folder stayed")
+	}
+	for _, p := range []string{filepath.Join(shared, "letter.txt"), filepath.Join(other, "letter.txt")} {
+		if !fileExists(p) {
+			t.Errorf("%s went", p)
+		}
+	}
+	if fileExists(filepath.Join(shared, "SingletonSocket")) || fileExists(filepath.Join(shared, "SingletonCookie")) {
+		t.Error("Chrome's own stayed beside the letter")
 	}
 }
 

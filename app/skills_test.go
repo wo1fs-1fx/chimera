@@ -681,6 +681,7 @@ func TestAHiddenChromeEndsWithChimera(t *testing.T) {
 	if h.watch == nil {
 		t.Fatal("no watchdog for Chrome")
 	}
+	beside := socketFolder(t, h.profile)
 	loseWatch(h.watch) // as when Chimera is killed
 	select {
 	case <-h.exited:
@@ -688,6 +689,9 @@ func TestAHiddenChromeEndsWithChimera(t *testing.T) {
 		t.Fatal("Chrome kept running after Chimera ended")
 	}
 	waitFor(t, "its profile to go with it", func() bool { return !fileExists(h.profile) })
+	if fileExists(beside) {
+		t.Errorf("%s stayed", beside)
+	}
 	if !groupGone(h.cmd.Process.Pid) {
 		time.Sleep(time.Second) // its helpers go with the group
 		if !groupGone(h.cmd.Process.Pid) {

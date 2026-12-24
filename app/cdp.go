@@ -324,6 +324,18 @@ type headless struct {
 // person's) and DevTools on a free port it picks, and waits for it to say which.
 // extra are more switches (heldChrome's, to keep its pages off the internet).
 func startHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
+	h, err := tryHeadless(ctx, chrome, width, height, extra...)
+	if errors.Is(err, errChromeAtStart) && ctx.Err() == nil {
+		// Seen once in thousands of starts, on a Mac: a Chrome that starts just as another one ends looks for its own
+		// parts in the copy of the app that the other is removing. The next one starts.
+		h, err = tryHeadless(ctx, chrome, width, height, extra...)
+	}
+	return h, err
+}
+
+var errChromeAtStart = errors.New("Chrome stopped as it started")
+
+func tryHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
 	profile, err := os.MkdirTemp("", "chimera-chrome-*")
 	if err != nil {
 		return nil, err
@@ -331,7 +343,9 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
 		"--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
 		"--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
-		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+		// The last keeps Chrome on a Mac from copying its whole app (1,945 files) to a folder macOS hides at each start,
+		// where the copy stays until the Mac is started again. Without it Chrome is there in half the time.
+		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,MacAppCodeSignClone",
 		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height)}
 	args = append(append(args, extra...), "about:blank")
 	cmd := chromeCommand(chrome, profile, args)
@@ -340,7 +354,7 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 	hideWindow(cmd)
 	h := &headless{cmd: cmd, profile: profile, exited: make(chan struct{})}
 	if err := h.start(ctx); err != nil { // chromes.go
-		os.RemoveAll(profile)
+		dropProfile(profile)
 		return nil, err
 	}
 	exited := h.exited
@@ -357,7 +371,7 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 		select {
 		case <-exited:
 			h.stop()
-			return nil, errors.New("Chrome stopped as it started")
+			return nil, errChromeAtStart
 		case <-ctx.Done():
 			h.stop()
 			return nil, errors.New("Chrome didn't start in time")

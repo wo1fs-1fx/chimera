@@ -65,7 +65,7 @@ func chromeEnded(h *headless) {
 	left := func() { chromes.Lock(); chromes.leaving--; chromes.Unlock() }
 	h.watch.stop()
 	ownChromeEnded(h) // asset_tools_chrome.go
-	if os.RemoveAll(h.profile) == nil {
+	if dropProfile(h.profile) == nil {
 		left()
 		return
 	}
@@ -73,11 +73,24 @@ func chromeEnded(h *headless) {
 		defer left()
 		for _, wait := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, time.Second, 3 * time.Second} {
 			time.Sleep(wait)
-			if os.RemoveAll(h.profile) == nil {
+			if dropProfile(h.profile) == nil {
 				return
 			}
 		}
 	}()
+}
+
+// dropProfile removes a hidden Chrome's profile, and before it the folder Chrome keeps its socket in, which it leaves
+// in the temporary folder however it's ended: one for every page that's looked at. The profile has a link to it. Only
+// what Chrome puts there goes, and the folder itself once it's empty. (exec_unix.go's watchdog does the same.)
+func dropProfile(profile string) error {
+	if at, err := os.Readlink(filepath.Join(profile, "SingletonSocket")); err == nil && filepath.Base(at) == "SingletonSocket" {
+		in := filepath.Dir(at)
+		for _, p := range []string{at, filepath.Join(in, "SingletonCookie"), in} {
+			_ = os.Remove(p)
+		}
+	}
+	return os.RemoveAll(profile)
 }
 
 // stopChromes stops every hidden Chrome, as Chimera quits; with last, none may start any more.
@@ -148,7 +161,7 @@ func sweepChromes(tmp string, now time.Time, commands func() string) (n int, siz
 			continue
 		}
 		was := folderBytes(dir)
-		if os.RemoveAll(dir) == nil {
+		if dropProfile(dir) == nil {
 			n, size = n+1, size+was
 		}
 	}

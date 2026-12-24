@@ -72,7 +72,12 @@ i=0
 while [ $i -lt 20 ] && kill -s 0 -- -"$1" 2>/dev/null; do sleep 0.5; i=$((i+1)); done
 kill -s KILL -- -"$1" 2>/dev/null
 fi
-[ -n "$2" ] && rm -rf -- "$2"`
+[ -n "$2" ] || exit
+s=$(readlink -- "$2/SingletonSocket")
+case $s in
+*/SingletonSocket) rm -f -- "$s" "${s%/*}/SingletonCookie"; rmdir -- "${s%/*}";;
+esac
+rm -rf -- "$2"`
 
 // startWatchdog watches over cmd, which has just been started with newProcessGroup; drop is the folder
 // that's for it alone ("" for none). Call the watchdog off (stop) before stopping cmd yourself.
@@ -132,7 +137,7 @@ func endLeftChromes(tmp string) (n int) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		_ = syscall.Kill(-pid, syscall.SIGKILL) // its helpers too
-		_ = os.RemoveAll(profile)
+		_ = dropProfile(profile)
 		n++
 	}
 	return n

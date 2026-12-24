@@ -265,7 +265,7 @@ class Browser(cdp.Chrome):
         self.port, self.id = port, 0
         self.proc = subprocess.Popen([cdp.CHROME, "--headless=new", "--remote-debugging-port=%d" % port, "--user-data-dir=" + os.path.join(work, "chrome"),
                                       "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--mute-audio",
-                                      "--disable-background-networking", "--disable-component-update", "--disable-features=Translate,CalculateNativeWinOcclusion",
+                                      "--disable-background-networking", "--disable-component-update", "--disable-features=Translate,CalculateNativeWinOcclusion,MacAppCodeSignClone",
                                       "--disable-backgrounding-occluded-windows", "--host-resolver-rules=MAP phone.test 127.0.0.1", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         end = time.time() + 30
