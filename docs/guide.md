@@ -911,7 +911,7 @@ Its row under **This computer** on the **Network** page says why:
 - **Shared once timed**: it's bigger than the graphics card's memory, so Chimera first finds out how it does ([Lend your computer](#5-lend-your-computer)). That waits until you're connected and the computer has nothing else to do. **Models → Advanced → Test speed** does it now.
 - **Too slow to lend**: it was timed, and writes under 5 tokens a second.
 - **Over your … GB limit**: **Settings → Lending → Largest model to lend** is yours to change.
-- **Didn't work**: Chimera tried it twice, and Ollama couldn't run it or it wrote gibberish. Rest the mouse on the words to see what happened. It's shared again as soon as it works, in a chat or with **Test speed**.
+- **Didn't work**: Chimera tried it twice, and Ollama couldn't run it or it wrote gibberish. Or the computer stopped in the middle of it, and then Chimera doesn't try it again by itself. Rest the mouse on the words to see what happened. It's shared again as soon as it works, in a chat or with **Test speed**.
 - **Not shared**: its box is off.
 
 </details>

@@ -373,7 +373,8 @@ func TestFakeEngineServer(t *testing.T) {
 		}
 		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
 		send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 12, "completion_tokens": 4},
-			"timings": map[string]float64{"predicted_n": 4, "predicted_per_second": 3.82}})
+			"timings": map[bool]map[string]float64{false: {"predicted_n": 4, "predicted_per_second": 3.82},
+				true: {"predicted_n": 200, "predicted_per_second": 3.82, "prompt_n": 2700, "prompt_per_second": 800}}[strings.Contains(last, "stands in a warehouse")]}) // it's being timed (timing_test.go)
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		fl.Flush()
 	})

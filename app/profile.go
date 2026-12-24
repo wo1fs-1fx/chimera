@@ -138,7 +138,13 @@ type perfEntry struct {
 	Updated    time.Time `json:"updated"`
 	// Test is what came of timing it with Chimera's own page (timing.go), nil until then.
 	Test *modelTest `json:"test,omitempty"`
+	// Begun is what it's being timed as (modelTest.Of), while that lasts. A computer that froze or crashed in the
+	// middle of it leaves this behind.
+	Begun string `json:"begun,omitempty"`
 }
+
+// begunAs says whether timing it as of was begun and never came to an end.
+func (e perfEntry) begunAs(of string) bool { return of != "" && e.Begun == of }
 
 // speed is how many tokens a second it writes here, by what it has done, or by its test alone when that was too short
 // for the average.
@@ -195,10 +201,9 @@ func (p *PerfStore) Record(model string, st ChatStats) {
 	if e.Test != nil && e.Test.Fault != "" { // it works after all: it's timed anew
 		e.Test = nil
 	}
+	e.Begun = ""
 	p.m[key] = e
-	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
-		_ = writeFileAtomic(p.path, b)
-	}
+	p.saveLocked()
 }
 
 // RecordTest keeps what timing a model gave (timing.go). Its speed counts as one more reply's, or as the first when the
@@ -212,9 +217,7 @@ func (p *PerfStore) RecordTest(model string, t modelTest, st ChatStats) {
 	}
 	e.Test, e.Updated = &t, time.Now()
 	p.m[key] = e
-	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
-		_ = writeFileAtomic(p.path, b)
-	}
+	p.saveLocked()
 	p.mu.Unlock()
 	if t.Fault == "" {
 		p.Record(model, st)
@@ -234,8 +237,25 @@ func (p *PerfStore) RecordLoad(model string, secs float64) {
 	e.LoadS = round1(secs)
 	e.Updated = time.Now()
 	p.m[key] = e
+	p.saveLocked()
+}
+
+func (p *PerfStore) saveLocked() {
 	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
 		_ = writeFileAtomic(p.path, b)
+	}
+}
+
+// Begin keeps that a model is about to be timed, before it's loaded, and as what. With "" it's over, however it went.
+func (p *PerfStore) Begin(model, of string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := normModel(model)
+	e := p.m[key]
+	if e.Begun != of {
+		e.Begun = of
+		p.m[key] = e
+		p.saveLocked()
 	}
 }
 
@@ -344,6 +364,9 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 			}
 		}
 		m.spill(sys, t)
+		if m.Spill != "" && p.Begun != "" && strings.HasPrefix(p.Begun, shortDigest(m)) && a.timing.Now() != m.Name {
+			m.Fault = timingBroke
+		}
 		m.OverLimit = overLendLimit(cfg, sys, m)
 		if m.Remote == "" { // nothing of one that runs elsewhere is read from this computer's memory
 			m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)

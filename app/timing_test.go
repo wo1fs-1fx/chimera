@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,8 +34,9 @@ type timedModel struct {
 	name, digest string
 	size         int64
 	caps         []string
-	says         string // "": the right answer; "miss", "junk", or an error of Ollama's
+	says         string // "": the right answer; "miss", "junk", "gone" (Ollama goes in the middle of it), or an error of Ollama's
 	onCard       int    // percent
+	params       string // "": 4B
 }
 
 func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
@@ -54,7 +56,7 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 		case "/api/tags":
 			tags := []any{}
 			for _, m := range o.models {
-				tags = append(tags, map[string]any{"name": m.name, "model": m.name, "digest": "sha256:" + m.digest, "size": m.size, "details": map[string]string{"parameter_size": "4B"}})
+				tags = append(tags, map[string]any{"name": m.name, "model": m.name, "digest": "sha256:" + m.digest, "size": m.size, "details": map[string]string{"parameter_size": firstOf(m.params, "4B")}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"models": tags})
 		case "/api/show":
@@ -112,7 +114,10 @@ func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"role": "assistant", "content": p}})
 				w.(http.Flusher).Flush()
-				n++
+				if n++; m.says == "gone" && n == 5 {
+					o.set(func() { o.loaded = "" })
+					panic(http.ErrAbortHandler)
+				}
 				time.Sleep(pace)
 			}
 			o.mu.Lock()
@@ -163,12 +168,16 @@ var (
 func timingApp(t *testing.T, o *timedOllama, sys SysInfo) *App {
 	t.Helper()
 	first, rests, looks, watches, again, patience, charges, battery, memory := timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, timingCharges, onBattery, freeMemoryNow
-	writes, most := timingWrites, timingMost
+	writes, most, naps := timingWrites, timingMost, timingNaps
 	timingFirst, timingRests, timingLooks, timingWatches = 0, 10*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond
 	timingAgain = []time.Duration{20 * time.Millisecond, time.Hour}
 	onBattery = func(*App) bool { return false }
 	freeMemoryNow = func() (int64, bool) { return 500e9, true }
-	a, _ := engineApp(t, nil)
+	model := filepath.Join(t.TempDir(), "fake.gguf") // 3 GB, none of it written
+	if err := errors.Join(os.WriteFile(model, nil, 0o644), os.Truncate(model, 3e9)); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := engineApp(t, func(s *EngineSpec) { s.ModelPaths = []string{model} })
 	t.Cleanup(func() { // the loop first
 		select {
 		case <-a.quit:
@@ -179,7 +188,7 @@ func timingApp(t *testing.T, o *timedOllama, sys SysInfo) *App {
 		a.timing.one.Lock()
 		defer a.timing.one.Unlock()
 		timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, timingCharges, onBattery, freeMemoryNow = first, rests, looks, watches, again, patience, charges, battery, memory
-		timingWrites, timingMost = writes, most
+		timingWrites, timingMost, timingNaps = writes, most, naps
 	})
 	a.ollama = NewOllamaMonitor(a, o.srv.URL)
 	a.sysMu.Lock()
@@ -377,6 +386,7 @@ func TestTestSpeed(t *testing.T) {
 		return w.Code, v
 	}
 	hold := make(chan struct{})
+	defer close(hold)
 	o.set(func() { o.hold = hold })
 	job, _, _ := a.timingNext(time.Now())
 	was := make(chan string, 1)
@@ -388,7 +398,13 @@ func TestTestSpeed(t *testing.T) {
 	waitTimed(t, "Chimera times it by itself", func() bool { return len(o.names()) == 1 })
 	o.set(func() { o.hold = nil }) // for the next one: the first still waits
 	code, v := ask("quick:26b")
-	if why := <-was; code != 200 || v["tok_s"] != 20.0 || v["read_s"] != 1200.0 || v["on_gpu"] != 31.0 || v["missed"] != false || why == "" {
+	why := ""
+	select {
+	case why = <-was:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Chimera's own goes on: %d %v", code, v)
+	}
+	if code != 200 || v["tok_s"] != 20.0 || v["read_s"] != 1200.0 || v["on_gpu"] != 31.0 || v["missed"] != false || why == "" {
 		t.Errorf("%d %v, and its own gave way with %q", code, v, why)
 	}
 	if lent := forRows(a.node.lentModels()); lent["quick:26b"].Name == "" {
@@ -466,7 +482,7 @@ func TestWhatKeepsAModelFromBeingTimed(t *testing.T) {
 	// On a Mac, one there's no memory for waits.
 	freeMemoryNow = func() (int64, bool) { return 2e9, true }
 	o.set(func() { o.loaded = "" })
-	if why := a.noRoomToTime(t.Context(), job.model); !strings.Contains(why, "GB is free") {
+	if why := a.noRoomToTime(t.Context(), job); !strings.Contains(why, "GB is free") {
 		t.Errorf("no memory for it: %q", why)
 	}
 }
@@ -538,9 +554,16 @@ func TestAModelBiggerThanTheGraphicsCard(t *testing.T) {
 
 // One that doesn't work isn't given to the network once it has failed twice, and is again once it works.
 func TestAModelThatDoesntWorkStaysHome(t *testing.T) {
-	o := newTimedOllama(t, timedModel{name: "bad:8b", digest: "aaaa", size: 5e9, caps: chatCaps, says: "error: unknown model architecture: 'x'"}, timedModel{name: "junk:8b", digest: "bbbb", size: 6e9, caps: chatCaps, says: "junk"},
+	o := newTimedOllama(t, timedModel{name: "bad:8b", digest: "aaaa", size: 5e9, caps: chatCaps, says: "error: unknown model architecture: 'x'", params: "8B"}, timedModel{name: "junk:8b", digest: "bbbb", size: 6e9, caps: chatCaps, says: "junk", params: "8B"},
 		timedModel{name: "miss:2b", digest: "cccc", size: 7e9, caps: chatCaps, says: "miss"})
 	a := timingApp(t, o, aMac)
+	job, _, _ := a.timingNext(time.Now())
+	if why := a.timeOne(job); why != "" || job.model.Name != "bad:8b" {
+		t.Fatalf("%s: %s", job.model.Name, why)
+	}
+	if lent := forRows(a.node.lentModels()); lent["bad:8b"].Name == "" {
+		t.Error("one try is held against it")
+	}
 	loopTiming(a)
 	waitTimed(t, "all are tried, the bad ones twice", func() bool { return len(o.names()) == 5 && a.timing.Now() == "" })
 	time.Sleep(100 * time.Millisecond)
@@ -558,10 +581,13 @@ func TestAModelThatDoesntWorkStaysHome(t *testing.T) {
 	if m, ok := pickLocalModel(a.annotate(a.ollama.State().Models), "", nil, "", ""); !ok || m.Name != "miss:2b" {
 		t.Errorf("Chimera picks one that doesn't work itself: %s", m.Name)
 	}
-	// Ollama going away in the middle says nothing about the model.
-	if !ollamaWent(fmt.Errorf("Ollama isn't running")) || ollamaWent(fmt.Errorf("unknown model architecture")) {
-		t.Error("which errors are the model's")
+	o.set(func() { o.loaded = "bad:8b" }) // the one at hand, and big enough
+	a.ollama.check()
+	if m, err := a.compactModel(); err != nil || m.Name != "miss:2b" {
+		t.Errorf("a summary is asked of one that doesn't work: %s, %v", m.Name, err)
 	}
+	o.set(func() { o.loaded = "" })
+	a.ollama.check()
 	// A chat with it works: it's lent again, and timed.
 	o.set(func() { o.models[0].says = "" })
 	a.perf.Record("bad:8b", ChatStats{EvalCount: 50, EvalDuration: 1e9})
@@ -574,12 +600,19 @@ func TestAModelThatDoesntWorkStaysHome(t *testing.T) {
 
 // An engine is timed once its Shared switch is on, if it has never answered here, and stopped again after.
 func TestASharedEngineIsTimed(t *testing.T) {
-	o := newTimedOllama(t)
+	o := newTimedOllama(t, timedModel{name: "left:1b", digest: "aaaa", size: 1e9, caps: []string{"embedding"}})
 	a := timingApp(t, o, aMac)
 	if _, due, _ := a.timingNext(time.Now()); due {
 		t.Fatal("one that isn't shared is due")
 	}
 	yes := true
+	for told := true; told; { // what's been said before
+		select {
+		case <-a.timing.turn.C():
+		default:
+			told = false
+		}
+	}
 	if _, err := a.engines.SetLend("fake", &yes, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -592,6 +625,29 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	if !due || job.engine != "fake" {
 		t.Fatalf("due: %v %+v", due, job)
 	}
+	// It isn't started beside a model somebody left in Ollama's memory, which it would push out, nor where there's no
+	// room for it.
+	o.set(func() { o.loaded = "left:1b" })
+	if why := a.timeOne(job); why != "left:1b is in memory" {
+		t.Errorf("beside a model in memory: %q", why)
+	}
+	o.set(func() { o.loaded = "" })
+	freeMemoryNow = func() (int64, bool) { return 4e9, true }
+	if why := a.timeOne(job); why != "it needs about 5 GB and 4 GB is free" {
+		t.Errorf("with little memory: %q", why)
+	}
+	if _, due, next := a.timingNext(time.Now()); due || time.Until(next) < 9*time.Minute || a.perf.Get(enginePrefix+"fake").LoadS != 0 {
+		t.Errorf("it's looked again at %v, due %v, or it was started all the same", next, due)
+	}
+	freeMemoryNow = func() (int64, bool) { return 500e9, true }
+	a.timing.mu.Lock()
+	a.timing.later = nil
+	a.timing.mu.Unlock()
+	a.perf.Begin(enginePrefix+"fake", job.of) // the computer froze over it
+	if _, due, _ := a.timingNext(time.Now()); due {
+		t.Error("an engine that froze the computer is started again")
+	}
+	a.perf.Begin(enginePrefix+"fake", "")
 	if why := a.timeOne(job); why != "" {
 		t.Fatal(why)
 	}
@@ -603,8 +659,11 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	if _, due, _ = a.timingNext(time.Now()); due {
 		t.Error("it's due again")
 	}
-	if m := a.engines.Lent()[0]; m.TokS != e.speed() || m.StartSecs != e.LoadS {
+	if m := a.engines.Lent()[0]; m.TokS != e.speed() || m.StartSecs != e.LoadS || m.ReadS != 800 {
 		t.Errorf("what the network gets: %+v", m)
+	}
+	if v := a.engines.Views()[0]; v.TokS != e.speed() {
+		t.Errorf("its card says %v tokens a second, it did %v", v.TokS, e.speed())
 	}
 	// One that somebody here has turned to by then stays up.
 	if err := a.engines.StartByHand(t.Context(), "fake"); err != nil {
@@ -631,19 +690,174 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	}
 }
 
+// A computer that froze or crashed while a model was timed isn't put through that again: only a try by hand, a chat
+// that works, or a new Ollama, model or computer changes that. Quitting in the middle is nothing of the kind.
+func TestAComputerThatFrozeOverAModel(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "big:26b", digest: "bbbb", size: 18.7e9, caps: chatCaps, onCard: 31}, timedModel{name: "small:4b", digest: "aaaa", size: 3e9, caps: chatCaps})
+	a := timingApp(t, o, anIMac)
+	hold := make(chan struct{})
+	defer close(hold)
+	o.set(func() { o.hold = hold })
+	next := func(name string) timingJob {
+		t.Helper()
+		a.timing.mu.Lock()
+		a.timing.later = nil
+		a.timing.mu.Unlock()
+		job, _, _ := a.timingNext(time.Now())
+		if job.model.Name != name {
+			t.Fatalf("next is %q, not %q", job.model.Name, name)
+		}
+		return job
+	}
+	kept := func() perfEntry { return NewPerfStore(a.dataDir).Get("big:26b") }
+	a.perf.RecordTest("small:4b", modelTest{Of: next("small:4b").of, TokS: 40}, ChatStats{})
+	job := next("big:26b")
+	went := make(chan string, 1)
+	go func() { went <- a.timeOne(job) }()
+	waitTimed(t, "it's being timed", func() bool { return len(o.names()) == 1 })
+	frozen := kept()
+	if !frozen.begunAs(job.of) {
+		t.Fatalf("nothing on the drive says that it was begun: %+v", frozen)
+	}
+	if m := forRows(a.annotate(a.ollama.State().Models))["big:26b"]; m.Fault != "" {
+		t.Errorf("while it's timed: %+v", m)
+	}
+	a.stopTiming() // Chimera quits
+	if why := <-went; why == "" || kept().Begun != "" {
+		t.Errorf("gave way with %q, and left %+v", why, kept())
+	}
+	next("big:26b")
+
+	// The computer froze.
+	a.perf.Begin("big:26b", job.of)
+	if job, due, _ := a.timingNext(time.Now()); due {
+		t.Errorf("it's tried again: %s", job.model.Name)
+	}
+	if m := forRows(a.annotate(a.ollama.State().Models))["big:26b"]; m.Spill != "untimed" || !strings.Contains(m.Fault, "stopped in the middle") || forRows(a.node.lentModels())["big:26b"].Name != "" {
+		t.Errorf("its row doesn't say why it isn't shared: %+v", m)
+	}
+	a.perf.Begin("small:4b", timedOf(ModelInfo{Digest: "sha256:aaaa"}, "0.40.21", anIMac))
+	if m := forRows(a.node.lentModels())["small:4b"]; m.Name == "" || m.Fault != "" {
+		t.Errorf("one that fits was well known, and is still shared: %+v", m)
+	}
+	o.set(func() { o.version = "0.40.22" })
+	a.ollama.check()
+	next("big:26b") // a new Ollama: it's due again
+	o.set(func() { o.version = "0.40.21" })
+	a.ollama.check()
+	a.perf.Record("big:26b", ChatStats{EvalCount: 50, EvalDuration: 1e9})
+	next("big:26b")
+	over, second := make(chan error, 1), make(chan struct{})
+	o.set(func() { o.hold = second })
+	n := len(o.names())
+	go func() { _, err := a.timeByHand(t.Context(), job.model); over <- err }()
+	waitTimed(t, "it's timed by hand", func() bool { return len(o.names()) == n+1 })
+	if !kept().begunAs(job.of) {
+		t.Errorf("by hand, nothing says that it was begun: %+v", kept())
+	}
+	close(second)
+	if err := <-over; err != nil || kept().Begun != "" || kept().Test == nil {
+		t.Errorf("by hand: %v, %+v", err, kept())
+	}
+	if m := forRows(a.annotate(a.ollama.State().Models))["big:26b"]; m.Spill != "runs" || m.Fault != "" {
+		t.Errorf("after that: %+v", m)
+	}
+}
+
+// Quitting Chimera in the middle of it leaves no mark, and none is begun after.
+func TestQuittingWhileAModelIsTimed(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "small:4b", digest: "bbbb", size: 3e9, caps: chatCaps})
+	a := timingApp(t, o, aMac)
+	o.set(func() { o.hold = make(chan struct{}) })
+	job, _, _ := a.timingNext(time.Now())
+	went := make(chan string, 1)
+	go func() { went <- a.timeOne(job) }()
+	waitTimed(t, "it's being timed", func() bool { return len(o.names()) == 1 })
+	a.Quit()
+	a.Shutdown()
+	if e := NewPerfStore(a.dataDir).Get("small:4b"); e.Begun != "" || e.Test != nil {
+		t.Errorf("it left %+v", e)
+	}
+	if first, then := <-went, a.timeOne(job); first == "" || then != "Chimera quits" || len(o.names()) != 1 {
+		t.Errorf("gave way with %q, and then %q", first, then)
+	}
+}
+
+// One that brings Ollama itself down is let be after the second time.
+func TestOllamaGoesInTheMiddleOfIt(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "heavy:8b", digest: "aaaa", size: 5e9, caps: chatCaps, says: "gone"})
+	a := timingApp(t, o, aMac)
+	for i := range 2 {
+		job, due, _ := a.timingNext(time.Now())
+		if !due {
+			t.Fatalf("not due for its try %d", i+1)
+		}
+		if why := a.timeOne(job); why != "" {
+			t.Fatal(why)
+		}
+		if lent := len(a.node.lentModels()); lent != 1-i {
+			t.Errorf("%d models lent after try %d", lent, i+1)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if job, due, _ := a.timingNext(time.Now()); due {
+		t.Errorf("%s has a third try within the hour", job.model.Name)
+	}
+	if m := a.annotate(a.ollama.State().Models)[0]; m.Fault != "Ollama ended the reply early" {
+		t.Errorf("why not: %q", m.Fault)
+	}
+	// One that isn't there at all says nothing about the model.
+	a.perf.RecordTest("heavy:8b", modelTest{Of: "another"}, ChatStats{})
+	job, _, _ := a.timingNext(time.Now())
+	o.srv.Close()
+	if why := a.timeOne(job); why != "Ollama doesn't answer" && why != "Ollama isn't running" || a.perf.Get("heavy:8b").Test.Fault != "" {
+		t.Errorf("%q, %+v", why, a.perf.Get("heavy:8b").Test)
+	}
+}
+
+// Whatever Chimera isn't told of, it finds by itself after a while; and a model that's switched to Shared is timed soon.
+func TestTimingFindsWhatsNew(t *testing.T) {
+	unshared := func(t *testing.T, naps time.Duration) *App {
+		o := newTimedOllama(t, timedModel{name: "small:4b", digest: "bbbb", size: 3e9, caps: chatCaps})
+		a := timingApp(t, o, aMac)
+		timingNaps = naps
+		a.updateConfig(func(c *Config) { c.Unshared = []string{"small:4b"} })
+		loopTiming(a)
+		time.Sleep(100 * time.Millisecond)
+		if len(o.names()) != 0 {
+			t.Fatal("one that isn't shared was timed")
+		}
+		return a
+	}
+	timed := func(a *App) func() bool { return func() bool { return a.perf.Get("small:4b").Test != nil } }
+	t.Run("by itself", func(t *testing.T) {
+		a := unshared(t, 30*time.Millisecond)
+		a.updateConfig(func(c *Config) { c.Unshared = nil }) // nobody says so
+		waitTimed(t, "it's found", timed(a))
+	})
+	t.Run("when it's shared", func(t *testing.T) {
+		a := unshared(t, time.Hour)
+		w := httptest.NewRecorder()
+		if a.handleSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"unshared":[]}`))); w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+		waitTimed(t, "it's timed", timed(a))
+	})
+}
+
 // One that takes for ever has written enough after a while, and one that never gets going is said to have failed,
 // rather than tried again and again.
 func TestTimingEnds(t *testing.T) {
 	o := newTimedOllama(t, timedModel{name: "slow:4b", digest: "bbbb", size: 3e9, caps: chatCaps})
 	a := timingApp(t, o, aMac)
 	job, _, _ := a.timingNext(time.Now())
-	o.set(func() { o.pace = 50 * time.Millisecond })
-	timingWrites, timingMost = time.Hour, 600*time.Millisecond // out of time as it writes
+	o.set(func() { o.pace = 100 * time.Millisecond })
+	timingWrites, timingMost = time.Hour, 600*time.Millisecond // out of time as it writes, at its first line or so
 	if why := a.timeOne(job); why != "" {
 		t.Fatal(why)
 	}
-	if e := a.perf.Get("slow:4b"); e.Test == nil || e.Test.Fault != "" || e.TokS < 10 || e.TokS > 25 {
-		t.Fatalf("what it had written says how fast it is: %+v %+v", e, e.Test)
+	if e := a.perf.Get("slow:4b"); e.Test == nil || e.Test.Fault != "" || e.Test.Missed || e.speed() < 2 || e.speed() > 14 {
+		t.Fatalf("what it had written says how fast it is, and not that it can't read: %+v %+v", e, e.Test)
 	}
 	o.set(func() { o.hold, o.version = make(chan struct{}), "0.40.22" })
 	a.ollama.check()

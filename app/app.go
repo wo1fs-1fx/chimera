@@ -472,6 +472,7 @@ func (a *App) Shutdown() {
 		a.stopChromes,     // the hidden ones that check pages
 		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
 		a.stopAllCommands, // servers models left running
+		a.stopTiming,      // a model that's being timed: it may be tried again (timing.go)
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()

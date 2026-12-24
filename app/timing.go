@@ -12,6 +12,10 @@ package main
 // Real work keeps the writing and starting true after that (PerfStore.Record). It's timed again when the model, its
 // Ollama or the computer changes.
 //
+// Loading a big model can bring a small computer to its knees, and Chimera, which does it by itself, may not do that
+// twice. So it's kept on the drive that a model is about to be timed (PerfStore.Begin) until that's over. One whose
+// timing never ended is only tried again by hand, or once something about it has changed.
+//
 // What a model did here counts for more than what its size says. One that's too big for a graphics card's memory
 // runs partly on the processor, and how well can't be told by its size: on FX0, with 8 GB on its card, four models
 // of 19 to 36 GB wrote 17 to 31 tokens a second (Dec 22 2026), and Chimera called them all too big to lend. Such a
@@ -27,7 +31,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
-	"net/http"
 	"os"
 	"regexp"
 	"slices"
@@ -198,10 +201,12 @@ func (a *App) timingNext(now time.Time) (job timingJob, due bool, next time.Time
 				continue
 			}
 			of := timedOf(m, st.Version, sys)
-			if t := a.perf.Get(m.Name).Test; t == nil || t.Of != of {
+			switch p := a.perf.Get(m.Name); {
+			case p.begunAs(of):
+			case p.Test == nil || p.Test.Of != of:
 				add(timingJob{model: m, of: of}, m.Name, nil)
-			} else if t.Fault != "" {
-				add(timingJob{model: m, of: of}, m.Name, t)
+			case p.Test.Fault != "":
+				add(timingJob{model: m, of: of}, m.Name, p.Test)
 			}
 		}
 		// The one in memory first (it's ready, and will soon be let go), then those nobody knows anything about,
@@ -225,10 +230,11 @@ func (a *App) timingNext(now time.Time) (job timingJob, due bool, next time.Time
 		for _, m := range a.engines.Lent() {
 			p := a.perf.Get(enginePrefix + m.Name)
 			spec, ok := a.engines.Spec(m.Name)
-			if !ok || spec.Pair != nil || p.TokS > 0 || p.Test != nil && p.Test.Fault == "" {
+			of := computerOf(sys)
+			if !ok || spec.Pair != nil || p.TokS > 0 || p.Test != nil && p.Test.Fault == "" || p.begunAs(of) {
 				continue // two computers' (cable_pair.go), or it's known
 			}
-			add(timingJob{model: m, engine: m.Name, of: computerOf(sys)}, enginePrefix+m.Name, p.Test)
+			add(timingJob{model: m, engine: m.Name, of: of}, enginePrefix+m.Name, p.Test)
 		}
 	}
 	if len(jobs) == 0 {
@@ -363,18 +369,26 @@ var errTimingGaveWay = errors.New("something else came first")
 func (a *App) timeOne(job timingJob) (why string) {
 	a.timing.one.Lock()
 	defer a.timing.one.Unlock()
+	select {
+	case <-a.quit:
+		return "Chimera quits"
+	default:
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timingMost)
 	defer cancel()
 	key := job.model.Name
 	if job.engine != "" {
 		key = enginePrefix + job.engine
-	} else if why = a.noRoomToTime(ctx, job.model); why != "" {
+	}
+	if why = a.noRoomToTime(ctx, job); why != "" {
 		a.timing.put(key, 10*time.Minute)
 		return why
 	}
 	a.timing.begin(a.timedName(job), cancel)
+	a.perf.Begin(key, job.of)
 	a.notify()
 	defer func() {
+		a.perf.Begin(key, "")
 		a.timing.begin("", nil)
 		a.notify()
 	}()
@@ -412,11 +426,25 @@ func (a *App) timeOne(job timingJob) (why string) {
 		return why
 	}
 	if err != nil {
-		a.timing.put(key, 10*time.Minute) // Ollama went meanwhile: nothing was learned
+		a.timing.put(key, 10*time.Minute) // Ollama wasn't there any more: nothing was learned
 		return err.Error()
 	}
 	a.keepTest(key, t, st)
 	return ""
+}
+
+// timingBroke is what's said of a model that's too big for the graphics card when timing it never came to an end.
+const timingBroke = "this computer or Chimera stopped in the middle of timing it, so it isn't tried again by itself"
+
+// stopTiming ends what's being timed as Chimera quits: nothing froze then, so it may be tried again.
+func (a *App) stopTiming() {
+	a.timing.giveWay()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if a.timing.one.TryLock() {
+			a.timing.one.Unlock()
+			return
+		}
+	}
 }
 
 func (t *modelTimer) begin(name string, stop context.CancelFunc) {
@@ -445,16 +473,16 @@ func (a *App) timedName(job timingJob) string {
 	return job.model.Name
 }
 
-// noRoomToTime says why a model of Ollama's can't be loaded now just to time it: another is in memory that somebody
-// may go on with, or there's too little memory left for it without pushing the person's programs out.
-func (a *App) noRoomToTime(ctx context.Context, m ModelInfo) string {
+// noRoomToTime says why a model can't be loaded now just to time it: another is in Ollama's memory that somebody may go
+// on with, or there's too little memory left for it without pushing the person's programs out.
+func (a *App) noRoomToTime(ctx context.Context, job timingJob) string {
 	loaded, err := a.ollama.Client().PS(ctx)
-	if err != nil {
+	if err != nil && job.engine == "" {
 		return "Ollama doesn't answer"
 	}
 	other := ""
 	for _, l := range loaded {
-		if normModel(l.Name) == normModel(m.Name) {
+		if job.engine == "" && normModel(l.Name) == normModel(job.model.Name) {
 			return "" // it's there
 		}
 		other = l.Name
@@ -470,11 +498,16 @@ func (a *App) noRoomToTime(ctx context.Context, m ModelInfo) string {
 	if other != "" && time.Since(since) < timingPatience {
 		return other + " is in memory"
 	}
-	if a.sysInfo().OS != "macOS" {
-		return "" // Ollama weighs a graphics card's memory and the computer's itself, and says no if they're too small
+	need := 0.0
+	switch spec, _ := a.engines.Spec(job.engine); {
+	case job.engine == "" && a.sysInfo().OS == "macOS":
+		need = needGB(job.model)
+	case job.engine == "": // Ollama weighs a graphics card's memory and the computer's itself, and says no if they're too small
+	case isInferSSD(spec) || !a.separateGPU(): // any other has the card's
+		need = float64(a.engineWants(spec)) / 1e9
 	}
-	if free, known := freeMemoryNow(); known && float64(free) < (needGB(m)+2)*1e9 {
-		return fmt.Sprintf("it needs about %.0f GB and %.0f GB is free", needGB(m)+2, float64(free)/1e9)
+	if free, known := freeMemoryNow(); known && need > 0 && float64(free) < (need+2)*1e9 {
+		return fmt.Sprintf("it needs about %.0f GB and %.0f GB is free", need+2, float64(free)/1e9)
 	}
 	return ""
 }
@@ -538,11 +571,9 @@ func minutesWords(d time.Duration) string {
 	return countOf(int(d.Minutes()), "minute", "minutes")
 }
 
-// ollamaWent says whether an error means that Ollama itself wasn't there, rather than that it couldn't run a model.
-func ollamaWent(err error) bool {
-	s := err.Error()
-	return s == "Ollama isn't running" || s == "Ollama ended the reply early" || errors.Is(err, http.ErrServerClosed)
-}
+// ollamaWent says whether an error means that Ollama wasn't there to be asked. One that goes in the middle of it is
+// the model's fault once it happens twice.
+func ollamaWent(err error) bool { return err.Error() == "Ollama isn't running" }
 
 // timedWords counts what comes of a model while it's timed: when, how much, and that it's enough after timingWrites.
 type timedWords struct {
@@ -813,13 +844,16 @@ func (a *App) timeByHand(ctx context.Context, m ModelInfo) (modelTest, error) {
 	defer a.timing.one.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, timingMost)
 	defer cancel()
+	job := timingJob{model: m, of: timedOf(m, a.ollama.State().Version, a.sysInfo())}
 	a.timing.begin(m.Name, nil)
+	a.perf.Begin(m.Name, job.of)
 	a.notify()
 	defer func() {
+		a.perf.Begin(m.Name, "")
 		a.timing.begin("", nil)
 		a.notify()
 	}()
-	t, st, err := a.timeIt(ctx, timingJob{model: m, of: timedOf(m, a.ollama.State().Version, a.sysInfo())})
+	t, st, err := a.timeIt(ctx, job)
 	if err != nil {
 		return t, err
 	}
