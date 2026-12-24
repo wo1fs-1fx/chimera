@@ -278,15 +278,21 @@ func TestAStepCalledOffLateTellsHowLongItTakes(t *testing.T) {
 		known float64 // seconds a step of it takes; 0: none yet
 		after time.Duration
 		want  float64
+		gone  bool // the computer lends nothing any more
 	}{
-		{"it never did one, and should have been done long ago", 0, 600 * time.Second, 600},
-		{"it never did one, and may have been about to", 0, 30 * time.Second, 0},
-		{"much later than its last ones", 100, 600 * time.Second, 250},
-		{"sooner than its last ones", 100, 60 * time.Second, 100},
+		{"it never did one, and should have been done long ago", 0, 600 * time.Second, 600, false},
+		{"it never did one, and may have been about to", 0, 30 * time.Second, 0, false},
+		{"much later than its last ones", 100, 600 * time.Second, 250, false},
+		{"sooner than its last ones", 100, 60 * time.Second, 100, false},
+		{"its computer stopped lending", 0, 5 * time.Second, 0, true},
+		{"its computer stopped lending, and it had done some", 100, 5 * time.Second, 100, true},
 	} {
 		h := helperTestHub(t)
 		d := lender("imac", "iMac", "Sam", ModelInfo{Name: "nemotron:30b", ParamsB: 30, Fits: "comfortable", TokS: 20, SizeBytes: 19e9, Loaded: true})
 		h.st.Devices["imac"] = d
+		if c.gone {
+			d.models = nil
+		}
 		if c.known > 0 {
 			h.st.WorkerSecs = map[string]float64{key: c.known}
 		}

@@ -162,10 +162,10 @@ func (h *Hub) noteWorkerStepLocked(st *hubStep, worker *hubDevice, status string
 	secs := st.Finished.Sub(st.AssignedAt).Seconds()
 	switch {
 	case status == "cancelled":
-		for _, m := range worker.models {
-			if normModel(m.Name) == normModel(st.RunModel) && secs <= h.workerCostLocked(st, worker, m) {
-				return
-			}
+		if !slices.ContainsFunc(worker.models, func(m ModelInfo) bool {
+			return normModel(m.Name) == normModel(st.RunModel) && secs > h.workerCostLocked(st, worker, m)
+		}) {
+			return // or the computer doesn't list that model any more, so what was to be expected isn't known
 		}
 	case st.Stats.DoneReason == "length" || strings.TrimSpace(st.Text.String()) == "":
 		secs += workerWasted
