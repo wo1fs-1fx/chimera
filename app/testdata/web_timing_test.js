@@ -47,6 +47,9 @@ ok(els["#mine-note"].text === "2 of 8 shared when you connect", `the count: ${el
 S.timing = "plain:9b";
 ok(rows([M("plain:9b", { loaded: true })])["plain:9b"].includes("being timed"), "the one being timed");
 S.timing = "";
+let t = rows([M("froze:30b", { size: 25e9, fits: "too_big", spill: "untimed", ctx_max: 0, fault: "this computer stopped" }), M("both:30b", { size: 25e9, fits: "too_big", spill: "slow", tok_s: 2, over_limit: true, fault: "no" })]);
+ok(t["froze:30b"].includes("Didn't work") && t["froze:30b"].includes("This computer stopped. Try it again") && !t["froze:30b"].includes("once timed"), `one bigger than the card that didn't work: ${t["froze:30b"]}`);
+ok(t["both:30b"].includes("Over your 7 GB limit") && !t["both:30b"].includes("Didn't"), `a limit its person set comes first: ${t["both:30b"]}`);
 
 // Another computer's models, in their tips.
 ok(lib.speedTip(M("a", { tok_s: 31.2, read_s: 171, spill: "runs" })) === ", writes 31 tokens a second there and reads 171, part of it on the processor", lib.speedTip(M("a", { tok_s: 31.2, read_s: 171, spill: "runs" })));

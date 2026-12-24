@@ -298,8 +298,14 @@ var onBattery = func(a *App) bool {
 // timingLoop times the models this computer shares, whenever it has nothing else to do. A copy that keeps to itself
 // (a scripted test's) times none, unless it's asked to.
 func (a *App) timingLoop() {
-	if keepsToItself() && os.Getenv("CHIMERA_TIME_MODELS") == "" {
-		return
+	if keepsToItself() {
+		v := os.Getenv("CHIMERA_TIME_MODELS")
+		if v == "" {
+			return
+		}
+		if d, err := time.ParseDuration(v); err == nil && d > 0 { // a test hasn't got minutes to wait (tests/timing)
+			timingFirst, timingRests, timingLooks = d, d, d
+		}
 	}
 	var idle time.Time // since when there has been nothing to do here
 	wait := func(d time.Duration) bool {
