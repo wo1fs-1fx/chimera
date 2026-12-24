@@ -19,7 +19,7 @@ import (
 
 const (
 	webSearchesMax = 8      // web_search calls one reply makes at most
-	webReadsMax    = 12     // and read_url calls
+	webReadsMax    = 30     // and read_url calls: a job about five companies went past twelve
 	webToolResults = 5      // results a search gives when it asks for no number
 	webToolChars   = 2000   // of each result's text it gives
 	webReadChars   = 24_000 // of a page's text one read_url gives

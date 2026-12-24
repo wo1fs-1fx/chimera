@@ -985,6 +985,15 @@ func TestEnginesSearchTheWebThemselves(t *testing.T) {
 	if out, _, bad := ts.readURL(context.Background(), toolArgs{URL: w.site.URL + "/found"}); !bad || !strings.Contains(out, "404") {
 		t.Fatalf("an earlier result's link is read (and 404s): %s", shortLine(out, 300))
 	}
+	for ts.webReads = 0; ts.webReads < 30; {
+		if out, _, bad := ts.readURL(context.Background(), toolArgs{URL: w.site.URL + "/found"}); !bad || !strings.Contains(out, "404") {
+			t.Fatalf("after %d pages: %s", ts.webReads, shortLine(out, 300))
+		}
+	}
+	if out, _, bad := ts.readURL(context.Background(), toolArgs{URL: w.site.URL + "/found"}); !bad || !strings.Contains(out, "this reply has read 30 pages, the most one reply can") {
+		t.Fatalf("one more: %s", shortLine(out, 300))
+	}
+	ts.webReads = 0
 	if _, _, bad := ts.webSearchTool(context.Background(), toolArgs{Query: "new things"}); bad {
 		t.Fatal("a search in the reply")
 	}
