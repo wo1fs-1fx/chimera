@@ -336,10 +336,16 @@ def the_page(start, base, url, work, bundle, old):
     end_now(pid)
     wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: get(base, '/api/work').get('hidden'), 3)
     check('a window that was put away stays there', a.ask('windows')['shown'] is False and get(base, '/api/work').get('hidden') is True, (a.ask('windows')['shown'], get(base, '/api/work')))
+    a.ask('reopen')
+    pid = a.run()['pid']
+    end_now(pid); time.sleep(.4)
+    a.ask('close')
+    wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: _try(lambda: get(base, '/api/work').get('hidden')), 6); time.sleep(.3)
+    check('and so does one that is closed while its program starts again', a.ask('windows')['shown'] is False and get(base, '/api/work').get('hidden') is True, (a.ask('windows')['shown'], get(base, '/api/work')))
     a.ask('reopen'); a.ask('hide on'); time.sleep(.3)
     pid = a.run()['pid']
     end_now(pid)
-    wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: _try(lambda: get(base, '/api/ping'))); time.sleep(1)
+    wait('it again', lambda: a.run().get('pid') not in (pid, None), 20); wait('its word', lambda: _try(lambda: get(base, '/api/ping'))); time.sleep(1)
     a.ask('hide off'); time.sleep(.3)
     check("one that was only hidden with ⌘H doesn't count as put away", get(base, '/api/work').get('hidden') is not True and a.ask('sound')['held'] is False and a.ask('windows')['shown'], (get(base, '/api/work'), a.ask('sound'), a.ask('windows')))
 

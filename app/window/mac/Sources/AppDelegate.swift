@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var waiting: NSAlert?       // "an older Chimera is still at work"
     private var asking = false          // "Quit Chimera?" is on the screen, or about to be
     private var asked = 0               // chats that wait for the person's answer
-    private var away = false            // Chimera's program stopped while the window was put away, where it stays
     private var quitting = false        // the person said yes, or it's an update
     private var over = false            // nothing is left to stop: the app may go
     private var replyToSystem = false   // the Mac is logging out or shutting down and waits for an answer
@@ -119,12 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             main.load(port: port)
             if main.window?.isVisible == true || main.shown == true {  // (hidden with ⌘H it isn't visible, and there all the same)
                 program.tell("shown")
-            } else if said.hidden == true || away {
+            } else if said.hidden == true || main.shown == false {  // it was put away, before its program stopped or since
                 main.isShown(false)
             } else {
                 main.present(behind: said.behind == true, full: said.full == true)
             }
-            away = false
         case "busy":
             askToReplace(said)
         case "waiting":  // a few seconds already, and it may be a minute: better an empty window than none
@@ -185,10 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return
         }
         if asked == "stuck" { return }  // it said why it couldn't start, and that's on the screen
-        if again {  // it's being started again: the page waits for it
-            away = port != 0 && main.shown != true
-            return
-        }
+        if again { return }  // it's being started again: the page waits for it
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = "Chimera stopped working"
@@ -312,7 +307,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.stopWatching()
             // One its person quit stays quit, and this window goes with it.
             if Ask.lastEnded() == "asked" { return self.finish() }
-            self.away = self.main.shown != true
             self.program.start()
         }
     }
