@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.3.2** | not yet | Small repairs: models judged fairly, your chat back after an update, and skills tested fairly on a busy computer |
+| **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, and small repairs |
 | **1.3.1** | not yet | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
 | **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
 | **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
@@ -21,8 +21,9 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### 1.3.2: small repairs (not released yet)
+### 1.3.2: long tasks about your own text, and small repairs (not released yet)
 
+- **A long task about something you give it works now.** You could send a contract, a ledger or a pile of mails with a long task, but the computers that did its steps never got to see them: they had only the plan, and asked where the mails were. Now each of them gets your text with its step. A step that comes back empty is asked for once more, and no longer counts as done.
 - **Models are judged fairly at finding things in a long text.** An engine that hands out jobs is told what each model on your computers can do. 1.3.1 could tell it that a model can't find things in a long text when that model had found them and only written them another way, so it was passed over for such work. Now a model gets a second go, with an example of how to write it, and an answer that was cut short isn't judged. The models 1.3.1 said this of are tried again by themselves, once.
 - **Your chat is there again** after an update, or after you stopped a page that hung, also when the computer was too busy to answer at once. The page could stay on **Start a chat** until you clicked your chat.
 - **A skill of your own doesn't fail its test because the computer is busy.** The test sees every picture the page draws now, and counts only the time the page really had. A skill that fails isn't offered to models.

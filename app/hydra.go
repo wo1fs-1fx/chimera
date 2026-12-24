@@ -1156,6 +1156,8 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 	}
 
 	var user strings.Builder
+	task := taskForWorker(rec.Goal)
+	user.WriteString(task)
 	user.WriteString(step.Instructions)
 	for _, dep := range step.DependsOn {
 		for _, s := range rec.Steps {
@@ -1170,11 +1172,15 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 	}
 	user.WriteString(earlier)
 	msgs := []ChatMessage{{Role: "system", Content: workerPrompt(rec.hydraPlan, step) + refsBlock(useful) + a.namesBlock(ctx, step.Kind, rec.hydraPlan, rec.Goal)}, {Role: "user", Content: user.String()}}
+	need := historyTokens(msgs) + room
+	if task != "" {
+		need += taskThinkRoom
+	}
 	var out strings.Builder
-	var lastErr string
+	var lastErr, think string
 	for attempt := 0; attempt < 2; attempt++ {
 		out.Reset()
-		stepReq := submitReq{Private: private, Messages: msgs, Prefer: prefer, NeedCtx: historyTokens(msgs) + room, TaskWork: true,
+		stepReq := submitReq{Private: private, Messages: msgs, Prefer: prefer, NeedCtx: need, Think: think, TaskWork: true,
 			TaskID: run.id, Purpose: fmt.Sprintf("Hydra: step %d of %d", i+1, len(rec.Steps))}
 		if room > synthRoom {
 			stepReq.Options = map[string]any{"num_predict": room} // the last round's result stopped at its limit
@@ -1197,6 +1203,16 @@ func (t *TaskManager) runStep(ctx context.Context, run *taskRun, i int, private 
 			}, nil)
 		switch ev.Type {
 		case "done":
+			if strings.TrimSpace(out.String()) == "" {
+				// It thought and stopped, or said nothing at all. Taken for done, its piece was missing from the
+				// result without a word; so it's asked once more, without thinking, and then it has failed.
+				lastErr, think = "it gave back nothing", "off"
+				run.mu.Lock()
+				run.rec.Tokens += ev.Tokens
+				run.rec.Credits += ev.Credits
+				run.mu.Unlock()
+				continue
+			}
 			update(func(s *hydraStep) {
 				s.Status, s.Output, s.Finished = "done", out.String(), time.Now()
 				s.Tokens, s.TokS, s.Credits, s.Free = ev.Tokens, ev.TokPerSec, ev.Credits, ev.Free

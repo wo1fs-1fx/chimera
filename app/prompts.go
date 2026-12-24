@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const curatorPrompt = `You maintain the shared library of a small group of friends who pool their computers to run AI models. Someone rated an answer highly and said what worked. Turn it into ONE reusable library entry that will help future tasks.
@@ -94,6 +95,36 @@ The plan (you are the step marked →):
 %s
 
 If something you need from another step is missing, make a sensible assumption and state it in one line.`, plan.Title, plan.Summary, outline.String(), rules)
+}
+
+// A long task's text from taskTextLeast characters on holds what its steps are about: the mails, the ledger, the
+// contract, the code. A plan names those and copies none of them, so every worker gets the text itself, up to
+// taskTextMost of it. A shorter one is an order the plan repeats, and its workers get what they always got.
+const (
+	taskTextLeast = 1200
+	taskTextMost  = 60000
+	taskThinkRoom = 8192 // tokens on top of a step's usual room: a model that thinks reads the text over in its thinking
+)
+
+// taskForWorker is the person's task as a worker gets it, before its own step, or "" for a short one. On Dec 24 2026
+// 24 mails with their rules were split over three computers, and each asked where the mails were.
+func taskForWorker(goal string) string {
+	n := utf8.RuneCountInString(goal)
+	if n < taskTextLeast {
+		return ""
+	}
+	if n > taskTextMost {
+		r := []rune(goal)
+		goal = string(r[:taskTextMost*2/3]) + fmt.Sprintf("\n\n[… %d characters of the task are left out here …]\n\n", n-taskTextMost) + string(r[n-taskTextMost/3:])
+	}
+	return `The person's whole task is below, word for word. Take what your step needs from it as it stands there: names, numbers, rules, texts, the format they want. Do only your own step, which comes after it.
+
+=== THE PERSON'S TASK ===
+` + goal + `
+=== END OF THE PERSON'S TASK ===
+
+Your step:
+`
 }
 
 // How a model replies with changes to a script: Chimera applies them
