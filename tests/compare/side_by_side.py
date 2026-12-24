@@ -394,6 +394,9 @@ def main():
                 size = [[(len(json.dumps(r[1].get('tools') or [])), len(str(r[1]['messages'][0]['content'])), len(r[1].get('tools') or [])) for r in q if r[0] == 'engine'][:1] for q in asked]
                 print(f'  --  {name}: tools, note and number of tools {size[0]} -> {size[1]} bytes')
                 continue
+            if all("no room beside the running engine" in str(g) for g in got):
+                print(f'  --  {name}: not compared, since this computer has too little memory free for it just now', flush=True)
+                continue
             ok = same and got[0] == got[1] and (lines[0] or 'none' in name)
             print(('  ok  ' if ok else '  DIFFERS ') + f'{name} ({len(lines[0])} asked)' + ('' if got[0] == got[1] else f': {got[0]} -> {got[1]}'), flush=True)
             if not ok:

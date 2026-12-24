@@ -33,13 +33,13 @@ const rows = (models, settings = {}) => { // each model's row in this computer's
 
 // The list on the Network page.
 let r = rows([M("quick:26b", { size: 18.7e9, fits: "tight", spill: "runs", tok_s: 31.2, read_s: 171 }), M("new:30b", { size: 25e9, fits: "too_big", spill: "untimed", ctx_max: 0 }),
-  M("off:30b", { size: 25e9, fits: "too_big", spill: "untimed", ctx_max: 0 }), M("crawls:70b", { size: 30e9, fits: "too_big", spill: "slow", tok_s: 2.14 }), M("huge:120b", { size: 65e9, fits: "too_big", ctx_max: 0 }),
+  M("off:30b", { size: 25e9, fits: "too_big", spill: "untimed", ctx_max: 0 }), M("crawls:70b", { size: 30e9, fits: "too_big", spill: "slow", tok_s: 2.14 }), M("huge:120b", { size: 65e9, fits: "too_big", ctx_max: 0, over_limit: true }),
   M("bad:8b", { fault: "Ollama said <no>" }), M("limit:12b", { size: 8e9, over_limit: true }), M("plain:9b")], { unshared: ["off:30b"] });
 ok(r["quick:26b"].includes("31 tokens/s") && r["quick:26b"].includes("part of it runs on the processor") && /data-share="quick:26b" checked/.test(r["quick:26b"]) && r["quick:26b"].includes("<span>Shared</span>"), `one that runs well: ${r["quick:26b"]}`);
 ok(/data-share="new:30b" checked/.test(r["new:30b"]) && r["new:30b"].includes("Shared once timed") && r["new:30b"].startsWith(" off"), `one nobody has timed: ${r["new:30b"]}`);
 ok(/data-share="off:30b" >/.test(r["off:30b"]) && r["off:30b"].includes("Not shared"), `one its person keeps: ${r["off:30b"]}`);
 ok(r["crawls:70b"].includes("Too slow to lend") && r["crawls:70b"].includes("2.1 tokens a second") && !r["crawls:70b"].includes("<input"), `one that crawls: ${r["crawls:70b"]}`);
-ok(r["huge:120b"].includes("Too big to lend") && !r["huge:120b"].includes("<input"), `one that fits nowhere: ${r["huge:120b"]}`);
+ok(r["huge:120b"].includes("Too big to lend") && !r["huge:120b"].includes("<input") && !r["huge:120b"].includes("limit"), `one that fits nowhere: that's why, not a limit nobody set: ${r["huge:120b"]}`);
 ok(r["bad:8b"].includes("Didn't work") && r["bad:8b"].includes("Ollama said &lt;no&gt;") && !r["bad:8b"].includes("<no>"), `one that doesn't work: ${r["bad:8b"]}`);
 ok(r["limit:12b"].includes("Over your 7 GB limit"), `over the limit: ${r["limit:12b"]}`);
 ok(r["plain:9b"].includes("Shared") && !r["plain:9b"].includes("tokens/s"), `one that fits, not timed yet: ${r["plain:9b"]}`);

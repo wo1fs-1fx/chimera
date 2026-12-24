@@ -576,10 +576,10 @@ function renderMine() {
     const fit = chatty && m.fits === "tight" ? ` <span class="fitnote tight" title="${m.spill ? "Bigger than the graphics card's memory: part of it runs on the processor" : "Close to this computer's memory limit"}">Tight fit</span>` : "";
     let right;
     if (!chatty) right = `<span class="why muted">Not a chat model</span>`;
+    else if (tooBig && !m.spill) right = `<span class="why" title="It doesn't fit in this computer's memory">Too big to lend</span>`;
     else if (overLimit) right = `<span class="why">Over your ${set.max_model_gb} GB limit</span>`;
     else if (tooBig && m.spill === "untimed") right = `<label title="It's bigger than the graphics card's memory, so part of it runs on the processor. Chimera times it while you lend and this computer has nothing else to do, and shares it if it writes 5 tokens a second or more"><input type="checkbox" data-share="${esc(m.name)}" ${wanted ? "checked" : ""}><span>${wanted ? "Shared once timed" : "Not shared"}</span></label>`;
-    else if (tooBig && m.spill === "slow") right = `<span class="why" title="Part of it runs on the processor, and it writes ${perSec(m.tok_s)} tokens a second here. From 5 on it would be shared">Too slow to lend</span>`;
-    else if (tooBig) right = `<span class="why" title="It doesn't fit in this computer's memory">Too big to lend</span>`;
+    else if (tooBig) right = `<span class="why" title="Part of it runs on the processor, and it writes ${perSec(m.tok_s)} tokens a second here. From 5 on it would be shared">Too slow to lend</span>`;
     else if (m.fault) right = `<span class="why" title="${esc(`Chimera tried it twice: ${m.fault}. Test it again under Models, Advanced`)}">Didn't work</span>`;
     else right = `<label><input type="checkbox" data-share="${esc(m.name)}" ${on ? "checked" : ""}><span>${on ? "Shared" : "Not shared"}</span></label>`;
     return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span title="${esc(m.name)}">${esc(shortModel(m.name))}</span>${S.timing === m.name ? `<span class="loaded" title="Chimera is finding out how fast it is here">being timed</span>` : m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;

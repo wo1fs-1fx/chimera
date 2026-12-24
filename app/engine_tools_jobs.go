@@ -611,7 +611,7 @@ func deviceModel(d DeviceView, name string) (ModelInfo, bool) {
 func speedWords(m ModelInfo) string {
 	if m.TokS <= 0 {
 		if m.EstTokS <= 0 {
-			return "speed not known yet"
+			return ""
 		}
 		return fmt.Sprintf("likely about %.0f tokens a second, not measured yet", m.EstTokS)
 	}
@@ -1323,11 +1323,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	req := submitReq{Model: model, Target: d.ID, NotHere: true, NoShift: true, Think: think,
 		Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
 		NeedCtx:  est + room, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
-	rate := jobReadRate
-	if m.ReadS > 0 { // as it was timed there
-		rate = min(rate, max(time.Duration(m.ReadS), 1))
-	}
-	go ej.watchSilence(ctx, j, d, jobSilent+time.Duration(est)*time.Second/rate)
+	go ej.watchSilence(ctx, j, d, silentFor(m, est))
 	var answer, thinking strings.Builder
 	var wrote int // characters it has written so far, thinking too
 	var first, looked time.Time
@@ -1512,6 +1508,16 @@ func (ej *engineJobs) watchPace(j *remoteJob, d DeviceView, m ModelInfo, tokS fl
 		j.moving = fmt.Sprintf("%s wrote %.1f tokens a second, against the %.0f it lists", d.Name, tokS, m.Speed())
 		j.move(errJobSlow)
 	}
+}
+
+// silentFor is how long a job of est tokens may go without a word from m: it may read more slowly than most, as it was
+// timed there.
+func silentFor(m ModelInfo, est int) time.Duration {
+	rate := jobReadRate
+	if m.ReadS > 0 {
+		rate = min(rate, max(time.Duration(m.ReadS), 1))
+	}
+	return jobSilent + time.Duration(est)*time.Second/rate
 }
 
 // watchSilence takes a job from a computer that hasn't written a word of it after limit, once another that could

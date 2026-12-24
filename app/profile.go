@@ -336,13 +336,14 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 		m.NeedGB = round1(needGB(m))
 		p := a.perf.Get(m.Name)
 		m.TokS, m.StartSecs = p.speed(), p.LoadS
-		if t := p.Test; t != nil {
+		t := p.Test.fits(m)
+		if t != nil {
 			m.ReadS, m.Missed = t.ReadS, t.Missed
 			if t.Tries > 1 {
 				m.Fault = t.Fault
 			}
 		}
-		m.spill(sys, p.Test)
+		m.spill(sys, t)
 		m.OverLimit = overLendLimit(cfg, sys, m)
 		if m.Remote == "" { // nothing of one that runs elsewhere is read from this computer's memory
 			m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)

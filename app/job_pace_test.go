@@ -75,8 +75,8 @@ func TestJobsGoWhereTheyAreQuickest(t *testing.T) {
 	}
 	toolCall(t, ts, "job_results", `{"wait_seconds":10}`)
 	// The list says so.
-	if res, _, _ := toolCall(t, ts, "start_jobs", `{"jobs":[]}`); !strings.Contains(res, "- FX2: qwen4:35b (35B, about 52 tokens a second, up to 1024K of context, used when you name no model, a job here wrote 4.7 tokens a second") ||
-		!strings.Contains(res, "- FX1: qwen4:35b (35B, about 52 tokens a second, up to 1024K of context, used when you name no model, jobs here took about 0 s, writing 50.0 tokens a second)") {
+	if res, _, _ := toolCall(t, ts, "start_jobs", `{"jobs":[]}`); !strings.Contains(res, "- FX2: qwen4:35b (35B, writes 52 tokens a second, up to 1024K of context, used when you name no model, a job here wrote 4.7 tokens a second") ||
+		!strings.Contains(res, "- FX1: qwen4:35b (35B, writes 52 tokens a second, up to 1024K of context, used when you name no model, jobs here took about 0 s, writing 50.0 tokens a second)") {
 		t.Fatal(res)
 	}
 	// Kept: Chimera knows it after a restart.

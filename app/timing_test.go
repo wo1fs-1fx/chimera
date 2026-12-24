@@ -39,7 +39,7 @@ type timedModel struct {
 
 func newTimedOllama(t *testing.T, models ...timedModel) *timedOllama {
 	t.Helper()
-	o := &timedOllama{version: "0.40.21", models: models}
+	o := &timedOllama{version: "0.40.21", models: models, pace: time.Millisecond}
 	line := regexp.MustCompile(`(?m)^Bay (\d+): crate K-(\d+), (\d+) kg`)
 	ask := regexp.MustCompile(`its bay and its weight: ([^.]+)\.`)
 	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,12 +154,15 @@ func (o *timedOllama) names() (out []string) {
 	return out
 }
 
-var chatCaps = []string{"completion", "tools"}
+var (
+	chatCaps    = []string{"completion", "tools"}
+	timingLoops sync.WaitGroup // the loops a test has started: over before anything they read is put back
+)
 
 // timingApp is an app that lends the stand-in's models, on a computer as sys says, with everything about timing quick.
 func timingApp(t *testing.T, o *timedOllama, sys SysInfo) *App {
 	t.Helper()
-	first, rests, looks, watches, again, patience, battery, memory := timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, onBattery, freeMemoryNow
+	first, rests, looks, watches, again, patience, charges, battery, memory := timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, timingCharges, onBattery, freeMemoryNow
 	writes, most := timingWrites, timingMost
 	timingFirst, timingRests, timingLooks, timingWatches = 0, 10*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond
 	timingAgain = []time.Duration{20 * time.Millisecond, time.Hour}
@@ -172,10 +175,10 @@ func timingApp(t *testing.T, o *timedOllama, sys SysInfo) *App {
 		default:
 			close(a.quit)
 		}
+		timingLoops.Wait()
 		a.timing.one.Lock()
 		defer a.timing.one.Unlock()
-		time.Sleep(50 * time.Millisecond)
-		timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, onBattery, freeMemoryNow = first, rests, looks, watches, again, patience, battery, memory
+		timingFirst, timingRests, timingLooks, timingWatches, timingAgain, timingPatience, timingCharges, onBattery, freeMemoryNow = first, rests, looks, watches, again, patience, charges, battery, memory
 		timingWrites, timingMost = writes, most
 	})
 	a.ollama = NewOllamaMonitor(a, o.srv.URL)
@@ -200,6 +203,12 @@ var (
 	}
 )
 
+// loopTiming has an app time its models by itself, as it does from its start on.
+func loopTiming(a *App) {
+	timingLoops.Add(1)
+	go func() { defer timingLoops.Done(); a.timingLoop() }()
+}
+
 func waitTimed(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
@@ -216,7 +225,7 @@ func TestSharedModelsAreTimedOnce(t *testing.T) {
 		timedModel{name: "mine:9b", digest: "cccc", size: 6e9, caps: chatCaps}, timedModel{name: "embed:1b", digest: "dddd", size: 1e9, caps: []string{"embedding"}})
 	a := timingApp(t, o, aMac)
 	a.updateConfig(func(c *Config) { c.Unshared = []string{"mine:9b"} })
-	go a.timingLoop()
+	loopTiming(a)
 	waitTimed(t, "both shared chat models are timed", func() bool {
 		return a.perf.Get("big:27b").Test != nil && a.perf.Get("small:4b").Test != nil
 	})
@@ -267,7 +276,7 @@ func TestTimingGivesWay(t *testing.T) {
 	hold := make(chan struct{})
 	o.hold = hold
 	a := timingApp(t, o, aMac)
-	go a.timingLoop()
+	loopTiming(a)
 	waitTimed(t, "it's being timed", func() bool { return len(o.names()) == 1 })
 	if a.timing.Now() != "small:4b" || a.buildState().Timing != "small:4b" {
 		t.Error("the page isn't told")
@@ -289,9 +298,107 @@ func TestTimingGivesWay(t *testing.T) {
 	o.set(func() { o.hold = nil })
 	done()
 	waitTimed(t, "it's timed after that", func() bool { return a.perf.Get("small:4b").Test != nil })
-	// What other computers do for this one takes nothing from it.
-	if w := a.atWorkHere(""); w != "" {
-		t.Errorf("at work: %s", w)
+	// What other computers do for this one's network takes nothing from it.
+	a.hubMu.Lock()
+	a.hub = &Hub{steps: map[string]*hubStep{"x": {ID: "x", Status: "running", Assigned: "somewhere else"}}}
+	a.hubMu.Unlock()
+	if w := a.atWorkHere(""); len(a.inTheWay()) != 1 || w != "" {
+		t.Errorf("%d in the way of quitting, and at work here with %q", len(a.inTheWay()), w)
+	}
+	a.hubMu.Lock()
+	a.hub = nil
+	a.hubMu.Unlock()
+}
+
+// The network hears that a computer times a model, since that isn't its person's work, and then what came of it. It
+// begins as soon as the computer lends.
+func TestTheNetworkHearsWhatWasTimed(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "small:4b", digest: "bbbb", size: 3e9, caps: chatCaps})
+	hold := make(chan struct{})
+	o.hold = hold
+	hub := helperTestHub(t)
+	srv := httptest.NewServer(hub.routes())
+	defer srv.Close()
+	a := timingApp(t, o, aMac)
+	a.node.mu.Lock()
+	a.node.lending = false
+	a.node.mu.Unlock()
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = srv.URL, "tok-w", "Den Mac", "Sam" })
+	a.load.mu.Lock()
+	a.load.last = []loadReading{{Load: Load{GPU: 3, CPU: 3}}}
+	a.load.mu.Unlock()
+	hub.mu.Lock()
+	hub.st.Devices["w"] = &hubDevice{ID: "w", Name: "Den Mac", Owner: "Sam", Token: "tok-w", lastSeen: time.Now()}
+	hub.tokens["tok-w"] = "w"
+	hub.mu.Unlock()
+	loopTiming(a)
+	time.Sleep(60 * time.Millisecond)
+	if len(o.names()) != 0 {
+		t.Fatal("timed before it lends")
+	}
+	if err := a.node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer a.node.Disconnect("now")
+	waitTimed(t, "it's being timed", func() bool { return len(o.names()) == 1 })
+	seen := func() (timing bool, m ModelInfo) {
+		a.node.heartbeat()
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		d := hub.st.Devices["w"]
+		if len(d.models) > 0 {
+			m = d.models[0]
+		}
+		return d.load != nil && d.load.Timing, m
+	}
+	if timing, m := seen(); !timing || m.TokS != 0 {
+		t.Errorf("while it's timed the hub hears timing %v, %+v", timing, m)
+	}
+	close(hold)
+	waitTimed(t, "it's timed", func() bool { return a.perf.Get("small:4b").Test != nil })
+	if _, m := seen(); m.TokS != 20 || m.ReadS != 1200 || m.StartSecs != 4 {
+		t.Errorf("and after that: %+v", m)
+	}
+}
+
+// Test speed times a model at once, one that's bigger than the graphics card too, and what Chimera was timing by itself
+// makes way for it.
+func TestTestSpeed(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "quick:26b", digest: "bbbb", size: 18.7e9, caps: chatCaps, onCard: 31}, timedModel{name: "huge:120b", digest: "dddd", size: 65e9, caps: chatCaps},
+		timedModel{name: "bad:8b", digest: "aaaa", size: 5e9, caps: chatCaps, says: "error: unknown model architecture: 'x'"})
+	a := timingApp(t, o, anIMac)
+	ask := func(model string) (int, map[string]any) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/benchmark", strings.NewReader(`{"model":"`+model+`"}`))
+		w := httptest.NewRecorder()
+		a.handleBenchmark(w, r)
+		var v map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &v)
+		return w.Code, v
+	}
+	hold := make(chan struct{})
+	o.set(func() { o.hold = hold })
+	job, _, _ := a.timingNext(time.Now())
+	was := make(chan string, 1)
+	for job.model.Name != "quick:26b" { // the small one that doesn't work comes first
+		a.timing.put(job.model.Name, time.Hour)
+		job, _, _ = a.timingNext(time.Now())
+	}
+	go func() { was <- a.timeOne(job) }()
+	waitTimed(t, "Chimera times it by itself", func() bool { return len(o.names()) == 1 })
+	o.set(func() { o.hold = nil }) // for the next one: the first still waits
+	code, v := ask("quick:26b")
+	if why := <-was; code != 200 || v["tok_s"] != 20.0 || v["read_s"] != 1200.0 || v["on_gpu"] != 31.0 || v["missed"] != false || why == "" {
+		t.Errorf("%d %v, and its own gave way with %q", code, v, why)
+	}
+	if lent := forRows(a.node.lentModels()); lent["quick:26b"].Name == "" {
+		t.Error("it runs well, and isn't lent")
+	}
+	if code, v = ask("huge:120b"); code != 409 || len(o.names()) != 2 {
+		t.Errorf("one that fits nowhere: %d %v", code, v)
+	}
+	if code, v = ask("bad:8b"); code != 502 || !strings.Contains(fmt.Sprint(v), "unknown model architecture") {
+		t.Errorf("one that doesn't work: %d %v", code, v)
 	}
 }
 
@@ -303,18 +410,18 @@ func TestWhatKeepsAModelFromBeingTimed(t *testing.T) {
 	laptop.Laptop = true
 	a := timingApp(t, o, laptop)
 	job, due, _ := a.timingNext(time.Now())
-	if !due || a.notResting(job) != "" {
-		t.Fatalf("nothing's in the way: %v %q", due, a.notResting(job))
+	if !due || a.notResting() != "" {
+		t.Fatalf("nothing's in the way: %v %q", due, a.notResting())
 	}
 	a.load.mu.Lock()
 	a.load.last = []loadReading{{Load: Load{GPU: 90, CPU: 5}}}
 	a.load.mu.Unlock()
-	if w := a.notResting(job); !strings.Contains(w, "busy") {
+	if w := a.notResting(); !strings.Contains(w, "busy") {
 		t.Errorf("a game is running: %q", w)
 	}
 	a.load.forget()
 	onBattery = func(*App) bool { return true }
-	if w := a.notResting(job); !strings.Contains(w, "battery") {
+	if w := a.notResting(); !strings.Contains(w, "battery") {
 		t.Errorf("on its battery: %q", w)
 	}
 	onBattery = func(*App) bool { return false }
@@ -325,6 +432,9 @@ func TestWhatKeepsAModelFromBeingTimed(t *testing.T) {
 		t.Errorf("another model was pushed out of memory: %q", why)
 	}
 	a.ollama.check()
+	a.timing.mu.Lock()
+	a.timing.later = nil
+	a.timing.mu.Unlock()
 	if job, _, _ = a.timingNext(time.Now()); job.model.Name != "big:27b" {
 		t.Fatalf("the one in memory goes first: %s", job.model.Name)
 	}
@@ -339,9 +449,16 @@ func TestWhatKeepsAModelFromBeingTimed(t *testing.T) {
 	if e := a.perf.Get("big:27b"); e.Test.LoadS != 0 || e.TokS != 20 {
 		t.Errorf("it was there, so how long it takes to load isn't known: %+v %+v", e, e.Test)
 	}
-	// Left there for hours, it doesn't keep the others out for ever.
+	// Left there for hours with nothing going on, it doesn't keep the others out for ever. But work in between starts
+	// the clock anew.
+	timingPatience, timingCharges = 150*time.Millisecond, time.Millisecond
+	onBattery = func(*App) bool { return true }
+	a.timing.mu.Lock()
+	a.timing.later, a.timing.others = nil, time.Now().Add(-time.Hour)
+	a.timing.mu.Unlock()
+	loopTiming(a) // (on its battery all the while: it times nothing itself)
+	waitTimed(t, "the clock starts anew", func() bool { a.timing.mu.Lock(); defer a.timing.mu.Unlock(); return a.timing.others.IsZero() })
 	timingPatience = 0
-	a.timing.later = nil
 	job, _, _ = a.timingNext(time.Now())
 	if why := a.timeOne(job); why != "" || job.model.Name != "small:4b" {
 		t.Errorf("%s: %q", job.model.Name, why)
@@ -368,7 +485,6 @@ func TestAModelBiggerThanTheGraphicsCard(t *testing.T) {
 	if lent := forRows(a.node.lentModels()); len(lent) != 1 || lent["fits:9b"].Name == "" {
 		t.Errorf("one that isn't known to run well is lent: %v", lent)
 	}
-	o.set(func() { o.pace = 0 })
 	var order []string
 	for range 3 {
 		job, due, _ := a.timingNext(time.Now())
@@ -425,7 +541,7 @@ func TestAModelThatDoesntWorkStaysHome(t *testing.T) {
 	o := newTimedOllama(t, timedModel{name: "bad:8b", digest: "aaaa", size: 5e9, caps: chatCaps, says: "error: unknown model architecture: 'x'"}, timedModel{name: "junk:8b", digest: "bbbb", size: 6e9, caps: chatCaps, says: "junk"},
 		timedModel{name: "miss:2b", digest: "cccc", size: 7e9, caps: chatCaps, says: "miss"})
 	a := timingApp(t, o, aMac)
-	go a.timingLoop()
+	loopTiming(a)
 	waitTimed(t, "all are tried, the bad ones twice", func() bool { return len(o.names()) == 5 && a.timing.Now() == "" })
 	time.Sleep(100 * time.Millisecond)
 	if n := len(o.names()); n != 5 {
@@ -467,6 +583,11 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	if _, err := a.engines.SetLend("fake", &yes, nil); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-a.timing.turn.C():
+	default:
+		t.Error("nobody told the one that times them")
+	}
 	job, due, _ := a.timingNext(time.Now())
 	if !due || job.engine != "fake" {
 		t.Fatalf("due: %v %+v", due, job)
@@ -478,14 +599,70 @@ func TestASharedEngineIsTimed(t *testing.T) {
 	if e.Test == nil || e.Test.Fault != "" || e.speed() <= 0 || e.LoadS <= 0 {
 		t.Fatalf("what came of it: %+v %+v", e, e.Test)
 	}
-	if len(a.engines.Holding()) != 0 {
-		t.Error("it was left running")
-	}
+	waitTimed(t, "it's stopped again", func() bool { return len(a.engines.Holding()) == 0 })
 	if _, due, _ = a.timingNext(time.Now()); due {
 		t.Error("it's due again")
 	}
 	if m := a.engines.Lent()[0]; m.TokS != e.speed() || m.StartSecs != e.LoadS {
 		t.Errorf("what the network gets: %+v", m)
+	}
+	// One that somebody here has turned to by then stays up.
+	if err := a.engines.StartByHand(t.Context(), "fake"); err != nil {
+		t.Fatal(err)
+	}
+	waitTimed(t, "it's up", func() bool { return a.engines.Views()[0].Status == "ready" })
+	turned := func(ago time.Duration) {
+		a.engines.mu.Lock()
+		a.engines.engines["fake"].hereAt = time.Now().Add(-ago)
+		a.engines.mu.Unlock()
+	}
+	turned(0)
+	over := make(chan struct{})
+	go func() { a.letGoTimed("fake", time.Millisecond); close(over) }()
+	time.Sleep(30 * time.Millisecond)
+	turned(time.Hour) // and an hour later it's still theirs, until it has been idle for as long as any
+	select {
+	case <-over:
+	case <-time.After(3 * time.Second):
+		t.Error("it's still waiting for them to be done")
+	}
+	if len(a.engines.Holding()) != 1 {
+		t.Error("the engine somebody uses was stopped")
+	}
+}
+
+// One that takes for ever has written enough after a while, and one that never gets going is said to have failed,
+// rather than tried again and again.
+func TestTimingEnds(t *testing.T) {
+	o := newTimedOllama(t, timedModel{name: "slow:4b", digest: "bbbb", size: 3e9, caps: chatCaps})
+	a := timingApp(t, o, aMac)
+	job, _, _ := a.timingNext(time.Now())
+	o.set(func() { o.pace = 50 * time.Millisecond })
+	timingWrites, timingMost = time.Hour, 600*time.Millisecond // out of time as it writes
+	if why := a.timeOne(job); why != "" {
+		t.Fatal(why)
+	}
+	if e := a.perf.Get("slow:4b"); e.Test == nil || e.Test.Fault != "" || e.TokS < 10 || e.TokS > 25 {
+		t.Fatalf("what it had written says how fast it is: %+v %+v", e, e.Test)
+	}
+	o.set(func() { o.hold, o.version = make(chan struct{}), "0.40.22" })
+	a.ollama.check()
+	job, due, _ := a.timingNext(time.Now())
+	if why := a.timeOne(job); why != "" || !due {
+		t.Fatalf("due %v: %s", due, why)
+	}
+	if e := a.perf.Get("slow:4b"); !strings.Contains(e.Test.Fault, "hardly written a word") || e.Test.Tries != 1 {
+		t.Errorf("one that never said a word: %+v", e.Test)
+	}
+	// Its file is another one now: what the old one did isn't said of it.
+	m := ModelInfo{Name: "slow:4b", Digest: "sha256:bbbb", SizeBytes: 3e9, Caps: chatCaps}
+	a.perf.RecordTest("slow:4b", modelTest{Of: "bbbb 0.40.22", ReadS: 77, Missed: true}, ChatStats{})
+	if got := a.annotate([]ModelInfo{m})[0]; got.ReadS != 77 || !got.Missed {
+		t.Errorf("its own test: %+v", got)
+	}
+	m.Digest = "sha256:ffff"
+	if got := a.annotate([]ModelInfo{m})[0]; got.ReadS != 0 || got.Missed {
+		t.Errorf("another file's: %+v", got)
 	}
 }
 
@@ -537,6 +714,14 @@ func TestTheHubGoesByWhatWasMeasured(t *testing.T) {
 	if m.Loaded = true; loadSecs(m) != 0 {
 		t.Error("it's in memory")
 	}
+	// So do jobs: what they cost there, and how long one may go without a word.
+	pace, dv := NewJobPaceStore(t.TempDir()), DeviceView{ID: "a"}
+	if a, b := pace.cost(dv, quick), pace.cost(dv, slow); round1(b-a) != 19 {
+		t.Errorf("a job's cost: %.1f and %.1f", a, b)
+	}
+	if a, b := silentFor(quick, 3000), silentFor(slow, 3000); a != jobSilent+20*time.Second || b != jobSilent+30*time.Second {
+		t.Errorf("silent for %v and %v", a, b)
+	}
 	h := &Hub{st: hubState{Devices: map[string]*hubDevice{}}}
 	d := &hubDevice{ID: "a", ollamaOK: true, models: []ModelInfo{{Name: "spills:40b", ParamsB: 40, Fits: "tight", Spill: "runs", TokS: 21, CtxMax: 32768, Caps: chatCaps}, {Name: "fits:27b", ParamsB: 27, Fits: "comfortable", TokS: 60, CtxMax: 32768, Caps: chatCaps}}}
 	if got, _, ok := h.fits(d, &hubStep{Prefer: "largest", Created: time.Now()}); !ok || got != "fits:27b" {
@@ -574,7 +759,7 @@ func TestJobsHearHowFastEachModelIs(t *testing.T) {
 		"writes 18 tokens a second and reads 118":                   {TokS: 17.6, ReadS: 118, StartSecs: 28, Loaded: true},
 		"writes 6.2 tokens a second":                                {TokS: 6.2, StartSecs: 4},
 		"likely about 53 tokens a second, not measured yet":         {EstTokS: 53},
-		"speed not known yet":                                       {},
+		"": {},
 		"writes 40 tokens a second, but can't find things in a long text (asked for five lines of a list of 120, it got one right at most)": {TokS: 40, Missed: true},
 	} {
 		if got := speedWords(m); got != want {

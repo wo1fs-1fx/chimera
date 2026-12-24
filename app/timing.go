@@ -60,9 +60,11 @@ var ( // tests shorten these
 	timingMost    = 6 * time.Minute  // the longest one takes, starting and reading included
 	timingWatches = 200 * time.Millisecond
 	timingAgain   = []time.Duration{10 * time.Minute, 24 * time.Hour} // after one that failed, once and again
-	// timingPatience is how long another model somebody left in Ollama's memory keeps one from being timed:
-	// loading a second pushes it out, and its person waits for it with their next message.
+	// timingPatience is how long another model somebody left in Ollama's memory keeps one from being timed while the
+	// computer has nothing to do: loading a second pushes it out, and its person waits for it with their next message.
 	timingPatience = 2 * time.Hour
+	timingCharges  = 10 * time.Minute // how often it's looked whether a laptop is plugged in again,
+	timingNaps     = 15 * time.Minute // and whether there's a model to time that nobody has told it of
 )
 
 // modelTest is what timing a model gave.
@@ -82,6 +84,19 @@ type modelTest struct {
 	// second it isn't shared until a try, or a chat here, works (sharedModels).
 	Fault string `json:"fault,omitempty"`
 	Tries int    `json:"tries,omitempty"`
+}
+
+// fits says whether it's a test of this very file, and not of one that had its name before (nil: there's none).
+func (t *modelTest) fits(m ModelInfo) *modelTest {
+	if t == nil || !strings.HasPrefix(t.Of, shortDigest(m)) {
+		return nil
+	}
+	return t
+}
+
+func shortDigest(m ModelInfo) string {
+	d := strings.TrimPrefix(m.Digest, "sha256:")
+	return d[:min(len(d), 12)]
 }
 
 // again is when a model with this test is timed again without anything having changed: zero for never.
@@ -110,7 +125,7 @@ type modelTimer struct {
 	ended  time.Time // when the last one was done
 	stop   context.CancelFunc
 	later  map[string]time.Time // one that had to give way for lack of memory, not before this
-	others time.Time            // since when another model in Ollama's memory is all that's in the way
+	others time.Time            // since when another model in Ollama's memory has been all that's in the way
 }
 
 // Now is the model being timed at this moment, "" for none.
@@ -141,8 +156,7 @@ func (t *modelTimer) giveWay() {
 
 // timedOf names what a model is timed as: its file, the Ollama that runs it and the computer.
 func timedOf(m ModelInfo, ollama string, s SysInfo) string {
-	d := strings.TrimPrefix(m.Digest, "sha256:")
-	return strings.TrimSpace(d[:min(len(d), 12)] + " " + ollama + " " + computerOf(s))
+	return strings.TrimSpace(shortDigest(m) + " " + ollama + " " + computerOf(s))
 }
 
 // computerOf names a computer by what decides how fast it runs a model.
@@ -248,8 +262,11 @@ func (a *App) atWorkHere(engine string) string {
 	return ""
 }
 
+// itsBattery is what speaks against timing a model on a laptop that isn't plugged in.
+const itsBattery = "it runs on its battery"
+
 // notResting says what speaks against timing a model now ("": nothing does).
-func (a *App) notResting(job timingJob) string {
+func (a *App) notResting() string {
 	if w := a.atWorkHere(""); w != "" {
 		return w
 	}
@@ -260,7 +277,7 @@ func (a *App) notResting(job timingJob) string {
 		return "the computer is busy with something else"
 	}
 	if a.sysInfo().Laptop && onBattery(a) {
-		return "it runs on its battery"
+		return itsBattery
 	}
 	return ""
 }
@@ -296,9 +313,9 @@ func (a *App) timingLoop() {
 		job, due, next := a.timingNext(time.Now())
 		if !due {
 			idle = time.Time{}
-			nap := 24 * time.Hour
+			nap := timingNaps
 			if !next.IsZero() {
-				nap = max(time.Until(next), time.Second)
+				nap = max(min(time.Until(next), nap), time.Second)
 			}
 			tm := time.NewTimer(nap)
 			select {
@@ -314,13 +331,20 @@ func (a *App) timingLoop() {
 			}
 			continue
 		}
-		if a.notResting(job) != "" {
+		look := timingLooks
+		if why := a.notResting(); why != "" {
 			idle = time.Time{}
+			a.timing.mu.Lock()
+			a.timing.others = time.Time{}
+			a.timing.mu.Unlock()
+			if why == itsBattery {
+				look = timingCharges
+			}
 		} else if idle.IsZero() {
 			idle = time.Now()
 		}
 		if idle.IsZero() || time.Since(idle) < timingRests {
-			if !wait(timingLooks) {
+			if !wait(look) {
 				return
 			}
 			continue
@@ -356,10 +380,9 @@ func (a *App) timeOne(job timingJob) (why string) {
 	}()
 
 	var mu sync.Mutex
-	over := make(chan struct{})
+	over, tk := make(chan struct{}), time.NewTicker(timingWatches)
 	defer close(over)
 	go func() { // whatever comes has the computer at once
-		tk := time.NewTicker(timingWatches)
 		defer tk.Stop()
 		for {
 			select {
@@ -487,8 +510,8 @@ func (a *App) timeIt(ctx context.Context, job timingJob) (t modelTest, st ChatSt
 	} else {
 		st, err = a.timeOllama(ctx, job.model, msgs, &said, &thought, &t)
 	}
-	if ctx.Err() == context.DeadlineExceeded && said.Len()+thought.Len() == 0 {
-		t.Fault = "it hadn't written a word after " + minutesWords(timingMost)
+	if err != nil && ctx.Err() == context.DeadlineExceeded { // and it wrote too little to go by
+		t.Fault = "it had hardly written a word after " + minutesWords(timingMost)
 		return t, st, nil
 	}
 	if err != nil {
@@ -521,6 +544,47 @@ func ollamaWent(err error) bool {
 	return s == "Ollama isn't running" || s == "Ollama ended the reply early" || errors.Is(err, http.ErrServerClosed)
 }
 
+// timedWords counts what comes of a model while it's timed: when, how much, and that it's enough after timingWrites.
+type timedWords struct {
+	mu     sync.Mutex
+	first  time.Time
+	pieces int
+	stop   context.CancelFunc
+	limit  *time.Timer
+}
+
+// came counts one piece, and says whether it was the first.
+func (w *timedWords) came() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pieces++; w.pieces > 1 {
+		return false
+	}
+	w.first, w.limit = time.Now(), time.AfterFunc(timingWrites, w.stop)
+	return true
+}
+
+// slowly is how fast it wrote by this count, for one that was stopped just now, before it was done: a piece is a token,
+// near enough. ok: it had begun.
+func (w *timedWords) slowly(t *modelTest) (st ChatStats, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pieces == 0 {
+		return st, false
+	}
+	took := max(time.Since(w.first), time.Millisecond)
+	t.TokS, t.cut = max(round1(float64(w.pieces-1)/took.Seconds()), 0.1), w.pieces < 60
+	return ChatStats{EvalCount: w.pieces - 1, EvalDuration: int64(took)}, true
+}
+
+func (w *timedWords) done() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stop(); w.limit != nil {
+		w.limit.Stop()
+	}
+}
+
 func (a *App) timeOllama(ctx context.Context, m ModelInfo, msgs []ChatMessage, said, thought *strings.Builder, t *modelTest) (ChatStats, error) {
 	c := a.ollama.Client()
 	window, keep, loaded := timingWindow, "0s", false
@@ -545,17 +609,15 @@ func (a *App) timeOllama(ctx context.Context, m ModelInfo, msgs []ChatMessage, s
 		}
 	}
 	wctx, stop := context.WithCancel(ctx)
-	defer stop()
-	began, first, pieces := time.Now(), time.Time{}, 0
-	onGPU := make(chan int, 1)
+	w := &timedWords{stop: stop}
+	defer w.done()
+	began, onGPU := time.Now(), make(chan int, 1)
 	turn := chatTurn{Options: map[string]any{"num_ctx": window, "num_predict": timingWords, "temperature": 0}, KeepAlive: keep}
 	if m.HasCap("thinking") || len(m.ThinkLevels) > 0 {
 		turn.Think = ollamaThinkWith(m.ThinkLevels, m.Name, "off")
 	}
 	st, err := c.ChatStreamTurn(wctx, m.Name, msgs, turn, func(content, thinking string) {
-		if pieces++; pieces == 1 {
-			first = time.Now()
-			time.AfterFunc(timingWrites, stop)
+		if w.came() { // the first
 			go func() {
 				p, ok := look()
 				if ok && p.Size > 0 && p.SizeVRAM > 0 {
@@ -568,26 +630,26 @@ func (a *App) timeOllama(ctx context.Context, m ModelInfo, msgs []ChatMessage, s
 		said.WriteString(content)
 		thought.WriteString(thinking)
 	})
-	if pieces > 0 {
+	slow, ok := ChatStats{}, false
+	if err != nil {
+		slow, ok = w.slowly(t)
+	}
+	if said.Len()+thought.Len() > 0 {
 		select {
 		case t.OnGPU = <-onGPU:
 		case <-time.After(4 * time.Second):
 		}
 	}
 	if err != nil {
-		if pieces < 2 || wctx.Err() == nil || ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
+		if !ok || wctx.Err() == nil || ctx.Err() == context.Canceled {
 			return st, err
 		}
-		// Slow, and stopped after what it had written by then: a piece is a token, near enough.
-		wrote := time.Since(first)
-		t.TokS, t.cut = round1(float64(pieces-1)/wrote.Seconds()), pieces < 40
 		if loaded {
-			t.ReadS = round1(float64(estimateTokens(msgs[0].Content)) / first.Sub(began).Seconds())
+			t.ReadS = round1(float64(len(msgs[0].Content)) / 3 / w.first.Sub(began).Seconds())
 		}
-		return ChatStats{EvalCount: pieces - 1, EvalDuration: int64(wrote)}, nil
+		return slow, nil
 	}
-	t.TokS = st.TokPerSec()
-	if st.EvalCount < 8 {
+	if t.TokS = st.TokPerSec(); st.EvalCount < 8 {
 		t.TokS = 0 // too short a reply to go by
 	}
 	if st.PromptEvalCount > 0 && st.PromptEvalDuration > 0 {
@@ -599,36 +661,61 @@ func (a *App) timeOllama(ctx context.Context, m ModelInfo, msgs []ChatMessage, s
 	return st, nil
 }
 
-// timeEngine has an engine answer as it would a step for the network, and lets it go again if it wasn't up.
+// timeEngine has an engine answer as it would a step for the network, and lets it go again, unless somebody uses it by
+// then.
 func (a *App) timeEngine(ctx context.Context, id string, msgs []ChatMessage, said, thought *strings.Builder, t *modelTest) (ChatStats, error) {
 	spec, ok := a.engines.Spec(id)
 	if !ok {
 		return ChatStats{}, errors.New("it isn't one of this computer's engines any more")
 	}
-	defer a.engines.Stop(id) // notResting: it wasn't up
+	defer func() { go a.letGoTimed(id, timingRests/15) }() // notResting: it wasn't up
 	none := ""
 	run := engineRun{Lent: true, Note: &none, NoTools: true, MaxTokens: timingWords}
-	for _, l := range spec.Thinking {
-		if l == "off" {
-			run.Thinking = l
-		}
+	if slices.Contains(spec.Thinking, "off") {
+		run.Thinking = "off"
 	}
-	final := a.engines.RunWith(ctx, id, msgs, run, func(ev genEvent) {
+	wctx, stop := context.WithCancel(ctx)
+	w := &timedWords{stop: stop}
+	defer w.done()
+	final := a.engines.RunWith(wctx, id, msgs, run, func(ev genEvent) {
 		if ev.Type == "delta" {
+			w.came()
 			said.WriteString(ev.Content)
 			thought.WriteString(ev.Thinking)
 		}
 	})
-	if final.Type != "done" {
-		if err := ctx.Err(); err != nil {
-			return ChatStats{}, err
-		}
-		return ChatStats{}, errors.New(firstOf(final.Error, "it was stopped"))
+	if final.Type == "done" {
+		// RunWith has kept how fast it wrote, read and started (PerfStore), as it does for every reply.
+		p := a.perf.Get(enginePrefix + id)
+		t.TokS, t.ReadS, t.LoadS = final.TokPerSec, p.PromptTokS, p.LoadS
+		return ChatStats{}, nil
 	}
-	// RunWith has kept how fast it wrote, read and started (PerfStore), as it does for every reply.
-	p := a.perf.Get(enginePrefix + id)
-	t.TokS, t.ReadS, t.LoadS = final.TokPerSec, p.PromptTokS, p.LoadS
-	return ChatStats{}, nil
+	if ctx.Err() == context.Canceled {
+		return ChatStats{}, ctx.Err()
+	}
+	if slow, ok := w.slowly(t); ok && wctx.Err() != nil {
+		return slow, nil
+	}
+	return ChatStats{}, errors.New(firstOf(final.Error, "it was stopped"))
+}
+
+// letGoTimed stops an engine that was only started to be timed: at once, or when it's up if it was still starting as
+// something else came. Not once somebody here has turned to it, nor in the middle of a step. It looks every so often.
+func (a *App) letGoTimed(id string, every time.Duration) {
+	for range 200 {
+		switch holding := slices.ContainsFunc(a.engines.Holding(), func(s EngineSpec) bool { return s.ID == id }); {
+		case !holding, !a.engines.GivesWay(id, true):
+			return
+		case a.engines.GivesWay(id, false):
+			a.engines.stopLeft(id)
+			return
+		}
+		select {
+		case <-a.quit:
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 // ---------- what it reads and writes ----------
