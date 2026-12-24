@@ -373,22 +373,24 @@ def main():
 
 def cut(step, chimera):
     """Ends both parts of the finisher at once when it's at a step. A step may take a few hundredths of a second, so
-    Chimera is held still while they're looked up, and then the plan is read without a pause."""
+    Chimera is held still while they're looked up, and then the plan is read without a pause. It writes the plan before
+    it starts them: until both are there, it goes on a hundredth of a second at a time."""
     if mac.plan().get("step") != "ready":
         return False
-    os.kill(chimera, signal.SIGSTOP)
-    both = []
-    for _ in range(100):
-        if len(both) < 2:
+    both, end = [], time.time() + 40
+    while len(both) < 2 and time.time() < end:
+        time.sleep(.01)
+        os.kill(chimera, signal.SIGSTOP)
+        try:
             both = [pid for pid, _, cmd in ours() if "--finish-update" in cmd]
-    os.kill(chimera, signal.SIGCONT)
-    end = time.time() + 40
+        finally:
+            os.kill(chimera, signal.SIGCONT)
     while time.time() < end:
         if mac.plan().get("step") == step:
             for pid in both:
                 try: os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError: pass
-            return mac.plan().get("step") == step
+            return len(both) == 2 and mac.plan().get("step") == step
     return False
 
 
