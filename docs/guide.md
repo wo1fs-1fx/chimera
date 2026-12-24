@@ -326,7 +326,7 @@ A panel under the reply shows whose turn it is. When they're done, **What they f
   <sub>Two computers: a laptop's model wrote the function, and the gaming PC's read it. Remus found two faults, and Romulus put both right.</sub>
 </p>
 
-- **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer: about two to four minutes for a small game with a 35B model on a Mac Studio.
+- **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer: about one to two minutes more for a small game or a script, with a 35B model on a Mac Studio.
 - **With two computers** connected, Remus sits on the other one if it's lending a model that thinks, that isn't a small one beside Romulus's, and that isn't at work already. So each computer holds one model. When the other computer wrote the reply, Remus is a model of this one, if one here is up to it.
 - **Offline** keeps both on this computer.
 - **A model with tools, or an engine,** changes its files itself: Remus tries out or reads the files it wrote, and its reply goes on from what he found before you get the answer.
