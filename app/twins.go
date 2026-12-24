@@ -794,9 +794,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 		}
 		r := ran
 		put(last.content)
-		if ran, played, last.content = r, last.played, ""; played != nil {
-			gen.emit(genEvent{Type: "page_check", PageCheck: played})
-		}
+		ran, played, last.content = r, last.played, ""
 	}
 	folder, held := sess.Folder, func() bool { return played != nil && played.Held }
 	try := func(ctx context.Context, code string) ([]twinCheck, string) {
@@ -846,7 +844,8 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			if ctx.Err() != nil {
 				return "stopped"
 			}
-			if good == "" || len(wrong) <= fewest { // of two as good, the newer: he changed it for a reason
+			// Of two that have something wrong as good, the older: what's wrong with the newer came out right before.
+			if good == "" || len(wrong) == 0 || len(wrong) < fewest {
 				good, goodPlay, fewest = content, played, len(wrong)
 			}
 			switch {

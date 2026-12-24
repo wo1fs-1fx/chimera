@@ -275,7 +275,8 @@ func TestRomulussChangesReachACheck(t *testing.T) {
 	// One of two that begin alike, whole as he was shown it (from a real run). And a line that the work has too is the work's.
 	one := "async (T) => {\n  await T.key(\"Space\");\n  game.lives = 3;\n  await T.wait(100);\n  T.assert(game.on,\n    \"over\");\n}"
 	checks = "check(\"low\", " + one + ");\n\ncheck(\"high\", " + strings.Replace(one, "100", "200", 1) + ");"
-	if got, did := checksMended(checks, work, edit(one, strings.Replace(one, "100", "900", 1)), true, nil); !did || got != strings.Replace(checks, "100", "900", 1) {
+	const wait, more = "  await T.wait(100);", "  await T.wait(100);\n  await T.key(\"Space\");"
+	if got, did := checksMended(checks, work, edit(one, strings.Replace(one, wait, more, 1)), true, nil); !did || got != strings.Replace(checks, wait, more, 1) {
 		t.Errorf("one of two alike: %v\n%s", did, got)
 	}
 	work = "```html\n<script>\nfunction again() {\n  game.lives = 3;\n}\n</script>\n```"
@@ -397,12 +398,28 @@ func TestRomulusMayPutACheckRight(t *testing.T) {
 	if q := lastOf(reqs[3]); !strings.HasPrefix(q, "You took a check for wrong and changed it. It ran as you left it,") || strings.Contains(q, "before your last change") || strings.Contains(q, "taken out again") {
 		t.Errorf("what he's told then:\n%s", q)
 	}
-	// He had changed the page too, and that didn't help either: it's out again, and he's shown the check as he left it.
+}
+
+// He changes the page and, now or later, a check: only what made no difference goes out again.
+func TestAChangeBesideACheck(t *testing.T) {
+	page, fixed, ask, o, send := forksGame(t)
+	const anew = "It takes a moment to land.\n\n```js\ncheck(\"a caught crate lands on the forks\", async (T) => {\n  landed({});\n  await T.until(() => forks.length === 1);\n});\n```"
+	// A change that did help stays when he then changes a check in vain.
+	two := strings.Replace(cratesChecks, "lives === 2", "lives === 1", 1)
+	o.next(toolsSay(inHTML(page)), toolsSay(two), editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), editing("None then.", "lives === 1", "lives === 0"), toolsSay("NOTHING"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || m.Content != inHTML(fixed) || w.Over != "kept" || len(w.Turns) != 4 || w.Turns[1].Undone || w.Turns[2].Undone || strings.Contains(lastOf(reqs[4]), "taken out again") {
+		t.Fatalf("a check changed in vain after a change that helped: %d left, %s", left, mustJSON(w))
+	}
+	// He had changed the page too, and that didn't help either: it's out again and stays out, and he's shown the check as
+	// he left it.
 	both := editing("Both.", "  caught++;", "  caught += 1;").lines[0]["message"].(map[string]any)["content"].(string)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), toolsSay(both+"\n\n"+anew), editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), toolsSay(both+"\n\n"+anew), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
 	_, m = send(ask)
 	reqs, _, left = o.got()
-	if w = m.Twins; left != 1 || m.Content != inHTML(fixed) || w.Over != "clean" || len(w.Turns) != 4 || !w.Turns[1].Undone || w.Turns[2].Undone {
+	if w = m.Twins; left != 0 || m.Content != inHTML(page) || w.Over != "kept" || w.Wrong != 1 || w.Back || w.First != "" || len(w.Turns) != 3 || !w.Turns[1].Undone {
 		t.Fatalf("a check and the page: %d left, %s", left, mustJSON(w))
 	}
 	if q := lastOf(reqs[3]); !strings.HasPrefix(q, twinCheckAgain+" What you changed in the work made no difference either, and has been taken out again.\n\nRemus") || !strings.Contains(q, "await T.until(() => forks.length === 1);") {
@@ -421,6 +438,12 @@ func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 	if left != 0 || m.Content != inHTML(page) || !w.Back || w.Wrong != 1 || w.Over != "kept" || w.First != "" || len(w.Turns) != 3 || !strings.HasPrefix(w.Turns[2].Not, "Romulus couldn't: ") {
 		t.Fatalf("%d left: %s", left, mustJSON(w))
 	}
+	// One thing mended and another broken: no better, so that goes back too.
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("Both.", "  caught++;\n}\nfunction missed() { lives--; }", "  caught++;\n  forks.push(crate);\n}\nfunction missed() { }"), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
+	_, m = send(ask)
+	if w := m.Twins; m.Content != inHTML(page) || !w.Back || w.Wrong != 1 || len(w.Turns) != 3 || len(w.Turns[2].Finds) != 1 || !strings.HasPrefix(w.Turns[2].Finds[0].Wrong, "a missed one costs a life: ") {
+		t.Errorf("one mended, one broken: %s", mustJSON(w))
+	}
 	if q := lastOf(reqs[3]); strings.Count(q, "It had come out right before your last change.") != 1 || !strings.Contains(q, "1 of 3 came out right. These didn't:") || !strings.Contains(q, "2. a missed one costs a life\nIt came out wrong: waited 4000 ms in vain for lives === 2. It had come out right") {
 		t.Errorf("he isn't told what his change broke:\n%s", q)
 	}
@@ -430,13 +453,17 @@ func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 // it was, and that's it. What didn't help is taken out again each time.
 func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("Hm.", "  caught++;", "  caught += 1;"), editing("Hm.", "  caught++;", "  caught = caught + 1;"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("Hm.", "  caught++;", "  forks.push(crate, crate);"), editing("Hm.", "  caught++;", "  caught = caught + 1;"), toolsSay("never asked"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
-	if w := m.Twins; left != 1 || m.Content != inHTML(page) || w.Back || w.Wrong != 1 || w.Over != "turns" || w.First != "" || len(w.Turns) != 4 || !w.Turns[1].Undone || !w.Turns[2].Undone || w.Turns[3].Undone || m.PageCheck == nil || !m.PageCheck.OK {
+	w := m.Twins
+	if left != 1 || m.Content != inHTML(page) || w.Back || w.Wrong != 1 || w.Over != "turns" || w.First != "" || len(w.Turns) != 4 || !w.Turns[1].Undone || !w.Turns[2].Undone || w.Turns[3].Undone || m.PageCheck == nil || !m.PageCheck.OK {
 		t.Fatalf("%d left: %s", left, mustJSON(w))
 	}
-	const told = twinAgain + " It has been taken out again, so the work is as it was before. This is what you had changed; give it again only if it's needed as well:\n\n<<<<<<< FIND\n  caught++;\n=======\n  caught += 1;\n>>>>>>> END\n\nRemus, who"
+	const told = twinAgain + " It has been taken out again, so the work is as it was before. This is what you had changed; give it again only if it's needed as well:\n\n<<<<<<< FIND\n  caught++;\n=======\n  forks.push(crate, crate);\n>>>>>>> END\n\nRemus, who"
+	if q := lastOf(reqs[3]); w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 2" || !strings.Contains(q, "It came out wrong: the forks hold 0.\nJust then: forks = none\n") {
+		t.Errorf("he isn't told of the work as it is again: %s\n%s", w.Turns[2].Finds[0].Wrong, q)
+	}
 	if reqs[2]["think"] != false || reqs[3]["think"] != nil || strings.HasPrefix(lastOf(reqs[2]), "Your last") || !strings.HasPrefix(lastOf(reqs[3]), told) {
 		t.Errorf("the second time (thinking %v, then %v):\n%s", reqs[2]["think"], reqs[3]["think"], lastOf(reqs[3])[:200])
 	}

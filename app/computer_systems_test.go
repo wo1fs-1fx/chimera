@@ -147,7 +147,7 @@ func TestAServiceFindsItsPersonsDesktop(t *testing.T) {
 
 func TestTheComputerToolOnWindows(t *testing.T) {
 	b := newDeskBench(t)
-	calls := deskPrograms(t, "windows", map[string]string{"powershell": `env | grep ^CHIMERA_ | grep -v CHIMERA_DESK_PROGRAMS | sort >> "$OUT/env"
+	calls := deskPrograms(t, "windows", map[string]string{"powershell": `env | grep ^CHIMERA_ | grep -v -e CHIMERA_DESK_PROGRAMS -e ^CHIMERA_TEST_ | sort >> "$OUT/env"
 case "$*" in
 *Get-StartApps*) printf 'Notepad\tMicrosoft.WindowsNotepad!App\nA site\thttps://example.com\nPaint\tMicrosoft.Paint!App\n';;
 *MainWindowHandle*AppActivate*) ;;
