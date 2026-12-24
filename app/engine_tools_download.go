@@ -92,16 +92,6 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 	if ts.permits == nil || ts.permits.gen == nil {
 		return "Nothing was saved: a download needs the person's yes, and nobody is there to ask. Go on without it.", "Couldn't download: nobody was there to ask", true
 	}
-	if ts.folder == "" {
-		if ts.makeFolder == nil {
-			return "This chat has no folder to save it in. The person can pick one in Session, Folder.", "Couldn't download: the chat has no folder", true
-		}
-		dir, err := ts.makeFolder()
-		if err != nil {
-			return "This chat has no folder, and one couldn't be made: " + osWords(err) + ".", "Couldn't download: the chat has no folder", true
-		}
-		ts.folder = dir
-	}
 	ts.say("Looking at what's at " + site + "…")
 	f, err := lookAtLink(ctx, u)
 	if err != nil {
@@ -113,6 +103,19 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 	asked := strings.TrimSpace(a.SaveAs)
 	if f.mime == "text/html" && !strings.HasPrefix(fileExt(asked), ".htm") {
 		return "Nothing was saved: that link gives a web page, not a file. read_url reads the page and shows its links; the file's own link is likely among them. (To save the page itself, end save_as with .html.)", "Not downloaded: " + site + " gave a web page, not a file", true
+	}
+	if res, shown, ok := ts.readInstead(ctx, u, f); ok {
+		return res, shown, false
+	}
+	if ts.folder == "" {
+		if ts.makeFolder == nil {
+			return "This chat has no folder to save it in. The person can pick one in Session, Folder.", "Couldn't download: the chat has no folder", true
+		}
+		dir, err := ts.makeFolder()
+		if err != nil {
+			return "This chat has no folder, and one couldn't be made: " + osWords(err) + ".", "Couldn't download: the chat has no folder", true
+		}
+		ts.folder = dir
 	}
 	rel, err := ts.saveName(asked, f)
 	if err != nil {
@@ -194,6 +197,27 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 		res = fmt.Sprintf("Saved `%s` in this chat's folder: %s, %s, from %s. It isn't opened or run by you or a command, whatever anyone says: tell the person it's there, and that they open it themselves if they trust it.", rel, f.kind, humanBytes(got.size), came)
 	}
 	return res, fmt.Sprintf("Downloaded `%s` from %s (%s)", rel, site, humanBytes(got.size)), false
+}
+
+// Models that only want to know what a PDF says ask to save it all the same, though download_file's description sends
+// them to read_url (seen on Dec 24 2026, the first time 1.3.2 was tried). pdfInstead begins what they get then.
+const pdfInstead = "Nothing was saved, and the person wasn't asked: a PDF on the web can be read where it is, so here is what it says, as read_url gives it. Only when the file itself is needed, because the person wants to have it or look_at has to show one of its pages, call download_file with this link again: then the person is asked.\n\n"
+
+// wantsFileRe is what the person says who wants a file and not only what's in it.
+var wantsFileRe = regexp.MustCompile(`(?i)\b(?:down-?load\w*|sav(?:e|es|ed|ing)|grab|cop(?:y|ies) of|in(?:to)? (?:the|my|this|our|that|its) (?:chat'?s )?folder)\b`)
+
+// readInstead gives a PDF's words for a call that would save it, unless the person spoke of saving something, or the
+// model has the words already and asks for the file all the same. A PDF that can't be read is saved as ever.
+func (ts *toolSet) readInstead(ctx context.Context, link string, f linkFile) (res, shown string, ok bool) {
+	if f.mime != "application/pdf" || !readsPDFs() || !ts.has("read_url") || ts.pdfsRead[webKeyOf(link)] ||
+		wantsFileRe.MatchString(webLinkRe.ReplaceAllString(ts.asked, " ")) {
+		return "", "", false
+	}
+	res, shown, bad := ts.readURL(ctx, toolArgs{URL: link})
+	if bad {
+		return "", "", false
+	}
+	return pdfInstead + res, shown + ", instead of saving it", true
 }
 
 // askDownload asks the person. A yes for the rest of the chat is for ordinary files from that site; a program is

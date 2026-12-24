@@ -139,6 +139,12 @@ func (ts *toolSet) readURL(ctx context.Context, a toolArgs) (string, string, boo
 		return "Not read: " + strings.TrimSuffix(err.Error(), ".") + ".", "Couldn't read " + webHost(u) + ": " + err.Error(), true
 	}
 	ts.webSeen = true // pages it writes now are held back (web_guard.go)
+	if p.Pages > 0 {
+		if ts.pdfsRead == nil {
+			ts.pdfsRead = map[string]bool{}
+		}
+		ts.pdfsRead[webKeyOf(u)] = true // whoever wants the file now knows what it says (readInstead)
+	}
 	for _, l := range p.Links {
 		ts.webLinks[webKeyOf(l)] = true
 	}

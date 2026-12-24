@@ -63,6 +63,9 @@ func (b *deskBench) fetchIt(link string, saveAs ...string) (res, shown string, b
 		}
 		b.ts.webLinks[webKeyOf(u)] = true
 	}
+	if b.ts.asked == "" {
+		b.ts.asked = "Download it for me" // else a PDF is read instead (readInstead)
+	}
 	a := map[string]string{"url": link}
 	if len(saveAs) > 0 {
 		a["save_as"] = saveAs[0]
@@ -242,7 +245,7 @@ func TestAPDFNobodyLetItSaveCanBeRead(t *testing.T) {
 		readsPDFs = func() bool { return c.mac }
 		a, _, p := askingReply(t)
 		u, _ := webURL(site.URL + c.file)
-		ts := &toolSet{app: a, engine: "Fake Flash", set: toolSetPart, folder: t.TempDir(), permits: p, webLinks: map[string]bool{webKeyOf(u): true}}
+		ts := &toolSet{app: a, engine: "Fake Flash", set: toolSetPart, folder: t.TempDir(), permits: p, webLinks: map[string]bool{webKeyOf(u): true}, asked: "Save it here"}
 		res, _, bad := toolCall(t, ts, "download_file", `{"url": "`+site.URL+c.file+`"}`)
 		if !bad || !strings.HasPrefix(res, "Nobody answered") || strings.Contains(res, "read_url gives a PDF's words") != c.hint {
 			t.Errorf("%+v: %q", c, res)
@@ -252,6 +255,88 @@ func TestAPDFNobodyLetItSaveCanBeRead(t *testing.T) {
 	b.answer = "no"
 	if res, _, bad, asked := b.fetchIt(site.URL + "/report.pdf"); !bad || len(asked) != 1 || strings.Contains(res, "read_url") {
 		t.Errorf("a no: %q", res)
+	}
+}
+
+// A model that would save a PDF nobody asked it to save gets what the PDF says instead, and nobody is asked anything.
+// The file itself comes with the person's yes: when they spoke of saving, or the model asks for it all the same.
+func TestAPDFIsReadInsteadOfSaved(t *testing.T) {
+	flyer := linesPDF([]string{"The L36 works under 36 feet"}, []string{"It weighs 61,000 pounds"})
+	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		switch r.URL.Path {
+		case "/table.csv":
+			io.WriteString(w, "a,b\n1,2\n")
+		case "/broken.pdf":
+			io.WriteString(w, aPDF)
+		default:
+			w.Write(flyer)
+		}
+	})
+	b := newDeskBench(t)
+	pdfHelperIn(t, b.a.dataDir)
+	anew := func(said string) {
+		b.ts = &toolSet{app: b.a, engine: "Fake Flash", folder: b.folder, set: toolSetPart, permits: b.ts.permits, asked: said}
+	}
+	files := func() int {
+		l, _ := filepath.Glob(filepath.Join(b.folder, "*.pdf"))
+		return len(l)
+	}
+
+	link := site.URL + "/downloads/copy%20of%20saved.pdf" // what a link says isn't what the person says
+	anew("What does the L36 weigh? " + link + "\nKeep it short, that saver of time.")
+	folder, made := b.folder, 0
+	b.ts.folder, b.ts.makeFolder = "", func() (string, error) { made++; return folder, nil }
+	res, shown, bad, asked := b.fetchIt(link)
+	if bad || len(asked) != 0 || !strings.HasPrefix(res, pdfInstead) || !strings.Contains(res, "It weighs 61,000 pounds") || !strings.HasSuffix(shown, ", a PDF of 2 pages, instead of saving it") {
+		t.Errorf("asked %d, %q\n%s", len(asked), shown, res)
+	}
+	if files() != 0 || made != 0 || b.ts.downloads != 0 || b.ts.webReads != 1 || !b.ts.webSeen {
+		t.Errorf("%d files, %d folders, %d saved, %d read, %v", files(), made, b.ts.downloads, b.ts.webReads, b.ts.webSeen)
+	}
+	if res, _, bad, asked = b.fetchIt(link); bad || len(asked) != 1 || !strings.HasPrefix(res, "Saved ") || files() != 1 || made != 1 {
+		t.Errorf("asked for all the same: asked %d, %d files, %d folders\n%s", len(asked), files(), made, res)
+	}
+
+	round := compactRound(ToolRound{Calls: []ToolCall{{Name: "download_file", Result: pdfInstead + strings.Repeat("words ", 200)}, {Name: "download_file", Result: "Saved `a.pdf`" + strings.Repeat(" words", 200)}}}, false)
+	if a, c := round.Calls[0].Result, round.Calls[1].Result; !strings.Contains(a, "read_url with its link gives the PDF's words again") || !strings.Contains(c, "don't do it again") {
+		t.Errorf("made smaller: %q, %q", a, c)
+	}
+
+	reads := readsPDFs
+	defer func() { readsPDFs = reads }()
+	for name, c := range map[string]struct {
+		said, file string
+		before     func()
+	}{
+		"the person wants the file": {"Download the L36 flyer", "/flyer.pdf", nil},
+		"and says so otherwise":     {"Put the flyer into this folder", "/flyer.pdf", nil},
+		"or this way":               {"I'd like that saved", "/flyer.pdf", nil},
+		"the model has read it": {"What does it weigh?", "/flyer.pdf", func() {
+			u, _ := webURL(site.URL + "/flyer.pdf")
+			b.ts.webLinks = map[string]bool{webKeyOf(u): true}
+			if res, _, bad := toolCall(t, b.ts, "read_url", `{"url":"`+u+`"}`); bad {
+				t.Error(res)
+			}
+		}},
+		"it can't be read":          {"What does it weigh?", "/broken.pdf", nil},
+		"it isn't a PDF":            {"What does it weigh?", "/table.csv", nil},
+		"PDFs can't be read here":   {"What does it weigh?", "/flyer.pdf", func() { readsPDFs = func() bool { return false } }},
+		"the reply has read enough": {"What does it weigh?", "/flyer.pdf", func() { b.ts.webReads = webReadsMax }},
+		"the chat has no read_url":  {"What does it weigh?", "/flyer.pdf", func() { b.ts.set, b.ts.names = toolSetDesk, []string{"download_file"} }},
+	} {
+		readsPDFs = reads
+		anew(c.said)
+		if c.before != nil {
+			c.before()
+		}
+		n := len(site.asked())
+		res, _, bad, asked := b.fetchIt(site.URL + c.file)
+		if bad || len(asked) != 1 || !strings.HasPrefix(res, "Saved ") {
+			t.Errorf("%s: asked %d, %q", name, len(asked), res)
+		}
+		if n = len(site.asked()) - n; n != 2 && c.file != "/broken.pdf" { // a look at it, and the file
+			t.Errorf("%s: %d requests", name, n)
+		}
 	}
 }
 

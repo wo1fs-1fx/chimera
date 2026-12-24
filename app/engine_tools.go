@@ -495,6 +495,7 @@ type toolSet struct {
 	// links read_url may read (search results', pages', the person's own), by webKeyOf.
 	webSearches, webReads int
 	webLinks              map[string]bool
+	pdfsRead              map[string]bool // PDFs on the web whose words this reply has
 	// webBefore: the chat had something from the web before this reply (readTheWeb); webSeen:
 	// this reply's web_search or read_url gave something. Either way check_page keeps pages
 	// to their own folder and code libraries (web_guard.go).

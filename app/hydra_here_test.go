@@ -681,6 +681,35 @@ func TestAPieceIsGivenUpForWhoeverIsHere(t *testing.T) {
 	}
 }
 
+// A chat that has waited a while for its person's answer holds no long task up: this computer does its share meanwhile.
+// With the answer the reply goes on, and the piece done here gives way to it.
+func TestAQuestionNobodyAnswersHoldsNoTaskUp(t *testing.T) {
+	look := ownLook
+	ownLook = 20 * time.Millisecond
+	t.Cleanup(func() { ownLook = look })
+	_, studio, own, others := hereNet(t)
+	own.slow = make(chan struct{}) // its piece takes for ever
+	asks := &generation{id: "g", sessionID: "c", status: "running", meta: genEvent{Type: "assigned", Local: true},
+		ask: &openAsk{ask: Ask{Until: time.Now().Add(askWait - askedLong - time.Second)}}}
+	studio.gens.mu.Lock()
+	studio.gens.gens["g"] = asks
+	studio.gens.mu.Unlock()
+	go func() {
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && len(own.was()) < 2; time.Sleep(10 * time.Millisecond) {
+		}
+		asks.mu.Lock()
+		asks.ask = nil // here's the answer
+		asks.mu.Unlock()
+	}()
+	hereTask(t, studio)
+	if got := own.was(); !slices.Equal(got, []string{"plan hydra:1.0", "work big:40b low"}) {
+		t.Errorf("this computer's Ollama was asked %q", got)
+	}
+	if got := others.was(); !slices.Equal(got, []string{"work mid:14b low", "work mid:14b low", "combine mid:14b"}) {
+		t.Errorf("the other computer's was asked %q", got)
+	}
+}
+
 // A piece that comes to nothing here is the network's, like one that fails on any other computer. The one that waits
 // for a computer doesn't come here next, nor does any for a while: it may take minutes until such a piece fails.
 func TestAPieceThatFailsHereGoesToTheNetwork(t *testing.T) {
@@ -961,6 +990,8 @@ func TestALongTaskKeepsOutOfTheWayHere(t *testing.T) {
 		{"one that hasn't been sent anywhere yet", &generation{}, true},
 		{"one written here", &generation{meta: genEvent{Type: "assigned", Local: true}}, true},
 		{"one another computer writes", &generation{meta: genEvent{Type: "assigned"}}, false},
+		{"one that has just asked its person something", &generation{meta: genEvent{Type: "assigned", Local: true}, ask: &openAsk{ask: Ask{Until: time.Now().Add(askWait)}}}, true},
+		{"one nobody has answered for a while", &generation{meta: genEvent{Type: "assigned", Local: true}, ask: &openAsk{ask: Ask{Until: time.Now().Add(askWait - askedLong - time.Second)}}}, false},
 	} {
 		w.reply.id, w.reply.sessionID, w.reply.status = "g", "c", "running"
 		a.gens.mu.Lock()

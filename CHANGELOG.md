@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.3** | not yet | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
 | **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, models look closer at pictures, read PDFs on the web and work in steps, and small repairs |
 | **1.3.1** | not yet | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
 | **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
@@ -20,6 +21,11 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.3: fewer questions, and none that hold things up (not released yet)
+
+- **A PDF on a website is read without a question, also when the model would have saved it.** Since 1.3.2 a model can read such a PDF like a page. But some asked to save it all the same, though you only wanted to know what it says, and the chat waited for your yes. Now Chimera gives the model what the PDF says instead. You're asked as before when you spoke of downloading or saving something, or when the model still needs the file itself.
+- **A chat that waits for your answer holds no long task up.** While a model waited for you to allow something, this computer's own model kept out of your long tasks, for up to ten minutes. Now it does its share once a question has been open for half a minute, and your chat goes on as soon as you answer.
 
 ### 1.3.2: long tasks about your own text, a closer look at pictures, and repairs (not released yet)
 

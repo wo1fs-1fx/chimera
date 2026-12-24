@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 1.3.2</h1>
+<h1 align="center">Chimera 1.3.3</h1>
 
 <p align="center">
   <b>Split the task, not the model.</b><br>

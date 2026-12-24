@@ -35,6 +35,10 @@ const (
 // ownRest is how long this computer keeps out of its long tasks once a piece has failed here.
 const ownRest = 10 * time.Minute
 
+// askedLong is how long a question stays open before nobody seems to be there to answer it (repliesHere). Whoever is
+// there answers sooner, and finds the model as the reply left it.
+const askedLong = 30 * time.Second
+
 // secondLeast is how long another computer has to have been at a piece before this one does it too (a variable, for
 // tests), and pieceLikely how many tokens a piece takes, as long as this computer hasn't done one of the same task.
 var secondLeast = 30 * time.Second
@@ -337,7 +341,16 @@ func (t *TaskManager) doHere(ctx context.Context, m ModelInfo, req submitReq, em
 // wantedHere says whether somebody turns to this computer's models now: a reply is being written here, or an engine
 // starts or is at work.
 func (a *App) wantedHere() bool {
-	return a.gens.anyLocal() || a.engines.atWork()
+	return a.repliesHere() || a.engines.atWork()
+}
+
+// repliesHere says whether a reply is being written here. One that has waited a while for its person's answer isn't: on
+// Dec 24 2026 such a question kept this computer out of a long task while a third of it waited for somebody. With the
+// answer the reply goes on, and whatever this computer does for the task meanwhile gives way to it as to any other.
+func (a *App) repliesHere() bool {
+	return a.gens.anyLocalBut(func(gen *generation) bool {
+		return gen.ask != nil && time.Until(gen.ask.ask.Until) < askWait-askedLong
+	})
 }
 
 func (m *EngineManager) atWork() bool {
@@ -407,7 +420,7 @@ func ownIsWorthIt(m ModelInfo, others []ModelInfo, req submitReq, waits bool) bo
 // usedHere says whether something else goes on here that m would get in the way of: a reply is being written, other
 // programs are at the graphics chip, or an engine in use holds the memory m needs.
 func (a *App) usedHere(m ModelInfo) bool {
-	if l := a.load.Now(); a.gens.anyLocal() || l != nil && l.Others >= loadMinds {
+	if l := a.load.Now(); a.repliesHere() || l != nil && l.Others >= loadMinds {
 		return true
 	}
 	if m.Loaded {

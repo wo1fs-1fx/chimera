@@ -1113,7 +1113,10 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 
 // anyLocal says whether a reply is being written on this computer right now (one of its own
 // models or an engine).
-func (g *GenManager) anyLocal() bool {
+func (g *GenManager) anyLocal() bool { return g.anyLocalBut(nil) }
+
+// anyLocalBut is anyLocal without the replies skip passes over (nil: none). It's called with a reply's lock held.
+func (g *GenManager) anyLocalBut(skip func(gen *generation) bool) bool {
 	g.mu.Lock()
 	gens := make([]*generation, 0, len(g.gens))
 	for _, gen := range g.gens {
@@ -1123,6 +1126,9 @@ func (g *GenManager) anyLocal() bool {
 	for _, gen := range gens {
 		gen.mu.Lock()
 		busy := gen.status == "running" && (gen.meta.Local || (gen.meta.Type == "" && !gen.elsewhere)) // not yet sent anywhere: it may load a model here
+		if busy && skip != nil && skip(gen) {
+			busy = false
+		}
 		gen.mu.Unlock()
 		if busy {
 			return true

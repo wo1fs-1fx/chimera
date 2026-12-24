@@ -70,6 +70,9 @@ func compactRound(r ToolRound, earlier bool) ToolRound {
 			if didSomething(c.Name) {
 				again = "It was done then: don't do it again to see this."
 			}
+			if strings.HasPrefix(c.Result, pdfInstead) {
+				again = "Nothing was saved: read_url with its link gives the PDF's words again."
+			}
 			own, back, has := strings.Cut(c.Result, jobsBackHead) // what readers found came with it, once
 			c.Result = fmt.Sprintf("[Chimera: taken out of the chat to make room: %s gave back about %s tokens here. %s]",
 				callLabel(c), fmtNum(estimateTokens(own)), again)
