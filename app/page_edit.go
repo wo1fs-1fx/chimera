@@ -79,8 +79,12 @@ func changeLine(l string) bool { return l == pageEditAsk || l == pageWholeAsk }
 // To a message that didn't ask for edits, they go into the page as it stands now all the same
 // (GenManager.run), as Change it's do, or the whole page is asked for when they can't be read.
 // Edits in <<<<<<< SEARCH form were kept as written, with no page and nothing said; and edits
-// beside a new about.html were left out, the next change going into that page.
+// beside a new about.html were left out, the next change going into that page. A reply that's only
+// Chimera's line for an older copy of the page (onlyPageGone) counts as one too.
 func editsInstead(content, label string) bool {
+	if onlyPageGone(content) { // no page either: the whole page is asked for
+		return true
+	}
 	if !editLineRe.MatchString(content) {
 		return false
 	}
@@ -1880,6 +1884,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	if later {
 		log.Printf("chat %s: the edits didn't fit the page (%s); the next reply writes it whole", gen.sessionID, why)
 		job.kept = true
+		g.notThatLine(gen)
 		gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was, and the next reply writes the whole game with what was made.")
 		return final
 	}
@@ -1889,6 +1894,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	if !asks {
 		log.Printf("chat %s: the edits didn't fit the page (%s), and a whole page wouldn't fit %s", gen.sessionID, why, who)
 		job.kept = true
+		g.notThatLine(gen)
 		gen.addNote(fmt.Sprintf("Its edits didn't fit the page (%s), so the page stays as it was. A whole page wouldn't fit either: it would need about %s tokens, and %s holds %s. Ask again, or pick a model with a bigger window.",
 			strings.TrimSuffix(why, "."), fmtK(job.need), who, fmtK(w)))
 		return final
@@ -1897,33 +1903,104 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	if ctx.Err() != nil {
 		return final
 	}
-	job.whole, job.failed = true, content
-	gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so Chimera kept the page as it was and asked for the whole page.")
-	gen.emit(genEvent{Type: "replay", EditsFailed: content})
-	gen.emit(genEvent{Type: "status", Reason: "Its edits didn't fit the page: asking for the whole page…"})
 	msgs := slices.Clone(sreq.Messages)
 	last := &msgs[len(msgs)-1]
 	last.Content = withNotesLine(strings.TrimRight(strings.TrimSuffix(last.Content, job.line), "\n"), pageWholeAsk)
-	sreq.Messages = msgs
-	next := g.prompt(ctx, gen, req, sreq)
-	next.Tokens += final.Tokens
-	next.PromptTokens += final.PromptTokens
-	next.Credits += final.Credits
-	// Asked for the whole page, it may send edits again: they go into the same page, all or none,
-	// and its message is kept asking for edits, so later turns don't show a request for the whole
-	// page answered with edits. Kept as written, they never went in, and the next change went into
-	// the page from before (the review, Dec 3).
-	retry, thinking, _ := gen.Snapshot()
-	if _, page := pageInReply(retry); next.Type != "done" || ctx.Err() != nil || page || !pageMarkAnyRe.MatchString(retry) {
+	ask := func(ms []ChatMessage, status string) genEvent {
+		gen.emit(genEvent{Type: "replay", EditsFailed: job.failed})
+		gen.emit(genEvent{Type: "status", Reason: status})
+		job.whole, sreq.Messages = true, ms
+		next := g.prompt(ctx, gen, req, sreq)
+		next.Tokens += final.Tokens
+		next.PromptTokens += final.PromptTokens
+		next.Credits += final.Credits
+		final = next
 		return next
 	}
-	job.whole = false
-	if why := g.putEdits(gen, retry, thinking, next, "It sent edits again, and these fit: "); why != "" {
-		log.Printf("chat %s: the edits sent for the whole page didn't fit either (%s)", gen.sessionID, why)
-		job.kept = true
-		gen.addNote("It sent edits again, and they didn't fit either (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was. Ask again.")
+	next, done, gone, fix := final, false, onlyPageGone(content), asksForFix(last.Content)
+	if gone {
+		gen.addNote("Its reply was only a line of Chimera's that stands for an earlier page, so Chimera asked for the whole page.")
+	} else {
+		job.failed = content
+		gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so Chimera kept the page as it was and asked for the whole page.")
 	}
+	if !gone || job.others {
+		next = ask(msgs, "Its edits didn't fit the page: asking for the whole page…")
+		if done, why = g.wholePageCame(ctx, gen, next, fix, "It sent edits again, and these fit: "); done {
+			return next
+		}
+	}
+	// Neither a page nor edits that fit: asked once more, with nothing around it but the page and the
+	// message (pageAlone), unless the message may mean another page of the chat. On Dec 25 small models
+	// got this far four times in eleven repairs. Two gave back Chimera's line for an earlier page, all
+	// that their own replies said in what they were sent; one said that the page was fine, and one sent
+	// edits that didn't fit either.
+	if !job.others {
+		log.Printf("chat %s: asked for the whole page, it sent none (%s); asking with only the page", gen.sessionID, why)
+		next = ask(pageAlone(msgs, job.base), "Asking once more for the whole page…")
+		if done, why = g.wholePageCame(ctx, gen, next, fix, "Asked once more, it sent edits, and these fit: "); done {
+			return next
+		}
+	}
+	log.Printf("chat %s: the whole page never came (%s)", gen.sessionID, why)
+	job.kept = true
+	g.notThatLine(gen)
+	gen.addNote("The whole page didn't come (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was. Ask again, or pick another model.")
 	return next
+}
+
+// notThatLine puts words of its own in the place of a reply that's only Chimera's line for an older
+// copy of the page (onlyPageGone), which would stand in the chat as if Chimera had said it.
+func (g *GenManager) notThatLine(gen *generation) {
+	if reply, thinking, _ := gen.Snapshot(); onlyPageGone(reply) {
+		gen.emit(genEvent{Type: "replay", Content: "I didn't change the page.", Thinking: thinking, EditsFailed: gen.edit.failed})
+	}
+}
+
+// wholePageCame says whether a reply asked for the whole page can stay as it is: it holds a page, or
+// it ended some other way (stopped, failed). One that sent edits again has them put into the same
+// page, all or none, and its message is kept asking for edits, so later turns don't show a request
+// for the whole page answered with edits. Kept as written, they never went in, and the next change
+// went into the page from before (the review, Dec 3). Else why says what came instead.
+// Words alone may be a change's right answer ("it's blue already"), but not a fix's: a play found what
+// it's to fix. One that was cut off would be cut off again.
+func (g *GenManager) wholePageCame(ctx context.Context, gen *generation, next genEvent, fix bool, lead string) (done bool, why string) {
+	reply, thinking, _ := gen.Snapshot()
+	if _, page := pageInReply(reply); next.Type != "done" || ctx.Err() != nil || page {
+		return true, ""
+	}
+	if !pageMarkAnyRe.MatchString(reply) {
+		return !onlyPageGone(reply) && (!fix || next.DoneReason == "length"), "its answer held no page"
+	}
+	gen.edit.whole = false
+	why = g.putEdits(gen, reply, thinking, next, lead)
+	return why == "", why
+}
+
+// onlyPageGone says whether a reply says nothing but the line of Chimera's that stands for an older
+// copy of the page (pageGone). A reply that was only a page goes to its model as that line in later
+// turns, and small models answer with it.
+func onlyPageGone(reply string) bool {
+	reply = strings.TrimSpace(reply)
+	return reply != "" && strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(reply, pageGone, ""), pageGoneLater, "")) == ""
+}
+
+// pageAlone is a request for the whole page without the chat before it: the chat's system message,
+// if it has one, and its newest message (msgs' last) with the page before its words, unless it's
+// among them already (pageNow.line).
+func pageAlone(msgs []ChatMessage, page string) []ChatMessage {
+	var out []ChatMessage
+	for _, m := range msgs[:len(msgs)-1] {
+		if m.Role != "system" {
+			break
+		}
+		out = append(out, m)
+	}
+	last := msgs[len(msgs)-1]
+	if !strings.Contains(last.Content, pageNowHead) {
+		last.Content = strings.Replace(pageNow{Page: page, Attach: true}.line(), pageNowHead, "The page as it stands now:", 1) + "\n\n" + last.Content
+	}
+	return append(out, last)
 }
 
 var (

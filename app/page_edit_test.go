@@ -1767,16 +1767,117 @@ func TestEditsSentForTheWholePageGoIn(t *testing.T) {
 	if p, _ := pageInReply(reply.Content); p != renamed {
 		t.Fatalf("the next change: %s", reply.Content)
 	}
-	// Edits sent again that don't fit either: the page stays as it was, and the note says so.
-	c.o.answer(missed, missed)
+	// Edits sent again that don't fit either, nor once more (TestAModelIsAskedWithOnlyThePage): the
+	// page stays as it was, and the note says so.
+	c.o.answer(missed, missed, missed)
+	before = c.o.count()
 	user, reply = c.ask(chatReq{Message: "Add a subheading", Edits: true})
 	s, _ := c.a.sessions.Get(c.sid)
-	if reply.Content != missed || reply.Edits != "" || reply.EditsFailed != missed || user.EditLine != pageEditAsk || reply.PageCheck != nil ||
-		!strings.Contains(reply.Note, "It sent edits again, and they didn't fit either (`<h2>Nope</h2>` isn't on the page), so the page stays as it was.") {
+	if c.o.count() != before+3 || reply.Content != missed || reply.Edits != "" || reply.EditsFailed != missed || user.EditLine != pageEditAsk || reply.PageCheck != nil ||
+		!strings.Contains(reply.Note, "The whole page didn't come (`<h2>Nope</h2>` isn't on the page), so the page stays as it was.") {
 		t.Fatalf("edits that didn't fit either: %q %q %v\n%s", user.EditLine, reply.Note, reply.PageCheck != nil, reply.Content)
 	}
 	if now := newestPage(s.Messages); now.Page != renamed {
 		t.Fatalf("the page isn't as it was: message %d", now.At)
+	}
+}
+
+// A model whose edits don't fit, and that sends no page when it's asked for it whole, is asked once
+// more with nothing before it but the page and the message. On Dec 25 small models answered such a
+// request with Chimera's own line for an earlier page, which was all their own earlier replies said
+// in what they were sent; that line stood in the chat as the reply, and the page stayed broken.
+func TestAModelIsAskedWithOnlyThePage(t *testing.T) {
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	whole := "Here it is.\n\n```html\n" + fixed + "\n```"
+	fix := pageFixAsk + " (pressed Space) and found:\n- script error: Uncaught ReferenceError: COLOURS is not defined\n\nFix that."
+	alone := func(t *testing.T, c *editChat, words string) {
+		t.Helper()
+		sent, _ := c.o.requests(1)
+		h := sent[0]
+		for len(h) > 0 && h[0].Role == "system" {
+			h = h[1:]
+		}
+		want := "The page as it stands now:\n\n```html\n" + editTestPage + "\n```\n\n" + words + "\n\n" + pageWholeAsk
+		if len(h) != 1 || h[0].Role != "user" || h[0].Content != want || len(sent[0]) != 2 {
+			t.Fatalf("the last request holds more than the page and the message: %d messages\n%s", len(sent[0]), h[len(h)-1].Content)
+		}
+	}
+	for _, x := range []struct {
+		name          string
+		answers       []string
+		req           chatReq
+		content, note string
+		edits, line   string
+		played        bool
+	}{
+		{"its line", []string{missed, pageGoneLater, whole}, chatReq{Message: fix, Edits: true}, whole, "asked for the whole page.", "", pageWholeAsk, true},
+		{"its line at once", []string{pageGone, whole}, chatReq{Message: fix, Edits: true}, whole, "Its reply was only a line of Chimera's that stands for an earlier page, so Chimera asked for the whole page.", "", pageWholeAsk, true},
+		{"it says all is well", []string{missed, "The page runs correctly.", whole}, chatReq{Message: fix, Edits: true}, whole, "asked for the whole page.", "", pageWholeAsk, true},
+		{"edits that fit at last", []string{missed, missed, headline}, chatReq{Message: "Change the headline", Edits: true}, "```html\n" + strings.Replace(editTestPage, "Catch the stars", "Catch them all", 1) + "\n```", "Asked once more, it sent edits, and these fit: Chimera put its 1 edit into the page", headline, pageEditAsk, true},
+		{"its line, twice", []string{missed, pageGoneLater, pageGoneLater}, chatReq{Message: "Change the headline", Edits: true}, "I didn't change the page.", "The whole page didn't come (its answer held no page), so the page stays as it was.", "", pageWholeAsk, false},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			c := newEditChat(t)
+			c.o.answer("```html\n" + editTestPage + "\n```")
+			c.ask(chatReq{Message: "make a little game"})
+			c.o.answer(x.answers...)
+			before := c.o.count()
+			user, reply := c.ask(x.req)
+			if n := c.o.count() - before; n != len(x.answers) {
+				t.Fatalf("asked %d times, not %d: %q", n, len(x.answers), reply.Note)
+			}
+			alone(t, c, x.req.Message)
+			if reply.Content != x.content || !strings.Contains(reply.Note, x.note) || reply.Edits != x.edits || user.EditLine != x.line || (reply.PageCheck != nil) != x.played || reply.Tokens != 100*len(x.answers) {
+				t.Fatalf("%q, note %q, edits %q, its message asked %q, played %v, %d tokens", reply.Content, reply.Note, reply.Edits, user.EditLine, reply.PageCheck != nil, reply.Tokens)
+			}
+			if x.answers[0] == missed && reply.EditsFailed != missed {
+				t.Fatalf("the edits that didn't fit aren't kept: %q", reply.EditsFailed)
+			}
+		})
+	}
+	// Words answer a change that needs none, as before; and what's cut off isn't asked for again.
+	c := newEditChat(t)
+	c.o.answer("```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	c.o.answer("It's blue already.", "The sky is blue already, so nothing needs to change.")
+	before := c.o.count()
+	if _, reply := c.ask(chatReq{Message: "Make the sky blue", Edits: true}); c.o.count() != before+2 || reply.Content != "The sky is blue already, so nothing needs to change." || strings.Contains(reply.Note, "didn't come") {
+		t.Fatalf("%d requests, %q, %q", c.o.count()-before, reply.Content, reply.Note)
+	}
+	c.o.answer(missed)
+	c.o.mu.Lock()
+	c.o.replies = append(c.o.replies, editReply{content: "```html\n" + editTestPage[:200], length: true})
+	c.o.mu.Unlock()
+	before = c.o.count()
+	if _, reply := c.ask(chatReq{Message: fix, Edits: true}); c.o.count() != before+2 || !reply.Cut {
+		t.Fatalf("cut off, it was asked %d times: %q", c.o.count()-before, reply.Note)
+	}
+	// Chimera's line as the answer to a message typed as usual asks for the page, too.
+	c = newEditChat(t)
+	c.o.answer("```html\n"+editTestPage+"\n```", headline)
+	c.ask(chatReq{Message: "make a little game"})
+	c.ask(chatReq{Message: "Change the headline", Edits: true})
+	c.o.answer(pageGoneLater, whole)
+	before = c.o.count()
+	if user, reply := c.ask(chatReq{Message: "now make the stars red"}); c.o.count() != before+2 || reply.Content != whole || user.EditLine != pageTypedAsk {
+		t.Fatalf("typed as usual: %d requests, %q, %q", c.o.count()-before, user.EditLine, reply.Content)
+	}
+	// With another page in the chat, nothing says which one it's about: asked as before, not alone.
+	c = newEditChat(t)
+	other := strings.Replace(editTestPage, "Star Dodger", "Tetris", 1)
+	c.o.answer("```html\n"+other+"\n```", "```html\n"+editTestPage+"\n```", headline)
+	c.ask(chatReq{Message: "make tetris"})
+	c.ask(chatReq{Message: "make a star game too"})
+	c.ask(chatReq{Message: "Change the headline", Edits: true})
+	c.o.answer(pageGoneLater, "Which of the two pages?")
+	before = c.o.count()
+	if _, reply := c.ask(chatReq{Message: "now make it red"}); c.o.count() != before+2 || reply.Content != "Which of the two pages?" {
+		t.Fatalf("two pages: %d requests, %q", c.o.count()-before, reply.Content)
+	}
+	if sent, _ := c.o.requests(1); len(sent[0]) < 8 {
+		t.Fatalf("two pages: asked with %d messages, without the chat before", len(sent[0]))
 	}
 }
 

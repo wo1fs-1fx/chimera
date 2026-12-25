@@ -410,6 +410,23 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 		t.Error("a model that no vision file is known for takes one")
 	}
 
+	// One of them has been timed as it is, the other as the file that had its name before.
+	digest := func(name string) (m ModelInfo) {
+		tags, err := a.ollama.Client().Tags(context.Background())
+		for _, x := range tags {
+			if x.Name == name {
+				m = ModelInfo{Name: name, Digest: x.Digest}
+			}
+		}
+		if err != nil || m.Digest == "" {
+			t.Fatalf("Ollama doesn't list %s: %v", name, err)
+		}
+		return m
+	}
+	timed, not := digest("qwen4-code:latest"), digest("qwen4-uncensored:q4")
+	a.perf.RecordTest(timed.Name, modelTest{Of: timedOf(timed, "0.40.21", anIMac), TokS: 25}, ChatStats{EvalCount: 100, EvalDuration: 4e9})
+	a.perf.RecordTest(not.Name, modelTest{Of: timedOf(ModelInfo{Digest: "sha256:0123456789abcdef"}, "0.40.21", anIMac), TokS: 25}, ChatStats{EvalCount: 100, EvalDuration: 4e9})
+
 	hub.hold.Store(64 << 10)
 	if n, err := a.eyes.Add("", ""); n != 2 || err != nil { // every one that lacks it
 		t.Fatal(n, err)
@@ -436,6 +453,17 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	}
 	if n := hub.asks(hub.file); len(n) != 1 || o.pushed != 1 {
 		t.Errorf("downloaded %d times, given to Ollama %d times", len(n), o.pushed)
+	}
+	// What it was timed at goes on counting: it's the same model.
+	is := digest(timed.Name)
+	if x := a.perf.Get(timed.Name).Test.fits(is); is.Digest == timed.Digest || x == nil || x.Of != timedOf(is, "0.40.21", anIMac) || x.TokS != 25 {
+		t.Errorf("timed before it got its file: %+v", x)
+	}
+	if x := NewPerfStore(a.dataDir).Get(timed.Name).Test.fits(is); x == nil {
+		t.Error("it isn't kept on the drive")
+	}
+	if x := a.perf.Get(not.Name).Test.fits(digest(not.Name)); x != nil {
+		t.Errorf("another file's timing counts for it: %+v", x)
 	}
 	now := o.layers("qwen4-code:latest")
 	var plain []eyesLayer

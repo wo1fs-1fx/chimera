@@ -355,9 +355,20 @@ func (a *App) remakeOllama(ctx context.Context, oc *OllamaClient, model string, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	digest := func() string { // "" when Ollama doesn't say: then it's timed again
+		tags, _ := oc.Tags(ctx)
+		for _, t := range tags {
+			if normModel(t.Name) == normModel(model) {
+				return t.Digest
+			}
+		}
+		return ""
+	}
+	before := digest()
 	if err := oc.Copy(ctx, try, model); err != nil {
 		return err
 	}
+	a.perf.SameUnder(model, before, digest())
 	a.ollama.Refresh()
 	signal1(a.node.beatNow)
 	return nil

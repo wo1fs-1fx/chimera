@@ -224,6 +224,28 @@ func (p *PerfStore) RecordTest(model string, t modelTest, st ChatStats) {
 	}
 }
 
+// SameUnder says that a model is what it was, under a new digest: a vision file went into it, or came out
+// (remakeOllama). What timing it gave goes on counting. On Dec 25 two models bigger than their computer's graphics
+// card dropped out of the network over this for two and a half hours, until that computer had rested and timed them.
+func (p *PerfStore) SameUnder(model, was, now string) {
+	was, now = shortDigest(ModelInfo{Digest: was}), shortDigest(ModelInfo{Digest: now})
+	if was == "" || now == "" || was == now {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := normModel(model)
+	e := p.m[key]
+	if e.Test == nil || !strings.HasPrefix(e.Test.Of, was) {
+		return
+	}
+	t := *e.Test
+	t.Of = now + strings.TrimPrefix(t.Of, was)
+	e.Test = &t
+	p.m[key] = e
+	p.saveLocked()
+}
+
 // RecordLoad keeps how long a model took to be ready: an engine's server, to start
 // (engines.go), which the network weighs it by while it isn't running.
 func (p *PerfStore) RecordLoad(model string, secs float64) {
