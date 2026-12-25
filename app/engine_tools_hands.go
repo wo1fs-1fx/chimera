@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -552,6 +553,7 @@ func (ts *toolSet) findPictures(ctx context.Context, a toolArgs) (string, string
 	var got, none []string
 	var sheet [][]byte
 	var names []string
+	twins := 0 // that show what another file does
 	for i, p := range found {
 		if p.State != "shown" {
 			none = append(none, fmt.Sprintf("- %s: %s", asks[i].Of, firstOf(p.Why, "none was found")))
@@ -579,6 +581,10 @@ func (ts *toolSet) findPictures(ctx context.Context, a toolArgs) (string, string
 		if strong, _ := pictureMatch(wikiParenStrip(picYearRe.ReplaceAllString(plainThing(asks[i].Of), " ")), p.Title, ""); !strong && !p.Checked {
 			unsure = ". Its page has another name, so it may show something else"
 		}
+		if at := ts.twinOf(root, rels[i], bytesSum(data)); at != "" {
+			unsure += ". It's the same picture as `" + at + "`"
+			twins++
+		}
 		got = append(got, fmt.Sprintf("%d. `%s`: %s, %d × %d, from %s (%q, %s)%s", len(got)+1, rels[i], asks[i].Of, p.W, p.H, firstOf(from, webHost(p.Page)), shortLine(title, 80), p.Page, unsure))
 		sheet, names = append(sheet, data), append(names, fmt.Sprint(len(got)))
 	}
@@ -587,6 +593,9 @@ func (ts *toolSet) findPictures(ctx context.Context, a toolArgs) (string, string
 	if len(got) > 0 {
 		fmt.Fprintf(&b, "Found and saved %s (width × height in pixels):\n%s", countOf(len(got), "picture", "pictures"), strings.Join(got, "\n"))
 		b.WriteString(ts.showFound(sheet, names))
+		if twins > 0 {
+			b.WriteString("\nWhere two files are the same picture, one of them isn't that thing's own. Ask again under the exact title of its article, if it has one, or say beside it what the picture is of.")
+		}
 		b.WriteString("\nThey're other people's work, found on the web: say in what you make where they're from.")
 	}
 	if len(none) > 0 {
@@ -598,6 +607,17 @@ func (ts *toolSet) findPictures(ctx context.Context, a toolArgs) (string, string
 	b.WriteString(more)
 	shown := fmt.Sprintf("Found %d of %s on the web", len(got), countOf(len(asks), "picture", "pictures"))
 	return b.String(), shown, len(got) == 0
+}
+
+// twinOf is another file the chat's model left that holds just the same as the one at rel. A book showed four games with
+// one cover, since Wikipedia writes of three of them in the article on the first, and its maker didn't know (Dec 24 2026).
+func (ts *toolSet) twinOf(root, rel, sum string) string {
+	for _, at := range slices.Sorted(maps.Keys(ts.wrote)) {
+		if ts.wrote[at] == sum && at != strings.ToLower(rel) && fileExists(filepath.Join(root, at)) {
+			return at
+		}
+	}
+	return ""
 }
 
 // pictureInstead keeps a copy of the picture at a link, for a call that would save its file: as find_pictures keeps one, so

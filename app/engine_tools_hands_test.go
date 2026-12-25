@@ -37,7 +37,7 @@ func TestFindPicturesSavesThemInTheFolder(t *testing.T) {
 	os.MkdirAll(filepath.Join(ts.folder, "pictures"), 0o755)
 	os.WriteFile(filepath.Join(ts.folder, "pictures/harbor-tower.jpg"), []byte("somebody's own"), 0o644)
 	res, shown, bad := toolCall(t, ts, "find_pictures", `{"pictures": [{"of": "The Long Orbit (2026 film)", "save_as": "covers/orbit.png"}, "Harbor Tower", {"of": "Quiet Unfindable Thing"}, {"of": "Brass Kettle Lamp", "large": true}, {"of": "a red fox"}]}`)
-	if bad || shown != "Found 4 of 5 pictures on the web" {
+	if bad || shown != "Found 4 of 5 pictures on the web" || strings.Contains(res, "the same picture") {
 		t.Fatalf("%q %v:\n%s", shown, bad, res)
 	}
 	for file, size := range map[string][2]int{"covers/orbit.jpg": {300, 450}, "pictures/harbor-tower-2.jpg": {600, 800}, "pictures/brass-kettle-lamp.jpg": {400, 300}, "pictures/a-red-fox.jpg": {960, 640}} {
@@ -69,10 +69,11 @@ func TestFindPicturesSavesThemInTheFolder(t *testing.T) {
 	}
 	// The same thing again goes over the model's own, not beside it.
 	res, _, bad = toolCall(t, ts, "find_pictures", `{"pictures": ["The Long Orbit (2026 film)"], "x": 1}`)
-	if bad || !strings.Contains(res, "`pictures/the-long-orbit-2026-film.jpg`") {
+	if bad || !strings.Contains(res, "`pictures/the-long-orbit-2026-film.jpg`") || !strings.Contains(res, ". It's the same picture as `covers/orbit.jpg`\n") || strings.Count(res, "Where two files are the same picture") != 1 {
 		t.Errorf("%s", res)
 	}
-	if res, _, _ = toolCall(t, ts, "find_pictures", `{"pictures": "The Long Orbit (2026 film)"}`); !strings.Contains(res, "`pictures/the-long-orbit-2026-film.jpg`") {
+	os.Remove(filepath.Join(ts.folder, "covers/orbit.jpg"))
+	if res, _, _ = toolCall(t, ts, "find_pictures", `{"pictures": "The Long Orbit (2026 film)"}`); !strings.Contains(res, "`pictures/the-long-orbit-2026-film.jpg`") || strings.Contains(res, "the same picture") {
 		t.Errorf("again: %s", res)
 	}
 	w.mu.Lock()
@@ -165,8 +166,10 @@ func TestFindPicturesMakesAFolderAndTakesSoMany(t *testing.T) {
 	}
 	// One whose page has another name comes with a word on it, unless a model that sees has looked.
 	lookForPictures = func(ctx context.Context, a *App, chat, message string, asks []pictureAsk, searched *int, tell func(int)) []ReplyPicture {
-		sum, _ := a.sessions.KeepCopy(chat, testPicture(t, "jpeg", 30, 40))
+		wide := 30
 		at := func(title string, checked bool) ReplyPicture {
+			wide++ // each a picture of its own
+			sum, _ := a.sessions.KeepCopy(chat, testPicture(t, "jpeg", wide, 41))
 			return ReplyPicture{State: "shown", Sum: sum, W: 30, H: 40, From: "wikipedia", Page: "https://w.example.org/x", Title: title, Checked: checked}
 		}
 		return []ReplyPicture{at("Night Patrol: Harbor", false), at("Night Patrol: Harbor", true), at("Night Patrol (video game)", false), at("Night Patrol 4", false)}

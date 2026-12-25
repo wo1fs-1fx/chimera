@@ -604,43 +604,50 @@ func TestLocalPortsSandboxLive(t *testing.T) {
 	os.Remove(sock)
 	serve("unix", sock)
 	defer os.Remove(sock)
-	var owns [2]int // a port for each of the two
-	for i := range owns {
-		p, err := takeHeadPort(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer releaseHeadPort(p)
-		owns[i] = p
-	}
 	run := filepath.Join(t.TempDir(), "run")
 	os.MkdirAll(run, 0o755)
-	for n, c := range []struct {
+	// probe tries it all out as a Head that may reach these, on a port of its own. Another program on this Mac may take
+	// that port for a moment just then: with six test programs side by side one did (Dec 24 2026).
+	probe := func(name string, nw func(own int) pluginNet) (res map[string]string) {
+		for try := 1; ; try++ {
+			own, err := takeHeadPort(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseHeadPort(own)
+			argv, _, ok := macPluginSandbox(os.Args[0], []string{"-test.run=^TestSandboxNetProbe$", "--", "sandbox-net-probe",
+				strconv.Itoa(own), strconv.Itoa(other), strconv.Itoa(chimera), sock}, nil, []string{run}, nil, nw(own))
+			if !ok {
+				t.Skip("no sandbox here")
+			}
+			out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+			i := strings.Index(string(out), "PROBE ")
+			if i < 0 {
+				t.Fatalf("%s: the probe didn't run (%v):\n%s", name, err, out)
+			}
+			line := strings.SplitN(string(out[i+6:]), "\n", 2)[0]
+			if strings.Contains(line, "address already in use") && try < 4 {
+				continue
+			}
+			if err := json.Unmarshal([]byte(line), &res); err != nil {
+				t.Fatalf("%s: %v:\n%s", name, err, out)
+			}
+			return res
+		}
+	}
+	for _, c := range []struct {
 		name string
-		nw   pluginNet
+		nw   func(own int) pluginNet
 		want map[string]string
 	}{
-		{"local-ports", pluginNet{Local: true, Only: owns[:1], Deny: []int{chimera}}, map[string]string{"listen own": "ok", "dial own": "ok",
+		{"local-ports", func(own int) pluginNet { return pluginNet{Local: true, Only: []int{own}, Deny: []int{chimera}} }, map[string]string{"listen own": "ok", "dial own": "ok",
 			"dial other": "refused", "dial chimera": "refused", "listen another": "refused", "dial unix": "refused",
 			"dial away": "refused", "dial away from own": "refused", "send away": "refused"}},
-		{"localhost", pluginNet{Local: true, Deny: []int{chimera}}, map[string]string{"listen own": "ok", "dial own": "ok",
+		{"localhost", func(int) pluginNet { return pluginNet{Local: true, Deny: []int{chimera}} }, map[string]string{"listen own": "ok", "dial own": "ok",
 			"dial other": "ok", "dial chimera": "refused", "listen another": "ok", "dial unix": "ok",
 			"dial away": "refused", "dial away from own": "refused", "send away": "refused"}},
 	} {
-		argv, _, ok := macPluginSandbox(os.Args[0], []string{"-test.run=^TestSandboxNetProbe$", "--", "sandbox-net-probe",
-			strconv.Itoa(owns[n]), strconv.Itoa(other), strconv.Itoa(chimera), sock}, nil, []string{run}, nil, c.nw)
-		if !ok {
-			t.Skip("no sandbox here")
-		}
-		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
-		i := strings.Index(string(out), "PROBE ")
-		if i < 0 {
-			t.Fatalf("%s: the probe didn't run (%v):\n%s", c.name, err, out)
-		}
-		var res map[string]string
-		if err := json.Unmarshal([]byte(strings.SplitN(string(out[i+6:]), "\n", 2)[0]), &res); err != nil {
-			t.Fatalf("%s: %v:\n%s", c.name, err, out)
-		}
+		res := probe(c.name, c.nw)
 		for k, v := range c.want {
 			if res[k] != v {
 				t.Errorf("%s Head, %s: %q, want %q (all: %v)", c.name, k, res[k], v, res)

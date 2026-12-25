@@ -783,6 +783,8 @@ func wikiPageURL(title string) string {
 var (
 	wikiYearRe  = regexp.MustCompile(`^(.+?)\s*\((\d{4})\)$`)
 	wikiParenRe = regexp.MustCompile(`^(.+?)\s*\([^()]+\)$`)
+	// wikiWhichRe is a name with what it's for in brackets and a word for its kind after that: "(Nintendo DS game)".
+	wikiWhichRe = regexp.MustCompile(`(?i)^(.+\()([^()]*?[^()\s])\s+(?:(?:video ?)?games?|version|edition|port|app|release|films?|movie|(?:tv |web )?series|novel|book|album)\)$`)
 )
 
 // wikiNames are the titles Wikipedia's article on q may have, in the order they're tried: q itself;
@@ -790,7 +792,8 @@ var (
 // when the kind isn't known: models wrote "The Lighthouse (2019)" for "The Lighthouse (2019
 // film)"), one of that kind, and the name alone; for a work of a known kind with other words in
 // brackets or none, how Wikipedia titles one of that kind ("Drive (film)"); and the name without
-// its other words in brackets ("Kinkaku-ji (The Golden Pavilion)").
+// its other words in brackets ("Kinkaku-ji (The Golden Pavilion)"). One of several of a name goes by what it's for alone:
+// a book's "World at War (Nintendo DS game)" got the big game's cover, though "World at War (Nintendo DS)" has an article.
 func wikiNames(q, kind string) []string {
 	if m := wikiYearRe.FindStringSubmatch(q); m != nil {
 		k := kind
@@ -801,6 +804,9 @@ func wikiNames(q, kind string) []string {
 	}
 	base := wikiParenStrip(q)
 	out := []string{q}
+	if m := wikiWhichRe.FindStringSubmatch(q); m != nil && !wikiYearRe.MatchString(m[1]+m[2]+")") {
+		out = append(out, m[1]+m[2]+")")
+	}
 	if kind != "" {
 		out = append(out, base+" ("+kind+")")
 	}

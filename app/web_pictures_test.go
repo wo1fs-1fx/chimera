@@ -981,6 +981,11 @@ func TestWikipediasTitlesAtOnce(t *testing.T) {
 		{"Lost (2004)", "TV series", []string{"Lost (2004)", "Lost (2004 TV series)", "Lost (TV series)", "Lost"}},
 		{"Thriller (1982 album)", "album", []string{"Thriller (1982 album)", "Thriller (album)", "Thriller"}},
 		{"It", "novel", []string{"It", "It (novel)"}},
+		{"Harbor Patrol (Nintendo DS game)", "video game", []string{"Harbor Patrol (Nintendo DS game)", "Harbor Patrol (Nintendo DS)", "Harbor Patrol (video game)", "Harbor Patrol"}},
+		{"Harbor Patrol (PlayStation 3 version)", "", []string{"Harbor Patrol (PlayStation 3 version)", "Harbor Patrol (PlayStation 3)", "Harbor Patrol"}},
+		{"Harbor Patrol (mobile video game)", "", []string{"Harbor Patrol (mobile video game)", "Harbor Patrol (mobile)", "Harbor Patrol"}},
+		{"Harbor Patrol (2004 video game)", "video game", []string{"Harbor Patrol (2004 video game)", "Harbor Patrol (video game)", "Harbor Patrol"}},
+		{"Lost (2004 TV series)", "TV series", []string{"Lost (2004 TV series)", "Lost (TV series)", "Lost"}},
 	} {
 		if got := wikiNames(c.q, c.kind); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("wikiNames(%q, %q) = %q, want %q", c.q, c.kind, got, c.want)
