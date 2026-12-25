@@ -491,6 +491,8 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	}
 
 	hold := make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(goOn)
 	o.mu.Lock()
 	o.hold = hold
 	o.mu.Unlock()
@@ -512,7 +514,7 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	}) {
 		t.Errorf("quitting would cut off: %v", work)
 	}
-	close(hold)
+	goOn()
 	if err := <-took; err != nil {
 		t.Fatal(err)
 	}

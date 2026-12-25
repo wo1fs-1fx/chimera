@@ -816,6 +816,9 @@ func TestANamedModelThatHoldsTooLittleGivesWay(t *testing.T) {
 	if j := job("peep:26b", true); j.blindOn(ds) || j.roomier(ds) != "" || j.Model != "peep:26b" || j.Computer != "b" || j.ComputerWas != "FX0" {
 		t.Errorf("one that nobody has the room for: %+v", j)
 	}
+	if _, small := job("eye:4b", true).tooSmall([]DeviceView{canSee(pc("b", "FX0", other))}); small {
+		t.Error("one with the room is said to hold too little")
+	}
 	if j := job("eye:4b", true); j.roomier([]DeviceView{far, canSee(pc("b", "FX0", small, other))}) != "" || j.Model != "eye:4b" {
 		t.Errorf("one that has the room is taken from its model: %+v", j)
 	}
