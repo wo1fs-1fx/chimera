@@ -71,6 +71,43 @@ func TestAModelInOllamaThatSeesAndThinks(t *testing.T) {
 	_ = a
 }
 
+// A model in Ollama opens a page it saved: it hears how it does, and one that sees is shown it.
+func TestAModelInOllamaLooksAtItsPage(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, nil)
+	page := `<!doctype html><title>Fox</title><body style="margin:0;background:#d62"><h1>A fox</h1><div style="height:3000px"></div><p id="end">The end</p><script>nothere()</script>`
+	args, _ := json.Marshal(map[string]string{"path": "fox.html", "content": page})
+	o.next(callsTool("write_file", string(args)), callsTool("check_page", `{"path":"fox.html"}`), toolsSay("I made it."))
+	sess, reply := send(chatReq{Message: "Make a page about a fox and save it as fox.html", Model: "eyes:12b", Here: true, Folder: folder, ToolsOn: true, Thinking: "off"})
+	if !slices.Contains(sess.Start.ToolNames, "check_page") || !strings.Contains(sess.Start.Note, "open it with check_page and put right what you find") {
+		t.Fatalf("its tools: %v\n%s", sess.Start.ToolNames, sess.Start.Note)
+	}
+	c := reply.Rounds[1].Calls[0]
+	if c.Error || !strings.Contains(c.Result, "nothere is not defined") || !strings.Contains(c.Result, "more: scroll_to shows it.") || strings.Contains(c.Result, "full_page") || !strings.Contains(c.Result, "shown to you at") {
+		t.Errorf("what it heard: %s", c.Result)
+	}
+	reqs, _, _ := o.got()
+	m := msgsOf(reqs[2])
+	if last := m[len(m)-1]; last["content"] != "[Chimera: The picture from check_page, which you asked to see.]" || len(last["images"].([]any)) != 1 {
+		t.Errorf("the picture: %s", shortened1500(mustJSON(m[len(m)-2:])))
+	}
+	for _, n := range toolSetNames[toolSetHands] { // it's pointed to nothing it doesn't have
+		if !slices.Contains(sess.Start.ToolNames, n) && strings.Contains(c.Result, n) {
+			t.Errorf("it's pointed to %s, which it doesn't have: %s", n, c.Result)
+		}
+	}
+	// A chat from before 1.3.6 has no check_page, and none comes to it by itself.
+	k := kitOf(sess.Start)
+	k.names = slices.DeleteFunc(slices.Clone(k.names), func(n string) bool { return n == "check_page" })
+	if ts := (&toolSet{set: k.set, short: true, names: k.names}); ts.has("check_page") || strings.Contains(string(k.defs()), "check_page") {
+		t.Error("an older chat got it")
+	}
+}
+
 func shortened1500(s string) string { // enough of a request to see what's wrong
 	if len(s) > 1500 {
 		return s[:1500] + "…"

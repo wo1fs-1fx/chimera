@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.3.6** | not yet | Small models mend their pages more often, big pages can be changed where a model holds little, and a vision file no longer takes a model off the network |
+| **1.3.6** | not yet | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
 | **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
 | **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
 | **1.3.3** | not yet | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
@@ -27,6 +27,8 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.3.6: pages that get mended (not released yet)
 
+- **A model hears why its 3D scene is black.** Until now a page that showed nothing got "no errors". Now Chimera looks at how the picture came about and tells the model in a sentence or two what's in the way: the camera looks past everything, too little light reaches the things, metal has nothing to mirror, the fog swallows it all, a few points aren't numbers and the glow spreads them over the whole picture, or the picture was never put into the page. It says the same of one that's burnt out to white. In a night of scenes by seven models, 12 of 42 pages had ended black, eight of them without an error that said why, and one model had looked at black 22 times. A page that only fades in slowly isn't called broken, nor a dark night with a light in it. Models hear it when they check their page, and so do you when Chimera plays one in a chat: **Ask it to fix that** carries the reason.
+- **Models in Ollama look at the pages they make.** With **Let it use this computer** on, a model in Ollama can now open a page it saved, hear what broke and, when it sees pictures, look at it. Only models outside Ollama could before. It comes with new chats.
 - **Small models mend their pages more often.** When the changes a model sends don't fit the page, Chimera asks it for the whole page. Some small ones then sent none: two just repeated a line of Chimera's that stands for an earlier version of the page, and one said that all was well. Now Chimera asks once more, with nothing beside it but the page and your message. We asked again that way for four repairs that had ended without a page: a whole page came each time, and one of them ran.
 - **Big pages can be changed on computers with little room.** Chimera kept room free for writing the whole page again, though a change takes little of it. So a computer whose model holds 32,000 tokens at a time turned down every change to a page of more than about 45 KB. Now the chat goes with room for the changes alone. When it's too long even for that, only the page and your message go, and the reply says so.
 - **A model that gets its vision file stays in the network.** Chimera took it for a new model and forgot how quick it is. One that's bigger than its computer's graphics card is shared only once that's known, so it was gone from the network until its computer had rested for a while.

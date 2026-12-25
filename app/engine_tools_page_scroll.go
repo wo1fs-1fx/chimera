@@ -178,6 +178,7 @@ type scrollAsk struct {
 	bottom bool // scroll_to "bottom" (or "end"): as far as it scrolls
 	full   bool // full_page
 	idToo  bool // the path had a #id and scroll_to said where too: scroll_to goes
+	short  bool // the chat's check_page is the short wording's, which has no full_page (engine_tools_hands.go)
 }
 
 func (sa scrollAsk) asked() bool { return sa.sel != "" || sa.id != "" || sa.hasY }
@@ -204,7 +205,7 @@ func (sa scrollAsk) at() string {
 // scrollArgs reads where set 7's check_page is to look: scroll_to, full_page and a #id on the
 // path. It gives the path without its #id, or what to tell the model when they can't be read.
 func (ts *toolSet) scrollArgs(a toolArgs) (sa scrollAsk, p, bad string) {
-	p = a.Path
+	p, sa.short = a.Path, ts.short
 	if before, frag, ok := strings.Cut(p, "#"); ok {
 		// A file with a # in its name is taken whole.
 		if full, _, err := ts.where(p); err != nil || !isFileAt(full) {
@@ -620,7 +621,11 @@ func (pl *pagePlace) words(sa scrollAsk, kept bool) string {
 	}
 	if below := pl.Height - pl.to; below > 0 {
 		more := fmt.Sprintf(" Below that there's %s more", pixelWords(below))
-		if !sa.asked() && !sa.full {
+		switch {
+		case sa.asked() || sa.full:
+		case sa.short:
+			more += ": scroll_to shows it"
+		default:
 			more += ": scroll_to (a selector, or pixels down) or full_page shows it"
 		}
 		shows += more + "."

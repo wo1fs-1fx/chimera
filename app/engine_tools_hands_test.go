@@ -548,7 +548,11 @@ func TestToolSetFifteen(t *testing.T) {
 		was, is := k, k
 		was.set, is.set = toolSetPart, toolSetHands
 		a, b := lines(was.defs()), lines(is.defs())
-		if len(b) != len(a)+2 || !slices.Equal(is.list(), append(slices.Clone(was.list()), "look_up", "find_pictures")) {
+		more := []string{"look_up", "find_pictures"}
+		if which == "short" {
+			more = append(more, "check_page")
+		}
+		if len(b) != len(a)+len(more) || !slices.Equal(is.list(), append(slices.Clone(was.list()), more...)) {
 			t.Fatalf("%s: %d tools, and set 14 has %d", which, len(b), len(a))
 		}
 		changed := []string{"look_at", "download_file"}
@@ -574,12 +578,14 @@ func TestToolSetFifteen(t *testing.T) {
 		return s.noteFor(toolKit{set: set, sees: sees, short: short}, true, "FACTS", []string{"- platformer: a game"}, "NOTES")
 	}
 	for name, c := range map[string][2]string{
-		"full definitions":    {sha(string(engineToolDefsHands)), "2f29e09aa82d6c9501db8aaa2e15f156582c0ae26acf53778bcc69c7314c81fb"},
-		"seeing definitions":  {sha(string(engineToolDefsSeesHands)), "270fd50da10f1bc05ec9f7a588f5d9deccf6568ad363dfa94e430d3e66b985a7"},
-		"short definitions":   {sha(string(deskShortDefsHands)), "68c587525ab3f8807fdb305c2d7a8271d58c4f1d562f9d5e192fdd1989e26872"},
-		"full note":           {sha(note(toolSetHands, false, false)), "fd59880d1e9d8965c2ac6346a186f0a7c520ccab92251bf9ec3226dd1ace2325"},
-		"seeing note":         {sha(note(toolSetHands, true, false)), "f65c5da5c45d828b3eb7f7bd8e8ff60c8e55edfb26af4ee190ef45e4599512ca"},
-		"short note, as 13's": {sha(note(toolSetHands, false, true)), sha(note(toolSetDesk, false, true))},
+		"full definitions":   {sha(string(engineToolDefsHands)), "2f29e09aa82d6c9501db8aaa2e15f156582c0ae26acf53778bcc69c7314c81fb"},
+		"seeing definitions": {sha(string(engineToolDefsSeesHands)), "270fd50da10f1bc05ec9f7a588f5d9deccf6568ad363dfa94e430d3e66b985a7"},
+		"short definitions":  {sha(string(deskShortDefsHands)), "0c9501a8301479baa27cf04ed3780e444901431f5bd09f81f9d5a01dd0765372"},
+		// a chat from 1.3.4 or 1.3.5 goes on with the very bytes it had: its names have no check_page
+		"short, begun before 1.3.6":       {sha(string(toolKit{set: toolSetHands, short: true, names: append(slices.Clone(deskShortNames), "look_up", "find_pictures")}.defs())), "68c587525ab3f8807fdb305c2d7a8271d58c4f1d562f9d5e192fdd1989e26872"},
+		"full note":                       {sha(note(toolSetHands, false, false)), "fd59880d1e9d8965c2ac6346a186f0a7c520ccab92251bf9ec3226dd1ace2325"},
+		"seeing note":                     {sha(note(toolSetHands, true, false)), "f65c5da5c45d828b3eb7f7bd8e8ff60c8e55edfb26af4ee190ef45e4599512ca"},
+		"short note, 13's and a sentence": {strings.Replace(note(toolSetHands, false, true), " When they want it saved, write it into the folder with write_file, open it with check_page and put right what you find.", "", 1), note(toolSetDesk, false, true)},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("set 15's %s changed: %s", name, c[0])

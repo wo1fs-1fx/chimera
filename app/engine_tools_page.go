@@ -659,8 +659,10 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	three, unseen := "", 0 // its 3D scene, and what's wrong in it (page_three.go)
+	scene := false
 	if v, has := lookIntoThree(cctx, cc); has {
 		three, unseen = v.words()
+		scene = true
 	}
 	// Set 7: how tall it is, scrolled where it was asked to be, and full_page's windows put together.
 	var pl *pagePlace
@@ -714,6 +716,15 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	log.mu.Unlock()
+
+	dark, why, atFault := "", "", false // hardly anything is to be seen in it, and why (page_dark.go); after its words, which aren't to have any of ours
+	if ts.set >= toolSetSite && !stuck && len(shot) > 0 {
+		if img := decoded(shot); img != nil {
+			if dark = nothingSeen(img); dark != "" && scene {
+				why, atFault = whyDark(cctx, cc, dark, img)
+			}
+		}
+	}
 
 	var b strings.Builder
 	ran := durWords(wait)
@@ -791,7 +802,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			}
 		}
 		blank = blankWords(shot, facts.TextLen > 0 || facts.Images > len(facts.Broken) || drawn > 0)
-		if blank != "" {
+		if why != "" || blank == "" && (dark == "black" || dark == "dark") && drawn > 0 {
+			b.WriteString(darkWords(dark, why) + "\n")
+		} else if blank != "" {
 			b.WriteString("The screenshot " + blank + ".\n")
 		}
 	}
@@ -887,7 +900,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			bits = append(bits, countOf(n, "load failed", "loads failed"))
 		}
 		short = strings.Join(bits, ", ")
-	case strings.HasPrefix(blank, "looks blank"):
+	case atFault:
+		short = "no errors, but its picture is " + map[bool]string{true: "washed out", false: "nearly all " + dark}[dark == "pale"]
+	case why == "" && strings.HasPrefix(blank, "looks blank"):
 		short = "no errors, but it looks blank"
 	}
 	if unseen > 0 {
@@ -1065,7 +1080,7 @@ func (ts *toolSet) askAboutShotAs(ctx context.Context, file string, c *shotCopy,
 	client := ts.app.ollama.Client()
 	loaded := visionLoaded(ctx, client, m.Name, ts.looker)
 	if !loaded {
-		if ok, w := ts.app.roomBesideEngines(m.SizeBytes); !ok {
+		if ok, w := ts.roomToLook(m.SizeBytes); !ok {
 			// As look_at says (noRoomToLook): unlikely to change in this reply, so a check of the
 			// page again only for a look would be wasted; one after a change still finds its errors.
 			ts.noLook = noLookWhy

@@ -26,13 +26,15 @@ const threeHookJS = `(() => { try {
   t.addEventListener("register", (e) => { k.rev = String((e.detail || {}).revision || ""); });
   t.addEventListener("observe", (e) => {
     const r = e.detail; if (!r || typeof r.render !== "function" || !r.domElement || r.isScene) return;
-    const draw = r.render;
+    const draw = r.render; let deep = 0;
     r.render = function (scene, camera) {
-      const out = draw.apply(this, arguments);
-      if (scene && scene.isScene) try { // a mesh alone is a step of its own effects'
+      let out; deep++; try { out = draw.apply(this, arguments); } finally { deep--; }
+      if (k.trace) try { k.trace(r, scene, camera); } catch (x) {} // each draw of a frame, for page_dark.js
+      if (scene && scene.isScene && !k.quiet) try { // a mesh alone is a step of its own effects'
         const i = r.info && r.info.render || {}, all = k.seen.get(scene) || new Map(), was = all.get(camera);
         if (!was && (all.size > 7 || k.seen.size > 23)) return out;
-        all.set(camera, { r, n: (was ? was.n : 0) + 1, tris: i.triangles || 0, calls: i.calls || 0, at: performance.now() }); k.seen.set(scene, all);
+        const into = r.getRenderTarget ? r.getRenderTarget() : null, aside = deep > 0 || !!(into && into.isWebGLCubeRenderTarget); // what a mirror in the scene sees, drawn in the middle of the scene's own draw, and a cube camera's sides
+        all.set(camera, { r, n: (was ? was.n : 0) + 1, tris: i.triangles || 0, calls: i.calls || 0, at: performance.now(), into, aside }); k.seen.set(scene, all);
       } catch (x) {}
       return out;
     };
@@ -43,7 +45,7 @@ const threeHookJS = `(() => { try {
 const threeLookJS = `(() => {
   const k = window.__chimeraThree; if (!k || !k.seen.size) return "{}";
   const views = []; for (const [scene, all] of k.seen) for (const [camera, v] of all) views.push({ scene, camera, ...v });
-  const last = Math.max(...views.map((v) => v.at)), v = views.filter((v) => last - v.at < 2500).sort((a, b) => (b.camera.isPerspectiveCamera ? 1 : 0) - (a.camera.isPerspectiveCamera ? 1 : 0) || b.tris - a.tris)[0];
+  const last = Math.max(...views.map((v) => v.at)), v = views.filter((v) => last - v.at < 2500).sort((a, b) => (a.aside ? 1 : 0) - (b.aside ? 1 : 0) || (b.camera.isPerspectiveCamera ? 1 : 0) - (a.camera.isPerspectiveCamera ? 1 : 0) || b.tris - a.tris)[0];
   if (!v) return "{}";
   // What was moved or added since the last frame is where the next one would draw it.
   try { const { scene, camera } = v; if (scene.updateMatrixWorld && scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld(); if (!camera.parent && camera.updateMatrixWorld && camera.matrixWorldAutoUpdate !== false) camera.updateMatrixWorld(); } catch (e) {}

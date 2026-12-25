@@ -235,7 +235,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetHands || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
+	if !s.Start.Short || s.Start.Tools != toolSetHands || slices.Contains(toolNamesIn(req), "start_jobs") || slices.Contains(toolNamesIn(req), "check_page") != (chromePath() != "") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)

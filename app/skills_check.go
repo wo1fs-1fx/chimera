@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"net"
 	"net/http"
 	"os"
@@ -353,12 +354,16 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			_ = json.Unmarshal([]byte(v.Result.Value), &facts)
 		}
 	}
+	dark, seen := "", image.Image(nil) // hardly anything is to be seen in it (page_dark.go)
 	if res, err := r.cc.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}); err == nil {
 		var v struct {
 			Data string `json:"data"`
 		}
 		if json.Unmarshal(res, &v) == nil {
 			if shot, err := base64.StdEncoding.DecodeString(v.Data); err == nil && len(shot) > 0 {
+				if seen = decoded(shot); seen != nil {
+					dark = nothingSeen(seen)
+				}
 				drawn := 0
 				for _, cv := range facts.Canvases {
 					if cv.Shown && cv.Ctx != "" {
@@ -375,6 +380,11 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		if v, has := lookIntoThree(ctx, r.cc); has {
 			for _, s := range v.faults(true) {
 				problems = append(problems, "in its 3D scene: "+s)
+			}
+			if dark != "" && !stuck {
+				if why, fault := whyDark(ctx, r.cc, dark, seen); fault {
+					problems = append(problems, darkWords(dark, why))
+				}
 			}
 		}
 	}

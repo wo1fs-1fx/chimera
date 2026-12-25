@@ -30,10 +30,12 @@ import (
 	"unicode"
 )
 
-// handsToolNames are set 15's tools, in the order they're sent; handsShortNames the short wording's.
+// handsToolNames are set 15's tools, in the order they're sent; handsShortNames the short wording's. Its check_page
+// came with 1.3.6: a model in Ollama that sees couldn't look at the pages it made. A chat that began before keeps the
+// tools it has by their names (ChatStart.ToolNames), and with them the very bytes it was sent.
 var (
 	handsToolNames  = append(slices.Clone(deskToolNames), "look_up", "find_pictures")
-	handsShortNames = append(slices.Clone(deskShortNames), "look_up", "find_pictures")
+	handsShortNames = append(slices.Clone(deskShortNames), "look_up", "find_pictures", "check_page")
 )
 
 var (
@@ -42,10 +44,12 @@ var (
 	engineToolDefsSeesHands = addDef(swapDefs(engineToolDefsSeesPart, map[string]string{"look_at": lookAtPagesSeeingDef, "start_jobs": startJobsHandsDef, "ask_computer": askComputerHandsDef, "download_file": downloadFileHandsDef}),
 		lookUpDef+",\n"+findPicturesDef)
 	deskShortDefsHands = addDef(swapDefs(deskShortDefsPart, map[string]string{"look_at": lookAtPagesShortDef, "download_file": downloadFileHandsDef}),
-		lookUpShortDef+",\n"+findPicturesShortDef)
+		lookUpShortDef+",\n"+findPicturesShortDef+",\n"+checkPageShortDef)
 )
 
 const (
+	checkPageShortDef = `{"type":"function","function":{"name":"check_page","description":"Open a page you saved in this chat's folder in a hidden browser: you get a picture of it, its errors and what didn't load. Then put right what's wrong with edit_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page: its name in this chat's folder."},"wait_seconds":{"type":"integer","description":"How long it runs before the picture is taken, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Which part of a long page to show: \"bottom\", or the id of an element, with a # before it."}},"required":["path"]}}}`
+
 	lookUpDef      = `{"type":"function","function":{"name":"look_up","description":"Look up many things at once in Wikipedia: for each, how its article begins (what it is, who made it, when and where) and the article's link. The quick way to the facts on a list of films, games, people, places, companies or machines: read_url then reads the whole article where you need more.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"description":"The things, up to 50, each as an encyclopedia titles it, with its kind or year where others share the name, like \"Tetris\" or \"Dune (2021 film)\"."}},"required":["names"]}}}`
 	lookUpShortDef = `{"type":"function","function":{"name":"look_up","description":"Look up many things at once in Wikipedia: how each one's article begins, and its link.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"description":"The things, each as an encyclopedia titles it, like \"Dune (2021 film)\"."}},"required":["names"]}}}`
 
