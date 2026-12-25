@@ -107,6 +107,45 @@ func TestJobsGoWhereTheyAreQuickest(t *testing.T) {
 	}
 }
 
+// A job that names a computer found far too slow goes there all the same while the others are at work: on Dec 24 2026 one
+// waited for a busy computer with the one it named free.
+func TestAJobForASlowComputerDoesntWaitForABusyOne(t *testing.T) {
+	qwen := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}, TokS: 50}
+	fx1, fx2 := pc("a", "FX1", qwen), pc("b", "FX2", qwen)
+	ts, b := newJobBench(t, fx1, fx2)
+	b.say = func(r submitReq, _ int) genEvent {
+		return genEvent{Type: "done", Content: "from " + r.Target, Tokens: 500, TokPerSec: map[string]float64{"a": 48, "b": 6}[r.Target]}
+	}
+	ts.app.jobPace.markSlow(fx2, qwen, 0)
+	hold := make(chan struct{})
+	b.gate["a"] = hold
+	if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"long","task":"one"}]}`); bad || !strings.Contains(res, "- long: FX1") {
+		t.Fatal(res)
+	}
+	res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"named","task":"two","computer":"FX2"}]}`)
+	if bad || !strings.Contains(res, "- named: FX2") || !strings.Contains(res, "named goes to FX2 as you asked, though a job here ran out of its 45 min: expect it to take long.") {
+		t.Fatal(res)
+	}
+	if res, _, _ = toolCall(t, ts, "job_results", `{"names":["named"],"wait_seconds":10}`); !strings.Contains(res, "- named: done by m-b on FX2") {
+		t.Fatal(res)
+	}
+	close(hold)
+	toolCall(t, ts, "job_results", `{"wait_seconds":10}`)
+	// With the other free again it goes there, as before.
+	if res, _, bad = toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"again","task":"three","computer":"FX2"}]}`); bad || strings.Contains(res, "as you asked") {
+		t.Fatal(res)
+	}
+	if res, _, _ = toolCall(t, ts, "job_results", `{"names":["again"],"wait_seconds":10}`); !strings.Contains(res, "- again: done by m-a on FX1") {
+		t.Fatal(res)
+	}
+	// One that has gone from the computer it named waits for any that's free, and says so.
+	for id, want := range map[string]string{"b": "x: waiting for FX2 to try again (it crawled)", "": "x: waiting for a free computer to try again (it crawled)"} {
+		if got := (&remoteJob{Name: "x", state: "waiting", Computer: id, ComputerWas: "FX2", why: "it crawled"}).line(); got != want {
+			t.Errorf("%q: %s", id, got)
+		}
+	}
+}
+
 // A job a computer writes far slower than it lists goes on the way to another that could do it, one that
 // named that computer too, unless it named a model no other has.
 func TestACrawlingJobGoesToAnotherComputer(t *testing.T) {

@@ -27,6 +27,7 @@ wrote the music. The U.S. release came later, and 27 levels were cut.`
 		"days and months":             {"In December, on a Monday, American and European players waited until May.", nil},
 		"somebody's":                  {"Then Mexico's Las Almas and Lena Orth's troupe; José Ruiz’s music, by Jose Ruiz.", []string{"Mexico", "Las Almas"}},
 		"with small words":            {"The mission Night of the Lanterns, then Night of the Harbor and Return to Meridian.", []string{"Night of the Harbor", "Return to Meridian"}},
+		"small words with a capital":  {"It has Night Of The Lanterns, El Meridian and a map, Der Alves; then Der Kowalski and Los Vientos.", []string{"Der Kowalski", "Los Vientos"}},
 		"in a row":                    {"It has Alves, Meridian, Kowalski and Playbox 5, and Playbox 7.", []string{"Kowalski", "Playbox 7"}},
 		"headings and labels":         {"# The Long Watch\n## Release Dates\n- **Main Developer:** Example Works\n- Second Studio: none\n| Big Title | Other Title |\n|---|---|\n| Rosa Alves | 2021 |", nil},
 		"links and code":              {"See https://en.wikipedia.org/wiki/Kravchenko_Unit, [Harbor Patrol](https://example.org/Some_Page), `Grapple Shot 900` and\n```\nBig Name = 4444\n```", nil},
@@ -399,7 +400,7 @@ func TestADocumentIsLookedOver(t *testing.T) {
 	if got := over(); got != want {
 		t.Errorf("it says %s", got)
 	}
-	if got := over(); got != "\n[Chimera: 4 names and figures from memory that you were told of are still in it.]" {
+	if got := over(); got != "\n[Chimera: 4 names and figures from memory that you were told of are still in it: “Erik Kravchenko” (Early Days), “Port Lisbon” (Early Days), “Greta Holm” (Early Days) and 9,900 (Early Days). Remembering that you read them is no proof: open a page that has them and find them there, or take them out. The person is told of those that stay.]" {
 		t.Errorf("the second time: %s", got)
 	}
 	// The person hears of what's still in it when the reply is over.

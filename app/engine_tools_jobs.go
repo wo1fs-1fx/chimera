@@ -1854,9 +1854,16 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		again("it was stopped on " + d.Name)
 	case final.Type == "cancelled":
 		again(fmt.Sprintf("%s hadn't answered after %s", d.Name, durWords(jobTime)))
-		// It couldn't do a job in its time: held out of jobs that don't name it (job_pace.go).
-		pace.learn(d, ran, jobTime.Seconds(), j.liveTokS, false)
-		pace.markSlow(d, ran, 0)
+		// It couldn't do a job in its time: held out of jobs that don't name it (job_pace.go), unless it wrote about as
+		// fast as it lists. Then the job was too long: FX4 sat idle for that on Dec 24 2026, beside a job that named it.
+		speed := j.liveTokS
+		if speed <= 0 && j.hands != nil {
+			speed = j.hands.speed
+		}
+		pace.learn(d, ran, jobTime.Seconds(), speed, false)
+		if speed <= 0 || speed < ran.Speed()/2 {
+			pace.markSlow(d, ran, 0)
+		}
 	case final.Type == "error":
 		again(strings.TrimSuffix(strings.TrimSpace(final.Error), "."))
 		if j.Computer != "" { // what kept it from the job may pass: its person's own work, say
@@ -1977,14 +1984,15 @@ func (ej *engineJobs) otherFor(j *remoteJob, id string, ds []DeviceView, pace *J
 }
 
 // sparedLocked has a job that names a computer found far too slow within jobSlowNamed go to another instead, when
-// one could do it. It says whether it did.
+// one that could do it is free. It says whether it did. With the others at work it goes where it was sent: there it's at
+// least begun, and it moves on as soon as it turns out to crawl (watchPace).
 func (ej *engineJobs) sparedLocked(j *remoteJob, ds []DeviceView, pace *JobPaceStore) bool {
 	i := slices.IndexFunc(ds, func(d DeviceView) bool { return d.ID == j.Computer })
 	if i < 0 {
 		return false
 	}
 	m, ok := j.modelOn(ds[i], pace)
-	if r, slow := pace.slowNow(ds[i], m); !ok || !slow || time.Since(r.Slow) > jobSlowNamed || !ej.otherFor(j, ds[i].ID, ds, pace, false) {
+	if r, slow := pace.slowNow(ds[i], m); !ok || !slow || time.Since(r.Slow) > jobSlowNamed || !ej.otherFor(j, ds[i].ID, ds, pace, true) {
 		return false
 	}
 	j.not[ds[i].ID], j.Computer = true, ""
@@ -2188,7 +2196,7 @@ func (j *remoteJob) line() string {
 		return s + j.talk()
 	}
 	s := j.Name + ": waiting for "
-	if j.ComputerWas != "" {
+	if j.Computer != "" && j.ComputerWas != "" { // it may have gone from there to look for another
 		s += j.ComputerWas
 	} else {
 		s += "a free computer"

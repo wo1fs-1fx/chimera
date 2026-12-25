@@ -92,19 +92,27 @@ func TestWhatThereIsWhenTheTimeIsUp(t *testing.T) {
 }
 
 // A job that's still at it when its time is up hands in what it has by then, and its computer isn't held out for it. One
-// that has nothing fails, as before.
+// that has nothing fails, and its computer is held out if it wrote far slower than it lists: else the job was too long.
 func TestAJobHandsInWhatItHasWhenItsTimeIsUp(t *testing.T) {
 	newWebStandIns(t)
 	wasTime, wasWord := jobTime, jobLastWord
 	defer func() { jobTime, jobLastWord = wasTime, wasWord }()
 	jobTime, jobLastWord = 700*time.Millisecond, 10*time.Millisecond
 	long := strings.Repeat("The harbor was calm, and the crew went on with its work. ", 5)
-	for name, c := range map[string]struct{ says, file, line string }{
+	for name, c := range map[string]struct {
+		says, file, line string
+		lists            float64
+		heldOut          bool
+	}{
 		"a list, half way": {"## Two\n" + long + "\n\n## Three\n" + long + "\nAnd th", "## One\n" + long + "\n\n## Two\n" + long + "\n\n## Three\n" + long,
-			"saved as `list.md` (8 lines); its time was up (1 second) before it had ended, so the end of it is missing: it ends with “…"},
-		"nothing yet": {"", "", "list: not done: FX1 hadn't answered after 1 second"},
+			"saved as `list.md` (8 lines); its time was up (1 second) before it had ended, so the end of it is missing: it ends with “…", 100, false},
+		"nothing yet, and slowly":            {"", "", "list: not done: FX1 hadn't answered after 1 second", 100, true},
+		"nothing yet, as quick as it lists":  {"", "", "list: not done: FX1 hadn't answered after 1 second", 40, false},
+		"nothing yet, and it lists no speed": {"", "", "list: not done: FX1 hadn't answered after 1 second", 0, false},
 	} {
-		ts, b := handsBench(t, nil, pc("a", "FX1", j27))
+		big := j27
+		big.TokS = c.lists
+		ts, b := handsBench(t, nil, pc("a", "FX1", big))
 		stand := askRunPrompt
 		askRunPrompt = func(a *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {
 			if len(r.Messages) == 2 {
@@ -134,7 +142,7 @@ func TestAJobHandsInWhatItHasWhenItsTimeIsUp(t *testing.T) {
 		if !strings.Contains(res, c.line) {
 			t.Errorf("%s: its lead hears\n%s", name, res)
 		}
-		if why := ts.app.jobPaceOf().slowWords(b.ds[0], j27); (why == "") != (c.file != "") {
+		if why := ts.app.jobPaceOf().slowWords(b.ds[0], big); (why != "") != c.heldOut {
 			t.Errorf("%s: its computer is held out: %q", name, why)
 		}
 	}

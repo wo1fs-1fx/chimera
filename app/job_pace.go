@@ -10,8 +10,8 @@ package main
 // in (handed over to answered: the queue there, loading, reading the job, thinking, writing)
 // and how fast it wrote. Jobs go where they'll be done soonest by that (engineJobs.handOutLocked),
 // and a computer and model that wrote at a quarter or less of the speed it lists, or couldn't
-// do a job in its time, gets no job that doesn't name it for jobSlowFor, nor one that does for
-// jobSlowNamed, unless nothing else could do it. A job it's writing that slowly goes to another
+// do a job in its time at half of it, gets no job that doesn't name it for jobSlowFor, nor one that
+// does for jobSlowNamed, unless nothing else could do it (one that does: unless nothing else is free). A job it's writing that slowly goes to another
 // computer on the way (engineJobs.watchPace), as does one it hasn't begun to write long after it
 // should have (watchSilence). Kept in job-pace.json in the data folder.
 

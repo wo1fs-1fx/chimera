@@ -437,6 +437,8 @@ func stringsIn(v any) (out []string) {
 const jobMadeFromMemory = "\n[Chimera: %s in it %s in nothing that you or your helpers have read, nor in this chat before, so %s from memory, and such details are often wrong:\n%s\n" +
 	"Look them up or take them out before you hand it over.%s]"
 
+const jobStillFromMemory = "\n[Chimera: %s that you were told of %s still in it: %s. Remembering that you read them is no proof: open a page that has them and find them there, or take them out. The person is told of those that stay.]"
+
 // madeFromMemory looks a document over that a reply makes after it read the web: the names and figures that nobody read
 // for it, neither its model nor the ones it gave jobs to. Its own words before that were often the least checked of all:
 // a lead that had four helpers look things up on Dec 24 2026 wrote each part's opening from memory.
@@ -470,8 +472,15 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	for _, c := range fresh[:min(len(fresh), memoryInDoc)] {
 		ts.toldMemory[c.what] = true
 	}
-	if len(fresh) == 0 {
-		return fmt.Sprintf("\n[Chimera: %s that you were told of are still in it.]", countOf(len(found), "name or figure from memory", "names and figures from memory"))
+	if len(fresh) == 0 { // a lead told of two for the third time wrote that it had read them in the article
+		var say []string
+		for _, c := range found[:min(len(found), memoryForLead)] {
+			say = append(say, c.quoted())
+		}
+		if n := len(found) - len(say); n > 0 {
+			say = append(say, fmt.Sprintf("%d more", n))
+		}
+		return fmt.Sprintf(jobStillFromMemory, countOf(len(found), "name or figure from memory", "names and figures from memory"), map[bool]string{true: "is", false: "are"}[len(found) == 1], andList(say))
 	}
 	still := ""
 	if n := len(found) - len(fresh); n > 0 {
@@ -883,7 +892,7 @@ func (s *readStock) notHeld(ws []saidWord, from, to int) (out [][2]int) {
 func (s *readStock) holds(name []saidWord) bool {
 	last, pairs, beside, names := "", 0, 0, 0
 	for _, w := range name {
-		if nameLinks[w.is] && !w.big {
+		if nameLinks[w.is] { // newStock passes them over too, with a capital or not: Der Eisendrache
 			continue
 		}
 		if !s.words[w.is] && !notNames[w.is] {
