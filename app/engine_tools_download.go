@@ -209,11 +209,24 @@ const pdfInstead = "Nothing was saved, and the person wasn't asked: a PDF on the
 // wantsFileRe is what the person says who wants a file and not only what's in it.
 var wantsFileRe = regexp.MustCompile(`(?i)\b(?:down-?load\w*|sav(?:e|es|ed|ing)|grab|cop(?:y|ies) of|in(?:to)? (?:the|my|this|our|that|its) (?:chat'?s )?folder)\b`)
 
+var (
+	// savesResultRe is what they say of the thing they're having made. "Save it as history.pdf" had the question about each
+	// cover of a book of games put to them, and nobody was there to answer (Dec 24 2026).
+	savesResultRe = regexp.MustCompile(`(?i)\b(?:sav(?:e|es|ed|ing)|put|keep) (?:it|this|that|them|everything|all of it|(?:the|your|its|my) (?:finished |whole |final )?(?:result|answer|report|book|booklet|document|doc|pdf|page|website|site|summary|text|list|table|story|essay|letter|game|script|code|work|output|presentation|slides?|spreadsheet))s? (?:as|under|to|in|into|on|with|at)\b[^.!?\n]*(?:\.\w{2,5}\b)?`)
+	// wantsPictureRe is what somebody says who wants a picture's own file rather than a copy to use.
+	wantsPictureRe = regexp.MustCompile(`(?i)\b(?:down-?load\w*|sav(?:e|es|ed|ing)|grab|cop(?:y|ies) of)\b[^.!?\n]{0,60}\b(?:pictures?|photos?|images?|covers?|logos?|icons?|wallpapers?|art|artworks?|files?|originals?)\b`)
+)
+
+// wantsFile says whether a person's words, without their links, ask for a file from the web.
+func wantsFile(asked string, what *regexp.Regexp) bool {
+	return what.MatchString(savesResultRe.ReplaceAllString(webLinkRe.ReplaceAllString(asked, " "), " "))
+}
+
 // readInstead gives a PDF's words for a call that would save it, unless the person spoke of saving something, or the
 // model has the words already and asks for the file all the same. A PDF that can't be read is saved as ever.
 func (ts *toolSet) readInstead(ctx context.Context, link string, f linkFile) (res, shown string, ok bool) {
 	if f.mime != "application/pdf" || !readsPDFs() || !ts.has("read_url") || ts.pdfsRead[webKeyOf(link)] ||
-		wantsFileRe.MatchString(webLinkRe.ReplaceAllString(ts.asked, " ")) {
+		wantsFile(ts.asked, wantsFileRe) {
 		return "", "", false
 	}
 	res, shown, bad := ts.readURL(ctx, toolArgs{URL: link})

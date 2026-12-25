@@ -150,11 +150,12 @@ func (ts *toolSet) jobShows(ctx context.Context, sights []jobSight) (pics []jobP
 			if err != nil {
 				return nil, "", fmt.Errorf("`%s` can't be shown: %s", s.rel, strings.TrimSuffix(err.Error(), "."))
 			}
-			last := 0
+			last, shown := 0, 0
 			for _, sh := range sheets {
 				if len(pics) == jobPicsMost {
 					break
 				}
+				shown++
 				says := fmt.Sprintf("pages %d to %d of `%s`, side by side, each under its number", sh.from, sh.to, s.rel)
 				if sh.from == sh.to {
 					says = fmt.Sprintf("page %d of `%s`", sh.from, s.rel)
@@ -166,6 +167,7 @@ func (ts *toolSet) jobShows(ctx context.Context, sights []jobSight) (pics []jobP
 			if to := firstPos(s.to, pages); last < min(to, pages) {
 				fmt.Fprintf(&more, " Pages %d on aren't among the pictures.", last+1)
 			}
+			more.WriteString(pagesSaid(ctx, ts.app.dataDir, full, sheets[:shown]))
 		case "page":
 			for _, scr := range []struct{ arg, says string }{{`"desktop"`, "on a computer's screen"}, {`"phone"`, "on a phone's"}} {
 				if len(pics) == jobPicsMost {
@@ -217,6 +219,8 @@ type pageSheet struct {
 	from, to int
 	data     []byte
 	w, h     int
+	pages    []int     // the pages on it
+	down     []float64 // and how far down each goes, of 1
 }
 
 // pdfDrawn draws one page of a PDF (a variable, for tests).
@@ -323,6 +327,7 @@ func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int, on
 				return nil, pages, fmt.Errorf("page %d couldn't be drawn (%v)", number(k), errs[k])
 			}
 			pics, names = append(pics, drawn[k]), append(names, fmt.Sprintf("page %d", number(k)))
+			sh.pages, sh.down = append(sh.pages, number(k)), append(sh.down, contentEnds(drawn[k]))
 		}
 		if sh.data, sh.w, sh.h, err = sheetOf(pics, names); err != nil {
 			return nil, pages, err
@@ -579,8 +584,8 @@ func (ts *toolSet) lookPages(ctx context.Context, full, rel string, from, to int
 			return fmt.Sprintf("%s can't be shown to you: Chimera couldn't keep the copy with the chat (%v).", upperFirst(name), err), couldnt, true
 		}
 		ts.lastPic = &p
-		return fmt.Sprintf("Above are %s (it has %s), side by side, each under its number. That shows how they came out, not their small writing: look_at with page shows one of them large.%s",
-			name, countOf(pages, "page", "pages"), short), "Looked at " + name, false
+		return fmt.Sprintf("Above are %s (it has %s), side by side, each under its number. That shows how they came out, not their small writing: look_at with page shows one of them large.%s%s",
+			name, countOf(pages, "page", "pages"), short, pagesSaid(ctx, ts.app.dataDir, full, sheets)), "Looked at " + name, false
 	}
 	file, err := os.CreateTemp("", "chimera-pages-*.jpg")
 	if err != nil {
@@ -593,5 +598,8 @@ func (ts *toolSet) lookPages(ctx context.Context, full, rel string, from, to int
 	}
 	x := readFacts(file.Name(), "pages.jpg", int64(len(s.data)), func(string) bool { return false })
 	said, shown, bad := ts.lookAt(ctx, lookTarget{full: file.Name(), name: name, what: "pages of a PDF of " + countOf(pages, "page", "pages") + ", side by side, each under its number", x: x, size: int64(len(s.data))}, a)
+	if !bad {
+		short += pagesSaid(ctx, ts.app.dataDir, full, sheets)
+	}
 	return said + short, shown, bad
 }

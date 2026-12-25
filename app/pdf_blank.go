@@ -84,14 +84,27 @@ func blankPages(ctx context.Context, dataDir, full string) (blank []int, pages i
 	return blank, pages
 }
 
-// blankWords is what a model hears after it made a PDF of something of its own that's left half empty.
-func (ts *toolSet) blankWords(ctx context.Context, name string, a toolArgs) string {
+// ownPDF is the PDF a call has just made of something of the model's own ("": it made none), and the words that went into it,
+// its titles marked as Markdown's are.
+func (ts *toolSet) ownPDF(name string, a toolArgs) (full, text string) {
 	to := strings.ToLower(tidyPath(firstOf(a.SaveAs, a.Path)))
 	if name != "write_file" && (name != "convert_file" || !ts.itsOwn(a.Path)) || path.Ext(to) != ".pdf" || ts.lastFile == "" || ts.app == nil {
-		return ""
+		return "", ""
 	}
 	full, _, err := ts.where(ts.lastFile)
 	if err != nil {
+		return "", ""
+	}
+	if name == "write_file" {
+		return full, a.Content
+	}
+	return full, ts.sourceWords(a.Path)
+}
+
+// blankWords is what a model hears after it made a PDF of something of its own that's left half empty.
+func (ts *toolSet) blankWords(ctx context.Context, name string, a toolArgs) string {
+	full, _ := ts.ownPDF(name, a)
+	if full == "" {
 		return ""
 	}
 	blank, pages := blankPages(ctx, ts.app.dataDir, full)
@@ -104,7 +117,7 @@ func (ts *toolSet) blankWords(ctx context.Context, name string, a toolArgs) stri
 	}
 	ts.toldBlank = true
 	return "\n[Chimera: " + which + ", which looks unfinished. It usually comes from things that aren't allowed to go over a page's end (break-inside: avoid) or that each begin a new page. " +
-		"Make them a little smaller so that two fit, let long ones go on over the page, or fill the page of one that stands alone, with a much bigger picture say. A page that's meant to be so, like a chapter's opening, can stay.]"
+		"Make them a little smaller so that two fit, let long ones go on over the page (each one's title, picture and first lines kept together), or fill the page of one that stands alone, with a much bigger picture say. A page that's meant to be so, like a chapter's opening, can stay.]"
 }
 
 // pagesInWords is some pages in words: "3, 4, 10 to 17 and 20".

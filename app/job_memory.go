@@ -320,26 +320,8 @@ const jobMadeFromMemory = "\n[Chimera: %s in it %s in nothing that you or your h
 // for it, neither its model nor the ones it gave jobs to. Its own words before that were often the least checked of all:
 // a lead that had four helpers look things up on Dec 24 2026 wrote each part's opening from memory.
 func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
-	text, to := "", a.SaveAs
-	switch from := strings.ToLower(path.Ext(a.Path)); {
-	case name == "write_file":
-		text, to = a.Content, a.Path
-	case name != "convert_file" || len(a.Join) > 0:
-		return ""
-	case from == ".html" || from == ".htm" || from == ".md" || from == ".markdown":
-		full, _, err := ts.where(a.Path)
-		if err != nil {
-			return ""
-		}
-		b, err := readReal(full)
-		if err != nil || len(b) > memoryKept {
-			return ""
-		}
-		if text = string(b); from[1] == 'h' {
-			text = webText(text)
-		}
-	}
-	if !slices.Contains([]string{".pdf", ".docx", ".pptx", ".odt", ".rtf", ".epub"}, strings.ToLower(path.Ext(to))) || text == "" {
+	text, to := ts.madeDocument(name, a)
+	if text == "" {
 		return ""
 	}
 	if ts.unread == nil {
@@ -377,6 +359,27 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	one := len(fresh) == 1
 	return fmt.Sprintf(jobMadeFromMemory, countOf(len(fresh), "name or figure", "names and figures"), map[bool]string{true: "is", false: "are"}[one], map[bool]string{true: "it comes", false: "they come"}[one],
 		listMissing(fresh, memoryShown), still)
+}
+
+// sourceWords is what a page or a Markdown file of the chat's folder says, its titles marked as Markdown's are; "" for any
+// other file.
+func (ts *toolSet) sourceWords(p string) string {
+	ext := strings.ToLower(path.Ext(p))
+	if !slices.Contains([]string{".html", ".htm", ".md", ".markdown"}, ext) {
+		return ""
+	}
+	full, _, err := ts.where(p)
+	if err != nil {
+		return ""
+	}
+	b, err := readReal(full)
+	if err != nil || len(b) > memoryKept {
+		return ""
+	}
+	if ext[1] == 'h' {
+		return webText(string(b))
+	}
+	return string(b)
 }
 
 // unreadNote is what the person hears when a document of the reply still holds such names and figures at its end. Its

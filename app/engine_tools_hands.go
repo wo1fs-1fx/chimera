@@ -604,7 +604,7 @@ func (ts *toolSet) findPictures(ctx context.Context, a toolArgs) (string, string
 // the person isn't asked. (On Dec 24 2026 the question about one cover held a whole run up for ten minutes: nobody was
 // there to answer.) Who spoke of saving something gets the file itself, once they've said yes.
 func (ts *toolSet) pictureInstead(ctx context.Context, f linkFile, asked string) (res, shown string, ok bool) {
-	if !strings.HasPrefix(f.mime, "image/") || !ts.has("find_pictures") || wantsFileRe.MatchString(webLinkRe.ReplaceAllString(ts.asked, " ")) {
+	if !strings.HasPrefix(f.mime, "image/") || !ts.has("find_pictures") || wantsFile(ts.asked, wantsPictureRe) {
 		return "", "", false
 	}
 	root, err := filepath.EvalSymlinks(ts.folder)

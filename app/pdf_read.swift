@@ -167,9 +167,28 @@ func readPage(_ page: PDFPage, _ n: Int, _ pages: Int) async -> pageOut {
     return out
 }
 
+// rows is a page's own words as they stand on it, from its top down, a line for each row and in each from the left: a PDF's
+// text goes by what was drawn first, and a title that was drawn last comes last in it, wherever it stands.
+func rows(_ page: PDFPage) -> String {
+    let lines = (page.selection(for: page.bounds(for: .cropBox))?.selectionsByLine() ?? [])
+        .map { (words: $0.string ?? "", at: $0.bounds(for: page)) }
+        .filter { !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.at.height > 0 }
+        .sorted { $0.at.midY > $1.at.midY }
+    var out: [[(words: String, at: CGRect)]] = []
+    for l in lines {
+        if let first = out.last?.first, first.at.midY - l.at.midY < min(first.at.height, l.at.height) / 2 {
+            out[out.count - 1].append(l)
+        } else {
+            out.append([l])
+        }
+    }
+    return out.map { $0.sorted { $0.at.minX < $1.at.minX }.map(\.words).joined(separator: " ") }.joined(separator: "\n")
+}
+
+let usage = "usage: pdfread read <file> <from> <to> | text|rows <file> [<from> <to>] | render <file> <page> <px> <out.png>"
 let args = CommandLine.arguments
-guard args.count >= 3, ["read", "text", "render"].contains(args[1]) else {
-    fail(1, "usage: pdfread read <file> <from> <to> | text <file> | render <file> <page> <px> <out.png>")
+guard args.count >= 3, ["read", "text", "rows", "render"].contains(args[1]) else {
+    fail(1, usage)
 }
 guard let doc = PDFDocument(url: URL(fileURLWithPath: args[2])) else { fail(1, "it can't be opened as a PDF") }
 if doc.isLocked {
@@ -196,11 +215,12 @@ case "read":
         line.append(0x0A)
         FileHandle.standardOutput.write(line)
     }
-case "text":
+case "text", "rows":
     let enc = JSONEncoder()
-    for n in 1...max(pages, 1) {
-        guard n <= pages, let page = doc.page(at: n - 1) else { continue }
-        let own = page.string ?? ""
+    let from = args.count > 4 ? max(Int(args[3]) ?? 1, 1) : 1, to = args.count > 4 ? min(Int(args[4]) ?? pages, pages) : pages
+    for n in from..<max(to + 1, from) {
+        guard let page = doc.page(at: n - 1) else { continue }
+        let own = args[1] == "rows" ? rows(page) : page.string ?? ""
         let lw = words(own)
         let good = lw > 0 && !garbled(own)
         let out = pageOut(page: n, pages: pages, text: good ? own : "", from: good ? "text" : "", layer: lw, quick: -1, seen: -1, tables: 0, ms: 0)
@@ -220,5 +240,5 @@ case "render":
     guard CGImageDestinationFinalize(dest) else { fail(1, "couldn't write the picture") }
     print("{\"page\":\(n),\"pages\":\(pages),\"w\":\(img.width),\"h\":\(img.height)}")
 default:
-    fail(1, "usage: pdfread read <file> <from> <to> | text <file> | render <file> <page> <px> <out.png>")
+    fail(1, usage)
 }

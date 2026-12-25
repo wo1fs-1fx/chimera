@@ -259,6 +259,28 @@ func TestAPDFNobodyLetItSaveCanBeRead(t *testing.T) {
 }
 
 // A model that would save a PDF nobody asked it to save gets what the PDF says instead, and nobody is asked anything.
+// Saving what they're having made isn't asking for a file from the web, nor is a picture to use.
+func TestWhoWantsAFileFromTheWeb(t *testing.T) {
+	for asked, want := range map[string][2]bool{ // a file, a picture's own file
+		"Make me a history of the harbour with pictures. Save it as harbour.pdf.":          {false, false},
+		"Write a report on it and save the finished report in my folder":                   {false, false},
+		"Put it into the folder as a booklet, please":                                      {false, false},
+		"Save it as harbour.pdf. And download the port's timetable.":                       {true, false},
+		"Download the L36 flyer":                                                           {true, false},
+		"Save the PDF from the port's page":                                                {true, false},
+		"Get me the timetable in my folder":                                                {true, false},
+		"Download the photos on that page":                                                 {true, true},
+		"Save me a copy of that wallpaper":                                                 {true, true},
+		"Can you grab their logo?":                                                         {true, true},
+		"A page about the pier, with a big photo: https://example.org/download/photos.jpg": {false, false},
+		"What does the flyer say?":                                                         {false, false},
+	} {
+		if got := [2]bool{wantsFile(asked, wantsFileRe), wantsFile(asked, wantsPictureRe)}; got != want {
+			t.Errorf("%q: %v, want %v", asked, got, want)
+		}
+	}
+}
+
 // The file itself comes with the person's yes: when they spoke of saving, or the model asks for it all the same.
 func TestAPDFIsReadInsteadOfSaved(t *testing.T) {
 	flyer := linesPDF([]string{"The L36 works under 36 feet"}, []string{"It weighs 61,000 pounds"})
@@ -685,7 +707,7 @@ func TestAPictureIsKeptWithoutAsking(t *testing.T) {
 	anew := func(set int, said string) {
 		b.ts = &toolSet{app: b.a, engine: "Fake Flash", folder: b.folder, set: set, permits: b.ts.permits, asked: said}
 	}
-	anew(toolSetHands, "Make me a booklet on the harbor, with pictures from the web")
+	anew(toolSetHands, "Download the port's timetable. Then make me a booklet on the harbor, with pictures from the web. Save it as booklet.pdf.")
 	res, shown, bad, asked := b.fetchIt(site.URL+"/cover.png", "pictures/heroes.png")
 	if bad || len(asked) != 0 || !strings.HasPrefix(res, "Saved `pictures/heroes.jpg`: a copy of the picture at that link, 512 × 640, from 127.0.0.1") || !strings.HasPrefix(shown, "Saved a picture from 127.0.0.1") {
 		t.Fatalf("asked %d, %q\n%s", len(asked), shown, res)

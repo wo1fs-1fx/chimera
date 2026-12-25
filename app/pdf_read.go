@@ -221,7 +221,8 @@ func readPDFPages(ctx context.Context, dataDir, file string, from, to int, each 
 	return pdfPages(ctx, dataDir, file, each, "read", strconv.Itoa(from), strconv.Itoa(to))
 }
 
-// pdfPages runs the helper for a PDF's pages: "read" with from and to, or "text" for each page's own text alone.
+// pdfPages runs the helper for a PDF's pages: "read" with from and to, "text" for each page's own text alone, or "rows" for
+// that as it stands on the page.
 func pdfPages(ctx context.Context, dataDir, file string, each func(pdfPage) bool, mode string, args ...string) error {
 	tool, err := pdfReaderFor(ctx, dataDir)
 	if err != nil {
@@ -268,6 +269,15 @@ func pdfPages(ctx context.Context, dataDir, file string, each func(pdfPage) bool
 		return pdfErr(err, errb.String())
 	}
 	return nil
+}
+
+// pdfRows hands the own words of pages from to to (0: to the last) to each as they stand on the page, from its top down, a line
+// for each row (a variable, for tests).
+var pdfRows = func(ctx context.Context, dataDir, file string, from, to int, each func(pdfPage) bool) error {
+	if to <= 0 {
+		to = 1 << 30
+	}
+	return pdfPages(ctx, dataDir, file, each, "rows", strconv.Itoa(max(from, 1)), strconv.Itoa(to))
 }
 
 // renderPDFPage draws one page as a PNG at most px across into out. It gives how many pages

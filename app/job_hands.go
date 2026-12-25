@@ -689,18 +689,19 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 		}
 	}
 	j.SaveAs = ""
-	pics := 0
+	pics, said := 0, 0 // pictures, and what's said of a PDF's pages beside them (pagesSaid)
 	for _, s := range j.sights {
 		switch s.kind {
 		case "page":
 			pics += 2
 		case "pdf":
-			pics += ts.sheetsOf(ctx, s)
+			n := ts.sheetsOf(ctx, s)
+			pics, said = pics+n, said+min(9*n, endsMost)*endsTokens
 		default:
 			pics++
 		}
 	}
-	j.need = estimateTokens(j.Task+j.Files) + min(pics, jobPicsMost)*jobPictureTokens + jobRoomLeast
+	j.need = estimateTokens(j.Task+j.Files) + min(pics, jobPicsMost)*jobPictureTokens + said + jobRoomLeast
 	if web {
 		j.need += jobRoomLeast // a page it reads
 	}
@@ -887,8 +888,19 @@ func (ej *engineJobs) makeReady(ctx context.Context, j *remoteJob) error {
 	if err := j.hands.open(); err != nil {
 		return fmt.Errorf("Chimera couldn't copy the chat's folder for it: %s", osWords(err))
 	}
+	var apart []saidClaim
+	if text := j.textToCheck(); text != "" && slices.Contains(j.hands.names, "web_search") {
+		found, held, of := j.hands.ts.holdToArticles(ctx, text, false)
+		if apart = found; len(found) > 0 {
+			words += fmt.Sprintf(jobApart, held, of, listMissing(found, 2*memoryShown))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
+	j.apart = apart
 	j.pics, j.shows, j.ready, j.doing = pics, words, true, nowReading
 	ej.sayLocked()
 	return nil

@@ -180,6 +180,9 @@ const wideInPrint = `(() => {
   return { What: what, By: what ? by : 0, All: all };
 })()`
 
+// titlesKept has a title stay on the page of what comes after it, unless the page's own style says otherwise.
+const titlesKept = `{ const s = document.createElement("style"); s.textContent = ":where(h1, h2, h3, h4, h5, h6) { break-after: avoid; }"; (document.head || document.documentElement).prepend(s); }`
+
 // printPage prints a page, or a page file in a folder (its path there).
 func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 	ctx, cancel := context.WithTimeout(m.ctx, pdfPrintTime)
@@ -214,6 +217,7 @@ for (const i of document.querySelectorAll("img[loading=lazy]")) i.loading = "eag
 const all = Promise.all([document.fonts.ready, ...[...document.images].filter((i) => !i.complete).map((i) => new Promise((ok) => { i.onload = i.onerror = ok; }))]);
 await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 	_, _ = r.cc.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"media": "print"}) // the look it's printed in
+	_, _ = r.cc.call(ctx, "Runtime.evaluate", map[string]any{"timeout": 10_000, "expression": titlesKept})
 	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"returnByValue": true, "timeout": 10_000, "expression": flatShadows}); err == nil && strings.Contains(string(res), `"value":"found"`) {
 		m.note("Its soft shadows (box-shadow and text-shadow with a blur) aren't in it: in a PDF a Mac shows them as grey boxes")
 	}

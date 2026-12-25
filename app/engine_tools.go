@@ -471,6 +471,8 @@ type toolSet struct {
 	toldMemory map[string]bool
 	unread     map[string][]saidClaim // by document it made: what nobody had read for it when it was last looked over
 	toldBlank  bool                   // it has heard what pages left half empty come from (pdf_blank.go)
+	toldFoot   bool                   // and how to keep a title with what it's about (pdf_foot.go)
+	toldApart  map[string]bool        // names and figures it was told aren't in the articles on what its document is about (wiki_compare.go)
 	// runs are the runs this chat's scripts left in its folder's runs/ (engine_tools_run_before.go).
 	runs     map[int]bool
 	toldRuns bool // the model has been told so (keepRun)
@@ -780,7 +782,8 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	if ts.set >= toolSetHands && !bad {
 		if a, wrong := readArgs(name, args); wrong == "" {
 			ts.sawWords(name, a, result)
-			fromMemory = ts.madeFromMemory(name, a) + ts.blankWords(ctx, name, a)
+			apart := ts.apartFromArticles(ctx, name, a) // whose articles count as read then
+			fromMemory = apart + ts.madeFromMemory(name, a) + ts.blankWords(ctx, name, a) + ts.footWords(ctx, name, a)
 		}
 	}
 	if ts.set >= toolSetDesk {

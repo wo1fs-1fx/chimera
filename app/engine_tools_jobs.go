@@ -148,10 +148,11 @@ type remoteJob struct {
 	liveTokS float64 // how fast it's writing, measured on the way
 	answer   string
 	cut      bool
-	circled  bool     // it said the same things over again, and was stopped there (job_circles.go)
-	memory   string   // names and figures of its answer that its model never read, for the lead (job_memory.go)
-	readings []string // and what that did read
-	saved    string   // where its file went
+	circled  bool        // it said the same things over again, and was stopped there (job_circles.go)
+	memory   string      // names and figures of its answer that its model never read, for the lead (job_memory.go)
+	readings []string    // and what that did read
+	apart    []saidClaim // names and figures of the text it checks that aren't in the articles on what that's about (wiki_compare.go)
+	saved    string      // where its file went
 	sum      string
 	told     bool // the file is known to the reply's tools (takeSaved)
 	lines    int
@@ -1712,7 +1713,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	beside, memory := "", ""
 	if final.Type == "done" && ctx.Err() == nil {
 		text, beside = j.hands.putTogether(j.hands.withSeen(text), j.SaveAs)
-		memory = j.hands.stillFromMemory(text)
+		memory = j.hands.stillFromMemory(text) + passedOver(j.apart, text)
 	}
 	pace := ej.app.jobPaceOf()
 

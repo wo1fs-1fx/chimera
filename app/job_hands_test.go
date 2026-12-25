@@ -454,7 +454,7 @@ func TestAPDFsPagesShareSheets(t *testing.T) {
 	ts.jobs.mu.Lock()
 	need := ts.jobs.jobs[0].need
 	ts.jobs.mu.Unlock()
-	if m := b.reqs()[0].Messages[1]; m.imageCount() != 5 || !strings.Contains(m.Content, "5. pages 37 to 40 of `book.pdf`, side by side, each under its number") || !strings.Contains(m.Content, "`book.pdf` has 40 pages.") || need < 5*jobPictureTokens+jobRoomLeast || need > 6*jobPictureTokens+jobRoomLeast {
+	if m := b.reqs()[0].Messages[1]; m.imageCount() != 5 || !strings.Contains(m.Content, "5. pages 37 to 40 of `book.pdf`, side by side, each under its number") || !strings.Contains(m.Content, "`book.pdf` has 40 pages.") || need < 5*jobPictureTokens+40*endsTokens+jobRoomLeast || need > 6*jobPictureTokens+endsMost*endsTokens+jobRoomLeast {
 		t.Errorf("%d pictures, needing %d tokens, with:\n%s", m.imageCount(), need, m.Content)
 	}
 }
