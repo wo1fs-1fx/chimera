@@ -424,6 +424,9 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	}
 	hub.hold.Store(0)
 	eventually(t, "both to have it", a.eyes.atRest)
+	if left, _ := filepath.Glob(o.path(eyesTry + ":*")); len(left) > 0 {
+		t.Errorf("what it was tried on is left: %v", left)
+	}
 	look(a)
 	if x, y := a.eyes.stateOf(code), a.eyes.stateOf(other); x != "added" || y != "added" {
 		t.Fatalf("afterwards: %s, %s (%+v)", x, y, a.eyes.View(false).Rows)
@@ -476,6 +479,9 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(a.eyes.dir()); len(left) > 0 {
 		t.Errorf("a second copy is left: %v", left)
+	}
+	if err := a.giveOllamaEyes(context.Background(), "sees:35b", hub.file, nil, func() {}); err == nil || len(o.layers("sees:35b")) != 2 {
+		t.Errorf("one with a vision file of its own gets a second: %v, %v", err, o.layers("sees:35b"))
 	}
 	if _, err := a.eyes.Add(code, ""); err == nil {
 		t.Error("it's offered another")
@@ -584,8 +590,22 @@ func TestAVisionFileThatDoesntGoInLeavesTheModelAlone(t *testing.T) {
 	if s := a.eyes.stateOf(key); s != "added" {
 		t.Errorf("in the end: %s", s)
 	}
-	// What a Chimera that was killed in the middle left behind goes when the next one looks.
+	// What a Chimera that was killed in the middle left behind goes when the next one looks, never one that's being used.
 	o.make(map[string]any{"model": eyesTry + ":abc", "files": map[string]any{"a.gguf": was[0].digest}})
+	busy := func(on bool) {
+		a.eyes.mu.Lock()
+		a.eyes.taking = map[string]bool{}
+		if on {
+			a.eyes.taking["something"] = true
+		}
+		a.eyes.mu.Unlock()
+	}
+	busy(true)
+	look(a)
+	if o.manifest(eyesTry+":abc") == nil || slices.ContainsFunc(a.ollama.State().Models, func(m ModelInfo) bool { return isEyesTry(m.Name) }) {
+		t.Error("a try that's being used is gone, or it's listed as a model")
+	}
+	busy(false)
 	look(a)
 	if o.manifest(eyesTry+":abc") != nil || !slices.Contains(o.removed, eyesTry+":abc") {
 		t.Error("a try is left behind")
@@ -642,16 +662,19 @@ func TestAnEngineGetsItsVisionFile(t *testing.T) {
 	b, _ := os.ReadFile(file)
 	json.Unmarshal(b, &specs)
 	specs[0].ModelPaths, specs[0].Vision = []string{model}, ""
-	long, own, other := specs[0], specs[0], specs[0]
+	another := filepath.Join(t.TempDir(), "tuned.gguf")
+	os.WriteFile(another, eyesGGUF(t, "qwen4exp", 2048, map[string]any{"general.name": "tuned"}), 0o644)
+	long, own, other, tuned := specs[0], specs[0], specs[0], specs[0]
 	long.ID, long.Port, long.Context = "fake-long", freePort(t), 131072
 	own.ID, own.Port, own.Vision = "own-eyes", freePort(t), fakeProjector(t, "mine.gguf", true)
 	other.ID, other.Port, other.ModelPaths = "words", freePort(t), nil
-	specs = append(specs, long, own, other)
+	tuned.ID, tuned.Port, tuned.ModelPaths = "tuned", freePort(t), []string{another}
+	specs = append(specs, long, own, other, tuned)
 	b, _ = json.Marshal(specs)
 	os.WriteFile(file, b, 0o644)
 	touch(t, file)
 	rows := func() map[string]EyesRow { return a.eyes.View(false).Rows }
-	if v := rows(); len(v) != 2 || v["engine:fake"].State != "missing" || v["engine:fake-long"].State != "missing" {
+	if v := rows(); len(v) != 3 || v["engine:fake"].State != "missing" || v["engine:fake-long"].State != "missing" || v["engine:tuned"].State != "missing" {
 		t.Fatalf("what lacks one: %+v", v)
 	}
 	if sees, _ := a.engines.Sees("fake"); sees {
@@ -662,13 +685,19 @@ func TestAnEngineGetsItsVisionFile(t *testing.T) {
 	}
 	eventually(t, "the file", a.eyes.atRest)
 	at := filepath.Join(a.eyes.dir(), hub.file.SaveAs)
-	if v := rows(); v["engine:fake"].State != "added" || v["engine:fake-long"].State != "has" || !sizeIs(at, hub.file.Size) {
+	if v := rows(); v["engine:fake"].State != "added" || v["engine:fake-long"].State != "has" || v["engine:tuned"].State != "missing" || !sizeIs(at, hub.file.Size) {
 		t.Fatalf("afterwards: %+v", v)
 	}
 	if now, _ := os.ReadFile(file); !bytes.Equal(now, b) {
 		t.Error("engines.json was changed")
 	}
-	for id, want := range map[string]string{"fake": at, "fake-long": at, "own-eyes": own.Vision, "words": ""} {
+	if s, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json")); !strings.Contains(string(s), `"fake-long"`) || strings.Contains(string(s), "own-eyes") || strings.Contains(string(s), "tuned") {
+		t.Errorf("its settings: %s", s)
+	}
+	a.engines.mu.Lock() // the person names one in engines.json themselves, after one was added
+	a.engines.changeSettingLocked("own-eyes", func(s *engineSetting) { s.Vision = at })
+	a.engines.mu.Unlock()
+	for id, want := range map[string]string{"fake": at, "fake-long": at, "own-eyes": own.Vision, "words": "", "tuned": ""} {
 		if s, _ := a.engines.Spec(id); s.Vision != want {
 			t.Errorf("%s starts with %q", id, s.Vision)
 		}
@@ -682,6 +711,43 @@ func TestAnEngineGetsItsVisionFile(t *testing.T) {
 	if v, _ := a.engines.Sees("fake"); !sees || !v {
 		t.Error("its server doesn't see with it")
 	}
+
+	// Another model that takes the same file: it's here already, unless something has happened to it.
+	add := func() []string {
+		t.Helper()
+		if _, err := a.eyes.Add("engine:tuned", ""); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the other's", a.eyes.atRest)
+		if s := a.eyes.stateOf("engine:tuned"); s != "added" || checkSum(at, hub.file.Size, hub.file.SHA256, false) != nil {
+			t.Fatalf("the other's: %s", s)
+		}
+		return hub.asks(hub.file)
+	}
+	if n := add(); len(n) != 1 {
+		t.Errorf("downloaded again: %q", n)
+	}
+	if err := a.eyes.Take(context.Background(), "engine:tuned"); err != nil || !fileExists(at) {
+		t.Fatalf("taken out of one, the file another loads is gone: %v", err)
+	}
+	os.WriteFile(at, bytes.Repeat([]byte("x"), int(hub.file.Size)), 0o644)
+	if n := add(); len(n) != 2 {
+		t.Errorf("a file that isn't what it was is used: %q", n)
+	}
+	a.eyes.Take(context.Background(), "engine:tuned")
+	a.engines.mu.Lock() // one that runs on two computers has none of its own
+	for i := range a.engines.specs {
+		if a.engines.specs[i].ID == "tuned" {
+			a.engines.specs[i].Pair = &PairLink{}
+		}
+	}
+	a.engines.mu.Unlock()
+	if s := a.eyes.stateOf("engine:tuned"); s != "" {
+		t.Errorf("a cable pair's: %s", s)
+	}
+	a.engines.mu.Lock()
+	a.engines.changeSettingLocked("own-eyes", func(s *engineSetting) { s.Vision = "" })
+	a.engines.mu.Unlock()
 
 	if err := a.eyes.Take(context.Background(), "engine:fake-long"); err != nil { // for both again
 		t.Fatal(err)
@@ -1138,9 +1204,91 @@ func TestTheHostsOrderForVisionFiles(t *testing.T) {
 	}
 	hub.hold.Store(0)
 
+	// It's over once the last of its models is through, and one that didn't work makes it a failure.
+	w := &eyesWork{ended: map[string]eyesEnd{}, order: eyesTurn{id: "o"}}
+	a, b, theirs := &eyesJob{eyesModel: eyesModel{Key: "a", Name: "A"}, order: "o"}, &eyesJob{eyesModel: eyesModel{Key: "b", Name: "B"}, order: "o"}, &eyesJob{eyesModel: eyesModel{Key: "c"}}
+	w.list, w.ended["a"] = []*eyesJob{theirs, b}, eyesEnd{err: "No room."}
+	if w.endedLocked(a, false); w.order.state != "" {
+		t.Errorf("over after the first of two: %+v", w.order)
+	}
+	w.list, w.ended["b"] = []*eyesJob{theirs}, eyesEnd{}
+	if w.endedLocked(b, false); w.order.state != eyesFailed || w.order.err != "A: No room." {
+		t.Errorf("after the last: %+v", w.order)
+	}
+	w.order = eyesTurn{id: "o"}
+	if w.endedLocked(b, false); w.order.state != eyesDone {
+		t.Errorf("when all went well: %+v", w.order)
+	}
+
 	// What another computer says of itself is cut to what a page can show.
 	long := (&EyesStatus{Models: slices.Repeat([]string{strings.Repeat("m", 500)}, 50), Lack: 1 << 40, State: strings.Repeat("s", 90), Error: strings.Repeat("e", 9000)}).clean()
 	if len(long.Models) != eyesNamed || len(long.Models[0]) > 100 || long.Lack > 999 || len(long.State) > 30 || len(long.Error) > 400 {
 		t.Errorf("%d names, %d, %d, %d", len(long.Models), long.Lack, len(long.State), len(long.Error))
 	}
+}
+
+// A vision file that the program running the model can't use comes out again by itself, its row says why, and the host that
+// asked for it hears so: Chimera forgets a start that failed when it ends, and would run into it anew each time.
+func TestAVisionFileItsProgramCantUseComesOutAgain(t *testing.T) {
+	hub := newEyesHub(t)
+	model := filepath.Join(t.TempDir(), "Qwen4-35B-A3B-Q4_K_XL.gguf")
+	os.WriteFile(model, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
+	const key = "engine:fake"
+	given := func(edit func(*EngineSpec, string)) (*App, string) {
+		t.Helper()
+		count := filepath.Join(t.TempDir(), "starts")
+		a, _ := engineApp(t, func(s *EngineSpec) { s.ModelPaths = []string{model}; edit(s, count) })
+		a.eyes.mu.Lock()
+		a.eyes.order = eyesTurn{id: "the-hosts"}
+		a.eyes.mu.Unlock()
+		if n, err := a.eyes.Add("", "the-hosts"); n != 1 || err != nil {
+			t.Fatal(n, err)
+		}
+		eventually(t, "the file", a.eyes.atRest)
+		if s := a.eyes.stateOf(key); s != "added" || a.eyes.beat().Eyes.State != eyesDone {
+			t.Fatalf("given: %s, the host hears %+v", s, a.eyes.beat().Eyes)
+		}
+		return a, count
+	}
+	out := func(what string, a *App, count string, starts int, why string) {
+		t.Helper()
+		eventually(t, what, func() bool { return a.eyes.stateOf(key) == "failed" })
+		r, b := a.eyes.View(false).Rows[key], a.eyes.beat().Eyes
+		if !strings.HasPrefix(r.Error, "The program that runs this model can't use it: ") || !strings.Contains(r.Error, why) || strings.Contains(r.Error, "engines.json") {
+			t.Errorf("%s: its row says %q", what, r.Error)
+		}
+		if b == nil || b.State != eyesFailed || b.Lack != 1 || b.Error != "Fake Flash: "+r.Error {
+			t.Errorf("%s: the host hears %+v", what, b)
+		}
+		set, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json"))
+		if strings.Contains(string(set), "vision") || fileExists(filepath.Join(a.eyes.dir(), hub.file.SaveAs)) {
+			t.Errorf("%s: it's still there: %s", what, set)
+		}
+		if f := runHi(t, a); f.Type != "done" || startsIn(count) != starts {
+			t.Errorf("%s: its next reply: %+v, %d starts", what, f, startsIn(count))
+		}
+	}
+	a, count := given(func(s *EngineSpec, count string) { shWrapped(s, count, failsWithProjector) })
+	if f := runHi(t, a); f.Type != "done" || startsIn(count) != 2 {
+		t.Fatalf("a server that can't load it: %+v, %d starts", f, startsIn(count))
+	}
+	out("one its server can't load", a, count, 2, "couldn't load its vision projector")
+	a.engines.Stop("fake")
+	if n, err := a.eyes.Add(key, ""); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	eventually(t, "it to be there again", a.eyes.atRest)
+	if f := runHi(t, a); f.Type != "done" || startsIn(count) != 4 {
+		t.Errorf("pressed again, it isn't tried again: %+v, %d starts", f, startsIn(count))
+	}
+
+	b, count := given(func(s *EngineSpec, count string) { // it aborts as it saves its chat, an InferSSD from before #490 was fixed
+		s.Command = []string{"/bin/sh", "-c", "echo start >> " + shQuote(count) + "; abort() { " + shPrint(ggmlAbort) + " >&2; }; " +
+			`trap 'kill $pid 2>/dev/null; wait $pid; [ -n "$LLAMA_ARG_MMPROJ" ] && abort; exit 134' INT TERM; ` + standInWords(s) + " & pid=$!; wait $pid"}
+	})
+	if f := runHi(t, b); f.Type != "done" || b.eyes.stateOf(key) != "added" {
+		t.Fatalf("a server that can load it: %+v", f)
+	}
+	b.engines.Stop("fake")
+	out("one that ends its server", b, count, 2, "it's an InferSSD from before")
 }

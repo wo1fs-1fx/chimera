@@ -367,7 +367,7 @@ func (w *eyesWork) Take(ctx context.Context, key string) error {
 		return errors.New("Chimera didn't add a vision file to that one")
 	}
 	w.mu.Lock()
-	if w.indexLocked(key) >= 0 || w.taking[key] || w.shut {
+	if w.taking[key] || w.shut {
 		w.mu.Unlock()
 		return errors.New("something is being done with it just now")
 	}
@@ -395,6 +395,31 @@ func (w *eyesWork) Take(ctx context.Context, key string) error {
 	w.tidy()
 	w.app.notifyPages()
 	return nil
+}
+
+// unfit takes a vision file out again that the program running its model can't use, and has its row say why.
+func (w *eyesWork) unfit(s EngineSpec, why string) {
+	if w == nil || w.app.engines.giveEyes(s.ID, "") != nil {
+		return
+	}
+	if why == cacheAbortWhy {
+		why = "it's an InferSSD from before a model that sees could keep its chats on the drive, and a newer one can"
+	}
+	why = strings.TrimSuffix(strings.ReplaceAll(why, w.dir()+string(filepath.Separator), ""), ".")
+	end := eyesEnd{err: "The program that runs this model can't use it: " + why + ".", at: time.Now()}
+	w.tidy()
+	w.mu.Lock()
+	if w.ended == nil {
+		w.ended = map[string]eyesEnd{}
+	}
+	w.ended[eyesEngine+s.ID] = end
+	if w.order.state == eyesDone { // the host hears of it too
+		w.order.state, w.order.err, w.order.at = eyesFailed, s.Name+": "+end.err, end.at
+	}
+	w.mu.Unlock()
+	log.Printf("vision files: %s's was taken out again: %s", s.Name, why)
+	w.app.notifyPages()
+	signal1(w.app.node.beatNow)
 }
 
 // ---------- the ones outside Ollama ----------

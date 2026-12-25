@@ -1834,6 +1834,14 @@ func (m *EngineManager) remember(key string, b blindStart) {
 	m.mu.Unlock()
 }
 
+// unfitEyes has a vision file that Chimera added taken out again once the engine's server turns out not to be able to use
+// it (eyes.go). What remember keeps is gone when Chimera ends, so every start of it would find that out anew.
+func (m *EngineManager) unfitEyes(spec EngineSpec, why string) {
+	if spec.OwnEyes && m.app != nil {
+		go m.app.eyes.unfit(spec, why)
+	}
+}
+
 // forget lets a projector be passed again (its file can be read now).
 func (m *EngineManager) forget(key string) {
 	m.mu.Lock()
@@ -2661,6 +2669,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	}
 	m.remember(key, blindStart{why: why})
 	log.Printf("engines: %s: %s; it's left out until engines.json or the files change", spec.ID, why)
+	m.unfitEyes(spec, why)
 	return nil
 }
 
@@ -2916,6 +2925,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		m.mu.Unlock()
 		if key != "" {
 			log.Printf("engines: %s: %s; its vision projector is left out until engines.json or the files change", spec.ID, cacheAbortWhy)
+			m.unfitEyes(spec, cacheAbortWhy)
 		}
 		m.changed()
 		if spec.SSD != nil {
@@ -3002,6 +3012,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 				if sees, answered, why = m.props(ctx, spec.Port); answered && !sees {
 					m.remember(visionKey(spec, proj), blindStart{why: why})
 					log.Printf("engines: %s: %s", spec.ID, why)
+					m.unfitEyes(spec, why)
 				}
 			}
 			kept := m.keptTo(ctx, spec, model)
