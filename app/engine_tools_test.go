@@ -455,6 +455,11 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	if n, unloads := e.asked(); n != 3 || unloads != 1 {
 		t.Fatalf("asked %d times, let go %d times", n, unloads)
 	}
+	// A model in Ollama waits for the look anyway and gives way by itself, so check_page's look has room beside one.
+	own := &toolSet{app: a, engine: "tiny:4b", folder: folder, inOllama: true}
+	if ans, _, why := own.askAboutShot(context.Background(), filepath.Join(folder, "logo.png"), "What does it show?"); ans == "" || why != "" {
+		t.Fatalf("check_page's look for a model in Ollama: %q %q", ans, why)
+	}
 
 	// No vision model here.
 	b, _ := engineApp(t, nil)
