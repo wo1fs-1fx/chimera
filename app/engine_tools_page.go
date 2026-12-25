@@ -659,10 +659,8 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	three, unseen := "", 0 // its 3D scene, and what's wrong in it (page_three.go)
-	scene := false
 	if v, has := lookIntoThree(cctx, cc); has {
 		three, unseen = v.words()
-		scene = true
 	}
 	// Set 7: how tall it is, scrolled where it was asked to be, and full_page's windows put together.
 	var pl *pagePlace
@@ -720,7 +718,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	dark, why, atFault := "", "", false // hardly anything is to be seen in it, and why (page_dark.go); after its words, which aren't to have any of ours
 	if ts.set >= toolSetSite && !stuck && len(shot) > 0 {
 		if img := decoded(shot); img != nil {
-			if dark = nothingSeen(img); dark != "" && scene {
+			if dark = nothingSeen(img); dark != "" {
 				why, atFault = whyDark(cctx, cc, dark, img)
 			}
 		}
