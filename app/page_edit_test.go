@@ -2650,7 +2650,7 @@ func TestATypedMessageAfterEditsThatNeverWentIn(t *testing.T) {
 	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
 	c.ask(chatReq{Message: "make a little game"})
 	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
-	c.o.answer(missed, missed)
+	c.o.answer(missed, missed, missed) // for the edits, the whole page, and the page once more with nothing around it
 	if _, reply := c.ask(chatReq{Message: "Add a subheading", Edits: true}); reply.Content != missed || reply.Edits != "" {
 		t.Fatalf("the edits that never went in: %q\n%s", reply.Note, reply.Content)
 	}
