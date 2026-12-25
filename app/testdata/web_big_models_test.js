@@ -48,6 +48,7 @@ let h = draw(real.mac24);
 eq(cards(h).length, 4, "four cards");
 eq(count(h, 'data-big="get"'), 4, "each with its Download on a 24 GB Mac");
 eq(count(h, "Fits well"), 3, "three fit there");
+eq(cards(h).map((c) => c.includes("<small>with its vision file</small>")), [true, true, true, false], "which bring their vision file along");
 ok(words(cards(h)[3]).includes("DeepSeek V4.1 Flash") && words(cards(h)[3]).includes("Slow here fine for work you leave running"), `the slow one last, as what it's good for: ${words(cards(h)[3])}`);
 ok(/^Qwen 3\.8 Flash Next Writes code, games and long answers, and sees your pictures\. Takes 79 GB on your drive and up to 12 GB of memory while it runs, and writes about 12 words a second here\. Released Aug 2026 · Qwen Community License 1\.0 Free to use, also at work\./.test(words(cards(h)[0]).replace(/^"?\s*>\s*/, "")), `the first one's words: ${words(cards(h)[0])}`);
 ok(cards(h)[0].includes('href="https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"') && cards(h)[0].includes('rel="noopener"'), "its page on Hugging Face");

@@ -123,7 +123,7 @@ function bigCard(c, r, cant, more) {
   const line = coming && !cant ? `<p class="cmeta big-line"${bigComing(r) ? ` title="${esc(bigTip())}"` : ""}></p>` : "";
   return `<div class="cat big${dim ? " dim" : ""}"${coming ? ` data-big-of="${esc(r.id)}"` : ""}>
       <div class="cname"><b>${esc(c.name)}</b>${newMark(c)}<p>${esc(c.about)}</p>${releasedHTML({ released: c.released, license: c.licence })}${note}${more || ""}${line}</div>
-      <div class="csize" title="What it takes on the drive">${gb(c.bytes / 1e9)}</div>
+      <div class="csize" title="What it takes on the drive">${gb(c.bytes / 1e9)}${c.eyes ? "<small>with its vision file</small>" : ""}</div>
       <div class="cfit">${cant ? "" : `<span class="led ${f.led}"></span>${esc(f.word)}${small ? `<small>${esc(small)}</small>` : ""}`}</div>
       <div class="cnet"><a href="https://huggingface.co/${esc(c.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(c.repo)}</a></div>
       <div class="cact">${act}</div>

@@ -504,6 +504,9 @@ func TestWhatTheFilesOnAPageSay(t *testing.T) {
 			continue
 		}
 		m, err := a.bigs.planned(got.Look.Card.ID)
+		if got.Look.Card.Eyes != (m != nil && m.role("projector") != "") {
+			t.Errorf("%s: its card says that it brings a vision file: %v", repo, got.Look.Card.Eyes)
+		}
 		if err != nil || (m.role("projector") != "") != (repo == "acme/Eyes" || repo == "acme/Tuned") || m.role("draft") != "" { // its draft head is inside, so none goes beside it
 			t.Errorf("%s gets %+v, %v", repo, m, err)
 		} else if i := len(m.Files) - 1; repo == "acme/Tuned" && (m.Files[i].SaveAs != "mmproj-Qwen4-35B-A3B-BF16.gguf" || m.Files[i].Repo == repo || len(m.Files[i].SHA256) != 64) {

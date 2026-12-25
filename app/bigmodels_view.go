@@ -26,6 +26,7 @@ type BigCard struct {
 	About       string `json:"about"` // whole sentences: what it's good for, what it takes and how fast it is here
 	Repo        string `json:"repo"`  // where its files are on Hugging Face
 	Bytes       int64  `json:"bytes"`
+	Eyes        bool   `json:"eyes,omitempty"` // its vision file is among them
 	Released    string `json:"released"`
 	Licence     string `json:"licence"`
 	LicenceNote string `json:"licence_note,omitempty"`
@@ -89,7 +90,7 @@ func (b *BigModels) View() BigModelsView {
 			}
 		}
 		fit, spoke := bigFitOf(build.size(), bigBudget(sys), drive), b.spoke(o.ID)
-		c := BigCard{ID: o.ID, Name: o.Name, Repo: build.Files[0].Repo, Released: o.Released, Licence: o.Licence, LicenceNote: o.LicenceNote, Bytes: build.bytes(), Fit: fit.State}
+		c := BigCard{ID: o.ID, Name: o.Name, Repo: build.Files[0].Repo, Released: o.Released, Licence: o.Licence, LicenceNote: o.LicenceNote, Bytes: build.bytes(), Eyes: hasEyes(build.Files), Fit: fit.State}
 		if v.WhyNot != "" {
 			c.About, c.Fit = o.About, "unsupported"
 		} else {

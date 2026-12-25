@@ -488,7 +488,7 @@ func abs64(n int64) int64 { return max(n, -n) }
 
 // looked makes the card of a build that was read, and keeps it for its Download.
 func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigPageBuild, licence string, fit bigFit, sys SysInfo) (bigLooked, error) {
-	c := BigCard{Repo: p.Repo, Bytes: m.bytes(), Licence: licence, Fit: fit.State, About: b.takes(m.bytes(), fit, 0, sys)}
+	c := BigCard{Repo: p.Repo, Bytes: m.bytes(), Eyes: m.role("projector") != "", Licence: licence, Fit: fit.State, About: b.takes(m.bytes(), fit, 0, sys)}
 	if fit.State != "too_big" {
 		c.TokS = fit.Tokens
 	}

@@ -51,6 +51,10 @@ func eyesFor(d modelHead) (f bigFileSpec, ok bool) {
 	return f, false
 }
 
+func hasEyes(files []bigFileSpec) bool {
+	return slices.ContainsFunc(files, func(f bigFileSpec) bool { return f.Role == "projector" })
+}
+
 // eyesModel is a model here that a vision file is known for: one that has none, or one that Chimera gave it to.
 type eyesModel struct {
 	Key  string // eyesOllama or eyesEngine, and its name or id there
@@ -173,10 +177,6 @@ func (w *eyesWork) Add(key, order string) (int, error) {
 		if w.shut {
 			w.mu.Unlock()
 			return n, errors.New("Chimera is quitting")
-		}
-		if w.taking[m.Key] {
-			w.mu.Unlock()
-			continue
 		}
 		if i := w.indexLocked(m.Key); i < 0 {
 			j := &eyesJob{eyesModel: m, order: order}

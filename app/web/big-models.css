@@ -33,3 +33,4 @@ html.remote #big-pick { display: none; } /* the dialog opens on the computer its
   .own.big { grid-template-columns: 10px minmax(0, 1fr) auto; }
   .own.big .own-size { display: none; }
 }
+.cat.big .csize small { display: block; color: var(--lead); font-size: 11.5px; line-height: 1.35; }

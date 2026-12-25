@@ -407,9 +407,22 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 		t.Error("a model that no vision file is known for takes one")
 	}
 
+	hub.hold.Store(64 << 10)
 	if n, err := a.eyes.Add("", ""); n != 2 || err != nil { // every one that lacks it
 		t.Fatal(n, err)
 	}
+	eventually(t, "the first to come", func() bool { return a.eyes.stateOf(code) == "getting" || a.eyes.stateOf(other) == "getting" })
+	if x, y := a.eyes.stateOf(code), a.eyes.stateOf(other); x == y || x != "waiting" && y != "waiting" {
+		t.Errorf("one after the other: %s, %s", x, y)
+	}
+	a.eyes.Add(code, "") // pressed once more
+	a.eyes.mu.Lock()
+	n := len(a.eyes.list)
+	a.eyes.mu.Unlock()
+	if n != 2 {
+		t.Errorf("%d on the list", n)
+	}
+	hub.hold.Store(0)
 	eventually(t, "both to have it", a.eyes.atRest)
 	look(a)
 	if x, y := a.eyes.stateOf(code), a.eyes.stateOf(other); x != "added" || y != "added" {
