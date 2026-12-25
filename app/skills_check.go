@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -376,8 +377,11 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			}
 		}
 	}
+	var three threeLook // what's in its 3D scene, and where that's told among the problems
+	threeAt := -1
 	if r.play.Load() { // what no error tells of (page_three.go)
 		if v, has := lookIntoThree(ctx, r.cc); has {
+			three, threeAt = v, len(problems)
 			for _, s := range v.faults(true) {
 				problems = append(problems, "in its 3D scene: "+s)
 			}
@@ -420,6 +424,17 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		}
 	}
 	log.mu.Unlock()
+	if radius := slices.IndexFunc(problems, radiusNaN); r.play.Load() && !stuck && (three.wrongNumbers() || radius >= 0) { // which line that began with (page_nan.go)
+		r.cur.Store(nil) // the page's second opening is no part of what it did
+		if whence := whenceNaN(ctx, r.cc, base); whence != "" && three.wrongNumbers() {
+			three.Whence = whence
+			for i, s := range three.faults(true) {
+				problems[threeAt+i] = "in its 3D scene: " + s
+			}
+		} else if whence != "" {
+			problems[radius] += ". " + whence
+		}
+	}
 	if len(problems) > 6 {
 		problems = append(problems[:6], fmt.Sprintf("and %d more", len(problems)-6))
 	}

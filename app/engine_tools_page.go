@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -659,8 +660,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	three, unseen := "", 0 // its 3D scene, and what's wrong in it (page_three.go)
-	if v, has := lookIntoThree(cctx, cc); has {
-		three, unseen = v.words()
+	inThree, has := lookIntoThree(cctx, cc)
+	if has {
+		three, unseen = inThree.words()
 	}
 	// Set 7: how tall it is, scrolled where it was asked to be, and full_page's windows put together.
 	var pl *pagePlace
@@ -721,6 +723,14 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			if dark = nothingSeen(img); dark != "" {
 				why, atFault = whyDark(cctx, cc, dark, img)
 			}
+		}
+	}
+	if radius := slices.IndexFunc(errs, radiusNaN); ts.set >= toolSetSite && !stuck && (inThree.wrongNumbers() || radius >= 0) { // which line that began with (page_nan.go); the last thing done with the page, since it opens it again
+		if whence := whenceNaN(cctx, cc, pageURL); whence != "" && inThree.wrongNumbers() {
+			inThree.Whence = whence
+			three, unseen = inThree.words()
+		} else if whence != "" {
+			errs[radius] += ". " + whence
 		}
 	}
 

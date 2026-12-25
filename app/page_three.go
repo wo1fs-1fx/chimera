@@ -179,6 +179,7 @@ type threeLook struct {
 	Lost   bool       `json:"lost"` // the camera's place or its lens isn't a number
 	NaN    []string   `json:"nan"`
 	NaNs   int        `json:"nans"`
+	Whence string     `json:"-"`    // which of the page's lines made the first of them so (page_nan.go)
 	Down   []string   `json:"down"` // wide, flat things that face down, under the camera
 	Rest   []string   `json:"rest"` // characters standing as they were modelled
 	Rests  int        `json:"rests"`
@@ -238,11 +239,15 @@ func (v threeLook) faults(sure bool) (bad []string) {
 		}
 		return s
 	}
+	whence := ""
+	if v.Whence != "" {
+		whence = " " + v.Whence
+	}
 	if v.Lost {
-		bad = append(bad, "The camera's place or lens isn't a number (NaN), so nothing can be seen: something it's worked out from is missing or not a number itself.")
+		bad = append(bad, "The camera's place or lens isn't a number (NaN), so nothing can be seen: something it's worked out from is missing or not a number itself."+whence)
 	}
 	if v.NaNs > 0 {
-		bad = append(bad, fmt.Sprintf("%s a place, a size or a shape that isn't a number (NaN), and can't be drawn: %s.", map[bool]string{true: "One thing has", false: fmt.Sprintf("%d things have", v.NaNs)}[v.NaNs == 1], some(v.NaN, v.NaNs)))
+		bad = append(bad, fmt.Sprintf("%s a place, a size or a shape that isn't a number (NaN), and can't be drawn: %s.", map[bool]string{true: "One thing has", false: fmt.Sprintf("%d things have", v.NaNs)}[v.NaNs == 1], some(v.NaN, v.NaNs))+map[bool]string{false: whence}[v.Lost])
 	}
 	if len(v.Down) > 0 {
 		bad = append(bad, fmt.Sprintf("Nothing of %s is drawn as it's seen from above: its triangles face down, and three.js draws a triangle from its front alone. If it's the ground, turn them round (swap two of every three indices; a plane laid down takes rotation.x = -Math.PI / 2) or give its material side: THREE.DoubleSide.", some(v.Down, len(v.Down))))
