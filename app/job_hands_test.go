@@ -173,6 +173,48 @@ func TestAFileATaskNamesGoesWithTheJob(t *testing.T) {
 	}
 }
 
+// A PDF or a picture that a task has its model go over goes with it too, to be seen where a model that sees can take it:
+// five reviews of a book went out "attached to this job" without it (Dec 24 2026).
+func TestAPDFATaskNamesGoesWithTheJob(t *testing.T) {
+	if !readsPDFs() {
+		t.Skip("PDFs are read on a Mac only")
+	}
+	eye, blind := canSee(pc("d", "FX4", jEye)), pc("a", "FX1", j27)
+	for name, c := range map[string]struct {
+		job           string
+		ds            []DeviceView
+		pics          int
+		words, target string // what's in the job's text; who got it
+		also          bool
+	}{
+		"to be seen":            {`"task":"You're reviewing a finished PDF, attached to this job: book.pdf. Say what looks wrong, page by page."`, []DeviceView{blind, eye}, 1, "", "d", true},
+		"on the model it names": {`"model":"eye:9b","task":"Review book.pdf: what looks wrong?"`, []DeviceView{blind, eye}, 1, "", "d", true},
+		"nobody sees":           {`"task":"You're reviewing a finished PDF, attached to this job: book.pdf. Say what looks wrong."`, []DeviceView{blind}, 0, "The harbor opens at nine", "a", true},
+		"the model it names":    {`"model":"m27","task":"Look through book.pdf and say what looks wrong."`, []DeviceView{blind, eye}, 0, "The harbor opens at nine", "a", true},
+		"for its words":         {`"task":"Check the facts in book.pdf."`, []DeviceView{blind}, 0, "The harbor opens at nine", "a", true},
+		"a picture":             {`"task":"Look at pics/a.png and say what's on it."`, []DeviceView{blind, eye}, 1, "", "d", true},
+		"only named":            {`"task":"Write the words for a page about the harbor. It'll stand beside book.pdf and pics/a.png."`, []DeviceView{blind, eye}, 0, "", "a", false},
+		"for a page it writes":  {`"save_as":"a.html","task":"Write a page, with pics/a.png on it. The brief comes with this job."`, []DeviceView{blind, eye}, 0, "", "a", false},
+		"in show already":       {`"show":["book.pdf"],"task":"Review book.pdf: what looks wrong?"`, []DeviceView{eye}, 1, "", "d", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, b := handsBench(t, func(int, submitReq) string { return "It's fine." }, c.ds...)
+			os.Mkdir(filepath.Join(ts.folder, "pics"), 0o755)
+			os.WriteFile(filepath.Join(ts.folder, "pics", "a.png"), testPicture(t, "png", 60, 40), 0o644)
+			os.WriteFile(filepath.Join(ts.folder, "book.pdf"), linesPDF([]string{"The harbor opens at nine"}), 0o644)
+			res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"look",`+strings.Replace(c.job, "m27", j27.Name, 1)+`}]}`)
+			if bad || strings.Contains(res, "goes with it, since its task names it.") != c.also {
+				t.Fatal(res)
+			}
+			waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
+			r := b.reqs()[0]
+			if m := r.Messages[1]; r.Target != c.target || m.imageCount() != c.pics || c.words != "" && !strings.Contains(m.Content, c.words) || c.words == "" && strings.Contains(m.Content, "The harbor opens") {
+				t.Errorf("%s got it with %d pictures and:\n%s", r.Target, m.imageCount(), m.Content)
+			}
+		})
+	}
+}
+
 // What a job can't be shown is said before anything is started.
 func TestWhatAJobCantBeShown(t *testing.T) {
 	ts, _ := handsBench(t, func(int, submitReq) string { return "ok" }, canSee(pc("d", "FX4", jEye)))

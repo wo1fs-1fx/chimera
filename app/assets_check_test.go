@@ -242,6 +242,7 @@ type armsOllama struct {
 	mu     sync.Mutex
 	loaded bool
 	arms   int
+	says   string // its answer, when that's not a count
 	asked  []map[string]any
 }
 
@@ -268,9 +269,9 @@ func newArmsOllama(t *testing.T) *armsOllama {
 			json.NewDecoder(r.Body).Decode(&req)
 			o.mu.Lock()
 			o.asked = append(o.asked, req)
-			n := o.arms
+			says := firstOf(o.says, fmt.Sprintf(`{"arms": %d, "hands": %d}`, o.arms, o.arms))
 			o.mu.Unlock()
-			b, _ := json.Marshal(map[string]any{"message": map[string]string{"role": "assistant", "content": fmt.Sprintf(`{"arms": %d, "hands": %d}`, n, n)},
+			b, _ := json.Marshal(map[string]any{"message": map[string]string{"role": "assistant", "content": says},
 				"done": true, "eval_count": 9, "eval_duration": 1e8, "prompt_eval_count": 400})
 			w.Write(append(b, '\n'))
 		default:
@@ -361,5 +362,86 @@ func TestACharactersDrawingIsCheckedOnAnotherComputer(t *testing.T) {
 	}
 	if _, ok := me.checkCharacter(ctx, pluginScope{Offline: true}, drawing); ok {
 		t.Fatal("Offline, a drawing was checked on another computer")
+	}
+
+	// A picture from the web is looked at there too when nothing here can: a cover, and a logo that isn't one.
+	f := &picFinder{a: me, ctx: ctx}
+	look := func(says string) (bool, bool, int) {
+		o.mu.Lock()
+		o.loaded, o.says = false, says
+		before := len(o.asked)
+		o.mu.Unlock()
+		yes, ok := f.looks(drawing, "Harbor Patrol (N-Gage game)", "a game of 2004")
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return yes, ok, len(o.asked) - before
+	}
+	if yes, ok, n := look(`{"shows": true}`); !yes || !ok || n != 1 {
+		t.Fatalf("a cover: %v %v, asked %d times", yes, ok, n)
+	}
+	o.mu.Lock()
+	req = o.asked[len(o.asked)-1]
+	o.mu.Unlock()
+	contents, images := sentImages(t, req)
+	if format, _ := json.Marshal(req["format"]); !strings.Contains(string(format), `"shows"`) || req["keep_alive"] != "1m0s" || req["think"] != false || len(images[1]) != 1 ||
+		!strings.Contains(contents[1], "Harbor Patrol (N-Gage game)") || !strings.Contains(contents[1], "a game of 2004") {
+		t.Fatalf("FX2 was asked %q with keep_alive %v, format %s", contents, req["keep_alive"], format)
+	}
+	if yes, ok, n := look(`{"shows": false}`); yes || !ok || n != 1 {
+		t.Fatalf("a logo: %v %v, asked %d times", yes, ok, n)
+	}
+	if _, ok, n := look("I like it."); ok || n != 1 {
+		t.Fatalf("no answer: %v, asked %d times", ok, n)
+	}
+	if _, ok, n := look(`{"shows": true}`); ok || n != 0 { // it isn't asked again for this reply
+		t.Fatalf("after that: %v, asked %d times", ok, n)
+	}
+	if f = (&picFinder{a: me, ctx: ctx, private: true}); !func() bool { _, ok, _ := look(`{"shows": true}`); return ok }() {
+		t.Fatal("FX2 is the person's own")
+	}
+}
+
+// Which computer says whether a picture from the web shows a thing: one with room for a step now, the ones with nothing
+// else to do first, by a model of its own that sees, never the biggest when a smaller one will do.
+func TestWhichComputerLooksAtAPictureFromTheWeb(t *testing.T) {
+	m := func(name string, params float64, caps ...string) ModelInfo {
+		return ModelInfo{Name: name, ParamsB: params, Caps: append([]string{"completion"}, caps...)}
+	}
+	dev := func(id, owner string, edit func(*DeviceView), ms ...ModelInfo) DeviceView {
+		d := DeviceView{ID: id, Name: strings.ToUpper(id), Owner: owner, Online: true, Lending: true, OllamaOK: true, Slots: 1, Can: []string{"images"}, Models: ms}
+		if edit != nil {
+			edit(&d)
+		}
+		return d
+	}
+	sees := m("sees:9b", 9.7, "vision")
+	lent, engine := sees, sees
+	lent.ByNameOnly, engine.Engine = true, true
+	devs := []DeviceView{
+		dev("me", "Sam", nil, sees),
+		dev("used", "Sam", func(d *DeviceView) { d.Elsewhere = 60 }, sees),
+		dev("free", "Sam", nil, m("sees:2b", 2.1, "vision"), m("sees:26b", 25.2, "vision"), sees, m("blind:7b", 7)),
+		dev("ana", "Ana", nil, m("sees:2b", 2.1, "vision"), m("sees:4b", 4.3, "vision")),
+		dev("eyes", "Sam", nil, sees, m("qwen3.8:27b", 27.8, "vision")),
+		dev("busy", "Sam", func(d *DeviceView) { d.Busy = 1 }, sees),
+		dev("two", "Sam", func(d *DeviceView) { d.Busy, d.Slots = 1, 2 }, sees),
+		dev("cloud", "Sam", nil, m("cloud-flash:latest", 0, "vision")),
+		dev("named", "Sam", nil, lent),
+		dev("ssd", "Sam", nil, engine),
+		dev("old", "Sam", func(d *DeviceView) { d.Can = nil }, sees),
+		dev("off", "Sam", func(d *DeviceView) { d.Lending = false }, sees),
+	}
+	names := func(private bool) string {
+		var out []string
+		for _, c := range pictureCheckersIn(devs, "me", "Sam", private) {
+			out = append(out, c.Device+" "+c.Model)
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := names(false); got != "free sees:9b, ana sees:4b, eyes qwen3.8:27b, two sees:9b, used sees:9b" {
+		t.Errorf("asked in turn: %s", got)
+	}
+	if got := names(true); strings.Contains(got, "ana") {
+		t.Errorf("only the person's own: %s", got)
 	}
 }

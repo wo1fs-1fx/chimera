@@ -16,12 +16,22 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // compactKeep is the longest result, or piece of a call's arguments, that goes as it is when
 // rounds are made smaller: a short result ("Wrote game.html", an error) is cheap and still useful.
 const compactKeep = 400
+
+// compactHead is how much of a long piece of a call's arguments still shows then.
+const compactHead = 160
+
+// takenOutRe is what stands for the rest of it. A model that made room copied such a line into its next call as the words
+// themselves (Dec 24 2026: a job whose whole task was "[1,050 characters, taken out of the chat to make room]").
+var takenOutRe = regexp.MustCompile(`\[[\d,]+ characters, (?:the rest )?taken out of the chat to make room\]`)
+
+const takenOutCall = "Not done: “%s” in your call is Chimera's mark for words that were taken out of this chat to make room, not the words themselves. Make the call again with what you mean there written out whole."
 
 // workRoom is the window an engine's reply should have left for its next step before Chimera
 // makes room: a quarter of the window, from 4,096 to 16,384 tokens (a game page is about 10,000).
@@ -105,13 +115,17 @@ func compactArgs(raw json.RawMessage) json.RawMessage {
 	return b
 }
 
-// shortStrings is a value from a call's arguments with each long string in it a line saying how
+// shortStrings is a value from a call's arguments with each long string in it as how it began and how
 // long it was. It changes the maps and lists it's given.
 func shortStrings(v any) any {
 	switch v := v.(type) {
 	case string:
 		if len(v) > compactKeep {
-			return fmt.Sprintf("[%s characters, taken out of the chat to make room]", fmtNum(len(v)))
+			head := strings.ToValidUTF8(v[:compactHead], "")
+			if i := strings.LastIndexAny(head, " \n"); i > compactHead/2 {
+				head = head[:i]
+			}
+			return fmt.Sprintf("%s… [%s characters, the rest taken out of the chat to make room]", strings.TrimSpace(head), fmtNum(len(v)))
 		}
 	case map[string]any:
 		for k, x := range v {
@@ -174,12 +188,25 @@ func compactChat(msgs []ChatMessage, tools, thinking bool, pics *picLoader) ([]C
 }
 
 // compactRounds is this reply's rounds as messages, all but the newest made smaller, and how
-// many tokens that saves.
+// many tokens that saves. Notes its model has just written for itself (engine_notes.go) stand after the
+// newest, and earlier ones go.
 func compactRounds(rounds []ToolRound, pics *picLoader) ([]map[string]any, int) {
 	var out []map[string]any
-	saved := 0
+	saved, newest, notes := 0, len(rounds)-1, -1
 	for i, r := range rounds {
-		if i < len(rounds)-1 {
+		if isNotes(r) {
+			notes = i
+		}
+	}
+	if newest > 0 && notes == newest {
+		newest--
+	}
+	for i, r := range rounds {
+		if i < notes && isNotes(r) {
+			saved += roundTokensWith(r, pics)
+			continue
+		}
+		if i < newest {
 			small := compactRound(r, false)
 			saved += roundTokensWith(r, pics) - roundTokensWith(small, pics)
 			r = small
@@ -190,11 +217,15 @@ func compactRounds(rounds []ToolRound, pics *picLoader) ([]map[string]any, int) 
 }
 
 // roomMadeNote is the reply's note when room was made for it.
-func roomMadeNote(name string, times, tokens int) string {
+func roomMadeNote(name string, times, tokens, noted int) string {
 	how := "once"
 	if times > 1 {
 		how = fmt.Sprintf("%d times", times)
 	}
-	return fmt.Sprintf("To make room in %s's window, Chimera took earlier tool results, file contents and thinking out of what it sent (%s, about %s tokens), so it could go on. This chat still has all of them.",
-		name, how, fmtNum(tokens))
+	wrote := ""
+	if noted > 0 {
+		wrote = " It had written down what it needed first."
+	}
+	return fmt.Sprintf("To make room in %s's window, Chimera took earlier tool results, file contents and thinking out of what it sent (%s, about %s tokens), so it could go on.%s This chat still has all of them.",
+		name, how, fmtNum(tokens), wrote)
 }

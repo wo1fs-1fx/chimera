@@ -244,9 +244,10 @@ func (a *App) checkCharacter(ctx context.Context, scope pluginScope, drawing []b
 type pictureQuestion struct {
 	system, ask, purpose string
 	schema               json.RawMessage
+	keep                 string // how long the other computer keeps its model for the next one ("": not at all)
 }
 
-var armsQuestion = pictureQuestion{characterCheckPrompt, characterCheckQuestion, "Counting the arms on a character's drawing", characterCheckSchema}
+var armsQuestion = pictureQuestion{system: characterCheckPrompt, ask: characterCheckQuestion, purpose: "Counting the arms on a character's drawing", schema: characterCheckSchema}
 
 // askOfPicture asks this computer's vision model, else one another computer lends, until read can read an
 // answer; false when none could look.
@@ -303,7 +304,7 @@ func (a *App) askOfPictureOn(ctx context.Context, ch characterChecker, jpg []byt
 		{Role: "user", Content: q.ask, Images: &pics},
 	}
 	req := submitReq{Model: ch.Model, Target: ch.Device, NotHere: true, NeedCaps: []string{"vision"}, Messages: msgs,
-		Format: q.schema, Options: map[string]any{"temperature": 0, "num_predict": 100}, Think: "off", KeepAlive: "0s",
+		Format: q.schema, Options: map[string]any{"temperature": 0, "num_predict": 100}, Think: "off", KeepAlive: firstOf(q.keep, "0s"),
 		NeedCtx: historyTokens(msgs) + 1600, Purpose: q.purpose}
 	cctx, cancel := context.WithTimeout(ctx, characterCheckWait)
 	defer cancel()
@@ -318,7 +319,7 @@ func (a *App) askOfPictureOn(ctx context.Context, ch characterChecker, jpg []byt
 		}
 	}, nil)
 	if final.Type != "done" {
-		log.Printf("assets: checking a drawing on %s failed: %s", ch.Name, firstNonEmpty(final.Error, final.Type))
+		log.Printf("pictures: looking at one on %s failed: %s", ch.Name, firstNonEmpty(final.Error, final.Type))
 		return "", "", false
 	}
 	return reply.String(), fmt.Sprintf("%s on %s", ch.Model, ch.Name), true

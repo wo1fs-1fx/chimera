@@ -78,7 +78,8 @@ var tickLineRe = regexp.MustCompile("^`{3,}")
 
 // talkFits makes what a job's calls gave shorter, the oldest first, once all of it takes over most tokens: its own words,
 // with what it noted down, stay. The newest message is never cut. It makes room for a few more results at once, down to
-// five eighths: with every cut the model has to read all that comes after it again.
+// five eighths: with every cut the model has to read all that comes after it again. When that isn't enough, the parts of
+// its answer that it has written, which Chimera keeps, are shown by their headings.
 func talkFits(msgs []ChatMessage, most int) []ChatMessage {
 	if talkTokens(msgs) <= most {
 		return msgs
@@ -101,7 +102,48 @@ func talkFits(msgs []ChatMessage, most int) []ChatMessage {
 			msgs[i] = m
 		}
 	}
+	if talkTokens(msgs) <= most {
+		return msgs
+	}
+	for i := 2; i < len(msgs)-1 && talkTokens(msgs) > most*5/8; i++ {
+		if m := msgs[i]; m.Role == "assistant" {
+			if short := partsShown(m.Content); len(short) < len(m.Content) {
+				if !out {
+					msgs, out = slices.Clone(msgs), true
+				}
+				m.Content = short
+				msgs[i] = m
+			}
+		}
+	}
 	return msgs
+}
+
+// jobPartShown stands for the words of a part that's shown by its headings.
+const jobPartShown = "[kept whole by Chimera]"
+
+// partsShown is one of its messages with each part of its answer shown by its headings.
+func partsShown(text string) string {
+	at := jobPartRe.FindAllStringIndex(text, -1)
+	for i := len(at) - 1; i >= 0; i-- {
+		body, end := text[at[i][1]:], len(text)
+		if i+1 < len(at) {
+			end = at[i+1][0]
+			body = text[at[i][1]:end]
+		}
+		if e := jobPartEndRe.FindStringIndex(body); e != nil {
+			body, end = body[:e[0]], at[i][1]+e[0]
+		}
+		var b strings.Builder
+		for _, s := range sectionsOf(partBody(body)) {
+			if head := firstLine(s); mdHeadingRe.MatchString(head) {
+				b.WriteString("\n" + head)
+			}
+			b.WriteString("\n" + jobPartShown)
+		}
+		text = text[:at[i][1]] + b.String() + "\n" + text[end:]
+	}
+	return text
 }
 
 func talkTokens(msgs []ChatMessage) (n int) {
@@ -177,7 +219,7 @@ var (
 
 // partBody is a part without the code block that may stand around all of it.
 func partBody(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.ReplaceAll(s, jobPartShown, ""))
 	if b := codeBlocks(s); len(b) == 1 && b[0].Closed && b[0].Start == 1 && b[0].End == strings.Count(s, "\n") {
 		return strings.TrimSpace(b[0].Body)
 	}
@@ -231,16 +273,162 @@ func (h *jobHands) allThere(ctx context.Context, j *remoteJob, text string, hand
 	if !jobAnnounces.MatchString(rest) { // that it's about to write them says nothing to its lead
 		h.beside = strings.TrimSpace(h.beside + "\n\n" + rest)
 	}
-	var have []string
+	return fmt.Sprintf(jobAllThere, h.headings(), map[bool]string{false: jobGoOn, true: jobGoWrite}[h.left() == 0]), ""
+}
+
+// A message that fills its model's window ends in the middle of a word, and its job ended there too. FX0's Qwen4, whose
+// window is 32,000 tokens, had 17 games to check: after 40 minutes the last of them were missing, and since nothing of an
+// answer that was cut off was saved, so was the file (Dec 24 2026). Now what's whole of it is kept, and it goes on.
+const (
+	jobGoesOnMost = 10
+	jobCutOff     = "[Chimera: that message was cut off there, as it had filled the room it had. What's whole of your answer is kept:\n%s\n" +
+		"Go on %s, between <part> and </part>, and then write what's still missing. Don't write what's there again. If nothing is missing, say only: done.]"
+	jobCutNone = "[Chimera: that message was cut off there, as it had filled the room it had, and it held nothing of your answer. Write that now, part by part, each between <part> and </part>, and nothing beside it.]"
+	jobGoFrom  = "with `%s`, which was cut off: write that one whole"
+	jobGoAfter = "right after these words, without repeating them: “…%s”"
+	jobGoNext  = "with the next part"
+)
+
+// jobMuses begins words a model thinks aloud in.
+var jobMuses = regexp.MustCompile(`(?i)^\W*(?:let me|let(?:'|’)s|I(?:'|’)(?:ll|ve|m)|I (?:will|have|need|should|can|think)|now|ok|okay|so|first|next|wait|hmm|looking|checking)\b`)
+
+// goOn is what a message that was cut off is met with ("": its job ends with it, or it was a call), and what of that
+// message stays in its talk.
+func (h *jobHands) goOn(ctx context.Context, text string) (stays, say string) {
+	if h == nil || h.code || h.goes >= jobGoesOnMost {
+		return "", ""
+	}
+	if at, ok := ctx.Deadline(); ok && time.Until(at) < jobLastWord {
+		return "", ""
+	}
+	last, open := "", false // the part it was cut off in: all of a message without marks
+	stays = text
+	if at := jobPartRe.FindAllStringIndex(text, -1); len(at) == 0 {
+		if h.brokenCall(text) >= 0 {
+			return "", ""
+		}
+		last, open, stays = text, true, ""
+	} else if l := at[len(at)-1]; !jobPartEndRe.MatchString(text[l[0]:]) {
+		last, open, stays = text[l[1]:], true, text[:l[0]]
+	}
+	marked, from := stays != "", jobGoNext
+	parts, words := partsIn(stays)
+	if last = withoutFence(last); last != "" {
+		s := sectionsOf(last)
+		end := s[len(s)-1]
+		head := firstLine(end)
+		switch {
+		case mdHeadingRe.MatchString(head) && (len(s) > 1 || slices.ContainsFunc(h.parts, func(p string) bool { return firstLine(p) == head })):
+			last, from = strings.Join(s[:len(s)-1], "\n\n"), fmt.Sprintf(jobGoFrom, head)
+		case !marked && !mdHeadingRe.MatchString(head) && jobMuses.MatchString(last):
+			last = ""
+		default:
+			last = wholeLines(last)
+			from = fmt.Sprintf(jobGoAfter, lastWords(last, 100))
+		}
+	}
+	if open && last != "" {
+		stays = strings.TrimSpace(stays + "\n<part>\n" + last + "\n</part>")
+	}
+	for _, p := range parts {
+		h.keepPart(p)
+	}
+	if h.minded && !marked { // sections it changed, each in its old one's place
+		h.takeSections(last)
+	} else if last != "" {
+		h.keepPart(last)
+	}
+	h.goes++
+	h.checked = true
+	if words != "" && !jobAnnounces.MatchString(words) {
+		h.beside = strings.TrimSpace(h.beside + "\n\n" + words)
+	}
+	if len(h.parts) == 0 {
+		return firstOf(stays, shortLine(text, 300)), jobCutNone
+	}
+	return firstOf(stays, shortLine(text, 300)), fmt.Sprintf(jobCutOff, h.headings(), from)
+}
+
+// withoutFence is a text that was cut off without the fence of the code block that it stands in.
+func withoutFence(s string) string {
+	s = strings.TrimSpace(s)
+	if b := codeBlocks(s); len(b) > 0 && b[0].Start == 1 && !b[0].Closed {
+		_, s, _ = strings.Cut(s, "\n")
+	}
+	return strings.TrimSpace(s)
+}
+
+// wholeLines is a text that was cut off up to its last whole line, or, when that would take much of it, its last whole
+// sentence.
+func wholeLines(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i > len(s)*3/4 {
+		return strings.TrimSpace(s[:i])
+	}
+	if at := sentenceEndRe.FindAllStringIndex(s, -1); len(at) > 0 && at[len(at)-1][1] > len(s)/2 {
+		return strings.TrimSpace(s[:at[len(at)-1][1]])
+	}
+	return s
+}
+
+var sentenceEndRe = regexp.MustCompile(`[.!?…]["”’)\]]*\s`)
+
+// lastWords is how a text ends, in most characters at most, from the beginning of a word.
+func lastWords(s string, most int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= most {
+		return s
+	}
+	s = strings.ToValidUTF8(s[len(s)-most:], "")
+	if _, rest, ok := strings.Cut(s, " "); ok {
+		s = rest
+	}
+	return s
+}
+
+// headings lists what there is of an answer, for its model: its headings, down to the level that still fits, and how a
+// part without any begins.
+func (h *jobHands) headings() string {
+	type head struct {
+		line  string
+		level int
+	}
+	var all []head
+	var count [7]int
 	for _, p := range h.parts {
-		for _, s := range sectionsOf(p) {
-			have = append(have, "- "+shortLine(firstLine(s), 120))
+		at, fence := len(all), ""
+		for _, l := range strings.Split(p, "\n") {
+			if m := tickLineRe.FindString(l); m != "" {
+				switch {
+				case fence == "":
+					fence = m
+				case strings.HasPrefix(m, fence):
+					fence = ""
+				}
+			} else if n := len(mdHeadingRe.FindString(l)) - 1; fence == "" && n > 0 {
+				all = append(all, head{l, n})
+				count[n]++
+			}
+		}
+		if len(all) == at {
+			all = append(all, head{firstLine(p), 0})
+			count[0]++
+		}
+	}
+	deep, n := 0, count[0]
+	for l := 1; l < len(count) && (n == 0 || n+count[l] <= jobKeptMost); l++ {
+		deep, n = l, n+count[l]
+	}
+	var have []string
+	for _, h := range all {
+		if h.level <= deep {
+			have = append(have, "- "+shortLine(h.line, 120))
 		}
 	}
 	if n := len(have) - jobKeptMost; n > 0 {
 		have = append(have[:jobKeptMost], fmt.Sprintf("- and %d more", n))
 	}
-	return fmt.Sprintf(jobAllThere, strings.Join(have, "\n"), map[bool]string{false: jobGoOn, true: jobGoWrite}[h.left() == 0]), ""
+	return strings.Join(have, "\n")
 }
 
 // blockOf is the text in the one code block of an answer that's a file, and what's said around it; an answer without
@@ -256,6 +444,13 @@ func blockOf(text string) (body, words string) {
 
 // keepPart keeps one part. What an earlier one has too is that, written better.
 func (h *jobHands) keepPart(p string) {
+	if n := len(h.parts); n > 0 && h.goes > 0 && !mdHeadingRe.MatchString(p) { // one that goes on may begin with the words it goes on from
+		if first, rest, _ := strings.Cut(p, "\n"); len(first) > 20 && strings.HasSuffix(h.parts[n-1], first) {
+			if p = strings.TrimSpace(rest); p == "" {
+				return
+			}
+		}
+	}
 	i := slices.IndexFunc(h.parts, func(q string) bool { return firstLine(q) == firstLine(p) })
 	if i >= 0 && (h.minded || h.code || !mdHeadingRe.MatchString(p)) {
 		h.putPart(i, p)
@@ -405,12 +600,28 @@ func (h *jobHands) putTogether(text, rel string) (answer, beside string) {
 	default:
 		beside = rest
 	}
-	answer = strings.Join(h.parts, "\n\n")
+	answer = joinParts(h.parts)
 	if !jobFileIsText(rel) { // where the file in an answer is looked for (jobFileOf)
 		f := tickFence(answer)
 		answer = f + "\n" + answer + "\n" + f
 	}
 	return answer, beside
+}
+
+// joinParts puts parts together, with a blank line between two, but none in a table or a list that goes on in the next.
+func joinParts(parts []string) string {
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteString("\n")
+			before := lastLine(parts[i-1])
+			if !slices.ContainsFunc([]string{"|", "- ", "* "}, func(s string) bool { return strings.HasPrefix(before, s) && strings.HasPrefix(p, s) }) {
+				b.WriteString("\n")
+			}
+		}
+		b.WriteString(p)
+	}
+	return b.String()
 }
 
 // onceMore says whether a last message holds all of it again: how most of its sections begin stands in it.

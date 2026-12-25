@@ -1292,6 +1292,14 @@ func TestWhatAReplySaysAroundAPicture(t *testing.T) {
 		"make a snake game":             "",
 		"show me pictures of the coast": "",
 		"a series of steps":             "",
+		// The book that's being made isn't one to read, and what's in it aren't novels.
+		"Two games are missing from the book. Put them in our little book.": "",
+		"Make me a short picture book of every video game of the series":    "video game",
+		"write a book about the best albums of 1999":                        "album",
+		"show me the cover of the book Harbor Patrol":                       "novel",
+		"the cover of the book “The Long Orbit”":                            "novel",
+		"a book like The Long Orbit":                                        "novel",
+		"the books on that list":                                            "novel",
 	} {
 		name := ""
 		if k := pictureKindIn(text); k != nil {

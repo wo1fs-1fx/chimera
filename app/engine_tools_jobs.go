@@ -1629,6 +1629,16 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			text = in
 		}
 		calls, before, whole, _ := jobCallsIn(text, j.hands.names)
+		if final.DoneReason == "length" && !handed && len(calls) == 0 {
+			if stays, say := j.hands.goOn(ctx, text); say != "" { // job_parts.go
+				log.Printf("jobs: %s, on %s, was cut off and goes on", j.Name, d.Name)
+				made += max(float64(final.Tokens), float64(wrote)/3)
+				tokens += float64(final.Tokens)
+				msgs = talkFits(append(msgs, ChatMessage{Role: "assistant", Content: stays}, ChatMessage{Role: "user", Content: say}), int(float64(window)/real/2))
+				msgs[len(msgs)-1].Content += takenOut(msgs)
+				continue
+			}
+		}
 		if handed || len(calls) == 0 {
 			say := ""
 			if !handed {
@@ -1972,7 +1982,15 @@ func jobFileOf(answer, rel string) (body, around, note string, ok bool) {
 // save puts the file a job wrote into the chat's folder (its state's lock is held).
 func (j *remoteJob) save(app *App) {
 	body, around, note, ok := jobFileOf(j.answer, j.SaveAs)
-	if j.cut || !ok {
+	if j.cut && jobFileIsText(j.SaveAs) { // most of a text is worth having; half a page or program isn't
+		body, around = withoutFence(j.answer)+"\n", ""
+		ok = strings.TrimSpace(body) != ""
+		note = "it was cut off at its length limit, so the end of it is missing: it ends with “…" + lastWords(body, 80) + "”"
+	} else if j.cut { // it was cut in the file, or in the words after it
+		blocks := codeBlocks(j.answer)
+		ok = ok && len(blocks) > 0 && !slices.ContainsFunc(blocks, func(b codeBlock) bool { return !b.Closed })
+	}
+	if !ok {
 		j.note = "`" + j.SaveAs + "` wasn't saved: " + firstOf(map[bool]string{true: "the answer was cut off at its length limit"}[j.cut], note, "the answer held no file")
 		return
 	}

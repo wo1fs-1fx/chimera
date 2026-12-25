@@ -446,6 +446,7 @@ func (ts *toolSet) writeHistoryDir(root string) string {
 // keepVersion keeps a file's old bytes before write_file changes it, numbered, and
 // says where. The oldest go once a folder has writeHistoryMax.
 func (ts *toolSet) keepVersion(root, rel string, old []byte) (string, error) {
+	ts.keepEarlier(rel, old)
 	dir := ts.writeHistoryDir(root)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

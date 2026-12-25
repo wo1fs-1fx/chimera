@@ -11,7 +11,7 @@ func TestAModelKnowsTheComputers(t *testing.T) {
 	eye := ModelInfo{Name: "eye:9b", ParamsB: 9, TokS: 46, ReadS: 2400, Caps: []string{"completion", "vision"}}
 	giant := ModelInfo{Name: "giant", ParamsB: 125, TokS: 9, Engine: true, ByNameOnly: true}
 	small := ModelInfo{Name: "small:2b", ParamsB: 2, TokS: 80}
-	sees := ModelInfo{Name: "sees:27b", ParamsB: 27, EstTokS: 40, Missed: true, Caps: []string{"completion", "vision"}}
+	sees := ModelInfo{Name: "sees:27b", ParamsB: 27, EstTokS: 40, Missed: true, CtxMax: 32768, Caps: []string{"completion", "vision"}}
 	helper := ModelInfo{Name: "hydra:1.0", ParamsB: 4}
 	pc := func(id, name string, online, lending bool, ms ...ModelInfo) DeviceView {
 		return canSee(DeviceView{ID: id, Name: name, Online: online, Lending: lending, OllamaOK: true, Models: ms})
@@ -25,13 +25,16 @@ func TestAModelKnowsTheComputers(t *testing.T) {
 	const does = "A job's model can search the web and read pages by itself (web: true), see the pictures, pages and PDFs you put in show and try out a page or a script you put in files, and Chimera saves its answer as a file where you say so (save_as). It knows nothing of this chat or its folder but what you send with the job, and it can't save or change files itself, run Blender or ask the person anything."
 	if got, want := words(true, true, []DeviceView{fx1, fx2}, idle, off, gone), "[Chimera: you run on FX3, the person's own computer, and your tools work there. 2 of their other computers can take jobs from you now (start_jobs), one at a time each:"+
 		"\n- FX1: big:35b does them unless you name another (35B, writes 1,000 words in about 60 s, reads 10,000 in about 90 s, doesn't see pictures); eye:9b for what has to be seen (9B, writes 1,000 words in about 30 s); giant only when you name it (125B, writes 1,000 words in about 3 min); and 2 more."+
-		"\n- FX2: sees:27b does them unless you name another (27B, writes 1,000 words in about 35 s, sees pictures, poor at finding things in a long text)."+
-		"\nNot now: FX4 (on, but not lending), FX5 (off).\n"+does+" Pictures and 3D models aren't for jobs: make_assets shares those out by itself.]"; got != want {
+		"\n- FX2: sees:27b does them unless you name another (27B, writes 1,000 words in about 35 s, holds about 20,000 words at a time, sees pictures, poor at finding things in a long text)."+
+		"\nNot now: FX4 (on, but not lending), FX5 (off).\n"+does+" What you send with a job and all it reads for it have to fit in what its model holds, so give one that holds little smaller jobs. Pictures and 3D models aren't for jobs: make_assets shares those out by itself.]"; got != want {
 		t.Errorf("it's told\n%s\nwant\n%s", got, want)
 	}
 	if got := words(false, false, []DeviceView{fx2, only}); !strings.Contains(got, "One of their other computers can take jobs from you now (start_jobs), one at a time:\n- FX2") || strings.Contains(got, "web") || strings.Contains(got, "make_assets") ||
 		!strings.Contains(got, "Not now: FX7 (on, but not lending).\n") {
 		t.Errorf("off the web, with one: %s", got)
+	}
+	if got := words(true, false, []DeviceView{fx1}); strings.Contains(got, "holds") {
+		t.Errorf("with one that holds a lot: %s", got)
 	}
 	if got := words(true, true, nil, idle, off); got != "[Chimera: you run on FX3, the person's own computer, and your tools work there. None of their other computers takes jobs right now: FX4 (on, but not lending) and FX5 (off). So do all of it here.]" {
 		t.Errorf("with nobody lending: %s", got)

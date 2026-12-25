@@ -23,6 +23,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -349,12 +351,32 @@ func (k *pictureKind) of(p wikiArticle) bool {
 
 // pictureKindIn is the first kind a text asks for, nil for none.
 func pictureKindIn(text string) *pictureKind {
+	text = withoutOwnBook(text)
 	for _, k := range pictureKinds {
 		if k.said.MatchString(text) {
 			return k
 		}
 	}
 	return nil
+}
+
+// ownBookRe finds a book that's being made, rather than one to read.
+var ownBookRe = regexp.MustCompile(`(?i)\b(?:(?:the|this|that|my|our|your|its)\s+(?:[\w-]+\s+)?book|(?:make|making|create|creating|write|writing|build|building|design|produce|lay out|put together)\s+(?:(?:me|us)\s+)?(?:an?|the|one)\s+(?:[\w-]+\s+){0,3}book)\b`)
+
+// withoutOwnBook is a text without the book it's about making ("two games are missing from the book"): its things were
+// looked for as novels (Dec 24 2026), so no article of theirs counted. One whose title comes right after ("the book
+// Dune") stays.
+func withoutOwnBook(text string) string {
+	var b strings.Builder
+	from := 0
+	for _, at := range ownBookRe.FindAllStringIndex(text, -1) {
+		if next, _ := utf8.DecodeRuneInString(strings.TrimLeft(text[at[1]:], " ")); unicode.IsUpper(next) || strings.ContainsRune("\"“‘'*_", next) {
+			continue
+		}
+		b.WriteString(text[from:at[0]])
+		from = at[1]
+	}
+	return b.String() + text[from:]
 }
 
 // pictureHint is what a reply says around a picture it asks for: the kind of work it is (from the
@@ -1382,20 +1404,30 @@ var pictureCheckFormat = json.RawMessage(`{"type":"object","properties":{"shows"
 // reply's line about it means it (a film's poster, for "Parasite" on a line about a thriller); ok
 // is false when it couldn't say.
 func (a *App) pictureShows(ctx context.Context, model string, jpg []byte, desc, line string) (yes, ok bool) {
-	q := "A reply asked for a picture of: " + desc
-	if line != "" {
-		q += "\n\nThe reply's words about it: " + line
-	}
-	q += "\n\nDoes this picture show that: the thing itself, or for a film, show, book, album or game its poster or cover? A logo, a map, a chart, a page's banner, a screenshot of a website, words alone or a picture of something else doesn't count, unless that's what was asked for. Answer {\"shows\": true} or {\"shows\": false}."
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	reply, err := a.ollama.Client().ChatImageN(cctx, model, pictureCheckSystem, q, jpg, pictureCheckFormat, 40)
+	reply, err := a.ollama.Client().ChatImageN(cctx, model, pictureCheckSystem, pictureCheckAsk(desc, line), jpg, pictureCheckFormat, 40)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("pictures: %s couldn't check a picture of %q: %v", model, desc, err)
 		}
 		return false, false
 	}
+	return readShows(reply)
+}
+
+// pictureCheckAsk is what a model that sees is asked about a picture: does it show desc, which the reply's line is about?
+func pictureCheckAsk(desc, line string) string {
+	q := "A reply asked for a picture of: " + desc
+	if line != "" {
+		q += "\n\nThe reply's words about it: " + line
+	}
+	q += "\n\nDoes this picture show that: the thing itself, or for a film, show, book, album or game its poster or cover? A logo, a map, a chart, a page's banner, a screenshot of a website, words alone or a picture of something else doesn't count, unless that's what was asked for. Answer {\"shows\": true} or {\"shows\": false}."
+	return q
+}
+
+// readShows reads the answer.
+func readShows(reply string) (yes, ok bool) {
 	var ans struct {
 		Shows *bool `json:"shows"`
 	}
@@ -1433,8 +1465,10 @@ type picFinder struct {
 	done     bool // finish has given its answer: anything found later is dropped
 
 	lookOnce sync.Once
-	looker   string // the model that checks pictures from web pages ("": none can)
-	loaded   bool   // loaded for these checks: let go after
+	looker   string          // the model that checks pictures from web pages ("": none can)
+	loaded   bool            // loaded for these checks: let go after
+	blind    map[string]bool // computers that couldn't look at one (looks), by their id
+	private  bool            // only the person's own computers may be asked
 
 	titleOnce sync.Once
 	titles    map[string]*wikiArticle // Wikipedia's articles under the reply's names (nil: couldn't be asked)
@@ -1448,7 +1482,7 @@ type picFinder struct {
 // asked for is left as words, with why.
 func (g *GenManager) newPicFinder(ctx context.Context, gen *generation, req chatReq) *picFinder {
 	fctx, cancel := context.WithCancel(ctx)
-	f := &picFinder{a: g.app, gen: gen, ctx: fctx, cancel: cancel, sem: make(chan struct{}, pictureFindAtOnce),
+	f := &picFinder{a: g.app, gen: gen, ctx: fctx, cancel: cancel, private: req.Private, sem: make(chan struct{}, pictureFindAtOnce),
 		written: make(chan struct{}), keys: map[string]int{}}
 	sess, err := g.app.sessions.Get(gen.sessionID)
 	switch {
@@ -1789,15 +1823,11 @@ func (f *picFinder) try(desc string, h pictureHint, c pictureCand) (ReplyPicture
 		case <-f.ctx.Done():
 			return ReplyPicture{}, false
 		}
-		if m := f.lookerModel(); m != "" {
-			yes, ok := f.a.pictureShows(f.ctx, m, cp.check, desc, h.line)
-			if ok && !yes || !ok && !c.unchecked {
-				return ReplyPicture{}, false
-			}
-			checked = ok
-		} else if !c.unchecked {
+		yes, ok := f.looks(cp.check, desc, h.line)
+		if ok && !yes || !ok && !c.unchecked {
 			return ReplyPicture{}, false
 		}
+		checked = ok
 	}
 	sum, err := f.a.sessions.KeepCopy(f.gen.sessionID, cp.jpg)
 	if err != nil {
@@ -1805,6 +1835,86 @@ func (f *picFinder) try(desc string, h pictureHint, c pictureCand) (ReplyPicture
 	}
 	return ReplyPicture{Desc: desc, State: "shown", Sum: sum, W: cp.w, H: cp.h, Page: c.page, Title: c.title,
 		Src: c.src, From: c.from, Checked: checked}, true
+}
+
+// pictureLookWait is how long another computer has for one look: loading a model that sees takes most of it.
+const pictureLookWait = 75 * time.Second
+
+// looks has a picture looked at: does it show desc? By a model here (lookerModel), else by one another computer lends:
+// beside a big model that writes here there's seldom room for another, and on Dec 24 2026 none of what was found for five
+// covers could be used, though two computers stood idle whose models see. ok is false when nobody could look.
+func (f *picFinder) looks(jpg []byte, desc, line string) (yes, ok bool) {
+	if m := f.lookerModel(); m != "" {
+		return f.a.pictureShows(f.ctx, m, jpg, desc, line)
+	}
+	cfg := f.a.config()
+	if f.a.node == nil || !cfg.Joined() {
+		return false, false
+	}
+	q := pictureQuestion{system: pictureCheckSystem, ask: pictureCheckAsk(desc, line), purpose: "Checking a picture from the web", schema: pictureCheckFormat, keep: "1m"}
+	for _, ch := range pictureCheckersIn(f.a.node.devices(), cfg.DeviceID, cfg.Owner, f.private) {
+		f.mu.Lock()
+		skip := f.blind[ch.Device]
+		f.mu.Unlock()
+		if skip || f.ctx.Err() != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(f.ctx, pictureLookWait)
+		reply, _, answered := f.a.askOfPictureOn(ctx, ch, jpg, q)
+		cancel()
+		if answered {
+			if yes, ok = readShows(reply); ok {
+				return yes, true
+			}
+		}
+		f.mu.Lock() // not asked again for this reply
+		if f.blind == nil {
+			f.blind = map[string]bool{}
+		}
+		f.blind[ch.Device] = true
+		f.mu.Unlock()
+	}
+	return false, false
+}
+
+// pictureCheckersIn is the computers among devs (not me) that could say now whether a picture shows a thing, best first:
+// each has room for a step and a model of its own that sees. The ones with nothing else to do come first, and of a
+// computer's models one of lookers, else the smallest of 7 billion parameters or more, which answers in a few seconds.
+func pictureCheckersIn(devs []DeviceView, me, owner string, private bool) []characterChecker {
+	rank := func(m ModelInfo) float64 {
+		switch {
+		case checkModelName(m.Name):
+			return 0
+		case m.ParamsB >= 7:
+			return m.ParamsB
+		}
+		return 1e6 - m.ParamsB
+	}
+	type pick struct {
+		characterChecker
+		elsewhere int
+	}
+	var picks []pick
+	for _, d := range devs {
+		if d.ID == me || !d.Online || !d.Lending || d.Draining || !d.OllamaOK || d.Busy >= max(d.Slots, 1) || private && !sameOwner(d.Owner, owner) {
+			continue
+		}
+		best := -1
+		for i, m := range d.Models {
+			if seesFor(d, m) && autoPick(m) && m.ForChat() && m.ParamsB > 0 && (best < 0 || rank(m) < rank(d.Models[best])) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			picks = append(picks, pick{characterChecker{d.ID, d.Name, d.Models[best].Name}, d.Elsewhere})
+		}
+	}
+	slices.SortStableFunc(picks, func(x, y pick) int { return cmp.Compare(x.elsewhere, y.elsewhere) })
+	out := make([]characterChecker, len(picks))
+	for i, p := range picks {
+		out[i] = p.characterChecker
+	}
+	return out
 }
 
 // busy says whether an Ollama model is writing for someone else here now (not this reply).

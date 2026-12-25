@@ -801,11 +801,11 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	}
 	waitSaved(t, a, gen)
 	reqs := requests(t, logPath)
-	if len(reqs) != 3 {
+	if len(reqs) != 4 { // the third has it write down what it needs (engine_notes.go)
 		t.Fatalf("%d requests", len(reqs))
 	}
 	var tools []string
-	for _, m := range reqs[2]["messages"].([]any) {
+	for _, m := range reqs[3]["messages"].([]any) {
 		if mm := m.(map[string]any); mm["role"] == "tool" {
 			c, _ := mm["content"].(string)
 			tools = append(tools, c)
@@ -813,14 +813,14 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	}
 	if len(tools) != 2 || !strings.HasPrefix(tools[0], "[Chimera: taken out of the chat to make room: read_file (src/big.js) gave back about") ||
 		!strings.HasPrefix(tools[1], "This chat's folder") {
-		t.Fatalf("the third request's tool results: %q", tools)
+		t.Fatalf("the fourth request's tool results: %q", tools)
 	}
-	if mt, _ := reqs[2]["max_tokens"].(float64); mt < 6000 { // the room made is the reply's to use
-		t.Fatalf("the third request's max_tokens: %v", reqs[2]["max_tokens"])
+	if mt, _ := reqs[3]["max_tokens"].(float64); mt < 5000 { // the room made is the reply's to use
+		t.Fatalf("the fourth request's max_tokens: %v", reqs[3]["max_tokens"])
 	}
 	sess, _ := a.sessions.Get(gen.sessionID)
 	r := sess.Messages[1]
-	if r.Cut || r.Status != "" || len(r.Rounds) != 2 || !strings.HasPrefix(r.Content, "Tool said: [[Chimera: taken out of the chat to make room") ||
+	if r.Cut || r.Status != "" || len(r.Rounds) != 3 || !strings.HasPrefix(r.Content, "Tool said: [[Chimera: taken out of the chat to make room") ||
 		!strings.Contains(r.Note, "To make room in Fake Flash's window, Chimera took earlier tool results") || r.LeftOut < 1000 || r.Compacted {
 		t.Fatalf("the reply: cut %v, %d rounds, %q, note %q", r.Cut, len(r.Rounds), r.Content, r.Note)
 	}
@@ -850,7 +850,7 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	waitSaved(t, b, gen3)
 	reqs = requests(t, logB)
 	last := fmt.Sprint(reqs[len(reqs)-1]["messages"])
-	if !strings.Contains(last, "[Chimera: taken out of the chat to make room: read_file (src/big.js) gave back about") || !strings.Contains(last, "hello again") {
+	if !strings.Contains(last, "[Chimera: taken out of the chat to make room: read_file (src/big.js) gave back about") || !strings.Contains(last, "hello again") || strings.Contains(last, forgotLine) {
 		t.Fatalf("the follow-up's request: %.600s", last)
 	}
 	s3, _ := b.sessions.Get(gen2.sessionID)
@@ -859,6 +859,40 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	}
 	if len(s3.Messages[1].Rounds[0].Calls[0].Result) < 40000 {
 		t.Fatal("the chat's earlier round was changed")
+	}
+}
+
+// A chat whose earlier replies don't fit whole any more says so with the person's message: a model took what it had read
+// in one of them for known, and made up a dozen corrections that were in no file (Dec 24 2026).
+func TestAModelHearsWhatItNoLongerKnows(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	first, err := a.gens.Start(chatReq{Message: "use thenbig src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, first)
+	ask := func() (sent, kept string) {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{SessionID: first.sessionID, Message: "hello again", Model: "engine:fake", Thinking: "off"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		reqs := requests(t, logPath)
+		ms := reqs[len(reqs)-1]["messages"].([]any)
+		sent, _ = ms[len(ms)-1].(map[string]any)["content"].(string)
+		sess, _ := a.sessions.Get(first.sessionID)
+		return sent, sess.Messages[len(sess.Messages)-2].RoomLine
+	}
+	if sent, kept := ask(); !strings.HasPrefix(sent, "hello again") || strings.Contains(sent+kept, forgotLine) {
+		t.Errorf("with room for all of it: %s", sent)
+	}
+	if _, err := a.engines.SetContext("fake", 24576); err != nil {
+		t.Fatal(err)
+	}
+	if sent, kept := ask(); !strings.HasPrefix(sent, "hello again") || !strings.HasSuffix(sent, "\n"+forgotLine) || !strings.HasSuffix(kept, forgotLine) {
+		t.Errorf("without: %s\nkept with the message: %s", sent, kept)
 	}
 }
 

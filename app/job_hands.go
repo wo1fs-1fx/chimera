@@ -53,6 +53,7 @@ type jobHands struct {
 	late  int      // times it asked for one after its last, and was told to write its answer
 	parts []string // of its answer, written on the way (job_parts.go)
 	code  bool     // the answer is a page or a program, in which nothing is a heading
+	goes  int      // times it went on after a message that was cut off (goOn)
 	temp  string   // the copy of the folder it tries things in ("": the folder itself)
 	given string   // the page or script it's to check, by its path
 	seen  string   // what it said of that before it had used it (tryIt)
@@ -642,7 +643,8 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 	if err != nil {
 		return nil, errors.New("show has to be a list of paths")
 	}
-	files = append(files, ts.namedFiles(j, k, files, show)...)
+	named, seen := ts.namedFiles(j, k, files, show)
+	files, show = append(files, named...), append(show, seen...)
 	var words []string
 	page, script, reads, given := false, false, false, ""
 	for _, p := range files {
@@ -702,18 +704,31 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 	return nil, nil
 }
 
-// jobNamesRe is a text file a job's task names by its path, and jobNamesMost how many characters of such files go along.
-var jobNamesRe = regexp.MustCompile(`(?i)[\w][\w./-]*\.(?:md|txt|csv|tsv|json|html?|css|m?js|py|xml|yaml|yml|toml|srt)\b`)
+// jobNamesRe is a file a job's task names by its path, jobNamesMost how many characters of such texts go along, and
+// jobNamesSeen how many pictures.
+var jobNamesRe = regexp.MustCompile(`(?i)[\w][\w./-]*\.(?:md|txt|csv|tsv|json|html?|css|m?js|py|xml|yaml|yml|toml|srt|pdf|png|jpe?g|webp|gif|heic|avif|tiff?)\b`)
 
-const jobNamesMost = 60_000
+const (
+	jobNamesMost = 60_000
+	jobNamesSeen = 8
+)
 
-// namedFiles are the text files of the chat's folder that a job's task names and that weren't sent with it: "Follow the
-// brief in research/BRIEF.md (it comes with this job)", said a lead on Dec 24 2026 of a file it hadn't put in files, and
-// three models wrote their chapters without it. The job says that they go along (also).
-func (ts *toolSet) namedFiles(j *remoteJob, k jobAsk, given, show []string) (out []string) {
+// jobGivenRe is a task that has its model go over something it was given, and jobLooksRe one about how a PDF looks, not
+// only about what it says. A task that writes something new may name a picture for that alone.
+var (
+	jobGivenRe = regexp.MustCompile(`(?i)\b(?:attach\w*|enclosed|shown|with (?:this|your) job|goes with|comes with|look(?:ing)? (?:at|through|over)|review\w*|check\w*|proofread\w*|inspect\w*|read(?:ing)?)\b`)
+	jobLooksRe = regexp.MustCompile(`(?i)\b(?:look(?:s|ing)?|see|seen|sees|shown?|shows|visual\w*|layout|design\w*|page by page|every page|each page|pictures?|images?|ugly|cut off|overlap\w*|gaps?|margins?|polish)\b`)
+)
+
+// namedFiles are the files of the chat's folder that a job's task names and that weren't sent with it, and those of them
+// it's shown: "Follow the brief in research/BRIEF.md (it comes with this job)", said a lead on Dec 24 2026 of a file it
+// hadn't put in files, and three models wrote their chapters without it. Another handed a book's review out five times,
+// "attached to this job", and never put the PDF in show. The job says that they go along (also).
+func (ts *toolSet) namedFiles(j *remoteJob, k jobAsk, given, show []string) (out, seen []string) {
 	if ts.folder == "" {
-		return nil
+		return nil, nil
 	}
+	goesOver, sees := jobGivenRe.MatchString(j.Task) && jobFileIsText(firstOf(k.SaveAs, k.Path)), ts.someoneSees(k)
 	has := map[string]bool{strings.ToLower(path.Clean(strings.TrimSpace(firstOf(k.SaveAs, k.Path)))): true}
 	for _, p := range append(slices.Clone(given), show...) {
 		p, _, _ = jobSightOf(p)
@@ -731,14 +746,46 @@ func (ts *toolSet) namedFiles(j *remoteJob, k jobAsk, given, show []string) (out
 			continue
 		}
 		st, err := os.Stat(full)
-		if err != nil || !st.Mode().IsRegular() || int(st.Size()) > room {
+		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		room -= int(st.Size())
-		out = append(out, rel)
+		switch ext := fileExt(rel); {
+		case isShownPicture(ext) || ext == ".pdf" && goesOver && sees && jobLooksRe.MatchString(j.Task):
+			if goesOver && sees && len(seen) < jobNamesSeen {
+				seen = append(seen, rel)
+			}
+		case ext == ".pdf":
+			if goesOver {
+				out = append(out, rel)
+			}
+		default:
+			if int(st.Size()) > room {
+				continue
+			}
+			room -= int(st.Size())
+			out = append(out, rel)
+		}
 	}
-	j.also = out
-	return out
+	j.also = append(slices.Clone(out), seen...)
+	return out, seen
+}
+
+// someoneSees says whether a job could be shown pictures: by the model or on the computer it names, or by any.
+func (ts *toolSet) someoneSees(k jobAsk) bool {
+	if ts.app == nil {
+		return false
+	}
+	for _, d := range jobLenders(ts.app) {
+		if k.Computer != "" && !strings.EqualFold(strings.TrimSpace(k.Computer), d.Name) {
+			continue
+		}
+		for _, m := range d.Models {
+			if (k.Model == "" || normModel(k.Model) == normModel(m.Name)) && m.ForChat() && seesFor(d, m) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isShownPicture says whether a file with this ending is a picture a job can be shown.

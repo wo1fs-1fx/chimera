@@ -202,6 +202,8 @@ h = page.roundHTML(pickUpRound, "c1");
 has(h, ['class="tool-call pick-up"', "Its window filled while it was still thinking", '<pre class="tool-result">[Chimera: your reply to this ran out of room…]\n\n```\nSUMMARY &lt;b&gt;\n```</pre>', "Thought for", "Row 2 &lt;i&gt;"], "a pick-up's step");
 check(h.indexOf('class="think"') < h.indexOf("pick-up"), "its cut thinking, then the line it went on from");
 // One that stopped after its thinking with nothing done, and was asked to carry on from it (pickup.go, Dec 21).
+h = page.roundHTML({ pick_up: "[Chimera: your window was nearly full, so what the tools had given you before this and what you had thought were taken out of it. …]\n\n```\n- still to do: the <b> hall\n```", calls: [] });
+check(h.includes("Its window was nearly full, so it wrote down what it needed before Chimera made room") && h.includes("still to do: the &lt;b&gt; hall") && !h.includes("Thought"), "notes before room is made show folded, under what they are"); // engine_notes.go
 h = page.roundHTML({ thinking: "Plan: the hall", think_s: 240, pick_up: "[Chimera: your reply to this stopped after your thinking, with no tool call and no answer, so nothing was done. …]\n\n```\nPlan: the hall\n```", calls: [] }, "c1");
 has(h, ['class="tool-call pick-up"', "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there", "Thought for 4 min"], "a step it was asked to carry on from");
 check(!h.includes("Its window filled"), "not called a pick-up");

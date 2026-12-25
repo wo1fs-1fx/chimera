@@ -96,6 +96,7 @@ func TestFakeEngineServer(t *testing.T) {
 		last, lastPics := "", 0
 		var since []string // what tools gave back since the newest message of yours
 		var sincePics []int
+		noted := ""
 		sent := 0 // the request's characters, for a prompt as big as a real server would count it
 		for _, m := range req["messages"].([]any) {
 			mm := m.(map[string]any)
@@ -113,6 +114,10 @@ func TestFakeEngineServer(t *testing.T) {
 			}
 			switch mm["role"] {
 			case "user":
+				if strings.HasPrefix(text, selfNotesMark) { // its own notes, to go on from (engine_notes.go)
+					noted = " (I have my notes)"
+					continue
+				}
 				last, lastPics, since, sincePics = text, pics, nil, nil
 			case "tool":
 				since, sincePics = append(since, text), append(sincePics, pics)
@@ -166,6 +171,18 @@ func TestFakeEngineServer(t *testing.T) {
 			return
 		case strings.HasPrefix(asTyped(last), "onlythinks"): // it plans, then stops with nothing done
 			delta("reasoning_content", "Plan: write index.html, then check it with check_page.")
+			stop("stop", 12)
+			return
+		case strings.HasPrefix(last, selfNotesAskMark): // asked to write down what it needs before room is made
+			b, _ := json.Marshal(req["messages"])
+			if words := string(b); strings.Contains(words, "./src/big.js") { // it has nothing to say
+				stop("stop", 0)
+				return
+			} else if !strings.Contains(words, "const x400 = 400") {
+				delta("content", "- what big.js held isn't here any more, so there's nothing to note of it")
+			} else {
+				delta("content", "- src/big.js holds x1 to x400\n- still to do: say what's in the folder")
+			}
 			stop("stop", 12)
 			return
 		case strings.HasPrefix(last, pickUpAskMark):
@@ -258,6 +275,22 @@ func TestFakeEngineServer(t *testing.T) {
 						calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000}))
 					} else {
 						calls = append(calls, one("list_files", map[string]any{}))
+					}
+				case f[1] == "thenbig" && len(since) < 3: // "use thenbig <path>": all of it, a listing, then all of it once more
+					if len(since) == 1 {
+						calls = append(calls, one("list_files", map[string]any{}))
+					} else {
+						calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000 - len(since)}))
+					}
+				case f[1] == "book" && len(since) < 2: // "use book <link>": it reads a page, then writes a document, with names of its own when that's asked for
+					if len(since) == 0 {
+						calls = append(calls, one("read_url", map[string]any{"url": f[2]}))
+					} else {
+						words := strings.Repeat("The planet Mars has two small moons, Phobos and Deimos, and nobody knows for how long. ", 4)
+						if len(f) > 3 {
+							words += "Nobody ever asked Erik Kravchenko why he had left Port Lisbon with Greta Holm in 1987."
+						}
+						calls = append(calls, one("write_file", map[string]any{"path": "book.docx", "content": words}))
 					}
 				case f[1] == "search_files" && len(since) == 0:
 					calls = append(calls, one("search_files", map[string]any{"text": arg}))
@@ -357,7 +390,7 @@ func TestFakeEngineServer(t *testing.T) {
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 				prompt, wrote := 100, 7
-				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "jobsgrow") {
+				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "thenbig" || f[1] == "jobsgrow") {
 					prompt = sent / 3 // as a real server counts the whole chat it read
 				} else if len(f) >= 3 && f[1] == "steps" {
 					wrote, _ = strconv.Atoi(f[2])
@@ -377,7 +410,7 @@ func TestFakeEngineServer(t *testing.T) {
 						fmt.Fprintf(&b, "[+%d picture] ", sincePics[i])
 					}
 				}
-				delta("content", "Tool said: "+strings.TrimSpace(b.String()))
+				delta("content", "Tool said: "+strings.TrimSpace(b.String())+noted)
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
 				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 200, "completion_tokens": 5},
 					"timings": map[string]float64{"predicted_n": 5, "predicted_per_second": 4}})

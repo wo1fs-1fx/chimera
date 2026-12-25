@@ -3963,11 +3963,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// A chat whose earlier replies' rounds leave too little room goes with those made smaller
 	// (engine_compact.go), as a reply's own rounds do below: at its ladder's top, since below it
 	// a bigger window was given instead.
-	madeRoom, roomSaved := 0, 0
+	madeRoom, roomSaved, noted, forgot := 0, 0, 0, false
 	if tools && room < workRoom(window) && window >= top {
 		if small, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics); saved > 256 {
 			msgs, prompt, room = small, prompt-saved, room+saved
-			madeRoom, roomSaved = 1, saved
+			madeRoom, roomSaved, forgot = 1, saved, set >= toolSetHands
 			status(fmt.Sprintf("Making room: earlier thinking and tool results stay in this chat but aren't sent again (about %s tokens)…", fmtNum(saved)))
 		}
 	}
@@ -4002,6 +4002,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if tools && set >= toolSetHands {
 			line = eachStep(line)
 		}
+		if forgot {
+			line += "\n" + forgotLine // engine_notes.go
+		}
 		send = withModelNote(msgs, note, line)
 		if tools {
 			emit(genEvent{Type: "room", Reason: line})
@@ -4032,6 +4035,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
+		ts.before, ts.talk = run.Wrote, msgs[:max(len(msgs)-1, 0)]
 		if run.Assets != nil {
 			run.Assets.sees = sees && run.Pictures != nil
 		}
@@ -4131,7 +4135,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			addNote(ladderNote(moves))
 		}
 		if madeRoom > 0 {
-			addNote(roomMadeNote(spec.Name, madeRoom, roomSaved))
+			addNote(roomMadeNote(spec.Name, madeRoom, roomSaved, noted))
 		}
 		if pickUps > 0 {
 			addNote(pickUpNote(pickUps))
@@ -4140,6 +4144,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			addNote(carry)
 		}
 		for _, s := range loop.notes(part, run.MaxTokens, written) {
+			addNote(s)
+		}
+		if s := ts.unreadNote(); s != "" {
 			addNote(s)
 		}
 		final.Tokens = written
@@ -4397,7 +4404,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			status("It filled the room it had while still thinking: having it sum up what it had worked out, to go on from there…")
 			sent := append(append([]map[string]any(nil), base...), extra...)
-			summary, failed := m.pickUpSummary(rctx, e, spec, sent, toolDefs, run.Sampling, adopted, part.thinking, read)
+			summary, failed := m.askSelf(rctx, e, spec, sent, toolDefs, run.Sampling, adopted, pickUpAsk(thinkingExcerpt(part.thinking, read)), pickUpSum)
 			if rctx.Err() != nil {
 				return finish(enginePart{})
 			}
@@ -4493,6 +4500,21 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
 			smallExtra, savedRounds := compactRounds(rounds, pics)
 			if saved := savedChat + savedRounds; saved > 256 {
+				if savedRounds >= selfNotesRoom(window) && !run.Lent {
+					status("Its window is nearly full: having it write down what it needs from here on…")
+					notes, ok := m.writeNotes(rctx, e, spec, base, rounds, toolDefs, run.Sampling, adopted, window, left, pics)
+					if rctx.Err() != nil {
+						return finish(enginePart{})
+					}
+					emit(genEvent{Type: "round", Round: &notes})
+					rounds = append(rounds, notes)
+					smallExtra, savedRounds = compactRounds(rounds, pics)
+					saved = savedChat + savedRounds - roundTokensWith(notes, pics)
+					if ok {
+						noted++
+					}
+					log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
+				}
 				msgs, extra = small, smallExtra
 				send := msgs
 				if note != "" {
@@ -4543,13 +4565,14 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 }
 
-// pickUpSummary asks an engine's model, with its thinking off, to sum up its thinking that filled
-// the room it had (pickup.go), after the chat and the rounds so far as they went, so its server
-// reads only what's new. It gives the summary, or why there's none.
-func (m *EngineManager) pickUpSummary(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
-	sampling map[string]any, adopted bool, thinking string, read int) (string, string) {
-	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": pickUpAsk(thinkingExcerpt(thinking, read))}),
-		"stream": true, "max_tokens": pickUpSum, "stream_options": map[string]any{"include_usage": true}}
+// askSelf asks an engine's model, with its thinking off, to write something for itself to go on from: a summary of
+// thinking that filled the room it had (pickup.go), or notes before room is made (engine_notes.go). It goes after the chat
+// and the rounds so far as they went, so its server reads only what's new. It gives what the model wrote, in most tokens
+// at most, or why there's nothing.
+func (m *EngineManager) askSelf(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
+	sampling map[string]any, adopted bool, ask string, most int) (string, string) {
+	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": ask}),
+		"stream": true, "max_tokens": most, "stream_options": map[string]any{"include_usage": true}}
 	if spec.ModelName != "" {
 		body["model"] = spec.ModelName
 	}

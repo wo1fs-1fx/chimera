@@ -34,6 +34,7 @@ wrote the music. The U.S. release came later, and 27 levels were cut.`
 		"shouted":                     {"NATO sent the U.S. ships to help the US.", []string{"NATO"}},
 		"German":                      {"Das Spiel ist mit einem Kapitän und einer Mannschaft im Hafen, und die Musik ist nicht von Orth, sondern von 1987.", []string{"1987"}},
 		"said twice":                  {"In Kazakhstan, and in Kazakhstan again.", []string{"Kazakhstan"}},
+		"a book's own parts":          {"It begins in Part III, goes on in Parts II to IV and Chapters 4 to 7, and ends in Part Ghost and Section Kowalski.", []string{"Part Ghost", "Section Kowalski"}},
 		"short ways to write it":      {"It came from Acme 2021, for Meridian U.S. 3, with Alves 27, Golden Meridian and Acme 1984.", []string{"Golden Meridian", "Acme 1984"}},
 	} {
 		var got []string
@@ -394,12 +395,20 @@ func TestADocumentIsLookedOver(t *testing.T) {
 		t.Fatal(res)
 	}
 	waitFor(t, "the end", func() bool { return ts.jobs.going() == 0 })
-	want := "\n[Chimera: 4 names and figures in it are in nothing that you or your helpers have read in this reply, so they come from memory, and such details are often wrong:\n- under `## Early Days`: “Erik Kravchenko”, “Port Lisbon”, “Greta Holm”, 9,900\nLook them up or take them out before you hand it over.]"
+	want := "\n[Chimera: 4 names and figures in it are in nothing that you or your helpers have read, nor in this chat before, so they come from memory, and such details are often wrong:\n- under `## Early Days`: “Erik Kravchenko”, “Port Lisbon”, “Greta Holm”, 9,900\nLook them up or take them out before you hand it over.]"
 	if got := over(); got != want {
 		t.Errorf("it says %s", got)
 	}
 	if got := over(); got != "\n[Chimera: 4 names and figures from memory that you were told of are still in it.]" {
 		t.Errorf("the second time: %s", got)
+	}
+	// The person hears of what's still in it when the reply is over.
+	if got := ts.unreadNote(); got != "These names and figures in book.pdf stand in nothing that was read for it, so they come from the model's memory: “Erik Kravchenko” (Early Days), “Port Lisbon” (Early Days), “Greta Holm” (Early Days) and 9,900 (Early Days). Check them before you rely on them." {
+		t.Errorf("for the person: %s", got)
+	}
+	ts.madeFromMemory("write_file", toolArgs{Path: "book.pdf", Content: "# Book\n" + strings.Repeat("Rosa Alves of Harbor Patrol keeps watch. ", 5)})
+	if got := ts.unreadNote(); got != "" || (*toolSet)(nil).unreadNote() != "" {
+		t.Errorf("once they're out of it: %s", got)
 	}
 	put("book.html", "<h2>Early Days</h2><p>In the early days Erik Kravchenko built all of it at Port Lisbon with Igor Petrenko.</p>"+body)
 	if got := over(); !strings.Contains(got, "1 name or figure in it is in nothing") || !strings.Contains(got, "it comes from memory") || !strings.Contains(got, "“Igor Petrenko”\nLook them up or take them out before you hand it over. 2 that you were told of before are still in it too.]") {
@@ -447,6 +456,23 @@ func TestADocumentIsLookedOver(t *testing.T) {
 			t.Errorf("%s: %s", a.SaveAs, got)
 		}
 	}
+	// What the chat held before this reply is no news: its messages, what their tools gave, and the files they left, as they stood.
+	put("notes/Old.md", "Karl Voss built it.")
+	put("changed.md", "Lena Frost built it.")
+	put("theirs3.md", "Mira Kaplan built it.") // not one of the chat's
+	ts.before = map[string]string{"notes/old.md": bytesSum([]byte("Karl Voss built it.")), "changed.md": bytesSum([]byte("Lena Frost built it.")), "gone.md": "x", "theirs3.md": "x"}
+	ts.wrote["changed.md"] = ts.before["changed.md"]
+	if res, _, bad := toolCall(t, ts, "edit_file", `{"path": "changed.md", "old_string": "Lena Frost", "new_string": "Petra Novak"}`); bad {
+		t.Fatal(res)
+	}
+	ts.talk = []ChatMessage{{Role: "user", Content: "Who is Joss Whitlock?"}, {Role: "assistant", Content: "Ivan Drago is.", extra: &engineExtra{rounds: []ToolRound{{Calls: []ToolCall{{Name: "read_url", Args: []byte(`{"url":"https://example.org"}`), Result: "Otto Falk and more"},
+		{Name: "write_file", Args: []byte(`{"path":"a.docx","content":"First.\nHugo Stein ran it."}`), Result: "Wrote it."}}}}}}}
+	put("book.html", "<p>Karl Voss, Lena Frost, Joss Whitlock, Ivan Drago, Otto Falk and Hugo Stein met Petra Novak, Mira Kaplan and Igor Petrenko.</p>"+body)
+	ts.toldMemory = nil
+	if got := over(); !strings.Contains(got, "3 names and figures in it are") || !strings.Contains(got, "“Petra Novak”, “Mira Kaplan”, “Igor Petrenko”") {
+		t.Errorf("after an earlier reply: %s", got)
+	}
+	ts.talk, ts.before, ts.earlier = nil, nil, nil
 	res, _, bad := toolCall(t, ts, "write_file", `{"path": "ferry.docx", "content": "# Night Ferry\n\nThen Otto Lind came with Night Ferry in 2019, and it sold 1,200 on its first day. Rosa Alves of Harbor Patrol, by Example Works, met Hilda Stern, Bruno Falk and Nils Aker there in Port Meridian."}`)
 	if bad || !strings.Contains(res, "- under `# Night Ferry`: “Hilda Stern”, “Bruno Falk”, “Nils Aker”") {
 		t.Errorf("a document written at once: %v %s", bad, res)

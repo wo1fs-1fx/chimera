@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -238,7 +242,78 @@ func pageAsRead(link string) string {
 	return ""
 }
 
-const jobMadeFromMemory = "\n[Chimera: %s in it %s in nothing that you or your helpers have read in this reply, so %s from memory, and such details are often wrong:\n%s\n" +
+// keepEarlier keeps what a file from an earlier reply said, before this one changes it (fromBefore).
+func (ts *toolSet) keepEarlier(rel string, old []byte) {
+	if sum := ts.before[strings.ToLower(rel)]; sum != "" && len(old) <= memoryKept && sum == bytesSum(old) {
+		ts.earlier = append(ts.earlier, string(old))
+	}
+}
+
+// fromBefore is what the chat held when this reply began: what its messages say and what their tools gave back, and the
+// files earlier replies left, as they stood then. All of that was read, or was looked over when it was made: on
+// Dec 24 2026 a book's third reply was told of 303 names from memory that stood in its research from the first.
+func (ts *toolSet) fromBefore() []string {
+	out := slices.Clone(ts.earlier)
+	for _, m := range ts.talk {
+		out = append(out, m.Content)
+		for _, r := range m.toolRounds() {
+			for _, c := range r.Calls {
+				var args any
+				_ = json.Unmarshal(c.Args, &args)
+				out = append(append(out, c.Result), stringsIn(args)...)
+			}
+		}
+	}
+	if len(ts.before) == 0 {
+		return out
+	}
+	root, err := filepath.EvalSymlinks(ts.folder)
+	if err != nil {
+		return out
+	}
+	seen := 0
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if seen++; err != nil || seen > 5000 {
+			return filepath.SkipAll
+		}
+		rel, _ := filepath.Rel(root, p)
+		if rel = filepath.ToSlash(rel); d.IsDir() && rel != "." && (strings.HasPrefix(d.Name(), ".") || rel == "runs") {
+			return filepath.SkipDir
+		}
+		sum, ext := ts.before[strings.ToLower(rel)], strings.ToLower(path.Ext(rel))
+		if d.IsDir() || sum == "" || !jobFileIsText(rel) && ext != ".html" && ext != ".htm" && ext != ".csv" && ext != ".json" {
+			return nil
+		}
+		if b, err := readReal(p); err == nil && len(b) <= memoryKept && bytesSum(b) == sum {
+			text := string(b)
+			if strings.HasPrefix(ext, ".htm") {
+				text = webText(text)
+			}
+			out = append(out, text)
+		}
+		return nil
+	})
+	return out
+}
+
+// stringsIn is the strings in some JSON.
+func stringsIn(v any) (out []string) {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		for _, one := range v {
+			out = append(out, stringsIn(one)...)
+		}
+	case map[string]any:
+		for _, one := range v {
+			out = append(out, stringsIn(one)...)
+		}
+	}
+	return out
+}
+
+const jobMadeFromMemory = "\n[Chimera: %s in it %s in nothing that you or your helpers have read, nor in this chat before, so %s from memory, and such details are often wrong:\n%s\n" +
 	"Look them up or take them out before you hand it over.%s]"
 
 // madeFromMemory looks a document over that a reply makes after it read the web: the names and figures that nobody read
@@ -267,14 +342,19 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	if !slices.Contains([]string{".pdf", ".docx", ".pptx", ".odt", ".rtf", ".epub"}, strings.ToLower(path.Ext(to))) || text == "" {
 		return ""
 	}
+	if ts.unread == nil {
+		ts.unread = map[string][]saidClaim{}
+	}
+	delete(ts.unread, to)
 	read := append(slices.Clone(ts.heard), ts.jobs.readings()...)
 	if len(read) == 0 {
 		return ""
 	}
-	found, all := newStock(append(read, ts.asked, ts.newest)...).lookFor(text, true)
+	found, all := newStock(append(append(read, ts.asked, ts.newest), ts.fromBefore()...)...).lookFor(text, true)
 	if len(found) < memoryFew || len(found)*3 > all { // most of it from elsewhere: an earlier reply's reading, the person's own files
 		return ""
 	}
+	ts.unread[to] = found
 	var fresh []saidClaim
 	for _, c := range found {
 		if !ts.toldMemory[c.what] {
@@ -297,6 +377,27 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	one := len(fresh) == 1
 	return fmt.Sprintf(jobMadeFromMemory, countOf(len(fresh), "name or figure", "names and figures"), map[bool]string{true: "is", false: "are"}[one], map[bool]string{true: "it comes", false: "they come"}[one],
 		listMissing(fresh, memoryShown), still)
+}
+
+// unreadNote is what the person hears when a document of the reply still holds such names and figures at its end. Its
+// model had been told of eleven on Dec 24 2026, a studio and a company nobody has heard of among them, and left them in.
+func (ts *toolSet) unreadNote() string {
+	if ts == nil {
+		return ""
+	}
+	var out []string
+	for _, to := range slices.Sorted(maps.Keys(ts.unread)) {
+		found := ts.unread[to]
+		var say []string
+		for _, c := range found[:min(len(found), memoryForLead)] {
+			say = append(say, c.quoted())
+		}
+		if n := len(found) - len(say); n > 0 {
+			say = append(say, fmt.Sprintf("%d more", n))
+		}
+		out = append(out, fmt.Sprintf("These names and figures in %s stand in nothing that was read for it, so they come from the model's memory: %s. Check them before you rely on them.", path.Base(to), andList(say)))
+	}
+	return strings.Join(out, " ")
 }
 
 // readings is what the models of a reply's finished jobs have read. What they were given is the lead's own words, and
@@ -521,6 +622,8 @@ var (
 		monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
 		english american british european asian african north south east west northern southern eastern western america europe asia africa internet web pdf html ok tba tbd n/a note notes source sources
 		wikipedia chimera`)
+	bookParts    = wordSet("part chapter act volume section page figure table appendix")
+	romanRe      = regexp.MustCompile(`^[ivxlc]+$`)
 	urlRe        = regexp.MustCompile(`\]\([^)\n]*\)|https?://\S+|www\.\S+`)
 	inlineCodeRe = regexp.MustCompile("`[^`\n]*`")
 	lineLabelRe  = regexp.MustCompile(`^[\s>*•+-]*(?:\d+[.)]\s*)?(?:\*\*|__)?[^:*_|\n]{1,40}(?:\*\*|__)?:(?:\*\*|__)?(?:\s|$)`)
@@ -627,6 +730,9 @@ func (s *readStock) notHeld(ws []saidWord, from, to int) (out [][2]int) {
 	begins := ws[from].first && !ws[from].shouting
 	for from <= to && (notNames[ws[from].is] || nameLinks[ws[from].is] && !ws[from].big) {
 		from, begins = from+1, false
+	}
+	if from <= to && bookParts[ws[from].is] && !slices.ContainsFunc(ws[from+1:to+1], func(w saidWord) bool { return !w.number && !romanRe.MatchString(w.is) && !nameLinks[w.is] }) {
+		return nil // Part III, Chapters 4 to 7
 	}
 	switch n := to - from; {
 	case n < 0, s.holds(ws[from : to+1]):

@@ -162,6 +162,167 @@ func TestAJobWritesItsFileInParts(t *testing.T) {
 	}
 }
 
+// A message that was cut off isn't the end of a job: what's whole of it is kept, and it goes on. If it can't, a text is
+// saved as far as it goes (FX0's 17 verdicts, Dec 24 2026).
+func TestACutOffAnswerGoesOn(t *testing.T) {
+	newWebStandIns(t)
+	search := jobCall("web_search", `{"query": "one"}`)
+	cut := func(s string) string { return "CUT" + s }
+	for name, c := range map[string]struct {
+		says []string
+		save string
+		file string   // what's saved ("": nothing is)
+		asks []string // what it's met with after each cut
+		line string   // of the job's result
+	}{
+		"in a section": {[]string{search, cut("<part>\n# Verdicts\n\n## One\nIt's right.\n\n## Two\nIt's ri"), cut("<part>\n## Two\nIt's right too.\n\n## Three\nThat ne"), "<part>\n## Three\nThat never came out.\n</part>", "done"}, "a.md",
+			"# Verdicts\n\n## One\nIt's right.\n\n## Two\nIt's right too.\n\n## Three\nThat never came out.\n", []string{"- # Verdicts\n- ## One\nGo on with `## Two`, which was cut off: write that one whole", "- ## Two\nGo on with `## Three`"}, "saved as `a.md` (10 lines)"},
+		"without marks, in a fence": {[]string{search, cut("```markdown\n## One\nIt's right.\n\n## Two\nIt's ri"), "<part>\n## Two\nIt's right too.\n</part>", "done"}, "a.md",
+			"## One\nIt's right.\n\n## Two\nIt's right too.\n", []string{"- ## One\nGo on with `## Two`"}, "saved as `a.md` (5 lines)"},
+		"in one long text": {[]string{search, cut("The harbor opened in 1901. It grew every year after that one, and ships came from everywhere. In 19"), "In 1950 it closed."}, "",
+			"", []string{"Go on right after these words, without repeating them: “…The harbor opened in 1901. It grew every year after that one, and ships came from everywhere.”"}, "ships came from everywhere.\n\nIn 1950 it closed."},
+		"in a table": {[]string{search, cut("<part>\n## One\n| Year | Ships |\n|---|---|\n| 1901 | 4 |\n| 1902 | 5 |\n| 19"), "<part>\n| 1903 | 9 |\n</part>", "done"}, "a.md",
+			"## One\n| Year | Ships |\n|---|---|\n| 1901 | 4 |\n| 1902 | 5 |\n| 1903 | 9 |\n", []string{"“…"}, "saved as"},
+		"thinking aloud": {[]string{search, cut("Let me go through them. The first may be right, but"), "<part>\n## One\nIt's right.\n</part>", "done"}, "a.md",
+			"## One\nIt's right.\n", []string{"it held nothing of your answer"}, "saved as `a.md` (2 lines)"},
+		"after a part": {[]string{search, cut("<part>\n## One\nIt's right.\n</part>\nNow I'll go on with the second and"), "<part>\n## Two\nToo.\n</part>", "done"}, "a.md",
+			"## One\nIt's right.\n\n## Two\nToo.\n", []string{"- ## One\nGo on with the next part"}, "saved as"},
+		"begun with the words it had": {[]string{search, cut("<part>\n## One\nIt's right, as the article on it says.\nIt"), "<part>\nIt's right, as the article on it says.\nIt sold well.\n</part>", "done"}, "a.md",
+			"## One\nIt's right, as the article on it says.\n\nIt sold well.\n", []string{"“…## One It's right, as the article on it says.”"}, "saved as"},
+		"in a call": {[]string{search, cut("I'll read on.\n<call>{\"name\": \"web_search\", \"argum"), "## One\nIt's right."}, "a.md",
+			"## One\nIt's right.\n", nil, "saved as"},
+		"again and again": {[]string{search, cut("<part>\n## One\nIt's ri")}, "a.md", // it never gets any further
+			"## One\nIt's ri\n", nil, "saved as `a.md` (2 lines); it was cut off at its length limit, so the end of it is missing: it ends with “…## One It's ri”"},
+		"in a call after words": {[]string{search, cut("The first one is right.\n<call>{\"name\": \"web_search\", \"argum"), "## One\nIt's right."}, "a.md",
+			"## One\nIt's right.\n", nil, "saved as"},
+		"in the words after a page": {[]string{search, cut("```html\n<h1>One</h1>\n```\nIt has one head")}, "a.html", "<h1>One</h1>\n", nil, "saved as `a.html` (1 line)"},
+		"a page after a snippet":    {[]string{search, cut("It has one rule:\n```css\na{}\n```\nAnd the page:\n```html\n<h1>One</h1>\n<p>It")}, "a.html", "", nil, "`a.html` wasn't saved: the answer was cut off at its length limit"},
+		"a page without its fence":  {[]string{search, cut("<h1>One</h1>\n<p>It")}, "a.html", "", nil, "`a.html` wasn't saved: the answer was cut off at its length limit"},
+		"a page":                    {[]string{search, cut("```html\n<h1>One</h1>\n<p>It")}, "a.html", "", nil, "cut off at its length limit; `a.html` wasn't saved: the answer was cut off at its length limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, b := handsBench(t, nil, pc("a", "FX1", j27))
+			b.say = func(r submitReq, _ int) genEvent {
+				n := 0
+				for _, m := range r.Messages {
+					if m.Role == "assistant" {
+						n++
+					}
+				}
+				say, was := strings.CutPrefix(c.says[min(n, len(c.says)-1)], "CUT")
+				return genEvent{Type: "done", Content: say, Tokens: 50, TokPerSec: 25, DoneReason: map[bool]string{true: "length", false: "stop"}[was]}
+			}
+			if res, _, bad := toolCall(t, ts, "start_jobs", fmt.Sprintf(`{"jobs":[{"name":"book","task":"Look at each of them.","web":true,"save_as":%q}]}`, c.save)); bad {
+				t.Fatal(res)
+			}
+			waitFor(t, "the end", func() bool { return ts.jobs.going() == 0 })
+			got, err := os.ReadFile(filepath.Join(ts.folder, firstOf(c.save, "none")))
+			if string(got) != c.file || (err == nil) != (c.file != "") {
+				t.Errorf("saved: %q (%v)", got, err)
+			}
+			res, _, _ := toolCall(t, ts, "job_results", `{}`)
+			if !strings.Contains(res, c.line) || strings.Contains(res, "<part>") {
+				t.Errorf("its result:\n%s", res)
+			}
+			reqs := b.reqs()
+			if len(reqs) > jobGoesOnMost+3 {
+				t.Errorf("%d turns", len(reqs))
+			}
+			for i, want := range c.asks {
+				ms := reqs[i+2].Messages
+				if m := ms[len(ms)-1]; !strings.HasPrefix(m.Content, "[Chimera: that message was cut off there") || !strings.Contains(m.Content, want) || m.Role != "user" {
+					t.Errorf("after cut %d:\n%s", i+1, m.Content)
+				}
+				if last := ms[len(ms)-2].Content; strings.HasSuffix(last, "ri\n</part>") || strings.Count(last, "<part>") != strings.Count(last, "</part>") {
+					t.Errorf("what stays of the cut message: %q", last)
+				}
+			}
+		})
+	}
+	// In a small window what it has written shows by its headings, so there's room for the rest.
+	m := j27
+	m.CtxMax = 16_384
+	ts, b := handsBench(t, nil, pc("a", "FX1", m))
+	long := func(n int) string {
+		return fmt.Sprintf("## Game %d\n", n) + strings.TrimSpace(strings.Repeat(fmt.Sprintf("Its story %d goes on and on. ", n), 330))
+	}
+	b.say = func(r submitReq, _ int) genEvent {
+		asked := r.Messages[len(r.Messages)-1].Content
+		n := strings.Count(asked, "\n- ## Game")
+		if n == 0 && !strings.Contains(asked, "cut off there") {
+			n = 0
+		}
+		if n >= 6 {
+			return genEvent{Type: "done", Content: "done", Tokens: 1, TokPerSec: 25, DoneReason: "stop"}
+		}
+		return genEvent{Type: "done", Content: "<part>\n" + long(n+1) + "\n\n" + long(n + 2)[:800], Tokens: 3000, TokPerSec: 25, DoneReason: "length"}
+	}
+	if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"book","task":"Write about six games.","web":true,"save_as":"b.md"}]}`); bad {
+		t.Fatal(res)
+	}
+	waitFor(t, "the end", func() bool { return ts.jobs.going() == 0 })
+	got, _ := os.ReadFile(filepath.Join(ts.folder, "b.md"))
+	for n := 1; n <= 6; n++ {
+		if strings.Count(string(got), long(n)) != 1 {
+			t.Errorf("game %d: %d times, %d characters in all", n, strings.Count(string(got), long(n)), len(got))
+		}
+	}
+	reqs, shown := b.reqs(), false
+	for i, r := range reqs {
+		if n := talkTokens(r.Messages); n > 16_384-jobRoomLeast {
+			t.Errorf("turn %d takes %d tokens of its window", i, n)
+		}
+		for _, m := range r.Messages {
+			shown = shown || m.Role == "assistant" && strings.Contains(m.Content, "## Game 1\n"+jobPartShown)
+		}
+	}
+	if !shown {
+		t.Error("its parts are never shown by their headings")
+	}
+}
+
+// A long answer's headings are listed as deep as they fit.
+func TestWhatThereIsOfAnAnswer(t *testing.T) {
+	game := func(n int) string {
+		return fmt.Sprintf("## Game %d\nText.\n### Story\nText.\n```\n# code\n```\n### Sales\nText.", n)
+	}
+	h := &jobHands{parts: []string{"# Book\n" + game(1), "Words alone.\nMore.", game(2)}}
+	if got := h.headings(); got != "- # Book\n- ## Game 1\n- ### Story\n- ### Sales\n- Words alone.\n- ## Game 2\n- ### Story\n- ### Sales" {
+		t.Errorf("a short one:\n%s", got)
+	}
+	h.parts = nil
+	for n := range 40 {
+		h.parts = append(h.parts, game(n))
+	}
+	if got := h.headings(); strings.Contains(got, "###") || strings.Count(got, "\n") != 39 {
+		t.Errorf("a long one:\n%s", got)
+	}
+	for n := range 60 {
+		h.parts = append(h.parts, game(40+n))
+	}
+	if got := h.headings(); strings.Count(got, "- ## Game") != jobKeptMost || !strings.HasSuffix(got, "\n- and 20 more") {
+		t.Errorf("one longer still:\n%s", got)
+	}
+}
+
+// What a part shows once it's kept elsewhere is never taken for its words.
+func TestAPartShownByItsHeadings(t *testing.T) {
+	said := "I have two.\n<part>\n# Book\n\n## One\nWords.\n\n## Two\nMore.\n</part>\nNow the next.\n<part>\nNo heading here.\n</part>\n<call>{}</call>"
+	want := "I have two.\n<part>\n# Book\n" + jobPartShown + "\n## One\n" + jobPartShown + "\n## Two\n" + jobPartShown + "\n</part>\nNow the next.\n<part>\n" + jobPartShown + "\n</part>\n<call>{}</call>"
+	if got := partsShown(said); got != want {
+		t.Errorf("%q", got)
+	}
+	if got := partsShown("No parts."); got != "No parts." {
+		t.Errorf("without parts: %q", got)
+	}
+	h := &jobHands{}
+	h.keepParts("<part>## One\nWords of the first.\n\n## Two\nMore of the second.</part>")
+	h.keepParts("<part>## One\n" + jobPartShown + "\n\n## Three\nNew.</part>") // it does as it has seen
+	if got := strings.Join(h.parts, "|"); got != "## One\nWords of the first.\n\n## Two\nMore of the second.|## Three\nNew." {
+		t.Errorf("a copied one: %q", got)
+	}
+}
+
 // An article is read as its text alone: no menus, languages, footnote marks, sources or boxes of links, nor the data its
 // editor keeps in it.
 func TestAWikisPageIsItsArticle(t *testing.T) {

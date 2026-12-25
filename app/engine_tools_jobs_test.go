@@ -540,7 +540,7 @@ func TestJobAnswersAreNotLostWhenRoomIsMade(t *testing.T) {
 			t.Errorf("%s start_jobs: %+v", who, c)
 		}
 		if args := string(small.Calls[0].Args); !strings.Contains(args, `"name":"lion"`) || !strings.Contains(args, `"save_as":"heads/lion.py"`) ||
-			strings.Contains(args, "Model a lion") || !strings.Contains(args, "characters, taken out of the chat to make room]") {
+			strings.Count(args, "Model a lion") > 5 || !strings.Contains(args, `"task":"Model a lion's head in Blender. `) || !strings.Contains(args, "characters, the rest taken out of the chat to make room]") {
 			t.Errorf("%s start_jobs, its jobs: %s", who, args)
 		}
 		if small.Calls[2].Result != planned {

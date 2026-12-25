@@ -17,7 +17,9 @@ const (
 	netOnFX     = "[Chimera: you run on %s, the person's own computer, and your tools work there."
 	netWords    = 1_400 // tokens of a thousand words
 	netPages    = 14_000
-	netReadSlow = 45 // a computer that takes that many seconds over ten thousand words is said to
+	netReadSlow = 45       // a computer that takes that many seconds over ten thousand words is said to
+	netHolds    = 64 << 10 // a model with a smaller window is said to hold little: half a book to check took FX0's 45 minutes
+	netHoldsFew = ", holds about "
 )
 
 // networkLine is that line for a chat with these tools, "" where there are no other computers or no jobs. web: it may
@@ -73,6 +75,9 @@ func networkWords(here, me string, lend, all []DeviceView, web, assets bool, pac
 		does = append([]string{"search the web and read pages by itself (web: true)"}, does...)
 	}
 	s += "A job's model can " + andList(does) + ", and Chimera saves its answer as a file where you say so (save_as). It knows nothing of this chat or its folder but what you send with the job, and it can't save or change files itself, run Blender or ask the person anything."
+	if strings.Contains(strings.Join(can, ""), netHoldsFew) {
+		s += " What you send with a job and all it reads for it have to fit in what its model holds, so give one that holds little smaller jobs."
+	}
 	if assets {
 		s += " Pictures and 3D models aren't for jobs: make_assets shares those out by itself."
 	}
@@ -130,6 +135,9 @@ func netFacts(m ModelInfo, sees string) string {
 		if t := netPages / m.ReadS; t >= netReadSlow {
 			f = append(f, "reads 10,000 in about "+aboutTime(t))
 		}
+	}
+	if m.CtxMax > 0 && m.CtxMax < netHolds {
+		f = append(f, fmt.Sprintf("holds about %s words at a time", fmtNum(max(int(math.Round(float64(m.CtxMax)*0.6/1000)), 1)*1000)))
 	}
 	if sees != "" {
 		f = append(f, sees)

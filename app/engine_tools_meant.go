@@ -351,10 +351,24 @@ func (ts *toolSet) pagesMeant(a toolArgs) string {
 // documentModules are what scripts make documents with, and the ending write_file makes instead.
 var documentModules = map[string]string{"openpyxl": ".xlsx", "xlsxwriter": ".xlsx", "docx": ".docx", "docx2pdf": ".pdf", "pptx": ".pptx", "reportlab": ".pdf", "fpdf": ".pdf", "weasyprint": ".pdf", "pdfkit": ".pdf", "borb": ".pdf"}
 
-// documentHint says what makes the document a script couldn't.
+// pdfModules are what scripts read PDFs with, and cut them up.
+var pdfModules = []string{"pypdf", "pypdf2", "fitz", "pymupdf", "pdfplumber", "pikepdf", "pdfminer", "pdf2image"}
+
+// documentHint says what makes the document a script couldn't, or reads the PDF.
 func (ts *toolSet) documentHint(module string) string {
 	first, _, _ := strings.Cut(module, ".")
-	ext := documentModules[strings.ToLower(first)]
+	first = strings.ToLower(first)
+	if slices.Contains(pdfModules, first) && ts.set >= toolSetDesk && ts.has("read_file") {
+		s := " read_file gives a PDF's words"
+		if ts.has("look_at") {
+			s += ", look_at shows its pages"
+		}
+		if ts.set >= toolSetHands && ts.has("start_jobs") { // a lead wanted it in halves for two reviewers (Dec 24 2026)
+			s += `, and a job's show takes some of them, like "report.pdf#1-18"`
+		}
+		return s + "."
+	}
+	ext := documentModules[first]
 	if ext == "" || !ts.has("write_file") || ts.set < toolSetDesk {
 		return ""
 	}

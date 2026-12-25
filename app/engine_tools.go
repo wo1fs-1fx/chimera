@@ -465,8 +465,12 @@ type toolSet struct {
 	// What this reply has read that neither its model nor its helpers wrote, and what of a document made of it was said to
 	// come from memory (job_memory.go).
 	heard      []string
+	talk       []ChatMessage     // the chat before the message this reply answers
+	before     map[string]string // wrote as it was when the reply began
+	earlier    []string          // what files of before said that this reply has changed since
 	toldMemory map[string]bool
-	toldBlank  bool // it has heard what pages left half empty come from (pdf_blank.go)
+	unread     map[string][]saidClaim // by document it made: what nobody had read for it when it was last looked over
+	toldBlank  bool                   // it has heard what pages left half empty come from (pdf_blank.go)
 	// runs are the runs this chat's scripts left in its folder's runs/ (engine_tools_run_before.go).
 	runs     map[int]bool
 	toldRuns bool // the model has been told so (keepRun)
@@ -759,6 +763,9 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
 	ts.stays, ts.given, ts.readNow, ts.anew, ts.webNow = false, nil, fileNow{}, false, false
 	defer ts.atWork()()
+	if mark := takenOutRe.FindString(string(args)); mark != "" { // copied from an earlier call, in place of its words
+		return fmt.Sprintf(takenOutCall, mark), "Wasn't done: its words were a placeholder", true
+	}
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}

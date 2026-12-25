@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,7 +23,7 @@ func TestARoundMadeSmaller(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	var args map[string]string
-	if err := json.Unmarshal(s.Calls[0].Args, &args); err != nil || args["path"] != "game.html" || args["content"] != "[5,200 characters, taken out of the chat to make room]" {
+	if err := json.Unmarshal(s.Calls[0].Args, &args); err != nil || args["path"] != "game.html" || !strings.HasPrefix(args["content"], "<p>a line of the page</p>\n<p>") || len(args["content"]) > 260 || !strings.HasSuffix(args["content"], "… [5,200 characters, the rest taken out of the chat to make room]") {
 		t.Fatalf("write_file's arguments: %s (%v)", s.Calls[0].Args, err)
 	}
 	if s.Calls[0].Result != "Wrote game.html (5,200 bytes)." || s.Calls[2].Result != "game.html\nsrc/" || string(s.Calls[2].Args) != "{}" {
@@ -73,6 +75,31 @@ func TestARoundMadeSmaller(t *testing.T) {
 	}
 	if workRoom(8192) != 4096 || workRoom(262144) != 16384 {
 		t.Fatal("working room's bounds")
+	}
+}
+
+// A call that holds such a line in place of the words it stands for isn't made: a job once went out whose whole task was
+// "[1,050 characters, taken out of the chat to make room]", and came back as a report on that (Dec 24 2026).
+func TestACopiedPlaceholderIsNoCall(t *testing.T) {
+	ts, b := handsBench(t, func(int, submitReq) string { return "ok" }, pc("a", "FX1", j27))
+	short := string(compactArgs(json.RawMessage(`{"jobs":[{"name":"x","task":` + jsonQuote(strings.Repeat("Look at every page of it. ", 60)) + `}]}`)))
+	if !strings.Contains(short, "Look at every page of it.") {
+		t.Fatalf("what the job was about: %s", short)
+	}
+	for name, args := range map[string]string{
+		"start_jobs": short,
+		"write_file": `{"path":"a.md","content":"[1,050 characters, taken out of the chat to make room]"}`,
+		"edit_file":  `{"path":"a.md","old_string":"a","new_string":"b… [812 characters, the rest taken out of the chat to make room]"}`,
+	} {
+		if res, _, bad := toolCall(t, ts, name, args); !bad || !strings.HasPrefix(res, "Not done: “[") || !strings.Contains(res, "written out whole") {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ts.folder, "a.md")); err == nil || len(b.reqs()) > 0 {
+		t.Errorf("something was done: %v, %d jobs", err, len(b.reqs()))
+	}
+	if res, _, bad := toolCall(t, ts, "write_file", `{"path":"a.md","content":"It was taken out of the chat to make room."}`); bad {
+		t.Errorf("only like one: %s", res)
 	}
 }
 

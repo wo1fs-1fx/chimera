@@ -362,4 +362,15 @@ func TestAScriptWithoutADocumentModuleIsToldWhatMakesOne(t *testing.T) {
 			t.Errorf("%s: %q", module, got)
 		}
 	}
+	// One that reads PDFs: what does that here, and since tool set 15 how a job is shown some pages.
+	pdf := func() string {
+		return ts.scriptHints("import x", "ModuleNotFoundError: No module named 'pypdf'", true, "python3")
+	}
+	if got := pdf(); !strings.HasSuffix(got, " read_file gives a PDF's words, look_at shows its pages.") {
+		t.Errorf("pypdf: %q", got)
+	}
+	ts.set = toolSetHands
+	if got := pdf(); !strings.HasSuffix(got, ` read_file gives a PDF's words, look_at shows its pages, and a job's show takes some of them, like "report.pdf#1-18".`) {
+		t.Errorf("pypdf, with jobs: %q", got)
+	}
 }
