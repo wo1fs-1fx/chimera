@@ -86,7 +86,7 @@ func heldParts(text string) (parts []heldPart) {
 // to Wikipedia.
 func (ts *toolSet) metOnline(parts []heldPart) (met []heldPart) {
 	var texts []string
-	for _, m := range ts.talk {
+	for _, m := range ts.chatBefore() {
 		for _, r := range m.toolRounds() {
 			for _, c := range r.Calls {
 				if c.Web || slices.Contains(goesApart, c.Name) {
@@ -246,14 +246,14 @@ func (ts *toolSet) apartFromArticles(ctx context.Context, name string, a toolArg
 	if ts.toldApart == nil {
 		ts.toldApart = map[string]bool{}
 	}
-	for _, c := range fresh[:min(len(fresh), memoryShown)] {
+	for _, c := range fresh[:min(len(fresh), memoryInDoc)] {
 		ts.toldApart[c.what] = true
 	}
 	still := ""
 	if n := len(found) - len(fresh); n > 0 {
 		still = fmt.Sprintf(" %s that you were told of before %s still in it.", fmtNum(n), map[bool]string{true: "is", false: "are"}[n == 1])
 	}
-	return fmt.Sprintf(docApart, held, of, listMissing(fresh, memoryShown), still)
+	return fmt.Sprintf(docApart, held, of, listMissing(fresh, memoryInDoc), still)
 }
 
 // jobChecksRe is a task that has a text's facts checked.

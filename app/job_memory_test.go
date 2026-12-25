@@ -482,3 +482,38 @@ func TestADocumentIsLookedOver(t *testing.T) {
 		t.Errorf("a chat from before: %s", res)
 	}
 }
+
+// All that the chat held before a reply counts as read, also what its model doesn't get any more, but nothing of the
+// reply itself, which is saved as it goes.
+func TestAllOfAChatCountsAsRead(t *testing.T) {
+	ts, _ := handsBench(t, nil)
+	chat := ts.jobs.chat
+	ts.pictures = &pictureStore{chat: chat}
+	call := func(result string) []ToolRound {
+		return []ToolRound{{Calls: []ToolCall{{Name: "read_url", Args: []byte(`{"url":"https://example.org/karl-voss"}`), Result: result}}}}
+	}
+	save := func(ms ...SessionMessage) {
+		if _, err := ts.app.sessions.Update(chat, func(s *Session) { s.Messages = ms }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(SessionMessage{Role: "user", Content: "Read about the pier."}, SessionMessage{Role: "assistant", Content: "I did.", Rounds: call("Ada Brandt built the pier.")},
+		SessionMessage{Role: "user", Content: "Now write it."}, SessionMessage{Role: "assistant", Status: "pending", Rounds: call("Lena Frost built the ferry.")})
+	ts.talk = []ChatMessage{{Role: "user", Content: "Read about the pier."}, {Role: "assistant", Content: "I did."}}
+	held := func() string { ts.wholeTalk = nil; return strings.Join(ts.fromBefore(), "\n") }
+	if got := held(); !strings.Contains(got, "Ada Brandt") || strings.Contains(got, "Lena Frost") || strings.Contains(got, "Now write it.") {
+		t.Errorf("it held:\n%s", got)
+	}
+	onlineHolds(t)
+	if met := ts.metOnline([]heldPart{{name: "Ada Brandt"}, {name: "Lena Frost"}, {name: "Karl Voss"}}); len(met) != 2 || met[1].name != "Karl Voss" {
+		t.Errorf("met online: %v", met)
+	}
+	save(SessionMessage{Role: "user", Content: "Now write it."})
+	if got := held(); got != "Read about the pier.\nI did." {
+		t.Errorf("a chat that was cut back meanwhile:\n%s", got)
+	}
+	ts.pictures.chat = "gone"
+	if got := held(); got != "Read about the pier.\nI did." {
+		t.Errorf("a chat that's gone:\n%s", got)
+	}
+}

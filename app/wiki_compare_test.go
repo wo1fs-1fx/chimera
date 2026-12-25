@@ -230,6 +230,7 @@ func TestOnlyNamesFromTheWebGoToWikipedia(t *testing.T) {
 	}
 	onlineHolds(t)
 	said := func(c ToolCall) string {
+		ts.wholeTalk = nil
 		ts.talk = []ChatMessage{{Role: "user", Content: harbourOnline}, {Role: "assistant", Content: "Done.", extra: &engineExtra{rounds: []ToolRound{{Calls: []ToolCall{c}}}}}}
 		return hold(false)
 	}

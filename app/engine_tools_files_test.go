@@ -487,6 +487,27 @@ func TestARenamedFileIsStillTheModels(t *testing.T) {
 	}
 }
 
+// So are the ones in a folder that moved, and only those.
+func TestTheFilesOfAMovedFolderAreStillTheModels(t *testing.T) {
+	b := newDeskBench(t)
+	b.call("write_file", `{"path": "research/Part 1.md", "content": "one"}`)
+	b.call("write_file", `{"path": "research/more/part2.md", "content": "two"}`)
+	b.call("write_file", `{"path": "research.md", "content": "three"}`)
+	b.call("read_file", `{"path": "notes.md"}`)
+	b.ts.lastSaved = nil
+	b.organize(`[{"do": "move", "path": "research", "to": "build/research"}]`)
+	one, two := bytesSum([]byte("one")), bytesSum([]byte("two"))
+	if s := b.ts.lastSaved; len(s) != 2 || s["build/research/part 1.md"] != one || s["build/research/more/part2.md"] != two {
+		t.Fatalf("not kept on the call: %q", s)
+	}
+	if w := b.ts.wrote; len(w) != 3 || w["build/research/more/part2.md"] != two || w["research.md"] == "" {
+		t.Errorf("known now: %q", w)
+	}
+	if res, _, bad, _ := b.call("write_file", `{"path": "build/research/Part 1.md", "content": "one more"}`); bad {
+		t.Errorf("its own file: %s", res)
+	}
+}
+
 func TestZipAndUnzip(t *testing.T) {
 	b := newDeskBench(t)
 	const chat = "Documents/Chimera/My chat/"

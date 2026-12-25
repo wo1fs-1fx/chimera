@@ -77,6 +77,7 @@ const (
 	memoryLeast   = 1_200 // characters of an answer that's looked through
 	memoryFew     = 3     // names and figures from memory that its model isn't asked about
 	memoryShown   = 40
+	memoryInDoc   = 120 // and of a document of its lead's own: told of 40 of 192, one cut its book in three to hear of more
 	memoryForLead = 14
 
 	jobFromMemory = "[Chimera: your answer isn't sent yet. These names and figures in it are in nothing that you were given or have read, so they come from memory, and such details are often wrong:\n%s\n" +
@@ -338,7 +339,7 @@ func (ts *toolSet) keepEarlier(rel string, old []byte) {
 // Dec 24 2026 a book's third reply was told of 303 names from memory that stood in its research from the first.
 func (ts *toolSet) fromBefore() []string {
 	out := slices.Clone(ts.earlier)
-	for _, m := range ts.talk {
+	for _, m := range ts.chatBefore() {
 		out = append(out, m.Content)
 		for _, r := range m.toolRounds() {
 			for _, c := range r.Calls {
@@ -378,6 +379,42 @@ func (ts *toolSet) fromBefore() []string {
 		return nil
 	})
 	return out
+}
+
+// chatBefore is the chat before the message this reply answers, all of it. Its model may get less (engine_compact.go): the
+// book's eighth reply was told of 152 names from memory, and half of them stood on pages that its earlier replies had
+// read.
+func (ts *toolSet) chatBefore() []ChatMessage {
+	if ts.wholeTalk != nil {
+		return ts.wholeTalk
+	}
+	ts.wholeTalk = ts.talk
+	id := ""
+	switch {
+	case ts.permits != nil:
+		id = ts.permits.chat
+	case ts.pictures != nil:
+		id = ts.pictures.chat
+	}
+	if ts.app == nil || ts.app.sessions == nil || id == "" {
+		return ts.talk
+	}
+	s, err := ts.app.sessions.Get(id)
+	if err != nil {
+		return ts.talk
+	}
+	n := len(s.Messages)
+	for n > 0 && s.Messages[n-1].Role != "user" { // this reply, saved as it goes
+		n--
+	}
+	if n < 2 || n-1 < len(ts.talk) {
+		return ts.talk
+	}
+	ts.wholeTalk = make([]ChatMessage, 0, n-1)
+	for _, m := range s.Messages[:n-1] {
+		ts.wholeTalk = append(ts.wholeTalk, ChatMessage{Role: m.Role, Content: m.Content, extra: &engineExtra{rounds: m.Rounds}})
+	}
+	return ts.wholeTalk
 }
 
 // stringsIn is the strings in some JSON.
@@ -430,7 +467,7 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	if ts.toldMemory == nil {
 		ts.toldMemory = map[string]bool{}
 	}
-	for _, c := range fresh[:min(len(fresh), memoryShown)] {
+	for _, c := range fresh[:min(len(fresh), memoryInDoc)] {
 		ts.toldMemory[c.what] = true
 	}
 	if len(fresh) == 0 {
@@ -442,7 +479,7 @@ func (ts *toolSet) madeFromMemory(name string, a toolArgs) string {
 	}
 	one := len(fresh) == 1
 	return fmt.Sprintf(jobMadeFromMemory, countOf(len(fresh), "name or figure", "names and figures"), map[bool]string{true: "is", false: "are"}[one], map[bool]string{true: "it comes", false: "they come"}[one],
-		listMissing(fresh, memoryShown), still)
+		listMissing(fresh, memoryInDoc), still)
 }
 
 // sourceWords is what a page or a Markdown file of the chat's folder says, its titles marked as Markdown's are; "" for any

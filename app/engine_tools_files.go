@@ -1892,9 +1892,6 @@ func (ts *toolSet) moved(s *fileStep) {
 	if root, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.folder != "" && inDir(root, s.from) && inDir(root, s.to) {
 		ts.jobs.moved(relIn(root, s.from), relIn(root, s.to))
 	}
-	if s.dir {
-		return
-	}
 	named := func(full string) string {
 		if root, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.folder != "" && inDir(root, full) {
 			return relIn(root, full)
@@ -1902,17 +1899,31 @@ func (ts *toolSet) moved(s *fileStep) {
 		return full
 	}
 	was, now := strings.ToLower(named(s.from)), named(s.to)
-	if sum, ok := ts.readFull[was]; ok {
-		delete(ts.readFull, was)
-		ts.readFull[strings.ToLower(now)] = sum
-	}
-	if sum, ok := ts.wrote[was]; ok {
-		delete(ts.wrote, was)
-		ts.wrote[strings.ToLower(now)] = sum
-		if ts.lastSaved == nil {
-			ts.lastSaved = map[string]string{}
+	// went is a file's new name, of the one that moved or, when that's a folder, of one in it. ("research" went into
+	// "build" on Dec 24 2026, and from then on a book's sources weren't known for what its helpers had written.)
+	went := func(at string) (string, bool) {
+		if s.dir && strings.HasPrefix(at, was+"/") || !s.dir && at == was {
+			return now + at[len(was):], true
 		}
-		ts.lastSaved[now] = sum
+		return "", false
+	}
+	for _, at := range slices.Collect(maps.Keys(ts.readFull)) {
+		if to, ok := went(at); ok {
+			sum := ts.readFull[at]
+			delete(ts.readFull, at)
+			ts.readFull[strings.ToLower(to)] = sum
+		}
+	}
+	for _, at := range slices.Collect(maps.Keys(ts.wrote)) {
+		if to, ok := went(at); ok {
+			sum := ts.wrote[at]
+			delete(ts.wrote, at)
+			ts.wrote[strings.ToLower(to)] = sum
+			if ts.lastSaved == nil {
+				ts.lastSaved = map[string]string{}
+			}
+			ts.lastSaved[to] = sum
+		}
 	}
 }
 

@@ -465,7 +465,8 @@ type toolSet struct {
 	// What this reply has read that neither its model nor its helpers wrote, and what of a document made of it was said to
 	// come from memory (job_memory.go).
 	heard      []string
-	talk       []ChatMessage     // the chat before the message this reply answers
+	talk       []ChatMessage     // the chat before the message this reply answers, as its model gets it
+	wholeTalk  []ChatMessage     // and all of it, once it's been asked for (chatBefore)
 	before     map[string]string // wrote as it was when the reply began
 	earlier    []string          // what files of before said that this reply has changed since
 	toldMemory map[string]bool
