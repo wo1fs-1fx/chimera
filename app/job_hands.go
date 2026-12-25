@@ -122,7 +122,8 @@ func (j *remoteJob) handsFor(web, page, script, reads bool) (names []string) {
 // lead may read. Nobody can be asked through it (permits), so it goes nowhere past that folder.
 func (ts *toolSet) forJob(j *remoteJob, names []string) *toolSet {
 	js := &toolSet{app: ts.app, engine: "the model that does this job", folder: ts.folder, set: ts.set, names: names, opened: ts.opened,
-		runs: maps.Clone(ts.runs), webBefore: ts.holdsPages(), noWeb: ts.noWeb, webLinks: map[string]bool{}, sees: j.sees}
+		runs: maps.Clone(ts.runs), webBefore: ts.holdsPages(), noWeb: ts.noWeb, webLinks: map[string]bool{}, sees: j.sees,
+		asked: ts.asked, talk: ts.talk} // what of a text it checks may go to Wikipedia (wiki_compare.go)
 	maps.Copy(js.webLinks, ts.webLinks)
 	for _, l := range webLinkRe.FindAllString(j.Task, 400) { // the lead's own words: a link it wrote is one it had, or Wikipedia's
 		if u, err := webURL(strings.TrimRight(l, ".,;:!?")); err == nil && (ts.webLinks[webKeyOf(u)] || wikiArticleLink(u)) {
@@ -890,7 +891,7 @@ func (ej *engineJobs) makeReady(ctx context.Context, j *remoteJob) error {
 	}
 	var apart []saidClaim
 	if text := j.textToCheck(); text != "" && slices.Contains(j.hands.names, "web_search") {
-		found, held, of := j.hands.ts.holdToArticles(ctx, text, false)
+		found, held, of := j.hands.ts.holdToArticles(ctx, text, false, jobChecksRe.MatchString(j.hands.ts.asked))
 		if apart = found; len(found) > 0 {
 			words += fmt.Sprintf(jobApart, held, of, listMissing(found, 2*memoryShown))
 		}

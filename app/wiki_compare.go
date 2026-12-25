@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"path"
@@ -24,11 +25,12 @@ const (
 	heldShort  = 160 // characters under a heading: fewer say too little
 	heldAtOnce = 3
 	heldTime   = 45 * time.Second
-	heldGap    = 100 * time.Millisecond // between two articles that have to be fetched
 )
 
-// articlesNamed and articleWords are how articles are found and read (variables, for tests).
+// articlesNamed and articleWords are how articles are found and read, heldGap the wait between two that have to be fetched
+// (variables, for tests).
 var (
+	heldGap       = 100 * time.Millisecond
 	articlesNamed = wikiArticles
 	articleWords  = func(ctx context.Context, a *App, title string) (string, error) {
 		p, err := a.webFetch(ctx, wikiPageURL(title))
@@ -79,13 +81,73 @@ func heldParts(text string) (parts []heldPart) {
 	return parts
 }
 
+// metOnline are the parts whose names have come from the web: this computer read them there in the last hours, or the chat
+// had them from there before. Any other may be the person's own, a customer's name say, and nobody asked for those to go
+// to Wikipedia.
+func (ts *toolSet) metOnline(parts []heldPart) (met []heldPart) {
+	var texts []string
+	for _, m := range ts.talk {
+		for _, r := range m.toolRounds() {
+			for _, c := range r.Calls {
+				if c.Web || slices.Contains(goesApart, c.Name) {
+					var args any
+					_ = json.Unmarshal(c.Args, &args)
+					texts = append(append(texts, c.Result), stringsIn(args)...)
+				}
+			}
+		}
+	}
+	webCache.Lock()
+	for _, c := range webCache.m {
+		if time.Since(c.at) < webCacheFor {
+			texts = append(texts, c.page.Title, c.page.Content, string(c.raw))
+			for _, r := range c.results {
+				texts = append(texts, r.Title, r.Content)
+			}
+		}
+	}
+	webCache.Unlock()
+	names := map[int]string{} // those not met yet
+	for i, p := range parts {
+		if n := squashed(p.name); n != "" {
+			names[i] = n
+		}
+	}
+	known := make([]bool, len(parts))
+	for _, s := range texts {
+		if len(names) == 0 {
+			break
+		}
+		s = squashed(s)
+		for i, n := range names {
+			if strings.Contains(s, n) {
+				known[i] = true
+				delete(names, i)
+			}
+		}
+	}
+	for i, p := range parts {
+		if known[i] {
+			met = append(met, p)
+		}
+	}
+	return met
+}
+
 // holdToArticles holds each part of a text that has an article of its own to that article: the names and figures that
-// aren't in it, and how many of how many parts were held. prose: as lookFor takes it. A part whose article lacks a third
-// of all it names is about something else.
-func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose bool) (found []saidClaim, held, of int) {
+// aren't in it, and how many of how many parts were held. prose: as lookFor takes it. mine: the person wants just this
+// text checked, so any of its headings may be looked up. A part whose article lacks a third of all it names is about
+// something else.
+func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose, mine bool) (found []saidClaim, held, of int) {
 	parts := heldParts(text)
-	if len(parts) < heldLeast || ts.offline || ts.webForJobs() != "" {
-		return nil, 0, len(parts)
+	if of = len(parts); of < heldLeast || ts.offline || ts.webForJobs() != "" {
+		return nil, 0, of
+	}
+	if !mine {
+		parts = ts.metOnline(parts)
+	}
+	if len(parts) < heldLeast {
+		return nil, 0, of
 	}
 	ctx, cancel := context.WithTimeout(ctx, heldTime)
 	defer cancel()
@@ -96,7 +158,7 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose bool) 
 	arts, err := articlesNamed(ctx, titles)
 	if err != nil {
 		log.Printf("articles: %v", err)
-		return nil, 0, len(parts)
+		return nil, 0, of
 	}
 	about := make([]string, len(parts)) // each part's article
 	words := map[string]string{}
@@ -112,7 +174,7 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose bool) 
 		}
 	}
 	if len(ask) < heldLeast {
-		return nil, 0, len(parts)
+		return nil, 0, of
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -149,9 +211,9 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose bool) 
 		ts.keepRead(w)
 	}
 	if held < heldLeast {
-		return nil, 0, len(parts)
+		return nil, 0, of
 	}
-	return found, held, len(parts)
+	return found, held, of
 }
 
 const jobApart = "\n\nChimera held each part of the text that has an article of its own on Wikipedia to that article (%d of %d parts). These names and figures aren't in it:\n%s\n" +
@@ -168,7 +230,7 @@ func (ts *toolSet) apartFromArticles(ctx context.Context, name string, a toolArg
 		return ""
 	}
 	ts.say("Holding it to Wikipedia's articles on what it's about…")
-	found, held, of := ts.holdToArticles(ctx, text, true)
+	found, held, of := ts.holdToArticles(ctx, text, true, false)
 	if len(found) == 0 {
 		return ""
 	}

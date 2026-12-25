@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,13 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // articlesIn stands in for Wikipedia: articles by their titles. What was read of them, and which titles were asked for,
 // comes with it.
 func articlesIn(t *testing.T, arts map[string]string) (read, asked *[]string) {
-	was, wasWords := articlesNamed, articleWords
-	t.Cleanup(func() { articlesNamed, articleWords = was, wasWords })
+	was, wasWords, wasGap := articlesNamed, articleWords, heldGap
+	t.Cleanup(func() { articlesNamed, articleWords, heldGap = was, wasWords, wasGap })
+	heldGap = 0
 	read, asked = &[]string{}, &[]string{}
 	articlesNamed = func(ctx context.Context, names []string) (map[string]*wikiArticle, error) {
 		*asked = append(*asked, names...)
@@ -107,7 +110,7 @@ func TestATextIsHeldToItsArticles(t *testing.T) {
 	read, asked := articlesIn(t, arts)
 	ts, _ := handsBench(t, nil)
 	hold := func() string {
-		found, held, of := ts.holdToArticles(context.Background(), text, false)
+		found, held, of := ts.holdToArticles(context.Background(), text, false, true)
 		return fmt.Sprintf("%d of %d: %s", held, of, listMissing(found, 40))
 	}
 	const all = "5 of 5: - under `## 2. Harbor Patrol 2 (2006)`: “Rain”\n- under `## Harbor Patrol: Low Tide`: “Erik Kravchenko”\n- under `## Night Ferry`: 4,300,000"
@@ -143,7 +146,7 @@ func TestATextIsHeldToItsArticles(t *testing.T) {
 		t.Errorf("several things of that name: %s, read %q", got, *read)
 	}
 	*asked = nil
-	if _, held, of := ts.holdToArticles(context.Background(), text[:strings.Index(text, "## Night Ferry")], false); held != 0 || of != 3 || len(*asked) != 0 {
+	if _, held, of := ts.holdToArticles(context.Background(), text[:strings.Index(text, "## Night Ferry")], false, true); held != 0 || of != 3 || len(*asked) != 0 {
 		t.Errorf("a text of three parts: %d of %d, asked for %q", held, of, *asked)
 	}
 	for what, off := range map[string]func(bool){"offline": func(on bool) { ts.offline = on }, "kept off the web": func(on bool) { ts.noWeb = on }} {
@@ -156,6 +159,90 @@ func TestATextIsHeldToItsArticles(t *testing.T) {
 	articlesNamed = func(context.Context, []string) (map[string]*wikiArticle, error) { return nil, errors.New("not now") }
 	if got := hold(); !strings.HasPrefix(got, "0 of 5") {
 		t.Errorf("Wikipedia away: %s", got)
+	}
+}
+
+// onlineHolds is what this computer has read on the web in the last hours, for a test: just these pages.
+func onlineHolds(t *testing.T, pages ...string) {
+	webCache.Lock()
+	defer webCache.Unlock()
+	was := webCache.m
+	t.Cleanup(func() {
+		webCache.Lock()
+		defer webCache.Unlock()
+		webCache.m = was
+	})
+	webCache.m = map[string]webCached{}
+	for i, p := range pages {
+		webCache.m[fmt.Sprint("page https://example.org/", i)] = webCached{at: time.Now(), page: webPage{Content: p}}
+	}
+}
+
+const harbourOnline = "Every game of the series, in order: Harbor Patrol, Harbor Patrol 2, Harbor Patrol: Low\u00a0Tide, Night Ferry and The Pier."
+
+// A heading goes to Wikipedia only when its name has come from the web: any other may be the person's own.
+func TestOnlyNamesFromTheWebGoToWikipedia(t *testing.T) {
+	text, arts := harbourBook()
+	text += "## Rosa Alvarez, our customer\n" + strings.Repeat("She has paid twice, and she wants her money back. ", 5) + "\n"
+	_, asked := articlesIn(t, arts)
+	ts, _ := handsBench(t, nil)
+	hold := func(mine bool) string {
+		*asked = nil
+		_, held, of := ts.holdToArticles(context.Background(), text, true, mine)
+		rest := *asked // in the text's order
+		for _, p := range heldParts(text) {
+			for _, title := range p.titles {
+				if len(rest) > 0 && rest[0] == title {
+					rest = rest[1:]
+				}
+			}
+		}
+		if len(rest) > 0 {
+			t.Errorf("not in the text's order: %q", *asked)
+		}
+		if theirs := strings.Contains(strings.Join(*asked, "\n"), "Rosa"); theirs != mine {
+			t.Errorf("the customer's name went out: %v, %v", theirs, *asked)
+		}
+		return fmt.Sprintf("%d of %d, %d asked for", held, of, len(*asked))
+	}
+	onlineHolds(t)
+	if got := hold(false); got != "0 of 6, 0 asked for" {
+		t.Errorf("nothing came from the web: %s", got)
+	}
+	if got := hold(true); got != "5 of 6, 17 asked for" {
+		t.Errorf("a text they want checked: %s", got)
+	}
+	onlineHolds(t, harbourOnline)
+	if got := hold(false); got != "5 of 6, 15 asked for" {
+		t.Errorf("on a page that was read: %s", got)
+	}
+	onlineHolds(t, strings.Replace(harbourOnline, "Night Ferry and The Pier", "and others", 1))
+	if got := hold(false); got != "0 of 6, 0 asked for" {
+		t.Errorf("three of them: %s", got)
+	}
+	webCache.m = map[string]webCached{"page https://example.org/": {at: time.Now().Add(-webCacheFor), page: webPage{Content: harbourOnline}}}
+	if got := hold(false); got != "0 of 6, 0 asked for" {
+		t.Errorf("read long ago, by any chat: %s", got)
+	}
+	webCache.m = map[string]webCached{"search games": {at: time.Now(), results: []webResult{{Title: "Harbor Patrol and Harbor Patrol 2", Content: "Harbor Patrol: Low Tide. The Pier."}}}}
+	if got := hold(false); got != "4 of 6, 12 asked for" {
+		t.Errorf("in a search's results: %s", got)
+	}
+	onlineHolds(t)
+	said := func(c ToolCall) string {
+		ts.talk = []ChatMessage{{Role: "user", Content: harbourOnline}, {Role: "assistant", Content: "Done.", extra: &engineExtra{rounds: []ToolRound{{Calls: []ToolCall{c}}}}}}
+		return hold(false)
+	}
+	for what, c := range map[string]ToolCall{
+		"pictures it asked for before": {Name: "find_pictures", Args: json.RawMessage(`{"pictures":[{"of":"Harbor Patrol"},{"of":"Harbor Patrol 2"},{"of":"Harbor Patrol: Low Tide"},{"of":"Night Ferry"},{"of":"The Pier"}]}`), Result: "Found and saved 5 pictures."},
+		"what a helper found there":    {Name: "job_results", Result: harbourOnline, Web: true},
+	} {
+		if got := said(c); got != "5 of 6, 15 asked for" {
+			t.Errorf("%s: %s", what, got)
+		}
+	}
+	if got := said(ToolCall{Name: "read_file", Result: harbourOnline}); got != "0 of 6, 0 asked for" {
+		t.Errorf("only in the person's file and message: %s", got)
 	}
 }
 
@@ -180,6 +267,11 @@ func TestADocumentIsHeldToTheArticles(t *testing.T) {
 		t.Errorf("a chat that never looked at the web: %q", got)
 	}
 	ts.webBefore = true
+	onlineHolds(t)
+	if got := say("book.md", "book.pdf"); got != "" {
+		t.Errorf("none of its names came from there: %q", got)
+	}
+	onlineHolds(t, harbourOnline)
 	for what, got := range map[string]string{"the person's own": say("theirs.md", "theirs.pdf"), "no document": say("book.md", "book.html")} {
 		if got != "" {
 			t.Errorf("%s: %q", what, got)
@@ -244,6 +336,8 @@ func TestAJobThatChecksFactsKnowsWhereToLook(t *testing.T) {
 	ts, b := handsBench(t, func(int, submitReq) string {
 		return "## Harbor Patrol 2\nThere is no mission Dust no Rain: the last one is Dust to Dust.\n\nAll the others are right."
 	}, pc("a", "FX1", j27))
+	onlineHolds(t)
+	ts.asked = "Have the entries in games.md fact-checked."
 	if err := os.WriteFile(filepath.Join(ts.folder, "games.md"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +354,19 @@ func TestAJobThatChecksFactsKnowsWhereToLook(t *testing.T) {
 	res, _, _ := toolCall(t, ts, "job_results", `{"wait_for":"all"}`)
 	if want := "Not in Wikipedia's articles on what the text is about, and it says nothing of them: “Erik Kravchenko” (Harbor Patrol: Low Tide), 4,300,000 (Night Ferry). Look them up"; strings.Count(res, want) != 1 {
 		t.Errorf("the lead hears\n%s", res)
+	}
+	// A check that the person didn't ask for looks up only what has come from the web.
+	for said, online := range map[string]string{"Make me a booklet of my notes.": "", "Write about them, please.": harbourOnline} {
+		onlineHolds(t, online)
+		ts.asked = said
+		if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"again","task":"Fact-check every entry against the web.","files":["games.md"],"web":true}]}`); bad {
+			t.Fatal(res)
+		}
+		waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
+		rs := b.reqs()
+		if words := rs[len(rs)-1].Messages[1].Content; strings.Contains(words, "Chimera held each part") != (online != "") {
+			t.Errorf("%s: it's told\n%s", said, words)
+		}
 	}
 	if got := passedOver(nil, "x"); got != "" {
 		t.Errorf("nothing to say: %q", got)
