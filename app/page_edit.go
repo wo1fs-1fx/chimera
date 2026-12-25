@@ -730,6 +730,11 @@ var (
 	// words saying lines are still there, in a comment naming lines an edit left out: "// existing
 	// ship and star drawing", "// draw the ship, the stars, etc."; not "// draw remaining stars"
 	stillNamedRe = regexp.MustCompile(`\b(?:existing|etc)\b`)
+	// "rest" in a thing's own name says nothing of lines: "the rest sphere is only a safety net",
+	// "their rest positions". It cost a koi pond its last repair (Dec 25).
+	restNameRe = regexp.MustCompile(`(?i)\brest[ -](?:pose|positions?|lengths?|shape|sphere|angles?|states?|height|width|offsets?|rotations?|orientation|transforms?|matrix|matrices|quaternions?|frame|radius|scale|curvature|curve|bounds|volume|density|distance|spacing|timer|time|level|mode|period|mass|energy|api|endpoint)\b`)
+	// a line of script that gives a name to something, which a page can do only once
+	declaresRe = regexp.MustCompile(`^(?:export\s+)?(?:const|let|class|function\*?|async\s+function)\s+[\w$\[{]`)
 )
 
 // elidedIn is a line of an edit's new lines that stands for lines left out ("// ... rest
@@ -776,6 +781,7 @@ func saidLeftOut(l, prev string, more bool) bool {
 	if s == "" || len(s) >= 120 {
 		return false
 	}
+	s = restNameRe.ReplaceAllString(s, "")
 	said := firstElidedRe.MatchString(s) || more && (moreElidedRe.MatchString(s) || commented && elidedWordRe.MatchString(sayingWords(s)))
 	if commented {
 		return said
@@ -898,7 +904,7 @@ func leftOut(l, prev string, c cut) bool {
 		}
 		s = in[1]
 	}
-	w := sayingWords(s)
+	w := strings.Join(strings.Fields(restNameRe.ReplaceAllString(sayingWords(s), "")), " ")
 	switch {
 	case dotsFirstRe.MatchString(s), leftOutRe.MatchString(w):
 		return true
@@ -955,25 +961,46 @@ type cut struct {
 // Its places are between the lines it keeps, as they were or changed (keptLines). Counted over the
 // whole edit, new lines at one place hid lines left out at another: four lines of a gradient at the
 // top of draw() let "// then draw the ship and stars as before" stand for the two calls at its end,
-// and the page drew neither (Dec 4).
+// and the page drew neither (Dec 4). Lines it had twice and has once now aren't left out
+// (secondCopy).
 func cutOf(find, repl []string) cut {
 	a, b := nonBlank(find), nonBlank(repl)
 	c := cut{drops: true, gone: map[string]bool{}}
 	ka, kb := -1, -1
 	for _, k := range append(keptLines(a, b), [2]int{len(a), len(b)}) {
-		if codeCount(a[ka+1:k[0]]) > codeCount(b[kb+1:k[1]]) {
-			c.lossy = true
-		}
-		for _, l := range a[ka+1 : k[0]] {
-			if codeLine(l) {
-				for _, w := range namedWords(l) {
-					c.gone[w] = true
+		if out := a[ka+1 : k[0]]; !secondCopy(out, b) {
+			if codeCount(out) > codeCount(b[kb+1:k[1]]) {
+				c.lossy = true
+			}
+			for _, l := range out {
+				if codeLine(l) {
+					for _, w := range namedWords(l) {
+						c.gone[w] = true
+					}
 				}
 			}
 		}
 		ka, kb = k[0], k[1]
 	}
 	return c
+}
+
+// secondCopy says whether lines an edit takes out are ones its new lines still have, every line of
+// code of them as it was, among them one that gives a name to something: the page had them twice and
+// broke by it ("Identifier 'headMat' has already been declared"). The edit that takes one copy out is
+// the repair, whatever a comment beside it says ("created here once", Dec 25: a knight stayed black).
+func secondCopy(out, repl []string) bool {
+	names := false
+	for _, l := range out {
+		if !codeLine(l) {
+			continue
+		}
+		if !slices.Contains(repl, l) {
+			return false
+		}
+		names = names || declaresRe.MatchString(l)
+	}
+	return names
 }
 
 // nonBlank is lines trimmed, without the blank ones.

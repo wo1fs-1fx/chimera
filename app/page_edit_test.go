@@ -635,6 +635,21 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 			t.Errorf("%s, in place of lines it left out: should have been refused: %d applied, %q", l, r.Applied, r.Misses)
 		}
 	}
+	// "rest" in a thing's own name says nothing of lines, unless the comment says they stay all the same.
+	for _, l := range []string{
+		"/* the rest sphere is only a safety net; the first frame measures it for real */", "// Their rest positions", "// Rest length of a spring",
+	} {
+		e := pageEdit{Find: update, Replace: "    function update(dt) {\n      " + l + "\n    }"}
+		if r := editPage(game, []pageEdit{e}); len(r.Misses) > 0 || r.Applied != 1 {
+			t.Errorf("%s: a thing's name should go in: %q", l, r.Misses)
+		}
+	}
+	for _, l := range []string{"// the rest sphere stays the same", "// the rest positions as before", "// rest pose and the rest"} {
+		e := pageEdit{Find: update, Replace: "    function update(dt) {\n      " + l + "\n    }"}
+		if r := editPage(game, []pageEdit{e}); r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+l+"`)") {
+			t.Errorf("%s: should have been refused: %d applied, %q", l, r.Applied, r.Misses)
+		}
+	}
 	// A comment there that speaks of nothing still there goes in: the lines went on purpose.
 	if r := editPage(game, []pageEdit{{Find: update, Replace: "    function update(dt) {\n      // The player can't move while paused\n    }"}}); len(r.Misses) > 0 || r.Applied != 1 {
 		t.Errorf("a comment where lines were taken out: %q", r.Misses)
@@ -821,6 +836,31 @@ func TestLinesLeftOutAtOnePlaceOfAnEdit(t *testing.T) {
 
 // The rest of a page line goes on after a piece's new text: a comment at its end would comment it
 // out, so the edit is refused (Dec 4). Without one, or with one that's closed, it goes in.
+// A page that gives something its name twice breaks ("Identifier 'mask' has already been
+// declared"). Taking the second copy out is the repair, whatever the comment beside it says.
+func TestASecondCopyTakenOutLeavesNothingOut(t *testing.T) {
+	draw := "    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }"
+	mask := "    const mask = document.createElement('canvas');\n    mask.width = 32;\n    mask.getContext('2d').fillRect(0, 0, 32, 32);\n"
+	twice := mask + "    // The mask\n" + mask
+	page := strings.Replace(editTestPage, draw, twice+draw, 1)
+	once := "    // The mask (made here once)\n" + mask
+	r := editPage(page, []pageEdit{{Find: strings.TrimSuffix(twice, "\n"), Replace: strings.TrimSuffix(once, "\n")}})
+	if len(r.Misses) > 0 || r.Applied != 1 || strings.Count(r.Page, "const mask") != 1 || !strings.Contains(r.Page, once+draw) {
+		t.Errorf("a second copy taken out: %d applied, %q", r.Applied, r.Misses)
+	}
+	for _, c := range []struct{ name, find, repl string }{
+		// One of the lines taken out stands nowhere else.
+		{"a copy with a line of its own", "    mask.id = 'face';\n" + twice, once},
+		// Nothing gets its name twice: a call that stands there twice may be meant.
+		{"a call made twice", "    drawStar(ctx);\n    drawStar(ctx);\n", "    drawStar(ctx);\n    // the star here\n"},
+	} {
+		page := strings.Replace(editTestPage, draw, c.find+draw, 1)
+		if r := editPage(page, []pageEdit{{Find: strings.TrimSuffix(c.find, "\n"), Replace: strings.TrimSuffix(c.repl, "\n")}}); r.Applied != 0 || r.Page != page || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out") {
+			t.Errorf("%s: should have been refused: %d applied, %q", c.name, r.Applied, r.Misses)
+		}
+	}
+}
+
 func TestACommentEndingAPieceKeepsTheRestOfItsLine(t *testing.T) {
 	page := "<script>\nfunction frame() { drawShip(); drawRocks(); drawHUD(); }\n</script>"
 	for _, e := range []pageEdit{

@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.7** | not yet | Right repairs of a page go in, where a word in a comment had them turned down |
 | **1.3.6** | not yet | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
 | **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
 | **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
@@ -24,6 +25,10 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.7: repairs that get through (not released yet)
+
+- **Right repairs are no longer turned down.** When a model sends only the changes to its page, Chimera refuses one whose comment stands for lines it left out ("// rest unchanged"), since the page would lose them. It took two good ones for that. One spoke of a koi's "rest sphere", which is a term from 3D graphics. The other took out a block that stood in the page twice and broke it, and its comment said "created here once". Each cost its model a round, and a small model may not get another. Both kinds go in now.
 
 ### 1.3.6: pages that get mended (not released yet)
 
