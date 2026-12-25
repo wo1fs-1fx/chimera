@@ -1879,6 +1879,11 @@ func TestAModelIsAskedWithOnlyThePage(t *testing.T) {
 	if sent, _ := c.o.requests(1); len(sent[0]) < 8 {
 		t.Fatalf("two pages: asked with %d messages, without the chat before", len(sent[0]))
 	}
+	c.o.answer(pageGoneLater, pageGoneLater)
+	before = c.o.count()
+	if _, reply := c.ask(chatReq{Message: "now make it green"}); c.o.count() != before+2 || reply.Content != "I didn't change the page." || !strings.Contains(reply.Note, "The whole page didn't come") {
+		t.Fatalf("two pages, and its line twice: %d requests, %q, %q", c.o.count()-before, reply.Content, reply.Note)
+	}
 }
 
 // Edits in a reply that also asks for things to be made go into the page, whether or not anything
