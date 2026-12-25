@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,11 +73,13 @@ func TestAJobHoldsEachPartToItsOwnArticle(t *testing.T) {
 	if talk[0].Options != nil || talk[0].Model != "m-a" {
 		t.Errorf("its talk goes to %s with %v", talk[0].Model, talk[0].Options)
 	}
+	// It gets the parts that are left, and neither the others nor what came of them, which it would write out again.
 	told := talk[0].Messages[1].Content
-	for _, want := range []string{"Fact-check every entry against the web.", "The file `games.md`:", "Chimera has had you hold 4 parts of the text to their own articles on Wikipedia already",
-		"look up what the text claims in the parts that weren't: Lighthouse Keeper; The Pier. Then, as far as your calls go, look up what's marked NOT THERE and matters"} {
-		if !strings.Contains(told, want) {
-			t.Errorf("without %q it's told\n%s", want, told)
+	for want, in := range map[string]bool{"Fact-check every entry against the web.\n\nChimera has had you hold 4 parts of the text to their own articles on Wikipedia already": true,
+		"What's left for you: Lighthouse Keeper; The Pier. Look up on the web what the text claims there.": true, "That's all that's left of the text:\n```\n": true, "\n## The Pier\n": true, "\n## Lighthouse Keeper\n": true,
+		"\n## Night Ferry\n": false, "\n## Harbor Patrol": false, "Dust no Rain": false, "WRONG": false} {
+		if strings.Contains(told, want) != in {
+			t.Errorf("%q in it is %v:\n%s", want, !in, told)
 		}
 	}
 	res, _, _ := toolCall(t, ts, "job_results", `{"wait_for":"all"}`)
@@ -91,6 +94,63 @@ func TestAJobHoldsEachPartToItsOwnArticle(t *testing.T) {
 	}
 	if !strings.Contains(res, "after 5 parts held to their articles") {
 		t.Errorf("its line:\n%s", res)
+	}
+}
+
+// With nothing left of the text, the job's model does what else it was asked for, and says nothing when that's nothing. A
+// text that stands in the task itself stays there.
+func TestWhenEachPartHadAnArticle(t *testing.T) {
+	text, arts := harbourBook()
+	articlesIn(t, arts)
+	for name, c := range map[string]struct {
+		pier, says, ends string
+		inTask           bool
+		told             []string
+	}{
+		"nothing more":  {"ALL RIGHT", "**Nothing to add.**", "Nothing found in: Harbor Patrol; The Pier.", false, []string{"The file `games.md`:", "\n## Night Ferry\n", "5 parts of the text", "answer only: NOTHING TO ADD"}},
+		"its spelling":  {"ALL RIGHT", "“Lisbon” is spelled right.", "The Pier.\n\n“Lisbon” is spelled right.", false, []string{"answer only: NOTHING TO ADD"}},
+		"in its task":   {"Hm.", "The pier is real.", "couldn't be read: The Pier.\n\nThe pier is real.", true, []string{"\n## Night Ferry\n", "What's left for you: The Pier. Look up on the web"}},
+		"not a word":    {"ALL RIGHT", " ", "Nothing found in: Harbor Patrol; The Pier.", false, nil},
+		"in some words": {"ALL RIGHT", "I have nothing to add to the list, but the title is wrong.", "I have nothing to add to the list, but the title is wrong.", false, nil},
+	} {
+		ts, b := handsBench(t, func(turn int, r submitReq) string {
+			ask := r.Messages[1].Content
+			if strings.HasPrefix(ask, "ARTICLE (Wikipedia, \"The Pier") {
+				return c.pier
+			} else if strings.HasPrefix(ask, "ARTICLE") {
+				return factsReader(ask)
+			}
+			return c.says
+		}, pc("a", "FX1", j27))
+		onlineHolds(t)
+		ts.asked = "Have the entries in games.md fact-checked."
+		if err := os.WriteFile(filepath.Join(ts.folder, "games.md"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		job := map[string]any{"name": "facts", "task": "Fact-check every entry against the web, and look at the spelling.", "web": true}
+		if c.inTask {
+			job["task"] = "Fact-check every entry against the web:\n\n" + text
+		} else {
+			job["files"] = []string{"games.md"}
+		}
+		args, _ := json.Marshal(map[string]any{"jobs": []any{job}})
+		if res, _, bad := toolCall(t, ts, "start_jobs", string(args)); bad {
+			t.Fatal(res)
+		}
+		waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
+		_, talk := factsAsked(b.reqs())
+		if len(talk) == 0 {
+			t.Fatalf("%s: it wasn't asked for the rest", name)
+		}
+		for _, want := range c.told {
+			if told := talk[0].Messages[1].Content; !strings.Contains(told, want) || strings.Contains(told, "That's all that's left") {
+				t.Errorf("%s: without %q it's told\n%s", name, want, told)
+			}
+		}
+		res, _, _ := toolCall(t, ts, "job_results", `{"wait_for":"all"}`)
+		if at := strings.Index(res, c.ends); at < 0 || strings.Contains(strings.ToLower(res), "nothing to add") != (name == "in some words") {
+			t.Errorf("%s: the lead hears\n%s", name, res)
+		}
 	}
 }
 
@@ -201,7 +261,7 @@ func TestPartsThereIsNoTimeFor(t *testing.T) {
 	}
 	waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
 	parts, talk := factsAsked(b.reqs())
-	if len(parts) != 2 || len(talk) == 0 || !strings.Contains(talk[0].Messages[1].Content, "in the parts that weren't: Harbor Patrol: Low Tide; Night Ferry; The Pier. Then") {
+	if len(parts) != 2 || len(talk) == 0 || !strings.Contains(talk[0].Messages[1].Content, "What's left for you: Harbor Patrol: Low Tide; Night Ferry; The Pier. Look up") {
 		t.Fatalf("%d parts, %d turns", len(parts), len(talk))
 	}
 	res, _, _ := toolCall(t, ts, "job_results", `{"wait_for":"all"}`)
@@ -249,7 +309,7 @@ func TestWhatAPartsReaderSays(t *testing.T) {
 		}
 	}
 	var none *factsCheck
-	if none.done() != 0 || none.next() != "" || none.with("x") != "x" {
+	if none.done() != 0 || none.next("a", "b", "c") != "abc" || none.with("x") != "x" {
 		t.Error("a job that checks nothing")
 	}
 }

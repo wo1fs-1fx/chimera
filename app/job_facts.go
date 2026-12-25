@@ -32,9 +32,15 @@ const factsAsk = "ARTICLE (Wikipedia, \"%s\"):\n%s\n\nTEXT (one part of a longer
 	"WRONG is for what the ARTICLE says otherwise: another year, place, person, number or order of events. NOT THERE is for a definite claim that the ARTICLE says nothing of.%s " +
 	"Leave out what's right, what's only worded differently, and plain judgments. Go by the ARTICLE alone, not by what you remember. When everything agrees, answer only: ALL RIGHT"
 
-// factsDone tells a job's model what came of the parts, and what's left for it.
-const factsDone = "\n\nChimera has had you hold %s of the text to %s on Wikipedia already, sentence by sentence. This is what came of it. It goes to the model that handed you this job as it stands, so don't write it out again:\n\n%s\n\nWhat's left for you: %s" +
-	"Answer with only what you add to this, each with the page it comes from, or say that you have nothing to add."
+// What a job's model hears once its parts are done, and what's left for it. It isn't shown what came of them: on Dec 24
+// 2026 one was, asked for only what it had to add, and wrote all of it out again for nine minutes.
+const (
+	factsDone = "\n\nChimera has had you hold %s of the text to %s on Wikipedia already, sentence by sentence. " +
+		"What came of it goes to the model that handed you this job, so don't check that again, and don't write about it.\n\n"
+	factsLeft = "What's left for you: %s. Look up on the web what the text claims there. Answer with what's wrong there and what's right, each with the page it comes from, or say that you found nothing wrong. " +
+		"If the job asks for anything else, add that."
+	factsNone = "If the job asks for anything else, do that now, and answer with only that. If it doesn't, answer only: NOTHING TO ADD"
+)
 
 // factsFind is something a part says and its article doesn't: wrong when that says otherwise, in its own words (copied) or
 // as the model that read it put it.
@@ -45,6 +51,7 @@ type factsFind struct {
 
 // factsCheck is how far a job is with the parts of the text it checks.
 type factsCheck struct {
+	text   string
 	parts  []heldPart
 	finds  [][]factsFind // what came of those done so far
 	unread []string      // those whose answer couldn't be read
@@ -58,7 +65,7 @@ func (ts *toolSet) factsOf(ctx context.Context, text string, mine bool) *factsCh
 	if len(parts) == 0 {
 		return nil
 	}
-	f := &factsCheck{parts: parts, of: of}
+	f := &factsCheck{text: text, parts: parts, of: of}
 	for _, p := range heldParts(text) {
 		if !slices.ContainsFunc(parts, func(o heldPart) bool { return o.text == p.text }) {
 			f.rest = append(f.rest, p.name)
@@ -197,28 +204,43 @@ func (f *factsCheck) left() (names []string) {
 	return names
 }
 
-// next tells the job's model what came of the parts, and what's left to look up.
-func (f *factsCheck) next() string {
+// next is what a job's model is asked once the parts are done: its task, with what's left of the text in its files.
+func (f *factsCheck) next(task, files, shows string) string {
 	if f.done() == 0 {
-		return ""
-	}
-	todo := ""
-	if rest := append(slices.Clone(f.rest), append(f.left(), f.unread...)...); len(rest) > 0 {
-		todo = "look up what the text claims in the parts that weren't: " + strings.Join(rest, "; ") + ". Then, as far as your calls go, look up"
-	} else {
-		todo = "look up, as far as your calls go,"
+		return task + files + shows
 	}
 	n := len(f.finds) - len(f.unread)
-	return fmt.Sprintf(factsDone, countOf(n, "part", "parts"), map[bool]string{true: "its own article", false: "their own articles"}[n == 1], f.said(),
-		todo+" what's marked NOT THERE and matters: say where it stands, or that nothing has it. Do whatever else the job asks for. ")
+	held := fmt.Sprintf(factsDone, countOf(n, "part", "parts"), map[bool]string{true: "its own article", false: "their own articles"}[n == 1])
+	rest := append(slices.Clone(f.rest), append(f.left(), f.unread...)...)
+	switch {
+	case len(rest) == 0:
+		return task + files + shows + held + factsNone
+	case unfenced(files) == "": // the text stands in the task
+		return task + files + shows + held + fmt.Sprintf(factsLeft, strings.Join(rest, "; "))
+	}
+	text := f.unchecked()
+	fence := tickFence(text)
+	return task + shows + held + fmt.Sprintf(factsLeft, strings.Join(rest, "; ")) + "\n\nThat's all that's left of the text:\n" + fence + "\n" + text + "\n" + fence
 }
+
+// unchecked is the text without the parts that were held to their articles.
+func (f *factsCheck) unchecked() string {
+	return strings.Join(slices.DeleteFunc(sectionsOf(f.text), func(s string) bool {
+		return slices.ContainsFunc(f.parts[:len(f.finds)], func(p heldPart) bool { return p.text == s && !slices.Contains(f.unread, p.name) })
+	}), "\n\n")
+}
+
+var factsNoneRe = regexp.MustCompile(`(?i)^\W*(?:nothing to add\W*)?$`)
 
 // with is a job's answer with what came of the parts.
 func (f *factsCheck) with(answer string) string {
 	if f.done() == 0 {
 		return answer
 	}
-	return strings.TrimSpace(f.said() + "\n\n" + strings.TrimSpace(withoutFence(unfencedText(answer))))
+	if answer = strings.TrimSpace(withoutFence(unfencedText(answer))); factsNoneRe.MatchString(answer) {
+		return f.said()
+	}
+	return f.said() + "\n\n" + answer
 }
 
 // partsAnyway hands in what came of the parts of a text when its job can't go on: that's worth having by itself (its

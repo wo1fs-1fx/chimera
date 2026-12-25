@@ -1536,7 +1536,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		ej.mu.Lock()
 		req.Model = firstOf(req.Model, j.ran)
 		ej.mu.Unlock()
-		msgs[1].Content += j.facts.next()
+		msgs[1].Content = j.facts.next(j.Task, j.Files, j.shows)
 	}
 	for talks {
 		answer.Reset()
