@@ -265,7 +265,7 @@ type pageRun struct {
 func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scriptName string) (out pageRun) {
 	tok := r.pa.previews.add(html, folder)
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
-	log := &pageLog{base: base, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
+	log := &pageLog{base: base, page: html, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
 	r.cur.Store(log)
 	stuck := false
 	defer func() {
@@ -417,13 +417,14 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	for _, s := range log.errors {
 		problems = append(problems, "console error: "+s)
 	}
-	for _, s := range log.failed {
+	failed := append([]string(nil), log.failed...)
+	log.mu.Unlock()
+	for _, s := range whereLibrariesAre(ctx, failed) {
 		problems = append(problems, "didn't load: "+s)
 		if strings.HasPrefix(s, "http") && offlineRe.MatchString(s) {
 			out.Offline = true
 		}
 	}
-	log.mu.Unlock()
 	if radius := slices.IndexFunc(problems, radiusNaN); r.play.Load() && !stuck && (three.wrongNumbers() || radius >= 0) { // which line that began with (page_nan.go)
 		r.cur.Store(nil) // the page's second opening is no part of what it did
 		if whence := whenceNaN(ctx, r.cc, base); whence != "" && three.wrongNumbers() {

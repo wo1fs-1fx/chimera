@@ -92,6 +92,7 @@ type pageLog struct {
 	mu         sync.Mutex
 	base       string // the page's folder address, for paths in it
 	folder     string // the chat's folder, to tell a missing file from a refused one
+	page       string // its own text, to say on which of its lines a shader's mistake stands (page_shader.go)
 	exceptions []string
 	errors     []string
 	warnings   []string
@@ -289,6 +290,10 @@ func (l *pageLog) take(m cdpMsg) {
 			}
 		}
 		text := strings.Join(parts, " ")
+		if s := shaderWords(text, l.page); s != "" && p.Type == "error" { // three.js's page and a half (page_shader.go)
+			l.add(&l.errors, s)
+			return
+		}
 		if p.StackTrace != nil && len(p.StackTrace.CallFrames) > 0 && p.StackTrace.CallFrames[0].URL != "" {
 			f := p.StackTrace.CallFrames[0]
 			text += fmt.Sprintf(" (%s, line %d)", l.short(f.URL), f.LineNumber+1)
@@ -554,7 +559,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: Chimera couldn't talk to Chrome (" + err.Error() + ").", "Couldn't check " + shown, true
 	}
 	defer cc.close()
-	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
+	log := &pageLog{base: base, page: string(html), folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
 	if served != nil {
 		log.folder = "" // what its server has isn't what's in the folder
 	}
@@ -716,6 +721,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	log.mu.Unlock()
+	failed = whereLibrariesAre(cctx, failed)
 
 	dark, why, atFault := "", "", false // hardly anything is to be seen in it, and why (page_dark.go); after its words, which aren't to have any of ours
 	if ts.set >= toolSetSite && !stuck && len(shot) > 0 {

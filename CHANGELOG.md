@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.3.7** | not yet | Right repairs of a page go in, where a word in a comment had them turned down, and models hear which line broke the numbers of a 3D scene |
+| **1.3.7** | not yet | Right repairs of a page go in, where a word in a comment had them turned down, and models hear which line of a page broke a 3D scene's numbers or its shader |
 | **1.3.6** | not yet | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
 | **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
 | **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
@@ -30,6 +30,8 @@ Newest first. Dates are given where the project's history records them. Every re
 
 - **Right repairs are no longer turned down.** When a model sends only the changes to its page, Chimera refuses one whose comment stands for lines it left out ("// rest unchanged"), since the page would lose them. It took two good ones for that. One spoke of a koi's "rest sphere", which is a term from 3D graphics. The other took out a block that stood in the page twice and broke it, and its comment said "created here once". Each cost its model a round, and a small model may not get another. Both kinds go in now.
 - **The line behind a wrong number.** When a thing in a page's 3D scene has a place, a size or a turn that isn't a number (NaN), nothing of it is drawn, and no error says why. A model worked on such a page for nine replies: it heard that "an unnamed Group" had one, and never found where. Now Chimera opens the page once more, keeps an eye on every place, turn, size and corner, and names the line that gave the first wrong one: "`rotation.z` is set to NaN as the scene is built, on line 466: `pageGroup.rotation.z = …`". A page that's played after its reply gets this, and so does check_page.
+- **A shader's mistake, by its line.** Shaders are the small programs that paint water, glow and fog, and a mistake in one was the most common thing to break in a day of 3D scenes. The message for it is a page and a half long, and Chimera cut it short right before the line that was wrong. Some models needed five replies for one word. Now they hear the line itself, what's wrong with it, and where in the page it stands.
+- **Where three.js keeps its parts.** A page that looks for one in the wrong place, such as `OrbitControls.js` one folder too high, used to get "404" and nothing else; one model read that five times and never found it. Chimera works out where the file should be, asks the library's server whether it's there, and gives the address and the line for the import map.
 
 ### 1.3.6: pages that get mended (not released yet)
 
