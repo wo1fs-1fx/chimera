@@ -1809,6 +1809,7 @@ type pageEditJob struct {
 	edits  string // the reply as the model wrote it, when its edits went in
 	failed string // the edits that didn't fit, when the whole page was asked for
 	need   int    // the window a whole page would need, thinking aside
+	alone  int    // the same, asked for with only the page and the message (pageAlone)
 	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, edits sent for one didn't fit either, or the next reply writes it
 	others bool   // its message didn't ask for edits, and the chat sends another page whole: edits sent all the same don't say which they're for
 }
@@ -1862,7 +1863,8 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	job := gen.edit
 	content, thinking, _ := gen.Snapshot()
 	w, who := g.app.chatWindow(req)
-	asks := !later && !(w > 0 && job.need > w) // a whole page can be asked for here (below)
+	asks := !later && (w == 0 || job.need <= w)                  // a whole page can be asked for here (below),
+	alone := !later && !job.others && (w == 0 || job.alone <= w) // or with only the page and the message
 	// A whole page written instead of edits is taken as it is when no edit was read. Beside markers
 	// it can't read, it's taken too, unless it's a page for another file, or an edit in another form
 	// stands beside it (editBesidePage) and the whole page can be asked for. Words naming the form
@@ -1870,7 +1872,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	// edits that didn't fit (Dec 4). Where it can't be asked for, the reply's page became the page
 	// all the same, under a note saying the page stayed as it was.
 	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && len(edits) == 0 &&
-		(bad == "" || !pageEditRe.MatchString(content) && !otherFile(pageLabel(content), job.label) && !(asks && editBesidePage(content, job.base))) {
+		(bad == "" || !pageEditRe.MatchString(content) && !otherFile(pageLabel(content), job.label) && !((asks || alone) && editBesidePage(content, job.base))) {
 		if page, ok := pageInReply(content); ok && len(page) >= len(job.base)/2 {
 			job.whole = true // a whole page, as asked for next time (or it would answer edits with pages)
 			gen.addNote("It wrote the whole page out instead of edits.")
@@ -1891,7 +1893,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	// They don't fit: the page stays as it was, and the whole page is asked for, if the model's
 	// window can hold one. Otherwise that would only be cut off too: with a skill line and the page,
 	// the 12B here (16K) ran out of room for a rename's edits, and then for the page (Dec 3).
-	if !asks {
+	if !asks && !alone {
 		log.Printf("chat %s: the edits didn't fit the page (%s), and a whole page wouldn't fit %s", gen.sessionID, why, who)
 		job.kept = true
 		g.notThatLine(gen)
@@ -1924,7 +1926,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 		job.failed = content
 		gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so Chimera kept the page as it was and asked for the whole page.")
 	}
-	if !gone || job.others {
+	if asks && (!gone || job.others) {
 		next = ask(msgs, "Its edits didn't fit the page: asking for the whole page…")
 		if done, why = g.wholePageCame(ctx, gen, next, fix, "It sent edits again, and these fit: "); done {
 			return next
@@ -1935,8 +1937,8 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	// got this far four times in eleven repairs. Two gave back Chimera's line for an earlier page, all
 	// that their own replies said in what they were sent; one said that the page was fine, and one sent
 	// edits that didn't fit either.
-	if !job.others {
-		log.Printf("chat %s: asked for the whole page, it sent none (%s); asking with only the page", gen.sessionID, why)
+	if alone {
+		log.Printf("chat %s: asking for the whole page with only the page (%s)", gen.sessionID, why)
 		next = ask(pageAlone(msgs, job.base), "Asking once more for the whole page…")
 		if done, why = g.wholePageCame(ctx, gen, next, fix, "Asked once more, it sent edits, and these fit: "); done {
 			return next
@@ -1947,6 +1949,32 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	g.notThatLine(gen)
 	gen.addNote("The whole page didn't come (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was. Ask again, or pick another model.")
 	return next
+}
+
+// editRoom is the room a reply of edits gets when there's none for a whole page. Of the night's eleven
+// repairs on Dec 25, the longest reply of edits that went in took 1,600 tokens.
+const editRoom = 4096
+
+// fitEdits fits a request for edits into the window of the model it goes to. need is what it takes
+// with room to write the whole page again, since edits that don't fit end in that. A computer of the
+// network turned such a request down when its model held less ("doesn't lend … with enough room for
+// this much text"), so in a 32K window no page over about 45 KB could be changed, nor one whose first
+// reply had run long (Dec 25). Now the chat goes with room for edits alone, or, when that's too much
+// as well, only the page and the message do.
+func (g *GenManager) fitEdits(gen *generation, req chatReq, history []ChatMessage, need, pics int) ([]ChatMessage, int) {
+	w, who := g.app.chatWindow(req)
+	if w == 0 || need <= w {
+		return history, need
+	}
+	if historyTokens(history)+pics+editRoom <= w {
+		return history, w
+	}
+	alone := pageAlone(history, gen.edit.base)
+	if historyTokens(alone)+pics+editRoom > w {
+		return history, need
+	}
+	gen.addNote(fmt.Sprintf("%s holds %s tokens, too few for this whole chat, so only the page and this message went to it.", who, fmtK(w)))
+	return alone, min(gen.edit.alone, w)
 }
 
 // notThatLine puts words of its own in the place of a reply that's only Chimera's line for an older
@@ -1997,7 +2025,7 @@ func pageAlone(msgs []ChatMessage, page string) []ChatMessage {
 		out = append(out, m)
 	}
 	last := msgs[len(msgs)-1]
-	if !strings.Contains(last.Content, pageNowHead) {
+	if !strings.Contains(last.Content, strings.TrimRight(page, "\n")) {
 		last.Content = strings.Replace(pageNow{Page: page, Attach: true}.line(), pageNowHead, "The page as it stands now:", 1) + "\n\n" + last.Content
 	}
 	return append(out, last)

@@ -2172,6 +2172,81 @@ func TestNoWholePageWhenTheWindowCantHoldOne(t *testing.T) {
 	}
 }
 
+// A change to a page whose chat, with room for writing the page again, is more than its model's window
+// holds: the chat goes with room for edits, or, when that's too much too, only the page and the
+// message; and the whole page, when it's needed, is asked for with only the page. A computer of the
+// network turned such a repair down (Dec 25), though the edits it was to give are short.
+func TestABigPageIsChangedInASmallWindow(t *testing.T) {
+	c := newEditChat(t)
+	w, _ := c.a.chatWindow(chatReq{Model: "qwen3:14b", Here: true})
+	if w < 16384 {
+		t.Skip("no window known for the model, or a small one:", w)
+	}
+	filler := func(share float64) string { return strings.Repeat("notes on the game ", int(share*float64(w))/6) } // that much of the window
+	page := func(share float64) string {
+		return strings.Replace(editTestPage, "</head>", "<!-- "+filler(share)+"-->\n</head>", 1)
+	}
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	const little = "too few for this whole chat, so only the page and this message went to it."
+	for _, x := range []struct {
+		name        string
+		page, words float64 // how much of the window the page takes, and the words before it
+		answers     []string
+		chat        []bool // which of the requests hold the chat
+		note        string
+	}{
+		{"all of it fits", .3, .1, []string{missed, "page"}, []bool{true, true}, "asked for the whole page."},
+		{"room for edits, not for the page", .6, 0, []string{headline}, []bool{true}, "Chimera put its 1 edit into the page"},
+		{"nor for the page alone", .6, 0, []string{missed}, []bool{true}, "A whole page wouldn't fit either: it would need about"},
+		{"the page fits alone", .4, .3, []string{missed, "page"}, []bool{true, false}, "asked for the whole page."},
+		{"the chat is too long", .3, .65, []string{headline}, []bool{false}, little},
+		{"the chat is too long, and the edits miss", .3, .65, []string{missed, "page"}, []bool{false, false}, little},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			c := newEditChat(t)
+			was := page(x.page)
+			now := strings.Replace(was, "Catch the stars", "Catch them all", 1)
+			c.o.answer(filler(x.words) + "\n\n```html\n" + was + "\n```")
+			c.ask(chatReq{Message: "make a little game"})
+			for _, a := range x.answers {
+				if a == "page" {
+					a = "```html\n" + now + "\n```"
+				}
+				c.o.answer(a)
+			}
+			before := c.o.count()
+			_, reply := c.ask(chatReq{Message: "Change the headline", Edits: true})
+			if n := c.o.count() - before; n != len(x.chat) {
+				t.Fatalf("asked %d times, not %d: %q", n, len(x.chat), reply.Note)
+			}
+			sent, _ := c.o.requests(len(x.chat))
+			for i, chat := range x.chat {
+				last := sent[i][len(sent[i])-1].Content
+				if (len(sent[i]) == 4) != chat || !chat && len(sent[i]) != 2 || strings.Count(last, "<h1>Catch the stars</h1>") != map[bool]int{false: 1}[chat] || !strings.Contains(last, "Change the headline") {
+					t.Fatalf("request %d: %d messages, the last of %d characters", i+1, len(sent[i]), len(last))
+				}
+			}
+			if p, _ := pageInReply(reply.Content); !strings.Contains(reply.Note, x.note) || (strings.Contains(reply.Note, little) != (x.note == little)) || (p == now) == strings.Contains(x.note, "wouldn't fit") {
+				t.Fatalf("%q\nthe page changed: %v", reply.Note, p == now)
+			}
+		})
+	}
+	// What a computer of the network is asked for: never more than its model holds, if edits fit.
+	for _, x := range []struct {
+		page, words, need float64 // of the window, but for the few tokens around them
+		alone             bool
+	}{{.3, .1, .7, false}, {.6, 0, 1, false}, {.4, .3, 1, false}, {.3, .65, .6, true}, {.45, .5, .9, true}, {.55, .45, 1, true}, {1.1, 0, 2.2, false}} {
+		p := page(x.page)
+		h := []ChatMessage{{Role: "user", Content: "make a little game"}, {Role: "assistant", Content: filler(x.words) + "\n\n```html\n" + p + "\n```"}, {Role: "user", Content: "Change the headline"}}
+		gen := &generation{edit: &pageEditJob{base: p, alone: historyTokens(pageAlone(h, p)) + 2048 + estimateTokens(p)}}
+		got, need := c.a.gens.fitEdits(gen, chatReq{Model: "qwen3:14b", Here: true}, h, historyTokens(h)+2048+estimateTokens(p), 0)
+		if most := int(x.need*float64(w)) + 4096; need > most || need < most-4096 && need != w || x.need <= 1 && need > w || (len(got) == 1) != x.alone {
+			t.Errorf("page %.2f, words %.2f: %d messages, room for %d of %d", x.page, x.words, len(got), need, w)
+		}
+	}
+}
+
 // End to end, the review's chat: snake.html, then tetris.html in a file of its own, a change to
 // tetris that goes in as edits, then a message about the snake game. The snake page goes whole
 // with it, as it did before edits; the older tetris goes as a line, and the edited one after it.

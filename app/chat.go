@@ -1573,13 +1573,21 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		history, picTokens = ollamaPictures(history, newPicLoader(g.app.picturesOf(gen.sessionID)), route.sees)
 	}
 	need := historyTokens(history) + 2048 + room + picTokens
+	for _, job := range []*pageEditJob{gen.edit, gen.editAnyway} {
+		if job != nil {
+			job.need, job.alone = need, historyTokens(pageAlone(history, job.base))+2048+estimateTokens(job.base)+picTokens
+		}
+	}
+	if gen.edit != nil {
+		history, need = g.fitEdits(gen, req, history, need, picTokens)
+	}
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
 		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline}
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}
 	if gen.edit != nil {
-		sreq.Think, gen.edit.need = gen.edit.think, need
+		sreq.Think = gen.edit.think
 	}
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
@@ -1617,7 +1625,6 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// review, Dec 3).
 	if final.Type == "done" && gen.edit == nil && gen.editAnyway != nil && ctx.Err() == nil {
 		if content, _, _ := gen.Snapshot(); editsInstead(content, gen.editAnyway.label) {
-			gen.editAnyway.need = need
 			gen.mu.Lock()
 			gen.edit = gen.editAnyway
 			gen.mu.Unlock()
