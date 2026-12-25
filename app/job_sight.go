@@ -444,13 +444,7 @@ func (j *remoteJob) tooSmall(ds []DeviceView) (m ModelInfo, small bool) {
 			continue
 		}
 		o, ok := deviceModel(d, j.Model)
-		if !ok || j.sees && !seesFor(d, o) {
-			continue
-		}
-		if o.CtxMax <= 0 || o.CtxMax >= j.need {
-			return ModelInfo{}, false
-		}
-		if o.CtxMax > m.CtxMax {
+		if ok && (!j.sees || seesFor(d, o)) && o.CtxMax > m.CtxMax && o.CtxMax < j.need {
 			m, small = o, true
 		}
 	}

@@ -804,6 +804,21 @@ func TestANamedModelThatHoldsTooLittleGivesWay(t *testing.T) {
 		ts.jobs.stopAllLocked("seen enough")
 		ts.jobs.mu.Unlock()
 	}
+	// One that doesn't see is told so, however little it holds, and a job nobody has the room for stays as its lead gave it.
+	blind := ModelInfo{Name: "words:7b", ParamsB: 7, CtxMax: 4096, Caps: []string{"completion"}}
+	job := func(model string, sees bool) *remoteJob {
+		return &remoteJob{Name: "x", Model: model, Computer: "b", ComputerWas: "FX0", sees: sees, need: 9000}
+	}
+	ds := []DeviceView{canSee(pc("b", "FX0", small, blind))}
+	if j := job("words:7b", true); !j.blindOn(ds) || j.roomier(append(ds, far)) != "" {
+		t.Error("a model that doesn't see is said to hold too little")
+	}
+	if j := job("peep:26b", true); j.blindOn(ds) || j.roomier(ds) != "" || j.Model != "peep:26b" || j.Computer != "b" || j.ComputerWas != "FX0" {
+		t.Errorf("one that nobody has the room for: %+v", j)
+	}
+	if j := job("eye:4b", true); j.roomier([]DeviceView{far, canSee(pc("b", "FX0", small, other))}) != "" || j.Model != "eye:4b" {
+		t.Errorf("one that has the room is taken from its model: %+v", j)
+	}
 	// What a lead is told of a computer names one with the room for what has to be seen.
 	words := netModelsOf(canSee(pc("b", "FX0", ModelInfo{Name: "big:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}}, small, jEye)), nil)
 	if !strings.Contains(words, "eye:9b for what has to be seen") || strings.Contains(words, "peep:26b for") {

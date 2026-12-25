@@ -923,6 +923,9 @@ func TestAStepsPicturesForAnEngine(t *testing.T) {
 	if _, _, err := stepPictures(msgs, 1024); err == nil {
 		t.Error("something that isn't a picture went through")
 	}
+	if _, err := asEngineTakes([]byte("no picture")); err == nil || err.Error() != "not a picture" { // seen by its first bytes, before it's opened
+		t.Error(err)
+	}
 	if same, load, err := stepPictures(msgs[:1], 1024); err != nil || load != nil || len(same) != 1 {
 		t.Error("a step without any was changed")
 	}
