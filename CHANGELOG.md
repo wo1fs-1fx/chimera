@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.6** | not yet | Small models mend their pages more often, big pages can be changed where a model holds little, and a vision file no longer takes a model off the network |
 | **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
 | **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
 | **1.3.3** | not yet | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
@@ -23,6 +24,12 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.6: pages that get mended (not released yet)
+
+- **Small models mend their pages more often.** When the changes a model sends don't fit the page, Chimera asks it for the whole page. Some small ones then sent none: two just repeated a line of Chimera's that stands for an earlier version of the page, and one said that all was well. Now Chimera asks once more, with nothing beside it but the page and your message. We asked again that way for four repairs that had ended without a page: a whole page came each time, and one of them ran.
+- **Big pages can be changed on computers with little room.** Chimera kept room free for writing the whole page again, though a change takes little of it. So a computer whose model holds 32,000 tokens at a time turned down every change to a page of more than about 45 KB. Now the chat goes with room for the changes alone. When it's too long even for that, only the page and your message go, and the reply says so.
+- **A model that gets its vision file stays in the network.** Chimera took it for a new model and forgot how quick it is. One that's bigger than its computer's graphics card is shared only once that's known, so it was gone from the network until its computer had rested for a while.
 
 ### 1.3.5: models get their missing vision files (not released yet)
 
