@@ -426,7 +426,7 @@ var thinkRanks = map[string]int{"off": 0, "minimal": 1, "low": 2, "medium": 3, "
 
 // thinkNearest is the level of levels nearest to ask, the lower of two as near; "" for the model's
 // own setting: ask is "on", or a word no level is ranked with, or it can only think or not and ask
-// is some thinking.
+// is more than a little thinking.
 func thinkNearest(levels []string, ask string) string {
 	if ask == "on" {
 		return ""
@@ -454,8 +454,8 @@ func thinkNearest(levels []string, ask string) string {
 			best, gap = l, g
 		}
 	}
-	if best == "off" && want > 0 && slices.Contains(levels, "on") {
-		return "" // it thinks or doesn't: some thinking is its own setting
+	if best == "off" && want > thinkRanks["low"] && slices.Contains(levels, "on") {
+		return "" // it thinks or doesn't: some thinking is its own setting, and that's no little (minutes for what takes seconds without)
 	}
 	return best
 }
@@ -1630,6 +1630,12 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		}
 		calls, before, whole, _ := jobCallsIn(text, j.hands.names)
 		if final.DoneReason == "length" && !handed && len(calls) == 0 {
+			if text == "" && len(j.hands.parts) == 0 {
+				break // it only thought: it answers from that, without thinking (keepThinking)
+			}
+			if text == "" { // it writes the rest without thinking, too
+				req.Think = firstOf(jobThinkFor(m, "off"), "off")
+			}
 			if stays, say := j.hands.goOn(ctx, text); say != "" { // job_parts.go
 				log.Printf("jobs: %s, on %s, was cut off and goes on", j.Name, d.Name)
 				made += max(float64(final.Tokens), float64(wrote)/3)

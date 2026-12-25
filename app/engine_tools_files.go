@@ -1886,7 +1886,13 @@ func (ts *toolSet) moved(s *fileStep) {
 			}
 		}
 	}
-	if s.do != "move" || s.dir {
+	if s.do != "move" {
+		return
+	}
+	if root, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.folder != "" && inDir(root, s.from) && inDir(root, s.to) {
+		ts.jobs.moved(relIn(root, s.from), relIn(root, s.to))
+	}
+	if s.dir {
 		return
 	}
 	named := func(full string) string {

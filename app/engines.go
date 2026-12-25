@@ -3964,6 +3964,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// (engine_compact.go), as a reply's own rounds do below: at its ladder's top, since below it
 	// a bigger window was given instead.
 	madeRoom, roomSaved, noted, forgot := 0, 0, 0, false
+	gone := 0 // of roomSaved, what's out of this reply's own rounds
 	if tools && room < workRoom(window) && window >= top {
 		if small, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics); saved > 256 {
 			msgs, prompt, room = small, prompt-saved, room+saved
@@ -4249,8 +4250,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			small, a := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
 			cut, b := cutNewest(rounds)
 			smallExtra, c := compactRounds(cut, pics)
-			if saved := a + b + c; saved > 0 {
-				msgs, rounds, extra = small, cut, smallExtra
+			if saved := a + b + c - gone; saved > 0 {
+				msgs, rounds, extra, gone = small, cut, smallExtra, c
 				send := msgs
 				if note != "" {
 					send = withModelNote(msgs, note, line)
@@ -4498,24 +4499,24 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		// earlier replies and this reply's rounds but the newest, and it goes on (engine_compact.go).
 		if left := window - used - 512; left < workRoom(window) && budget-written > left && window >= top {
 			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
-			smallExtra, savedRounds := compactRounds(rounds, pics)
-			if saved := savedChat + savedRounds; saved > 256 {
-				if savedRounds >= selfNotesRoom(window) && !run.Lent {
+			smallExtra, out := compactRounds(rounds, pics) // out: with what went before
+			if saved := savedChat + out - gone; saved > 256 {
+				if out-gone >= selfNotesRoom(window) && !run.Lent {
 					status("Its window is nearly full: having it write down what it needs from here on…")
-					notes, ok := m.writeNotes(rctx, e, spec, base, rounds, toolDefs, run.Sampling, adopted, window, left, pics)
+					notes, ok := m.writeNotes(rctx, e, spec, append(slices.Clone(base), extra...), rounds, toolDefs, run.Sampling, adopted, window, left, pics)
 					if rctx.Err() != nil {
 						return finish(enginePart{})
 					}
 					emit(genEvent{Type: "round", Round: &notes})
 					rounds = append(rounds, notes)
-					smallExtra, savedRounds = compactRounds(rounds, pics)
-					saved = savedChat + savedRounds - roundTokensWith(notes, pics)
+					smallExtra, out = compactRounds(rounds, pics)
+					saved = savedChat + out - gone - roundTokensWith(notes, pics)
 					if ok {
 						noted++
 					}
 					log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
 				}
-				msgs, extra = small, smallExtra
+				msgs, extra, gone = small, smallExtra, out
 				send := msgs
 				if note != "" {
 					send = withModelNote(msgs, note, line)

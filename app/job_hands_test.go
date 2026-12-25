@@ -387,6 +387,11 @@ func TestSomePagesOfAPDF(t *testing.T) {
 			t.Errorf("pages %s: %q, want %q", in, got, want)
 		}
 	}
+	for in, want := range map[string]string{`"5,10,17"`: "[5 10 17]", `"17 and 5"`: "[5 17]", `[5, 10, 17]`: "[5 10 17]", `"1-3, 8, 2"`: "[1 2 3 8]", `"1-12"`: "[]", `[2, 9]`: "[]", `5`: "[]", `"all"`: "[]", `"3 to 6"`: "[]"} {
+		if got := fmt.Sprint(pickedPages(json.RawMessage(in))); got != want {
+			t.Errorf("pages %s, one by one: %s, want %s", in, got, want)
+		}
+	}
 }
 
 // A PDF's pages go one, four or nine to a picture, all of them in order, and a job's room counts the pictures they make.
@@ -423,6 +428,13 @@ func TestAPDFsPagesShareSheets(t *testing.T) {
 		if count := ts.sheetsOf(context.Background(), jobSight{rel: "book.pdf", kind: "pdf", from: c.from, to: c.to}); count != len(sheets) {
 			t.Errorf("%d pages, %d to %d: counted %d sheets, and it makes %d", c.pages, c.from, c.to, count, len(sheets))
 		}
+	}
+	pages = 35
+	if sheets, _, err := pdfSheets(context.Background(), ts.app.dataDir, filepath.Join(ts.folder, "book.pdf"), 5, 5, 4, 5, 10, 17, 40); err != nil || len(sheets) != 1 || sheets[0].from != 5 || sheets[0].to != 17 {
+		t.Errorf("pages 5, 10, 17 and 40 of 35: %+v, %v", sheets, err)
+	}
+	if _, _, err := pdfSheets(context.Background(), ts.app.dataDir, filepath.Join(ts.folder, "book.pdf"), 50, 50, 2, 50, 60); err == nil || !strings.Contains(err.Error(), "there's no page 50") {
+		t.Errorf("none of them there: %v", err)
 	}
 	pages = 400
 	if sheets, _, err := pdfSheets(context.Background(), ts.app.dataDir, filepath.Join(ts.folder, "book.pdf"), 0, 0, 0); err != nil || len(sheets) != jobPicsMost || sheets[len(sheets)-1].to != 9*jobPicsMost {
@@ -685,6 +697,7 @@ func TestWhatAJobIsShownGoesToAModelThatSees(t *testing.T) {
 		t.Errorf("it's told:\n%s", sys)
 	}
 	for what, c := range map[string][2]string{
+		"shown nothing":            {`{"name":"x","task":"Proofread pages 1 to 18 of a book (the PDF is shown to you). Say what's cut off."}`, "its task says that a PDF or a picture goes with it, and none does"},
 		"a model that doesn't see": {`{"name":"x","task":"Look","show":["pics/shop.jpg"],"model":"big:27b"}`, "what's in show needs a model that sees"},
 		"too much for its window":  {`{"name":"x","task":"Look","show":["pics/shop.jpg"],"model":"peep:27b","files":["long.txt"]}`, "with room for it (with its answer it takes about"},
 		"no such file":             {`{"name":"x","task":"Look","show":["pics/none.jpg"]}`, "none.jpg"},
@@ -1206,5 +1219,74 @@ func TestAJobsWindow(t *testing.T) {
 	}
 	if wide-with != jobTalkRoomEngine-jobTalkRoom || all != 65_536 {
 		t.Errorf("one outside it for %d and %d", wide, all)
+	}
+}
+
+// A task that says its model is shown something, against one that only speaks of pictures.
+func TestATaskThatSaysItsShown(t *testing.T) {
+	for task, want := range map[string]bool{
+		"The PDF is shown to you. What's cut off?":                             true,
+		"You are shown 18 pages of a book: say what's cut off.":                true,
+		"You’re shown a screenshot of the shop.":                               true,
+		"Look at the attached pictures and say which one is the shop.":         true,
+		"What's wrong with the layout? The PDF is attached.":                   true,
+		"Go through the page images. They are attached to this job.":           true,
+		"Make a page where the pictures are shown in a grid.":                  false,
+		"Write the script: the image is attached to the header.":               false,
+		"Write a story in which you are shown around a castle by its ghost.":   false,
+		"Check the facts of the chapter below. No notes are attached.":         false,
+		"Write the page about the attached garage and its picture of the sea.": true, // it only costs the lead a call
+	} {
+		if got := saysItsShown(task); got != want {
+			t.Errorf("%q: %v", task, got)
+		}
+	}
+}
+
+// A file that goes elsewhere while a job waits for its computer is shown from there, one in a folder that moves too. A job
+// that has seen its pictures, or is over, keeps its list, and a name that only begins the same isn't it.
+func TestWhatAWaitingJobIsShownMayMove(t *testing.T) {
+	b := newDeskBench(t)
+	const chat = "Documents/Chimera/My chat/"
+	for _, f := range []string{"book.pdf", "book.pdf.png", "Out/a.png", "Out/in/b.png", "other.png"} {
+		b.put(chat+f, f)
+	}
+	sights := func(rels ...string) (out []jobSight) {
+		for _, r := range rels {
+			out = append(out, jobSight{rel: r, kind: "picture"})
+		}
+		return out
+	}
+	waits, begun, over := &remoteJob{state: "waiting", sights: sights("Book.pdf", "book.pdf.png", "out/a.png", "Out/in/b.png", "other.png")},
+		&remoteJob{state: "running", ready: true, sights: sights("book.pdf")}, &remoteJob{state: "done", sights: sights("book.pdf")}
+	b.ts.jobs = &engineJobs{jobs: []*remoteJob{waits, begun, over}}
+	if res, _, bad, _ := b.organize(`[{"do": "move", "path": "book.pdf", "to": "review/"}, {"do": "move", "path": "Out", "to": "review/Pages"}]`); bad {
+		t.Fatal(res)
+	}
+	names := func(j *remoteJob) string {
+		var out []string
+		for _, s := range j.sights {
+			out = append(out, s.rel)
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := names(waits); got != "review/book.pdf, book.pdf.png, review/Pages/a.png, review/Pages/in/b.png, other.png" {
+		t.Errorf("one that waits: %s", got)
+	}
+	if names(begun) != "book.pdf" || names(over) != "book.pdf" {
+		t.Errorf("one that has begun: %s, one that's over: %s", names(begun), names(over))
+	}
+	(*engineJobs)(nil).moved("a", "b") // a reply that hands out none
+}
+
+// A job's thinking on a model that hasn't the level it asks for.
+func TestTheNearestThinking(t *testing.T) {
+	for _, c := range []struct{ levels, ask, want string }{
+		{"off on", "low", "off"}, {"off on", "minimal", "off"}, {"off on", "medium", ""}, {"off on", "max", ""}, {"off on", "on", ""}, {"off on", "off", "off"},
+		{"off low high", "medium", "low"}, {"off low high", "max", "high"}, {"low medium high", "off", "low"}, {"off high", "low", "off"}, {"on", "low", ""}, {"off on", "lots", ""},
+	} {
+		if got := thinkNearest(strings.Fields(c.levels), c.ask); got != c.want {
+			t.Errorf("%s of %s: %q, want %q", c.ask, c.levels, got, c.want)
+		}
 	}
 }

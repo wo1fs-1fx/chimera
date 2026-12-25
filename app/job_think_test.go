@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,64 @@ func TestAJobsLineSaysWhyOnce(t *testing.T) {
 	j.tell("FX1 answered with nothing", 0)
 	if got := j.line(); got != "poem: not done: FX2 went offline; on the way, FX2 went offline (12 min), then FX1 answered with nothing" {
 		t.Error(got)
+	}
+}
+
+// A job with tools whose message is all thinking isn't sent on again and again, each time to think anew (ten minutes a
+// time on Dec 24 2026): with nothing written yet it answers from its thinking, with all it has read still there, and with
+// some of its answer written it goes on with the rest. Without thinking, both.
+func TestAJobWithToolsThatOnlyThoughtGoesOnWithout(t *testing.T) {
+	newWebStandIns(t)
+	for name, c := range map[string]struct {
+		says []string // THINKS: a message of thinking alone, cut off at its length limit
+		met  string   // what the last request ends with
+		want string
+	}{
+		"nothing written yet": {[]string{jobCall("web_search", `{"query": "one"}`), "THINKS", "1. The fog hides the temple."}, jobCarryMark, "1. The fog hides the temple."},
+		"a part written": {[]string{"<part>\n## One\nIt's right.\n</part>\n" + jobCall("web_search", `{"query": "two"}`), "THINKS", "<part>\n## Two\nToo.\n</part>"},
+			"[Chimera: that message was cut off there", "## One\nIt's right.\n\n## Two\nToo."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			turn := 0
+			ts, b := handsBench(t, nil, pc("a", "FX1", jQwen))
+			b.say = func(r submitReq, _ int) genEvent {
+				say := "done"
+				if turn < len(c.says) {
+					say = c.says[turn]
+				}
+				turn++
+				if say == "THINKS" {
+					return genEvent{Type: "done", Tokens: 10820, TokPerSec: 21, DoneReason: "length"}
+				}
+				return genEvent{Type: "done", Content: say, Tokens: 50, TokPerSec: 25}
+			}
+			was := askRunPrompt
+			askRunPrompt = func(a *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {
+				if turn < len(c.says) && c.says[turn] == "THINKS" {
+					for range 40 {
+						emit(genEvent{Type: "delta", Thinking: jobMusing})
+					}
+				}
+				return was(a, ctx, r, emit)
+			}
+			t.Cleanup(func() { askRunPrompt = was })
+			if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"critic","task":"Find what's wrong with the page.","think":"high","web":true}]}`); bad {
+				t.Fatal(res)
+			}
+			waitFor(t, "the end", func() bool { return ts.jobs.going() == 0 })
+			res, _, _ := toolCall(t, ts, "job_results", `{}`)
+			got := b.requests()
+			if !strings.Contains(res, c.want) || len(got) < 3 || len(got) > 4 {
+				t.Fatalf("%d turns: %s", len(got), res)
+			}
+			before, after := got[1], got[2]
+			last, talk := after.Messages[len(after.Messages)-1], fmt.Sprint(after.Messages)
+			if before.Think != "high" || after.Think != "off" || !strings.Contains(last.Content, c.met) || strings.Contains(talk, "cut off there, at") && c.met == jobCarryMark {
+				t.Errorf("asked at %q, then at %q with:\n%s", before.Think, after.Think, last.Content)
+			}
+			if !strings.Contains(talk, "Web results for") {
+				t.Errorf("what it had read is gone:\n%s", talk)
+			}
+		})
 	}
 }

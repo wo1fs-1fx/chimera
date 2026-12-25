@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -74,6 +76,60 @@ func TestAModelNotesWhatItNeedsBeforeRoomIsMade(t *testing.T) {
 				t.Errorf("the reply keeps %+v, %q, note %q", kept, r.Content, r.Note)
 			}
 		})
+	}
+}
+
+// Room is made again and again in a long reply. Each time its model takes its notes from what's still in its window, its
+// earlier notes among it, and no request goes past the window. What the person hears was taken out is counted once.
+func TestNotesAreTakenAgainWhenRoomIsMadeAgain(t *testing.T) {
+	onOlderSet(t, toolSetSite)
+	folder, _ := toolFolder(t)
+	const window = 24576
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = window })
+	gen, err := a.gens.Start(chatReq{Message: "use bigmany src/big.js", Model: "engine:fake", Thinking: "high", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	sess, _ := a.sessions.Get(gen.sessionID)
+	r := sess.Messages[1]
+	if r.Status != "" || r.Cut || len(r.Rounds) < 10 {
+		t.Fatalf("%d rounds, status %q %q, cut %v", len(r.Rounds), r.Status, r.Error, r.Cut)
+	}
+	asks, whole := 0, 0
+	for i, q := range requests(t, logPath) {
+		ms, _ := json.Marshal(q["messages"])
+		defs, _ := json.Marshal(q["tools"])
+		if n := (len(ms) + len(defs)) / 3; n > window*5/4 { // JSON's own marks take a tenth of it
+			t.Errorf("request %d holds about %d tokens", i+1, n)
+		}
+		last := q["messages"].([]any)
+		if ask, _ := last[len(last)-1].(map[string]any)["content"].(string); strings.HasPrefix(ask, selfNotesAskMark) {
+			if asks++; strings.Contains(ask, "earlier notes") != (asks > 1) || strings.Contains(string(ms), selfNotesMark) != (asks > 1) {
+				t.Errorf("the %d. time it's asked: %s", asks, ask)
+			}
+			if whole = strings.Count(string(ms), "const x400 = 400"); whole == 0 {
+				t.Errorf("the %d. time nothing is there to take notes from", asks)
+			}
+		}
+	}
+	notes := 0
+	for _, k := range r.Rounds {
+		if isNotes(k) && strings.Contains(k.PickUp, "- src/big.js holds x1 to x400") {
+			notes++
+		}
+	}
+	if asks < 2 || notes != asks || !strings.Contains(r.Note, fmt.Sprintf("(%d times, about ", asks)) {
+		t.Fatalf("asked for notes %d times, %d written; note %q", asks, notes, r.Note)
+	}
+	one := 0 // all it read, once
+	for _, k := range r.Rounds {
+		for _, c := range k.Calls {
+			one += estimateTokens(c.Result)
+		}
+	}
+	if m := regexp.MustCompile(`about ([\d,]+) tokens`).FindStringSubmatch(r.Note); m == nil || atoiOr(strings.ReplaceAll(m[1], ",", "")) > one+one/4 {
+		t.Errorf("it had read %d tokens in all: %q", one, r.Note)
 	}
 }
 

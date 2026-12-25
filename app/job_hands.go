@@ -677,6 +677,9 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 	if j.Files, err = ts.jobFiles(ctx, words); err != nil {
 		return nil, err
 	}
+	if len(j.sights) == 0 && j.Files == "" && saysItsShown(j.Task) {
+		return nil, errors.New(`its task says that a PDF or a picture goes with it, and none does: name it in show, by its path in this chat's folder, like "show": ["book.pdf"]`)
+	}
 	j.SaveAs = strings.TrimSpace(firstOf(k.SaveAs, k.Path)) // checked further on (jobTarget)
 	web := ts.webForJobs() == "" && (k.Web != nil && bool(*k.Web) || k.Web == nil && jobLooksUp.MatchString(j.Task))
 	if names := j.handsFor(web, page, script, reads); len(names) > 0 {
@@ -719,6 +722,28 @@ var (
 	jobGivenRe = regexp.MustCompile(`(?i)\b(?:attach\w*|enclosed|shown|with (?:this|your) job|goes with|comes with|look(?:ing)? (?:at|through|over)|review\w*|check\w*|proofread\w*|inspect\w*|read(?:ing)?)\b`)
 	jobLooksRe = regexp.MustCompile(`(?i)\b(?:look(?:s|ing)?|see|seen|sees|shown?|shows|visual\w*|layout|design\w*|page by page|every page|each page|pictures?|images?|ugly|cut off|overlap\w*|gaps?|margins?|polish)\b`)
 )
+
+// jobShownRe is a task that says something to look at goes with it, jobSightRe what that may be.
+var (
+	jobShownRe = regexp.MustCompile(`(?i)\b(?:shown to you|you(?:['’]re| are| will be) shown|(?:is|are) (?:attached|enclosed)(?: to \w+)?|(?:attached|enclosed))\b`)
+	jobSightRe = regexp.MustCompile(`(?i)\b(?:pdfs?|pictures?|images?|photos?|screenshots?|renders?|pages?)\b`)
+)
+
+// saysItsShown says whether a job's task tells its model that it's shown something. A lead wrote "the PDF is shown to
+// you" for two reviewers on Dec 24 2026 and left show out: one answered that no PDF had come, the other went on without.
+func saysItsShown(task string) bool {
+	for _, at := range jobShownRe.FindAllStringIndex(task, -1) {
+		said := strings.ToLower(task[at[0]:at[1]])
+		if _, to, ok := strings.Cut(said, " to "); ok && !slices.Contains([]string{"you", "this", "your"}, to) {
+			continue // "the picture is attached to the header"
+		}
+		near := task[max(at[0]-60, 0):min(at[1]+60, len(task))]
+		if jobSightRe.MatchString(near) {
+			return true
+		}
+	}
+	return false
+}
 
 // namedFiles are the files of the chat's folder that a job's task names and that weren't sent with it, and those of them
 // it's shown: "Follow the brief in research/BRIEF.md (it comes with this job)", said a lead on Dec 24 2026 of a file it
@@ -817,11 +842,33 @@ func (ts *toolSet) jobsOffWeb(asks []jobAsk) string {
 	return "None of them can look anything up: " + why + "."
 }
 
+// moved has the jobs that still wait look for what they're shown where it went: a file or a folder of the chat's, by its
+// path in there. A lead tidied up while a review waited for its computer (Dec 24 2026), and the PDF wasn't there any more.
+func (ej *engineJobs) moved(from, to string) {
+	if ej == nil || from == "" || to == "" {
+		return
+	}
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	for _, j := range ej.jobs {
+		if j.ready || j.over() {
+			continue
+		}
+		sights := slices.Clone(j.sights)
+		for i, s := range sights {
+			if low := strings.ToLower(s.rel); low == strings.ToLower(from) || strings.HasPrefix(low, strings.ToLower(from)+"/") {
+				sights[i].rel = to + s.rel[len(from):]
+			}
+		}
+		j.sights = sights
+	}
+}
+
 // makeReady makes what a job is shown into pictures, and the folder its tools work in, before its first request.
 func (ej *engineJobs) makeReady(ctx context.Context, j *remoteJob) error {
 	ej.mu.Lock()
-	ready := j.ready || j.hands == nil
-	if !ready && len(j.sights) > 0 {
+	ready, sights := j.ready || j.hands == nil, slices.Clone(j.sights)
+	if !ready && len(sights) > 0 {
 		j.doing = nowChecking
 		ej.sayLocked()
 	}
@@ -832,8 +879,8 @@ func (ej *engineJobs) makeReady(ctx context.Context, j *remoteJob) error {
 	var pics []jobPicture
 	var words string
 	var err error
-	if len(j.sights) > 0 {
-		if pics, words, err = j.hands.ts.jobShows(ctx, j.sights); err != nil {
+	if len(sights) > 0 {
+		if pics, words, err = j.hands.ts.jobShows(ctx, sights); err != nil {
 			return err
 		}
 	}

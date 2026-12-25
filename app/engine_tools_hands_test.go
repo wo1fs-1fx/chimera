@@ -507,6 +507,12 @@ func TestLookAtSeveralPagesOfAPDF(t *testing.T) {
 	if bad || shown != "Looked at pages 3 to 8 of `book.pdf`" || !strings.Contains(res, "Above are pages 3 to 8 of `book.pdf` (it has 20 pages), side by side") || ts.lastPic == nil || pictureTokens(ts.lastPic.W, ts.lastPic.H, 0) > sheetTokens+2 {
 		t.Errorf("%q %v %+v: %s", shown, bad, ts.lastPic, res)
 	}
+	if res, shown, bad = toolCall(t, ts, "look_at", `{"path": "book.pdf", "pages": "5,10,17,30"}`); bad || shown != "Looked at pages 5, 10 and 17 of `book.pdf`" || !strings.Contains(res, "Above are pages 5, 10 and 17 of `book.pdf` (it has 20 pages)") {
+		t.Errorf("some of them: %q %s", shown, res)
+	}
+	if res, _, bad = toolCall(t, ts, "look_at", `{"path": "book.pdf", "pages": "1-9 and 11-20"}`); bad || !strings.Contains(res, "ask for page 18 and those after it next") {
+		t.Errorf("too many of them: %s", res)
+	}
 	if res, _, bad = toolCall(t, ts, "look_at", `{"path": "book.pdf", "pages": "all"}`); bad || !strings.Contains(res, "pages 1 to 16") || !strings.Contains(res, `pages "17-32" gives the next ones`) {
 		t.Errorf("all: %s", res)
 	}

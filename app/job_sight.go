@@ -20,6 +20,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -260,10 +261,13 @@ func (ts *toolSet) sheetsOf(ctx context.Context, s jobSight) int {
 	return min((n+sheetEach(n)-1)/sheetEach(n), jobPicsMost)
 }
 
-// pdfSheets draws pages from to to of a PDF (0: all of them) on sheets of each pages (0: one page to a picture for up
-// to three pages, then four, then nine), each page under its number, and says how many pages the PDF has.
-func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int) (sheets []pageSheet, pages int, err error) {
+// pdfSheets draws pages from to to of a PDF (0: all of them), or only the ones named, on sheets of each pages (0: one page
+// to a picture for up to three pages, then four, then nine), each page under its number, and says how many pages the PDF has.
+func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int, only ...int) (sheets []pageSheet, pages int, err error) {
 	from = max(from, 1)
+	if len(only) > 0 {
+		from = only[0]
+	}
 	first, pages, err := pdfDrawn(ctx, dataDir, full, from, pdfLookPx)
 	if err != nil {
 		var np pdfNoPage
@@ -279,6 +283,11 @@ func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int) (s
 		to = from
 	}
 	n := to - from + 1
+	number := func(i int) int { return from + i }
+	if len(only) > 0 {
+		only = slices.DeleteFunc(slices.Clone(only), func(p int) bool { return p > pages })
+		n, number = len(only), func(i int) int { return only[i] }
+	}
 	if each <= 0 {
 		each = sheetEach(n)
 	}
@@ -297,7 +306,7 @@ func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int) (s
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			if ctx.Err() == nil {
-				drawn[i], _, errs[i] = pdfDrawn(ctx, dataDir, full, from+i, map[bool]int{true: pdfLookPx, false: describePx}[each == 1])
+				drawn[i], _, errs[i] = pdfDrawn(ctx, dataDir, full, number(i), map[bool]int{true: pdfLookPx, false: describePx}[each == 1])
 			}
 		}()
 	}
@@ -306,14 +315,14 @@ func pdfSheets(ctx context.Context, dataDir, full string, from, to, each int) (s
 		return nil, pages, ctx.Err()
 	}
 	for i := 0; i < n; i += each {
-		sh := pageSheet{from: from + i, to: from + min(i+each, n) - 1}
+		sh := pageSheet{from: number(i), to: number(min(i+each, n) - 1)}
 		var pics []image.Image
 		var names []string
 		for k := i; k < min(i+each, n); k++ {
 			if errs[k] != nil {
-				return nil, pages, fmt.Errorf("page %d couldn't be drawn (%v)", from+k, errs[k])
+				return nil, pages, fmt.Errorf("page %d couldn't be drawn (%v)", number(k), errs[k])
 			}
-			pics, names = append(pics, drawn[k]), append(names, fmt.Sprintf("page %d", from+k))
+			pics, names = append(pics, drawn[k]), append(names, fmt.Sprintf("page %d", number(k)))
 		}
 		if sh.data, sh.w, sh.h, err = sheetOf(pics, names); err != nil {
 			return nil, pages, err
@@ -506,16 +515,47 @@ func pagesArg(raw json.RawMessage) (from, to int, ok bool) {
 	return 0, 0, false
 }
 
-// lookPages is look_at for several pages of a PDF: drawn side by side on one sheet.
-func (ts *toolSet) lookPages(ctx context.Context, full, rel string, from, to int, a toolArgs) (string, string, bool) {
+var pageRunRe = regexp.MustCompile(`(\d+)(?:\s*(?:-|–|to)\s*(\d+))?`)
+
+// pickedPages are the pages that look_at's pages names one by one: "5, 10, 17", "1-4 and 9", [5, 10, 17]. nil for one
+// page or one stretch of them (pagesArg): "5,10,17" had shown a lead all thirteen from 5 to 17.
+func pickedPages(raw json.RawMessage) []int {
+	s := strings.TrimSpace(string(raw))
+	runs := pageRunRe.FindAllStringSubmatch(s, 40)
+	if len(runs) < 2 || len(runs) == 2 && strings.HasPrefix(s, "[") {
+		return nil
+	}
+	seen := map[int]bool{}
+	for _, r := range runs {
+		from, _ := strconv.Atoi(r[1])
+		to := from
+		if r[2] != "" {
+			to, _ = strconv.Atoi(r[2])
+		}
+		for p := max(min(from, to), 1); p <= max(from, to) && len(seen) < 1000; p++ {
+			seen[p] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// lookPages is look_at for several pages of a PDF, from to to or only those named: drawn side by side on one sheet.
+func (ts *toolSet) lookPages(ctx context.Context, full, rel string, from, to int, only []int, a toolArgs) (string, string, bool) {
 	couldnt := "Couldn't look at `" + rel + "`"
 	short := ""
-	if to-from+1 > lookPagesMost {
+	if len(only) > lookPagesMost {
+		short = fmt.Sprintf(" One look shows at most %d pages: ask for page %d and those after it next.", lookPagesMost, only[lookPagesMost])
+		only = only[:lookPagesMost]
+	} else if len(only) == 0 && to-from+1 > lookPagesMost {
 		to = from + lookPagesMost - 1
 		short = fmt.Sprintf(" One look shows at most %d pages: pages \"%d-%d\" gives the next ones.", lookPagesMost, to+1, to+lookPagesMost)
 	}
-	ts.say(fmt.Sprintf("Drawing pages %d to %d of %s…", from, to, rel))
-	sheets, pages, err := pdfSheets(ctx, ts.app.dataDir, full, from, to, to-from+1)
+	which := fmt.Sprintf("pages %d to %d", from, to)
+	if len(only) > 0 {
+		which = pagesWords(only)
+	}
+	ts.say(fmt.Sprintf("Drawing %s of %s…", which, rel))
+	sheets, pages, err := pdfSheets(ctx, ts.app.dataDir, full, from, to, max(to-from+1, len(only)), only...)
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped looking at `" + rel + "`", true
 	}
@@ -527,6 +567,9 @@ func (ts *toolSet) lookPages(ctx context.Context, full, rel string, from, to int
 		short = ""
 	}
 	name := fmt.Sprintf("pages %d to %d of `%s`", s.from, s.to, rel)
+	if len(only) > 0 {
+		name = fmt.Sprintf("%s of `%s`", pagesWords(slices.DeleteFunc(only, func(p int) bool { return p > pages })), rel)
+	}
 	if ts.showsPictures() {
 		if !ts.sees {
 			return fmt.Sprintf("%s can't be shown to you in this reply: %s.", upperFirst(name), strings.TrimSuffix(ts.blind, ".")), couldnt, true

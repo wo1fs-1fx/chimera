@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -45,9 +46,10 @@ func selfNotesRoom(window int) int { return min(max(window/16, selfNotesLeast), 
 func isNotes(r ToolRound) bool { return strings.HasPrefix(r.PickUp, selfNotesMark) }
 
 // writeNotes has an engine's model write down what it needs from its rounds before they're made smaller, and gives the
-// round that says so, with those notes when there are any (ok). left is what the window has left with all of the rounds
-// in it.
-func (m *EngineManager) writeNotes(ctx context.Context, e *engine, spec EngineSpec, base []map[string]any, rounds []ToolRound, toolDefs json.RawMessage,
+// round that says so, with those notes when there are any (ok). sent is all that the window holds now, the newest round
+// last, and left what it has left: earlier rounds may have been made smaller in it before. (The second time in a reply
+// they went whole again, on Dec 24 2026, 178,000 tokens into a window of 131,072, and nothing was written down.)
+func (m *EngineManager) writeNotes(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, rounds []ToolRound, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, window, left int, pics *picLoader) (rec ToolRound, ok bool) {
 	rec.PickUp = selfNotesNone
 	again := ""
@@ -59,19 +61,14 @@ func (m *EngineManager) writeNotes(ctx context.Context, e *engine, spec EngineSp
 	most := selfNotesRoom(window)
 	ask := fmt.Sprintf(selfNotesAsk, again, fmtNum(most/2/100*100))
 	need := most + estimateTokens(ask)
-	newest := rounds[len(rounds)-1]
 	if left < need { // what the newest calls gave stays where it is after this, so it can be left out here
-		small := compactRound(newest, false)
-		left += roundTokensWith(newest, pics) - roundTokensWith(small, pics)
-		if newest = small; left < need {
+		newest := rounds[len(rounds)-1]
+		small, n := compactRound(newest, false), len(roundMessagesWith(newest, pics))
+		if left += roundTokensWith(newest, pics) - roundTokensWith(small, pics); left < need || n > len(sent) {
 			return rec, false
 		}
+		sent = append(slices.Clone(sent[:len(sent)-n]), roundMessagesWith(small, pics)...)
 	}
-	sent := append([]map[string]any(nil), base...)
-	for _, r := range rounds[:len(rounds)-1] {
-		sent = append(sent, roundMessagesWith(r, pics)...)
-	}
-	sent = append(sent, roundMessagesWith(newest, pics)...)
 	notes, failed := m.askSelf(ctx, e, spec, sent, toolDefs, sampling, adopted, ask, most)
 	if failed != "" || len(notes) < 40 {
 		return rec, false

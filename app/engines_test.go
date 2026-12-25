@@ -282,6 +282,8 @@ func TestFakeEngineServer(t *testing.T) {
 					} else {
 						calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000 - len(since)}))
 					}
+				case f[1] == "bigmany" && len(since) < 7: // "use bigmany <path>": all of it, seven times
+					calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000 - len(since)}))
 				case f[1] == "book" && len(since) < 2: // "use book <link>": it reads a page, then writes a document, with names of its own when that's asked for
 					if len(since) == 0 {
 						calls = append(calls, one("read_url", map[string]any{"url": f[2]}))
@@ -390,7 +392,7 @@ func TestFakeEngineServer(t *testing.T) {
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 				prompt, wrote := 100, 7
-				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "thenbig" || f[1] == "jobsgrow") {
+				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "thenbig" || f[1] == "bigmany" || f[1] == "jobsgrow") {
 					prompt = sent / 3 // as a real server counts the whole chat it read
 				} else if len(f) >= 3 && f[1] == "steps" {
 					wrote, _ = strconv.Atoi(f[2])
