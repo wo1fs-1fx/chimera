@@ -7367,6 +7367,8 @@ function composerWarn(part, html) {
   setHTML(box, all.join(""));
 }
 // ---------- an engine's window (the Context slider) ----------
+// How long an engine takes to start again with another window: its server reads all of a chat once more.
+const restartTakes = (sends) => (sends > 60000 ? "a minute or two, and several more to read this long chat again" : "about 1 to 2 minutes");
 const ctxWordK = (n) => (n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${Math.round(n / 1024)}K`);
 // An engine's ladder (engine_ladder.go): the windows a chat on it can have, smallest first, with the
 // version of its model that has each; null when it has only its own window.
@@ -7613,7 +7615,7 @@ function renderContext(e, preview) {
   let restart = "";
   const other = fit && fit.id !== e.id ? engineById(fit.id) : null;
   if (other) restart = ` Your next message goes to ${esc(other.name)}, the version of this model that holds it${other.status === "ready" ? "" : ": it starts, then reads the chat once"}.`;
-  else if (e.running_context && e.running_context !== win) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(win)} (about 1 to 2 minutes).`;
+  else if (e.running_context && e.running_context !== win) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(win)} (${restartTakes(sends)}).`;
   else if (preview && preview !== sliderAt(e)) restart = ladderOf(e) ? ` Let go to have chats grow to ${ctxWordK(preview)}, then compact.` : " Let go to set it.";
   const grows = lad && win < top && !sums ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
   if (preview && ladderOf(e)) { // dragging the slider of an engine that grows: what the setting does
