@@ -96,5 +96,7 @@ const press = async (html, word) => { // the button with that word on it, presse
   const app = web("app.js"), big = web("big-models.js"), page = web("index.html");
   ok(app.includes("eyesSlot(`ollama:${m.name}`)") && app.includes("eyesSlot(`engine:${e.id}`)") && big.includes("eyesSlot(`engine:${e.id}`)") && app.includes("eyesNetSlot(d)"), "a row without its line");
   ok((app.match(/renderEyes\(\)/g) || []).length === 2 && page.includes('src="eyes.js"') && page.includes('href="eyes.css"'), "nothing fills them in");
+  // A state may come, and be drawn, between two of the page's scripts: this one is there before the first can draw.
+  ok(page.indexOf('src="eyes.js"') < page.indexOf('src="app.js"') && page.indexOf('src="eyes.js"') > 0, "it's loaded after the page can be drawn");
   console.log(`${checks} checks`);
 })().catch((e) => { console.error(e.message); process.exit(1); });

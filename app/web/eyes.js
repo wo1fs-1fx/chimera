@@ -1,7 +1,7 @@
 // eyes.js: models that could see pictures but came without the file that does it, their vision file (eyes.go). Such a
 // model's row on the Models page offers it, and on the page of the network's host so do the rows of its other computers.
 // These lines are filled in by themselves: how far a download is changes every moment, and the rows around them
-// shouldn't be drawn again for it.
+// shouldn't be drawn again for it. Loaded before app.js, which draws with it: a state may come between two scripts.
 
 const eyesRowOf = (key) => (S && S.eyes && S.eyes.rows && S.eyes.rows[key]) || null;
 const eyesSlot = (key) => (eyesRowOf(key) ? `<div class="eyes" data-eyes="${esc(key)}"></div>` : "");
