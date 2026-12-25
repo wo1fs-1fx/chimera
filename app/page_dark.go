@@ -155,6 +155,10 @@ type darkLook struct {
 		Off    int        `json:"off"` // degrees away from where the camera looks
 		Reach  float64    `json:"reach"`
 	} `json:"place"`
+	Wall *struct { // the middle of the picture is one flat thing, much nearer than most of the scene
+		Far   float64 `json:"far"`
+		Share float64 `json:"share"`
+	} `json:"wall"`
 	Fog *struct {
 		Exp     bool    `json:"exp"`
 		Density float64 `json:"density"`
@@ -367,6 +371,8 @@ func (w darkThing) words() string {
 	return s
 }
 
+func spot(v [3]float64) string { return fmt.Sprintf("%v, %v, %v", v[0], v[1], v[2]) }
+
 // share is a part of the picture.
 func share(x float64) string {
 	if x < .01 {
@@ -381,7 +387,6 @@ func (d darkLook) unseen() string {
 	if p == nil {
 		return "There's nothing in the picture but the background."
 	}
-	at := func(v [3]float64) string { return fmt.Sprintf("%v, %v, %v", v[0], v[1], v[2]) }
 	s := "None of its things is in the picture."
 	switch {
 	case p.Inside*4 < p.All && p.Inside > 0:
@@ -389,7 +394,7 @@ func (d darkLook) unseen() string {
 	case d.Fill != nil && *d.Fill >= .0003:
 		s = fmt.Sprintf("Its things fill hardly any of the picture (%s).", share(*d.Fill))
 	}
-	s += fmt.Sprintf(" The camera is at %s, and most of them are around %s, %v units away", at(p.Eye), at(p.At), p.Far)
+	s += fmt.Sprintf(" The camera is at %s, and most of them are around %s, %v units away", spot(p.Eye), spot(p.At), p.Far)
 	switch {
 	case p.Off >= 120:
 		s += ", behind it: turn it round with camera.lookAt()."
@@ -415,6 +420,9 @@ func (d darkLook) dim() string {
 		now = d.Alone
 	}
 	fmt.Fprintf(&b, "Its things are in the picture%s, only too dark: 98 of every 100 points of them are under %s.", fill, seenAs(now.Top))
+	if d.Wall != nil && d.Place != nil { // a street at night was black in 22 looks: its camera stood beside it and faced the back of a house
+		fmt.Fprintf(&b, " But the middle of the picture is all one flat thing, %v units in front of the camera, in a scene about %v units wide: the camera (at %s) may face a wall or the back of something. See to that first. If that's how it should be:", d.Wall.Far, 2*d.Place.Size, spot(d.Place.Eye))
+	}
 	back, reached := -1.0, 1.0 // how much of the light on them they give back; how much of a good even light falls on them
 	if d.Even != nil {
 		back = d.Even.Mid * math.Pi / 3

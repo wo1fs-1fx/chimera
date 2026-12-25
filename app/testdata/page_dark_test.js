@@ -17,8 +17,8 @@ class Obj {
   traverseVisible(f) { if (!this.visible) return; f(this); for (const c of this.children) c.traverseVisible(f); }
   clone() { return new Obj({ ...this, children: [], color: { ...this.color } }); }
 }
-const colour = (r, g = r, b = r) => ({ r, g, b, setRGB(x, y, z) { this.r = x; this.g = y; this.b = z; } });
-class Mat { constructor(o) { Object.assign(this, { type: "MeshStandardMaterial", isMeshStandardMaterial: true, color: colour(.5), emissive: colour(0), emissiveIntensity: 1, metalness: 0, side: 0, blending: 1 }, o); } clone() { return new Mat({ ...this, color: { ...this.color }, emissive: { ...this.emissive } }); } dispose() { this.gone = true; } }
+const colour = (r, g = r, b = r) => ({ r, g, b, clone() { return colour(this.r, this.g, this.b); }, setRGB(x, y, z) { this.r = x; this.g = y; this.b = z; } });
+class Mat { constructor(o) { Object.assign(this, { type: "MeshStandardMaterial", isMeshStandardMaterial: true, color: colour(.5), emissive: colour(0), emissiveIntensity: 1, metalness: 0, side: 0, blending: 1 }, o); } clone() { return new Mat({ ...this, color: this.color && { ...this.color }, emissive: { ...this.emissive } }); } dispose() { this.gone = true; } }
 const geo = (o = {}) => { const n = o.corners || 4, normal = o.normal || (() => [0, 1, 0]), x = o.x || (() => 0); return { type: o.type || "PlaneGeometry", boundingSphere: { center: { x: 0, y: 0, z: 0 }, radius: o.radius || 2 }, index: o.index || null, attributes: { position: { count: n, getX: x, getY: () => 0, getZ: () => 0 }, normal: { getX: (i) => normal(i)[0], getY: (i) => normal(i)[1], getZ: (i) => normal(i)[2] } } }; };
 // A thing on part of the picture ([from left, top, to right, bottom]); bad: every so many of its points isn't a number.
 const thing = (part, mat, o = {}) => new Obj({ type: "Mesh", isMesh: true, part, bad: 0, geometry: geo(o.geo), material: new Mat(mat), matrixWorld: { elements: T(...(o.at || [0, 0, -5])) }, ...o.more });
@@ -42,7 +42,7 @@ async function watch(frame, opts = {}) {
     let l = s.background ? s.background.light : 0;
     s.traverseVisible((o) => {
       if (!o.part || x < o.part[0] || x >= o.part[2] || y < o.part[1] || y >= o.part[3]) return;
-      if (s.overrideMaterial) { const m = s.overrideMaterial; r.all.add(m); l = m.isShaderMaterial ? (/vec4\(1\.0\)/.test(m.fragmentShader) ? 1 : 0) : m.emissive.r; return; }
+      if (s.overrideMaterial) { const m = s.overrideMaterial; r.all.add(m); l = m.isShaderMaterial ? (/vec4\(1\.0\)/.test(m.fragmentShader) ? 1 : 0) : m.emissive.r + m.color.r * lamps.length; if (s.fog && m.fog) { const t = Math.min(1, -o.matrixWorld.elements[14] / s.fog.far); l = l * (1 - t * t * (3 - 2 * t)) + s.fog.color.r * t; } return; }
       if (o.bad && Math.floor(x * 1e4) % o.bad === 0) { l = NaN; return; }
       const m = o.material, falls = lamps.reduce((a, p) => a + p.intensity * (p.isAmbientLight ? 1 : p.reaches), 0) / Math.PI;
       let own = (m.isShaderMaterial ? m.gives : m.isMeshBasicMaterial ? m.color.r : m.color.r * (1 - m.metalness) * falls + m.emissive.r * m.emissiveIntensity); if (s.fog) own *= s.fog.lets;
@@ -125,6 +125,10 @@ const near = (a, b, by = .15) => Math.abs(a - b) <= by * Math.max(Math.abs(b), 1
     o = await run(lamp("SpotLight", 50, { reaches: 0 }), t({})); same([o.times, o.lit.top, o.lamps], [300, 0, 1], "a lamp that shines elsewhere"); ok(near(o.even.mid, .477), "one that reaches everything", o.even);
     o = await run(lamp("DirectionalLight", 3), t({ color: colour(.001) }), t({ metalness: 1, color: colour(.9) }), t({ transmission: .9, color: colour(0) })); ok(o.even.mid < .01, "none given back", o.even); same([o.kinds.black, o.kinds.metal, o.kinds.glass], [1, 1, 1], "what they are");
     const f = scene(lamp("DirectionalLight", 3), t({})); f.fog = { isFogExp2: true, density: .2, lets: .001 }; o = await watch(composed(f, cam())); same([o.fog, f.fog.density, o.times], [{ exp: true, density: .2, near: 0, far: 0 }, .2, undefined], "fog"); ok(near(o.clear.top, .477), "without it", o.clear);
+    { // the middle of the picture is one flat thing, much nearer than most of the scene
+      const back = (z, n) => Array.from({ length: n }, (_, i) => thing([0, 0, 0, 0], {}, { at: [i * 9 - 30, 0, z] })), dark = { color: colour(.001) }, all = [0, 0, 1, 1], wall = async (...l) => (await run(lamp("DirectionalLight", 3), ...l)).wall;
+      same([await wall(...back(-40, 8), thing(all, dark, { at: [0, 0, -4] })), await wall(...back(-40, 8), thing(all, dark, { at: [0, 0, -30] })), await wall(...back(-40, 8), thing(all, dark, { at: [0, 0, -30] }), thing([0, 0, 1, .6], dark, { at: [0, 0, -4] })), await wall(...back(-40, 8), thing([0, 0, 1, .4], dark, { at: [0, 0, -4] })), await wall(...back(-40, 8), thing(all, dark, { at: [0, 0, -30] }), thing([.2, .2, .8, .8], dark, { at: [0, 0, -4] }))], [{ far: 4, share: 1 }, undefined, undefined, undefined, { far: 4, share: 1 }], "a wall in front of the camera, one that's far, one with something far beside it, one that's not in the middle, and one that's only there");
+    }
     o = await run(lamp("DirectionalLight", 3), t({ isMeshStandardMaterial: false, isShaderMaterial: true, type: "ShaderMaterial", gives: .001, color: undefined })); same([o.kinds.own, o.fill, near(o.things.top, .001), near(o.lit.top, .001), near(o.even.top, .001)], [1, .8, true, true, true], "GLSL of its own, which light doesn't change");
     o = await run(lamp("DirectionalLight", 3), t({ isMeshStandardMaterial: false, isMeshBasicMaterial: true, color: colour(.001) })); same([o.kinds.plain, near(o.lit.top, .001), near(o.even.top, .001)], [1, true, true], "a colour that needs no light");
   }

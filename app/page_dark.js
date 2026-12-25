@@ -116,6 +116,18 @@
   }
 
   const lights = []; scene.traverseVisible((o) => { if (o.isLight && o.intensity > 0) lights.push(o); });
+  // Does it look at a wall?  All of it in white again, with no lamp, in a black fog: a point's light says how near it is, and whether the middle of the picture is one flat thing.
+  const wall = () => {
+    if (!on || !white || !white.color || !out.place) return; // (a shader's own knows no fog)
+    const far = out.place.far + out.place.size || 1, black = white.color.clone(), w = rt ? W : r.getContext().drawingBufferWidth, h = rt ? H : r.getContext().drawingBufferHeight, step = Math.max(1, Math.floor(w * h / (W * H))), d = []; black.setRGB(0, 0, 0); let all = 0;
+    const g = draw(() => { white.fog = white.needsUpdate = true; scene.overrideMaterial = white; scene.background = null; scene.fog = { isFog: true, name: "", color: black, near: 0, far }; const hid = [...sky, ...lights]; for (const o of hid) o.visible = false; return () => { white.fog = false; white.needsUpdate = true; for (const o of hid) o.visible = true; }; });
+    if (!g) return;
+    for (let i = 0; i < g.l.length; i++) {
+      const at = i * step; if (Math.abs(at % w / w - .5) > .25 || Math.abs(Math.floor(at / w) / h - .5) > .25) continue; all++; if (!on[i]) continue;
+      const s = 1 - Math.min(1, Math.max(0, g.l[i])); let a = 0, b = 1; for (let n = 0; n < 14; n++) { const t = (a + b) / 2; if (t * t * (3 - 2 * t) < s) a = t; else b = t; } d.push(a * far); // the fog's own curve, backwards
+    }
+    d.sort((a, b) => a - b); const q = (x) => d[Math.floor(x * d.length)]; if (d.length > .7 * all && q(.9) < 1.2 * q(.1) && q(.5) < .5 * out.place.size) out.wall = { far: num(q(.5)), share: +(d.length / all).toPrecision(2) };
+  };
   const times = (n) => { const all = lights.map((o) => [o, o.intensity]); for (const [o, i] of all) o.intensity = i * n; return () => { for (const [o, i] of all) o.intensity = i; }; };
   const groups = () => { const of = new Map(); for (const o of things) { const m = mat(o); if (!of.has(m)) of.set(m, []); of.get(m).push(o); } return [...of].slice(0, 80); };
   const tell = (m, own) => { // a material and what it's on
@@ -140,6 +152,7 @@
       out.who.push(w);
     }
   } else if (on && out.things && out.things.top < .05) { // its things are there, and dark
+    wall();
     if (scene.fog) { out.fog = { exp: !!scene.fog.isFogExp2, density: scene.fog.density || 0, near: scene.fog.near || 0, far: scene.fog.far || 0 }; out.clear = light(draw(() => { scene.fog = null; }), on); }
     if (!(out.clear && out.clear.top > .05 && out.clear.top > 4 * out.things.top)) {
       if (lights.length) {
