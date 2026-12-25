@@ -206,7 +206,10 @@ func TestAPDFATaskNamesGoesWithTheJob(t *testing.T) {
 			if bad || strings.Contains(res, "goes with it, since its task names it.") != c.also {
 				t.Fatal(res)
 			}
-			waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
+			waitFor(t, "its first request", func() bool { return len(b.reqs()) > 0 }) // a page it wrote is walked through after that, for seconds
+			ts.jobs.mu.Lock()
+			ts.jobs.stopAllLocked("seen enough")
+			ts.jobs.mu.Unlock()
 			r := b.reqs()[0]
 			if m := r.Messages[1]; r.Target != c.target || m.imageCount() != c.pics || c.words != "" && !strings.Contains(m.Content, c.words) || c.words == "" && strings.Contains(m.Content, "The harbor opens") {
 				t.Errorf("%s got it with %d pictures and:\n%s", r.Target, m.imageCount(), m.Content)
