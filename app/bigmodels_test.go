@@ -262,7 +262,7 @@ func TestOneClickGetsABigModel(t *testing.T) {
 		t.Fatalf("its engine: %+v", spec)
 	}
 	if want := (ssdModel{ID: "made-up-35b", Name: "Made Up 35B", First: filepath.Join(folder, "made-up-35b-00001-of-00002.gguf"), Vision: spec.Vision, Port: spec.Port,
-		Context: 32768, MaxContext: 131072, MaxTokens: 16384, Thinking: []string{"off", "low", "high"}, DefaultThinking: "low"}); !reflect.DeepEqual(ssd.told, want) {
+		Context: 32768, MaxContext: 131072, MaxTokens: 16384, Thinking: []string{"off", "low", "high"}, DefaultThinking: "low", ChatToken: 20000}); !reflect.DeepEqual(ssd.told, want) {
 		t.Errorf("InferSSD is told %+v, want %+v", ssd.told, want)
 	}
 	if f := a.engines.Run(context.Background(), "made-up-35b", []ChatMessage{{Role: "user", Content: "hi"}}, "low", func(genEvent) {}); f.Type != "done" {

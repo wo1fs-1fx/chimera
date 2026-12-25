@@ -36,6 +36,7 @@ type ssdModel struct {
 	Thinking        []string
 	DefaultThinking string
 	ThinkingOff     string
+	ChatToken       int64 // bytes of memory a token of a chat takes (0: nobody knows)
 }
 
 // ssdProgram is what the big models need of InferSSD. Tests have a stand-in.

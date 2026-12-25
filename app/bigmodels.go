@@ -286,7 +286,8 @@ func (b *BigModels) engineSpecs() []EngineSpec {
 		}
 		start, most, answer := bigWindows(sys.RAMGB, bigBudget(sys), m.KVKB*1000, m.Context, m.Stretch)
 		s := b.app.ssd.Spec(ssdModel{ID: m.ID, Name: m.Name, First: m.first(), Vision: m.role("projector"), Port: m.Port,
-			Context: start, MaxContext: most, MaxTokens: answer, Thinking: m.Thinking, DefaultThinking: m.Start, ThinkingOff: m.Off})
+			Context: start, MaxContext: most, MaxTokens: answer, Thinking: m.Thinking, DefaultThinking: m.Start, ThinkingOff: m.Off,
+			ChatToken: int64(m.KVKB * 1000)})
 		s.ID, s.Name, s.Port, s.Installed = m.ID, m.Name, m.Port, true
 		s.MaxContext, s.ParamsB = most, m.ParamsB
 		out = append(out, s)

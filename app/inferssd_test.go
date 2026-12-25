@@ -798,7 +798,7 @@ func TestABigModelTakesAPortNothingElseHas(t *testing.T) {
 		t.Errorf("at the same moment: %d and %d", three, four)
 	}
 	p.ports = was
-	one, two := (&ssdEngine{p, "one"}).port(0), (&ssdEngine{p, "two"}).port(0)
+	one, two := (&ssdEngine{p: p, id: "one"}).port(0), (&ssdEngine{p: p, id: "two"}).port(0)
 	if one == port || two == port || one == two {
 		t.Errorf("ports %d and %d, with %d taken", one, two, port)
 	}
@@ -910,11 +910,23 @@ func TestABigModelNeedsRoomForWhatItWrites(t *testing.T) {
 	a, p := ssdApp(t)
 	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
 	addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
+	// One whose longest chat takes 8.6 GB: it's kept on the drive whole, also by a start with a shorter window.
+	addSSD(a, ssdModel{ID: "long", Name: "Long", First: writeFakeModel(t, filepath.Join(t.TempDir(), "long.gguf"), fakeModel{}), Port: freePort(t), Context: 32768, MaxContext: 262144, ChatToken: 32768})
 	if err := p.Ready(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	free := freeBytesAt
 	defer func() { freeBytesAt = free }()
+	for room, cache := range map[int64]string{100e9: "10240", 12e9: "3814"} {
+		freeBytesAt = func(string) int64 { return room }
+		if err := a.engines.Start(context.Background(), "long", nil); err != nil {
+			t.Fatal(err)
+		}
+		if ran := textLines(t, filepath.Join(p.root, "serves.txt")); !strings.Contains(ran[len(ran)-1], "--context 32768 ") || !strings.Contains(ran[len(ran)-1], "--prompt-cache-mib "+cache+" ") {
+			t.Errorf("a long chat's, with %d free: %s", room, ran[len(ran)-1])
+		}
+		a.engines.Stop("long")
+	}
 	for room, cache := range map[int64]string{400e6: "", 2e9: "256", 6e9: "953", 100e9: "4096"} {
 		freeBytesAt = func(string) int64 { return room }
 		err := a.engines.Start(context.Background(), "m", nil)

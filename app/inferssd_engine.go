@@ -24,13 +24,14 @@ import (
 
 // ssdEngine marks an engine that runs on Chimera's own InferSSD (EngineSpec.SSD).
 type ssdEngine struct {
-	p  *InferSSD
-	id string
+	p    *InferSSD
+	id   string
+	chat int64 // bytes of memory a token of a chat takes (0: nobody knows)
 }
 
 const (
 	ssdRoom     int64 = 1e9   // what the drive with Chimera's data needs free for a start: its logs, and the chats it has read
-	ssdCacheMiB       = 4096  // the most it keeps there of the chats it has read, for each model
+	ssdCacheMiB       = 4096  // the most it keeps there of the chats it has read, for each model, unless one needs more (saved)
 	ssdPass           = 32768 // how much of a long text it reads at a time, in tokens: the reply after it has more of the memory then
 	ssdRuns           = 20    // how many of a model's last starts keep their logs
 )
@@ -60,8 +61,15 @@ func (p *InferSSD) Spec(m ssdModel) EngineSpec {
 		Context: m.Context, MaxContext: max(m.MaxContext, m.Context), // the Context slider goes no further, whatever the model was made for
 		MaxTokens: m.MaxTokens, Thinking: m.Thinking, DefaultThinking: m.DefaultThinking, ThinkingOff: m.ThinkingOff,
 		IdleMinutes: 20, StartSeconds: 1800, FreeOllama: true, Vision: m.Vision,
-		Env: p.env(m.ID), SSD: &ssdEngine{p, m.ID}}
+		Env: p.env(m.ID), SSD: &ssdEngine{p: p, id: m.ID, chat: m.ChatToken}}
 	return spec
+}
+
+// saved is how many MiB of the chats it has read InferSSD may keep on the drive for a model. One that's bigger than all of
+// that isn't kept, so there's room for a chat that fills its longest window: when its server had been stopped, a chat of
+// 255,000 tokens in Qwen3.8 Flash Next was there again in 6 seconds, where reading it takes 7 minutes (Dec 25 2026).
+func (s *ssdEngine) saved(window int) int {
+	return max(ssdCacheMiB, int(int64(window)*s.chat*5/4>>20))
 }
 
 // ---------- before its server starts ----------
@@ -112,8 +120,8 @@ func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(strin
 	}
 	p.tidyRuns(s.id)
 	dropDriveTests(filepath.Dir(model))
-	cache := ssdCacheMiB
-	if free > 0 { // half of what's left after 4 GB, if that's less
+	cache := s.saved(spec.topWindow()) // the longest it may have, whatever this start is for: it lets go of what's over that
+	if free > 0 {                      // half of what's left after 4 GB, if that's less
 		cache = max(256, min(cache, int((free-4e9)/2>>20)))
 	}
 	for begun := time.Now(); p.ram() == 0 && time.Since(begun) < 15*time.Second; { // Windows is asked for it as Chimera starts

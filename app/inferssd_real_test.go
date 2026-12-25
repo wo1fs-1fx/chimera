@@ -250,7 +250,7 @@ func TestTwoBigModelsRunAtOnceForReal(t *testing.T) {
 	wg.Wait()
 	ports := map[int]bool{}
 	for _, v := range a.engines.Views() {
-		port := (&ssdEngine{p, v.ID}).port(0)
+		port := (&ssdEngine{p: p, id: v.ID}).port(0)
 		ports[port] = true
 		if v.Status != "ready" {
 			t.Errorf("%s: %s %s", v.ID, v.Status, v.Error)
