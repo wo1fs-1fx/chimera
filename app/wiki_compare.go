@@ -44,10 +44,13 @@ var (
 	heldParenRe  = regexp.MustCompile(`\s*\(((?:1[89]|20)\d{2})\)$`)
 )
 
-// heldPart is a part of a text: what it's about, by its heading, and the titles that would have an article on it.
+// heldPart is a part of a text: what it's about, by its heading, and the titles that would have an article on it. Held to
+// one, it has that article's title and words, and the names and figures of its own that aren't in them.
 type heldPart struct {
-	name, text string
-	titles     []string
+	name, text     string
+	titles         []string
+	title, article string
+	missing        []saidClaim
 }
 
 // heldParts are the parts of a text whose headings may name a thing.
@@ -135,19 +138,28 @@ func (ts *toolSet) metOnline(parts []heldPart) (met []heldPart) {
 }
 
 // holdToArticles holds each part of a text that has an article of its own to that article: the names and figures that
-// aren't in it, and how many of how many parts were held. prose: as lookFor takes it. mine: the person wants just this
-// text checked, so any of its headings may be looked up. A part whose article lacks a third of all it names is about
-// something else.
+// aren't in it, and how many of how many parts were held.
 func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose, mine bool) (found []saidClaim, held, of int) {
+	parts, of := ts.besideArticles(ctx, text, prose, mine)
+	for _, p := range parts {
+		found = append(found, p.missing...)
+	}
+	return found, len(parts), of
+}
+
+// besideArticles are the parts of a text that have an article of their own on Wikipedia, each with that article's words, of
+// how many. prose: as lookFor takes it. mine: the person wants just this text checked, so any of its headings may be
+// looked up. A part whose article lacks a third of all it names is about something else.
+func (ts *toolSet) besideArticles(ctx context.Context, text string, prose, mine bool) (held []heldPart, of int) {
 	parts := heldParts(text)
 	if of = len(parts); of < heldLeast || ts.offline || ts.webForJobs() != "" {
-		return nil, 0, of
+		return nil, of
 	}
 	if !mine {
 		parts = ts.metOnline(parts)
 	}
 	if len(parts) < heldLeast {
-		return nil, 0, of
+		return nil, of
 	}
 	ctx, cancel := context.WithTimeout(ctx, heldTime)
 	defer cancel()
@@ -158,7 +170,7 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose, mine 
 	arts, err := articlesNamed(ctx, titles)
 	if err != nil {
 		log.Printf("articles: %v", err)
-		return nil, 0, of
+		return nil, of
 	}
 	about := make([]string, len(parts)) // each part's article
 	words := map[string]string{}
@@ -174,7 +186,7 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose, mine 
 		}
 	}
 	if len(ask) < heldLeast {
-		return nil, 0, of
+		return nil, of
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -206,19 +218,15 @@ func (ts *toolSet) holdToArticles(ctx context.Context, text string, prose, mine 
 		if len(missing)*3 > all {
 			continue
 		}
-		held++
-		found = append(found, missing...)
+		p.title, p.article, p.missing = about[i], w, missing
+		held = append(held, p)
 		ts.keepRead(w)
 	}
-	if held < heldLeast {
-		return nil, 0, of
+	if len(held) < heldLeast {
+		return nil, of
 	}
-	return found, held, of
+	return held, of
 }
-
-const jobApart = "\n\nChimera held each part of the text that has an article of its own on Wikipedia to that article (%d of %d parts). These names and figures aren't in it:\n%s\n" +
-	"Some are right and stand elsewhere, others were made up or belong to something else. Begin with them: look each up, and say of each whether it's right, what's right instead, or that nothing has it. " +
-	"Then check what the text claims: a name that's in the article can still stand in a wrong sentence."
 
 const docApart = "\n[Chimera: held each part of it that has an article of its own on Wikipedia to that article (%d of %d parts). These names and figures aren't in it:\n%s\n" +
 	"Some will be right and stand elsewhere, others were made up or belong to something else. Look up the ones you aren't sure of, put right what's wrong, and take out what no page has. A name that's in the article can still stand in a wrong sentence.%s]"
@@ -286,24 +294,6 @@ func unfenced(files string) string {
 		named = strings.HasPrefix(l, "The file `") && strings.HasSuffix(l, "`:")
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
-}
-
-// passedOver is what of the names and figures it was to look up a job's answer says nothing of, for its lead.
-func passedOver(apart []saidClaim, answer string) string {
-	answer = strings.ToLower(answer)
-	var say []string
-	for _, c := range apart {
-		if !strings.Contains(answer, strings.ToLower(c.what)) {
-			say = append(say, c.quoted())
-		}
-	}
-	if len(say) == 0 {
-		return ""
-	}
-	if n := len(say) - memoryForLead; n > 0 {
-		say = append(say[:memoryForLead], fmt.Sprintf("%d more", n))
-	}
-	return "\n  Not in Wikipedia's articles on what the text is about, and it says nothing of them: " + strings.Join(say, ", ") + ". Look them up, or take them out."
 }
 
 // madeDocument is the text of a document a call makes, its titles marked as Markdown's are, and the document's path.

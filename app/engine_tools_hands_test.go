@@ -574,8 +574,8 @@ func TestToolSetFifteen(t *testing.T) {
 		return s.noteFor(toolKit{set: set, sees: sees, short: short}, true, "FACTS", []string{"- platformer: a game"}, "NOTES")
 	}
 	for name, c := range map[string][2]string{
-		"full definitions":    {sha(string(engineToolDefsHands)), "17e86d838dde3d06af175769758bc5fccb31bf842ede145ce238ae261ff8b207"},
-		"seeing definitions":  {sha(string(engineToolDefsSeesHands)), "150d4169b67b5cfd15ef41892009b1c686fe284f47471aef16f2e54fb41e3331"},
+		"full definitions":    {sha(string(engineToolDefsHands)), "2f29e09aa82d6c9501db8aaa2e15f156582c0ae26acf53778bcc69c7314c81fb"},
+		"seeing definitions":  {sha(string(engineToolDefsSeesHands)), "270fd50da10f1bc05ec9f7a588f5d9deccf6568ad363dfa94e430d3e66b985a7"},
 		"short definitions":   {sha(string(deskShortDefsHands)), "68c587525ab3f8807fdb305c2d7a8271d58c4f1d562f9d5e192fdd1989e26872"},
 		"full note":           {sha(note(toolSetHands, false, false)), "fd59880d1e9d8965c2ac6346a186f0a7c520ccab92251bf9ec3226dd1ace2325"},
 		"seeing note":         {sha(note(toolSetHands, true, false)), "f65c5da5c45d828b3eb7f7bd8e8ff60c8e55edfb26af4ee190ef45e4599512ca"},

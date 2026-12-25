@@ -67,7 +67,7 @@ type jobHands struct {
 	// times it wrote down what it had read before that made way, and how far down its talk that goes
 	writes, written int
 	// what it did, for its line
-	searches, facts, pages, uses, runs, looks int
+	held, searches, facts, pages, uses, runs, looks int
 }
 
 // handWords is what a job's model is told of each tool, in the order they're told.
@@ -606,7 +606,7 @@ func (h *jobHands) told() string {
 	for _, x := range []struct {
 		n         int
 		one, many string
-	}{{h.searches, "search", "searches"}, {h.facts, "thing looked up", "things looked up"}, {h.pages, "page read", "pages read"}, {h.looks, "closer look", "closer looks"}, {h.uses, "try on a page", "tries on a page"}, {h.runs, "script run", "scripts run"}} {
+	}{{h.held, "part held to its article", "parts held to their articles"}, {h.searches, "search", "searches"}, {h.facts, "thing looked up", "things looked up"}, {h.pages, "page read", "pages read"}, {h.looks, "closer look", "closer looks"}, {h.uses, "try on a page", "tries on a page"}, {h.runs, "script run", "scripts run"}} {
 		if x.n > 0 {
 			did = append(did, countOf(x.n, x.one, x.many))
 		}
@@ -889,19 +889,15 @@ func (ej *engineJobs) makeReady(ctx context.Context, j *remoteJob) error {
 	if err := j.hands.open(); err != nil {
 		return fmt.Errorf("Chimera couldn't copy the chat's folder for it: %s", osWords(err))
 	}
-	var apart []saidClaim
+	var facts *factsCheck
 	if text := j.textToCheck(); text != "" && slices.Contains(j.hands.names, "web_search") {
-		found, held, of := j.hands.ts.holdToArticles(ctx, text, false, jobChecksRe.MatchString(j.hands.ts.asked))
-		if apart = found; len(found) > 0 {
-			words += fmt.Sprintf(jobApart, held, of, listMissing(found, 2*memoryShown))
-		}
-		if ctx.Err() != nil {
+		if facts = j.hands.ts.factsOf(ctx, text, jobChecksRe.MatchString(j.hands.ts.asked)); ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
-	j.apart = apart
+	j.facts = facts
 	j.pics, j.shows, j.ready, j.doing = pics, words, true, nowReading
 	ej.sayLocked()
 	return nil

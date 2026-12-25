@@ -151,7 +151,7 @@ type remoteJob struct {
 	late     bool        // its time was up before it had ended: its answer is what there was (job_time.go)
 	memory   string      // names and figures of its answer that its model never read, for the lead (job_memory.go)
 	readings []string    // and what that did read
-	apart    []saidClaim // names and figures of the text it checks that aren't in the articles on what that's about (wiki_compare.go)
+	facts    *factsCheck // the parts of the text it checks, each beside its own article (job_facts.go)
 	saved    string      // where its file went
 	sum      string
 	told     bool // the file is known to the reply's tools (takeSaved)
@@ -1396,12 +1396,14 @@ func (ej *engineJobs) handOutLocked() {
 				if j.why == "" {
 					j.why = "no computer was lending to do it"
 				}
+				j.partsAnyway(ej.app)
 				ej.movedLocked()
 			case !could && len(ds) > 0:
 				if j.t0.IsZero() {
 					j.t0 = time.Now()
 				} else if time.Since(j.t0) > jobsNoneFor {
 					j.state, j.why = "failed", "the computer it was for stopped lending"
+					j.partsAnyway(ej.app)
 					ej.movedLocked()
 				}
 			case could:
@@ -1491,6 +1493,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if m.Engine {
 			window += jobTalkRoomEngine - jobTalkRoom
 		}
+		if j.facts != nil { // what comes of each part of the text it checks
+			window += jobRoom
+		}
 		if m.CtxMax > 0 {
 			window = max(min(window, m.CtxMax), est+jobRoomLeast)
 		}
@@ -1521,7 +1526,19 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	circles, checked := -1, 0 // where it began to say the same things over again, and how much of it was looked at for that
 	most := 0                 // tokens its talk may take
 	var held *ChatMessage     // what came of its calls, while it writes down what makes way for that (job_memory.go)
-	for {
+	talks := true
+	if j.facts != nil { // the text it checks, part by part, comes before its talk (job_facts.go)
+		end, n := ej.holdParts(ctx, j, d, m, req, doing)
+		if made, tokens = n, n; end != nil {
+			final, talks = *end, false
+			final.Tokens = 0
+		}
+		ej.mu.Lock()
+		req.Model = firstOf(req.Model, j.ran)
+		ej.mu.Unlock()
+		msgs[1].Content += j.facts.next()
+	}
+	for talks {
 		answer.Reset()
 		thinking.Reset()
 		wrote, first, looked = 0, time.Time{}, time.Time{}
@@ -1721,7 +1738,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		late = text != ""
 	}
 	if final.Type == "done" && ctx.Err() == nil || late {
-		memory = j.hands.stillFromMemory(text) + passedOver(j.apart, text)
+		memory = j.hands.stillFromMemory(text)
 	}
 	pace := ej.app.jobPaceOf()
 
@@ -1782,8 +1799,14 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if j.found != nil {
 			j.answer = j.found(j.answer)
 		}
+		if j.facts != nil && (j.SaveAs == "" || jobFileIsText(j.SaveAs)) {
+			j.answer = j.facts.with(j.answer)
+		}
 		if j.SaveAs != "" {
 			j.save(ej.app)
+		}
+		if j.facts != nil && j.SaveAs != "" && !jobFileIsText(j.SaveAs) {
+			j.answer = j.facts.with(j.answer)
 		}
 		if beside != "" {
 			j.answer = strings.TrimSpace(j.answer + "\n\n" + beside)
@@ -1841,6 +1864,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		}
 	default:
 		over()
+	}
+	if j.state == "failed" && !stopped {
+		j.partsAnyway(ej.app)
 	}
 	ej.handOutLocked()
 	if j.state == "waiting" && !ej.looping && ej.ctx != nil {
