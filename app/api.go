@@ -77,6 +77,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 
 	a.ollamaRoutes(mux)                                               // Ollama started, or downloaded first (ollama_builtin.go)
 	a.pullRoutes(mux)                                                 // models downloaded into it (pulls.go)
+	a.eyesRoutes(mux)                                                 // and their vision files (eyes_api.go)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
 	a.hydraRoutes(mux)                                                // or from its release (helper_github.go)

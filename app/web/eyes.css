@@ -1,0 +1,6 @@
+/* What a model's row, or a computer's, says of a vision file it lacks (eyes.js). */
+.eyes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 5px; }
+.eyes:empty { display: none; }
+.eyes-say { color: var(--pewter); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.eyes .pull-bar { flex: 1 0 100%; max-width: 420px; }
+.eyes.net { margin-top: 6px; flex-basis: 100%; }

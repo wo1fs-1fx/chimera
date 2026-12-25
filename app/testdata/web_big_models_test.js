@@ -27,7 +27,7 @@ const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", text
 const env = {
   $: el, $$: () => [], document: { addEventListener: (ev, f) => { hears[ev] = f; } }, confirm: (words) => { asked.push(words); return answer; },
   setHTML: (e, h) => { e.html = h; }, setText: (e, w) => { e.textContent = String(w); }, setProp: (e, n, v) => { e[n] = v; },
-  toast: (m, bad) => toasts.push([m, !!bad]), renderModels: () => {}, loadDrives: () => { drives++; }, driveDialog: (html, ok) => dialogs.push([html, ok]),
+  toast: (m, bad) => toasts.push([m, !!bad]), renderModels: () => {}, eyesSlot: () => "", loadDrives: () => { drives++; }, driveDialog: (html, ok) => dialogs.push([html, ok]),
   api: async (method, url, body) => { calls.push([method, url, body]); return typeof reply === "function" ? reply(method, url) : reply; },
 };
 const page = new Function(...Object.keys(env), `let S = null;\n${helpers}\n${web("big-models.js")}
@@ -265,8 +265,8 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   eq([calls.length, toasts], [1, [["That drive isn't plugged in any more.", true]]], "a second click does nothing, and an error is said");
 
   // What's wrong with engines.json is said once, above the engines.
-  const drawOwned = new Function("S", "$", "setHTML", "setText", "ollamaWords", `${helpers}\n${line("const plural = ")}\n${fn("renderOwned")}\nrenderOwned();`);
-  const owned = (engines_say) => { const b = {}; drawOwned({ ollama: { status: "stopped" }, engines: [{ id: "fake", name: "Fake", status: "stopped" }], engines_say }, () => b, (e, x) => { e.html = x; }, () => {}, () => ""); return b.html; };
+  const drawOwned = new Function("S", "$", "setHTML", "setText", "ollamaWords", "eyesSlot", "renderEyes", `${helpers}\n${line("const plural = ")}\n${fn("renderOwned")}\nrenderOwned();`);
+  const owned = (engines_say) => { const b = {}; drawOwned({ ollama: { status: "stopped" }, engines: [{ id: "fake", name: "Fake", status: "stopped" }], engines_say }, () => b, (e, x) => { e.html = x; }, () => {}, () => "", () => "", () => {}); return b.html; };
   h = owned("“<b>” in engines.json is left out: it has no command.");
   ok(h.startsWith('<p class="own-say">“&lt;b&gt;” in engines.json is left out: it has no command.</p><div class="own">') && count(h, "engines.json") === 1, h);
   ok(owned().startsWith('<div class="own">') && !owned().includes("undefined"), owned());

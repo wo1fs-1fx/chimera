@@ -145,7 +145,7 @@ function bigOwned(e) {
   let btn = "";
   if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button> `;
   else if (e.status === "stopped" || e.status === "error") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button> `;
-  return `<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">${esc(bits.join(" · "))}</span></div><span class="own-size">${fmtGB(r.bytes)}</span><span class="own-act">${btn}${bigBtn("remove", r.id, "Remove")}</span></div>`;
+  return `<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">${esc(bits.join(" · "))}</span>${eyesSlot(`engine:${e.id}`)}</div><span class="own-size">${fmtGB(r.bytes)}</span><span class="own-act">${btn}${bigBtn("remove", r.id, "Remove")}</span></div>`;
 }
 // The rows of those that are no engine yet, or can't be one here.
 function bigOwnedRest() {

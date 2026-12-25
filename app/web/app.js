@@ -406,7 +406,7 @@ function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
     ${icon}
     <div class="who"><div class="name" title="${esc(d.name)}"><span class="led ${s.led}"></span><span class="nm">${esc(d.name)}</span><span class="load" data-load="${esc(d.id)}"></span></div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div>${typeof cableTag === "function" ? cableTag(d) : ""}</div>
     <div class="hw">${hw ? `<b title="${esc(hw.main)}">${esc(hw.main)}</b>${esc(hw.sub)}` : ""}${bestForLine(d)}</div>
-    <div class="slots">${slots}</div>
+    <div class="slots">${slots}${eyesNetSlot(d)}</div>
     <div class="status ${s.cls}">${esc(s.text)}${away ? `<span class="elsewhere" title="Something that isn't the network's work is using its graphics, so steps go to a free computer first, and to this one when it's the only one or much the better">${esc(away)}</span>` : ""}${(typeof updateSlot === "function" ? updateSlot : (_, was) => was)(d, d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : "")}</div>
   </div>`;
 }
@@ -486,6 +486,7 @@ function renderRack() {
   }
   setHTML(rack, html);
   fillLoads();
+  renderEyes(); // and on vision files its models lack (eyes.js)
   if (typeof renderUpdates === "function") renderUpdates(); // a row's word on its update (updates.js), empty in one just drawn
 }
 
@@ -701,7 +702,7 @@ function renderOwned() {
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
-    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
+    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span>${eyesSlot(`engine:${e.id}`)}</div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
   if (typeof bigOwnedRest === "function") rows.push(...bigOwnedRest()); // and those on their way
   let note = "";
@@ -715,7 +716,7 @@ function renderOwned() {
         : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat", m.remote ? `runs on ${m.remote}` : ""].filter(Boolean).join(", ")
           : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
       const busy = removing.has(m.name);
-      rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span></div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
+      rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span>${eyesSlot(`ollama:${m.name}`)}</div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
     }
     if (o.away || !ms.length) rows.push(`<p class="blank">${esc(ollamaAway(o)) || "No Ollama models yet. Find one in Browse."}</p>`);
     note = `${plural(ms.length, "Ollama model")}, ${fmtGB(ms.reduce((n, m) => n + (m.size || 0), 0))} on disk`;
@@ -723,6 +724,7 @@ function renderOwned() {
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
   setHTML(box, rows.join(""));
   if (typeof bigPaint === "function") bigPaint(box);
+  renderEyes(); // what a row says of a missing vision file (eyes.js)
 }
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);

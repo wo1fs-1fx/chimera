@@ -1885,7 +1885,8 @@ func (f *picFinder) looks(jpg []byte, desc, line string) (yes, ok bool) {
 
 // pictureCheckersIn is the computers among devs (not me) that could say now whether a picture shows a thing, best first:
 // each has room for a step and a model of its own that sees. The ones with nothing else to do come first, and of a
-// computer's models one of lookers, else the smallest of 7 billion parameters or more, which answers in a few seconds.
+// computer's models one of lookers, else the smallest of 7 billion parameters or more, which answers in a few seconds. A
+// big one outside Ollama would have to start for it.
 func pictureCheckersIn(devs []DeviceView, me, owner string, private bool) []characterChecker {
 	rank := func(m ModelInfo) float64 {
 		switch {
@@ -1907,7 +1908,7 @@ func pictureCheckersIn(devs []DeviceView, me, owner string, private bool) []char
 		}
 		best := -1
 		for i, m := range d.Models {
-			if seesFor(d, m) && autoPick(m) && m.ForChat() && m.ParamsB > 0 && (best < 0 || rank(m) < rank(d.Models[best])) {
+			if seesFor(d, m) && !m.Engine && autoPick(m) && m.ForChat() && m.ParamsB > 0 && (best < 0 || rank(m) < rank(d.Models[best])) {
 				best = i
 			}
 		}

@@ -827,6 +827,9 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 			if said := ts.wordsInstead(ctx, j, k, given, ds); said != "" {
 				moved = append(moved, said)
 			}
+			if said := j.roomier(ds); said != "" {
+				moved = append(moved, said)
+			}
 		}
 		if ts.set >= toolSetHands && j.Model != "" && j.Computer != "" && !slices.ContainsFunc(ds, j.fitsOn) {
 			// The model it names is another computer's, or that computer has another: the job is what counts.

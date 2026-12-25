@@ -1,0 +1,902 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"image"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// ---------- stand-ins ----------
+
+// eyesGGUF is a model file (or, for arch "clip", a vision file) with nothing in it but its header.
+func eyesGGUF(t *testing.T, arch string, width int, more map[string]any) []byte {
+	t.Helper()
+	g := &ggufMaker{}
+	g.set("general.architecture", arch)
+	if arch == "clip" {
+		g.set("general.type", "mmproj")
+		g.set("clip.vision.projection_dim", width)
+	} else {
+		g.set(arch+".context_length", 262144)
+		g.set(arch+".embedding_length", width)
+	}
+	for k, v := range more {
+		g.set(k, v)
+	}
+	p := filepath.Join(t.TempDir(), "x.gguf")
+	g.write(t, p)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// eyesHub gives the vision files of the list, small ones, from a page of its own.
+type eyesHub struct {
+	*bigHub
+	file bigFileSpec // Qwen 4's
+}
+
+func newEyesHub(t *testing.T) *eyesHub {
+	h := &eyesHub{bigHub: newBigHub(t)}
+	was := bigOffers
+	offers := slices.Clone(was())
+	for i, o := range offers {
+		offers[i].Builds = slices.Clone(o.Builds)
+		for j, b := range o.Builds {
+			b.Files = slices.Clone(b.Files)
+			for k, f := range b.Files {
+				if f.Role != "projector" {
+					continue
+				}
+				data := append(eyesGGUF(t, "clip", 2048, map[string]any{"general.name": f.SaveAs}), bytes.Repeat([]byte(f.SaveAs), 200<<10/len(f.SaveAs))...)
+				sum := sha256.Sum256(data)
+				f.Size, f.SHA256 = int64(len(data)), hex.EncodeToString(sum[:])
+				h.mu.Lock()
+				h.files["/"+f.Repo+"/resolve/"+f.Rev+"/"+f.Path] = data
+				h.mu.Unlock()
+				b.Files[k] = f
+				if o.ID == "qwen4-35b" {
+					h.file = f
+				}
+			}
+			offers[i].Builds[j] = b
+		}
+	}
+	bigOffers = func() []bigOffer { return offers }
+	t.Cleanup(func() { bigOffers = was })
+	return h
+}
+
+// asks is how often the file was asked for, and from where on.
+func (h *eyesHub) asks(f bigFileSpec) (out []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, a := range h.asked {
+		if at, ok := strings.CutPrefix(a, "/"+f.Repo+"/resolve/"+f.Rev+"/"+f.Path+" "); ok {
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+// eyesOllamaServer is an Ollama with a store on disk, as far as making models goes. As the real one does it names the first
+// of a model's files alone, takes none beside "from", and tells a vision file by its header.
+type eyesOllamaServer struct {
+	t     *testing.T
+	store modelStore
+	srv   *httptest.Server
+
+	mu      sync.Mutex
+	made    []map[string]any // what /api/create was asked
+	pushed  int
+	spoils  func(m map[string]any) // changes a manifest before it's written
+	hold    chan struct{}          // a model is made only once this is closed
+	removed []string
+}
+
+func newEyesOllama(t *testing.T) *eyesOllamaServer {
+	o := &eyesOllamaServer{t: t, store: newModelStore(t)}
+	t.Setenv("OLLAMA_MODELS", o.store.dir)
+	o.srv = httptest.NewServer(http.HandlerFunc(o.serve))
+	t.Cleanup(o.srv.Close)
+	return o
+}
+
+func (o *eyesOllamaServer) path(name string) string {
+	n, tag, _ := strings.Cut(name, ":")
+	return filepath.Join(o.store.dir, "manifests-v2", "ollama.com", "library", n, tag)
+}
+
+func (o *eyesOllamaServer) manifest(name string) map[string]any {
+	b, err := os.ReadFile(o.path(name))
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+type eyesLayer struct{ kind, digest, from string }
+
+func (o *eyesOllamaServer) layers(name string) (out []eyesLayer) {
+	m := o.manifest(name)
+	if m == nil {
+		return nil
+	}
+	for _, l := range m["layers"].([]any) {
+		x := l.(map[string]any)
+		from, _ := x["from"].(string)
+		out = append(out, eyesLayer{strings.TrimPrefix(x["mediaType"].(string), ollamaLayer), x["digest"].(string), from})
+	}
+	return out
+}
+
+func (o *eyesOllamaServer) write(name string, m map[string]any) {
+	p := o.path(name)
+	_ = os.Remove(p)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(mustJSON(m)), 0o644); err != nil {
+		o.t.Error(err)
+	}
+}
+
+func (o *eyesOllamaServer) text(digest string) []byte {
+	b, _ := os.ReadFile(filepath.Join(o.store.dir, "blobs", strings.Replace(digest, ":", "-", 1)))
+	return b
+}
+
+// make writes a model down as /api/create does.
+func (o *eyesOllamaServer) make(q map[string]any) error {
+	var ls []any
+	add := func(kind, digest, from string) {
+		l := map[string]any{"mediaType": ollamaLayer + kind, "digest": digest, "size": len(o.text(digest))}
+		if from != "" {
+			l["from"] = from
+		}
+		ls = append(ls, l)
+	}
+	files, _ := q["files"].(map[string]any)
+	var names []string
+	for n := range files {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		d := files[n].(string)
+		b := o.text(d)
+		if len(b) == 0 {
+			return os.ErrNotExist
+		}
+		kind := "model"
+		if bytes.Contains(b[:min(200, len(b))], []byte("clip")) {
+			kind = "projector"
+		}
+		add(kind, d, n)
+	}
+	for _, k := range []string{"template", "system"} {
+		if s, _ := q[k].(string); s != "" {
+			add(k, o.store.blob(s), "")
+		}
+	}
+	if l, _ := q["license"].([]any); len(l) > 0 {
+		for _, x := range l {
+			add("license", o.store.blob(x.(string)), "")
+		}
+	}
+	if p, ok := q["parameters"]; ok {
+		add("params", o.store.blob(mustJSON(p)), "")
+	}
+	if p, ok := q["messages"]; ok {
+		add("messages", o.store.blob(mustJSON(p)), "")
+	}
+	cfg := map[string]any{"model_format": "gguf"}
+	for _, k := range []string{"renderer", "parser", "requires"} {
+		if v, ok := q[k]; ok {
+			cfg[k] = v
+		}
+	}
+	m := map[string]any{"schemaVersion": 2, "config": map[string]any{"mediaType": "application/vnd.docker.container.image.v1+json", "digest": o.store.blob(mustJSON(cfg))}, "layers": ls}
+	if o.spoils != nil {
+		o.spoils(m)
+	}
+	o.write(q["model"].(string), m)
+	return nil
+}
+
+func (o *eyesOllamaServer) serve(w http.ResponseWriter, r *http.Request) {
+	var q map[string]any
+	if r.Method != "HEAD" && !strings.HasPrefix(r.URL.Path, "/api/blobs/") {
+		_ = json.NewDecoder(r.Body).Decode(&q)
+	}
+	named := func() string { s, _ := q["model"].(string); return s }
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case r.URL.Path == "/api/version":
+		writeJSON(w, 200, map[string]string{"version": "0.40.21"})
+	case r.URL.Path == "/api/ps":
+		writeJSON(w, 200, map[string]any{"models": []any{}})
+	case r.URL.Path == "/api/tags":
+		var out []any
+		all, _ := filepath.Glob(filepath.Join(o.store.dir, "manifests-v2", "ollama.com", "library", "*", "*"))
+		for _, p := range all {
+			b, _ := os.ReadFile(p)
+			sum := sha256.Sum256(b)
+			out = append(out, map[string]any{"name": filepath.Base(filepath.Dir(p)) + ":" + filepath.Base(p), "digest": hex.EncodeToString(sum[:]), "size": 4_000_000_000,
+				"details": map[string]any{"family": "qwen4exp", "parameter_size": "35B", "quantization_level": "Q4_K_M"}})
+		}
+		writeJSON(w, 200, map[string]any{"models": out})
+	case r.URL.Path == "/api/show":
+		ls := o.layers(named())
+		if ls == nil {
+			writeErr(w, 404, "model not found")
+			return
+		}
+		var cfg map[string]any
+		_ = json.Unmarshal(o.text(o.manifest(named())["config"].(map[string]any)["digest"].(string)), &cfg)
+		show := map[string]any{"details": map[string]any{"format": cfg["model_format"]}, "renderer": cfg["renderer"], "parser": cfg["parser"]}
+		caps, from, info := []string{"completion", "tools"}, "", map[string]any{}
+		for _, l := range ls {
+			p := filepath.Join(o.store.dir, "blobs", strings.Replace(l.digest, ":", "-", 1))
+			switch l.kind {
+			case "model":
+				if from == "" {
+					from = "FROM " + p + "\n"
+					h := ggufHead(p)
+					info["general.architecture"], info[h.Arch+".embedding_length"], info[h.Arch+".context_length"] = h.Arch, h.Width, h.Context
+				} else {
+					info["split.count"] = 2
+				}
+			case "projector":
+				caps = append(caps, "vision")
+				from += "FROM " + p + "\n"
+			case "system":
+				show["system"] = string(o.text(l.digest))
+			case "template":
+				show["template"], show["template_source"] = string(o.text(l.digest)), "template"
+			}
+		}
+		show["capabilities"], show["modelfile"], show["model_info"] = caps, "# Modelfile\n"+from+"PARSER qwen4\n", info
+		writeJSON(w, 200, show)
+	case strings.HasPrefix(r.URL.Path, "/api/blobs/"):
+		d := strings.TrimPrefix(r.URL.Path, "/api/blobs/")
+		if r.Method == "HEAD" {
+			if o.text(d) == nil {
+				w.WriteHeader(404)
+			}
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if o.store.blob(string(b)) != d {
+			writeErr(w, 400, "digest mismatch")
+			return
+		}
+		o.pushed++
+		w.WriteHeader(201)
+	case r.URL.Path == "/api/create":
+		if h := o.hold; h != nil {
+			o.mu.Unlock()
+			select {
+			case <-h:
+			case <-r.Context().Done():
+			}
+			o.mu.Lock()
+			if r.Context().Err() != nil {
+				return
+			}
+		}
+		o.made = append(o.made, q)
+		if err := o.make(q); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"writing manifest"}`+"\n"+`{"status":"success"}`+"\n")
+	case r.URL.Path == "/api/copy":
+		m := o.manifest(q["source"].(string))
+		o.write(q["destination"].(string), m)
+	case r.URL.Path == "/api/delete":
+		o.removed = append(o.removed, named())
+		if os.Remove(o.path(named())) != nil {
+			writeErr(w, 404, "model not found")
+		}
+	default:
+		writeErr(w, 404, r.URL.Path)
+	}
+}
+
+// eyesApp is an app on that Ollama.
+func eyesApp(t *testing.T, o *eyesOllamaServer) *App {
+	t.Helper()
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	a.cfg.AutoStartOllama = false
+	t.Cleanup(func() { a.QuitFor("test") })
+	a.ollama.check()
+	return a
+}
+
+func (w *eyesWork) stateOf(key string) string { return w.View(false).Rows[key].State }
+
+// look has the app look at Ollama's models again.
+func look(a *App) { a.ollama.Refresh(); a.ollama.check() }
+
+// twoPartModel is a model in two files that was made from another, as an uncensored one with a prompt of its own is.
+func twoPartModel(o *eyesOllamaServer, name string) []eyesLayer {
+	t := o.t
+	one := o.store.blob(string(eyesGGUF(t, "qwen4exp", 2048, map[string]any{"split.count": 2})))
+	two := o.store.blob(string(eyesGGUF(t, "qwen4exp", 2048, map[string]any{"split.no": 1})))
+	layer := func(kind, digest, from string) map[string]any {
+		return map[string]any{"mediaType": ollamaLayer + kind, "digest": digest, "from": from}
+	}
+	o.write(name, map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf","renderer":"qwen4","parser":"qwen4","requires":"0.35.0"}`)}, "layers": []any{
+		layer("model", one, "qwen4-uncensored:q4"), layer("model", two, "qwen4-uncensored:q4"), layer("system", o.store.blob("You write code."), "qwen4-uncensored:q4"),
+		layer("license", o.store.blob("Apache 2.0"), ""), layer("license", o.store.blob("and the maker's own"), ""),
+		layer("params", o.store.blob(`{"num_ctx":8192,"stop":["<|im_end|>"],"temperature":0.2}`), ""), layer("messages", o.store.blob(`[{"role":"user","content":"hi"}]`), "")}})
+	return o.layers(name)
+}
+
+// ---------- the tests ----------
+
+// The file for a model goes by the design and width in its header, whatever it's called, and is pinned.
+func TestWhichVisionFileFits(t *testing.T) {
+	for _, c := range []struct {
+		h    modelHead
+		file string
+	}{
+		{modelHead{Arch: "qwen4exp", Width: 2048}, "mmproj-Qwen4-35B-A3B-BF16.gguf"},
+		{modelHead{Arch: "qwen4exp", Width: 2560}, "mmproj-Qwen3.8-Flash-Next-f16.gguf"},
+		{modelHead{Arch: "nemochonk", Width: 3072}, "mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"},
+		{modelHead{Arch: "qwen4exp", Width: 4096}, ""}, {modelHead{Arch: "qwen3", Width: 2048}, ""}, {modelHead{}, ""},
+	} {
+		f, ok := eyesFor(c.h)
+		if ok != (c.file != "") || f.SaveAs != c.file || ok && (len(f.SHA256) != 64 || f.Size < 500<<20 || len(f.Rev) != 40) {
+			t.Errorf("%+v: %+v", c.h, f)
+		}
+		if got, known := eyesByDigest("sha256:" + f.SHA256); ok && (!known || got.SaveAs != c.file) {
+			t.Errorf("%s by its digest: %+v", c.file, got)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "m.gguf")
+	os.WriteFile(p, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
+	if h := ggufHead(p); h != (modelHead{Context: 262144, Arch: "qwen4exp", Width: 2048}) {
+		t.Errorf("read from a file: %+v", h)
+	}
+}
+
+// A model in Ollama gets its vision file with one press: everything else about it stays as it was, a second one that takes
+// the same file doesn't download it again, and it can be taken out.
+func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
+	hub, o := newEyesHub(t), newEyesOllama(t)
+	was := twoPartModel(o, "qwen4-code:latest")
+	twoPartModel(o, "qwen4-uncensored:q4")
+	dense := o.store.blob(string(eyesGGUF(t, "qwen3", 2560, nil)))
+	o.write("plain:4b", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf"}`)}, "layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": dense}}})
+	o.write("mlx:35b", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"safetensors"}`)}, "layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": was[0].digest}}})
+	a := eyesApp(t, o)
+	v := a.eyes.View(false)
+	const code, other = eyesOllama + "qwen4-code:latest", eyesOllama + "qwen4-uncensored:q4"
+	if len(v.Rows) != 2 || v.Rows[code].State != "missing" || v.Rows[code].Bytes != hub.file.Size || v.Rows[other].State != "missing" {
+		t.Fatalf("what lacks one: %+v", v.Rows)
+	}
+	if _, err := a.eyes.Add(eyesOllama+"plain:4b", ""); err == nil {
+		t.Error("a model that no vision file is known for takes one")
+	}
+
+	if n, err := a.eyes.Add("", ""); n != 2 || err != nil { // every one that lacks it
+		t.Fatal(n, err)
+	}
+	eventually(t, "both to have it", a.eyes.atRest)
+	look(a)
+	if x, y := a.eyes.stateOf(code), a.eyes.stateOf(other); x != "added" || y != "added" {
+		t.Fatalf("afterwards: %s, %s (%+v)", x, y, a.eyes.View(false).Rows)
+	}
+	if n := hub.asks(hub.file); len(n) != 1 || o.pushed != 1 {
+		t.Errorf("downloaded %d times, given to Ollama %d times", len(n), o.pushed)
+	}
+	now := o.layers("qwen4-code:latest")
+	var plain []eyesLayer
+	for _, l := range now {
+		if l.kind == "projector" {
+			if l.digest != "sha256:"+hub.file.SHA256 {
+				t.Errorf("another file: %+v", l)
+			}
+			continue
+		}
+		plain = append(plain, l)
+	}
+	same := func(a, b []eyesLayer) bool { // but for what its files are called, and their order
+		key := func(ls []eyesLayer) (out []string) {
+			for _, l := range ls {
+				if l.kind == "params" || l.kind == "messages" {
+					var v any
+					_ = json.Unmarshal(o.text(l.digest), &v)
+					l.digest = mustJSON(v)
+				}
+				out = append(out, l.kind+" "+l.digest)
+			}
+			slices.Sort(out)
+			return out
+		}
+		return slices.Equal(key(a), key(b))
+	}
+	if !same(plain, was) || now[0].kind != "model" || now[0].from != "model-00001-of-00002.gguf" || now[0].digest != was[0].digest || now[1].digest != was[1].digest {
+		t.Errorf("more of it changed than its eyes:\n%+v\nwas\n%+v", now, was)
+	}
+	var cfg map[string]any
+	json.Unmarshal(o.text(o.manifest("qwen4-code:latest")["config"].(map[string]any)["digest"].(string)), &cfg)
+	if cfg["renderer"] != "qwen4" || cfg["parser"] != "qwen4" || cfg["requires"] != "0.35.0" {
+		t.Errorf("how it's spoken to: %v", cfg)
+	}
+	m := a.ollama.State().Models
+	if i := slices.IndexFunc(m, func(m ModelInfo) bool { return m.Name == "qwen4-code:latest" }); i < 0 || !m[i].HasCap("vision") {
+		t.Errorf("it isn't listed as seeing: %+v", m)
+	}
+	for _, x := range m {
+		if isEyesTry(x.Name) {
+			t.Error("the one it was tried on is listed")
+		}
+	}
+	if left, _ := os.ReadDir(a.eyes.dir()); len(left) > 0 {
+		t.Errorf("a second copy is left: %v", left)
+	}
+	if _, err := a.eyes.Add(code, ""); err == nil {
+		t.Error("it's offered another")
+	}
+
+	hold := make(chan struct{})
+	o.mu.Lock()
+	o.hold = hold
+	o.mu.Unlock()
+	took := make(chan error, 1)
+	go func() { took <- a.eyes.Take(context.Background(), code) }()
+	eventually(t, "it to be under way", func() bool { return !a.eyes.atRest() })
+	if err := a.eyes.Take(context.Background(), code); err == nil {
+		t.Error("two take it out at once")
+	}
+	if work := a.inTheWay(); !slices.ContainsFunc(work, func(w workItem) bool {
+		return strings.Contains(w.What, "a vision file is being taken out of qwen4-code:latest")
+	}) {
+		t.Errorf("quitting would cut off: %v", work)
+	}
+	close(hold)
+	if err := <-took; err != nil {
+		t.Fatal(err)
+	}
+	look(a)
+	if back := o.layers("qwen4-code:latest"); !same(back, was) || a.eyes.stateOf(code) != "missing" || a.eyes.stateOf(other) != "added" {
+		t.Errorf("taken out: %+v; %+v", back, a.eyes.View(false).Rows)
+	}
+	if err := a.eyes.Take(context.Background(), code); err == nil {
+		t.Error("taken out twice")
+	}
+	if tries := o.made; len(tries) != 3 || slices.ContainsFunc(tries, func(q map[string]any) bool { return !isEyesTry(q["model"].(string)) }) {
+		t.Errorf("a model was made in the place of the one that's there: %v", tries)
+	}
+}
+
+// What goes wrong leaves the model as it was, and says why. A stopped download goes on where it was.
+func TestAVisionFileThatDoesntGoInLeavesTheModelAlone(t *testing.T) {
+	hub, o := newEyesHub(t), newEyesOllama(t)
+	was := twoPartModel(o, "qwen4:q4")
+	dlAgainWas := dlAgain
+	dlAgain = time.Millisecond
+	t.Cleanup(func() { dlAgain = dlAgainWas })
+	a := eyesApp(t, o)
+	const key = eyesOllama + "qwen4:q4"
+	untouched := func(what string) {
+		t.Helper()
+		look(a)
+		if now := o.layers("qwen4:q4"); !slices.Equal(now, was) {
+			t.Errorf("%s: it changed: %+v", what, now)
+		}
+		all, _ := filepath.Glob(filepath.Join(o.store.dir, "manifests-v2", "ollama.com", "library", "*", "*"))
+		if len(all) != 1 {
+			t.Errorf("%s: %v is left", what, all)
+		}
+	}
+	add := func(what string) EyesRow {
+		t.Helper()
+		if _, err := a.eyes.Add(key, ""); err != nil {
+			t.Fatal(what, err)
+		}
+		eventually(t, what, a.eyes.atRest)
+		return a.eyes.View(false).Rows[key]
+	}
+
+	hub.gone.Store(hub.file.Path)
+	if r := add("a file that's gone"); r.State != "failed" || !strings.Contains(r.Error, "404") {
+		t.Errorf("a file that's gone from its page: %+v", r)
+	}
+	hub.gone.Store("")
+	hub.wrong.Store(1)
+	if r := add("a wrong file"); r.State != "failed" || r.Error != "It came out different from the published file, so it was thrown away." {
+		t.Errorf("a file that came out wrong: %+v", r)
+	}
+	untouched("a file that came out wrong")
+
+	hub.anew()
+	hub.hold.Store(64 << 10) // it stops coming there
+	a.eyes.Add(key, "")
+	eventually(t, "some of it to come", func() bool { r := a.eyes.View(false).Rows[key]; return r.State == "getting" && r.Done >= 64<<10 })
+	if work := a.inTheWay(); !slices.ContainsFunc(work, func(w workItem) bool { return strings.Contains(w.What, "a vision file is being added to qwen4:q4") }) {
+		t.Errorf("quitting would cut off: %v", work)
+	}
+	if !a.eyes.Stop(key, "") {
+		t.Error("it can't be stopped")
+	}
+	eventually(t, "the stop", a.eyes.atRest)
+	hub.hold.Store(0)
+	if s := a.eyes.stateOf(key); s != "missing" {
+		t.Errorf("stopped: %s", s)
+	}
+	o.spoils = func(m map[string]any) { m["layers"] = m["layers"].([]any)[1:] } // an Ollama that makes it of less
+	n := len(hub.asks(hub.file))
+	if r := add("one that's made differently"); r.State != "failed" || !strings.Contains(r.Error, "left as it is") {
+		t.Errorf("made differently: %+v", r)
+	}
+	untouched("made differently")
+	if asks := hub.asks(hub.file); len(asks) != n+1 || !strings.HasPrefix(asks[n], "bytes=") || strings.HasPrefix(asks[n], "bytes=0-") {
+		t.Errorf("it doesn't go on from what it had: %q", asks[n:])
+	}
+	o.spoils = nil
+	if r := add("again"); r.State != "failed" && r.State != "missing" && r.State != "added" {
+		t.Errorf("again: %+v", r)
+	}
+	look(a)
+	if s := a.eyes.stateOf(key); s != "added" {
+		t.Errorf("in the end: %s", s)
+	}
+	// What a Chimera that was killed in the middle left behind goes when the next one looks.
+	o.make(map[string]any{"model": eyesTry + ":abc", "files": map[string]any{"a.gguf": was[0].digest}})
+	look(a)
+	if o.manifest(eyesTry+":abc") != nil || !slices.Contains(o.removed, eyesTry+":abc") {
+		t.Error("a try is left behind")
+	}
+}
+
+// Where Ollama keeps its folder to itself, a model in one file can still be made again from what Ollama says of it; one in
+// two can't, and its person is told what to do.
+func TestAVisionFileWhereOllamasFolderCantBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing is closed to this user")
+	}
+	newEyesHub(t)
+	o := newEyesOllama(t)
+	twoPartModel(o, "two:q4")
+	one := o.store.blob(string(eyesGGUF(t, "qwen4exp", 2048, map[string]any{"general.name": "one"})))
+	o.write("one:q4", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf","renderer":"qwen4","parser":"qwen4"}`)}, "layers": []any{
+		map[string]any{"mediaType": ollamaLayer + "model", "digest": one, "from": "one.gguf"}, map[string]any{"mediaType": ollamaLayer + "system", "digest": o.store.blob("Be brief.")}}})
+	a := eyesApp(t, o)
+	// The server reads its store under another name, as another user would.
+	real := o.store.dir
+	shut := filepath.Join(t.TempDir(), "shut")
+	os.MkdirAll(filepath.Join(shut, "manifests-v2", "ollama.com", "library", "two"), 0o755)
+	os.MkdirAll(filepath.Join(shut, "manifests-v2", "ollama.com", "library", "one"), 0o755)
+	os.WriteFile(filepath.Join(shut, "manifests-v2", "ollama.com", "library", "two", "q4"), nil, 0)
+	os.WriteFile(filepath.Join(shut, "manifests-v2", "ollama.com", "library", "one", "q4"), nil, 0)
+	t.Setenv("OLLAMA_MODELS", shut)
+	if o.store.dir != real {
+		t.Fatal("the server's own store moved")
+	}
+	a.eyes.Add("", "")
+	eventually(t, "both to be tried", a.eyes.atRest)
+	look(a)
+	v := a.eyes.View(false).Rows
+	if r := v[eyesOllama+"one:q4"]; r.State != "added" {
+		t.Errorf("in one file: %+v", r)
+	}
+	if r := v[eyesOllama+"two:q4"]; r.State != "failed" || !strings.Contains(r.Error, "usermod -aG ollama") || !strings.Contains(r.Error, shut) {
+		t.Errorf("in two files: %+v", r)
+	}
+	if ls := o.layers("one:q4"); len(ls) != 3 || ls[0].digest != one || ls[1].kind != "projector" || ls[2].kind != "system" {
+		t.Errorf("what it's made of: %+v", ls)
+	}
+}
+
+// One outside Ollama gets its file as a setting beside engines.json, for all the versions of its model, and starts with it.
+func TestAnEngineGetsItsVisionFile(t *testing.T) {
+	hub := newEyesHub(t)
+	model := filepath.Join(t.TempDir(), "Qwen4-35B-A3B-Q4_K_XL.gguf")
+	os.WriteFile(model, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
+	a, _ := engineApp(t, nil)
+	file := filepath.Join(a.dataDir, "engines.json")
+	var specs []EngineSpec
+	b, _ := os.ReadFile(file)
+	json.Unmarshal(b, &specs)
+	specs[0].ModelPaths, specs[0].Vision = []string{model}, ""
+	long, own, other := specs[0], specs[0], specs[0]
+	long.ID, long.Port, long.Context = "fake-long", freePort(t), 131072
+	own.ID, own.Port, own.Vision = "own-eyes", freePort(t), fakeProjector(t, "mine.gguf", true)
+	other.ID, other.Port, other.ModelPaths = "words", freePort(t), nil
+	specs = append(specs, long, own, other)
+	b, _ = json.Marshal(specs)
+	os.WriteFile(file, b, 0o644)
+	touch(t, file)
+	rows := func() map[string]EyesRow { return a.eyes.View(false).Rows }
+	if v := rows(); len(v) != 2 || v["engine:fake"].State != "missing" || v["engine:fake-long"].State != "missing" {
+		t.Fatalf("what lacks one: %+v", v)
+	}
+	if sees, _ := a.engines.Sees("fake"); sees {
+		t.Fatal("it sees without one")
+	}
+	if _, err := a.eyes.Add("engine:fake", ""); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the file", a.eyes.atRest)
+	at := filepath.Join(a.eyes.dir(), hub.file.SaveAs)
+	if v := rows(); v["engine:fake"].State != "added" || v["engine:fake-long"].State != "has" || !sizeIs(at, hub.file.Size) {
+		t.Fatalf("afterwards: %+v", v)
+	}
+	if now, _ := os.ReadFile(file); !bytes.Equal(now, b) {
+		t.Error("engines.json was changed")
+	}
+	for id, want := range map[string]string{"fake": at, "fake-long": at, "own-eyes": own.Vision, "words": ""} {
+		if s, _ := a.engines.Spec(id); s.Vision != want {
+			t.Errorf("%s starts with %q", id, s.Vision)
+		}
+	}
+	if err := a.engines.Start(context.Background(), "fake", func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	a.engines.mu.Lock()
+	sees := a.engines.engines["fake"].sees
+	a.engines.mu.Unlock()
+	if v, _ := a.engines.Sees("fake"); !sees || !v {
+		t.Error("its server doesn't see with it")
+	}
+
+	if err := a.eyes.Take(context.Background(), "engine:fake-long"); err != nil { // for both again
+		t.Fatal(err)
+	}
+	if v := rows(); v["engine:fake"].State != "missing" || v["engine:fake-long"].State != "missing" || fileExists(at) {
+		t.Errorf("taken out: %+v, the file is there: %v", v, fileExists(at))
+	}
+	if s, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json")); strings.Contains(string(s), "vision") {
+		t.Errorf("its settings still say: %s", s)
+	}
+}
+
+// ---------- over the network ----------
+
+// eyesBeatOf is a computer's heartbeat about vision files, and what the host's answer has it do.
+func (r *updateRig) eyesBeatOf(t *testing.T, a *App) *NetSnapshot {
+	t.Helper()
+	hb := r.says(a)
+	hb.eyesBeat = a.eyes.beat()
+	c, err := a.node.client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	snap, err := a.node.beats.exchange(ctx, c, hb, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.eyes.heard(snap.Eyes)
+	return snap
+}
+
+// The host's page sees which computers have models without their vision file, and a press there has them added: nobody has to
+// go to that computer. It's the host's page alone that can, and a computer that takes no updates from its network declines.
+func TestTheHostHasTheOthersAddTheirVisionFiles(t *testing.T) {
+	r := newUpdateRig(t)
+	hub := newEyesHub(t)
+	away := r.app(t, stampA)
+	model := filepath.Join(t.TempDir(), "Qwen4-35B-A3B-Q4_K_M.gguf")
+	os.WriteFile(model, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
+	spec := func(id string, port int) EngineSpec {
+		return EngineSpec{ID: id, Name: "Qwen 4 " + id, Port: port, Context: 32768, Command: []string{"/bin/true"}, ModelPaths: []string{model}}
+	}
+	os.WriteFile(filepath.Join(away.dataDir, "engines.json"), []byte(mustJSON([]EngineSpec{spec("small", 9101), spec("long", 9102)})), 0o644)
+	r.join(t, away, "FX4")
+	id := away.config().DeviceID
+	seen := func() *EyesStatus {
+		t.Helper()
+		snap := r.eyesBeatOf(t, r.host)
+		for _, d := range snap.Devices {
+			if d.ID == id {
+				return cmp.Or(d.Eyes, &EyesStatus{})
+			}
+		}
+		t.Fatal("it isn't in the network")
+		return nil
+	}
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.Lack != 2 || s.Bytes != hub.file.Size || !slices.Equal(s.Models, []string{"Qwen 4 small", "Qwen 4 long"}) || s.State != "" {
+		t.Fatalf("the host's page: %+v", s)
+	}
+	mux := http.NewServeMux()
+	r.host.eyesRoutes(mux)
+	post := func(mux *http.ServeMux, path, body string) (int, string) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/eyes/"+path, strings.NewReader(body)))
+		return w.Code, w.Body.String()
+	}
+	theirs := http.NewServeMux()
+	away.eyesRoutes(theirs)
+	if code, say := post(theirs, "send", `{"devices":["`+r.host.config().DeviceID+`"]}`); code != 409 || !strings.Contains(say, "Only the computer that hosts") {
+		t.Errorf("another computer asks: %d %s", code, say)
+	}
+
+	hub.hold.Store(32 << 10)
+	if code, say := post(mux, "send", `{"devices":["`+id+`"]}`); code != 200 {
+		t.Fatal(code, say)
+	}
+	if s := seen(); s.State != eyesAsked || s.Lack != 2 {
+		t.Errorf("before it has heard: %+v", s)
+	}
+	r.eyesBeatOf(t, away)
+	eventually(t, "some of the file", func() bool { return away.eyes.beat().Eyes.Done >= 32<<10 })
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.State != eyesGetting || s.Done < 32<<10 || s.Total != hub.file.Size {
+		t.Errorf("on its way: %+v", s)
+	}
+	// Called off, then asked again.
+	if code, _ := post(mux, "cancel", `{"devices":["`+id+`"]}`); code != 200 {
+		t.Error("can't be called off")
+	}
+	r.eyesBeatOf(t, away)
+	eventually(t, "the end of it", away.eyes.atRest)
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.State != "" || s.Lack != 2 {
+		t.Errorf("called off: %+v", s)
+	}
+	hub.hold.Store(0)
+	post(mux, "send", `{"devices":["`+id+`"]}`)
+	r.eyesBeatOf(t, away)
+	eventually(t, "both", func() bool { return away.eyes.atRest() && len(away.eyes.models()) == 2 })
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.State != eyesDone || s.Lack != 0 {
+		t.Errorf("done: %+v", s)
+	}
+	if away.eyes.stateOf("engine:small") != "added" || away.eyes.stateOf("engine:long") == "missing" {
+		t.Errorf("there: %+v", away.eyes.View(false).Rows)
+	}
+	r.hub.mu.Lock()
+	left := r.hub.st.Devices[id].EyesOrder
+	r.hub.mu.Unlock()
+	if left != nil {
+		t.Error("the order stands on")
+	}
+	if code, say := post(mux, "send", `{"devices":["`+id+`"]}`); code != 409 || !strings.Contains(say, "none of its models lacks") {
+		t.Errorf("asked when nothing lacks one: %d %s", code, say)
+	}
+
+	// One whose person takes nothing from the network.
+	if err := away.eyes.Take(context.Background(), "engine:small"); err != nil {
+		t.Fatal(err)
+	}
+	away.updateConfig(func(c *Config) { c.UpdatesOff = true })
+	r.eyesBeatOf(t, away)
+	post(mux, "send", `{"devices":["`+id+`"]}`)
+	r.eyesBeatOf(t, away)
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.State != eyesDeclined || s.Lack != 2 {
+		t.Errorf("declined: %+v", s)
+	}
+	// What can't be added says why, there and at the host.
+	away.updateConfig(func(c *Config) { c.UpdatesOff = false })
+	hub.gone.Store(hub.file.Path)
+	post(mux, "send", `{"devices":["`+id+`"]}`)
+	r.eyesBeatOf(t, away)
+	eventually(t, "the failure", away.eyes.atRest)
+	r.eyesBeatOf(t, away)
+	if s := seen(); s.State != eyesFailed || s.Lack != 2 || !strings.Contains(s.Error, "404") {
+		t.Errorf("failed: %+v", s)
+	}
+}
+
+// ---------- a shared model outside Ollama that sees ----------
+
+// A step's pictures go to an engine as a chat's own do, those that aren't as an engine takes them made over; what isn't a
+// picture is said.
+func TestAStepsPicturesForAnEngine(t *testing.T) {
+	jpg, png := testPicture(t, "jpeg", 640, 416), testPicture(t, "png", 100, 50)
+	b64 := base64.StdEncoding.EncodeToString
+	msgs := []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "look", Images: &pictureData{b64(jpg), b64(png)}}, {Role: "user", Content: "and?"}}
+	out, load, err := stepPictures(msgs, 1024)
+	if err != nil || load == nil || msgs[1].Images == nil {
+		t.Fatal(err, load, msgs[1].Images)
+	}
+	sent := engineMessages(out, false, load)
+	parts, ok := sent[1]["content"].([]map[string]any)
+	if !ok || len(parts) != 3 || parts[2]["text"] != "look" || sent[2]["content"] != "and?" {
+		t.Fatalf("sent: %v", sent)
+	}
+	first := parts[0]["image_url"].(map[string]any)["url"].(string)
+	if first != "data:image/jpeg;base64,"+b64(jpg) {
+		t.Error("a picture that's as it should be was made over")
+	}
+	second, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(parts[1]["image_url"].(map[string]any)["url"].(string), "data:image/jpeg;base64,"))
+	if x, kind, err := image.DecodeConfig(bytes.NewReader(second)); err != nil || kind != "jpeg" || x.Width != 96 || x.Height != 64 {
+		t.Errorf("a small PNG goes as %s, %d × %d, %v", kind, x.Width, x.Height, err)
+	}
+	if n := engineTokensWith(out, false, false, load) - engineTokensWith(msgs, false, false, nil); n != pictureTokens(640, 416, 1024)+pictureTokens(96, 64, 1024) {
+		t.Errorf("counted as %d tokens", n)
+	}
+	msgs[1].Images = &pictureData{b64([]byte("no picture"))}
+	if _, _, err := stepPictures(msgs, 1024); err == nil {
+		t.Error("something that isn't a picture went through")
+	}
+	if same, load, err := stepPictures(msgs[:1], 1024); err != nil || load != nil || len(same) != 1 {
+		t.Error("a step without any was changed")
+	}
+}
+
+// An engine that sees says so to the network, is given a step's pictures and shown them; one that doesn't is never given
+// such a step, and one whose server can't see after all hands it back.
+func TestASharedEngineIsShownPictures(t *testing.T) {
+	proj := fakeProjector(t, "mmproj-fake.gguf", true)
+	a, logPath, _ := lendingApp(t, func(s *EngineSpec) { s.Lend, s.Vision, s.Tools = true, proj, nil })
+	lent := func() ModelInfo {
+		ms := a.node.lentModels()
+		return ms[slices.IndexFunc(ms, func(m ModelInfo) bool { return m.Name == "fake" })]
+	}
+	if m := lent(); !m.HasCap("vision") {
+		t.Fatalf("the network hears: %+v", m)
+	}
+	step := &hubStep{Model: "fake", Messages: []ChatMessage{{Role: "user", Content: "what is it?", Images: &pictureData{"x"}}}}
+	if !engineTakes(lent(), step) || engineTakes(ModelInfo{Name: "fake", Engine: true, Caps: []string{"completion"}}, step) || !engineTakes(ModelInfo{Name: "o", Caps: []string{"completion"}}, step) {
+		t.Error("who is given a step with pictures")
+	}
+	jpg := testPicture(t, "jpeg", 640, 416)
+	asked := &Assignment{StepID: "s", Model: "fake", Messages: []ChatMessage{{Role: "user", Content: "what is it?", Images: &pictureData{base64.StdEncoding.EncodeToString(jpg)}}}}
+	run, why := a.node.engineRunFor("fake", asked)
+	if why != "" {
+		t.Fatal(why)
+	}
+	msgs, load, err := stepPictures(asked.Messages, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Shown = load
+	if ev := a.engines.RunWith(context.Background(), "fake", msgs, run, func(genEvent) {}); ev.Type != "done" {
+		t.Fatalf("the step: %+v", ev)
+	}
+	got := lastRequest(t, logPath)
+	ms := got["messages"].([]any)
+	parts, _ := ms[len(ms)-1].(map[string]any)["content"].([]any)
+	if len(parts) != 2 || parts[0].(map[string]any)["type"] != "image_url" {
+		t.Fatalf("its server got: %v", ms)
+	}
+	// Its projector turns out not to be one: the next start leaves it out, and the step goes back.
+	a.engines.StopAll()
+	os.WriteFile(proj, []byte("not a projector any more"), 0o644)
+	if ev := a.engines.RunWith(context.Background(), "fake", msgs, run, func(genEvent) {}); ev.Type != "error" || !strings.Contains(ev.Error, "can't be shown pictures there now") {
+		t.Errorf("one that can't see answered: %+v", ev)
+	}
+	if m := lent(); m.HasCap("vision") {
+		t.Errorf("it still says that it sees: %+v", m)
+	}
+}
+
+// What the pages say and ask for (testdata/web_eyes_test.js, run with Node).
+func TestThePageOffersVisionFiles(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_eyes_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

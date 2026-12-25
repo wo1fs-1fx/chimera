@@ -280,6 +280,24 @@ var pdfRows = func(ctx context.Context, dataDir, file string, from, to int, each
 	return pdfPages(ctx, dataDir, file, each, "rows", strconv.Itoa(max(from, 1)), strconv.Itoa(to))
 }
 
+// pdfPageCount is how many pages a PDF has, 0 when that isn't known in time. Without it a lead that wanted to hand a PDF of
+// three pages to another computer wrote a script to count them, which needed a Python that wasn't there, and its person was
+// asked for that (Dec 25 2026).
+func (a *App) pdfPageCount(full string, st os.FileInfo, within time.Duration) int {
+	key := fmt.Sprintf("%s|%d|%d", full, st.Size(), st.ModTime().UnixNano())
+	if n, ok := a.pdfCounts.Load(key); ok {
+		return n.(int)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	n := 0
+	err := pdfPages(ctx, a.dataDir, full, func(p pdfPage) bool { n = p.Pages; return false }, "text", "1", "1")
+	if err == nil || ctx.Err() == nil { // (a locked one has none to tell, and is asked no more)
+		a.pdfCounts.Store(key, n)
+	}
+	return n
+}
+
 // renderPDFPage draws one page as a PNG at most px across into out. It gives how many pages
 // the PDF has and the picture's size.
 func renderPDFPage(ctx context.Context, dataDir, file string, page, px int, out string) (pages, w, h int, err error) {

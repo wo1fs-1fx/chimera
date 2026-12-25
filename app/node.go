@@ -380,7 +380,7 @@ func (n *Node) says(cfg Config) heartbeatReq {
 	if hb.Load = n.app.load.Now(); hb.Load != nil {
 		hb.Load.Timing = n.app.timing.lately()
 	}
-	hb.updateBeat = n.app.updates.beat()
+	hb.updateBeat, hb.eyesBeat = n.app.updates.beat(), n.app.eyes.beat()
 	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter() || lending && ost.Status == "starting" // Ollama is on its way back
 	if sys.OS != "" {
 		hb.Info = &sys
@@ -447,6 +447,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	n.mu.Unlock()
 	if err == nil && n.app.config().Token == cfg.Token { // (else it has left that network meanwhile)
 		n.app.updates.heard(snap)
+		n.app.eyes.heard(snap.Eyes)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
 	if changed {
@@ -1163,6 +1164,14 @@ func (n *Node) relayUntil(out *relay, rs *runningStep, cancel context.CancelFunc
 func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *HubClient, a *Assignment, rs *runningStep, out *relay) {
 	device := n.app.config().DeviceName
 	run, why := n.engineRunFor(rs.engine, a)
+	msgs := a.Messages
+	if why == "" && stepImages(msgs) {
+		spec, _ := n.app.engines.Spec(rs.engine)
+		var err error
+		if msgs, run.Shown, err = stepPictures(msgs, spec.visionMax()); err != nil {
+			why = err.Error()
+		}
+	}
 	stopRelay, relayDone := n.relayUntil(out, rs, cancel)
 	start := time.Now()
 	var firstAt time.Time
@@ -1170,7 +1179,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	if why == "" {
 		// Its words and what it's doing go to the hub. (A "replay", a server sending its
 		// thinking again as its answer, can't be taken back from there: it's rare.)
-		final = n.app.engines.RunWith(ctx, rs.engine, a.Messages, run, func(ev genEvent) {
+		final = n.app.engines.RunWith(ctx, rs.engine, msgs, run, func(ev genEvent) {
 			switch ev.Type {
 			case "status":
 				out.say(ev.Reason)

@@ -477,6 +477,13 @@ func visionPicture(ctx context.Context, full string, x fileFacts) (small *image.
 	if x.Format == "JPEG" { // as a browser shows it: turned the way the camera said
 		small = orient(small, exifOrientation(readHead(full, 64<<10)))
 	}
+	filled, tone = onGrey(small)
+	return small, filled, tone, nil
+}
+
+// onGrey fills a picture's see-through parts with a grey it stands out on (dark behind light things, light behind dark
+// ones; filled is "" when it has none), and says how light it is.
+func onGrey(small *image.NRGBA) (filled, tone string) {
 	lum, clear := lightness(small)
 	switch {
 	case lum < 0.38:
@@ -487,7 +494,6 @@ func visionPicture(ctx context.Context, full string, x fileFacts) (small *image.
 		tone = "mid-toned"
 	}
 	if clear {
-		// A grey the picture stands out on: dark behind light things, light behind dark ones.
 		bg, word := color.NRGBA{R: 216, G: 216, B: 214, A: 255}, "light"
 		if lum >= 0.5 {
 			bg, word = color.NRGBA{R: 40, G: 40, B: 42, A: 255}, "dark"
@@ -495,7 +501,7 @@ func visionPicture(ctx context.Context, full string, x fileFacts) (small *image.
 		fillBehind(small, bg)
 		filled = word
 	}
-	return small, filled, tone, nil
+	return filled, tone
 }
 
 // engineCopy is a picture as an engine that sees gets it (Dec 1): visionPicture's copy, at

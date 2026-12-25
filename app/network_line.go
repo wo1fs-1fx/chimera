@@ -84,6 +84,10 @@ func networkWords(here, me string, lend, all []DeviceView, web, assets bool, pac
 	return s + "]"
 }
 
+// eyeRoom is what a model has to hold at a time to look over a few pages: with less it isn't named for that while the
+// computer has another that sees.
+const eyeRoom = 3*jobPictureTokens + 2*jobRoomLeast
+
 // netModelsOf is a computer's models in a few words: the one that does its jobs, the best one that sees when that one
 // doesn't, a bigger one that has to be named, and how many more there are.
 func netModelsOf(d DeviceView, pace *JobPaceStore) string {
@@ -92,14 +96,14 @@ func netModelsOf(d DeviceView, pace *JobPaceStore) string {
 		return ""
 	}
 	var eye, named ModelInfo
-	n := 0
+	eyeRoomy, n := false, 0
 	for _, m := range d.Models {
 		if !m.ForChat() || m.Remote != "" || m.Fits == "too_big" || !d.OllamaOK && !m.Engine {
 			continue
 		}
 		n++
-		if seesFor(d, m) && m.ParamsB > eye.ParamsB {
-			eye = m
+		if roomy := m.CtxMax <= 0 || m.CtxMax >= eyeRoom; seesFor(d, m) && (eye.Name == "" || roomy && !eyeRoomy || roomy == eyeRoomy && m.ParamsB > eye.ParamsB) {
+			eye, eyeRoomy = m, roomy
 		}
 		if m.ByNameOnly && m.ParamsB > max(pick.ParamsB, named.ParamsB) {
 			named = m

@@ -81,7 +81,9 @@ func newBigHub(t *testing.T) *bigHub {
 		from, to := 0, size
 		if v := r.Header.Get("Range"); v != "" && !h.whole.Load() {
 			var last int
-			if _, err := fmt.Sscanf(v, "bytes=%d-%d", &from, &last); err != nil || from > last || last >= size {
+			if n, _ := fmt.Sscanf(v+strconv.Itoa(size-1), "bytes=%d-%d", &from, &last); strings.HasSuffix(v, "-") && n == 2 && from < size {
+				// all the rest, as a download of one file asks (fetchOnce)
+			} else if _, err := fmt.Sscanf(v, "bytes=%d-%d", &from, &last); err != nil || from > last || last >= size {
 				h.t.Errorf("a range that isn't one: %q of %d bytes", v, size)
 			}
 			to = last + 1

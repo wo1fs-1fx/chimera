@@ -139,7 +139,7 @@ If you'd rather choose: **Host a network** starts a pool on this computer and sh
 
 ### 3. Get a model
 
-Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
+Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. A model there that could see pictures but came without its vision file says so, with **Add it** beside it: see [A model's vision file](#a-models-vision-file). Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
 
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
@@ -530,9 +530,19 @@ A big window costs memory and speed. On a 24 GB Mac, Qwen 4 35B-A3B runs with MT
 
 Engines that load the same model file are versions of one model. To group versions that load different files (two quantizations, say), give them the same `"family"`. To keep two that load one file apart, give them different families. An engine with a `max_context` and no other versions still grows from its window to that one. Under the message box, the window line shows the window the next message gets and the version it goes to. **Models** lists each engine's windows in order. An engine you lend offers the pool the biggest window of its lent versions, so another computer's long chat can come to it and move up here (see [Lending an engine](#lending-an-engine)).
 
+### A model's vision file
+
+A model that can see pictures keeps the part that does it in a file of its own, its vision file (a projector, `mmproj`). What you download on the **Models** page brings it along. A model that somebody trained further, which you imported into Ollama from a file or put into `engines.json` by hand, often comes without it, and then it can't see. Chimera knows by the model's own file which vision file fits, whatever the model is called: today that's for Qwen 4 35B, Qwen3.8 Flash Next and Mistral 5 Nano, and models made from them.
+
+- **On this computer:** its row under **Models → On this computer** says *Can't see pictures: it came without its vision file*. Press **Add it**. Chimera downloads the file (0.9 GB for the first two), checks it, and puts it in. The model keeps its name, its settings and its chats. Chimera makes a second model from the same files first, checks that nothing else changed, and only then puts it in the old one's place; if anything is different, the old one stays. **Stop** keeps what has come for a week, and **Take it out** gives you the model as it was.
+- **On your other computers:** the **Network** page of the computer that hosts your network says it in their rows (*2 models can't see pictures yet*). **Add vision files** has that computer fetch and add them by itself, one after the other, and its row says how far it is. It has to run Chimera 1.3.5 or newer, and one with **Take updates from my network** switched off does it only from its own page.
+- **On Linux** Ollama's folder may be closed to you (`/usr/share/ollama`). Chimera then manages with a model in one file. For one in several it says so, with the command that lets you read the folder.
+
+A model that sees takes a little more memory: about the size of its vision file. On a graphics card that it only just fits, it may write a little more slowly. Chimera notices that by itself.
+
 ### Engines that see pictures
 
-Some models see pictures when their server is started with the model's vision projector (an `mmproj` GGUF file beside it). Give its full path as `vision` in the engine's `engines.json` entry, and Chimera starts the server with it (as `LLAMA_ARG_MMPROJ`, which InferSSD's server reads) and asks the server whether it loaded (`GET /props`). `vision_max_tokens` caps what one picture takes of the window (1,024). A file that isn't a projector (the model's MTP head beside it, say) is left out, and the engine starts without it. If its server stops as it starts with the projector (it can't load it, say, or runs out of memory with it), Chimera starts it again without it, and if that works, the projector is left out from then on, as is one the server says it doesn't see with, until `engines.json` or the file changes. An engine with `"tools": false` doesn't see, so it isn't given one. **Models** says which engines see pictures, and why one doesn't.
+Some models see pictures when their server is started with the model's vision projector (an `mmproj` GGUF file beside it). Give its full path as `vision` in the engine's `engines.json` entry, and Chimera starts the server with it (as `LLAMA_ARG_MMPROJ`, which InferSSD's server reads) and asks the server whether it loaded (`GET /props`). `vision_max_tokens` caps what one picture takes of the window (1,024). A file that isn't a projector (the model's MTP head beside it, say) is left out, and the engine starts without it. If its server stops as it starts with the projector (it can't load it, say, or runs out of memory with it), Chimera starts it again without it, and if that works, the projector is left out from then on, as is one the server says it doesn't see with, until `engines.json` or the file changes. An engine with `"tools": false` doesn't see, so it isn't given one. **Models** says which engines see pictures, and why one doesn't. An engine with no `vision` whose file Chimera knows can get it with **Add it** ([A model's vision file](#a-models-vision-file)): that's kept in `engine-settings.json`, for every engine that loads the same model, and your `engines.json` stays as you wrote it.
 
 In a chat with such an engine:
 
@@ -575,8 +585,8 @@ While this computer is connected (lending):
 - **On a computer with a graphics card of its own (NVIDIA or AMD), a running engine has the card.** While you use an engine there (a chat of yours, and the five minutes after it), the computer lends none of its Ollama models and no other engine, and the **Network** page says so. An engine that's up only because the pool used it keeps nothing back: once it's idle, it stops for whatever the pool asks for next, an Ollama model, another engine or a Head, rather than sit out its `idle_minutes` first. An engine that starts first waits for the steps the computer is already running on Ollama for the pool. Set `free_ollama` too, so the models those steps used are unloaded before it starts. A Mac's graphics share its memory with everything else, so a Mac goes on lending its Ollama models beside a running engine, and they compete with it for memory meanwhile. There an engine that only the pool has used stops, once it's idle, when the pool's next model or Head has too little memory beside it.
 - **Heads that need the GPU take turns with it there too.** On such a computer, a Head whose `plugin.json` says `"gpu": true` (the picture and 3D Heads that come with Chimera do) isn't offered to the pool while an engine is at work or you're using it, and doesn't run there, so the pool sends that job to another computer that has the Head. An engine that starts waits for those already running, as it does for Ollama's steps. **ComfyUI** keeps the models of its last picture on the card, so before anything else starts there Chimera has it let go of them (unless it's making something); its next picture loads them again. On a Mac they run beside a running engine, as its Ollama models do; one the pool left idle stops first when less than 36 GB is free.
 - **It writes one reply at a time.** A second request waits for the first, yours and the pool's alike.
-- **What it gets** is the other computer's chat as it is: no note from Chimera and no tools (those are for chats on this computer, with their folders), the Thinking choice made there (*on* is the engine's `default_thinking`), and the longest reply set there.
-- **What it doesn't take:** steps that need a JSON answer (a long task's plan and its review), since an engine's server can't be held to a format, and steps longer than its window. Those go to Ollama's models.
+- **What it gets** is the other computer's chat as it is, with its pictures when the engine sees them ([Engines that see pictures](#engines-that-see-pictures)): no note from Chimera and no tools (those are for chats on this computer, with their folders), the Thinking choice made there (*on* is the engine's `default_thinking`), and the longest reply set there.
+- **What it doesn't take:** steps that need a JSON answer (a long task's plan and its review), since an engine's server can't be held to a format, steps with pictures when it doesn't see, and steps longer than its window. Those go to other models.
 - **If it fails** (it won't start, or stops in the middle), the step goes back to the host, which gives it to another computer.
 
 The host has to run this version of Chimera too: an older one sends the engine steps like any model's, but only while this computer's Ollama is ready, and it may send ones needing a JSON answer, which this computer hands back.
@@ -889,7 +899,7 @@ Chimera starts an Ollama of its own when none is running, so you should see this
 <details>
 <summary><b>A model says it can't see my picture</b></summary>
 
-Only some models see pictures: in **Models**, a model that does says *sees pictures* (`qwen3.8` and the `gemma4` models do; most others don't). Pick one in the message box, or leave it on **Best available**, which sends pictures to a model that sees. A model that doesn't see gets a line on what each picture shows, written by `qwen3.8` on the computer you chat from (in detail when your words ask for something made like it), so download `qwen3.8` there to have those. A picture to another computer's model needs Chimera 1.1.0 or newer on that computer and on the one hosting your network; the reply says when one of them is older. Pictures don't go with a long task.
+Only some models see pictures: in **Models**, a model that does says *sees pictures* (`qwen3.8` and the `gemma4` models do; most others don't). One that says it *came without its vision file* gets it with **Add it** there. Pick one in the message box, or leave it on **Best available**, which sends pictures to a model that sees. A model that doesn't see gets a line on what each picture shows, written by `qwen3.8` on the computer you chat from (in detail when your words ask for something made like it), so download `qwen3.8` there to have those. A picture to another computer's model needs Chimera 1.1.0 or newer on that computer and on the one hosting your network; the reply says when one of them is older. Pictures don't go with a long task.
 
 </details>
 
@@ -946,6 +956,7 @@ Nearly everything is in Chimera's data folder (**Settings → App → Data folde
 | `hub.json`, `library.json` | On the host: the pool's ledger and its library. |
 | `ollama`, `inferssd`, `chrome`, `python`, `llama.cpp`, `tools` | Programs Chimera unpacked or downloaded for itself. |
 | `updates` | Newer versions of Chimera on their way to your other computers. |
+| `eyes` | Vision files added to models outside Ollama. (Ollama keeps those of its own models.) |
 | `command-cache`, `pdf`, `page-checks` | Caches. With Chimera closed you can delete them; they come back when they're needed. |
 | `chimera.log` | The log. |
 
@@ -992,7 +1003,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.3.4 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.3.5 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 

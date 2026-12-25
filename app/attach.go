@@ -877,6 +877,9 @@ func factsWords(x fileFacts, size int64, n int) string {
 	if x.Format != "" {
 		parts = append(parts, x.Format)
 	}
+	if x.Pages > 0 {
+		parts = append(parts, countOf(x.Pages, "page", "pages"))
+	}
 	if x.Width > 0 && x.Height > 0 {
 		parts = append(parts, fmt.Sprintf("%d × %d", x.Width, x.Height))
 	}

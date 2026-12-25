@@ -56,6 +56,9 @@ type hubDevice struct {
 	Local bool `json:"local"`
 	// Upd is its build, and how an update to a newer one goes (update_hub.go).
 	Upd *deviceUpdate `json:"update,omitempty"`
+	// EyesOrder is the host's word to it to add its models' vision files, and eyes what it says of them (eyes_net.go).
+	EyesOrder *EyesOrder `json:"eyes_order,omitempty"`
+	eyes      *EyesStatus
 
 	lastSeen    time.Time
 	online      bool
@@ -740,6 +743,7 @@ type heartbeatReq struct {
 	LendsSoon bool `json:"lends_soon,omitempty"`
 
 	updateBeat // how an update of its Chimera goes (update_hub.go)
+	eyesBeat   // and its models' vision files (eyes_net.go)
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -774,6 +778,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.load = hb.Load
 	h.ownWorkLocked(d)
 	h.heardUpdateLocked(d, &hb)
+	h.heardEyesLocked(d, &hb)
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -849,6 +854,7 @@ type DeviceView struct {
 	// or nobody knows (elsewhereLocked): steps go to free computers first.
 	Elsewhere int `json:"elsewhere,omitempty"`
 	updateDeviceView
+	eyesDeviceView
 }
 
 // runsModels says whether the computer can take chats now: its Ollama is ready,
@@ -886,7 +892,8 @@ type NetSnapshot struct {
 	Admin     bool               `json:"admin"`
 	OwnerBusy bool               `json:"owner_busy"` // the viewer's owner has a long task running
 
-	Update *UpdateOrder `json:"update,omitempty"` // the Chimera the viewer is asked to update to (update_hub.go)
+	Update *UpdateOrder `json:"update,omitempty"`     // the Chimera the viewer is asked to update to (update_hub.go)
+	Eyes   *EyesOrder   `json:"eyes_order,omitempty"` // and that it's asked to add its models' vision files (eyes_net.go)
 }
 
 // ownerTaskActiveLocked reports whether this owner has Hydra task work queued
@@ -913,7 +920,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	}
 	if viewer != nil {
 		snap.OwnerBusy = h.ownerTaskActiveLocked(viewer.Owner)
-		snap.Update = viewer.orderLocked()
+		snap.Update, snap.Eyes = viewer.orderLocked(), viewer.eyesOrderLocked()
 	}
 	for _, d := range h.st.Devices {
 		online := now.Sub(d.lastSeen) < offlineAfter
@@ -930,6 +937,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 			v.Can = d.can
 			v.Cable, v.Pairs = d.cable, d.pairs
 			v.Load, v.Elsewhere = d.load, h.elsewhereLocked(d)
+			v.Eyes = d.eyesViewLocked()
 		}
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
@@ -1122,9 +1130,10 @@ func modelOK(m ModelInfo, st *hubStep) bool {
 func autoPick(m ModelInfo) bool { return !m.ByNameOnly }
 
 // engineTakes says whether model m can take step st as far as being an engine
-// goes: an engine's server can't be held to a format (JSON), as Ollama can.
+// goes: an engine's server can't be held to a format (JSON), as Ollama can, and only one that
+// says it sees passes a step's pictures on.
 func engineTakes(m ModelInfo, st *hubStep) bool {
-	return !m.Engine || len(st.Format) == 0 || string(st.Format) == "null"
+	return !m.Engine || (len(st.Format) == 0 || string(st.Format) == "null") && (m.HasCap("vision") || !stepImages(st.Messages))
 }
 
 // fits reports whether device d could run step st, with which model, and how
@@ -1738,8 +1747,9 @@ type submitReq struct {
 // when an older one will run a step differently than asked (DeviceView.Can). "images": it
 // passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
 // computer is given a step that has them. "update": it takes a newer Chimera from its network's
-// host, and hands one out as a host (update_hub.go).
-var chimeraCan = []string{"think", "no_shift", "images", canUpdate}
+// host, and hands one out as a host (update_hub.go). "eyes": it adds its models' vision files
+// when the host asks (eyes_net.go).
+var chimeraCan = []string{"think", "no_shift", "images", canUpdate, canEyes}
 
 // keepAliveOK is a step's keep_alive if it's a duration of an hour or less, else "".
 func keepAliveOK(s string) string {

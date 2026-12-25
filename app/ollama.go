@@ -152,6 +152,10 @@ type ollamaTag struct {
 type ollamaShow struct {
 	Capabilities []string       `json:"capabilities"`
 	ModelInfo    map[string]any `json:"model_info"`
+	Modelfile    string         `json:"modelfile"`
+	Details      struct {
+		Format string `json:"format"` // "gguf", or "safetensors" for one that runs on MLX
+	} `json:"details"`
 	// Thinking is how the model's thinking can be set, as newer Ollamas (0.40.21) say:
 	// its values (false for off, true for on, or a level such as "low" or "max") and the
 	// one it uses when asked nothing.
@@ -344,6 +348,22 @@ func (c *OllamaClient) chatWhole(ctx context.Context, model string, msgs []ChatM
 
 // Delete removes a model from Ollama for good: its name, and its files unless another
 // model shares them. (Older Ollamas read "name", newer ones "model".)
+// Copy gives a model another name too, in place of the model that has it.
+func (c *OllamaClient) Copy(ctx context.Context, from, to string) error {
+	b, _ := json.Marshal(map[string]any{"source": from, "destination": to})
+	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/copy", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return readOllamaError(resp)
+	}
+	return nil
+}
+
 func (c *OllamaClient) Delete(ctx context.Context, model string) error {
 	b, _ := json.Marshal(map[string]any{"model": model, "name": model})
 	req, _ := http.NewRequestWithContext(ctx, "DELETE", c.Base+"/api/delete", bytes.NewReader(b))
@@ -590,6 +610,14 @@ type ollamaShowFull struct {
 	Parameters string `json:"parameters"`
 	License    string `json:"license"`
 	System     string `json:"system"`
+	Renderer   string `json:"renderer"`
+	Parser     string `json:"parser"`
+	// TemplateSource says where Template is from (Ollama 0.40): "template", the model's own, or "renderer_parser", a stand-in.
+	TemplateSource string         `json:"template_source"`
+	ModelInfo      map[string]any `json:"model_info"`
+	Details        struct {
+		Format string `json:"format"`
+	} `json:"details"`
 }
 
 func (c *OllamaClient) ShowFull(ctx context.Context, model string) (ollamaShowFull, error) {

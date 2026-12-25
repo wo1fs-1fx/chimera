@@ -28,7 +28,7 @@ const env = {
   $: (q) => places[q] || null,
   $$: (q) => (q === "[data-upd-row]" ? slots : []),
   setHTML: (e, html) => { if (e.id === "rack") slots = [...html.matchAll(/data-upd-row="([^"]*)"/g)].map((m) => ({ dataset: { updRow: m[1].replace(/&amp;/g, "&") }, innerHTML: "" })); e.innerHTML = html; },
-  chi: (name) => `<svg data-icon="${name}"></svg>`, renderInvite: () => {}, renderSettings: () => {}, cableTag: undefined, rackWithPairs: undefined,
+  chi: (name) => `<svg data-icon="${name}"></svg>`, renderInvite: () => {}, renderSettings: () => {}, cableTag: undefined, rackWithPairs: undefined, eyesNetSlot: () => "", renderEyes: () => {},
   api: async (method, url, body) => { asked.push(`${method} ${url} ${JSON.stringify(body)}`); if (page.answer) throw new Error(page.answer); return {}; },
   toast: (t, bad) => toasts.push([t, bad]), setTimeout: () => 0,
 };

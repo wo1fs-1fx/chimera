@@ -128,6 +128,8 @@ type UIState struct {
 	BigRows   []BigRow      `json:"big_rows"`
 	// The models on their way into Ollama (pulls.go).
 	Pulls PullsView `json:"pulls"`
+	// Models here that could see pictures but came without their vision file (eyes.go).
+	Eyes EyesView `json:"eyes"`
 	// Your memory: how many entries a new chat starts with, and what they add to it
 	// (tokens). The entries themselves come from GET /api/memory (memory.go).
 	MemoryEntries int    `json:"memory_entries"`
@@ -205,6 +207,7 @@ func (a *App) buildState() UIState {
 		BigModels:  a.bigs.View(),
 		BigRows:    a.bigs.Rows(),
 		Pulls:      a.pulls.View(),
+		Eyes:       a.eyes.View(a.hubHere() != nil),
 		Edit3D:     a.edit3d.View(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {

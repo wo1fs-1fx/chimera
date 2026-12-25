@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
 | **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
 | **1.3.3** | not yet | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
 | **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, models look closer at pictures, read PDFs on the web and work in steps, and small repairs |
@@ -22,6 +23,15 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.5: models get their missing vision files (not released yet)
+
+- **A vision file with one press.** A model that can see pictures keeps the part that does it in a file of its own. What you download on the Models page brings it along. But one that somebody trained further and you imported into Ollama, or set up by hand, often comes without it: then it can't see, and nothing said why. Now its row under **Models → On this computer** says so, with **Add it** beside it (0.9 GB for Qwen 4 35B and Qwen3.8 Flash Next). Everything else about the model stays as it was, and **Take it out** undoes it.
+- **On your other computers too.** On the **Network** page of the computer that hosts your network, a computer's row says when some of its models lack their vision files. **Add vision files** there has that computer fetch and add them by itself. Nobody has to go to it.
+- **Shared big models see pictures.** One that runs outside Ollama got only words from your other computers, even where it can see. Now it's offered to them as a model that sees: a chat's pictures go to it, and so do jobs that have to look at something.
+- **A lead hears the true reason.** One that wanted a certain model to look over a PDF was told that the model can't see pictures. It can, but it holds too little at a time on that computer. Now the lead hears just that, and another model that has the room takes the job.
+- A model you add by the address of its page on Hugging Face gets its maker's vision file where that page has none.
+- A folder's list says how many pages a PDF has, so a model needn't write a script to count them, which had it ask you for Python.
 
 ### 1.3.4: helpers that look, look things up and try things out (not released yet)
 

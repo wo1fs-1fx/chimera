@@ -475,6 +475,7 @@ func TestWhatTheFilesOnAPageSay(t *testing.T) {
 		"acme/Torn":   page("acme/Torn", map[string][]byte{"Torn-IQ1_M-00001-of-00002.gguf": ggufBytes(t, "qwen4exp", 0, 2, ple, up), "Torn-Engram-IQ4_NL.gguf": ggufBytes(t, "qwen4exp", 0, 0, nil, testTensor{"per_layer_token_embd.weight", 64})}),
 		"acme/Blind":  page("acme/Blind", map[string][]byte{"Blind-Q4_0.gguf": ggufBytes(t, "deepseek41", 0, 0, nil, up), "mmproj-Blind-F16.gguf": ggufBytes(t, "clip", 0, 0, map[string]any{"clip.projector_type": "deepseek41v"}, up)}),
 		"acme/Eyes":   page("acme/Eyes", map[string][]byte{"Eyes-Q4_0.gguf": ggufBytes(t, "qwen4exp", 0, 0, nil, up), "mmproj-Eyes-F16.gguf": ggufBytes(t, "clip", 0, 0, map[string]any{"clip.projector_type": "qwen3vl_merger"}, up), "mtp-Eyes-Q4_0.gguf": ggufBytes(t, "qwen4exp", 0, 0, nil, up)}),
+		"acme/Tuned":  page("acme/Tuned", map[string][]byte{"Tuned-Q4_0.gguf": ggufBytes(t, "qwen4exp", 0, 0, map[string]any{"qwen4exp.embedding_length": 2048}, up)}), // trained further, without its maker's eyes
 		"acme/Zip":    page("acme/Zip", map[string][]byte{"Zip-Q4_0.gguf": append([]byte("PK\x03\x04"), make([]byte, 100)...)}),
 		"acme/Helper": page("acme/Helper", map[string][]byte{"Helper-F16.gguf": ggufBytes(t, "clip", 0, 0, map[string]any{"clip.projector_type": "qwen3vl_merger"}, up)}),
 		"acme/Dense":  page("acme/Dense", map[string][]byte{"Dense-Q4_0.gguf": ggufBytes(t, "llama", 0, 0, nil, up)}),
@@ -489,7 +490,7 @@ func TestWhatTheFilesOnAPageSay(t *testing.T) {
 		"acme/Zip":    errBigCutOff.Error(),
 		"acme/Helper": errBigHelper.Error(),
 		"acme/Dense":  "This model needs all of itself for every word, so the SSD can't help. It needs 7.5 GB of memory: try it in Ollama.",
-		"acme/Within": "", "acme/Blind": "", "acme/Eyes": "",
+		"acme/Within": "", "acme/Blind": "", "acme/Eyes": "", "acme/Tuned": "",
 	} {
 		got, err := a.bigs.Add(context.Background(), repo, "", false)
 		if want != "" {
@@ -503,8 +504,10 @@ func TestWhatTheFilesOnAPageSay(t *testing.T) {
 			continue
 		}
 		m, err := a.bigs.planned(got.Look.Card.ID)
-		if err != nil || (m.role("projector") != "") != (repo == "acme/Eyes") || m.role("draft") != "" { // its draft head is inside, so none goes beside it
+		if err != nil || (m.role("projector") != "") != (repo == "acme/Eyes" || repo == "acme/Tuned") || m.role("draft") != "" { // its draft head is inside, so none goes beside it
 			t.Errorf("%s gets %+v, %v", repo, m, err)
+		} else if i := len(m.Files) - 1; repo == "acme/Tuned" && (m.Files[i].SaveAs != "mmproj-Qwen4-35B-A3B-BF16.gguf" || m.Files[i].Repo == repo || len(m.Files[i].SHA256) != 64) {
+			t.Errorf("%s gets other eyes than its maker's: %+v", repo, m.Files[i])
 		} else if m.KVKB != 8 { // what its file says a chat takes decides how long one may get
 			t.Errorf("%s: %+v", repo, m.bigTraits)
 		}

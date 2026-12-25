@@ -35,6 +35,7 @@ type fileFacts struct {
 	Width, Height int
 	Alpha         string  // "transparent background", "with transparency"
 	Frames        int     // an animated picture's frames
+	Pages         int     // a PDF's, where they were counted (pdfPageCount)
 	Secs          float64 // a video's or a sound's length
 	Detail        string  // more, in words: a 3D model's parts and size
 	Warn          string  // what a browser can't do with it, and what would work

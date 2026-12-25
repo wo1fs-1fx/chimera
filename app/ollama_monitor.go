@@ -72,6 +72,9 @@ type ModelInfo struct {
 	// (chat_think.go's ollamaThink decides by name then).
 	ThinkLevels  []string `json:"think_levels,omitempty"`
 	ThinkDefault string   `json:"think_default,omitempty"`
+
+	head    modelHead // its design, on this computer only: which vision file fits it (eyes.go)
+	ownEyes bool      // and it has that one, which Chimera can take out again
 }
 
 func (m ModelInfo) HasCap(c string) bool {
@@ -151,6 +154,8 @@ type showInfo struct {
 	thinkLevels  []string // how its thinking can be set (thinkLevelsOf), when Ollama says
 	thinkDefault string
 	paramsB      float64 // general.parameter_count in billions, when Ollama says
+	head         modelHead
+	ownEyes      bool
 }
 
 // parseShow pulls capabilities, context length, KV-cache size per token and
@@ -186,6 +191,12 @@ func parseShow(sh ollamaShow) showInfo {
 			if strings.HasSuffix(k, ".context_length") && !strings.Contains(k, "vision") {
 				info.ctx = int(num(v))
 			}
+		}
+	}
+	if sh.Details.Format == "gguf" { // the only kind a vision file can be put into (eyes_ollama.go)
+		info.head = modelHead{Arch: arch, Width: int(g("embedding_length"))}
+		if f, ok := eyesFor(info.head); ok {
+			info.ownEyes = strings.Contains(sh.Modelfile, f.SHA256)
 		}
 	}
 	layers := g("block_count")
@@ -590,8 +601,14 @@ func (m *OllamaMonitor) check() {
 		tags, terr := client.Tags(ctx)
 		cancel()
 		if terr == nil {
+			if m.app.eyes.atRest() {
+				m.app.dropEyesTries(client, tags)
+			}
 			models = make([]ModelInfo, 0, len(tags))
 			for _, t := range tags {
+				if isEyesTry(t.Name) {
+					continue
+				}
 				mi := ModelInfo{
 					Name:      t.Name,
 					Digest:    t.Digest,
@@ -628,6 +645,7 @@ func (m *OllamaMonitor) check() {
 				mi.KV = info.kv
 				mi.ActiveFrac = info.activeFrac
 				mi.ThinkLevels, mi.ThinkDefault = info.thinkLevels, info.thinkDefault
+				mi.head, mi.ownEyes = info.head, info.ownEyes
 				// Ollama's list gives no parameter size for an MLX model (safetensors), so its size
 				// was guessed from the file's (0.6 GB a billion, for 4-bit): Qwen4's 61 GB 8-bit
 				// read as 102B, a window of 16K where it ran 64K in 63 GB (Dec 4 2026). What

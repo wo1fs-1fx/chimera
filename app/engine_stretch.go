@@ -47,12 +47,12 @@ func (m *EngineManager) trainedOn(ctx context.Context, path string) int {
 		return 0
 	}
 	m.mu.Lock()
-	n, known := m.modelMax[modelKey(path, st.Size())]
+	h, known := m.heads[modelKey(path, st.Size())]
 	m.mu.Unlock()
 	if known {
-		return n
+		return h.Context
 	}
-	got := make(chan int, 1)
+	n, got := 0, make(chan int, 1)
 	go func() { got <- ggufContextLength(path) }()
 	select {
 	case n = <-got:

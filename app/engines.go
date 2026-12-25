@@ -102,6 +102,7 @@ type EngineSpec struct {
 	FillAnswer  bool `json:"-"` // the window was set by hand: an answer may use all the room the chat leaves
 	BaseLend    bool `json:"-"` // whether engines.json lends it
 	BaseByName  bool `json:"-"` // whether it's by name only when shared, with nothing else picked (SetLend)
+	OwnEyes     bool `json:"-"` // Vision is a file Chimera added (eyes.go)
 	// Grows: a chat on it moves up its model's windows (engine_ladder.go: a max_context above its
 	// window, or other versions of its model). Its window is then engines.json's, a chat's start, and
 	// the slider sets Limit: how far a chat on its model may grow before it's compacted (0: as far
@@ -137,6 +138,7 @@ type engineSetting struct {
 	Limit      int      `json:"limit,omitempty"`        // for an engine that grows: how far a chat may grow (EngineSpec.Limit)
 	Copies     []string `json:"copies,omitempty"`       // the model copied to faster drives (drives.go)
 	Lend       *bool    `json:"lend,omitempty"`         // the Shared switch, over engines.json's "lend" (SetLend)
+	Vision     string   `json:"vision,omitempty"`       // the vision file Chimera added, for one that names none (eyes.go)
 	ByNameOnly *bool    `json:"by_name_only,omitempty"` // and over its "by_name_only"
 }
 
@@ -152,7 +154,7 @@ func (s EngineSpec) settingKey() string {
 func bigKey(id string) string { return "big:" + id }
 
 func (s engineSetting) empty() bool {
-	return s.Context == 0 && s.Limit == 0 && len(s.Copies) == 0 && s.Lend == nil && s.ByNameOnly == nil
+	return s.Context == 0 && s.Limit == 0 && len(s.Copies) == 0 && s.Lend == nil && s.ByNameOnly == nil && s.Vision == ""
 }
 
 // Context windows the chat's slider offers (tokens), up to what the model takes.
@@ -518,7 +520,7 @@ type EngineManager struct {
 	modTime   time.Time
 	setsTime  time.Time
 	settings  map[string]engineSetting
-	modelMax  map[string]int       // a model file's own longest window, by path and size
+	heads     map[string]modelHead // what model files say of themselves, by path and size
 	reading   map[string]time.Time // model files being read for it, since when
 	engines   map[string]*engine
 	client    *http.Client
@@ -553,7 +555,7 @@ type blindStart struct {
 
 func NewEngineManager(app *App, dataDir string) *EngineManager {
 	m := &EngineManager{app: app, path: filepath.Join(dataDir, "engines.json"), logs: filepath.Join(dataDir, "engines"),
-		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, modelMax: map[string]int{}, reading: map[string]time.Time{},
+		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, heads: map[string]modelHead{}, reading: map[string]time.Time{},
 		engines: map[string]*engine{},
 		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{}, turns: map[string]chan struct{}{},
 		client: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
@@ -664,6 +666,9 @@ func (m *EngineManager) reloadLocked() {
 			s.BaseContext, s.Context = min(s.BaseContext, s.MaxContext), min(s.context(), s.MaxContext)
 		}
 		s.Copies = m.settings[s.settingKey()].Copies
+		if v := m.settings[s.settingKey()].Vision; v != "" && s.Vision == "" && s.Pair == nil {
+			s.Vision, s.OwnEyes = v, true
+		}
 		if s.Pair == nil { // a cable pair's are in pairs.json
 			s.BaseLend, s.BaseByName = s.Lend, s.ByNameOnly || !s.Lend
 			s.ByNameOnly = s.BaseByName
@@ -1164,25 +1169,28 @@ var (
 // an external drive until the person answers its prompt to let Chimera read
 // that drive (after every rebuild: an ad-hoc signed app is a new app to it),
 // and on Nov 11 the whole window waited with it.
-func (m *EngineManager) modelMaxLocked(path string) int {
+func (m *EngineManager) modelMaxLocked(path string) int { return m.modelHeadLocked(path).Context }
+
+// modelHeadLocked is what a model file says of itself, nothing until it's read.
+func (m *EngineManager) modelHeadLocked(path string) modelHead {
 	st, err := os.Stat(path)
 	if err != nil {
-		return 0
+		return modelHead{}
 	}
 	key := modelKey(path, st.Size())
-	if v, ok := m.modelMax[key]; ok {
+	if v, ok := m.heads[key]; ok {
 		return v
 	}
 	if _, busy := m.reading[key]; busy {
-		return 0
+		return modelHead{}
 	}
 	m.reading[key] = time.Now()
-	got := make(chan int, 1)
+	got := make(chan modelHead, 1)
 	go func() {
-		v := ggufContextLength(path)
+		v := ggufHead(path)
 		got <- v
 		m.mu.Lock()
-		m.modelMax[key] = v
+		m.heads[key] = v
 		delete(m.reading, key)
 		m.mu.Unlock()
 		if m.app != nil {
@@ -1191,10 +1199,10 @@ func (m *EngineManager) modelMaxLocked(path string) int {
 	}()
 	select {
 	case v := <-got:
-		m.modelMax[key] = v
+		m.heads[key] = v
 		return v
 	case <-time.After(modelReadWait):
-		return 0
+		return modelHead{}
 	}
 }
 
@@ -1215,19 +1223,33 @@ func (m *EngineManager) WaitingFor(path string) string {
 	return m.waitingLocked(path)
 }
 
-// ggufContextLength reads a GGUF file's header for its context_length (0 if it
-// isn't a GGUF or doesn't say). It reads only the metadata at the start.
-func ggufContextLength(path string) int {
-	n := 0
-	ggufScan(path, func(k string, t uint32, v uint64, _ string) bool {
-		if strings.HasSuffix(k, ".context_length") && (t == 4 || t == 5 || t == 10 || t == 11) {
-			n = int(v)
-			return true
-		}
-		return false
-	})
-	return n
+// modelHead is what Chimera goes by of a model file's header.
+type modelHead struct {
+	Context int    // <arch>.context_length, the longest window it was made for (0: it doesn't say)
+	Arch    string // general.architecture, its design
+	Width   int    // <arch>.embedding_length: the two say which vision file fits (eyes.go)
 }
+
+// ggufHead reads a GGUF file's header (nothing if it isn't a GGUF): only the metadata at the start.
+func ggufHead(path string) (h modelHead) {
+	widths := map[string]int{} // by design: a file may say which it is only later
+	ggufScan(path, func(k string, t uint32, v uint64, s string) bool {
+		number := t == 4 || t == 5 || t == 10 || t == 11
+		switch {
+		case k == "general.architecture" && t == 8:
+			h.Arch = s
+		case number && strings.HasSuffix(k, ".context_length"):
+			h.Context = int(v)
+		case number && strings.HasSuffix(k, ".embedding_length"):
+			widths[strings.TrimSuffix(k, ".embedding_length")] = int(v)
+		}
+		h.Width = widths[h.Arch]
+		return h.Context > 0 && h.Width > 0
+	})
+	return h
+}
+
+func ggufContextLength(path string) int { return ggufHead(path).Context }
 
 // errNotGGUF is ggufScan's answer for a file it read that isn't a GGUF file, or is one cut short.
 var errNotGGUF = errors.New("not a GGUF file")
@@ -1388,6 +1410,7 @@ func (m *EngineManager) lentSpecs() []EngineSpec {
 // it can do, how fast it writes here and how long it takes to start. One whose
 // model isn't there (a drive that's unplugged) isn't offered.
 func (m *EngineManager) Lent() []ModelInfo {
+	sight := m.sights() // before taking the lock: it looks at the projectors' files
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
@@ -1421,6 +1444,9 @@ func (m *EngineManager) Lent() []ModelInfo {
 			// Its levels, as an Ollama model's are said (ModelInfo.ThinkLevels): a job another
 			// computer hands it asks for one it has, or for its least (engine_tools_jobs.go).
 			mi.ThinkLevels, mi.ThinkDefault = append([]string(nil), s.Thinking...), s.DefaultThinking
+		}
+		if sight[s.ID].sees {
+			mi.Caps = append(mi.Caps, "vision") // a step's pictures go to it too (stepPictures); one of an older build never says so
 		}
 		if p, _ := s.modelPath(); p != "" {
 			mi.SizeBytes, mi.Quant = modelFilesSize(p), quantInName(filepath.Base(p))
@@ -3487,6 +3513,8 @@ type engineRun struct {
 	// nowhere to keep them, and it doesn't see).
 	Sees     bool
 	Pictures *pictureStore
+	// Shown gives another computer's step the pictures it came with (stepPictures): its engine has to see them.
+	Shown *picLoader
 	// AddNote puts a line after the reply's note (nil: a note event of its own).
 	AddNote func(string)
 	// ReadWeb: the chat had something from the web before this reply (readTheWeb), so
@@ -3684,6 +3712,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	var seePics *picLoader // the chat's pictures as a server that sees is sent them
 	if chatSees {
 		seePics = newPicLoader(run.Pictures)
+	} else if run.Shown != nil {
+		seePics = run.Shown
 	}
 	// promptWith is what the chat takes as it's sent, its pictures as pics sends them (nil: the
 	// lines in their place; a picture whose copy is gone goes as its line too).
@@ -3760,7 +3790,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					was = 0 // it gives no more, however it's started (engine_stretch.go)
 				}
 			}
-			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
+			noProj := (run.Sees && run.Pictures != nil || run.Shown != nil) && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
 			m.mu.Unlock()
 			again := false
 			if was == 0 && noProj {
@@ -3954,7 +3984,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		status("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(rctx)
 	}
-	sees := chatSees && seesNow
+	sees := (chatSees || run.Shown != nil) && seesNow
+	if run.Shown != nil && !sees { // never an answer about pictures it wasn't shown: the hub gives the step to another
+		return genEvent{Type: "error", Error: spec.Name + " can't be shown pictures there now: " + strings.TrimSuffix(firstOf(seesWhy, "its server runs without its vision file"), ".")}
+	}
 	var pics *picLoader
 	if sees {
 		pics = seePics
@@ -4046,7 +4079,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				why += m.outsideFix(spec)
 			}
 			addNote(fmt.Sprintf("%s couldn't see this chat's pictures in this reply: %s. A line saying so went in their place.", spec.Name, why))
-		case !chatSees && hasPictures(msgs): // shown to another engine before (this chat doesn't see with this one)
+		case !chatSees && run.Shown == nil && hasPictures(msgs): // shown to another engine before (this chat doesn't see with this one)
 			addNote(fmt.Sprintf("This chat's pictures can't go to %s, so a line saying so went in their place.", spec.Name))
 		case pics != nil && pics.missing > 0:
 			addNote(fmt.Sprintf("%s couldn't be shown some of this chat's pictures again: their copies kept with the chat are gone or changed, so a line saying so went in their place.", spec.Name))

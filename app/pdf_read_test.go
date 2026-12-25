@@ -656,3 +656,30 @@ func TestAPDFThatCantBeReadIsntAskedFor(t *testing.T) {
 		t.Errorf("on a Mac: %s", f)
 	}
 }
+
+// A folder's list says how many pages a PDF has, so nobody writes a script to count them.
+func TestAListSaysAPDFsPages(t *testing.T) {
+	if !readsPDFs() {
+		t.Skip("PDFs are read on a Mac only")
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	folder := t.TempDir()
+	p := filepath.Join(folder, "flyer.pdf")
+	os.WriteFile(p, linesPDF([]string{"one"}, []string{"two"}, []string{"three"}), 0o644)
+	os.WriteFile(filepath.Join(folder, "broken.pdf"), []byte("%PDF-1.7 and no more"), 0o644)
+	ts := &toolSet{app: a, folder: folder, set: toolSetHands}
+	list := func() string { res, _, _ := toolCall(t, ts, "list_files", `{}`); return res }
+	if res := list(); !strings.Contains(res, "`flyer.pdf`: document, PDF, 3 pages, 1 KB") || !strings.Contains(res, "`broken.pdf`: document, PDF, 20 bytes") {
+		t.Error(res)
+	}
+	kept := map[int]int{}
+	a.pdfCounts.Range(func(_, n any) bool { kept[n.(int)]++; return true })
+	if kept[3] != 1 || kept[0] != 1 {
+		t.Errorf("they aren't remembered: %v", kept)
+	}
+	os.WriteFile(p, linesPDF([]string{"one"}), 0o644)
+	touch(t, p)
+	if res := list(); !strings.Contains(res, "PDF, 1 page, ") {
+		t.Error("changed:", res)
+	}
+}

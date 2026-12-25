@@ -421,7 +421,7 @@ func asImages(pics []jobPicture) *pictureData {
 
 // seesFor says whether a computer's model can be shown a job's pictures.
 func seesFor(d DeviceView, m ModelInfo) bool {
-	return m.HasCap("vision") && !m.Engine && slices.Contains(d.Can, "images")
+	return m.HasCap("vision") && slices.Contains(d.Can, "images")
 }
 
 // blindOn says whether the model a job names is there, and only doesn't see.
@@ -429,7 +429,51 @@ func (j *remoteJob) blindOn(ds []DeviceView) bool {
 	if !j.sees || j.Model == "" || slices.ContainsFunc(ds, j.fitsOn) {
 		return false
 	}
+	if _, small := j.tooSmall(ds); small {
+		return false
+	}
 	return slices.ContainsFunc(ds, (&remoteJob{Model: j.Model, Computer: j.Computer}).fitsOn)
+}
+
+// tooSmall is the model a job names when that's there and could do it but for its window. On Dec 25 2026 a lead that had
+// named a model of 26 billion parameters to look at three pages heard that it doesn't see pictures, and told its person so:
+// it does, and had 8,192 tokens on that computer.
+func (j *remoteJob) tooSmall(ds []DeviceView) (m ModelInfo, small bool) {
+	for _, d := range ds {
+		if j.Model == "" || j.need == 0 || j.Computer != "" && d.ID != j.Computer || j.not[d.ID] {
+			continue
+		}
+		o, ok := deviceModel(d, j.Model)
+		if !ok || j.sees && !seesFor(d, o) {
+			continue
+		}
+		if o.CtxMax <= 0 || o.CtxMax >= j.need {
+			return ModelInfo{}, false
+		}
+		if o.CtxMax > m.CtxMax {
+			m, small = o, true
+		}
+	}
+	return m, small
+}
+
+// roomier gives a job whose lead chose a model with too small a window to another that can do it, on the computer it names
+// first, and says so.
+func (j *remoteJob) roomier(ds []DeviceView) string {
+	m, small := j.tooSmall(ds)
+	if !small || slices.ContainsFunc(ds, j.fitsOn) {
+		return ""
+	}
+	model, id, as := j.Model, j.Computer, j.ComputerWas
+	said := fmt.Sprintf("%s: %s holds %s at a time, and this job takes about %s with its answer, so ", j.Name, model, countOf(m.CtxMax, "token", "tokens"), fmtNum(j.need))
+	if j.Model = ""; id != "" && slices.ContainsFunc(ds, j.fitsOn) {
+		return said + "the best model on " + as + " that has the room takes it."
+	}
+	if j.Computer, j.ComputerWas = "", ""; slices.ContainsFunc(ds, j.fitsOn) {
+		return said + "another that has the room takes it."
+	}
+	j.Model, j.Computer, j.ComputerWas = model, id, as
+	return ""
 }
 
 // wordsInstead gives a job whose lead chose a model that doesn't see the words of the PDFs and pages it was to be shown,

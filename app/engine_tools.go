@@ -1368,6 +1368,9 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		} else {
 			facts[i] = factsByName(files[i].Path)
 		}
+		if facts[i].Format == "PDF" && readsPDFs() && time.Now().Before(deadline) && !pl.names && !at[i].leave() {
+			facts[i].Pages = ts.app.pdfPageCount(at[i].full, at[i].info, time.Until(deadline))
+		}
 		if pl.outside && facts[i].Kind == "picture" { // what a web page can't show of it, over and over, in a folder of photos
 			facts[i].Warn = ""
 		}

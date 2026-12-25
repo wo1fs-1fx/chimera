@@ -20,6 +20,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,11 +156,14 @@ func newPicLoader(store *pictureStore) *picLoader {
 }
 
 func (l *picLoader) url(p SentPicture) (string, bool) {
-	if l == nil || l.store == nil || l.store.sessions == nil {
+	if l == nil {
 		return "", false
 	}
 	if u, ok := l.urls[p.Sum]; ok {
 		return u, true
+	}
+	if l.store == nil || l.store.sessions == nil {
+		return "", false
 	}
 	data, err := l.store.sessions.Copy(l.store.chat, p.Sum)
 	if err != nil || !bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}) {
@@ -168,6 +173,62 @@ func (l *picLoader) url(p SentPicture) (string, bool) {
 	u := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
 	l.urls[p.Sum] = u
 	return u, true
+}
+
+// stepPictures are the pictures another computer's step came with (ChatMessage.Images), as an engine here takes them: the
+// messages with them as their own, and what gives them to its requests (nil: none came). They stay in memory only.
+func stepPictures(msgs []ChatMessage, limit int) ([]ChatMessage, *picLoader, error) {
+	if !stepImages(msgs) {
+		return msgs, nil, nil
+	}
+	out, load := slices.Clone(msgs), newPicLoader(nil)
+	for i, m := range out {
+		if m.imageCount() == 0 {
+			continue
+		}
+		var pics []SentPicture
+		for n, s := range *m.Images {
+			data, err := base64.StdEncoding.DecodeString(s)
+			if err != nil || len(data) > keptCopyMax {
+				return nil, nil, errors.New("a picture that came with it can't be read")
+			}
+			if data, err = asEngineTakes(data); err != nil {
+				return nil, nil, errors.New("a picture that came with it can't be read")
+			}
+			c, _, _ := image.DecodeConfig(bytes.NewReader(data))
+			h := sha256.Sum256(data)
+			p := SentPicture{N: n + 1, Sum: hex.EncodeToString(h[:]), W: c.Width, H: c.Height, Tokens: pictureTokens(c.Width, c.Height, limit)}
+			load.urls[p.Sum] = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
+			pics = append(pics, p)
+		}
+		out[i].Images, out[i].extra = nil, &engineExtra{pictures: pics}
+	}
+	return out, load, nil
+}
+
+// asEngineTakes is a picture as engineCopy makes one: a JPEG whose sides are multiples of 32 pixels, at most describePx.
+// Most that come are already.
+func asEngineTakes(data []byte) ([]byte, error) {
+	c, kind, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || c.Width <= 0 || c.Height <= 0 || c.Width*c.Height > describePixMax {
+		return nil, errors.New("not a picture")
+	}
+	if kind == "jpeg" && c.Width%32 == 0 && c.Height%32 == 0 && max(c.Width, c.Height) <= describePx {
+		return data, nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	small := shrink(img, describePx)
+	onGrey(small)
+	b := small.Bounds()
+	if w, h := side32(b.Dx()), side32(b.Dy()); w != b.Dx() || h != b.Dy() {
+		small = resample(small, w, h)
+	}
+	var buf bytes.Buffer
+	err = jpeg.Encode(&buf, small, &jpeg.Options{Quality: 88})
+	return buf.Bytes(), err
 }
 
 func imagePart(url string) map[string]any {

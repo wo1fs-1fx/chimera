@@ -584,6 +584,8 @@ func (b *BigModels) readBuild(ctx context.Context, build bigPageBuild, page []bi
 	}
 	if f, ok := goesWith(page, "mmproj", "f16", "bf16", "q8_0"); ok && canSeeWith(ctx, dir, f) {
 		add("projector", f, true)
+	} else if f, ok := eyesFor(ggufHead(first)); ok { // whoever trained it further left the maker's out
+		add("projector", f, true)
 	}
 	if !facts.Draft {
 		f, ok := goesWith(page, "mtp-", "q4_0", "q4_k_m", "q4_k", "mxfp4", "q8_0")

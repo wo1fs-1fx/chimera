@@ -60,6 +60,8 @@ type App struct {
 	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
 	bigs          *BigModels     // those models: here, or on their way (bigmodels.go)
 	pulls         *modelPulls    // models on their way into Ollama (pulls.go)
+	eyes          *eyesWork      // models' vision files (eyes.go)
+	pdfCounts     sync.Map       // PDFs' pages, by path, size and time (pdfPageCount)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
@@ -147,7 +149,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.ssd = NewInferSSD(a, dataDir)
 	a.cable = NewCableManager(a, dataDir)
 	a.bigs = NewBigModels(a, dataDir)
-	a.pulls = &modelPulls{app: a}
+	a.pulls, a.eyes = &modelPulls{app: a}, &eyesWork{app: a}
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
@@ -457,6 +459,7 @@ func (a *App) Shutdown() {
 	a.stopHydra()          // and Hydra 1.0's download: the same (helper_github.go)
 	a.bigs.StopAll()       // a big model's download goes on from where it is next time
 	a.pulls.StopAll()      // so does one into Ollama
+	a.eyes.StopAll()       // and a vision file
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
 		// What's typed in a window that closes with it (update_window.go).
@@ -612,6 +615,7 @@ func (a *App) joinNetwork(address, invite, owner, deviceName string) error {
 	})
 	if another {
 		a.updates.leftNetwork()
+		a.eyes.leftNetwork()
 	}
 	log.Printf("Joined network %q at %s", resp.NetworkName, address)
 	signal1(a.node.beatNow)
@@ -632,6 +636,7 @@ func (a *App) leaveNetwork() {
 	}
 	a.updateConfig(func(c *Config) { c.leaveNet() })
 	a.updates.leftNetwork()
+	a.eyes.leftNetwork()
 	a.stopHosting()
 	signal1(a.node.beatNow)
 }
@@ -723,6 +728,7 @@ func (a *App) stopHosting() {
 		a.node.Disconnect("now")
 		a.updateConfig(func(c *Config) { c.leaveNet() })
 		a.updates.leftNetwork()
+		a.eyes.leftNetwork()
 	}
 	h.Stop()
 	a.updateConfig(func(c *Config) { c.Hosting = false })

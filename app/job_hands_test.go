@@ -677,7 +677,8 @@ func TestAJobStaysOffTheWebUnlessItMay(t *testing.T) {
 func TestWhatAJobIsShownGoesToAModelThatSees(t *testing.T) {
 	blind, small, old := pc("a", "FX1", j27), canSee(pc("b", "FX0", jPeep, j27)), pc("c", "FX5", jEye)
 	eye := canSee(pc("d", "FX4", j27, jEye))
-	lent := canSee(pc("e", "FX7", ModelInfo{Name: "lens-70b", ParamsB: 70, CtxMax: 65536, Engine: true, Caps: []string{"completion", "vision"}})) // an engine takes no pictures from others
+	big := ModelInfo{Name: "lens-70b", ParamsB: 70, CtxMax: 65536, Engine: true, Caps: []string{"completion"}}
+	lent := canSee(pc("e", "FX7", big)) // one outside Ollama that doesn't see, or whose Chimera is from before 1.3.5
 	ts, b := handsBench(t, func(int, submitReq) string { return "The sign says OPEN." }, blind, small, old, eye, lent)
 	os.MkdirAll(filepath.Join(ts.folder, "pics"), 0o755)
 	os.WriteFile(filepath.Join(ts.folder, "pics/shop.jpg"), testPicture(t, "jpeg", 640, 480), 0o644)
@@ -702,7 +703,6 @@ func TestWhatAJobIsShownGoesToAModelThatSees(t *testing.T) {
 	for what, c := range map[string][2]string{
 		"shown nothing":            {`{"name":"x","task":"Proofread pages 1 to 18 of a book (the PDF is shown to you). Say what's cut off."}`, "its task says that a PDF or a picture goes with it, and none does"},
 		"a model that doesn't see": {`{"name":"x","task":"Look","show":["pics/shop.jpg"],"model":"big:27b"}`, "what's in show needs a model that sees"},
-		"too much for its window":  {`{"name":"x","task":"Look","show":["pics/shop.jpg"],"model":"peep:27b","files":["long.txt"]}`, "with room for it (with its answer it takes about"},
 		"no such file":             {`{"name":"x","task":"Look","show":["pics/none.jpg"]}`, "none.jpg"},
 		"what can't be shown":      {`{"name":"x","task":"Look","show":["notes.txt"]}`, "`notes.txt` can't be shown"},
 		"another computer's own":   {`{"name":"x","task":"Look","show":["pics/shop.jpg"],"computer":"FX1"}`, "Those that see now: peep:27b on FX0"},
@@ -714,6 +714,19 @@ func TestWhatAJobIsShownGoesToAModelThatSees(t *testing.T) {
 	}
 	if roster, _, _ := toolCall(t, ts, "start_jobs", `{}`); !strings.Contains(roster, "eye:9b (9B, up to 64K of context, sees pictures") || strings.Contains(strings.Split(roster, "FX5")[1], "eye:9b (9B, up to 64K of context, sees pictures") && !strings.Contains(roster, "FX4") {
 		t.Errorf("the list: %s", roster)
+	}
+	// One outside Ollama that sees can be shown it too.
+	big.Caps = []string{"completion", "vision"}
+	b.mu.Lock()
+	b.ds = []DeviceView{blind, small, old, eye, canSee(pc("e", "FX7", big))}
+	n := len(b.got)
+	b.mu.Unlock()
+	if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"big","task":"What do the signs say?","model":"lens-70b","show":["pics/shop.jpg"]}]}`); bad {
+		t.Fatal(res)
+	}
+	waitFor(t, "its answer", func() bool { return ts.jobs.going() == 0 })
+	if r := b.reqs()[n]; r.Target != "e" || r.Model != "lens-70b" || r.Messages[1].imageCount() != 1 {
+		t.Errorf("one outside Ollama: to %s's %s with %d pictures", r.Target, r.Model, r.Messages[1].imageCount())
 	}
 	b.mu.Lock()
 	b.ds = []DeviceView{blind, old}
@@ -750,6 +763,54 @@ func TestANamedModelThatDoesntSeeGetsTheWords(t *testing.T) {
 		if c.to != "" && r.Target != c.to || r.Model != c.model || !strings.Contains(m.Content, c.words) || (m.imageCount() > 0) != (c.model == "eye:9b") || strings.Count(m.Content, "The file `book.html`") > 1 {
 			t.Errorf("%s: to %s's %s, %d pictures, with:\n%s", c.job, r.Target, r.Model, m.imageCount(), m.Content)
 		}
+	}
+}
+
+// A lead that names a model which sees but holds too little at a time hears just that, and another model gets the job: the
+// one on the same computer that has the room, else any. (Dec 25 2026: it was told that the model doesn't see.)
+func TestANamedModelThatHoldsTooLittleGivesWay(t *testing.T) {
+	small := ModelInfo{Name: "peep:26b", ParamsB: 26, CtxMax: 4096, Caps: []string{"completion", "vision"}}
+	other := ModelInfo{Name: "eye:4b", ParamsB: 4, CtxMax: 65536, Caps: []string{"completion", "vision"}}
+	both, alone, far := canSee(pc("b", "FX0", small, jEye)), canSee(pc("b", "FX0", small)), canSee(pc("d", "FX4", other))
+	for _, c := range []struct {
+		ds              []DeviceView
+		job, says       string
+		target, model   string
+		started, sawPic bool
+	}{
+		{[]DeviceView{both, far}, `"model":"peep:26b","show":["a.jpg"]`, "x: peep:26b holds 4,096 tokens at a time, and this job takes about ", "b", "eye:9b", true, true},
+		{[]DeviceView{both, far}, `"model":"peep:26b","computer":"FX0","show":["a.jpg"]`, "with its answer, so the best model on FX0 that has the room takes it.", "b", "eye:9b", true, true},
+		{[]DeviceView{alone, far}, `"model":"peep:26b","computer":"FX0","show":["a.jpg"]`, "with its answer, so another that has the room takes it.", "d", "eye:4b", true, true},
+		{[]DeviceView{alone}, `"model":"peep:26b","show":["a.jpg"]`, "Those that see now: peep:26b on FX0 (4K of context)", "", "", false, false},
+		{[]DeviceView{canSee(pc("b", "FX0", small, j27))}, `"model":"peep:26b","files":["long.txt"]`, "with its answer, so another that has the room takes it.", "b", "big:27b", true, false},
+		{[]DeviceView{both, far}, `"model":"eye:9b","show":["a.jpg"]`, "", "b", "eye:9b", true, true},
+	} {
+		ts, b := handsBench(t, func(int, submitReq) string { return "It's fine." }, c.ds...)
+		os.WriteFile(filepath.Join(ts.folder, "a.jpg"), testPicture(t, "jpeg", 640, 480), 0o644)
+		os.WriteFile(filepath.Join(ts.folder, "long.txt"), []byte(strings.Repeat("words ", 4000)), 0o644)
+		res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"x","task":"What's wrong with it?",`+c.job+`}]}`)
+		if bad == c.started || !strings.Contains(res, c.says) || strings.Contains(res, "doesn't see") || c.says == "" && strings.Contains(res, " holds ") {
+			t.Errorf("%s: %s", c.job, res)
+			continue
+		}
+		if !c.started {
+			continue
+		}
+		waitFor(t, "its first request", func() bool { return len(b.reqs()) > 0 })
+		if r := b.reqs()[0]; r.Target != c.target && r.Target != "" || r.Model != c.model && r.Model != "" || (r.Messages[1].imageCount() > 0) != c.sawPic {
+			t.Errorf("%s: to %q's %s with %d pictures", c.job, r.Target, r.Model, r.Messages[1].imageCount())
+		}
+		ts.jobs.mu.Lock()
+		ts.jobs.stopAllLocked("seen enough")
+		ts.jobs.mu.Unlock()
+	}
+	// What a lead is told of a computer names one with the room for what has to be seen.
+	words := netModelsOf(canSee(pc("b", "FX0", ModelInfo{Name: "big:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}}, small, jEye)), nil)
+	if !strings.Contains(words, "eye:9b for what has to be seen") || strings.Contains(words, "peep:26b for") {
+		t.Error(words)
+	}
+	if words = netModelsOf(canSee(pc("b", "FX0", j27, small)), nil); !strings.Contains(words, "peep:26b for what has to be seen") {
+		t.Error("the only one that sees isn't named:", words)
 	}
 }
 
