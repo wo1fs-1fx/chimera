@@ -636,6 +636,13 @@ func TestABigModelGetsHalfTheMemoryAndAPlaceOfItsOwn(t *testing.T) {
 // What an engine of the person's own is sent stays as it was, byte for byte. A big model of Chimera's has its
 // level where only its own template reads it: InferSSD weighs one of its own over it otherwise.
 func TestThinkingGoesWhereEachServerReadsIt(t *testing.T) {
+	_, p := ssdApp(t)
+	hy := p.Spec(ssdModel{ID: "hy", Name: "Hy", First: "/x/hy.gguf", Port: 1, Thinking: []string{"off", "high"}, DefaultThinking: "high", ThinkingOff: "no_think"})
+	body := map[string]any{}
+	hy.thinkingFields("off", body)
+	if b, _ := json.Marshal(body); string(b) != `{"chat_template_kwargs":{"enable_thinking":false,"reasoning_effort":"no_think"}}` {
+		t.Errorf("a model with a word of its own for no thinking gets %s", b)
+	}
 	own := EngineSpec{ID: "x", Command: []string{"/x/inferssd-qwen"}, Thinking: []string{"off", "on", "low", "xhigh"}, DefaultThinking: "low"}
 	big := own
 	big.SSD = &ssdEngine{}

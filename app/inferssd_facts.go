@@ -77,7 +77,9 @@ func (p *InferSSD) Facts(ctx context.Context, first string) (ssdFacts, error) {
 	if f.helper {
 		return ssdFacts{}, errHelperFile
 	}
-	f.Thinking, f.DefaultLevel = thinkingLevels(chatTemplate(first))
+	template := chatTemplate(first)
+	f.Thinking, f.DefaultLevel = thinkingLevels(template)
+	f.ThinkingOff = thinkingOffWord(template)
 	p.mu.Lock()
 	p.facts[first] = ssdFactsSeen{st.Size(), st.ModTime(), f.ssdFacts}
 	p.mu.Unlock()
@@ -362,19 +364,35 @@ var (
 	templateLevelRe = regexp.MustCompile(`'(minimal|low|medium|high|xhigh|max)'|"(minimal|low|medium|high|xhigh|max)"`)
 	templateOffRe   = regexp.MustCompile(`(?:^|[^.\w])enable_thinking\s*(?:[^=\s\w]|==|\s\w)`) // asked for, not only set
 	templateNoneRe  = regexp.MustCompile(`'none'|"none"`)
+	templateWordRe  = regexp.MustCompile(`'(no_think)'|"(no_think)"`)                                                  // an effort that means none, as Hy4's template has it
 	templateSameRe  = regexp.MustCompile(`==\s*['"](\w+)['"]\s*-?%\}\s*\{%-?\s*set\s+\w+\s*=\s*['"](\w+)['"]\s*-?%\}`) // "when it's high, take xhigh"
 	templatePrintRe = regexp.MustCompile(`(?s)\{\{(?:[^}]|\}[^}])*?[+~]\s*reasoning_effort`)
 
 	levelOrder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 )
 
+// templateCode is what a chat template does, without its notes and its words.
+func templateCode(template string) string {
+	return strings.Join(templateCodeRe.FindAllString(templateNoteRe.ReplaceAllString(template, ""), -1), "\n")
+}
+
+// thinkingOffWord is the reasoning_effort a template takes for no thinking, where that's a word of its own (""
+// where it isn't).
+func thinkingOffWord(template string) string {
+	code := templateCode(template)
+	if m := templateWordRe.FindStringSubmatch(code); m != nil && strings.Contains(code, "reasoning_effort") {
+		return firstOf(m[1], m[2])
+	}
+	return ""
+}
+
 // thinkingLevels are the levels a chat template knows, "off" first where thinking can be switched off, and
 // the one to start with: medium where it has that, else the lowest. None for a template that doesn't ask how
 // much to think. A template names its levels in its code, each a word in quotes, and may turn down any other
 // word, so only what stands there is offered.
 func thinkingLevels(template string) (levels []string, start string) {
-	code := strings.Join(templateCodeRe.FindAllString(templateNoteRe.ReplaceAllString(template, ""), -1), "\n")
-	off := templateOffRe.MatchString(code)
+	code := templateCode(template)
+	off, word := templateOffRe.MatchString(code), thinkingOffWord(template)
 	var words []string
 	if strings.Contains(code, "reasoning_effort") {
 		off = off || templateNoneRe.MatchString(code) // InferSSD turns "off" into that one where it's known
@@ -396,6 +414,8 @@ func thinkingLevels(template string) (levels []string, start string) {
 		}
 	}
 	switch {
+	case word != "" && len(words) > 0:
+		levels = append([]string{"off"}, words...)
 	case len(words) == 0 && !off:
 		return nil, ""
 	case len(words) <= 1 && off: // it thinks or doesn't, and may know a word for thinking as much as it can

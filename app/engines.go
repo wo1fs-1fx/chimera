@@ -65,10 +65,13 @@ type EngineSpec struct {
 	// rest go as reasoning_effort). Empty: it doesn't think, or not on request.
 	Thinking        []string `json:"thinking,omitempty"`
 	DefaultThinking string   `json:"default_thinking,omitempty"`
-	IdleMinutes     int      `json:"idle_minutes,omitempty"`  // stop it after this long unused (default 20)
-	StartSeconds    int      `json:"start_seconds,omitempty"` // how long it may take to be ready (default 600)
-	FreeOllama      bool     `json:"free_ollama,omitempty"`   // unload Ollama's idle models before starting
-	ModelName       string   `json:"model_name,omitempty"`    // the request's "model" field, if the server wants one
+	// ThinkingOff is the reasoning_effort that means no thinking, for a model whose template knows no enable_thinking:
+	// "no_think" for Tencent's Hy4 Flash and Hy4.1 Flash.
+	ThinkingOff  string `json:"thinking_off,omitempty"`
+	IdleMinutes  int    `json:"idle_minutes,omitempty"`  // stop it after this long unused (default 20)
+	StartSeconds int    `json:"start_seconds,omitempty"` // how long it may take to be ready (default 600)
+	FreeOllama   bool   `json:"free_ollama,omitempty"`   // unload Ollama's idle models before starting
+	ModelName    string `json:"model_name,omitempty"`    // the request's "model" field, if the server wants one
 	// NoNote leaves out what Chimera tells the model about where it runs and its
 	// limits (modelNote), for a server whose chat template refuses a system message.
 	NoNote bool `json:"no_note,omitempty"`
@@ -423,7 +426,11 @@ func (s EngineSpec) thinkingFields(level string, body map[string]any) {
 		return
 	}
 	if level == "off" {
-		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
+		kwargs := map[string]any{"enable_thinking": false}
+		if s.ThinkingOff != "" {
+			kwargs["reasoning_effort"] = s.ThinkingOff
+		}
+		body["chat_template_kwargs"] = kwargs
 		return
 	}
 	kwargs := map[string]any{"enable_thinking": true}

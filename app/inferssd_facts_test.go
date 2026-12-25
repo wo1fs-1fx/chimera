@@ -139,6 +139,9 @@ func TestAFileSomeonePicksThatIsNoModel(t *testing.T) {
 
 // The levels stand in a model's own chat template. A level it doesn't know is refused by it, so none is
 // guessed: each of these is a way such templates go about it.
+// How Hy4 Flash's and Hy4.1 Flash's templates take their thinking.
+const hyTemplate = "{%- if not reasoning_effort is defined %}{%- set reasoning_effort = 'high' %}{%- elif reasoning_effort not in ['no_think', 'high'] %}{{- raise_exception('reasoning_effort error : ' + reasoning_effort + ', should be no_think/high') }}{%- endif %}{{- 'reasoning_effort:' ~ reasoning_effort -}}"
+
 func TestThinkingLevelsStandInTheTemplate(t *testing.T) {
 	for _, c := range []struct{ template, levels, start string }{
 		{"", "", ""},
@@ -155,8 +158,12 @@ func TestThinkingLevelsStandInTheTemplate(t *testing.T) {
 		{"{% if reasoning_effort is not defined %}{% set reasoning_effort = \"medium\" %}{% endif %}{{- \"Reasoning: \" + reasoning_effort + \"\\n\" }}", "low medium high", "medium"},
 		{"{%- set efforts = {'none': 0.0, 'low': 0.2, 'medium': 0.7} %}{{ efforts[reasoning_effort] }}", "off low medium", "medium"},
 		{"{% if reasoning_effort == 'high' %}x{% endif %}", "", ""},
+		{hyTemplate, "off high", "high"},
 	} {
 		levels, start := thinkingLevels(c.template)
+		if word := thinkingOffWord(c.template); word != map[bool]string{true: "no_think"}[c.template == hyTemplate] {
+			t.Errorf("%s\n switches its thinking off with %q", c.template, word)
+		}
 		if strings.Join(levels, " ") != c.levels || start != c.start {
 			t.Errorf("%s\n gave %q, start %q; not %q, start %q", c.template, levels, start, c.levels, c.start)
 		}

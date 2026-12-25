@@ -58,7 +58,7 @@ func (p *InferSSD) Spec(m ssdModel) EngineSpec {
 	p.mu.Unlock()
 	spec := EngineSpec{ID: m.ID, Name: m.Name, Command: p.command(m.Context, ssdCacheMiB), Dir: p.home(), ModelPaths: []string{m.First}, Port: m.Port,
 		Context: m.Context, MaxContext: max(m.MaxContext, m.Context), // the Context slider goes no further, whatever the model was made for
-		MaxTokens: m.MaxTokens, Thinking: m.Thinking, DefaultThinking: m.DefaultThinking,
+		MaxTokens: m.MaxTokens, Thinking: m.Thinking, DefaultThinking: m.DefaultThinking, ThinkingOff: m.ThinkingOff,
 		IdleMinutes: 20, StartSeconds: 1800, FreeOllama: true, Vision: m.Vision,
 		Env: p.env(m.ID), SSD: &ssdEngine{p, m.ID}}
 	return spec

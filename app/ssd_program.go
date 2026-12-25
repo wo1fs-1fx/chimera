@@ -21,6 +21,7 @@ type ssdFacts struct {
 	Draft        bool     // a draft head is inside, which writes ahead
 	Thinking     []string // the levels its template knows, "off" first where it can stop (none: it doesn't say)
 	DefaultLevel string
+	ThinkingOff  string // the reasoning_effort that means none, where the model's template has a word for that
 }
 
 // ssdModel is a model as the program is started for it.
@@ -34,6 +35,7 @@ type ssdModel struct {
 	MaxTokens       int // the longest answer
 	Thinking        []string
 	DefaultThinking string
+	ThinkingOff     string
 }
 
 // ssdProgram is what the big models need of InferSSD. Tests have a stand-in.

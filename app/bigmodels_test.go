@@ -116,7 +116,7 @@ func (s *fakeSSD) Spec(m ssdModel) EngineSpec {
 	s.mu.Unlock()
 	return EngineSpec{ID: m.ID, Name: m.Name, Port: m.Port, Context: m.Context, MaxTokens: m.MaxTokens, ModelPaths: []string{m.First}, Vision: m.Vision,
 		Command:  []string{s.bin, "-test.run=^TestFakeEngineServer$", "--", "fake-engine", "{port}", s.log},
-		Thinking: m.Thinking, DefaultThinking: m.DefaultThinking, StartSeconds: 30}
+		Thinking: m.Thinking, DefaultThinking: m.DefaultThinking, ThinkingOff: m.ThinkingOff, StartSeconds: 30}
 }
 
 // quickBig makes the waits of getting a model those of a test.
@@ -2401,7 +2401,7 @@ func TestAModelFileTheyHave(t *testing.T) {
 		}
 		return p
 	}
-	good := ssdFacts{Kind: "qwen4exp", Name: "Kolibri 90B", Context: 131072, Always: 2e9, Experts: 40e9, PerToken: 8e8, Thinking: []string{"off", "low", "medium", "high"}}
+	good := ssdFacts{Kind: "qwen4exp", Name: "Kolibri 90B", Context: 131072, Always: 2e9, Experts: 40e9, PerToken: 8e8, Thinking: []string{"off", "low", "medium", "high"}, ThinkingOff: "no_think"}
 	plain, slow := good, good
 	plain.Name, plain.Experts, plain.PerToken = "Solid 70B", 0, 0
 	slow.Name, slow.Experts, slow.PerToken = "Giant", 900e9, 40e9
@@ -2466,7 +2466,7 @@ func TestAModelFileTheyHave(t *testing.T) {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	s, _ := a.engines.Spec("kolibri-90b")
-	if !s.Installed || s.ModelPaths[0] != parts[0] || s.Vision != parts[2] || s.ParamsB != 90 || !slices.Equal(s.Thinking, good.Thinking) || s.DefaultThinking != "medium" {
+	if !s.Installed || s.ModelPaths[0] != parts[0] || s.Vision != parts[2] || s.ParamsB != 90 || !slices.Equal(s.Thinking, good.Thinking) || s.DefaultThinking != "medium" || s.ThinkingOff != "no_think" {
 		t.Errorf("its engine: %+v", s)
 	}
 	r := bigRow(a, "kolibri-90b")

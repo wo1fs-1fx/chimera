@@ -606,6 +606,15 @@ func TestThinkingLevelsBecomeTheRightFields(t *testing.T) {
 			t.Errorf("%q: %s, want %s", level, b, want)
 		}
 	}
+	s.ThinkingOff = "no_think" // a template that knows a word for it instead
+	for level, want := range map[string]string{"off": `{"chat_template_kwargs":{"enable_thinking":false,"reasoning_effort":"no_think"}}`,
+		"high": `{"chat_template_kwargs":{"enable_thinking":true},"reasoning_effort":"high"}`} {
+		body := map[string]any{}
+		s.thinkingFields(level, body)
+		if b, _ := json.Marshal(body); string(b) != want {
+			t.Errorf("%q with a word for off: %s, want %s", level, b, want)
+		}
+	}
 	none := map[string]any{}
 	EngineSpec{}.thinkingFields("high", none)
 	if len(none) != 0 {

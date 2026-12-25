@@ -48,6 +48,7 @@ type bigTraits struct {
 	KVKB      float64  `json:"kv_kb,omitempty"`   // what a token of a chat takes of the memory (0: nobody measured it)
 	Thinking  []string `json:"thinking,omitempty"`
 	Start     string   `json:"start,omitempty"` // the level it starts with
+	Off       string   `json:"off,omitempty"`   // the reasoning_effort that means no thinking (EngineSpec.ThinkingOff)
 	Experts   int      `json:"experts,omitempty"`
 	Uses      int      `json:"uses,omitempty"`
 	AlwaysGB  float64  `json:"always_gb"`

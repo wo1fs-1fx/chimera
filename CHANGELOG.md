@@ -54,6 +54,7 @@ When an engine hands out work, the models on your other computers got words and 
 - When DuckDuckGo asks for a pause, Wikipedia's own search answers a model's searches meanwhile. And a search for words in quotes that nobody wrote exactly so is made once more without the quotes, where it came back empty.
 - A model can look at up to 16 pages of a PDF at once to see how a document came out, or at just the ones it names. Beside them it reads how each page begins and ends and how full it is, and so does a helper that's shown a document: on so small a picture of a page, one saw a list of contents fit that ran on over the next page.
 - A reply may search the web 16 times, not 8.
+- Tencent's Hy4 Flash and Hy4.1 Flash think or don't, as you pick. Their chat template has a word of its own for no thinking, which Chimera didn't know, so they always thought.
 
 ### 1.3.3: fewer questions, and none that hold things up (not released yet)
 

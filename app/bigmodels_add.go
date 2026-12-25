@@ -304,7 +304,7 @@ func beside(names []string, stem, prefix string) string {
 
 // traitsOf is what InferSSD says of a file, as running the model goes by it.
 func traitsOf(f ssdFacts, names ...string) bigTraits {
-	t := bigTraits{Context: f.Context, Thinking: f.Thinking, Start: f.DefaultLevel, AlwaysGB: float64(f.Always) / 1e9, ExpertsGB: float64(f.Experts) / 1e9,
+	t := bigTraits{Context: f.Context, Thinking: f.Thinking, Start: f.DefaultLevel, Off: f.ThinkingOff, AlwaysGB: float64(f.Always) / 1e9, ExpertsGB: float64(f.Experts) / 1e9,
 		TablesGB: float64(f.Tables) / 1e9, TokenGB: float64(f.PerToken) / 1e9, KVKB: float64(f.ChatToken) / 1e3}
 	if len(t.Thinking) > 0 && !slices.Contains(t.Thinking, t.Start) {
 		t.Start = t.Thinking[len(t.Thinking)-1]
