@@ -244,6 +244,10 @@ func (o *eyesOllamaServer) serve(w http.ResponseWriter, r *http.Request) {
 			sum := sha256.Sum256(b)
 			out = append(out, map[string]any{"name": filepath.Base(filepath.Dir(p)) + ":" + filepath.Base(p), "digest": hex.EncodeToString(sum[:]), "size": 4_000_000_000,
 				"details": map[string]any{"family": "qwen4exp", "parameter_size": "35B", "quantization_level": "Q4_K_M"}})
+			var m map[string]any
+			if json.Unmarshal(b, &m); m["remote_host"] != nil {
+				out[len(out)-1].(map[string]any)["remote_host"], out[len(out)-1].(map[string]any)["remote_model"] = m["remote_host"], m["remote_model"]
+			}
 		}
 		writeJSON(w, 200, map[string]any{"models": out})
 	case r.URL.Path == "/api/show":
@@ -391,6 +395,8 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	dense := o.store.blob(string(eyesGGUF(t, "qwen3", 2560, nil)))
 	o.write("plain:4b", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf"}`)}, "layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": dense}}})
 	o.write("mlx:35b", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"safetensors"}`)}, "layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": was[0].digest}}})
+	o.write("sees:35b", map[string]any{"config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf"}`)}, "layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": was[0].digest},
+		map[string]any{"mediaType": ollamaLayer + "projector", "digest": o.store.blob(string(eyesGGUF(t, "clip", 2048, map[string]any{"general.name": "another"})))}}}) // it sees with one of its own
 	a := eyesApp(t, o)
 	v := a.eyes.View(false)
 	const code, other = eyesOllama + "qwen4-code:latest", eyesOllama + "qwen4-uncensored:q4"
@@ -898,5 +904,230 @@ func TestThePageOffersVisionFiles(t *testing.T) {
 	}
 	if out, err := exec.Command(node, "testdata/web_eyes_test.js").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// For real: a picture in one computer's chat, through a real hub, shown to another's engine that sees.
+func TestAPictureGoesToASharedEngine(t *testing.T) {
+	hub := helperTestHub(t)
+	hubSrv := httptest.NewServer(hub.routes())
+	defer hubSrv.Close()
+	me, up := pictureApp(t, "http://127.0.0.1:1")
+	me.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-a", "Studio", "Sam" })
+	proj := fakeProjector(t, "mmproj-fake.gguf", true)
+	lend, logPath, _ := lendingApp(t, func(s *EngineSpec) { s.Lend, s.ParamsB, s.Vision, s.Tools = true, 125, proj, nil })
+	lend.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-w", "FX4", "Sam" })
+	hub.mu.Lock()
+	hub.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Sam", Token: "tok-a", online: true, lastSeen: time.Now()}
+	hub.st.Devices["w"] = &hubDevice{ID: "w", Name: "FX4", Owner: "Sam", Token: "tok-w", lastSeen: time.Now()}
+	hub.tokens["tok-a"], hub.tokens["tok-w"] = "a", "w"
+	hub.mu.Unlock()
+	go lend.node.membershipLoop()
+	t.Cleanup(func() { lend.quitOnce.Do(func() { close(lend.quit) }) })
+	if err := lend.node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer lend.node.Disconnect("now")
+	eventually(t, "the hub to hear of an engine that sees", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		d := hub.st.Devices["w"]
+		return d.lending && slices.ContainsFunc(d.models, func(m ModelInfo) bool { return m.Name == "fake" && m.Engine && m.HasCap("vision") })
+	})
+	me.node.heartbeat() // the asker reads the network: who sees
+	gen, err := me.gens.Start(chatReq{Message: "what is in this picture?", Model: "fake", Target: "w", Attachments: []chatAttachment{up("p.png", circlePNG(t, 640, 416))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, me, gen)
+	s, _ := me.sessions.Get(gen.sessionID)
+	m := s.Messages[len(s.Messages)-1]
+	if m.Status != "" || m.Device != "FX4" || m.Model != "fake" || strings.Contains(m.Note, "as words") {
+		t.Fatalf("the reply: %+v", m)
+	}
+	kept, err := me.sessions.Copy(gen.sessionID, s.Messages[0].Attached[0].Seen.Sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := lastRequest(t, logPath)["messages"].([]any)
+	parts, _ := ms[len(ms)-1].(map[string]any)["content"].([]any)
+	if len(parts) != 2 || parts[0].(map[string]any)["image_url"].(map[string]any)["url"] != "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(kept) {
+		t.Fatalf("FX4's engine got %.300s", mustJSON(ms))
+	}
+}
+
+// How a model is made is read from its manifest, wherever its name puts that; what this Chimera doesn't know how to make
+// again is left alone.
+func TestHowAModelIsMade(t *testing.T) {
+	s := newModelStore(t)
+	layer := func(kind, digest string) map[string]any {
+		return map[string]any{"mediaType": ollamaLayer + kind, "digest": digest}
+	}
+	weights, plain := s.blob("weights"), map[string]any{"digest": s.blob(`{"model_format":"gguf"}`)}
+	made := func(m map[string]any) error { _, err := madeOfManifest(s.dir, []byte(mustJSON(m)), 0); return err }
+	if err := made(map[string]any{"config": plain, "layers": []any{layer("model", weights)}}); err != nil {
+		t.Error("a plain one:", err)
+	}
+	for what, m := range map[string]map[string]any{
+		"one that runs on MLX":     {"config": map[string]any{"digest": s.blob(`{"model_format":"safetensors"}`)}, "layers": []any{layer("model", weights)}},
+		"one with an adapter":      {"config": plain, "layers": []any{layer("model", weights), layer("adapter", weights)}},
+		"another kind of layer":    {"config": plain, "layers": []any{layer("model", weights), map[string]any{"mediaType": "text/plain", "digest": weights}}},
+		"one that leads elsewhere": {"config": plain, "layers": []any{layer("model", "sha256:../../../etc/passwd")}},
+		"one with a part missing":  {"config": plain, "layers": []any{layer("model", weights), layer("system", "sha256:"+strings.Repeat("ab", 32))}},
+		"one without weights":      {"config": plain, "layers": []any{layer("system", weights)}},
+		"no manifest at all":       {},
+	} {
+		if made(m) == nil {
+			t.Errorf("%s is taken for one it can make again", what)
+		}
+	}
+	one := s.blob(mustJSON(map[string]any{"config": plain, "layers": []any{layer("model", weights)}}))
+	mlx := s.blob(mustJSON(map[string]any{"config": map[string]any{"digest": s.blob(`{"model_format":"safetensors"}`)}, "layers": []any{layer("model", weights)}}))
+	if m, err := madeOfManifest(s.dir, []byte(mustJSON(map[string]any{"manifests": []any{map[string]any{"digest": mlx}, map[string]any{"digest": one}}})), 0); err != nil || len(m.Files) != 1 {
+		t.Errorf("one of a list for several kinds of engine: %+v, %v", m, err)
+	}
+	for name, want := range map[string]string{
+		"qwen4:35b":              "manifests-v2/ollama.com/library/qwen4/35b manifests/registry.ollama.ai/library/qwen4/35b",
+		"qwen4":                  "manifests-v2/ollama.com/library/qwen4/latest manifests/registry.ollama.ai/library/qwen4/latest",
+		"alex/qwen4:35b":         "manifests-v2/ollama.com/alex/qwen4/35b manifests/registry.ollama.ai/alex/qwen4/35b",
+		"hf.co/acme/Q4-GGUF:Q8":  "manifests-v2/hf.co/acme/Q4-GGUF/Q8 manifests/hf.co/acme/Q4-GGUF/Q8",
+		"../../etc:x":            "",
+		"a:..":                   "",
+		"localhost:5000/a/b:tag": "",
+	} {
+		var got []string
+		for _, p := range manifestPaths("/m", name) {
+			got = append(got, filepath.ToSlash(strings.TrimPrefix(p, "/m/")))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s is looked for at %q", name, got)
+		}
+	}
+}
+
+// Quitting ends it, and none begins after; a drive that's too full is said before anything is downloaded; a model that runs
+// elsewhere has no file to put one into.
+func TestVisionFilesWhenThereIsNoRoomOrNoTime(t *testing.T) {
+	hub, o := newEyesHub(t), newEyesOllama(t)
+	twoPartModel(o, "qwen4:q4")
+	head := o.store.blob(string(eyesGGUF(t, "qwen4exp", 2048, nil)))
+	o.write("away:35b", map[string]any{"remote_host": "https://ollama.com:443", "remote_model": "away", "config": map[string]any{"digest": o.store.blob(`{"model_format":"gguf"}`)},
+		"layers": []any{map[string]any{"mediaType": ollamaLayer + "model", "digest": head}}})
+	a := eyesApp(t, o)
+	const key = eyesOllama + "qwen4:q4"
+	if v := a.eyes.View(false).Rows; len(v) != 1 || v[key].State != "missing" {
+		t.Fatalf("what lacks one: %+v", v)
+	}
+	was := freeBytesAt
+	t.Cleanup(func() { freeBytesAt = was })
+	free := hub.file.Size*2 + eyesSpare - 1 // the file, Ollama's copy of it, and what stays free
+	freeBytesAt = func(string) int64 { return free }
+	a.eyes.Add(key, "")
+	eventually(t, "the refusal", a.eyes.atRest)
+	if r := a.eyes.View(false).Rows[key]; r.State != "failed" || !strings.Contains(r.Error, "too full") || len(hub.asks(hub.file)) != 0 {
+		t.Errorf("a full drive: %+v, asked %v", r, hub.asks(hub.file))
+	}
+	free++
+	hub.hold.Store(64 << 10)
+	a.eyes.Add(key, "")
+	eventually(t, "some of it", func() bool { return a.eyes.View(false).Rows[key].Done >= 64<<10 })
+	free -= 60 << 10 // what has come needs no room any more
+	a.eyes.Stop(key, "")
+	eventually(t, "the stop", a.eyes.atRest)
+	a.eyes.Add(key, "")
+	eventually(t, "more of it", func() bool { r := a.eyes.View(false).Rows[key]; return r.State == "getting" && r.Done >= 64<<10 })
+	n, start := len(hub.asks(hub.file)), time.Now()
+	a.eyes.StopAll()
+	if !a.eyes.atRest() || time.Since(start) > 4*time.Second {
+		t.Errorf("quitting didn't end it (%s)", time.Since(start))
+	}
+	if _, err := a.eyes.Add(key, ""); err == nil || a.eyes.Take(context.Background(), key) == nil {
+		t.Error("one more begins as Chimera quits")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(hub.asks(hub.file)) != n {
+		t.Error("it went on")
+	}
+}
+
+// Whom the host asks, and what becomes of its order: the ones named, once, over a restart too; and a computer's own person
+// may want the same, which the host doesn't call off.
+func TestTheHostsOrderForVisionFiles(t *testing.T) {
+	r := newUpdateRig(t)
+	hub := newEyesHub(t)
+	dev := func(name string) (*App, string) {
+		a := r.app(t, stampA)
+		model := filepath.Join(t.TempDir(), "m.gguf")
+		os.WriteFile(model, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
+		os.WriteFile(filepath.Join(a.dataDir, "engines.json"), []byte(mustJSON([]EngineSpec{{ID: "one", Name: "One", Port: 9101, Context: 32768, Command: []string{"/bin/true"}, ModelPaths: []string{model}}})), 0o644)
+		r.join(t, a, name)
+		r.eyesBeatOf(t, a)
+		return a, a.config().DeviceID
+	}
+	first, one := dev("FX1")
+	_, two := dev("FX2")
+	_, old := dev("FX4")
+	// The host's own lack is its own page's.
+	own, _ := os.ReadFile(filepath.Join(first.dataDir, "engines.json"))
+	os.WriteFile(filepath.Join(r.host.dataDir, "engines.json"), own, 0o644)
+	r.eyesBeatOf(t, r.host)
+	r.hub.mu.Lock()
+	r.hub.st.Devices[old].can = []string{"think", "images", canUpdate}
+	r.hub.mu.Unlock()
+	order := func(id string) string {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		if o := r.hub.st.Devices[id].EyesOrder; o != nil {
+			return o.ID
+		}
+		return ""
+	}
+	if n, err := r.hub.OrderEyes([]string{one}); n != 1 || err != nil || order(one) == "" || order(two) != "" {
+		t.Errorf("the one that was named: %d, %v", n, err)
+	}
+	was := order(one)
+	if n, err := r.hub.OrderEyes(nil); n != 2 || err != nil || order(one) != was || order(two) == "" || order(old) != "" || order(r.host.config().DeviceID) != "" {
+		t.Errorf("all of them: %d, %v", n, err)
+	}
+	if n, err := r.hub.OrderEyes([]string{old}); n != 0 || err == nil || !strings.Contains(err.Error(), "FX4: its Chimera is too old for that") {
+		t.Errorf("one that can't: %d, %v", n, err)
+	}
+	if again := NewHub(r.hub.path, 0); again.st.Devices[two].EyesOrder == nil || again.st.Devices[two].EyesOrder.ID != order(two) {
+		t.Error("an order is gone with the host's restart")
+	}
+
+	hub.hold.Store(32 << 10)
+	r.eyesBeatOf(t, first)
+	eventually(t, "it to begin there", func() bool { return first.eyes.stateOf("engine:one") == "getting" })
+	if n, err := first.eyes.Add("engine:one", ""); n != 1 || err != nil { // its own person presses it too
+		t.Error(n, err)
+	}
+	r.hub.CancelEyes([]string{one})
+	r.eyesBeatOf(t, first)
+	time.Sleep(30 * time.Millisecond)
+	if s := first.eyes.stateOf("engine:one"); s != "getting" {
+		t.Errorf("the host called off what its own person wants: %s", s)
+	}
+	hub.hold.Store(0)
+	first.eyes.Stop("engine:one", "")
+	eventually(t, "the stop", first.eyes.atRest)
+
+	// One that leaves the network does no more for its host.
+	hub.anew()
+	hub.hold.Store(32 << 10)
+	r.hub.OrderEyes([]string{one})
+	r.eyesBeatOf(t, first)
+	eventually(t, "it to begin again", func() bool { return first.eyes.stateOf("engine:one") == "getting" })
+	first.eyes.leftNetwork()
+	eventually(t, "its end", first.eyes.atRest)
+	if s, b := first.eyes.stateOf("engine:one"), first.eyes.beat(); s != "missing" || b.Eyes == nil || b.Eyes.Order != "" {
+		t.Errorf("after it left: %s, %+v", s, b.Eyes)
+	}
+	hub.hold.Store(0)
+
+	// What another computer says of itself is cut to what a page can show.
+	long := (&EyesStatus{Models: slices.Repeat([]string{strings.Repeat("m", 500)}, 50), Lack: 1 << 40, State: strings.Repeat("s", 90), Error: strings.Repeat("e", 9000)}).clean()
+	if len(long.Models) != eyesNamed || len(long.Models[0]) > 100 || long.Lack > 999 || len(long.State) > 30 || len(long.Error) > 400 {
+		t.Errorf("%d names, %d, %d, %d", len(long.Models), long.Lack, len(long.State), len(long.Error))
 	}
 }
