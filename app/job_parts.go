@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -247,7 +246,7 @@ func (h *jobHands) allThere(ctx context.Context, j *remoteJob, text string, hand
 	if h.checked && jobDoneRe.MatchString(text) {
 		return "", ""
 	}
-	if at, ok := ctx.Deadline(); h.minded || ok && time.Until(at) < jobLastWord || j.SaveAs != "" && !jobFileIsText(j.SaveAs) || handed && j.SaveAs == "" && len(text) < memoryLeast {
+	if h.minded || h.timeShort(ctx, 1) || j.SaveAs != "" && !jobFileIsText(j.SaveAs) || handed && j.SaveAs == "" && len(text) < memoryLeast {
 		return "", text
 	}
 	had := len(h.parts)
@@ -298,7 +297,7 @@ func (h *jobHands) goOn(ctx context.Context, text string) (stays, say string) {
 	if h == nil || h.code || h.goes >= jobGoesOnMost {
 		return "", ""
 	}
-	if at, ok := ctx.Deadline(); ok && time.Until(at) < jobLastWord {
+	if h.timeShort(ctx, 1) {
 		return "", ""
 	}
 	last, open := "", false // the part it was cut off in: all of a message without marks
@@ -333,9 +332,7 @@ func (h *jobHands) goOn(ctx context.Context, text string) (stays, say string) {
 	for _, p := range parts {
 		h.keepPart(p)
 	}
-	if h.minded && !marked { // sections it changed, each in its old one's place
-		h.takeSections(last)
-	} else if last != "" {
+	if last != "" { // once it puts its answer right, a section it changed takes its old one's place
 		h.keepPart(last)
 	}
 	h.goes++
@@ -451,9 +448,13 @@ func (h *jobHands) keepPart(p string) {
 			}
 		}
 	}
+	if h.minded && !h.code { // several in one, too
+		h.parts = append(h.parts, piecesOf(h.takeAnew(p))...)
+		return
+	}
 	i := slices.IndexFunc(h.parts, func(q string) bool { return firstLine(q) == firstLine(p) })
-	if i >= 0 && (h.minded || h.code || !mdHeadingRe.MatchString(p)) {
-		h.putPart(i, p)
+	if i >= 0 && (h.code || !mdHeadingRe.MatchString(p)) {
+		h.parts[i] = p
 	} else if p = h.anew(p); p != "" {
 		h.parts = append(h.parts, p)
 	}
@@ -556,16 +557,6 @@ func aboutTheSame(before, now string) int {
 	return 1
 }
 
-// putPart puts a part in an old one's place. Once its model was asked to put its answer right (fromMemory), a heading
-// alone takes the old one out.
-func (h *jobHands) putPart(i int, p string) {
-	if h.minded && mdHeadingRe.MatchString(p) && !strings.Contains(p, "\n") && strings.Contains(h.parts[i], "\n") {
-		h.parts = slices.Delete(slices.Clone(h.parts), i, i+1)
-		return
-	}
-	h.parts[i] = p
-}
-
 // keepParts keeps the parts of a message.
 func (h *jobHands) keepParts(text string) (rest string) {
 	parts, rest := partsIn(text)
@@ -585,7 +576,7 @@ func (h *jobHands) putTogether(text, rel string) (answer, beside string) {
 	defer func() { beside = strings.TrimSpace(h.beside + "\n\n" + beside) }()
 	if h.minded && rest != "" { // what it changed; a section it doesn't name stays
 		body, words := blockOf(rest)
-		rest = strings.TrimSpace(h.takeSections(body) + "\n\n" + words)
+		rest = strings.TrimSpace(h.takeAnew(body) + "\n\n" + words)
 	}
 	switch {
 	case len(h.parts) == 0:

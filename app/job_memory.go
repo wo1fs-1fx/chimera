@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -37,7 +36,7 @@ func (h *jobHands) makesWay(ctx context.Context, msgs []ChatMessage, got ChatMes
 	if h.writes >= jobWritesMost {
 		return false
 	}
-	if at, ok := ctx.Deadline(); ok && time.Until(at) < 2*jobLastWord {
+	if h.timeShort(ctx, 2) {
 		return false
 	}
 	after := talkFits(append(slices.Clone(msgs), got), most)
@@ -109,9 +108,9 @@ func (h *jobHands) fromMemory(ctx context.Context, j *remoteJob, text, given str
 		return "", text
 	}
 	h.minded, h.order = true, given
-	h.parts, h.beside = sectionsOf(answer), beside
+	h.parts, h.beside = piecesOf(answer), beside
 	found := h.unread(answer)
-	if at, ok := ctx.Deadline(); len(found) < memoryFew || h.left() == 0 || ok && time.Until(at) < 2*jobLastWord {
+	if len(found) < memoryFew || h.left() == 0 || h.timeShort(ctx, 2) {
 		return "", ""
 	}
 	log.Printf("jobs: %s: %s from memory", j.Name, countOf(len(found), "name or figure", "names and figures"))
@@ -125,35 +124,120 @@ func (h *jobHands) unread(answer string) []saidClaim {
 	return found
 }
 
-// takeSections puts sections of a later message that its model wrote without a part's marks in their old ones' places,
-// each known by its heading, and gives what's left of it.
-func (h *jobHands) takeSections(text string) (rest string) {
-	var left, section []string
-	at, level := -1, 0
+// piecesOf is a text cut before each of its headings, of any level. (sectionsOf cuts before one level's.)
+func piecesOf(text string) (out []string) {
+	var b strings.Builder
 	flush := func() {
-		if at >= 0 {
-			h.putPart(at, strings.TrimSpace(strings.Join(section, "\n")))
+		if s := strings.TrimSpace(b.String()); s != "" {
+			out = append(out, s)
 		}
-		at, section = -1, nil
+		b.Reset()
 	}
-	for _, l := range strings.Split(partBody(text), "\n") {
-		if n := len(mdHeadingRe.FindString(l)); n > 0 {
-			old := func(p string) bool { return firstLine(p) == firstLine(l) }
-			if slices.ContainsFunc(h.parts, old) {
-				flush() // which may have taken one out
-				at, level = slices.IndexFunc(h.parts, old), n
-			} else if n <= level {
-				flush()
+	fence := ""
+	for _, l := range strings.Split(text, "\n") {
+		if m := tickLineRe.FindString(l); m != "" {
+			switch {
+			case fence == "":
+				fence = m
+			case strings.HasPrefix(m, fence):
+				fence = ""
 			}
+		} else if fence == "" && mdHeadingRe.MatchString(l) {
+			flush()
 		}
-		if at >= 0 {
-			section = append(section, l)
-		} else {
-			left = append(left, l)
-		}
+		b.WriteString(l + "\n")
 	}
 	flush()
-	return strings.TrimSpace(strings.Join(left, "\n"))
+	return out
+}
+
+// headLevel is the level of the heading that a piece begins with (0: it begins with none).
+func headLevel(piece string) int { return max(len(mdHeadingRe.FindString(firstLine(piece)))-1, 0) }
+
+// takeAnew puts what a model wrote again in its old ones' places, once it was asked to put its answer right, and gives
+// what's new in it. A section is known by its heading, and all under that goes with it: what of it isn't written again
+// stays, and a heading alone takes the section out.
+func (h *jobHands) takeAnew(text string) (rest string) {
+	var left []string
+	now := piecesOf(partBody(text))
+	for i := 0; i < len(now); {
+		n, end := headLevel(now[i]), i+1
+		for n > 0 && end < len(now) && headLevel(now[end]) > n {
+			end++
+		}
+		at := h.oldOne(strings.Join(now[i:end], "\n\n"))
+		if at < 0 { // new, but there may be old ones under it
+			if slices.ContainsFunc(now[i+1:end], func(p string) bool { return h.oldOne(p) >= 0 }) {
+				end = i + 1
+			}
+			if strings.Contains(now[i], "\n") || end > i+1 || n == 0 {
+				left = append(left, now[i:end]...)
+			}
+			i = end
+			continue
+		}
+		oldEnd := at + 1
+		for n > 0 && oldEnd < len(h.parts) && headLevel(h.parts[oldEnd]) > n {
+			oldEnd++
+		}
+		h.parts = slices.Concat(h.parts[:at:at], sectionAnew(h.parts[at:oldEnd], now[i:end]), h.parts[oldEnd:])
+		i = end
+	}
+	return strings.TrimSpace(strings.Join(left, "\n\n"))
+}
+
+// oldOne is which of its parts a piece that was written again was before (-1: none): the one that begins the same way, and
+// of several, a "Story" under each game, the one that's about the same.
+func (h *jobHands) oldOne(piece string) int {
+	found := -1
+	for i, p := range h.parts {
+		if firstLine(p) != firstLine(piece) {
+			continue
+		}
+		if found < 0 || aboutTheSame(h.parts[found], piece) != 1 && aboutTheSame(p, piece) == 1 {
+			found = i
+		}
+	}
+	return found
+}
+
+// sectionAnew is a section's pieces with those of a later version of it put in: now begins with the same heading as old.
+func sectionAnew(old, now []string) []string {
+	out, at := slices.Clone(old), 0
+	keys := func(pieces []string) []string {
+		k, seen := sectionKeys(pieces, ""), map[string]int{}
+		for i := range k {
+			seen[k[i]]++
+			k[i] += fmt.Sprint("\n", seen[k[i]])
+		}
+		return k
+	}
+	for k, key := range keys(now) {
+		p, i := now[k], 0
+		if k > 0 {
+			i = slices.Index(keys(out), key)
+		}
+		under := k+1 < len(now) && headLevel(now[k+1]) > headLevel(p) // something is written under it
+		switch {
+		case i < 0:
+			at++
+			out = slices.Insert(out, min(at, len(out)), p)
+		case strings.Contains(p, "\n") || headLevel(p) == 0:
+			out[i], at = p, i
+		case under: // its heading, to say where the rest belongs
+			at = i
+		default:
+			end := i + 1
+			for end < len(out) && headLevel(out[end]) > headLevel(p) {
+				end++
+			}
+			if out = slices.Delete(out, i, end); len(out) == 0 {
+				return nil
+			}
+			at = max(i-1, 0)
+		}
+	}
+	return out
 }
 
 // stillFromMemory is what a finished answer holds that its model never read, for its lead.

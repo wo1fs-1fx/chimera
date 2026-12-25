@@ -43,13 +43,12 @@ import (
 )
 
 const (
-	jobsMax        = 24               // jobs one reply may hand over (and a chat have going)
-	jobTime        = 45 * time.Minute // one job on one computer
-	jobTries       = 3                // computers a job is tried on
-	jobsWaitMax    = 900              // seconds one job_results call waits
-	jobFilesMax    = 120_000          // characters of files one job takes with it
-	jobAroundMax   = 1_500            // characters of what a job said around the file it wrote
-	jobRoom        = 16_384           // tokens a job has to think and answer in, where its model has that
+	jobsMax        = 24      // jobs one reply may hand over (and a chat have going)
+	jobTries       = 3       // computers a job is tried on
+	jobsWaitMax    = 900     // seconds one job_results call waits
+	jobFilesMax    = 120_000 // characters of files one job takes with it
+	jobAroundMax   = 1_500   // characters of what a job said around the file it wrote
+	jobRoom        = 16_384  // tokens a job has to think and answer in, where its model has that
 	jobRoomLeast   = 4_096
 	jobAnswerLeast = 4_000 // characters each answer gets of one result, however many come at once
 )
@@ -149,6 +148,7 @@ type remoteJob struct {
 	answer   string
 	cut      bool
 	circled  bool        // it said the same things over again, and was stopped there (job_circles.go)
+	late     bool        // its time was up before it had ended: its answer is what there was (job_time.go)
 	memory   string      // names and figures of its answer that its model never read, for the lead (job_memory.go)
 	readings []string    // and what that did read
 	apart    []saidClaim // names and figures of the text it checks that aren't in the articles on what that's about (wiki_compare.go)
@@ -1599,6 +1599,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if final.PromptTokens > 0 {
 			real = min(max(float64(final.PromptTokens)/float64(max(counted, 1)), 0.5), 1.5)
 		}
+		if final.TokPerSec > 0 && j.hands != nil {
+			j.hands.speed = final.TokPerSec
+		}
 		text = strings.TrimSpace(answer.String())
 		if circles >= 0 && ctx.Err() == nil { // what it had said by then is whole
 			text = strings.TrimSpace(answer.String()[:circles])
@@ -1688,7 +1691,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		}
 		made += max(float64(final.Tokens), float64(wrote)/3)
 		tokens += float64(final.Tokens)
-		if at, ok := ctx.Deadline(); ok && time.Until(at) < jobLastWord {
+		if j.hands.timeShort(ctx, 1) {
 			j.hands.calls = max(j.hands.calls, jobCallsMost-len(calls))
 		}
 		msgs = append(msgs, ChatMessage{Role: "assistant", Content: strings.TrimSpace(whole)})
@@ -1710,9 +1713,14 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		doing(nowReading)
 	}
 	final.Tokens += int(tokens)
-	beside, memory := "", ""
+	beside, memory, late := "", "", false
 	if final.Type == "done" && ctx.Err() == nil {
 		text, beside = j.hands.putTogether(j.hands.withSeen(text), j.SaveAs)
+	} else if errors.Is(ctx.Err(), context.DeadlineExceeded) { // what there is by then is worth having (job_time.go)
+		text, beside = j.hands.timeUp(j.hands.withSeen(text), j.SaveAs, final.Type == "done")
+		late = text != ""
+	}
+	if final.Type == "done" && ctx.Err() == nil || late {
 		memory = j.hands.stillFromMemory(text) + passedOver(j.apart, text)
 	}
 	pace := ej.app.jobPaceOf()
@@ -1727,6 +1735,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	thoughtOut := errors.Is(context.Cause(ctx), errJobThought) && !whole && !j.halted
 	timedOut := !moved && !thoughtOut && !j.halted && errors.Is(ctx.Err(), context.DeadlineExceeded)
 	stopped := !moved && !thoughtOut && ctx.Err() != nil && !timedOut
+	late = late && timedOut
 	j.stop()
 	delete(ej.busy, d.ID)
 	took := time.Since(j.t0) // this request's
@@ -1756,7 +1765,36 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			j.state = "failed"
 		}
 	}
+	over := func() {
+		j.state, j.answer, j.tokens, j.speed, j.cut, j.late = "done", text, final.Tokens, final.TokPerSec, late || final.DoneReason == "length", late
+		j.circled, j.memory = circles >= 0, memory
+		if j.hands != nil && len(j.hands.read) > 0 {
+			j.readings = slices.Clone(j.hands.read)
+		}
+		speed := j.speed
+		if speed <= 0 && !first.IsZero() && time.Since(first) > time.Second {
+			speed = float64(wrote) / 3 / time.Since(first).Seconds() // as it came in, when its computer doesn't say
+		}
+		if late {
+			j.tokens, j.speed = max(j.tokens, int(j.wrote)), round1(speed)
+		}
+		pace.learn(d, ran, usualSecs((j.spent+took).Seconds(), j.wrote, speed), speed, false)
+		if j.found != nil {
+			j.answer = j.found(j.answer)
+		}
+		if j.SaveAs != "" {
+			j.save(ej.app)
+		}
+		if beside != "" {
+			j.answer = strings.TrimSpace(j.answer + "\n\n" + beside)
+		}
+		if j.walk && j.saved != "" && !j.halted && ej.ctx != nil && ej.ctx.Err() == nil && chromePath() != "" { // not over yet: what's wrong with its page is found and fixed first
+			ej.mendLocked(j, d, ran, []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}, {Role: "assistant", Content: text}})
+		}
+	}
 	switch {
+	case late:
+		over()
 	case moved:
 		j.Computer = "" // the one it named was a wish (otherFor)
 		again(j.moving + ", so it went to another computer")
@@ -1802,28 +1840,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			j.after = time.Now().Add(jobAgainIn)
 		}
 	default:
-		j.state, j.answer, j.tokens, j.speed, j.cut = "done", text, final.Tokens, final.TokPerSec, final.DoneReason == "length"
-		j.circled, j.memory = circles >= 0, memory
-		if j.hands != nil && len(j.hands.read) > 0 {
-			j.readings = slices.Clone(j.hands.read)
-		}
-		speed := j.speed
-		if speed <= 0 && !first.IsZero() && time.Since(first) > time.Second {
-			speed = float64(wrote) / 3 / time.Since(first).Seconds() // as it came in, when its computer doesn't say
-		}
-		pace.learn(d, ran, usualSecs((j.spent+took).Seconds(), j.wrote, speed), speed, false)
-		if j.found != nil {
-			j.answer = j.found(j.answer)
-		}
-		if j.SaveAs != "" {
-			j.save(ej.app)
-		}
-		if beside != "" {
-			j.answer = strings.TrimSpace(j.answer + "\n\n" + beside)
-		}
-		if j.walk && j.saved != "" && !j.halted && ej.ctx != nil && ej.ctx.Err() == nil && chromePath() != "" { // not over yet: what's wrong with its page is found and fixed first
-			ej.mendLocked(j, d, ran, []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}, {Role: "assistant", Content: text}})
-		}
+		over()
 	}
 	ej.handOutLocked()
 	if j.state == "waiting" && !ej.looping && ej.ctx != nil {
@@ -1992,13 +2009,13 @@ func (j *remoteJob) save(app *App) {
 	if j.cut && jobFileIsText(j.SaveAs) { // most of a text is worth having; half a page or program isn't
 		body, around = withoutFence(j.answer)+"\n", ""
 		ok = strings.TrimSpace(body) != ""
-		note = "it was cut off at its length limit, so the end of it is missing: it ends with “…" + lastWords(body, 80) + "”"
+		note = j.cutWhy("it") + ", so the end of it is missing: it ends with “…" + lastWords(body, 80) + "”"
 	} else if j.cut { // it was cut in the file, or in the words after it
 		blocks := codeBlocks(j.answer)
 		ok = ok && len(blocks) > 0 && !slices.ContainsFunc(blocks, func(b codeBlock) bool { return !b.Closed })
 	}
 	if !ok {
-		j.note = "`" + j.SaveAs + "` wasn't saved: " + firstOf(map[bool]string{true: "the answer was cut off at its length limit"}[j.cut], note, "the answer held no file")
+		j.note = "`" + j.SaveAs + "` wasn't saved: " + firstOf(map[bool]string{true: j.cutWhy("the answer")}[j.cut], note, "the answer held no file")
 		return
 	}
 	data := []byte(body)
@@ -2131,6 +2148,8 @@ func (j *remoteJob) line() string {
 			if j.mended > 0 {
 				s += fmt.Sprintf("; %s fixed in it on the way", countOf(j.mended, "thing", "things"))
 			}
+		} else if j.late {
+			s += "; " + j.cutWhy("it") + ", so its end may be missing"
 		} else if j.cut {
 			s += ", cut off at its length limit"
 		}

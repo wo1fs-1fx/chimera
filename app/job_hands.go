@@ -38,7 +38,6 @@ const (
 	// A model outside Ollama has its whole window from its start, so room there costs nothing, and what was never taken
 	// out hasn't to be read again: FX4's went from 10 seconds a step to 3 minutes once its 39,000 were full (Dec 24 2026).
 	jobTalkRoomEngine = 81_920
-	jobLastWord       = 6 * time.Minute // when that's left of a job's time, it's asked for its answer
 )
 
 // errJobCalled ends a job's request whose model went on writing after its call: what a call gives can't be guessed.
@@ -54,6 +53,7 @@ type jobHands struct {
 	parts []string // of its answer, written on the way (job_parts.go)
 	code  bool     // the answer is a page or a program, in which nothing is a heading
 	goes  int      // times it went on after a message that was cut off (goOn)
+	speed float64  // tokens a second its model writes (job_time.go)
 	temp  string   // the copy of the folder it tries things in ("": the folder itself)
 	given string   // the page or script it's to check, by its path
 	seen  string   // what it said of that before it had used it (tryIt)
@@ -190,7 +190,7 @@ func (h *jobHands) tryIt(ctx context.Context, j *remoteJob, text string) string 
 	if h.given == "" || h.seen != "" || text == "" || h.uses+h.runs > 0 || h.left() == 0 || j.SaveAs != "" {
 		return ""
 	}
-	if at, ok := ctx.Deadline(); ok && time.Until(at) < 2*jobLastWord {
+	if h.timeShort(ctx, 2) {
 		return ""
 	}
 	how, call := jobTryScript, fmt.Sprintf(`{"name": "run_script", "arguments": {"code": "import %s as it\nprint(it.first_function([]))"}}`, strings.TrimSuffix(path.Base(h.given), ".py"))
@@ -542,7 +542,7 @@ func (h *jobHands) do(ctx context.Context, calls []engineCall, whose string, roo
 	case n == 0:
 		b.WriteString("\n\n" + jobNoMoreCalls)
 	default:
-		fmt.Fprintf(&b, "\n\n[Chimera: go on: make more calls (%d left), or give your answer, with no call in it.]", n)
+		fmt.Fprintf(&b, "\n\n[Chimera: go on: make more calls (%d left), or give your answer, with no call in it.%s]", n, timeLeft(ctx))
 	}
 	return ChatMessage{Role: "user", Content: handsGave + b.String(), Images: asImages(pics)}
 }
