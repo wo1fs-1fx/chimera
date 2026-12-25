@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"image/jpeg"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,6 +38,7 @@ func TestFakeEngineServer(t *testing.T) {
 	// (LLAMA_ARG_MMPROJ in its environment), unless the projector's name says it doesn't load.
 	proj := os.Getenv("LLAMA_ARG_MMPROJ")
 	sees := proj != "" && !strings.Contains(filepath.Base(proj), "noload")
+	var stuck atomic.Bool // it had no room to compute once ("noroom" below)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
 	mux.HandleFunc("GET /props", func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +134,20 @@ func TestFakeEngineServer(t *testing.T) {
 				since, sincePics = append(since, text), append(sincePics, pics)
 			}
 		}
+		inMemory := func(ollama string) bool { // whether that Ollama has a model in memory
+			res, err := http.Get(ollama + "/api/ps")
+			if err != nil {
+				return true
+			}
+			defer res.Body.Close()
+			b, _ := io.ReadAll(res.Body)
+			return strings.Contains(string(b), `"name"`)
+		}
+		if to, ok := strings.CutPrefix(asTyped(last), "noroom refused "); ok && inMemory(to) { // "noroom" below, said before it begins to answer
+			stuck.Store(true)
+			http.Error(w, `{"error":{"code":500,"message":"Compute error.","type":"server_error"}}`, 500)
+			return
+		}
 		fl := w.(http.Flusher)
 		w.Header().Set("Content-Type", "text/event-stream")
 		send := func(v any) { b, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", b); fl.Flush() }
@@ -161,6 +178,10 @@ func TestFakeEngineServer(t *testing.T) {
 				}
 			}
 		}
+		if stuck.Load() { // llama.cpp's Metal part does nothing more once a computation has failed, until its server is started anew
+			send(map[string]any{"error": map[string]any{"code": 500, "message": "Compute error.", "type": "server_error"}})
+			return
+		}
 		always := false // "onlythinks always": it stops after its thinking even when asked to carry on
 		for _, m := range req["messages"].([]any) {
 			if c, _ := m.(map[string]any)["content"].(string); strings.Contains(c, "onlythinks always") {
@@ -177,6 +198,20 @@ func TestFakeEngineServer(t *testing.T) {
 			delta("content", "Carrying on now.")
 			stop("stop", 5)
 			return
+		case strings.HasPrefix(asTyped(last), "noroom "): // "noroom <an Ollama's address>": as long as that has a model in memory, its graphics chip has no room to compute; "noroom ever": it never has
+			busy, f := true, strings.Fields(asTyped(last))
+			if to := f[len(f)-1]; to != "ever" && to != "midway" {
+				busy = inMemory(to)
+			} else if to == "midway" {
+				delta("content", "Half of it")
+			}
+			if busy {
+				stuck.Store(true)
+				send(map[string]any{"error": map[string]any{"code": 500, "message": "Compute error.", "type": "server_error"}})
+				return
+			}
+			delta("content", "there was room")
+			stop("stop", 3)
 		case strings.HasPrefix(asTyped(last), "onlythinks"): // it plans, then stops with nothing done
 			delta("reasoning_content", "Plan: write index.html, then check it with check_page.")
 			stop("stop", 12)

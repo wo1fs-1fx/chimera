@@ -467,6 +467,7 @@ type engine struct {
 	hereAt    time.Time     // when this computer last used it itself
 	ctx       int           // the window its server was started with (0: not Chimera's, or not running)
 	grown     bool          // that window is bigger than it's set to: a chat grew it (engine_ladder.go)
+	stuck     bool          // its server had no room to compute once, and does nothing more until it's started anew (engine_compute.go)
 	starting  chan struct{} // closed when a start finishes (ready or not)
 	cancels   map[int]context.CancelFunc
 	nextReq   int
@@ -2870,7 +2871,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 	// Recorded before anything waits for it, so a server that exits at once (another engine
 	// holding InferSSD's device lock, say) is still seen to have ended.
 	m.mu.Lock()
-	e.cmd, e.exited, e.settled, e.watch, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, false, model, spec.context()
+	e.cmd, e.exited, e.settled, e.watch, e.external, e.modelPath, e.ctx, e.stuck = cmd, exited, settled, watch, false, model, spec.context(), false
 	e.proj, e.sees, e.seesWhy, e.asked = proj, false, projWhy, "" // it sees once it says so (GET /props, below)
 	m.mu.Unlock()
 	go func() {
@@ -3801,6 +3802,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					was = 0 // it gives no more, however it's started (engine_stretch.go)
 				}
 			}
+			stuck := e.stuck && e.cmd != nil && !e.external && e.status == "ready"
 			noProj := (run.Sees && run.Pictures != nil || run.Shown != nil) && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
 			m.mu.Unlock()
 			again := false
@@ -3821,11 +3823,14 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			case again:
 				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
 				m.stopExcept(id, n)
+			case stuck:
+				status(restartingStuck(spec.Name))
+				m.stopExcept(id, n)
 			}
 			if err := m.startWith(rctx, id, want, status, run.Lent, false, looked); err != nil {
 				return err
 			}
-			if was != 0 || again {
+			if was != 0 || again || stuck {
 				return nil
 			}
 		}
@@ -4684,6 +4689,7 @@ type enginePart struct {
 	waitSecs, thinkSecs float64
 	tooLong             bool // Ollama refused the chat: it doesn't fit the window (askOllama)
 	badCall             bool // Ollama couldn't read the call it wrote (askOllama)
+	noRoom              bool // its server had no room to compute (engine_compute.go)
 }
 
 type engineCall struct {
@@ -4751,7 +4757,7 @@ func serverSays(v any) string {
 // event when the request didn't finish (an error, or Stop before it answered).
 // adopted says the reply began on a server started outside Chimera. complete is told of each call as the
 // next one begins, which is when it has been written to its end.
-func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
+func (m *EngineManager) askOnce(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
 	if spec.Ollama != nil {
 		return m.askOllama(ctx, spec, body, status, emit)
 	}
@@ -4816,6 +4822,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 		if tools && res.StatusCode >= 400 && res.StatusCode < 500 && spec.SSD == nil {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
 		}
+		part.noRoom = noRoomToComputeRe.Match(msg)
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, serverSays(msg), hint)}
 	}
 	type pending struct {
@@ -4857,6 +4864,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 		}
 		if ch.Error != nil {
 			part.thinking, part.content = thinkText.String(), answerText.String()
+			part.noRoom = noRoomToComputeRe.MatchString(serverSays(ch.Error))
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s: %s", spec.Name, serverSays(ch.Error))}
 		}
 		if ch.Usage != nil {
@@ -5533,16 +5541,16 @@ func fmtNum(n int) string {
 
 // unloadIdleOllama asks Ollama to let go of every loaded model nothing is using,
 // to make room in memory for an engine.
-func (a *App) unloadIdleOllama(ctx context.Context) {
+func (a *App) unloadIdleOllama(ctx context.Context) (gone []string) {
 	if !a.ollama.Running() {
-		return
+		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	c := a.ollama.Client()
 	loaded, err := c.PS(cctx)
 	if err != nil {
-		return
+		return nil
 	}
 	for _, p := range loaded {
 		if a.ollamaBusy(p.Name) {
@@ -5550,8 +5558,10 @@ func (a *App) unloadIdleOllama(ctx context.Context) {
 		}
 		if err := c.Unload(cctx, p.Name); err == nil {
 			log.Printf("engines: unloaded %s from Ollama to make room", p.Name)
+			gone = append(gone, p.Name)
 		}
 	}
+	return gone
 }
 
 // localWorkBusy says what is using this computer's models right now ("" when nothing is): a

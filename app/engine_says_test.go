@@ -66,7 +66,8 @@ func TestWhatAnEnginesServerSaysIsWrong(t *testing.T) {
 		body, want string
 	}{
 		{500, `{"error":{"code":500,"message":"the slot is not available","type":"server_error"}}`, "Fake Flash said 500: the slot is not available"},
-		{200, "data: " + `{"error":{"code":500,"message":"out of memory","type":"server_error"}}` + "\n\n", "Fake Flash: out of memory"},
+		{200, "data: " + `{"error":{"code":500,"message":"out of memory","type":"server_error"}}` + "\n\n",
+			"Fake Flash: out of memory: its graphics chip had no room to compute. Something else there may hold its memory, or its window is too long for it (Session → Context). Its server was started outside Chimera: it may need a new start before it can go on."},
 		{400, `{"error":{"code":400,"message":"tools param requires --jinja flag"}}`, `Fake Flash said 400: tools param requires --jinja flag (If its server can't take tools, "tools": false in engines.json turns them off.)`},
 		{400, `{"error":{"code":400,"message":"the request exceeds the available context size. try increasing the context size","type":"exceed_context_size_error","n_ctx":32768}}`,
 			"This chat is too long for Fake Flash's 32K-token window, its server says. Compact it (Session → Context), or start a new chat."},
