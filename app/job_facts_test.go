@@ -270,6 +270,77 @@ func TestPartsThereIsNoTimeFor(t *testing.T) {
 	}
 }
 
+// A model that can thinks a little about each part, or as its lead says, and with none for the last ones when there's no
+// time for more. The rest of the job goes on as it was asked for.
+func TestPartsAreThoughtAbout(t *testing.T) {
+	if again := (&remoteJob{Think: "high", noThink: true, thought: "off"}); again.partsThink(ModelInfo{ThinkLevels: []string{"off", "low", "high"}, Engine: true}) != "off" {
+		t.Error("a job that came back with nothing thinks about its parts all the same")
+	}
+	was := jobTime
+	defer func() { jobTime = was }()
+	text, arts := harbourBook()
+	articlesIn(t, arts)
+	windows := map[string]int{}
+	thinks := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 262144, Caps: []string{"completion", "thinking"}, ThinkLevels: []string{"off", "low", "high"}, ThinkDefault: "high", Engine: true}
+	for name, c := range map[string]struct {
+		model   ModelInfo
+		think   string
+		time    time.Duration
+		levels  string // of its parts
+		most    int    // tokens for the first one
+		talking string
+	}{
+		"by itself":              {thinks, "", 45 * time.Minute, "low low low low low", factsAnswer + jobThinkRoomLow, "off"},
+		"as its lead says":       {thinks, "high", 45 * time.Minute, "high high high high high", factsAnswer + jobThinkRoom, "high"},
+		"not at all":             {thinks, "off", 45 * time.Minute, "off off off off off", factsAnswer, "off"},
+		"one that doesn't think": {j27, "", 45 * time.Minute, "    ", factsAnswer, ""},
+		"short of time":          {thinks, "", 3 * time.Second, "low low off off off", factsAnswer + jobThinkRoomLow, "off"},
+	} {
+		jobTime = c.time
+		ts, b := handsBench(t, nil, pc("a", "FX1", c.model))
+		onlineHolds(t)
+		ts.asked = "Fact-check games.md."
+		if err := os.WriteFile(filepath.Join(ts.folder, "games.md"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b.say = func(r submitReq, n int) genEvent {
+			ask := r.Messages[1].Content
+			if !strings.HasPrefix(ask, "ARTICLE") {
+				return genEvent{Type: "done", Content: "The pier is real.", Tokens: 50, TokPerSec: 25}
+			}
+			if c.time < time.Minute && r.Think == "low" { // 0.75 s, of which it writes for 0.7: two of them go into its two seconds, not three
+				time.Sleep(750 * time.Millisecond)
+				return genEvent{Type: "done", Content: factsReader(ask), Tokens: 70, TokPerSec: 100}
+			}
+			return genEvent{Type: "done", Content: factsReader(ask), Tokens: 50, TokPerSec: 25}
+		}
+		think := ""
+		if c.think != "" {
+			think = `,"think":"` + c.think + `"`
+		}
+		if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"facts","task":"Fact-check every entry against the web.","files":["games.md"],"web":true`+think+`}]}`); bad {
+			t.Fatal(res)
+		}
+		waitFor(t, "the answer", func() bool { return ts.jobs.going() == 0 })
+		parts, talk := factsAsked(b.reqs())
+		var levels []string
+		for _, r := range parts {
+			levels = append(levels, r.Think)
+			if most := map[bool]int{true: factsAnswer, false: c.most}[r.Think == "off"]; r.Options["num_predict"] != most || r.NeedCtx != parts[0].NeedCtx || r.NeedCtx < most+factsLeast/3 {
+				t.Errorf("%s: a part thought about at %q gets %v tokens in a window of %d", name, r.Think, r.Options["num_predict"], r.NeedCtx)
+			}
+		}
+		if got := strings.Join(levels, " "); got != c.levels || len(talk) == 0 || talk[0].Think != c.talking || talk[0].Options != nil {
+			t.Errorf("%s: its parts at %q, then %d turns", name, got, len(talk))
+		}
+		windows[name] = parts[0].NeedCtx
+	}
+	// Its thinking about them has its place in the window, too.
+	if got := windows["by itself"] - windows["not at all"]; got != jobThinkRoomLow {
+		t.Errorf("thinking a little takes %d tokens more of the window: %v", got, windows)
+	}
+}
+
 func TestWhatAPartsReaderSays(t *testing.T) {
 	p := heldPart{name: "Night Ferry", title: "Night Ferry (video game)", text: "## Night Ferry\nIt’s set in the 1960s, and sold 4,300,000 copies in “one” week.", article: "Night Ferry is set in 1911. It sold 4,100,000 copies in its first week."}
 	for say, want := range map[string][]factsFind{

@@ -265,22 +265,43 @@ func unfencedText(s string) string {
 	return s
 }
 
-// holdParts asks a job's model about the parts of its text, each beside its own article, until they're done or two thirds
-// of the job's time is gone: the rest of it is for what has to be looked up. end is the request that the job can't go on
-// after (nil: it can), tokens what it wrote.
-func (ej *engineJobs) holdParts(ctx context.Context, j *remoteJob, d DeviceView, m ModelInfo, req submitReq, doing func(string)) (end *genEvent, tokens float64) {
-	f, think := j.facts, req.Think
-	most := factsAnswer
-	if think != "off" {
-		most = max(jobRoomFor(m, think)-jobRoom, 0) + factsAnswer
+// partsThink is how much a job's model thinks about each part: a little, unless its lead says how much.
+func (j *remoteJob) partsThink(m ModelInfo) string {
+	switch {
+	case j.noThink:
+		return j.thought
+	case j.thinkOurs || j.Think == "":
+		return jobThinkFor(m, "low")
 	}
-	req.Options = map[string]any{"num_predict": most}
+	return jobThinkFor(m, j.Think)
+}
+
+// holdParts asks a job's model about the parts of its text, each beside its own article, until they're done or two thirds
+// of the job's time is gone: the rest of it is for what has to be looked up. It thinks a little about as many of them as
+// there's time for. end is the request that the job can't go on after (nil: it can), tokens what it wrote.
+func (ej *engineJobs) holdParts(ctx context.Context, j *remoteJob, d DeviceView, m ModelInfo, req submitReq, doing func(string)) (end *genEvent, tokens float64) {
+	f, most := j.facts, 0
+	thinking := func(level string) {
+		most = factsAnswer + max(jobRoomFor(m, level)-jobRoom, 0)
+		req.Think, req.Options = level, map[string]any{"num_predict": most}
+	}
+	thinking(j.partsThink(m))
+	var asked, took, wrote float64 // the parts it has thought about here, the seconds they took, and those of them it wrote for
 	for len(f.finds) < len(f.parts) {
-		if at, ok := ctx.Deadline(); ok && time.Until(at) < jobTime/3 {
-			log.Printf("jobs: %s, on %s, has no time left for %d of %d parts", j.Name, d.Name, len(f.parts)-len(f.finds), len(f.parts))
-			break
+		n := len(f.parts) - len(f.finds)
+		if at, ok := ctx.Deadline(); ok {
+			left := (time.Until(at) - jobTime/3).Seconds()
+			if left < 0 {
+				log.Printf("jobs: %s, on %s, has no time left for %d of %d parts", j.Name, d.Name, n, len(f.parts))
+				break
+			}
+			// Without thinking a part takes about as long as reading it does.
+			if asked > 0 && req.Think != "off" && left < took/asked+float64(n-1)*(took-wrote)/asked {
+				log.Printf("jobs: %s, on %s, has no time left to think about %d of %d parts", j.Name, d.Name, n, len(f.parts))
+				thinking(firstOf(jobThinkFor(m, "off"), "off"))
+			}
 		}
-		p := f.parts[len(f.finds)]
+		p, begun := f.parts[len(f.finds)], time.Now()
 		room := (req.NeedCtx-most)*3 - len(p.text) - len(factsAsk) - len(factsSystem) - 600
 		req.Messages = []ChatMessage{{Role: "system", Content: factsSystem}, {Role: "user", Content: p.ask(room)}}
 		doing(nowReading)
@@ -288,6 +309,9 @@ func (ej *engineJobs) holdParts(ctx context.Context, j *remoteJob, d DeviceView,
 		tokens += float64(final.Tokens)
 		if ctx.Err() != nil || final.Type != "done" {
 			return &final, tokens
+		}
+		if asked, took = asked+1, took+time.Since(begun).Seconds(); final.TokPerSec > 0 {
+			wrote += float64(final.Tokens) / final.TokPerSec
 		}
 		finds, ok := factsFound(text, p)
 		if !ok {

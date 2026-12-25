@@ -121,6 +121,7 @@ type remoteJob struct {
 	Model       string
 	SaveAs      string
 	Think       string // the thinking it asked for: "", "off", "on" or a level
+	thinkOurs   bool   // it asked for none, and Think is what Chimera takes then
 	root        string // the chat's folder, links resolved
 	base        string // the sum of what's at SaveAs as it starts ("" when nothing is)
 	reply       string // the reply that handed it over
@@ -794,7 +795,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 			continue
 		}
 		if think == "" && ts.set >= toolSetHands {
-			think = "off" // measured Dec 24 2026: the same faults of the same PDF, in 8 minutes with its own thinking and in 8 seconds without
+			think, j.thinkOurs = "off", true // measured Dec 24 2026: the same faults of the same PDF, in 8 minutes with its own thinking and in 8 seconds without
 		}
 		j.Think = think
 		if j.Model != "" && (isHelperModel(j.Model) || strings.HasPrefix(j.Model, enginePrefix)) {
@@ -1493,8 +1494,8 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if m.Engine {
 			window += jobTalkRoomEngine - jobTalkRoom
 		}
-		if j.facts != nil { // what comes of each part of the text it checks
-			window += jobRoom
+		if j.facts != nil { // what comes of each part of the text it checks, and its thinking about them
+			window += jobRoomFor(m, j.partsThink(m))
 		}
 		if m.CtxMax > 0 {
 			window = max(min(window, m.CtxMax), est+jobRoomLeast)
