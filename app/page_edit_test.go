@@ -604,7 +604,7 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 		"// Rest timer", "// Draw the ship here",
 		"// Remaining lives", "// Previous position", "// Original speed", "// Other enemies move faster", "// Existing high score",
 		"// The ship goes here", "// Score goes here", "// the rest", "// Untouched tiles stay grey", "// Original size was 20",
-		"// The rest of the HUD reads this", "// existing listeners are removed first",
+		"// The rest of the HUD reads this", "// existing listeners are removed first", "// Compute the rest pose first...",
 	} {
 		e := drawWith(l, "ctx.fillStyle = COLORS.hazard;")
 		if r := editPage(editTestPage, []pageEdit{e}); len(r.Misses) > 0 || !strings.Contains(r.Page, "      "+l+"\n      ctx.fillStyle = COLORS.hazard;") {
