@@ -140,7 +140,7 @@ func (m *EngineManager) versionsLocked(id string, lent bool) []EngineSpec {
 	var vers []EngineSpec
 	for _, s := range m.specs {
 		if s.ID == id || key != "" && familyKey(s) == key && (!lent || s.Lend && (!s.ByNameOnly || self.ByNameOnly)) {
-			vers = append(vers, s)
+			vers = append(vers, m.keptLocked(s))
 		}
 	}
 	sort.SliceStable(vers, func(i, j int) bool { return vers[i].topWindow() < vers[j].topWindow() })

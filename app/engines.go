@@ -522,6 +522,8 @@ type EngineManager struct {
 	// out, and a new chat isn't promised sight it won't get, until engines.json or the files
 	// change. One whose file couldn't be read (blindStart.unread) is read again. In memory only.
 	blind map[string]blindStart
+	// keeps: the servers that gave a chat less than the window they were started with, by engine (engine_stretch.go).
+	keeps map[string]keepsTo
 	// rereads are the reads of such unread projectors under way (rereadLocked), each closed when
 	// it ends, and rereadAt when each was last read.
 	rereads  map[string]chan struct{}
@@ -789,6 +791,7 @@ func (m *EngineManager) Views() []EngineView {
 		if !ok {
 			continue // it has gone from the list this moment
 		}
+		s = m.keptLocked(s)
 		v := EngineView{ID: s.ID, Model: enginePrefix + s.ID, Name: s.Name, Note: s.Note, Status: e.status, Error: e.err,
 			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
@@ -1330,7 +1333,8 @@ func (m *EngineManager) TextBudget(id string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e, ok := m.getLocked(id); ok {
-		return e.spec.context() * 3 / 4
+		s := m.keptLocked(e.spec)
+		return s.context() * 3 / 4
 	}
 	return 24000
 }
@@ -1397,6 +1401,7 @@ func (m *EngineManager) Lent() []ModelInfo {
 		if !ok {
 			continue // it has gone from the list this moment
 		}
+		s = m.keptLocked(s)
 		mi := ModelInfo{Name: s.ID, Caps: []string{"completion"}, Context: s.context(), CtxMax: s.context(),
 			Fits: "comfortable", Loaded: e.status == "ready", Engine: true, ParamsB: s.ParamsB, ByNameOnly: s.ByNameOnly}
 		// The most a chat sent to it can grow to: the top of its ladder of lent versions
@@ -2580,6 +2585,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			where = "this computer's drive"
 		}
 	}
+	m.forgetKept(spec, model)
 	spec.Env = append(spec.Env, m.stretchFor(ctx, spec, model)...) // a window past the model's own (engine_stretch.go)
 	from := " from " + where
 	if lent {
@@ -2965,6 +2971,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 					log.Printf("engines: %s: %s", spec.ID, why)
 				}
 			}
+			kept := m.keptTo(ctx, spec, model)
 			m.mu.Lock()
 			if ctx.Err() != nil { // called off as it answered: it doesn't count as ready
 				m.mu.Unlock()
@@ -2980,7 +2987,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 				}
 			}
 			e.status, e.readyAt, e.readyIn, e.lastUsed = "ready", time.Now(), time.Since(started), time.Now()
-			e.sees, e.seesWhy = sees, why
+			if e.sees, e.seesWhy = sees, why; kept > 0 {
+				e.ctx = kept
+			}
 			m.mu.Unlock()
 			log.Printf("engines: %s is ready after %.0f s", spec.ID, time.Since(started).Seconds())
 			if spec.SSD != nil {
@@ -3740,7 +3749,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			was := 0
 			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != want {
-				was = e.ctx
+				if was = e.ctx; want > was && m.keeps[id].most == was {
+					was = 0 // it gives no more, however it's started (engine_stretch.go)
+				}
 			}
 			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
 			m.mu.Unlock()
@@ -3954,7 +3965,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	blind := blindWhy(seesWhy)
 	prompt := promptWith(pics) // as it's sent: a picture whose copy is gone as its line
-	// The top of its ladder: the biggest window the reply may grow into (its own, with no ladder).
+	// The top of its ladder: the biggest window the reply may grow into (its own, with no ladder). Its server may give it
+	// less than it was started with, so the ladder is read again once that's up (engine_stretch.go).
+	climbed := func() {
+		if m.mu.Lock(); len(lad) > 0 {
+			lad = m.ladderLocked(id, run.Lent)
+		}
+		m.mu.Unlock()
+	}
+	climbed()
 	top := window
 	if len(lad) > 0 {
 		top = max(top, lad[len(lad)-1].Window)
@@ -4073,7 +4092,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if err := started(r.Window); err != nil {
 			return false, err
 		}
-		moves = append(moves, mv)
+		was := window
 		m.mu.Lock()
 		window, adopted = e.ctx, e.external
 		if window <= 0 {
@@ -4082,7 +4101,14 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		nowSees, nowWhy := e.sees, e.seesWhy
 		e.typed, e.handStop = false, false
 		m.mu.Unlock()
+		if climbed(); len(lad) > 0 {
+			top = lad[len(lad)-1].Window
+		}
 		top = max(top, window)
+		went := window > was // else its server gives no more than the one before
+		if mv.window = window; went || !mv.same {
+			moves = append(moves, mv)
+		}
 		if ts != nil {
 			ts.engine, ts.outside, ts.limit = spec.Name, adopted, spec.visionMax()
 		}
@@ -4108,7 +4134,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			pictureNote()
 		}
-		return true, nil
+		return went, nil
 	}
 	status(fmt.Sprintf("Reading your message (about %s tokens)…", fmtNum(prompt)))
 	var (

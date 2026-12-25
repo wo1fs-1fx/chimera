@@ -44,7 +44,15 @@ func TestFakeEngineServer(t *testing.T) {
 			fmt.Fprintf(f, "%s %s\n", proj, os.Getenv("LLAMA_ARG_IMAGE_MAX_TOKENS"))
 			f.Close()
 		}
-		json.NewEncoder(w).Encode(map[string]any{"modalities": map[string]any{"vision": sees, "audio": false}, "chat_template": strings.Repeat("{{ x }}", 1000)})
+		window := 0
+		if len(args) > 3 {
+			window, _ = strconv.Atoi(args[3])
+		}
+		if most, _ := strconv.Atoi(os.Getenv("LLAMA_ARG_YARN_ORIG_CTX")); fileExists(logPath+".caps") && most > 0 {
+			window = min(window, most) // a server that holds a chat to its model's trained length, whatever it's asked for
+		}
+		json.NewEncoder(w).Encode(map[string]any{"modalities": map[string]any{"vision": sees, "audio": false}, "chat_template": strings.Repeat("{{ x }}", 1000),
+			"default_generation_settings": map[string]any{"n_ctx": window}})
 	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any

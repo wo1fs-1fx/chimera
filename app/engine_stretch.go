@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -57,6 +60,76 @@ func (m *EngineManager) trainedOn(ctx context.Context, path string) int {
 	case <-time.After(projectorReadWait):
 	}
 	return n
+}
+
+// keepsTo is what a server made of a window longer than its model was trained on: it gives a chat no more than so many
+// tokens. InferSSD's and llama.cpp's, as they come, stretch the model as they're asked to and hold each chat to the
+// trained length all the same (measured on Dec 24 2026). key: the model's file and the program, since a newer one may not.
+type keepsTo struct {
+	most int
+	key  string
+}
+
+// keptTo asks a server that's just ready, its window stretched past its model's own, what a chat gets of it, and remembers
+// that when it's less (0: it gives all that was asked for, or doesn't say). The ladder then goes no further.
+func (m *EngineManager) keptTo(ctx context.Context, spec EngineSpec, model string) int {
+	if stretchEnv(spec.context(), m.trainedOn(ctx, model)) == nil {
+		return 0
+	}
+	got := m.windowGiven(ctx, spec.Port)
+	if got <= 0 || got >= spec.context() {
+		return 0
+	}
+	log.Printf("engines: %s was started with a window of %d tokens and gives a chat %d: that's its most from here on", spec.ID, spec.context(), got)
+	key := visionKey(spec, model)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.keeps == nil {
+		m.keeps = map[string]keepsTo{}
+	}
+	m.keeps[spec.ID] = keepsTo{most: got, key: key}
+	return got
+}
+
+// windowGiven is the window a chat gets of a server, by its own word (0: it doesn't say).
+func (m *EngineManager) windowGiven(ctx context.Context, port int) int {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(cctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/props", port), nil)
+	res, err := m.client.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer res.Body.Close()
+	var p struct {
+		Defaults struct {
+			Window int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&p) != nil {
+		return 0
+	}
+	return p.Defaults.Window
+}
+
+// keptLocked is an engine with the windows its server gives (with m.mu held).
+func (m *EngineManager) keptLocked(s EngineSpec) EngineSpec {
+	if k := m.keeps[s.ID]; k.most > 0 && s.topWindow() > k.most {
+		s.Context, s.MaxContext = min(s.context(), k.most), min(s.MaxContext, k.most)
+	}
+	return s
+}
+
+// forgetKept lets go of what a server gave when its program or its model's file has changed since.
+func (m *EngineManager) forgetKept(spec EngineSpec, model string) {
+	m.mu.Lock()
+	k, known := m.keeps[spec.ID]
+	m.mu.Unlock()
+	if known && k.key != visionKey(spec, model) {
+		m.mu.Lock()
+		delete(m.keeps, spec.ID)
+		m.mu.Unlock()
+	}
 }
 
 // modelKey is a model file's in what's remembered of them.
