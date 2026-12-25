@@ -110,6 +110,7 @@ type eyesOllamaServer struct {
 	pushed  int
 	spoils  func(m map[string]any) // changes a manifest before it's written
 	hold    chan struct{}          // a model is made only once this is closed
+	noSight bool                   // it never says that a model sees
 	removed []string
 }
 
@@ -272,7 +273,9 @@ func (o *eyesOllamaServer) serve(w http.ResponseWriter, r *http.Request) {
 					info["split.count"] = 2
 				}
 			case "projector":
-				caps = append(caps, "vision")
+				if !o.noSight {
+					caps = append(caps, "vision")
+				}
 				from += "FROM " + p + "\n"
 			case "system":
 				show["system"] = string(o.text(l.digest))
@@ -494,7 +497,14 @@ func TestAModelInOllamaGetsItsVisionFile(t *testing.T) {
 	took := make(chan error, 1)
 	go func() { took <- a.eyes.Take(context.Background(), code) }()
 	eventually(t, "it to be under way", func() bool { return !a.eyes.atRest() })
-	if err := a.eyes.Take(context.Background(), code); err == nil {
+	second := make(chan error, 1)
+	go func() { second <- a.eyes.Take(context.Background(), code) }()
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Error("two took it out at once")
+		}
+	case <-time.After(3 * time.Second):
 		t.Error("two take it out at once")
 	}
 	if work := a.inTheWay(); !slices.ContainsFunc(work, func(w workItem) bool {
@@ -582,7 +592,12 @@ func TestAVisionFileThatDoesntGoInLeavesTheModelAlone(t *testing.T) {
 	if asks := hub.asks(hub.file); len(asks) != n+1 || !strings.HasPrefix(asks[n], "bytes=") || strings.HasPrefix(asks[n], "bytes=0-") {
 		t.Errorf("it doesn't go on from what it had: %q", asks[n:])
 	}
-	o.spoils = nil
+	o.spoils, o.noSight = nil, true // one that takes the file and still can't see with it
+	if r := add("one that can't use it"); r.State != "failed" || !strings.Contains(r.Error, "left as it is") {
+		t.Errorf("one that can't use it: %+v", r)
+	}
+	untouched("one that can't use it")
+	o.noSight = false
 	if r := add("again"); r.State != "failed" && r.State != "missing" && r.State != "added" {
 		t.Errorf("again: %+v", r)
 	}
@@ -1223,6 +1238,13 @@ func TestTheHostsOrderForVisionFiles(t *testing.T) {
 		t.Errorf("when all went well: %+v", w.order)
 	}
 
+	// An order that comes when nothing lacks one any more is done.
+	none := r.app(t, stampA)
+	none.eyes.heard(&EyesOrder{ID: "late"})
+	if b := none.eyes.beat(); b.Eyes == nil || b.Eyes.Order != "late" || b.Eyes.State != eyesDone {
+		t.Errorf("an order with nothing to do: %+v", b.Eyes)
+	}
+
 	// What another computer says of itself is cut to what a page can show.
 	long := (&EyesStatus{Models: slices.Repeat([]string{strings.Repeat("m", 500)}, 50), Lack: 1 << 40, State: strings.Repeat("s", 90), Error: strings.Repeat("e", 9000)}).clean()
 	if len(long.Models) != eyesNamed || len(long.Models[0]) > 100 || long.Lack > 999 || len(long.State) > 30 || len(long.Error) > 400 {
@@ -1237,10 +1259,24 @@ func TestAVisionFileItsProgramCantUseComesOutAgain(t *testing.T) {
 	model := filepath.Join(t.TempDir(), "Qwen4-35B-A3B-Q4_K_XL.gguf")
 	os.WriteFile(model, eyesGGUF(t, "qwen4exp", 2048, nil), 0o644)
 	const key = "engine:fake"
-	given := func(edit func(*EngineSpec, string)) (*App, string) {
+	other := filepath.Join(t.TempDir(), "tuned.gguf")
+	os.WriteFile(other, eyesGGUF(t, "qwen4exp", 2048, map[string]any{"general.name": "tuned"}), 0o644)
+	given := func(edit func(*EngineSpec, string), beside bool) (*App, string) {
 		t.Helper()
 		count := filepath.Join(t.TempDir(), "starts")
 		a, _ := engineApp(t, func(s *EngineSpec) { s.ModelPaths = []string{model}; edit(s, count) })
+		if beside { // another model takes the same file
+			var specs []EngineSpec
+			file := filepath.Join(a.dataDir, "engines.json")
+			b, _ := os.ReadFile(file)
+			json.Unmarshal(b, &specs)
+			two := specs[0]
+			two.ID, two.Port, two.ModelPaths = "two", freePort(t), []string{other}
+			os.WriteFile(file, []byte(mustJSON(append(specs, two))), 0o644)
+			touch(t, file)
+			a.eyes.Add("engine:two", "")
+			eventually(t, "the other's file", a.eyes.atRest)
+		}
 		a.eyes.mu.Lock()
 		a.eyes.order = eyesTurn{id: "the-hosts"}
 		a.eyes.mu.Unlock()
@@ -1253,7 +1289,7 @@ func TestAVisionFileItsProgramCantUseComesOutAgain(t *testing.T) {
 		}
 		return a, count
 	}
-	out := func(what string, a *App, count string, starts int, why string) {
+	out := func(what string, a *App, count string, starts int, why string, beside bool) {
 		t.Helper()
 		eventually(t, what, func() bool { return a.eyes.stateOf(key) == "failed" })
 		r, b := a.eyes.View(false).Rows[key], a.eyes.beat().Eyes
@@ -1264,18 +1300,18 @@ func TestAVisionFileItsProgramCantUseComesOutAgain(t *testing.T) {
 			t.Errorf("%s: the host hears %+v", what, b)
 		}
 		set, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json"))
-		if strings.Contains(string(set), "vision") || fileExists(filepath.Join(a.eyes.dir(), hub.file.SaveAs)) {
-			t.Errorf("%s: it's still there: %s", what, set)
+		if strings.Contains(string(set), "vision") != beside || fileExists(filepath.Join(a.eyes.dir(), hub.file.SaveAs)) != beside {
+			t.Errorf("%s: it's still there, or the other's is gone: %s", what, set)
 		}
 		if f := runHi(t, a); f.Type != "done" || startsIn(count) != starts {
 			t.Errorf("%s: its next reply: %+v, %d starts", what, f, startsIn(count))
 		}
 	}
-	a, count := given(func(s *EngineSpec, count string) { shWrapped(s, count, failsWithProjector) })
+	a, count := given(func(s *EngineSpec, count string) { shWrapped(s, count, failsWithProjector) }, true)
 	if f := runHi(t, a); f.Type != "done" || startsIn(count) != 2 {
 		t.Fatalf("a server that can't load it: %+v, %d starts", f, startsIn(count))
 	}
-	out("one its server can't load", a, count, 2, "couldn't load its vision projector")
+	out("one its server can't load", a, count, 2, "couldn't load its vision projector", true)
 	a.engines.Stop("fake")
 	if n, err := a.eyes.Add(key, ""); n != 1 || err != nil {
 		t.Fatal(n, err)
@@ -1288,10 +1324,10 @@ func TestAVisionFileItsProgramCantUseComesOutAgain(t *testing.T) {
 	b, count := given(func(s *EngineSpec, count string) { // it aborts as it saves its chat, an InferSSD from before #490 was fixed
 		s.Command = []string{"/bin/sh", "-c", "echo start >> " + shQuote(count) + "; abort() { " + shPrint(ggmlAbort) + " >&2; }; " +
 			`trap 'kill $pid 2>/dev/null; wait $pid; [ -n "$LLAMA_ARG_MMPROJ" ] && abort; exit 134' INT TERM; ` + standInWords(s) + " & pid=$!; wait $pid"}
-	})
+	}, false)
 	if f := runHi(t, b); f.Type != "done" || b.eyes.stateOf(key) != "added" {
 		t.Fatalf("a server that can load it: %+v", f)
 	}
 	b.engines.Stop("fake")
-	out("one that ends its server", b, count, 2, "it's an InferSSD from before")
+	out("one that ends its server", b, count, 2, "it's an InferSSD from before", false)
 }
