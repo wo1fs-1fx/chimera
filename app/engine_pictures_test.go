@@ -468,7 +468,7 @@ func TestAChatThatSeesKeepsItsSightWhenItStartsAgain(t *testing.T) {
 func TestARepliesNotesAllStay(t *testing.T) {
 	onOlderSet(t, toolSetSite) // from set 13 on one call can't fill the room by itself
 	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) {
-		s.Context, s.MaxTokens = 13220+estimateTokens(withDiagrams(diagramNote, "")), 4096 // room for its note, whose list of skills grows, and one read
+		s.Context, s.MaxTokens = 13220+estimateTokens(withDiagrams(diagramLine, "")), 4096 // room for its note, whose list of skills grows, and one read
 	})
 	a.skills.installBuiltins()
 	var eight []chatAttachment

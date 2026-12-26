@@ -214,6 +214,9 @@ func TestNewChatsAreToldOfDiagrams(t *testing.T) {
 	if n := ollamaNotes(false, "Mine."); n != diagramLine+"\n\nMine." {
 		t.Errorf("a model in Ollama with tools: %s", n)
 	}
+	if diagramsFor(toolKit{short: true}) != diagramLine || diagramsFor(toolKit{}) != diagramNote {
+		t.Error("an engine with a small window gets the line, any other the whole note")
+	}
 	if g := readDiagram(strings.SplitN(strings.SplitN(diagramNote, "```d2\n", 2)[1], "```", 2)[0]); !strings.Contains(g.words(), "You, Web server, Database") {
 		t.Errorf("the note's own example reads as %s", g.words())
 	}

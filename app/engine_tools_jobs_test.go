@@ -478,7 +478,8 @@ func TestAnEngineHandsOutJobsAndGoesOn(t *testing.T) {
 func TestJobsGoOnWhenTheirReplyMovesUpItsLadder(t *testing.T) {
 	_, b := newJobBench(t, pc("a", "FX1", j8), pc("b", "FX2", j27))
 	folder, _ := toolFolder(t)
-	a, logs := ladderApp(t, nil)
+	more := estimateTokens(withDiagrams(diagramNote, "")) // what the note says goes by the long version's window
+	a, logs := ladderApp(t, func(fast, _ *EngineSpec) { fast.Context += more; fast.MaxContext += more })
 	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
 	gate := make(chan struct{})
 	b.mu.Lock()

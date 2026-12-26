@@ -818,7 +818,7 @@ func (m *EngineManager) Views() []EngineView {
 		if s.toolsOn() {
 			kit = m.app.kitWith(can, smallWindow(m.mostContextLocked(s)), sees)
 		}
-		if note := s.noteFor(kit, !m.app.config().SkillsAuto, facts, skillsNow, withDiagrams(diagramNote, "")); note != "" {
+		if note := s.noteFor(kit, !m.app.config().SkillsAuto, facts, skillsNow, withDiagrams(diagramsFor(kit), "")); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if note := s.legacyNote(); note != "" {

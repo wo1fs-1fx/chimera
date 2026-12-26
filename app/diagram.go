@@ -102,7 +102,15 @@ const diagramNote = "Your reply can hold a small diagram, too: a ```d2 code bloc
 	"```d2\nuser: \"You\"\nserver: \"Web server\"\nstore: \"Database\" { shape: cylinder }\nuser -> server: \"asks for a page\"\nserver -> store: \"looks it up\"\n```\n" +
 	"Each box has a short name of letters only and its words in double quotes. Use 4 to 10 boxes with a few words on each arrow, and no colours, styles or icons. A group is a box with other boxes in its braces."
 
-// diagramLine is the short wording, for a model in Ollama with tools.
+// diagramsFor is what an engine's note says of them: a line where its window is small.
+func diagramsFor(kit toolKit) string {
+	if kit.short {
+		return diagramLine
+	}
+	return diagramNote
+}
+
+// diagramLine is the short wording, for a model in Ollama with tools and an engine with a small window.
 const diagramLine = "When you explain how something works and it's about parts that connect or what leads to what, add one small diagram after your words in a ```d2 code block, which is drawn here. One line a box, then one line an arrow: a: \"First part\", b: \"Second part\", a -> b: \"what happens\". 4 to 10 boxes, no colours. Most answers need none."
 
 // withDiagrams puts what a note says of diagrams before the person's own notes.

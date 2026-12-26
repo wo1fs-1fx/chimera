@@ -518,7 +518,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 		st.Skills = g.app.kitSkills(kit)
 	}
 	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.
-	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, withDiagrams(diagramNote, notesBlock(st.Notes)))
+	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, withDiagrams(diagramsFor(kit), notesBlock(st.Notes)))
 	return st.Note, can, st.Sees
 }
 
