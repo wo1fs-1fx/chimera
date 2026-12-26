@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -207,6 +208,19 @@ func (l *pageLog) short(u string) string {
 	return u
 }
 
+// calledFrom is where in the page an error in a library's file came from, by the error's own stack: the page's is the
+// line that can be put right. "" when the page isn't in it.
+func (l *pageLog) calledFrom(stack string) string {
+	for _, row := range strings.Split(stack, "\n") {
+		if m := stackPlaceRe.FindStringSubmatch(row); m != nil && l.short(m[1]) == "the page" {
+			return ", called from the page, line " + m[2] + ", column " + m[3]
+		}
+	}
+	return ""
+}
+
+var stackPlaceRe = regexp.MustCompile(`^\s+at .*?(https?://[^\s()]+):(\d+):(\d+)\)?$`)
+
 func (l *pageLog) add(list *[]string, s string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -253,7 +267,11 @@ func (l *pageLog) take(m cdpMsg) {
 			}
 		}
 		if d.URL != "" {
-			what += fmt.Sprintf(" (%s, line %d, column %d)", l.short(d.URL), d.LineNumber+1, d.ColumnNumber+1)
+			from := ""
+			if d.Exception != nil && l.short(d.URL) != "the page" {
+				from = l.calledFrom(d.Exception.Description)
+			}
+			what += fmt.Sprintf(" (%s, line %d, column %d%s)", l.short(d.URL), d.LineNumber+1, d.ColumnNumber+1, from)
 		}
 		l.add(&l.exceptions, capRunes(what, 400))
 	case "Runtime.consoleAPICalled":
@@ -292,6 +310,10 @@ func (l *pageLog) take(m cdpMsg) {
 			}
 		}
 		text := strings.Join(parts, " ")
+		if s := webgpuWords(text, l.page); s != "" { // page_webgpu.js's
+			l.add(&l.errors, s)
+			return
+		}
 		if s := shaderWords(text, l.page); s != "" && p.Type == "error" { // three.js's page and a half (page_shader.go)
 			l.add(&l.errors, s)
 			return
@@ -577,7 +599,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + map[bool]string{true: "\n" + threeHookJS}[ts.set >= toolSetSite]}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS}[ts.set >= toolSetSite]}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true

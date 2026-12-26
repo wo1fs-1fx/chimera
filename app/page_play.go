@@ -86,7 +86,7 @@ func runsCode(page string) bool {
 const pageFixAsk = "The page you wrote breaks when it runs."
 
 // pageLineRe finds where a problem says it happened in the page itself.
-var pageLineRe = regexp.MustCompile(`\(the page, line (\d+)(?:, column (\d+))?\)`)
+var pageLineRe = regexp.MustCompile(`(?:\(|called from )the page, line (\d+)(?:, column (\d+))?\)`)
 
 // quoteLines puts the page's own line after each script error that names one, and for a
 // reassigned constant the line that declared it. A model can't count its way to "line
@@ -410,7 +410,7 @@ var playSwitches = []string{"--autoplay-policy=no-user-gesture-required"}
 func (r *pageRig) asPlay(ctx context.Context) {
 	r.play.Store(true)
 	_, _ = r.cc.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true})
-	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + threeHookJS})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + webgpuHookJS + "\n" + threeHookJS})
 }
 
 // playStandIns runs before a played page's own scripts. A hidden Chrome has no screen to fill
