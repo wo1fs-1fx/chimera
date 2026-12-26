@@ -40,7 +40,7 @@ var builtinSkills embed.FS
 
 const (
 	skillMDMax     = 100_000 // characters of a SKILL.md (Hermes's cap)
-	skillFileMax   = 1 << 20 // bytes of any other file in a skill
+	skillFileMax   = 6 << 20 // bytes of any other file in a skill: /fx's looks.js holds colour tables, up to 144 KB each
 	skillFilesMax  = 200
 	skillDescMax   = 1024 // characters of a description (Claude Code's cap)
 	skillIndexDesc = 60   // characters of a description in an engine's list (Hermes's width)

@@ -4753,7 +4753,7 @@ async function enterChat() {
 const slash = { open: false, items: [], pick: 0, q: null, dismissed: -1 };
 const styleName = (n) => (skills.list.find((s) => s.name === n) || {}).title || n.charAt(0).toUpperCase() + n.slice(1);
 const swatchHTML = (colors) => ((colors || []).length ? `<span class="cmd-sw" aria-hidden="true">${colors.slice(0, 3).map((c) => `<i style="background:${esc(c)}"></i>`).join("")}</span>` : "");
-const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ name: s.name, style: !!s.style, title: s.title || "", colors: s.colors || [],
+const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ name: s.name, style: !!s.style, adds: !!s.adds, title: s.title || "", colors: s.colors || [],
   about: s.about || String(s.description || "").split(/\.(?:\s|$)/)[0], keywords: s.keywords || [], off: !!s.off, failed: !!(s.check && s.check.status === "failed") }))
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
@@ -4877,7 +4877,8 @@ function hintHTML() {
   const all = skillHint.names.filter((n) => !skillHint.dismissed.has(n)).map((n) => commandList().find((x) => x.name === n)).filter(Boolean); // two at most: a game, and what its pictures are drawn with
   if (!all.length || draftCalls().length) return "";
   const names = all.map((c) => c.name).join(" "), slashes = all.map((c) => `/${c.name}`).join(" "), one = all.length === 1;
-  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${one ? "A tested starting point fits" : "Tested starting points fit"} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to start from ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>Start from ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
+  const adds = one && all[0].adds, fits = adds ? "This fits" : one ? "A tested starting point fits" : "Tested starting points fit"; // one that goes onto a page is nothing to start from
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${fits} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to ${adds ? "use" : "start from"} ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>${adds ? "Use" : "Start from"} ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
 }
 
 // The chips for what the draft calls, and what it means for sending.

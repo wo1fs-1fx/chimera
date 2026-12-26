@@ -75,7 +75,7 @@ func TestStylesAreOnlyGivenWhenCalled(t *testing.T) {
 			}
 		}
 	}
-	if j := a.skillJobFor(&Session{}, "make a mosaic club page about the race signal", chatReq{}); j != nil {
+	if j := a.skillJobFor(&Session{}, "make a mosaic club page about the race signal", chatReq{}, false); j != nil {
 		for _, sk := range j.cands {
 			if sk.Style {
 				t.Errorf("the words picked the style %s", sk.Name)
@@ -330,7 +330,7 @@ func TestASkillThatAddsGoesOntoTheChatsPage(t *testing.T) {
 	c.o.answer(raw)
 	user, reply := c.ask(chatReq{Message: "/veil put some fog over it"})
 	s := sent()
-	if !strings.HasSuffix(s, pageEditAsk) || user.EditLine != pageEditAsk || !strings.Contains(s, "with /veil. Its notes follow. It goes onto the page this chat has already") ||
+	if !strings.HasSuffix(s, pageEditAsk) || user.EditLine != pageEditAsk || !strings.Contains(s, "with /veil. Its notes follow. It goes onto the page this chat has already: put in the lines its notes give with a small change") ||
 		!strings.Contains(s, "Put the veil's two lines") || strings.Contains(s, sample) || strings.Contains(s, "one complete HTML file") {
 		t.Fatalf("onto the chat's page: %s", s)
 	}
@@ -366,8 +366,13 @@ func TestASkillThatAddsGoesOntoTheChatsPage(t *testing.T) {
 	// An engine that wrote its page into the folder is told the same, and changes it with its tools.
 	veil, _ := c.a.skills.Get("veil")
 	wrote := &Session{Messages: []SessionMessage{{Role: "user", Content: "a game"}, {Role: "assistant", Content: "Done.", Rounds: []ToolRound{{Calls: []ToolCall{{Name: "write_file", File: "game.html"}}}}}}}
-	if line, _, room := c.a.calledLine(c.a.calledJob(wrote, "/veil fog", chatReq{}, []Skill{veil}), nil, false); !strings.Contains(line, "It goes onto the page this chat has already") || strings.Contains(line, sample) || room > 1000 {
+	if line, _, room := c.a.calledLine(c.a.calledJob(wrote, "/veil fog", chatReq{}, []Skill{veil}), nil, false); !strings.Contains(line, "It goes onto the page this chat has already") || !strings.Contains(line, "never write that page out again") || strings.Contains(line, sample) || room > 1000 {
 		t.Fatalf("for an engine (room %d): %s", room, line)
+	}
+	// One whose page stands in its reply can't change it there: it sends it again.
+	said := &Session{Messages: []SessionMessage{{Role: "user", Content: "a game"}, {Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"}}}
+	if line, _, _ := c.a.calledLine(c.a.calledJob(said, "/veil fog", chatReq{}, []Skill{veil}), nil, false); !strings.Contains(line, "so send it again as one HTML file, with the lines its notes give put in") || strings.Contains(line, "never write") || strings.Contains(line, sample) {
+		t.Fatalf("for an engine that answered with its page: %s", line)
 	}
 	alpha, _ := c.a.skills.Get("alpha")
 	if j := c.a.calledJob(wrote, "/veil /alpha fog", chatReq{}, []Skill{veil, alpha}); j.onto {

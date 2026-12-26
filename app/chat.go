@@ -650,9 +650,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		switch {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
-			skills.onto = skills.onto && gen.edit != nil
+			skills.onto, skills.whole = skills.onto && gen.edit != nil, false // it answers with edits
 		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto:
-			skills = g.app.skillJobFor(sess, text, req)
+			skills = g.app.skillJobFor(sess, text, req, false)
 		}
 	}
 	// The visual memory's brief, in a chat that has it on (vmc_chat_brief.go): its words go after the

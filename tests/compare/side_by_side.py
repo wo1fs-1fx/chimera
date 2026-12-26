@@ -111,7 +111,7 @@ class OllamaAnswers(BaseHTTPRequestHandler):
 
 # Chimera's own skills that the older program doesn't have. A chat that began before one of them hears of it once, which is
 # meant; the newer side has them taken out by its person, so that what's left has to be the same.
-NEW_SKILLS = ('atmosphere', 'pixel-art')  # 1.3.7, 1.3.8
+NEW_SKILLS = ('atmosphere', 'pixel-art', 'fx')  # 1.3.7, 1.3.8, 1.3.9
 
 
 class Side:
@@ -253,6 +253,11 @@ class Side:
         if note:  # reworded on Dec 23, 2026: out of both, with the room it takes from the reply
             s = s.replace(note[0], '<the note on pages>')
             s = re.sub(r'("num_predict": )(\d+)', lambda m: m[1] + str(int(m[2]) + len(note[0]) // 4), s)
+        more = re.search(r"(\\n\\n)?Your reply can hold a small diagram, too: .*? A group is a box with other boxes in its braces\.", s)
+        if more:  # new in 1.3.9: a chat begun since hears that it can draw diagrams
+            s = s.replace(more[0], '')
+            room = len(more[0].replace('\\n', '\n').replace('\\"', '"')) // 4
+            s = re.sub(r'("num_predict": )(\d+)', lambda m: m[1] + str(int(m[2]) + room), s)
         s = re.sub(r"it's [A-Z][a-z]+, [A-Z][a-z]+ \d+, \d+, \d+:\d+ [AP]M \w+", "it's <time>", s)
         s = re.sub(r'\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)', '<time>', s)
         return re.sub(r'\b[0-9a-f]{10,}\b', '<id>', s)
@@ -402,7 +407,7 @@ def main():
             asked = both(lambda s: s.requests())
             rooms = [[room(r) for r in q] for q in asked]
             lines = [sorted(s.plain(r) for r in q) if 'task' in name else [s.plain(r) for r in q] for s, q in zip((a, b), asked)]
-            same = lines[0] == lines[1] and all(n >= o for o, n in zip(*rooms))
+            same = alike(*lines) and all(n >= o for o, n in zip(*rooms))
             if name.startswith('NEW TOOLS'):
                 size = [[(len(json.dumps(r[1].get('tools') or [])), len(str(r[1]['messages'][0]['content'])), len(r[1].get('tools') or [])) for r in q if r[0] == 'engine'][:1] for q in asked]
                 print(f'  --  {name}: tools, note and number of tools {size[0]} -> {size[1]} bytes')
@@ -446,6 +451,12 @@ def attempt(do, s):
         v = do(s)
         return v[0] if isinstance(v, tuple) else 'done'
     except Exception as e: return s.plain(f'{type(e).__name__}: {e}')
+
+
+def alike(a, b):
+    """The same, but for one token of a reply's room: what a note takes of it is rounded on each side."""
+    def split(line): return re.sub(r'("num_predict": )\d+', r'\1<room>', line), [int(n) for n in re.findall(r'"num_predict": (\d+)', line)]
+    return len(a) == len(b) and all(p == q and len(x) == len(y) and all(abs(m - n) < 2 for m, n in zip(x, y)) for (p, x), (q, y) in zip(map(split, a), map(split, b)))
 
 
 def show(lines, whole):

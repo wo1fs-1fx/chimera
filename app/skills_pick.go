@@ -47,6 +47,8 @@ type skillJob struct {
 	again  []Skill
 	notes  []string
 	onto   bool // all it called adds to a page, and the chat has one: that's where it goes
+	whole  bool // with onto: that page stands in a reply, where tools can't change it, so it's sent again whole
+	offer  bool // it's for the page to suggest (suggestSkills): nothing goes with the message by itself
 }
 
 // commanded says whether the message called anything by name.
@@ -75,12 +77,12 @@ func skillWords(s string) string {
 }
 
 // skillHits are a skill's name and keywords found in a message's words (a term with
-// an s after it counts too).
+// an s after it counts too). A name of two letters says too little: "sound fx" isn't /fx.
 func skillHits(sk Skill, words string) []string {
 	var hits []string
-	for _, t := range append([]string{strings.ReplaceAll(sk.Name, "-", " ")}, sk.Keywords...) {
+	for i, t := range append([]string{strings.ReplaceAll(sk.Name, "-", " ")}, sk.Keywords...) {
 		w := skillWords(t)
-		if strings.TrimSpace(w) == "" {
+		if strings.TrimSpace(w) == "" || i == 0 && len(t) < 3 {
 			continue
 		}
 		if strings.Contains(words, w) || strings.Contains(words, strings.TrimSuffix(w, " ")+"s ") || phraseSpread(words, w) {
@@ -132,22 +134,27 @@ func phraseSpread(words, phrase string) bool {
 }
 
 // skillJobFor is the skills a message's words point at, of those offered and not given
-// to this chat already (in what it still sends); nil when there are none.
-func (a *App) skillJobFor(sess *Session, text string, req chatReq) *skillJob {
-	if a.skills == nil || strings.TrimSpace(text) == "" || asksForFix(text) {
+// to this chat already (in what it still sends); nil when there are none. One that adds to a page (/fx) is suggested
+// (offer) again and again, since each call changes the page the chat has; by itself it goes only with a new one.
+func (a *App) skillJobFor(sess *Session, text string, req chatReq, offer bool) *skillJob {
+	if a.skills == nil || strings.TrimSpace(text) == "" || asksForFix(text) || forAnotherProgram(text) {
 		return nil
 	}
 	offered := a.skills.Offered()
 	if len(offered) == 0 {
 		return nil
 	}
-	given := givenSkills(sess)
+	given, page := givenSkills(sess), hasPage(compactedMessages(sess))
 	game := a.gameChat(sess)
 	words := skillWords(text)
 	var cands []Skill
 	characters := -1 // whether some computer can make characters, asked once
 	for _, sk := range offered {
-		if !sk.Style && !given[sk.Name] && !(game && sk.Game) && len(skillHits(sk, words)) > 0 { // a style only when called
+		had := given[sk.Name]
+		if sk.Adds {
+			had = page && !offer
+		}
+		if !sk.Style && !had && !(game && sk.Game) && len(skillHits(sk, words)) > 0 { // a style only when called
 			if sk.Characters || sk.Assets {
 				if detailOf(req.Detail) == "off" {
 					continue // nothing is to be made
@@ -170,13 +177,26 @@ func (a *App) skillJobFor(sess *Session, text string, req chatReq) *skillJob {
 	if len(cands) == 0 {
 		return nil
 	}
-	j := &skillJob{text: text, cands: cands}
+	j := &skillJob{text: text, cands: cands, offer: offer}
 	if req.Here && req.Model != "" {
 		j.model = req.Model
 	}
 	j.biggest = biggestSkill(cands)
 	return j
 }
+
+// forAnotherProgram says whether a message asks for something to use in a program of its own: a script for Blender, a colour
+// table for DaVinci Resolve. Chimera's skills make pages, whatever else the words are about ("film grain", "a vignette").
+func forAnotherProgram(text string) bool {
+	return otherProgram.MatchString(text) && !forAPage.MatchString(text)
+}
+
+var (
+	otherProgram = regexp.MustCompile(`(?i)\b(?:in|inside|with|using|via) (?:blender|bpy|ffmpeg|imagemagick|opencv|after effects|photoshop|photopea|premiere|davinci|houdini|unreal|unity|godot|mixxer)\b` +
+		`|\b(?:python|blender|bpy|ffmpeg|bash|shell|powershell|applescript|after effects|photoshop|premiere|davinci|houdini|unreal|unity|godot|mixxer)(?: resolve| engine| pro)?(?: \w+)? (?:scripts?|renders?|scenes?|projects?|files?|add-?ons?|plug-?ins?|macros?|programs?|commands?|functions?|nodes?|node setups?|shaders?|materials?|luts?|presets?|projects?)\b` +
+		`|\b(?:scripts?|add-?ons?|plug-?ins?|macros?|commands?|node setups?|shaders?|materials?|luts?|presets?|cube files?) (?:for|in) (?:\w+ )?(?:python|blender|ffmpeg|after effects|photoshop|premiere|davinci|houdini|unreal|unity|godot|mixxer)\b`)
+	forAPage = regexp.MustCompile(`(?i)\b(?:web ?)?(?:page|site|app|game|html|browser|dashboard|canvas|three\.?js)s?\b`)
+)
 
 // suggestSkills is the skill a message's words point at, for the page to offer as a /name
 // (Dec 2: skills go only when called, unless Settings lets them be picked): the one picking by
@@ -192,7 +212,7 @@ func (a *App) suggestSkills(sessionID, text string, req chatReq) []string {
 			sess = s
 		}
 	}
-	j := a.skillJobFor(sess, text, req)
+	j := a.skillJobFor(sess, text, req, true)
 	if j == nil {
 		return nil
 	}
@@ -400,6 +420,9 @@ func hasSkill(list []Skill, name string) bool {
 	return false
 }
 
+// changeWordsRe finds one asking to add to what's there, or to change how it looks: enough for a skill that adds to a page.
+var changeWordsRe = regexp.MustCompile(`(?i)\b(add|put|give|use|apply|turn|change|want|try|needs?)\b`)
+
 // makeWordsRe finds a message asking to make something.
 var makeWordsRe = regexp.MustCompile(`(?i)\b(make|making|build|create|write|code|program|design|develop|generate|remake|i want|i need|give me|can you do|let'?s do)\b`)
 
@@ -413,8 +436,18 @@ var pickGeneric = map[string]bool{"game": true, "app": true, "page": true, "site
 // A message that called a style is asking to make something, whatever its words.
 func pickByWords(j *skillJob) []Skill {
 	text := strings.TrimSpace(j.text)
-	if !makeWordsRe.MatchString(text) && !j.commanded() || strings.HasSuffix(text, "?") && !regexp.MustCompile(`(?i)^(can|could|would|will) you\b`).MatchString(text) {
+	if strings.HasSuffix(text, "?") && !regexp.MustCompile(`(?i)^(can|could|would|will) you\b`).MatchString(text) {
 		return nil
+	}
+	if !makeWordsRe.MatchString(text) && !j.commanded() {
+		if !j.offer || !changeWordsRe.MatchString(text) {
+			return nil
+		}
+		c := *j // "add a VHS look to my game"
+		if c.cands = slices.DeleteFunc(slices.Clone(j.cands), func(sk Skill) bool { return !sk.Adds }); len(c.cands) == 0 {
+			return nil
+		}
+		j = &c
 	}
 	words := skillWords(j.text)
 	seen := map[string]int{}

@@ -142,7 +142,8 @@ func (a *App) calledJob(sess *Session, text string, req chatReq, called []Skill)
 		}
 		j.biggest = biggestSkill(j.cands)
 	}
-	j.onto = allAdd(called) && hasPage(compactedMessages(sess))
+	msgs := compactedMessages(sess)
+	j.onto, j.whole = allAdd(called) && hasPage(msgs), newestPage(msgs).Page != ""
 	return j
 }
 
@@ -290,7 +291,11 @@ func calledHead(j *skillJob, skills []string, compact bool) string {
 	})
 	switch {
 	case j.onto && len(asked) > 0:
-		return head + " Its notes follow. It goes onto the page this chat has already: put in what the notes say, and leave everything else in that page as it is. Plan in a line or two. If they're only asking something, answer that instead. This is from Chimera, not something the person wrote.]"
+		how := "put in the lines its notes give with a small change, and leave everything else in that page as it is. Don't build the same thing yourself, and never write that page out again."
+		if j.whole {
+			how = "it stands in your reply, where nothing can be changed in its place, so send it again as one HTML file, with the lines its notes give put in and everything else in it as it is. Don't build the same thing yourself."
+		}
+		return head + " Its notes follow. It goes onto the page this chat has already: " + how + " Plan in a line or two. If they're only asking something, answer that instead. This is from Chimera, not something the person wrote.]"
 	case j.style != nil && !build:
 		what := "its notes follow, then a sample page in it that was run in a browser and works"
 		if compact {

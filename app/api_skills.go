@@ -63,7 +63,7 @@ func (a *App) skillRoutes(mux *http.ServeMux) {
 		var files []skillFileView
 		for _, f := range sk.Files {
 			v := skillFileView{Path: f.Path, Bytes: f.Bytes, Kind: skillFileKind(f.Path)}
-			if f.Bytes <= 200<<10 {
+			if f.Bytes <= skillFileMax {
 				if b, err := os.ReadFile(filepath.Join(sk.Dir, filepath.FromSlash(f.Path))); err == nil && utf8.Valid(b) {
 					v.Text = string(b)
 				}
@@ -107,7 +107,7 @@ func (a *App) skillRoutes(mux *http.ServeMux) {
 			Files  map[string]string `json:"files"`
 			Remove []string          `json:"remove"`
 		}
-		if err := readJSON(r, &req, 8<<20); err != nil || len(req.Files)+len(req.Remove) == 0 {
+		if err := readJSON(r, &req, 2*skillFileMax); err != nil || len(req.Files)+len(req.Remove) == 0 {
 			writeErr(w, 400, "Nothing to change.")
 			return
 		}
