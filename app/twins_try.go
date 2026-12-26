@@ -33,7 +33,7 @@ const (
 	twinCheckSecs  = 10    // seconds a check may take on a page, and
 	twinCheckPy    = 2     // beside a script
 	twinCheckShow  = 1_100 // characters of a check that go to Romulus
-	twinTryAtOnce  = 3     // hidden browsers at work on them at a time
+	twinTryAtOnce  = 6     // hidden browsers at work on them at a time (a 3D game still had its 60 pictures a second with 7)
 )
 
 // twinTryTime is how long all of a page's checks may take (a variable, for tests).
@@ -993,6 +993,9 @@ for (const name of ["localStorage", "sessionStorage"]) {
   }
 }`
 
+// startsItRe is a check that gets a game past its start screen by itself.
+var startsItRe = regexp.MustCompile(`\bT\.(?:click|tap)\(|\bT\.key\(\s*["'](?:Enter|Space| )["']|\b(?:start|begin|go|play)\w*\(\s*\)`)
+
 // tryRig is a hidden browser for his checks.
 func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 	rig, why := startPageRig(ctx, held, playSwitches...)
@@ -1001,7 +1004,7 @@ func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 	}
 	rig.asPlay(ctx)
 	_, _ = rig.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": twinStoreJS + twinSeeJS})
-	rig.said = 40_000
+	rig.said, rig.brief = 40_000, true
 	return rig, ""
 }
 
@@ -1126,7 +1129,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		// What came out wrong gets another go. On a page with a start screen that's the page as it loads: he may have pressed
 		// the button himself, or it's about that screen.
 		if !c.OK && !broke && begun && cctx.Err() == nil {
-			if as, _, _ := once(rig, list[i], i, false, 1); as.OK || c.Cant && !as.Cant {
+			if as, _, _ := once(rig, list[i], i, false, 1); as.OK || c.Cant && !as.Cant && startsItRe.MatchString(c.Code) {
 				c, past = as, false
 			}
 		}

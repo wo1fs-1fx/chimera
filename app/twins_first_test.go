@@ -154,3 +154,21 @@ function step(dt) {
 		}
 	}
 }
+
+// On a page with a start screen a check that came out wrong runs once more as the page loads. What it can't do past that
+// screen isn't put down to the screen, unless it goes by that itself.
+func TestAChecksOwnMistakePastAStartScreen(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := strings.Replace(whyPage(`const MOST = 100, game = { state: "title", fuel: 1 };
+const start = () => { if (game.state === "title") { game.state = "playing"; document.getElementById("go").remove(); } };
+document.querySelector("#go button").onclick = start;
+setInterval(() => { if (game.state === "playing") game.fuel -= 0.001; }, 16);`), "<p>", `<div id="go" style="position:fixed;inset:0;background:#123"><h1>The fire</h1><button>Play</button></div><p>`, 1)
+	list, why := pageChecks(context.Background(), `check("it burns down", async (T) => { const was = game.fuel; await T.wait(100); T.assert(game.fuel < was, "it didn't"); MOST = 5; });
+check("it begins with the button", async (T) => { T.assert(document.querySelector("#go"), "no start screen"); await T.click("#go button"); T.assert(game.state === "playing"); });
+check("its button and then a mistake", async (T) => { await T.click("#go button"); T.assert(game.fuel > 5, "it's " + (game.fuel > 0.9)); });`, page, "", false)
+	if why != "" || len(list) != 3 || !list[0].Cant || list[0].Said != "TypeError: Assignment to constant variable." || !list[1].OK || list[2].Cant || list[2].OK || list[2].Said != "it's true" {
+		t.Errorf("%q %s", why, mustJSON(list))
+	}
+}

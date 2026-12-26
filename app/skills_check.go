@@ -158,6 +158,9 @@ type pageRig struct {
 	// said is how much of what a script gives back is kept, when that's more than a skill's
 	// test has to say (0): Remus's checks (twins_try.go).
 	said int
+	// brief: only what the script gives back is wanted, and what the page threw meanwhile. The page isn't looked at after
+	// it, which takes a second: Remus's checks open it fifty times (twins_try.go).
+	brief bool
 	// loads is how long a page may take to load, when that isn't pageLoadWait (0): a test's.
 	loads time.Duration
 }
@@ -352,7 +355,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 				}
 			}
 		}()
-		if r.play.Load() { // (watched as well: one that has frozen by now never answers)
+		if r.play.Load() && !r.brief { // (watched as well: one that has frozen by now never answers)
 			begins = cameraWedged(tctx, r.cc)
 		}
 		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load(), max(r.said, 400))
@@ -362,7 +365,19 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		} else if out.Said = said; why != "" {
 			problems = append(problems, why)
 		}
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(map[bool]time.Duration{true: 50, false: 300}[r.brief] * time.Millisecond)
+	}
+	if r.brief {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		for _, s := range log.exceptions {
+			problems = append(problems, "script error: "+s)
+		}
+		for _, s := range log.failed {
+			out.Offline = out.Offline || strings.HasPrefix(s, "http") && offlineRe.MatchString(s)
+		}
+		out.Problems, out.Left = problems, log.left
+		return out
 	}
 	var facts pageFacts
 	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": pageState, "returnByValue": true, "timeout": 5000}); err == nil {

@@ -999,7 +999,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 		})
 		if next != content {
 			for i := len(t.work.Turns) - 1; i >= 0; i-- {
-				if x := &t.work.Turns[i]; x.Fixed != "" && !x.Undone {
+				if x := &t.work.Turns[i]; x.Fixed != "" {
 					x.Fixed = sentence(x.Fixed) + " " + said
 					break
 				}
