@@ -117,6 +117,7 @@ func materialTask(t *testing.T, o *materialOllama, goal string) TaskRecord {
 			if rec.Phase != "done" {
 				t.Fatalf("the task ended as %q: %s", rec.Phase, rec.Error)
 			}
+			a.tasks.waitKept(10 * time.Second) // it's still being written into its chat, whose folder goes with the test
 			return rec
 		}
 		if time.Now().After(end) {
