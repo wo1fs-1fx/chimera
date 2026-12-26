@@ -153,24 +153,36 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
     const row = String(e.stack || '').split('\n').map((l) => l.match(/((?:https?|file):[^\s()]*):(\d+):(\d+)\)?$/)).find((m) => m && !/\/pixel\.js$/.test(m[1])); if (!row) return '';
     const end = (u) => u.split(/[?#]/)[0].split('/').pop(), name = end(row[1]); return ` (${name === end(location.href) ? 'the page' : '`' + name + '`'}, line ${row[2]}, column ${row[3]})`;
   }
+  // ---- whole lists at once: { sprites: { … }, moving: { … }, tiles: { … } }, as a sheet has them ----
+  const full = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n / (d.length / 4); };
+  const raw = (v) => typeof v === 'function' || Array.isArray(v), WHAT = { sprites: 'picture', moving: 'moving picture', tiles: 'tile' }, wrong = (kind, name, e) => console.error(`The ${WHAT[kind]} "${name}" can't be drawn: ${e.message}${cameFrom(e)}`);
+  const kinds = {
+    sprites: (v, least = 1e-6) => { const c = raw(v) ? sprite(v) : v; if (full(c) < least) throw new Error('it is nearly empty'); return c; },
+    moving: (v, least = 1e-6) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < least && full(m.frames[m.frames.length >> 1]) < least) throw new Error('it is nearly empty'); if (new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves'); return m; },
+    tiles: (v) => raw(v) ? tile(v) : v,
+  };
+  // what a thing in one list of everything is: a tile begins with its colours, a moving one takes p and t
+  const kindOf = (v) => { if (!raw(v)) return v.frames ? 'moving' : v.tones ? 'tiles' : 'sprites'; const a = [v].flat(), f = a.find((x) => typeof x === 'function'); return typeof a[0] === 'string' ? 'tiles' : f && f.length > 1 ? 'moving' : 'sprites'; };
+  // the pictures of a game by their names. One that can't be drawn is told in the console, and a box stands in its place, so that the game goes on
+  function make(art) {
+    const out = {}, put = (kind, name, v) => { try { out[name] = kinds[kind](v); } catch (e) { wrong(kind, name, e); out[name] = kind === 'tiles' ? tile(() => .5) : sprite((p) => p.box(4, 4, 24, 24, 'purple')); } };
+    for (const [k, v] of Object.entries(art)) if (kinds[k] && v && !raw(v) && !v.frames && !v.getContext) for (const [name, x] of Object.entries(v)) put(k, name, x); else put(kindOf(v), k, v);
+    return out;
+  }
   function sheet(art, into = document.body) {
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }, still = matchMedia('(prefers-reduced-motion: reduce)').matches, live = [], made = { sprites: {}, moving: {}, tiles: {} }, files = [];
-    const wrong = (what, name, e) => console.error(`The ${what} "${name}" can't be drawn: ${e.message}${cameFrom(e)}`), full = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n / (d.length / 4); };
-    const raw = (v) => typeof v === 'function' || Array.isArray(v), make = { sprites: (v) => { const c = raw(v) ? sprite(v) : v; if (full(c) < .03) throw new Error('it is nearly empty'); return c; },
-      moving: (v) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < .02 && full(m.frames[m.frames.length >> 1]) < .02) throw new Error('it is nearly empty'); if (new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves'); return m; },
-      tiles: (v) => raw(v) ? tile(v) : v };
     const css = el('style'); css.textContent = CSS; document.head.prepend(css); dress(); if (art.title && !document.title) document.title = art.title;
     const top = el('header', 'px-top'), all = el('button', '', 'Save all'); all.type = 'button'; all.onclick = () => hand(zip(files), (art.title || 'pixel-art').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.zip', 'application/zip'); top.append(el('h1', '', art.title || 'Pixel art'), all); into.append(top);
     const place = el('canvas', 'px-scene'); if (art.scene) into.append(place);
     const grid = el('main', 'px-grid'); into.append(grid);
-    for (const [kind, what] of [['sprites', 'picture'], ['moving', 'moving picture'], ['tiles', 'tile']]) {
+    for (const kind of ['sprites', 'moving', 'tiles']) {
       for (const [name, v] of Object.entries(art[kind] || {})) {
         const f = el('figure'), pic = el('div', 'px-pic'), cap = el('figcaption', '', name); if (kind !== 'sprites') cap.append(el('span', '', kind === 'tiles' ? 'tile' : 'moves')); f.append(pic, cap); grid.append(f);
         try {
-          const m = made[kind][name] = make[kind](v), w = m.width, h = m.height, k = Math.max(1, Math.floor(184 / Math.max(w, h)));
+          const m = made[kind][name] = kinds[kind](v, .03), w = m.width, h = m.height, k = Math.max(1, Math.floor(184 / Math.max(w, h)));
           if (kind === 'tiles') { pic.style.cssText = `background:url(${m.toDataURL()}) 0 0/192px;image-rendering:pixelated`; } else { const c = paper(w, h); c.style.width = w * k + 'px'; pic.append(c); const g = c.getContext('2d'), show = (s) => { g.clearRect(0, 0, w, h); g.drawImage(pick(m, s), 0, 0); }; show(0); if (m.frames && !still) live.push(show); }
           files.push([name + '.png', bytes(m)]); const b = el('button', '', 'PNG'); b.type = 'button'; b.setAttribute('aria-label', `Save ${name} as a PNG`); b.onclick = () => save(m, name); cap.append(b);
-        } catch (e) { wrong(what, name, e); pic.append(el('p', '', e.message)); }
+        } catch (e) { wrong(kind, name, e); pic.append(el('p', '', e.message)); }
       }
     }
     if (art.scene) {
@@ -181,5 +193,5 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
     return made;
   }
   const inside = (k) => () => { throw new Error(`Pixel.${k}() isn't there: shapes belong in a picture, as p.${k}(…) in Pixel.sprite((p) => { … }, size), and Pixel.draw puts that into a scene`); };
-  return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), sprite, moving, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
+  return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), make, sprite, moving, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
 })();

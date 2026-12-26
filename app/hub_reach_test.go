@@ -89,9 +89,10 @@ func (r *reachRig) beat(t *testing.T) bool {
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+	const most = 30 * time.Second // a busy computer takes its time (5 s weren't enough beside nine test programs and a build)
+	for end := time.Now().Add(most); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("waited 5 s for %s", what)
+			t.Fatalf("waited %s for %s", most, what)
 		}
 	}
 }

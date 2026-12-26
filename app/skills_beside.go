@@ -83,17 +83,19 @@ func sameFirstLine(a, b []byte) bool {
 	return len(lb) > 0 && bytes.Equal(bytes.TrimSpace(la), lb)
 }
 
-// besideWords is what the model is told of the files put beside its page.
+// besideWords is what the model is told of the files put beside its page. That they load in the chat as well has to be
+// said: asked for "one complete HTML file", a model took one for a risk and drew a game's pictures point by point itself
+// (Dec 26 2026).
 func besideWords(put []string) string {
 	if len(put) == 0 {
 		return ""
 	}
-	it := "it"
+	it, are := "it", "it's"
 	if len(put) > 1 {
-		it = "them"
+		it, are = "them", "they're"
 	}
-	return fmt.Sprintf("Chimera put %s into this chat's folder, beside the page, as the skill's test had %s. The page loads %s as the template does: keep those lines, and don't write %s out or change %s.",
-		andList(put), it, it, it, it)
+	return fmt.Sprintf("Chimera put %s into this chat's folder, beside the page, as the skill's test had %s. The page loads %s as the template does, and %s there wherever the page is shown, in this chat too, so build on %s. Keep those lines, and don't write %s out, change %s or make something of your own in %s place.",
+		andList(put), it, it, are, it, it, it, map[bool]string{false: "its", true: "their"}[len(put) > 1])
 }
 
 // putSkillsBeside puts the files the given skills' pages load into the chat's folder,

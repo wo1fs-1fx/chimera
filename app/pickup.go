@@ -65,7 +65,8 @@ func pickUpAsk(excerpt string) string {
 	return pickUpAskMark + ", so your reply was stopped before you answered. Below is that thinking: its start, then as much of its end as fits. " +
 		"Don't answer the message yet, and don't call any tools. Sum up what you had worked out, as notes for yourself to go on from in a new request: " +
 		"what the message asks for, what you decided and worked out (every number, name, size, layout, formula and choice that matters), what you had ruled out, " +
-		"what was still open, and exactly where you were when it stopped. Plain notes, at most about 600 words, no preamble.]\n\n" +
+		"what was still open, and exactly where you were when it stopped. Plain notes, at most about 600 words, no preamble. " +
+		"Not the page or the code itself: you write that in the new request, whole.]\n\n" +
 		fence + "\n" + excerpt + "\n" + fence
 }
 

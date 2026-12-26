@@ -48,7 +48,7 @@ Called for eight pictures, with t = 0, 1/8, … 7/8, shown again and again, a ro
 Few large shapes, 2 to 8 across. Each gets a tone of its own by `rand(c.id)`, a lit upper side and a dark joint, then a little noise over all. Use the whole range. A wave of your own needs whole turns: `Math.sin(x / 64 * TURN * 3)`.
 
 ### In a game
-The game's page stays as it is, its `<canvas>` too. One line comes in, right above the game's own script. Make every picture once at the start, and draw them in place of the game's own shapes:
+The game's page stays as it is, its `<canvas>` too. One line comes in, right above the game's own script. `Pixel.make` takes the same three lists as the sheet and gives the pictures by their names. Make them once, at the start of the script, and draw them in place of the game's own shapes:
 ```html
 <canvas id="game" tabindex="0"></canvas>   <!-- the game's own: it stays -->
 <script src="pixel.js"></script>            <!-- the new line -->
@@ -56,12 +56,16 @@ The game's page stays as it is, its `<canvas>` too. One line comes in, right abo
 ```
 ```js
 const { noise, rand, bricks, cells } = Pixel, TURN = Math.PI * 2;  // at the very top of the script
-const GHOST = Pixel.moving((p, t) => { … }), OWL = Pixel.sprite((p) => { … }), WALL = Pixel.tile('1c0f10 4a1f1c 7d3428 ab5638 c98a5e', (x, y) => …);
-Pixel.stand(ctx, GHOST, middle, feet, 3, facesLeft);  // three times as large, its feet at that height; a moving one moves by itself
-Pixel.draw(ctx, OWL, x, y, 3);                         // the same by its upper left corner
-Pixel.fill(ctx, WALL, x, y, width, height, 3);         // a platform covered with a tile
+const ART = Pixel.make({
+  sprites: { owl(p) { … }, door: [[24, 40], (p) => { … }] },
+  moving: { ghost(p, t) { … } },
+  tiles: { wall: ['1c0f10 4a1f1c 7d3428 ab5638 c98a5e', (x, y) => …] },
+});
+Pixel.stand(ctx, ART.ghost, middle, feet, 3, facesLeft);  // three times as large, its feet at that height; a moving one moves by itself
+Pixel.draw(ctx, ART.owl, x, y, 3);                         // the same by its upper left corner
+Pixel.fill(ctx, ART.wall, x, y, width, height, 3);         // a platform covered with a tile
 ```
-In three.js: `map: Pixel.three(THREE, WALL, 6, 3)` repeats a tile 6 times across and 3 times down, and `normalMap: Pixel.three(THREE, Pixel.bumps(WALL), 6, 3)` lets its light parts stand out. `new THREE.SpriteMaterial({ map: Pixel.three(THREE, OWL), transparent: true })` stands in a scene as figures did in old shooters. Keep one scale for all that's seen together.
+In three.js: `map: Pixel.three(THREE, ART.wall, 6, 3)` repeats a tile 6 times across and 3 times down, and `normalMap: Pixel.three(THREE, Pixel.bumps(ART.wall), 6, 3)` lets its light parts stand out. `new THREE.SpriteMaterial({ map: Pixel.three(THREE, ART.owl), transparent: true })` stands in a scene as figures did in old shooters. Keep one scale for all that's seen together.
 
 ## Pitfalls
 - Don't build a picture out of single points, and don't draw outlines or shading yourself: the shapes do that.
