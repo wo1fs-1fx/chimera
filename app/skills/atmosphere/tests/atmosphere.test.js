@@ -1,0 +1,106 @@
+// Runs in the page once it has loaded. T is Chimera's test kit (skills_check.go).
+await T.until(() => window.scene3d && scene3d.renderer.info.render.frame > 3, 30000, "three.js came from jsDelivr, air.js from beside the page, and it draws");
+const { THREE, renderer, scene, camera, sea, boat, picture } = scene3d;
+const gl = renderer.getContext();
+T.assert(gl instanceof WebGL2RenderingContext, "it draws with WebGL 2");
+
+// What's in the picture, a point in every 12 across and down: read right after a drawing.
+function look() {
+  picture.render();
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, all = new Uint8Array(w * h * 4), few = [];
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, all);
+  for (let y = 6; y < h; y += 12) for (let x = 6; x < w; x += 12) few.push(all[(y * w + x) * 4], all[(y * w + x) * 4 + 1], all[(y * w + x) * 4 + 2]);
+  return few;
+}
+const apart = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+const bright = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+const first = look();
+T.assert(bright(first) > 6 && bright(first) < 200 && new Set(first).size > 60, "a picture with light and dark in it: " + bright(first).toFixed(1));
+
+// It moves by itself, and the boat rides on the water.
+const y0 = boat.position.y, a0 = boat.rotation.z;
+await T.wait(900);
+T.assert(boat.position.y !== y0 && boat.rotation.z !== a0 && Math.abs(boat.position.y) < 0.5, "the boat rides on the waves");
+T.assert(apart(first, look()) > 0.4, "the picture moves");
+
+// The sky is there, with its moon.
+const dome = scene.children.find((c) => c.userData.sky);
+T.assert(dome && dome.userData.light.intensity > 0, "the moon gives light");
+const night = look();
+dome.userData.sky.visible = false;
+T.assert(apart(night, look()) > 5, "the sky is seen");
+dome.userData.sky.visible = true;
+const north = dome.userData.sky.material.uniforms.uAurora;
+north.value = 1;
+T.assert(apart(night, look()) > 0.3, "northern lights are seen");
+north.value = 0;
+
+// The water mirrors what stands above it, also what isn't in the picture itself: a red ball over its upper edge.
+const air = await import(new URL("air.js", document.baseURI).href);
+renderer.setAnimationLoop(null);
+const ball = new THREE.Mesh(new THREE.SphereGeometry(2.5, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(60, 0, 0), fog: false }));
+ball.position.set(-15.8, 15, -27);
+const mirrors = sea.material.uniforms.uHas, seen = (on) => { mirrors.value = on; scene.remove(ball); const without = look(); scene.add(ball); return apart(look(), without); };
+const dull = seen(0), bright2 = seen(1);
+scene.remove(ball);
+T.assert(dull < 0.01, "the ball itself is out of sight");
+T.assert(bright2 > 0.2, `the water mirrors it (${bright2.toFixed(2)})`);
+
+// Every piece is made, draws, and changes the picture; what's wrong in one would be in the console, which the check reads too.
+const ways = {
+  puddles: () => air.puddles({ at: [0, 0.6, 3], size: 8, amount: 1 }), cloudSea: () => air.cloudSea({ at: [0, 0.4, -4], size: 60, height: 1.5 }), grass: () => air.grass({ at: [1, 0, 3], area: 5, count: 3000, height: 1 }),
+  mist: () => air.mist({ area: [8, 3, 8], at: [1, 1, 3], strength: 1 }), fire: () => air.fire({ at: [1.5, 0.4, 3], size: 1.4 }), glow: () => air.glow({ at: [1, 1, 3], size: 3, strength: 1 }),
+  lamp: () => air.lamp({ at: [1, 1, 3], strength: 2 }), beam: () => { const b = air.beam({ at: [-6, 1.5, 0], length: 30, width: 6, strength: 2 }); b.lookAt(8, 1, 1); return b; }, water: () => air.water({ at: [0, 0.5, 0], waves: 0.05 }),
+};
+for (const k of ["rain", "snow", "dust", "embers", "fireflies", "petals", "leaves", "bubbles", "stars"]) ways[k] = () => air.particles(k, { area: [6, 4, 6], at: [1.5, 1.2, 3], count: 3000, strength: 2 });
+air.tick(2); // the same moment for all of them, so that nothing else is different
+const blank = look(), colours = new Set();
+T.assert(apart(blank, look()) === 0, "the same moment gives the same picture");
+for (const [name, make] of Object.entries(ways)) {
+  const o = make();
+  scene.add(o);
+  air.tick(2);
+  const now = look(), d = apart(blank, now), itself = o.userData.cone || o.userData.flame;
+  if (itself) { itself.visible = false; T.assert(apart(now, look()) > 0.1, `${name} is seen itself, not only its light`); }
+  if (o.material?.uniforms?.uSway) colours.add(o.material.uniforms.uCol.value.getHexString());
+  scene.remove(o);
+  T.assert(o.isObject3D && d > 0.1, `${name} is in the picture (${d.toFixed(2)})`);
+  air.tick(2);
+  T.assert(apart(blank, look()) < 0.01, `${name} leaves nothing behind when it's taken out`);
+}
+const wet = sea.material.uniforms.uRain;
+wet.value = 1;
+T.assert(apart(blank, look()) > 0.05, "drops make rings in the water");
+wet.value = 0;
+sea.material.transparent = sea.material.needsUpdate = true;
+const fish = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(0, 8, 0) }));
+fish.position.set(2.5, -1.2, 3.5);
+scene.add(fish);
+const hidden = look();
+sea.material.uniforms.uClear.value = 1;
+T.assert(apart(hidden, look()) > 0.1, "clear water shows what's under it");
+sea.material.uniforms.uClear.value = 0;
+scene.remove(fish);
+T.assert(colours.size === 9, "the nine kinds of small things are nine");
+air.tick(2);
+
+// Models ask the water itself how high it stands, with it or without.
+const high = air.waterHeight(sea, 1, 2);
+T.assert(high !== 0 && sea.waterHeight(1, 2) === high && sea.waterHeight(sea, 1, 2) === high, "the water knows how high it stands");
+boat.position.y = 9;
+air.float(sea, boat);
+T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named first");
+
+// A lamp's strength reaches its light; another size is followed.
+const l = air.lamp({ strength: 1 });
+scene.add(l);
+air.tick(3);
+const one = l.userData.light.intensity;
+l.strength = 3;
+air.tick(3);
+T.assert(Math.abs(l.userData.light.intensity / one - 3) < 0.01, "a lamp's strength reaches its light");
+scene.remove(l);
+picture.resize();
+T.assert(Math.abs(camera.aspect - innerWidth / innerHeight) < 1e-6, "it fills the window");
+T.assert(scene.environment, "metal has something to mirror");
+return "boat afloat, water mirrors, " + Object.keys(ways).length + " pieces drawn, " + renderer.info.programs.length + " shaders";

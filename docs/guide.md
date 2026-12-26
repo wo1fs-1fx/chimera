@@ -693,6 +693,9 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 | `code-playground` | A JavaScript playground: an editor beside a console, each run in a worker of its own so a loop that never ends can be stopped |
 | `comparison-cards` | Products or plans side by side: ratings, pros and cons, a table of specs that marks the best |
 | `three-scene` | A 3D page with three.js that loads a model from the chat's folder and moves its parts by name |
+| `atmosphere` | A 3D picture that moves, with sky, water, mist, light and weather ready-made |
+
+What `atmosphere` brings is in `air.js`, which Chimera puts in the chat's folder beside the page: a sky with stars, clouds, a moon, a sun or northern lights, water that mirrors, clouds seen from above, grass, puddles, mist, beams of light, lamps, fire, rain and snow. Models find these the hardest to write, so here they only build what the scene is about: `/atmosphere a lighthouse in a foggy bay at night`. It goes with a game's skill too: `/third-person-shooter /atmosphere …`.
 
 **Websites**
 

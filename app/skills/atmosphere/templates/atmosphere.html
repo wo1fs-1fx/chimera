@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The boat by the jetty</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05080f; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "air": "./air.js" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { tick, finish, sky, water, float, lamp, mist, grass, particles } from "air"; // air.js lies beside this page
+
+// ===== Settings: change these first =====
+const TOP = "#050a18", HORIZON = "#24364f"; // the sky, and the colour far things fade into
+const CAMERA = [4.6, 1.7, 7.4], LOOK_AT = [0.2, 0.75, 0];
+
+// ===== Renderer, scene and camera =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 1000);
+camera.position.set(...CAMERA);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.target.set(...LOOK_AT);
+orbit.enableDamping = true;
+orbit.maxPolarAngle = 1.54; // never under the water
+
+// ===== The air: sky, light, water and mist, ready-made =====
+scene.fog = new THREE.FogExp2(HORIZON, 0.014);
+scene.add(sky({ top: TOP, horizon: HORIZON, stars: 0.7, clouds: 0.4, moon: { at: [-22, 17, -100], size: 5, light: 0.7, shadow: 12 } }));
+const sea = water({ waves: 0.12, colour: "#07202a" });
+scene.add(sea);
+scene.add(mist({ area: [60, 2.5, 50], at: [0, 1.2, -12], strength: 0.4 }));
+scene.add(particles("fireflies", { area: [12, 2.5, 10], count: 40 }));
+
+// ===== What the scene is about: your own things =====
+const wood = new THREE.MeshStandardMaterial({ color: "#6f4a2c", roughness: 0.85, side: THREE.DoubleSide });
+const dark = new THREE.MeshStandardMaterial({ color: "#1b1c20", roughness: 0.5, metalness: 0.7 });
+function part(geometry, material, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+const boat = new THREE.Group();
+boat.position.set(0.3, 0, 0.4);
+boat.rotation.y = 0.35;
+scene.add(boat);
+part(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1.7, 0.5, 0.62), wood, 0, 0.36, 0, boat);
+const rim = part(new THREE.TorusGeometry(1, 0.035, 10, 60), wood, 0, 0.36, 0, boat);
+rim.rotation.x = Math.PI / 2;
+rim.scale.set(1.7, 0.62, 1);
+for (const x of [-0.7, 0.45]) part(new THREE.BoxGeometry(0.24, 0.04, 1.05), wood, x, 0.26, 0, boat);
+part(new THREE.CylinderGeometry(0.022, 0.028, 0.95, 10), dark, 1.35, 0.72, 0, boat);
+boat.add(lamp({ at: [1.35, 1.24, 0], strength: 1.1, flicker: 0.15, shadow: true }));
+
+const jetty = new THREE.Group();
+jetty.position.set(-1.6, 0, -1.9);
+jetty.rotation.y = 0.3;
+scene.add(jetty);
+for (let i = 0; i < 24; i++) {
+  const plank = part(new THREE.BoxGeometry(0.27, 0.05, 1.3 + (i * 7 % 5) * 0.03), wood, 1.6 - i * 0.3, 0.5 + (i * 5 % 3) * 0.008, 0, jetty);
+  plank.rotation.y = ((i * 11 % 7) - 3) * 0.008;
+  if (i % 5 === 1) for (const z of [-0.6, 0.6]) part(new THREE.CylinderGeometry(0.06, 0.07, 2.2, 10), wood, 1.6 - i * 0.3, -0.3, z, jetty);
+}
+part(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 10), dark, 1.35, 1.25, -0.55, jetty);
+jetty.add(lamp({ at: [1.35, 2.08, -0.55], strength: 1.5, size: 0.1 }));
+
+const reeds = grass({ at: [-6.2, -0.35, -2.5], area: [6, 7], count: 2600, height: 1.5, width: 0.014, wind: 0.35, colour: "#1d2a1c", tip: "#7f8a55" });
+scene.add(reeds);
+
+// ===== Every frame: tick() moves the air, picture.render() draws it all =====
+const picture = finish(renderer, scene, camera, { bloom: 0.4 });
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const t = clock.getElapsedTime();
+  tick(t);
+  float(boat, sea, { length: 3.4, draught: 0.02 });
+  orbit.update();
+  picture.render();
+});
+window.scene3d = { THREE, renderer, scene, camera, sea, boat, picture };
+</script>
+</body>
+</html>

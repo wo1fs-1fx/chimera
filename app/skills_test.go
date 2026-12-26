@@ -1059,6 +1059,18 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		{"make a 3d twin stick shooter for my iphone duo", "duo-3d"},
 		{"make a 3d mobile game where a robot fights drones", "duo-3d"},
 		{"make a 3d game for my foldable phone with knights and skeletons", "duo-3d"},
+		// Pictures that live from their light and weather (Dec 25 2026).
+		{"make an atmospheric 3d scene of a harbour in the fog", "atmosphere"},
+		{"make a moody 3d scene of a campfire in the snow", "atmosphere"},
+		{"build an artistic three.js scene of a lighthouse at night", "atmosphere"},
+		{"make a small work of art in three.js: a boat on a dark lake", "atmosphere"},
+		{"make a piece of 3d art with northern lights over a frozen lake", "atmosphere"},
+		{"make an animated 3d ocean at night for my wall", "atmosphere"},
+		{"make a 3d night scene with a lighthouse and a stormy sea", "atmosphere"},
+		{"make a three.js page that shows my excavator and lets me turn it", "three-scene"},
+		{"make a 3d viewer for a model of my house", "three-scene"},
+		{"write me a short story about a storm at sea", ""},
+		{"make a landing page for a northern lights tour", "landing-page"},
 		// Words that point elsewhere or at nothing (Nov 28's keyword changes).
 		{"make a physics based platformer game", "platformer"},
 		{"make a multiple choice game about dogs", "quiz-app"},
