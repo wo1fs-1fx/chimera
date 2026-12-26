@@ -216,7 +216,7 @@ func (a *App) buildState() UIState {
 	if mem := a.memory.Active(); len(mem) > 0 {
 		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
-	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{}, a.webOn())) + 64
+	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{Version: noteVersion}, a.webOn())) + 64
 	s.Ollama.Models, s.Ollama.Known = a.annotate(s.Ollama.Models), a.annotate(s.Ollama.Known)
 	s.OllamaTools = a.ollamaToolsView(slices.Concat(s.Ollama.Models, s.Ollama.Known)) // those of an Ollama still coming up, too
 	_, noTurn := a.turntableBlender()

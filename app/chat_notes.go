@@ -25,9 +25,9 @@ import (
 	"time"
 )
 
-// noteVersion is the version of Chimera's note to engines that new chats get
-// (modelNoteV2). Chats without a Start have version 1, legacyNote.
-const noteVersion = 2
+// noteVersion is the version of Chimera's note that new chats get: 3 since Dec 26 2026, which also tells of diagrams
+// (diagramNote); 2 was the note without (modelNoteV2 for engines). Chats without a Start have version 1, legacyNote.
+const noteVersion = 3
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
 // set 13 since Dec 22, night (set 12's tools, past the chat's folder once the person allows it, and five new
@@ -360,6 +360,9 @@ func chatSystemNoteHeads(st *ChatStart, pictures, heads bool) string {
 	if pictures {
 		note += "\n\n" + chatPicturesNote
 	}
+	if st.Version >= 3 && canDrawDiagrams() {
+		note += "\n\n" + diagramNote
+	}
 	if heads {
 		note += "\n\n" + chatHeadsNote
 		if pictures {
@@ -515,7 +518,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 		st.Skills = g.app.kitSkills(kit)
 	}
 	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.
-	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, notesBlock(st.Notes))
+	st.Note = spec.noteFor(kit, !g.app.config().SkillsAuto, g.app.deskFacts(), st.Skills, withDiagrams(diagramNote, notesBlock(st.Notes)))
 	return st.Note, can, st.Sees
 }
 

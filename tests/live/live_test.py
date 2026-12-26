@@ -117,6 +117,13 @@ class Ollama(BaseHTTPRequestHandler):
             pass
 
 
+D2 = """#!/bin/bash
+[ "$1" = version ] && { echo v0.11.0; exit 0; }
+while IFS= read -r l; do case "$l" in *SLIP*) echo "err: failed to compile -: -:1:1: it slipped" >&2; exit 1;; esac; done
+echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#345"/></svg>'
+"""
+
+
 # ---------- the test copy ----------
 class Copy:
     """A Chimera of its own, that can be stopped, killed and started again as another build."""
@@ -164,6 +171,14 @@ class Copy:
         self.chat("bread00001", "Sourdough", [("user", "How long does a sourdough rise?"), ("assistant", "About a day in the fridge.")], day(2))
         self.chat("rocks00001", "Rocks", [("user", "What is basalt?"), ("assistant", long), ("user", "And granite?"), ("assistant", long), ("user", "And slate?"), ("assistant", long)], day(2.5))
         self.chat("knots00001", "Knots", [("user", "Which knot holds best?"), ("assistant", "A bowline.")], day(3))
+        self.chat("draws00001", "Diagrams", [("user", "How does the router pick?"), ("assistant", "It scores them.\n\n```d2\nrouter -> expert: \"score\"\n```\n\n" + long),
+                                             ("user", "And the sun?"), ("assistant", "The panels make current.\n\n```d2\nsun: \"The sun\"\nsun -> panels: \"light\"\n```\n\nThat's all.")], day(2.7))
+        self.chat("faulty0001", "A diagram with a slip", [("user", "Draw it"), ("assistant", "Here:\n\n```d2\na: \"SLIP\"\n```")], day(2.8))
+        d2 = os.path.join(self.data, "d2", "0.11.0", "bin")  # what draws them (diagram.go), as a stand-in that says what it was given
+        os.makedirs(d2)
+        with open(os.path.join(d2, "d2"), "w") as f:
+            f.write(D2)
+        os.chmod(os.path.join(d2, "d2"), 0o755)
         for i in range(30):  # a list long enough to scroll
             self.chat("older%05d" % i, "An older chat %d" % (i + 1), [("user", "Question %d" % i), ("assistant", "Answer %d." % i)], day(40 + i))
         self.write("styles/round-1/round.json", {"name": "Round 1", "parts": [{"id": "type", "name": "Type"}, {"id": "colour", "name": "Colour"}],
@@ -718,6 +733,43 @@ def part_code(c, a, b, phone):
         w.sees("Undo under what was done to files", "!!$('#messages .undos [data-undo=u1]')")
     a.click("#messages .undos [data-undo=u1]")
     b.sees("that it was undone", "!$('#messages .undos [data-undo]') && $('#messages .undos .file-card.done')", more="$('#messages .undos').outerHTML.slice(0, 300)")
+
+
+DRAWN = "$$('#messages .preview.drawn img').filter((i) => i.complete && i.naturalWidth)"
+AT_END = "(() => { const m = $('#messages'); return m.scrollHeight - m.scrollTop - m.clientHeight < 5; })()"
+
+
+def part_diagrams(c, a, b, phone):
+    """A diagram in a reply is drawn once it's near, without moving what's being read, and follows its text in both windows."""
+    for w in (a, b):
+        w.chat("draws00001")
+        w.sees("the diagram at the end of the chat", DRAWN + ".length === 1", 6, "$('#messages').innerText.slice(-300)")
+        w.keeps("the end of the chat in sight", AT_END)
+        w.keeps("its text out of sight", "!$$('#messages .code pre')[1].getClientRects().length")
+    # Scrolled up a little at a time, until the first one is near and drawn above what's being read.
+    b.eval("""window.__moved = []; (async () => { const m = $('#messages'), at = () => %s[2].getBoundingClientRect().top;
+      for (let i = 0; i < 80 && m.scrollTop > 0 && %s.length < 2; i++) { const was = at(), top = m.scrollTop; m.scrollTop -= 30; const went = top - m.scrollTop;
+        await new Promise((r) => setTimeout(r, 40)); const d = at() - was - went; if (Math.abs(d) > 1) __moved.push(Math.round(d)); } window.__up = true; })(); 0""" % (MSGS, DRAWN))
+    b.sees("the first one, once it's near", "window.__up && %s.length === 2" % DRAWN, 8)
+    b.keeps("what's being read where it was", "!__moved.length", "__moved.join()")
+    # Its text, changed by hand in one window.
+    a.click("#messages > .msg:last-child [data-code-act=code]")
+    a.sees("the text", "%s.at(-1).querySelector('.code pre').getClientRects().length && !%s.at(-1).querySelector('.preview').getClientRects().length" % (MSGS, MSGS))
+    a.click("#messages > .msg:last-child [data-code-act=edit]")
+    a.soon("!!$('.ce-input')")
+    a.eval("(() => { const t = $('.ce-input'); t.value = t.value.replace('The sun', 'Our star'); t.dispatchEvent(new Event('input', { bubbles: true })); $('.code.editing [data-code-act=save-edit]').click(); })()")
+    b.eval("$('#messages').scrollTop = 1e6")
+    b.sees("the diagram as it was changed there", "%s.some((i) => /Our star/.test(i.alt))" % DRAWN, 5, "$$('#messages .dg').map((i) => i.alt)")
+    a.click("#messages > .msg:last-child [data-code-act=preview]")
+    a.sees("it too", "%s.some((i) => /Our star/.test(i.alt))" % DRAWN, 5, "$$('#messages .dg').map((i) => i.alt)")
+    # One that can't be drawn keeps its text, says why, and can go back to the model.
+    a.chat("faulty0001")
+    a.sees("why one can't be drawn", "/can't be drawn. D2 couldn't draw it: it slipped/.test(($('.dg-told') || {}).textContent) && $('#messages .code pre').getClientRects().length", 5, "$('#messages').innerText")
+    a.click(".dg-told [data-code-act=askdiagram]")
+    a.sees("the words that ask for it again", "/it slipped/.test($('#prompt').value) && $('#prompt').value.includes('```d2')")
+    a.eval("$('#prompt').value = ''")
+    for w in (a, b):
+        w.eval("document.activeElement.blur()")
 
 
 def part_unsent(c, a, b, phone):
@@ -1350,7 +1402,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("diagrams", part_diagrams), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("first", part_first), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):

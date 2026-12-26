@@ -2740,7 +2740,8 @@ function mdTable(rows, sep) {
 }
 
 // ---------- code blocks ----------
-const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts", json: "json", python: "py", py: "py", bash: "sh", sh: "sh", zsh: "sh", shell: "sh", go: "go", rust: "rs", c: "c", cpp: "cpp", java: "java", swift: "swift", sql: "sql", yaml: "yaml", yml: "yaml", xml: "xml", md: "md", markdown: "md", glsl: "glsl", lua: "lua", ruby: "rb", php: "php" };
+const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts", json: "json", python: "py", py: "py", bash: "sh", sh: "sh", zsh: "sh", shell: "sh", go: "go", rust: "rs", c: "c", cpp: "cpp", java: "java", swift: "swift", sql: "sql", yaml: "yaml", yml: "yaml", xml: "xml", md: "md", markdown: "md", glsl: "glsl", lua: "lua", ruby: "rb", php: "php", d2: "d2" };
+const isDiagram = (lang) => lang === "d2"; // diagrams.js draws it
 const isPageCode = (lang, code) => lang === "html" || lang === "htm" || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code));
 const isSVGCode = (lang, code) => lang === "svg" || (lang === "xml" && /^\s*<svg[\s>]/i.test(code)) || (!lang && /^\s*<svg[\s>]/i.test(code));
 function codeBlock(code, lang, n, closed, opts, was) {
@@ -2752,13 +2753,13 @@ function codeBlock(code, lang, n, closed, opts, was) {
     }
   }
   const lines = code ? code.split("\n").length : 0;
-  const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
+  const page = isPageCode(lang, code), svg = isSVGCode(lang, code), diagram = isDiagram(lang);
   // A finished page or drawing can be shown; a whole page is shown straight away.
   // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
-  const preview = closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
-  const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
+  const preview = closed && !opts.live && diagram ? "auto" : closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
+  const heldNote = preview && opts.held && !diagram ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
-  const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
+  const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">${diagram ? "Text" : "Code"}</button><button type="button" class="code-tab" data-code-act="preview">${diagram ? "Diagram" : svg ? "Picture" : "Preview"}</button>` : "";
   // Colored as it's written too, however long (highlight.js): a long reply is drawn
   // again less often instead (painter), so the page stays quick.
   const colored = highlightCode(code, lang, closed);
@@ -2766,7 +2767,7 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const edited = opts.edit && was !== undefined && was !== code
     ? `<span class="code-edited">edited by you</span><button type="button" class="code-putback" data-code-act="putback" title="Put back the code the model wrote">Put back</button>` : "";
   return `<div class="code${long ? " long" : ""}" data-code="${n}" data-lang="${esc(lang)}"${preview ? ` data-preview="${preview}"` : ""}>
-<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${heldNote}${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
+<div class="code-head"><span class="code-lang">${esc(diagram ? "diagram" : lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${heldNote}${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
 <pre><code>${colored}</code></pre>${long ? `<button type="button" class="code-more" data-code-act="more">Show all ${fmtNum(lines)} lines</button>` : ""}</div>`;
 }
 function codeText(block) { return $(":scope > pre > code", block).textContent; }
@@ -2934,6 +2935,7 @@ async function showPageFile(block, box) {
 // files next to it (in the chat's folder) are served from a one-off address
 // that runs on an origin of its own, so it can't reach Chimera.
 async function showPreview(block) {
+  if (isDiagram(block.dataset.lang) && !$(".preview", block)) { showDiagram(block); return; } // diagrams.js
   block.classList.add("previewing");
   $$(".code-tab", block).forEach((b) => b.classList.toggle("on", b.dataset.codeAct === "preview"));
   if ($(".preview", block)) return;
@@ -3040,6 +3042,9 @@ async function codeAction(t) {
     case "cancel-edit": cancelCode(block); break;
     case "save-edit": saveCode(block); break;
     case "putback": putBackCode(block); break;
+    case "picture": saveDiagram(block); break; // diagrams.js, and the two below
+    case "redraw": showDiagram(block); break;
+    case "askdiagram": askDiagram(block); break;
   }
 }
 

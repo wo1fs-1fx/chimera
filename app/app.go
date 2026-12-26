@@ -52,6 +52,7 @@ type App struct {
 	gpuHeads      gpuHeadRuns    // the Heads running here that need the GPU (gpu_heads.go)
 	drives        *DriveManager  // drives and stripes for engines' models (drives.go)
 	previews      previewStore   // pages from chats, shown sandboxed (api_chat.go)
+	diagrams      diagramDrawer  // diagrams in chats (diagram.go)
 	memory        *MemoryStore   // your memory, which new chats start with (memory.go, chat_notes.go)
 	skills        *SkillStore    // tested starting points models pull from (skills.go)
 	styles        *StyleStore    // the style lab's rounds and grades (styles.go)

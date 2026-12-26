@@ -170,9 +170,10 @@ func (ts *toolSet) roomToLook(size int64) (bool, string) {
 // wording of chatPicturesNote.
 const deskPicturesLine = "To show the person a picture of a film, a book, an animal, a place or a thing, start a line with ![its name](picture): Chimera finds the picture itself, so give no link."
 
-// ollamaNotes is what goes after Chimera's own words in the note: the pictures' line when its replies may show
-// pictures from the web, then the person's notes.
+// ollamaNotes is what goes after Chimera's own words in the note: the diagrams' line, the pictures' one when its
+// replies may show pictures from the web, then the person's notes.
 func ollamaNotes(pictures bool, notes string) string {
+	notes = withDiagrams(diagramLine, notes)
 	if !pictures {
 		return notes
 	}
