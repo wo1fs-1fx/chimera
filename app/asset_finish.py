@@ -433,6 +433,124 @@ def own_textures(ob, size):
     return True
 
 
+# ---------- a 3D tool's own colours, held to the drawing's ----------
+
+# OKLab (Björn Ottosson's): colours by how light they look, how red or green, and how yellow or blue
+CONES = np.array([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]])
+LOOKS = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]])
+
+
+def looks(rgb):
+    return np.cbrt(linear(rgb) @ CONES.T) @ LOOKS.T
+
+
+def from_looks(lab):
+    rgb = np.clip((lab @ np.linalg.inv(LOOKS).T) ** 3 @ np.linalg.inv(CONES).T, 0, 1)
+    return np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - 0.055)
+
+
+def hue(lab):
+    return np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+
+
+def strength(lab):
+    return np.hypot(lab[:, 1], lab[:, 2])
+
+
+def apart(a, b):
+    """From hue b to hue a, the short way round."""
+    return (a - b + 180) % 360 - 180
+
+
+def colour_picture(material):
+    """The picture that holds a material's colours."""
+    ask = [next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Base Color"]]
+    while ask:
+        for link in ask.pop(0).links:
+            if link.from_node.type == "TEX_IMAGE":
+                return link.from_node.image
+            ask += [i for i in link.from_node.inputs if i.is_linked]
+    return None
+
+
+def as_drawn(ob, px, view):
+    """Turns the hues of a model's own textures to those of the drawing it was made from. The tool guesses what colour a
+    thing has under the light it was drawn in, and is often off: an orange loader came yellow, an orange excavator red.
+    At every place the drawing shows, both are known: each hue is turned by what its places say, if they agree. How light
+    a place is stays as it came, since a drawing has its light in it. Returns by how many degrees a hue was turned, at
+    most."""
+    me = ob.data
+    h, w = px.shape[:2]
+    at, weight = view
+    me.calc_loop_triangles()
+    tris = np.array([t.vertices for t in me.loop_triangles])
+    loops = np.array([t.loops for t in me.loop_triangles])
+    slot = np.array([t.material_index for t in me.loop_triangles])
+    uv = np.empty(len(me.loops) * 2, dtype=np.float32)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    co = coords(me)[tris]
+    size = np.linalg.norm(np.cross(co[:, 1] - co[:, 0], co[:, 2] - co[:, 0]), axis=1) * (weight[tris].min(1) > 0.35)
+    if not size.sum() > 0:
+        return 0.0
+    rng = np.random.default_rng(1)
+    t = rng.choice(len(tris), 40_000, p=size / size.sum())
+    share = np.sort(rng.random((len(t), 2)), axis=1)
+    share = np.stack([share[:, 0], share[:, 1] - share[:, 0], 1 - share[:, 1]], axis=1)[:, :, None]
+    place, uv, slot = (at[tris[t]] * share).sum(1), (uv[loops[t]] * share).sum(1) % 1.0, slot[t]
+    row, col = np.clip((place[:, 1] * h).astype(int), 2, h - 3), np.clip((place[:, 0] * w).astype(int), 2, w - 3)
+    around = np.stack([px[row + i, col + j] for i in (-2, 0, 2) for j in (-2, 0, 2)])
+    inside = around[:, :, 3].min(0) > 0.95  # at its outline the two are easily a little apart
+    drawn = looks(around[:, :, :3].mean(0))
+    turned, done = 0.0, set()
+    for k, material in enumerate(me.materials):
+        image = colour_picture(material) if material else None
+        here = inside & (slot == k)
+        if image is None or image in done or here.sum() < 500:
+            continue
+        done.add(image)
+        tw, th = image.size
+        pixels = np.empty(tw * th * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        pixels = pixels.reshape(th, tw, 4)
+        came = looks(pixels[(uv[here, 1] * th).astype(int) % th, (uv[here, 0] * tw).astype(int) % tw, :3])
+        theirs, off = drawn[here], apart(hue(drawn[here]), hue(came))
+        coloured = strength(came) > 0.05
+        found = []  # a hue, what to turn it by, how much stronger to make it, and from how many places that is known
+        for middle in range(0, 360, 10):
+            near = coloured & (np.abs(apart(hue(came), middle)) < 12)
+            both = near & (strength(theirs) > 0.04)
+            if both.sum() < max(100, 0.02 * coloured.sum(), 0.2 * near.sum()):
+                continue
+            by = float(np.median(off[both]))
+            agree = both & (np.abs(off - by) < 15)
+            if abs(by) > 45 or agree.sum() < 0.6 * both.sum():
+                continue
+            # its light washes a drawing out, never the other way round: it's as strong as where it's drawn well, at least
+            more = np.clip(np.percentile(strength(theirs[agree]), 75) / np.median(strength(came[agree])), 1, 1.3)
+            found.append((middle, by, more, agree.sum()))
+        # The drawing's outline fits the model's only roughly, so a thin gold line on a green boiler is held to the green
+        # beside it: what would get the hue of something bigger on it stays as it came.
+        found = [f for f in found if not any(g[3] > 2 * f[3] and abs(apart(g[0], f[0])) > 25 and abs(apart(g[0] + g[1], f[0] + f[1])) < 20 for g in found)]
+        if not found:
+            continue
+        turned = max([turned] + [f[1] for f in found], key=abs)
+        lab = looks(pixels[:, :, :3].reshape(-1, 3))
+        angle, strong = hue(lab), strength(lab)
+        by, more, sure = np.zeros(len(lab)), np.zeros(len(lab)), np.full(len(lab), 1e-6)
+        for middle, b, m, n in found:
+            near = np.exp(-((apart(angle, middle) / 14.0) ** 2)) * n
+            by, more, sure = by + near * b, more + near * (m - 1), sure + near
+        part = np.clip(sure / (0.02 * coloured.sum()), 0, 1) * np.clip((strong - 0.02) / 0.04, 0, 1) / sure  # what's grey stays so
+        by, more = np.radians(by * part), 1 + more * part
+        a, b = lab[:, 1] * more, lab[:, 2] * more
+        lab[:, 1], lab[:, 2] = a * np.cos(by) - b * np.sin(by), a * np.sin(by) + b * np.cos(by)
+        pixels[:, :, :3] = from_looks(lab).reshape(th, tw, 3)
+        image.pixels.foreach_set(pixels.ravel())
+        image.update()
+    return turned
+
+
 # ---------- size, pivot and facing ----------
 
 def place(ob, kind, size, facing, grip, view, grip_at):
@@ -521,7 +639,12 @@ def main():
     elif boxy(ob):
         mirror = "round"
     views = projections(ob, (theta, phi), mirror)
-    share = 1.0 if own else paint(ob, image, views, int(job.get("texture", 1024)))
+    hues = 0.0
+    if own:
+        say("Holding its colours to the drawing's")
+        share, hues = 1.0, as_drawn(ob, px.reshape(h, w, 4), views[0])
+    else:
+        share = paint(ob, image, views, int(job.get("texture", 1024)))
     say("Sizing it")
     grip_at = grip_point(ob, views, job.get("grip")) if job["kind"] == "weapon" else None
     gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at)
@@ -531,7 +654,7 @@ def main():
     d = co.max(0) - co.min(0)
     with open(job["facts"], "w") as f:  # sizes as three.js sees them: x, y up, z
         json.dump({"size": [round(float(d[0]), 3), round(float(d[2]), 3), round(float(d[1]), 3)], "triangles": int(tris),
-                   "grip": gripped, "turned": theta, "outline": round(iou, 3), "painted": share, "own": own}, f)
+                   "grip": gripped, "turned": theta, "outline": round(iou, 3), "painted": share, "own": own, "hues": round(hues, 1)}, f)
     say("Done")
 
 

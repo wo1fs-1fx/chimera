@@ -55,6 +55,7 @@ type finishFacts struct {
 	Outline   float64    `json:"outline"` // how well its outline matched the picture's, 0..1
 	Painted   float64    `json:"painted"` // the share of it the picture painted
 	Own       bool       `json:"own"`     // it kept the textures it came with
+	Hues      float64    `json:"hues"`    // by how many degrees one of its hues was turned to be the drawing's, at most
 }
 
 // finishProp runs the finisher on a mesh and its cut-out picture.

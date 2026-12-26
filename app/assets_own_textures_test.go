@@ -9,6 +9,8 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -291,6 +293,15 @@ func sidePaint(face int, u, v float64) color.NRGBA {
 // front of it) and phi above. A lamp makes every colour lighter than the box's own.
 func boxPhoto(t *testing.T, size [3]float32, theta, phi float64) []byte {
 	t.Helper()
+	return boxPhotoOf(t, size, theta, phi, func(face int, u, v float64) color.NRGBA {
+		c := sidePaint(face, u, v)
+		return color.NRGBA{c.R/2 + 110, c.G/2 + 110, c.B/2 + 110, 255}
+	})
+}
+
+// boxPhotoOf is a photo of anyBox with any paint, as it is.
+func boxPhotoOf(t *testing.T, size [3]float32, theta, phi float64, paint func(face int, u, v float64) color.NRGBA) []byte {
+	t.Helper()
 	th, ph := theta*math.Pi/180, phi*math.Pi/180
 	toward := [3]float64{math.Sin(th) * math.Cos(ph), math.Sin(ph), math.Cos(th) * math.Cos(ph)}
 	right := [3]float64{math.Cos(th), 0, -math.Sin(th)}
@@ -324,8 +335,7 @@ func boxPhoto(t *testing.T, size [3]float32, theta, phi float64) []byte {
 			}
 		}
 		if face >= 0 {
-			c := sidePaint(face, u, v)
-			im.SetNRGBA(i%px, i/px, color.NRGBA{c.R/2 + 110, c.G/2 + 110, c.B/2 + 110, 255})
+			im.SetNRGBA(i%px, i/px, paint(face, u, v))
 		}
 	}
 	b, err := encodePNG(im)
@@ -603,4 +613,113 @@ func TestRealBlenderLeavesWhatIsNoBoxAsItCame(t *testing.T) {
 	if w := max(facts.Size[0], facts.Size[2]) / min(facts.Size[0], facts.Size[2]); w > 1.4 {
 		t.Errorf("it was squared up: %v", facts.Size)
 	}
+}
+
+// boxColours is the colour in the middle of each side's cell, as the finished file holds it.
+func boxColours(t *testing.T, glb []byte) (out [6]color.NRGBA) {
+	t.Helper()
+	var doc struct {
+		Images      []struct{ BufferView int }
+		BufferViews []struct{ ByteOffset, ByteLength int }
+	}
+	n := int(binary.LittleEndian.Uint32(glb[12:]))
+	if err := json.Unmarshal(glb[20:20+n], &doc); err != nil {
+		t.Fatal(err)
+	}
+	v := doc.BufferViews[doc.Images[0].BufferView]
+	pic := glb[28+n+v.ByteOffset:][:v.ByteLength]
+	im, _, err := image.Decode(bytes.NewReader(pic))
+	if err != nil { // a WebP: macOS reads it
+		at := filepath.Join(t.TempDir(), "colours.webp")
+		if err := os.WriteFile(at, pic, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if im, err = sipsCopy(context.Background(), at, fileFacts{}); err != nil {
+			t.Skipf("nothing here reads its picture: %v", err)
+		}
+	}
+	w, h := im.Bounds().Dx(), im.Bounds().Dy()
+	for i := range out {
+		out[i] = color.NRGBAModel.Convert(im.At(w*(2*(i%3)+1)/6, h*(2*(i/3)+1)/4)).(color.NRGBA)
+	}
+	return out
+}
+
+// Real Blender: a tool that paints a model guesses its colours, and is often off (an orange loader came yellow). Its hues
+// are turned to the drawing's, on the sides the drawing doesn't show as well; what's grey stays grey, what's right stays
+// as it is, and so does what the drawing says nothing clear about.
+func TestRealBlenderHoldsAModelsColoursToItsDrawing(t *testing.T) {
+	blender := testBlender(t)
+	yellow, orange, grey, blue := color.NRGBA{195, 129, 20, 255}, color.NRGBA{226, 117, 57, 255}, color.NRGBA{90, 90, 90, 255}, color.NRGBA{40, 70, 190, 255}
+	sides := func(front, left, top, others color.NRGBA) func(int, float64, float64) color.NRGBA {
+		return func(face int, _, _ float64) color.NRGBA {
+			return [6]color.NRGBA{front, others, others, left, top, others}[face]
+		}
+	}
+	halves := func(face int, u, _ float64) color.NRGBA { // its yellow is drawn red here and green there
+		if u < .5 {
+			return color.NRGBA{200, 60, 40, 255}
+		}
+		return color.NRGBA{90, 160, 40, 255}
+	}
+	gold, green := color.NRGBA{190, 150, 40, 255}, color.NRGBA{40, 120, 50, 255}
+	trimmed := func(at float64) func(int, float64, float64) color.NRGBA { // a green box with a gold line down the middle of each side, or beside it
+		return func(face int, u, _ float64) color.NRGBA {
+			if face == 3 {
+				return grey
+			}
+			if math.Abs(u-at) < .08 {
+				return gold
+			}
+			return green
+		}
+	}
+	for _, c := range []struct {
+		what        string
+		came, drawn func(int, float64, float64) color.NRGBA
+		want        [3]color.NRGBA // whose hue its front, its back (which the drawing doesn't show) and its top have then
+		turned      float64
+	}{
+		{"an orange loader that came yellow", sides(yellow, grey, blue, yellow), sides(orange, grey, blue, orange), [3]color.NRGBA{orange, orange, blue}, -25},
+		{"one that came right", sides(orange, grey, blue, orange), sides(orange, grey, blue, orange), [3]color.NRGBA{orange, orange, blue}, 0},
+		{"one whose drawing shows it in two colours", sides(yellow, yellow, yellow, yellow), halves, [3]color.NRGBA{yellow, yellow, yellow}, 0},
+		{"gold lines on green, drawn a little beside their place", trimmed(.5), trimmed(.7), [3]color.NRGBA{gold, gold, gold}, 0},
+		{"one that's grey in its drawing", sides(yellow, grey, blue, yellow), sides(grey, grey, blue, grey), [3]color.NRGBA{yellow, yellow, blue}, 0},
+	} {
+		size := [3]float32{1, .9, 2.4}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		glb, facts, err := finishProp(ctx, blender, anyBox(t, size, 45, 600, false, c.came), boxPhotoOf(t, size, -45, 22, c.drawn), finishJob{Kind: kindVehicle, Size: 3, Facing: "right", Triangles: 8000, Own: 20000, Texture: 512}, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		if math.Abs(facts.Hues-c.turned) > 3 {
+			t.Errorf("%s: its hues were turned by %v, want %v", c.what, facts.Hues, c.turned)
+		}
+		got := boxColours(t, glb)
+		for i, side := range []int{0, 1, 4} {
+			h, strong := labHue(got[side])
+			if want, _ := labHue(c.want[i]); strong < .05 || math.Abs(math.Mod(h-want+540, 360)-180) > 5 {
+				t.Errorf("%s: side %d is %v, hue %.1f, want %.1f", c.what, side, got[side], h, want)
+			}
+		}
+		if _, strong := labHue(got[3]); (strong < .02) != (c.came(3, 0, 0) == grey) {
+			t.Errorf("%s: its left side is %v", c.what, got[3])
+		}
+	}
+}
+
+// labHue is a colour's hue in degrees and how strong it is, in OKLab.
+func labHue(c color.NRGBA) (hue, strong float64) {
+	f := func(v uint8) float64 {
+		if x := float64(v) / 255; x > 0.04045 {
+			return math.Pow((x+0.055)/1.055, 2.4)
+		} else {
+			return x / 12.92
+		}
+	}
+	r, g, b := f(c.R), f(c.G), f(c.B)
+	l, m, s := math.Cbrt(0.4122214708*r+0.5363325363*g+0.0514459929*b), math.Cbrt(0.2119034982*r+0.6806995451*g+0.1073969566*b), math.Cbrt(0.0883024619*r+0.2817188376*g+0.6299787005*b)
+	x, y := 1.9779984951*l-2.4285922050*m+0.4505937099*s, 0.0259040371*l+0.7827717662*m-0.8086757660*s
+	return math.Atan2(y, x) * 180 / math.Pi, math.Hypot(x, y)
 }
