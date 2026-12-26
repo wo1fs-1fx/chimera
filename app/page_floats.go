@@ -53,8 +53,8 @@ func standsOnNothing(ctx context.Context, cc *cdpConn) (found []floating) {
 	return found
 }
 
-// floatWords tells of them in a sentence or three, "" for none.
-func floatWords(found []floating) string {
+// floatWords tells of them in a sentence or three, "" for none. where says which scene it's about, for whoever isn't told.
+func floatWords(found []floating, where string) string {
 	if len(found) == 0 {
 		return ""
 	}
@@ -66,7 +66,7 @@ func floatWords(found []floating) string {
 		return s + fmt.Sprintf(", %v × %v × %v units, around %v, %v, %v: its lowest point is at y = %v, and what's under it (%s) ends at y = %v", f.Size[0], f.Size[1], f.Size[2], f.At[0], f.At[1], f.At[2], f.Low, f.Over, f.On)
 	}
 	if len(found) == 1 {
-		return fmt.Sprintf("Something stands on nothing: %s. It touches nothing else either. If it isn't meant to float, lower it by %.2g.", one(found[0]), found[0].Low-found[0].On)
+		return fmt.Sprintf("Something%s stands on nothing: %s. It touches nothing else either. If it isn't meant to float, lower it by %.2g.", where, one(found[0]), found[0].Low-found[0].On)
 	}
 	var s []string
 	for _, f := range found[:min(len(found), 3)] {
@@ -75,7 +75,7 @@ func floatWords(found []floating) string {
 	if n := len(found) - len(s); n > 0 {
 		s = append(s, fmt.Sprintf("and %d more", n))
 	}
-	return fmt.Sprintf("%d things stand on nothing: %s. They touch nothing else either. If they aren't meant to float, lower each by the difference.", len(found), strings.Join(s, "; "))
+	return fmt.Sprintf("%d things%s stand on nothing: %s. They touch nothing else either. If they aren't meant to float, lower each by the difference.", len(found), where, strings.Join(s, "; "))
 }
 
 // hints is what looks off in the scene without being wrong for sure, for the play of a page: only what's plain to see.
@@ -86,7 +86,7 @@ func (v threeLook) hints() (off []string) {
 			plain = append(plain, f)
 		}
 	}
-	if s := floatWords(plain); s != "" {
+	if s := floatWords(plain, " in its 3D scene"); s != "" {
 		off = append(off, s)
 	}
 	return off

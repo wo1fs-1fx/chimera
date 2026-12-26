@@ -4572,7 +4572,7 @@ function fillPageCheck(el, m) {
     box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
     box.className = "page-told ok";
-    box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors${(pc.hints || []).length ? `, but something in it looks off: ${esc(pc.hints[0])}` : "."}<span class="pt-what">${esc(pc.played || "")}</span>${(pc.hints || []).length ? `<button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button>` : ""}</span>`;
+    box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors${(pc.hints || []).length ? `, but one thing looks off: ${esc(pc.hints[0])}` : "."}<span class="pt-what">${esc(pc.played || "")}</span>${(pc.hints || []).length ? `<button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button>` : ""}</span>`;
   } else {
     const probs = [...(pc.problems || []), ...(pc.hints || [])];
     box.className = "page-told bad";

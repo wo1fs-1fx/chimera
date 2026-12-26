@@ -22,20 +22,20 @@ func TestHowWhatFloatsIsTold(t *testing.T) {
 	tower := floating{What: "`tower`", N: 20, Size: [3]float64{6.3, 19.4, 6.3}, At: [3]float64{0, 15.2, 0}, Low: 5.5, On: 4.21, Over: "an unnamed IcosahedronGeometry", Share: 0.55}
 	buoy := floating{What: "`buoy`", N: 1, Size: [3]float64{1, 2, 1}, At: [3]float64{9, 1.3, 0}, Low: 0.3, Over: "`sea`", Share: 0.06}
 	const told = "`tower` with what's joined to it (20 pieces), 6.3 × 19.4 × 6.3 units, around 0, 15.2, 0: its lowest point is at y = 5.5, and what's under it (an unnamed IcosahedronGeometry) ends at y = 4.21"
-	if got, want := floatWords([]floating{tower}), "Something stands on nothing: "+told+". It touches nothing else either. If it isn't meant to float, lower it by 1.3."; got != want {
+	if got, want := floatWords([]floating{tower}, ""), "Something stands on nothing: "+told+". It touches nothing else either. If it isn't meant to float, lower it by 1.3."; got != want {
 		t.Errorf("%s\nwant %s", got, want)
 	}
-	if got, want := floatWords([]floating{tower, buoy, buoy, buoy}), "4 things stand on nothing: "+told+"; `buoy`, 1 × 2 × 1 units, around 9, 1.3, 0: its lowest point is at y = 0.3, and what's under it (`sea`) ends at y = 0; `buoy`, "; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "; and 1 more. They touch nothing else either. If they aren't meant to float, lower each by the difference.") {
+	if got, want := floatWords([]floating{tower, buoy, buoy, buoy}, " here"), "4 things here stand on nothing: "+told+"; `buoy`, 1 × 2 × 1 units, around 9, 1.3, 0: its lowest point is at y = 0.3, and what's under it (`sea`) ends at y = 0; `buoy`, "; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "; and 1 more. They touch nothing else either. If they aren't meant to float, lower each by the difference.") {
 		t.Errorf("%s\nwant %s…", got, want)
 	}
 	v := threeLook{Things: 9, Meshes: 9, Seen: 9, Floats: []floating{tower, buoy}}
-	if h := v.hints(); len(h) != 1 || !strings.HasPrefix(h[0], "Something stands on nothing: `tower`") {
+	if h := v.hints(); len(h) != 1 || !strings.HasPrefix(h[0], "Something in its 3D scene stands on nothing: `tower`") {
 		t.Errorf("a play tells of what's plain to see: %q", h)
 	}
 	if len(v.faults(true)) != 0 || len(v.faults(false)) != 1 || !strings.HasPrefix(v.faults(false)[0], "2 things stand on nothing: ") {
 		t.Errorf("it's no fault of a page that ran, and check_page tells of all: %q, %q", v.faults(true), v.faults(false))
 	}
-	if h := (threeLook{Floats: []floating{buoy}}).hints(); len(h) != 0 || floatWords(nil) != "" {
+	if h := (threeLook{Floats: []floating{buoy}}).hints(); len(h) != 0 || floatWords(nil, "") != "" {
 		t.Errorf("little things: %q", h)
 	}
 }
@@ -59,7 +59,7 @@ if (window.__THREE_DEVTOOLS__) __THREE_DEVTOOLS__.dispatchEvent(new CustomEvent(
 </script></body></html>`
 	}
 	const says = "Something stands on nothing: `tower`, 4 × 15 × 4 units, around 0, 12.8, 0: its lowest point is at y = 5.3, and what's under it (`rock`) ends at y = 4. It touches nothing else either. If it isn't meant to float, lower it by 1.3."
-	if pc := playPage(t.Context(), page("5.3"), "", false); !pc.OK || len(pc.Problems) != 0 || len(pc.Hints) != 1 || pc.Hints[0] != "in its 3D scene: "+says {
+	if pc := playPage(t.Context(), page("5.3"), "", false); !pc.OK || len(pc.Problems) != 0 || len(pc.Hints) != 1 || pc.Hints[0] != strings.Replace(says, "Something", "Something in its 3D scene", 1) {
 		t.Errorf("the play: %+v", pc)
 	}
 	if pc := playPage(t.Context(), page("4"), "", false); !pc.OK || len(pc.Hints) != 0 {

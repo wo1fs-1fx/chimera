@@ -386,9 +386,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			for _, s := range v.faults(true) {
 				problems = append(problems, "in its 3D scene: "+s)
 			}
-			for _, s := range v.hints() {
-				out.Hints = append(out.Hints, "in its 3D scene: "+s)
-			}
+			out.Hints = append(out.Hints, v.hints()...)
 			if dark != "" && !stuck {
 				if why, fault := whyDark(ctx, r.cc, dark, seen); fault {
 					problems = append(problems, darkWords(dark, why))

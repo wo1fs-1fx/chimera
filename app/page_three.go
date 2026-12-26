@@ -277,7 +277,7 @@ func (v threeLook) faults(sure bool) (bad []string) {
 		bad = append(bad, fmt.Sprintf("%d things are drawn inside others just like them, in the very same place: %s. If they belong in places of their own, those were never set: give a position to what's added to the scene (the group they're in, when they have one).",
 			v.Piled, strings.Join(v.Pile, "; ")))
 	}
-	if s := floatWords(v.Floats); !sure && s != "" {
+	if s := floatWords(v.Floats, ""); !sure && s != "" {
 		bad = append(bad, s)
 	}
 	const copyIt = "a plain .clone() of a rigged model does that. Copy it with SkeletonUtils.clone (three/addons/utils/SkeletonUtils.js), and give the copy an AnimationMixer of its own"

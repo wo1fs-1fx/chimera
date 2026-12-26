@@ -75,7 +75,7 @@ function run(code, known, calls = []) {
 {
   const box = { hidden: true }, told = (page_check) => { delete box._key; run(`${fn("fillPageCheck")}; return fillPageCheck;`, { $: () => box, esc: (x) => x.replace(/</g, "&lt;"), noBrowser: () => "" })({}, { page_check }); return box.innerHTML.replace(/<button[^>]*>([^<]*)<\/button>/g, "[$1]").replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"); };
   same(told({ ok: true, secs: 6, played: "pressed keys" }), "|Chimera played the page it wrote in a hidden Chrome (6 s): it ran with no errors.|pressed keys|", "a page that ran");
-  same([told({ ok: true, secs: 6, played: "pressed keys", hints: ["the <tower> stands on nothing"] }), box.className], ["|Chimera played the page it wrote in a hidden Chrome (6 s): it ran with no errors, but something in it looks off: the &lt;tower> stands on nothing|pressed keys|[Ask it to fix that]|", "page-told ok"], "one that ran, and in which something looks off");
+  same([told({ ok: true, secs: 6, played: "pressed keys", hints: ["the <tower> stands on nothing"] }), box.className], ["|Chimera played the page it wrote in a hidden Chrome (6 s): it ran with no errors, but one thing looks off: the &lt;tower> stands on nothing|pressed keys|[Ask it to fix that]|", "page-told ok"], "one that ran, and in which something looks off");
   same(told({ secs: 6, played: "pressed keys", problems: ["x is not defined"], hints: ["the tower stands on nothing"] }), "|Chimera played the page it wrote in a hidden Chrome (6 s), and it broke: x is not defined|the tower stands on nothing|pressed keys|[Ask it to fix that]|", "one that broke");
 }
 
