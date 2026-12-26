@@ -194,6 +194,7 @@ type threeLook struct {
 	Unlit  int        `json:"unlit"`  // things that need light in a scene without any
 	Wide   int        `json:"wide"`   // how much too wide everything is drawn, in percent (under 0: too narrow)
 	Aspect []float64  `json:"aspect"` // the camera's, and that of the canvas as it's shown
+	Floats []floating `json:"-"`      // what stands on nothing (page_floats.go)
 }
 
 // lookIntoThree is what's in the 3D scene the page draws now; false for a page that draws none.
@@ -209,6 +210,9 @@ func lookIntoThree(ctx context.Context, cc *cdpConn) (v threeLook, has bool) {
 	}
 	if json.Unmarshal(res, &r) != nil || json.Unmarshal([]byte(r.Result.Value), &v) != nil {
 		return v, false
+	}
+	if v.Meshes > 1 && !v.Lost {
+		v.Floats = standsOnNothing(ctx, cc)
 	}
 	return v, v.Things > 0 || v.Meshes > 0
 }
@@ -272,6 +276,9 @@ func (v threeLook) faults(sure bool) (bad []string) {
 	if !sure && v.Piled > 0 {
 		bad = append(bad, fmt.Sprintf("%d things are drawn inside others just like them, in the very same place: %s. If they belong in places of their own, those were never set: give a position to what's added to the scene (the group they're in, when they have one).",
 			v.Piled, strings.Join(v.Pile, "; ")))
+	}
+	if s := floatWords(v.Floats); !sure && s != "" {
+		bad = append(bad, s)
 	}
 	const copyIt = "a plain .clone() of a rigged model does that. Copy it with SkeletonUtils.clone (three/addons/utils/SkeletonUtils.js), and give the copy an AnimationMixer of its own"
 	if v.Strays > 0 {

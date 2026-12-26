@@ -65,6 +65,18 @@ function run(code, known, calls = []) {
   same(press(""), fix, "an empty box gets its words");
   same(press("  and make the sky green\n"), `${fix}\n\nand make the sky green`, "what you had typed goes with them");
   same([press(fix), press(`${fix}\n\nand make the sky green`)], [fix, `${fix}\n\nand make the sky green`], "pressed twice, it says it once");
+  el._m.page_check.hints = ["the tower stands on nothing"];
+  same(press(""), fix.replace("not defined\n", "not defined\n- the tower stands on nothing\n"), "what looks off goes along with what broke");
+  el._m.page_check = { ok: true, played: "pressed keys", hints: ["the tower stands on nothing"] };
+  same(press(""), "The page you wrote runs, but something in it looks off. Chimera played it in a hidden Chrome (pressed keys) and found:\n- the tower stands on nothing\n\nFix that.", "and has words of its own for a page that ran");
+}
+
+// ---------- what the play of a page came to ----------
+{
+  const box = { hidden: true }, told = (page_check) => { delete box._key; run(`${fn("fillPageCheck")}; return fillPageCheck;`, { $: () => box, esc: (x) => x.replace(/</g, "&lt;"), noBrowser: () => "" })({}, { page_check }); return box.innerHTML.replace(/<button[^>]*>([^<]*)<\/button>/g, "[$1]").replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"); };
+  same(told({ ok: true, secs: 6, played: "pressed keys" }), "|Chimera played the page it wrote in a hidden Chrome (6 s): it ran with no errors.|pressed keys|", "a page that ran");
+  same([told({ ok: true, secs: 6, played: "pressed keys", hints: ["the <tower> stands on nothing"] }), box.className], ["|Chimera played the page it wrote in a hidden Chrome (6 s): it ran with no errors, but something in it looks off: the &lt;tower> stands on nothing|pressed keys|[Ask it to fix that]|", "page-told ok"], "one that ran, and in which something looks off");
+  same(told({ secs: 6, played: "pressed keys", problems: ["x is not defined"], hints: ["the tower stands on nothing"] }), "|Chimera played the page it wrote in a hidden Chrome (6 s), and it broke: x is not defined|the tower stands on nothing|pressed keys|[Ask it to fix that]|", "one that broke");
 }
 
 // ---------- a long message of one line ----------

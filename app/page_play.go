@@ -29,6 +29,7 @@ import (
 type PageCheck struct {
 	OK       bool     `json:"ok"`
 	Problems []string `json:"problems,omitempty"`
+	Hints    []string `json:"hints,omitempty"`  // what looks off in it and may be meant so: it's no reason to say that it broke
 	Played   string   `json:"played,omitempty"` // what was done to it
 	Why      string   `json:"why,omitempty"`    // why it couldn't be played
 	Secs     float64  `json:"secs"`
@@ -84,6 +85,9 @@ func runsCode(page string) bool {
 // web/app.js; a test keeps the two the same). No skill is picked for such a message
 // (asksForFix, skills_pick.go).
 const pageFixAsk = "The page you wrote breaks when it runs."
+
+// pageOffAsk begins it for a page that ran, and in which something looks off (PageCheck.Hints).
+const pageOffAsk = "The page you wrote runs, but something in it looks off."
 
 // pageLineRe finds where a problem says it happened in the page itself.
 var pageLineRe = regexp.MustCompile(`(?:\(|called from )the page, line (\d+)(?:, column (\d+))?\)`)
@@ -305,10 +309,13 @@ func runPlayPageCLI(file string) int {
 		return 2
 	case pc.OK:
 		fmt.Printf("ran with no errors in %.1f s (%s)\n", pc.Secs, pc.Played)
+		for _, h := range pc.Hints {
+			fmt.Println("  ? " + h)
+		}
 		return 0
 	}
 	fmt.Printf("broke in %.1f s (%s):\n", pc.Secs, pc.Played)
-	for _, p := range pc.Problems {
+	for _, p := range append(pc.Problems, pc.Hints...) {
 		fmt.Println("  - " + p)
 	}
 	return 1
@@ -343,7 +350,7 @@ func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck
 	for _, p := range quoteLines(run.Problems, html) {
 		pc.Problems = append(pc.Problems, playWords(p))
 	}
-	pc.OK = len(pc.Problems) == 0
+	pc.OK, pc.Hints = len(pc.Problems) == 0, run.Hints
 	return pc
 }
 

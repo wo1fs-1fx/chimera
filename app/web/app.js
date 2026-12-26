@@ -4572,9 +4572,9 @@ function fillPageCheck(el, m) {
     box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
     box.className = "page-told ok";
-    box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors.<span class="pt-what">${esc(pc.played || "")}</span></span>`;
+    box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors${(pc.hints || []).length ? `, but something in it looks off: ${esc(pc.hints[0])}` : "."}<span class="pt-what">${esc(pc.played || "")}</span>${(pc.hints || []).length ? `<button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button>` : ""}</span>`;
   } else {
-    const probs = pc.problems || [];
+    const probs = [...(pc.problems || []), ...(pc.hints || [])];
     box.className = "page-told bad";
     box.innerHTML = `<span class="led brick"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}, and it broke: ${esc(probs[0] || "")}${probs.length > 1 ? `<span class="pt-more">${probs.slice(1).map((p) => `<span>${esc(p)}</span>`).join("")}</span>` : ""}<span class="pt-what">${esc(pc.played || "")}</span><button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button></span>`;
   }
@@ -7279,7 +7279,7 @@ async function msgAction(t) {
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
-      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
+      p.value = `The page you wrote ${(pc.problems || []).length ? "breaks when it runs" : "runs, but something in it looks off"}. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${[...(pc.problems || []), ...(pc.hints || [])].map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
       if (typed) p.value = typed.startsWith(p.value) ? typed : `${p.value}\n\n${typed}`; // what you had typed goes with it
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();

@@ -219,7 +219,8 @@ func (a *App) gameChat(sess *Session) bool {
 // asksForFix says whether a message is Ask it to fix that's own words (pageFixAsk): it
 // asks to mend the page the chat has, so no starting point is picked for it.
 func asksForFix(text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(text), pageFixAsk)
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, pageFixAsk) || strings.HasPrefix(text, pageOffAsk)
 }
 
 // fixWholeAsk is how Ask it to fix that's message ended before edits, asking for the whole page in

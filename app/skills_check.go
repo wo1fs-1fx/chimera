@@ -249,6 +249,7 @@ func (r *pageRig) stop() {
 type pageRun struct {
 	Said     string
 	Problems []string // with "not in the chat's folder" for a file that isn't there
+	Hints    []string // what looks off in a page that's played, and may be meant so
 	Offline  bool     // something it loads from the internet couldn't be reached
 	Kept     []string // held: the sites it was kept from (web_guard.go)
 	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
@@ -384,6 +385,9 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			three, threeAt = v, len(problems)
 			for _, s := range v.faults(true) {
 				problems = append(problems, "in its 3D scene: "+s)
+			}
+			for _, s := range v.hints() {
+				out.Hints = append(out.Hints, "in its 3D scene: "+s)
 			}
 			if dark != "" && !stuck {
 				if why, fault := whyDark(ctx, r.cc, dark, seen); fault {

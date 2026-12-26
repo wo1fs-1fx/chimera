@@ -548,7 +548,12 @@ func TestAskItToFixThatsWordsAreKnown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(js), "p.value = `"+pageFixAsk+" ") {
-		t.Fatalf("web/app.js's fixpage no longer begins %q", pageFixAsk)
+	const begins = "The page you wrote "
+	broke, off := strings.TrimSuffix(strings.TrimPrefix(pageFixAsk, begins), "."), strings.TrimSuffix(strings.TrimPrefix(pageOffAsk, begins), ".")
+	if !strings.Contains(string(js), "p.value = `"+begins+"${(pc.problems || []).length ? \""+broke+"\" : \""+off+"\"}. ") {
+		t.Fatalf("web/app.js's fixpage no longer begins %q, or %q", pageFixAsk, pageOffAsk)
+	}
+	if !asksForFix(pageFixAsk+" x") || !asksForFix(" "+pageOffAsk+" x") || asksForFix("The page you wrote runs fine.") {
+		t.Error("asksForFix knows other words")
 	}
 }
