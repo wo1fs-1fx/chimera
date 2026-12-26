@@ -499,7 +499,7 @@ func TestJobsGoToAComputerThatIsntBusy(t *testing.T) {
 	sees := ModelInfo{Name: "qwen3.8:27b", Caps: []string{"completion", "vision"}}
 	desk, shelf := pc("a", "Desk", sees), pc("b", "Shelf", sees)
 	desk.Can, shelf.Can, desk.Elsewhere = []string{"images"}, []string{"images"}, 60
-	if got := characterCheckersIn([]DeviceView{desk, shelf}, "me", "Sam", false); len(got) != 2 || got[0].Name != "Shelf" {
+	if got := characterCheckersIn([]DeviceView{desk, shelf}, "me", "Sam", false, characterChecker{}); len(got) != 2 || got[0].Name != "Shelf" {
 		t.Errorf("a drawing is checked by %v", got)
 	}
 }

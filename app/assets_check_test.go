@@ -68,13 +68,47 @@ func TestWhichComputerChecksADrawing(t *testing.T) {
 		old,
 		dev("fx7", "Sam", 0, ModelInfo{Name: "qwen3.8-flash-next", Engine: true, Caps: []string{"vision"}}),
 	}
-	got := characterCheckersIn(devs, "me", "Sam", false)
-	want := []characterChecker{{"fx6", "FX6", "qwen3.8:27b"}, {"fx2", "FX2", "qwen3.8:27b"}, {"fx4", "FX4", "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS"}}
+	got := characterCheckersIn(devs, "me", "Sam", false, characterChecker{})
+	want := []characterChecker{{Device: "fx6", Name: "FX6", Model: "qwen3.8:27b"}, {Device: "fx2", Name: "FX2", Model: "qwen3.8:27b"}, {Device: "fx4", Name: "FX4", Model: "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}
-	if got := characterCheckersIn(devs, "me", "Sam", true); len(got) != 2 || got[0].Device != "fx2" {
+	if got := characterCheckersIn(devs, "me", "Sam", true, characterChecker{}); len(got) != 2 || got[0].Device != "fx2" {
 		t.Fatalf("only my devices: %v", got)
+	}
+
+	// The model that asked for what's being made looks too while it's in memory, though it's a big one outside Ollama
+	// that's lent by its name only; no other such one does, and nothing is started for a look.
+	big := func(name string, loaded bool, caps ...string) ModelInfo {
+		return ModelInfo{Name: name, Engine: true, ByNameOnly: true, Loaded: loaded, Caps: append(caps, "vision")}
+	}
+	plain := func(name string, loaded bool) ModelInfo {
+		return ModelInfo{Name: name, Loaded: loaded, Caps: []string{"vision"}}
+	}
+	home := []DeviceView{
+		dev("fx0", "Sam", 1, plain("qwen4-uncensored:q4", true)),
+		dev("fx2", "Sam", 0, big("qwen4-35b-a3b-q4", true)),
+		dev("fx3", "Sam", 0, plain("qwen4:q4", false), plain("qwen4:q8", true)),
+		dev("fx4", "Sam", 0, big("qwen4-35b-a3b-q4", true)),
+		dev("fx5", "Sam", 0, plain("qwen4:q4", false)),
+	}
+	names := func(writer characterChecker) (out []string) {
+		for _, c := range characterCheckersIn(home, "me", "Sam", false, writer) {
+			out = append(out, fmt.Sprintf("%s %s %v", c.Name, c.Model, c.engine))
+		}
+		return out
+	}
+	others := []string{"FX3 qwen4:q8 false", "FX5 qwen4:q4 false", "FX0 qwen4-uncensored:q4 false"}
+	if got := names(characterChecker{}); !slices.Equal(got, others) {
+		t.Errorf("nobody's writer: %v", got)
+	}
+	writer := characterChecker{Device: "fx2", Model: "qwen4-35b-a3b-q4"}
+	if got := names(writer); !slices.Equal(got, append([]string{"FX2 qwen4-35b-a3b-q4 true"}, others...)) {
+		t.Errorf("with FX2's writer: %v", got)
+	}
+	home[1].Models[0].Loaded = false
+	if got := names(writer); !slices.Equal(got, others) {
+		t.Errorf("with a writer that has gone from memory: %v", got)
 	}
 }
 

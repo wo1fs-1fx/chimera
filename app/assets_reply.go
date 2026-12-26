@@ -91,6 +91,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		toMake = append(toMake, a)
 	}
 	scope := req.pluginScope()
+	if _, _, meta := gen.Snapshot(); !meta.Local {
+		scope.writer = characterChecker{Device: meta.Device, Model: meta.Model}
+	}
 	makers := g.app.assetMakers(scope)
 	var pose []byte
 	if slices.ContainsFunc(toMake, func(a assetAsk) bool { return a.Kind == kindCharacter }) {

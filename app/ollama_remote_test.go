@@ -341,7 +341,7 @@ func TestAModelThatRunsElsewhereIsLentByItsNameOnly(t *testing.T) {
 	}
 
 	dev := DeviceView{ID: "fx2", Name: "FX2", Online: true, Lending: true, OllamaOK: true, Can: []string{"images"}, Models: elsewhere}
-	if c := characterCheckersIn([]DeviceView{dev}, "me", "Ana", false); len(c) > 0 {
+	if c := characterCheckersIn([]DeviceView{dev}, "me", "Ana", false, characterChecker{}); len(c) > 0 {
 		t.Errorf("a drawing would be sent to %+v", c)
 	}
 	if m, ok := jobModel(dev); ok {

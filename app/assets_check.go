@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -141,6 +142,7 @@ func checkModelName(name string) bool {
 
 type characterChecker struct {
 	Device, Name, Model string
+	engine              bool // a model outside Ollama, whose server can't be held to a form of answer
 }
 
 // characterCheckersElsewhere is the computers in the network that can count a drawing's arms
@@ -150,18 +152,22 @@ func (a *App) characterCheckersElsewhere(scope pluginScope) []characterChecker {
 	if !cfg.Joined() || scope.Offline || a.node == nil {
 		return nil
 	}
-	return characterCheckersIn(a.node.devices(), cfg.DeviceID, cfg.Owner, scope.Private)
+	return characterCheckersIn(a.node.devices(), cfg.DeviceID, cfg.Owner, scope.Private, scope.writer)
 }
 
 // characterCheckersIn is the computers among devs (not me) that can count a drawing's arms,
 // best first: each lends a qwen3.8 that sees (never a cloud model such as gemini-3-flash,
 // which would send the picture off the network) and passes pictures on (chimeraCan);
 // with private, only the owner's. A qwen3.8 of Ollama's own naming comes first, then a
-// computer with nothing to do.
-func characterCheckersIn(devs []DeviceView, me, owner string, private bool) []characterChecker {
+// computer with nothing to do, then a model that's in memory. The model that asked for what's
+// being made counts too while its computer has it in memory, a big one outside Ollama and one
+// lent by its name only as well: it waits for these things, and nothing has to start for it
+// (Dec 25 2026: FX2's writer sat idle while a cart waited six minutes for a busy FX0 to look
+// at it).
+func characterCheckersIn(devs []DeviceView, me, owner string, private bool, writer characterChecker) []characterChecker {
 	type pick struct {
 		characterChecker
-		exact, free bool
+		exact, free, loaded bool
 	}
 	ours := func(name string) bool { return strings.HasPrefix(strings.ToLower(name), "qwen3.8:") }
 	var picks []pick
@@ -172,33 +178,35 @@ func characterCheckersIn(devs []DeviceView, me, owner string, private bool) []ch
 		if private && !sameOwner(d.Owner, owner) {
 			continue
 		}
-		best := ""
+		best, better := ModelInfo{}, func(x, y ModelInfo) bool {
+			if ours(x.Name) != ours(y.Name) {
+				return ours(x.Name)
+			}
+			return x.Loaded && !y.Loaded
+		}
 		for _, m := range d.Models {
-			if m.Engine || !autoPick(m) || !slices.Contains(m.Caps, "vision") || !checkModelName(m.Name) {
+			wrote := m.Loaded && d.ID == writer.Device && normModel(m.Name) == normModel(writer.Model)
+			if (m.Engine || !autoPick(m)) && !wrote || !slices.Contains(m.Caps, "vision") || !checkModelName(m.Name) {
 				continue
 			}
-			if best == "" || ours(m.Name) && !ours(best) {
-				best = m.Name
+			if best.Name == "" || better(m, best) {
+				best = m
 			}
 		}
-		if best != "" {
-			picks = append(picks, pick{characterChecker{d.ID, d.Name, best}, ours(best), d.Busy == 0 && d.Elsewhere == 0})
+		if best.Name != "" {
+			picks = append(picks, pick{characterChecker{Device: d.ID, Name: d.Name, Model: best.Name, engine: best.Engine}, ours(best.Name), d.Busy == 0 && d.Elsewhere == 0, best.Loaded})
 		}
 	}
-	slices.SortStableFunc(picks, func(x, y pick) int {
-		switch {
-		case x.exact != y.exact:
-			if x.exact {
-				return -1
-			}
-			return 1
-		case x.free != y.free:
-			if x.free {
-				return -1
-			}
-			return 1
+	first := func(x, y bool) int { // the one that is comes first
+		if x == y {
+			return 0
+		} else if x {
+			return -1
 		}
-		return strings.Compare(x.Name, y.Name)
+		return 1
+	}
+	slices.SortStableFunc(picks, func(x, y pick) int {
+		return cmp.Or(first(x.exact, y.exact), first(x.free, y.free), first(x.loaded, y.loaded), strings.Compare(x.Name, y.Name))
 	})
 	out := make([]characterChecker, 0, len(picks))
 	for _, p := range picks {
@@ -244,7 +252,8 @@ func (a *App) checkCharacter(ctx context.Context, scope pluginScope, drawing []b
 type pictureQuestion struct {
 	system, ask, purpose string
 	schema               json.RawMessage
-	keep                 string // how long the other computer keeps its model for the next one ("": not at all)
+	keep                 string        // how long the other computer keeps its model for the next one ("": not at all)
+	wait                 time.Duration // how long another computer may take over it (characterCheckWait when 0)
 }
 
 var armsQuestion = pictureQuestion{system: characterCheckPrompt, ask: characterCheckQuestion, purpose: "Counting the arms on a character's drawing", schema: characterCheckSchema}
@@ -306,7 +315,11 @@ func (a *App) askOfPictureOn(ctx context.Context, ch characterChecker, jpg []byt
 	req := submitReq{Model: ch.Model, Target: ch.Device, NotHere: true, NeedCaps: []string{"vision"}, Messages: msgs,
 		Format: q.schema, Options: map[string]any{"temperature": 0, "num_predict": 100}, Think: "off", KeepAlive: firstOf(q.keep, "0s"),
 		NeedCtx: historyTokens(msgs) + 1600, Purpose: q.purpose}
-	cctx, cancel := context.WithTimeout(ctx, characterCheckWait)
+	if ch.engine {
+		req.Format = nil
+		msgs[1].Content += " Answer with JSON only, by this schema: " + string(q.schema)
+	}
+	cctx, cancel := context.WithTimeout(ctx, cmp.Or(q.wait, characterCheckWait))
 	defer cancel()
 	var reply strings.Builder
 	final := a.runPrompt(cctx, req, func(ev genEvent) {

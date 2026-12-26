@@ -388,6 +388,8 @@ type pluginScope struct {
 	Target  string // a device ID, or "" for any
 	Private bool   // only the asker's own devices
 	Offline bool   // this computer only, without the network (never sent to the hub)
+
+	writer characterChecker // the model on another computer that asked for what's being made, which may look at it (never sent)
 }
 
 // mimeBase is a MIME type without its parameters: "text/plain; charset=utf-8" is text/plain.

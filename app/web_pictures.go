@@ -1913,7 +1913,7 @@ func pictureCheckersIn(devs []DeviceView, me, owner string, private bool) []char
 			}
 		}
 		if best >= 0 {
-			picks = append(picks, pick{characterChecker{d.ID, d.Name, d.Models[best].Name}, d.Elsewhere})
+			picks = append(picks, pick{characterChecker{Device: d.ID, Name: d.Name, Model: d.Models[best].Name}, d.Elsewhere})
 		}
 	}
 	slices.SortStableFunc(picks, func(x, y pick) int { return cmp.Compare(x.elsewhere, y.elsewhere) })

@@ -1081,6 +1081,31 @@ func TestAPictureGoesToASharedEngine(t *testing.T) {
 	if len(parts) != 2 || parts[0].(map[string]any)["image_url"].(map[string]any)["url"] != "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(kept) {
 		t.Fatalf("FX4's engine got %.300s", mustJSON(ms))
 	}
+
+	// And as the one that asked for what's being made, it's asked to look at that too: with the form of its answer in
+	// words, since its server can't be held to one.
+	t.Setenv("CHIMERA_DESCRIBE_MODEL", "fake")
+	eventually(t, "the asker to hear that it's in memory", func() bool {
+		me.node.heartbeat()
+		return slices.ContainsFunc(me.node.devices(), func(d DeviceView) bool {
+			return d.ID == "w" && slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return m.Name == "fake" && m.Loaded })
+		})
+	})
+	scope := pluginScope{Target: "w"}
+	if me.canCheckCharacters(scope) {
+		t.Error("a big model outside Ollama is asked to look at what another one asked for")
+	}
+	scope.writer = characterChecker{Device: "w", Model: "fake"}
+	said, by := "", ""
+	if !me.askOfPicture(t.Context(), scope, circlePNG(t, 320, 200), assetQuestion(kindVehicle), func(reply, who string) bool { said, by = reply, who; return true }) || said == "" || by != "fake on FX4" {
+		t.Fatalf("it said %q (%s)", said, by)
+	}
+	req := lastRequest(t, logPath)
+	ms = req["messages"].([]any)
+	last := mustJSON(ms[len(ms)-1])
+	if req["response_format"] != nil || !strings.Contains(last, "Which way does its front point") || !strings.Contains(last, "Answer with JSON only, by this schema: {") || !strings.Contains(last, "side_on") || !strings.Contains(last, "data:image/jpeg;base64,") {
+		t.Errorf("the look asked for %.900s", mustJSON(req))
+	}
 }
 
 // How a model is made is read from its manifest, wherever its name puts that; what this Chimera doesn't know how to make

@@ -244,6 +244,64 @@ func TestALookDoesntWaitBehindARig(t *testing.T) {
 	}
 }
 
+// A look that takes its time (a computer that's busy) doesn't keep the one that makes the shapes waiting: the shape is
+// made meanwhile, and the finishing waits for both. Only a vehicle that may have to be drawn once more waits first.
+func TestAShapeDoesntWaitForALook(t *testing.T) {
+	glb, _, err := cardGLB("x", mustCut(t), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what   string
+		ask    assetAsk
+		paints bool
+		first  string // which of the two is over first when both could go on
+	}{
+		{"a rifle", assetAsk{Name: "rifle", Kind: kindWeapon, Look: "a rifle", Size: 0.9}, false, "shape"},
+		{"a car from its corner", assetAsk{Name: "car", Kind: kindVehicle, Look: "a car", Size: 4}, true, "shape"},
+		{"a car from its side", assetAsk{Name: "car", Kind: kindVehicle, Look: "a car", Size: 4}, false, "look"},
+	} {
+		var mu sync.Mutex
+		var order []string
+		did := func(s string) { mu.Lock(); defer mu.Unlock(); order = append(order, s) }
+		shaped := make(chan struct{})
+		run := &assetRun{
+			makers: []assetMaker{{Name: "Studio"}, {Device: "fx4", Name: "FX4", Image: "pic", Mesh: "mesh", Paints: c.paints}},
+			run: func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
+				if head == "mesh" {
+					did("shape")
+					close(shaped)
+					return []StepFile{{Name: "m.glb", Data: glb}}, "", nil
+				}
+				return []StepFile{{Name: "p.png", Data: propPicture(t)}}, "", nil
+			},
+			look: func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+				select { // as long as the shape takes, or 0.7 s when that waits for the look
+				case <-shaped:
+				case <-time.After(700 * time.Millisecond):
+				}
+				did("look")
+				return assetSeen{Facing: "left", SideOn: true}, true
+			},
+			lookRoom: func() bool { return true },
+			finish: func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
+				did("finish " + job.Facing)
+				return mesh, finishFacts{Size: [3]float64{0.1, 0.2, 0.9}, Triangles: 10, Outline: 1}, nil
+			},
+		}
+		if j := run.Make(context.Background(), []assetAsk{c.ask})[0]; j.err != nil {
+			t.Fatalf("%s: %v", c.what, j.err)
+		}
+		want := []string{"shape", "look", "finish left"}
+		if c.first == "look" {
+			want = []string{"look", "shape", "finish left"}
+		}
+		if !slices.Equal(order, want) {
+			t.Errorf("%s: %v, want %v", c.what, order, want)
+		}
+	}
+}
+
 // A 3D Head made by hand that names its job "3d" or "mesh" counts too, and one that says
 // mesh-generation is preferred on the same computer; a picture-to-picture Head doesn't.
 func TestA3DHeadInItsOwnWordsCounts(t *testing.T) {

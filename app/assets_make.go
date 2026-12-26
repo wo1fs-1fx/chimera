@@ -315,6 +315,8 @@ type assetJob struct {
 	armsSay string // what the check of its drawing leaves to say
 	bare    int    // how many times it was drawn again because a child in it wasn't dressed
 	unseen  bool   // a weapon or vehicle the vision model didn't look at (no room beside a running engine, or no answer)
+	looking bool   // a look at it is still to come, which its finishing waits for
+	shaping bool   // its 3D shape has been asked for
 	sizing  bool   // finishing started
 	part    float64
 	where   []string
@@ -874,9 +876,10 @@ func (r *assetRun) picturedLocked(j *assetJob) {
 	}
 }
 
-// lookedLocked takes what the vision model saw of a weapon or vehicle, then queues its
-// mesh, or draws an angled vehicle once more.
+// lookedLocked takes what the vision model saw of a weapon or vehicle, then finishes it when
+// its shape is there, queues its shape, or draws an angled vehicle once more.
 func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
+	j.looking = false
 	if ok {
 		if j.made.Kind == kindVehicle && !seen.SideOn && !j.redrawn && !j.corner {
 			j.redrawn, j.part = true, 0
@@ -888,6 +891,11 @@ func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
 	} else if j.made.Kind == kindWeapon || j.made.Kind == kindVehicle {
 		j.unseen = true
 	}
+	if j.shaping {
+		r.maybeFinishLocked(j)
+		return
+	}
+	j.shaping = true
 	r.pushLocked(&assetStep{job: j, kind: "mesh", avoid: map[string]bool{}})
 }
 
@@ -947,11 +955,16 @@ func (r *assetRun) prepare(j *assetJob) {
 		return
 	}
 	j.cut = cut
-	next := "mesh"
-	if (j.made.Kind == kindWeapon || j.made.Kind == kindVehicle) && r.look != nil {
-		next = "look"
+	j.looking = (j.made.Kind == kindWeapon || j.made.Kind == kindVehicle) && r.look != nil
+	// Its shape needn't wait for the look, unless that may have it drawn once more: another computer that's busy may
+	// take minutes over a look, and the one that makes the shapes had nothing to do meanwhile (Dec 25 2026).
+	if !j.looking || j.made.Kind == kindWeapon || j.corner || j.redrawn {
+		j.shaping = true
+		r.pushLocked(&assetStep{job: j, kind: "mesh", avoid: map[string]bool{}})
 	}
-	r.pushLocked(&assetStep{job: j, kind: next, avoid: map[string]bool{}})
+	if j.looking {
+		r.pushLocked(&assetStep{job: j, kind: "look", avoid: map[string]bool{}})
+	}
 }
 
 // flat finishes a plant (cards), the ground, the sky or a page's picture.
@@ -987,7 +1000,7 @@ func (r *assetRun) flat(j *assetJob) {
 }
 
 func (r *assetRun) maybeFinishLocked(j *assetJob) {
-	if j.done || j.sizing || j.mesh == nil {
+	if j.done || j.sizing || j.looking || j.mesh == nil {
 		return
 	}
 	j.sizing = true
@@ -1160,7 +1173,7 @@ func (a *App) lookRoom() bool {
 
 // assetQuestion is what a vision model is asked about a weapon or vehicle in its picture.
 func assetQuestion(kind string) pictureQuestion {
-	q := pictureQuestion{system: assetLookPrompt, purpose: "Seeing which way a " + kind + " points", keep: "1m",
+	q := pictureQuestion{system: assetLookPrompt, purpose: "Seeing which way a " + kind + " points", keep: "1m", wait: 2 * time.Minute,
 		ask:    "This is a vehicle, cut out onto grey. Which way does its front point in the picture: left or right? And is it seen exactly from the side (side_on true), or at an angle that shows its front or back face too (side_on false)?",
 		schema: json.RawMessage(`{"type":"object","properties":{"points":{"type":"string","enum":["left","right"]},"side_on":{"type":"boolean"}},"required":["points","side_on"]}`)}
 	if kind == kindWeapon {
