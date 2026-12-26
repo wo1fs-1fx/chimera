@@ -97,9 +97,7 @@ func TestAnEditItCantReadIsNoEdit(t *testing.T) {
 		{"a list item", "- " + headline + "\n- " + title, "- <<<<<<< FIND"},
 		{"quoted", "> " + strings.ReplaceAll(headline, "\n", "\n> ") + "\n\n" + title, "> <<<<<<< FIND"},
 		{"after it", title + "\n\nAnd the headline: " + headline, "And the headline: <<<<<<< FIND"},
-		{"SEARCH and REPLACE", "<<<<<<< SEARCH\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> REPLACE\n\n" + title, "<<<<<<< SEARCH"},
-		{"SEARCH alone", "<<<<<<< SEARCH\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> REPLACE", "<<<<<<< SEARCH"},
-		{"FIND ended by REPLACE", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> REPLACE", ">>>>>>> REPLACE"},
+		{"SEARCH after a word", "Now: <<<<<<< SEARCH\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> REPLACE\n\n" + title, "Now: <<<<<<< SEARCH"},
 		{"a marker after END", title + " <<<<<<< FIND\n  <h1>Catch the stars</h1>", ">>>>>>> END <<<<<<< FIND"},
 		{"a marker inside new lines", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title> 2. <<<<<<< FIND\n>>>>>>> END", "<title>Comet Catcher</title> 2. <<<<<<< FIND"},
 		// Conflict markers with other words, or shorter ones, and a ======= that no edit read: the
@@ -111,7 +109,7 @@ func TestAnEditItCantReadIsNoEdit(t *testing.T) {
 		{"a ======= of its own", "FIND:\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n\n" + title, "======="},
 		// In an html block, an edit in another form to <body> or <html> isn't a page written whole
 		// (Dec 4): the dark background went missing while the title went in.
-		{"SEARCH in an html block, to <body>", "Done.\n\n```html\n<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE\n```\n\n" + title, "<<<<<<< SEARCH"},
+		{"OLD in an html block, to <body>", "Done.\n\n```html\n<<<<<<< OLD\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> NEW\n```\n\n" + title, "<<<<<<< OLD"},
 		{"HEAD in an html block, to <html>", "```html\n<<<<<<< HEAD\n<html lang=\"en\">\n=======\n<html lang=\"fr\">\n>>>>>>> updated\n```\n\n" + title, "<<<<<<< HEAD"},
 		{"four brackets in an html block, to <body>", "```html\n<<<< FIND\n<body>\n====\n<body class=\"dark\">\n>>>> END\n```\n\n" + title, "<<<< FIND"},
 	} {
@@ -182,12 +180,12 @@ func TestAReplyWithAnEditItCantReadGoesInWhole(t *testing.T) {
 	c := newEditChat(t)
 	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
 	c.ask(chatReq{Message: "make a little game"})
-	raw = "Dark, and renamed.\n\n```html\n<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE\n```\n\n<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	raw = "Dark, and renamed.\n\n```html\n<<<<<<< OLD\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> NEW\n```\n\n<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
 	dark := strings.NewReplacer("<body>", "<body class=\"dark\">", "Star Dodger", "Comet Catcher").Replace(editTestPage)
 	c.o.answer(raw, "Here it is.\n\n```html\n"+dark+"\n```")
 	before = c.o.count()
 	_, reply = c.ask(chatReq{Message: "make it dark and rename it Comet Catcher", Edits: true})
-	if p, _ := pageInReply(reply.Content); p != dark || c.o.count() != before+2 || reply.EditsFailed != raw || !strings.Contains(reply.Note, "isn't in the form asked for: `<<<<<<< SEARCH`") {
+	if p, _ := pageInReply(reply.Content); p != dark || c.o.count() != before+2 || reply.EditsFailed != raw || !strings.Contains(reply.Note, "isn't in the form asked for: `<<<<<<< OLD`") {
 		t.Fatalf("an edit to <body> in an html block: %d requests, failed %v, %q\n%s", c.o.count()-before, reply.EditsFailed == raw, reply.Note, reply.Content)
 	}
 }
@@ -2730,11 +2728,11 @@ func TestATypedMessageAnsweredWithAnotherPageAndEdits(t *testing.T) {
 
 // Edits in a form Chimera can't read, sent for a message typed as usual after edits, are no page
 // either: as for Change it, the page stays as it was and the whole page is asked for. A reply in
-// <<<<<<< SEARCH form was kept as written, with no page and nothing said (Dec 4).
+// another form was kept as written, with no page and nothing said (Dec 4).
 func TestEditsInAnotherFormForATypedMessageAskForTheWholePage(t *testing.T) {
 	headline := "  <h1>Catch the stars</h1>\n=======\n  <h1>Catch the stars</h1>\n  <p>Press P to pause</p>\n"
 	for _, c := range []struct{ name, reply, line string }{
-		{"SEARCH and REPLACE", "Added the line.\n\n<<<<<<< SEARCH\n" + headline + ">>>>>>> REPLACE", "<<<<<<< SEARCH"},
+		{"OLD and NEW", "Added the line.\n\n<<<<<<< OLD\n" + headline + ">>>>>>> NEW", "<<<<<<< OLD"},
 		{"HEAD and updated", "Added the line.\n\n<<<<<<< HEAD\n" + headline + ">>>>>>> updated", "<<<<<<< HEAD"},
 		{"quoted", "Added the line.\n\n> <<<<<<< FIND\n> " + strings.ReplaceAll(strings.TrimSuffix(headline, "\n"), "\n", "\n> ") + "\n> >>>>>>> END", "> <<<<<<< FIND"},
 	} {

@@ -52,6 +52,10 @@ To add lines, FIND the line they go after and put it back with them. If the line
 // task (wholePageLine).
 const pageWholeAsk = "Send the whole page again, as one HTML file."
 
+// pageHasIt goes before pageWholeAsk when all that a reply's edits asked for is on the page already: told only to send the
+// page whole, a model sent it back as it was, 19,000 tokens long, and it broke as before (Dec 25).
+const pageHasIt = "[Chimera: the change your edits ask for is on the page already, just as you wrote it. So what's still wrong has another cause.]"
+
 // pageTypedAsk is the EditLine of a message typed as usual in a chat that shows its model its own
 // edits and the page as it stands now: shown them, a model answers in their form (qwen3.8:27b, 5
 // times of 5 in the lab), and a message typed as usual is for renames everywhere and bigger changes,
@@ -149,7 +153,7 @@ var (
 // can't be read, which would leave it out while the others went in. A repeated edit counts
 // once.
 func parsePageEdits(reply string) ([]pageEdit, string) {
-	reply = strings.ReplaceAll(reply, "\r\n", "\n")
+	reply = evenMarks(strings.ReplaceAll(reply, "\r\n", "\n"))
 	ms := pageEditRe.FindAllStringSubmatchIndex(reply, -1)
 	var out []pageEdit
 	read := map[int]bool{} // where the markers of the edits read begin, and their ======= lines
@@ -244,6 +248,7 @@ type pageEdited struct {
 	Page    string
 	Applied int      // edits put in
 	Same    int      // edits that change nothing, passed over
+	There   int      // edits whose change the page had already, passed over too
 	Eased   int      // of Applied, those found by a forgiving step
 	Misses  []string // why each edit that didn't go in didn't
 	Removed []string // words on the page the edits took off it, in the page's order
@@ -263,6 +268,8 @@ func editPage(page string, edits []pageEdit) pageEdited {
 			r.Misses = append(r.Misses, miss)
 		case how == "same":
 			r.Same++
+		case how == "there":
+			r.There++
 		default:
 			text = next
 			r.Applied++
@@ -284,7 +291,8 @@ func editPage(page string, edits []pageEdit) pageEdited {
 const pieceMin = 12
 
 // placeEdit puts one edit into the page: how it was found ("lines", "piece", "spacing",
-// "line by line"; "same" for an edit that changes nothing), or why it fits nowhere.
+// "line by line", "around it"; "same" for an edit that changes nothing, "there" for one whose
+// change is made already), or why it fits nowhere.
 func placeEdit(text string, e pageEdit) (string, string, string) {
 	find := blankTrimmed(strings.Split(e.Find, "\n"))
 	repl := blankTrimmed(strings.Split(e.Replace, "\n"))
@@ -358,6 +366,16 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 		if out, ok := lineByLine(text, find, repl); ok {
 			return out, "line by line", ""
 		}
+	}
+	// 5. A change that's made already, or one that goes in around a line it left out or has wrong.
+	if madeAlready(lines, repl) {
+		return text, "there", ""
+	}
+	if e.After {
+		repl = slices.Concat(find, repl)
+	}
+	if out, ok := carried(lines, find, repl); ok {
+		return out, "around it", ""
 	}
 	return text, "", notOnPage(lines, find)
 }
@@ -1835,6 +1853,7 @@ type pageEditJob struct {
 	whole  bool   // it answers a request for the whole page: its edits didn't fit, or it wrote one instead
 	edits  string // the reply as the model wrote it, when its edits went in
 	failed string // the edits that didn't fit, when the whole page was asked for
+	has    bool   // all that they ask for is on the page already
 	need   int    // the window a whole page would need, thinking aside
 	alone  int    // the same, asked for with only the page and the message (pageAlone)
 	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, edits sent for one didn't fit either, or the next reply writes it
@@ -1934,7 +1953,11 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	}
 	msgs := slices.Clone(sreq.Messages)
 	last := &msgs[len(msgs)-1]
-	last.Content = withNotesLine(strings.TrimRight(strings.TrimSuffix(last.Content, job.line), "\n"), pageWholeAsk)
+	last.Content = strings.TrimRight(strings.TrimSuffix(last.Content, job.line), "\n")
+	if job.has && asksForFix(last.Content) {
+		last.Content = withNotesLine(last.Content, pageHasIt)
+	}
+	last.Content = withNotesLine(last.Content, pageWholeAsk)
 	ask := func(ms []ChatMessage, status string) genEvent {
 		gen.emit(genEvent{Type: "replay", EditsFailed: job.failed})
 		gen.emit(genEvent{Type: "status", Reason: status})
@@ -2113,6 +2136,7 @@ func unquoted(s string) string {
 // go in, and leaves the reply as it is.
 func (g *GenManager) putEdits(gen *generation, content, thinking string, final genEvent, lead string) string {
 	job := gen.edit
+	content = evenMarks(content) // as its model sees them again later on
 	edits, bad := parsePageEdits(content)
 	var why string
 	switch {
@@ -2133,6 +2157,9 @@ func (g *GenManager) putEdits(gen *generation, content, thinking string, final g
 			why = strings.Join(r.Misses, "; ")
 		} else if r.Applied == 0 {
 			why = "its edits change nothing"
+			if job.has = r.There > 0; job.has {
+				why = "what they ask for is on the page already"
+			}
 		}
 	}
 	if why != "" {
@@ -2140,8 +2167,12 @@ func (g *GenManager) putEdits(gen *generation, content, thinking string, final g
 	}
 	job.edits = content
 	gen.emit(genEvent{Type: "replay", Content: editedReply(content, r.Page, job.label), Thinking: thinking, Edits: content, EditsFailed: job.failed})
-	note := fmt.Sprintf("%sChimera put its %s into the page, shown whole below: %s tokens instead of the whole page again (about %s).",
-		lead, plural(r.Applied, "edit"), fmtNum(final.Tokens), fmtK(estimateTokens(job.base)))
+	there := ""
+	if r.There > 0 {
+		there = fmt.Sprintf(" (what %d more asked for was there already)", r.There)
+	}
+	note := fmt.Sprintf("%sChimera put its %s into the page%s, shown whole below: %s tokens instead of the whole page again (about %s).",
+		lead, plural(r.Applied, "edit"), there, fmtNum(final.Tokens), fmtK(estimateTokens(job.base)))
 	if len(r.Removed) > 0 {
 		var q []string
 		for i, t := range r.Removed {

@@ -1134,7 +1134,7 @@ func (g *GenManager) romulusMends(ctx context.Context, gen *generation, whose ch
 		return he
 	}
 	next, said, ok := twinMended(content, answer.String(), whole)
-	he.edits = strings.TrimSpace(strings.Join(pageEditRe.FindAllString(answer.String(), -1), "\n"))
+	he.edits = strings.TrimSpace(strings.Join(pageEditRe.FindAllString(evenMarks(answer.String()), -1), "\n"))
 	if *checks != "" {
 		if now, did := checksMended(*checks, content, answer.String(), p.page, wrong); did {
 			*checks, he.next, he.said = now, next, said

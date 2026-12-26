@@ -316,7 +316,7 @@ func checksMended(checks, work, answer string, page bool, wrong []twinCheck) (st
 			}
 		}
 	}
-	rest := strings.ReplaceAll(pageEditRe.ReplaceAllString(strings.ReplaceAll(answer, "\r\n", "\n"), ""), "\r", "")
+	rest := strings.ReplaceAll(pageEditRe.ReplaceAllString(evenMarks(strings.ReplaceAll(answer, "\r\n", "\n")), ""), "\r", "")
 	if anew := checksIn(rest, page); anew != "" && !strings.Contains(was, anew) {
 		return checks + "\n\n" + anew, true
 	}
