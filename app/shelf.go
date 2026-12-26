@@ -210,16 +210,19 @@ func shelfMIME(file string) string {
 }
 
 // offShelf is what a chat gets of an item: as it is, but a sky from before Dec 26 2026 is a strip, and is made into one of
-// all directions first (assets_sky.go).
+// all directions first (assets_sky.go), and a model from before is marked to be drawn from outside (assets_skin.go).
 func offShelf(a assetAsk, it shelfItem, data, thumb []byte) (m assetMade, err error) {
 	m = assetMade{assetAsk: a, Data: data, MIME: shelfMIME(it.File), Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
 	m.Kind, m.Size = it.Kind, it.Size
 	if m.Look == "" {
 		m.Look = it.Look
 	}
-	if m.Kind == kindSky && m.MIME == "image/png" {
+	switch {
+	case m.Kind == kindSky && m.MIME == "image/png":
 		m.Picture, m.MIME = data, "image/jpeg"
 		m.Data, err = skyAround(data)
+	case m.MIME == "model/gltf-binary":
+		m.Data = oneSided(data)
 	}
 	return m, err
 }

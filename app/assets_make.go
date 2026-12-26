@@ -855,7 +855,7 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			r.failLocked(j, fmt.Errorf("its model can't be read: %w", err))
 			return
 		}
-		j.made.Data, j.made.MIME = glb, "model/gltf-binary"
+		j.made.Data, j.made.MIME = oneSided(glb), "model/gltf-binary"
 		j.made.Facts = assetFacts{Size: [3]float64{0, facts.Height, 0}, Character: &facts}
 		j.made.Poses = firstFile(files, func(f StepFile) bool { return strings.HasSuffix(strings.ToLower(f.Name), "_poses.png") })
 		if i := strings.Index(summary, "Warning: "); i >= 0 {
@@ -1080,7 +1080,7 @@ func (r *assetRun) size(j *assetJob) {
 		r.failLocked(j, fmt.Errorf("it couldn't be finished: %w", err))
 		return
 	}
-	j.made.Data, j.made.MIME = glb, "model/gltf-binary"
+	j.made.Data, j.made.MIME = oneSided(glb), "model/gltf-binary"
 	j.made.Facts = assetFacts{Size: facts.Size, Triangles: facts.Triangles, Grip: facts.Grip}
 	if facts.Outline < 0.45 {
 		j.made.Warning = "the 3D shape doesn't match its picture well."

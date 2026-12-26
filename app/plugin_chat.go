@@ -136,7 +136,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 					f.Name, choice.Name, strings.Join(choice.Produces, ", "), mime))
 				return
 			}
-			sf, err := a.sessions.SaveFile(gen.sessionID, f.Name, mime, f.Data)
+			sf, err := a.sessions.SaveFile(gen.sessionID, f.Name, mime, oneSided(f.Data))
 			if err != nil {
 				note("Couldn't save " + f.Name + ": " + err.Error())
 				return
