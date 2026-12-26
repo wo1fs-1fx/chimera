@@ -466,8 +466,8 @@ func TestAChatThatSeesKeepsItsSightWhenItStartsAgain(t *testing.T) {
 // A reply's notes are added to, not put in place of each other: what a /name left out, what its
 // pictures got, why the engine couldn't see them, and that its tool calls filled its room.
 func TestARepliesNotesAllStay(t *testing.T) {
-	onOlderSet(t, toolSetSite) // from set 13 on one call can't fill the room by itself
-	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 13120, 4096 })
+	onOlderSet(t, toolSetSite)                                                                      // from set 13 on one call can't fill the room by itself
+	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 13220, 4096 }) // room for its note, whose list of skills grows, and one read
 	a.skills.installBuiltins()
 	var eight []chatAttachment
 	for i, n := range []string{"apple", "boat", "cat", "door", "egg", "fox", "goat", "hat"} {
