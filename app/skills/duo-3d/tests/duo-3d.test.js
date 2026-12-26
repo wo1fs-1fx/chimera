@@ -1,6 +1,7 @@
 // Runs in the page once it has loaded. T is Chimera's test kit (skills_check.go).
 await T.until(() => window.game && game.state !== "loading", 30000, "three.js came from jsDelivr and the models loaded");
 T.assert(game.state === "title", "it opens on its title screen");
+T.assert(window.DUO === DUO, "a page that asks for window.DUO finds it");
 const { hero, renderer } = game;
 T.assert(renderer.getContext() instanceof WebGL2RenderingContext, "it draws with WebGL 2");
 for (const clip of ["Idle_", "Walk_", "PistolAim^", "PistolShoot^"]) T.assert(hero.clips[clip], `the hero has ${clip}`);

@@ -90,7 +90,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Ready 3D models in such a scene | **Sort of** | Two sizes of Qwen 4 made six night scenes twice, with 3D models from the gaming laptop and all in code. The things in them got better and the work quicker: 71 minutes for the six on the Mac Studio, not 104. The whole pictures didn't. The bigger one got 206 points of 300 with models and 212 without, the smaller one 173 and 161. |
 | Pixel art, point by point | **No** | Eight small models set every point themselves. A person called 0 of 43 sprites good. |
 | Pixel art from a kit of shapes | **Yes** | Balls, boxes and roofs that shade themselves. With them the person called 20 of 66 sprites good. The kit has grown since. A set of six pictures, three tiles and a scene with all of them takes the big MacBook about two minutes, and the iMac Pro eight to ten. |
-| Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote nine on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 6 minutes each. Three broke at first over slips our kit takes in its stride now, and with it all nine play from their first reply. A tenth, a block world, got nothing from the kit, since its template draws its own textures. |
+| Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote fourteen on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 7 minutes each. Four broke at first and a fifth had no fish in its sea, all over gaps in our kit. With those closed, thirteen run from their first reply. The fourteenth, a block world, needed one repair of its own. |
 | A spec sheet and building blocks for Blender | **Yes** | A 9B model doesn't know how long an excavator's arm is. With a sheet of real sizes, ready-made parts and a check that measures the result, all seven machines passed in 41 minutes. |
 | Short commands instead of Blender code | **Yes**, for clean-ups | 20 jobs on 3D models, five small models each way, with [Chimera3D](https://github.com/wo1fs-1fx/chimera3D)'s commands or with Blender code: 45 of 100 right against 32. Commands won at cleaning up a model (17 of 25 against 4), code by a little at building one from shapes (12 of 30 against 10). |
 | Thinking off, with a template | **Sort of** | 116 seconds a page, not 182. 16 of 18 ran clean, against 17 of 17 with thinking. |
@@ -196,6 +196,8 @@ The questions had one right answer each, and the code checks came with five smal
 | A coat with its lining out | 3D tools have their models drawn from both sides. A yellow oilskin showed dark patches where its lining came through. | Draw a closed model from its outside alone. |
 | A sky with an edge | Games hung their sky on a ring round the map, and whoever looked up saw where it ended. | Make the drawn sky into one that goes all the way round and overhead. |
 | A message that named the wrong cause | A squid was drawn larger than its picture. Our kit cut it off, then said that nothing in it moves. The model changed how it moves, twice. | Make the picture as large as what's drawn in it. |
+| Pictures nobody saw | A catapult game showed plain boxes, though its model had drawn beams, goblins and a sunset. It had asked `if (window.Pixel)` first, and our kit was a `const`, which isn't found there. No error came. | Put a library on `window`. |
+| A sea without fish | A penguin game placed its fish by `art.w` and `art.h`, and our kit had only `width` and `height`. No error came. The sea just stayed empty. | Offer the short names too, and look at every game while it's being played. |
 | A name that was taken | A drawing called our kit's `rand`, and most of our game templates have one of their own. The ice of a sledge race came out plain grey. | Have the kit bring its own helpers into the drawing. |
 
 </details>
@@ -256,7 +258,7 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
-| Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to six on the big MacBook. |
+| Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to seven on the big MacBook. |
 | Dec 25 | Six night scenes, with ready 3D models and all in code | Quicker with them, 71 minutes instead of 104, but no better as a whole. |
 | Dec 25 | Sprites by eight small models | 0 of 43 good point by point, 20 of 66 with a kit of shapes. |
 | Dec 25 | A lighthouse keeper's last night, a 3D game from one sentence | 22 minutes on two computers. Then six wishes in a player's words, 45 to 85 seconds each. |

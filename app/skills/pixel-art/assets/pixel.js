@@ -1,5 +1,5 @@
 // pixel.js: Chimera's kit for pixel art. Shapes that shade themselves, real dithering, tiles without a seam. SKILL.md says how to use it.
-const Pixel = (() => {
+window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)" wouldn't find a const
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5], bayer = (x, y) => (BAYER[(y & 3) * 4 + (x & 3)] + .5) / 16;
   const RAMP = { // four shades each, from dark to light
     stone: '23262f 444b5a 737d8c aab3ba', iron: '17181f 34363f 5c606b 9498a1', brass: '3a2410 7a4f1c b98a36 f0d27a', wood: '2a160d 54301a 865229 b98045', straw: '4a3112 80601f b8923c e8cf7d',

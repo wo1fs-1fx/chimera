@@ -24,7 +24,7 @@ function duoLayout(W, H, o = {}) {
   const p = Math.min(300, Math.max(200, h * 0.27));
   return { mode: "big", game: R(X, Y, w, h - p), panel: null, pads: [R(X, Y + h - p, w / 2, p, "left"), R(X + w / 2, Y + h - p, w / 2, p, "right")] };
 }
-const DUO = (() => {
+window.DUO = (() => {
   const RAD = 56, ui = document.createElement("canvas"), g = ui.getContext("2d"), probe = document.createElement("div"), framed = window !== window.parent;
   ui.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:5";
   probe.style.cssText = "position:fixed;inset:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";

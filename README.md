@@ -139,7 +139,7 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | 3D models from words | **Yes** | Two to four minutes each, with their textures. |
 | A game from one sentence | **Yes**, with help | Playable after 12 minutes, from a template and with eight new characters and props. |
 | 3D scenes in three.js | **Yes**, for big models | 37 points of 50 on average for the best big model, 24 for the best small one. |
-| Pixel art from a kit of shapes | **Yes** | A person called 20 of 66 sprites good, and none of 43 when small models set every point themselves. A small pixel game takes a MacBook 3 to 6 minutes. |
+| Pixel art from a kit of shapes | **Yes** | A person called 20 of 66 sprites good, and none of 43 when small models set every point themselves. A small pixel game takes a MacBook 3 to 7 minutes. |
 | A 3D game from one picture | **Sort of** | 3.75 to 6.25 points of 10. None gave an error, and each had faults only a player sees. |
 | A room or a landscape from one photo | **Sort of** | It looks right from the photo's own side. The rest is a guess. |
 | A whole book from one message | **Sort of** | It took ten messages and close to five hours. The first version had games in it that don't exist. |

@@ -1,5 +1,6 @@
 // Runs in the page once it has loaded. T is Chimera's test kit (skills_check.go).
 await T.until(() => window.game && game.state === "title", 5000, "it opens on its title screen");
+T.assert(window.DUO === DUO, "a page that asks for window.DUO finds it");
 
 // Where the game and the thumbs go on each of the iPhone Duo's screens, and on a computer.
 const within = (r, w, h) => r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h;

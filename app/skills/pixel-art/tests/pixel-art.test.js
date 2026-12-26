@@ -130,6 +130,9 @@ T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 
 const sizes = [Pixel.sprite([20, 24], sprites.owl), Pixel.moving({ size: [18, 12] }, moving.ghost), Pixel.tile(...tiles.brick)].map((v) => [v.w, v.h, v.width, v.height].join());
 T.assert(sizes.join(" ") === "20,24,20,24 18,12,18,12 64,64,64,64", "w and h: " + sizes);
 
+// A page may ask whether the kit is there. As a const it wasn't found on window, and a game drew plain boxes in place of all its pictures without an error.
+T.assert(window.Pixel && window.Pixel.make === Pixel.make, "window.Pixel isn't there");
+
 // Several drawings in a list are the frames of a moving picture, in every place a picture can be written, and a frame can be had by its number.
 const pose = (h) => (p) => p.box(2, 16 - h, 12, h, "teal"), three = [pose(4), pose(8), pose(12)], tall = (c) => { const d = c.getContext("2d").getImageData(8, 0, 1, c.height).data; let n = 0; for (let y = 0; y < c.height; y++) if (d[y * 4 + 3]) n++; return n; };
 const strips = [Pixel.sprite(three, [16, 16]), Pixel.moving([16, 16], three), Pixel.make({ walk: [[16, 16], three] }).walk, Pixel.make({ sprites: { walk: [three, { size: 16, secs: 2 }] } }).walk];
