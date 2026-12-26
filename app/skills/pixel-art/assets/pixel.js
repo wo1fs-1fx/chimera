@@ -31,8 +31,14 @@ const Pixel = (() => {
   // the size of pictures that were given none: 32 x 32, or as large as what's drawn in them when that goes well beyond
   const grown = (pics) => { const far = [0, 1].map((k) => Math.max(...pics.map((c) => c.far[k]))); return far.some((v) => v >= 40) ? far.map((v) => v >= 40 ? v + 1 : 32) : null; };
 
+  // several drawings in one list are the frames of a picture that moves
+  const poses = (a) => {
+    const all = (v) => Array.isArray(v) && v.length > 0 && v.every((f) => typeof f === 'function'); if (a.length === 1 && Array.isArray(a[0]) && !all(a[0])) a = a[0]; const l = a.find(all); if (!l) return a;
+    const rest = a.filter((v) => v !== l), o = rest[0], each = l.map(own); return l.length < 2 ? [l[0], ...rest] : [(p, t) => each[Math.round(t * each.length)](p, t), { ...(o && typeof o === 'object' && !Array.isArray(o) ? o : { size: o }), frames: each.length }];
+  };
+
   // ---- pictures made of shapes ----
-  function sprite(...a) { const [draw, given] = both(a, 'a picture'), size = sized(given), c = paint(draw, size ?? 32), more = size === null && grown([c]); return more ? paint(draw, more) : c; }
+  function sprite(...a) { a = poses(a); if (a[1] && a[1].frames) return moving(...a); const [draw, given] = both(a, 'a picture'), size = sized(given), c = paint(draw, size ?? 32), more = size === null && grown([c]); return more ? paint(draw, more) : c; }
   function paint(draw, size) {
     const [W, H] = (Array.isArray(size) ? size : [size, size]).map((v) => Math.max(1, Math.round(num(v, 32)))); if (W * H > 2e6) throw new Error(`a picture of ${W} x ${H} points is too large: draw it smaller, and make it larger where it's shown`);
     const col = new Array(W * H).fill(null), lum = new Float32Array(W * H), glows = [], far = [0, 0], reach = (x, y) => { if (x > far[0]) far[0] = Math.ceil(x); if (y > far[1]) far[1] = Math.ceil(y); };
@@ -63,7 +69,7 @@ const Pixel = (() => {
   }
   // a picture that moves: draw(p, t) is called for each of its frames, with t from 0 to just under 1
   function moving(...a) {
-    const [draw, o] = both(a, 'a moving picture'), { frames = 8, secs = 1 } = o && typeof o === 'object' ? o : {}, size = sized(o), n = Math.max(2, Math.min(32, Math.round(num(frames, 8)))), row = (size) => Array.from({ length: n }, (_, i) => paint((p) => draw(p, i / n), size)), first = row(size ?? 32), more = size === null && grown(first), all = more ? row(more) : first;
+    const [draw, o] = both(poses(a), 'a moving picture'), { frames = 8, secs = 1 } = o && typeof o === 'object' ? o : {}, size = sized(o), n = Math.max(2, Math.min(32, Math.round(num(frames, 8)))), row = (size) => Array.from({ length: n }, (_, i) => paint((p) => draw(p, i / n), size)), first = row(size ?? 32), more = size === null && grown(first), all = more ? row(more) : first;
     return { frames: all, secs: num(secs, 1), width: all[0].width, height: all[0].height, w: all[0].width, h: all[0].height, feet: Math.max(...all.map((c) => c.feet)), at: (s = 0) => all[Math.floor(((num(s) / num(secs, 1)) % 1 + 1) % 1 * n) % n] };
   }
 
@@ -110,6 +116,7 @@ const Pixel = (() => {
   // ---- using them ----
   const there = (pic, by) => { if (pic && pic.width) return pic; throw new Error(`Pixel.${by}() got no picture: there is none by that name`); };
   const now = () => performance.now() / 1000, pick = (pic, s) => pic.frames ? pic.at(s ?? now()) : pic;
+  const frame = (pic, i = 0) => { const l = there(pic, 'frame').frames; return l ? l[(Math.floor(num(i)) % l.length + l.length) % l.length] : pic; }; // one frame of a moving picture, by its number
   // in a 2D canvas: x, y is the picture's upper left corner; a moving picture shows the frame of its moment
   function draw(g, pic, x, y, scale = 3, flip = false, seconds) {
     const c = pick(there(pic, 'draw'), seconds), w = c.width * scale, h = c.height * scale; g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x) + (flip ? w : 0), Math.round(y)); if (flip) g.scale(-1, 1); g.drawImage(c, 0, 0, w, h); g.restore();
@@ -169,7 +176,7 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
   const raw = (v) => typeof v === 'function' || Array.isArray(v), WHAT = { sprites: 'picture', moving: 'moving picture', tiles: 'tile' }, wrong = (kind, name, e) => console.error(`The ${WHAT[kind]} "${name}" can't be drawn: ${e.message}${cameFrom(e)}`);
   const past = (pics) => { const far = [0, 1].map((k) => Math.max(...pics.map((c) => c.far?.[k] || 0))), { width: w, height: h } = pics[0]; return far[0] > w * 1.25 || far[1] > h * 1.25 ? `. It's drawn as far as ${far[0]} x ${far[1]}, and its size is ${w} x ${h}` : ''; };
   const kinds = {
-    sprites: (v, least = 1e-6) => { const c = raw(v) ? sprite(v) : v; if (full(c) < least) throw new Error('it is nearly empty' + past([c])); return c; },
+    sprites: (v, least = 1e-6) => { const c = raw(v) ? sprite(v) : v; if (c.frames) return kinds.moving(c, least); if (full(c) < least) throw new Error('it is nearly empty' + past([c])); return c; },
     moving: (v, least = 1e-6) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < least && full(m.frames[m.frames.length >> 1]) < least) throw new Error('it is nearly empty' + past(m.frames)); if (least > .01 && new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves' + past(m.frames)); return m; },
     tiles: (v) => raw(v) ? tile(v) : v,
   };
@@ -205,7 +212,7 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
     return made;
   }
   const inside = (k) => () => { throw new Error(`Pixel.${k}() isn't there: shapes belong in a picture, as p.${k}(…) in Pixel.sprite((p) => { … }, size), and Pixel.draw puts that into a scene`); };
-  return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), make, sprite, moving, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
+  return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), make, sprite, moving, frame, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
 })();
 // a tile may call these by their plain names, also in a page that forgot to take them out of the kit; the page's own come first
 for (const [k, v] of Object.entries({ noise: Pixel.noise, rand: Pixel.rand, bricks: Pixel.bricks, cells: Pixel.cells, TURN: Math.PI * 2 })) if (!(k in window)) window[k] = v;

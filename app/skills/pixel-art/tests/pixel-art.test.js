@@ -130,6 +130,14 @@ T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 
 const sizes = [Pixel.sprite([20, 24], sprites.owl), Pixel.moving({ size: [18, 12] }, moving.ghost), Pixel.tile(...tiles.brick)].map((v) => [v.w, v.h, v.width, v.height].join());
 T.assert(sizes.join(" ") === "20,24,20,24 18,12,18,12 64,64,64,64", "w and h: " + sizes);
 
+// Several drawings in a list are the frames of a moving picture, in every place a picture can be written, and a frame can be had by its number.
+const pose = (h) => (p) => p.box(2, 16 - h, 12, h, "teal"), three = [pose(4), pose(8), pose(12)], tall = (c) => { const d = c.getContext("2d").getImageData(8, 0, 1, c.height).data; let n = 0; for (let y = 0; y < c.height; y++) if (d[y * 4 + 3]) n++; return n; };
+const strips = [Pixel.sprite(three, [16, 16]), Pixel.moving([16, 16], three), Pixel.make({ walk: [[16, 16], three] }).walk, Pixel.make({ sprites: { walk: [three, { size: 16, secs: 2 }] } }).walk];
+T.assert(strips.every((m) => m.frames && m.frames.length === 3 && m.w === 16 && m.frames.map(tall).join() === "5,9,13"), "a list of drawings: " + strips.map((m) => m.frames ? m.frames.map(tall).join() : "a still"));
+T.assert(strips[3].secs === 2, "its seconds: " + strips[3].secs);
+const alone = Pixel.sprite([pose(6)], [16, 16]); T.assert(!alone.frames && tall(alone) === 7, "one drawing in a list is a still picture");
+T.assert(Pixel.frame(strips[0], 1) === strips[0].frames[1] && Pixel.frame(strips[0], 4.7) === strips[0].frames[1] && Pixel.frame(strips[0], -1) === strips[0].frames[2] && Pixel.frame(alone, 3) === alone, "a frame by its number");
+
 // Asked for a picture there isn't, the kit says so.
 const noted = (f) => { try { f(); return ""; } catch (e) { return e.message; } }, g0 = document.createElement("canvas").getContext("2d");
 T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites.none, 0, 0, 9, 9)) === `Pixel.${k}() got no picture: there is none by that name`) && /^Pixel\.three\(\) got no picture/.test(noted(() => Pixel.three({}, undefined))) && noted(() => Pixel.draw(g0, Pixel.sprite(sprites.owl), 0, 0)) === "", "a picture that isn't there: " + noted(() => Pixel.fill(g0, undefined, 0, 0, 9, 9)));
