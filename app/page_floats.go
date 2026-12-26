@@ -89,5 +89,8 @@ func (v threeLook) hints() (off []string) {
 	if s := floatWords(plain, " in its 3D scene"); s != "" {
 		off = append(off, s)
 	}
+	if s := v.Wedged.words(" of its 3D scene"); s != "" {
+		off = append(off, s)
+	}
 	return off
 }

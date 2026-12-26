@@ -195,6 +195,7 @@ type threeLook struct {
 	Wide   int        `json:"wide"`   // how much too wide everything is drawn, in percent (under 0: too narrow)
 	Aspect []float64  `json:"aspect"` // the camera's, and that of the canvas as it's shown
 	Floats []floating `json:"-"`      // what stands on nothing (page_floats.go)
+	Wedged wedged     `json:"-"`      // what hides its picture from right before the camera (page_wedged.go)
 }
 
 // lookIntoThree is what's in the 3D scene the page draws now; false for a page that draws none.
@@ -212,7 +213,7 @@ func lookIntoThree(ctx context.Context, cc *cdpConn) (v threeLook, has bool) {
 		return v, false
 	}
 	if v.Meshes > 1 && !v.Lost {
-		v.Floats = standsOnNothing(ctx, cc)
+		v.Floats, v.Wedged = standsOnNothing(ctx, cc), cameraWedged(ctx, cc)
 	}
 	return v, v.Things > 0 || v.Meshes > 0
 }
@@ -278,6 +279,9 @@ func (v threeLook) faults(sure bool) (bad []string) {
 			v.Piled, strings.Join(v.Pile, "; ")))
 	}
 	if s := floatWords(v.Floats, ""); !sure && s != "" {
+		bad = append(bad, s)
+	}
+	if s := v.Wedged.words(""); !sure && s != "" {
 		bad = append(bad, s)
 	}
 	const copyIt = "a plain .clone() of a rigged model does that. Copy it with SkeletonUtils.clone (three/addons/utils/SkeletonUtils.js), and give the copy an AnimationMixer of its own"

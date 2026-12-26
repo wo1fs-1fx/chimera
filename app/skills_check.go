@@ -318,6 +318,10 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		return out
 	}
 	time.Sleep(skillSettle)
+	begins := wedged{} // before a key is pressed (page_wedged.go)
+	if r.play.Load() && !stuck {
+		begins = cameraWedged(ctx, r.cc)
+	}
 	if script != "" && !stuck {
 		// One that freezes while it's used never lets the test end: it's asked for a sign of life meanwhile.
 		tctx, cancel := context.WithCancel(ctx)
@@ -386,6 +390,9 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			three, threeAt = v, len(problems)
 			for _, s := range v.faults(true) {
 				problems = append(problems, inScene+s)
+			}
+			if len(begins.Things) == 0 || dark != "" { // a player who walked up to a wall; and why it's dark is told below
+				v.Wedged = wedged{}
 			}
 			out.Hints = append(out.Hints, v.hints()...)
 			if dark != "" && !stuck {

@@ -96,6 +96,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Pixel art, point by point | **No** | Eight small models set every point themselves. A person called 0 of 43 sprites good. |
 | Pixel art from a kit of shapes | **Yes** | Balls, boxes and roofs that shade themselves. With them the person called 20 of 66 sprites good. The kit has grown since. A set of six pictures, three tiles and a scene with all of them takes the big MacBook about two minutes, and the iMac Pro eight to ten. |
 | Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote fourteen on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 7 minutes each. Four broke at first and a fifth had no fish in its sea, all over gaps in our kit. With those closed, thirteen run from their first reply. The fourteenth, a block world, needed one repair of its own. |
+| Whole 3D scenes, with sky, water and weather ready-made | **Yes** | Eight requests, such as a lantern festival on a river, a windmill in a wheat field and a rainy street with neon signs. Qwen 4 on three computers made all 24, 22 of them with the first reply: about a minute and a half each on the big MacBook, two on the Mac Studio, five on the gaming laptop. In two the camera stood behind a wall. |
 | Whole pixel pictures that move | **Yes** | A lighthouse in a storm, a market in the rain, a night train on a viaduct: six such pictures by Qwen 4 on each of four computers, with the same kit. 22 of the 24 came with the first reply, the big MacBook's in 1 to 3 minutes, the gaming laptop's in 4 to 7. With the kit as it had been a few hours before, one of five stood still and two broke. |
 | The same with smaller models | **No** | Qwen 3.5 with 2 and with 9 billion, MiMo with 9, Nemotron with 30. Some of their pages ran, but showed loose blocks and shapes, no picture. Qwen 4 has 35 billion, of which 3 work at a time, and is the smallest that could. |
 | A spec sheet and building blocks for Blender | **Yes** | A 9B model doesn't know how long an excavator's arm is. With a sheet of real sizes, ready-made parts and a check that measures the result, all seven machines passed in 41 minutes. |
@@ -178,7 +179,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (34)</summary>
+<summary><b>Games, pages and pictures</b> (35)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -215,6 +216,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Lamplight like a yellow plate | A model lit a room with 2,800 see-through boxes, one inside the other. Our pixel kit knew no see-through colors and drew them solid. | Set such a color on its share of the points, so that the room shows through between them. |
 | A picture that went black | Our kit made a small canvas for every shape in every frame: 67,253 in six seconds. The browser gave up and dropped them all. | Draw on a few shared ones. Seventeen do, and a frame takes 2.6 milliseconds, not 40. |
 | "There is no color stone-dark" | In twelve chats a page broke over a name like stone-dark, pinkish-white or stormRock. Anybody can see what they mean. | Mix what's known of a name, and refuse only one with nothing in it. |
+| A camera inside a pillar | A ruined cathedral, built in 80 seconds, and all one saw was the edge of two stone blocks. The page ran, nothing was dark, no error came. | Draw the scene small, on the processor, and measure what stands close before the camera. Told of it, the model put it right three times of three. |
 | Mist with a straight edge | Banks of mist stood in the water and ended there, in a line across the picture and once right through a boat. | Let them thin out just above the water or the ground. |
 | Pages that showed nothing from a folder | They ran in Chimera. Opened with a double-click they stayed black, since a browser refuses a page there the kind of file our kit came in. | Make the kit a plain script. |
 
@@ -277,6 +279,7 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 26 | Eight 3D scenes with ready-made sky, water and weather, on three computers | 22 of 24 with the first reply, in one to six minutes. |
 | Dec 26 | Six pixel pictures that move, by Qwen 4 on four computers and by five smaller models | 22 of 24 with the first reply. None of the smaller models drew a picture. |
 | Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to seven on the big MacBook. |
 | Dec 26 | Five new tools in one night: films, surfaces, drawings, diagrams and plans | Films and surfaces are in use, drawings from pictures only for logos and signs. Diagrams and plans are in 1.3.9. |

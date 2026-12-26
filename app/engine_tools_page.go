@@ -724,6 +724,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	three, unseen := "", 0 // its 3D scene, and what's wrong in it (page_three.go)
 	inThree, has := lookIntoThree(cctx, cc)
+	if len(steps) > 0 { // they may have taken a player up to a wall
+		inThree.Wedged = wedged{}
+	}
 	if has {
 		three, unseen = inThree.words()
 	}
