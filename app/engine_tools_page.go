@@ -94,6 +94,7 @@ type pageLog struct {
 	base       string // the page's folder address, for paths in it
 	folder     string // the chat's folder, to tell a missing file from a refused one
 	page       string // its own text, to say on which of its lines a shader's mistake stands (page_shader.go)
+	badMap     bool   // its import map isn't JSON (importMapWords)
 	exceptions []string
 	errors     []string
 	warnings   []string
@@ -257,6 +258,16 @@ func (l *pageLog) take(m cdpMsg) {
 			return
 		}
 		d := p.ExceptionDetails
+		if d.Exception != nil && strings.Contains(d.Exception.Description, "Failed to parse import map") {
+			if s := importMapWords(l.page); s != "" {
+				l.badMap = true
+				l.add(&l.exceptions, s)
+				return
+			}
+		}
+		if l.badMap && d.Exception != nil && strings.Contains(d.Exception.Description, "Failed to resolve module specifier") {
+			return // what comes of it
+		}
 		what := d.Text
 		if d.Exception != nil && d.Exception.Description != "" {
 			first, _, _ := strings.Cut(d.Exception.Description, "\n")

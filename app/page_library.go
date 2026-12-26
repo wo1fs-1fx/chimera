@@ -7,6 +7,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"path"
 	"regexp"
@@ -89,4 +92,48 @@ func whereLibrariesAre(ctx context.Context, failed []string) []string {
 		}
 	}
 	return failed
+}
+
+var importMapRe = regexp.MustCompile(`(?is)<script\b[^>]*\btype\s*=\s*["']?importmap\b[^>]*>(.*?)</script>`)
+
+// importMapWords says what's wrong in a page's import map. Chrome calls it "invalid JSON", on line 1 of the page, and
+// then finds no module by its name.
+func importMapWords(page string) string {
+	m := importMapRe.FindStringSubmatchIndex(page)
+	if m == nil {
+		return ""
+	}
+	text, any := page[m[2]:m[3]], any(nil)
+	var bad *json.SyntaxError
+	if !errors.As(json.Unmarshal([]byte(text), &any), &bad) {
+		return ""
+	}
+	s := "The page's import map isn't JSON, so none of its modules load"
+	if open := bracesOpen(text); open > 0 && int(bad.Offset) >= len(strings.TrimRight(text, " \t\r\n")) {
+		end := strings.Join(strings.Fields(text), " ")
+		return fmt.Sprintf("%s: %s missing at its end, after %s (line %d of the page).", s, countOf(open, "} is", "} are"), inlineCode("…"+end[strings.LastIndexAny(end[:max(1, len(end)-1)], ",{")+1:]), 1+strings.Count(page[:m[2]+len(strings.TrimRight(text, " \t\r\n"))], "\n"))
+	}
+	at := m[2] + max(0, min(int(bad.Offset), len(text))-1)
+	from, line := strings.LastIndexByte(page[:at], '\n')+1, 1+strings.Count(page[:at], "\n")
+	whole, _, _ := strings.Cut(page[from:], "\n")
+	return fmt.Sprintf("%s: line %d of the page, %s: %s.", s, line, inlineCode(clipLine(whole, at-from+1)), strings.TrimPrefix(bad.Error(), "json: "))
+}
+
+// bracesOpen is how many { in a JSON text find no } of theirs.
+func bracesOpen(text string) int {
+	open, quoted := 0, false
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '{':
+			open++
+		case c == '}':
+			open--
+		}
+	}
+	return open
 }

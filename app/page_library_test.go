@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,5 +72,44 @@ func TestAPageHearsWhereItsLibraryIs(t *testing.T) {
 	ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "x", folder: dir, set: toolSetSite}
 	if res, shown, _ := toolCall(t, ts, "check_page", `{"path":"orbit.html","wait_seconds":1}`); !strings.Contains(res, "Didn't load (1):\n- "+want+"\n") {
 		t.Errorf("(%s) %s", shown, res)
+	}
+}
+
+// An import map with a brace too few stops every module of the page; Chrome says "invalid JSON", on line 1 (FX4's first
+// page with ready-made air, Dec 25 2026).
+func TestAnImportMapThatIsntJSONIsToldByItsPlace(t *testing.T) {
+	const why = "The page's import map isn't JSON, so none of its modules load: "
+	page := func(m string) string {
+		return "<!doctype html>\n<html><head>\n<script type=\"importmap\">" + m + "</script></head>\n<body><p>A lamp on a wall, and nothing else to be seen.</p><script type=\"module\">import { a } from \"lamp\"; import { b } from \"wall\"; a(b);</script></body></html>"
+	}
+	for m, want := range map[string]string{
+		`{ "imports": { "lamp": "./lamp.js", "wall": "./wall.js" }`:                 why + "1 } is missing at its end, after `… \"wall\": \"./wall.js\" }` (line 3 of the page).",
+		"\n{ \"imports\": {\n  \"lamp\": \"./lamp.js\"\n":                           why + "2 } are missing at its end, after `… \"lamp\": \"./lamp.js\"` (line 5 of the page).",
+		"{ \"imports\": {\n  \"lamp\": \"./lamp.js\",\n} }":                         why + "line 5 of the page, `} }</script></head>`: invalid character '}' looking for beginning of object key string.",
+		`{ 'imports': { "lamp": "./lamp.js" } }`:                                    why + "line 3 of the page, `<script type=\"importmap\">{ 'imports': { \"lamp\": \"./lamp.js\" } }</script></head>`: invalid character '\\'' looking for beginning of object key string.",
+		`{ "imports": { "lamp": "./la{mp.js", "wall": "./wall.js" } }`:              "",
+		`{ "imports": { "lamp": "./la{m\"p.js", "wall": "./wall.js" }`:              why + "1 } is missing at its end, after `… \"wall\": \"./wall.js\" }` (line 3 of the page).",
+		"{ \"imports\": {\n  \"lamp\": \"./lamp.js\"\n  \"wall\": \"./wall.js\"\n}": why + "line 5 of the page, `\"wall\": \"./wall.js\"`: invalid character '\"' after object key:value pair.",
+	} {
+		if got := importMapWords(page(m)); got != want {
+			t.Errorf("%q\n got %q\nwant %q", m, got, want)
+		}
+	}
+	if importMapWords("<p>none</p>") != "" {
+		t.Error("a page without one")
+	}
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	dir := t.TempDir()
+	broken := page(`{ "imports": { "lamp": "./lamp.js", "wall": "./wall.js" }`)
+	want := why + "1 } is missing at its end, after `… \"wall\": \"./wall.js\" }` (line 3 of the page)."
+	if pc := playPage(t.Context(), broken, dir, false); len(pc.Problems) != 1 || pc.Problems[0] != "script error: "+want {
+		t.Errorf("played: %q", pc.Problems)
+	}
+	os.WriteFile(filepath.Join(dir, "lamp.html"), []byte(broken), 0o644)
+	ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "x", folder: dir, set: toolSetSite}
+	if res, _, _ := toolCall(t, ts, "check_page", `{"path":"lamp.html","wait_seconds":1}`); !strings.Contains(res, "Script errors (1):\n- "+want+"\n") {
+		t.Error(res)
 	}
 }
