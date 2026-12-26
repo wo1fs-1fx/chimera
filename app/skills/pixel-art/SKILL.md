@@ -30,7 +30,7 @@ A tested one-file page, `templates/pixel-art.html`: an owl, a potion, a street l
 - `p.roof(x, y, width, height, colour)`: a triangle with its tip at the top middle of that box.
 - `p.poly([[x, y], …], colour, light)`: any other shape by its corners. light goes from 0 (dark) to 1 (light).
 - `p.line(x0, y0, x1, y1, colour, thickness, light)` and `p.dots([[x, y], …], colour, light)`: what's thin or small.
-- `p.fade(x, y, width, height, colour, light above, light below, second colour)`: a dithered field: a sky, water, a wall in half light. With a second colour it goes over into that one downwards.
+- `p.fade(x, y, width, height, colour, light above, light below, second colour)`: a dithered field: a sky, water, a wall in half light. With a second colour it goes over into that one downwards, with 'transparent' into what's behind it.
 - `p.clear(x, y, width, height)` cuts a hole. `p.mirror()` copies the left half onto the right one; what differs comes after it.
 - `p.glow(x, y, radius, colour)`: a glow around a light, behind everything.
 - Colours: stone, iron, brass, wood, straw, red, orange, yellow, green, teal, blue, purple, pink, skin, bone, ice, white, black, or a code like '#c03a2b', which gets its shades by itself. One that lets light through, 'rgba(255, 210, 120, .3)', is set on that share of the points: light on a wall or a floor, mist, shadow, glass, a ghost.
