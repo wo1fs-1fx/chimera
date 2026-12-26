@@ -604,20 +604,42 @@ func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 func TestFewChecksAndHeReadsItToo(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
 	one := "```js\ncheck(\"a missed one costs a life\", async (T) => { missed(); T.assert(lives === 2); });\n```"
-	o.next(toolsSay(inHTML(page)), toolsSay("```js\ncheck(\"x\", async (T) => { T.assert(; });\n```"), toolsSay(one), toolsSay("[]"))
+	o.next(toolsSay(inHTML(page)), toolsSay("```js\ncheck(\"x\", async (T) => { T.assert(; });\n```"), toolsSay(one), toolsSay("There's no more to it."), toolsSay("[]"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
-	if left != 0 || len(reqs) != 4 || w.Over != "clean" || len(w.Turns) != 3 || len(w.Turns[1].Right) != 1 || w.Turns[2].By != "remus" || w.Wrong != 0 {
+	if left != 0 || len(reqs) != 5 || w.Over != "clean" || len(w.Turns) != 3 || len(w.Turns[1].Right) != 1 || w.Turns[2].By != "remus" || w.Wrong != 0 {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
 	}
 	if q := lastOf(reqs[2]); !strings.Contains(q, "and they can't be run. His checks don't run: ") || !strings.Contains(q, "T.assert(; });") {
 		t.Errorf("how he's asked again:\n%s", q)
 	}
-	// None of them could be made: that says nothing of the page, and isn't shown as a try.
-	o.next(toolsSay(inHTML(page)), toolsSay("```js\ncheck(\"a\", async (T) => { T.assert(tally === 1); });\ncheck(\"b\", async (T) => { await T.click(\"#nowhere\"); });\n```"), toolsSay("[]"))
+	// Before that he's asked for the rest of them, and with these he needn't read it.
+	if q := lastOf(reqs[3]); !strings.Contains(q, "it tries out next to nothing of what they asked for. Give the checks for all the rest now") || !strings.Contains(q, one[6:len(one)-4]) || !strings.HasSuffix(q, "\n```") {
+		t.Errorf("how he's asked for more:\n%s", q)
+	}
+	o.next(toolsSay(inHTML(page)), toolsSay(one), toolsSay("```js\ncheck(\"a missed one costs a life\", async (T) => { T.assert(false); });\ncheck(\"it begins with three lives\", async (T) => { T.assert(lives === 3); });\ncheck(\"and with nothing caught\", async (T) => { T.assert(caught === 0); });\n```"), toolsSay("never asked"))
 	_, m = send(ask)
-	if reqs, _, left := o.got(); left != 0 || len(reqs) != 3 || m.Twins.Over != "clean" || len(m.Twins.Turns) != 2 || m.Twins.Turns[1].By != "remus" || m.Twins.Wrong != 0 {
+	if reqs, _, left := o.got(); left != 1 || len(reqs) != 3 || m.Twins.Over != "clean" || len(m.Twins.Turns) != 2 || len(m.Twins.Turns[1].Right) != 3 {
+		t.Errorf("with the rest of them: %d requests, %d left, %s", len(reqs), left, mustJSON(m.Twins))
+	}
+	// What he wrote down before holds no more than that: then it's all there is to try out.
+	o.promises = "I'll wait for the page to appear.\x00- a missed one costs a life\n- the third one ends it"
+	o.promised = nil
+	o.next(toolsSay(inHTML(page)), toolsSay(one[:len(one)-4]+"\ncheck(\"the third one ends it\", async (T) => { lives = 1; missed(); T.assert(lives === 0); });\n```"), toolsSay("[]"))
+	_, m = send(ask)
+	if reqs, _, left := o.got(); left != 0 || len(reqs) != 3 || m.Twins.Over != "clean" || len(m.Twins.Turns) != 3 || !strings.Contains(lastOf(reqs[1]), "you wrote down what must be so:\n\n- a missed one costs a life\n- the third one ends it\n\nWrite one check") {
+		t.Errorf("two lines, two checks: %d requests, %d left, %s", len(reqs), left, mustJSON(m.Twins))
+	}
+	// And that he was asked for twice: the first time he only said he'd wait.
+	if len(o.promised) != 2 || !strings.HasSuffix(o.promised[1], "Write the lines now, by their words alone, and begin with the first.]\n\n```\nI'll wait for the page to appear.\n```") || !strings.HasPrefix(o.promised[1], o.promised[0]) {
+		t.Errorf("asked for the lines: %q", o.promised)
+	}
+	o.promises = ""
+	// None of them could be made: that says nothing of the page, and isn't shown as a try.
+	o.next(toolsSay(inHTML(page)), toolsSay("```js\ncheck(\"a\", async (T) => { T.assert(tally === 1); });\ncheck(\"b\", async (T) => { await T.click(\"#nowhere\"); });\ncheck(\"c\", async (T) => { T.assert(tally === 2); });\n```"), toolsSay("There's no more to it."), toolsSay("[]"))
+	_, m = send(ask)
+	if reqs, _, left := o.got(); left != 0 || len(reqs) != 4 || !strings.Contains(lastOf(reqs[2]), "it tries out next to nothing") || m.Twins.Over != "clean" || len(m.Twins.Turns) != 2 || m.Twins.Turns[1].By != "remus" || m.Twins.Wrong != 0 {
 		t.Errorf("none could be made: %d requests, %d left, %s", len(reqs), left, mustJSON(m.Twins))
 	}
 }
@@ -746,15 +768,15 @@ func TestCheckingAPageHasAnEnd(t *testing.T) {
 		t.Skip("no Chrome here")
 	}
 	was := twinTryTime
-	twinTryTime = 14 * time.Second
+	twinTryTime = 17 * time.Second // (the first six are through after 12 s, and the others would be after 20)
 	defer func() { twinTryTime = was }()
 	var code strings.Builder
 	for i := range 9 {
-		fmt.Fprintf(&code, "check(\"wait %d\", async (T) => { await T.wait(3000); });\n", i)
+		fmt.Fprintf(&code, "check(\"wait %d\", async (T) => { await T.wait(7000); });\n", i)
 	}
 	t0 := time.Now()
 	list, why := pageChecks(context.Background(), code.String(), cratesPage("<script>", "</script>"), "", false)
-	if n := len(list); why != "" || n != 9 || !list[0].OK || !list[8].Cant || time.Since(t0) > 21*time.Second {
+	if n := len(list); why != "" || n != 9 || !list[0].OK || !list[8].Cant || time.Since(t0) > 24*time.Second {
 		t.Errorf("%q in %v: %s", why, time.Since(t0), mustJSON(list))
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
@@ -875,11 +897,13 @@ check("P stops it", async (T) => { window.paused = false; await T.key("p"); T.as
 
 func TestWhatMustBeSoIsRead(t *testing.T) {
 	for said, want := range map[string]string{
-		"- the third star ends it\n- the right arrow goes right":                                                           "- the third star ends it\n- the right arrow goes right",
-		"Here is my list:\n\n1. the third star ends it\n2) the right arrow goes right\n\n```html\n- not this one, no\n```": "- the third star ends it\n- the right arrow goes right",
-		"The third star ends it.\nThe right arrow goes right.\n":                                                           "- The third star ends it.\n- The right arrow goes right.",
-		"What must be so:\nThe third star ends it.\nok\nThe right arrow goes right.":                                       "- The third star ends it.\n- The right arrow goes right.",
-		"The third star ends it. The right arrow goes right, and 2.5 s later it stops. A star counts one.":                 "- The third star ends it.\n- The right arrow goes right, and 2.5 s later it stops.\n- A star counts one.",
+		"- the third star ends it\n- the right arrow goes right":                                                                      "- the third star ends it\n- the right arrow goes right",
+		"Here is my list:\n\n1. the third star ends it\n2) the right arrow goes right\n\n```html\n- not this one, no\n```":            "- the third star ends it\n- the right arrow goes right",
+		"The third star ends it.\nThe right arrow goes right.\n":                                                                      "- The third star ends it.\n- The right arrow goes right.",
+		"What must be so:\nThe third star ends it.\nok\nThe right arrow goes right.":                                                  "- The third star ends it.\n- The right arrow goes right.",
+		"The third star ends it. The right arrow goes right, and 2.5 s later it stops. A star counts one.":                            "- The third star ends it.\n- The right arrow goes right, and 2.5 s later it stops.\n- A star counts one.",
+		"Let me look at what they asked for.\n\nI can walk to the left.\nI can walk to the right.\nI'll wait for the page to appear.": "- I can walk to the left.\n- I can walk to the right.",
+		"Let me look at the page they made.\n\nI'll wait for the page to appear.":                                                     "",
 		"I can't say yet.": "", "": "", "```html\n<p>a page that nobody asked for</p>\n<p>and more of it here</p>\n```": "",
 		strings.Repeat("- one more thing that's so\n", 11): strings.TrimSpace(strings.Repeat("- one more thing that's so\n", 8)),
 	} {

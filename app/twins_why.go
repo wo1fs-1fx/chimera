@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -37,6 +38,8 @@ type gate struct {
 // way is how a page comes to a place in its script, from the function it's in: past which conditions, the nearest first.
 type way struct {
 	at, stmt int    // the place, and where its statement begins
+	end      int    // and ends, when it does nothing but set one thing (0: it does something else)
+	thing    string // that thing, as it's called there: this.fuel
 	alone    bool   // that's a statement among others, so another can go before it
 	gates    []gate //
 	fn       string // the function's name ("": none, or it has no name)
@@ -251,7 +254,7 @@ func (s script) wayTo(place, deep int) way {
 					continue
 				}
 				if w.fn = fn; fn != "" && deep > 0 {
-					for _, c := range s.callsOf(fn) {
+					for _, c := range s.callsOf(fn, 3) {
 						w.calls = append(w.calls, s.wayTo(c, deep-1))
 					}
 				}
@@ -400,8 +403,8 @@ func (s script) turnsBack(from, to int) (all []gate) {
 	return all
 }
 
-// callsOf are the first places where a function of that name is called.
-func (s script) callsOf(fn string) (all []int) {
+// callsOf are the first places where a function of that name is called, most of them.
+func (s script) callsOf(fn string, most int) (all []int) {
 	re, err := regexp.Compile(`(?:^|[^\w$])(` + regexp.QuoteMeta(fn) + `)\s*\(`)
 	if err != nil {
 		return nil
@@ -410,7 +413,7 @@ func (s script) callsOf(fn string) (all []int) {
 		if e := s.shuts(m[1] - 1); e < 0 || s.next(e+1) < len(s.code) && s.code[s.next(e+1)] == '{' { // where it's made
 			continue
 		}
-		if all = append(all, m[2]); len(all) == 3 {
+		if all = append(all, m[2]); len(all) == most {
 			break
 		}
 	}
@@ -526,14 +529,62 @@ func (s script) inFunction(at int) bool {
 
 // spelled is a condition with what the page's own functions in it give: `allDown()` is about the crates and the door.
 func (s script) spelled(wants string) string {
-	all := wants
-	for _, m := range callRe.FindAllStringSubmatch(blankScript(wants), -1) {
-		if body := s.does(m[1]); m[3] == "" && body != "" && len(body) < 600 {
-			all += "\n" + body
+	all, from, had := wants, 0, map[string]bool{}
+	for range 2 { // getBlock(x, y, z) is BLOCKS[at(x, y, z)].name, and at looks into the blocks
+		next := len(all)
+		for _, m := range callRe.FindAllStringSubmatch(blankScript(all[from:]), -1) {
+			if had[m[1]] || m[3] != "" {
+				continue
+			}
+			had[m[1]] = true
+			if body := s.does(m[1]); body != "" && len(body) < 600 {
+				all += "\n" + body
+			}
 		}
+		from = next
 	}
 	return all
 }
+
+// inIts puts into a condition of a check what its own names stand for there: with `const g1 = gas;`, `g1 < 80` is about gas.
+func inIts(wants, code string) string {
+	c := script{code: blankScript(code)}
+	stands := func(name string) string {
+		m := regexp.MustCompile(`(?:^|[^\w$.])(?:const|let|var)\s(?:[^;]*,)?\s*` + regexp.QuoteMeta(name) + `\s*=`).FindStringIndex(c.code)
+		if m == nil {
+			return name
+		}
+		end := m[1]
+		for ; end < len(code) && strings.IndexByte(";,\n", c.code[end]) < 0; end++ {
+			if strings.IndexByte("([{", c.code[end]) >= 0 {
+				if end = c.shuts(end); end < 0 {
+					return name
+				}
+			}
+		}
+		is := strings.TrimSpace(code[m[1]:end])
+		if len(is) > 160 || is == "" || strings.Contains(is, "=>") {
+			return name
+		}
+		if whyPathRe.FindString(is) != is {
+			is = "(" + is + ")"
+		}
+		return is
+	}
+	for range 2 { // (the one may be made from the other)
+		var b strings.Builder
+		from := 0
+		for _, m := range checkNameRe.FindAllStringIndex(blankScript(wants), -1) {
+			b.WriteString(wants[from:m[0]] + stands(wants[m[0]:m[1]]))
+			from = m[1]
+		}
+		wants = b.String() + wants[from:]
+	}
+	return wants
+}
+
+// checkNameRe is a name, with the dot before it where it belongs to something: then it stands for nothing else.
+var checkNameRe = regexp.MustCompile(`\.?[A-Za-z_$][\w$]*`)
 
 var whyPathRe = regexp.MustCompile(`[A-Za-z_$][\w$]*(?:(?:\[[^\[\]]*\])*\.[A-Za-z_$][\w$]*)*`)
 
@@ -582,6 +633,51 @@ func (s script) does(name string) string {
 	}
 	return s.page[at[1]:end]
 }
+
+// sets reads the statement that a place stands in, when all it does is set one thing: `gas = Math.max(gas, gas - 1);`.
+// Where that begins and ends, and the thing as it's called there; "" for any other.
+func (s script) sets(at int) (from, to int, thing string) {
+	from = s.begins(at)
+	m := setsOneRe.FindStringSubmatchIndex(s.said[from:])
+	if m == nil || from+m[1] <= at {
+		return 0, 0, ""
+	}
+	thing = s.said[from+m[2] : from+m[3]]
+	if changesRe.MatchString(thing) {
+		return 0, 0, ""
+	}
+	p := s.last(from)
+	if p < 0 {
+		return 0, 0, ""
+	}
+	head, _, _ := s.headAt(p)
+	word, _ := s.word(p + 1)
+	if strings.IndexByte("{};", s.code[p]) < 0 && head == "" && word != "else" && word != "do" && !strings.Contains(s.code[p:from], "\n") {
+		return 0, 0, "" // what an arrow gives, one of several in a list, a `case`
+	}
+	for to = from + m[3]; to < len(s.code); to++ {
+		switch c := s.code[to]; {
+		case strings.IndexByte("([{", c) >= 0:
+			if to = s.shuts(to); to < 0 {
+				return 0, 0, ""
+			}
+		case c == ';':
+			return from, to + 1, thing
+		case c == '}':
+			return from, to, thing
+		case strings.IndexByte(",)]", c) >= 0:
+			return 0, 0, ""
+		case c == '\n':
+			if n := s.next(to); n < len(s.code) && s.begins(n+1) == n {
+				return from, to, thing
+			}
+		}
+	}
+	return 0, 0, ""
+}
+
+// setsOneRe is how such a statement begins.
+var setsOneRe = regexp.MustCompile(`^(?:(?:\+\+|--)\s*)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\[\]\n]*\])*)\s*(?:=(?:[^=>]|$)|[-+*/%]=|\+\+|--|[;}\n])`)
 
 // ---------- the page that tells ----------
 
@@ -676,17 +772,24 @@ func (s script) telling(ways []way) (page string, at map[int]int) {
 	}
 	var edits []edit
 	at = map[int]int{}
-	put := func(from, to int, is string) {
+	put := func(from, to int, is func(k int) string) {
 		if _, had := at[from]; had || len(at) >= whyPlaces || slices.ContainsFunc(edits, func(e edit) bool { return from < e.to && to > e.from }) {
 			return
 		}
 		at[from] = len(at)
-		edits = append(edits, edit{from, to, strings.Replace(is, "@", fmt.Sprint(at[from]), 1)})
+		edits = append(edits, edit{from, to, is(at[from])})
+	}
+	whole := func(from, to int) string { // a // in it would take what comes behind it along
+		return s.page[from:to] + map[bool]string{true: "\n"}[strings.Contains(s.page[from:to], "//")]
 	}
 	var all func(w way)
 	all = func(w way) {
-		if w.alone {
-			put(w.stmt, w.stmt, ";globalThis.__chimeraSee(@,false,[],1);")
+		if w.end > 0 { // what it sets, before that and after it
+			put(w.stmt, w.end, func(k int) string {
+				return fmt.Sprintf("{globalThis.__chimeraSet(%d,()=>(%s));%s;globalThis.__chimeraSet(%[1]d,()=>(%[2]s),1);}", k, w.thing, whole(w.stmt, w.end))
+			})
+		} else if w.alone {
+			put(w.stmt, w.stmt, func(k int) string { return fmt.Sprintf(";globalThis.__chimeraSee(%d,false,[],1);", k) })
 		}
 		for _, g := range w.gates {
 			parts, any := s.partsOf(g)
@@ -706,7 +809,9 @@ func (s script) telling(ways []way) (page string, at map[int]int) {
 				}
 				b.WriteByte(']')
 			}
-			put(g.from, g.to, fmt.Sprintf("globalThis.__chimeraSee(@,%t,[%s],(%s\n))", any, b.String(), s.page[g.from:g.to]))
+			put(g.from, g.to, func(k int) string {
+				return fmt.Sprintf("globalThis.__chimeraSee(%d,%t,[%s],(%s))", k, any, b.String(), whole(g.from, g.to))
+			})
 		}
 		for _, c := range w.calls {
 			all(c)
@@ -756,6 +861,17 @@ globalThis.__chimeraSee = (k, any, parts, v) => {
   if (yes >= s.best) { s.best = yes; s.as = told(); }
   return v;
 };
+// What a line sets, before it and after it: whether it changed anything, from what to what, and for the first changes
+// which lines had called it.
+globalThis.__chimeraSet = (k, f, done) => {
+  const s = all[k] || (all[k] = { n: 0, held: 0, before: 0, yes: [], best: -1, as: [], first: null, all: 0, sets: 0, moved: 0, steps: [] }), is = ask(f);
+  if (!done) { s.was = is; if (begun) s.n++; else s.before++; return; }
+  if (!begun || ++s.sets > 50000) return;
+  if (Object.is(is, s.was)) { s.stays = say(is); return; }
+  if (!s.moved++) s.from = say(s.was);
+  s.to = say(is);
+  if (s.steps.length < 3) s.steps.push([say(s.was), say(is), ...String(new Error().stack).split("\n").slice(2, 9).map((l) => (!l.includes("<anonymous>") && /:(\d+):\d+\)?$/.exec(l) || [])[1] || "")]);
+};
 globalThis.__chimeraSeen = (go) => { if (go) begun = true; return all; };
 }`
 
@@ -767,6 +883,14 @@ type placeSaw struct {
 	Yes    []int      `json:"yes"`
 	As     [][]string `json:"as"`    // what its parts gave when it was nearest to holding,
 	First  [][]string `json:"first"` // and the first time it held
+	// Of a line that sets one thing: how often it did so and how often that changed it, what it left it as when it didn't,
+	// from what to what it went in all, and the first three changes, each with the lines that had called it.
+	Sets  int        `json:"sets"`
+	Moved int        `json:"moved"`
+	Stays string     `json:"stays"`
+	From  string     `json:"from"`
+	To    string     `json:"to"`
+	Steps [][]string `json:"steps"`
 }
 
 // ---------- in words ----------
@@ -952,6 +1076,82 @@ func (s whySaw) went(w way) (ran int, why string) {
 	return 0, why
 }
 
+// did says what a line that ran did to the thing it sets, and whether that was nothing. In a game the gas never got less:
+// `gas = Math.max(gas, gas - 11 * dt);` ran with every picture while the flame burned. In another a block could never be
+// built: one line put it there and the next took it away again. Both had been read and called right (Dec 26 2026).
+func (s whySaw) did(w way) (is string, nothing bool) {
+	v, thing := s.of(w.stmt), inlineCode(w.thing)
+	switch {
+	case w.end == 0 || v.Sets == 0:
+		return ".", false
+	case v.Moved == 0:
+		if v.Stays != "" {
+			is = ", " + v.Stays
+		}
+		return " and changed nothing: " + thing + " was the same after it as before it, every time" + is + ".", true
+	case v.Moved > len(v.Steps):
+		if v.From == "" || v.To == "" {
+			return ".", false
+		}
+		return ": by it " + thing + " went from " + v.From + " to " + v.To + ".", false
+	}
+	// Each change, with the line it came from: where there are several, the one that's another for each of them.
+	from := make([][]string, len(v.Steps))
+	for i, step := range v.Steps {
+		if len(step) > 3 {
+			from[i] = slices.DeleteFunc(slices.Clone(step[3:]), func(l string) bool { return l == "" })
+		}
+	}
+	theirOwn(from)
+	called := false
+	var all []string
+	for i, step := range v.Steps {
+		if step[0] == "" || step[1] == "" {
+			return ".", false
+		}
+		one := "from " + step[0] + " to " + step[1]
+		if f := from[i]; len(f) > 0 {
+			by := f[len(f)-1]
+			if len(from) == 1 {
+				by = f[0]
+			}
+			if n, err := strconv.Atoi(by); err == nil && n != s.lineOf(w.at) {
+				one += ", called by line " + by + s.lineAt(n)
+				called = true
+			}
+		}
+		all = append(all, one)
+	}
+	if !called && v.From != v.To {
+		all = []string{"from " + v.From + " to " + v.To}
+	}
+	return ": by it " + thing + " went " + strings.Join(all, "; then ") + ".", false
+}
+
+// theirOwn takes the outer callers away that all of them have in common.
+func theirOwn(from [][]string) {
+	for len(from) > 1 {
+		for _, f := range from {
+			if len(f) == 0 || len(from[0]) == 0 || f[len(f)-1] != from[0][len(from[0])-1] {
+				return
+			}
+		}
+		for i, f := range from {
+			from[i] = f[:len(f)-1]
+		}
+	}
+}
+
+// lineAt is a line of the page by its number, as it's quoted.
+func (s script) lineAt(n int) string {
+	for l := range strings.SplitSeq(s.page, "\n") {
+		if n--; n == 0 {
+			return " " + inlineCode(clipLine(strings.TrimSpace(l), 1))
+		}
+	}
+	return ""
+}
+
 // words are what those places saw, the ones first where something stood in the way.
 func (s whySaw) words(ways []way) string {
 	var in, ran []string
@@ -976,7 +1176,11 @@ func (s whySaw) words(ways []way) string {
 			in = append(in, capFirst(line)+never+sentence(why))
 		case why == "" && n > 0 && !told[line]:
 			told[line] = true
-			ran = append(ran, capFirst(line)+", ran "+times(n)+".")
+			if did, nothing := s.did(w); nothing {
+				in = append(in, capFirst(line)+", ran "+times(n)+did)
+			} else {
+				ran = append(ran, capFirst(line)+", ran "+times(n)+did)
+			}
 		}
 	}
 	out := ""
@@ -1005,7 +1209,14 @@ func (s script) waysOf(wants string) (ways []way) {
 			break
 		}
 	}
+	if some := slices.DeleteFunc(slices.Clone(ways), func(w way) bool { return beginsRe.MatchString(w.fn) }); len(some) > 0 {
+		ways = some
+	}
 	for i := range ways {
+		if ways[i].stmt, ways[i].end, ways[i].thing = s.sets(ways[i].at); ways[i].end == 0 {
+			ways[i].stmt = s.begins(ways[i].at)
+		}
+		ways[i].alone = ways[i].alone || ways[i].end > 0
 		s.whoMade(&ways[i])
 	}
 	// And those that set it otherwise: "it's still going on", and it had been over before the check began.

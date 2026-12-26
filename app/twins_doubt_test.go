@@ -211,7 +211,9 @@ total += 1; total += 2; total -= 3;
 total *= 2;
 total /= 2;
 total++;
-total--;`}
+total--;
+world.blocks[y * 8 + x] = id;
+keys[e.code] = true;`}
 	for name, want := range map[string]string{
 		"stations[0].missed": "line 4: `for (const st of stations) { st.missed = false; }`; line 5: `if (dz < -20) { st.missed = true; missed++; }`",
 		"missed":             "line 5: `if (dz < -20) { st.missed = true; missed++; }`",
@@ -221,6 +223,9 @@ total--;`}
 		"train.position.z":   "line 7: `train.position.z -= v * dt;`; line 9: `train.position.set(0, 0, 0);`",
 		"s.train.position.z": "line 7: `train.position.z -= v * dt;`; line 9: `train.position.set(0, 0, 0);`",
 		"count":              "line 11: `++count;`",
+		"world.blocks":       "line 17: `world.blocks[y * 8 + x] = id;`",
+		"world.blocks[3]":    "line 17: `world.blocks[y * 8 + x] = id;`",
+		"keys":               "line 18: `keys[e.code] = true;`",
 		"total":              "line 12: `total += 1; total += 2; total -= 3;`; line 13: `total *= 2;`; line 14: `total /= 2;`; line 15: `total++;`; 1 more",
 		"dz":                 "", "f(1)": "", "a b": "", "v / 7": "", "": "",
 	} {
@@ -269,5 +274,154 @@ func TestHeIsStoppedWhenHeWritesThePageOut(t *testing.T) {
 	// (Quoting a line of it is something else.)
 	if writesPageRe.MatchString("```html\n<div id=\"a\"></div>\n```") {
 		t.Error("a quoted line")
+	}
+}
+
+// blocksPage is a small game in which nobody can put a block anywhere: the line after it takes it away again.
+const blocksPage = `const NAMES = ["air", "stone"], blocks = new Uint8Array(64), me = { x: 9 };
+let fuel = 1, placed = 0;
+const at = (x, y) => y >= 0 ? blocks[y * 8 + x] : 0;
+function put(x, y, id) { if (x >= 0) { blocks[y * 8 + x] = id; } }
+function setBlock(x, y, name) { if (!NAMES.includes(name)) throw new Error("no " + name); put(x, y, NAMES.indexOf(name)); }
+const getBlock = (x, y) => NAMES[at(x, y)];
+const inMe = (x) => x === me.x;
+function start() { fuel = 1; blocks.fill(0); }
+function burn() { fuel -= 0.1; }
+
+function place(x, y) {
+  const was = at(x, y);
+  setBlock(x, y, "stone");
+  if (!inMe(x)) { put(x, y, was); return false; }
+  placed++;
+  return true;
+}
+document.title = "Press Space or Enter to start";
+addEventListener("keydown", (e) => {
+  switch (e.code) {
+    case "KeyE":
+      place(2, 3);
+      break;
+    case "KeyB": burn();
+  }
+});
+document.querySelector("p").addEventListener("click", start);
+const words = (n) => n === 1 ? "one block" : n + " blocks";
+function half(x) { x = Math.floor(x / 2); return x; }
+function draw() {
+  let s = "";
+  for (let y = 7; y >= 0; y--) {
+    for (let x = 0; x < 8; x++) s += x === me.x ? "@" : getBlock(x, y) === "stone" ? "#" : ".";
+    s += "\n";
+  }
+  document.querySelector("p").textContent = s + words(placed) + ", " + Math.round(fuel * 100) + "% fuel";
+}
+setInterval(draw, 50);`
+
+// A check he puts right may not do by itself what it had pressed a key for at first: the one it was counts then.
+func TestACheckThatDoesItItself(t *testing.T) {
+	_, _, ask, o, send := forksGame(t)
+	page := whyPage(blocksPage)
+	checks := "```js\n" + `check("E puts a block", async (T) => {
+  T.down("e"); await T.wait(50); T.up("e");
+  const after = getBlock(2, 3);
+  T.assert(after !== "air", "there is " + after);
+});
+check("it begins with fuel", async (T) => { T.assert(fuel === 1); });
+check("B burns some", async (T) => { await T.key("b"); T.assert(fuel < 1, "it's " + fuel); });` + "\n```"
+	itself := "Building works in normal play.\n\nVERDICT 1: CHECK\n\n```js\nasync (T) => {\n  setBlock(2, 3, \"stone\");\n  const after = getBlock(2, 3);\n  T.assert(after !== \"air\", \"there is \" + after);\n}\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), toolsSay(itself), toolsSay("It's put there and taken away again.\n\nVERDICT 1: PAGE `if (!inMe(x)) { put(x, y, was); return false; }` no block ever stays"),
+		editing("They're counted now.", "  placed++;", "  placed += 1;"), editing("Blocks stay now.", "if (!inMe(x)) {", "if (inMe(x)) {"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || len(reqs) != 6 || w == nil || w.Over != "clean" || len(w.Turns) != 4 || m.Content != inHTML(strings.Replace(page, "(!inMe(x)", "(inMe(x)", 1)) {
+		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
+	}
+	if a := w.Turns[1]; len(a.Finds) != 1 || a.Finds[0].Wrong != "E puts a block: there is air" || a.Own != 0 || len(a.Took) != 0 || len(a.Right) != 2 {
+		t.Errorf("the turn: %s", mustJSON(a))
+	}
+	if q := lastOf(reqs[2]); !strings.Contains(q, "`blocks[y * 8 + x]` went from 0 to 1, called by line 15 `setBlock(x, y, \"stone\");`; then from 1 to 0, called by line 16 `if (!inMe(x)) { put(x, y, was); return false; }`.") || strings.Contains(q, "You had put it right so that") {
+		t.Errorf("what he's told first:\n%s", q)
+	}
+	if q := lastOf(reqs[3]); !strings.Contains(q, "1. E puts a block\n```js\nasync (T) => {\n  T.down(\"e\");") || !strings.Contains(q, "\n(You had put it right so that it calls `setBlock()` by itself, where it has `T.down(\"e\")` here. Of course that came out right") || strings.Contains(q, "as you put it right, and it came out wrong") || !strings.Contains(q, "then from 1 to 0, called by line 16") {
+		t.Errorf("what he's told then:\n%s", q)
+	}
+}
+
+func TestWhatACheckDoesByItself(t *testing.T) {
+	p := twinPiece{page: true, files: []codeFile{{Text: whyPage(blocksPage)}}}
+	press := `async (T) => { await T.key("e"); T.assert(getBlock(2, 3) !== "air"); }`
+	for name, c := range map[string]struct {
+		was, is string
+		yes     bool
+	}{
+		"it calls what the key's function calls":  {press, `async (T) => { setBlock(2, 3, "stone"); const b = getBlock(2, 3); T.assert(b !== "air"); }`, true},
+		"one function further down":               {press, `async (T) => { put(2, 3, 1); T.assert(getBlock(2, 3) !== "air"); }`, true},
+		"what the key itself calls":               {press, `async (T) => { place(2, 3); T.assert(getBlock(2, 3) !== "air"); }`, false},
+		"what a click calls":                      {`async (T) => { await T.click("p"); T.assert(fuel === 1); }`, `async (T) => { fuel = 0; start(); T.assert(fuel === 1); }`, false},
+		"right under its key":                     {`async (T) => { await T.key("b"); T.assert(fuel < 1); }`, `async (T) => { burn(); T.assert(fuel < 1); }`, false},
+		"it still presses":                        {press, `async (T) => { setBlock(2, 3, "stone"); await T.key("e"); T.assert(getBlock(2, 3) !== "air"); }`, false},
+		"it had never pressed anything":           {`async (T) => { T.assert(getBlock(2, 3) !== "air"); }`, `async (T) => { setBlock(2, 3, "stone"); T.assert(getBlock(2, 3) !== "air"); }`, false},
+		"it had called that before":               {`async (T) => { setBlock(1, 1, "stone"); await T.key("e"); T.assert(getBlock(2, 3) !== "air"); }`, `async (T) => { setBlock(2, 3, "stone"); T.assert(getBlock(2, 3) !== "air"); }`, false},
+		"it only goes there":                      {press, `async (T) => { me.x = 2; await T.wait(99); T.assert(getBlock(2, 3) !== "air"); }`, false},
+		"it only reckons with one":                {press, `async (T) => { const h = half(4); T.assert(getBlock(h, 3) !== "air"); }`, false},
+		"it calls what has nothing to do with it": {press, `async (T) => { setBlock(2, 3, "stone"); T.assert(placed > 0); }`, false},
+	} {
+		if got := byItself(p, c.was, c.is); (got != "") != c.yes {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := byItself(p, `async (T) => { again.click(); T.assert(at(1, 1) > 0); }`, `async (T) => { put(1, 1, 1); T.assert(at(1, 1) > 0); }`); !strings.Contains(got, "calls `put()` by itself, where it has `.click()` here.") {
+		t.Errorf("a click: %q", got)
+	}
+}
+
+// A check that comes out right with the keys dead, too, proves nothing: he's asked for a better one, once, and that one
+// finds what the first had let through.
+func TestAChecksKeysHaveToMatter(t *testing.T) {
+	_, _, ask, o, send := forksGame(t)
+	page := whyPage(blocksPage)
+	checks := "```js\n" + `check("E puts a block", async (T) => {
+  await T.key("e");
+  let any = getBlock(2, 3) !== "air";
+  for (let x = 0; x < 8; x++) any = any || x === me.x || at(x, 0) === 0; // or one nearby
+  T.assert(any, "no block");
+});
+check("no block without a key", async (T) => { await T.key("x"); T.assert(getBlock(2, 3) === "air"); });
+check("it begins with fuel", async (T) => { T.assert(fuel === 1); });
+check("B burns some", async (T) => { dispatchEvent(new KeyboardEvent("keydown", { code: "KeyB" })); T.assert(fuel < 1, "it's " + fuel); });` + "\n```"
+	better := "```js\ncheck(\"E puts a block\", async (T) => {\n  const was = getBlock(2, 3);\n  await T.key(\"e\");\n  T.assert(was === \"air\" && getBlock(2, 3) !== \"air\", \"there is \" + getBlock(2, 3));\n});\ncheck(\"B burns some\", async (T) => { T.assert(false, \"not asked for\"); });\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), toolsSay(better), toolsSay("It's put there and taken away again.\n\nVERDICT 1: PAGE `if (!inMe(x)) { put(x, y, was); return false; }` no block ever stays"),
+		editing("Blocks stay now.", "if (!inMe(x)) {", "if (inMe(x)) {"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || len(reqs) != 5 || w == nil || w.Over != "clean" || len(w.Turns) != 3 || m.Content != inHTML(strings.Replace(page, "(!inMe(x)", "(inMe(x)", 1)) {
+		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
+	}
+	if a, b := w.Turns[1], w.Turns[2]; len(a.Finds) != 1 || a.Finds[0].Wrong != "E puts a block: there is air" || len(a.Right) != 3 || len(b.Right) != 4 {
+		t.Errorf("the turns: %s", mustJSON(w.Turns))
+	}
+	q := lastOf(reqs[2])
+	if !strings.Contains(q, "with every key, click and touch in them left out. So they don't show that it works:\n\n1. E puts a block\n```js\nasync (T) => {\n  await T.key(\"e\");") || strings.Contains(q, "2. ") || strings.Contains(q, "B burns some") || strings.Contains(q, "it begins with fuel") || strings.Contains(q, "no block without") || !strings.HasSuffix(q, "One ```js block, and not a word besides.") {
+		t.Errorf("how he's asked for better ones:\n%s", q)
+	}
+	// He can leave it as it is, where it goes by itself. (Nobody asks again after that.)
+	right := strings.Replace(page, "(!inMe(x)", "(inMe(x)", 1)
+	o.next(toolsSay(inHTML(right)), toolsSay(checks), toolsSay("They're all about what goes by itself."), toolsSay("never asked"))
+	_, m = send(ask)
+	if reqs, _, left = o.got(); left != 1 || len(reqs) != 3 || m.Twins.Over != "clean" || len(m.Twins.Turns) != 2 || len(m.Twins.Turns[1].Right) != 4 {
+		t.Errorf("left as it is: %d requests, %d left: %s", len(reqs), left, mustJSON(m.Twins))
+	}
+}
+
+func TestWhichChecksAreOfWhatDoesntHappen(t *testing.T) {
+	for name, want := range map[string]bool{
+		"P stops it": true, "the boat stays in bounds": true, "P pauses the game": true, "I can't walk into the sea": true, "the third one is not lost": true, "a wall blocks me": true, "nothing can be built there": true, "only the first counts": true,
+		"placing a block puts it there": false, "Holding Space makes the balloon rise": false, "the notes can be read": false, "a stopwatch shows the time": false, "I can walk through the clearing": false, "a block is placed": false, "a knot is tied": false,
+	} {
+		if got := stillRe.MatchString(name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

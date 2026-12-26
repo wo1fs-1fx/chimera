@@ -120,7 +120,9 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			o.mu.Lock()
 			if said := lastOf(req); strings.HasPrefix(said, "You're going to try out a page that was made for someone.") { // what must be so (twins_try.go): answered beside the others
 				o.promised = append(o.promised, said)
-				next := toolsSay(firstOf(o.promises, "I can't say yet."))
+				first, then, _ := strings.Cut(o.promises, "\x00") // (what's behind it is for the next time)
+				next := toolsSay(firstOf(first, "I can't say yet."))
+				o.promises = firstOf(then, first)
 				o.mu.Unlock()
 				for _, l := range next.lines {
 					json.NewEncoder(w).Encode(l)

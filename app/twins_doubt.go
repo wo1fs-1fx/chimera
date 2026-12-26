@@ -44,7 +44,7 @@ VERDICT 1: WORK ` + "`the one line of the WORK that does it wrong, copied exactl
 
 VERDICT 1: CHECK
 
-when the check is wrong. Right under that goes the check anew, whole, written as it stands above, in a ` + "```%s" + ` block: it tests the same thing, set up so that the WORK's own code gets to it. It runs in place of the old one. Leave the block out when nobody asked for what the check wants.%s`
+when the check is wrong. Right under that goes the check anew, whole, written as it stands above, in a ` + "```%s" + ` block: it tests the same thing, set up so that the WORK's own code gets to it, and what it pressed or clicked it still does. It runs in place of the old one. Leave the block out when nobody asked for what the check wants.%s`
 
 // doubtSee is the third way out, on a page: he's shown what things held. A check had stopped a train right at a station,
 // and nobody got on. He went through the code, found that it had to work, wrote "I cannot find a page bug", and guessed
@@ -82,12 +82,7 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 	see, saw := false, false
 	lang := map[bool]string{true: "js", false: "python"}[page]
 	for i, c := range wrong {
-		code := c.Code
-		if len(code) > doubtShows {
-			code = strings.ToValidUTF8(code[:doubtShows], "") + "\n…"
-		}
-		f := tickFence(code)
-		fmt.Fprintf(&b, "\n\n%d. %s\n%s%s\n%s\n%s\nIt came out wrong: %s", i+1, c.Name, f, lang, code, f, sentence(c.Said))
+		b.WriteString(fmt.Sprintf("\n\n%d. %s", i+1, c.Name) + codeShown(c.Code, lang) + "\nIt came out wrong: " + sentence(c.Said))
 		if len(c.Saw) == 3 {
 			b.WriteString(sawWords(c.Saw, p))
 		} else if c.Was != "" {
@@ -97,7 +92,9 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 			b.WriteString(itsSaid + c.Its)
 		}
 		b.WriteString(inWaySaid(c))
-		if c.anew > 0 {
+		if c.note != "" {
+			b.WriteString("\n(" + c.note + ")")
+		} else if c.anew > 0 {
 			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same.)")
 		}
 		see, saw = see || c.looks < doubtLooks, saw || len(c.Saw) == 3
@@ -207,9 +204,10 @@ func setRe(name string) *regexp.Regexp {
 	owner, last := regexp.QuoteMeta(m[2]), regexp.QuoteMeta(m[3])
 	const op = `\s*(?:=(?:[^=>]|$)|[-+*/%|&^]=|\*\*=|\+\+|--)`
 	const list = `\.(?:push|pop|shift|unshift|splice|fill|sort|set|add|delete|clear|copy|length\s*=)\b`
-	what := `(?:^|[^\w$.])` + last + `(?:` + op + `|` + list + `)|(?:\+\+|--)\s*` + last + `\b` // a name of its own
+	const one = `(?:\[[^\[\]\n]*\])?`                                                                 // one of a list: blocks[i] = id
+	what := `(?:^|[^\w$.])` + last + `(?:` + one + op + `|` + list + `)|(?:\+\+|--)\s*` + last + `\b` // a name of its own
 	if owner != "" {
-		what = `\.` + last + `(?:` + op + `|` + list + `)|(?:\+\+|--)\s*[\w$.\[\]]+\.` + last + `\b`
+		what = `\.` + last + `(?:` + one + op + `|` + list + `)|(?:\+\+|--)\s*[\w$.\[\]]+\.` + last + `\b`
 		if len(m[3]) == 1 { // position.z: by its owner too, or it would be anybody's z
 			if owner = `\b` + owner; m[1] != "" { // and train.position.z by the train's
 				owner = `\b` + regexp.QuoteMeta(m[1]) + `\.` + owner
@@ -336,6 +334,61 @@ var writesPageRe = regexp.MustCompile("(?i)```\\w*\\s*(?:<!doctype html|<html\\b
 // blind says of a check that he has put it right, that it came out wrong all the same, and that he hasn't asked to see why.
 func blind(c twinCheck) bool { return c.anew > 0 && c.looks == 0 }
 
+// byItself says of a check that he has put right that it does by itself now what the person should have brought about, and
+// what it had pressed for that at first ("": nothing of the kind). One had pressed E to build a block, and there was none.
+// He wrote that building works in normal play and had the check call the page's setBlock() instead: that came out right, and
+// nobody could build anything (Dec 26 2026).
+func byItself(p twinPiece, was, is string) string {
+	pressed := pressesRe.FindString(blankScript(was))
+	if at := pressesRe.FindStringIndex(blankScript(was)); at != nil {
+		pressed = was[at[0]:at[1]]
+	}
+	if pressed == "" || pressesRe.MatchString(blankScript(is)) {
+		return ""
+	}
+	for _, f := range p.files {
+		s := scriptOf(f.Text)
+		var reads []*regexp.Regexp
+		for _, name := range whyNames(blankScript(s.spelled(inIts(assertsIn(is), is)))) {
+			if re := setRe(name); re != nil && len(name) > 1 {
+				reads = append(reads, re)
+			}
+		}
+		for _, c := range checkCallRe.FindAllStringSubmatch(blankScript(is), -1) {
+			if fn := c[2]; c[1] != "" || strings.Contains(was, fn+"(") || s.does(fn) == "" || s.heard(fn) {
+				continue
+			}
+			does := blankScript(s.spelled(c[2] + "()"))
+			if slices.ContainsFunc(reads, func(re *regexp.Regexp) bool { return re.MatchString(does) }) {
+				return "You had put it right so that it calls " + inlineCode(c[2]+"()") + " by itself, where it has " + inlineCode(pressed) + " here. Of course that came out right: it did what this should have brought about, and says nothing of what the person gets. So this one counts"
+			}
+		}
+	}
+	return ""
+}
+
+// pressesRe is something a check does as a person would.
+var pressesRe = regexp.MustCompile(`\bT\.(?:key|down|click|tap|drag|type)\([^()\n]*\)|\bdispatchEvent\(|\.click\(\)`)
+
+// heard says whether a function of the page's is what a key or the pointer sets off.
+func (s script) heard(fn string) bool {
+	if regexp.MustCompile(`(?:\baddEventListener\([^,\n]*,\s*|\.on\w+\s*=\s*)` + regexp.QuoteMeta(fn) + `\b`).MatchString(s.code) {
+		return true
+	}
+	for _, at := range s.callsOf(fn, 40) {
+		from, to := at, at+strings.IndexByte(s.code[at:]+"\n", '\n')
+		for range 3 { // with the two lines before it: `case "KeyE":`
+			from = strings.LastIndexByte(s.code[:max(0, from)], '\n')
+		}
+		if hearsRe.MatchString(s.said[max(0, from):to]) {
+			return true
+		}
+	}
+	return false
+}
+
+var hearsRe = regexp.MustCompile(`\b(?:key|code|button)\s*===?\s*["'0-9]|\bcase\s+["']|\b(?:[Kk]eys?|held|pressed|isDown|input|down|buttons?)\s*[.\[(]|\baddEventListener\(|\.on\w+\s*=|["']?\b(?:Key[A-Z]|Arrow\w+|Space|Enter)["']?\s*:`)
+
 // key is a check as it stands: put right, it's another one.
 func (c twinCheck) key() string { return c.Name + "\x00" + c.Code }
 
@@ -428,8 +481,7 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 				wrong = append(wrong, c)
 			case v.anew != "" && c.anew < doubtRounds:
 				if page && checkBodyRe.MatchString(v.anew) {
-					name, _ := json.Marshal(c.Name)
-					v.anew = "check(" + string(name) + ", " + v.anew + ");"
+					v.anew = twinCheck{Name: c.Name, Code: v.anew}.written()
 				}
 				c.anew++
 				pieces, again[c.Name] = append(pieces, piece{c.Name, "\n\n" + v.anew, true}), c
@@ -492,6 +544,18 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 				c.Code = old.Code
 			}
 			c.anew, c.looks = old.anew, old.looks
+			if by := byItself(p, old.Code, c.Code); by != "" && c.OK && page { // the one it was counts
+				if old.note = by; old.InWay != "" {
+					old.looks++ // (what happened he's told already)
+				}
+				t.checks += "\n\n" + old.written()
+				if c.Name != old.Name {
+					t.off[c.Name] = true
+					delete(t.off, old.Name)
+				}
+				ask = append(ask, old)
+				continue
+			}
 			switch {
 			case c.OK:
 				right = append(right, c)

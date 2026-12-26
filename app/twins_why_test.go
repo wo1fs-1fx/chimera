@@ -98,7 +98,49 @@ setInterval(() => { t++; if (hits < 3) hits++; }, 16);`,
 		{"it did run, under its condition", `let hits = 0, on = false;
 setInterval(() => { if (on && hits < 3) hits++; }, 16);`,
 			`on = true; await T.wait(99); T.assert(hits > 4, "only " + hits);`,
-			"\n- Line 4, `setInterval(() => { if (on && hits < 3) hits++; }, 16);`, ran 3 times."},
+			"\n- Line 4, `setInterval(() => { if (on && hits < 3) hits++; }, 16);`, ran 3 times: by it `hits` went from 0 to 3."},
+		{"it ran, and changed nothing", `let gas = 100; const keys = {}, bar = { style: { width: "" } };
+addEventListener("keydown", (e) => { keys[e.code] = true; });
+function start() { gas = 100; }
+function step(dt) {
+  const burning = keys.Space && gas > 0;
+  if (burning) { bar.on = true; gas = Math.max(gas, gas - 11 * dt); }
+  else gas = Math.min(100, gas + 4.5 * dt);
+  bar.style.width = gas + "%";
+}
+setInterval(() => step(0.016), 16);`,
+			`gas = 80; T.down("Space"); await T.wait(200); const g1 = gas; T.up("Space"); T.assert(g1 < 80, "gas did not drain: " + g1);`,
+			"\n- Line 8, `if (burning) { bar.on = true; gas = Math.max(gas, gas - 11 * dt); }`, ran N times and changed nothing: `gas` was the same after it as before it, every time, 80." +
+				"\n- Line 9, `else gas = Math.min(100, gas + 4.5 * dt);`, ran N times before the check began, by the page itself, and never since. Line 8, `if (burning) { bar.on = true; gas = Math.max(gas, gas - 11 * dt); }`, led away from there N times of N. The last time: `burning` true."},
+		{"only what happened since it began", `let on = 0, t = 0, last = 0, go = false;
+setInterval(() => {
+  t++;
+  if (t < 4 || go) {
+    on = t < 4 ? 1 : 2 // one or two
+    last = t
+  }
+}, 16);`,
+			`await T.wait(80); go = true; await T.wait(60); T.assert(on === 3, "it's " + on);`,
+			"\n- Line 7, `on = t < 4 ? 1 : 2 // one or two`, ran N times: by it `on` went from 1 to 2."},
+		{"the check calls it itself", `let lives = 3; const words = [];
+function hurt() { lives = Math.max(0, lives - 1); }
+addEventListener("keydown", (e) => { if (e.key === "h") hurt(); });`,
+			`hurt(); T.assert(lives === 0, "still " + lives);`,
+			"\n- Line 4, `function hurt() { lives = Math.max(0, lives - 1); }`, ran once: by it `lives` went from 3 to 2."},
+		{"put there, and taken away again", `const NAMES = ["air", "stone"], blocks = new Uint8Array(64), me = { x: 9 };
+const at = (x, y) => y >= 0 ? blocks[y * 8 + x] : 0;
+function put(x, y, id) { if (x >= 0) { blocks[y * 8 + x] = id; } }
+const getBlock = (x, y) => NAMES[at(x, y)];
+const inMe = (x) => x === me.x;
+function place(x, y) {
+  const was = at(x, y);
+  put(x, y, 1);
+  if (!inMe(x)) { put(x, y, was); return false; }
+  return true;
+}
+addEventListener("keydown", (e) => { if (e.code === "KeyE") place(2, 3); });`,
+			`const was = getBlock(2, 3); T.down("e"); await T.wait(50); T.up("e"); const after = getBlock(2, 3); T.assert(was === "air" && after !== "air", "it went from " + was + " to " + after);`,
+			"\n- Line 5, `function put(x, y, id) { if (x >= 0) { blocks[y * 8 + x] = id; } }`, ran twice: by it `blocks[y * 8 + x]` went from 0 to 1, called by line 10 `put(x, y, 1);`; then from 1 to 0, called by line 11 `if (!inMe(x)) { put(x, y, was); return false; }`."},
 		{"called from two places", `let y = 0, on = false; const crates = [];
 function all() { for (const c of crates) { y += c; } }
 function step() {
@@ -168,7 +210,7 @@ const feed = () => {
 };
 addEventListener("keydown", (e) => { if (e.key === "e") feed(); });`,
 			`await T.key("e"); T.assert(fire > 5, "it's at " + fire);`,
-			"\n- Line 5, `if (wood > 0 && hero.near()) { wood--; fire = Math.min(5, fire + 3); }`, ran once."},
+			"\n- Line 5, `if (wood > 0 && hero.near()) { wood--; fire = Math.min(5, fire + 3); }`, ran once and changed nothing: `fire` was the same after it as before it, every time, 5."},
 		{"a key it never hears", `let open = false; const door = { x: 3 }, hero = { x: 0 }; let tries = 0;
 function reach() { return ++tries > 0; }
 addEventListener("keydown", (e) => {
@@ -348,6 +390,130 @@ const allDown = () => crates.length > 3 && door.open;`))
 	} {
 		if got := s.harmless(part, 2); got != want {
 			t.Errorf("%s: %v", part, got)
+		}
+	}
+}
+
+// A line that sets one thing and does nothing else is looked at before and after it. Which lines are that, and from where
+// to where each of them goes.
+func TestALineThatSetsOneThing(t *testing.T) {
+	for code, want := range map[string]string{ // the place is at the @
+		"function f() { @gas = Math.max(gas, gas - 1); on = true; }": "gas | gas = Math.max(gas, gas - 1);",
+		"function f() { this.@fuel -= 0.1 }":                         "this.fuel | this.fuel -= 0.1 ",
+		"function f() { if (on) @gas = 1; else gas = 2; }":           "gas | gas = 1;",
+		"function f() { if (on) gas = 1; else @gas = 2; }":           "gas | gas = 2;",
+		"function f() { for (const s of all) @s.x += 1; }":           "s.x | s.x += 1;",
+		"function f() { do @n++; while (n < 3); }":                   "n | n++;",
+		"function f() { ++@n; }":                                     "n | ++n;",
+		"function f() { @blocks[y * 8 + x] = id; }":                  "blocks[y * 8 + x] | blocks[y * 8 + x] = id;",
+		"function f() {\n  go()\n  @gas = 1\n  go()\n}":              "gas | gas = 1",
+		"function f() {\n  @gas = 1\n    + 2;\n}":                    "gas | gas = 1\n    + 2;",
+		"function f() {\n  @gas = [1,\n 2]\n}":                       "gas | gas = [1,\n 2]\n",
+		"function f() { @gas = 1 // empty\n}":                        "gas | gas = 1 // empty\n",
+		"const f = () => @gas = 1;":                                  "", // what it gives back
+		"function f() { @a = 1, b = 2; }":                            "", // two things
+		"function f() { go(@gas = 1); }":                             "",
+		"function f() { for (@i = 0; i < 3; i++) go(); }":            "",
+		"function f() { for (let i = 0; i < 3; @i++) go(); }":        "",
+		"function f() { switch (k) { case 1: @gas = 1; } }":          "",
+		"function f() { const @gas = 1; }":                           "",
+		"function f() { return @gas = 1; }":                          "",
+		"function f() { on && (@gas = 1); }":                         "",
+		"function f() { @all.push(1); }":                             "", // that's told by its being run
+		"function f() { all[@i++] = 1; }":                            "", // looked at twice it would go on by two
+		"function f() { @all[i++] = 1; }":                            "",
+		"function f() { a = @b = 1; }":                               "", // that would be a
+		"function f() { go().@gas = 1; }":                            "",
+		"function f() { @gas === 1; }":                               "",
+		"function f() { const o = { @gas: 1 }; }":                    "",
+		"@gas = (1": "",
+	} {
+		at := strings.IndexByte(code, '@')
+		page := whyPage(strings.Replace(code, "@", "", 1))
+		s := scriptOf(page)
+		got := ""
+		if from, to, thing := s.sets(strings.Index(page, "\n") + 25 + at); thing != "" {
+			got = thing + " | " + page[from:to]
+		}
+		if got != want {
+			t.Errorf("%s:\n%q\nwant\n%q", code, got, want)
+		}
+	}
+}
+
+// What such a line did, in words.
+func TestWhatALineDid(t *testing.T) {
+	s := scriptOf(whyPage("function put(id) { block = id; }\nfunction place(id) { put(id);\n  if (!mine) put(0); }"))
+	at := strings.Index(s.page, "block = id")
+	w := way{at: at, stmt: at, end: at + 11, thing: "block"}
+	for name, c := range map[string]struct {
+		saw     placeSaw
+		want    string
+		nothing bool
+	}{
+		"nothing changed":            {placeSaw{Sets: 9, Stays: "80"}, " and changed nothing: `block` was the same after it as before it, every time, 80.", true},
+		"nothing, of a thing":        {placeSaw{Sets: 9}, " and changed nothing: `block` was the same after it as before it, every time.", true},
+		"it never came to it":        {placeSaw{}, ".", false},
+		"many times":                 {placeSaw{Sets: 9, Moved: 9, From: "80", To: "71", Steps: [][]string{{"80", "79"}, {"79", "78"}, {"78", "77"}}}, ": by it `block` went from 80 to 71.", false},
+		"many times, from two lines": {placeSaw{Sets: 9, Moved: 9, From: "80", To: "71", Steps: [][]string{{"80", "79", "3", "4"}, {"79", "80", "3", "5"}, {"80", "79", "3", "4"}}}, ": by it `block` went from 80 to 71.", false},
+		"many times, of things":      {placeSaw{Sets: 9, Moved: 9, Steps: [][]string{{"", ""}, {"", ""}, {"", ""}}}, ".", false},
+		"once":                       {placeSaw{Sets: 1, Moved: 1, From: "0", To: "1", Steps: [][]string{{"0", "1", "3", "4", "9"}}}, ": by it `block` went from 0 to 1, called by line 4 `function place(id) { put(id);`.", false},
+		"once, called by nobody":     {placeSaw{Sets: 1, Moved: 1, From: "0", To: "1", Steps: [][]string{{"0", "1", "3", "", ""}}}, ": by it `block` went from 0 to 1.", false},
+		"once, called from its line": {placeSaw{Sets: 1, Moved: 1, From: "0", To: "1", Steps: [][]string{{"0", "1", "3", "3"}}}, ": by it `block` went from 0 to 1.", false},
+		"put and taken away":         {placeSaw{Sets: 2, Moved: 2, From: "0", To: "0", Steps: [][]string{{"0", "1", "3", "4", "9"}, {"1", "0", "3", "5", "9"}}}, ": by it `block` went from 0 to 1, called by line 4 `function place(id) { put(id);`; then from 1 to 0, called by line 5 `if (!mine) put(0); }`.", false},
+		"twice from one line":        {placeSaw{Sets: 2, Moved: 2, From: "0", To: "2", Steps: [][]string{{"0", "1", "3", "4", "9"}, {"1", "2", "3", "4", "9"}}}, ": by it `block` went from 0 to 2.", false},
+		"and back, from one line":    {placeSaw{Sets: 2, Moved: 2, From: "0", To: "0", Steps: [][]string{{"0", "1", "3", "4"}, {"1", "0", "3", "4"}}}, ": by it `block` went from 0 to 1; then from 1 to 0.", false},
+		"twice, of things":           {placeSaw{Sets: 2, Moved: 2, Steps: [][]string{{"", "1", "3", "4"}, {"1", "", "3", "5"}}}, ".", false},
+	} {
+		is, nothing := (whySaw{s, []*placeSaw{&c.saw}, map[int]int{at: 0}}).did(w)
+		if is != c.want || nothing != c.nothing {
+			t.Errorf("%s: %v\n%s\nwant\n%s", name, nothing, is, c.want)
+		}
+	}
+	w.end = 0
+	if is, _ := (whySaw{s, []*placeSaw{{Sets: 1, Moved: 1, From: "0", To: "1"}}, map[int]int{at: 0}}).did(w); is != "." {
+		t.Errorf("a line that does more: %s", is)
+	}
+}
+
+// A check's condition speaks of its own names now and then. What they stand for is what it's about.
+func TestWhatACheckCallsItStandsForSomething(t *testing.T) {
+	code := `await T.wait(9); const g1 = gas; const w = bar.style.width, more = g1 + 1; let to = () => gas; const far = Math.hypot(a.x, a.y);
+  const text = "g1 is here"
+  T.assert(…);`
+	for wants, want := range map[string]string{
+		"() => g1 < 80":          "() => gas < 80",
+		`g1 < 80, "g1 is " + g1`: `gas < 80, "g1 is " + gas`,
+		"more > 3":               "(gas + 1) > 3",
+		"far < 2 && !it.far":     "(Math.hypot(a.x, a.y)) < 2 && !it.far",
+		"to() > 1":               "to() > 1",
+		"text !== other":         `("g1 is here") !== other`,
+		"w === \"\"":             "bar.style.width === \"\"",
+		"state === \"won\"":      "state === \"won\"",
+	} {
+		if got := inIts(wants, code); got != want {
+			t.Errorf("%s: %s, want %s", wants, got, want)
+		}
+	}
+	long := "const long = " + strings.Repeat("a + ", 50) + "a;"
+	if got := inIts("long > 3", long); got != "long > 3" {
+		t.Errorf("a long one: %s", got)
+	}
+}
+
+// Of several lines that set a thing, those that only begin everything anew are left out, unless there's nothing else.
+func TestWhichLinesAreLookedAt(t *testing.T) {
+	for code, want := range map[string]string{
+		"let gas = 1;\nfunction start() { gas = 100; }\nfunction step() { gas -= 1; }":    "step",
+		"let gas = 1;\nfunction start() { gas = 100; }\nfunction resetAll() { gas = 9; }": "start resetAll",
+		"let gas = 1;\nfunction step() { if (gas > 0) gas -= 1; else gas = 0; }":          "step",
+	} {
+		var got []string
+		for _, w := range scriptOf(whyPage(code)).waysOf("() => gas === 50") {
+			got = append(got, w.fn)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %q", code, got)
 		}
 	}
 }
