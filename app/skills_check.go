@@ -250,6 +250,7 @@ type pageRun struct {
 	Said     string
 	Problems []string // with "not in the chat's folder" for a file that isn't there
 	Hints    []string // what looks off in a page that's played, and may be meant so
+	Slow     string   // how slowly it draws, should its play not have come to its end (page_loops.go)
 	Offline  bool     // something it loads from the internet couldn't be reached
 	Kept     []string // held: the sites it was kept from (web_guard.go)
 	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
@@ -392,6 +393,13 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 					problems = append(problems, darkWords(dark, why))
 				}
 			}
+		}
+	}
+	if r.play.Load() && !stuck { // page_loops.go
+		frames := watchedFrames(ctx, r.cc)
+		out.Slow = frames.slowly()
+		if why := frames.multiplies(log.short); why != "" {
+			problems = append([]string{"script error: " + why}, problems...)
 		}
 	}
 	if r.play.Load() && !stuck { // it draws all the time, and nothing moves (page_clock.go)
@@ -565,14 +573,18 @@ var stackLineRe = regexp.MustCompile(`<anonymous>:(\d+):\d+`)
 // it didn't). gesture runs it as a person's doing (the play's): what a page may do only after
 // a person's key or click, it may do while it runs.
 func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture bool, most int) (said, why string) {
-	tctx, cancel := context.WithTimeout(ctx, skillTestTime)
+	limit := skillTestTime
+	if end, has := ctx.Deadline(); has { // something has to be left for looking at the page after it
+		limit = min(limit, time.Until(end)-12*time.Second)
+	}
+	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	prefix := "(async () => {\n" + skillTestKit
 	expr := prefix + code + "\n})()"
 	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true, "userGesture": gesture})
 	if err != nil {
 		if tctx.Err() != nil {
-			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(skillTestTime))
+			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(limit.Round(time.Second)))
 		}
 		return "", "its test couldn't run (" + err.Error() + ")"
 	}

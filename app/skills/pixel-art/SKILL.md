@@ -33,7 +33,7 @@ A tested one-file page, `templates/pixel-art.html`: an owl, a potion, a street l
 - `p.fade(x, y, width, height, colour, light above, light below, second colour)`: a dithered field: a sky, water, a wall in half light. With a second colour it goes over into that one downwards, with 'transparent' into what's behind it.
 - `p.clear(x, y, width, height)` cuts a hole. `p.mirror()` copies the left half onto the right one; what differs comes after it.
 - `p.glow(x, y, radius, colour)`: a glow around a light, behind everything.
-- Colours: stone, iron, brass, wood, straw, red, orange, yellow, green, teal, blue, purple, pink, skin, bone, ice, white, black, or a code like '#c03a2b', which gets its shades by itself. One that lets light through, 'rgba(255, 210, 120, .3)', is set on that share of the points: light on a wall or a floor, mist, shadow, glass, a ghost.
+- Colours: stone, iron, brass, wood, straw, brick, red, orange, amber, yellow, green, teal, blue, purple, pink, skin, bone, ice, white, black, or a code like '#c03a2b', which gets its shades by itself. One that lets light through, 'rgba(255, 210, 120, .3)', is set on that share of the points: light on a wall or a floor, mist, shadow, glass, a ghost.
 
 ### Moving pictures: `name(p, t) { … }`
 Called for eight pictures, with t = 0, 1/8, … 7/8, shown again and again, a round a second. Each draws the whole thing. What moves has to come back: to and fro is `Math.sin(t * TURN)`, once around is the angle `t * TURN`, always downwards is `(y + t * 8) % 8`. Let it move 2 points or more. `name: { frames: 12, secs: 1.5, size: [48, 32], draw(p, t) { … } }` changes how many, how long and how large.

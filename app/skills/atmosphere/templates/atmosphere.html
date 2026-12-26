@@ -13,13 +13,13 @@
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-  "air": "./air.js" } }
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
 </script>
+<script src="air-kit.js"></script>
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { tick, finish, sky, water, float, lamp, mist, grass, particles } from "air"; // air.js lies beside this page
+const { tick, finish, sky, water, float, lamp, mist, grass, particles } = await Air; // from air-kit.js, which lies beside this page
 
 // ===== Settings: change these first =====
 const TOP = "#050a18", HORIZON = "#24364f"; // the sky, and the colour far things fade into

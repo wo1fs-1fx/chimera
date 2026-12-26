@@ -1,5 +1,5 @@
 // Runs in the page once it has loaded. T is Chimera's test kit (skills_check.go).
-await T.until(() => window.scene3d && scene3d.renderer.info.render.frame > 3, 30000, "three.js came from jsDelivr, air.js from beside the page, and it draws");
+await T.until(() => window.scene3d && scene3d.renderer.info.render.frame > 3, 30000, "three.js came from jsDelivr, air-kit.js from beside the page, and it draws");
 const { THREE, renderer, scene, camera, sea, boat, picture } = scene3d;
 const gl = renderer.getContext();
 T.assert(gl instanceof WebGL2RenderingContext, "it draws with WebGL 2");
@@ -36,7 +36,7 @@ T.assert(apart(night, look()) > 0.3, "northern lights are seen");
 north.value = 0;
 
 // The water mirrors what stands above it, also what isn't in the picture itself: a red ball over its upper edge.
-const air = await import(new URL("air.js", document.baseURI).href);
+const air = await Air;
 renderer.setAnimationLoop(null);
 const ball = new THREE.Mesh(new THREE.SphereGeometry(2.5, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(60, 0, 0), fog: false }));
 ball.position.set(-15.8, 15, -27);
@@ -84,6 +84,31 @@ scene.remove(fish);
 T.assert(colours.size === 9, "the nine kinds of small things are nine");
 air.tick(2);
 
+// A bank of mist thins out above the water, or above the ground, or it would end there in a line across the picture: in sixteen stripes from side to side, how much it changes a row of them, and how much more than the next row.
+const bank = air.mist({ area: [14, 1.6, 0.02], count: 40, size: 4, strength: 1, colour: "#ffffff" });
+function stripes() {
+  picture.render();
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, all = new Uint8Array(w * h * 4), wide = Math.floor(w / 16);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, all);
+  return Array.from({ length: 16 }, (_, k) => Array.from({ length: Math.floor(h / 3) }, (_, r) => { let s = 0; for (let x = k * wide; x < (k + 1) * wide; x++) s += all[(r * 3 * w + x) * 4 + 1]; return s / wide; }));
+}
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#000000" }));
+const others = scene.children.filter((c) => c.visible && c !== sea), fogged = scene.fog, swell = sea.material.uniforms.uHigh; scene.fog = null; const waves = swell.value; swell.value = 0; // outlines and the horizon are edges too: in the dark it stands alone
+others.forEach((c) => { c.visible = false; });
+scene.add(bank);
+for (const [where, level, middle] of [["water that lies far lower", -3, -2.9], ["the ground", null, 0.5]]) {
+  sea.visible = level !== null; sea.position.y = level ?? 0;
+  scene.add(floor); floor.position.y = level ? level + 0.02 : 0; // dark, where the water would mirror the mist
+  bank.position.set(0, middle, 1.5); camera.position.y += level ?? 0; air.tick(2);
+  const known = bank.material.uniforms.uSea.value;
+  T.assert(level === null ? known < -100 : Math.abs(known - level) < 0.01, `the mist knows how high the water stands, and that there is none: ${known}`);
+  bank.visible = false; const without = stripes(); bank.visible = true;
+  const d = stripes().map((rows, k) => rows.map((v, i) => v - without[k][i])), most = Math.max(...d.flat()), step = Math.max(...d.flatMap((rows) => rows.map((v, i) => Math.abs(v - (rows[i - 1] ?? v)))));
+  camera.position.y -= level ?? 0;
+  T.assert(most > 12 && step < most * 0.15, `a bank of mist has no edge at ${where}: ${most.toFixed(1)} at most, ${step.toFixed(1)} from one row to the next`);
+}
+sea.position.y = 0; sea.visible = true; scene.remove(bank, floor); others.forEach((c) => { c.visible = true; }); scene.fog = fogged; swell.value = waves; air.tick(2);
+
 // Models ask the water itself how high it stands, with it or without.
 const high = air.waterHeight(sea, 1, 2);
 T.assert(high !== 0 && sea.waterHeight(1, 2) === high && sea.waterHeight(sea, 1, 2) === high, "the water knows how high it stands");
@@ -124,4 +149,13 @@ scene.remove(rain, wall);
 picture.resize();
 T.assert(Math.abs(camera.aspect - innerWidth / innerHeight) < 1e-6, "it fills the window");
 T.assert(scene.environment, "metal has something to mirror");
+
+// However a page asks for the kit, it's the same one; and who takes a piece of it before it's there is told how.
+T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 15 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
+const loaded = Air, tag = document.createElement("script");
+await new Promise((done) => { tag.src = "air-kit.js"; tag.onload = done; document.head.append(tag); });
+let said = "";
+try { const { mist } = Air; mist(); } catch (e) { said = e.message; }
+window.Air = loaded;
+T.assert(said === "Air.mist isn't there yet. Write this first: const { mist } = await Air;", said);
 return "boat afloat, water mirrors, " + Object.keys(ways).length + " pieces drawn, " + renderer.info.programs.length + " shaders";

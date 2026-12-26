@@ -633,7 +633,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS}[ts.set >= toolSetSite]}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS + "\n" + loopsHookJS}[ts.set >= toolSetSite]}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
@@ -780,6 +780,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	log.mu.Unlock()
 	failed = whereLibrariesAre(cctx, failed)
+	if ts.set >= toolSetSite && !stuck {
+		if why := watchedFrames(cctx, cc).multiplies(log.short); why != "" { // page_loops.go
+			exceptions = append([]string{why}, exceptions...)
+		}
+	}
 
 	dark, why, atFault := "", "", false // hardly anything is to be seen in it, and why (page_dark.go); after its words, which aren't to have any of ours
 	if ts.set >= toolSetSite && !stuck && len(shot) > 0 {

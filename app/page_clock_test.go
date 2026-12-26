@@ -56,7 +56,7 @@ func TestAPageWhoseClockBeginsAnewIsTold(t *testing.T) {
 	const slip = "let last = performance.now();\nfunction loop(now) { const t = (now - last) / 1000; last = now; scene(t);"
 	asked := func(loop, check string) {
 		t.Helper()
-		run := rig.run(ctx, clockPage(loop), dir, dir, "const from = performance.now(), name = await (\n"+clockJS+"\n), took = performance.now() - from, own = [requestAnimationFrame, performance.now, Date.now].every((f) => /native code/.test(f));\nT.assert("+check+", JSON.stringify([name, own, took]));", "ask.js")
+		run := rig.run(ctx, clockPage(loop), dir, dir, "const had = [requestAnimationFrame, performance.now, Date.now], from = performance.now(), name = await (\n"+clockJS+"\n), took = performance.now() - from, own = [requestAnimationFrame, performance.now, Date.now].every((f, i) => f === had[i]);\nT.assert("+check+", JSON.stringify([name, own, took]));", "ask.js")
 		for _, p := range run.Problems {
 			if !strings.HasPrefix(p, stillClock) {
 				t.Errorf("%s: %s", check, p)

@@ -2,25 +2,36 @@
 window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)" wouldn't find a const
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5], bayer = (x, y) => (BAYER[(y & 3) * 4 + (x & 3)] + .5) / 16;
   const RAMP = { // four shades each, from dark to light
-    stone: '23262f 444b5a 737d8c aab3ba', iron: '17181f 34363f 5c606b 9498a1', brass: '3a2410 7a4f1c b98a36 f0d27a', wood: '2a160d 54301a 865229 b98045', straw: '4a3112 80601f b8923c e8cf7d',
-    red: '3d0d14 7c1a1f c03a2b f07a4a', orange: '5a1f0c a8461a e07b2a ffc060', yellow: '7a4a10 c98a1e f5c93b fff2a0', green: '10251a 22502f 4a8a3c 9cc653', teal: '0b2530 175060 2f8f93 8fd9c4',
+    stone: '23262f 444b5a 737d8c aab3ba', iron: '17181f 34363f 5c606b 9498a1', brass: '3a2410 7a4f1c b98a36 f0d27a', wood: '2a160d 54301a 865229 b98045', straw: '4a3112 80601f b8923c e8cf7d', brick: '3a120e 6e2a1f a04a34 cf7f5c',
+    red: '3d0d14 7c1a1f c03a2b f07a4a', orange: '5a1f0c a8461a e07b2a ffc060', amber: '5e2a08 a85a14 ee9c2c ffdc84', yellow: '7a4a10 c98a1e f5c93b fff2a0', green: '10251a 22502f 4a8a3c 9cc653', teal: '0b2530 175060 2f8f93 8fd9c4',
     blue: '10173a 223a7a 3f72c0 8fc0f0', purple: '21123a 4a2a72 8050a8 c79ae0', pink: '3f1430 8a2f5c d8628f ffb9cf', skin: '43231d 8a5240 cb8d68 f3caa2', bone: '4a4234 8b8067 cdc2a0 f6efd8',
     ice: '24405c 5189ab 9ad0e4 eefaff', white: '5a6478 98a2b3 d3d9de ffffff', black: '08090d 14161d 262a35 454b5a' };
-  const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', snow: 'white' };
+  const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', moss: 'green', leaf: 'green', snow: 'white', rock: 'stone', slate: 'stone', concrete: 'stone', darkgrey: 'iron', darkgray: 'iron', dark: 'black', ink: 'black', shadow: 'black', charcoal: 'black', paper: 'bone', parchment: 'bone', glass: 'ice', mist: 'ice', fog: 'ice', water: 'blue', flame: 'orange', fire: 'orange', rust: 'brick', blood: 'red', flesh: 'skin' };
+  const LEAN = { dark: [[8, 10, 26], .42], deep: [[8, 10, 26], .42], light: [[255, 246, 214], .4], pale: [[255, 250, 240], .5], bright: [[255, 246, 214], .2], warm: [[240, 150, 60], .25], cold: [[90, 150, 230], .25], cool: [[90, 150, 230], .25] }; // words that bend a colour
   // a colour's six digits, and how much of it there is: from a code, rgb(…) or a page's own name for it, like crimson
   let probe; const read = (c) => {
     const d = (String(c).trim().match(/^#?([0-9a-f]{3,8})$/i) || [])[1]; if (d && (d.length === 6 || d.length === 7)) return [d.slice(0, 6), 1];
     const g = probe ??= paper(1, 1).getContext('2d'); g.fillStyle = '#010203'; g.fillStyle = d ? '#' + d : c; const s = g.fillStyle, m = s.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)/);
     return m ? [m.slice(1, 4).map((v) => (+v).toString(16).padStart(2, '0')).join(''), +m[4]] : /^#[0-9a-f]{6}$/.test(s) && s !== '#010203' ? [s.slice(1), 1] : null;
   };
-  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { const r = read(h); if (!r) throw new Error(`"${String(h).trim().replace('#', '')}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(r[0].slice(i, i + 2), 16)); };
+  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { const r = read(h); if (!r) { const four = inWords(h); if (four) return four[2]; throw new Error(`"${String(h).trim().replace('#', '')}" is no colour: write six digits, like c03a2b`); } return [0, 2, 4].map((i) => parseInt(r[0].slice(i, i + 2), 16)); };
   const list0 = (c) => Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/), list = (c) => list0(c).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
   const mixed = new Map(), shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
-  const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; };
+  const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; mixed.clear(); };
+  const from = (m) => [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], Math.min(.5, Math.max(...m) / 283))]; // what's nearly black stays dark on its light side
+  // the shades of a name: one of these, or one of several words, like "stone-dark", "pinkish white" or "stormRock": what's known of it, mixed
+  const inWords = (c) => {
+    const n = String(c).toLowerCase().trim().replace('#', ''), own = (w) => shades[w] || shades[SAME[w]]; if (own(n)) return own(n);
+    const found = [], bent = []; for (const w of String(c).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/)) {
+      if (LEAN[w]) bent.push(LEAN[w]); else for (const v of [w, w.replace(/d?ish$/, ''), w.replace(/ish$/, 'e')]) { const four = own(v) || (/[^0-9a-f]/.test(v) && read(v) ? from(hex(v)) : 0); if (four) { found.push(four); break; } }
+    }
+    if (!found.length) return null; if (found.length < 2 && !bent.length) return found[0];
+    return from(bent.reduce((m, [to, much]) => mix(m, to, much), [0, 1, 2].map((i) => Math.round(found.reduce((a, four) => a + four[2][i], 0) / found.length))));
+  };
   const ink = (c) => {
-    const k = String(c).toLowerCase().trim(), n = k.replace('#', ''); if (shades[n]) return shades[n]; if (SAME[n]) return shades[SAME[n]];
-    if (mixed.has(k)) return mixed.get(k); const r = read(k); if (r) { const m = hex(r[0]), four = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], Math.min(.5, Math.max(...m) / 283))]; /* what's nearly black stays dark on its light side */ if (r[1] < 1) four.thin = Math.round(r[1] * 16) / 16; if (mixed.size > 4000) mixed.clear(); mixed.set(k, four); return four; }
-    throw new Error(`there is no colour "${c}": use ${Object.keys(shades).join(', ')}, or a code like #c03a2b`);
+    const k = String(c).toLowerCase().trim(), n = k.replace('#', ''); if (shades[n]) return shades[n]; if (mixed.has(k)) return mixed.get(k);
+    const r = SAME[n] ? null : read(k), four = r ? from(hex(r[0])) : inWords(c); if (!four) throw new Error(`there is no colour "${c}": use ${Object.keys(shades).join(', ')}, or a code like #c03a2b`);
+    if (r && r[1] < 1) four.thin = Math.round(r[1] * 16) / 16; if (mixed.size > 4000) mixed.clear(); mixed.set(k, four); return four;
   };
   const paper = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 

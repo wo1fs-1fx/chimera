@@ -1,14 +1,14 @@
 ---
 name: atmosphere
-description: A 3D picture that moves, in three.js, with the air ready-made. Sky with stars, clouds and a moon or sun, water that mirrors, clouds from above, puddles, grass, mist, beams of light, lamps, fire, rain and snow come from air.js; you build what the scene is about.
+description: A 3D picture that moves, in three.js, with the air ready-made. Sky with stars, clouds and a moon or sun, water that mirrors, clouds from above, puddles, grass, mist, beams of light, lamps, fire, rain and snow come from air-kit.js; you build what the scene is about.
 metadata:
-  beside: air.js
+  beside: air-kit.js
   keywords: atmospheric 3d scene, atmospheric scene, moody 3d scene, moody scene, artistic 3d scene, artistic three.js scene, artistic threejs scene, 3d art, 3d artwork, art in three.js, art in threejs, three.js art, threejs art, 3d landscape, 3d picture, 3d wallpaper, 3d ocean, 3d sea, 3d night scene, 3d scene at night, 3d lighthouse, 3d campfire, 3d storm, 3d northern lights
 ---
 
 # A 3D picture with weather and light
 
-A tested one-file page, `templates/atmosphere.html`: a rowing boat with a lantern by a jetty at night. three.js comes from jsDelivr, and `air.js` lies beside the page: it holds what is hard to write from nothing and good to look at. All of it are ordinary three.js objects that you `scene.add(...)`, move, turn or group.
+A tested one-file page, `templates/atmosphere.html`: a rowing boat with a lantern by a jetty at night. three.js comes from jsDelivr, and `air-kit.js` lies beside the page: it holds what is hard to write from nothing and good to look at. All of it are ordinary three.js objects that you `scene.add(...)`, move, turn or group.
 
 ## When to use
 - A 3D scene that lives from its light, weather or water: a night harbour, a storm, a meadow, a rainy street, a campfire in the snow, a pier over the clouds.
@@ -16,9 +16,9 @@ A tested one-file page, `templates/atmosphere.html`: a rowing boat with a lanter
 - Not for showing a model in a viewer (three-scene) or for flat pictures.
 
 ## Procedure
-1. Copy the template's frame: the import map, the renderer, `finish()` and the loop with `tick(t)` and `picture.render()`. Change `TOP`, `HORIZON`, the camera and the weather first.
+1. Copy the template's frame: the import map, the line that loads `air-kit.js`, the renderer, `finish()` and the loop with `tick(t)` and `picture.render()`. Change `TOP`, `HORIZON`, the camera and the weather first.
 2. Put your own work into what the scene is about: replace the boat, the jetty and the reeds with your own things, built from many parts, with bevels, small differences and wear. Name the light: one strong one, one weak one.
-3. Take from air.js what helps, below. Everything may be left out; what stands here are the usual values. `at` is [x, y, z], colours are CSS colours, sizes metres.
+3. Take from the kit what helps, below, by its names: `const { tick, finish, sky, mist } = await Air;`. Everything may be left out; what stands here are the usual values. `at` is [x, y, z], colours are CSS colours, sizes metres.
 
 - `tick(seconds)` once a frame moves all of it.
 - `finish(renderer, scene, camera, { bloom: .4, vignette: .35, grain: .03, tint: '#ffffff' })`, last, once the sky is there: gives the picture its glow, follows the window's size, gives metal and glass something to mirror. Call its `render()` in place of `renderer.render()`.
@@ -37,8 +37,8 @@ A tested one-file page, `templates/atmosphere.html`: a rowing boat with a lanter
 ## Pitfalls
 - No composer, bloom, resize handler, environment or sky of your own: `finish()` and `sky()` do that, and two of them fight.
 - Give `scene.fog` the sky's horizon colour, else far things stand out against it.
-- Keep three.js at 0.170.0 in the import map; air.js is made for it.
+- Keep three.js at 0.170.0 in the import map; the kit is made for it.
 - A dark scene still needs one bright thing to look at. Look at the picture: when a thing the scene is about lies in the dark, put a lamp near it rather than raising everything.
 
 ## Verification
-Tested in a hidden Chrome the way Chimera's chat shows pages (sandboxed, 1280 × 800, three.js from jsDelivr, air.js beside the page), by `tests/atmosphere.test.js`: it draws with WebGL 2, the boat rides on the waves, the water mirrors what stands above it, the lamp's strength reaches its light and the water, every piece of air.js is made, drawn without a word in the console and changes the picture, and the window's size is followed.
+Tested in a hidden Chrome the way Chimera's chat shows pages (sandboxed, 1280 × 800, three.js from jsDelivr, air-kit.js beside the page), by `tests/atmosphere.test.js`: it draws with WebGL 2, the boat rides on the waves, the water mirrors what stands above it, the lamp's strength reaches its light and the water, every piece of the kit is made, drawn without a word in the console and changes the picture, and the window's size is followed.

@@ -1,17 +1,19 @@
-// air.js: what a night, a sea or a storm is made of, for three.js, moved on the graphics chip: sky, water, clouds from
+// air-kit.js: what a night, a sea or a storm is made of, for three.js, moved on the graphics chip: sky, water, clouds from
 // above, grass, mist, beams of light, lamps, fire, and small things in the air. All of it are ordinary three.js objects:
 // scene.add() them, and call tick(seconds) once a frame. How to use it stands in the skill "atmosphere".
 // The random numbers in its shaders are after Dave Hoskins, "Hash without Sine", and the water's mirror after three.js's
 // Reflector (both MIT licence).
-import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+window.Air = ((make) => {
+  // It needs three.js, which comes from the page's import map: const { sky, water, tick } = await Air;
+  const names = 'tick sky glow lamp beam water puddles waterHeight float cloudSea grass mist particles fire finish'.split(' '); let kit, coming;
+  const load = () => coming ??= Promise.all(['three', ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass'].map((n) => `three/addons/postprocessing/${n}.js`)].map((s) => import(s))).then(([THREE, ...of]) => kit = make(THREE, Object.assign({}, ...of)));
+  const Air = () => load(); Air.then = (ok, no) => load().then(ok, no);
+  for (const n of names) Object.defineProperty(Air, n, { enumerable: true, get() { if (!kit) throw new Error(`Air.${n} isn't there yet. Write this first: const { ${n} } = await Air;`); return kit[n]; } });
+  return Air;
+})((THREE, { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass }) => {
 
 // ---- what they share -------------------------------------------------------------------------------------------------
-const LAMPS = 8, BEAMS = 2, lamps = [], beams = [], here = new THREE.Vector3(), turn = new THREE.Quaternion();
+const LAMPS = 8, BEAMS = 2, lamps = [], beams = [], seas = [], here = new THREE.Vector3(), turn = new THREE.Quaternion();
 const V = (x, y, z) => new THREE.Vector3(x, y, z), num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
 const vec = (v, d) => (typeof v === 'number' ? V(v, d[1], v) : Array.isArray(v) ? V(num(v[0], d[0]), num(v[1], d[1]), num(v[2], num(v[1], d[2]))) : v && typeof v === 'object' ? V(num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])) : V(...d));
 const pair = (v, d) => (Array.isArray(v) ? [num(v[0], d), num(v[v.length - 1], d)] : [num(v, d), num(v, d)]); // how wide and how long, from one number or two
@@ -20,7 +22,7 @@ const col = (c, d) => new THREE.Color(c ?? d), mix = (a, b, t) => col(a).lerp(co
 const said = (o) => { const r = { ...(o || {}) }; for (const [a, b] of [['color', 'colour'], ['cloudColor', 'cloudColour'], ['position', 'at'], ['pos', 'at'], ['intensity', 'strength'], ['opacity', 'strength'], ['amplitude', 'waves'], ['bottom', 'horizon']]) if (r[a] !== undefined && r[b] === undefined) r[b] = r[a]; return r; };
 const own = (n, f) => Array.from({ length: n }, f);
 const shared = {
-  uTime: { value: 0 }, uTop: { value: col('#0a1020') }, uHorizon: { value: col('#1c2838') }, uSun: { value: V(.4, .5, -.8).normalize() }, uSunCol: { value: col('#000') },
+  uTime: { value: 0 }, uSea: { value: -1e4 }, uTop: { value: col('#0a1020') }, uHorizon: { value: col('#1c2838') }, uSun: { value: V(.4, .5, -.8).normalize() }, uSunCol: { value: col('#000') },
   uLampAt: { value: own(LAMPS, () => V(0, -1e4, 0)) }, uLampCol: { value: own(LAMPS, () => col('#000')) },
   uBeamAt: { value: own(BEAMS, () => V(0, -1e4, 0)) }, uBeamDir: { value: own(BEAMS, () => V(0, 0, 1)) }, uBeamCol: { value: own(BEAMS, () => col('#000')) }, uBeamCos: { value: own(BEAMS, () => 1) },
 };
@@ -28,7 +30,7 @@ const material = (o, uniforms, vertexShader, fragmentShader) => new THREE.Shader
 const u = (value) => ({ value });
 
 const COMMON = /* glsl */`
-uniform float uTime; uniform vec3 uTop, uHorizon, uSun, uSunCol, uLampAt[${LAMPS}], uLampCol[${LAMPS}], uBeamAt[${BEAMS}], uBeamDir[${BEAMS}], uBeamCol[${BEAMS}]; uniform float uBeamCos[${BEAMS}];
+uniform float uTime, uSea; uniform vec3 uTop, uHorizon, uSun, uSunCol, uLampAt[${LAMPS}], uLampCol[${LAMPS}], uBeamAt[${BEAMS}], uBeamDir[${BEAMS}], uBeamCol[${BEAMS}]; uniform float uBeamCos[${BEAMS}];
 float hash1(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 hash3(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 float noise(vec3 p) {
@@ -47,9 +49,10 @@ vec3 lampsAt(vec3 p, float near) { vec3 s = vec3(0.); for (int i = 0; i < ${LAMP
 const END = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}', FOG_END = '\n#include <fog_fragment>' + END;
 
 /** Once a frame, with the seconds since the start. */
-export function tick(seconds) {
+function tick(seconds) {
   shared.uTime.value = seconds;
   const lit = (l) => { let p = l; while (p.visible && p.parent) p = p.parent; return p.visible && !!p.isScene; }; // what was taken out of the scene gives no light
+  const sea = seas.find(lit); shared.uSea.value = sea ? sea.getWorldPosition(here).y + .35 * sea.material.uniforms.uHigh.value : -1e4;
   lamps.sort((a, b) => lit(b) - lit(a));
   for (let i = 0; i < lamps.length; i++) {
     const l = lamps[i], d = l.userData, f = d.flicker ? 1 - d.flicker * (.5 + .5 * Math.sin(seconds * 11.3 + d.seed) * Math.sin(seconds * 7.1 + d.seed * 3)) : 1, k = Math.max(0, num(d.strength, 1)) * f;
@@ -62,7 +65,7 @@ export function tick(seconds) {
 // ---- sky -------------------------------------------------------------------------------------------------------------
 let dome = null;
 /** The sky all around: stars, clouds that drift, a round moon or a sun, and the light it gives. */
-export function sky(o) {
+function sky(o) {
   o = said(o); const day = !!o.sun, top = col(o.top, day ? '#2f6fb5' : '#060a18'), horizon = col(o.horizon, day ? '#c4d8e6' : '#1d2a44'), g = new THREE.Group();
   const m = o.moon === false && !day ? null : said({ at: [40, 30, -100], size: day ? 2.2 : 3, colour: day ? '#fff0d2' : '#fdf0d6', strength: day ? 3 : .8, ...(typeof o.sun === 'object' ? o.sun : typeof o.moon === 'object' ? o.moon : {}) });
   const k = m ? num(m.light, num(m.strength, 1)) : 0; shared.uTop.value.copy(top); shared.uHorizon.value.copy(horizon); shared.uSunCol.value.copy(m ? col(m.colour) : col('#000')).multiplyScalar(k); if (m) shared.uSun.value.copy(vec(m.at, [40, 30, -100]).normalize());
@@ -104,13 +107,13 @@ export function sky(o) {
 // ---- light -----------------------------------------------------------------------------------------------------------
 let soft;
 /** A soft round glow that always looks at the camera. */
-export function glow(o) {
+function glow(o) {
   o = said(o); if (!soft) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 16; i++) g.addColorStop(i / 16, `rgba(255,255,255,${((1 - i / 16) ** 2.6).toFixed(3)})`); x.fillStyle = g; x.fillRect(0, 0, 128, 128); soft = new THREE.CanvasTexture(c); }
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color: mix(o.colour ?? '#ffb765', '#ffffff', .12), opacity: num(o.strength, .6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.scale.setScalar(num(o.size, 1.5)); s.position.copy(vec(o.at, [0, 0, 0])); s.renderOrder = 4; return s;
 }
 
 /** A lamp: a bright bulb, the glow around it and its light. Water, grass, mist and rain catch the light of eight of them. */
-export function lamp(o) {
+function lamp(o) {
   o = said(o); const c = col(o.colour, '#ffb765'), k = num(o.strength, 1), size = num(o.size, .08), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
   if (o.bulb !== false) { const b = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 14), new THREE.MeshBasicMaterial({ color: mix(c, '#ffffff', .35).multiplyScalar(2.6), fog: false })); g.add(b); g.userData.bulb = b; }
   const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.003; l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } g.add(l);
@@ -120,7 +123,7 @@ export function lamp(o) {
 }
 
 /** A beam of light through the air, as from a lighthouse or a torch. It shines along its +Z: beam.lookAt(x, y, z), or turn the group it's in. */
-export function beam(o) {
+function beam(o) {
   o = said(o); const L = num(o.length, 60), R = num(o.width, L * .16) / 2, r0 = num(o.start, .15), c = col(o.colour, '#ffe9b8'), k = num(o.strength, 1), g = new THREE.Group(), geo = new THREE.CylinderGeometry(R, r0, L, 72, 24, true); geo.translate(0, L / 2, 0); geo.rotateX(Math.PI / 2); g.position.copy(vec(o.at, [0, 0, 0]));
   const mat = material({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }, { uLong: u(L), uCol: u(mix(c, '#ffffff', .1)), uK: u(k), uDust: u(num(o.dust, .7)) }, /* glsl */`
     varying vec3 vAt, vN; varying float vT; uniform float uLong;
@@ -135,7 +138,7 @@ export function beam(o) {
 // ---- water -----------------------------------------------------------------------------------------------------------
 let mirroring = false;
 /** Open water: waves that roll, and in it everything that stands above it, the moon's path and the lamps. */
-export function water(o) {
+function water(o) {
   o = said(o); const [sx, sz] = pair(o.size, 400), n = Math.min(500, Math.round(num(o.detail, 280))), geo = new THREE.PlaneGeometry(2, 2, n, n), p = geo.attributes.position, ix = geo.index.array;
   const f = (v) => Math.sign(v) * (Math.abs(v) * .16 + Math.abs(v) ** 3 * .84) / 2; for (let i = 0; i < p.count; i++) p.setXYZ(i, f(p.getX(i)) * sx, 0, f(p.getY(i)) * sz); for (let i = 0; i < ix.length; i += 3) { const t = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = t; }
   const a = num(o.wind, .6), high = num(o.waves, .3), long = num(o.length, 1), waves = own(6, (_, i) => { const d = a + (i % 2 ? 1 : -1) * (.18 + i * .16); return new THREE.Vector4(Math.cos(d), Math.sin(d), Math.PI * 2 / ([23, 13.7, 7.9, 4.6, 2.7, 1.6][i] * long), [.5, .31, .18, .1, .05, .025][i]); });
@@ -168,7 +171,7 @@ export function water(o) {
       c += beamsAt(vAt) * (.05 + .25 * F) * (.4 + n0);
       if (uFoam > 0.) { float w = smoothstep(.45, 1.1, vTop * 1.3 + (noise(vec3(q * 1.9, t * .3)) - .45) * 1.5) * smoothstep(.36, .74, .6 * noise(vec3(q * 9., t * .5)) + .4 * noise(vec3(q * 21., t * .7))) * min(1., uHigh * uHigh * 8.); c = mix(c, (uHorizon + uTop + uSunCol * .35 + .04) * 1.2 + .3 * lampsAt(vAt, .3) + beamsAt(vAt), clamp(w * uFoam, 0., .85)); }
       gl_FragColor = vec4(c, uPuddles > 0. ? there * clamp(.45 + 2.5 * F, 0., 1.) : 1. - uClear * clamp(.95 - 2.2 * F - .22 * dot(c, vec3(.4)), 0., 1.));${FOG_END}`);
-  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; w.position.copy(vec(o.at, [0, 0, 0])); w.userData.waves = waves;
+  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; w.position.copy(vec(o.at, [0, 0, 0])); w.userData.waves = waves; seas.push(w);
   if (mirror) {
     const cam2 = new THREE.PerspectiveCamera(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), size2 = new THREE.Vector2(), up = V(0, 1, 0), at = V(0, 0, 0), eye = V(0, 0, 0), aim = V(0, 0, 0), m = new THREE.Matrix4();
     w.onBeforeRender = (r, s, cam) => {
@@ -185,16 +188,16 @@ export function water(o) {
 }
 
 /** Puddles on the ground after the rain: they lie just above it and mirror what stands around them. */
-export function puddles(o) { o = said(o); const w = water({ size: 60, detail: 1, foam: 0, ripples: .35, colour: '#04070a', ...o, waves: 0, puddles: Math.max(.05, Math.min(1, num(o.amount, .5))) }); w.position.y += .012; w.renderOrder = 1; return w; }
+function puddles(o) { o = said(o); const w = water({ size: 60, detail: 1, foam: 0, ripples: .35, colour: '#04070a', ...o, waves: 0, puddles: Math.max(.05, Math.min(1, num(o.amount, .5))) }); w.position.y += .012; w.renderOrder = 1; return w; }
 
 /** How high the water stands at a place, so that a boat can ride on it. */
-export function waterHeight(w, x, z) { const v = w.material.uniforms; let y = w.position.y; for (const k of v.uWave.value) y += k.w * v.uHigh.value * Math.cos(k.z * (k.x * x + k.y * z) - Math.sqrt(9.81 * k.z) * .8 * v.uSpeed.value * v.uTime.value); return y; }
+function waterHeight(w, x, z) { const v = w.material.uniforms; let y = w.position.y; for (const k of v.uWave.value) y += k.w * v.uHigh.value * Math.cos(k.z * (k.x * x + k.y * z) - Math.sqrt(9.81 * k.z) * .8 * v.uSpeed.value * v.uTime.value); return y; }
 /** Lets a boat ride on the water: call it once a frame. draught is how deep it sits, length how long it is. */
-export function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, boat]; o = said(o); const L = num(o.length, 2) / 2, d = num(o.draught, 0), x = boat.position.x, z = boat.position.z, a = boat.rotation.y, c = Math.cos(a) * L, s = Math.sin(a) * L; boat.position.y = waterHeight(w, x, z) - d; boat.rotation.order = 'YXZ'; boat.rotation.z = Math.atan2(waterHeight(w, x + c, z - s) - waterHeight(w, x - c, z + s), 2 * L); boat.rotation.x = -Math.atan2(waterHeight(w, x + s, z + c) - waterHeight(w, x - s, z - c), 2 * L); }
+function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, boat]; o = said(o); const L = num(o.length, 2) / 2, d = num(o.draught, 0), x = boat.position.x, z = boat.position.z, a = boat.rotation.y, c = Math.cos(a) * L, s = Math.sin(a) * L; boat.position.y = waterHeight(w, x, z) - d; boat.rotation.order = 'YXZ'; boat.rotation.z = Math.atan2(waterHeight(w, x + c, z - s) - waterHeight(w, x - c, z + s), 2 * L); boat.rotation.x = -Math.atan2(waterHeight(w, x + s, z + c) - waterHeight(w, x - s, z - c), 2 * L); }
 
 // ---- clouds from above -----------------------------------------------------------------------------------------------
 /** A sea of clouds, seen from above: things can stand in it. at.y is its middle. */
-export function cloudSea(o) {
+function cloudSea(o) {
   o = said(o); const [sx, sz] = pair(o.size, 300), thick = num(o.height, 5), N = Math.min(40, Math.round(num(o.layers, 26))), geo = new THREE.InstancedBufferGeometry(), flat = new THREE.PlaneGeometry(sx, sz, 1, 1).rotateX(-Math.PI / 2); geo.index = flat.index; geo.attributes.position = flat.attributes.position; geo.setAttribute('aL', new THREE.InstancedBufferAttribute(new Float32Array(own(N, (_, i) => i / (N - 1))), 1)); geo.instanceCount = N;
   const mat = material({ fog: true, transparent: true, depthWrite: false }, { uThick: u(thick), uCol: u(col(o.colour, '#93a4c4')), uScale: u(1 / num(o.scale, 11)), uDrift: u(num(o.drift, 1)), uK: u(num(o.strength, 1)), uEdge: u(new THREE.Vector2(sx / 2, sz / 2)) }, /* glsl */`
     attribute float aL; varying vec3 vAt; varying float vL; varying vec2 vP; uniform float uThick;
@@ -215,7 +218,7 @@ export function cloudSea(o) {
 
 // ---- grass -----------------------------------------------------------------------------------------------------------
 /** Grass, wheat (ears: true) or reeds that bend in the wind, each blade by itself. ground(x, z) gives the height it stands at. */
-export function grass(o) {
+function grass(o) {
   o = said(o); const n = Math.min(250000, Math.round(num(o.count, 60000))), A = pair(o.area, 30), H = num(o.height, .5), y = typeof o.ground === 'function' ? o.ground : () => 0, keep = typeof o.where === 'function' ? o.where : () => true, geo = new THREE.InstancedBufferGeometry(), S = 6, p = [], ix = [];
   for (let i = 0; i <= S; i++) p.push(-1, i / S, 0, 1, i / S, 0); for (let i = 0; i < S; i++) { const a = i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setIndex(ix);
   const at = new Float32Array(n * 3), r = new Float32Array(n * 4); let k = 0; for (let i = 0; i < n; i++) { const x = (Math.random() - .5) * A[0], z = (Math.random() - .5) * A[1]; if (!keep(x, z)) continue; at.set([x, num(y(x, z), 0), z], k * 3); r.set([Math.random(), Math.random(), Math.random(), Math.random()], k++ * 4); } geo.setAttribute('aAt', new THREE.InstancedBufferAttribute(at, 3)); geo.setAttribute('aR', new THREE.InstancedBufferAttribute(r, 4)); geo.instanceCount = k;
@@ -243,12 +246,13 @@ export function grass(o) {
 // ---- in the air ------------------------------------------------------------------------------------------------------
 const cards = (n) => { const geo = new THREE.InstancedBufferGeometry(), r = new Float32Array(n * 4); for (let i = 0; i < r.length; i++) r[i] = Math.random(); geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); geo.setIndex([0, 1, 2, 0, 2, 3]); geo.setAttribute('aR', new THREE.InstancedBufferAttribute(r, 4)); geo.instanceCount = n; return geo; };
 /** Banks of mist that drift through an area and catch the light. */
-export function mist(o) {
-  o = said(o); const A = vec(o.area, [60, 4, 60]), mat = material({ transparent: true, depthWrite: false }, { uA: u(A), uSize: u(num(o.size, Math.max(A.x, A.z) * .15)), uCol: u(col(o.colour, '#8fa2b8')), uK: u(num(o.strength, .35)), uDrift: u(num(o.drift, 1)) }, /* glsl */`
-    attribute vec4 aR; varying vec2 vUv; varying float vA, vS; varying vec3 vAt; uniform float uSize, uDrift; uniform vec3 uA;
-    void main() { vec3 p = vec3(fract(aR.x + uTime * .006 * uDrift * (.5 + aR.w)) - .5, aR.y - .5, aR.z - .5) * uA; vec4 w = modelMatrix * vec4(p, 1.), v = viewMatrix * w; float s = uSize * (.6 + .8 * aR.w); vUv = position.xy; vS = aR.x * 40.; vA = (1. - smoothstep(.36, .5, abs(p.x / uA.x))) * smoothstep(s * .25, s * .9 + 2., -v.z); v.xy += position.xy * vec2(s, min(s * .4, uA.y * .9)); vAt = w.xyz + vec3(0., position.y * .4 * s * .4, 0.); gl_Position = projectionMatrix * v; }`, /* glsl */`
-    varying vec2 vUv; varying float vA, vS; varying vec3 vAt; uniform float uK; uniform vec3 uCol;
-    void main() { float d = 1. - smoothstep(.1, 1., length(vUv)), n = .7 * noise(vec3(vUv * vec2(1.7, 1.) + vS, uTime * .04 + vS)) + .3 * noise(vec3(vUv * vec2(4.6, 2.6) + vS, uTime * .07)); vec3 c = uCol * ((uHorizon + uTop * .5) * 1.5 + uSunCol * (.12 + .8 * pow(max(dot(normalize(vAt - cameraPosition), uSun), 0.), 6.)) + .02 + lampsAt(vAt, .10) * 1.1 + beamsAt(vAt) * 1.4); gl_FragColor = vec4(c, d * smoothstep(.2, .8, n) * vA * uK);${END}`);
+function mist(o) {
+  o = said(o); const A = vec(o.area, [60, 4, 60]), mat = material({ transparent: true, depthWrite: false }, { uA: u(A), uSize: u(num(o.size, Math.max(A.x, A.z) * .15)), uCol: u(col(o.colour, '#8fa2b8')), uK: u(num(o.strength, .35)), uDrift: u(num(o.drift, 1)), uSoft: u(Math.min(1.6, Math.max(.1, A.y * .35))) }, /* glsl */`
+    attribute vec4 aR; varying vec2 vUv; varying float vA, vS, vLow; varying vec3 vAt; uniform float uSize, uDrift; uniform vec3 uA;
+    void main() { vec3 p = vec3(fract(aR.x + uTime * .006 * uDrift * (.5 + aR.w)) - .5, aR.y - .5, aR.z - .5) * uA; vec4 w = modelMatrix * vec4(p, 1.), v = viewMatrix * w; float s = uSize * (.6 + .8 * aR.w); vUv = position.xy; vS = aR.x * 40.; vA = (1. - smoothstep(.36, .5, abs(p.x / uA.x))) * smoothstep(s * .25, s * .9 + 2., -v.z); vec2 big = position.xy * vec2(s, min(s * .4, uA.y * .9)); v.xy += big; vAt = w.xyz + vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * big.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * big.y;
+      float mid = modelMatrix[3].y, low = mid - .5 * uA.y; vLow = uSea > low - 1. && uSea < mid + .5 * uA.y ? uSea : low < 0. && mid > 0. ? 0. : low; gl_Position = projectionMatrix * v; }`, /* glsl */`
+    varying vec2 vUv; varying float vA, vS, vLow; varying vec3 vAt; uniform float uK, uSoft; uniform vec3 uCol; // it thins out above the water or the ground, or each bank would end there in a line
+    void main() { float d = 1. - smoothstep(.1, 1., length(vUv)), n = .7 * noise(vec3(vUv * vec2(1.7, 1.) + vS, uTime * .04 + vS)) + .3 * noise(vec3(vUv * vec2(4.6, 2.6) + vS, uTime * .07)); vec3 c = uCol * ((uHorizon + uTop * .5) * 1.5 + uSunCol * (.12 + .8 * pow(max(dot(normalize(vAt - cameraPosition), uSun), 0.), 6.)) + .02 + lampsAt(vAt, .10) * 1.1 + beamsAt(vAt) * 1.4); gl_FragColor = vec4(c, d * smoothstep(.2, .8, n) * vA * uK * smoothstep(0., uSoft, vAt.y - vLow));${END}`);
   const m = new THREE.Mesh(cards(Math.min(200, Math.round(num(o.count, 40)))), mat); m.frustumCulled = false; m.renderOrder = 5; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
 }
 
@@ -256,7 +260,7 @@ const KINDS = { // n how many, size in metres, fall in metres a second, sway, ad
   dust: { n: 700, size: .012, fall: .02, sway: .3, colour: '#ffe7bd', add: .5, soft: 1 }, snow: { n: 5000, size: .03, fall: -.9, sway: .6, colour: '#eef4ff', soft: 1 }, rain: { n: 5000, size: .0042, long: 60, fall: -13, sway: 0, colour: '#b4c6dc', a: .28 }, embers: { n: 300, size: .016, fall: 1.1, sway: 1, colour: '#ff8a35', add: 1.6, soft: 1, blink: 1 },
   fireflies: { n: 90, size: .05, fall: .03, sway: 1.6, colour: '#d8ff7a', add: 1.4, soft: 1, blink: 2 }, petals: { n: 300, size: .05, fall: -.55, sway: 1.2, colour: '#f3b4c4', turn: 1 }, leaves: { n: 220, size: .075, fall: -.8, sway: 1.5, colour: '#b5652a', turn: 1 }, bubbles: { n: 220, size: .03, fall: .5, sway: .4, colour: '#cfe8ff', add: .6, ring: 1 }, stars: { n: 260, size: .05, fall: 0, sway: .3, colour: '#dfe9ff', add: 1.6, soft: 1, blink: 3 } };
 /** Small things in the air: 'dust', 'snow', 'rain', 'embers', 'fireflies', 'petals', 'leaves', 'bubbles' or 'stars'. */
-export function particles(kind, o) {
+function particles(kind, o) {
   if (kind && typeof kind === 'object') { o = kind; kind = o.kind || o.type; } o = said(o); const K = KINDS[String(kind).toLowerCase()] || KINDS.dust, A = vec(o.area, [20, 10, 20]), w = Array.isArray(o.wind) ? [num(o.wind[0], 0), num(o.wind[o.wind.length - 1], 0)] : [num(o.wind, 0), 0];
   let big = num(o.size, K.size) / K.size; if (K.long) big = Math.min(1.5, Math.max(.6, Math.pow(big, .4))); // rain is asked for by the drop, .02 or .05, and that drawn as a streak is a curtain
   const mat = material({ transparent: true, depthWrite: false, blending: K.add ? THREE.AdditiveBlending : THREE.NormalBlending, side: THREE.DoubleSide }, { uA: u(A), uSize: u(K.size * big), uLit: u(K.long ? 1.2 : 2.2), uLong: u(K.long || 1), uFall: u(K.fall * num(o.speed, 1)), uSway: u(K.sway), uWind: u(new THREE.Vector2(...w)), uCol: u(col(o.colour, K.colour)), uK: u(num(o.strength, 1) * (K.a || 1) / (K.long ? big : 1)), uSoft: u(K.soft || 0), uBlink: u(K.blink || 0), uTurn: u(K.turn || 0), uRing: u(K.ring || 0), uAdd: u(K.add || 0) }, /* glsl */`
@@ -276,7 +280,7 @@ export function particles(kind, o) {
 }
 
 /** A fire with its embers and its flickering light. size is how high it burns; its foot stands at its place. */
-export function fire(o) {
+function fire(o) {
   o = said(o); const h = num(o.size, 1), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
   const mat = material({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }, { uH: u(h), uCore: u(col(o.core, '#ffe9a8')), uMid: u(col(o.colour, '#ff9226')), uEdge: u(col(o.tip, '#d8330a')), uSeed: u(Math.random() * 50) }, /* glsl */`
     varying vec2 vUv; uniform float uH; void main() { vUv = vec2(position.x * 2., position.y); vec3 w = (modelMatrix * vec4(0., 0., 0., 1.)).xyz, s = normalize(vec3(viewMatrix[0][0], 0., viewMatrix[2][0])); w += s * position.x * uH * .9 + vec3(0., position.y * uH, 0.); gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.); }`, /* glsl */`
@@ -289,7 +293,7 @@ export function fire(o) {
 
 // ---- the last touch --------------------------------------------------------------------------------------------------
 /** Draws the scene with a glow around what's bright, darker corners and a little film grain: call its render() once a frame instead of renderer.render(). It follows the window's size, and gives metal something to mirror. */
-export function finish(...given) {
+function finish(...given) {
   const of = (k) => given.find((x) => x && x[k]), renderer = given.find((x) => x && x.domElement && x.render), scene = of('isScene'), camera = of('isCamera'), o = said(given.find((x) => x && x !== renderer && !x.isObject3D)); if (!renderer || !scene || !camera) throw new Error('finish(renderer, scene, camera) needs all three');
   for (const l of [...lamps, ...beams]) if (!l.parent) scene.add(l); // made, and forgotten to add
   if (!scene.environment) { const s = new THREE.Scene(), g = new THREE.SphereGeometry(50, 32, 16), a = new THREE.Mesh(g, dome ? dome.material : new THREE.MeshBasicMaterial({ color: '#0d1016', side: THREE.BackSide })); s.add(a); const put = (x, y, z, r, c) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: c })); m.position.set(x, y, z); s.add(m); }; if (!dome) { put(20, 25, 10, 6, col('#fff').multiplyScalar(1.6)); put(-28, 12, -14, 5, col('#9fb6d8')); put(5, -6, 30, 5, col('#c08a5a').multiplyScalar(.7)); }
@@ -300,3 +304,5 @@ export function finish(...given) {
     void main() { vec3 c = texture2D(tDiffuse, vUv).rgb * uTint; vec2 d = vUv - .5; c *= 1. - uV * smoothstep(.1, .8, dot(d, d) * 2.); c += (h(gl_FragCoord.xy + fract(uTime) * 91.7) - .5) * (uG + .006); gl_FragColor = vec4(c, 1.); }` }));
   const fit = () => { const w = innerWidth, h = innerHeight; if (camera.isPerspectiveCamera) { camera.aspect = w / h; camera.updateProjectionMatrix(); } renderer.setSize(w, h); c.setPixelRatio(renderer.getPixelRatio()); c.setSize(w, h); }; addEventListener('resize', fit); fit(); return { render: () => c.render(), composer: c, bloom, resize: fit };
 }
+return { tick, sky, glow, lamp, beam, water, puddles, waterHeight, float, cloudSea, grass, mist, particles, fire, finish };
+});

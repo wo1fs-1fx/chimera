@@ -303,8 +303,12 @@ spot.remove(); root.setAttribute("style", worn);
 // Colours by other names, by a code, and ones of your own.
 const main = (c) => { const d = points(Pixel.sprite((p) => p.poly([[0, 0], [32, 0], [32, 32], [0, 32]], c, 2 / 3))); return [d[0], d[1], d[2]].join(); };
 T.assert(main("gold") === main("yellow") && main("Brown") === main("wood") && main("#c03a2b") === "192,58,43", "colours by other names and by a code");
-Pixel.colour("moss", "101a0c 2c4a1e 5a8a34 a8d060");
-T.assert(main("moss") === "90,138,52", "a colour of your own");
+// A name of several words is what's known of it, mixed, and bent by words like dark, pale or warm; one with nothing in it that's known is told.
+for (const [name, is] of [["stone-dark", "70,77,92"], ["pinkish-white", "214,158,183"], ["bluish grey", "89,120,166"], ["warm white", "218,200,182"], ["stormRock", main("stone")], ["old Brass", main("brass")], ["dark-grey", main("stone-dark")], ["dark", main("black")], ["darkgrey", main("iron")], ["the crimson one", main("crimson")]]) T.assert(main(name) === is, `the colour "${name}": ${main(name)}`);
+T.assert(same(Pixel.sprite(flat("stormRock")), Pixel.sprite(flat("stone"))) === 0 && ["dead tree", "hurt", "dark one", undefined].every((c) => /no colour/.test(told0(() => Pixel.sprite(flat(c))))), "with its own shades, and a tree is no colour");
+T.assert(JSON.stringify([...points(Pixel.tile("stone, brick", (x) => (x < 32 ? 0 : 1)))].filter((_, i) => i < 3 || (i > 159 && i < 163))) === "[115,125,140,160,74,52]", "names in a tile's list");
+const mossy = main("dark moss"); Pixel.colour("moss", "101a0c 2c4a1e 5a8a34 a8d060");
+T.assert(main("moss") === "90,138,52" && mossy === main("dark green") && main("dark moss") === "56,84,41", "a colour of your own: " + main("dark moss"));
 let why = "";
 try { Pixel.colour("two", "101a0c 2c4a1e"); } catch (e) { why = e.message; }
 T.assert(/needs four shades.*got 2/.test(why), "what a colour of your own needs is said: " + why);

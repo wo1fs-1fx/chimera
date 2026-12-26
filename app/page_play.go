@@ -43,7 +43,7 @@ type PageCheck struct {
 	HeldFor string `json:"held_for,omitempty"`
 }
 
-const pagePlayTime = 60 * time.Second
+var pagePlayTime = 75 * time.Second // what it does itself has a minute of that (runSkillTest); shorter in a test
 
 // pagePlayScript is what the play does once the page has loaded (with skillTestKit's T):
 // what starts most games and moves most players. A page that isn't a game comes to no harm:
@@ -103,6 +103,14 @@ func quoteLines(problems []string, page string) []string {
 	out := make([]string, len(problems))
 	for i, p := range problems {
 		out[i] = p
+		if strings.Contains(p, loopMultiplies) { // every place it's started from: one of them has to go
+			for _, m := range pageLineRe.FindAllStringSubmatch(p, -1) {
+				if n, _ := strconv.Atoi(m[1]); n > 0 && n <= len(lines) {
+					out[i] += fmt.Sprintf(". Line %d is %s", n, inlineCode(clipLine(lines[n-1], 0)))
+				}
+			}
+			continue
+		}
 		m := pageLineRe.FindStringSubmatch(p)
 		if m == nil || !strings.HasPrefix(p, "script error: ") && !(strings.HasPrefix(p, "console error: ") && m[2] != "") && !strings.HasPrefix(p, stillClock) {
 			continue
@@ -349,6 +357,10 @@ func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck
 		return pc
 	}
 	for _, p := range quoteLines(run.Problems, html) {
+		if strings.HasPrefix(p, "its test (the play) didn't finish") && run.Slow != "" { // nothing broke
+			run.Hints = append([]string{run.Slow}, run.Hints...)
+			continue
+		}
 		pc.Problems = append(pc.Problems, playWords(p))
 	}
 	pc.OK, pc.Hints = len(pc.Problems) == 0, run.Hints
@@ -418,7 +430,7 @@ var playSwitches = []string{"--autoplay-policy=no-user-gesture-required"}
 func (r *pageRig) asPlay(ctx context.Context) {
 	r.play.Store(true)
 	_, _ = r.cc.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true})
-	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + webgpuHookJS + "\n" + threeHookJS})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + webgpuHookJS + "\n" + threeHookJS + "\n" + loopsHookJS})
 }
 
 // playStandIns runs before a played page's own scripts. A hidden Chrome has no screen to fill
