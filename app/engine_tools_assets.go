@@ -468,7 +468,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	if len(toMake) == 0 {
 		close(job.over)
 	} else {
-		run := &assetRun{run: app.assetStep, makers: makers, blender: blender, pose: pose,
+		run := &assetRun{run: app.assetStep, makers: makers, blender: blender, pose: pose, taken: app.cardTaken,
 			finish: func(ctx context.Context, mesh, photo []byte, fj finishJob, line func(string)) ([]byte, finishFacts, error) {
 				return app.finishAsset(ctx, blender, mesh, photo, fj, line)
 			},

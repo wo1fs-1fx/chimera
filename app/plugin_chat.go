@@ -146,6 +146,14 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		gen.emit(ev)
 	}
 
+	if choice.waits {
+		err := a.waitForHead(ctx, choice.ID, req.pluginScope(), func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) })
+		if ctx.Err() != nil {
+			return genEvent{Type: "cancelled"}
+		} else if err != nil {
+			return genEvent{Type: "error", Error: err.Error()}
+		}
+	}
 	if !choice.local {
 		c, err := a.node.client()
 		if err == nil {
@@ -215,9 +223,9 @@ func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginS
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 10*time.Second)
-			cands, err := c.Plugins(sctx, text, mime, scope)
+			cands, err := a.headsInNetwork(sctx, c, text, mime, scope)
 			sc()
-			if err == nil && len(cands) > 0 {
+			if err == nil && len(cands) > 0 && (!cands[0].waits || a.elsewhere(scope) || len(a.localPluginCandidates(text, mime)) == 0) {
 				best := cands[0]
 				why := ""
 				if len(cands) > 1 {
@@ -271,12 +279,14 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
-			cands, _ = c.Plugins(sctx, text, mime, scope)
+			cands, _ = a.headsInNetwork(sctx, c, text, mime, scope)
 			sc()
 		}
 	}
-	if len(cands) == 0 && !a.elsewhere(scope) {
-		cands, local = a.localPluginCandidates(text, mime), true
+	if (len(cands) == 0 || cands[0].waits) && !a.elsewhere(scope) {
+		if own := a.localPluginCandidates(text, mime); len(own) > 0 { // rather than wait for another computer's
+			cands, local = own, true
+		}
 	}
 	if len(cands) == 0 {
 		return nil
@@ -473,8 +483,8 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
-			cands, _ = c.Plugins(sctx, text, mime, scope)
-			if all, err := c.Plugins(sctx, "", mime, scope); err == nil {
+			cands, _ = a.headsInNetwork(sctx, c, text, mime, scope)
+			if all, err := a.headsInNetwork(sctx, c, "", mime, scope); err == nil {
 				cands = withRest(cands, all)
 			}
 			sc()

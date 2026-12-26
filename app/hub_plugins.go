@@ -65,6 +65,7 @@ type PluginCandidate struct {
 	Status    string          `json:"status,omitempty"`
 
 	match float64 // Relevance before the cap, which the ranking compares (rankPluginCandidates)
+	waits bool    // its computer's graphics card is with a model now (head_waits.go)
 }
 
 func clampFloat(v, lo, hi float64) float64 {

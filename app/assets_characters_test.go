@@ -87,7 +87,7 @@ func TestACharactersModelComesFromTheToolThatPaintsWell(t *testing.T) {
 				}
 				return []StepFile{{Name: "x_rigged.glb", Data: glb}, {Name: "x_poses.png", Data: pic}}, "Rigged.", nil
 			}
-			start := map[bool]string{true: "Replace the grey mannequin in this picture with a marine in a ghillie suit. Keep exactly the same pose, ", false: "a marine in a ghillie suit. Full body, front view, "}[m.Edits]
+			start := map[bool]string{true: "Dress up and repaint the grey mannequin in this picture as a marine in a ghillie suit. Its two arms stay exactly where they are, ", false: "a marine in a ghillie suit. Full body, front view, "}[m.Edits]
 			if !strings.HasPrefix(in.Request, start) {
 				t.Errorf("%s: the drawing was asked for with %q", c.what, in.Request)
 			}
@@ -101,6 +101,22 @@ func TestACharactersModelComesFromTheToolThatPaintsWell(t *testing.T) {
 		}
 		if got := strings.Join(ran, ", "); got != c.steps {
 			t.Errorf("%s: %s", c.what, got)
+		}
+	}
+
+	// One that's to have more than two arms isn't told of its two.
+	if w := characterPicture("a four-armed stone idol", true); !strings.HasPrefix(w, "Replace the grey mannequin in this picture with a four-armed stone idol. ") || strings.Contains(w, "two arms") {
+		t.Errorf("a four-armed idol: %q", w)
+	}
+
+	// Nor is one whose face isn't to be seen told of a face: a tool opened an astronaut's visor for it.
+	for look, face := range map[string]bool{
+		"an astronaut in a white suit, gold visor": false, "a knight in black armour, closed helmet": false, "a skeleton in rags": false, "a masked thief": false, "a hooded monk": false,
+		"a marine in a ghillie suit": true, "a knight without a helmet, red beard": true, "a knight, no helm, silver hair": true, "an unmasked thief": true, "a fishmonger's boy": true,
+	} {
+		w := characterPicture(look, true)
+		if strings.Contains(w, "Its head, face and hands become the new figure's own, in natural colours: nothing grey") != face || !face && !strings.Contains(w, "background. Its hands become the new figure's own: nothing grey of the mannequin is left. Keep the same pose") {
+			t.Errorf("%s: %q", look, w)
 		}
 	}
 

@@ -32,7 +32,15 @@ const (
 	// What the picture Head is asked, after the look: the rig needs the template's pose. At
 	// "keep it 35%" a ghillie-suited marine stayed the grey mannequin (Nov 29); 22% dresses it.
 	poseWords = "Full body, front view, standing straight in the same pose, arms out to the sides, empty hands, plain light background, keep it 22%"
-	poseEdit  = "Keep exactly the same pose, the arms straight out to the sides with empty hands, the same size and place in the picture, the full body from head to feet seen from the front, and the plain light background."
+	// A tool that changes a picture by an instruction hears where the two arms are and that there's nothing beside the
+	// body: told only to keep the pose it gave a skeleton a second pair in 3 of 6 drawings, with this in none of 10. The
+	// head and hands are named since a lamplighter and a wizard were left with the mannequin's grey ones (Dec 25 2026).
+	poseEdit = "Its two arms stay exactly where they are, stretched straight out to the left and to the right at shoulder height, and become the arms of the new figure, with empty hands; beside its chest, waist and legs there is only the plain light background. " + poseFace + ": nothing grey of the mannequin is left. Keep the same pose, size and place in the picture, the full body from head to feet seen from the front."
+	poseFace = "Its head, face and hands become the new figure's own, in natural colours"
+	// Where no face is to be seen it's told of the hands alone: an astronaut's gold visor was opened for one.
+	poseHands = "Its hands become the new figure's own"
+	// What it's told of a figure that's to have more than two arms.
+	poseEditMore = "Keep exactly the same pose, the arms straight out to the sides with empty hands, the same size and place in the picture, the full body from head to feet seen from the front, and the plain light background."
 )
 
 type characterAsk struct {

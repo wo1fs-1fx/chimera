@@ -841,6 +841,7 @@ type DeviceView struct {
 	Busy          int           `json:"busy"`
 	Models        []ModelInfo   `json:"models"`
 	Profile       DeviceProfile `json:"profile"`
+	LendPlugins   bool          `json:"lend_plugins,omitempty"` // whether it runs its Heads for other people's computers
 	RunTests      bool          `json:"run_tests"`
 	LastSeenSec   int           `json:"last_seen_sec"`
 	AppVersion    string        `json:"app_version"`
@@ -933,7 +934,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		}
 		if online {
 			v.Models = d.models
-			v.Profile = d.profile
+			v.Profile, v.LendPlugins = d.profile, d.lendPlugins
 			v.Can = d.can
 			v.Cable, v.Pairs = d.cable, d.pairs
 			v.Load, v.Elsewhere = d.load, h.elsewhereLocked(d)

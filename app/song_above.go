@@ -92,8 +92,8 @@ func (a *App) headForSong(ctx context.Context, text, mime string, scope pluginSc
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
-			cands, _ = c.Plugins(sctx, text, mime, scope)
-			if all, err := c.Plugins(sctx, "", mime, scope); err == nil {
+			cands, _ = a.headsInNetwork(sctx, c, text, mime, scope)
+			if all, err := a.headsInNetwork(sctx, c, "", mime, scope); err == nil {
 				cands = withRest(cands, all)
 			}
 			sc()

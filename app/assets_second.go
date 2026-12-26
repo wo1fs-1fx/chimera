@@ -23,6 +23,9 @@ var (
 // secondLocked is a step for m, which has nothing of its own to do: one another computer has been at for too
 // long. nil when there's none, and then m looks again as soon as there may be.
 func (r *assetRun) secondLocked(m assetMaker) *assetStep {
+	if r.taken != nil && r.taken(m) {
+		return nil // it would only wait for its graphics card
+	}
 	var slow *assetStep
 	soonest := time.Duration(-1)
 	for _, s := range r.going {

@@ -156,7 +156,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	t0 := time.Now()
 	var jobs []*assetJob
 	if len(toMake) > 0 {
-		run := &assetRun{run: g.app.assetStep, makers: makers, blender: blender, pose: pose,
+		run := &assetRun{run: g.app.assetStep, makers: makers, blender: blender, pose: pose, taken: g.app.cardTaken,
 			finish: func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
 				return g.app.finishAsset(ctx, blender, mesh, photo, job, line)
 			},

@@ -68,6 +68,9 @@ func (a *App) runningGPUHeads() []string {
 	return slices.Clone(a.gpuHeads.names)
 }
 
+// What a Head's note says while an engine has the GPU; a chat reads from it that the Head comes back (head_waits.go).
+const headPaused, headPausedBy = "paused while ", " has the GPU"
+
 // pauseGPUHeads marks the Heads that need the GPU as unable to run in this
 // computer's profile for the network, while engine has the GPU, so the hub sends
 // their jobs elsewhere until it stops. Their library entries stay as they are.
@@ -75,7 +78,7 @@ func pauseGPUHeads(p *DeviceProfile, engine string) {
 	paused := map[string]bool{}
 	for i := range p.Plugins {
 		if pi := &p.Plugins[i]; pi.GPU && pi.Have {
-			pi.Have, pi.Note = false, "paused while "+engine+" has the GPU"
+			pi.Have, pi.Note = false, headPaused+engine+headPausedBy
 			paused["plugin:"+pi.ID] = true
 		}
 	}

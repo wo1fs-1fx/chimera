@@ -351,6 +351,35 @@ def cutout_box(path):
     return img, px, (cols.min() / w, (cols.max() + 1) / w, rows.min() / h, (rows.max() + 1) / h)
 
 
+def toes(p):
+    """1 when the feet of a figure (its points, z up, any size) point to the front, -1 to the back, 0 when they don't say:
+    toes reach further from the shin's middle than heels do, and a robe's hem or a train is no foot."""
+    lo, height = p.min(0), float(np.ptp(p[:, 2]))
+    x, y, z, ways = p[:, 0] - (lo[0] + p[:, 0].max()) / 2, p[:, 1], (p[:, 2] - lo[2]) / height, set()
+    for side in (-1, 1):
+        near = (x * side > 0) & (np.abs(x) < 0.25 * height)
+        foot, shin = y[near & (z < 0.045)], y[near & (z > 0.1) & (z < 0.2)]
+        if len(foot) < 10 or len(shin) < 10:
+            continue
+        middle = (np.percentile(shin, 5) + np.percentile(shin, 95)) / 2
+        front, back = (middle - np.percentile(foot, 2)) / height, (np.percentile(foot, 98) - middle) / height
+        clear = min(front, back) < 0.07 < max(front, back) and max(front, back) > 1.8 * min(front, back)
+        ways.add((1 if front > back else -1) if clear else 0)
+    return ways.pop() if len(ways) == 1 else 0
+
+
+def way_round(tried, feet):
+    """The yaw that has a figure face the front, from how near the template it lies each way (tried, in degrees) and
+    where its toes point (feet, a yaw's toes()). A standing figure lies about as near from behind as from the front: a
+    knight at 30.0 mm against 30.4, and he walked backwards (Dec 25 2026). A 3D tool gives a model the way its picture
+    shows it, so it stays that way unless another is much nearer, or its toes point back and that's no further."""
+    ways = (0, 180) if min(tried[0], tried[180]) <= min(tried[90], tried[270]) else (90, 270)
+    ahead = feet(ways[0])
+    if ways[0]:
+        return ways[ahead < 0] if ahead else min(ways, key=tried.get)
+    return 180 if tried[180] < 0.8 * tried[0] and ahead < 1 or ahead < 0 and tried[180] <= 1.05 * tried[0] else 0
+
+
 def place(ob, source, meta, box, size):
     """Turns the mesh to face front, scales it and moves it to the template's spot."""
     me = ob.data
@@ -381,8 +410,7 @@ def place(ob, source, meta, box, size):
         d = sorted(source.bvh.find_nearest(Vector(q))[3] for q in p[::max(1, len(p) // 2500)])
         return sum(d[:int(len(d) * 0.8)]) / max(1, int(len(d) * 0.8))
 
-    tried = {yaw: score(fitted(yaw)[0]) for yaw in (0, 90, 180, 270)}
-    yaw = min(tried, key=tried.get)
+    yaw = way_round({yaw: score(fitted(yaw)[0]) for yaw in (0, 90, 180, 270)}, lambda y: toes(fitted(y)[0]))
     p, s = fitted(yaw)
     # Slide it in depth (and sideways if the frame doesn't say) until its torso sits on the body.
     height = hi_t.z - lo_t.z

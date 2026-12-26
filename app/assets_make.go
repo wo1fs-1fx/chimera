@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/draw"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -182,7 +183,13 @@ func (a *App) assetMakers(scope pluginScope) []assetMaker {
 			continue
 		}
 		m := assetMaker{Device: d.ID, Name: d.Name}
-		m.add(d.Profile.Plugins)
+		ps := slices.Clone(d.Profile.Plugins)
+		for i := range ps { // one that only waits for its graphics card counts: runHeadStep waits with it
+			if _, waits := cardBusy(ps[i]); waits {
+				ps[i].Have = true
+			}
+		}
+		m.add(ps)
 		if m.useful() {
 			out = append(out, m)
 		}
@@ -208,7 +215,7 @@ func assetAbilities(makers []assetMaker) (picture, mesh, character bool, names [
 	return picture, mesh && picture, draw && rig, names
 }
 
-// assetHeadRunner runs one Head on one computer.
+// assetHeadRunner runs one Head on one computer. A part done under 0 is of one that waits for the graphics card there.
 type assetHeadRunner func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error)
 
 func (a *App) runHeadStep(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
@@ -224,6 +231,9 @@ func (a *App) runHeadStep(ctx context.Context, m assetMaker, head string, input 
 	}
 	c, err := a.node.client()
 	if err != nil {
+		return nil, "", err
+	}
+	if err := a.waitForHead(ctx, head, pluginScope{Target: m.Device}, func(s string) { progress(s, -1) }); err != nil {
 		return nil, "", err
 	}
 	sctx, sc := context.WithTimeout(ctx, 30*time.Second)
@@ -288,11 +298,23 @@ func rigInput(name string, drawing, model []byte) []byte {
 // characterPicture is what a picture Head is asked for a character, given the picture of the rig's pose: a tool that
 // edits needs an instruction, and what a tool that draws over the picture needs is poseWords.
 func characterPicture(look string, edits bool) string {
-	if look = dressChildren(look); edits {
-		return "Replace the grey mannequin in this picture with " + strings.TrimRight(look, " .") + ". " + poseEdit
+	if look = dressChildren(look); edits && armsAsked(look) > 2 {
+		return "Replace the grey mannequin in this picture with " + strings.TrimRight(look, " .") + ". " + poseEditMore
+	} else if edits {
+		words := "Dress up and repaint the grey mannequin in this picture as " + strings.TrimRight(look, " .") + ". " + poseEdit
+		if faceCoveredRe.MatchString(faceBareRe.ReplaceAllString(look, "")) {
+			words = strings.Replace(words, poseFace, poseHands, 1)
+		}
+		return words
 	}
 	return look + ". " + poseWords
 }
+
+// faceCoveredRe is a look whose face isn't to be seen, faceBareRe what says that nothing covers it.
+var (
+	faceCoveredRe = regexp.MustCompile(`(?i)\b(?:visor|mask(?:ed)?|helm(?:et(?:ed)?)?|robot(?:ic)?|android|skull|skeleton|skeletal|faceless|hood(?:ed)?)s?\b`)
+	faceBareRe    = regexp.MustCompile(`(?i)\b(?:no|without(?: an?| any| his| her| their| its)?) (?:visor|mask|helm(?:et)?|hood)\b`)
+)
 
 // ---------- the run ----------
 
@@ -333,6 +355,7 @@ type assetStep struct {
 	lane   string
 	place  string
 	began  time.Time
+	waited time.Time // when it last was waiting for the graphics card there (head_waits.go)
 	stop   context.CancelFunc
 	twin   *assetStep
 	beaten bool
@@ -359,6 +382,9 @@ type assetRun struct {
 	// other computers that can make them: an engine is writing here (nil: never). It's
 	// asked often, so it must be quick; call wake when it changes.
 	spare func() bool
+	// taken says whether another computer's graphics card is with a model now, so that its picture and 3D tools wait for
+	// their turn (nil: never; head_waits.go). Quick, too.
+	taken func(m assetMaker) bool
 	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
 	onDone func(j *assetJob)
 	// tell is told what the other computers do and have made, each time that changes (helper_now.go; nil: nobody).
@@ -587,8 +613,13 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 	}
 	best := -1
 	var bk key
+	taken := r.taken != nil && r.taken(m)
 	for i, s := range r.ready {
 		if !s.canRun(m, r) {
+			continue
+		}
+		if taken && !only(s) { // another computer can make it now, or this one when its card is free
+			r.wakeInLocked(headWaitLook)
 			continue
 		}
 		k := key{s.kind == "look" || s.kind == "check", feeds(s), only(s), rank[s.kind], s.job.idx}
@@ -669,6 +700,9 @@ func (r *assetRun) work(m assetMaker) {
 			if part := stepPart(s, f); s.twin == nil || part > s.job.part {
 				s.job.part = part
 			}
+			if r.doing[m.lane()] = doing + " on " + where; f < 0 {
+				r.doing[m.lane()], s.waited = doing+" once "+where+"'s graphics card is free", time.Now()
+			}
 			r.reportLocked(false)
 			r.mu.Unlock()
 		})
@@ -709,6 +743,9 @@ func (r *assetRun) work(m assetMaker) {
 				r.failLocked(s.job, err)
 			}
 		default:
+			if s.waited.After(s.began) {
+				s.began = s.waited
+			}
 			r.took[m.lane()+" "+s.kind] = time.Since(s.began)
 			if !slices.Contains(s.job.where, where) {
 				s.job.where = append(s.job.where, where)
