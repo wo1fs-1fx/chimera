@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.8** | not yet | An update of a Mac no longer waits for a second window that was left open and opens it again afterwards, and rain from `/atmosphere` stays fine rain |
 | **1.3.7** | not yet | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
 | **1.3.6** | not yet | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
 | **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
@@ -25,6 +26,11 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 1.3.8: updates that don't wait for a window (not released yet)
+
+- **A window you left open no longer holds up an update.** On a Mac a picture or a page from a chat can have a window of its own, and an update waited until the last of them was closed, with nobody at the computer too. One left open in the afternoon kept a Mac from its update all evening. Now the update goes ahead, and the new Chimera opens them again, each in its place and at its size; a game in one begins anew. What you're using just then is still left alone, and so is a window whose content couldn't be opened again.
+- **Rain stays fine rain.** The first scene written with `/atmosphere` asked for raindrops of five centimeters, and got streaks so thick that the hut behind them was gone. Whatever size is asked for, you can see through the rain now.
 
 ### 1.3.7: repairs that get through (not released yet)
 

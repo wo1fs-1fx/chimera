@@ -445,6 +445,7 @@ func (p *swapPlan) finish() {
 				p.Why, next = "the new build "+why, stepBack
 			} else {
 				_ = os.Remove(windowLeftIn(p.Data)) // its window has that
+				_ = os.Remove(besideLeftIn(p.Data)) // and opened those
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)

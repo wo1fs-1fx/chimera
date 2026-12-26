@@ -561,6 +561,16 @@ func (p *previewStore) put(pg *previewPage) string {
 	return tok
 }
 
+// again puts a preview back under the address it had (live_beside.go).
+func (p *previewStore) again(tok string, pg *previewPage) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pages == nil {
+		p.pages = map[string]*previewPage{}
+	}
+	p.pages[tok] = pg
+}
+
 // previewFile shows a page in a chat's folder as it is there now: a page an engine
 // wrote with write_file or changed with edit_file is shown under its reply that way,
 // with no tokens spent writing it out again. Everything is read from the folder when

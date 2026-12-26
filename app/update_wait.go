@@ -285,6 +285,7 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 	u.mu.Unlock()
 	plan.Lending = u.lendsAfter()
 	plan.Hidden, plan.Behind, plan.Full = u.app.shell.hidden(), !says.Front, says.Full
+	u.app.leaveBeside(says.Beside)
 	if u.app.shell.kindNow() != "" {
 		plan.Window = os.Getppid()
 	}

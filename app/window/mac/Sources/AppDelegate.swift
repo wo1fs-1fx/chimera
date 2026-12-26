@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else {
                 main.present(behind: said.behind == true, full: said.full == true)
             }
+            PageWindow.openAgain(said.beside ?? [], port: port, over: main.window)
         case "busy":
             askToReplace(said)
         case "waiting":  // a few seconds already, and it may be a minute: better an empty window than none
@@ -142,7 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             asked = waiting
             NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
         case "updating":
-            sayWhetherItMayClose()
+            whetherItMayClose { says in
+                let json = (try? JSONSerialization.data(withJSONObject: says)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                self.program.tell("updating " + json)
+            }
         case "quitting":  // Quit Chimera in Settings: the window goes at once, as with ⌘Q
             if (said.why ?? "asked") == "asked" && theirs == nil {
                 theWindowGoes()
@@ -199,17 +203,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// A newer Chimera is about to take this one's place, window and all: its program is told what would be
     /// lost with the window, and whether someone is at it. Nothing is asked of the person.
-    private func sayWhetherItMayClose() {
+    func whetherItMayClose(_ say: @escaping ([String: Any]) -> Void) {
         main.unsaved(update: true) { lost in
             var lost = lost ?? "a page that doesn't answer"
-            if PageWindow.any { lost = "a second window that's open" }
+            if PageWindow.lost { lost = "a second window that's open" }
             if self.asking || self.main.window?.attachedSheet != nil || NSApp.modalWindow != nil { lost = "an open dialog" }
             if Downloads.busy { lost = "a download that isn't done" }
             let front = NSApp.isActive && NSApp.keyWindow != nil
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.fills, "idle": idle]
-            let json = (try? JSONSerialization.data(withJSONObject: says)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            self.program.tell("updating " + json)
+            let beside = (try? JSONEncoder().encode(PageWindow.left)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+            say(["lost": lost, "front": front, "full": self.main.fills, "idle": idle, "beside": beside])
         }
     }
 

@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const Version = "1.3.7"
+const Version = "1.3.8"
 
 const (
 	defaultUIPort  = 7470
@@ -254,6 +254,7 @@ func main() {
 		if resume != nil {
 			ready.Hidden, ready.Behind, ready.Full = resume.Hidden, resume.Behind, resume.Full
 		}
+		ready.Beside = app.takeBeside(resume != nil && resume.Why == "update")
 		line.say(ready)
 	case !*noOpen && (resume == nil || resume.Why != "update"): // after an update the window it had is still there
 		go func() {

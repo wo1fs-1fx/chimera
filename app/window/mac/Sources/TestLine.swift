@@ -227,6 +227,7 @@ enum TestLine {
                 }
             }
             look(seconds[...])
+        case "updating": app.whetherItMayClose { answer($0) }  // what it tells Chimera's program when an update would close it
         case "secondpress": seconds.flatMap { plain($0.window).buttons }.first { $0.title == rest }?.performClick(nil); answer(["ok": true])
         case "parts":  // the windows WebKit made for a part of a page in full screen, whether one has a question on it, and Chimera's page is at home
             let parts = NSApp.windows.filter { $0.className == "WebCoreFullScreenWindow" && $0.isVisible }

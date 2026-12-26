@@ -37,22 +37,24 @@ type shellSays struct {
 	// update close the window? update_window.go), "desk" (something of this Mac's for the computer tool: Why
 	// says what, and "did" with ID answers it: desk.go), "quitting" (Why), or "stuck" (Text says why it can't
 	// start, PID which copy doesn't answer and may be ended: hangs.go).
-	Type    string   `json:"type"`
-	Port    int      `json:"port,omitempty"`
-	PID     int      `json:"pid,omitempty"`
-	Version string   `json:"version,omitempty"`
-	Built   string   `json:"built,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Shell   string   `json:"shell,omitempty"` // the other copy has a window program of its own
-	Hidden  bool     `json:"hidden,omitempty"`
-	Behind  bool     `json:"behind,omitempty"` // "ready" after an update: the window opens, but doesn't come forward
-	Full    bool     `json:"full,omitempty"`   // or it fills the screen, as it did
-	Work    []string `json:"work,omitempty"`
-	Why     string   `json:"why,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	File    bool     `json:"file,omitempty"` // "pick": a file, not a folder
-	ID      int      `json:"id,omitempty"`
-	Count   int      `json:"count,omitempty"`
+	Type    string `json:"type"`
+	Port    int    `json:"port,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Version string `json:"version,omitempty"`
+	Built   string `json:"built,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Shell   string `json:"shell,omitempty"` // the other copy has a window program of its own
+	Hidden  bool   `json:"hidden,omitempty"`
+	Behind  bool   `json:"behind,omitempty"` // "ready" after an update: the window opens, but doesn't come forward
+	Full    bool   `json:"full,omitempty"`   // or it fills the screen, as it did
+	// "ready" after an update: the windows that were open beside it, to be opened again (live_beside.go).
+	Beside []besideWindow `json:"beside,omitempty"`
+	Work   []string       `json:"work,omitempty"`
+	Why    string         `json:"why,omitempty"`
+	Text   string         `json:"text,omitempty"`
+	File   bool           `json:"file,omitempty"` // "pick": a file, not a folder
+	ID     int            `json:"id,omitempty"`
+	Count  int            `json:"count,omitempty"`
 }
 
 type shellLine struct {

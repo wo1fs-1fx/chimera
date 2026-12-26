@@ -6,7 +6,8 @@ package main
 // update, and the window goes with it, without a question; the new build opens one in the same place.
 //
 // What's typed in it and the chat that's open aren't lost: its page leaves them here as it hears that
-// Chimera quits for a newer one (live_left.go), and the new window's page takes them up again.
+// Chimera quits for a newer one (live_left.go), and the new window's page takes them up again. Nor are the
+// windows beside it: the new build opens them again (live_beside.go).
 
 import (
 	"encoding/json"
@@ -21,6 +22,8 @@ type closeSays struct {
 	Front bool    `json:"front"` // it's in front of everything else
 	Full  bool    `json:"full"`  // it fills the screen
 	Idle  float64 `json:"idle"`  // seconds since somebody typed, clicked or moved the mouse
+	// The windows open beside it, which the new build opens again.
+	Beside []besideWindow `json:"beside"`
 }
 
 // askUpdate asks the window: ok is false when it doesn't answer in time. Without a window there's nothing

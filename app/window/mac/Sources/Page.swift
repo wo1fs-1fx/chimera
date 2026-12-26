@@ -502,7 +502,41 @@ final class PageWindow: NSObject, NSWindowDelegate {
 
     static func open(_ url: URL, port: Int) { open(PageHost.configuration(), port: port).load(URLRequest(url: url)) }
 
-    static var any: Bool { !open.isEmpty }
+    /// Whether one shows what only another page knows: it couldn't be opened again.
+    static var lost: Bool { open.contains { $0.shows == nil && $0.plain == nil } }
+
+    /// Those that can be opened again by the Chimera that comes after this one, the one in front last.
+    static var left: [Beside] {
+        let front = NSApp.orderedWindows, place = { (w: PageWindow) in front.firstIndex(of: w.window) ?? front.count }
+        return open.filter { $0.plain == nil }.sorted { place($0) > place($1) }.compactMap { one in
+            guard let url = one.shows.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else { return nil }
+            let at = url.percentEncodedPath + (url.percentEncodedQuery.map { "?" + $0 } ?? "") + (url.percentEncodedFragment.map { "#" + $0 } ?? "")
+            var left = Beside(at: at, dock: one.window.isMiniaturized, zoom: Double(one.view.pageZoom))
+            if !one.window.styleMask.contains(.fullScreen) {
+                let f = one.window.frame
+                (left.x, left.y, left.w, left.h) = (f.minX, f.minY, f.width, f.height)
+            }
+            return left
+        }
+    }
+
+    /// Opens them again after an update, each in its place, over Chimera's own window. None comes forward by itself.
+    static func openAgain(_ left: [Beside], port: Int, over main: NSWindow?) {
+        var under = main.flatMap { $0.isVisible ? $0.windowNumber : nil }
+        for one in left {
+            guard one.at.hasPrefix("/"), !one.at.hasPrefix("//"), let url = URL(string: "http://127.0.0.1:\(port)" + one.at), Local.isOurs(url, port: port) else { continue }
+            let w = PageWindow(PageHost.configuration(), port: port)
+            open.append(w)
+            if let x = one.x, let y = one.y, let width = one.w, let height = one.h, width >= 320, height >= 240 {
+                w.window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: false)
+            }
+            if let zoom = one.zoom, zoom >= 0.5, zoom <= 3 { w.view.pageZoom = zoom }
+            if let under { w.window.order(.above, relativeTo: under) } else { w.window.orderFront(nil) }
+            under = w.window.windowNumber
+            if one.dock == true { w.window.miniaturize(nil) }
+            w.view.load(URLRequest(url: url))
+        }
+    }
 
     /// The one that's in front, if any: the menus' zoom, find and print are for it then.
     static var front: PageWindow? {

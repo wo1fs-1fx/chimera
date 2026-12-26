@@ -574,5 +574,32 @@ def one_that_saves_by_itself(start, port, url, work, bundle, old):
     check("it can't fill the Downloads folder by itself, and goes on once someone clicks in it", n == 3 and len(os.listdir(files)) > 6, (n, len(os.listdir(files))))
 
 
-PARTS = [one_that_never_ends, one_that_keeps_asking, one_that_hangs_out_of_sight, links_and_files, a_game, one_that_ends_its_process, windows_beside_it, on_the_whole_screen, one_that_hangs_unseen,
+def windows_after_an_update(start, port, url, work, bundle, old):
+    print_("Windows beside Chimera's, after an update")
+    data, tok, now = work + '/again', 'a1' * 16, time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    seed(data, 'Quinces', 'No page here.')
+    json.dump({'at': now, 'why': 'update', 'behind': True}, open(data + '/resume.json', 'w'))
+    were = [{'at': '/icon-192.png', 'x': 140, 'y': 160, 'w': 640, 'h': 480, 'zoom': 1.25}, {'at': f'/preview/{tok}/#top', 'x': 200, 'y': 220, 'w': 700, 'h': 500, 'zoom': 1}]
+    json.dump({'windows': [*were, {'at': 'https://example.com/'}, {'at': '//example.com/'}],
+               'previews': {tok: {'html': '<!doctype html><title>Quinces</title><h1>Nine quinces</h1>', 'at': now}}}, open(data + '/windows-beside.json', 'w'))
+    a = start('again', port)
+    a.ready()
+    there = lambda: a.ask('seconds').get('windows', [])
+    w = wait('both', lambda: (lambda w: w if len(w) == 2 and any(x['holds'] == 'Quinces | Nine quinces' for x in w) else None)(there())) or there()
+    check('those that were open are open again', sorted(x['url'] for x in w) == [f'http://127.0.0.1:{port}/icon-192.png', f'http://127.0.0.1:{port}/preview/{tok}/#top'], w)
+    said = wait('what it says', lambda: (lambda s: s if len(s.get('beside') or []) == 2 else None)(a.ask('updating'))) or a.ask('updating')
+    kept = [{k: v for k, v in x.items() if k != 'dock'} for x in said.get('beside') or []]
+    check('each in its place and at its zoom, for the next update too, which waits for neither', said.get('lost') == '' and kept == were, said)
+    a.js("const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['<title>Loose</title>One loose pear'], { type: 'text/html' })); l.target = '_blank'; document.body.append(l); l.click(); l.remove(); return 1")
+    wait('a third', lambda: any('One loose pear' in x['holds'] for x in there()))
+    said = a.ask('updating')
+    check('one that only a page knows would be gone, so an update waits for it', said.get('lost') == "a second window that's open" and len(said.get('beside') or []) == 2, said)
+    a.quit()
+    a = start('again', port)
+    a.ready(); time.sleep(1)
+    check("that's done once", there() == [] and not os.path.exists(data + '/windows-beside.json'), there())
+    a.quit()
+
+
+PARTS = [one_that_never_ends, one_that_keeps_asking, one_that_hangs_out_of_sight, links_and_files, a_game, one_that_ends_its_process, windows_beside_it, windows_after_an_update, on_the_whole_screen, one_that_hangs_unseen,
          one_with_a_page_in_it, one_that_saves_by_itself]

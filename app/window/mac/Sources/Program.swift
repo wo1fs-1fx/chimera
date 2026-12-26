@@ -18,6 +18,7 @@ struct Said: Decodable {
     var file: Bool?
     var id: Int?
     var count: Int?
+    var beside: [Beside]?
 
     static let prefix = "CHIMERA "
 
@@ -26,6 +27,15 @@ struct Said: Decodable {
               let said = try? JSONDecoder().decode(Said.self, from: Data(line.dropFirst(Said.prefix.count).utf8)) else { return nil }
         self = said
     }
+}
+
+/// A window beside Chimera's that was open as Chimera was brought up to date: its address from Chimera's own on, its
+/// place on the screen (none for one that filled it), whether it was in the Dock, and its zoom (live_beside.go).
+struct Beside: Codable {
+    var at: String
+    var x, y, w, h: Double?
+    var dock: Bool?
+    var zoom: Double?
 }
 
 @MainActor

@@ -185,6 +185,10 @@ def build_all():
     check("macOS takes the signed builds for one app, and the first for another", fits == {FIRST: False, NEW: True, LAST: True}, (asked, fits))
     return apps, updates
 
+# Two windows that are open beside Chimera's from the first build on, a picture and a page from a chat.
+TOKEN = "c4" * 16
+BESIDE = [{"at": "/icon-192.png", "x": 100, "y": 100, "w": 400, "h": 300}, {"at": f"/preview/{TOKEN}/", "x": 150, "y": 150, "w": 400, "h": 300}]
+
 
 # ---------- the app ----------
 
@@ -290,8 +294,9 @@ class Mac:
         except (OSError, ValueError):
             return ""
 
-    def looks_right(self, built, shown):
-        """The app that runs is the one made then, whole, with its window, as it was opened."""
+    def looks_right(self, built, shown, beside=True):
+        """The app that runs is the one made then, whole, with its window, as it was opened, and the two beside it. (Those are
+        kept for the build that comes next, not for a computer that's started again.)"""
         ok = wait(f"the one built {built[:10]} runs", lambda: self.built() == built and self.run().get("shell") == "mac")
         code, said = run("codesign", "--verify", "--strict", self.place)
         check("it's whole, and its signature holds", ok and code == 0 and self.info()["ChimeraBuilt"] == built, (said, self.info()["ChimeraBuilt"]))
@@ -301,7 +306,8 @@ class Mac:
               and next((b for a, b, _ in ours() if a == w), 0) == 1, cmd)
         time.sleep(1)
         n = windows(w)
-        check("its window is there" if shown else "its window stays put away", n == (1 if shown else 0), f"{n} windows")
+        check("its window is there" if shown else "its window stays put away", n == (1 if shown else 0) + (2 if beside else 0), f"{n} windows")
+        if beside: check("and so are those beside it, with what they show", self.call("GET", BESIDE[1]["at"]) == {"pears": 12}, n)
         check("nothing else of it runs", len([c for _, _, c in ours() if "/Contents/MacOS/" in c]) == 2, ours())
 
 
@@ -317,6 +323,8 @@ def main():
     lap("With its window put away")
     with open(os.path.join(mac.data, "resume.json"), "w") as f:
         json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "why": "update", "hidden": True}, f)
+    with open(os.path.join(mac.data, "windows-beside.json"), "w") as f:
+        json.dump({"windows": BESIDE, "previews": {TOKEN: {"html": json.dumps({"pears": 12}), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}, f)
     mac.open()
     mac.looks_right(FIRST, False)
     time.sleep(3 if KEEPS else 0)  # somebody types
@@ -331,7 +339,7 @@ def main():
 
     lap("With its window open: a build that crashes, one that hangs")
     mac.post("/api/show")
-    wait("its window opens", lambda: windows(mac.window()) == 1)
+    wait("its window opens", lambda: windows(mac.window()) == 3)
     for built, says in ((CRASH, "the new build stopped as soon as it was started"), (HANG, "the new build didn't answer within")):
         mac.add(updates[built], apps[NEW])
         away = mac.install()
@@ -354,7 +362,7 @@ def main():
         whole = mac.info()["ChimeraBuilt"]
         check(f"a whole app is in its place, the one built {whole[:10]}", ended and code == 0 and whole == there, said)
         mac.open()
-        mac.looks_right(there, True)
+        mac.looks_right(there, True, beside=False)
         if there == NEW:
             row = wait("it says that it was cut off", lambda: (lambda r: r if r.get("state") == "failed" else None)(mac.mine())) or {}
             check(f"{row.get('words')}", "cut off" in row.get("words", "") and row.get("press") == "again", row)
@@ -365,7 +373,7 @@ def main():
     wait("it ends", lambda: not ours())
     os.chmod(os.path.dirname(mac.place), 0o555)
     mac.open()
-    mac.looks_right(LAST, True)
+    mac.looks_right(LAST, True, beside=False)
     no = mac.get("/api/updates").get("no", "")
     check(f"it says that it can't: {no}", no.endswith("Apps can't be written to"), no)
     check("and doesn't try", "can't be written to" in str(mac.post("/api/updates/install").get("error")))
