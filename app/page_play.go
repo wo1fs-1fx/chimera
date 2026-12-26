@@ -104,8 +104,10 @@ func quoteLines(problems []string, page string) []string {
 	for i, p := range problems {
 		out[i] = p
 		if strings.Contains(p, loopMultiplies) { // every place it's started from: one of them has to go
+			told := map[int]bool{}
 			for _, m := range pageLineRe.FindAllStringSubmatch(p, -1) {
-				if n, _ := strconv.Atoi(m[1]); n > 0 && n <= len(lines) {
+				if n, _ := strconv.Atoi(m[1]); n > 0 && n <= len(lines) && !told[n] {
+					told[n] = true
 					out[i] += fmt.Sprintf(". Line %d is %s", n, inlineCode(clipLine(lines[n-1], 0)))
 				}
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,10 @@ function loop() {
 loop();`
 
 func TestALoopThatStartsItselfTwiceIsTold(t *testing.T) {
+	var nowhere frameWatch // from a script that has no place, as one a page puts together itself
+	if err := json.Unmarshal([]byte(`{"loops": [{"name": "tick"}]}`), &nowhere); err != nil || !strings.HasSuffix(nowhere.multiplies(nil), "after a second or two the page stands still") {
+		t.Errorf("%v, %q", err, nowhere.multiplies(nil))
+	}
 	if chromePath() == "" {
 		t.Skip("no Chrome")
 	}
@@ -67,10 +72,18 @@ func TestALoopThatStartsItselfTwiceIsTold(t *testing.T) {
 	if got := told("requestAnimationFrame(function () { square(); const again = arguments.callee; requestAnimationFrame(again); requestAnimationFrame(again); });"); !strings.HasPrefix(got, says+"each time, the next frame is asked for (the page, line 5, column 79) and (the page, line 5, column 109). Leave only one of them.") {
 		t.Errorf("a function without a name: %q", got)
 	}
+	if got := told("const game = { draw() { square(); requestAnimationFrame(() => this.loop()); }, loop() { this.draw(); requestAnimationFrame(() => this.loop()); } };\ngame.loop();"); !strings.HasPrefix(got, says+"each time, the next frame is asked for in `draw` (the page, line 5, column 35) and in `loop` (the page, line 5, column 102). Leave only one of them. Line 5 is ") || strings.Count(got, "Line 5 is") != 1 {
+		t.Errorf("a function made anew each time: %q", got)
+	}
+	from := rig.run(ctx, loopPage("setTimeout(function loop() { square(); requestAnimationFrame(loop); }, 1500);"), dir, dir, "await T.wait(1800); const w = __chimeraLoops, on = performance.now() / 1000; T.assert(w.frames > 10 && w.secs > .5 && w.secs < on - 1.4, JSON.stringify([w, on]));", "ask.js")
+	if len(from.Problems) > 0 {
+		t.Errorf("the time it draws is counted from its first frame on: %q", from.Problems)
+	}
 	for what, script := range map[string]string{ // and these are as they're meant
 		"one loop":                          "function loop() { square(); requestAnimationFrame(loop); }\nloop();",
 		"forty things that each go along":   "function step() { square(); requestAnimationFrame(step); }\nfor (let i = 0; i < 40; i++) requestAnimationFrame(step);",
 		"more and more of them":             "let n = 0; function step() { square(); requestAnimationFrame(step); }\nfunction more() { if (n++ < 60) { requestAnimationFrame(step); requestAnimationFrame(more); } }\nmore();",
+		"twice as many all at once":         "function step() { square(); requestAnimationFrame(step); }\nconst forty = () => { for (let i = 0; i < 40; i++) requestAnimationFrame(step); };\nforty(); setTimeout(forty, 400);",
 		"a burst, and they're gone":         "let n = 0; function spark() { square(); }\nfunction loop() { if (++n % 20 === 0) for (let i = 0; i < 90; i++) requestAnimationFrame(spark); square(); requestAnimationFrame(loop); }\nloop();",
 		"called off and asked for again":    "let id = 0; function loop() { square(); ask(); }\nfunction ask() { cancelAnimationFrame(id); id = requestAnimationFrame(loop); }\nask(); setInterval(ask, 5);",
 		"what isn't a function, as it says": "try { requestAnimationFrame(null); } catch (e) { if (!(e instanceof TypeError)) throw e; square(); }",

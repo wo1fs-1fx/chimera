@@ -96,6 +96,8 @@ The questions had one right answer each, and the code checks came with five smal
 | Pixel art, point by point | **No** | Eight small models set every point themselves. A person called 0 of 43 sprites good. |
 | Pixel art from a kit of shapes | **Yes** | Balls, boxes and roofs that shade themselves. With them the person called 20 of 66 sprites good. The kit has grown since. A set of six pictures, three tiles and a scene with all of them takes the big MacBook about two minutes, and the iMac Pro eight to ten. |
 | Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote fourteen on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 7 minutes each. Four broke at first and a fifth had no fish in its sea, all over gaps in our kit. With those closed, thirteen run from their first reply. The fourteenth, a block world, needed one repair of its own. |
+| Whole pixel pictures that move | **Yes** | A lighthouse in a storm, a market in the rain, a night train on a viaduct: six such pictures by Qwen 4 on each of four computers, with the same kit. 22 of the 24 came with the first reply, the big MacBook's in 1 to 3 minutes, the gaming laptop's in 4 to 7. With the kit as it had been a few hours before, one of five stood still and two broke. |
+| The same with smaller models | **No** | Qwen 3.5 with 2 and with 9 billion, MiMo with 9, Nemotron with 30. Some of their pages ran, but showed loose blocks and shapes, no picture. Qwen 4 has 35 billion, of which 3 work at a time, and is the smallest that could. |
 | A spec sheet and building blocks for Blender | **Yes** | A 9B model doesn't know how long an excavator's arm is. With a sheet of real sizes, ready-made parts and a check that measures the result, all seven machines passed in 41 minutes. |
 | Short commands instead of Blender code | **Yes**, for clean-ups | 20 jobs on 3D models, five small models each way, with [Chimera3D](https://github.com/wo1fs-1fx/chimera3D)'s commands or with Blender code: 45 of 100 right against 32. Commands won at cleaning up a model (17 of 25 against 4), code by a little at building one from shapes (12 of 30 against 10). |
 | Thinking off, with a template | **Sort of** | 116 seconds a page, not 182. 16 of 18 ran clean, against 17 of 17 with thinking. |
@@ -176,7 +178,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (27)</summary>
+<summary><b>Games, pages and pictures</b> (34)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -208,6 +210,14 @@ The questions had one right answer each, and the code checks came with five smal
 | A script cut in half | A model put its three lines into the middle of the page's own script. The code after them stood on the page as words, and our check said that it ran. | Count a page's script tags before and after a change. |
 | Arrows to boxes that weren't there | In 5 of 28 diagrams, arrows named a box inside a group by its short name, and the drawing program made an empty new one. | Look for the box that was meant, first in the same group, then around it. |
 
+| A loop that started itself twice | A small game asked for its next frame on its title screen and again in its loop. That makes two rounds, then four, then eight, and after a second the window stood still. No error came, and all our check said was "didn't finish in a minute". | Count how often a page asks for the same thing in one frame, and name both lines. |
+| A scene that trembled on the spot | Its clock began anew with every picture, so each showed the first sixtieth of a second. The page ran, and nothing was wrong with it on paper. | Look at the page as it would be three seconds later. When nothing has moved, name the line that works out the time. |
+| Lamplight like a yellow plate | A model lit a room with 2,800 see-through boxes, one inside the other. Our pixel kit knew no see-through colors and drew them solid. | Set such a color on its share of the points, so that the room shows through between them. |
+| A picture that went black | Our kit made a small canvas for every shape in every frame: 67,253 in six seconds. The browser gave up and dropped them all. | Draw on a few shared ones. Seventeen do, and a frame takes 2.6 milliseconds, not 40. |
+| "There is no color stone-dark" | In twelve chats a page broke over a name like stone-dark, pinkish-white or stormRock. Anybody can see what they mean. | Mix what's known of a name, and refuse only one with nothing in it. |
+| Mist with a straight edge | Banks of mist stood in the water and ended there, in a line across the picture and once right through a boat. | Let them thin out just above the water or the ground. |
+| Pages that showed nothing from a folder | They ran in Chimera. Opened with a double-click they stayed black, since a browser refuses a page there the kind of file our kit came in. | Make the kit a plain script. |
+
 </details>
 
 <details>
@@ -228,7 +238,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Models, windows and memory</b> (11)</summary>
+<summary><b>Models, windows and memory</b> (12)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -243,6 +253,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Thinking that filled three windows | A coding model on the iMac Pro thought about one game for 70 minutes. Twice it wrote itself notes and thought again, and then it had room left for a third of the page. | After the second time it has to answer without thinking. |
 | The biggest model got all the work | All three steps of a long task went to a 70B model that writes 15 tokens a second. Two quicker computers did nothing. | Pick by time, not by size. |
 | Long texts lost through one graphics driver | On the iMac Pro, InferSSD lost everything after the first 2,048 tokens of a text. It read an index before it was written. | We found the cause, and InferSSD took in [our fix](https://github.com/wici-ai/inferssd/pull/875). |
+| Writing in circles | A small model wrote the same lines for 12 minutes, 61,000 tokens in all, until its room was used up. | Look for a stretch that comes again and again, word for word or but for its numbers, and stop there. Held against 6,218 texts of ours it found 11, all of them real. |
 
 </details>
 
@@ -266,6 +277,7 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 26 | Six pixel pictures that move, by Qwen 4 on four computers and by five smaller models | 22 of 24 with the first reply. None of the smaller models drew a picture. |
 | Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to seven on the big MacBook. |
 | Dec 26 | Five new tools in one night: films, surfaces, drawings, diagrams and plans | Films and surfaces are in use, drawings from pictures only for logos and signs. Diagrams and plans are in 1.3.9. |
 | Dec 25 | Six night scenes, with ready 3D models and all in code | Quicker with them, 71 minutes instead of 104, but no better as a whole. |
