@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,11 +183,11 @@ func TestAnyTextIsReadAsADiagram(t *testing.T) {
 		}
 		src := b.String()
 		g := readDiagram(src)
-		out := g.String()
+		out := g.text(900)
 		g.boxes()
 		g.words()
 		g.backAndForth()
-		if again := readDiagram(out).String(); i%2 == 0 && again != out {
+		if again := readDiagram(out).text(900); i%2 == 0 && again != out {
 			t.Errorf("%q\n--- gives\n%s\n--- which reads as\n%s", src, out, again)
 			if bad++; bad == 4 {
 				t.FailNow()
@@ -267,6 +269,7 @@ func TestTheRealD2DrawsWhatModelsWrite(t *testing.T) {
 		{"you -> router: ask\nrouter -> server: ask\nserver -> router: page\nrouter -> you: page", []string{"you", "router", "server", "ask", "page"}},
 		{"net: Network {\n  a: This Mac\n  b: Laptop\n  a <-> b: Wi-Fi\nphone -> net.a: pairs", []string{"Network", "This Mac", "Laptop", "Wi-Fi", "phone", "pairs"}},
 		{"users: {shape: sql_table; id: int {constraint: primary_key}; name: text}\norders: {shape: sql_table; id: int; user: int}\norders.user -> users.id", []string{"users", "orders", "int", "text"}},
+		{"main: \"main branch\" { c1: \"Commit A\"; c2: \"Commit B\" }\nside: { f1: \"Commit C\" }\nc1 -> c2: next\nc2 -> f1: branch off", []string{"main branch", "Commit A", "Commit B", "Commit C", "branch off"}},
 		{"x: @/etc/hosts\ny: { icon: https://example.com/a.png; link: javascript:alert(1); tooltip: hi }\nx -> y: <script>alert(1)</script>", []string{"@/etc/hosts", "y", "&lt;script&gt;alert(1)&lt;/script&gt;"}},
 	} {
 		p, err := a.drawDiagram(context.Background(), c.text, 900)
@@ -279,14 +282,37 @@ func TestTheRealD2DrawsWhatModelsWrite(t *testing.T) {
 				t.Errorf("%s\n--- has no %q", c.text, w)
 			}
 		}
+		if regexp.MustCompile(`>[cf][12]<`).MatchString(p.SVG) {
+			t.Errorf("%s\n--- has an empty box for one that's in a group", c.text)
+		}
 		plain := strings.ReplaceAll(strings.ReplaceAll(p.SVG, "http://www.w3.org/", ""), "https://d2lang.com", "")
 		for _, no := range []string{"<script", "javascript:", "<image", "<a ", "http://", "https://", "url(\"http", "#FFFFFF"} {
 			if strings.Contains(plain, no) {
 				t.Errorf("%s\n--- has %s in it", c.text, no)
 			}
 		}
-		if !strings.Contains(p.SVG, "#9fc3dc") || p.W < 100 || p.W > 900 || p.H > diagramHigh {
+		if !strings.Contains(p.SVG, "#9fc3dc") || p.W < 100 || p.W > 900 || p.H > diagramTall {
 			t.Errorf("%s\n--- isn't in Chimera's colours, or %d x %d", c.text, p.W, p.H)
 		}
+	} // Nine in a row are higher than a screen: taller than most then, so that their words can be read. On a phone the words
+	// stand in shorter lines, and the diagram is less wide for it.
+	chain := "s0: \"What happens first of all\""
+	for i := 1; i < 9; i++ {
+		chain += fmt.Sprintf("\ns%d: \"What happens in step %d\"\ns%d -> s%d: \"and this leads to it\"", i, i+1, i-1, i)
+	}
+	letters := func(p diagramPicture) float64 { // how large its words are shown
+		m := svgBox.FindStringSubmatch(p.SVG)
+		if m == nil {
+			t.Fatalf("no picture: %+v", p)
+		}
+		w, _ := strconv.ParseFloat(m[1], 64)
+		return float64(p.W) / w
+	}
+	if p, err := a.drawDiagram(context.Background(), chain, 900); err != nil || letters(p) < 0.79 || p.H <= diagramHigh || p.H > diagramTall {
+		t.Errorf("nine in a row are shown at %.2f, %d x %d: %v", letters(p), p.W, p.H, err)
+	}
+	many := "a: \"Outdoor coil, where the refrigerant takes up heat\"\nb: \"Compressor, which squeezes the gas\"\nc: \"Indoor coil, which warms the room\"\na -> b: \"cool gas with the heat in it\"\na -> c: \"nothing goes straight there\""
+	if p, err := a.drawDiagram(context.Background(), many, 350); err != nil || letters(p) < 0.6 || p.W > 350 {
+		t.Errorf("on a phone it's shown at %.2f, %d x %d: %v", letters(p), p.W, p.H, err)
 	}
 }

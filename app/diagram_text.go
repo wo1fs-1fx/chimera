@@ -73,6 +73,7 @@ func readDiagram(src string) dgStmt {
 	}
 	root := dgStmt{}
 	r.block(&root, -1)
+	root.pointed()
 	return root
 }
 
@@ -502,25 +503,123 @@ func (r *dgReader) setting(box *dgStmt, st, inside dgStmt, root bool) bool {
 	return true
 }
 
+// pointed has every arrow go to the box that's meant. To D2 a box in a group goes by its group's name too (main.c2), and by
+// its own alone only for the arrows that stand in that group. Models write c2 wherever they are, and D2 then drew an empty
+// box named c2 beside the real one: 4 of the first 20 diagrams came apart that way.
+func (s *dgStmt) pointed() {
+	own := func(k *dgStmt) bool {
+		return slices.Contains([]string{"sequence_diagram", "sql_table", "class"}, k.get("shape"))
+	} // what's in it isn't boxes in a group
+	if own(s) {
+		return
+	}
+	same := func(a, b []string) bool { return slices.EqualFunc(a, b, strings.EqualFold) }
+	has := func(all [][]string, p []string) bool {
+		return slices.ContainsFunc(all, func(b []string) bool { return same(b, p) })
+	}
+	var described, named [][]string // the boxes there are, by their whole path, and those that only an arrow in a group names
+	var look func(k *dgStmt, in []string)
+	look = func(k *dgStmt, in []string) {
+		for i := range k.kids {
+			if x := &k.kids[i]; len(x.ids) == 1 {
+				p := slices.Concat(in, x.ids[0])
+				for n := len(in) + 1; n <= len(p); n++ {
+					described = append(described, p[:n])
+				}
+				if !own(x) {
+					look(x, p)
+				}
+			}
+		}
+	}
+	look(s, nil)
+	// where the arrow stands and outwards from there, else the one place in the diagram that has it
+	meant := func(all [][]string, p, in []string) (found []string) {
+		for n := len(in); n >= 0; n-- {
+			if q := slices.Concat(in[:n], p); has(all, q) {
+				return q
+			}
+		}
+		for _, b := range all {
+			if len(b) > len(p) && same(b[len(b)-len(p):], p) && !same(b, found) {
+				if found != nil {
+					return nil // two have it: who knows which
+				}
+				found = b
+			}
+		}
+		return found
+	}
+	var out []dgStmt // arrows that lead out of their group: they stand outside then, with whole paths
+	var point func(k *dgStmt, in []string)
+	point = func(k *dgStmt, in []string) {
+		for i := range k.kids {
+			if x := &k.kids[i]; len(x.ids) == 1 && !own(x) {
+				point(x, slices.Concat(in, x.ids[0]))
+			}
+		}
+		kept := k.kids[:0]
+		for _, x := range k.kids {
+			inside := true
+			for i, p := range x.ids {
+				if len(x.ids) == 1 {
+					break
+				}
+				q := meant(described, p, in)
+				if q == nil && len(in) == 0 {
+					q = meant(named, p, nil)
+				}
+				if q == nil {
+					q = slices.Concat(in, p)
+					if len(in) > 0 {
+						named = append(named, q)
+					}
+				}
+				x.ids[i] = q
+				inside = inside && len(q) > len(in) && same(q[:len(in)], in)
+			}
+			if !inside {
+				out = append(out, x)
+				continue
+			}
+			if len(x.ids) > 1 {
+				for i, q := range x.ids {
+					x.ids[i] = q[len(in):]
+				}
+			}
+			kept = append(kept, x)
+		}
+		k.kids = kept
+	}
+	point(s, nil)
+	s.kids = append(s.kids, out...)
+}
+
 // ---------- writing it out ----------
 
-const (
-	dgBoxWide   = 28 // letters in a line of a box's words
-	dgArrowWide = 22 // and of an arrow's
-)
+// dgLines is how many letters stand in a line of a box's words and of an arrow's. In a chat as narrow as a phone they're
+// shorter, or a diagram gets so wide that it's shown too small to read.
+type dgLines struct{ box, arrow int }
 
-// String is the statement's inside as D2 takes it.
-func (s dgStmt) String() string {
+func dgLinesFor(wide int) dgLines {
+	if wide < 520 {
+		return dgLines{18, 14}
+	}
+	return dgLines{28, 22}
+}
+
+// text is the statement's inside as D2 takes it, for a chat that is wide pixels wide.
+func (s dgStmt) text(wide int) string {
 	var b strings.Builder
-	s.write(&b, "")
+	s.write(&b, "", dgLinesFor(wide))
 	return b.String()
 }
 
-func (s dgStmt) write(b *strings.Builder, pad string) {
+func (s dgStmt) write(b *strings.Builder, pad string, l dgLines) {
 	for _, x := range s.sets {
 		v := x.value
 		if strings.HasSuffix(x.key, ".label") {
-			v = dgQuote(v, dgArrowWide)
+			v = dgQuote(v, l.arrow)
 		}
 		b.WriteString(pad + x.key + ": " + v + "\n")
 	}
@@ -537,9 +636,9 @@ func (s dgStmt) write(b *strings.Builder, pad string) {
 				b.WriteString(dgQuote(id, 0))
 			}
 		}
-		if wide := map[bool]int{true: dgBoxWide, false: dgArrowWide}[len(k.ids) == 1]; k.label != "" {
+		if wide := map[bool]int{true: l.box, false: l.arrow}[len(k.ids) == 1]; k.label != "" {
 			b.WriteString(": " + dgQuote(k.label, wide))
-		} else if last := k.ids[0][len(k.ids[0])-1]; len(k.ids) == 1 && len(k.sets)+len(k.kids) == 0 && utf8.RuneCountInString(last) > dgBoxWide {
+		} else if last := k.ids[0][len(k.ids[0])-1]; len(k.ids) == 1 && len(k.sets)+len(k.kids) == 0 && utf8.RuneCountInString(last) > l.box {
 			b.WriteString(": " + dgQuote(last, wide)) // a long name that is the words
 		}
 		if len(k.sets)+len(k.kids) > 0 {
@@ -547,7 +646,7 @@ func (s dgStmt) write(b *strings.Builder, pad string) {
 			if shape := k.get("shape"); len(k.kids) > 0 && shape != "sql_table" && shape != "class" && shape != "sequence_diagram" {
 				b.WriteString(pad + "  label.near: top-left\n" + pad + "  style.font-size: 18\n") // a group's name: small and in the corner, since arrows into it run through its middle
 			}
-			k.write(b, pad+"  ")
+			k.write(b, pad+"  ", l)
 			b.WriteString(pad + "}")
 		}
 		b.WriteString("\n")
@@ -648,8 +747,8 @@ func (s dgStmt) each(in string, f func(k dgStmt, in string)) {
 
 func dgKey(in string, id []string) string { return in + strings.ToLower(strings.Join(id, "\x00")) }
 
-// backAndForth says whether it's a few that send each other things in turn: no groups, and two pairs or more with
-// arrows both ways. Drawn as boxes its arrows run over each other; as a sequence it reads from the top down.
+// backAndForth says whether it's a few that send each other things in turn: no groups, five at most, and two pairs or more
+// with arrows both ways. Drawn as boxes its arrows run over each other; as a sequence it reads from the top down.
 func (s dgStmt) backAndForth() bool {
 	if len(s.sets) > 0 {
 		return false
@@ -676,5 +775,5 @@ func (s dgStmt) backAndForth() bool {
 			}
 		}
 	}
-	return both >= 2 && n > len(who)
+	return both >= 2 && n > len(who) && len(who) <= 5 // more stand too far apart
 }

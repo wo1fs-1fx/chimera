@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ const (
 	diagramTextMax = 40_000 // letters of a diagram's text
 	diagramBoxes   = 150    // boxes and arrows that can still be read in one picture
 	diagramHigh    = 800    // how high one may be in a chat, to be seen whole
+	diagramSmall   = 0.8    // but not at the price of its words: where they'd be smaller than this,
+	diagramTall    = 1200   // it may be higher
 	diagramKept    = 60     // drawings kept, so that a chat opened again shows them at once
 )
 
@@ -278,6 +281,10 @@ vars: {
 }
 `
 
+// diagramClose has D2's layout "elk" leave less room between boxes than it does by itself. A diagram is made smaller until
+// it fits, so room between boxes is taken from the words: of 28 that models drew, 14 had letters under 9 pixels, and 1 has now.
+var diagramClose = []string{"--elk-nodeNodeBetweenLayers=40", "--elk-edgeNodeBetweenLayers=20", "--elk-padding=[top=44,left=30,bottom=30,right=30]"}
+
 // drawDiagram draws a diagram's text for a chat that is wide pixels wide.
 func (a *App) drawDiagram(ctx context.Context, src string, wide int) (diagramPicture, error) {
 	if utf8.RuneCountInString(src) > diagramTextMax {
@@ -335,6 +342,7 @@ func (a *App) drawDiagram(ctx context.Context, src string, wide int) (diagramPic
 func (a *App) bestDrawing(ctx context.Context, exe string, g dgStmt, wide int) (diagramPicture, error) {
 	type way struct{ layout, says string }
 	ways := []way{{"elk", "direction: right"}, {"elk", "direction: down"}, {"dagre", "direction: right"}, {"dagre", "direction: down"}}
+	args := append([]string{"--pad", "24", "--bundle=false", "--no-xml-tag", "--omit-version"}, diagramClose...)
 	switch {
 	case g.get("shape") == "sequence_diagram":
 		ways = []way{{"dagre", ""}}
@@ -343,7 +351,7 @@ func (a *App) bestDrawing(ctx context.Context, exe string, g dgStmt, wide int) (
 	case g.backAndForth():
 		ways = []way{{"dagre", "shape: sequence_diagram"}}
 	}
-	text := g.String()
+	text := g.text(wide)
 	type drawn struct {
 		svg string
 		w   float64
@@ -360,7 +368,7 @@ func (a *App) bestDrawing(ctx context.Context, exe string, g dgStmt, wide int) (
 			defer wg.Done()
 			a.diagrams.drawer <- struct{}{}
 			defer func() { <-a.diagrams.drawer }()
-			out, err := runD2(ctx, exe, text+"\n"+w.says+"\n"+diagramLook, "--layout", w.layout, "--pad", "24", "--bundle=false", "--no-xml-tag", "--omit-version", "-", "-")
+			out, err := runD2(ctx, exe, text+"\n"+w.says+"\n"+diagramLook, slices.Concat([]string{"--layout", w.layout}, args, []string{"-", "-"})...)
 			x := drawn{svg: string(out), err: err}
 			if err == nil {
 				if m := svgBox.FindStringSubmatch(x.svg); m == nil {
@@ -368,7 +376,7 @@ func (a *App) bestDrawing(ctx context.Context, exe string, g dgStmt, wide int) (
 				} else {
 					x.w, _ = strconv.ParseFloat(m[1], 64)
 					x.h, _ = strconv.ParseFloat(m[2], 64)
-					x.k = min(1, float64(wide)/max(x.w, 1), diagramHigh/max(x.h, 1))
+					x.k = min(1, float64(wide)/max(x.w, 1), max(diagramHigh/max(x.h, 1), min(diagramSmall, diagramTall/max(x.h, 1))))
 					x.bad = svgClashes(x.svg)
 				}
 			}
