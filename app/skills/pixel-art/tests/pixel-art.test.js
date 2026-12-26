@@ -126,6 +126,12 @@ T.assert([Pixel.sprite(broad), Pixel.sprite((p) => p.box(2, 2, 34, 28, "wood")),
 const falls = Pixel.moving((p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"));
 T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 x 48") && size(Pixel.moving({ frames: 4, size: [16, 16] }, (p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"))) === "16 x 16", "one size for all that a moving one draws: " + size(falls));
 
+// The names a page has for colours count too, in a picture and in a tile's list; one that nobody knows is told.
+const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
+T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");
+T.assert(same(Pixel.tile("navy fff", (x) => x / 64), Pixel.tile("000080 ffffff", (x) => x / 64)) === 0, "a tile from navy to white");
+T.assert(/no colour "hurt": use stone, iron, .*black, or a code like #c03a2b$/.test(told0(() => Pixel.sprite(flat("hurt")))) && told0(() => Pixel.tile("000 hurt", () => 1)) === '"hurt" is no colour: write six digits, like c03a2b', "but hurt isn't: " + told0(() => Pixel.sprite(flat("hurt"))));
+
 // A game gets its pictures by name from the same three lists, or from one of everything, and goes on when one of them breaks.
 const heard = []; console.error = (...x) => heard.push(x.join(" "));
 let set, mixed;

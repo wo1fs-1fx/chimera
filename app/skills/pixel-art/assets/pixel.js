@@ -7,14 +7,15 @@ const Pixel = (() => {
     blue: '10173a 223a7a 3f72c0 8fc0f0', purple: '21123a 4a2a72 8050a8 c79ae0', pink: '3f1430 8a2f5c d8628f ffb9cf', skin: '43231d 8a5240 cb8d68 f3caa2', bone: '4a4234 8b8067 cdc2a0 f6efd8',
     ice: '24405c 5189ab 9ad0e4 eefaff', white: '5a6478 98a2b3 d3d9de ffffff', black: '08090d 14161d 262a35 454b5a' };
   const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', snow: 'white' };
-  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { h = String(h).trim().replace('#', ''); if (h.length === 3) h = [...h].map((c) => c + c).join(''); if (!/^[0-9a-f]{6}$/i.test(h)) throw new Error(`"${h}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+  const named = (c) => { const g = paper(1, 1).getContext('2d'); g.fillStyle = '#010203'; g.fillStyle = c; return /^#[0-9a-f]{6}$/.test(g.fillStyle) && g.fillStyle !== '#010203' ? g.fillStyle.slice(1) : ''; }; // a page's own names for colours: crimson, navy, rgb(…)
+  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { h = String(h).trim().replace('#', ''); if (/^[0-9a-f]{3}$/i.test(h)) h = [...h].map((c) => c + c).join(''); const six = /^[0-9a-f]{6}$/i.test(h) ? h : named(h); if (!six) throw new Error(`"${h}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(six.slice(i, i + 2), 16)); };
   const list = (c) => (Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/)).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
-  const shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
+  const mixed = {}, shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
   const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; };
   const ink = (c) => {
     const k = String(c).toLowerCase().trim(); if (shades[k]) return shades[k]; if (SAME[k]) return shades[SAME[k]];
-    if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/.test(k)) { const m = hex(k); return shades[k] = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], .5)]; }
-    throw new Error(`there is no colour "${c}": use ${Object.keys(shades).filter((n) => /^[a-z]/.test(n) && !/^[0-9a-f]{3,6}$/.test(n)).join(', ')}, or a code like #c03a2b`);
+    if (mixed[k]) return mixed[k]; if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/.test(k) || named(k)) { const m = hex(k); return mixed[k] = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], .5)]; }
+    throw new Error(`there is no colour "${c}": use ${Object.keys(shades).join(', ')}, or a code like #c03a2b`);
   };
   const paper = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
