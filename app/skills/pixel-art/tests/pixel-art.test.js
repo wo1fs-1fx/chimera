@@ -123,11 +123,12 @@ T.assert(said.length === 4 && /picture "odd".*no colour "mauvish".*stone, iron/.
 const heard = []; console.error = (...x) => heard.push(x.join(" "));
 let set, mixed;
 try {
-  set = Pixel.make({ sprites: { owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], spark(p) { p.dots([[3, 3]], "yellow"); }, bad(p) { p.box(1, 1, 9, 9, "mauvish"); } }, moving: { ghost: moving.ghost }, tiles: { brick: tiles.brick, torn: ["000000 ffffff", () => NaN] } });
+  set = Pixel.make({ sprites: { owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], spark(p) { p.dots([[3, 3]], "yellow"); }, bad(p) { p.box(1, 1, 9, 9, "mauvish"); } }, moving: { ghost: moving.ghost, hop: [(p) => p.ball(2, 2, 12, 12, "black"), { frames: 3, size: [18, 20] }] }, tiles: { brick: tiles.brick, torn: ["000000 ffffff", () => NaN] } });
   mixed = Pixel.make({ owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], ghost: moving.ghost, bat: [{ frames: 4, size: [40, 20] }, (p, t) => p.ball(2, 2 + t * 6, 12, 12, "black")], brick: tiles.brick, made: Pixel.moving(moving.ghost), wall: Pixel.tile(...tiles.brick), done: Pixel.sprite(sprites.owl) });
 } finally { console.error = say; }
-T.assert(Object.keys(set).join() === "owl,door,spark,bad,ghost,brick,torn" && set.door.height === 40 && set.ghost.frames.length === 8 && set.brick.tones && same(set.owl, Pixel.sprite(sprites.owl)) === 0, "by name: " + Object.keys(set));
+T.assert(Object.keys(set).join() === "owl,door,spark,bad,ghost,hop,brick,torn" && set.door.height === 40 && set.ghost.frames.length === 8 && set.brick.tones && same(set.owl, Pixel.sprite(sprites.owl)) === 0, "by name: " + Object.keys(set));
 T.assert(heard.length === 2 && /picture "bad".*no colour "mauvish"/.test(heard[0]) && /tile "torn"/.test(heard[1]) && set.bad.width === 32 && set.torn.tones, "two that break are told, and something stands in their place: " + heard.join(" | "));
+T.assert(set.hop.frames.length === 3 && set.hop.width === 18, "a pose that stands still is fine in a game");
 T.assert(!mixed.owl.frames && mixed.door.width === 24 && mixed.ghost.frames && mixed.bat.frames.length === 4 && mixed.bat.width === 40 && mixed.brick.tones && mixed.made.frames && mixed.wall.tones && mixed.done.width === 32, "one list of everything");
 
 // What breaks in a scene or a picture is told with the place in the file that called for it, and a shape asked of the kit itself with where shapes belong.

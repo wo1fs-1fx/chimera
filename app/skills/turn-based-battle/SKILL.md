@@ -26,6 +26,7 @@ A tested one-file RPG battle, Ember Hollow: a Knight, a Mage and a Cleric agains
 - Waits go through `game.after(seconds, then)` in the fixed steps, never `setTimeout`, so pausing stops them.
 - Input is presses only: `wasPressed()` and `pointer.pressed` (a tap) last one step; read them in `update()`.
 - `game.targets()` is the living enemies or heroes in order; keys 1 to 4 pick by that order, so keep the numbers drawn.
+- Longer names and actions than these: `text()` takes the room they have as its last argument and draws them narrower.
 - A tap finds a unit within 50 units of its `x`, `y`, or a button among the rectangles of `buttons()`.
 - A fallen hero stays (hp 0, faint) and is skipped; between battles it comes back at half health.
 - `localStorage` only inside `try`, sounds only after a key or tap, `e.code` for keys, pointer events for mouse and touch, as in canvas-game.

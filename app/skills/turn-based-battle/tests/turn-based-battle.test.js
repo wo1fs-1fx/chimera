@@ -75,6 +75,15 @@ mage.mp = 3;
 await T.key("Digit2");
 T.assert(game.phase === "menu", "with 3 MP the Mage can't pick Fire (7 MP)");
 
+// A long name stays beside its bar, a long action in its button
+const drawn = [], put = ctx.fillText, fits = (word) => drawn.filter((d) => d.s.includes(word));
+mage.name = "Firefly Squire of the Deep Wood"; ACTIONS[mage.acts[0]].name = "Lantern Flash of the Old Gate";
+ctx.fillText = function (s, x, y, room) { drawn.push({ s, x, end: x + Math.min(this.measureText(s).width, room ?? 1e9) }); return put.call(this, s, x, y, room); };
+await T.frames(2);
+delete ctx.fillText;
+T.assert(fits("Firefly").length && fits("Firefly").every((d) => d.x > 90 || d.end <= 104), "a long name stays beside its bar: " + JSON.stringify(fits("Firefly")));
+T.assert(fits("Lantern").length && fits("Lantern").every((d) => { const b = buttons().find((q) => d.x > q.x && d.x < q.x + q.w); return b && d.end <= b.x + b.w - 12; }), "a long action stays in its button: " + JSON.stringify(fits("Lantern")));
+
 // Winning: the last enemy down; the next battle is harder
 blob.hp = 1;
 await T.key("Digit1"); await T.key("Digit1");

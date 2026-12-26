@@ -214,10 +214,10 @@ window.game = game; // tests (and the console) can look at the game's state
 game.start(); game.state = "title"; // the first battle shows behind the title
 
 // ===== Drawing =====
-function text(s, x, y, size, align = "center", color = COLORS.text) {
+function text(s, x, y, size, align = "center", color = COLORS.text, room) { // room: longer words are drawn narrower, to fit in it
   ctx.font = `bold ${size}px system-ui, sans-serif`;
   ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
-  ctx.fillText(s, x, y);
+  ctx.fillText(s, x, y, room);
 }
 function bar(x, y, w, h, share, color) { ctx.fillStyle = "#0009"; ctx.fillRect(x, y, w, h); ctx.fillStyle = color; ctx.fillRect(x, y, w * share, h); }
 function screen(big, line, hint) {
@@ -259,7 +259,7 @@ function draw() {
   ctx.fillStyle = COLORS.panel; ctx.fillRect(0, 394, W, H - 394);
   g.heroes.forEach((h, i) => { // the party
     const y = 418 + i * 40;
-    text((h === a ? "▸ " : "") + h.name, 18, y, 17, "left", h.hp > 0 ? h.color : COLORS.dim);
+    text((h === a ? "▸ " : "") + h.name, 18, y, 17, "left", h.hp > 0 ? h.color : COLORS.dim, 80);
     bar(104, y - 6, 150, 10, h.hp / h.max, COLORS.hp);
     text(`${h.hp}/${h.max}  ${h.mp} MP` + (h.shield > 0 ? "  shield " + h.shield : "") + (h.burn > 0 ? "  burning" : "") + (h.guard ? "  defending" : ""), 264, y - 2, 14, "left", COLORS.dim);
   });
@@ -267,7 +267,7 @@ function draw() {
     const act = ACTIONS[a.acts[i]], on = i === g.sel && g.phase !== "wait";
     ctx.fillStyle = on ? "#2a2f3d" : "#181b24"; ctx.strokeStyle = on ? COLORS.pick : "#2a2f3c"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 10); ctx.fill(); ctx.stroke();
-    text(`${i + 1}  ${act.name}${act.mp ? "  · " + act.mp + " MP" : ""}`, b.x + 16, b.y + 25, 18, "left", a.mp >= act.mp ? COLORS.text : COLORS.dim);
+    text(`${i + 1}  ${act.name}${act.mp ? "  · " + act.mp + " MP" : ""}`, b.x + 16, b.y + 25, 18, "left", a.mp >= act.mp ? COLORS.text : COLORS.dim, b.w - 32);
   });
   if (g.state === "paused") screen("Paused", "", "P to go on");
   else if (g.state !== "playing") screen(g.state === "won" ? "Victory!" : "Defeat", `Battles won: ${g.wins}  ·  best ${g.best}`,

@@ -158,7 +158,7 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
   const raw = (v) => typeof v === 'function' || Array.isArray(v), WHAT = { sprites: 'picture', moving: 'moving picture', tiles: 'tile' }, wrong = (kind, name, e) => console.error(`The ${WHAT[kind]} "${name}" can't be drawn: ${e.message}${cameFrom(e)}`);
   const kinds = {
     sprites: (v, least = 1e-6) => { const c = raw(v) ? sprite(v) : v; if (full(c) < least) throw new Error('it is nearly empty'); return c; },
-    moving: (v, least = 1e-6) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < least && full(m.frames[m.frames.length >> 1]) < least) throw new Error('it is nearly empty'); if (new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves'); return m; },
+    moving: (v, least = 1e-6) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < least && full(m.frames[m.frames.length >> 1]) < least) throw new Error('it is nearly empty'); if (least > .01 && new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves'); return m; },
     tiles: (v) => raw(v) ? tile(v) : v,
   };
   // what a thing in one list of everything is: a tile begins with its colours, a moving one takes p and t
