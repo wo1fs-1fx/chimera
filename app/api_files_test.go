@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -96,5 +99,62 @@ func TestAChatsVideosPlayInlineAndPagesDownload(t *testing.T) {
 	}
 	if drawing.MIME != "image/svg+xml" || drawing.Width != 640 || drawing.Height != 360 {
 		t.Errorf("an SVG is kept as %+v", drawing)
+	}
+}
+
+// A script in an SVG that a tool made runs nowhere: a chat shows the file as a picture, and whatever frames it, embeds it or
+// goes to it gets a download at most. Tried in a real Chrome, where the same drawing served plainly does run its script.
+func TestAToolsSVGNeverRunsItsScript(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := &App{sessions: NewSessionStore(t.TempDir())}
+	s := a.sessions.New()
+	var mu sync.Mutex
+	ran := map[string]int{}
+	mux := http.NewServeMux()
+	a.fileRoutes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	drawn := func(which string) []byte {
+		at := srv.URL + "/ran?by=" + which
+		return []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360" onload="fetch('` + at + `')"><script>fetch('` + at + `')</script><rect width="640" height="360" style="fill:#c81e1e"/></svg>`)
+	}
+	mux.HandleFunc("GET /ran", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran[r.URL.Query().Get("by")]++
+	})
+	mux.HandleFunc("GET /plain", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(drawn("plain"))
+	})
+	made, _ := a.sessions.SaveFile(s.ID, "sign.svg", "image/svg+xml", drawn("tool"))
+	tool := srv.URL + "/api/files/" + s.ID + "/" + made.ID
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	rig, why := startPageRig(ctx, false)
+	if rig == nil {
+		t.Fatal(why)
+	}
+	defer rig.stop()
+	for _, at := range []string{srv.URL + "/plain", tool} {
+		page := fmt.Sprintf(`<!doctype html><html><body><img id="i" src="%[1]s"><iframe src="%[1]s"></iframe><object data="%[1]s" type="image/svg+xml"></object><embed src="%[1]s" type="image/svg+xml"></body></html>`, at)
+		if run := rig.run(ctx, page, "", "", "await T.wait(1200); return document.getElementById('i').naturalWidth + ' wide'", "test"); run.Said != "640 wide" {
+			t.Fatalf("%s doesn't show as a picture: %q %v", at, run.Said, run.Problems)
+		}
+	}
+	// Going there downloads it (which this Chrome refuses), so the page is still the one it was.
+	if run := rig.run(ctx, `<!doctype html><html><body>here</body></html>`, "", "", "location.href = '"+tool+"'; await T.wait(1200); return document.body.textContent", "test"); run.Said != "here" {
+		t.Fatalf("a page that goes to it ends as %q %v", run.Said, run.Problems)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ran["tool"] != 0 {
+		t.Fatalf("its script ran %d times", ran["tool"])
+	}
+	if ran["plain"] == 0 {
+		t.Fatal("the plain one's script didn't run either: this proves nothing")
 	}
 }

@@ -1285,7 +1285,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	}
 	spec, _ := a.engines.Spec("fake")
 	kit := a.startKit(spec.context(), false)
-	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
+	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), withDiagrams(diagramsFor(kit), "")))+roomLineTokens+kit.tokens() {
 		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
 	}
 
@@ -1306,7 +1306,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	}
 	waitSaved(t, a, g5)
 	s5, _ := a.sessions.Get(g5.sessionID)
-	if s5.Start.Note != spec.noteFor(kitOf(s5.Start), false, a.deskFacts(), s5.Start.Skills, notesBlock(s5.Start.Notes)) || !strings.Contains(s5.Start.Note, "When a request matches one") {
+	if s5.Start.Note != spec.noteFor(kitOf(s5.Start), false, a.deskFacts(), s5.Start.Skills, withDiagrams(diagramsFor(kitOf(s5.Start)), notesBlock(s5.Start.Notes))) || !strings.Contains(s5.Start.Note, "When a request matches one") {
 		t.Fatalf("with the switch on, the note:\n%s", s5.Start.Note)
 	}
 
