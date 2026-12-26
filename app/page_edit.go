@@ -787,6 +787,10 @@ var (
 	// for one step with "(steps handled above)", and lost all of its repair by it (Dec 26). Not for lines that give a name
 	// to something (cut.names): "helpers defined above" may as well stand for the helpers.
 	doneElsewhereRe = regexp.MustCompile(`\b(?:as\s+)?(?:handled|done|covered|dealt with|taken care of|moved|merged|folded|played|counted|checked|drawn|called|created|declared|defined|set)\s+(?:already\s+|once\s+|only\s+)*(?:above|below)\b|\balready\s+(?:above|below)\b`)
+	// what a comment says of a case it's about: "if anything still refuses to merge, hand back the biggest piece" describes
+	// the code beside it. For that "still" a right repair of a brass clock was turned down, and three minutes went into
+	// writing the page again (Dec 26). What comes after the clause counts as before.
+	conditionRe = regexp.MustCompile(`(?i)\b(?:if|when|whenever|unless|in case)\b[^,;:.()]*`)
 	// a line of script that gives a name to something, which a page can do only once
 	declaresRe = regexp.MustCompile(`^(?:export\s+)?(?:const|let|class|function\*?|async\s+function)\s+[\w$\[{]`)
 )
@@ -967,6 +971,7 @@ func leftOut(l, prev string, c cut) bool {
 	case (stillThereRe.MatchString(w) || stillNamedRe.MatchString(w)) && namesGone(s, c):
 		return true
 	}
+	w = strings.Join(strings.Fields(restNameRe.ReplaceAllString(sayingWords(conditionRe.ReplaceAllString(s, " ")), "")), " ")
 	return c.lossy && (dotsRe.MatchString(s) || placeholderWordRe.MatchString(w) && (c.names || placeholderWordRe.MatchString(withoutReasons(w))))
 }
 

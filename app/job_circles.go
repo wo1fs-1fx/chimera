@@ -189,7 +189,7 @@ func withoutRounds(s string) string {
 }
 
 // withoutCircles asks for a text and passes it on as it comes. When its model was stopped going round in circles, the
-// repeats are left out at its end.
+// repeats are left out at its end; and what it thought in the middle of its answer goes to its thinking.
 func withoutCircles(emit func(genEvent), ask func(func(genEvent)) genEvent) genEvent {
 	var said, thought strings.Builder
 	final := ask(func(ev genEvent) {
@@ -206,6 +206,8 @@ func withoutCircles(emit func(genEvent), ask func(func(genEvent)) genEvent) genE
 	})
 	if final.Circles {
 		emit(genEvent{Type: "replay", Content: withoutRounds(said.String()), Thinking: thought.String()})
+	} else if more, answer, is := answerAfterThinking(said.String()); is && final.Type == "done" {
+		emit(genEvent{Type: "replay", Content: answer, Thinking: strings.TrimSpace(thought.String() + "\n\n" + more)})
 	}
 	return final
 }

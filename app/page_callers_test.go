@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +124,30 @@ func TestWhoCalledTheHelper(t *testing.T) {
 		if got := quoteLines([]string{p + by}, c.page)[0]; !strings.HasSuffix(got, c.ends) {
 			t.Errorf("%s: %s\nshould end in %s", name, got, c.ends)
 		}
+	}
+}
+
+// What a page throws with every picture is worked out once, and only as many as anybody is told of are looked into.
+func TestTheSameErrorIsLookedIntoOnce(t *testing.T) {
+	const base = "http://127.0.0.1:1/p/"
+	l := &pageLog{base: base, page: "<script>\nfunction part(geo, mat) {\n  geo.x.y();\n}\npart(1);\npart(2);\n", loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}}
+	throws := func(what string, line int) {
+		p := fmt.Sprintf(`{"exceptionDetails":{"text":"Uncaught","lineNumber":2,"columnNumber":6,"url":%q,"exception":{"description":%q}}}`, base,
+			fmt.Sprintf("TypeError: %s\n    at part (%s:3:7)\n    at %s:%d:1", what, base, base, line))
+		l.take(cdpMsg{Method: "Runtime.exceptionThrown", Params: json.RawMessage(p)})
+	}
+	for range 3 {
+		throws("Cannot read properties of undefined (reading 'x')", 5)
+		throws("Cannot read properties of undefined (reading 'x')", 6) // the same line, by another call
+	}
+	if len(l.exceptions) != 1 || !strings.HasSuffix(l.exceptions[0], "(the page, line 3, column 7), in `part`, called on line 5 with `1` for `geo`") {
+		t.Errorf("%q", l.exceptions)
+	}
+	for i := range pageListMax + 1 {
+		throws(fmt.Sprintf("ship %d is gone", i), 6)
+	}
+	if n := len(l.exceptions); n != pageListMax+2 || !strings.Contains(l.exceptions[pageListMax-1], "called on line 6") || strings.Contains(l.exceptions[pageListMax], "called on line") {
+		t.Errorf("%d: %q", n, l.exceptions[min(n, pageListMax-1):])
 	}
 }
 

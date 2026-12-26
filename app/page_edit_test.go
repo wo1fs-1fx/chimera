@@ -652,6 +652,16 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 	if r := editPage(game, []pageEdit{{Find: update, Replace: "    function update(dt) {\n      // The player can't move while paused\n    }"}}); len(r.Misses) > 0 || r.Applied != 1 {
 		t.Errorf("a comment where lines were taken out: %q", r.Misses)
 	}
+	// Nor does the case a comment is about; what it says after that counts.
+	for l, in := range map[string]bool{
+		"/* fallback: if anything still refuses to merge, hand back the biggest piece */": true, "// When one is still open, close it": true, "// Nothing to do unless the old one is gone": true,
+		"// If paused, keep the existing checks": false, "// when done, the rest as before": false, "// the rest (if any)": false, "// if paused: rest unchanged": false,
+	} {
+		e := pageEdit{Find: update, Replace: "    function update(dt) {\n      " + l + "\n    }"}
+		if r := editPage(game, []pageEdit{e}); (r.Applied == 1) != in {
+			t.Errorf("%s: %d applied, %q", l, r.Applied, r.Misses)
+		}
+	}
 	// An edit that keeps every line it finds leaves none out, whatever its comment says.
 	card := "    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>"
 	for _, e := range []pageEdit{

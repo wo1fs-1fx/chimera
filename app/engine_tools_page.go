@@ -284,24 +284,26 @@ func (l *pageLog) take(m cdpMsg) {
 				what = first
 			}
 		}
-		by := "" // who called the function it stands in
+		var calls []pageCall
 		if d.URL != "" {
 			stack, from := "", ""
 			if d.Exception != nil {
 				stack = d.Exception.Description
 			}
-			calls := l.callsOf(stack, d.StackTrace.CallFrames)
+			calls = l.callsOf(stack, d.StackTrace.CallFrames)
 			if l.short(d.URL) != "the page" {
 				from = calledFrom(calls)
 			}
 			what += fmt.Sprintf(" (%s, line %d, column %d%s)", l.short(d.URL), d.LineNumber+1, d.ColumnNumber+1, from)
-			by = calledBy(what, calls, l.page)
 		}
 		what = capRunes(what, 400)
-		if slices.ContainsFunc(l.exceptions, func(x string) bool { return strings.HasPrefix(x, what+", in ") }) {
-			return // the same from another caller: the first one's enough
+		if slices.ContainsFunc(l.exceptions, func(x string) bool { return x == what || strings.HasPrefix(x, what+", in ") }) {
+			return // the same again, sixty times a second maybe, or from another caller: the first one's enough
 		}
-		l.add(&l.exceptions, what+by)
+		if len(l.exceptions) < pageListMax { // who called the function it stands in: more than anybody's told of aren't worth the looking
+			what += calledBy(what, calls, l.page)
+		}
+		l.add(&l.exceptions, what)
 	case "Runtime.consoleAPICalled":
 		var p struct {
 			Type string `json:"type"`

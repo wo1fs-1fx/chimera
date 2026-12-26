@@ -220,7 +220,7 @@ The questions had one right answer each, and the code checks came with five smal
 | The sea inside the boats | Every boat had the scene's water in it, since its floor lies below the waves. From above it was a wooden ring on the water. | Find the hollow the way rain would fill it, and lay an unseen lid over it just before the water is drawn. It takes a few milliseconds, once for each boat. |
 | Mist with a straight edge | Banks of mist stood in the water and ended there, in a line across the picture and once right through a boat. | Let them thin out just above the water or the ground. |
 | Pages that showed nothing from a folder | They ran in Chimera. Opened with a double-click they stayed black, since a browser refuses a page there the kind of file our kit came in. | Make the kit a plain script. |
-| A helper that wasn't to blame | A castle's page called one small helper forty times, once with the shape and the stone the wrong way round. We told the model the helper's own line. Five times of five it changed something else. | Name the line that called, too, and what it handed over. Three times of three, in 10 to 25 seconds. |
+| A helper that wasn't to blame | A castle's page called one small helper forty times, once with the shape and the stone the wrong way round. We told the model the helper's own line. Five times of five it changed something else. | Name the line that called, too, and what it handed over. On six such pages 16 of 18 repairs were right that way, and 7 of 18 without. |
 | A start button nobody pressed | We play each page before the reply is done: Space, Enter and a tap in the middle. A balloon game waited for its "Launch" further down, so nobody would have heard what breaks behind it. | Press the button on a start screen, whatever word it has, but never "Reset". |
 | Pages that weren't broken | Our Wi-Fi stood still for half a minute, three.js didn't come, and two models were asked to mend pages that were fine. | See who is late. When it's the internet, wait longer, and else say that the page couldn't be played now. |
 
@@ -283,6 +283,7 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 26 | Six broken pages, mended with and without the line that called | 16 of 18 repairs right with it, 7 of 18 without. |
 | Dec 26 | Small 3D games from one message, with the same weather, on three computers | 19 of 20 run, 16 of them from the first reply: two to four minutes on the big MacBook, five to eight on the iMac Pro, five to seventeen on the gaming laptop. One can't be won, since it counts every station as passed. |
 | Dec 26 | Eight 3D scenes with ready-made sky, water and weather, on four computers | 27 of 32 with the first reply, in one to seven minutes. |
 | Dec 26 | Six pixel pictures that move, by Qwen 4 on four computers and by five smaller models | 22 of 24 with the first reply. None of the smaller models drew a picture. |
