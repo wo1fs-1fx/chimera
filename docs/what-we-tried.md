@@ -9,7 +9,7 @@ Most nights Chimera gets something to do on five computers that one person owns.
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
 - The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
 - **Yes** means we use it. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 26, 2026, with Chimera 1.3.8. Where a mistake has a fix, that version has it, unless it says otherwise.
+- Last updated on December 26, 2026, with Chimera 1.3.9. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -85,6 +85,11 @@ The questions had one right answer each, and the code checks came with five smal
 | Starting from a template that already works | **Yes** | In one night two models made 151 games and pages from templates that pass their own tests. 68 of 73 ran clean on a 27B model and 55 of 78 on a 9B one. |
 | Pictures painted for a website, all in one style | **Yes** | Nine versions of one game's website, judged together: 8.0 points of 10 on average with painted pictures, 5.3 without. It was the pictures that made the difference, not the computers that painted them. |
 | 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That took two to four minutes each. With a newer tool (TRELLIS.2, since December 25) it's under two, bones and twenty movements included. |
+| A look over a finished game | **Yes** | `/fx`: film, video tape, Game Boy and nine more. Qwen 4 35B on the big MacBook adds it to a game or a 3D scene in 11 or 12 seconds. "Everything should turn grey for two seconds when I lose a life" was right at once. |
+| Explanations with a diagram | **Yes** | Qwen 4 35B got a short note on when a drawing helps, and 14 questions. Five of the six about how something works came with one, none of the other eight. |
+| Surfaces for a game, with their depth | **Yes** | One tool draws a surface without a seam, another (Comfy Tatami) works out from the drawing how deep, how rough and how shaded each spot is. 1½ to 3 minutes each on the Mac Studio. Moss and the stones of a crypt catch the light as they should. Small round things are a guess: the rivets on the same metal plates stood out once and sank in once. |
+| Short films with sound, from words | **Yes** | LTX-2.5 makes the picture and the sound together: five seconds at 1280 × 704 in five minutes on the Mac Studio. Four of four came out well. In one an old fisherman says his line into the camera. |
+| Pictures turned into drawings made of shapes (SVG) | **Sort of** | Unlimited-SVG. A logo came back as 10 clean shapes in 9 seconds. A knight became a flat illustration, a painted sign lost some of its red. For a game's surfaces it's no use: a stone floor turns into a flat pattern. |
 | A game from one sentence | **Yes**, with help | From a tested shooter template. The big MacBook wrote it, the gaming laptop drew and modeled eight new characters and props, and the Mac Studio gave the characters their bones. Playable after 12 minutes. |
 | 3D scenes in three.js | **Yes**, for big models | Six scenes, such as a drowned cathedral and a brass orrery. Hy4.1 Flash got 37 of 50 points on average in 15 minutes each, Flash Next 12 in 32. A second judge agreed 12 of 12 times. |
 | Ready 3D models in such a scene | **Sort of** | Two sizes of Qwen 4 made six night scenes twice, with 3D models from the gaming laptop and all in code. The things in them got better and the work quicker: 71 minutes for the six on the Mac Studio, not 104. The whole pictures didn't. The bigger one got 206 points of 300 with models and 212 without, the smaller one 173 and 161. |
@@ -171,7 +176,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (22)</summary>
+<summary><b>Games, pages and pictures</b> (27)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -199,6 +204,9 @@ The questions had one right answer each, and the code checks came with five smal
 | Pictures nobody saw | A catapult game showed plain boxes, though its model had drawn beams, goblins and a sunset. It had asked `if (window.Pixel)` first, and our kit was a `const`, which isn't found there. No error came. | Put a library on `window`. |
 | A sea without fish | A penguin game placed its fish by `art.w` and `art.h`, and our kit had only `width` and `height`. No error came. The sea just stayed empty. | Offer the short names too, and look at every game while it's being played. |
 | A name that was taken | A drawing called our kit's `rand`, and most of our game templates have one of their own. The ice of a sledge race came out plain grey. | Have the kit bring its own helpers into the drawing. |
+| Notes that were taken at their word | `/fx` adds three lines to a page. Our notes also said "if you have to send the page, send it whole", and a small model wrote all 20,000 characters again. | Say only what to do. Then it took 125 tokens. |
+| A script cut in half | A model put its three lines into the middle of the page's own script. The code after them stood on the page as words, and our check said that it ran. | Count a page's script tags before and after a change. |
+| Arrows to boxes that weren't there | In 5 of 28 diagrams, arrows named a box inside a group by its short name, and the drawing program made an empty new one. | Look for the box that was meant, first in the same group, then around it. |
 
 </details>
 
@@ -259,6 +267,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Date | Test | What came of it |
 |---|---|---|
 | Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to seven on the big MacBook. |
+| Dec 26 | Five new tools in one night: films, surfaces, drawings, diagrams and plans | Films and surfaces are in use, drawings from pictures only for logos and signs. Diagrams and plans are in 1.3.9. |
 | Dec 25 | Six night scenes, with ready 3D models and all in code | Quicker with them, 71 minutes instead of 104, but no better as a whole. |
 | Dec 25 | Sprites by eight small models | 0 of 43 good point by point, 20 of 66 with a kit of shapes. |
 | Dec 25 | A lighthouse keeper's last night, a 3D game from one sentence | 22 minutes on two computers. Then six wishes in a player's words, 45 to 85 seconds each. |

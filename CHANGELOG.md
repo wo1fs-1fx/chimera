@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.9** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps about, `/fx` gives any game or picture a look, and a tool's SVG drawing comes through |
 | **1.3.8** | not yet | A page whose 3D scene has something hanging in the air is told so, more of the repairs a model sends go into its page, an update of a Mac no longer waits for a second window that was left open and opens it again afterwards, a game's sky has no edge and its figures no patches, `/pixel-art` draws sprites and tiles, and rain from `/atmosphere` stays fine rain |
 | **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
 | **1.3.6** | with 1.3.7 | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
@@ -28,6 +29,16 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.3.9: drawings and looks (not released yet)
+
+- **Explanations come with a diagram.** Ask how something works, and when the answer is about parts that work together, or about what leads to what, it can end with a small diagram. The model writes a few lines in [D2](https://d2lang.com), a language made for such drawings, and Chimera draws them on your computer, in four arrangements, and shows the one that's easiest to read. You can open it large, save it as a picture, or change its text by hand and see the drawing follow. Small slips in what a model writes are put right on the way, and when it still can't be drawn, its text stays, with the reason and **Ask it to fix that**. The program that draws them (18 MB) is fetched with your first diagram.
+- **Plans you change by dragging.** Ask for a plan, and **Change it as a drawing** opens it as boxes. Drag a step to where it belongs, or beside another so both are done at once, double-click it to change its words, take one out, add one, or write a note beside it. Next to the drawing stands what the model will be told, in plain sentences: *"Test with a friend" was moved: now it comes after "Build the level"*. One click puts that into the message box, and the model writes its plan again with your changes worked in. It works on a phone with a finger, too. The drawing board is [Excalidraw](https://excalidraw.com), shut off in a page of its own that sees the plan and nothing else.
+- **A look for any game, scene or picture.** Call `/fx` in the chat your game is in: `/fx make it look like an old VHS tape`. There are twelve looks, among them film, noir, a cold night, a Game Boy and ink like in a comic. The game itself stays as it is, and so do its clicks and keys. A small button in the corner opens the looks and a slider for everything they're made of, and **Copy** gives you your own mix to keep. Colour tables (`.cube` files) from other programs work too. The model only adds three lines, so a small one can do it in seconds, and it can work with the look: "everything should turn grey for two seconds when I lose a life" took one small change.
+- **A tool's SVG comes through.** An SVG is a drawing made of shapes, sharp at any size. Chimera took one from a tool for a piece of text and left it out of the reply. Now it shows in the chat, and **Download** saves the file. A script hidden in such a file never runs.
+- **Long numbers stay as they are.** The line under a tool's reply that says which options it was given wrote the seed 229544445 as "2.29544445e+08", which nobody can type in again.
+- **A page isn't cut in half any more.** A model that sends only its changes once put new lines into the middle of a page's script. The rest of its code stood on the page as words, and nothing said so. Such a change doesn't go in now.
+- **No page skill for a Python script.** "Write a Python script that draws charts" brought up `/charts` under the message box, a skill for web pages. What's meant for Python, Blender, Photoshop and the like gets no such suggestion any more.
 
 ### 1.3.8: more that gets through (not released yet)
 

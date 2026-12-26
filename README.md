@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 1.3.8</h1>
+<h1 align="center">Chimera 1.3.9</h1>
 
 <p align="center">
   <b>Local AI, across all your computers.</b><br>
@@ -51,6 +51,8 @@ Nearly a full rebuild since 1.2.0. [Every change](CHANGELOG.md)
 - **Helpers that look and try things out.** Your other computers get the page, the picture or the PDF itself. They can search the web, play the game and run the script before they say what's wrong.
 - **Pages that get mended.** Chimera finds the line that broke, why a 3D scene is black and why a loop never ends.
 - **Better games.** Textured 3D models, characters that walk the right way, trees without white edges, and skies without a seam.
+- **Answers you can see.** How something works comes with a diagram, and a plan can be changed by dragging its steps.
+- **Pixel art and film looks.** `/pixel-art` has a model draw sprites and tiles, and `/fx` puts a look over any game or picture.
 - **Every model timed where it runs,** so work goes to the computer that will finish it first.
 
 ## Get started
