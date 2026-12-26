@@ -61,7 +61,7 @@ var (
 	tooSoonRe  = regexp.MustCompile(`Cannot access '([^']+)' before initialization`)
 	twiceRe    = regexp.MustCompile(`Identifier '([^']+)' has already been declared`)
 	givesRe    = regexp.MustCompile(`(?:^|[^\w$.])(?:const|let|var)\s+(\{[^}]*\}|\[[^\]]*\]|[\w$]+)\s*(?:=|\bof\b|\bin\b)(.*)`)
-	calledOnRe = regexp.MustCompile(`, called on line (\d+)`)
+	calledOnRe = regexp.MustCompile("in `([^`]+)`, called on line (\\d+)")
 )
 
 // calledBy says who called the function an error stands in: ", in `part`, called on line 95", and who called that one,
@@ -87,9 +87,93 @@ func calledBy(problem string, calls []pageCall, page string) string {
 		if c.in == "" || by.line == c.line || !goesByWhatItsGiven(lines, c) || len(callsTo(lines, c.in)) < 2 {
 			break
 		}
-		out += fmt.Sprintf(", in %s, called on line %d", inlineCode(c.in), by.line)
+		out += fmt.Sprintf(", in %s, called on line %d%s", inlineCode(c.in), by.line, nothingFor(lines, c, by))
 	}
 	return out
+}
+
+// nothingFor says which of a function's names, used on the line that went wrong, the call gave nothing for: " with nothing
+// for `col`". A game's put(list, geo, x, y, …, col) was called without its three sizes, so its colour landed in one of
+// them (Dec 26).
+func nothingFor(lines []string, c, by pageCall) string {
+	n, ok := givenOn(lines, by, c.in)
+	if !ok {
+		return ""
+	}
+	_, takes := parametersOf(lines, c.in, c.line)
+	uses := jsWordRe.FindAllString(withoutWords(lines[c.line-1]), -1)
+	var none []string
+	for i, p := range atCommas(withoutWords(takes)) {
+		if p = strings.TrimSpace(p); i >= n && slices.Contains(uses, p) {
+			none = append(none, inlineCode(p))
+		}
+	}
+	if none == nil {
+		return ""
+	}
+	return " with nothing for " + andList(none)
+}
+
+// atCommas cuts a list of things at its own commas, not at those inside brackets.
+func atCommas(s string) []string {
+	var out []string
+	depth, from := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out, from = append(out, s[from:i]), i+1
+			}
+		}
+	}
+	if strings.TrimSpace(s[from:]) != "" {
+		out = append(out, s[from:])
+	}
+	return out
+}
+
+// givenOn counts what a call on a line of the page hands to a function; false when that can't be told ("...all").
+func givenOn(lines []string, by pageCall, name string) (int, bool) {
+	if by.line < 1 || by.line > len(lines) {
+		return 0, false
+	}
+	line := lines[by.line-1]
+	at := byteAt(line, by.col)
+	m := regexp.MustCompile(`(?:^|[^\w$])` + regexp.QuoteMeta(name) + `\s*\(`).FindStringIndex(withoutWords(line)[max(0, at-1):])
+	if m == nil {
+		return 0, false
+	}
+	what, ok := betweenParens(lines, by.line-1, max(0, at-1)+m[1]-1)
+	what = notCodeRe.ReplaceAllStringFunc(what, func(s string) string { return strings.Repeat("_", len(s)) }) // a word is something, too
+	return len(atCommas(what)), ok && !strings.Contains(what, "...")
+}
+
+// betweenParens is what stands between a "(" at a place (both counted from 0) and the ")" it closes with, over a few lines at
+// most, without the comments at their ends.
+func betweenParens(lines []string, i, from int) (string, bool) {
+	depth, text := 0, ""
+	for k := i; k < len(lines) && k < i+12; k++ {
+		s := withoutWords(lines[k])
+		if k > i {
+			from = 0
+		}
+		for j := from; j < len(s); j++ {
+			switch s[j] {
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					return strings.TrimPrefix(text+lines[k][from:j], "("), true
+				}
+			}
+		}
+		text += lines[k][from:max(from, len(strings.TrimRight(s, " ")))] + " "
+	}
+	return "", false
 }
 
 func scriptLines(page string) []string {
@@ -130,9 +214,13 @@ func goesByWhatItsGiven(lines []string, c pageCall) bool {
 	if c.line < 1 || c.line > len(lines) {
 		return false
 	}
-	head, given := parametersOf(lines, c.in, c.line)
+	head, takes := parametersOf(lines, c.in, c.line)
 	if head < 0 {
 		return false
+	}
+	given := map[string]bool{}
+	for _, w := range jsWordRe.FindAllString(withoutWords(takes), -1) {
+		given[w] = true
 	}
 	has := func(s string) bool {
 		return slices.ContainsFunc(jsWordRe.FindAllString(withoutWords(s), -1), func(w string) bool { return given[w] })
@@ -156,59 +244,31 @@ func goesByWhatItsGiven(lines []string, c pageCall) bool {
 }
 
 // parametersOf finds where a function of that name begins, at or above a line (counted from 1): the line, counted from
-// 0, and the names it's given. -1 when it isn't found.
-func parametersOf(lines []string, name string, upTo int) (int, map[string]bool) {
+// 0, and what it takes, as it's written there. -1 when it isn't found.
+func parametersOf(lines []string, name string, upTo int) (int, string) {
 	q := regexp.QuoteMeta(name)
 	open := regexp.MustCompile(`(?:function\s*\*?\s*` + q + `\s*|(?:^|[^\w$.])` + q + `\s*[=:]\s*(?:async\s+)?function\b[^(]*|(?:^|[^\w$.])` + q + `\s*[=:]\s*(?:async\s*)?|(?:^|[{},;])\s*(?:async\s+|static\s+|\*\s*)*` + q + `\s*)\(`)
 	bare := regexp.MustCompile(`(?:^|[^\w$.])` + q + `\s*[=:]\s*(?:async\s+)?([\p{L}_$][\p{L}\p{N}_$]*)\s*=>`)
 	class := regexp.MustCompile(`(?:^|[^\w$.])class\s+` + q + `\b`)
-	words := func(s string) map[string]bool {
-		out := map[string]bool{}
-		for _, w := range jsWordRe.FindAllString(withoutWords(s), -1) {
-			out[w] = true
-		}
-		return out
-	}
-	list := func(i, from int) (map[string]bool, bool) { // from its "(" to where that closes, over a few lines
-		depth, text := 0, ""
-		for k := i; k < len(lines) && k < i+12; k++ {
-			s := withoutWords(lines[k])
-			if k > i {
-				from = 0
-			}
-			for j := from; j < len(s); j++ {
-				switch s[j] {
-				case '(':
-					depth++
-				case ')':
-					if depth--; depth == 0 {
-						return words(text + s[from:j]), true
-					}
-				}
-			}
-			text += s[from:] + " "
-		}
-		return nil, false
-	}
 	for i := min(upTo, len(lines)) - 1; i >= 0; i-- {
 		s := withoutWords(lines[i])
 		if m := bare.FindStringSubmatch(s); m != nil {
-			return i, map[string]bool{m[1]: true}
+			return i, m[1]
 		}
 		if class.MatchString(s) { // "new Boat(…)": what its constructor is given
 			for k := i; k < upTo; k++ {
 				if j := strings.Index(withoutWords(lines[k]), "constructor"); j >= 0 {
 					if p := strings.Index(lines[k][j:], "("); p >= 0 {
-						if w, ok := list(k, j+p); ok {
+						if w, ok := betweenParens(lines, k, j+p); ok {
 							return k, w
 						}
 					}
 				}
 			}
-			return -1, nil
+			return -1, ""
 		}
 		for _, m := range open.FindAllStringIndex(s, -1) {
-			w, ok := list(i, m[1]-1)
+			w, ok := betweenParens(lines, i, m[1]-1)
 			if !ok {
 				continue
 			}
@@ -219,7 +279,7 @@ func parametersOf(lines []string, name string, upTo int) (int, map[string]bool) 
 			return i, w
 		}
 	}
-	return -1, nil
+	return -1, ""
 }
 
 // bodyFollows tells whether a "{" comes right after the bracket that opens at a place closes.
@@ -244,19 +304,21 @@ func bodyFollows(lines []string, i, from int) bool {
 	return false
 }
 
-// callersLines are the lines an error's callers stand on, as they are: ". Line 95 is `part(wetRock, …)`: look at what it
-// gives `part`".
-func callersLines(problem string, lines []string) string {
+// callersLines are the lines an error's callers stand on, as they are, each with the head of what it calls: ". Line 95 is
+// `part(wetRock, rockMass(9, 20), 0)`: look at what it gives `part(geo, mat, x, y, z)`". n is the error's own line.
+func callersLines(problem string, lines []string, n int) string {
 	out, soon := "", tooSoonRe.MatchString(problem)
-	for _, m := range calledOnRe.FindAllStringSubmatchIndex(problem, 2) {
-		n, _ := strconv.Atoi(problem[m[2]:m[3]])
-		if n < 1 || n > len(lines) || strings.TrimSpace(lines[n-1]) == "" {
+	for _, m := range calledOnRe.FindAllStringSubmatch(problem, 2) {
+		by, _ := strconv.Atoi(m[2])
+		if by < 1 || by > len(lines) || strings.TrimSpace(lines[by-1]) == "" {
 			break
 		}
-		out += fmt.Sprintf(". Line %d is %s", n, inlineCode(clipLine(lines[n-1], 0)))
-		if in := strings.LastIndex(problem[:m[0]], ", in "); in >= 0 && !soon {
-			out += ": look at what it gives " + problem[in+len(", in "):m[0]]
+		out += fmt.Sprintf(". Line %d is %s", by, inlineCode(clipLine(lines[by-1], 0)))
+		if !soon {
+			_, takes := parametersOf(lines, m[1], n)
+			out += ": look at what it gives " + inlineCode(clipLine(m[1]+"("+strings.Join(strings.Fields(takes), " ")+")", 0))
 		}
+		n = by
 	}
 	return out
 }
@@ -290,7 +352,7 @@ func whereItsMade(problem string, lines []string, n int) string {
 	if m := tooSoonRe.FindStringSubmatch(problem); m != nil {
 		first := n // the line that was in too great a hurry: the caller's, when there is one
 		if by := calledOnRe.FindStringSubmatch(problem); by != nil {
-			first, _ = strconv.Atoi(by[1])
+			first, _ = strconv.Atoi(by[2])
 		}
 		made := makes("const|let|class", m[1])
 		if len(made(lines[n-1])) > 0 {

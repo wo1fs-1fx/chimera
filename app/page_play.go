@@ -152,7 +152,7 @@ func quoteLines(problems []string, page string) []string {
 		if n < 1 || n > len(lines) || strings.TrimSpace(lines[n-1]) == "" {
 			continue
 		}
-		out[i] = fmt.Sprintf("%s. Line %d is %s", p, n, inlineCode(clipLine(lines[n-1], col))) + missingElement(p, lines, n, col) + callersLines(p, lines) + whereItsMade(p, lines, n)
+		out[i] = fmt.Sprintf("%s. Line %d is %s", p, n, inlineCode(clipLine(lines[n-1], col))) + missingElement(p, lines, n, col) + callersLines(p, lines, n) + whereItsMade(p, lines, n)
 		if strings.Contains(p, "Assignment to constant variable") {
 			if name, at := constBehind(lines, n-1, col); at >= 0 && at != n-1 {
 				out[i] += fmt.Sprintf(". %s is a const, declared on line %d: %s", inlineCode(name), at+1, inlineCode(clipLine(lines[at], 0)))

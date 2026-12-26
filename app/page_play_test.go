@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -634,6 +635,67 @@ const c = document.getElementById("c").getContext("2d"); let on = false, x = 0;
 			said += ", then held the arrow keys"
 			if !strings.Contains(pc.Played, said) || pc.OK != (c.broke == "") || c.broke != "" && !strings.Contains(strings.Join(pc.Problems, "\n"), c.broke) {
 				t.Errorf("%q: %v (%s)", pc.Played, pc.Problems, pc.Why)
+			}
+		})
+	}
+}
+
+// A library that takes its time isn't the page's fault (Dec 26, a Wi-Fi that stood still for half a minute): the page gets
+// as long again, and when even that isn't enough, it couldn't be played now. Nobody is told that it broke.
+func TestAPageWaitsForItsLibrary(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	const wait = 2 * time.Second
+	gone := make(chan struct{})
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/slow"):
+			select {
+			case <-time.After(wait * 3 / 2):
+			case <-gone:
+			}
+		case strings.HasPrefix(r.URL.Path, "/never"):
+			<-gone
+		}
+		if strings.HasSuffix(r.URL.Path, ".js") {
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprint(w, "export const far = 3;")
+		}
+	}))
+	t.Cleanup(func() { close(gone); far.Close() })
+	page := func(what string) string {
+		return `<!DOCTYPE html><html><body><h1>The lighthouse</h1><p>A light over the bay, all night long.</p><canvas id="c" width="300" height="200"></canvas>` + strings.ReplaceAll(what, "FAR", far.URL) + `</body></html>`
+	}
+	const drawn = `const g = document.getElementById("c").getContext("2d"); g.fillStyle = "#fc6"; g.fillRect(0, 0, 100 * far, 80);`
+	for name, c := range map[string]struct {
+		page    string
+		offline bool
+		says    string
+	}{
+		"slow":              {page(`<script type="module">import { far } from "FAR/slow.js"; ` + drawn + `</script>`), false, ""},
+		"slow, and broken":  {page(`<script type="module">import { far } from "FAR/slow.js"; ` + drawn + ` nothing.there();</script>`), false, "nothing is not defined"},
+		"never":             {page(`<script type="module">import { far } from "FAR/never.js"; ` + drawn + `</script>`), true, ""},
+		"never, a picture":  {page(`<script type="module">import { far } from "FAR/quick.js"; ` + drawn + `</script><img src="FAR/never.png">`), false, "it hadn't finished loading after 2 seconds"},
+		"a loop of its own": {page(`<script type="module" src="FAR/never.js"></script><script>const far = 2; ` + drawn + ` for (;;) far.toString();</script>`), false, "a script on it runs without end"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), pagePlayTime)
+			defer cancel()
+			rig, why := startPageRig(ctx, false, playSwitches...)
+			if rig == nil {
+				t.Fatal(why)
+			}
+			defer rig.stop()
+			rig.loads = wait
+			rig.asPlay(ctx)
+			dir := t.TempDir()
+			run := rig.run(ctx, c.page, dir, dir, pagePlayScript, "the play")
+			got := strings.Join(run.Problems, "\n")
+			if run.Offline != c.offline || (c.says == "") != (got == "") || !strings.Contains(got, c.says) {
+				t.Errorf("offline %v, %q", run.Offline, got)
 			}
 		})
 	}

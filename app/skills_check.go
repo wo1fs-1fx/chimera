@@ -10,6 +10,7 @@ package main
 // blank, and its test passes. A skill with no pages has nothing to test.
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -157,6 +158,8 @@ type pageRig struct {
 	// said is how much of what a script gives back is kept, when that's more than a skill's
 	// test has to say (0): Remus's checks (twins_try.go).
 	said int
+	// loads is how long a page may take to load, when that isn't pageLoadWait (0): a test's.
+	loads time.Duration
 }
 
 // startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
@@ -305,17 +308,28 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		out.Problems = []string{"Chrome couldn't open it: " + nav.ErrorText}
 		return out
 	}
-	select {
-	case <-log.loaded:
-	case <-time.After(pageLoadWait):
-		if where, is := log.unstick(ctx, r.cc); is {
-			froze(where)
-		} else {
-			problems = append(problems, fmt.Sprintf("it hadn't finished loading after %s", durWords(pageLoadWait)))
+	wait := cmp.Or(r.loads, pageLoadWait)
+	for again := false; ; again = true {
+		select {
+		case <-log.loaded:
+		case <-time.After(wait):
+			where, is := log.unstick(ctx, r.cc)
+			switch far := log.waitsFor(); {
+			case is:
+				froze(where)
+			case far != "" && !again: // the internet is slow, not the page: as long again
+				continue
+			case far != "":
+				out.Offline = true
+				return out
+			default:
+				problems = append(problems, fmt.Sprintf("it hadn't finished loading after %s", durWords(wait)))
+			}
+		case <-ctx.Done():
+			out.Problems = []string{"it ran out of time"}
+			return out
 		}
-	case <-ctx.Done():
-		out.Problems = []string{"it ran out of time"}
-		return out
+		break
 	}
 	time.Sleep(skillSettle)
 	begins := wedged{} // where its camera stood before a key was pressed (page_wedged.go)

@@ -101,6 +101,7 @@ type pageLog struct {
 	seenFail   map[string]bool
 	logs       int
 	requests   map[string]string // request id -> its address
+	waits      map[string]string // of those, the scripts that aren't here yet (waitsFor)
 	loaded     chan struct{}
 	loadOnce   sync.Once
 	// held: the page may reach only its own server and code libraries (heldChrome,
@@ -382,12 +383,26 @@ func (l *pageLog) take(m cdpMsg) {
 	case "Network.requestWillBeSent":
 		var p struct {
 			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
 			Request   struct {
 				URL string `json:"url"`
 			} `json:"request"`
 		}
 		if json.Unmarshal(m.Params, &p) == nil {
 			l.requests[p.RequestID] = p.Request.URL
+			if p.Type == "Script" && strings.HasPrefix(p.Request.URL, "http") {
+				if l.waits == nil {
+					l.waits = map[string]string{}
+				}
+				l.waits[p.RequestID] = p.Request.URL
+			}
+		}
+	case "Network.loadingFinished":
+		var p struct {
+			RequestID string `json:"requestId"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			delete(l.waits, p.RequestID)
 		}
 	case "Network.responseReceived":
 		var p struct {
@@ -414,7 +429,10 @@ func (l *pageLog) take(m cdpMsg) {
 			Canceled      bool   `json:"canceled"`
 			BlockedReason string `json:"blockedReason"`
 		}
-		if json.Unmarshal(m.Params, &p) != nil || p.Canceled || l.seenFail[p.RequestID] || l.calledOff[p.RequestID] {
+		if json.Unmarshal(m.Params, &p) == nil {
+			delete(l.waits, p.RequestID)
+		}
+		if p.RequestID == "" || p.Canceled || l.seenFail[p.RequestID] || l.calledOff[p.RequestID] {
 			return
 		}
 		u := l.requests[p.RequestID]
@@ -435,6 +453,21 @@ func (l *pageLog) take(m cdpMsg) {
 		}
 		l.add(&l.failed, l.short(u)+": "+why)
 	}
+}
+
+// waitsFor is a script the page has asked the internet for and hasn't got yet, "" when there's none. A page whose library
+// takes its time isn't broken: on a morning when this computer's Wi-Fi stood still for half a minute, two models were told
+// that their pages "hadn't finished loading", and to mend that (Dec 26 2026).
+func (l *pageLog) waitsFor() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	first := ""
+	for _, u := range l.waits {
+		if first == "" || u < first {
+			first = u
+		}
+	}
+	return first
 }
 
 // pageQuery takes a query off a page's path, as a link to the page would carry one
@@ -672,6 +705,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	case <-time.After(pageLoadWait):
 		why := "something it loads hangs"
+		if u := log.waitsFor(); u != "" {
+			why = u + " hasn't come yet, so that's the internet, not the page"
+		}
 		if stuckAt, stuck = log.unstick(cctx, cc); stuck {
 			why = "a script of its own never let it"
 		}
