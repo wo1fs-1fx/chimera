@@ -709,6 +709,150 @@ func TestRealBlenderHoldsAModelsColoursToItsDrawing(t *testing.T) {
 	}
 }
 
+// What the step that turns a model's hues to its drawing's goes by, each rule on its own: squares in real Blender whose
+// picture and drawing are both made up here.
+func TestRealBlenderTurnsAHueOnlyWhereTheDrawingIsSure(t *testing.T) {
+	blender := testBlender(t)
+	b, err := os.ReadFile("asset_finish.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, step, ok := strings.Cut(string(b), "# ---------- a 3D tool's own colours, held to the drawing's ----------")
+	step, _, ok2 := strings.Cut(step, "# ---------- size, pivot and facing ----------")
+	if !ok || !ok2 {
+		t.Fatal("asset_finish.py has no such step")
+	}
+	out := runBlender(t, blender, t.TempDir(), `import bpy
+import numpy as np
+
+
+def linear(c):
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def coords(me):
+    co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    return co.reshape(-1, 3)
+`+step+`
+
+N, PX = 40, 256
+YELLOW, ORANGE, OLIVE, GREEN, LIME, GOLD, RED, BLUE, GREY = ([v / 255 for v in c] for c in (
+    (195, 129, 20), (226, 117, 57), (150, 150, 30), (90, 160, 40), (140, 160, 30), (190, 150, 40), (200, 60, 40), (40, 70, 190), (90, 90, 90)))
+PALE = list(from_looks(looks(np.array([ORANGE])) * [1.1, 0.5, 0.5])[0])  # orange, washed out
+TINGED = list(from_looks(looks(np.array([YELLOW])) * [1, 0.2, 0.2])[0])  # a grey with a touch of yellow
+SKY, SEA = (list(from_looks(np.array([[0.55, 0.11 * np.cos(np.radians(h)), 0.11 * np.sin(np.radians(h))]]))[0]) for h in (-93, -114))
+u, v = (a.ravel() for a in np.meshgrid((np.arange(PX) + 0.5) / PX, (np.arange(PX) + 0.5) / PX))
+
+
+def picture(*parts):
+    """The first colour, and each further one where its condition holds; a fourth value is how much one sees of it."""
+    px = np.ones((PX * PX, 4))
+    px[:, :3] = parts[0]
+    for where, colour in parts[1:]:
+        px[where, :len(colour)] = colour
+    return px
+
+
+def square(came, drawn, seen=None, halves=False):
+    """as_drawn on a square with this picture (or two of them, left and right, or one for both halves)."""
+    at = (np.arange(N + 1)) / N
+    co = [(x, y, 0) for y in at for x in at]
+    me = bpy.data.meshes.new("square")
+    me.from_pydata(co, [], [(y * (N + 1) + x, y * (N + 1) + x + 1, (y + 1) * (N + 1) + x + 1, (y + 1) * (N + 1) + x) for y in range(N) for x in range(N)])
+    uv = me.uv_layers.new(name="UVMap")
+    for l in me.loops:
+        uv.data[l.index].uv = co[l.vertex_index][:2]
+    images = []
+    for px in came:
+        im = bpy.data.images.new("its own", PX, PX)
+        im.pixels.foreach_set(px.astype(np.float32).ravel())
+        images.append(im)
+    for k in range(2 if halves else 1):
+        m = bpy.data.materials.new("m")
+        m.use_nodes = True
+        n = m.node_tree.nodes.new("ShaderNodeTexImage")
+        n.image = images[k % len(images)]
+        m.node_tree.links.new(n.outputs[0], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+        me.materials.append(m)
+    if halves:
+        for f in me.polygons:
+            f.material_index = int(f.center.x > 0.5)
+    place = coords(me)[:, :2]
+    weight = np.ones(len(place)) if seen is None else np.array([1.0 if seen(x, y) else 0.2 for x, y in place])
+    turned = as_drawn(bpy.data.objects.new("square", me), drawn.reshape(PX, PX, 4), (place, weight))
+    after = []
+    for im in images:
+        px = np.empty(PX * PX * 4, dtype=np.float32)
+        im.pixels.foreach_get(px)
+        after.append(px.reshape(-1, 4)[:, :3])
+    return turned, after
+
+
+wrong = []
+
+
+def check(what, turned, want, after=()):
+    """after: a picture's colours, where to look at them, and the colour they should have there, so many times as strong."""
+    if abs(turned - want) > 3:
+        wrong.append("%s: turned by %.1f, not %d" % (what, turned, want))
+    for px, where, colour, times in after:
+        lab, to = looks(px[where]), looks(np.array([colour]))
+        if abs(apart(np.median(hue(lab)), hue(to)[0])) > 5 or abs(np.median(strength(lab)) / strength(to)[0] / times - 1) > 0.06:
+            wrong.append("%s: its hue is %.0f and its strength %.3f, not %.0f and %.3f" % (what, np.median(hue(lab)), np.median(strength(lab)), hue(to)[0], strength(to)[0] * times))
+
+
+all_ = np.ones(PX * PX, bool)
+left, right, line, beside = u < 0.5, u > 0.5, abs(u - 0.5) < 0.05, abs(u - 0.7) < 0.05
+turned, (a,) = square([picture(YELLOW)], picture(ORANGE))
+check("yellow, drawn orange", turned, -25)
+if abs(apart(np.median(hue(looks(a))), hue(looks(np.array([ORANGE])))[0])) > 5:
+    wrong.append("yellow, drawn orange, isn't orange")
+turned, (a,) = square([picture(YELLOW)], picture(ORANGE, (right, OLIVE)))
+check("drawn half orange and half olive", turned, 0, [(a, all_, YELLOW, 1)])
+turned, (a,) = square([picture(YELLOW)], picture(GREEN))
+check("drawn in another colour altogether", turned, 0, [(a, all_, YELLOW, 1)])
+turned, (a,) = square([picture(LIME, (line, GOLD))], picture(LIME, (beside, GOLD)))
+check("a gold line that's drawn beside its place", turned, 0, [(a, line, GOLD, 1), (a, left & ~line, LIME, 1)])
+turned, (a,) = square([picture(PALE)], picture(ORANGE))
+check("pale, drawn twice as strong", turned, 0, [(a, all_, PALE, 1.3)])
+turned, (a,) = square([picture(ORANGE)], picture(PALE))
+check("strong, drawn pale", turned, 0, [(a, all_, ORANGE, 1)])
+turned, (a,) = square([picture(LIME, (left, GOLD))], picture(LIME))
+check("half of it came in another hue", turned, 31, [(a, u < 0.48, LIME, 1)])
+few = u > 0.85
+turned, (a,) = square([picture(YELLOW, (few, SKY))], picture(ORANGE, (few, SEA)))
+check("a little of a second colour, off as well", turned, -25, [(a, few, SEA, 1)])
+turned, (a,) = square([picture(TINGED, (u < 0.3, YELLOW))], picture(ORANGE, (u < 0.3, YELLOW)))
+check("grey that's drawn orange, beside a yellow that's right", turned, 0, [(a, u < 0.28, YELLOW, 1)])
+turned, (a,) = square([picture(YELLOW)], picture(ORANGE), halves=True)
+check("one picture for two materials", turned, -25)
+if abs(apart(np.median(hue(looks(a))), hue(looks(np.array([ORANGE])))[0])) > 5:
+    wrong.append("one picture for two materials was turned more than once")
+turned, (a, b) = square([picture(YELLOW), picture(OLIVE)], picture(ORANGE, (right, OLIVE)), halves=True)
+check("two pictures, one of them right", turned, -25, [(b, all_, OLIVE, 1)])
+outside = u > 0.55
+turned, (a,) = square([picture(YELLOW)], picture(ORANGE, (outside, BLUE + [0.0])))
+check("a drawing that's smaller than the model, on blue", turned, -25)
+turned, (a,) = square([picture(YELLOW)], picture(GREY, (u < 0.15, ORANGE)))
+check("mostly drawn grey", turned, 0, [(a, all_, YELLOW, 1)])
+dot = (u - 0.5) ** 2 + (v - 0.5) ** 2 < 0.07 ** 2
+turned, (a,) = square([picture(BLUE, (dot, YELLOW))], picture(BLUE, (dot, ORANGE)))
+check("a dot of yellow, drawn orange", turned, 0, [(a, dot, YELLOW, 1)])
+turned, (a,) = square([picture(YELLOW, (right, RED))], picture(ORANGE, (right, BLUE)), seen=lambda x, y: x < 0.49)
+check("a red half that isn't in the drawing", turned, -25, [(a, u > 0.52, RED, 1)])
+turned, (a, b) = square([picture(YELLOW), picture(YELLOW)], picture(ORANGE), seen=lambda x, y: x < 0.51, halves=True)
+check("a second picture that isn't in the drawing", turned, -25, [(b, all_, YELLOW, 1)])
+turned, (a,) = square([picture(YELLOW)], picture(ORANGE), seen=lambda x, y: False)
+check("nothing seen", turned, 0, [(a, all_, YELLOW, 1)])
+print("WRONG " + " | ".join(wrong) if wrong else "ALL RIGHT")
+`)
+	if !strings.Contains(out, "ALL RIGHT") {
+		_, wrong, _ := strings.Cut(out, "WRONG ")
+		t.Error(strings.Join(strings.Split(strings.TrimSpace(wrong), " | "), "\n"))
+	}
+}
+
 // labHue is a colour's hue in degrees and how strong it is, in OKLab.
 func labHue(c color.NRGBA) (hue, strong float64) {
 	f := func(v uint8) float64 {

@@ -738,13 +738,10 @@ def as_drawn(ob, px, view):
     around = np.stack([px[row + i, col + j] for i in (-2, 0, 2) for j in (-2, 0, 2)])
     inside = around[:, :, 3].min(0) > 0.95  # at its outline the two are easily a little apart
     drawn = looks(around[:, :, :3].mean(0))
-    turned, done = 0.0, set()
-    for k, material in enumerate(me.materials):
-        image = colour_picture(material) if material else None
-        here = inside & (slot == k)
-        if image is None or image in done or here.sum() < 500:
-            continue
-        done.add(image)
+    turned = 0.0
+    pictures = [colour_picture(m) if m else None for m in me.materials]
+    for image in dict.fromkeys(p for p in pictures if p):
+        here = inside & np.isin(slot, [k for k, p in enumerate(pictures) if p == image])
         tw, th = image.size
         pixels = np.empty(tw * th * 4, dtype=np.float32)
         image.pixels.foreach_get(pixels)
@@ -767,17 +764,17 @@ def as_drawn(ob, px, view):
             found.append((middle, by, more, agree.sum()))
         # The drawing's outline fits the model's only roughly, so a thin gold line on a green boiler is held to the green
         # beside it: what would get the hue of something bigger on it stays as it came.
-        found = [f for f in found if not any(g[3] > 2 * f[3] and abs(apart(g[0], f[0])) > 25 and abs(apart(g[0] + g[1], f[0] + f[1])) < 20 for g in found)]
+        found = [f for f in found if not any(g[3] > 2 * f[3] and abs(apart(g[0] + g[1], f[0] + f[1])) < 20 for g in found)]
         if not found:
             continue
         turned = max([turned] + [f[1] for f in found], key=abs)
         lab = looks(pixels[:, :, :3].reshape(-1, 3))
-        angle, strong = hue(lab), strength(lab)
-        by, more, sure = np.zeros(len(lab)), np.zeros(len(lab)), np.full(len(lab), 1e-6)
+        angle = hue(lab)
+        by, more, sure, known = np.zeros(len(lab)), np.zeros(len(lab)), np.full(len(lab), 1e-6), np.zeros(len(lab))
         for middle, b, m, n in found:
-            near = np.exp(-((apart(angle, middle) / 14.0) ** 2)) * n
-            by, more, sure = by + near * b, more + near * (m - 1), sure + near
-        part = np.clip(sure / (0.02 * coloured.sum()), 0, 1) * np.clip((strong - 0.02) / 0.04, 0, 1) / sure  # what's grey stays so
+            near = np.exp(-((apart(angle, middle) / 14.0) ** 2))
+            by, more, sure, known = by + near * n * b, more + near * n * (m - 1), sure + near * n, np.maximum(known, near)
+        part = np.clip(known / 0.13, 0, 1) / sure  # up to 20 degrees from one that's known; what's 30 and more away stays as it is
         by, more = np.radians(by * part), 1 + more * part
         a, b = lab[:, 1] * more, lab[:, 2] * more
         lab[:, 1], lab[:, 2] = a * np.cos(by) - b * np.sin(by), a * np.sin(by) + b * np.cos(by)
