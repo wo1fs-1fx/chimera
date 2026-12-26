@@ -152,11 +152,7 @@ func (a *App) comfyFor(ctx context.Context, p *installedPlugin, progress func(st
 		}
 	}
 	a.comfyLetGo(ctx, say) // one of the person's own may hold a graphics card since its last picture (gpu_letgo.go)
-	if a.ollama != nil {
-		if free, known := freeMemoryNow(); a.separateGPU() || known && free < headRoom {
-			a.unloadIdleOllama(ctx) // and Ollama models nothing uses, where there isn't room for both
-		}
-	}
+	a.ollamaMakesRoom(ctx)
 	u, err := a.comfy.use(ctx, say)
 	if err != nil {
 		if ctx.Err() != nil {

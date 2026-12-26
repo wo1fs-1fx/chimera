@@ -121,6 +121,82 @@ func TestComfyUILetsGoOfTheCard(t *testing.T) {
 	}
 }
 
+// Before a Head that makes pictures or 3D models starts, Ollama lets go of what nobody is using: always on a graphics card
+// with memory of its own, else when there's little free. FX4's picture tool ran out of memory beside Hydra 1.0, which had
+// been asked a moment before whether that tool should take the request.
+func TestOllamaMakesRoomForAPictureTool(t *testing.T) {
+	a, _, _ := cardApp(t)
+	o := newKeepsOllama(t)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.ollama.check()
+	installHead(t, a, "reads", "Reads", false)
+	a.tools.mu.Lock()
+	a.tools.plugins["reads"].Manifest.TaskKinds, a.tools.plugins["reads"].Manifest.Produces = []string{"summary"}, []string{"text/plain"}
+	a.tools.mu.Unlock()
+	free, was := int64(64<<30), freeMemoryNow
+	freeMemoryNow = func() (int64, bool) { return free, true }
+	t.Cleanup(func() { freeMemoryNow = was })
+	a.node.mu.Lock()
+	a.node.running["s0"] = &runningStep{ID: "s0", Model: "small:4b", ollama: true, cancel: func() {}} // at work for somebody
+	a.node.mu.Unlock()
+	mac := SysInfo{OS: "macOS", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	for _, c := range []struct {
+		name, head string
+		sys        SysInfo
+		free       int64
+		gone       string
+	}{
+		{"a card of its own", "paints", roomySys, 64 << 30, "hydra:1.0"},
+		{"a tool that needs no card", "reads", roomySys, 64 << 30, ""},
+		{"a Mac with room", "paints", mac, 64 << 30, ""},
+		{"a Mac without", "paints", mac, 20 << 30, "hydra:1.0"},
+	} {
+		o.has("hydra:1.0", "small:4b")
+		a.sysMu.Lock()
+		a.sys = c.sys
+		a.sysMu.Unlock()
+		free = c.free
+		a.runPlugin(context.Background(), "s1", c.head, []byte(`{}`), nil) // (there's nothing in its folder to run)
+		if _, gone := o.said(); gone != c.gone {
+			t.Errorf("%s: %q was let go, want %q", c.name, gone, c.gone)
+		}
+	}
+}
+
+// It waits for what was let go to be gone, not for what stays.
+func TestAModelLetGoIsGoneBeforeTheToolStarts(t *testing.T) {
+	a, _, _ := cardApp(t)
+	var mu sync.Mutex
+	var asked time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/version":
+			w.Write([]byte(`{"version":"0.40.21"}`))
+		case "/api/generate":
+			asked = time.Now()
+			w.Write([]byte(`{"done":true}`))
+		case "/api/ps":
+			if asked.IsZero() || time.Since(asked) < 700*time.Millisecond { // its program takes a moment to end
+				w.Write([]byte(`{"models":[{"name":"hydra:1.0","model":"hydra:1.0"}]}`))
+				return
+			}
+			w.Write([]byte(`{"models":[]}`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	a.ollama = NewOllamaMonitor(a, srv.URL)
+	a.ollama.check()
+	t0 := time.Now()
+	a.ollamaMakesRoom(context.Background())
+	if took := time.Since(t0); took < 700*time.Millisecond || took > 2500*time.Millisecond {
+		t.Errorf("it came back after %v", took)
+	}
+}
+
 // How busy a computer's processor is with its own work counts too, by what its heartbeats say while none of
 // the network's runs there, and goes on counting while a step does. A program that starts, or a step's own
 // work, isn't it.

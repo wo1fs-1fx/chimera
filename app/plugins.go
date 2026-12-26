@@ -669,6 +669,9 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			})
 		}
 	}
+	if p.needsRoom() && !p.Probe.ComfyUI { // (Chimera's own ComfyUI sees to it as it starts)
+		a.ollamaMakesRoom(ctx)
+	}
 	comfy, why := a.comfyFor(ctx, p, progress) // Chimera's own ComfyUI, for a Head that works through it (comfy.go)
 	if why != "" {
 		return pluginRunResult{Error: why, Retryable: true, Cancelled: ctx.Err() != nil}
