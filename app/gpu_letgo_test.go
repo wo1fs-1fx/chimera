@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -295,5 +297,115 @@ func TestASmallModelGetsNoJobWhileABiggerOneCould(t *testing.T) {
 	pace.markSlow(two, slow, 2)
 	if m, _ := jobModelOn(two, pace); m.Name != "qwen4" {
 		t.Errorf("in place of its slow 35B: %s", m.Name)
+	}
+}
+
+// A Head that's stopped leaves nothing behind in the person's own ComfyUI: the job it had at work is told to stop, and the
+// one that waited goes. What stood in the queue before stays, and so does what the person put there themselves meanwhile.
+func TestAStoppedHeadLeavesNoJobInComfyUI(t *testing.T) {
+	if findPython() == "" || !canSandbox() || runtime.GOOS == "windows" {
+		t.Skip("needs Python and a sandbox")
+	}
+	type job struct {
+		id    string
+		extra map[string]any
+	}
+	var mu sync.Mutex
+	queue := []job{{"before", map[string]any{"client_id": "x"}}}
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		b, _ := io.ReadAll(r.Body)
+		if r.Method == "POST" && r.URL.Path != "/prompt" {
+			asked = append(asked, r.URL.Path+" "+string(b))
+		}
+		switch r.URL.Path {
+		case "/prompt":
+			var in struct {
+				ID    string         `json:"prompt_id"`
+				Extra map[string]any `json:"extra_data"`
+			}
+			json.Unmarshal(b, &in)
+			if strings.HasSuffix(in.ID, "first") && in.ID != "late-first" { // the one before is done as the Head's first one comes
+				queue = nil
+			}
+			if in.Extra == nil {
+				in.Extra = map[string]any{}
+			}
+			in.Extra["client_id"] = "head"
+			queue = append(queue, job{in.ID, in.Extra})
+			w.Write([]byte(`{}`))
+		case "/queue":
+			var all [2][]any
+			for i, j := range queue {
+				n := min(i, 1)
+				all[n] = append(all[n], []any{i, j.id, map[string]any{}, j.extra, []any{}})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"queue_running": all[0], "queue_pending": all[1]})
+		case "/interrupt":
+			w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("COMFYUI_URL", srv.URL)
+	dir := t.TempDir()
+	writeStandInHead(t, dir, "models", `
+import json, os, sys, time, urllib.request
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True, "caps": [], "missing": []}))
+    sys.exit(0)
+def put(id, extra=None):
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(os.environ["COMFYUI_URL"] + "/prompt", json.dumps({"prompt_id": id, "extra_data": extra}).encode()), timeout=10).read()
+job = json.load(sys.stdin)["request"]
+put(job + "-first")
+put(job + "-second")
+put(job + "-theirs", {"extra_pnginfo": {"workflow": {"nodes": []}}})
+sys.stderr.write(json.dumps({"event": "progress", "fraction": 0.5, "message": "at work"}) + "\n")
+sys.stderr.flush()
+if job != "short":
+    time.sleep(60)
+print(json.dumps({"ok": True, "summary": "made"}))
+`)
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	a.tools.scan()
+	p := a.tools.Plugin("models")
+	if p == nil || !p.Probe.Have {
+		t.Fatalf("the Head isn't there: %+v", p)
+	}
+	p.Manifest.Network, p.Manifest.Env = "localhost", []string{"COMFYUI_URL"}
+	run := func(request string) pluginRunResult {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		return a.runPlugin(ctx, "s1", "models", []byte(`{"request": "`+request+`", "options": {}}`), func(s string, _ float64) {
+			if s == "at work" && request != "short" {
+				cancel()
+			}
+		})
+	}
+	if res := run("short"); res.Error != "" {
+		t.Fatalf("the Head: %+v", res)
+	}
+	if mu.Lock(); asked != nil {
+		t.Errorf("one that's done: %q", asked)
+	}
+	mu.Unlock()
+	if res := run("long"); !res.Cancelled {
+		t.Fatalf("not stopped: %+v", res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Sort(asked); strings.Join(asked, "\n") != `/interrupt {"prompt_id":"long-first"}`+"\n"+`/queue {"delete":["long-second"]}` {
+		t.Errorf("ComfyUI was told %q", asked)
+	}
+	// One of somebody else's is at work all the while: it isn't touched, and the Head's own only waited.
+	asked, queue = nil, []job{{"before", map[string]any{"client_id": "x"}}}
+	mu.Unlock()
+	res := run("late")
+	mu.Lock()
+	if !res.Cancelled || strings.Join(asked, "\n") != `/queue {"delete":["late-first","late-second"]}` && strings.Join(asked, "\n") != `/queue {"delete":["late-second","late-first"]}` {
+		t.Errorf("beside another's job: %+v, ComfyUI was told %q", res, asked)
 	}
 }

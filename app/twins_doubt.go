@@ -1,0 +1,472 @@
+package main
+
+// Who is wrong, the work or the check? (twins_try.go). On 19 games that ran, 21 of Remus's checks came out wrong, and all
+// but one of those were wrong themselves: one pressed keys the page never hears, one walked the wrong way by the page's
+// axes, one put a wolf into the campfire, which pushed it aside, and most looked too early. Romulus, asked to put right
+// what's wrong, bent the games to them: digging on a block island worked before that and not after, and all the checks
+// came out right (Dec 26 2026).
+//
+// So before anything is changed Remus looks again at what came out wrong, with nothing to do but say who's wrong. He
+// follows each check through the code as it runs. A check that's wrong itself he writes anew, and that one runs in its
+// place: only when it comes out right is the work cleared of it. Asked just who's wrong, he had seen that a check stopped
+// forty centimeters short of a crypt's door, and looked no further; nobody could go through that door from anywhere.
+// What's wrong with the work goes to Romulus with what he saw.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	doubtRoom   = 6_144 // tokens he may write over them
+	doubtShows  = 2_200 // characters of a check he's shown
+	doubtTells  = 900   // characters of what he says of a check that go on to Romulus
+	doubtRounds = 2     // times he may put the same one right,
+	doubtLooks  = 2     // and ask to see what things held in it
+	doubtValues = 8     // that many of them at once
+)
+
+const twinDoubt = `Somebody who has never used it wrote checks for it, and Chimera ran %s. These came out wrong:%s
+
+Who is wrong, the WORK or the check? Both happen, and the first time it's more often the check. A check is wrong when
+%s
+%s
+
+Take them one after the other. Follow the check through the WORK's code as it would run, in two to five short sentences: what it sets or asks, what the WORK's own code does with that, and why it came out so. Then give one line, which is one of these:
+
+VERDICT 1: WORK ` + "`the one line of the WORK that does it wrong, copied exactly`" + ` and what the person would run into
+
+VERDICT 1: CHECK
+
+when the check is wrong. Right under that goes the check anew, whole, written as it stands above, in a ` + "```%s" + ` block: it tests the same thing, set up so that the WORK's own code gets to it. It runs in place of the old one. Leave the block out when nobody asked for what the check wants.%s`
+
+// doubtSee is the third way out, on a page: he's shown what things held. A check had stopped a train right at a station,
+// and nobody got on. He went through the code, found that it had to work, wrote "I cannot find a page bug", and guessed
+// that the check was wrong. Each of the six stations had counted as left behind since the first frame, and one look at
+// that would have told him.
+const doubtSee = `
+
+VERDICT 1: SHOW ` + "`speed`, `doors[0].open`" + `
+
+when the code says that it should have come out right, or you can't tell what happened. Never guess then. Name up to 8 of the page's own variables, or things in them, that the lines you followed go by. Chimera runs the check once more and tells you what each held as it began and when it went wrong, and you decide after that.`
+
+// doubtLook is what he's asked first of a check that he has put right and that came out wrong all the same: not who's wrong,
+// only what he wants to see. Left to himself he mostly didn't look, and changed the check once more for another guess.
+const doubtLook = `Somebody who has never used it wrote checks for it, and Chimera ran them on the page. You have put right what was wrong with these, and they came out wrong all the same:%s
+
+Don't guess again: look. By which of the page's own variables does it go whether that comes out right? Follow the lines that should have made it so, and take what stands in their conditions as well. Name up to 8 of them for each check, as they can be read in the page, and nothing else, like this:
+
+VERDICT 1: SHOW ` + "`speed`, `doors[0].open`, `doors[0].locked`" + `
+
+Chimera runs the check once more and tells you what each held as it began and when it went wrong.`
+
+const doubtPage = `- it puts a thing where the WORK's own loop moves it on or sets it anew in the next frame, or where something else pushes it away,
+- it walks, turns or aims another way than the WORK's code does with those keys or angles, or stops short of the place,
+- it looks before the WORK had the time for it, or wants an exact number of something that goes on by itself,
+- it sets a number by hand on which the WORK only acts where the thing really happens,
+- it wants something nobody asked for, or looks at how a thing is made (which objects, how many lights) instead of what comes of it.`
+
+const doubtCode = `- it expects something else than what was asked for comes to, worked out by hand,
+- it calls the WORK another way than it's made for, or with what nobody would give it,
+- it wants something nobody asked for: an error of a certain kind, a certain wording, another shape of the result.`
+
+// doubtAsk is what he's asked of the checks that came out wrong. look: only what he wants to see of them.
+func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) string {
+	var b strings.Builder
+	see, saw := false, false
+	lang := map[bool]string{true: "js", false: "python"}[page]
+	for i, c := range wrong {
+		code := c.Code
+		if len(code) > doubtShows {
+			code = strings.ToValidUTF8(code[:doubtShows], "") + "\n…"
+		}
+		f := tickFence(code)
+		fmt.Fprintf(&b, "\n\n%d. %s\n%s%s\n%s\n%s\nIt came out wrong: %s", i+1, c.Name, f, lang, code, f, sentence(c.Said))
+		if len(c.Saw) == 3 {
+			b.WriteString(sawWords(c.Saw, p))
+		} else if c.Was != "" {
+			b.WriteString("\nJust then: " + c.Was)
+		}
+		if c.anew > 0 {
+			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same. That speaks for a fault in the code.)")
+		}
+		see, saw = see || c.looks < doubtLooks, saw || len(c.Saw) == 3
+	}
+	if look {
+		return twinHead(p, asked) + fmt.Sprintf(doubtLook, b.String())
+	}
+	work, how, wrongWhen, workWhen := "code", "them beside it", doubtCode, "The WORK is wrong when somebody who uses it as they asked would get the wrong thing, or nothing."
+	if page {
+		work, how, wrongWhen = "page", "each one on the page, loaded afresh and past its start screen", doubtPage
+		workWhen = "The WORK is wrong when it happens to the person too, who has only the keys, the mouse and the screen: a door nobody can ever go through, a hit that never counts. What only a check can bring about, by setting things from inside, is the check's own fault."
+	}
+	if saw {
+		workWhen += "\n\nYou have seen now what things held. Go by that, not by what the code should have done: which of those values isn't as it has to be for this to work, since when, and which of the lines that set it made it so?"
+	}
+	s := fmt.Sprintf(twinDoubt, how, "\x01", wrongWhen, workWhen, lang, map[bool]string{true: doubtSee}[page && see])
+	s = strings.NewReplacer("VERDICT 1: WORK", "VERDICT 1: "+strings.ToUpper(work), "WORK", work, "\x01", b.String()).Replace(s)
+	return twinHead(p, asked) + s + "\n\nNow go through " + map[bool]string{true: "the check", false: "the checks, one after the other"}[len(wrong) == 1] + ", each with its VERDICT line at the end."
+}
+
+// doubtOnly asks for those lines when he ran out of room over it, or left some out.
+const doubtOnly = "\n\n[Chimera: this is what you wrote over it, and not every check has its line. Give only the VERDICT lines now, one for each check, from what you had worked out.]\n\n"
+
+// fenceEndRe is the line that ends a block of code.
+var fenceEndRe = regexp.MustCompile("^\\s*(?:`{3,}|~{3,})[^\\n]*")
+
+var verdictRe = regexp.MustCompile(`(?m)^[^\w\n]*VERDICT\s*(\d+)[^\w\n]*(CHECK|PAGE|CODE|SHOW)\b`)
+
+// verdict is what he says of a check, looking at it again: that the work is wrong, or the check, and why. anew is that
+// check as he'd have it ("": he'd leave it out). Or he wants to see what things held in it first (see).
+type verdict struct {
+	work      bool
+	why, anew string
+	see       []string
+}
+
+// valuesIn are what he wants to see, from the rest of that line: each in backticks, or else with commas between them.
+func valuesIn(s string) (see []string) {
+	parts := inlineTicksRe.FindAllStringSubmatch(s, -1)
+	if parts == nil {
+		depth, from := 0, 0
+		for i := 0; i <= len(s); i++ {
+			if i == len(s) || s[i] == ',' && depth == 0 {
+				parts = append(parts, []string{"", s[from:i]})
+				from = i + 1
+			} else if strings.IndexByte("([{", s[i]) >= 0 {
+				depth++
+			} else if strings.IndexByte(")]}", s[i]) >= 0 {
+				depth--
+			}
+		}
+	}
+	for _, m := range parts {
+		if v := strings.Trim(m[1], " \t;."); v != "" && len(v) <= 160 && len(see) < doubtValues && !slices.Contains(see, v) {
+			see = append(see, v)
+		}
+	}
+	return see
+}
+
+var inlineTicksRe = regexp.MustCompile("`([^`\n]+)`")
+
+// sawWords is what those things held, each with the lines of the page that set it. A model asked for the right one, was
+// told that stations[0].missed was true from the beginning on, and still blamed the check: the line that sets it, "dz < -20"
+// with every station 95 ahead, was one of three hundred.
+func sawWords(saw [][]string, p twinPiece) string {
+	var b strings.Builder
+	b.WriteString("\nWhat you asked to see, as the check began and when it went wrong (what's already so as it begins is the page's own doing):")
+	for i, name := range saw[0] {
+		if i >= len(saw[1]) || i >= len(saw[2]) {
+			break
+		}
+		held := saw[1][i] + ", then " + saw[2][i]
+		if saw[1][i] == saw[2][i] {
+			held = saw[1][i] + " all along"
+		}
+		b.WriteString("\n- " + inlineCode(name) + ": " + held)
+		if set := setOn(p.files, name); set != "" {
+			b.WriteString(". Set on " + set)
+		}
+	}
+	return b.String()
+}
+
+var (
+	seeTailRe = regexp.MustCompile(`(?:\.(?:length|size)|\[[^\[\]]*\])$`)
+	seeNameRe = regexp.MustCompile(`^(?:[\w$]+(?:\[[^\[\]]*\])*\.)*?(?:([A-Za-z_$][\w$]*)(?:\[[^\[\]]*\])*\.)??(?:([A-Za-z_$][\w$]*)(?:\[[^\[\]]*\])*\.)?([A-Za-z_$][\w$]*)$`)
+)
+
+// setOn are the lines of the code that set what a name like stations[0].missed stands for, the first four; "" when none
+// does, or it's no such name.
+func setOn(files []codeFile, name string) string {
+	for seeTailRe.MatchString(name) {
+		name = seeTailRe.ReplaceAllString(name, "")
+	}
+	m := seeNameRe.FindStringSubmatch(name)
+	if m == nil {
+		return ""
+	}
+	owner, last := regexp.QuoteMeta(m[2]), regexp.QuoteMeta(m[3])
+	const op = `\s*(?:=(?:[^=>]|$)|[-+*/%|&^]=|\*\*=|\+\+|--)`
+	const list = `\.(?:push|pop|shift|unshift|splice|fill|sort|set|add|delete|clear|copy|length\s*=)\b`
+	what := `(?:^|[^\w$.])` + last + `(?:` + op + `|` + list + `)|(?:\+\+|--)\s*` + last + `\b` // a name of its own
+	if owner != "" {
+		what = `\.` + last + `(?:` + op + `|` + list + `)|(?:\+\+|--)\s*[\w$.\[\]]+\.` + last + `\b`
+		if len(m[3]) == 1 { // position.z: by its owner too, or it would be anybody's z
+			if owner = `\b` + owner; m[1] != "" { // and train.position.z by the train's
+				owner = `\b` + regexp.QuoteMeta(m[1]) + `\.` + owner
+			}
+			what = owner + `\.` + last + op + `|` + owner + `\.(?:set|copy|add\w*|sub\w*|lerp\w*|multiply\w*|apply\w*)\(`
+		}
+	}
+	re, err := regexp.Compile(what)
+	if err != nil {
+		return ""
+	}
+	var on []string
+	n := 0
+	for _, f := range files {
+		for i, l := range strings.Split(f.Text, "\n") {
+			at := re.FindStringIndex(l)
+			if at == nil {
+				continue
+			}
+			if n++; n <= 4 {
+				where := fmt.Sprintf("line %d", i+1)
+				if len(files) > 1 {
+					where = "`" + f.Name + "`, " + where
+				}
+				on = append(on, where+": "+inlineCode(clipLine(l, at[0]+1)))
+			}
+		}
+	}
+	if n > 4 {
+		on = append(on, fmt.Sprintf("%d more", n-4))
+	}
+	return strings.Join(on, "; ")
+}
+
+// seeing is a check that notes what those things hold as it begins and when it goes wrong.
+func seeing(c twinCheck, see []string) string {
+	name, _ := json.Marshal(c.Name)
+	names, _ := json.Marshal(see)
+	return "check(" + string(name) + ", async (T) => {\n  const see = " + string(names) + ", began = T.look(see);\n  try {\n    await (" + strings.TrimRight(strings.TrimSpace(c.Code), ";") +
+		"\n)(T);\n  } catch (e) {\n    e.saw = [see, began, T.look(see)];\n    throw e;\n  }\n});"
+}
+
+// verdictsIn are the ones an answer to that many checks holds, by the check's number.
+func verdictsIn(answer string, checks int, page bool) map[int]verdict {
+	all := map[int]verdict{}
+	from := 0
+	found := verdictRe.FindAllStringSubmatchIndex(answer, -1)
+	same := len(found) == checks && !slices.ContainsFunc(found, func(m []int) bool { return answer[m[2]:m[3]] != "1" }) // "VERDICT 1" under each, as in the example
+	for i, m := range found {
+		n, _ := strconv.Atoi(answer[m[2]:m[3]])
+		if same {
+			n = i + 1
+		}
+		end, till := m[1], len(answer)
+		if j := strings.IndexByte(answer[end:], '\n'); j >= 0 {
+			end += j
+		} else {
+			end = len(answer)
+		}
+		if i+1 < len(found) {
+			till = found[i+1][0]
+		}
+		// Why: the words of its line, else the paragraph before it.
+		why := strings.Trim(answer[m[1]:end], " \t*_:;,.–—-")
+		if before := strings.TrimSpace(answer[from:m[0]]); len(why) < 40 {
+			if j := strings.LastIndex(before, "\n\n"); j >= 0 {
+				before = before[j+2:]
+			}
+			why = strings.TrimSpace(before + " " + why)
+		}
+		if len(why) > doubtTells {
+			why = "…" + strings.ToValidUTF8(why[len(why)-doubtTells:], "")
+		}
+		v := verdict{work: answer[m[4]:m[5]] == "PAGE" || answer[m[4]:m[5]] == "CODE", why: why}
+		if from = end; answer[m[4]:m[5]] == "SHOW" {
+			v.see = valuesIn(answer[m[1]:end])
+			if v.see == nil {
+				continue
+			}
+		}
+		if !v.work && v.see == nil && end < till {
+			if blocks := codeBlocks(answer[end:till]); len(blocks) > 0 { // what comes after it is about the next one
+				v.anew = checksIn("```\n"+blocks[0].Body+"\n```", page)
+				if body := strings.TrimRight(strings.TrimSpace(blocks[0].Body), ";"); v.anew == "" && page && checkBodyRe.MatchString(body) {
+					v.anew = body // only what it does, as he was shown it
+				}
+				if j := strings.Index(answer[end:till], blocks[0].Body); j >= 0 {
+					from = end + j + len(blocks[0].Body)
+					if m := fenceEndRe.FindStringIndex(answer[from:till]); m != nil {
+						from += m[1]
+					}
+				}
+			}
+		}
+		if _, had := all[n]; !had {
+			all[n] = v
+		}
+	}
+	return all
+}
+
+// blind says of a check that he has put it right, that it came out wrong all the same, and that he hasn't asked to see why.
+func blind(c twinCheck) bool { return c.anew > 0 && c.looks == 0 }
+
+// key is a check as it stands: put right, it's another one.
+func (c twinCheck) key() string { return c.Name + "\x00" + c.Code }
+
+// wanted says whether a check is still one to run: not one of those he took back.
+func (t *twins) wanted(name string) bool { return !t.off[name] }
+
+// doubts has him look again at the checks that came out wrong. wrong are the ones where it's the work, with what he saw in
+// them (Why). right are the ones that come out right after all, mostly once he had put right a mistake of his own (anew),
+// and took those he takes back: neither says anything against the work.
+func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twinTries, all []twinCheck, page bool) (wrong, right, took []twinCheck) {
+	if t.sure == nil {
+		t.sure, t.off, t.known = map[string]string{}, map[string]bool{}, map[string]bool{}
+	}
+	for name := range t.went {
+		t.known[name] = true
+	}
+	var ask []twinCheck
+	for _, c := range all { // one he has looked at before, or that came out right before Romulus changed something, needs no second look
+		if why, had := t.sure[c.key()]; had || c.Broke {
+			c.Why = why
+			wrong = append(wrong, c)
+		} else {
+			ask = append(ask, c)
+		}
+	}
+	say := func(prompt string, room int) (string, bool) {
+		var b strings.Builder
+		n, _, why := once(ctx, prompt, twinAtOnce, room, func(ev genEvent) {
+			if ev.Type == "requeued" || ev.Type == "replay" {
+				b.Reset()
+			}
+			b.WriteString(ev.Content)
+		})
+		t.work.Tokens += n
+		return b.String(), why == "" && ctx.Err() == nil
+	}
+	for len(ask) > 0 {
+		t.doing("doubts", "Remus is looking again at what came out wrong…")
+		var rest []twinCheck // (while he's asked what he wants to see of the others)
+		look := page && slices.ContainsFunc(ask, blind)
+		if look {
+			rest = slices.DeleteFunc(slices.Clone(ask), blind)
+			ask = slices.DeleteFunc(ask, func(c twinCheck) bool { return !blind(c) })
+		}
+		prompt := doubtAsk(p, t.asked, ask, page, look)
+		answer, ok := say(prompt, doubtRoom)
+		given := verdictsIn(answer, len(ask), page)
+		if see := valuesIn(answer); look && len(ask) == 1 && len(given) == 0 && see != nil && strings.Contains(answer, "`") {
+			given[1] = verdict{see: see} // the names alone
+		}
+		if ok && !look && len(given) < len(ask) && strings.TrimSpace(answer) != "" {
+			more, _ := say(prompt+doubtOnly+outBlock(answer, doubtRoom*3), 1_024)
+			for n, v := range verdictsIn(more, len(ask), page) {
+				if _, had := given[n]; !had {
+					given[n] = v
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return append(append(wrong, ask...), rest...), right, took
+		}
+		type piece struct { // one that runs once more: put right, or to see something in it
+			name, code string
+			anew       bool
+		}
+		var pieces []piece
+		again := map[string]twinCheck{} // those as they were
+		for i, c := range ask {
+			v, had := given[i+1]
+			if look && (!had || v.see == nil) { // he names nothing: on without
+				c.looks++
+				rest = append(rest, c)
+				continue
+			}
+			switch {
+			case had && v.see != nil && c.looks < doubtLooks:
+				c.looks++
+				pieces, again[c.Name] = append(pieces, piece{c.Name, "\n\n" + seeing(c, v.see), false}), c
+				log.Printf("twins: to see in a check: %s: %s", c.Name, shortLine(strings.Join(v.see, ", "), 300))
+			case !had, v.work, v.see != nil: // (he didn't say: it goes on as it came)
+				t.sure[c.key()], c.Why = v.why, v.why
+				wrong = append(wrong, c)
+			case v.anew != "" && c.anew < doubtRounds:
+				if page && checkBodyRe.MatchString(v.anew) {
+					name, _ := json.Marshal(c.Name)
+					v.anew = "check(" + string(name) + ", " + v.anew + ");"
+				}
+				c.anew++
+				pieces, again[c.Name] = append(pieces, piece{c.Name, "\n\n" + v.anew, true}), c
+			default:
+				t.off[c.Name] = true
+				took = append(took, c)
+			}
+			if had && !v.work && v.see == nil {
+				log.Printf("twins: a check was wrong itself: %s: %s", c.Name, shortLine(v.why, 300))
+			}
+		}
+		if len(pieces) == 0 {
+			if ask = rest; look {
+				continue
+			}
+			break
+		}
+		t.doing("tries", "Trying those out once more…")
+		tryThem := func(some []piece) ([]twinCheck, bool) {
+			code, stays, names := t.checks, "", map[string]bool{}
+			for _, p := range some {
+				code += p.code
+				if names[p.name] = true; p.anew {
+					stays += p.code
+				}
+			}
+			list, why := run(ctx, code, func(name string) bool { return names[name] || !t.known[name] }) // (what he put right may have another name)
+			if why == "" {
+				t.checks += stays // the last of a name is the one that counts
+			}
+			return list, why == ""
+		}
+		list, ok := tryThem(pieces)
+		for i := range pieces { // one that can't be read takes all the others with it: one by one, then
+			if !ok && len(pieces) > 1 && ctx.Err() == nil {
+				one, _ := tryThem(pieces[i : i+1])
+				list = append(list, one...)
+			}
+		}
+		if ctx.Err() != nil {
+			return append(append(wrong, ask...), rest...), right, took
+		}
+		ask = rest
+		for _, c := range list {
+			old, had := again[c.Name]
+			if had && old.Code == c.Code { // the one it was: what he gave has another name
+				continue
+			}
+			if !had { // which one that is
+				for _, p := range pieces {
+					if was, open := again[p.name]; open && p.anew && (old.Name == "" || strings.Contains(p.code, c.Name)) {
+						old = was
+					}
+				}
+				t.off[old.Name] = true
+			}
+			delete(again, old.Name)
+			t.known[c.Name] = true
+			if strings.Contains(c.Code, "T.look(see)") {
+				c.Code = old.Code
+			}
+			c.anew, c.looks = old.anew, old.looks
+			switch {
+			case c.OK:
+				right = append(right, c)
+			case c.Cant:
+				t.off[c.Name] = true
+				took = append(took, c)
+			default:
+				ask = append(ask, c)
+			}
+		}
+		for _, p := range pieces { // what he gave for it can't be run
+			if c, left := again[p.name]; left {
+				t.off[p.name] = true
+				took = append(took, c)
+			}
+		}
+	}
+	return wrong, right, took
+}

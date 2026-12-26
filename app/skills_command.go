@@ -87,6 +87,20 @@ func withoutCalls(text string, called []Skill) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
+// withoutNames is a text with those /names taken out, as it stands otherwise.
+func withoutNames(text string, known map[string]bool) string {
+	var b strings.Builder
+	last := 0
+	for _, s := range commandSpans(text, known) {
+		b.WriteString(text[last:s.from])
+		if last = s.to; last < len(text) && text[last] == ' ' {
+			last++
+		}
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
 // calledJob is the job for a message that called skills: its style and skills, those the
 // chat was given already, and, when it called a style and no skill, the skills its words
 // point at, to pick one to build with (never a style, or one that's mostly a look).

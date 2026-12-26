@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -104,5 +106,64 @@ func TestWhereAFramesTimeIsWorkedOut(t *testing.T) {
 	}
 	if s := stillClockWords("?", ""); strings.Contains(s, "line") || !strings.HasPrefix(s, stillClock) {
 		t.Error(s)
+	}
+}
+
+func TestAClockAskedTwice(t *testing.T) {
+	const made = "const clock = new THREE.Clock();\n"
+	for code, want := range map[string]string{
+		made + "function animate() {\n  const t = clock.getElapsedTime();\n  const dt = Math.min(clock.getDelta(), 0.05);\n}":                    "clock",
+		made + "function animate() {\n  const t = clock.getElapsedTime(), dt = clock.getDelta();\n}":                                             "clock",
+		made + "loop(() => {\n  const t = clock.getElapsedTime();\n  if (t > 3) { walk(t); }\n  const dt = clock.getDelta();\n  if (dt) {}\n});": "clock",
+		"this.clock = new Clock();\nupdate() {\n  this.t = this.clock.getElapsedTime();\n  this.dt = this.clock.getDelta();\n}":                  "this.clock",
+		"const s = { time: new THREE.Clock(true) };\nfunction f() { a(s.time.getElapsedTime()); b(s.time.getDelta()); }":                         "s.time",
+		// The right way round, and what isn't sure.
+		made + "function animate() {\n  const dt = clock.getDelta();\n  const t = clock.getElapsedTime();\n}":                                                 "",
+		made + "function animate() {\n  const dt = clock.getDelta(), t = clock.getElapsedTime(), more = clock.getDelta();\n}":                                 "",
+		made + "function animate() {\n  const t = clock.getElapsedTime();\n  if (creeping) {\n    creep += clock.getDelta();\n  }\n}":                         "",
+		made + "function time() { return clock.getElapsedTime(); }\nfunction step() { return clock.getDelta(); }":                                             "",
+		made + "function animate() {\n  const t = clock.getElapsedTime();\n  const dt = Math.min(clock.getDelta(), .05) || .016;\n}":                          "",
+		made + "function animate() {\n  const t = clock.getElapsedTime();\n  const dt = Math.max(1 / 120, clock.getDelta());\n}":                              "",
+		made + "const other = new THREE.Clock();\nfunction animate() {\n  const t = clock.getElapsedTime();\n  const dt = other.getDelta();\n}":               "",
+		made + "const myclock = new THREE.Clock();\nfunction f() {\n  const t = clock.getElapsedTime();\n  const dt = myclock.getDelta();\n}":                 "",
+		"class Watch { getElapsedTime() { return 1; } getDelta() { return 1; } }\nconst w = new Watch();\nfunction f() { w.getElapsedTime(); w.getDelta(); }": "",
+	} {
+		reply := "It goes round.\n\n```html\n" + code + "\n```\nThat's `clock.getElapsedTime()` and `clock.getDelta()`."
+		mended, names := mendClocks(reply)
+		is := reply
+		if want != "" {
+			is = strings.Replace(reply, want+".getElapsedTime()", want+".elapsedTime", 1)
+		}
+		if mended != is || strings.Join(names, ", ") != want {
+			t.Errorf("%s\nnames %q:\n%s", code, names, mended)
+		}
+		if why := clockTwice(code, "the page"); (why != "") != (want != "") {
+			t.Errorf("%s\n%q", code, why)
+		}
+	}
+	// Two blocks and two clocks; what stands in the words around them stays.
+	one := made + "function animate() {\n  const t = clock.getElapsedTime();\n  const dt = clock.getDelta();\n}"
+	two := strings.ReplaceAll(one, "clock", "watch")
+	got, names := mendClocks("`clock.getElapsedTime()`, `clock.getDelta()`\n\n```js\n" + one + "\n```\n\nIt had said clock.getElapsedTime(), then clock.getDelta().\n\n~~~js\n" + two + "\n\n" + strings.Replace(two, "const watch = new THREE.Clock();\n", "", 1) + "\n~~~\n")
+	if strings.Count(got, ".getElapsedTime()") != 2 || strings.Count(got, "clock.elapsedTime;") != 1 || strings.Count(got, "watch.elapsedTime;") != 2 || strings.Join(names, ", ") != "clock, watch, watch" {
+		t.Errorf("%q\n%s", names, got)
+	}
+	want := "what moves by steps on it stands still: `clock.getElapsedTime()` asks the clock too, so the `clock.getDelta()` after it gives next to nothing. Read `clock.elapsedTime` there instead (the page, line 3, column 19)"
+	if got := clockTwice(one, "the page"); got != want {
+		t.Errorf("%q", got)
+	}
+	if got := quoteLines([]string{want}, one); len(got) != 1 || got[0] != want+". Line 3 is `const t = clock.getElapsedTime();`" {
+		t.Errorf("%q", got)
+	}
+	// In a script beside the page.
+	folder := t.TempDir()
+	const html = "<!doctype html><html><body><script type=\"module\" src=\"js/main.js\"></script></body></html>"
+	putFile(t, filepath.Join(folder, "index.html"), html)
+	if err := os.Mkdir(filepath.Join(folder, "js"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(folder, "js", "main.js"), one)
+	if got := clocksOf(html, folder, "index.html"); !strings.HasSuffix(got, "(`js/main.js`, line 3, column 19)") {
+		t.Errorf("%q", got)
 	}
 }

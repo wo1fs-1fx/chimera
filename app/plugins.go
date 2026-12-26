@@ -737,6 +737,14 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(p.Manifest.TimeoutS)*time.Second)
 	defer cancel()
+	if comfy == nil && p.Manifest.Network != "" { // it may put jobs into a ComfyUI of the person's own (gpu_letgo.go)
+		was := comfyQueued(cctx)
+		defer func() {
+			if cctx.Err() != nil && was != nil {
+				comfyCallOff(was)
+			}
+		}()
+	}
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = runDir
 	cmd.Env = pluginEnv(p.Manifest, out, cache, a.tools.Path("blender"), stepID)

@@ -938,6 +938,11 @@ func TestWhatRemusIsToldOfTheChat(t *testing.T) {
 	if !strings.HasPrefix(asked, "How long does the boat take?") || !strings.HasSuffix(asked, "And back?") || !strings.HasPrefix(near, "[Chimera: it's Monday.]") || strings.Contains(near, "goes back at six") || strings.Contains(near, "Two hours") {
 		t.Errorf("of code: %q, %q", asked, near)
 	}
+	// The names of the skills they called say nothing of what was asked; a path that looks like one stays.
+	s.Messages[0] = SessionMessage{Role: "user", Content: "/platformer a boat /signal game\nwith a stop at /signal/x, please", Skills: []string{"platformer"}, Style: "signal"}
+	if asked, _ = twinAsked(s, "g", false); asked != "a boat game\nwith a stop at /signal/x, please\nAnd back?" {
+		t.Errorf("with skills called: %q", asked)
+	}
 	s.Messages[2].Content = strings.Repeat("And how long does it take back? ", 20)
 	if _, near = twinAsked(s, "g", true); strings.Contains(near, "The answer before") {
 		t.Errorf("a long message says itself what it's about: %q", near)

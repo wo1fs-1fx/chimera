@@ -26,8 +26,9 @@ const twinFindHTML = (f) => `<li>${f.where ? `<span class="tw-where">${esc(first
 function twinTried(x, took) {
   const n = (x.finds || []).length, right = (x.right || []).length, all = n + right;
   const cant = x.out ? ` (${x.out} more couldn't be made)` : "";
-  const how = !n ? (all === 1 ? "his check came out right" : `all ${all} checks came out right`)
-    : !right ? (all === 1 ? "his check came out wrong" : `all ${all} checks came out wrong`) : `${right} of ${all} checks came out right, ${n === 1 ? "one" : n} didn't`;
+  const own = !x.own ? "" : `${all === 1 ? "" : `, ${x.own === 1 ? "one" : x.own} of them`} once he had put right ${x.own === 1 ? "a mistake" : "mistakes"} of his own`; // twins_doubt.go
+  const how = !n ? (all === 1 ? "his check came out right" : `all ${all} checks came out right`) + own
+    : !right ? (all === 1 ? "his check came out wrong" : `all ${all} checks came out wrong`) : `${right} of ${all} checks came out right${own}${own ? ", and" : ","} ${n === 1 ? "one" : n} didn't`;
   return `Remus tried it out${took}: ${how}${cant}${n ? ":" : "."}`;
 }
 
@@ -42,6 +43,7 @@ function twinSteps(t) {
       : `Remus read it through${took(x)} and found ${n ? plural(n, "thing") : "nothing wrong"}${out}${n ? ":" : "."}`;
     h += `<div class="tw-step"><p>${esc(head)}</p>${n ? `<ol>${x.finds.map(twinFindHTML).join("")}</ol>` : ""}`
       + ((x.right || []).length ? `<p class="tw-right">Came out right: ${x.right.map((r) => esc(r)).join(" · ")}</p>` : "")
+      + ((x.took || []).length ? `<p class="tw-right">He took ${x.took.length === 1 ? "one" : x.took.length} back, wrong ${x.took.length === 1 ? "itself" : "themselves"}: ${x.took.map((r) => esc(r)).join(" · ")}</p>` : "")
       + (x.fixed ? `<p class="tw-did">Romulus: ${esc(x.fixed)}${x.undone ? " <span>That made no difference, so it was taken out again.</span>" : ""}</p>` : x.not ? `<p class="tw-did">${esc(x.not)}</p>` : "") + "</div>";
   }
   return h;
@@ -66,7 +68,7 @@ function twinsHTML(t, live) {
   const last = turns[turns.length - 1] || {}, saw = his[his.length - 1] || {};
   const sum = [found ? `${plural(found, "thing")} found` : !live && t.over === "clean" ? "nothing wrong" : "", did ? plural(did, "change") : "", t.secs >= 1 ? fmtDur(t.secs) : "", !live && t.tokens ? `${fmtNum(t.tokens)} tokens` : ""].filter(Boolean).join(" · ");
   const row = (name, w, hue, st, x) => helperRowHTML(`twin:${name}`, st, hue, { icon: twinIcon(w), who: name, model: twinModel(w) }, { live, ...x }, "");
-  const he = live && t.doing === "fixes", at = live && { writes: "writing checks", tries: "trying it out", reads: "reading it" }[t.doing], unread = !live && t.over === "unread" && !tried;
+  const he = live && t.doing === "fixes", at = live && { writes: "writing checks", tries: "trying it out", doubts: "looking again", reads: "reading it" }[t.doing], unread = !live && t.over === "unread" && !tried;
   let h = `<div class="helpers-head">${chi("users")}<b>Romulus &amp; Remus</b><span class="helpers-sum">${esc(sum)}</span></div>`;
   h += row("Romulus", t.romulus || {}, twinHue(t.romulus || {}, HERE_HUE), he ? "running" : live ? "waiting" : "done", {
     words: he ? "putting it right" : live ? (t.doing === "runs" ? "Chimera is running it" : "waiting") : "done", doing: "writing",

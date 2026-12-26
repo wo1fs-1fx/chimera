@@ -26,7 +26,11 @@ type toolsOllama struct {
 	asked   []map[string]any
 	quick   []map[string]any // requests that aren't streamed: which messages need the web, summaries
 	summary string           // what those are answered with ("" for no searches)
-	left    int              // replies whose reader went before their end
+	// Romulus & Remus: what must be so on a page, written down before Remus sees it. The questions, which aren't among
+	// asked, and what they're answered with ("": nothing of use, so the checks are asked for without).
+	promised []string
+	promises string
+	left     int // replies whose reader went before their end
 }
 
 // toolsReply is one answer: its lines, or an error with its status. wait holds it up before each line after the first.
@@ -111,6 +115,15 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 				return
 			}
 			o.mu.Lock()
+			if said := lastOf(req); strings.HasPrefix(said, "You're going to try out a page that was made for someone.") { // what must be so (twins_try.go): answered beside the others
+				o.promised = append(o.promised, said)
+				next := toolsSay(firstOf(o.promises, "I can't say yet."))
+				o.mu.Unlock()
+				for _, l := range next.lines {
+					json.NewEncoder(w).Encode(l)
+				}
+				return
+			}
 			o.bodies, o.asked = append(o.bodies, string(raw)), append(o.asked, req)
 			next := toolsSay("ok")
 			if len(o.replies) > 0 {

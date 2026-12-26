@@ -27,11 +27,13 @@ var (
 	colourRe     = regexp.MustCompile(`^[^#\n]{0,60}?(?:#|\b0x)([0-9a-fA-F]{6})\b`)
 )
 
-// mendReplyColours does that to a finished reply, before its page is played, and says so under it.
-func (g *GenManager) mendReplyColours(gen *generation) {
+// mendReplySlips does that to a finished reply, before its page is played, and says so under it. The same goes for a
+// clock that's asked twice (page_clock.go).
+func (g *GenManager) mendReplySlips(gen *generation) {
 	content, thinking, _ := gen.Snapshot()
 	mended, said := mendColours(content)
-	if said == nil {
+	mended, clocks := mendClocks(mended)
+	if said == nil && clocks == nil {
 		return
 	}
 	failed := ""
@@ -41,11 +43,15 @@ func (g *GenManager) mendReplyColours(gen *generation) {
 		gen.mu.Unlock()
 	}
 	gen.emit(genEvent{Type: "replay", Content: mended, Thinking: thinking, EditsFailed: failed})
-	what := "A colour had a word in it, so Chimera put it right: "
-	if len(said) > 1 {
-		what = "Some colours had words in them, so Chimera put them right: "
+	switch {
+	case len(said) > 1:
+		gen.addNote("Some colours had words in them, so Chimera put them right: " + andList(said) + ".")
+	case len(said) == 1:
+		gen.addNote("A colour had a word in it, so Chimera put it right: " + said[0] + ".")
 	}
-	gen.addNote(what + andList(said) + ".")
+	if clocks != nil {
+		gen.addNote(clockTold(clocks))
+	}
 }
 
 // mendColours puts such colours right in a reply's code blocks, and says which: "“#2b3category” is #2b3c4d now".
@@ -53,17 +59,8 @@ func mendColours(content string) (string, []string) {
 	if !slippedColourRe.MatchString(content) {
 		return content, nil
 	}
-	lines, code, words := strings.Split(content, "\n"), []int(nil), ""
-	fence := ""
-	for i, line := range lines {
-		if m := picFenceOpenRe.FindStringSubmatch(line); m != nil && (fence == "" || strings.HasPrefix(m[2], fence) && strings.TrimSpace(line) == m[2]) {
-			fence = map[bool]string{true: m[2]}[fence == ""]
-		} else if fence != "" {
-			code = append(code, i)
-		} else {
-			words += line + "\n"
-		}
-	}
+	lines := strings.Split(content, "\n")
+	code, words := inFences(lines)
 	var said []string
 	told := map[string]bool{}
 	for _, i := range code {
@@ -96,6 +93,21 @@ func mendColours(content string) (string, []string) {
 		return content, nil
 	}
 	return strings.Join(lines, "\n"), said
+}
+
+// inFences are the lines of a reply that stand in its code blocks, by their numbers, and the words outside them.
+func inFences(lines []string) (code []int, words string) {
+	fence := ""
+	for i, line := range lines {
+		if m := picFenceOpenRe.FindStringSubmatch(line); m != nil && (fence == "" || strings.HasPrefix(m[2], fence) && strings.TrimSpace(line) == m[2]) {
+			fence = map[bool]string{true: m[2]}[fence == ""]
+		} else if fence != "" {
+			code = append(code, i)
+		} else {
+			words += line + "\n"
+		}
+	}
+	return code, words
 }
 
 // meantColour is the one its model says it meant, when it has seen it itself: "change `#2b3category` to `#2b3550`" stood

@@ -42,6 +42,12 @@ const miss = { wrong: "a caught crate lands on the forks: the forks hold 0" }, t
 h = twinsHTML({ ...base, doing: "tries", turns: [{ by: "run" }, tried] }, true);
 has(h, "trying it out", "1 thing found", "Remus tried it out (16 s): 2 of 3 checks came out right, one didn't (1 more couldn't be made):", "the forks hold 0", "Came out right: P stops it · a missed one costs a");
 check(!h.includes("<b>life"), "nor do the checks' names");
+// He looks again at what came out wrong, puts his own mistakes right, and takes back what was wrong itself.
+has(twinsHTML({ ...base, doing: "doubts", turns: [{ by: "run" }] }, true), "looking again");
+h = twinsHTML({ ...base, doing: "fixes", turns: [{ by: "run" }, { ...tried, own: 1, out: 0, took: ["five <b>lives</b> to begin with"] }] }, true);
+has(h, "Remus tried it out (16 s): 2 of 3 checks came out right, one of them once he had put right a mistake of his own, and one didn't:", "He took one back, wrong itself: five &lt;b&gt;lives");
+has(twinsHTML({ ...base, over: "clean", turns: [{ by: "tries", right: ["a", "b", "c"], own: 2, took: ["d", "e"] }] }, false), "all 3 checks came out right, 2 of them once he had put right mistakes of his own.", "He took 2 back, wrong themselves: d · e");
+has(twinsHTML({ ...base, over: "clean", turns: [{ by: "tries", right: ["a"], own: 1 }] }, false), "his check came out right once he had put right a mistake of his own.");
 
 // Once it's done, in each way it ends.
 const fixed = { by: "remus", finds: [find, { wrong: "It says <b>nothing</b>" }], fixed: "An empty list gives 0 now.", secs: 40 };

@@ -426,6 +426,8 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	if r.play.Load() && !stuck { // it draws all the time, and nothing moves (page_clock.go)
 		if why := clockStands(ctx, r.cc, html); why != "" {
 			problems = append(problems, why)
+		} else if why = clockTwice(html, "the page"); why != "" {
+			problems = append(problems, why)
 		}
 	}
 	if r.play.Load() { // what the play gave it that a hidden Chrome can't (playStandIns)

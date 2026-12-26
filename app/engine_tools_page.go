@@ -818,6 +818,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		if why := watchedFrames(cctx, cc).multiplies(log.short); why != "" { // page_loops.go
 			exceptions = append([]string{why}, exceptions...)
 		}
+		if why := clocksOf(string(html), ts.folder, rel); why != "" { // page_clock.go
+			exceptions = append(exceptions, why)
+		}
 	}
 
 	dark, why, atFault := "", "", false // hardly anything is to be seen in it, and why (page_dark.go); after its words, which aren't to have any of ours

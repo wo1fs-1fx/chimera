@@ -58,7 +58,7 @@ func twinTriedLine(wrong []twinCheck, ran int, page, files bool) string {
 	if files {
 		then = " Do it with your tools and see that it works, then give your answer again, whole"
 	}
-	return twinLineMark + triedWhat(wrong, ran, page) + "\n\n" + triedAsk(page, false, mostWrong(len(wrong), ran)) + then + twinOnlyNew + " If every one of the checks is wrong, give your answer again as it was.]"
+	return twinLineMark + triedWhat(wrong, ran, page) + "\n\n" + triedAsk(page, false, mostWrong(len(wrong), ran), allSure(wrong)) + then + twinOnlyNew + " If every one of the checks is wrong, give your answer again as it was.]"
 }
 
 // twinPlayLine is what it's told when the page it wrote (rel; "": in its answer) broke as Chimera played it.
@@ -293,11 +293,11 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 			text, isPage = twinTriable(answer, p)
 		}
 		if text != "" && r.ran && (isPage || page == "") {
-			wrong, tried := t.tries(ctx, p, once, func(ctx context.Context, code string) ([]twinCheck, string) {
+			wrong, tried := t.tries(ctx, p, once, func(ctx context.Context, code string, want func(string) bool) ([]twinCheck, string) {
 				if isPage {
-					return pageChecks(ctx, code, text, folder, held)
+					return pageChecksOf(ctx, code, text, folder, held, want)
 				}
-				return g.app.scriptChecks(ctx, code, text)
+				return g.app.scriptChecksOf(ctx, code, text, want)
 			})
 			finds := checkFinds(wrong)
 			t.work.Wrong = len(wrong)

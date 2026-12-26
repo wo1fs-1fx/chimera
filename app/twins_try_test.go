@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -184,7 +185,7 @@ def helper(): raise SystemExit
 		if strings.HasPrefix(got.Said, "NameError") {
 			got.Said, _, _ = strings.Cut(got.Said, ".")
 		}
-		if got != w || !strings.HasPrefix(code, "def check_") || strings.Contains(code[5:], "\ndef ") {
+		if !reflect.DeepEqual(got, w) || !strings.HasPrefix(code, "def check_") || strings.Contains(code[5:], "\ndef ") {
 			t.Errorf("%s\nwanted %s\nits code: %s", mustJSON(got), mustJSON(w), code)
 		}
 	}
@@ -327,6 +328,9 @@ func TestWhichAnswersHoldChecks(t *testing.T) {
 	}
 }
 
+// allWork is Remus, looking again at what came out wrong: it's the work, each time.
+var allWork = toolsSay("landed() only counts, so nothing is ever put on the forks.\n\nVERDICT 1: PAGE `  caught++;` the crate is gone once it's caught\n\nThe same here.\n\nVERDICT 2: PAGE\nVERDICT 3: PAGE")
+
 // forksGame is what the tests below have made: the game, the request, and the game with the step it lacks.
 func forksGame(t *testing.T) (page, fixed string, ask chatReq, o *toolsOllama, send func(chatReq) (*Session, SessionMessage)) {
 	t.Helper()
@@ -344,11 +348,19 @@ func forksGame(t *testing.T) (page, fixed string, ask chatReq, o *toolsOllama, s
 // checks run again without any model being asked, and nobody needs to read it.
 func TestRemusTriesAPageOut(t *testing.T) {
 	page, fixed, ask, o, send := forksGame(t)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("They land on the forks now.", "  caught++;", "  caught++;\n  forks.push(crate);"), toolsSay("never asked"))
+	o.promises = "Here they are:\n\n- a crate that's caught lands on the forks, and stays there\n2. one that's missed costs a life\n* P stops it\n- ok\nThat's all."
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("They land on the forks now.", "  caught++;", "  caught++;\n  forks.push(crate);"), toolsSay("never asked"))
 	_, m := send(ask)
+	// Before he sees the page he writes down what must be so, from the person's words alone; the checks are asked for by that.
+	if len(o.promised) != 1 || strings.Contains(o.promised[0], "caught++") || !strings.Contains(o.promised[0], "They had asked for it in these words:\n\n\"\"\"\nmake a game that catches crates on its forks\n\"\"\"\n\nBefore you see it") {
+		t.Errorf("asked what must be so: %q", o.promised)
+	}
 	reqs, _, left := o.got()
+	if q := lastOf(reqs[1]); !strings.Contains(q, "Before you saw it, you wrote down what must be so:\n\n- a crate that's caught lands on the forks, and stays there\n- one that's missed costs a life\n- P stops it\n\nWrite one check for each of these lines") || !strings.Contains(q, "one check for each line at the end of this, 8 at most, each like these two:") {
+		t.Errorf("the checks aren't asked for by it:\n%s", q)
+	}
 	w := m.Twins
-	if left != 1 || len(reqs) != 3 || m.Content != inHTML(fixed) || w == nil || w.Over != "clean" || w.Wrong != 0 || w.Back || w.First != inHTML(page) || len(w.Turns) != 3 || m.PageCheck == nil || !m.PageCheck.OK {
+	if left != 1 || len(reqs) != 4 || m.Content != inHTML(fixed) || w == nil || w.Over != "clean" || w.Wrong != 0 || w.Back || w.First != inHTML(page) || len(w.Turns) != 3 || m.PageCheck == nil || !m.PageCheck.OK {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
 	}
 	if a, b := w.Turns[1], w.Turns[2]; w.Turns[0].By != "run" || a.By != "tries" || len(a.Right) != 2 || a.Out != 1 || len(a.Finds) != 1 || a.Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 0" ||
@@ -358,9 +370,9 @@ func TestRemusTriesAPageOut(t *testing.T) {
 	if q := lastOf(reqs[1]); reqs[1]["think"] != false || reqs[1]["format"] != nil || !strings.HasPrefix(q, "Someone asked for the page below in these words:\n\n\"\"\"\nmake a game that catches crates on its forks\n\"\"\"") || !strings.Contains(q, "function landed(crate)") || !strings.Contains(q, "check(\"P stops everything") {
 		t.Errorf("how he's asked for checks (thinking %v):\n%s", reqs[1]["think"], q)
 	}
-	q := lastOf(reqs[2])
-	for _, say := range []string{"Remus, who didn't write it, tried your page out with checks", "2 of 3 came out right. This one didn't:\n\n1. a caught crate lands on the forks\nIt came out wrong: the forks hold 0.\nJust then: forks = none\n```js\nasync (T) => {\n  landed({});",
-		"follow each one through your code first", "never bend the page to it: put the check right instead", "copied from the check or the page, with their indentation"} {
+	q := lastOf(reqs[3])
+	for _, say := range []string{"Remus, who didn't write it, tried your page out with checks", "2 of 3 came out right. This one didn't:\n\n1. a caught crate lands on the forks\nIt came out wrong: the forks hold 0.\nJust then: forks = none\nWhat he saw when he followed it through your page: `  caught++;` the crate is gone once it's caught.\n```js\nasync (T) => {\n  landed({});",
+		"He has left out the checks that were wrong themselves. About the cause he can be mistaken", "follow each one through your code first", "never bend the page to it: put the check right instead", "copied from the check or the page, with their indentation"} {
 		if !strings.Contains(q, say) {
 			t.Errorf("Romulus isn't told %q:\n%s", say, q)
 		}
@@ -374,7 +386,7 @@ func TestRemusTriesAPageOut(t *testing.T) {
 func TestRomulusMaySayACheckIsWrong(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
 	for says, want := range map[string]string{"NOTHING": ".", "The page is right: the forks only hold what lands on them.": ": The page is right: the forks only hold what lands on them."} {
-		o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), toolsSay(says), toolsSay("never asked"))
+		o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, toolsSay(says), toolsSay("never asked"))
 		_, m := send(ask)
 		_, _, left := o.got()
 		if w := m.Twins; left != 1 || m.Content != inHTML(page) || w.Over != "kept" || w.Wrong != 0 || w.Turns[1].Not != "Romulus says that check is wrong, and the work is right"+want {
@@ -388,21 +400,21 @@ func TestRomulusMaySayACheckIsWrong(t *testing.T) {
 func TestRomulusMayPutACheckRight(t *testing.T) {
 	page, fixed, ask, o, send := forksGame(t)
 	check := `  T.assert(forks.length === 1, "the forks hold " + forks.length);`
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("A caught crate only counts.", check, `  T.assert(caught === 1, "caught " + caught);`), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("A caught crate only counts.", check, `  T.assert(caught === 1, "caught " + caught);`), toolsSay("never asked"))
 	_, m := send(ask)
 	_, _, left := o.got()
 	if w := m.Twins; left != 1 || m.Content != inHTML(page) || w.Over != "clean" || w.Wrong != 0 || w.Back || w.First != "" || len(w.Turns) != 3 || w.Turns[1].Fixed != "A caught crate only counts." || len(w.Turns[2].Right) != 3 {
 		t.Errorf("he was right about it: %d left, %s", left, mustJSON(w))
 	}
 	anew := "It takes a moment to land.\n\n```js\ncheck(\"a caught crate lands on the forks\", async (T) => {\n  landed({});\n  await T.until(() => forks.length === 1);\n});\n```"
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), toolsSay(anew), editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, toolsSay(anew), allWork, editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), toolsSay("never asked"))
 	_, m = send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
 	if left != 1 || m.Content != inHTML(fixed) || w.Over != "clean" || w.Wrong != 0 || len(w.Turns) != 4 || w.Turns[1].Fixed != "It takes a moment to land." || w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: waited 4000 ms in vain for forks.length === 1" || len(w.Turns[3].Right) != 3 {
 		t.Fatalf("he was wrong about it: %d left, %s", left, mustJSON(w))
 	}
-	if q := lastOf(reqs[3]); !strings.HasPrefix(q, "You took a check for wrong and changed it. It ran as you left it,") || strings.Contains(q, "before your last change") || strings.Contains(q, "taken out again") {
+	if q := lastOf(reqs[5]); !strings.HasPrefix(q, "You took a check for wrong and changed it. It ran as you left it,") || strings.Contains(q, "before your last change") || strings.Contains(q, "taken out again") {
 		t.Errorf("what he's told then:\n%s", q)
 	}
 }
@@ -413,23 +425,23 @@ func TestAChangeBesideACheck(t *testing.T) {
 	const anew = "It takes a moment to land.\n\n```js\ncheck(\"a caught crate lands on the forks\", async (T) => {\n  landed({});\n  await T.until(() => forks.length === 1);\n});\n```"
 	// A change that did help stays when he then changes a check in vain.
 	two := strings.Replace(cratesChecks, "lives === 2", "lives === 1", 1)
-	o.next(toolsSay(inHTML(page)), toolsSay(two), editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), editing("None then.", "lives === 1", "lives === 0"), toolsSay("NOTHING"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(two), allWork, editing("They land there now.", "  caught++;", "  caught++;\n  forks.push(crate);"), editing("None then.", "() => lives === 1", "() => lives === 0"), allWork, toolsSay("NOTHING"), toolsSay("never asked"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
-	if left != 1 || m.Content != inHTML(fixed) || w.Over != "kept" || len(w.Turns) != 4 || w.Turns[1].Undone || w.Turns[2].Undone || strings.Contains(lastOf(reqs[4]), "taken out again") {
+	if left != 1 || m.Content != inHTML(fixed) || w.Over != "kept" || len(w.Turns) != 4 || w.Turns[1].Undone || w.Turns[2].Undone || strings.Contains(lastOf(reqs[6]), "taken out again") {
 		t.Fatalf("a check changed in vain after a change that helped: %d left, %s", left, mustJSON(w))
 	}
 	// He had changed the page too, and that didn't help either: it's out again and stays out, and he's shown the check as
 	// he left it.
 	both := editing("Both.", "  caught++;", "  caught += 1;").lines[0]["message"].(map[string]any)["content"].(string)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), toolsSay(both+"\n\n"+anew), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, toolsSay(both+"\n\n"+anew), allWork, toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
 	_, m = send(ask)
 	reqs, _, left = o.got()
 	if w = m.Twins; left != 0 || m.Content != inHTML(page) || w.Over != "kept" || w.Wrong != 1 || w.Back || w.First != "" || len(w.Turns) != 3 || !w.Turns[1].Undone {
 		t.Fatalf("a check and the page: %d left, %s", left, mustJSON(w))
 	}
-	if q := lastOf(reqs[3]); !strings.HasPrefix(q, twinCheckAgain+" What you changed in the work made no difference either, and has been taken out again.\n\nRemus") || !strings.Contains(q, "await T.until(() => forks.length === 1);") {
+	if q := lastOf(reqs[5]); !strings.HasPrefix(q, twinCheckAgain+" What you changed in the work made no difference either, and has been taken out again.\n\nRemus") || !strings.Contains(q, "await T.until(() => forks.length === 1);") {
 		t.Errorf("what he's told after both:\n%s", q)
 	}
 }
@@ -438,7 +450,7 @@ func TestAChangeBesideACheck(t *testing.T) {
 // comes of it.
 func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("There.", "function missed() { lives--; }", "function missed() { }"), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("There.", "function missed() { lives--; }", "function missed() { }"), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
@@ -446,12 +458,12 @@ func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 		t.Fatalf("%d left: %s", left, mustJSON(w))
 	}
 	// One thing mended and another broken: no better, so that goes back too.
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("Both.", "  caught++;\n}\nfunction missed() { lives--; }", "  caught++;\n  forks.push(crate);\n}\nfunction missed() { }"), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("Both.", "  caught++;\n}\nfunction missed() { lives--; }", "  caught++;\n  forks.push(crate);\n}\nfunction missed() { }"), toolsReply{status: 500, err: "model runner has unexpectedly stopped"})
 	_, m = send(ask)
 	if w := m.Twins; m.Content != inHTML(page) || !w.Back || w.Wrong != 1 || len(w.Turns) != 3 || len(w.Turns[2].Finds) != 1 || !strings.HasPrefix(w.Turns[2].Finds[0].Wrong, "a missed one costs a life: ") {
 		t.Errorf("one mended, one broken: %s", mustJSON(w))
 	}
-	if q := lastOf(reqs[3]); strings.Count(q, "It had come out right before your last change.") != 1 || !strings.Contains(q, "1 of 3 came out right. These didn't:") || !strings.Contains(q, "2. a missed one costs a life\nIt came out wrong: waited 4000 ms in vain for lives === 2. It had come out right") {
+	if q := lastOf(reqs[4]); strings.Count(q, "It had come out right before your last change.") != 1 || !strings.Contains(q, "1 of 3 came out right. These didn't:") || !strings.Contains(q, "2. a missed one costs a life\nIt came out wrong: waited 4000 ms in vain for lives === 2. It had come out right") {
 		t.Errorf("he isn't told what his change broke:\n%s", q)
 	}
 }
@@ -460,7 +472,7 @@ func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 // it was, and that's it. What didn't help is taken out again each time.
 func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), editing("Hm.", "  caught++;", "  forks.push(crate, crate);"), editing("Hm.", "  caught++;", "  caught = caught + 1;"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("Hm.", "  caught++;", "  forks.push(crate, crate);"), editing("Hm.", "  caught++;", "  caught = caught + 1;"), toolsSay("never asked"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
@@ -468,11 +480,11 @@ func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 		t.Fatalf("%d left: %s", left, mustJSON(w))
 	}
 	const told = twinAgain + " It has been taken out again, so the work is as it was before. This is what you had changed; give it again only if it's needed as well:\n\n<<<<<<< FIND\n  caught++;\n=======\n  forks.push(crate, crate);\n>>>>>>> END\n\nRemus, who"
-	if q := lastOf(reqs[3]); w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 2" || !strings.Contains(q, "It came out wrong: the forks hold 0.\nJust then: forks = none\n") {
+	if q := lastOf(reqs[4]); w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 2" || !strings.Contains(q, "It came out wrong: the forks hold 0.\nJust then: forks = none\n") {
 		t.Errorf("he isn't told of the work as it is again: %s\n%s", w.Turns[2].Finds[0].Wrong, q)
 	}
-	if reqs[2]["think"] != false || reqs[3]["think"] != nil || strings.HasPrefix(lastOf(reqs[2]), "Your last") || !strings.HasPrefix(lastOf(reqs[3]), told) {
-		t.Errorf("the second time (thinking %v, then %v):\n%s", reqs[2]["think"], reqs[3]["think"], lastOf(reqs[3])[:200])
+	if reqs[3]["think"] != false || reqs[4]["think"] != nil || strings.HasPrefix(lastOf(reqs[3]), "Your last") || !strings.HasPrefix(lastOf(reqs[4]), told) {
+		t.Errorf("the second time (thinking %v, then %v):\n%s", reqs[3]["think"], reqs[4]["think"], lastOf(reqs[4])[:200])
 	}
 }
 
@@ -534,40 +546,40 @@ def check_m():
 def check_nonsense():
     raises(ValueError, length, "3 apples")
 ` + "```"
-	o.next(toolsSay(inPython(script)), toolsSay(checks), editing("It knows km.", `UNITS = {"m": 1, "cm": 0.01}`, `UNITS = {"m": 1, "cm": 0.01, "km": 1000}`), toolsSay("never asked"))
+	o.next(toolsSay(inPython(script)), toolsSay(checks), toolsSay(""), editing("It knows km.", `UNITS = {"m": 1, "cm": 0.01}`, `UNITS = {"m": 1, "cm": 0.01, "km": 1000}`), toolsSay("never asked"))
 	_, m := send(chatReq{Message: "Write a Python function that reads lengths like 5 km", Model: "eyes:12b", Here: true, Twins: true})
 	reqs, _, left := o.got()
 	w := m.Twins
-	if left != 1 || len(reqs) != 3 || w == nil || w.Over != "clean" || len(w.Turns) != 3 || w.Turns[1].Finds[0].Wrong != "5 km is 5000: ValueError: no such unit: km (line 6 of the code)" || len(w.Turns[2].Right) != 3 {
+	if left != 1 || len(reqs) != 4 || w == nil || w.Over != "clean" || len(w.Turns) != 3 || w.Turns[1].Finds[0].Wrong != "5 km is 5000: ValueError: no such unit: km (line 6 of the code)" || len(w.Turns[2].Right) != 3 {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
 	}
 	if q := lastOf(reqs[1]); !strings.Contains(q, "def check_examples():") || !strings.Contains(q, "The file `the code`:\n```\nUNITS = {") {
 		t.Errorf("how he's asked for checks:\n%s", q)
 	}
 	// He looks it over and writes no check: he's asked for them once more.
-	o.next(toolsSay(inPython(script)), toolsSay("Looking at the code, length splits at the space."), toolsSay(strings.Replace(checks, "5000", "3000", 1)), toolsSay("NOTHING"), toolsSay("never asked"))
+	o.next(toolsSay(inPython(script)), toolsSay("Looking at the code, length splits at the space."), toolsSay(strings.Replace(checks, "5000", "3000", 1)), allWork, toolsSay("NOTHING"), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "Write a Python function that reads lengths like 5 km", Model: "eyes:12b", Here: true, Twins: true})
 	asked, _, left := o.got()
-	if left != 1 || len(asked) != 4 || !strings.HasPrefix(lastOf(asked[2]), lastOf(asked[1])+twinNoChecks) || !strings.HasSuffix(lastOf(asked[2]), "\n```\nLooking at the code, length splits at the space.\n```") || m.Twins.Over != "kept" {
+	if left != 1 || len(asked) != 5 || !strings.HasPrefix(lastOf(asked[2]), lastOf(asked[1])+twinNoChecks) || !strings.HasSuffix(lastOf(asked[2]), "\n```\nLooking at the code, length splits at the space.\n```") || m.Twins.Over != "kept" {
 		t.Errorf("no check in it: %d requests, %d left, %s", len(asked), left, mustJSON(m.Twins))
 	}
 	// What he changes doesn't fit: he goes at it once more, and may think now.
-	o.next(toolsSay(inPython(script)), toolsSay(checks), editing("It knows km.", `UNITS = dict(metres=1)`, `UNITS = dict(metres=1, km=1000)`), editing("Now it does.", `UNITS = {"m": 1, "cm": 0.01}`, `UNITS = {"m": 1, "cm": 0.01, "km": 1000}`), toolsSay("never asked"))
+	o.next(toolsSay(inPython(script)), toolsSay(checks), allWork, editing("It knows km.", `UNITS = dict(metres=1)`, `UNITS = dict(metres=1, km=1000)`), editing("Now it does.", `UNITS = {"m": 1, "cm": 0.01}`, `UNITS = {"m": 1, "cm": 0.01, "km": 1000}`), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "Write a Python function that reads lengths like 5 km", Model: "eyes:12b", Here: true, Twins: true})
 	asked, _, left = o.got()
-	if w := m.Twins; left != 1 || len(asked) != 4 || w.Over != "clean" || len(w.Turns) != 4 || w.Turns[1].Not != twinNoFit || w.Turns[2].Fixed != "Now it does." || !strings.HasPrefix(lastOf(asked[3]), twinUnfitAgain) || asked[3]["think"] != nil {
+	if w := m.Twins; left != 1 || len(asked) != 5 || w.Over != "clean" || len(w.Turns) != 4 || w.Turns[1].Not != twinNoFit || w.Turns[2].Fixed != "Now it does." || !strings.HasPrefix(lastOf(asked[4]), twinUnfitAgain) || asked[4]["think"] != nil {
 		t.Errorf("a change that doesn't fit: %d requests, %d left, %s", len(asked), left, mustJSON(m.Twins))
 	}
 	// All of them come out wrong, and he says that's the checks: they ran on what he wrote, he's told, and he goes at it once more, with thinking.
 	most := strings.NewReplacer("== 5000", "== 5", "== 3\n", "== 4\n", `"3 apples"`, `"3 m"`).Replace(checks)
-	o.next(toolsSay(inPython(script)), toolsSay(most), toolsSay("My code was already right; all of the checks are wrong."), toolsSay("NOTHING"), toolsSay("never asked"))
+	o.next(toolsSay(inPython(script)), toolsSay(most), toolsSay(""), toolsSay("My code was already right; all of the checks are wrong."), toolsSay("NOTHING"), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "Write a Python function that reads lengths like 5 km", Model: "eyes:12b", Here: true, Twins: true})
 	asked, _, left = o.got()
-	if w := m.Twins; left != 1 || len(asked) != 4 || w.Over != "kept" || len(w.Turns) != 3 || w.Turns[1].Not != twinLeftIt || !strings.HasPrefix(w.Turns[2].Not, "Romulus says those checks are wrong") ||
-		!strings.Contains(lastOf(asked[2]), "When so many come out wrong there's mostly one cause, and it's in the code") || !strings.HasPrefix(lastOf(asked[3]), twinUnfitAgain) || asked[2]["think"] != false || asked[3]["think"] != nil {
+	if w := m.Twins; left != 1 || len(asked) != 5 || w.Over != "kept" || len(w.Turns) != 3 || w.Turns[1].Not != twinLeftIt || !strings.HasPrefix(w.Turns[2].Not, "Romulus says those checks are wrong") ||
+		!strings.Contains(lastOf(asked[3]), "When so many come out wrong there's mostly one cause, and it's in the code") || !strings.HasPrefix(lastOf(asked[4]), twinUnfitAgain) || asked[3]["think"] != false || asked[4]["think"] != nil {
 		t.Errorf("most of them wrong: %d requests, %d left, %s", len(asked), left, mustJSON(m.Twins))
 	}
-	if q := lastOf(reqs[2]); !strings.Contains(q, "Where only a few come out wrong, about every second one is wrong itself") || !strings.Contains(q, "tried your code out with checks") || !strings.Contains(q, "```python\ndef check_km():") || !strings.Contains(q, "never bend the code to it") {
+	if q := lastOf(reqs[3]); !strings.Contains(q, "Where only a few come out wrong, about every second one is wrong itself") || !strings.Contains(q, "tried your code out with checks") || !strings.Contains(q, "```python\ndef check_km():") || !strings.Contains(q, "never bend the code to it") {
 		t.Errorf("what Romulus is told:\n%s", q)
 	}
 }
@@ -582,11 +594,11 @@ func TestRemusTriesOutWhatAModelWithToolsWrote(t *testing.T) {
 	write, _ := json.Marshal(map[string]string{"path": "game.html", "content": cratesPage("<script>", "</script>")})
 	change, _ := json.Marshal(map[string]string{"path": "game.html", "old_string": "  caught++;", "new_string": "  caught++;\n  forks.push(crate);"})
 	folder := chatFolderWith(t, nil)
-	o.next(callsTool("write_file", string(write)), toolsSay("It's in `game.html`."), toolsSay(cratesChecks), callsTool("edit_file", string(change)), toolsSay("It's in `game.html`, and crates stack."), toolsSay("never asked"))
+	o.next(callsTool("write_file", string(write)), toolsSay("It's in `game.html`."), toolsSay(cratesChecks), allWork, callsTool("edit_file", string(change)), toolsSay("It's in `game.html`, and crates stack."), toolsSay("never asked"))
 	_, m := send(chatReq{Message: "make a game that catches crates on its forks", Model: "eyes:12b", Here: true, Folder: folder, ToolsOn: true, Twins: true})
 	reqs, _, left := o.got()
 	w := m.Twins
-	if left != 1 || len(reqs) != 5 || w == nil || w.Over != "clean" || w.Wrong != 0 || len(w.Turns) != 2 || w.Turns[0].By != "tries" || w.Turns[0].Fixed != "He changed game.html." || len(w.Turns[1].Right) != 3 || m.Content != "It's in `game.html`, and crates stack." {
+	if left != 1 || len(reqs) != 6 || w == nil || w.Over != "clean" || w.Wrong != 0 || len(w.Turns) != 2 || w.Turns[0].By != "tries" || w.Turns[0].Fixed != "He changed game.html." || len(w.Turns[1].Right) != 3 || m.Content != "It's in `game.html`, and crates stack." {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(m))
 	}
 	if q := m.Rounds[1].PickUp; !strings.HasPrefix(q, twinLineMark+"Remus, who didn't write it, tried your page out") || !strings.Contains(q, "leave the page as it is: never bend it to a check. Do it with your tools and see that it works") || !strings.HasSuffix(q, "give your answer again as it was.]") {
@@ -609,7 +621,7 @@ func TestRemusTriesOutWhatAModelWithToolsWrote(t *testing.T) {
 	newChatSet = set
 	// What it changes doesn't help: it's told of the same check once, and the reply says it's still wrong.
 	change, _ = json.Marshal(map[string]string{"path": "game.html", "old_string": "  caught++;", "new_string": "  caught += 1;"})
-	o.next(callsTool("write_file", string(write)), toolsSay("It's in `game.html`."), toolsSay(cratesChecks), callsTool("edit_file", string(change)), toolsSay("It's in `game.html`, and crates count."), toolsSay("never asked"))
+	o.next(callsTool("write_file", string(write)), toolsSay("It's in `game.html`."), toolsSay(cratesChecks), allWork, callsTool("edit_file", string(change)), toolsSay("It's in `game.html`, and crates count."), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "make a game that catches crates on its forks", Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Twins: true})
 	if _, _, left := o.got(); left != 1 || m.Twins == nil || m.Twins.Over != "turns" || m.Twins.Wrong != 1 || len(m.Twins.Turns) != 2 || len(m.Twins.Turns[1].Finds) != 1 {
 		t.Errorf("a change that doesn't help: %d left, %s", left, mustJSON(m.Twins))
@@ -638,5 +650,21 @@ func TestCheckingAPageHasAnEnd(t *testing.T) {
 	t0 = time.Now()
 	if pageChecks(ctx, code.String(), cratesPage("<script>", "</script>"), "", false); time.Since(t0) > 7*time.Second {
 		t.Errorf("stopped after 3 s, it ended after %v", time.Since(t0))
+	}
+}
+
+func TestWhatMustBeSoIsRead(t *testing.T) {
+	for said, want := range map[string]string{
+		"- the third star ends it\n- the right arrow goes right":                                                           "- the third star ends it\n- the right arrow goes right",
+		"Here is my list:\n\n1. the third star ends it\n2) the right arrow goes right\n\n```html\n- not this one, no\n```": "- the third star ends it\n- the right arrow goes right",
+		"The third star ends it.\nThe right arrow goes right.\n":                                                           "- The third star ends it.\n- The right arrow goes right.",
+		"What must be so:\nThe third star ends it.\nok\nThe right arrow goes right.":                                       "- The third star ends it.\n- The right arrow goes right.",
+		"The third star ends it. The right arrow goes right, and 2.5 s later it stops. A star counts one.":                 "- The third star ends it.\n- The right arrow goes right, and 2.5 s later it stops.\n- A star counts one.",
+		"I can't say yet.": "", "": "", "```html\n<p>a page that nobody asked for</p>\n<p>and more of it here</p>\n```": "",
+		strings.Repeat("- one more thing that's so\n", 11): strings.TrimSpace(strings.Repeat("- one more thing that's so\n", 8)),
+	} {
+		if got := promisesIn(said); got != want {
+			t.Errorf("%q:\n%s", said, got)
+		}
 	}
 }

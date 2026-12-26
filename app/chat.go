@@ -1654,7 +1654,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		}
 	}
 	if final.Type == "done" && ctx.Err() == nil {
-		g.mendReplyColours(gen) // "#2b3category" (colour_slips.go)
+		g.mendReplySlips(gen) // "#2b3category", a clock asked twice (colour_slips.go, page_clock.go)
 	}
 	// A whole page in the reply is played before the reply is done (page_play.go): from a skill
 	// or not (on Dec 8 a game written from scratch died as it started, and nothing said so), if

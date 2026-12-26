@@ -45,6 +45,33 @@ type PageCheck struct {
 
 var pagePlayTime = 75 * time.Second // what it does itself has a minute of that (runSkillTest); shorter in a test
 
+// startScreenJS finds the button that gets a page past its start screen (startScreen.button), and what
+// covers its middle (startScreen.cover).
+const startScreenJS = `const startScreen = (() => {
+const words = (e) => (e.textContent || e.value || e.getAttribute("aria-label") || "").replace(/[\s"“”]+/g, " ").trim().slice(0, 30);
+const shown = (e) => {
+  const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = r.width > 8 && r.height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && document.elementFromPoint(x, y);
+  return top && !e.disabled && e.contains(top) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+};
+const cover = (e) => { // the screen or panel of its own that something stands on: over the window's middle, with a heading or a backdrop. A game's own display lies there too, with its "Pause"
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  for (let p = e; p && p !== document.body; p = p.parentElement) {
+    if (p.querySelector("canvas")) return null;
+    const s = getComputedStyle(p);
+    if (/fixed|absolute/.test(s.position) && p.contains(middle)
+      && (p.querySelector("h1, h2, h3") || s.backdropFilter !== "none" || s.backgroundImage !== "none" || !/, 0(\.0\d*)?\)$/.test(s.backgroundColor))) return p;
+  }
+  return null;
+};
+const starts = /^\W*(start|play|begin|launch|new game)( the)?( game| now)?\W*$/i, aside = /pause|menu|how|help|option|setting|credit|about|mute|sound|music|back|close|cancel|quit|exit|reset|clear|delete|remove|download|copy|share|full|^\W*$/i;
+const button = (pressed) => {
+  const all = [...document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"], a[href="#"]')].filter((e) => !pressed.includes(e) && shown(e)), on = all.filter((e) => cover(e.parentElement));
+  return on.find((e) => starts.test(words(e))) || on.find((e) => !aside.test(words(e))) || (!pressed.length && all.find((e) => starts.test(words(e))));
+};
+return { words, button, cover: () => cover(document.elementFromPoint(innerWidth / 2, innerHeight / 2)) };
+})();
+`
+
 // pagePlayScript is what the play does once the page has loaded (with skillTestKit's T):
 // what starts most games and moves most players. A start screen that's still there after that
 // has its button pressed, "Cast off" as well as "Start": a game about a balloon waited for its
@@ -58,35 +85,18 @@ var pagePlayTime = 75 * time.Second // what it does itself has a minute of that 
 // and the tap count as a person's, so after them a page may play sound, vibrate, copy or
 // share, and it's given full screen and pointer lock when it asks (asPlay). It says what it
 // tapped, for the line under the reply and for Ask it to fix that.
-const pagePlayScript = `const press = async (code, ms) => { T.down(code); await T.wait(ms); T.up(code); await T.frames(2); };
+const pagePlayScript = startScreenJS + `const press = async (code, ms) => { T.down(code); await T.wait(ms); T.up(code); await T.frames(2); };
 await press("Space", 80);
 await press("Enter", 80);
 let at, tapped = "the middle of its canvas";
 try { at = T.at(0.5, 0.5); } catch (e) { at = [innerWidth / 2, innerHeight / 2]; tapped = "the middle of the page"; }
 await T.tap(at[0], at[1], 80);
 await T.wait(500);
-const words = (e) => (e.textContent || e.value || e.getAttribute("aria-label") || "").replace(/[\s"“”]+/g, " ").trim().slice(0, 30);
-const shown = (e) => {
-  const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = r.width > 8 && r.height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && document.elementFromPoint(x, y);
-  return top && !e.disabled && e.contains(top) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-};
-const covers = (e) => { // it stands on a screen or a panel of its own: over the window's middle, with a heading or a backdrop. A game's own display lies there too, with its "Pause"
-  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-  for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
-    if (p.querySelector("canvas")) return false;
-    const s = getComputedStyle(p);
-    if (/fixed|absolute/.test(s.position) && p.contains(middle)
-      && (p.querySelector("h1, h2, h3") || s.backdropFilter !== "none" || s.backgroundImage !== "none" || !/, 0(\.0\d*)?\)$/.test(s.backgroundColor))) return true;
-  }
-  return false;
-};
-const starts = /^\W*(start|play|begin|launch|new game)( the)?( game| now)?\W*$/i, aside = /pause|menu|how|help|option|setting|credit|about|mute|sound|music|back|close|cancel|quit|exit|reset|clear|delete|remove|download|copy|share|full|^\W*$/i;
 const pressed = [];
 for (let n = 0; n < 3; n++) {
-  const all = [...document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"], a[href="#"]')].filter((e) => !pressed.includes(e) && shown(e)), on = all.filter(covers);
-  const b = on.find((e) => starts.test(words(e))) || on.find((e) => !aside.test(words(e))) || (!pressed.length && all.find((e) => starts.test(words(e))));
+  const b = startScreen.button(pressed);
   if (!b) break;
-  tapped += ", pressed “" + words(b) + "”";
+  tapped += ", pressed “" + startScreen.words(b) + "”";
   pressed.push(b);
   await T.click(b);
   await T.wait(400);
@@ -144,7 +154,7 @@ func quoteLines(problems []string, page string) []string {
 			continue
 		}
 		m := pageLineRe.FindStringSubmatch(p)
-		if m == nil || !strings.HasPrefix(p, "script error: ") && !(strings.HasPrefix(p, "console error: ") && m[2] != "") && !strings.HasPrefix(p, stillClock) {
+		if m == nil || !strings.HasPrefix(p, "script error: ") && !(strings.HasPrefix(p, "console error: ") && m[2] != "") && !strings.HasPrefix(p, stillClock) && !strings.HasPrefix(p, stillSteps) {
 			continue
 		}
 		n, _ := strconv.Atoi(m[1])

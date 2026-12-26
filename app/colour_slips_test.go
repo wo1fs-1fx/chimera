@@ -63,6 +63,20 @@ func TestAReplysColoursArePutRight(t *testing.T) {
 	if m.Content != "Here it is.\n\n```html\n"+want+"\n```" || m.Thinking != "A harbour, then." || m.Note != "A colour had a word in it, so Chimera put it right: “#2b3category” is #2b3c4d now." {
 		t.Fatalf("%q\n%s", m.Note, m.Content)
 	}
+	// A clock that's asked twice goes the same way, and both are said (page_clock.go).
+	still := strings.Replace(page, "</body>", "<script type=\"module\">\nconst clock = new THREE.Clock();\nfunction loop() {\n  const t = clock.getElapsedTime(), dt = clock.getDelta();\n}\n</script>\n</body>", 1)
+	o.next(toolsSay("```html\n" + still + "\n```"))
+	_, m = send(chatReq{Message: "Make a page about our harbour that moves", Model: "eyes:12b", Here: true})
+	if m.Content != "```html\n"+strings.NewReplacer("#2b3category", "#2b3c4d", "clock.getElapsedTime()", "clock.elapsedTime").Replace(still)+"\n```" ||
+		m.Note != "A colour had a word in it, so Chimera put it right: “#2b3category” is #2b3c4d now. The page asked its clock twice for each frame, and what moves by steps stood still. Chimera put that right: `clock.getElapsedTime()` is `clock.elapsedTime` now." {
+		t.Errorf("a clock: %q\n%s", m.Note, m.Content)
+	}
+	alone := strings.Replace(still, "#2b3category", "#2b3c4d", 1)
+	o.next(toolsSay("```html\n" + alone + "\n```"))
+	_, m = send(chatReq{Message: "And one with a night sky", Model: "eyes:12b", Here: true})
+	if m.Content != "```html\n"+strings.Replace(alone, "clock.getElapsedTime()", "clock.elapsedTime", 1)+"\n```" || !strings.HasPrefix(m.Note, "The page asked its clock twice") {
+		t.Errorf("a clock alone: %q\n%s", m.Note, m.Content)
+	}
 	o.next(toolsSay("The title is lighter.\n\n<<<<<<< FIND\n<h1>Night</h1>\n=======\n<h1 style=\"color:#f4e3venue; border-color:#4a3cat\">Night</h1>\n>>>>>>> END"))
 	_, m = send(chatReq{SessionID: sess.ID, Message: "Make the title lighter", Model: "eyes:12b", Here: true, Edits: true})
 	want = strings.Replace(want, "<h1>", `<h1 style="color:#f4e3d2; border-color:#4a3c2e">`, 1)

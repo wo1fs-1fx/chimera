@@ -46,15 +46,21 @@ type twinCheck struct {
 	Cant bool   `json:"cant,omitempty"` // it couldn't be made: it's wrong itself, or can't reach what it's about
 	// Broke: it came out right the time before.
 	Broke bool `json:"-"`
+	// Why: what he saw when he looked again at one that came out wrong (twins_doubt.go). Saw is what the things held that he
+	// asked to see in it: their names, and what each held as it began and when it went wrong. He has put it right anew
+	// times, and asked to see something looks times.
+	Why         string     `json:"-"`
+	Saw         [][]string `json:"saw,omitempty"`
+	anew, looks int
 }
 
-const twinPageChecks = `Someone asked for the page below in these words:
+// twinHead begins every question about a piece of work: what was asked for, and the code. It's the same each time, so a
+// model that keeps what it has read goes through the code once, and through a few lines from then on.
+func twinHead(p twinPiece, asked string) string {
+	return "Someone asked for the " + map[bool]string{true: "page", false: "code"}[p.page] + " below in these words:\n\n\"\"\"\n" + askedShort(asked) + "\n\"\"\"" + filesShown(p.files) + "\n\n"
+}
 
-"""
-%s
-"""
-
-You didn't write it: you try it out. Write checks that use the page the way it was asked for and look at what comes of it. They are run in a real browser, each on a page loaded afresh, a second after it has loaded.
+const twinPageChecks = `You didn't write it: you try it out. Write checks that use the page the way it was asked for and look at what comes of it. They are run in a real browser, each on a page loaded afresh, a second after it has loaded. If it opens with a start screen, Chimera has pressed its button by then, so a game is running as your check begins.
 
 Answer with one ` + "```js" + ` block and nothing else, at most 6 checks, each like these two:
 
@@ -78,16 +84,11 @@ check("P stops everything, and P goes on", async (T) => {
 - The functions and variables at the top of the page's script (score, stars and basket above) can be read and set by their names. localStorage works, and is empty as each check begins.
 - A check takes 10 seconds at most, so set things up rather than play: put the one thing it's about where the rule matters, and what it meets there too, by the numbers in the page's own code. Leave nothing to chance: what the page places at random you place yourself. Then let the page's own code run, and look.
 - One thing in each check, in a few lines: one that goes through everything says nothing of what is wrong. First of all what the page is for: that what is caught, typed, bought or hit really gets where it should and counts. Then the other things that were asked for, one each.
+- Two keys that belong together (left and right, up and down) go into one check, which finds that they do the opposite of each other, not only that something changes.
 - Check what comes out, not how it's written or how it looks. Compare (more, fewer, the same as before) unless the exact number was asked for.
 - Take from the code how things are named, placed and set up. What should come of it you take from what was asked for, worked out by yourself: the code may have it wrong, and that's what the checks are for. One that's wrong itself sends the writer the wrong way, so leave out what you can't be sure of.`
 
-const twinScriptChecks = `Someone asked for the code below in these words:
-
-"""
-%s
-"""
-
-You didn't write it: you try it out. Write checks that use it the way it was asked for and look at what comes back. They are run with Python beside the code, once it has run to its end.
+const twinScriptChecks = `You didn't write it: you try it out. Write checks that use it the way it was asked for and look at what comes back. They are run with Python beside the code, once it has run to its end.
 
 Answer with one ` + "```python" + ` block and nothing else, 5 to 10 checks, like these two:
 
@@ -128,20 +129,77 @@ func checksIn(answer string, page bool) string {
 	return strings.TrimSpace(best)
 }
 
-// twinChecksAsk is how he's asked for them.
-func twinChecksAsk(p twinPiece, asked, near string) string {
+// twinPromises is what he's asked before he sees a page: what must be so, from the person's words alone. With the code
+// before him he tests what it does: where a game lost the night with the fourth wreck instead of the third, his check
+// was called "losing four ships ends the night", and it came out right (Dec 26 2026).
+const twinPromises = `You're going to try out a page that was made for someone. You haven't seen it yet. They had asked for it in these words:
+
+"""
+%s
+"""
+
+Before you see it, write down what must be so when it does what they asked for: 8 lines at most, one thing in each, that a person would notice when it's wrong, with what exactly comes of it, by those words: how many, which way, what ends it. For another page they were:
+
+- all twelve stars in the basket win the game, and eleven don't
+- the third star that falls past the basket loses it: not the second, not the fourth
+- the right arrow moves the basket to the right, and the left arrow to the left
+- a star that falls into the basket counts one, and stays in it
+- a new game begins with no points and three lives
+
+First, of a game, how it's won and how it's lost. Then what one can do there, each thing in a line of its own: "I can walk, jump, dig and build" makes four lines. Only what the words ask for, and what goes without saying. What's only to be seen or heard (rain, a night sky, a glow) gets no line. No page and no code: only these lines, and not a word besides.`
+
+// twinPromised is what the checks are asked for with then.
+const twinPromised = `
+
+Before you saw it, you wrote down what must be so:
+
+%s
+
+Write one check for each of these lines, in this order, as far as it can be checked. It has to come out wrong when its line isn't so. Where the code does something else than a line says, the line is right and the code is wrong: write the check by the line.`
+
+// promisesIn are the lines of his answer, eight at most ("": none). The dashes are left out now and then, and the ends of
+// the lines too: then each sentence is one.
+func promisesIn(answer string) string {
+	answer, _, _ = strings.Cut(answer, "```") // one wrote the lines and then a page
+	for i, re := range []*regexp.Regexp{promiseRe, barePromiseRe, barePromiseRe} {
+		if i == 2 {
+			answer = promiseEndRe.ReplaceAllString(answer, "$1\n$2")
+		}
+		var lines []string
+		for _, l := range strings.Split(answer, "\n") {
+			if m := re.FindStringSubmatch(l); m != nil && len(lines) < 8 {
+				lines = append(lines, "- "+strings.TrimSpace(m[1]))
+			}
+		}
+		if len(lines) > 1 {
+			return strings.Join(lines, "\n")
+		}
+	}
+	return ""
+}
+
+var (
+	promiseRe     = regexp.MustCompile(`^\s*(?:[-*•]|\d{1,2}[.)])\s+(\S.{8,300})$`)
+	barePromiseRe = regexp.MustCompile(`^\s*([A-Za-z].{10,300}[^:\s])\s*$`)
+	promiseEndRe  = regexp.MustCompile(`([a-z0-9)][.;])\s+([A-Z])`)
+)
+
+// twinChecksAsk is how he's asked for them. promises are what he wrote down before ("": nothing).
+func twinChecksAsk(p twinPiece, asked, near, promises string) string {
 	task := twinScriptChecks
 	if p.page {
 		task = twinPageChecks
 	}
-	s := fmt.Sprintf(task, askedShort(asked))
-	if near != "" {
-		s += "\n\n" + near
+	if promises != "" {
+		task = strings.Replace(task, "at most 6 checks, each like these two:", "one check for each line at the end of this, 8 at most, each like these two:", 1) + fmt.Sprintf(twinPromised, promises)
 	}
-	return s + filesShown(p.files) + twinBlockOnly
+	if near != "" {
+		task += "\n\n" + near
+	}
+	return twinHead(p, asked) + task + twinBlockOnly
 }
 
-// twinBlockOnly stands last, after the work: with it only at the top he'd write his way through all the code first.
+// twinBlockOnly stands last: he'd write his way through all the code first.
 const twinBlockOnly = "\n\nNow the block with the checks, and not a word before it."
 
 // twinTriable is what of a reply can be tried out: its page, when that's one to test, or its Python script.
@@ -161,8 +219,8 @@ func twinTriable(content string, p twinPiece) (text string, page bool) {
 // twinNoChecks asks for them again when what he answered holds none.
 const twinNoChecks = "\n\n[Chimera: this is what you answered, and there isn't a check in it. Give the block with the checks now, from what you had worked out.]\n\n"
 
-// twinTries runs checks (code), and says why when it can't.
-type twinTries func(ctx context.Context, code string) (list []twinCheck, why string)
+// twinTries runs checks (code), those want takes by their names (nil: all), and says why when it can't.
+type twinTries func(ctx context.Context, code string, want func(name string) bool) (list []twinCheck, why string)
 
 // tries has Remus try a piece out. He writes his checks the first time (once asks him), and Chimera runs them every time
 // (run). wrong are those that came out wrong. ok is false when it can't be tried out, so it's to be read.
@@ -175,7 +233,8 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 	why := ""
 	if t.checks == "" {
 		t.doing("writes", "Remus is writing checks of what you asked for…")
-		ask := twinChecksAsk(p, t.asked, t.near)
+		promises := t.promises(ctx, p, once)
+		ask := twinChecksAsk(p, t.asked, t.near, promises)
 		for try := range 2 { // one more go when what he wrote holds no checks, or they don't run
 			var b strings.Builder
 			n, _, no := once(ctx, ask, twinAtOnce, twinChecksRoom, func(ev genEvent) {
@@ -191,21 +250,22 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 				return nil, false
 			}
 			if code == "" { // he looked the work over, said what he saw, and left it at that
-				ask = twinChecksAsk(p, t.asked, t.near) + twinNoChecks + outBlock(b.String(), twinSays*3)
+				ask = twinChecksAsk(p, t.asked, t.near, promises) + twinNoChecks + outBlock(b.String(), twinSays*3)
 				continue
 			}
 			t.doing("tries", "Trying it out with his checks…")
-			if list, why = run(ctx, code); why == "" {
+			if list, why = run(ctx, code, nil); why == "" {
 				t.checks = code
 				break
 			}
-			ask = twinChecksAsk(p, t.asked, t.near) + "\n\n[Chimera: these are the checks you wrote, and they can't be run. " + sentence(capFirst(why)) + " Give the whole block again with that put right, and nothing else.]\n\n" + outBlock(code, twinChecksRoom*3)
+			ask = twinChecksAsk(p, t.asked, t.near, promises) + "\n\n[Chimera: these are the checks you wrote, and they can't be run. " + sentence(capFirst(why)) + " Give the whole block again with that put right, and nothing else.]\n\n" + outBlock(code, twinChecksRoom*3)
 		}
 	} else {
 		t.doing("tries", "Trying it out again with Remus's checks…")
-		list, why = run(ctx, t.checks)
+		list, why = run(ctx, t.checks, t.wanted)
 	}
 	var right []string
+	var late, took []twinCheck // right after all, mostly once he had put a mistake of his own right, and taken back (twins_doubt.go)
 	cant := 0
 	was := t.went
 	t.went = map[string]bool{}
@@ -213,6 +273,7 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 		switch {
 		case c.Cant:
 			cant++
+			t.went[c.Name] = false
 		default:
 			t.went[c.Name] = c.OK
 			if c.OK {
@@ -223,12 +284,46 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 			wrong = append(wrong, c)
 		}
 	}
+	if len(wrong) > 0 && ctx.Err() == nil {
+		wrong, late, took = t.doubts(ctx, p, once, run, wrong, p.page)
+	}
+	own := 0
+	for _, c := range late {
+		t.went[c.Name] = true
+		if right = append(right, c.Name); c.anew > 0 {
+			own++
+		}
+	}
 	if t.tried = len(right) + len(wrong); t.tried == 0 || ctx.Err() != nil { // nothing that says anything
 		t.noTry = true
 		return nil, false
 	}
-	t.add("tries", checkFinds(wrong), cant).Right = right
+	x := t.add("tries", checkFinds(wrong), cant)
+	x.Right, x.Own = right, own
+	for _, c := range took {
+		x.Took = append(x.Took, c.Name)
+	}
 	return wrong, true
+}
+
+// promises has him write down what must be so on a page before he sees it ("": he didn't, or it's a script, where the
+// examples in the request say as much).
+func (t *twins) promises(ctx context.Context, p twinPiece, once twinOnce) string {
+	if !p.page {
+		return ""
+	}
+	var b strings.Builder
+	n, _, no := once(ctx, fmt.Sprintf(twinPromises, askedShort(t.asked)), twinAtOnce, 1_024, func(ev genEvent) {
+		if ev.Type == "requeued" || ev.Type == "replay" {
+			b.Reset()
+		}
+		b.WriteString(ev.Content)
+	})
+	t.work.Tokens += n
+	if no != "" {
+		return ""
+	}
+	return promisesIn(b.String())
 }
 
 // checkFinds is checks that came out wrong, as the finds they are.
@@ -252,7 +347,8 @@ func triedWhat(wrong []twinCheck, ran int, page bool) string {
 	if page {
 		work, lang = "page", "js"
 	}
-	fmt.Fprintf(&b, "Remus, who didn't write it, tried your %s out with checks of what was asked for, and Chimera ran them for real, on the %s just as it stands in your answer. ", work, work)
+	fmt.Fprintf(&b, "Remus, who didn't write it, tried your %s out with checks of what was asked for, and Chimera ran them for real, on the %s just as it stands in your answer%s. ", work, work,
+		map[bool]string{true: ", each on one loaded afresh and past its start screen"}[page])
 	if right := ran - len(wrong); right > 0 {
 		fmt.Fprintf(&b, "%d of %d came out right. ", right, ran)
 	}
@@ -264,6 +360,9 @@ func triedWhat(wrong []twinCheck, ran int, page bool) string {
 		}
 		if c.Was != "" {
 			b.WriteString("\nJust then: " + c.Was)
+		}
+		if c.Why != "" {
+			b.WriteString("\nWhat he saw when he followed it through your " + work + ": " + sentence(c.Why))
 		}
 		if c.Code != "" && i < 5 {
 			code := c.Code
@@ -280,13 +379,21 @@ func triedWhat(wrong []twinCheck, ran int, page bool) string {
 // mostWrong says whether so many came out wrong that it's hardly the checks.
 func mostWrong(wrong, ran int) bool { return wrong >= 3 && wrong*2 >= ran }
 
-// triedAsk is what he's to do about them; most: it's most of them. mend: he may put a check right too, and it runs again
-// as he leaves it, so what he says of a check is tried rather than believed: in half a minute's look he calls a right one
-// wrong as easily.
-func triedAsk(page, mend, most bool) string {
+// allSure says whether he has looked again at every one of them and still finds the work wrong.
+func allSure(wrong []twinCheck) bool {
+	return len(wrong) > 0 && !slices.ContainsFunc(wrong, func(c twinCheck) bool { return c.Why == "" })
+}
+
+// triedAsk is what he's to do about them; most: it's most of them; sure: Remus has looked at them again (allSure). mend:
+// he may put a check right too, and it runs again as he leaves it, so what he says of a check is tried rather than
+// believed: in half a minute's look he calls a right one wrong as easily.
+func triedAsk(page, mend, most, sure bool) string {
 	work := map[bool]string{true: "page", false: "code"}[page]
 	s := "Where only a few come out wrong, about every second one is wrong itself: it sets something up wrongly, looks in the wrong place or expects the wrong number. "
-	if most {
+	switch {
+	case sure:
+		s = "He has left out the checks that were wrong themselves. About the cause he can be mistaken all the same. "
+	case most:
 		s = "When so many come out wrong there's mostly one cause, and it's in the WORK: look for that first. A check can be wrong itself too. "
 	}
 	s += "So follow each one through your code first, and go by what was asked for, not by the check. " +
@@ -414,10 +521,12 @@ func wrapsAll(body string) bool {
 	return wrapHeadRe.MatchString(jsCommentRe.ReplaceAllString(body, ""))
 }
 
-// twinTryJS runs one of his checks (or none, -1, and says which there are). @CODE@ is his code as a string. Its T is the
+// twinTryJS runs one of his checks (or none, -1, and says which there are). @CODE@ is his code as a string. With @PAST@ the
+// page is past its start screen first, as a person would get past it: of six checks on a game about a balloon five came
+// out wrong for one reason, that nobody had pressed "Launch" (Dec 26 2026). Its T is the
 // skills' tests' (skillTestKit) with keys by any name a person would use, a field typed into as a browser would have it,
 // and waits that aren't given up too soon.
-const twinTryJS = `
+const twinTryJS = "\n" + startScreenJS + `
 const mine = (msg) => Object.assign(new Error(msg), { isCheck: true });
 const words = (fn) => String(fn).replace(/^\s*(async\s*)?\(\s*\)\s*=>\s*/, "").replace(/\s+/g, " ").slice(0, 160);
 const NAMES = { space: " ", spacebar: " ", esc: "Escape", left: "ArrowLeft", right: "ArrowRight", up: "ArrowUp", down: "ArrowDown", return: "Enter", del: "Delete", ctrl: "Control", option: "Alt", cmd: "Meta", command: "Meta", plus: "+" };
@@ -491,6 +600,11 @@ const kit = { ...T,
     }
   },
   until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) return v; if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn)); } await T.wait(25); } } };
+// look is what the things he asked to see hold (twins_doubt.go).
+kit.look = (names) => names.map((n) => {
+  let v; try { v = read("(" + n + "\n)"); } catch (e) { return "(" + String((e && e.message) || e) + ")"; }
+  return typeof v === "number" ? String(Number(v.toPrecision(4))) : typeof v === "function" ? "a function" : show(v, 2).slice(0, 300);
+});
 // asWas is what the things a check names held as it came out wrong: "caught: 1, st: 0 items" says more than any reading.
 const show = (v, deep) => {
   if (typeof v === "string") return JSON.stringify(v.length > 40 ? v.slice(0, 40) + "…" : v);
@@ -552,21 +666,43 @@ const eased = (s) => {
   }
   return out;
 };
-const whole = (code) => "(async (T, __at, __ms) => { const __list = []; const check = (name, fn) => { const at = __list.findIndex((c) => c[0] === String(name)); __list[at < 0 ? __list.length : at] = [String(name), fn]; };\n" + code + "\n;if (__at < 0) return __list.map((c) => ({ name: c[0], code: String(c[1]) })); const __c = __list[__at]; if (!__c) return null; let __t; const __late = new Promise((_, no) => { __t = setTimeout(() => no(Object.assign(new Error(\"it wasn't done after \" + __ms / 1000 + \" seconds\"), { name: \"\" })), __ms); }); try { await Promise.race([__c[1](T), __late]); } finally { clearTimeout(__t); } return true; })";
+// Events he makes himself reach the page as a person's would: up to the window, where most games listen, and with both
+// names of a key. new KeyboardEvent("keydown", { code: "Space" }) stops at the element it's sent to, and has no key.
+kit.KeyboardEvent = function (type, o = {}) {
+  const k = keyOf(o.code || o.key || ""), ev = new window.KeyboardEvent(type, { bubbles: true, cancelable: true, composed: true, key: k.key, code: k.code, ...o });
+  for (const name of ["keyCode", "which"]) if (!o[name]) Object.defineProperty(ev, name, { get: () => k.num });
+  return ev;
+};
+for (const name of ["MouseEvent", "PointerEvent", "Event"]) kit[name] = function (type, o = {}) { return new window[name](type, { bubbles: true, cancelable: true, composed: true, ...o }); };
+const whole = (code) => "(async (T, __at, __ms) => { const { KeyboardEvent, MouseEvent, PointerEvent, Event } = T; const __list = []; const check = (name, fn) => { const at = __list.findIndex((c) => c[0] === String(name)); __list[at < 0 ? __list.length : at] = [String(name), fn]; };\n" + code + "\n;if (__at < 0) return __list.map((c) => ({ name: c[0], code: String(c[1]) })); const __c = __list[__at]; if (!__c) return null; let __t; const __late = new Promise((_, no) => { __t = setTimeout(() => no(Object.assign(new Error(\"it wasn't done after \" + __ms / 1000 + \" seconds\"), { name: \"\" })), __ms); }); try { await Promise.race([__c[1](T), __late]); } finally { clearTimeout(__t); } return true; })";
 const ways = (globalThis.__chimeraIn || []).slice().sort((a, b) => a[0] - b[0]);
 const read = ways.length ? ways[ways.length - 1][1] : (0, eval);
 const code = @CODE@, own = @OWN@;
+// begin gets the page past its start screen, when there is one: its button, or else a click, Enter or Space.
+const begin = async () => {
+  const title = () => { for (const n of ["game.state", "state", "game.mode", "mode"]) try { const v = read("typeof " + n.split(".")[0] + ' === "undefined" ? "" : ' + n); if (typeof v === "string" && v) return /^(title|start|menu|intro|ready|idle|attract|splash|home|wait|waiting|begin)([ _-]?screen)?$/i.test(v); } catch (e) {} return false; };
+  const pressed = [];
+  for (let b; pressed.length < 3 && (b = startScreen.button(pressed)); await T.wait(150)) { pressed.push(b); await T.click(b); }
+  let did = pressed.length > 0;
+  for (const go of [() => T.tap(innerWidth / 2, innerHeight / 2), () => kit.key("Enter"), () => kit.key(" ")]) {
+    if (!startScreen.cover() && !title()) break;
+    did = true; await go(); await T.wait(150);
+  }
+  return did;
+};
+let begun = false;
+if (@PAST@) try { begun = await begin(); } catch (e) {}
 let run;
 if (own) try { run = read(whole(code.replace(own, () => eased(own)))); } catch (e) {} // (a call he makes in a function of its own can't be waited for)
 if (!run) try { run = read(whole(code)); } catch (e) { return JSON.stringify({ broken: String((e && e.message) || e) }); }
 try {
   const v = await run(kit, @AT@, @MS@);
-  return JSON.stringify(@AT@ < 0 ? { list: v } : { ok: true });
+  return JSON.stringify(@AT@ < 0 ? { list: v } : { ok: true, begun });
 } catch (e) {
   const said = e && e.isCheck ? String(e.message) : (e && e.name ? e.name + ": " : "") + String((e && e.message) || e);
   let was = "";
   try { was = asWas(own); } catch (e) {}
-  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was });
+  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, saw: (e && e.saw) || undefined, begun });
 }`
 
 // twinStoreJS runs before a page's own code. It notes which names are the browser's own (asWas), and gives a page that
@@ -597,6 +733,11 @@ func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 // pageChecks runs his checks (code) on a page, each on one loaded afresh. why says why none could be run. A few run side
 // by side, each in a hidden browser of its own: they mostly wait.
 func pageChecks(ctx context.Context, code, html, folder string, held bool) (list []twinCheck, why string) {
+	return pageChecksOf(ctx, code, html, folder, held, nil)
+}
+
+// pageChecksOf runs those that want takes (nil: all).
+func pageChecksOf(ctx context.Context, code, html, folder string, held bool, want func(name string) bool) (list []twinCheck, why string) {
 	cctx, cancel := context.WithTimeout(ctx, twinTryTime)
 	defer cancel()
 	rig, why := tryRig(cctx, held)
@@ -613,17 +754,22 @@ func pageChecks(ctx context.Context, code, html, folder string, held bool) (list
 		Said   string      `json:"said"`
 		Is     string      `json:"is"`
 		Was    string      `json:"was"`
+		Saw    [][]string  `json:"saw"`
+		Begun  bool        `json:"begun"`
 	}
-	try := func(rig *pageRig, at int) (a answer, run pageRun, ok bool) {
+	var first answer
+	var run pageRun
+	var ok bool
+	try := func(rig *pageRig, at int, past bool) (a answer, run pageRun, ok bool) {
 		own := []byte(`""`)
 		if at >= 0 {
-			own, _ = json.Marshal(list[at].Code)
+			own, _ = json.Marshal(first.List[at].Code)
 		}
-		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@MS@", fmt.Sprint(twinCheckSecs*1000)).Replace(twinTryJS)
+		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@PAST@", fmt.Sprint(past), "@MS@", fmt.Sprint(twinCheckSecs*1000)).Replace(twinTryJS)
 		run = rig.run(cctx, html, folder, folder, js, "Remus's check")
 		return a, run, json.Unmarshal([]byte(run.Said), &a) == nil
 	}
-	first, run, ok := try(rig, -1)
+	first, run, ok = try(rig, -1, false)
 	switch {
 	case ctx.Err() != nil:
 		return nil, "stopped"
@@ -634,17 +780,22 @@ func pageChecks(ctx context.Context, code, html, folder string, held bool) (list
 	case first.Broken != "":
 		return nil, "his checks don't run: " + first.Broken
 	}
-	if list = first.List; len(list) > twinChecksMost {
-		list = list[:twinChecksMost]
+	var at []int // where each of those that are to run stands among all of them
+	for i, c := range first.List {
+		if (want == nil || want(c.Name)) && len(list) < twinChecksMost {
+			list, at = append(list, c), append(at, i)
+		}
 	}
-	one := func(rig *pageRig, i int) {
-		c := &list[i]
+	// once is one of them on a page loaded afresh, past its start screen (past); begun says that it had one, threw that the
+	// page itself broke.
+	once := func(rig *pageRig, was twinCheck, i int, past bool) (c twinCheck, begun, broke bool) {
+		c = twinCheck{Name: was.Name, Code: was.Code}
 		if cctx.Err() != nil { // the time is up: the rest weren't made
 			c.Cant = true
-			return
+			return c, false, false
 		}
-		a, run, ok := try(rig, i)
-		c.Was = a.Was
+		a, run, ok := try(rig, at[i], past)
+		c.Was, c.Saw = a.Was, a.Saw
 		threw := ""
 		for _, p := range run.Problems { // the page's own, as the check used it
 			if strings.HasPrefix(p, "script error: ") {
@@ -666,6 +817,19 @@ func pageChecks(ctx context.Context, code, html, folder string, held bool) (list
 		default: // the check's own mistake, a name it can't reach, or it wanted more time than there is
 			c.Cant, c.Said = true, a.Said
 		}
+		return c, a.Begun, threw != ""
+	}
+	one := func(rig *pageRig, i int) {
+		c, begun, broke := once(rig, list[i], i, true)
+		// What came out wrong gets a second go. On a page with a start screen that's the page as it loads: he may have
+		// pressed the button himself, or it's about that screen. On another it's the same again: with three browsers at work a
+		// game's frames come late now and then, and a boat that moves two meters in a second moved thirty centimeters.
+		if !c.OK && !broke && (begun || !c.Cant) && cctx.Err() == nil {
+			if as, _, _ := once(rig, list[i], i, !begun); as.OK || c.Cant && !as.Cant {
+				c = as
+			}
+		}
+		list[i] = c
 	}
 	todo := make(chan int)
 	var all sync.WaitGroup
@@ -763,6 +927,14 @@ _got = _run(SCRIPT, CHECKS, MOST, SECS)
 print("\n" + "MARK" + json.dumps(_got))
 `
 
+// scriptChecksOf runs those of his checks that want takes (nil: all) beside a script.
+func (a *App) scriptChecksOf(ctx context.Context, code, script string, want func(name string) bool) (list []twinCheck, why string) {
+	if list, why = a.scriptChecks(ctx, code, script); want != nil {
+		list = slices.DeleteFunc(list, func(c twinCheck) bool { return !want(c.Name) })
+	}
+	return list, why
+}
+
 // scriptChecks runs his checks beside a script in its sandbox.
 func (a *App) scriptChecks(ctx context.Context, code, script string) (list []twinCheck, why string) {
 	if _, blocked := a.scriptBlocker("run_python", script); blocked != "" {
@@ -805,10 +977,16 @@ func pyString(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\r", `\r`).Replace(s) + "'"
 }
 
-// pyDef is a function as it's written in Python code: from its def to the next line that isn't in it.
+// pyDef is a function as it's written in Python code: from its def to the next line that isn't in it. Of two with one name
+// it's the last, as Python has it.
 func pyDef(code, name string) string {
 	lines := strings.Split(strings.ReplaceAll(code, "\r\n", "\n"), "\n")
-	from := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimPrefix(l, "async "), "def "+name+"(") })
+	from := -1
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimPrefix(l, "async "), "def "+name+"(") {
+			from = i
+		}
+	}
 	if from < 0 {
 		return ""
 	}

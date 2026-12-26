@@ -84,6 +84,8 @@ type twinWho struct {
 type twinTurn struct {
 	By    string     `json:"by"`              // "run": Chimera ran it; "tries": it ran Remus's checks; "remus": he read it
 	Right []string   `json:"right,omitempty"` // which of his checks came out right
+	Own   int        `json:"own,omitempty"`   // of those, how many only once he had put a mistake of his own right (twins_doubt.go)
+	Took  []string   `json:"took,omitempty"`  // and which he took back: they were wrong themselves
 	Finds []twinFind `json:"finds,omitempty"`
 	Out   int        `json:"out,omitempty"`   // finds left out, since what they quote isn't there; or checks that couldn't be made
 	Fixed string     `json:"fixed,omitempty"` // what Romulus says he changed
@@ -404,10 +406,13 @@ type twins struct {
 	past  int        // of those, the ones that got it past what broke before
 	given []twinFind // what Remus gave before
 
-	checks string          // what he wrote to try it out with (twins_try.go),
-	noTry  bool            // or he wrote none that can be run
-	went   map[string]bool // how the others came out the last time,
-	tried  int             // and how many those were
+	checks string            // what he wrote to try it out with (twins_try.go),
+	noTry  bool              // or he wrote none that can be run
+	went   map[string]bool   // how the others came out the last time,
+	tried  int               // and how many those were
+	sure   map[string]string // the ones he has looked at again and found the work wrong, with what he saw (twins_doubt.go),
+	off    map[string]bool   // the names of those he took back, and of all there have been
+	known  map[string]bool
 }
 
 func (t *twins) doing(what, status string) {
@@ -503,6 +508,14 @@ func twinAsked(s *Session, genID string, words bool) (asked, near string) {
 		at = len(s.Messages)
 	}
 	msgs := s.Messages[:at]
+	names := map[string]bool{} // of the skills they called: "/platformer make a game" is no part of what's to be checked
+	for _, m := range msgs {
+		names[m.Style] = true
+		for _, n := range m.Skills {
+			names[n] = true
+		}
+	}
+	defer func() { asked = strings.TrimSpace(withoutNames(asked, names)) }()
 	asked = strings.TrimSpace(personsWords(msgs, SessionMessage{}))
 	short := func(s string, most int) string {
 		if len(s) > most {
@@ -806,12 +819,12 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 		ran, played, last.content = r, last.played, ""
 	}
 	folder, held := sess.Folder, func() bool { return played != nil && played.Held }
-	try := func(ctx context.Context, code string) ([]twinCheck, string) {
+	try := func(ctx context.Context, code string, want func(string) bool) ([]twinCheck, string) {
 		text, page := twinTriable(content, p)
 		if page {
-			return pageChecks(ctx, code, text, folder, held())
+			return pageChecksOf(ctx, code, text, folder, held(), want)
 		}
-		return g.app.scriptChecks(ctx, code, text)
+		return g.app.scriptChecksOf(ctx, code, text, want)
 	}
 	// round is one go at it: it's run, then tried out with Remus's checks or read by him, and mended. It says how it all
 	// ended ("": it goes on).
@@ -870,7 +883,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			switch {
 			case len(wrong) > 0:
 				faults = checkFinds(wrong)
-				told = triedWhat(wrong, t.tried, page) + "\n\n" + triedAsk(page, !mostWrong(len(wrong), t.tried), mostWrong(len(wrong), t.tried)) + "\n\n"
+				told = triedWhat(wrong, t.tried, page) + "\n\n" + triedAsk(page, !mostWrong(len(wrong), t.tried), mostWrong(len(wrong), t.tried), allSure(wrong)) + "\n\n"
 				doing = plural(len(wrong), "check") + " of Remus's came out wrong: Romulus is looking into it…"
 			case tried && t.tried >= twinChecksDo, short: // it does what was asked for; or it runs now, and there's too little of it to read
 				return "clean"
