@@ -152,7 +152,7 @@ func (a *App) comfyFor(ctx context.Context, p *installedPlugin, progress func(st
 		}
 	}
 	a.comfyLetGo(ctx, say) // one of the person's own may hold a graphics card since its last picture (gpu_letgo.go)
-	a.ollamaMakesRoom(ctx)
+	a.ollamaMakesRoom(ctx, headRoom)
 	u, err := a.comfy.use(ctx, say)
 	if err != nil {
 		if ctx.Err() != nil {

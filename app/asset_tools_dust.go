@@ -272,19 +272,15 @@ func (t *AssetTools) dustLlamaInto(ctx context.Context, next string, p assetTool
 	return llamaStarts(ctx, next)
 }
 
-// dustRoom has Ollama let go of the models nobody is using before Dust starts, where there isn't memory for both. (An
-// engine left idle and Chimera's own ComfyUI give way already, as they do for every Head that needs the GPU.)
-func (a *App) dustRoom(ctx context.Context, head string) {
-	if !dustOn || head != dustHead || a.ollama == nil {
-		return
+// roomFor is how much memory should be free before a Head that makes pictures or 3D models starts, or Ollama lets go of
+// the models nobody is using (ollamaMakesRoom): headRoom, but for Chimera's own Dust, whose size is known.
+func (a *App) roomFor(head string) int64 {
+	if dustOn && head == dustHead {
+		if m, ok := dustThere(a.assetToolPaths()); ok && !a.ownHead(dustHead) {
+			return m.files.size() + 3<<30 // what the Head asks for besides, and a little more
+		}
 	}
-	want := headRoom // for a Dust of the person's own, whatever it is
-	if m, ok := dustThere(a.assetToolPaths()); ok && !a.ownHead(dustHead) {
-		want = m.files.size() + 3<<30 // what the Head asks for besides, and a little more
-	}
-	if free, known := freeMemoryNow(); known && free < want {
-		a.unloadIdleOllama(ctx)
-	}
+	return headRoom
 }
 
 // ---------- which requests it takes ----------

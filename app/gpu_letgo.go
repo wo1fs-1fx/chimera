@@ -37,14 +37,14 @@ func comfyAt() string {
 }
 
 // ollamaMakesRoom has Ollama let go of the models nobody is using before a Head that makes pictures or 3D models starts:
-// on a card with memory of its own, and on a computer that has less than headRoom free. On Dec 25 2026 the network asked
+// on a card with memory of its own, and on a computer that has less than want free (roomFor). On Dec 25 2026 the network asked
 // Hydra 1.0 on FX4 whether FX4's picture tool should take a request. Hydra stayed loaded for its usual quarter of an hour,
 // with 3.5 GB of the card, and the tool it had just said yes to ran out of memory: four requests, four times.
-func (a *App) ollamaMakesRoom(ctx context.Context) {
+func (a *App) ollamaMakesRoom(ctx context.Context, want int64) {
 	if a.ollama == nil {
 		return
 	}
-	if free, known := freeMemoryNow(); !a.separateGPU() && (!known || free >= headRoom) {
+	if free, known := freeMemoryNow(); !a.separateGPU() && (!known || free >= want) {
 		return
 	}
 	gone := a.unloadIdleOllama(ctx)

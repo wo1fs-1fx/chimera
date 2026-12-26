@@ -670,14 +670,13 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		}
 	}
 	if p.needsRoom() && !p.Probe.ComfyUI { // (Chimera's own ComfyUI sees to it as it starts)
-		a.ollamaMakesRoom(ctx)
+		a.ollamaMakesRoom(ctx, a.roomFor(id))
 	}
 	comfy, why := a.comfyFor(ctx, p, progress) // Chimera's own ComfyUI, for a Head that works through it (comfy.go)
 	if why != "" {
 		return pluginRunResult{Error: why, Retryable: true, Cancelled: ctx.Err() != nil}
 	}
 	defer comfy.done()
-	a.dustRoom(ctx, id) // asset_tools_dust.go
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {
 		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " Head.", Retryable: true}

@@ -191,7 +191,7 @@ func TestAModelLetGoIsGoneBeforeTheToolStarts(t *testing.T) {
 	a.ollama = NewOllamaMonitor(a, srv.URL)
 	a.ollama.check()
 	t0 := time.Now()
-	a.ollamaMakesRoom(context.Background())
+	a.ollamaMakesRoom(context.Background(), headRoom)
 	if took := time.Since(t0); took < 700*time.Millisecond || took > 2500*time.Millisecond {
 		t.Errorf("it came back after %v", took)
 	}

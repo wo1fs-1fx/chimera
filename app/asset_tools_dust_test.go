@@ -574,20 +574,21 @@ func TestOllamasIdleModelsMakeRoomForDust(t *testing.T) {
 	if !a.ollama.Running() {
 		t.Fatal("the stand-in Ollama doesn't count as running")
 	}
-	free := freeMemoryNow
-	t.Cleanup(func() { freeMemoryNow = free })
+	free, wait := freeMemoryNow, freeBesideWait
+	freeBesideWait = 25 * time.Millisecond // this Ollama never says that a model has gone
+	t.Cleanup(func() { freeMemoryNow, freeBesideWait = free, wait })
 	at := func(gb float64, head string) string {
 		freeMemoryNow = func() (int64, bool) { return int64(gb * 1e9), true }
 		mu.Lock()
 		gone = nil
 		mu.Unlock()
-		a.dustRoom(context.Background(), head)
+		a.ollamaMakesRoom(context.Background(), a.roomFor(head))
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Join(gone, " ")
 	}
 	// Nothing of Chimera's is there: whatever Dust there is, it's the person's own, and may be big.
-	if got := at(30, dustHead) + "|" + at(50, dustHead) + "|" + at(1, "zimage-mac"); got != "small:4b||" {
+	if got := at(30, dustHead) + "|" + at(50, dustHead) + "|" + at(30, "zimage-mac"); got != "small:4b||small:4b" {
 		t.Errorf("a Dust of their own: %q", got)
 	}
 	if err := os.MkdirAll(r.dustPlace("gguf"), 0o755); err != nil {
@@ -631,8 +632,8 @@ func TestOllamasIdleModelsMakeRoomForDust(t *testing.T) {
 		t.Errorf("their own Head with Chimera's files there: %q", got)
 	}
 	dustOn = false
-	if got := at(1, dustHead); got != "" {
-		t.Errorf("switched off, it lets go of %q", got)
+	if got := at(30, dustHead) + "|" + at(50, dustHead); got != "small:4b|" {
+		t.Errorf("switched off, one of their own is a Head as any other: %q", got)
 	}
 }
 
