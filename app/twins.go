@@ -979,6 +979,34 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			gen.emit(genEvent{Type: "page_check", PageCheck: goodPlay})
 		}
 	}
+	if over == "clean" && content != first && t.checks != "" && t.tried > 0 { // and what he changed without need goes back
+		next, said := unneeded(ctx, first, content, func(s string) bool {
+			text, page := twinTriable(s, pieceOf(s))
+			if !page {
+				return false
+			}
+			t.doing("tries", "Seeing whether the numbers he changed along with it were needed…")
+			list, why := pageChecksOf(ctx, t.checks, text, folder, held(), t.wanted)
+			right := 0
+			for _, c := range list {
+				if c.OK {
+					right++
+				} else if !c.Cant {
+					return false
+				}
+			}
+			return why == "" && right >= t.tried
+		})
+		if next != content {
+			for i := len(t.work.Turns) - 1; i >= 0; i-- {
+				if x := &t.work.Turns[i]; x.Fixed != "" && !x.Undone {
+					x.Fixed = sentence(x.Fixed) + " " + said
+					break
+				}
+			}
+			put(next)
+		}
+	}
 	t.work.Wrong = fewest
 	if content != first {
 		t.work.First, t.work.Check = first, playedFirst

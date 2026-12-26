@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,7 +240,7 @@ check("a button and a choice", async (T) => {
 check("a card dragged over", async (T) => { T.drag("#card", "#b"); T.assert($("#b").contains($("#card")), "it's in " + $("#card").parentElement.id); });
 check("a box moved", async (T) => { await T.drag("#box", "#spot"); T.assert(Math.abs($("#box").offsetLeft - 320) < 3 && moving === null, "it's at " + $("#box").offsetLeft); });
 check("a call where nothing can be waited for", async (T) => { ["x", "y"].forEach((k) => { T.key(k); }); await T.until(() => keys.length === 2); T.assert(keys.length === 2); });
-check("in haste", async (T) => { setTimeout(() => { chosen = "late"; }, 900); await T.wait(400); T.assert(chosen === "late" && T.down, "it's " + chosen); });
+check("in haste", async (T) => { setTimeout(() => { chosen = "late"; }, 1500); await T.wait(600); const was = chosen; T.assert(was === "late", "it's " + was); });
 check("nothing there", async (T) => { await T.click("#nowhere"); });
 check("said in its own words", async (T) => { T.assert(keys.length > 3 || innerWidth < 9); });`
 	list, why := pageChecks(context.Background(), code, page, "", false)
@@ -340,7 +341,7 @@ function drive() { let nothing = 1; speed = -2.5; boat.position.x = 3.294; forks
 		"a script":            "<script>\n" + script + "\n</script>",
 		"a function round it": "<script>\n(() => {\n  " + strings.ReplaceAll(script, "\n", "\n  ") + "\n})();\n</script>",
 	} {
-		list, why := pageChecks(context.Background(), "check(\"driving\", async (T) => { drive(); T.assert(false, \"it stands\"); });\ncheck(\"nothing at all\", async (T) => { T.assert(speed > 9 || boat.position.x > 9, \"slow\"); });\ncheck(\"it goes\", async (T) => { window.speed = 7; drive(); T.assert(window.word === \"on the window\" && word === \"a, b; c\" && speed === -2.5 && window.heading !== 0); });",
+		list, why := pageChecks(context.Background(), "check(\"driving\", async (T) => { drive(); T.assert(false, \"it stands\"); });\ncheck(\"nothing at all\", async (T) => { T.assert(speed > 9 || boat.position.x > 9, \"slow\"); });\ncheck(\"it goes\", async (T) => { window.speed = 7; drive(); T.assert(window.word === \"on the window\" && word === \"a, b; c\" && speed === -2.5 && Number.isNaN(window.heading)); });",
 			"<!doctype html><html><head><title>Boat</title></head><body>"+page+"</body></html>", "", false)
 		if why != "" || len(list) != 3 {
 			t.Fatalf("%s: %q, %s", how, why, mustJSON(list))
@@ -840,6 +841,36 @@ check("P stops it", async (T) => { window.paused = false; await T.key("p"); T.as
 			t.Errorf("%q: %s", again, mustJSON(w))
 		}
 	}
+	// What can't be read isn't kept with the others, or none of them could be run after the next change.
+	had := []twinCheck{{Name: "a", Code: "async (T) => { s.a(); }", Cant: true, Said: "ReferenceError: s is not defined"}, {Name: "b", OK: true}}
+	for _, c := range []struct{ why, checks string }{{"it can't be read", "the first"}, {"", "the first\n\ncheck(\"a\", async (T) => { a(); });"}} {
+		tw := &twins{checks: "the first", show: func(TwinWork) {}, say: func(string) {}}
+		once := func(_ context.Context, _ string, _ twinWay, _ int, emit func(genEvent)) (int, string, string) {
+			emit(genEvent{Type: "delta", Content: "```js\ncheck(\"a\", async (T) => { a(); });\n```"})
+			return 9, "stop", ""
+		}
+		list := tw.unstuck(context.Background(), twinPiece{page: true, files: []codeFile{{Text: page}}}, once, func(_ context.Context, code string, want func(string) bool) ([]twinCheck, string) {
+			if code != "the first\n\ncheck(\"a\", async (T) => { a(); });" || !want("a") || want("b") {
+				t.Errorf("tried out: %q", code)
+			}
+			if c.why != "" {
+				return nil, c.why
+			}
+			return []twinCheck{{Name: "a", OK: true}}, ""
+		}, slices.Clone(had))
+		if tw.checks != c.checks || len(list) != 2 || list[0].OK != (c.why == "") {
+			t.Errorf("%q: %q, %s", c.why, tw.checks, mustJSON(list))
+		}
+	}
+	// And with none given there's nothing to try out.
+	tw := &twins{checks: "the first", show: func(TwinWork) {}, say: func(string) {}}
+	tw.unstuck(context.Background(), twinPiece{page: true, files: []codeFile{{Text: page}}}, func(context.Context, string, twinWay, int, func(genEvent)) (int, string, string) {
+		return 0, "stop", ""
+	},
+		func(context.Context, string, func(string) bool) ([]twinCheck, string) {
+			t.Error("tried out, with none given")
+			return nil, ""
+		}, had)
 }
 
 func TestWhatMustBeSoIsRead(t *testing.T) {

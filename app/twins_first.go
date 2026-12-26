@@ -59,6 +59,50 @@ func setsBack(code, html, first string) string {
 		"in its first second, before anybody did anything, and the person can't set it back"
 }
 
+// holdsUp says of something on a page that it's a pause or a lock: the page sets it to a number or to true, and goes by it in
+// a condition (`if (this.safe > 0) return;`). A boat's heading isn't one, and may be set back to begin afresh from there.
+func (s script) holdsUp(name string) bool {
+	re := setRe(name)
+	if re == nil {
+		return false
+	}
+	sets := false
+	for _, m := range re.FindAllStringIndex(s.code, -1) {
+		is, _, _ := strings.Cut(s.code[m[0]:min(len(s.code), m[0]+120)], "\n")
+		sets = sets || pauseSetRe.MatchString(is)
+	}
+	last := regexp.QuoteMeta(name[strings.LastIndexByte(name, '.')+1:])
+	asks := regexp.MustCompile(`(?:^|[^\w$])` + last + `\s*(?:[<>]=?\s*[\d.]+|&&|\|\||$)`)
+	for _, m := range ifRe.FindAllStringIndex(s.code, -1) {
+		if e := s.shuts(m[1] - 1); sets && e > 0 && asks.MatchString(strings.TrimSpace(s.code[m[1]:e])) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	pauseSetRe = regexp.MustCompile(`^[^=;]*[^=;+*/-]=\s*(?:\d*\.?\d*[1-9]\d*|[A-Z][A-Z0-9_]*|true)\s*(?:[;,)}]|$)`)
+	ifRe       = regexp.MustCompile(`\bif\s*\(`)
+)
+
+// neverRunsOut says of a check that came out right that it had set something back by hand which the page had set meanwhile
+// and never lets run out: each with its name, what it was, and what it still was after five seconds. "" for none.
+func neverRunsOut(stuck [][3]string, html string) string {
+	var all []string
+	for _, s := range stuck {
+		is := fmt.Sprintf("`%s` back by hand. The page had set that to %s while the check ran, and it never runs out: Chimera waited five seconds for it, and it was %s", s[0], s[1], s[2])
+		if set := setOn([]codeFile{{Text: html}}, s[0]); set != "" {
+			is += ". It's set on " + set
+		}
+		all = append(all, is)
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return onlySetBack + strings.Join(all, "; and ") + ". Somebody who plays can't set it back, and waiting doesn't help them"
+}
+
 // bodyOf is what a function of that name does in a page's scripts, however it's written down ("": there's none).
 func bodyOf(html, name string) string {
 	re, err := regexp.Compile(`(?m)(?:\bfunction\s+|\b(?:const|let|var)\s+|^\s*(?:async\s+)?)` + regexp.QuoteMeta(name) + `\s*(?:=\s*(?:async\s*)?(?:function\b[^(]*)?)?\([^{};]*\{`)

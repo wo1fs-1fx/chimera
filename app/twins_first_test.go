@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +59,7 @@ check("c", async (T) => { running = true; T.assert(running, "no"); });`, c.page,
 }
 
 func TestWhatSetsItBack(t *testing.T) {
-	const first = "in its first second, with nobody touching a key: running true → false; missed 0 → 6; minutes 1300 → 1301.2; stations[0].missed false → true; ready false → true; hover false → true; game.isOver false → true"
+	const first = "in its first second, with nobody touching a key: running true → false; missed 0 → 6; minutes 1300 → 1301.2; stations[0].missed false → true; ready false → true; hover false → true; loading true → false; game.isOver false → true"
 	const html = `<script>
 let running = true;
 function reset(hard) { if (hard) { v = 0; } for (const st of stations) { st.served = st.missed = false; } say("}"); }
@@ -77,7 +78,7 @@ function look() { if (running === true && missed == false) hover = false; ready 
 		"for (const s of stations) s.missed = x = false;":           "`stations[0].missed` back to false",
 		"look(); T.assert(running === true);":                       "",
 		"T.reset(); running = false; notrunning = true; nowhere();": "",
-		"ready = false; hover = false;":                             "",
+		"ready = false; hover = false; loading = true;":             "",
 	} {
 		got := setsBack(code, html, first)
 		if want == "" && got != "" || want != "" && !strings.HasPrefix(got, onlySetBack+want+". The page") {
@@ -89,5 +90,67 @@ function look() { if (running === true && missed == false) hover = false; ready 
 	}
 	if got := bodyOf("<script>function a() { if (x) { y = '}'; } z(); }\nfunction b() {}</script>", "a"); got != "{ if (x) { y = '}'; } z(); }" {
 		t.Errorf("a function's body: %q", got)
+	}
+}
+
+// A pause that the page sets after a hit and never lets run out: his check comes out right, since he sets it back by hand.
+func TestAPauseSkippedByHand(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	game := func(runs string) string {
+		return whyPage(`const game = { lives: 3, safe: 0, busy: false, score: 5 }, ghost = { x: 9 }, player = { x: 0 }; let heat = 4, heading = 0, count = 3, hurt = 0; function again() { count = 3; hurt = 1; } const go = () => { if (count > 0) return 1; if (hurt > 0) return 2; };
+function step(dt) {
+  ` + runs + `
+  if (heading > 7) heading = 0;
+  if (game.busy) heading += 0.1;
+  if (game.safe > 0 || Math.abs(ghost.x - player.x) > 1) return;
+  game.lives--; game.safe = 0.6; game.busy = true; ghost.x = 9;
+}
+setInterval(() => step(0.016), 16);`)
+	}
+	touch := `ghost.x = 0; await T.until(() => game.lives === %s);`
+	checks := `check("three touches cost three lives", async (T) => {
+  ` + strings.Replace(touch, "%s", "2", 1) + `
+  game.safe = 0;
+  ` + strings.Replace(touch, "%s", "1", 1) + `
+  game.safe = 0; ` + strings.Replace(touch, "%s", "0", 1) + `
+});
+check("it's set up by hand", async (T) => { heat = 0; game.score = 0; game.busy = false; await T.wait(100); T.assert(heat === 0 && game.score === 0); });
+check("it's let go", async (T) => { ghost.x = 0; await T.until(() => game.busy); game.busy = false; T.assert(!game.busy); });
+check("a count that begins with 3 is skipped", async (T) => { await T.wait(20); count = 0; T.assert(count === 0); });
+check("his own, of the same name", async (T) => { let hurt = 1; await T.wait(20); hurt = 0; T.assert(hurt === 0); });
+check("a boat from the same beginning", async (T) => { ghost.x = 0; await T.until(() => heading > 0.3); heading = 0; T.assert(heading === 0); });
+check("a name of its own", async (T) => { let safe = 0; await T.wait(20); safe = 1; safe = 0; T.assert(safe === 0); });`
+	for runs, want := range map[string][2]string{
+		"game.safe = Math.max(0, game.safe - dt); if (game.safe < 0.1) game.busy = false;": {},
+		"game.safe = Math.max(0, game.safe);": {
+			"it comes out right only because it sets `game.safe` back by hand. The page had set that to 0.6 while the check ran, and it never runs out: Chimera waited five seconds for it, and it was 0.6. It's set on line 5: `game.safe = Math.max(0, game.safe);`; line 9: `game.lives--; game.safe = 0.6; game.busy = true; ghost.x = 9;`. Somebody who plays can't set it back, and waiting doesn't help them",
+			"it comes out right only because it sets `game.busy` back by hand. The page had set that to true while the check ran, and it never runs out: Chimera waited five seconds for it, and it was true. It's set on line 9: `game.lives--; game.safe = 0.6; game.busy = true; ghost.x = 9;`. Somebody who plays can't set it back, and waiting doesn't help them"},
+	} {
+		list, why := pageChecks(context.Background(), checks, game(runs), "", false)
+		if why != "" || len(list) != 7 {
+			t.Fatalf("%q: %q %s", runs, why, mustJSON(list))
+		}
+		if list[0].Said != want[0] || list[2].Said != want[1] || list[0].OK != (want[0] == "") || list[2].OK != (want[1] == "") || slices.ContainsFunc(append(list[3:], list[1]), func(c twinCheck) bool { return !c.OK }) {
+			t.Errorf("%q:\n%s", runs, mustJSON(list))
+		}
+	}
+}
+
+func TestWhatHoldsUp(t *testing.T) {
+	s := scriptOf(whyPage(`const INVULN = 1.5, game = { safe: 0, fireIn: 0, yaw: 0, hp: 5, lock: false }; let heading = 0, wait = 0, done = false;
+function hit() { game.safe = INVULN; game.hp = 5; }
+function step(dt) {
+  game.fireIn -= dt; game.yaw += dt; heading = heading + 0.5; if (heading > 6) heading = 0;
+  if (game.safe > 0) return;
+  if (game.fireIn <= 0 && keys.has("f")) { game.fireIn = 0.45; shoot(); }
+  if (!game.lock) { game.lock = true; open(); }
+  wait = 3; if (hp > 2) done = true;
+}`))
+	for name, want := range map[string]bool{"game.safe": true, "game.fireIn": true, "game.lock": true, "game.yaw": false, "heading": false, "wait": false, "done": false, "game.hp": true, "nothing": false, "a+b": false} {
+		if s.holdsUp(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
 	}
 }

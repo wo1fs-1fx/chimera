@@ -11,6 +11,7 @@ package main
 // no model anything, so a change that breaks what worked is seen at once.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,6 +58,9 @@ type twinCheck struct {
 	Why         string     `json:"-"`
 	Saw         [][]string `json:"saw,omitempty"`
 	anew, looks int
+	// InWay is what kept from happening what it wanted to see (twins_why.go), and of the condition that wasn't so.
+	InWay string `json:"-"`
+	of    string
 }
 
 // twinHead begins every question about a piece of work: what was asked for, and the code. It's the same each time, so a
@@ -88,6 +92,7 @@ check("P stops everything, and P goes on", async (T) => {
 - await T.key(k) presses a key and lets it go, T.down(k) and T.up(k) hold one ("ArrowLeft", "a", "Space", "Alt+ArrowDown"). await T.type(css, words) fills in a field, await T.click(css) clicks an element, await T.drag(css, css) drags one onto another, await T.tap(x, y) taps there, await T.wait(ms) lets time pass, await T.until(() => condition, ms) waits until something is so. T.assert(ok, words) says what was wrong, with the numbers.
 - The variables and functions of the page's script (score, stars and basket above) can be read and set by their names. localStorage works, and is empty as each check begins.
 - A check takes 10 seconds at most, so set things up rather than play: put the one thing it's about where the rule matters, and what it meets there too, by the numbers in the page's own code. Leave nothing to chance: what the page places at random you place yourself. Then let the page's own code run, and look.
+- What the page itself has set since your check began, a pause after a hit, a lock, you never set back by hand. Wait until the page has let it run out: await T.until(() => pause <= 0). A ghost that could touch only once had passed for one that takes all three lives that way.
 - One thing in each check, in a few lines: one that goes through everything says nothing of what is wrong. First of all what the page is for: that what is caught, typed, bought or hit really gets where it should and counts. Then the other things that were asked for, one each.
 - Two keys that belong together (left and right, up and down) go into one check, each from the same beginning, and each is held against that beginning: one makes it more, the other less. Held only against each other, two that both turn left by 0.74 and 0.72 look like opposites.
 - Check what comes out, not how it's written or how it looks. Compare (more, fewer, the same as before) unless the exact number was asked for.
@@ -463,6 +468,7 @@ func triedWhat(wrong []twinCheck, ran int, page bool) string {
 		if c.Its != "" {
 			b.WriteString(itsSaid + c.Its)
 		}
+		b.WriteString(inWaySaid(c))
 		if c.Why != "" {
 			b.WriteString("\nWhat he saw when he followed it through your " + work + ": " + sentence(c.Why))
 		}
@@ -688,7 +694,7 @@ func wrapsAll(body string) bool {
 // skills' tests' (skillTestKit) with keys by any name a person would use, a field typed into as a browser would have it,
 // and waits that aren't given up too soon.
 const twinTryJS = "\n" + startScreenJS + `
-const mine = (msg) => Object.assign(new Error(msg), { isCheck: true });
+const mine = (msg, of) => Object.assign(new Error(msg), { isCheck: true, of: of && String(of).slice(0, 2000) });
 const words = (fn) => String(fn).replace(/^\s*(async\s*)?\(\s*\)\s*=>\s*/, "").replace(/\s+/g, " ").slice(0, 160);
 const NAMES = { space: " ", spacebar: " ", esc: "Escape", left: "ArrowLeft", right: "ArrowRight", up: "ArrowUp", down: "ArrowDown", return: "Enter", del: "Delete", ctrl: "Control", option: "Alt", cmd: "Meta", command: "Meta", plus: "+" };
 const CODES = { " ": "Space", "/": "Slash", "?": "Slash", ".": "Period", ",": "Comma", "-": "Minus", "=": "Equal", "+": "Equal", ";": "Semicolon", "'": "Quote", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash" };
@@ -785,11 +791,11 @@ const kit = { ...T,
     for (const t0 = performance.now(); ;) {
       let bad = null;
       try { if (await ok()) return; } catch (e) { bad = e; }
-      if (performance.now() - t0 > 700 * slow) { if (bad) throw bad; let m; try { m = msg && await msg(); } catch (e) {} throw mine(m || "it isn't so that " + words(ok)); }
+      if (performance.now() - t0 > 700 * slow) { if (bad) throw bad; let m; try { m = msg && await msg(); } catch (e) {} throw mine(m || "it isn't so that " + words(ok), ok); }
       await T.wait(30);
     }
   },
-  until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) return v; if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn)); } await T.wait(25); } } };
+  until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) return v; if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn), fn); } await T.wait(25); } } };
 // look is what the things he asked to see hold (twins_doubt.go): names, "#again", or "#again.hidden".
 const pick = (n) => {
   const m = /^#([\w-]+)((?:\.[A-Za-z_$][\w$]*)+)$/.exec(n);
@@ -879,6 +885,24 @@ const itsWords = (was, now, all = true) => { // what changed goes first, then wh
   const a = some(moved.flat(), 600), b = all ? some([...still[0], ...still[1]], 300) : "";
   return a || b ? (a || "none of them changed") + (b ? ". As before: " + b : "") : "";
 };
+// back notes what he sets back by hand (invuln = 0) that the page had set since the check began: a pause after a hit, a
+// lock. Gone over patiently it waits first, whether the page lets it run out by itself. A ghost that could touch only once
+// had passed for one that takes all three lives: before each touch he had set the pause after the last one to 0.
+const setBackRe = /(^|[;{}\n]\s*)((?:[A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*)(\s*=\s*)(0|false)(?=\s*;)/g, patient = @PATIENT@;
+const began = new Map(), byHand = new Set(), stuck = [];
+const setsBack = (s) => s.replace(setBackRe, (all, before, path, is, to) => {
+  if (/(?:^|\.)(?:x|y|z|length)$|^T\.|^this\b/.test(path) || new RegExp("\\b(?:const|let|var)\\s+[^;=]*\\b" + path.split(".")[0].replace(/\$/g, "\\$") + "\\b").test(s)) return all;
+  if (!began.has(path)) { let v; try { v = read(path); } catch (e) {} began.set(path, v); }
+  return before + "await T.back(" + JSON.stringify(path) + ", () => " + path + ", " + to + "); " + path + is + to;
+});
+kit.back = async (path, get, to) => {
+  let v; try { v = get(); } catch (e) { return; }
+  if (v === to || began.get(path) !== to || typeof v !== typeof to || stuck.some((x) => x[0] === path)) return;
+  byHand.add(path);
+  if (!patient) return;
+  for (const t0 = performance.now(); performance.now() - t0 < 5000; await T.wait(30)) if (get() === to || (to === 0 && get() <= 0)) return;
+  stuck.push([path, show(v), show(get())]);
+};
 // eased is his code with what he forgot to wait for waited for, and what he asserts given a moment to come true: a page
 // takes a key or a click in its next frame, and he looks at once.
 const eased = (s) => {
@@ -937,18 +961,19 @@ let titled = false, first = "";
 if (@AT@ < 0) try { const a = its(); if (window.__chimeraGo) __chimeraGo(); titled = await begin(); await T.wait(1000); first = itsWords(a, its(), false); } catch (e) {}
 if (@PAST@) try { titled = await begin(); } catch (e) {}
 let run, was0 = new Map();
-if (own) try { run = read(whole(code.replace(own, () => eased(own)))); } catch (e) {} // (a call he makes in a function of its own can't be waited for)
+if (own) try { run = read(whole(code.replace(own, () => setsBack(eased(own))))); } catch (e) {}
+if (own && !run) try { run = read(whole(code.replace(own, () => eased(own)))); } catch (e) {} // (a call he makes in a function of its own can't be waited for)
 if (!run) try { run = read(whole(code)); } catch (e) { return JSON.stringify({ broken: String((e && e.message) || e) }); }
 try {
-  if (@AT@ >= 0) try { was0 = its(); } catch (e) {}
+  if (@AT@ >= 0) try { was0 = its(); __chimeraSeen(true); } catch (e) {}
   const v = await run(kit, @AT@, @MS@);
-  return JSON.stringify(@AT@ < 0 ? { list: v, first, begun: titled } : { ok: true, begun: titled });
+  return JSON.stringify(@AT@ < 0 ? { list: v, first, begun: titled } : { ok: true, begun: titled, hand: [...byHand], stuck });
 } catch (e) {
   const said = e && e.isCheck ? String(e.message) : (e && e.name ? e.name + ": " : "") + String((e && e.message) || e);
   let was = "", since = "";
   try { was = asWas(own); } catch (e) {}
   try { since = itsWords(was0, its()); } catch (e) {}
-  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, its: since, saw: (e && e.saw) || undefined, begun: titled });
+  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, its: since, saw: (e && e.saw) || undefined, begun: titled, of: (e && e.of) || undefined, seen: globalThis.__chimeraSeen ? __chimeraSeen() : undefined });
 }`
 
 // heldFramesJS holds a page's first picture until it's asked for: what its variables hold then is what its script gave them.
@@ -975,7 +1000,7 @@ func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 		return nil, why
 	}
 	rig.asPlay(ctx)
-	_, _ = rig.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": twinStoreJS})
+	_, _ = rig.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": twinStoreJS + twinSeeJS})
 	rig.said = 40_000
 	return rig, ""
 }
@@ -1009,16 +1034,20 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		Saw    [][]string  `json:"saw"`
 		Begun  bool        `json:"begun"`
 		First  string      `json:"first"`
+		Of     string      `json:"of"`
+		Seen   []*placeSaw `json:"seen"`
+		Hand   []string    `json:"hand"`
+		Stuck  [][3]string `json:"stuck"`
 	}
 	var first answer
 	var run pageRun
 	var ok bool
-	try := func(rig *pageRig, at int, past bool, slow int) (a answer, run pageRun, ok bool) {
+	try := func(rig *pageRig, html string, at int, past bool, slow int, patient bool) (a answer, run pageRun, ok bool) {
 		own := []byte(`""`)
 		if at >= 0 {
 			own, _ = json.Marshal(first.List[at].Code)
 		}
-		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@PAST@", fmt.Sprint(past), "@NAMES@", string(names), "@SLOW@", fmt.Sprint(slow), "@MS@", fmt.Sprint(twinCheckSecs*slow*1000)).Replace(twinTryJS)
+		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@PAST@", fmt.Sprint(past), "@NAMES@", string(names), "@SLOW@", fmt.Sprint(slow), "@PATIENT@", fmt.Sprint(patient), "@MS@", fmt.Sprint(twinCheckSecs*slow*1000)).Replace(twinTryJS)
 		run = rig.run(cctx, html, folder, folder, js, "Remus's check")
 		return a, run, json.Unmarshal([]byte(run.Said), &a) == nil
 	}
@@ -1028,7 +1057,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 	if res, err := rig.cc.call(cctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": heldFramesJS}); err == nil {
 		_ = json.Unmarshal(res, &held1)
 	}
-	first, run, ok = try(rig, -1, false, 1)
+	first, run, ok = try(rig, html, -1, false, 1, false)
 	_, _ = rig.cc.call(cctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": held1.ID})
 	switch {
 	case ctx.Err() != nil:
@@ -1057,8 +1086,8 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 			c.Cant = true
 			return c, false, false
 		}
-		a, run, ok := try(rig, at[i], past, slow)
-		c.Was, c.Its, c.Saw = a.Was, a.Its, a.Saw
+		a, run, ok := try(rig, html, at[i], past, slow, false)
+		c.Was, c.Its, c.Saw, c.of = a.Was, a.Its, a.Saw, a.Of
 		threw := ""
 		for _, p := range run.Problems { // the page's own, as the check used it
 			if strings.HasPrefix(p, "script error: ") {
@@ -1074,7 +1103,10 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		case !ok:
 			c.Cant = true
 		case a.OK:
-			c.Said = setsBack(was.Code, html, c.First)
+			if c.Said = setsBack(was.Code, html, c.First); c.Said == "" && slices.ContainsFunc(a.Hand, scriptOf(html).holdsUp) && cctx.Err() == nil {
+				a, _, _ = try(rig, html, at[i], past, 2*slow, true)
+				c.Said = neverRunsOut(a.Stuck, html)
+			}
 			c.OK = c.Said == ""
 		case a.Is == "check":
 			c.Said = a.Said
@@ -1083,6 +1115,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		}
 		return c, a.Begun, threw != ""
 	}
+	asked, title := make([]bool, len(list)), make([]bool, len(list))
 	one := func(rig *pageRig, i int) {
 		c, begun, broke := once(rig, list[i], i, true, 1)
 		if strings.HasPrefix(c.Said, onlySetBack) {
@@ -1105,9 +1138,22 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 				c = as
 			}
 		}
-		list[i] = c
+		list[i], asked[i] = c, !c.OK && !c.Cant && !broke
+		title[i] = past
 	}
-	todo := make(chan int)
+	// And what stood in the way of one that stays wrong (twins_why.go), once they've all had their turn.
+	inWay := func(rig *pageRig, i int) {
+		s := scriptOf(html)
+		ways := s.waysOf(cmp.Or(list[i].of, assertsIn(list[i].Code)))
+		if len(ways) == 0 || cctx.Err() != nil {
+			return
+		}
+		page, places := s.telling(ways)
+		if a, _, ok := try(rig, page, at[i], title[i], 1, false); ok && !a.OK && a.Is == "check" {
+			list[i].InWay = whySaw{s, a.Seen, places}.words(ways)
+		}
+	}
+	todo := make(chan func(*pageRig))
 	var all sync.WaitGroup
 	for w := range max(1, min(twinTryAtOnce, runtime.NumCPU()/4, len(list))) {
 		all.Add(1)
@@ -1120,14 +1166,28 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 				}
 				defer rig.stop()
 			}
-			for i := range todo {
-				one(rig, i)
+			for do := range todo {
+				do(rig)
 			}
 		}()
 	}
-	for i := range list {
-		todo <- i
+	var some sync.WaitGroup
+	each := func(do func(*pageRig, int)) {
+		for i := range list {
+			some.Add(1)
+			todo <- func(rig *pageRig) {
+				defer some.Done()
+				do(rig, i)
+			}
+		}
+		some.Wait()
 	}
+	each(one)
+	each(func(rig *pageRig, i int) {
+		if asked[i] {
+			inWay(rig, i)
+		}
+	})
 	close(todo)
 	all.Wait()
 	return list, ""

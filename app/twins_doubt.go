@@ -96,6 +96,7 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 		if c.Its != "" {
 			b.WriteString(itsSaid + c.Its)
 		}
+		b.WriteString(inWaySaid(c))
 		if c.anew > 0 {
 			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same.)")
 		}
@@ -113,6 +114,9 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 		byHand = "It goes through the same for the person, who has only the keys and the mouse, sets nothing from inside, and begins with what the page's variables hold after its first second. Take the condition in the code that has to come true for them, put those values in, and say what it gives."
 		work, how, wrongWhen = "page", "each one on the page, loaded afresh and past its start screen, among the page's own code: the variables of its script are there to read and to set, inside a module too", doubtPage
 		workWhen = "The WORK is wrong when it happens to the person too, who has only the keys, the mouse and the screen: a door nobody can ever go through, a hit that never counts. What was already so when the check began, the WORK did by itself, and the person meets it too: a door that's locked before anybody has come near it. What only a check can bring about, by setting things from inside, is the check's own fault."
+	}
+	if slices.ContainsFunc(wrong, func(c twinCheck) bool { return c.InWay != "" }) {
+		workWhen += "\n\nWhat Chimera saw at the page's lines is measured, not worked out: where the code seems to say something else, go by that."
 	}
 	if saw {
 		workWhen += "\n\nYou have seen now what things held. Go by that, not by what the code should have done: which of those values isn't as it has to be for this to work, since when, and which of the lines that set it made it so?"
@@ -191,15 +195,14 @@ var (
 	seeNameRe = regexp.MustCompile(`^(?:[\w$]+(?:\[[^\[\]]*\])*\.)*?(?:([A-Za-z_$][\w$]*)(?:\[[^\[\]]*\])*\.)??(?:([A-Za-z_$][\w$]*)(?:\[[^\[\]]*\])*\.)?([A-Za-z_$][\w$]*)$`)
 )
 
-// setOn are the lines of the code that set what a name like stations[0].missed stands for, the first four; "" when none
-// does, or it's no such name.
-func setOn(files []codeFile, name string) string {
+// setRe finds in code what sets the thing a name like stations[0].missed stands for; nil when it's no such name.
+func setRe(name string) *regexp.Regexp {
 	for seeTailRe.MatchString(name) {
 		name = seeTailRe.ReplaceAllString(name, "")
 	}
 	m := seeNameRe.FindStringSubmatch(name)
 	if m == nil {
-		return ""
+		return nil
 	}
 	owner, last := regexp.QuoteMeta(m[2]), regexp.QuoteMeta(m[3])
 	const op = `\s*(?:=(?:[^=>]|$)|[-+*/%|&^]=|\*\*=|\+\+|--)`
@@ -216,6 +219,16 @@ func setOn(files []codeFile, name string) string {
 	}
 	re, err := regexp.Compile(what)
 	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// setOn are the lines of the code that set what a name like stations[0].missed stands for, the first four; "" when none
+// does, or it's no such name.
+func setOn(files []codeFile, name string) string {
+	re := setRe(name)
+	if re == nil {
 		return ""
 	}
 	var on []string
@@ -316,6 +329,10 @@ func verdictsIn(answer string, checks []twinCheck, page bool) map[int]verdict {
 	return all
 }
 
+// wholePageRe is where he begins to write out the page as it should be. Nobody asked him for that: one had seen in four
+// sentences what kept a train's passengers from getting on, and then wrote for three minutes.
+var writesPageRe = regexp.MustCompile("(?i)```\\w*\\s*(?:<!doctype html|<html\\b)")
+
 // blind says of a check that he has put it right, that it came out wrong all the same, and that he hasn't asked to see why.
 func blind(c twinCheck) bool { return c.anew > 0 && c.looks == 0 }
 
@@ -346,14 +363,22 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 	}
 	say := func(prompt string, room int) (string, bool) {
 		var b strings.Builder
-		n, _, why := once(ctx, prompt, twinAtOnce, room, func(ev genEvent) {
+		c, stop := context.WithCancel(ctx)
+		defer stop()
+		enough := false
+		n, _, why := once(c, prompt, twinAtOnce, room, func(ev genEvent) {
 			if ev.Type == "requeued" || ev.Type == "replay" {
 				b.Reset()
 			}
+			from := max(0, b.Len()-40)
 			b.WriteString(ev.Content)
+			if page && writesPageRe.MatchString(b.String()[from:]) {
+				enough = true
+				stop()
+			}
 		})
 		t.work.Tokens += n
-		return b.String(), why == "" && ctx.Err() == nil
+		return b.String(), (why == "" || enough) && ctx.Err() == nil
 	}
 	for len(ask) > 0 {
 		t.doing("doubts", "Remus is looking again at what came out wrong…")

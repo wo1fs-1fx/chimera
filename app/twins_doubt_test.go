@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -229,5 +230,44 @@ total--;`}
 	}
 	if got := setOn([]codeFile{js, {"js/main.js", "count = 3;"}}, "count"); got != "`page.html`, line 11: `++count;`; `js/main.js`, line 1: `count = 3;`" {
 		t.Errorf("in two files: %s", got)
+	}
+}
+
+// He's asked who is wrong, not for the page as it should be: once he begins to write that out he's stopped, and what he
+// had said by then counts.
+func TestHeIsStoppedWhenHeWritesThePageOut(t *testing.T) {
+	tw := &twins{checks: "x", show: func(TwinWork) {}, say: func(string) {}, went: map[string]bool{}}
+	page := twinPiece{page: true, files: []codeFile{{Text: whyPage("let x = 1;")}}}
+	asked := 0
+	wrong, _, took := tw.doubts(context.Background(), page, func(ctx context.Context, _ string, _ twinWay, _ int, emit func(genEvent)) (int, string, string) {
+		asked++
+		for _, s := range []string{"It never moves.\n\nVERDICT 1: PAGE `let x = 1;` nobody gets anywhere\n\nVERDICT 2: CH", "ECK\n\nHere is the page put right:\n\n``", "`html\n<!doc", "type html>\n<html>", strings.Repeat("<p>more</p>", 50), "\n```\nVERDICT 2: PAGE `<p>`"} {
+			if ctx.Err() != nil {
+				return 9, "", "stopped"
+			}
+			emit(genEvent{Type: "delta", Content: s})
+		}
+		t.Error("it went on")
+		return 99, "stop", ""
+	}, func(context.Context, string, func(string) bool) ([]twinCheck, string) { return nil, "" }, []twinCheck{{Name: "it moves", Code: "async (T) => { T.assert(x > 1); }", Said: "1"}, {Name: "b", Code: "async (T) => { T.assert(0); }", Said: "0"}}, true)
+	if asked != 1 || len(wrong) != 1 || wrong[0].Name != "it moves" || wrong[0].Why != "It never moves. `let x = 1;` nobody gets anywhere" || len(took) != 1 || took[0].Name != "b" || tw.work.Tokens != 9 {
+		t.Errorf("asked %d: wrong %s, took %s, %d tokens", asked, mustJSON(wrong), mustJSON(took), tw.work.Tokens)
+	}
+	// What he hadn't come to by then he's asked for.
+	asked = 0
+	wrong, _, took = tw.doubts(context.Background(), page, func(ctx context.Context, q string, _ twinWay, _ int, emit func(genEvent)) (int, string, string) {
+		if asked++; asked == 2 {
+			emit(genEvent{Type: "delta", Content: "VERDICT 2: CHECK"})
+			return 1, "stop", ""
+		}
+		emit(genEvent{Type: "delta", Content: "VERDICT 1: PAGE `let x = 1;` it stands\n\n```html\n<html>"})
+		return 1, "", ctx.Err().Error()
+	}, func(context.Context, string, func(string) bool) ([]twinCheck, string) { return nil, "" }, []twinCheck{{Name: "c", Code: "async (T) => { T.assert(x > 1); }", Said: "1"}, {Name: "d", Code: "async (T) => { T.assert(0); }", Said: "0"}}, true)
+	if asked != 2 || len(wrong) != 1 || wrong[0].Name != "c" || len(took) != 1 || took[0].Name != "d" {
+		t.Errorf("the rest: asked %d, wrong %s, took %s", asked, mustJSON(wrong), mustJSON(took))
+	}
+	// (Quoting a line of it is something else.)
+	if writesPageRe.MatchString("```html\n<div id=\"a\"></div>\n```") {
+		t.Error("a quoted line")
 	}
 }
