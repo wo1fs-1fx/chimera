@@ -59,12 +59,12 @@ const Pixel = (() => {
       if ((x > 0 && col[i - 1]) || (x < W - 1 && col[i + 1]) || (y > 0 && col[i - W]) || (y < H - 1 && col[i + W])) { set(i, [10, 10, 16]); continue; } // the dark outline
       for (const [gx, gy, r, k] of glows) if ((1 - Math.hypot(x + .5 - gx, y + .5 - gy) / r) * .75 > b) { set(i, k[2]); break; }
     }
-    g.putImageData(im, 0, 0); let low = W * H - 1; while (low > 0 && !col[low]) low--; c.feet = Math.min(H, Math.floor(low / W) + 2); c.far = far; return c; // feet: where its lowest shape ends, its outline too; far: how far its shapes reach
+    g.putImageData(im, 0, 0); let low = W * H - 1; while (low > 0 && !col[low]) low--; c.feet = Math.min(H, Math.floor(low / W) + 2); c.far = far; c.w = W; c.h = H; return c; // feet: where its lowest shape ends, its outline too; far: how far its shapes reach
   }
   // a picture that moves: draw(p, t) is called for each of its frames, with t from 0 to just under 1
   function moving(...a) {
     const [draw, o] = both(a, 'a moving picture'), { frames = 8, secs = 1 } = o && typeof o === 'object' ? o : {}, size = sized(o), n = Math.max(2, Math.min(32, Math.round(num(frames, 8)))), row = (size) => Array.from({ length: n }, (_, i) => paint((p) => draw(p, i / n), size)), first = row(size ?? 32), more = size === null && grown(first), all = more ? row(more) : first;
-    return { frames: all, secs: num(secs, 1), width: all[0].width, height: all[0].height, feet: Math.max(...all.map((c) => c.feet)), at: (s = 0) => all[Math.floor(((num(s) / num(secs, 1)) % 1 + 1) % 1 * n) % n] };
+    return { frames: all, secs: num(secs, 1), width: all[0].width, height: all[0].height, w: all[0].width, h: all[0].height, feet: Math.max(...all.map((c) => c.feet)), at: (s = 0) => all[Math.floor(((num(s) / num(secs, 1)) % 1 + 1) % 1 * n) % n] };
   }
 
   // ---- tiles: 64 x 64 points that repeat without a seam ----
@@ -97,7 +97,7 @@ const Pixel = (() => {
       try { for (let k = N - 16; k < N; k++) for (let i = 0; i < N; i++) { const w = (k - N + 16.5) / 16, s = w * w * (3 - 2 * w), p = place(k, i); tones[p] = tones[p] * (1 - s) + light((dx ? k : i) - dx * N, (dy ? k : i) - dy * N) * s; } } catch { /* it can't be asked beyond its edge: it stays as it is */ }
     }
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, k = c[Math.min(last, Math.floor(Math.min(.9999, tones[i]) * last + bayer(x, y)))]; im.data.set([k[0], k[1], k[2], 255], i * 4); }
-    g.putImageData(im, 0, 0); out.tones = tones; return out;
+    g.putImageData(im, 0, 0); out.tones = tones; out.w = out.h = N; return out;
   }
   // a tile's light and dark as a normal map: its light parts stand out in a 3D scene's light
   function bumps(t, strength = 1) {

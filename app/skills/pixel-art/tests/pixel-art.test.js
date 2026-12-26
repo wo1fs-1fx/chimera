@@ -126,6 +126,10 @@ T.assert([Pixel.sprite(broad), Pixel.sprite((p) => p.box(2, 2, 34, 28, "wood")),
 const falls = Pixel.moving((p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"));
 T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 x 48") && size(Pixel.moving({ frames: 4, size: [16, 16] }, (p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"))) === "16 x 16", "one size for all that a moving one draws: " + size(falls));
 
+// A game that computes with w and h finds them, too: without them its things were nowhere, and no error said so.
+const sizes = [Pixel.sprite([20, 24], sprites.owl), Pixel.moving({ size: [18, 12] }, moving.ghost), Pixel.tile(...tiles.brick)].map((v) => [v.w, v.h, v.width, v.height].join());
+T.assert(sizes.join(" ") === "20,24,20,24 18,12,18,12 64,64,64,64", "w and h: " + sizes);
+
 // Asked for a picture there isn't, the kit says so.
 const noted = (f) => { try { f(); return ""; } catch (e) { return e.message; } }, g0 = document.createElement("canvas").getContext("2d");
 T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites.none, 0, 0, 9, 9)) === `Pixel.${k}() got no picture: there is none by that name`) && /^Pixel\.three\(\) got no picture/.test(noted(() => Pixel.three({}, undefined))) && noted(() => Pixel.draw(g0, Pixel.sprite(sprites.owl), 0, 0)) === "", "a picture that isn't there: " + noted(() => Pixel.fill(g0, undefined, 0, 0, 9, 9)));
