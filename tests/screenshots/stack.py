@@ -1,5 +1,5 @@
-"""Brings up a small made-up Chimera pool for documentation screenshots: three computers (A hosts, B and C
-join) with different owners, names, hardware and models, each with its own fake Ollama, plus a fourth,
+"""Brings up a small made-up Chimera pool for documentation screenshots: three computers of one person
+(A hosts, B and C join) with different names, hardware and models, each with its own fake Ollama, plus a fourth,
 fresh computer (D) for the first-run screen. Everything uses its own ports, data folders and HOME, the pool
 is closed (it never merges with a real one nearby), and on the way out the workers stop before the host.
 Used by screenshots.py (up() and down()). On its own, `python3 stack.py <chimera binary> <empty or new workdir>` keeps
@@ -14,26 +14,27 @@ HUB = 18480
 procs = []  # (label, Popen), in start order
 
 MODELS = {
-    "qwen3:32b": dict(size_gb=20.2, params="32.8B", arch="qwen3", layers=64, heads=64, kv=8, emb=5120, ctx=40960, tps=24, caps=["completion", "tools", "thinking"]),
-    "gpt-oss:20b": dict(size_gb=13.8, params="20.9B", arch="gptoss", layers=24, heads=64, kv=8, emb=2880, ctx=131072, tps=62, caps=["completion", "tools", "thinking"]),
-    "qwen3:14b": dict(size_gb=9.3, params="14.8B", arch="qwen3", layers=40, heads=40, kv=8, emb=5120, ctx=40960, tps=48, caps=["completion", "tools", "thinking"]),
-    "gemma3:12b": dict(size_gb=8.1, params="12.2B", arch="gemma3", layers=48, heads=16, kv=8, emb=3840, ctx=131072, tps=34, caps=["completion", "vision"]),
-    "llama3.2:3b": dict(size_gb=2.0, params="3.2B", arch="llama", layers=28, heads=24, kv=8, emb=3072, ctx=131072, tps=95, caps=["completion", "tools"]),
+    "qwen4:35b-a3b": dict(size_gb=37.0, params="35.0B", arch="qwen4exp", layers=40, heads=32, kv=2, emb=2048, ctx=1048576, tps=82, caps=["completion", "vision", "tools", "thinking"],
+                          think=[False, "low", "high", "xhigh"], think_first="high"),
+    "gemma4:26b": dict(size_gb=18.0, params="25.8B", arch="gemma4", layers=48, heads=16, kv=4, emb=2816, ctx=262144, tps=104, caps=["completion", "vision", "tools", "thinking"], think=[False, True], think_first=False),
+    "qwen3.5:9b": dict(size_gb=6.6, params="9.0B", arch="qwen35", layers=36, heads=32, kv=4, emb=4096, ctx=262144, tps=88, caps=["completion", "vision", "tools", "thinking"], think=[False, True], think_first=True),
+    "gemma4:12b": dict(size_gb=8.0, params="12.0B", arch="gemma4", layers=48, heads=16, kv=4, emb=3840, ctx=262144, tps=36, caps=["completion", "vision", "tools", "thinking"], think=[False, True], think_first=False),
+    "qwen3.5:4b": dict(size_gb=3.3, params="4.0B", arch="qwen35", layers=32, heads=20, kv=4, emb=2560, ctx=262144, tps=71, caps=["completion", "vision", "tools", "thinking"], think=[False, True], think_first=True),
     "hydra:1.0": dict(size_gb=2.9, params="4.0B", arch="qwen3", layers=36, heads=32, kv=8, emb=2560, ctx=262144, tps=110, caps=["completion"]),
 }
-MAC_M4PRO = {"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Pro", "ram_gb": 24, "cores": 12, "gpus": [{"name": "16-core GPU", "vram_gb": 24}],
+MAC_M4PRO = {"os": "macOS", "os_version": "26.2", "arch": "arm64", "chip": "Apple M4 Pro", "ram_gb": 24, "cores": 12, "gpus": [{"name": "16-core GPU", "vram_gb": 24}],
              "load": {"gpu": 8, "cpu": 6, "mem": 49, "others": 8}}
 DEVICES = [
-    dict(key="A", owner="Maya", name="Maya's MacBook", ui=18470, ollama=18434, step_seconds=5,
-         sysinfo={"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16, "laptop": True, "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}},
-         models=[("qwen3:32b", True), ("gpt-oss:20b", False), ("hydra:1.0", False), ("llama3.2:3b", False)]),
-    dict(key="B", owner="Leo", name="Gaming PC", ui=18471, ollama=18435, step_seconds=3,
+    dict(key="A", owner="Maya", name="MacBook Pro", ui=18470, ollama=18434, step_seconds=5,
+         sysinfo={"os": "macOS", "os_version": "26.2", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 128, "cores": 16, "laptop": True, "gpus": [{"name": "40-core GPU", "vram_gb": 128}], "load": {"gpu": 21, "cpu": 12, "mem": 44, "others": 6}},
+         models=[("qwen4:35b-a3b", True), ("gemma4:12b", False), ("hydra:1.0", False), ("qwen3.5:4b", False)]),
+    dict(key="B", owner="Maya", name="Gaming PC", ui=18471, ollama=18435, step_seconds=3,
          sysinfo={"os": "Windows", "os_version": "Windows 11 Pro", "arch": "amd64", "chip": "Intel(R) Core(TM) i9-13900K", "ram_gb": 64, "cores": 24,
                   "gpus": [{"name": "NVIDIA GeForce RTX 4090", "vram_gb": 24}], "load": {"gpu": 17, "cpu": 9, "mem": 41, "vram": 38, "temp": 52, "others": 3}},
-         models=[("qwen3:14b", True), ("gemma3:12b", False)]),
-    dict(key="C", owner="Priya", name="Mac mini", ui=18472, ollama=18436, step_seconds=6, sysinfo=MAC_M4PRO,
-         models=[("gemma3:12b", True), ("llama3.2:3b", False)]),
-    dict(key="D", owner="", name="", ui=18473, ollama=18437, step_seconds=1, sysinfo=MAC_M4PRO, models=[("gemma3:12b", True)]),
+         models=[("gemma4:26b", True), ("qwen3.5:9b", False)]),
+    dict(key="C", owner="Maya", name="Mac mini", ui=18472, ollama=18436, step_seconds=6, sysinfo=MAC_M4PRO,
+         models=[("gemma4:12b", True), ("qwen3.5:4b", False)]),
+    dict(key="D", owner="", name="", ui=18473, ollama=18437, step_seconds=1, sysinfo=MAC_M4PRO, models=[("gemma4:12b", True)]),
 ]
 
 
@@ -130,7 +131,7 @@ def up(binary, work):
             api(d["ui"], "POST", "/api/settings", {"owner": d["owner"], "device_name": d["name"], "setup_done": True})
         A, B, C = DEVICES[:3]
         api(A["ui"], "POST", "/api/settings", {"auto_join": False})  # a closed pool: never merged with a real one
-        st, hv = api(A["ui"], "POST", "/api/network/host", {"enabled": True, "owner": A["owner"], "device_name": A["name"], "name": "Friends"})
+        st, hv = api(A["ui"], "POST", "/api/network/host", {"enabled": True, "owner": A["owner"], "device_name": A["name"], "name": "Home"})
         if st != 200:
             raise RuntimeError("host failed: %s %s" % (st, hv))
         for d in (B, C):

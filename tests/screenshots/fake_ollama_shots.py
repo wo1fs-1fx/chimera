@@ -4,7 +4,7 @@ It lists a few realistic models and answers Chimera's jobs (chat, the planner, w
 the reviewer) with made-up text, so the screenshots show a believable pool without any real data.
 Usage: python3 fake_ollama_shots.py <port> <config json>
 Config: {"models": [{"name", "size_gb", "params", "arch", "layers", "heads", "kv", "emb", "ctx", "tps",
-"caps", "loaded"}], "step_seconds": 4}. tps is the speed the reply claims; the text itself streams faster."""
+"caps", "think", "think_first", "loaded"}], "step_seconds": 4}. tps is the speed the reply claims; the text itself streams faster."""
 import hashlib, json, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -191,9 +191,12 @@ def show_of(m):
             arch + ".context_length": m["ctx"], arch + ".block_count": m["layers"],
             arch + ".attention.head_count": m["heads"], arch + ".attention.head_count_kv": m["kv"],
             arch + ".embedding_length": m["emb"]}
-    return {"license": "", "modelfile": "FROM " + m["name"], "parameters": "", "template": "{{ .Prompt }}",
-            "details": {"family": arch, "parameter_size": m["params"], "quantization_level": "Q4_K_M"},
-            "model_info": info, "capabilities": m.get("caps", ["completion"])}
+    out = {"license": "", "modelfile": "FROM " + m["name"], "parameters": "", "template": "{{ .Prompt }}",
+           "details": {"family": arch, "parameter_size": m["params"], "quantization_level": "Q4_K_M"},
+           "model_info": info, "capabilities": m.get("caps", ["completion"])}
+    if m.get("think"):  # how much it can think, as Ollama gives it since 0.40.21
+        out["thinking"] = {"values": m["think"], "default": m.get("think_first")}
+    return out
 
 
 class H(BaseHTTPRequestHandler):
@@ -210,10 +213,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/version":
-            return self.send({"version": "0.40.1"})
+            return self.send({"version": "0.40.21"})
         if self.path == "/api/tags":
             return self.send({"models": [{"name": m["name"], "model": m["name"], "size": int(m["size_gb"] * 1e9),
-                                          "digest": digest(m["name"]), "modified_at": "2026-11-02T10:00:00Z",
+                                          "digest": digest(m["name"]), "modified_at": "2026-12-20T10:00:00Z",
                                           "details": {"family": m["arch"], "parameter_size": m["params"], "quantization_level": "Q4_K_M"}}
                                          for m in MODELS]})
         if self.path == "/api/ps":
