@@ -381,6 +381,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 	var (
 		firstAt, thinkEnd time.Time
 		thinking, words   strings.Builder
+		circles           circleWatch
 		calls             []engineCall
 		names             = requestTools(body["tools"])
 		done              bool
@@ -427,6 +428,10 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 			words.WriteString(w)
 			quiet.heard()
 			emit(genEvent{Type: "delta", Content: w, Thinking: t})
+			if circles.add(w) { // Ollama stops once nobody listens any more
+				done, part.circles, part.finish = true, true, "length"
+				continue
+			}
 		}
 		for _, c := range l.Message.ToolCalls {
 			came()
@@ -447,6 +452,10 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		}
 	}
 	part.thinking, part.content = thinking.String(), words.String()
+	if part.circles {
+		part.content = withoutRounds(part.content)
+		emit(genEvent{Type: "replay", Content: part.content, Thinking: part.thinking})
+	}
 	if ctx.Err() == nil && !done {
 		why := "the connection broke"
 		if err := sc.Err(); err != nil {

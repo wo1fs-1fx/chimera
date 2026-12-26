@@ -1608,6 +1608,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 				ej.watchPace(j, d, m, float64(wrote)/3/ran.Seconds())
 			}
 		})
+		if final.Circles && circles < 0 { // stopped where it ran, and its repeats are left out already
+			circles = answer.Len()
+		}
 		called := errors.Is(context.Cause(rctx), errJobCalled) && ctx.Err() == nil
 		cut(nil)
 		if j.hands != nil && req.Model == "" {

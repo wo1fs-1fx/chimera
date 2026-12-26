@@ -36,6 +36,7 @@ type genEvent struct {
 	Free         bool    `json:"free,omitempty"`
 	Local        bool    `json:"local,omitempty"`
 	DoneReason   string  `json:"done_reason,omitempty"` // "length": the model stopped at its output limit
+	Circles      bool    `json:"circles,omitempty"`     // or Chimera stopped it, since it went round in circles (job_circles.go)
 	ThinkSecs    float64 `json:"think_s,omitempty"`     // how long it thought before answering
 	ThinkAt      string  `json:"think_at,omitempty"`    // when it started thinking (on a replay, for a window that opens the chat later)
 	WaitSecs     float64 `json:"wait_s,omitempty"`      // how long until its first word (reading the prompt)
@@ -1670,7 +1671,11 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	if final.Type == "done" && final.DoneReason == "length" && gen.tools == nil && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
 		content, _, _ := gen.Snapshot()
-		gen.addNote(cutNote(strings.TrimSpace(content) == "", cfg.ReplyMax, final.Tokens))
+		if final.Circles {
+			gen.addNote(circlesNote)
+		} else {
+			gen.addNote(cutNote(strings.TrimSpace(content) == "", cfg.ReplyMax, final.Tokens))
+		}
 	}
 	if next != nil {
 		g.startNext(gen, final, next)
@@ -1808,7 +1813,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			}
 			m.Device, m.Owner, m.Local, m.Note = meta.DeviceName, meta.Owner, meta.Local, note
 			m.Tokens, m.TokPerSec, m.Credits, m.Free = final.Tokens, final.TokPerSec, final.Credits, final.Free
-			m.ThinkSecs, m.WaitSecs, m.Cut = final.ThinkSecs, final.WaitSecs, final.DoneReason == "length"
+			m.ThinkSecs, m.WaitSecs, m.Cut = final.ThinkSecs, final.WaitSecs, final.DoneReason == "length" && !final.Circles
 			if final.PromptTokens > 0 {
 				m.PromptTokens = final.PromptTokens
 			}

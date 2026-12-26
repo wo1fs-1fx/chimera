@@ -26,6 +26,7 @@ type toolsOllama struct {
 	asked   []map[string]any
 	quick   []map[string]any // requests that aren't streamed: which messages need the web, summaries
 	summary string           // what those are answered with ("" for no searches)
+	left    int              // replies whose reader went before their end
 }
 
 // toolsReply is one answer: its lines, or an error with its status. wait holds it up before each line after the first.
@@ -131,6 +132,12 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 					case <-r.Context().Done():
 						return
 					}
+				}
+				if r.Context().Err() != nil {
+					o.mu.Lock()
+					o.left++
+					o.mu.Unlock()
+					return
 				}
 				json.NewEncoder(w).Encode(l)
 				w.(http.Flusher).Flush()

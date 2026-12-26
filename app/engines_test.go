@@ -228,6 +228,15 @@ func TestFakeEngineServer(t *testing.T) {
 			}
 			stop("stop", 12)
 			return
+		case strings.HasPrefix(asTyped(last), "round and round"):
+			for _, piece := range roundAndRound(4000) {
+				if r.Context().Err() != nil {
+					return
+				}
+				delta("content", piece)
+			}
+			stop("stop", 48000)
+			return
 		case strings.HasPrefix(last, pickUpAskMark):
 			kw, _ := req["chat_template_kwargs"].(map[string]any)
 			if kw == nil || kw["enable_thinking"] != false {

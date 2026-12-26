@@ -119,7 +119,7 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 				if stepID != nil {
 					stepID(id)
 				}
-				final := a.followStep(ctx, c, id, emit)
+				final := withoutCircles(emit, func(emit func(genEvent)) genEvent { return a.followStep(ctx, c, id, emit) })
 				if final.Error != stepLost || !req.TaskWork && !req.NotHere {
 					return final
 				}
@@ -258,12 +258,16 @@ func genFromHub(ev hubEvent) genEvent {
 		Credits: ev.Credits, Free: ev.Free, Fraction: ev.Fraction, raw: ev.File}
 	if ev.Stats != nil {
 		ge.Tokens, ge.PromptTokens, ge.TokPerSec = ev.Stats.EvalCount, ev.Stats.PromptEvalCount, ev.Stats.TokPerSec()
-		ge.DoneReason = ev.Stats.DoneReason
+		ge.DoneReason, ge.Circles = ev.Stats.DoneReason, ev.Stats.Circles
 	}
 	return ge
 }
 
 func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, emit func(genEvent)) genEvent {
+	return withoutCircles(emit, func(emit func(genEvent)) genEvent { return a.localPrompt(ctx, req, note, emit) })
+}
+
+func (a *App) localPrompt(ctx context.Context, req submitReq, note string, emit func(genEvent)) genEvent {
 	if err := a.ollama.wakeFor(ctx, func(s string) { emit(genEvent{Type: "status", Reason: s}) }); err != nil {
 		if ctx.Err() != nil {
 			return genEvent{Type: "cancelled", Local: true}
@@ -328,7 +332,7 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	}
 	a.perf.Record(m.Name, stats)
 	return genEvent{Type: "done", Tokens: stats.EvalCount, PromptTokens: stats.PromptEvalCount, TokPerSec: stats.TokPerSec(), Free: true, Local: true,
-		DoneReason: stats.DoneReason}
+		DoneReason: stats.DoneReason, Circles: stats.Circles}
 }
 
 // pickEngine points somebody whose chat found nothing in Ollama at a model of this computer's outside it, a big model

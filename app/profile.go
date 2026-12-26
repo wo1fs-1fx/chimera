@@ -171,7 +171,7 @@ func NewPerfStore(dataDir string) *PerfStore {
 
 // Record folds one finished generation into the running averages.
 func (p *PerfStore) Record(model string, st ChatStats) {
-	if st.EvalCount < 8 || st.EvalDuration <= 0 {
+	if st.EvalCount < 8 || st.EvalDuration <= 0 || st.Circles { // stopped: its tokens are only guessed
 		return
 	}
 	p.mu.Lock()

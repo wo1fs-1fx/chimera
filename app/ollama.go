@@ -125,6 +125,8 @@ type ChatStats struct {
 	PromptEvalDuration int64  `json:"prompt_eval_duration"`
 	EvalDuration       int64  `json:"eval_duration"`
 	DoneReason         string `json:"done_reason,omitempty"`
+	// It was stopped since it went round in circles (job_circles.go); done_reason is "length" then.
+	Circles bool `json:"circles,omitempty"`
 }
 
 func (s ChatStats) TokPerSec() float64 {
@@ -468,6 +470,8 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 		return ChatStats{}, err
 	}
 	dec := json.NewDecoder(resp.Body)
+	var circles circleWatch
+	pieces, first := 0, time.Time{}
 	for {
 		var chunk struct {
 			Message ChatMessage `json:"message"`
@@ -486,9 +490,15 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 		}
 		if chunk.Message.Content != "" || chunk.Message.Thinking != "" {
 			onDelta(chunk.Message.Content, chunk.Message.Thinking)
+			if pieces++; first.IsZero() {
+				first = time.Now()
+			}
 		}
 		if chunk.Done {
 			return chunk.ChatStats, nil
+		}
+		if circles.add(chunk.Message.Content) { // Ollama stops once nobody listens any more
+			return ChatStats{EvalCount: pieces, EvalDuration: int64(time.Since(first)), DoneReason: "length", Circles: true}, nil
 		}
 	}
 }

@@ -1200,7 +1200,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	defer fc()
 	switch {
 	case final.Type == "done":
-		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, TotalDuration: int64(time.Since(start))}
+		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, Circles: final.Circles, TotalDuration: int64(time.Since(start))}
 		switch {
 		case final.TokPerSec > 0:
 			stats.EvalDuration = int64(float64(final.Tokens) / final.TokPerSec * 1e9)

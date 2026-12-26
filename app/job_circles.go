@@ -91,3 +91,124 @@ func wordsAgain(s string, most int) int {
 	}
 	return from
 }
+
+// A chat's reply, or a long task's step, that goes round in circles. On Dec 26 2026 a model of 2 billion parameters wrote
+// a page for twelve minutes, 61,000 tokens, the same forty lines again and again with a number that went up in each
+// round, and one of 9 billion wrote the same six until its window was full. Whoever sits before it can press Stop; a long
+// task has nobody who does. What's let through here is far more than for a job, since it's somebody's own answer: a board
+// of a hundred rows alike, a list of platforms by their places. Of the 6,198 replies and thoughts kept on that Mac this
+// finds six, all of them such circles.
+const (
+	roundsMost   = 8      // times the same lines have come, one after the other
+	roundsChars  = 6_000  // characters they make up together
+	roundsLine   = 12     // characters a line needs to be more than a bracket
+	roundsAlike  = 3      // such lines in a round, when each is the same to the last digit
+	roundsRow    = 200    // times for a round of fewer: rows of a board are alike
+	roundsStill  = 8      // lines in a round that never change, when others count something
+	roundsNumber = 10_000 // characters of such rounds
+	roundsLong   = 150    // the most lines a round has
+)
+
+// roundsFrom is where a text begins to say its last lines over again and again (the end of the first round), -1 when it
+// doesn't.
+func roundsFrom(s string) int {
+	if len(s) < roundsChars {
+		return -1
+	}
+	if from := strings.LastIndexByte(s, '\n') + 1; len(s)-from > roundsChars+circleMost+40 { // a line without an end
+		if at := wordsAgain(s[from:], roundsChars); at >= 0 {
+			return from + at
+		}
+	}
+	type line struct {
+		at           int
+		text, number string // number: with # for each number in it
+	}
+	var lines []line
+	for at := max(len(s)-circleTail, 0); at < len(s); {
+		end := strings.IndexByte(s[at:], '\n')
+		if end < 0 {
+			break // still being written
+		}
+		if l := strings.TrimSpace(s[at : at+end]); l != "" {
+			lines = append(lines, line{at, l, digitsRe.ReplaceAllString(l, "#")})
+		}
+		at += end + 1
+	}
+	n := len(lines)
+	for p := 1; p <= roundsLong && p*roundsMost <= n; p++ {
+		k := 0 // lines at the end that are the same as those one round before them
+		for i := n - 1; i >= p && lines[i].number == lines[i-p].number; i-- {
+			k++
+		}
+		if k < p*(roundsMost-1) {
+			continue
+		}
+		first := n - k - p
+		times, chars := (k+p)/p, len(s)-lines[first].at
+		still, all := map[string]bool{}, true
+		for i := n - p; i < n; i++ {
+			same := true
+			for j := i - p; j >= first && same; j -= p {
+				same = lines[j].text == lines[i].text
+			}
+			all = all && same
+			if same && len(lines[i].text) >= roundsLine {
+				still[lines[i].text] = true
+			}
+		}
+		if all && chars >= roundsChars && (len(still) >= roundsAlike || times >= roundsRow) || len(still) >= roundsStill && chars >= roundsNumber {
+			return lines[first+p].at
+		}
+	}
+	return -1
+}
+
+// circleWatch looks at a text as it's written.
+type circleWatch struct {
+	said   strings.Builder
+	looked int
+}
+
+// add takes what was just written and says whether the text goes round in circles.
+func (w *circleWatch) add(s string) bool {
+	w.said.WriteString(s)
+	if w.said.Len() < w.looked+circleLook {
+		return false
+	}
+	w.looked = w.said.Len()
+	return roundsFrom(w.said.String()) >= 0
+}
+
+// withoutRounds is a text that went round in circles up to where it began to.
+func withoutRounds(s string) string {
+	if at := roundsFrom(s); at >= 0 {
+		return strings.TrimRight(s[:at], " \t\r\n")
+	}
+	return s
+}
+
+// withoutCircles asks for a text and passes it on as it comes. When its model was stopped going round in circles, the
+// repeats are left out at its end.
+func withoutCircles(emit func(genEvent), ask func(func(genEvent)) genEvent) genEvent {
+	var said, thought strings.Builder
+	final := ask(func(ev genEvent) {
+		switch ev.Type {
+		case "replay", "requeued":
+			said.Reset()
+			thought.Reset()
+		}
+		if ev.Type == "replay" || ev.Type == "delta" {
+			said.WriteString(ev.Content)
+			thought.WriteString(ev.Thinking)
+		}
+		emit(ev)
+	})
+	if final.Circles {
+		emit(genEvent{Type: "replay", Content: withoutRounds(said.String()), Thinking: thought.String()})
+	}
+	return final
+}
+
+// circlesNote is what a person reads under such a reply.
+const circlesNote = "It went round in circles, writing the same lines over and over, so Chimera stopped it and left the repeats out. Send it again, or give it to a larger model."

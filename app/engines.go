@@ -4244,6 +4244,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if part.finish == "length" {
 			final.DoneReason = "length"
 		}
+		if part.circles {
+			final.Circles = true
+			addNote(circlesNote)
+		}
 		if rctx.Err() != nil {
 			final.Type = "cancelled"
 			if why := m.endedWhy(e); why != "" && ctx.Err() == nil { // as one of its tools ran
@@ -4692,6 +4696,7 @@ type enginePart struct {
 	tooLong             bool // Ollama refused the chat: it doesn't fit the window (askOllama)
 	badCall             bool // Ollama couldn't read the call it wrote (askOllama)
 	noRoom              bool // its server had no room to compute (engine_compute.go)
+	circles             bool // it was stopped as it went round in circles (job_circles.go)
 }
 
 type engineCall struct {
@@ -4837,6 +4842,7 @@ func (m *EngineManager) askOnce(ctx context.Context, e *engine, spec EngineSpec,
 		sawDone            bool
 		thinkText          strings.Builder
 		answerText         strings.Builder
+		circles            circleWatch
 		calls              = map[int]*pending{}
 		order              []int
 	)
@@ -4936,6 +4942,11 @@ func (m *EngineManager) askOnce(ctx context.Context, e *engine, spec EngineSpec,
 			thinkText.WriteString(t)
 			answerText.WriteString(c.Delta.Content)
 			emit(genEvent{Type: "delta", Content: c.Delta.Content, Thinking: t})
+			part.circles = part.circles || circles.add(c.Delta.Content)
+		}
+		if part.circles { // its server stops once nobody listens any more
+			part.finish = "length"
+			break
 		}
 	}
 	if (sc.Err() != nil || (!sawDone && part.finish == "")) && (ctx.Err() == nil || m.endedWhy(e) != "") {
@@ -4949,6 +4960,10 @@ func (m *EngineManager) askOnce(ctx context.Context, e *engine, spec EngineSpec,
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s stopped in the middle of its reply (%s). What it wrote is kept above.", spec.Name, strings.TrimSuffix(why, "."))}
 	}
 	part.thinking, part.content = thinkText.String(), answerText.String()
+	if part.circles {
+		part.content = withoutRounds(part.content)
+		emit(genEvent{Type: "replay", Content: part.content, Thinking: part.thinking})
+	}
 	if part.completion == 0 && part.predN > 0 {
 		part.completion = part.predN
 	}
