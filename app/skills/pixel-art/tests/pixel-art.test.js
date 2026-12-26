@@ -145,6 +145,14 @@ T.assert(Pixel.frame(strips[0], 1) === strips[0].frames[1] && Pixel.frame(strips
 const noted = (f) => { try { f(); return ""; } catch (e) { return e.message; } }, g0 = document.createElement("canvas").getContext("2d");
 T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites.none, 0, 0, 9, 9)) === `Pixel.${k}() got no picture: there is none by that name`) && /^Pixel\.three\(\) got no picture/.test(noted(() => Pixel.three({}, undefined))) && noted(() => Pixel.draw(g0, Pixel.sprite(sprites.owl), 0, 0)) === "", "a picture that isn't there: " + noted(() => Pixel.fill(g0, undefined, 0, 0, 9, 9)));
 
+// Handed what a page's own list says of a picture, in place of the picture, it makes that, once.
+{
+  let calls = 0; const box = { size: [12, 9], draw(p) { calls++; p.box(1, 1, 10, 7, "red"); } }, mud = ["100804 503020", (x, y) => ((x >> 3) + (y >> 3)) % 2], hop = { size: [12, 9], frames: 2, draw(p, t) { p.box(1 + t * 8, 1, 4, 4, "teal"); } }, seen = (f) => { const c = document.createElement("canvas"); c.width = 64; c.height = 48; const g = c.getContext("2d"); f(g); return g.getImageData(0, 0, 64, 48).data.join(); };
+  const real = [Pixel.sprite(box), Pixel.tile(mud), Pixel.moving(hop)]; calls = 0;
+  T.assert(seen((g) => { for (let i = 0; i < 3; i++) Pixel.draw(g, box, 5, 5, 2); }) === seen((g) => Pixel.draw(g, real[0], 5, 5, 2)) && calls === 1, "a list's picture drawn: made " + calls + " times");
+  T.assert(seen((g) => Pixel.stand(g, box, 30, 40, 2)) === seen((g) => Pixel.stand(g, real[0], 30, 40, 2)) && seen((g) => Pixel.fill(g, mud, 3, 3, 40, 30, 1)) === seen((g) => Pixel.fill(g, real[1], 3, 3, 40, 30, 1)) && seen((g) => Pixel.draw(g, hop, 0, 0, 2, false, .6)) === seen((g) => Pixel.draw(g, real[2], 0, 0, 2, false, .6)) && Pixel.frame(hop, 1).width === 12 && Pixel.frame(box) === Pixel.frame(box, 3), "a list's tile, one that stands, one that moves");
+}
+
 // The names a page has for colours count too, in a picture and in a tile's list; one that nobody knows is told.
 const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
 T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");

@@ -165,18 +165,18 @@ window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)"
   }
 
   // ---- using them ----
-  const there = (pic, by) => { if (pic && pic.width) return pic; throw new Error(`Pixel.${by}() got no picture: there is none by that name`); };
+  const recipes = new WeakMap(), there = (pic, by) => { if (raw(pic)) { if (!recipes.has(pic)) recipes.set(pic, kinds[kindOf(pic)](pic)); return recipes.get(pic); } /* what a page's list says of a picture, in place of the picture: it's made then */ if (pic && pic.width) return pic; throw new Error(`Pixel.${by}() got no picture: there is none by that name`); };
   const now = () => performance.now() / 1000, pick = (pic, s) => pic.frames ? pic.at(s ?? now()) : pic;
-  const frame = (pic, i = 0) => { const l = there(pic, 'frame').frames; return l ? l[(Math.floor(num(i)) % l.length + l.length) % l.length] : pic; }; // one frame of a moving picture, by its number
+  const frame = (pic, i = 0) => { pic = there(pic, 'frame'); const l = pic.frames; return l ? l[(Math.floor(num(i)) % l.length + l.length) % l.length] : pic; }; // one frame of a moving picture, by its number
   // in a 2D canvas: x, y is the picture's upper left corner; a moving picture shows the frame of its moment
   function draw(g, pic, x, y, scale = 3, flip = false, seconds) {
     const c = pick(there(pic, 'draw'), seconds), w = c.width * scale, h = c.height * scale; g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x) + (flip ? w : 0), Math.round(y)); if (flip) g.scale(-1, 1); g.drawImage(c, 0, 0, w, h); g.restore();
   }
   // the same by its feet: x is its middle, ground the height it stands on, whatever room its drawing left below
-  const stand = (g, pic, x, ground, scale = 3, flip = false, seconds) => draw(g, there(pic, 'stand'), x - pic.width * scale / 2, ground - (pic.feet ?? pic.height) * scale, scale, flip, seconds);
+  const stand = (g, pic, x, ground, scale = 3, flip = false, seconds) => { pic = there(pic, 'stand'); draw(g, pic, x - pic.width * scale / 2, ground - (pic.feet ?? pic.height) * scale, scale, flip, seconds); };
   const patterns = new WeakMap();
   function fill(g, t, x, y, w, h, scale = 3) { // a rectangle covered with a tile; rectangles side by side join
-    let p = patterns.get(there(t, 'fill')); if (!p) patterns.set(t, p = g.createPattern(t, 'repeat')); p.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0])); g.save(); g.imageSmoothingEnabled = false; g.fillStyle = p; g.fillRect(x, y, w, h); g.restore();
+    t = there(t, 'fill'); let p = patterns.get(t); if (!p) patterns.set(t, p = g.createPattern(t, 'repeat')); p.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0])); g.save(); g.imageSmoothingEnabled = false; g.fillStyle = p; g.fillRect(x, y, w, h); g.restore();
   }
   function three(THREE, pic, across = 1, down = across) { // a texture for a three.js material
     const c = pick(there(pic, 'three'), 0), m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(across, down); m.anisotropy = 4; if (c.isBumps) return m;
