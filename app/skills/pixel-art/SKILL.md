@@ -48,7 +48,7 @@ Called for eight pictures, with t = 0, 1/8, … 7/8, shown again and again, a ro
 Few large shapes, 2 to 8 across. Each gets a tone of its own by `rand(c.id)`, a lit upper side and a dark joint, then a little noise over all. Use the whole range. A wave of your own needs whole turns: `Math.sin(x / 64 * TURN * 3)`.
 
 ### In a game
-The game's page stays as it is, its `<canvas>` too. One line comes in, right above the game's own script. `Pixel.make` takes the same three lists as the sheet and gives the pictures by their names. Make them once, at the start of the script, and draw them in place of the game's own shapes:
+The game's page stays as it is, its `<canvas>` too. One line comes in, right above the game's own script. `Pixel.make` takes the same three lists as the sheet and gives the pictures by their names. Make them once, at the start of the script, and draw them in place of all the game's own shapes. The background is one too: a large picture with `p.fade` for its sky and hills far off. What has no fixed length (a pillar, a gate, a pipe, a wall) is a tile through `Pixel.fill`, with a picture on its end:
 ```html
 <canvas id="game" tabindex="0"></canvas>   <!-- the game's own: it stays -->
 <script src="pixel.js"></script>            <!-- the new line -->
