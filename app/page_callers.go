@@ -81,45 +81,80 @@ func calledBy(problem string, calls []pageCall, page string) string {
 		}
 		return ""
 	}
-	out := ""
+	out, about := "", ""
+	if n := calls[0].line; n <= len(lines) {
+		about = blamed(problem, lines[n-1], calls[0].col)
+	}
 	for i := 0; i < len(calls)-1 && i < 2; i++ {
 		c, by := calls[i], calls[i+1]
 		if c.in == "" || by.line == c.line || !goesByWhatItsGiven(lines, c) || len(callsTo(lines, c.in)) < 2 {
 			break
 		}
-		out += fmt.Sprintf(", in %s, called on line %d%s", inlineCode(c.in), by.line, nothingFor(lines, c, by))
+		gave := ""
+		gave, about = gaveFor(lines, c, by, about)
+		out += fmt.Sprintf(", in %s, called on line %d%s", inlineCode(c.in), by.line, gave)
 	}
 	return out
 }
 
-// nothingFor says which of a function's names, used on the line that went wrong, the call gave nothing for: " with nothing
-// for `col`". A game's put(list, geo, x, y, …, col) was called without its three sizes, so its colour landed in one of
-// them (Dec 26).
-func nothingFor(lines []string, c, by pageCall) string {
-	n, ok := givenOn(lines, by, c.in)
-	if !ok {
+var (
+	isNotRe     = regexp.MustCompile(`([\p{L}_$][\p{L}\p{N}_$]*)[^\s]* is not (?:a function|iterable|a constructor)`)
+	undefinedRe = regexp.MustCompile(`of undefined \((?:reading|setting) '([^']+)'\)`)
+)
+
+// blamed is the name on a line that an error is about: `b` in "b.getWorldPosition is not a function", and in "Cannot read
+// properties of undefined (reading 'x')" where the line has b.at.x. "" when it doesn't say.
+func blamed(problem, line string, col int) string {
+	if m := isNotRe.FindStringSubmatch(problem); m != nil {
+		return m[1]
+	}
+	m := undefinedRe.FindStringSubmatch(problem)
+	if m == nil {
 		return ""
 	}
-	_, takes := parametersOf(lines, c.in, c.line)
-	uses := jsWordRe.FindAllString(withoutWords(lines[c.line-1]), -1)
-	var none []string
-	for i, p := range atCommas(withoutWords(takes)) {
-		if p = strings.TrimSpace(p); i >= n && slices.Contains(uses, p) {
-			none = append(none, inlineCode(p))
+	// a name, what's read of it on the way, and at last the one that's asked for: Chrome points there, or at the "[" before it
+	reads := regexp.MustCompile(`([\p{L}_$][\p{L}\p{N}_$]*)(?:\.[\p{L}\p{N}_$]+|\[[^\[\]]*\])*(?:\.(` + regexp.QuoteMeta(m[1]) + `)(?:[^\p{L}\p{N}_$]|$)|(\[)[^\[\]]*\])`)
+	best, near, at := "", len(line)+1, byteAt(line, col)
+	for _, k := range reads.FindAllStringSubmatchIndex(line, -1) {
+		if d := abs(max(k[4], k[6]) - at); d < near {
+			best, near = line[k[2]:k[3]], d
 		}
 	}
-	if none == nil {
-		return ""
-	}
-	return " with nothing for " + andList(none)
+	return best
 }
 
-// atCommas cuts a list of things at its own commas, not at those inside brackets.
+// gaveFor says what a call gave a function for the name an error is about: " with nothing for `col`", " with `{ x: 1 }` for
+// `b`". A game's put(list, geo, x, y, …, col) was called without its three sizes, so its colour landed in one of them
+// (Dec 26). When what it gave is only a name of its own, that's the one to follow further back.
+func gaveFor(lines []string, c, by pageCall, about string) (said, next string) {
+	_, takes := parametersOf(lines, c.in, c.line)
+	at := slices.IndexFunc(atCommas(takes), func(p string) bool {
+		name, _, _ := strings.Cut(p, "=")
+		return strings.TrimSpace(name) == about
+	})
+	gives, ok := givenOn(lines, by, c.in)
+	switch {
+	case at < 0 || !ok:
+		return "", ""
+	case at < len(gives):
+		g := strings.TrimSpace(gives[at])
+		if _, takes := parametersOf(lines, by.in, by.line); by.in != "" && slices.Contains(jsWordRe.FindAllString(withoutWords(takes), -1), g) {
+			return "", g
+		}
+		return fmt.Sprintf(" with %s for %s", inlineCode(capRunes(strings.Join(strings.Fields(g), " "), 80)), inlineCode(about)), ""
+	case strings.Contains(atCommas(takes)[at], "="):
+		return "", ""
+	}
+	return " with nothing for " + inlineCode(about), ""
+}
+
+// atCommas cuts a list of things at its own commas, not at those inside brackets or words in quotes.
 func atCommas(s string) []string {
 	var out []string
 	depth, from := 0, 0
+	bare := withoutWords(s)
 	for i := 0; i < len(s); i++ {
-		switch s[i] {
+		switch bare[i] {
 		case '(', '[', '{':
 			depth++
 		case ')', ']', '}':
@@ -136,20 +171,19 @@ func atCommas(s string) []string {
 	return out
 }
 
-// givenOn counts what a call on a line of the page hands to a function; false when that can't be told ("...all").
-func givenOn(lines []string, by pageCall, name string) (int, bool) {
+// givenOn is what a call on a line of the page hands to a function; false when that can't be told ("...all").
+func givenOn(lines []string, by pageCall, name string) ([]string, bool) {
 	if by.line < 1 || by.line > len(lines) {
-		return 0, false
+		return nil, false
 	}
 	line := lines[by.line-1]
 	at := byteAt(line, by.col)
 	m := regexp.MustCompile(`(?:^|[^\w$])` + regexp.QuoteMeta(name) + `\s*\(`).FindStringIndex(withoutWords(line)[max(0, at-1):])
 	if m == nil {
-		return 0, false
+		return nil, false
 	}
 	what, ok := betweenParens(lines, by.line-1, max(0, at-1)+m[1]-1)
-	what = notCodeRe.ReplaceAllStringFunc(what, func(s string) string { return strings.Repeat("_", len(s)) }) // a word is something, too
-	return len(atCommas(what)), ok && !strings.Contains(what, "...")
+	return atCommas(what), ok && !strings.Contains(withoutWords(what), "...")
 }
 
 // betweenParens is what stands between a "(" at a place (both counted from 0) and the ")" it closes with, over a few lines at
