@@ -60,7 +60,7 @@ const shown = all[3].querySelector("canvas"), before = points(shown).join();
 await T.until(() => points(shown).join() !== before, 3000, "the ghost moves on the page");
 
 // Tiles join: across the edge they change no more than elsewhere.
-for (const [name, [colours, tone]] of Object.entries(tiles)) {
+for (const [name, { colours, tone }] of Object.entries(tiles)) {
   const t = Pixel.tile(colours, tone).tones, step = (x, y, a, b) => Math.abs(t[y * 64 + x] - t[((y + b) % 64) * 64 + (x + a) % 64]);
   const row = (x) => { let s = 0; for (let y = 0; y < 64; y++) s += step(x, y, 1, 0); return s / 64; }, col = (y) => { let s = 0; for (let x = 0; x < 64; x++) s += step(x, y, 0, 1); return s / 64; };
   const most = (f) => Math.max(...Array.from({ length: 63 }, (_, i) => f(i)));
@@ -70,7 +70,7 @@ for (const [x, y] of [[0, 5], [17, 40], [63, 63]]) for (const f of [(x, y) => no
 for (let k = 0; k < 64; k += 3) T.assert(Math.abs(noise(63.99, k, 7, 5) - noise(0, k, 7, 5)) < 0.02 && Math.abs(noise(k, 63.99, 7, 5) - noise(k, 0, 7, 5)) < 0.02, "noise goes on over the edge without a jump");
 const rise = Pixel.tile("000000 ffffff", (x, y) => 0.1 + y / 80).tones, across = Pixel.tile("000000 ffffff", (x, y) => 0.1 + x / 80 + 0.05 * noise(x, y, 8)).tones, jump = (t, a, b) => { let s = 0; for (let i = 0; i < 64; i++) s += Math.abs(t[a(i)] - t[b(i)]); return s / 64; };
 T.assert(jump(rise, (i) => 63 * 64 + i, (i) => i) < 0.08 && jump(across, (i) => i * 64 + 63, (i) => i * 64) < 0.08 && Math.abs(rise[40 * 64] - 0.6) < 1e-6, "a tile that would begin anew at its edge is led over into its beginning, the rest of it stays");
-T.assert(Pixel.tile(...tiles.brick).tones.every((v, i) => Math.abs(v - Math.max(0, Math.min(1, tiles.brick[1](i % 64, Math.floor(i / 64))))) < 1e-6), "one that joins is left as it is");
+T.assert(Pixel.tile(tiles.brick).tones.every((v, i) => Math.abs(v - Math.max(0, Math.min(1, tiles.brick.tone(i % 64, Math.floor(i / 64))))) < 1e-6), "one that joins is left as it is");
 const grit = (x, y) => Math.abs(Math.sin(x * 127.1 + y * 311.7) * 43758.5453) % 1, faint = (x) => 0.5 + x * 0.0006;
 for (const [f, what] of [[grit, "one as rough everywhere as at its edge"], [faint, "one whose edge nobody sees"]]) T.assert([[60, 3], [5, 62], [63, 63]].every(([x, y]) => Math.abs(Pixel.tile("000000 ffffff", f).tones[y * 64 + x] - f(x, y)) < 1e-6), what + " is left as it is");
 T.assert(Pixel.tile("000000 ffffff", (x, y) => { if (y < 0) throw new Error("no"); return y / 63; }).tones[63 * 64] === 1, "one that can't be asked beyond its edge too");
@@ -127,7 +127,7 @@ const falls = Pixel.moving((p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"));
 T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 x 48") && size(Pixel.moving({ frames: 4, size: [16, 16] }, (p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"))) === "16 x 16", "one size for all that a moving one draws: " + size(falls));
 
 // A game that computes with w and h finds them, too: without them its things were nowhere, and no error said so.
-const sizes = [Pixel.sprite([20, 24], sprites.owl), Pixel.moving({ size: [18, 12] }, moving.ghost), Pixel.tile(...tiles.brick)].map((v) => [v.w, v.h, v.width, v.height].join());
+const sizes = [Pixel.sprite([20, 24], sprites.owl), Pixel.moving({ size: [18, 12] }, moving.ghost), Pixel.tile(tiles.brick)].map((v) => [v.w, v.h, v.width, v.height].join());
 T.assert(sizes.join(" ") === "20,24,20,24 18,12,18,12 64,64,64,64", "w and h: " + sizes);
 
 // A page may ask whether the kit is there. As a const it wasn't found on window, and a game drew plain boxes in place of all its pictures without an error.
@@ -150,6 +150,7 @@ const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); r
 T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");
 // What lets some light through counts as the colour it is, and so does a code with a digit too many.
 T.assert(["#dc143c80", "rgba(220, 20, 60, 0.5)", "#dc143c8", "dc143c80"].every((c) => same(Pixel.sprite(flat(c)), Pixel.sprite(flat("#dc143c"))) === 0), "colours with some light through them");
+let clear0 = ""; try { Pixel.sprite(flat("transparent")); } catch (e) { clear0 = e.message; } T.assert(/no colour "transparent"/.test(clear0), "nothing at all is no colour: " + clear0);
 T.assert(same(Pixel.tile("10203080 c0d0e0", (x) => x / 64), Pixel.tile("102030 c0d0e0", (x) => x / 64)) === 0, "in a tile, too");
 T.assert(same(Pixel.tile("navy fff", (x) => x / 64), Pixel.tile("000080 ffffff", (x) => x / 64)) === 0, "a tile from navy to white");
 const over = (x) => x / 64, four = Pixel.tile("24405c 5189ab 9ad0e4 eefaff", over);
@@ -162,18 +163,25 @@ const heard = []; console.error = (...x) => heard.push(x.join(" "));
 let set, mixed;
 try {
   set = Pixel.make({ sprites: { owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], spark(p) { p.dots([[3, 3]], "yellow"); }, bad(p) { p.box(1, 1, 9, 9, "mauvish"); } }, moving: { ghost: moving.ghost, hop: [(p) => p.ball(2, 2, 12, 12, "black"), { frames: 3, size: [18, 20] }] }, tiles: { brick: tiles.brick, torn: ["000000 ffffff", () => NaN] } });
-  mixed = Pixel.make({ owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], ghost: moving.ghost, bat: [{ frames: 4, size: [40, 20] }, (p, t) => p.ball(2, 2 + t * 6, 12, 12, "black")], brick: tiles.brick, made: Pixel.moving(moving.ghost), wall: Pixel.tile(...tiles.brick), done: Pixel.sprite(sprites.owl) });
+  mixed = Pixel.make({ owl: sprites.owl, door: [[24, 40], (p) => p.box(2, 2, 20, 36, "wood")], ghost: moving.ghost, bat: [{ frames: 4, size: [40, 20] }, (p, t) => p.ball(2, 2 + t * 6, 12, 12, "black")], brick: tiles.brick, made: Pixel.moving(moving.ghost), wall: Pixel.tile(tiles.brick), done: Pixel.sprite(sprites.owl) });
 } finally { console.error = say; }
 T.assert(Object.keys(set).join() === "owl,door,spark,bad,ghost,hop,brick,torn" && set.door.height === 40 && set.ghost.frames.length === 8 && set.brick.tones && same(set.owl, Pixel.sprite(sprites.owl)) === 0, "by name: " + Object.keys(set));
 T.assert(heard.length === 2 && /picture "bad".*no colour "mauvish"/.test(heard[0]) && /tile "torn"/.test(heard[1]) && set.bad.width === 32 && set.torn.tones, "two that break are told, and something stands in their place: " + heard.join(" | "));
 T.assert(set.hop.frames.length === 3 && set.hop.width === 18, "a pose that stands still is fine in a game");
+// A thing is an object with its draw in it, or the older pair of what's said of it and the function: both give the same.
+const wood = (p) => p.box(2, 2, 20, 36, "wood"), roll = (p, t) => p.ball(2, 2 + t * 6, 12, 12, "black"), stripes = (x) => x / 64, both = [
+  Pixel.make({ door: { size: [24, 40], draw: wood }, bat: { frames: 4, secs: 2, size: [40, 20], draw(p, t) { roll(p, t); } }, wall: { colours: "102030 c0d0e0", tone(x, y) { return stripes(x); } }, floor: { colors: ["102030", "c0d0e0"], tone: stripes }, poses: { size: 16, draw: [(p) => p.box(1, 1, 4, 4, "red"), (p) => p.box(9, 1, 4, 4, "red")] } }),
+  Pixel.make({ sprites: { door: [[24, 40], wood], poses: { size: 16, draw: [(p) => p.box(1, 1, 4, 4, "red"), (p) => p.box(9, 1, 4, 4, "red")] } }, moving: { bat: [{ frames: 4, secs: 2, size: [40, 20] }, roll] }, tiles: { wall: ["102030 c0d0e0", stripes], floor: [["102030", "c0d0e0"], stripes] } })];
+T.assert(same(both[0].door, both[1].door) === 0 && both[0].door.height === 40 && both[0].bat.frames.length === 4 && both[0].bat.secs === 2 && both[0].bat.frames.every((f, i) => same(f, both[1].bat.frames[i]) === 0) && same(both[0].wall, both[1].wall) === 0 && same(both[0].floor, both[0].wall) === 0 && both.every((b) => b.poses.frames.length === 2 && b.wall.tones), "objects and pairs");
+T.assert(Pixel.sprite({ frames: 3, draw: roll }).frames.length === 3, "one that has frames moves, whatever it's asked as");
+T.assert(Pixel.sprite({ size: [9, 7], draw: wood }).w === 9 && Pixel.moving({ frames: 3, draw: roll }).frames.length === 3 && Pixel.tile({ colours: "000000 ffffff", tone: () => .5 }).tones, "by hand, too");
 T.assert(!mixed.owl.frames && mixed.door.width === 24 && mixed.ghost.frames && mixed.bat.frames.length === 4 && mixed.bat.width === 40 && mixed.brick.tones && mixed.made.frames && mixed.wall.tones && mixed.done.width === 32, "one list of everything");
 
 // A page that forgot to take the helpers out of the kit finds them by their names; what it has under such a name stays.
 T.assert(window.cells === Pixel.cells && window.noise === Pixel.noise && window.bricks === Pixel.bricks && window.rand === Pixel.rand && window.TURN === Math.PI * 2, "the helpers by their plain names");
 const kit = await (await fetch("pixel.js")).text(), mine = () => 7, theirs = window.rand;
 window.rand = mine;
-new Function(kit + "; return Pixel")();
+const first = window.Pixel; new Function(kit)(); T.assert(window.Pixel !== first && window.Pixel.make, "a second copy takes the first one's place"); window.Pixel = first;
 T.assert(window.rand === mine, "a page's own rand stays");
 window.rand = theirs;
 
@@ -197,8 +205,53 @@ T.assert(!theirGame.said.length && theirGame.stars > 6 && theirGame.moss === 1 &
 
 // What breaks in a scene or a picture is told with the place in the file that called for it, and a shape asked of the kit itself with where shapes belong.
 const told = [], nook = document.createElement("div"); console.error = (...x) => told.push(x.join(" ")); document.body.append(nook);
-try { Pixel.sheet({ sprites: { bent() { sprites.owl({}); }, tinted(p) { sprites.owl(new Proxy(p, { get: (kit) => () => kit.box(1, 1, 9, 9, "mauvish") })); } }, scene() { Pixel.line(1, 2, 3, 4, "red"); } }, nook); } finally { console.error = say; nook.remove(); }
-T.assert(told.length === 3 && /no colour "mauvish".* \(the page, line \d+, column \d+\)$/.test(told[1]) && /"bent" can't be drawn: p\.\w+ is not a function \(the page, line \d+, column \d+\)$/.test(told[0]) && /The scene can't be drawn: Pixel\.line\(\) isn't there: shapes belong in a picture, as p\.line\(…\)/.test(told[2]), told.join(" | "));
+try { Pixel.sheet({ sprites: { bent() { sprites.owl({}); }, tinted(p) { sprites.owl(new Proxy(p, { get: (kit) => () => kit.box(1, 1, 9, 9, "mauvish") })); } }, scene(g) { Pixel.line(1, 2, 3, 4, "red"); if (g.getImageData(1, 2, 1, 1).data[3]) sprites.owl({}); } }, nook); } finally { console.error = say; nook.remove(); }
+T.assert(told.length === 3 && /no colour "mauvish".* \(the page, line \d+, column \d+\)$/.test(told[1]) && /"bent" can't be drawn: p\.\w+ is not a function \(the page, line \d+, column \d+\)$/.test(told[0]) && /The scene can't be drawn: p\.\w+ is not a function \(the page, line \d+, column \d+\)$/.test(told[2]), told.join(" | "));
+let alone0 = ""; try { Pixel.line(1, 2, 3, 4, "red"); } catch (e) { alone0 = e.message; }
+T.assert(/^Pixel\.line\(\) isn't there: shapes belong in a picture, as p\.line\(…\) .* or in a scene/.test(alone0) && !("p" in window), "a shape asked for outside of any: " + alone0);
+
+// Shapes straight into a scene: just as in a picture, wherever they lie, but without the outline.
+{
+  const field = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }, data = (c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const shapes = { box: (p, x, y) => p.box(x, y, 11, 9, "red"), ball: (p, x, y) => p.ball(x, y, 21, 17, "teal"), tube: (p, x, y) => p.tube(x, y, 7, 20, "iron"), roof: (p, x, y) => p.roof(x, y, 20, 11, "wood"), poly: (p, x, y) => p.poly([[x + 9, y], [x + 21, y + 17], [x, y + 13]], "green", .3), line: (p, x, y) => p.line(x, y + 12, x + 19, y, "ice", 2, .6), dots: (p, x, y) => p.dots([[x, y], [x + 7, y + 3]], "white"), one: (p, x, y) => p.dots([x + 3, y + 1], "white"), fade: (p, x, y) => p.fade(x, y, 30, 22, "blue", .1, .8, "purple"), glow: (p, x, y) => p.glow(x + 9, y + 9, 9, "yellow") };
+  for (const [name, draw] of Object.entries(shapes)) for (const [x, y] of [[13, 7], [22, 10], [-6, -3], [47, 30]]) {
+    const A = data(Pixel.sprite((p) => draw(p, x, y), [64, 40])), c = field(64, 40), B = (draw(Pixel.on(c.getContext("2d")), x, y), data(c)); let lit = 0, wrong = 0;
+    for (let i = 0; i < A.length; i += 4) { const rim = A[i + 3] && A[i] === 10 && A[i + 1] === 10 && A[i + 2] === 16; if (B[i + 3]) lit++; if (rim ? B[i + 3] : A[i] !== B[i] || A[i + 1] !== B[i + 1] || A[i + 2] !== B[i + 2] || A[i + 3] !== B[i + 3]) wrong++; }
+    T.assert(wrong === 0 && (lit > 0 || x < 0), `p.${name} at ${x}, ${y} in a scene: ${wrong} points are wrong, ${lit} are there`);
+  }
+  const twin = ["box", "ball"].map((k) => { const c = field(24, 24); Pixel.on(c.getContext("2d"))[k](4, 4, 14, 14, "red"); return data(c).join(); }); T.assert(twin[0] !== twin[1], "a box and a ball of one size are two things");
+  // a shape that crosses itself is filled where a line from the point out of it meets an odd number of its edges
+  const star = [0, 1, 2, 3, 4].map((i) => [24.3 + Math.sin(i * TURN * 2 / 5) * 21, 22.6 - Math.cos(i * TURN * 2 / 5) * 20]), s = field(48, 44), d = (Pixel.on(s.getContext("2d")).poly(star, "red"), data(s)); let off = 0, on = 0;
+  for (let y = 0; y < 44; y++) for (let x = 0; x < 48; x++) { let odd = false; for (let a = 0, b = 4; a < 5; b = a++) if ((star[a][1] > y + .5) !== (star[b][1] > y + .5) && x + .5 < (star[b][0] - star[a][0]) * (y + .5 - star[a][1]) / (star[b][1] - star[a][1]) + star[a][0]) odd = !odd; on += odd; if (odd !== !!d[(y * 48 + x) * 4 + 3]) off++; }
+  T.assert(on > 300 && off === 0, `a star: ${off} of ${on} points are wrong`);
+  // drawn again and again, nothing is worked out twice, also when much else is drawn in between; stars that glimmer hardly cost anything
+  const wide = field(320, 180), p = Pixel.on(wide.getContext("2d")), make = document.createElement; let papers = 0; document.createElement = function (...a) { papers++; return make.apply(document, a); };
+  try {
+    const sky = () => { p.fade(0, 0, 320, 100, "blue", .1, .6); p.ball(40.5, 20, 30, 30, "bone"); }; sky(); papers = 0; for (let i = 0; i < 300; i++) { sky(); p.box(0, 0, 200 + i % 90, 150, ["red", "teal", "wood", "bone"][i % 4]); } const sizes = papers; sky(); papers = 0; sky(); const again = papers;
+    papers = 0; for (let t = 0; t < 200; t++) p.dots([[50, 50]], "white", .5 + .4 * Math.sin(t)); const star = papers;
+    papers = 0; for (let t = 0; t < 60; t++) for (let i = 0; i < 100; i++) p.line(i * 3 + t, i % 150, i * 3 + t + 3, i % 150 + 7, "ice", 1, .2 + .6 * Math.abs(Math.sin(t + i)));
+    const rain = papers; p.box(1, 1, 3, 3, "purple"); for (let i = 0; i < 2400; i++) p.box(0, 0, 5 + i % 60, 5 + Math.floor(i / 60), "purple"); papers = 0; p.box(1, 1, 3, 3, "purple"); T.assert(papers === 1, "what a scene hasn't used for long goes, however small: a page must not hold thousands of canvases"); papers = rain;
+    T.assert(sizes <= 260 && again === 0 && star === 0 && papers === 0, `kept shapes: ${sizes} papers for 180 boxes, ${again} for a sky drawn before, ${star} for a star, ${papers} for rain`);
+  } finally { document.createElement = make; }
+  // a beam: narrow and strong at its lamp, wide and weak where it ends, nothing behind the lamp
+  const b = field(100, 60), lit = (x0, x1, y0 = 0, y1 = 60) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (B[(y * 100 + x) * 4 + 3]) n++; return n; }; Pixel.on(b.getContext("2d")).beam(12, 30, 96, 30, 40, "yellow", .8); const B = data(b);
+  T.assert(lit(0, 12) === 0 && lit(14, 24, 28, 32) > 26 && lit(14, 24, 0, 25) === 0 && lit(60, 70, 14, 24) > 10 && lit(60, 70, 0, 14) === 0 && lit(84, 94, 28, 32) < 14, `a beam: ${[lit(0, 12), lit(14, 24, 28, 32), lit(14, 24, 0, 25), lit(60, 70, 14, 24), lit(60, 70, 0, 14), lit(84, 94, 28, 32)]}`);
+  // water: what stands above lies in it, upside down, and only there
+  const w = field(60, 60), pw = Pixel.on(w.getContext("2d")); pw.fade(0, 30, 60, 30, "blue", .1, .1); pw.box(20, 24, 16, 6, "red"); pw.box(22, 2, 12, 5, "green"); pw.reflect(30, 24, 0, 1); const R = data(w), hue = (x, y) => { const i = (y * 60 + x) * 4, k = (y * 60 + 8 + x % 4) * 4; return R[i] > R[k] + 40 && R[i] > R[i + 1] + 20 ? "red" : R[i + 1] > R[k + 1] + 15 ? "green" : "water"; };
+  T.assert(hue(28, 32) === "red" && hue(28, 40) === "water" && hue(50, 32) === "water" && [49, 50, 51, 52].some((y) => hue(28, y) === "green"), `a reflection: ${[hue(28, 32), hue(28, 40), hue(50, 32), hue(28, 49), hue(28, 50), hue(28, 51), hue(28, 52)]}`);
+}
+
+// One picture that fills the window moves by itself, on a wide screen without a margin and on a tall one whole.
+{
+  const page = (css) => { const f = document.createElement("iframe"); f.style.cssText = css + ";border:0;position:fixed;left:0;top:0;z-index:99"; // in view: Chrome lets others wait
+    f.srcdoc = `<!doctype html><title></title><style>:root { --paper: #102030 }</style><script src="${new URL("pixel.js", location.href)}"><\/script><body><script>const said = []; console.error = (...x) => said.push(x.join(" "));
+    const art = Pixel.scene({ title: "A pond", sprites: { duck: [[20, 14], (p) => p.ball(1, 1, 18, 12, "yellow")] }, moving: { fly(p, t) { p.box(4 + t * 20, 8, 4, 4, "red"); } }, tiles: { mud: ["100804 503020", () => .5] }, scene(g, t, art) { p.fade(0, 0, p.width, p.height, "teal"); Pixel.draw(g, art.duck, 40 + t * 60, 40, 1); Pixel.fill(g, art.mud, 0, 170, 320, 10, 1); } });
+    let bare = ""; try { Pixel.scene({ sprites: {} }); } catch (e) { bare = e.message; }
+    const cv = document.querySelector("canvas"), look = () => cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data.join(), r = cv.getBoundingClientRect(), one = look(); setTimeout(() => parent.postMessage({ said, bare, names: Object.keys(art).join(), size: [cv.width, cv.height], shown: [r.width, r.height, innerWidth, innerHeight], fit: getComputedStyle(cv).objectFit, moves: look() !== one, title: document.title, paper: getComputedStyle(document.body).backgroundColor, count: document.querySelectorAll("canvas").length, scrolls: document.documentElement.scrollHeight > innerHeight }, "*"), 400);<\/script>`; const got = new Promise((ok) => addEventListener("message", (e) => ok(e.data), { once: true })); document.body.append(f); return got.finally(() => f.remove()); };
+  const wide = await page("width:640px;height:360px"), tall = await page("width:200px;height:420px"), told2 = JSON.stringify([wide, tall]);
+  T.assert(!wide.said.length && wide.size.join() === "320,180" && wide.shown.join() === "640,360,640,360" && wide.fit === "cover" && wide.names === "duck,fly,mud" && wide.title === "A pond" && wide.paper === "rgb(16, 32, 48)" && wide.count === 1 && !wide.scrolls, "one that fills the window: " + told2);
+  T.assert(wide.moves === !matchMedia("(prefers-reduced-motion: reduce)").matches && tall.fit === "contain" && /needs its scene/.test(wide.bare), "it moves, and is whole on a tall screen: " + told2);
+}
 
 // The page's colours: what can be read of a slip counts, and words and buttons stand out on a light page as on a dark one.
 const root = document.documentElement, spot = document.createElement("div"), worn = root.getAttribute("style"), lum = (e, k) => { const [r, g, b] = getComputedStyle(e)[k].match(/[\d.]+/g).map((v) => (v / 255) ** 2.2); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, apart = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -243,7 +296,7 @@ T.assert(low.feet === 19 && Math.max(...rows) === 149 && Math.min(...edges) + Ma
 const hop = Pixel.moving((p, t) => p.ball(8, t < 0.5 ? 4 : 14, 12, 12, "green"));
 T.assert(hop.feet === 27, "one that hops stands where it's lowest: " + hop.feet);
 g.clearRect(0, 0, 200, 200);
-const wall = Pixel.tile(...tiles.brick); Pixel.fill(g, wall, 0, 120, 100, 80, 2); Pixel.fill(g, wall, 100, 120, 100, 80, 2);
+const wall = Pixel.tile(tiles.brick); Pixel.fill(g, wall, 0, 120, 100, 80, 2); Pixel.fill(g, wall, 100, 120, 100, 80, 2);
 const whole = Object.assign(document.createElement("canvas"), { width: 200, height: 200 }).getContext("2d"); Pixel.fill(whole, wall, 0, 120, 200, 80, 2);
 T.assert(g.getImageData(0, 120, 200, 80).data.join() === whole.getImageData(0, 120, 200, 80).data.join(), "two rectangles side by side join");
 
