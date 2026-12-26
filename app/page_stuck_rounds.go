@@ -22,6 +22,7 @@ const (
 	roundsSteps = 160                    // a walk's steps: a few rounds of most loops
 	roundsWalk  = 800 * time.Millisecond // and its time: some steps take 20 ms
 	stepOutTime = 250 * time.Millisecond // a function that isn't left in that is the one that never ends
+	roundsLooks = 8                      // later looks at it, a stretch at full speed between them
 	roundsNames = 6                      // so many are told
 )
 
@@ -139,15 +140,15 @@ func (l *pageLog) roundAndRound(parent context.Context, cc *cdpConn, now []stuck
 		held = false
 		time.Sleep(d)
 	}
-	// walk goes through it step by step; read has what each step shows
-	walk := func(read func(stuckFrame)) {
+	// walk goes through it step by step; read has what each step shows, and says when that's enough
+	walk := func(read func(stuckFrame) bool) {
 		for i, end := 0, time.Now().Add(roundsWalk); i < roundsSteps && time.Now().Before(end) && ctx.Err() == nil; i++ {
 			f, top := in(ask("Debugger.stepOver", stepOutTime))
 			if f.ID == "" {
 				return
 			}
-			if top {
-				read(f)
+			if top && read(f) {
+				return
 			}
 		}
 	}
@@ -160,7 +161,7 @@ func (l *pageLog) roundAndRound(parent context.Context, cc *cdpConn, now []stuck
 	if !strings.HasPrefix(url, l.base) { // a library's own
 		return ""
 	}
-	walk(saw)
+	walk(func(f stuckFrame) bool { saw(f); return false })
 	for range 3 { // what it does at other times, a long inner loop done
 		if run(30 * time.Millisecond); !stop() {
 			return ""
@@ -190,7 +191,7 @@ func (l *pageLog) roundAndRound(parent context.Context, cc *cdpConn, now []stuck
 	}
 	look := loopValuesJS(names)
 	var rounds []stuckRound
-	read := func(f stuckFrame) {
+	read := func(f stuckFrame) bool {
 		res, err := cc.call(ctx, "Debugger.evaluateOnCallFrame", map[string]any{"callFrameId": f.ID, "expression": look, "returnByValue": true, "throwOnSideEffect": true, "timeout": 200})
 		var r struct {
 			Result struct {
@@ -201,10 +202,17 @@ func (l *pageLog) roundAndRound(parent context.Context, cc *cdpConn, now []stuck
 		if err == nil && json.Unmarshal(res, &r) == nil && json.Unmarshal([]byte(r.Result.Value), &r2.vals) == nil {
 			rounds = append(rounds, r2)
 		}
+		return false
 	}
 	walk(read)
-	if run(120 * time.Millisecond); stop() {
-		walk(read)
+	// Step by step a number that runs away and an inner loop's counter look alike: the counter starts over sooner or later.
+	if seen := bestPlace(rounds); seen != nil {
+		for range roundsLooks {
+			if run(15 * time.Millisecond); !stop() {
+				break
+			}
+			walk(func(f stuckFrame) bool { return f.At.Line == seen[0].line && f.At.Column == seen[0].column && !read(f) })
+		}
 	}
 	return roundWords(names, rounds)
 }
@@ -336,11 +344,10 @@ func loopValuesJS(names []string) string {
 	return b.String()
 }
 
-// roundWords puts into words what the rounds showed: at the place that was come by at least twice and shows the most.
-func roundWords(names []string, rounds []stuckRound) string {
+// bestPlace is what the rounds showed at one place in the loop: one that was come by at least twice, and shows the most.
+func bestPlace(rounds []stuckRound) (best []stuckRound) {
 	type place struct{ line, column int }
 	by := map[place][]stuckRound{}
-	var best []stuckRound
 	for _, r := range rounds {
 		p := place{r.line, r.column}
 		by[p] = append(by[p], r)
@@ -353,11 +360,17 @@ func roundWords(names []string, rounds []stuckRound) string {
 			best = rs
 			continue
 		}
-		a, b := rs[len(rs)-1], best[len(best)-1]
+		a, b := rs[0], best[0]
 		if n, m := len(a.vals), len(b.vals); n > m || n == m && (a.line > b.line || a.line == b.line && a.column > b.column) {
 			best = rs
 		}
 	}
+	return best
+}
+
+// roundWords puts into words what the rounds showed.
+func roundWords(names []string, rounds []stuckRound) string {
+	best := bestPlace(rounds)
 	if best == nil {
 		return ""
 	}

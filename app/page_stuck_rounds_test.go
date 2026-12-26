@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -83,7 +85,7 @@ class Maze {
 }
 new Maze().dig(new Set(["a", "b"]));
 </script>`),
-			[]string{"in `dig` (the page, line ", "; each time round `this.left` is 12 and `rooms.size` is 2", "`k`"}, []string{"nothing changes"}},
+			[]string{"in `dig` (the page, line ", "; each time round `this.left` is 12 and `rooms.size` is 2, and only ", "`k`"}, []string{"nothing changes", "goes on"}},
 		"a loop in a library": {page(`<script src="data:text/javascript,function spin(n){while(n>0){}}"></script>
 <script>
 const turns = 5;
@@ -113,6 +115,13 @@ wait();
 			for _, w := range c.not {
 				if strings.Contains(strings.Split(said, ". Line ")[0], w) {
 					t.Errorf("says %q:\n%s", w, said)
+				}
+			}
+			if m := regexp.MustCompile(`it was (-?\d+), then (-?\d+)`).FindStringSubmatch(said); m != nil { // looked at again after a stretch at full speed
+				was, _ := strconv.Atoi(m[1])
+				is, _ := strconv.Atoi(m[2])
+				if was-is < 5000 {
+					t.Errorf("from %d to %d says little of how it runs away", was, is)
 				}
 			}
 		})
