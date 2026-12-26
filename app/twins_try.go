@@ -61,6 +61,7 @@ type twinCheck struct {
 	anew, looks int
 	note        string // what he's told of it besides
 	hollow      bool   // it comes out right when nothing is pressed in it, too
+	got         int    // of the things it wants, one after the other, that many were so
 	// InWay is what kept from happening what it wanted to see (twins_why.go), and of the condition that wasn't so.
 	InWay string `json:"-"`
 	of    string
@@ -333,6 +334,12 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 		}
 	}
 	if len(wrong) > 0 && ctx.Err() == nil {
+		if fixed := t.inVain(wrong); fixed != "" {
+			for i, c := range wrong {
+				delete(t.sure, c.key())
+				wrong[i].note = "You had looked at this one, and it was the " + map[bool]string{true: "page", false: "code"}[p.page] + ". That has been changed since, by whoever wrote it, who says: “" + sentence(shortLine(fixed, 400)) + "” What you see here is how it is now, and it comes out wrong all the same. So the check may be wrong as well"
+			}
+		}
 		wrong, late, took = t.doubts(ctx, p, once, run, wrong, p.page)
 	}
 	own := 0
@@ -768,6 +775,7 @@ func wrapsAll(body string) bool {
 // skills' tests' (skillTestKit) with keys by any name a person would use, a field typed into as a browser would have it,
 // and waits that aren't given up too soon.
 const twinTryJS = "\n" + startScreenJS + `
+let wereSo = 0; // of what a check wants, how much was so before it came to what isn't
 const mine = (msg, of) => Object.assign(new Error(msg), { isCheck: true, of: of && String(of).slice(0, 2000) });
 const words = (fn) => String(fn).replace(/^\s*(async\s*)?\(\s*\)\s*=>\s*/, "").replace(/\s+/g, " ").slice(0, 160);
 const NAMES = { space: " ", spacebar: " ", esc: "Escape", left: "ArrowLeft", right: "ArrowRight", up: "ArrowUp", down: "ArrowDown", return: "Enter", del: "Delete", ctrl: "Control", option: "Alt", cmd: "Meta", command: "Meta", plus: "+" };
@@ -860,16 +868,16 @@ const kit = { ...T,
     } finally { [E.setPointerCapture, E.releasePointerCapture, E.hasPointerCapture] = was; }
     await T.wait(60);
   },
-  assert: (ok, msg) => { if (!ok) throw mine(msg || "it isn't so"); },
+  assert: (ok, msg) => { if (!ok) throw mine(msg || "it isn't so"); wereSo++; },
   soon: async (ok, msg) => { // assert, once the page has had a moment to get there
     for (const t0 = performance.now(); ;) {
       let bad = null;
-      try { if (await ok()) return; } catch (e) { bad = e; }
+      try { if (await ok()) { wereSo++; return; } } catch (e) { bad = e; }
       if (performance.now() - t0 > 700 * slow) { if (bad) throw bad; let m; try { m = msg && await msg(); } catch (e) {} throw mine(m || "it isn't so that " + words(ok), ok); }
       await T.wait(30);
     }
   },
-  until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) return v; if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn), fn); } await T.wait(25); } } };
+  until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) { wereSo++; return v; } if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn), fn); } await T.wait(25); } } };
 // look is what the things he asked to see hold (twins_doubt.go): names, "#again", or "#again.hidden".
 const pick = (n) => {
   const m = /^#([\w-]+)((?:\.[A-Za-z_$][\w$]*)+)$/.exec(n);
@@ -1052,7 +1060,7 @@ try {
   let was = "", since = "";
   try { was = asWas(own); } catch (e) {}
   try { since = itsWords(was0, its()); } catch (e) {}
-  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, its: since, saw: (e && e.saw) || undefined, begun: titled, of: (e && e.of) || undefined, seen: globalThis.__chimeraSeen ? __chimeraSeen() : undefined });
+  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, its: since, saw: (e && e.saw) || undefined, begun: titled, of: (e && e.of) || undefined, got: wereSo, seen: globalThis.__chimeraSeen ? __chimeraSeen() : undefined });
 }`
 
 // heldFramesJS holds a page's first picture until it's asked for: what its variables hold then is what its script gave them.
@@ -1127,6 +1135,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		Begun  bool        `json:"begun"`
 		First  string      `json:"first"`
 		Of     string      `json:"of"`
+		Got    int         `json:"got"`
 		Seen   []*placeSaw `json:"seen"`
 		Hand   []string    `json:"hand"`
 		Stuck  [][3]string `json:"stuck"`
@@ -1183,7 +1192,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 			return c, false, false
 		}
 		a, run, ok := try(rig, html, at[i], tryHow{past: past, slow: slow})
-		c.Was, c.Its, c.Saw, c.of = a.Was, a.Its, a.Saw, a.Of
+		c.Was, c.Its, c.Saw, c.of, c.got = a.Was, a.Its, a.Saw, a.Of, a.Got
 		threw := ""
 		for _, p := range run.Problems { // the page's own, as the check used it
 			if strings.HasPrefix(p, "script error: ") {

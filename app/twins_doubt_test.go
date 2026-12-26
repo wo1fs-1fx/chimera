@@ -330,11 +330,11 @@ check("it begins with fuel", async (T) => { T.assert(fuel === 1); });
 check("B burns some", async (T) => { await T.key("b"); T.assert(fuel < 1, "it's " + fuel); });` + "\n```"
 	itself := "Building works in normal play.\n\nVERDICT 1: CHECK\n\n```js\nasync (T) => {\n  setBlock(2, 3, \"stone\");\n  const after = getBlock(2, 3);\n  T.assert(after !== \"air\", \"there is \" + after);\n}\n```"
 	o.next(toolsSay(inHTML(page)), toolsSay(checks), toolsSay(itself), toolsSay("It's put there and taken away again.\n\nVERDICT 1: PAGE `if (!inMe(x)) { put(x, y, was); return false; }` no block ever stays"),
-		editing("They're counted now.", "  placed++;", "  placed += 1;"), editing("Blocks stay now.", "if (!inMe(x)) {", "if (inMe(x)) {"), toolsSay("never asked"))
+		editing("They're counted now.", "  placed++;", "  placed += 1;"), toolsSay("It still goes.\n\nVERDICT 1: PAGE `if (!inMe(x)) {` no block ever stays"), editing("Blocks stay now.", "if (!inMe(x)) {", "if (inMe(x)) {"), toolsSay("never asked"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
-	if left != 1 || len(reqs) != 6 || w == nil || w.Over != "clean" || len(w.Turns) != 4 || m.Content != inHTML(strings.Replace(page, "(!inMe(x)", "(inMe(x)", 1)) {
+	if left != 1 || len(reqs) != 7 || w == nil || w.Over != "clean" || len(w.Turns) != 4 || m.Content != inHTML(strings.Replace(page, "(!inMe(x)", "(inMe(x)", 1)) {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
 	}
 	if a := w.Turns[1]; len(a.Finds) != 1 || a.Finds[0].Wrong != "E puts a block: there is air" || a.Own != 0 || len(a.Took) != 0 || len(a.Right) != 2 {
@@ -422,6 +422,76 @@ func TestWhichChecksAreOfWhatDoesntHappen(t *testing.T) {
 	} {
 		if got := stillRe.MatchString(name); got != want {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// A check that goes through several things stops at the first that isn't so. When a change gets it past that one, it did
+// something, though the check is still wrong: it stays, and what comes next is put right on top of it.
+func TestACheckThatGetsFurther(t *testing.T) {
+	page, _, ask, o, send := forksGame(t)
+	checks := "```js\n" + `check("a caught crate lands on the forks and fills them", async (T) => {
+  T.assert(caught === 0, "it begins with " + caught);
+  landed({});
+  await T.until(() => forks.length === 1, 50, "the forks hold none");
+  T.assert(forks.full, "they aren't full");
+});
+check("a missed one costs a life", async (T) => { missed(); T.assert(lives === 2, "there are " + lives); });
+check("P stops it", async (T) => { await T.key("p"); T.assert(paused); });` + "\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), allWork, editing("They land on the forks now.", "  caught++;", "  caught++;\n  forks.push(crate);"), editing("And fill them.", "  forks.push(crate);", "  forks.push(crate);\n  forks.full = true;"), toolsSay("never asked"))
+	_, m := send(ask)
+	_, _, left := o.got()
+	w := m.Twins
+	if left != 1 || w == nil || w.Over != "clean" || m.Content != inHTML(strings.Replace(page, "  caught++;", "  caught++;\n  forks.push(crate);\n  forks.full = true;", 1)) || len(w.Turns) != 4 || w.Turns[1].Undone || w.Turns[1].Finds[0].Wrong != "a caught crate lands on the forks and fills them: the forks hold none" || w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks and fills them: they aren't full" {
+		t.Errorf("%d left: %s", left, mustJSON(w))
+	}
+	// Which are further on: the same checks, none less far than before.
+	tw, c := &twins{}, func(name string, got int) twinCheck { return twinCheck{Name: name, got: got} }
+	for i, x := range []struct {
+		wrong []twinCheck
+		on    bool
+	}{{nil, false}, {[]twinCheck{c("a", 1), c("b", 0)}, false}, {[]twinCheck{c("a", 1), c("b", 0)}, false}, {[]twinCheck{c("a", 1), c("b", 2)}, true}, {[]twinCheck{c("a", 2), c("b", 1)}, false}, {[]twinCheck{c("a", 3)}, false}, {[]twinCheck{c("d", 4)}, false}, {[]twinCheck{{Name: "d", Code: "another", got: 5}}, false}} {
+		if on := tw.gotOn(x.wrong); on != x.on {
+			t.Errorf("%d: %v", i, on)
+		}
+	}
+}
+
+// Romulus mends what was wrong with the page, and the check comes out wrong all the same, since it's wrong itself as well.
+// Remus looks at it again, on the page as it is now, before that repair is taken out.
+func TestARepairIsntTakenOutForAWrongCheck(t *testing.T) {
+	page, fixed, ask, o, send := forksGame(t)
+	checks := "```js\n" + `check("a caught crate lands on the forks", async (T) => {
+  landed({});
+  T.assert(forks.length === 2, "the forks hold " + forks.length);
+});
+check("a missed one costs a life", async (T) => { missed(); T.assert(lives === 2, "there are " + lives); });
+check("P stops it", async (T) => { await T.key("p"); T.assert(paused); });` + "\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), allWork, editing("They land on the forks now.", "  caught++;", "  caught++;\n  forks.push(crate);"),
+		toolsSay("One crate, one on the forks.\n\nVERDICT 1: CHECK\n\n```js\nasync (T) => {\n  landed({});\n  T.assert(forks.length === 1, \"the forks hold \" + forks.length);\n}\n```"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || len(reqs) != 5 || w == nil || w.Over != "clean" || m.Content != inHTML(fixed) || len(w.Turns) != 3 || w.Turns[1].Undone || w.Turns[2].Own != 1 || len(w.Turns[2].Right) != 3 {
+		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
+	}
+	if q := lastOf(reqs[4]); !strings.Contains(q, "the forks hold 1.") || !strings.Contains(q, "(You had looked at this one, and it was the page. That has been changed since, by whoever wrote it, who says: “They land on the forks now.” What you see here is how it is now, and it comes out wrong all the same. So the check may be wrong as well)") || !strings.Contains(q, "forks.push(crate);") {
+		t.Errorf("how he's asked again:\n%s", q)
+	}
+	// What counts as in vain: something was changed, and the same checks are wrong, none of them further on. Twice at most.
+	c := func(name string, got int) twinCheck { return twinCheck{Name: name, got: got} }
+	tw := &twins{}
+	tw.gotOn([]twinCheck{c("a", 1), c("b", 0)})
+	if got := tw.inVain([]twinCheck{c("a", 1), c("b", 0)}); got != "" {
+		t.Errorf("nothing was changed: %q", got)
+	}
+	tw.work.Turns = []twinTurn{{By: "tries", Fixed: "It's right now."}}
+	for i, x := range []struct {
+		wrong []twinCheck
+		want  string
+	}{{[]twinCheck{c("a", 1)}, ""}, {[]twinCheck{c("a", 2), c("b", 0)}, ""}, {[]twinCheck{c("a", 1), {Name: "b", Code: "another"}}, ""}, {nil, ""}, {[]twinCheck{c("a", 1), c("b", 0)}, "It's right now."}, {[]twinCheck{c("a", 0), c("b", 0)}, "It's right now."}, {[]twinCheck{c("a", 1), c("b", 0)}, ""}} {
+		if got := tw.inVain(x.wrong); got != x.want {
+			t.Errorf("%d: %q", i, got)
 		}
 	}
 }

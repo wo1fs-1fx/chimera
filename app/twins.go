@@ -403,8 +403,10 @@ type twins struct {
 	turn  time.Time // when this turn began
 	reads int
 	mends int
-	past  int        // of those, the ones that got it past what broke before
-	given []twinFind // what Remus gave before
+	vain  int            // times he has looked again at checks that a change hadn't helped (inVain)
+	got   map[string]int // how far each check got that came out wrong the last time (gotOn)
+	past  int            // of those, the ones that got it past what broke before
+	given []twinFind     // what Remus gave before
 
 	checks string            // what he wrote to try it out with (twins_try.go),
 	noTry  bool              // or he wrote none that can be run
@@ -854,6 +856,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			whole, wholePlay = content, played
 		}
 		var wrong []twinCheck
+		on := false // the same checks are wrong, and one of them gets further than before
 		doing := "It broke when Chimera ran it: Romulus is putting it right…"
 		switch {
 		case ctx.Err() != nil:
@@ -872,12 +875,13 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			tried := false
 			if text != "" && r.ran && !short {
 				wrong, tried = t.tries(ctx, p, once, try)
+				on = t.gotOn(wrong)
 			}
 			if ctx.Err() != nil {
 				return "stopped"
 			}
 			// Of two that have something wrong as good, the older: what's wrong with the newer came out right before.
-			if good == "" || len(wrong) == 0 || len(wrong) < fewest {
+			if good == "" || len(wrong) == 0 || len(wrong) < fewest || on {
 				good, goodPlay, fewest = content, played, len(wrong)
 			}
 			switch {
@@ -902,7 +906,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 		}
 		again := "" // his last answer was for this, and didn't do it: he's told so, and may think now
 		if len(faults) > 0 {
-			if slices.EqualFunc(faults, broke, func(a, b twinFind) bool { return a == b || len(wrong) > 0 && checkOf(a) == checkOf(b) }) {
+			if slices.EqualFunc(faults, broke, func(a, b twinFind) bool { return a == b || len(wrong) > 0 && checkOf(a) == checkOf(b) }) && !on {
 				same++
 			} else {
 				same = 1
@@ -918,7 +922,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 				return "turns" // the same checks for the third time: they, or the work, stay wrong
 			}
 		}
-		if further && t.mends > 0 {
+		if (further || on) && t.mends > 0 {
 			t.past++
 		}
 		if t.mends == twinGoes || t.mends-t.past >= twinMends || time.Since(t.began) > twinTime {

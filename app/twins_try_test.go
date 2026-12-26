@@ -581,10 +581,11 @@ func TestAChangeThatMakesItWorseIsTakenBack(t *testing.T) {
 }
 
 // The same check comes out wrong however often he's at it: once more, with thinking, told that it didn't help and what
-// it was, and that's it. What didn't help is taken out again each time.
+// it was, and that's it. What didn't help is taken out again each time, once Remus has looked at the check again and stays
+// with it.
 func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 	page, _, ask, o, send := forksGame(t)
-	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("Hm.", "  caught++;", "  forks.push(crate, crate);"), editing("Hm.", "  caught++;", "  caught = caught + 1;"), toolsSay("never asked"))
+	o.next(toolsSay(inHTML(page)), toolsSay(cratesChecks), allWork, editing("Hm.", "  caught++;", "  forks.push(crate, crate);"), allWork, editing("Hm.", "  caught++;", "  caught = caught + 1;"), allWork, toolsSay("never asked"))
 	_, m := send(ask)
 	reqs, _, left := o.got()
 	w := m.Twins
@@ -592,11 +593,11 @@ func TestACheckThatStaysWrongIsLeft(t *testing.T) {
 		t.Fatalf("%d left: %s", left, mustJSON(w))
 	}
 	const told = twinAgain + " It has been taken out again, so the work is as it was before. This is what you had changed; give it again only if it's needed as well:\n\n<<<<<<< FIND\n  caught++;\n=======\n  forks.push(crate, crate);\n>>>>>>> END\n\nRemus, who"
-	if q := lastOf(reqs[4]); w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 2" || !strings.Contains(q, "It came out wrong: the forks hold 0.\nJust then: forks = none\n") {
+	if q := lastOf(reqs[5]); w.Turns[2].Finds[0].Wrong != "a caught crate lands on the forks: the forks hold 2" || !strings.Contains(q, "It came out wrong: the forks hold 0.\nJust then: forks = none\n") {
 		t.Errorf("he isn't told of the work as it is again: %s\n%s", w.Turns[2].Finds[0].Wrong, q)
 	}
-	if reqs[3]["think"] != false || reqs[4]["think"] != nil || strings.HasPrefix(lastOf(reqs[3]), "Your last") || !strings.HasPrefix(lastOf(reqs[4]), told) {
-		t.Errorf("the second time (thinking %v, then %v):\n%s", reqs[3]["think"], reqs[4]["think"], lastOf(reqs[4])[:200])
+	if reqs[3]["think"] != false || reqs[5]["think"] != nil || strings.HasPrefix(lastOf(reqs[3]), "Your last") || !strings.HasPrefix(lastOf(reqs[5]), told) {
+		t.Errorf("the second time (thinking %v, then %v):\n%s", reqs[3]["think"], reqs[5]["think"], lastOf(reqs[5])[:200])
 	}
 }
 

@@ -389,6 +389,40 @@ func (s script) heard(fn string) bool {
 
 var hearsRe = regexp.MustCompile(`\b(?:key|code|button)\s*===?\s*["'0-9]|\bcase\s+["']|\b(?:[Kk]eys?|held|pressed|isDown|input|down|buttons?)\s*[.\[(]|\baddEventListener\(|\.on\w+\s*=|["']?\b(?:Key[A-Z]|Arrow\w+|Space|Enter)["']?\s*:`)
 
+// gotOn says whether the very checks that were wrong the time before are wrong now, and one of them gets further through
+// what it wants, none less far: then the last change did something. One went through all four arrow keys of a boat. Once
+// the down arrow was mended it stopped at the right one, which turned left, and that was what was really wrong; but the
+// same check was still wrong, so the change was taken out again as good for nothing (Dec 26 2026).
+func (t *twins) gotOn(wrong []twinCheck) bool {
+	was, on := t.got, len(wrong) > 0 && len(wrong) == len(t.got)
+	t.got = map[string]int{}
+	further := false
+	for _, c := range wrong {
+		n, had := was[c.key()]
+		on, further = on && had && c.got >= n, further || c.got > n
+		t.got[c.key()] = c.got
+	}
+	return on && further
+}
+
+// inVain says what Romulus had to say of his last change when the very checks that were wrong before it are wrong all the
+// same and none of them gets further ("": it isn't so, or he has looked again twice). In a graveyard he had found out why
+// the ghost could touch only once, and mended it. But the check waited for a moment that no picture shows, since the ghost
+// touched again the instant it could, and so the right repair was taken out as good for nothing (Dec 26 2026).
+func (t *twins) inVain(wrong []twinCheck) string {
+	last := t.last()
+	if last.Fixed == "" || len(wrong) != len(t.got) || t.vain >= 2 {
+		return ""
+	}
+	for _, c := range wrong {
+		if n, had := t.got[c.key()]; !had || c.got > n {
+			return ""
+		}
+	}
+	t.vain++
+	return last.Fixed
+}
+
 // key is a check as it stands: put right, it's another one.
 func (c twinCheck) key() string { return c.Name + "\x00" + c.Code }
 
