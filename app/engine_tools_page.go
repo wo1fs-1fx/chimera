@@ -119,8 +119,10 @@ type pageLog struct {
 	at         string
 	leavingFor bool
 	pressed    bool
-	// A script that runs without end (page_stuck.go): the scripts' addresses, and who waits to hear where it stopped.
+	// A script that runs without end (page_stuck.go): the scripts' addresses and the lines they begin on, and who waits
+	// to hear where it stopped.
 	scripts map[string]string
+	starts  map[string]int
 	pause   chan json.RawMessage
 }
 

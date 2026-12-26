@@ -285,7 +285,7 @@ class Window(cdp.Chrome):
     """One page in a window of its own, so two can be seen at once. Its errors are kept, its questions answered."""
 
     def __init__(self, browser, name, url, context=None, size=(1340, 860), before="", mobile=False):
-        self.name, self.id, self.errors, self.answers, self.asked = name, 0, [], [], []
+        self.name, self.id, self.errors, self.answers, self.asked, self.held = name, 0, [], [], [], []
         self.browser, self.where = browser, {"browserContextId": context} if context else {}
         self.target = browser.call("Target.createTarget", dict(url="about:blank", newWindow=True, width=size[0], height=size[1], **self.where))["targetId"]
         self.ws = cdp.WS("ws://127.0.0.1:%d/devtools/page/%s" % (browser.port, self.target))
@@ -319,6 +319,8 @@ class Window(cdp.Chrome):
             if m.get("method") == "Runtime.exceptionThrown":
                 d = m["params"]["exceptionDetails"]
                 self.errors.append("%s %s" % (d.get("text", ""), (d.get("exception") or {}).get("description", ""))[:400])
+            elif m.get("method") == "Fetch.requestPaused":
+                self.held.append(m["params"]["requestId"])
             elif m.get("method") == "Page.javascriptDialogOpening":
                 p = m["params"]
                 self.asked.append(p["message"] or p["type"])
@@ -1201,6 +1203,20 @@ def part_first(c, a, b, phone, browser, home):
     w.keeps("the page that was picked, and leaves the chat for later", "view === 'models' && !chat.current", said)
     w.eval("setView('chat')")
     w.sees("the chat, once it's back there", shows % newest, 12, said)
+    gone(w)
+    # The page has two dozen scripts. A chat that comes before the last of them is there waits for it: drawn at once, it
+    # broke off at its first reply, which needs twins.js, and stayed like that.
+    w = Window(browser, "One whose last scripts take their time", "about:blank", browser.call("Target.createBrowserContext")["browserContextId"])
+    w.call("Fetch.enable", {"patterns": [{"urlPattern": "*/twins.js*"}]})
+    w.call("Page.navigate", {"url": home})
+    until = time.time() + 10
+    while not w.held and time.time() < until:
+        w.eval("1")
+        time.sleep(0.05)
+    time.sleep(1.5)
+    w.keeps("the page that was open last on the screen meanwhile", "!S && view === 'chat' && !$('#view-chat').hidden")
+    w.call("Fetch.continueRequest", {"requestId": w.held[0]})
+    w.sees("all of the chat all the same", "!!S && view === 'chat' && " + shows % newest + " && chat.count > 1 && $$('#messages > .msg').length === chat.count", 8, "[view, chat.current, live.shown, chat.count, $$('#messages > .msg').length]")
     gone(w)
 
 

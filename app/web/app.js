@@ -114,11 +114,13 @@ function hwLine(info) {
 }
 
 // ---------- views ----------
+let started = false, owed = false; // every script of the page is here (startPage, at the end); a view waits for that
 function setView(v) {
   view = v;
   $$(".mode").forEach((b) => (b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v}`));
   try { localStorage.setItem("chimera.view", v); } catch { /* private mode */ }
+  if (!started) { owed = true; return; } // it shows, and has what's in it once they are
   if (S) renderView(); // what changed while another one showed
   if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); playHelperClocks(); enterChat(); }
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
@@ -10528,5 +10530,14 @@ try {
   if (!offline() && localStorage.getItem("chimera.task")) { $("#chk-task").checked = true; setTaskMode(true); }
 } catch { /* private mode */ }
 refreshDock();
-loadDocs(); // Session's Docs part lists them
-connectStream();
+// Chimera's state, the chats and what else a view shows are had once every script of the page is here. A chat that came
+// between two of them was drawn up to the first thing only a later one knows (a reply's turns, twins.js), and stayed
+// half there.
+function startPage() {
+  started = true;
+  if (owed) setView(view);
+  loadDocs(); // Session's Docs part lists them
+  connectStream();
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startPage, { once: true });
+else startPage();

@@ -460,13 +460,14 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	knownErrs := map[string]bool{} // as it opens: said once, and not again when it's opened anew
 	open := func(width, height int) error {
 		size(width, height)
-		scripts := map[string]string{} // the page there now may be the one that doesn't answer
+		scripts, starts := map[string]string{}, map[string]int{} // the page there now may be the one that doesn't answer
 		if log != nil {
 			log.mu.Lock()
 			maps.Copy(scripts, log.scripts)
+			maps.Copy(starts, log.starts)
 			log.mu.Unlock()
 		}
-		log = &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held, scripts: scripts}
+		log = &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held, scripts: scripts, starts: starts}
 		r.cur.Store(log)
 		if _, err := h.call(ctx, "Page.navigate", map[string]any{"url": base + escapePath(rel)}, pageLoadWait); err != nil {
 			return err

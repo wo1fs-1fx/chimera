@@ -24,15 +24,19 @@ func (l *pageLog) debugEvent(cc *cdpConn, m cdpMsg) bool {
 	switch m.Method {
 	case "Debugger.scriptParsed":
 		var p struct {
-			ID  string `json:"scriptId"`
-			URL string `json:"url"`
+			ID    string `json:"scriptId"`
+			URL   string `json:"url"`
+			Start int    `json:"startLine"`
 		}
 		if json.Unmarshal(m.Params, &p) == nil && p.URL != "" {
 			l.mu.Lock()
 			if l.scripts == nil {
 				l.scripts = map[string]string{}
 			}
-			l.scripts[p.ID] = p.URL
+			if l.starts == nil {
+				l.starts = map[string]int{}
+			}
+			l.scripts[p.ID], l.starts[p.ID] = p.URL, p.Start
 			l.mu.Unlock()
 		}
 	case "Debugger.paused":
@@ -74,7 +78,7 @@ func (l *pageLog) unstick(ctx context.Context, cc *cdpConn) (where string, stuck
 // stopScript stops the script that keeps the page from answering, and says where it was. Its scripts are off after
 // that, or a timer would start the same loop again.
 func (l *pageLog) stopScript(ctx context.Context, cc *cdpConn) (where string) {
-	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	c, cancel := context.WithTimeout(ctx, 5*time.Second+roundsTime)
 	defer cancel()
 	at := make(chan json.RawMessage, 1)
 	l.mu.Lock()
@@ -83,7 +87,11 @@ func (l *pageLog) stopScript(ctx context.Context, cc *cdpConn) (where string) {
 	if _, err := cc.call(c, "Debugger.pause", nil); err == nil {
 		select {
 		case p := <-at:
-			where = l.stackWords(p)
+			if where = l.stackWords(p); where != "" {
+				if why := l.roundAndRound(c, cc, framesOf(p)); why != "" {
+					where += "; " + why
+				}
+			}
 		case <-time.After(3 * time.Second): // it isn't in a script (Chrome itself is busy)
 		case <-c.Done():
 		}
