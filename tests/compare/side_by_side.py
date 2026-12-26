@@ -109,6 +109,11 @@ class OllamaAnswers(BaseHTTPRequestHandler):
         except OSError: pass
 
 
+# Chimera's own skills that the older program doesn't have. A chat that began before one of them hears of it once, which is
+# meant; the newer side has them taken out by its person, so that what's left has to be the same.
+NEW_SKILLS = ('atmosphere',)  # 1.3.7
+
+
 class Side:
     """One build with a data folder and stand-ins of its own."""
 
@@ -130,6 +135,13 @@ class Side:
         self.ollama = Ollama(op)
         self.seen = {}
         self.p = None
+
+    def without(self, skills):
+        p = self.data + '/skills.json'
+        d = json.load(open(p))
+        d['removed'] = sorted({*(d.get('removed') or []), *skills})
+        json.dump(d, open(p, 'w'))
+        return self
 
     def files(self):
         with open(self.work + '/mmproj.gguf', 'wb') as f:  # a vision projector by its header
@@ -379,7 +391,7 @@ def main():
         if missing: raise SystemExit(f'the older build left no chat for {missing}')
         old = older_starts(first.data, ids)
         print(f'the older build left {len(ids) - 2 + len(old)} chats ({time.time() - t0:.0f} s)', flush=True)
-        a, b = Side('older', OLD, work, first), Side('newer', NEW, work, first)
+        a, b = Side('older', OLD, work, first), Side('newer', NEW, work, first).without(NEW_SKILLS)
         sides += [a, b]
         both = lambda f: run_both(f, a, b)
         both(lambda s: s.start().warm())
