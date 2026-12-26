@@ -162,7 +162,7 @@ The entry script's contract:
 | stdout | the last JSON line: `{"ok": true, "summary": "…", "files": [{"path": "a.png"}]}` or `{"ok": false, "error": "…", "retryable": true}` |
 | stderr | progress, one JSON line each: `{"event": "progress", "fraction": 0.4, "message": "…"}` (send one at least every 20 s during long work) |
 | exit | 0 done, 1 failed, 2 bad input, 3 not installed on this computer |
-| `--probe` | print `{"have": true, "caps": [...], "missing": [...], "sandbox": {"read": [absolute folders it needs]}}` |
+| `--probe` | print `{"have": true, "caps": [...], "missing": [...], "sandbox": {"read": [absolute folders it needs]}}`. A Head that makes 3D models from pictures and paints them well says `textured-3d` in its `caps`: the objects Chimera has made for a game then keep the textures they came with, and it's asked for no more `faces` than a game wants (its options `texture` and `faces`). It gives a model as its picture shows it, turned towards the camera, or squared up with its front to +Z |
 | `CHIMERA_CACHE` | a folder kept between runs (models, analyses) |
 
 How a request reaches a Head: with a picture attached, the hub lists Heads that accept that picture

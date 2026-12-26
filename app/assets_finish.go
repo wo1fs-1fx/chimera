@@ -14,8 +14,8 @@ import (
 )
 
 // assets_finish.go: runs asset_finish.py in Blender, in the script sandbox, to turn a 3D
-// Head's raw mesh into a game prop (facing, thinned, painted from its picture, sized,
-// pivoted).
+// Head's raw mesh into a game prop (facing, thinned, painted from its picture unless it came with good textures of
+// its own, sized, pivoted).
 
 //go:embed asset_finish.py
 var assetFinishScript string
@@ -29,6 +29,10 @@ const (
 // assetTriangles is the most triangles each kind of prop keeps.
 var assetTriangles = map[string]int{kindWeapon: 8000, kindVehicle: 15000, kindObject: 8000}
 
+// ownTriangles is the same for one that keeps the textures it came with: they follow finer shapes, and thinning such a
+// mesh afterwards would pull them out of place, so its Head is asked for no more than this.
+var ownTriangles = map[string]int{kindWeapon: 20000, kindVehicle: 30000, kindObject: 20000}
+
 type finishJob struct {
 	Mesh      string      `json:"mesh"`
 	Photo     string      `json:"photo"`
@@ -38,6 +42,7 @@ type finishJob struct {
 	Grip      *[2]float64 `json:"grip"`
 	Triangles int         `json:"triangles"`
 	Texture   int         `json:"texture"`
+	Own       int         `json:"own"` // the most triangles it keeps with the textures it came with (0: it's painted from its picture)
 	Out       string      `json:"out"`
 	FactsPath string      `json:"facts"`
 }
@@ -49,6 +54,7 @@ type finishFacts struct {
 	Turned    int        `json:"turned"`
 	Outline   float64    `json:"outline"` // how well its outline matched the picture's, 0..1
 	Painted   float64    `json:"painted"` // the share of it the picture painted
+	Own       bool       `json:"own"`     // it kept the textures it came with
 }
 
 // finishProp runs the finisher on a mesh and its cut-out picture.

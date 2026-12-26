@@ -412,12 +412,7 @@ func lowerArticle(s string) string {
 
 // assetPicture is the words the picture Head gets for an asset, and its options.
 func assetPicture(a assetAsk) (words string, opts map[string]any) {
-	backdrop := assetBackdrop
-	if lightThing.MatchString(a.Look) {
-		backdrop = assetBackdropGrey
-	}
-	photo := fmt.Sprintf(assetPhoto, backdrop)
-	look := strings.TrimRight(dressChildren(a.Look), ". ")
+	photo, look := productPhoto(a), strings.TrimRight(dressChildren(a.Look), ". ")
 	switch a.Kind {
 	case kindPicture:
 		return pageWords(a)
@@ -433,6 +428,21 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 		return "Wide panorama of " + look + ", the distant horizon in the lower third, nothing in the foreground, no people, wide picture", map[string]any{"shape": "wide"}
 	}
 	return look + ", exact front view. " + photo, map[string]any{}
+}
+
+// productPhoto is how one object alone is drawn, on a backdrop it stands out from.
+func productPhoto(a assetAsk) string {
+	if lightThing.MatchString(a.Look) {
+		return fmt.Sprintf(assetPhoto, assetBackdropGrey)
+	}
+	return fmt.Sprintf(assetPhoto, assetBackdrop)
+}
+
+// cornerPicture asks for a vehicle seen from its front corner, for a 3D tool that brings its own textures. Drawn exactly
+// from the side, as Chimera's own painting needs it, a picture hides how deep things are: a travelling wagon came with a
+// second pair of wheels out to one side (Dec 25 2026).
+func cornerPicture(a assetAsk) string {
+	return "Three-quarter view of " + lowerArticle(strings.TrimRight(dressChildren(a.Look), ". ")) + ", any windows of black opaque glass, photographed from its front right corner and from a little above, so that its front, its side and its roof all show, the front pointing towards the lower right. " + productPhoto(a)
 }
 
 // ---------- Chimera's message about them ----------

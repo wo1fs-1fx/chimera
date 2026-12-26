@@ -7,7 +7,7 @@ wants it and saves a GLB. Run by Chimera (assets_finish.go) in its sandbox:
 job.json: {"mesh": "...glb", "photo": "...png" (the cut-out, cropped to the object, RGBA),
 "kind": "weapon"|"vehicle"|"object", "size": metres (longest side), "facing": "right"|"left"|"up",
 "grip": [u, v] or null (fractions of the cut-out from its top left), "triangles": max,
-"texture": pixels, "out": "...glb", "facts": "...json"}
+"texture": pixels, "own": the most triangles it keeps with the textures it came with, or 0 to paint it, "out": "...glb", "facts": "...json"}
 
 The painting is the rig Head's (heads/rig-transfer/rig.py): the faces the picture saw take
 its pixels, the rest the picture's colours spread from patch to patch."""
@@ -68,6 +68,12 @@ def triangles(me):
     return tri.reshape(-1, 3)
 
 
+def volume(ob):
+    co, tri = coords(ob.data).astype(np.float64), triangles(ob.data)
+    a, b, c = co[tri[:, 0]], co[tri[:, 1]], co[tri[:, 2]]
+    return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum())) / 6
+
+
 # ---------- which way the picture saw it ----------
 
 def surface_points(co, tri, n=200_000):
@@ -92,9 +98,11 @@ def view_basis(theta, phi):
     return toward, right, np.cross(right, -toward)
 
 
-def find_view(points, alpha, thetas, phis, side=0.0):
+def find_view(points, alpha, thetas, phis, side=0.0, home=None):
     """The view whose outline best matches the picture's (its bbox filling the grid). side
-    is how much it costs per degree to leave a side-on view, where two outlines tie."""
+    is how much it costs per degree to leave a side-on view, where two outlines tie; home is
+    the azimuth the picture was most likely taken from: many a thing has nearly the same
+    outline from there and from behind."""
     ph, pw = alpha.shape
     gw = 128
     gh = max(24, min(256, round(gw * ph / pw)))
@@ -109,7 +117,8 @@ def find_view(points, alpha, thetas, phis, side=0.0):
             np.clip(((a - a.min()) / wa * (gw - 1)).astype(int), 0, gw - 1)] = True
         iou = (got & want).sum() / max(1, (got | want).sum())
         off = abs((theta + 90) % 180 - 90)  # degrees from seeing it side on
-        return iou - 0.6 * abs(math.log((wa / wb) / (pw / ph))) - 0.0004 * phi - side * off, iou
+        away = 0.0004 * abs((theta - home + 180) % 360 - 180) if home is not None else 0.0
+        return iou - 0.6 * abs(math.log((wa / wb) / (pw / ph))) - 0.0004 * phi - side * off - away, iou
 
     best = max((score(t, f) + (t, f) for t in thetas for f in phis))
     t0, f0 = best[2], best[3]
@@ -117,20 +126,46 @@ def find_view(points, alpha, thetas, phis, side=0.0):
     return best[2], best[3], float(best[1])
 
 
-def align(ob, kind, alpha, facing):
+def square_up(ob, box=False):
+    """Turns a model that stands askew in its file, as one drawn at an angle may, until its sides are along X and Y;
+    with box, only one that fills most of its box then (a chest, not a statue). Returns by how many degrees."""
+    p = surface_points(coords(ob.data), triangles(ob.data), 20_000)
+    high = float(np.ptp(p[:, 2]))
+    p = p[:, :2]
+
+    def ground(degrees):
+        t = math.radians(degrees)
+        return float(np.ptp(p @ [math.cos(t), -math.sin(t)]) * np.ptp(p @ [math.sin(t), math.cos(t)]))
+
+    best = min(range(-44, 46), key=lambda d: (ground(d), abs(d)))
+    if ground(best) >= 0.97 * ground(0) or box and volume(ob) < 0.55 * ground(best) * high:
+        return 0
+    ob.data.transform(Matrix.Rotation(math.radians(best), 4, "Z"))
+    ob.data.update()
+    return best
+
+
+def align(ob, kind, alpha, facing, own=False):
     """Puts a weapon's or vehicle's length on X, then finds the view the picture was taken
-    from. Returns (theta, phi, how well the outlines match)."""
-    if kind in ("weapon", "vehicle") and facing != "up":
+    from. Returns (theta, phi, how well the outlines match). A 3D tool that brings its own
+    textures (own) gives a model as its picture shows it, facing the camera."""
+    turned = 0
+    if kind == "object" and own:
+        turned = square_up(ob, box=True)
+    elif kind in ("weapon", "vehicle") and facing != "up":
+        turned = square_up(ob)
         d = np.ptp(coords(ob.data), axis=0)
         if d[1] > d[0]:
             ob.data.transform(Matrix.Rotation(math.pi / 2, 4, "Z"))
             ob.data.update()
+            turned += 90
     points = surface_points(coords(ob.data), triangles(ob.data))
+    home = turned if own else None
     if kind == "weapon":  # drawn side on, and image models keep to that
-        return find_view(points, alpha, list(range(-20, 21, 5)) + list(range(160, 201, 5)), [0, 6, 12], side=0.003)
-    if kind == "vehicle":  # often drawn at an angle, whatever the words say
-        return find_view(points, alpha, list(range(-180, 180, 10)), [0, 6, 12, 18, 24], side=0.001)
-    return find_view(points, alpha, list(range(-180, 180, 15)), [0, 8, 16, 24])
+        return find_view(points, alpha, list(range(-20, 21, 5)) + list(range(160, 201, 5)), [0, 6, 12], side=0.003, home=home)
+    if kind == "vehicle":  # often drawn at an angle, whatever the words say, and from its corner for a tool that brings its own textures
+        return find_view(points, alpha, list(range(-180, 180, 10)), [0, 6, 12, 18, 24, 30, 36], side=0.0 if own else 0.001, home=home)
+    return find_view(points, alpha, list(range(-180, 180, 15)), [0, 8, 16, 24], home=home)
 
 
 def thin(ob, most):
@@ -194,12 +229,7 @@ def facing_weights(co, normals, bvh, toward, step, reach):
 def boxy(ob):
     """Whether it fills most of its box (a crate, a barrel), so its far side looks like its
     near one."""
-    me = ob.data
-    co = coords(me).astype(np.float64)
-    tri = triangles(me)
-    a, b, c = co[tri[:, 0]], co[tri[:, 1]], co[tri[:, 2]]
-    volume = abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum())) / 6
-    return volume > 0.55 * float(np.prod(np.maximum(np.ptp(co, axis=0), 1e-6)))
+    return volume(ob) > 0.55 * float(np.prod(np.maximum(np.ptp(coords(ob.data).astype(np.float64), axis=0), 1e-6)))
 
 
 def projections(ob, view, mirror):
@@ -365,6 +395,44 @@ def paint(ob, image, views, size):
     return round(float(seen_nodes.mean()), 3)
 
 
+# ---------- keeping the textures it came with ----------
+
+SHINE = 0.5  # how much of a model's metal is kept: where a page gives metal nothing to mirror, it stays black
+
+
+def own_textures(ob, size):
+    """Whether the mesh came painted, with a map of its colours on every part. Then its pictures are made at most size
+    pixels across, and its metal is toned down."""
+    me = ob.data
+    used = {p.material_index for p in me.polygons}
+    if not me.uv_layers or not me.materials or any(i >= len(me.materials) or me.materials[i] is None for i in used):
+        return False
+    images = set()
+    for i in used:
+        m = me.materials[i]
+        p = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m.node_tree else None
+        if p is None or not p.inputs["Base Color"].is_linked:
+            return False
+        images |= {n.image for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image}
+        metal = p.inputs["Metallic"]
+        if metal.is_linked:
+            come = metal.links[0].from_socket
+            tone = m.node_tree.nodes.new("ShaderNodeMath")
+            tone.operation = "MULTIPLY"
+            tone.inputs[1].default_value = SHINE
+            m.node_tree.links.new(come, tone.inputs[0])
+            m.node_tree.links.new(tone.outputs[0], metal)
+        else:
+            metal.default_value *= SHINE
+    if not images:
+        return False
+    for im in images:
+        w, h = im.size
+        if max(w, h) > size:
+            im.scale(max(1, round(w * size / max(w, h))), max(1, round(h * size / max(w, h))))
+    return True
+
+
 # ---------- size, pivot and facing ----------
 
 def place(ob, kind, size, facing, grip, view, grip_at):
@@ -417,10 +485,14 @@ def grip_point(ob, views, grip):
 def export(ob, path):
     select_only(ob)
     options = dict(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_animations=False)
-    try:
-        bpy.ops.export_scene.gltf(export_image_format="WEBP", export_image_quality=88, **options)
-    except TypeError:
-        bpy.ops.export_scene.gltf(export_image_format="JPEG", export_image_quality=90, **options)
+    for pictures in (dict(export_image_format="WEBP", export_image_quality=88), dict(export_image_format="JPEG", export_image_quality=90),
+                     dict(export_image_format="JPEG", export_jpeg_quality=90), {}):  # what they're called changed with Blender's versions
+        try:
+            bpy.ops.export_scene.gltf(**pictures, **options)
+            return
+        except TypeError:
+            continue
+    raise SystemExit("this Blender can't save a GLB")
 
 
 def main():
@@ -436,18 +508,20 @@ def main():
     alpha = px.reshape(h, w, 4)[:, :, 3]
     say("Finding the view it was drawn from")
     facing = job.get("facing") or "right"
-    theta, phi, iou = align(ob, job["kind"], alpha, facing)
+    own = bool(job.get("own")) and own_textures(ob, int(job.get("texture", 1024)))
+    theta, phi, iou = align(ob, job["kind"], alpha, facing, own)
     say("Thinning it")
-    tris = thin(ob, int(job["triangles"]))
-    unwrap(ob)
-    say("Painting it from its picture")
+    tris = thin(ob, int(job["own"] if own else job["triangles"]))
+    if not own:
+        unwrap(ob)
+        say("Painting it from its picture")
     mirror = None
     if job["kind"] in ("weapon", "vehicle"):
         mirror = None if facing == "up" else "side"
     elif boxy(ob):
         mirror = "round"
     views = projections(ob, (theta, phi), mirror)
-    share = paint(ob, image, views, int(job.get("texture", 1024)))
+    share = 1.0 if own else paint(ob, image, views, int(job.get("texture", 1024)))
     say("Sizing it")
     grip_at = grip_point(ob, views, job.get("grip")) if job["kind"] == "weapon" else None
     gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at)
@@ -457,7 +531,7 @@ def main():
     d = co.max(0) - co.min(0)
     with open(job["facts"], "w") as f:  # sizes as three.js sees them: x, y up, z
         json.dump({"size": [round(float(d[0]), 3), round(float(d[2]), 3), round(float(d[1]), 3)], "triangles": int(tris),
-                   "grip": gripped, "turned": theta, "outline": round(iou, 3), "painted": share}, f)
+                   "grip": gripped, "turned": theta, "outline": round(iou, 3), "painted": share, "own": own}, f)
     say("Done")
 
 

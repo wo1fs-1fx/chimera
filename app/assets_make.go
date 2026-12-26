@@ -35,6 +35,9 @@ type assetMaker struct {
 	// Textured is a Head that makes whole textured models: it makes the shapes only when no computer has a mesh
 	// Head (shapesFromTextured).
 	Textured string
+	// Paints: its Mesh Head gives models with good textures of their own (paintsWell). A prop keeps them, instead of
+	// being painted from its one picture.
+	Paints bool
 	// Looker is this computer's lane for the vision model's looks, beside its GPU steps:
 	// a weapon another computer drew isn't held up behind a rig here (Make adds it).
 	Looker bool
@@ -98,8 +101,11 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 		if redraw && m.Draw == "" {
 			m.Draw = p.ID
 		}
-		if meshHead(p) && (m.Mesh == "" || !meshKind && slices.Contains(p.TaskKinds, "mesh-generation")) {
-			m.Mesh, meshKind = p.ID, slices.Contains(p.TaskKinds, "mesh-generation")
+		if meshHead(p) {
+			kind, paints := slices.Contains(p.TaskKinds, "mesh-generation"), paintsWell(p)
+			if m.Mesh == "" || paints && !m.Paints || paints == m.Paints && kind && !meshKind {
+				m.Mesh, m.Paints, meshKind = p.ID, paints, kind
+			}
 		}
 		if m.Textured == "" && texturedHead(p) {
 			m.Textured = p.ID
@@ -109,6 +115,13 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 
 func (m assetMaker) useful() bool {
 	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != "" || m.Textured != ""
+}
+
+// paintsWell says whether a mesh Head's models come with good textures of their own. FX4's says so of itself: a ship it
+// made kept its rigging, its planks and its patched sails, where the same mesh painted from one picture had smears on every
+// side the picture didn't show (Dec 25 2026). Hunyuan3D's paint on a Mac is patchy, and it doesn't say so.
+func paintsWell(p PluginInfo) bool {
+	return slices.Contains(p.Caps, "textured-3d")
 }
 
 // texturedHead says whether a Head makes whole textured models of one object, as TRELLIS.2's does.
@@ -266,6 +279,8 @@ type assetJob struct {
 	onNow   string
 	cut     []byte // the cut-out the mesh is painted from
 	mesh    []byte
+	own     bool // the mesh came with textures of its own, which it keeps
+	corner  bool // a vehicle drawn from its front corner, for a 3D tool that paints well (cornerPicture)
 	facing  string
 	grip    *[2]float64
 	redrawn bool   // a vehicle drawn at an angle is drawn once more
@@ -293,6 +308,7 @@ type assetStep struct {
 	stop   context.CancelFunc
 	twin   *assetStep
 	beaten bool
+	own    bool // the mesh is asked for with its own textures there (assetMaker.Paints)
 }
 
 type assetRun struct {
@@ -348,6 +364,9 @@ func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
 	if s.avoid[m.Device] || m.Looker && s.kind != "look" && s.kind != "check" || !m.has(s.kind) {
 		return false
 	}
+	if s.kind == "mesh" && !m.Paints && s.began.IsZero() && r != nil && r.paintersKeepUp(s) {
+		return false
+	}
 	// While an engine writes here, this computer leaves the pictures and 3D shapes to
 	// the others that can make them, and rigs only (the rig Head is its own).
 	if m.Device == "" && s.kind != "look" && s.kind != "check" && s.kind != "rig" && r != nil && r.spare != nil && r.spare() {
@@ -358,6 +377,32 @@ func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
 		}
 	}
 	return true
+}
+
+// paintersAhead is how many shapes may wait for each computer whose 3D Head paints well before the others help.
+const paintersAhead = 4
+
+// hasPainter says whether a computer's 3D Head paints its models well (paintsWell).
+func (r *assetRun) hasPainter() bool {
+	return slices.ContainsFunc(r.makers, func(m assetMaker) bool { return m.Paints && m.Mesh != "" })
+}
+
+// paintersKeepUp says whether a shape is left to the computers whose 3D Head paints well. One made elsewhere is painted
+// from its one picture, and smeared on every side that doesn't show, so the others help only when many are waiting, or
+// once those have failed at it.
+func (r *assetRun) paintersKeepUp(s *assetStep) bool {
+	painters, waiting := 0, 0
+	for _, m := range r.makers {
+		if m.Paints && m.Mesh != "" && !s.avoid[m.Device] && (m.Device != "" || r.spare == nil || !r.spare()) { // an engine that writes here has the shapes made elsewhere (canRun)
+			painters++
+		}
+	}
+	for _, x := range r.ready {
+		if x.kind == "mesh" {
+			waiting++
+		}
+	}
+	return waiting <= painters*paintersAhead && painters > 0
 }
 
 // wake has every lane look again at what it can take (spare changed). It may be
@@ -406,7 +451,7 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 	defer stop()
 	r.mu.Lock()
 	for i, a := range asks {
-		j := &assetJob{idx: i, made: assetMade{assetAsk: a}, facing: "right"}
+		j := &assetJob{idx: i, made: assetMade{assetAsk: a}, facing: "right", corner: a.Kind == kindVehicle && r.hasPainter()}
 		r.jobs = append(r.jobs, j)
 		r.open++
 		first := "picture"
@@ -474,7 +519,7 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 	// FX2, which could only make 3D shapes, waited 11 minutes for its first picture.
 	hungry := map[string]bool{}
 	for _, o := range r.makers {
-		if o.lane() != m.lane() && !o.Looker && o.Mesh != "" && !slices.ContainsFunc(r.ready, func(x *assetStep) bool { return x.canRun(o, r) }) {
+		if o.lane() != m.lane() && !o.Looker && o.Mesh != "" && (o.Paints || !r.hasPainter()) && !slices.ContainsFunc(r.ready, func(x *assetStep) bool { return x.canRun(o, r) }) {
 			hungry[o.Device] = true
 		}
 	}
@@ -568,7 +613,7 @@ func (r *assetRun) work(m assetMaker) {
 			where = "this computer"
 		}
 		ctx, stop := context.WithCancel(r.ctx)
-		s.lane, s.place, s.began, s.stop = m.lane(), where, time.Now(), stop
+		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints
 		r.going = append(r.going, s)
 		doing := stepWords[s.kind] + " " + s.job.made.Name
 		r.doing[m.lane()] = doing + " on " + where
@@ -661,9 +706,16 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		files, summary, err = r.run(ctx, m, m.Rig, assetInput("rig this character", nil, j.made.Name+".png", j.made.Picture), progress)
 	case "picture":
 		words, opts := assetPicture(j.made.assetAsk)
+		if j.corner {
+			words = cornerPicture(j.made.assetAsk)
+		}
 		files, summary, err = r.run(ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
 	case "mesh":
-		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", map[string]any{"texture": false}, j.made.Name+".png", j.made.Picture), progress)
+		opts := map[string]any{"texture": false}
+		if s.own {
+			opts = map[string]any{"texture": true, "faces": ownTriangles[j.made.Kind]}
+		}
+		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", j.made.Picture), progress)
 	case "look":
 		seen, looked = r.look(ctx, j.made.Kind, j.cut)
 	case "check":
@@ -741,7 +793,7 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			r.failLocked(j, errors.New("the 3D tool made no mesh"))
 			return
 		}
-		j.part = 0.9
+		j.part, j.own = 0.9, s.own
 		r.maybeFinishLocked(j)
 	}
 }
@@ -761,7 +813,7 @@ func (r *assetRun) picturedLocked(j *assetJob) {
 // mesh, or draws an angled vehicle once more.
 func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
 	if ok {
-		if j.made.Kind == kindVehicle && !seen.SideOn && !j.redrawn {
+		if j.made.Kind == kindVehicle && !seen.SideOn && !j.redrawn && !j.corner {
 			j.redrawn, j.part = true, 0
 			log.Printf("assets: %s was drawn at an angle, so it's drawn again", j.made.Name)
 			r.pushLocked(&assetStep{job: j, kind: "picture", avoid: map[string]bool{}})
@@ -892,6 +944,9 @@ func (r *assetRun) size(j *assetJob) {
 	j.stepNow, j.onNow = "finish", "this computer"
 	r.reportLocked(true)
 	job := finishJob{Kind: j.made.Kind, Size: j.made.Size, Facing: j.facing, Grip: j.grip, Triangles: assetTriangles[j.made.Kind]}
+	if j.own {
+		job.Own = ownTriangles[j.made.Kind]
+	}
 	mesh, cut := j.mesh, j.cut
 	r.mu.Unlock()
 	glb, facts, err := r.finish(r.ctx, mesh, cut, job, nil)
@@ -917,6 +972,8 @@ func (r *assetRun) size(j *assetJob) {
 		note := "the vision model didn't look at it (no room beside a running engine, or no answer), so "
 		if j.made.Kind == kindWeapon {
 			note += "it's assumed to point right in its picture and is centred on the origin, not held at its grip."
+		} else if j.corner {
+			note += "it's assumed to face right in its picture."
 		} else {
 			note += "it's assumed to face right in its picture, and it wasn't checked to be drawn side on."
 		}

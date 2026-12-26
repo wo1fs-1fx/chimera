@@ -783,7 +783,7 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 		}
 		b.WriteString(". Make the page cope with one that never comes: a colour behind it, and its alt text.")
 	} else if len(toMake) > 0 {
-		b.WriteString("\nThey aren't in the folder yet: a character takes about 4 minutes, a 3D prop about 2, a plant, the ground or the sky under one, and the computers make several at once. " +
+		b.WriteString("\nThey aren't in the folder yet: a character takes about 4 minutes, " + propTime(toMake, makers) +
 			"Write the game now, against these paths. Then call asset_status with wait_seconds (up to 900) before you check the page with check_page: a file that isn't ready doesn't load. " +
 			"Make the page cope with one that never comes (leave it out, or a plain shape in its place).")
 	}
@@ -794,6 +794,7 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 // and the rest here. On Nov 30 it said "the pictures and 3D shapes on FX2" when FX2
 // could only make 3D shapes and this computer drew every picture.
 func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
+	painters := shapesByPainters(toMake, makers)
 	var pics, shapes []string // the other computers that draw, and that make 3D shapes
 	here := false
 	for _, m := range makers {
@@ -805,7 +806,7 @@ func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
 			if m.Image != "" || m.Draw != "" {
 				pics = append(pics, m.Name)
 			}
-			if m.Mesh != "" {
+			if m.Mesh != "" && (m.Paints || !painters) {
 				shapes = append(shapes, m.Name)
 			}
 		}
@@ -839,6 +840,30 @@ func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
 		return s + "; the characters rigged and the rest on this computer)"
 	}
 	return s + "; the rest on this computer)"
+}
+
+// shapesByPainters says whether all the 3D props are left to the computers whose 3D Head paints well (paintersKeepUp).
+func shapesByPainters(toMake []assetAsk, makers []assetMaker) bool {
+	props, painters := 0, 0
+	for _, a := range toMake {
+		if budgetClass(a.Kind) == 1 {
+			props++
+		}
+	}
+	for _, m := range makers {
+		if m.Paints && m.Mesh != "" {
+			painters++
+		}
+	}
+	return painters > 0 && props <= painters*(paintersAhead+1)
+}
+
+// propTime says how long a 3D prop and the rest take.
+func propTime(toMake []assetAsk, makers []assetMaker) string {
+	if shapesByPainters(toMake, makers) {
+		return "a 3D prop about 3, one after the other, a plant, the ground or the sky under one. "
+	}
+	return "a 3D prop about 2, a plant, the ground or the sky under one, and the computers make several at once. "
 }
 
 // plannedLine is what one asset being made will be, from what was asked.

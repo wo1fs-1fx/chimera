@@ -17,6 +17,7 @@ import (
 var (
 	secondMore    = 45 * time.Second
 	secondUnknown = 4 * time.Minute
+	secondPainted = 10 * time.Minute // a shape at a 3D Head that paints well, for a computer whose Head doesn't
 )
 
 // secondLocked is a step for m, which has nothing of its own to do: one another computer has been at for too
@@ -31,6 +32,9 @@ func (r *assetRun) secondLocked(m assetMaker) *assetStep {
 		wait := secondUnknown
 		if d, ok := r.took[m.lane()+" "+s.kind]; ok {
 			wait = 2*d + secondMore
+		}
+		if s.own && !m.Paints {
+			wait = max(wait, secondPainted)
 		}
 		if left := wait - time.Since(s.began); left > 0 {
 			if soonest < 0 || left < soonest {
