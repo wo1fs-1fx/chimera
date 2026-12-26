@@ -33,7 +33,7 @@ A tested one-file page, `templates/pixel-art.html`: an owl, a potion, a street l
 - `p.fade(x, y, width, height, colour, light above, light below, second colour)`: a dithered field: a sky, water, a wall in half light. With a second colour it goes over into that one downwards.
 - `p.clear(x, y, width, height)` cuts a hole. `p.mirror()` copies the left half onto the right one; what differs comes after it.
 - `p.glow(x, y, radius, colour)`: a glow around a light, behind everything.
-- Colours: stone, iron, brass, wood, straw, red, orange, yellow, green, teal, blue, purple, pink, skin, bone, ice, white, black, or a code like '#c03a2b', which gets its shades by itself.
+- Colours: stone, iron, brass, wood, straw, red, orange, yellow, green, teal, blue, purple, pink, skin, bone, ice, white, black, or a code like '#c03a2b', which gets its shades by itself. One that lets light through, 'rgba(255, 210, 120, .3)', is set on that share of the points: light on a wall or a floor, mist, shadow, glass, a ghost.
 
 ### Moving pictures: `name(p, t) { … }`
 Called for eight pictures, with t = 0, 1/8, … 7/8, shown again and again, a round a second. Each draws the whole thing. What moves has to come back: to and fro is `Math.sin(t * TURN)`, once around is the angle `t * TURN`, always downwards is `(y + t * 8) % 8`. Let it move 2 points or more. `name: { frames: 12, secs: 1.5, size: [48, 32], draw(p, t) { … } }` changes how many, how long and how large.
@@ -55,7 +55,7 @@ g is its canvas, 320 × 112 points (`sceneSize: [240, 160]` in the sheet changes
    - `p.beam(x0, y0, x1, y1, width, colour, strength)`: a ray from a lamp at x0, y0, as wide as said at x1, y1, where it fades out. One that turns with t: `p.beam(x, y, x + Math.cos(t) * 300, y + Math.sin(t) * 30, 70, 'yellow', .7)`.
    - `p.glow(x, y, radius, colour)`: a lantern's shine.
    - `p.reflect(y, height, t, strength)`: water or a wet street from y down. Everything above lies in it upside down, broken by small waves. Paint the water first (`p.fade(0, 112, 320, 68, 'blue', .22, .02)`), and what floats on it after.
-   - `g.globalAlpha = .3` before a shape lets what's behind it through (mist, a flash of lightning, a ghost); after it `g.globalAlpha = 1` again.
+   - Mist, a flash of lightning, a shadow: a shape in a see-through colour, `p.box(0, 0, 320, 180, 'rgba(220, 230, 255, .4)')`. For a finished picture, `g.globalAlpha = .4` before it and `g.globalAlpha = 1` after.
 
 What moves goes by t: `(t * 12) % 380 - 30` drifts by, `Math.sin(t * 1.3) * 2` bobs, `rand(i)` gives each drop or snowflake a place and a speed of its own.
 

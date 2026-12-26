@@ -148,9 +148,22 @@ T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites
 // The names a page has for colours count too, in a picture and in a tile's list; one that nobody knows is told.
 const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
 T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");
-// What lets some light through counts as the colour it is, and so does a code with a digit too many.
-T.assert(["#dc143c80", "rgba(220, 20, 60, 0.5)", "#dc143c8", "dc143c80"].every((c) => same(Pixel.sprite(flat(c)), Pixel.sprite(flat("#dc143c"))) === 0), "colours with some light through them");
-let clear0 = ""; try { Pixel.sprite(flat("transparent")); } catch (e) { clear0 = e.message; } T.assert(/no colour "transparent"/.test(clear0), "nothing at all is no colour: " + clear0);
+T.assert(same(Pixel.sprite(flat("#brass")), Pixel.sprite(flat("brass"))) === 0 && same(Pixel.sprite(flat("#Golden")), Pixel.sprite(flat("yellow"))) === 0, "a name with a code's mark before it");
+// A colour that lets light through is set on its share of the points, flat, and gets no outline; what's left of none is nothing. A code with a digit too many counts as well.
+T.assert(same(Pixel.sprite(flat("#dc143c8")), Pixel.sprite(flat("#dc143c"))) === 0, "a digit too many");
+{
+  const count = (c, w = 32) => { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, n = {}; for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const k = [...d.slice(i, i + 4)].join(); n[k] = (n[k] || 0) + 1; } return n; }, share = (c) => JSON.stringify(count(Pixel.sprite(flat(c))));
+  T.assert(["#dc143c80", "rgba(220, 20, 60, 0.5)", "dc143c80"].every((c) => share(c) === '{"220,20,60,255":200}') && share("rgba(220, 20, 60, .25)") === '{"220,20,60,255":100}' && share("rgba(220, 20, 60, .96)") === '{"220,20,60,255":375}', "see-through colours: " + share("#dc143c80") + share("rgba(220, 20, 60, .25)"));
+  T.assert(["transparent", "rgba(220, 20, 60, 0)", "#dc143c00"].every((c) => share(c) === "{}") && /no colour "rgba\(1, 2, 3, nan\)"/i.test(told0(() => Pixel.sprite(flat("rgba(1, 2, 3, NaN)")))), "a colour of which nothing is left, and one that is none");
+  const ghost = count(Pixel.sprite((p) => p.ball(2, 2, 28, 28, "rgba(90, 200, 120, .5)"))), half = count(Pixel.sprite((p) => { p.box(4, 4, 8, 20, "red"); p.box(12, 4, 8, 20, "#ffffff80"); })), glow = (c) => Object.values(count(Pixel.sprite((p) => p.glow(16, 16, 14, c)))).reduce((a, b) => a + b, 0), marks = count(Pixel.sprite((p) => { p.line(2, 2, 29, 2, "#dc143c40"); p.dots([[5, 9], [6, 9]], "#dc143c40"); p.line(2, 20, 29, 20, "#dc143c00"); }));
+  T.assert(Object.keys(ghost).length === 4 && !ghost["10,10,16,255"] && Math.abs(Object.values(ghost).reduce((a, b) => a + b, 0) - 308) < 12, "a ball that lets light through has its shades: " + JSON.stringify(ghost));
+  const whole = count(Pixel.sprite((p) => p.ball(2, 2, 28, 28, "rgb(90, 200, 120)"))); T.assert(Object.entries(ghost).every(([k, n]) => Math.abs(n * 2 / whole[k] - 1) < .1), "and as many of each as a solid one: " + JSON.stringify([ghost, whole]));
+  const veil = Object.values(count(Pixel.sprite((p) => p.poly([[4, 4], [28, 4], [28, 28], [4, 28]], "rgba(9, 200, 120, .25)")))).reduce((a, b) => a + b, 0), mist = Object.values(count(Pixel.sprite((p) => p.fade(4, 4, 24, 24, "rgba(9, 200, 120, .25)", .2, .8, "rgba(200, 200, 120, .25)")))).reduce((a, b) => a + b, 0); T.assert(veil === 144 && mist === 144, `a poly and a fade that let light through: ${veil}, ${mist}`);
+  const dot = (c) => count(Pixel.sprite((p) => p.dots([[9, 9]], c))); T.assert(dot("#dc143c40")["10,10,16,255"] === 4 && Object.keys(dot("#dc143c00")).length === 0, "a dot has its outline: " + JSON.stringify([dot("#dc143c40"), dot("#dc143c00")]));
+  T.assert(half["10,10,16,255"] === 46 && half["255,255,255,255"] === 80, "only what's solid has an outline: " + JSON.stringify(half));
+  T.assert(glow("#ffcc0080") < glow("#ffcc00") * .75 && glow("#ffcc0080") > 40, `a weak glow: ${glow("#ffcc0080")} of ${glow("#ffcc00")}`);
+  T.assert(marks["10,10,16,255"] > 50 && Object.entries(marks).reduce((n, [k, v]) => n + (k === "10,10,16,255" ? 0 : v), 0) === 30, "lines and dots in a picture are whole, or not there: " + JSON.stringify(marks));
+}
 T.assert(same(Pixel.tile("10203080 c0d0e0", (x) => x / 64), Pixel.tile("102030 c0d0e0", (x) => x / 64)) === 0, "in a tile, too");
 T.assert(same(Pixel.tile("navy fff", (x) => x / 64), Pixel.tile("000080 ffffff", (x) => x / 64)) === 0, "a tile from navy to white");
 const over = (x) => x / 64, four = Pixel.tile("24405c 5189ab 9ad0e4 eefaff", over);
@@ -220,19 +233,25 @@ T.assert(/^Pixel\.line\(\) isn't there: shapes belong in a picture, as p\.line\(
     T.assert(wrong === 0 && (lit > 0 || x < 0), `p.${name} at ${x}, ${y} in a scene: ${wrong} points are wrong, ${lit} are there`);
   }
   const twin = ["box", "ball"].map((k) => { const c = field(24, 24); Pixel.on(c.getContext("2d"))[k](4, 4, 14, 14, "red"); return data(c).join(); }); T.assert(twin[0] !== twin[1], "a box and a ball of one size are two things");
+  // what lets light through, in a scene: many small boxes side by side are one veil; a line and a dot let it through themselves
+  const veil = (n) => { const c = field(64, 48), q = Pixel.on(c.getContext("2d")); for (let y = 3; y < 43; y += n) for (let x = 5; x < 45; x += n) q.box(x, y, n, n, "rgba(240, 180, 80, .3)"); return data(c); }, veils = [veil(40), veil(2), veil(1), veil(4)], set = (d) => { let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] === 255; return n; };
+  T.assert(set(veils[0]) === 500 && veils.every((d) => d.join() === veils[0].join()), "a veil of boxes: " + veils.map(set));
+  const thin = field(20, 20), q0 = Pixel.on(thin.getContext("2d")); q0.line(2, 5, 12, 5, "rgba(255, 255, 255, .5)"); q0.dots([[3, 9]], "#ffffff40"); q0.dots([[3, 12]], "#ffffff00"); q0.box(9, 9, 3, 3, "#ffffff00"); const D0 = data(thin); T.assert(Math.abs(D0[(5 * 20 + 4) * 4 + 3] - 128) < 3 && Math.abs(D0[(9 * 20 + 3) * 4 + 3] - 64) < 3 && D0.filter((v, i) => i % 4 === 3 && v).length === 12, "thin things in a scene: " + D0[(5 * 20 + 4) * 4 + 3]);
+  const beams = ["yellow", "#f5c93b60"].map((c) => { const f = field(100, 60); Pixel.on(f.getContext("2d")).beam(12, 30, 96, 30, 40, c, .8); return data(f).filter((v, i) => i % 4 === 3 && v).length; }); T.assert(beams[1] < beams[0] * .6 && beams[1] > 50, "a weak beam: " + beams);
   // a shape that crosses itself is filled where a line from the point out of it meets an odd number of its edges
   const star = [0, 1, 2, 3, 4].map((i) => [24.3 + Math.sin(i * TURN * 2 / 5) * 21, 22.6 - Math.cos(i * TURN * 2 / 5) * 20]), s = field(48, 44), d = (Pixel.on(s.getContext("2d")).poly(star, "red"), data(s)); let off = 0, on = 0;
   for (let y = 0; y < 44; y++) for (let x = 0; x < 48; x++) { let odd = false; for (let a = 0, b = 4; a < 5; b = a++) if ((star[a][1] > y + .5) !== (star[b][1] > y + .5) && x + .5 < (star[b][0] - star[a][0]) * (y + .5 - star[a][1]) / (star[b][1] - star[a][1]) + star[a][0]) odd = !odd; on += odd; if (odd !== !!d[(y * 48 + x) * 4 + 3]) off++; }
   T.assert(on > 300 && off === 0, `a star: ${off} of ${on} points are wrong`);
-  // drawn again and again, nothing is worked out twice, also when much else is drawn in between; stars that glimmer hardly cost anything
-  const wide = field(320, 180), p = Pixel.on(wide.getContext("2d")), make = document.createElement; let papers = 0; document.createElement = function (...a) { papers++; return make.apply(document, a); };
+  // drawn again and again, nothing is worked out twice, also when much else is drawn in between, and what hasn't been used for long is let go. No shape has a canvas of its own: a page given thousands of them loses them all
+  const wide = field(320, 180), p = Pixel.on(wide.getContext("2d")), make = document.createElement, Kept = window.ImageData; let papers = 0, worked = 0; p.box(0, 0, 300, 150, "iron"); p.reflect(100, 60, 1); p.beam(9, 9, 200, 60);
+  document.createElement = function (...a) { papers++; return make.apply(document, a); }; window.ImageData = class extends Kept { constructor(...a) { super(...a); worked++; } };
   try {
-    const sky = () => { p.fade(0, 0, 320, 100, "blue", .1, .6); p.ball(40.5, 20, 30, 30, "bone"); }; sky(); papers = 0; for (let i = 0; i < 300; i++) { sky(); p.box(0, 0, 200 + i % 90, 150, ["red", "teal", "wood", "bone"][i % 4]); } const sizes = papers; sky(); papers = 0; sky(); const again = papers;
-    papers = 0; for (let t = 0; t < 200; t++) p.dots([[50, 50]], "white", .5 + .4 * Math.sin(t)); const star = papers;
-    papers = 0; for (let t = 0; t < 60; t++) for (let i = 0; i < 100; i++) p.line(i * 3 + t, i % 150, i * 3 + t + 3, i % 150 + 7, "ice", 1, .2 + .6 * Math.abs(Math.sin(t + i)));
-    const rain = papers; p.box(1, 1, 3, 3, "purple"); for (let i = 0; i < 2400; i++) p.box(0, 0, 5 + i % 60, 5 + Math.floor(i / 60), "purple"); papers = 0; p.box(1, 1, 3, 3, "purple"); T.assert(papers === 1, "what a scene hasn't used for long goes, however small: a page must not hold thousands of canvases"); papers = rain;
-    T.assert(sizes <= 260 && again === 0 && star === 0 && papers === 0, `kept shapes: ${sizes} papers for 180 boxes, ${again} for a sky drawn before, ${star} for a star, ${papers} for rain`);
-  } finally { document.createElement = make; }
+    const sky = () => { p.fade(0, 0, 320, 100, "blue", .1, .6); p.ball(40.5, 20, 30, 30, "bone"); }; sky(); worked = 0; for (let i = 0; i < 300; i++) { sky(); p.box(0, 0, 200 + i % 90, 150, ["red", "teal", "wood", "bone"][i % 4]); } const boxes = worked; sky(); worked = 0; sky(); const again = worked;
+    p.box(1, 1, 5, 5, "purple"); for (let i = 0; i < 22000; i++) p.box(0, 0, 1 + i % 160, 1 + Math.floor(i / 160), "purple"); worked = 0; p.box(1, 1, 5, 5, "purple"); const gone = worked;
+    worked = 0; for (let t = 0; t < 60; t++) { p.dots([[50, 50]], "white", .5 + .4 * Math.sin(t)); for (let i = 0; i < 100; i++) p.box(i * 3 + t, i, 3, 5, "teal"); for (let i = 0; i < 100; i++) p.line(i * 3 + t, i % 150, i * 3 + t + 3, i % 150 + 7, "ice", 1, .2 + .6 * Math.abs(Math.sin(t + i))); } const thin = worked;
+    worked = 0; for (let t = 0; t < 60; t++) { for (let x = 0; x < 320; x += 4) p.box(x, 20 + Math.sin(t / 9 + x) * 7, 4, 16 + Math.sin(t / 7 + x) * 9, "teal"); p.beam(9, 9, 200, 60 + t); p.reflect(100, 60, t); } const lights = worked;
+    T.assert(boxes <= 260 && again === 0 && gone === 1 && thin === 0 && lights < 700 && papers === 0, `kept shapes: ${boxes} worked out for 180 boxes, ${again} for a sky drawn before, ${gone} for a small one of long ago, ${thin} for rain and stars, ${lights} for 4800 strips of northern light; ${papers} canvases`);
+  } finally { document.createElement = make; window.ImageData = Kept; }
   // a beam: narrow and strong at its lamp, wide and weak where it ends, nothing behind the lamp
   const b = field(100, 60), lit = (x0, x1, y0 = 0, y1 = 60) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (B[(y * 100 + x) * 4 + 3]) n++; return n; }; Pixel.on(b.getContext("2d")).beam(12, 30, 96, 30, 40, "yellow", .8); const B = data(b);
   T.assert(lit(0, 12) === 0 && lit(14, 24, 28, 32) > 26 && lit(14, 24, 0, 25) === 0 && lit(60, 70, 14, 24) > 10 && lit(60, 70, 0, 14) === 0 && lit(84, 94, 28, 32) < 14, `a beam: ${[lit(0, 12), lit(14, 24, 28, 32), lit(14, 24, 0, 25), lit(60, 70, 14, 24), lit(60, 70, 0, 14), lit(84, 94, 28, 32)]}`);

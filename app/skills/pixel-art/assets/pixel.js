@@ -7,16 +7,19 @@ window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)"
     blue: '10173a 223a7a 3f72c0 8fc0f0', purple: '21123a 4a2a72 8050a8 c79ae0', pink: '3f1430 8a2f5c d8628f ffb9cf', skin: '43231d 8a5240 cb8d68 f3caa2', bone: '4a4234 8b8067 cdc2a0 f6efd8',
     ice: '24405c 5189ab 9ad0e4 eefaff', white: '5a6478 98a2b3 d3d9de ffffff', black: '08090d 14161d 262a35 454b5a' };
   const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', snow: 'white' };
-  const named = (c) => { // a page's own names for colours: crimson, navy, rgb(…), and one that lets some light through, as if it let none
-    const g = paper(1, 1).getContext('2d'), code = String(c).match(/^#?([0-9a-f]{4,8})$/i); g.fillStyle = '#010203'; g.fillStyle = code ? '#' + (code[1].length === 7 ? code[1].slice(0, 6) : code[1]) : c; const s = g.fillStyle, m = s.match(/^rgba\((\d+), (\d+), (\d+), (?!0\))/); return m ? m.slice(1).map((v) => (+v).toString(16).padStart(2, '0')).join('') : /^#[0-9a-f]{6}$/.test(s) && s !== '#010203' ? s.slice(1) : '';
+  // a colour's six digits, and how much of it there is: from a code, rgb(…) or a page's own name for it, like crimson
+  let probe; const read = (c) => {
+    const d = (String(c).trim().match(/^#?([0-9a-f]{3,8})$/i) || [])[1]; if (d && (d.length === 6 || d.length === 7)) return [d.slice(0, 6), 1];
+    const g = probe ??= paper(1, 1).getContext('2d'); g.fillStyle = '#010203'; g.fillStyle = d ? '#' + d : c; const s = g.fillStyle, m = s.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)/);
+    return m ? [m.slice(1, 4).map((v) => (+v).toString(16).padStart(2, '0')).join(''), +m[4]] : /^#[0-9a-f]{6}$/.test(s) && s !== '#010203' ? [s.slice(1), 1] : null;
   };
-  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { h = String(h).trim().replace('#', ''); if (/^[0-9a-f]{3}$/i.test(h)) h = [...h].map((c) => c + c).join(''); const six = /^[0-9a-f]{6}$/i.test(h) ? h : named(h); if (!six) throw new Error(`"${h}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(six.slice(i, i + 2), 16)); };
+  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { const r = read(h); if (!r) throw new Error(`"${String(h).trim().replace('#', '')}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(r[0].slice(i, i + 2), 16)); };
   const list0 = (c) => Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/), list = (c) => list0(c).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
-  const mixed = {}, shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
+  const mixed = new Map(), shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
   const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; };
   const ink = (c) => {
-    const k = String(c).toLowerCase().trim(); if (shades[k]) return shades[k]; if (SAME[k]) return shades[SAME[k]];
-    if (mixed[k]) return mixed[k]; if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/.test(k) || named(k)) { const m = hex(k); return mixed[k] = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], .5)]; }
+    const k = String(c).toLowerCase().trim(), n = k.replace('#', ''); if (shades[n]) return shades[n]; if (SAME[n]) return shades[SAME[n]];
+    if (mixed.has(k)) return mixed.get(k); const r = read(k); if (r) { const m = hex(r[0]), four = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], .5)]; if (r[1] < 1) four.thin = Math.round(r[1] * 16) / 16; if (mixed.size > 4000) mixed.clear(); mixed.set(k, four); return four; }
     throw new Error(`there is no colour "${c}": use ${Object.keys(shades).join(', ')}, or a code like #c03a2b`);
   };
   const paper = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -44,33 +47,36 @@ window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)"
 
   // ---- pictures made of shapes ----
   function sprite(...a) { a = poses(a); if (a.some((v) => v && v.frames)) return moving(...a); const [draw, given] = both(a, 'a picture'), size = sized(given), c = paint(draw, size ?? 32), more = size === null && grown([c]); return more ? paint(draw, more) : c; }
+  // a colour that lets light through is set on its share of the points; a line or a dot of it in a picture is whole, or not there
+  const gap = (k, x, y) => k.thin <= bayer(x, y), solid = (k) => k.thin === undefined ? k : k.thin ? k.whole ??= k.slice() : null;
+  const edged = (i, j, w, h) => (h > 2 && j === h - 1) || (w > 2 && i === w - 1) ? .12 : (h > 2 && j === 0) || (w > 2 && i === 0) ? .9 : .58 - .18 * (i / w + j / h) / 2, boxed = (k) => k.thin === undefined ? edged : () => .67;
   function paint(draw, size, bare) {
     const [W, H] = (Array.isArray(size) ? size : [size, size]).map((v) => Math.max(1, Math.round(num(v, 32)))); if (W * H > 2e6) throw new Error(`a picture of ${W} x ${H} points is too large: draw it smaller, and make it larger where it's shown`);
     const col = new Array(W * H).fill(null), lum = new Float32Array(W * H), glows = [], far = [0, 0], reach = (x, y) => { if (x > far[0]) far[0] = Math.ceil(x); if (y > far[1]) far[1] = Math.ceil(y); };
     const put = (x, y, k, l) => { x = Math.floor(x); y = Math.floor(y); reach(x + 1, y + 1); if (x < 0 || y < 0 || x >= W || y >= H) return; col[y * W + x] = k; lum[y * W + x] = Math.max(0, Math.min(1, l)); };
-    const area = (x, y, w, h, c, f) => { x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); const k = ink(c); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const l = f(i, j, w, h); if (l !== null) put(x + i, y + j, k, l); } };
+    const area = (x, y, w, h, c, f) => { x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); const k = ink(c); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const l = f(i, j, w, h); if (l !== null && !gap(k, x + i, y + j)) put(x + i, y + j, k, l); } };
     const p = {
       width: W, height: H,
-      box: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => (h > 2 && j === h - 1) || (w > 2 && i === w - 1) ? .12 : (h > 2 && j === 0) || (w > 2 && i === 0) ? .9 : .58 - .18 * (i / w + j / h) / 2),
+      box: (x, y, w, h, c) => area(x, y, w, h, c, boxed(ink(c))),
       ball: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => { const u = (i + .5) / w * 2 - 1, v = (j + .5) / h * 2 - 1, d = u * u + v * v; return d > 1 ? null : .4 - .5 * u - .55 * v + .28 * Math.sqrt(1 - d); }),
       tube: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w) => { const u = (i + .5) / w; return u < .12 ? .5 : .95 - Math.abs(u - .3) * 1.35; }),
       roof: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => { const u = i + .5 - w / 2; return Math.abs(u) > (j + 1) / h * w / 2 ? null : j === h - 1 ? .1 : u < 0 ? .8 - .25 * (j % 3 === 2) : .34 - .16 * (j % 3 === 2); }),
-      poly: (pts, c, light = .55) => { const k = ink(c), q = pts.map((a) => [num(a[0]), num(a[1])]), l = num(light, .55), ys = q.map((a) => a[1]); for (const v of q) reach(...v); for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(H, Math.max(...ys) + 1); y++) { const cut = []; for (let a = 0, b = q.length - 1; a < q.length; b = a++) if ((q[a][1] > y + .5) !== (q[b][1] > y + .5)) cut.push((q[b][0] - q[a][0]) * (y + .5 - q[a][1]) / (q[b][1] - q[a][1]) + q[a][0]); cut.sort((a, b) => a - b); for (let i = 0; i + 1 < cut.length; i += 2) for (let x = Math.max(0, Math.ceil(cut[i] - .5)); x < Math.min(W, cut[i + 1] - .5); x++) put(x, y, k, l); } },
-      line: (x0, y0, x1, y1, c, thick = 1, light = .55) => { const k = ink(c), t = Math.max(1, Math.round(num(thick, 1))), l = num(light, .55); [x0, y0, x1, y1] = [x0, y0, x1, y1].map((v) => num(v)); const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2)); for (let s = 0; s <= n; s++) for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) put(Math.round(x0 + (x1 - x0) * s / n) + i - (t >> 1), Math.round(y0 + (y1 - y0) * s / n) + j - (t >> 1), k, l); },
-      dots: (pts, c, light = .9) => { const k = ink(c); for (const a of (Array.isArray(pts[0]) ? pts : [pts])) put(num(a[0]), num(a[1]), k, num(light, .9)); },
-      fade: (x, y, w, h, c, from = .2, to = .8, second) => { const k = ink(c), k2 = second === undefined ? null : ink(second); x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const t = (j + .5) / h; put(x + i, y + j, k2 && t > bayer(x + i + 1, y + j + 2) ? k2 : k, num(from, .2) + (num(to, .8) - num(from, .2)) * t); } },
+      poly: (pts, c, light = .55) => { const k = ink(c), q = pts.map((a) => [num(a[0]), num(a[1])]), l = num(light, .55), ys = q.map((a) => a[1]); for (const v of q) reach(...v); for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(H, Math.max(...ys) + 1); y++) { const cut = []; for (let a = 0, b = q.length - 1; a < q.length; b = a++) if ((q[a][1] > y + .5) !== (q[b][1] > y + .5)) cut.push((q[b][0] - q[a][0]) * (y + .5 - q[a][1]) / (q[b][1] - q[a][1]) + q[a][0]); cut.sort((a, b) => a - b); for (let i = 0; i + 1 < cut.length; i += 2) for (let x = Math.max(0, Math.ceil(cut[i] - .5)); x < Math.min(W, cut[i + 1] - .5); x++) if (!gap(k, x, y)) put(x, y, k, l); } },
+      line: (x0, y0, x1, y1, c, thick = 1, light = .55) => { const k = solid(ink(c)); if (!k) return; const t = Math.max(1, Math.round(num(thick, 1))), l = num(light, .55); [x0, y0, x1, y1] = [x0, y0, x1, y1].map((v) => num(v)); const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2)); for (let s = 0; s <= n; s++) for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) put(Math.round(x0 + (x1 - x0) * s / n) + i - (t >> 1), Math.round(y0 + (y1 - y0) * s / n) + j - (t >> 1), k, l); },
+      dots: (pts, c, light = .9) => { const k = solid(ink(c)); if (k) for (const a of (Array.isArray(pts[0]) ? pts : [pts])) put(num(a[0]), num(a[1]), k, num(light, .9)); },
+      fade: (x, y, w, h, c, from = .2, to = .8, second) => { const k = ink(c), k2 = second === undefined ? null : ink(second); x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const t = (j + .5) / h, a = k2 && t > bayer(x + i + 1, y + j + 2) ? k2 : k; if (!gap(a, x + i, y + j)) put(x + i, y + j, a, num(from, .2) + (num(to, .8) - num(from, .2)) * t); } },
       glow: (x, y, r, c) => glows.push([num(x), num(y), num(r, 6), ink(c)]),
       clear: (x, y, w = 1, h = 1) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const a = Math.floor(x + i), b = Math.floor(y + j); if (a >= 0 && b >= 0 && a < W && b < H) col[b * W + a] = null; } },
       mirror: () => { for (let y = 0; y < H; y++) for (let x = 0; x < W / 2; x++) { col[y * W + W - 1 - x] = col[y * W + x]; lum[y * W + W - 1 - x] = lum[y * W + x]; } },
     };
     draw(p);
-    const c = paper(W, H), g = c.getContext('2d', bare && PLAIN), im = g.createImageData(W, H), set = (i, rgb) => im.data.set([rgb[0], rgb[1], rgb[2], 255], i * 4);
+    const im = new ImageData(W, H), set = (i, rgb) => im.data.set([rgb[0], rgb[1], rgb[2], 255], i * 4), hard = (i) => col[i] && col[i].thin === undefined;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x, b = bayer(x, y); if (col[i]) { set(i, col[i][Math.min(3, Math.floor(Math.min(.9999, lum[i]) * 3 + b))]); continue; }
-      if (!bare && ((x > 0 && col[i - 1]) || (x < W - 1 && col[i + 1]) || (y > 0 && col[i - W]) || (y < H - 1 && col[i + W]))) { set(i, [10, 10, 16]); continue; } // the dark outline
-      for (const [gx, gy, r, k] of glows) if ((1 - Math.hypot(x + .5 - gx, y + .5 - gy) / r) * .75 > b) { set(i, k[2]); break; }
+      const i = y * W + x, b = bayer(x, y); if (col[i]) { set(i, col[i][Math.min(3, Math.floor(Math.min(.9999, lum[i]) * 3 + b / (col[i].thin ?? 1)))]); continue; }
+      if (!bare && ((x > 0 && hard(i - 1)) || (x < W - 1 && hard(i + 1)) || (y > 0 && hard(i - W)) || (y < H - 1 && hard(i + W)))) { set(i, [10, 10, 16]); continue; } // the dark outline
+      for (const [gx, gy, r, k] of glows) if ((1 - Math.hypot(x + .5 - gx, y + .5 - gy) / r) * .75 * (k.thin ?? 1) > b) { set(i, k[2]); break; }
     }
-    g.putImageData(im, 0, 0); let low = W * H - 1; while (low > 0 && !col[low]) low--; c.feet = Math.min(H, Math.floor(low / W) + 2); c.far = far; c.w = W; c.h = H; return c; // feet: where its lowest shape ends, its outline too; far: how far its shapes reach
+    if (bare) return im; const c = paper(W, H); c.getContext('2d').putImageData(im, 0, 0); let low = W * H - 1; while (low > 0 && !col[low]) low--; c.feet = Math.min(H, Math.floor(low / W) + 2); c.far = far; c.w = W; c.h = H; return c; // feet: where its lowest shape ends, its outline too; far: how far its shapes reach
   }
   // a picture that moves: draw(p, t) is called for each of its frames, with t from 0 to just under 1
   function moving(...a) {
@@ -79,37 +85,41 @@ window.Pixel = (() => { // on window, since a page that asks "if (window.Pixel)"
   }
 
   // ---- shapes straight into a scene ----
-  // p in a scene: the same shapes, painted where they're called, over what's there, without an outline. Each is worked out once for its size, its colour and its place in the dither's grid; what a scene still uses is kept, in plain memory: a browser that has to keep thousands of canvases on the graphics chip loses them all. What's thin (rain, stars, waves) is set point by point and not kept
-  const PLAIN = { willReadFrequently: true }; let kept = new Map(), before = new Map(), load = 0, here = null;
-  const keep = (key, make) => { let c = kept.get(key); if (c) return c; c = before.get(key) || make(); if (load > 5e6) { before = kept; kept = new Map(); load = 0; } kept.set(key, c); load += Math.max(5000, c.width * c.height); return c; };
+  // p in a scene: the same shapes, painted where they're called, over what's there, without an outline. Each is worked out once for its size, its colour and its place in the dither's grid, and what a scene still uses is kept as plain pixels. They all go through one canvas: a browser that's given thousands of them loses them all. What's thin (rain, stars, waves) is set point by point and not kept
+  const PLAIN = { willReadFrequently: true }, sheets = {}, spare = (name, w, h) => { const o = sheets[name]; if (o && o.width >= w && o.height >= h) return o.g; const c = sheets[name] = paper(Math.max(w, o ? o.width : 1), Math.max(h, o ? o.height : 1)); return c.g = c.getContext('2d', PLAIN); };
+  const lay = (g, im, x, y) => { const s = im.width > 40 || im.height > 64 ? spare('large', im.width, im.height) : spare('small', 40, 64); /* what's drawn from is copied whole each time */ s.putImageData(im, 0, 0); g.drawImage(s.canvas, 0, 0, im.width, im.height, x, y, im.width, im.height); };
+  let kept = new Map(), before = new Map(), load = 0, here = null;
+  const keep = (key, make) => { let c = kept.get(key); if (c) return c; c = before.get(key) || make(); if (load > 5e6) { before = kept; kept = new Map(); load = 0; } kept.set(key, c); load += 500 + c.width * c.height; return c; };
+  const mark = (v) => typeof v === 'number' ? Math.round(v * 16) + ',' : Array.isArray(v) ? '[' + v.map(mark).join('') + ']' : `${v};`;
   const points = (v) => (Array.isArray(v[0]) ? v : [v]).map((a) => [num(a[0]), num(a[1])]), span = (v, more = 0) => [0, 1].map((k) => Math.min(...v.map((a) => a[k])) - more).concat([0, 1].map((k) => Math.max(...v.map((a) => a[k])) + more));
-  const block = [(a) => [num(a[0]), num(a[1]), num(a[0]) + num(a[2], 1), num(a[1]) + num(a[3], 1)], (a, x, y) => [num(a[0]) - x, num(a[1]) - y, ...a.slice(2)]], cloud = [(a) => span(points(a[0]), 1), (a, x, y) => [points(a[0]).map((v) => [v[0] - x, v[1] - y]), ...a.slice(1)]];
-  const SHAPES = { box: block, ball: block, tube: block, roof: block, fade: block, poly: cloud, glow: [(a) => span([[num(a[0]), num(a[1])]], num(a[2], 6) + 1), block[1]] };
+  const full4 = (a) => [Math.round(num(a[0])), Math.round(num(a[1])), Math.round(num(a[2], 1)), Math.round(num(a[3], 1))], block = [(a) => { const [x, y, w, h] = full4(a); return [x, y, x + w, y + h]; }, (a, x, y) => { const b = full4(a); return [b[0] - x, b[1] - y, b[2], b[3], ...a.slice(4)]; }], cloud = [(a) => span(points(a[0]), 1), (a, x, y) => [points(a[0]).map((v) => [v[0] - x, v[1] - y]), ...a.slice(1)]];
+  const SHAPES = { box: block, ball: block, tube: block, roof: block, fade: block, poly: cloud, glow: [(a) => span([[num(a[0]), num(a[1])]], num(a[2], 6) + 1), (a, x, y) => [num(a[0]) - x, num(a[1]) - y, ...a.slice(2)]] };
   function on(g) {
     const W = g.canvas.width, H = g.canvas.height, p = { width: W, height: H };
     for (const [k, [where, moved]] of Object.entries(SHAPES)) p[k] = (...a) => {
       const [x0, y0, x1, y1] = where(a); if (!(x1 > 0 && y1 > 0 && x0 < W && y0 < H)) return; const X = Math.floor(x0 / 4) * 4, Y = Math.floor(y0 / 4) * 4, b = moved(a, X, Y);
-      g.drawImage(keep(k + JSON.stringify(b, (_, v) => typeof v === 'number' ? Math.round(v * 16) / 16 : v), () => paint((q) => q[k](...b), [x1 - X + 1, y1 - Y + 1], true)), X, Y);
+      lay(g, keep(k + mark(b), () => paint((q) => q[k](...b), [x1 - X + 1, y1 - Y + 1], true)), X, Y);
     };
-    const spot = (x, y, k, l) => { k.css ??= k.map((c) => `rgb(${c})`); g.fillStyle = k.css[Math.min(3, Math.floor(Math.max(0, Math.min(.9999, l)) * 3 + bayer(x, y)))]; g.fillRect(x, y, 1, 1); };
+    const spot = (x, y, k, l) => { k.css ??= k.map((c) => `rgba(${c}, ${k.thin ?? 1})`); g.fillStyle = k.css[Math.min(3, Math.floor(Math.max(0, Math.min(.9999, l)) * 3 + bayer(x, y)))]; g.fillRect(x, y, 1, 1); };
     p.dots = (pts, c, light = .9) => { const k = ink(c), l = num(light, .9); for (const v of points(pts)) spot(Math.floor(v[0]), Math.floor(v[1]), k, l); };
     p.line = (x0, y0, x1, y1, c, thick = 1, light = .55) => {
       [x0, y0, x1, y1] = [x0, y0, x1, y1].map((v) => num(v)); const k = ink(c), t = Math.max(1, Math.round(num(thick, 1))), l = num(light, .55), n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2)), h = t >> 1; if (Math.max(x0, x1) < -t || Math.max(y0, y1) < -t || Math.min(x0, x1) > W + t || Math.min(y0, y1) > H + t) return; const set = new Set();
       for (let s = 0; s <= n; s++) { const x = Math.round(x0 + (x1 - x0) * s / n) - h, y = Math.round(y0 + (y1 - y0) * s / n) - h; for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) if (x + i >= 0 && y + j >= 0 && x + i < W && y + j < H) set.add((y + j) * W + x + i); } for (const v of set) spot(v % W, Math.floor(v / W), k, l);
     };
+    const large = p.box; p.box = (...a) => { const [x, y, w, h] = full4(a), c = ink(a[4]), k = solid(c), l = boxed(c); if (w * h > 16) return large(...a); if (k) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (!gap(c, x + i, y + j)) spot(x + i, y + j, k, l(i, j, w, h)); };
     p.clear = (x, y, w = 1, h = 1) => g.clearRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
     p.mirror = () => { g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(g.canvas, 0, 0, W / 2, H, 0, 0, W / 2, H); g.restore(); };
     // a ray of light from a lamp at x0, y0 to x1, y1, where it's as wide as said and has faded
     p.beam = (x0, y0, x1, y1, wide = 40, c = 'yellow', strong = .7) => {
-      [x0, y0, x1, y1, wide, strong] = [num(x0), num(y0), num(x1), num(y1), num(wide, 40), num(strong, .7)]; const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy); if (L < 1) return; const k = ink(c), [a, b, e, f] = span([[x0, y0], [x1, y1]], wide / 2 + 1), X = Math.max(0, Math.floor(a)), Y = Math.max(0, Math.floor(b)), w = Math.min(W, Math.ceil(e)) - X, h = Math.min(H, Math.ceil(f)) - Y; if (w < 1 || h < 1) return;
-      const t = paper(w, h), tg = t.getContext('2d'), im = tg.createImageData(w, h);
+      [x0, y0, x1, y1, wide, strong] = [num(x0), num(y0), num(x1), num(y1), num(wide, 40), num(strong, .7)]; const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy); if (L < 1) return; const k = ink(c); strong *= k.thin ?? 1; const [a, b, e, f] = span([[x0, y0], [x1, y1]], wide / 2 + 1), X = Math.max(0, Math.floor(a)), Y = Math.max(0, Math.floor(b)), w = Math.min(W, Math.ceil(e)) - X, h = Math.min(H, Math.ceil(f)) - Y; if (w < 1 || h < 1) return;
+      const im = new ImageData(w, h);
       for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const px = X + i + .5 - x0, py = Y + j + .5 - y0, u = (px * dx + py * dy) / L / L; if (u <= 0 || u >= 1) continue; const v = Math.abs(px * dy - py * dx) / L / (1 + (wide / 2 - 1) * u); if (v >= 1) continue; const s = strong * (1 - u) ** .8 * (1 - v * v * .6), d = bayer(X + i, Y + j), r = k[s > .55 ? 3 : 2]; if (s > d * .9) im.data.set([r[0], r[1], r[2], 70 + 130 * s], (j * w + i) * 4); }
-      tg.putImageData(im, 0, 0); g.drawImage(t, X, Y);
+      lay(g, im, X, Y);
     };
     // water from y down: what stands above it, upside down and a little shorter, broken by small waves, weaker towards the front
     p.reflect = (y, h = H - y, seconds = 0, strong = .55) => {
-      y = Math.round(num(y)); h = Math.min(H - y, y, Math.round(num(h, H - y))); if (h < 1) return; const tall = Math.min(1.6, y / h), up = Math.floor(h * tall), t = paper(W, up), s = num(seconds); t.getContext('2d').drawImage(g.canvas, 0, y - up, W, up, 0, 0, W, up); g.save();
-      for (let j = 0; j < h; j++) { const far = j / h; g.globalAlpha = num(strong, .55) * (1 - far * .7) * (bayer(j, Math.floor(s * 3)) > .12 + far * .1 ? 1 : .35); g.drawImage(t, 0, up - 1 - Math.floor(j * tall), W, 1, Math.round(Math.sin(j * .7 - s * 2.4) * (.6 + far * 2.6)), y + j, W, 1); } g.restore();
+      y = Math.round(num(y)); h = Math.min(H - y, y, Math.round(num(h, H - y))); if (h < 1) return; const tall = Math.min(1.6, y / h), up = Math.floor(h * tall), t = spare('mirror', W, up), s = num(seconds); t.clearRect(0, 0, W, up); t.drawImage(g.canvas, 0, y - up, W, up, 0, 0, W, up); g.save();
+      for (let j = 0; j < h; j++) { const far = j / h; g.globalAlpha = num(strong, .55) * (1 - far * .7) * (bayer(j, Math.floor(s * 3)) > .12 + far * .1 ? 1 : .35); g.drawImage(t.canvas, 0, up - 1 - Math.floor(j * tall), W, 1, Math.round(Math.sin(j * .7 - s * 2.4) * (.6 + far * 2.6)), y + j, W, 1); } g.restore();
     };
     return p;
   }
