@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -212,7 +213,7 @@ print("ANSWER " + json.dumps([answer.get("ok"), answer.get("summary") or answer.
 	}
 }
 
-// Real Blender: a model that comes painted keeps its picture, its metal toned down, and gets the skeleton and the
+// Real Blender: a model that comes painted keeps its pictures, its metal toned down, and gets the skeleton and the
 // animations as any other. One that comes bare all the same is painted from its drawing.
 func TestTheRigKeepsAGivenModelsTextures(t *testing.T) {
 	blender := testBlender(t)
@@ -220,7 +221,8 @@ func TestTheRigKeepsAGivenModelsTextures(t *testing.T) {
 		given, material string
 		own             bool
 		metal           float64
-	}{{"painted", "itsown", true, 0.5}, {"bare", "character", false, 0}} {
+		mapped          bool
+	}{{"painted", "itsown", true, 0.5, false}, {"mapped", "itsown", true, 0.5, true}, {"bare", "character", false, 0, false}} {
 		rb := rigTheTemplatesOwnBody(t, blender, 0, 0, c.given)
 		b, err := os.ReadFile(filepath.Join(rb.dir, "out.glb"))
 		if err != nil {
@@ -230,8 +232,9 @@ func TestTheRigKeepsAGivenModelsTextures(t *testing.T) {
 			Materials []struct {
 				Name string
 				Pbr  struct {
-					MetallicFactor   *float64
-					BaseColorTexture *struct{ Index int }
+					MetallicFactor           *float64
+					BaseColorTexture         *struct{ Index int }
+					MetallicRoughnessTexture *struct{ Index int }
 				} `json:"pbrMetallicRoughness"`
 			}
 			Skins, Animations []json.RawMessage
@@ -251,6 +254,27 @@ func TestTheRigKeepsAGivenModelsTextures(t *testing.T) {
 		if m := doc.Materials[0].Pbr.MetallicFactor; m == nil || math.Abs(*m-c.metal) > 1e-6 {
 			t.Errorf("%s: metal %v, want %v", c.given, m, c.metal)
 		}
+		if (doc.Materials[0].Pbr.MetallicRoughnessTexture != nil) != c.mapped {
+			t.Errorf("%s: its picture of where it's metal: %+v", c.given, doc.Materials[0].Pbr)
+		}
+	}
+}
+
+// A character's bar goes on evenly from one computer to the next: drawn, modelled, rigged.
+func TestACharactersBarGoesOnFromStepToStep(t *testing.T) {
+	j := &assetJob{made: assetMade{assetAsk: assetAsk{Kind: kindCharacter}}}
+	at := func(kind string, f float64) float64 {
+		return math.Round(100*stepPart(&assetStep{job: j, kind: kind}, f)) / 100
+	}
+	if a := []float64{at("draw", 0), at("draw", 1), at("mesh", 0), at("mesh", 1)}; !slices.Equal(a, []float64{0, 0.2, 0.2, 0.85}) {
+		t.Errorf("drawn and modelled: %v", a)
+	}
+	if a, b := at("rig", 0), at("rig", 1); a != 0.2 || b != 1 {
+		t.Errorf("rigged from its drawing: %v to %v", a, b)
+	}
+	j.mesh = []byte("glTF")
+	if a, b := at("rig", 0), at("rig", 1); a != 0.85 || b != 1 {
+		t.Errorf("rigged with a model of its own: %v to %v", a, b)
 	}
 }
 

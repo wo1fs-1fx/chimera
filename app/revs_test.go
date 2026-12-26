@@ -453,7 +453,13 @@ func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
 	since()
 	write("styles/round-4/round.json", `{"name":"Four"}`) // the last file of it
 	found("the round's last file", revStyles)
-	a.skills.List() // the list is kept for a while
+	write("skills/bends/SKILL.md", "---\nname: bends\n---\n")
+	found("the first skill", revSkills)
+	if n := len(a.skills.List()); n != 1 { // and the list is kept for a while
+		t.Fatalf("%d skills, want the one", n)
+	}
+	time.Sleep(50 * time.Millisecond)
+	since()
 	write("skills/knots/SKILL.md", "---\nname: knots\n---\n")
 	found("a skill copied in", revSkills)
 	if !slices.ContainsFunc(a.skills.List(), func(sk Skill) bool { return sk.Name == "knots" }) {

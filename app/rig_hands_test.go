@@ -47,7 +47,8 @@ func runBlender(t *testing.T, blender, dir, script string, args ...string) strin
 // cutout.py would cut a drawing over it. down turns the body's arms down by that many degrees
 // first, as a character drawn with its arms hanging (an A-pose), and forward its forearms
 // towards the front; 0 and 0 leave it in its T-pose. given: it comes as a model another 3D tool made,
-// "painted" (all metal, with a picture of its colours) or "bare"; "" is the bare shape rig.py paints.
+// "painted" (all metal, with a picture of its colours), "mapped" (and one of where it's metal) or "bare"; "" is the bare
+// shape rig.py paints.
 func rigTheTemplatesOwnBody(t *testing.T, blender string, down, forward float64, given string) rigBody {
 	t.Helper()
 	head, err := filepath.Abs(filepath.Join("builtin-heads", "rig-transfer"))
@@ -94,7 +95,7 @@ body.select_set(True)
 bpy.context.view_layer.objects.active = body
 if given:
     body.data.materials.clear()
-if given == "painted":
+if given in ("painted", "mapped"):
     if not body.data.uv_layers:
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
@@ -110,6 +111,16 @@ if given == "painted":
     n = m.node_tree.nodes.new("ShaderNodeTexImage")
     n.image = im
     m.node_tree.links.new(n.outputs["Color"], p.inputs["Base Color"])
+    if given == "mapped":  # as glTF has it: roughness in green, metal in blue
+        im = bpy.data.images.new("metal", 64, 64, is_data=True)
+        im.pixels = [0.0, 0.6, 1.0, 1.0] * (64 * 64)
+        im.pack()
+        n = m.node_tree.nodes.new("ShaderNodeTexImage")
+        n.image = im
+        split = m.node_tree.nodes.new("ShaderNodeSeparateColor")
+        m.node_tree.links.new(n.outputs["Color"], split.inputs[0])
+        m.node_tree.links.new(split.outputs[1], p.inputs["Roughness"])
+        m.node_tree.links.new(split.outputs[2], p.inputs["Metallic"])
     body.data.materials.append(m)
     for f in body.data.polygons:
         f.material_index = 0
