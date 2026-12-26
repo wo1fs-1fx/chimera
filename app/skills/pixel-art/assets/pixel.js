@@ -1,0 +1,185 @@
+// pixel.js: Chimera's kit for pixel art. Shapes that shade themselves, real dithering, tiles without a seam. SKILL.md says how to use it.
+const Pixel = (() => {
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5], bayer = (x, y) => (BAYER[(y & 3) * 4 + (x & 3)] + .5) / 16;
+  const RAMP = { // four shades each, from dark to light
+    stone: '23262f 444b5a 737d8c aab3ba', iron: '17181f 34363f 5c606b 9498a1', brass: '3a2410 7a4f1c b98a36 f0d27a', wood: '2a160d 54301a 865229 b98045', straw: '4a3112 80601f b8923c e8cf7d',
+    red: '3d0d14 7c1a1f c03a2b f07a4a', orange: '5a1f0c a8461a e07b2a ffc060', yellow: '7a4a10 c98a1e f5c93b fff2a0', green: '10251a 22502f 4a8a3c 9cc653', teal: '0b2530 175060 2f8f93 8fd9c4',
+    blue: '10173a 223a7a 3f72c0 8fc0f0', purple: '21123a 4a2a72 8050a8 c79ae0', pink: '3f1430 8a2f5c d8628f ffb9cf', skin: '43231d 8a5240 cb8d68 f3caa2', bone: '4a4234 8b8067 cdc2a0 f6efd8',
+    ice: '24405c 5189ab 9ad0e4 eefaff', white: '5a6478 98a2b3 d3d9de ffffff', black: '08090d 14161d 262a35 454b5a' };
+  const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', snow: 'white' };
+  const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { h = String(h).trim().replace('#', ''); if (h.length === 3) h = [...h].map((c) => c + c).join(''); if (!/^[0-9a-f]{6}$/i.test(h)) throw new Error(`"${h}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+  const list = (c) => (Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/)).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
+  const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; };
+  const ink = (c) => {
+    const k = String(c).toLowerCase().trim(); if (shades[k]) return shades[k]; if (SAME[k]) return shades[SAME[k]];
+    if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/.test(k)) { const m = hex(k); return shades[k] = [mix(m, [8, 10, 26], .74), mix(m, [8, 10, 26], .42), m, mix(m, [255, 246, 214], .5)]; }
+    throw new Error(`there is no colour "${c}": use ${Object.keys(shades).filter((n) => /^[a-z]/.test(n) && !/^[0-9a-f]{3,6}$/.test(n)).join(', ')}, or a code like #c03a2b`);
+  };
+  const paper = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  // Everything takes its function and its size, colours or options in either order, or as one list, as the sheet's lists are written
+  const both = (a, what) => { if (a.length === 1 && Array.isArray(a[0])) a = a[0]; if (typeof a[0] === 'number' && typeof a[1] === 'number') a = [[a[0], a[1]], ...a.slice(2)]; const f = a.find((v) => typeof v === 'function'); if (!f) throw new Error(`${what} needs a function`); return [f, a.find((v) => v !== f && v !== undefined && v !== null)]; };
+  const sized = (s) => s && typeof s === 'object' && !Array.isArray(s) ? s.size ?? (s.width ? [s.width, s.height ?? s.width] : 32) : s ?? 32;
+
+  // ---- pictures made of shapes ----
+  function sprite(...a) {
+    const [draw, given] = both(a, 'a picture'), size = sized(given), [W, H] = (Array.isArray(size) ? size : [size, size]).map((v) => Math.max(1, Math.round(num(v, 32)))); if (W * H > 2e6) throw new Error(`a picture of ${W} x ${H} points is too large: draw it smaller, and make it larger where it's shown`);
+    const col = new Array(W * H).fill(null), lum = new Float32Array(W * H), glows = [];
+    const put = (x, y, k, l) => { x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return; col[y * W + x] = k; lum[y * W + x] = Math.max(0, Math.min(1, l)); };
+    const area = (x, y, w, h, c, f) => { x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); const k = ink(c); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const l = f(i, j, w, h); if (l !== null) put(x + i, y + j, k, l); } };
+    const p = {
+      width: W, height: H,
+      box: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => (h > 2 && j === h - 1) || (w > 2 && i === w - 1) ? .12 : (h > 2 && j === 0) || (w > 2 && i === 0) ? .9 : .58 - .18 * (i / w + j / h) / 2),
+      ball: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => { const u = (i + .5) / w * 2 - 1, v = (j + .5) / h * 2 - 1, d = u * u + v * v; return d > 1 ? null : .4 - .5 * u - .55 * v + .28 * Math.sqrt(1 - d); }),
+      tube: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w) => { const u = (i + .5) / w; return u < .12 ? .5 : .95 - Math.abs(u - .3) * 1.35; }),
+      roof: (x, y, w, h, c) => area(x, y, w, h, c, (i, j, w, h) => { const u = i + .5 - w / 2; return Math.abs(u) > (j + 1) / h * w / 2 ? null : j === h - 1 ? .1 : u < 0 ? .8 - .25 * (j % 3 === 2) : .34 - .16 * (j % 3 === 2); }),
+      poly: (pts, c, light = .55) => { const k = ink(c), q = pts.map((a) => [num(a[0]), num(a[1])]), l = num(light, .55), ys = q.map((a) => a[1]); for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(H, Math.max(...ys) + 1); y++) for (let x = 0; x < W; x++) { let on = false; for (let a = 0, b = q.length - 1; a < q.length; b = a++) if ((q[a][1] > y + .5) !== (q[b][1] > y + .5) && x + .5 < (q[b][0] - q[a][0]) * (y + .5 - q[a][1]) / (q[b][1] - q[a][1]) + q[a][0]) on = !on; if (on) put(x, y, k, l); } },
+      line: (x0, y0, x1, y1, c, thick = 1, light = .55) => { const k = ink(c), t = Math.max(1, Math.round(num(thick, 1))), l = num(light, .55); [x0, y0, x1, y1] = [x0, y0, x1, y1].map((v) => num(v)); const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2)); for (let s = 0; s <= n; s++) for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) put(Math.round(x0 + (x1 - x0) * s / n) + i - (t >> 1), Math.round(y0 + (y1 - y0) * s / n) + j - (t >> 1), k, l); },
+      dots: (pts, c, light = .9) => { const k = ink(c); for (const a of (Array.isArray(pts[0]) ? pts : [pts])) put(num(a[0]), num(a[1]), k, num(light, .9)); },
+      fade: (x, y, w, h, c, from = .2, to = .8, second) => { const k = ink(c), k2 = second === undefined ? null : ink(second); x = Math.round(num(x)); y = Math.round(num(y)); w = Math.round(num(w, 1)); h = Math.round(num(h, 1)); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const t = (j + .5) / h; put(x + i, y + j, k2 && t > bayer(x + i + 1, y + j + 2) ? k2 : k, num(from, .2) + (num(to, .8) - num(from, .2)) * t); } },
+      glow: (x, y, r, c) => glows.push([num(x), num(y), num(r, 6), ink(c)]),
+      clear: (x, y, w = 1, h = 1) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const a = Math.floor(x + i), b = Math.floor(y + j); if (a >= 0 && b >= 0 && a < W && b < H) col[b * W + a] = null; } },
+      mirror: () => { for (let y = 0; y < H; y++) for (let x = 0; x < W / 2; x++) { col[y * W + W - 1 - x] = col[y * W + x]; lum[y * W + W - 1 - x] = lum[y * W + x]; } },
+    };
+    draw(p);
+    const c = paper(W, H), g = c.getContext('2d'), im = g.createImageData(W, H), set = (i, rgb) => im.data.set([rgb[0], rgb[1], rgb[2], 255], i * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, b = bayer(x, y); if (col[i]) { set(i, col[i][Math.min(3, Math.floor(Math.min(.9999, lum[i]) * 3 + b))]); continue; }
+      if ((x > 0 && col[i - 1]) || (x < W - 1 && col[i + 1]) || (y > 0 && col[i - W]) || (y < H - 1 && col[i + W])) { set(i, [10, 10, 16]); continue; } // the dark outline
+      for (const [gx, gy, r, k] of glows) if ((1 - Math.hypot(x + .5 - gx, y + .5 - gy) / r) * .75 > b) { set(i, k[2]); break; }
+    }
+    g.putImageData(im, 0, 0); let low = W * H - 1; while (low > 0 && !col[low]) low--; c.feet = Math.min(H, Math.floor(low / W) + 2); return c; // feet: where its lowest shape ends, its outline too
+  }
+  // a picture that moves: draw(p, t) is called for each of its frames, with t from 0 to just under 1
+  function moving(...a) {
+    const [draw, o] = both(a, 'a moving picture'), { frames = 8, secs = 1 } = o && typeof o === 'object' ? o : {}, size = sized(o), n = Math.max(2, Math.min(32, Math.round(num(frames, 8)))), all = Array.from({ length: n }, (_, i) => sprite((p) => draw(p, i / n), size));
+    return { frames: all, secs: num(secs, 1), width: all[0].width, height: all[0].height, feet: Math.max(...all.map((c) => c.feet)), at: (s = 0) => all[Math.floor(((num(s) / num(secs, 1)) % 1 + 1) % 1 * n) % n] };
+  }
+
+  // ---- tiles: 64 x 64 points that repeat without a seam ----
+  const N = 64, wrap = (v) => ((v % N) + N) % N, whole = (v) => Math.max(1, Math.round(num(v, 8)));
+  const rand = (n) => { let h = Math.imul(Math.round(n * 64) ^ 0x9e3779b9, 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const noise = (x, y, across = 8, down = across) => {
+    across = whole(across); down = whole(down); const u = wrap(x) / N * across, v = wrap(y) / N * down, a = Math.floor(u), b = Math.floor(v), s = (t) => t * t * (3 - 2 * t);
+    const at = (i, j) => rand((i % across) + (j % down) * 101 + across * 7919 + down * 104729), p = s(u - a), q = s(v - b);
+    return (at(a, b) * (1 - p) + at(a + 1, b) * p) * (1 - q) + (at(a, b + 1) * (1 - p) + at(a + 1, b + 1) * p) * q;
+  };
+  const bricks = (x, y, across = 4, down = 8, shift = .5) => {
+    across = whole(across); down = whole(down); const h = N / down, w = N / across, py = wrap(y), row = Math.min(down - 1, Math.floor(py / h)), px = wrap(x + (row % 2 ? shift * w : 0)), c = Math.min(across - 1, Math.floor(px / w)), a = px - c * w, b = py - row * h;
+    return { id: row * across + c, row, col: c, u: a / w, v: b / h, edge: Math.max(0, Math.min(a, b, w - 1 - a, h - 1 - b)) };
+  };
+  const cells = (x, y, across = 6) => {
+    const n = Math.max(2, Math.round(num(across, 6))), u = wrap(x) / N * n, v = wrap(y) / N * n, a = Math.floor(u), b = Math.floor(v); let one = 9, two = 9, id = 0, dx = 0, dy = 0;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const k = (a + i + n * 2) % n + ((b + j + n * 2) % n) * n, px = a + i + .5 + (rand(k * 2 + n * 977) - .5) * .75, py = b + j + .5 + (rand(k * 2 + 1 + n * 977) - .5) * .75, d = Math.hypot(u - px, v - py);
+      if (d < one) { two = one; one = d; id = k; dx = u - px; dy = v - py; } else if (d < two) two = d;
+    }
+    const c = (t) => Math.max(-1, Math.min(1, t * 1.5)); return { id, edge: Math.min(1, (two - one) * 1.5), dx: c(dx), dy: c(dy) };
+  };
+  function tile(...a) {
+    const [tone, colours] = both(a, 'a tile'), c = list(colours ?? '1a1c22 3a3f4a 646b78 959da8 ccd2d8'), last = c.length - 1, tones = new Float32Array(N * N), out = paper(N, N), g = out.getContext('2d'), im = g.createImageData(N, N); if (last < 1) throw new Error('a tile needs at least two colours, from dark to light');
+    const light = (x, y) => { const v = Number(tone(x, y)); if (!Number.isFinite(v)) throw new Error(`its tone(${x}, ${y}) gives ${v}`); return Math.max(0, Math.min(1, v)); };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) tones[y * N + x] = light(x, y);
+    for (const [dx, dy] of [[1, 0], [0, 1]]) { // a seam: far more change over the edge than anywhere inside. Its last 16 points are led over into its beginning
+      const place = (k, i) => (dy ? k : i) * N + (dx ? k : i), step = (k) => { let s = 0; for (let i = 0; i < N; i++) s += Math.abs(tones[place(k, i)] - tones[place((k + 1) % N, i)]); return s / N; };
+      const over = step(N - 1); if (over < 2.2 * (.02 + Math.max(...Array.from({ length: N - 1 }, (_, k) => step(k))))) continue;
+      try { for (let k = N - 16; k < N; k++) for (let i = 0; i < N; i++) { const w = (k - N + 16.5) / 16, s = w * w * (3 - 2 * w), p = place(k, i); tones[p] = tones[p] * (1 - s) + light((dx ? k : i) - dx * N, (dy ? k : i) - dy * N) * s; } } catch { /* it can't be asked beyond its edge: it stays as it is */ }
+    }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, k = c[Math.min(last, Math.floor(Math.min(.9999, tones[i]) * last + bayer(x, y)))]; im.data.set([k[0], k[1], k[2], 255], i * 4); }
+    g.putImageData(im, 0, 0); out.tones = tones; return out;
+  }
+  // a tile's light and dark as a normal map: its light parts stand out in a 3D scene's light
+  function bumps(t, strength = 1) {
+    if (!t.tones) throw new Error('bumps() takes a tile made by Pixel.tile()'); const out = paper(N, N), g = out.getContext('2d'), im = g.createImageData(N, N), at = (x, y) => t.tones[wrap(y) * N + wrap(x)];
+    const soft = (x, y) => (at(x, y) * 4 + 2 * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1)) + at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1)) / 16;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const a = (soft(x - 1, y) - soft(x + 1, y)) * 3 * strength, b = (soft(x, y + 1) - soft(x, y - 1)) * 3 * strength, l = Math.hypot(a, b, 1); im.data.set([(a / l + 1) * 127.5, (b / l + 1) * 127.5, (1 / l + 1) * 127.5, 255], (y * N + x) * 4); }
+    g.putImageData(im, 0, 0); out.isBumps = true; return out;
+  }
+
+  // ---- using them ----
+  const now = () => performance.now() / 1000, pick = (pic, s) => pic.frames ? pic.at(s ?? now()) : pic;
+  // in a 2D canvas: x, y is the picture's upper left corner; a moving picture shows the frame of its moment
+  function draw(g, pic, x, y, scale = 3, flip = false, seconds) {
+    const c = pick(pic, seconds), w = c.width * scale, h = c.height * scale; g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x) + (flip ? w : 0), Math.round(y)); if (flip) g.scale(-1, 1); g.drawImage(c, 0, 0, w, h); g.restore();
+  }
+  // the same by its feet: x is its middle, ground the height it stands on, whatever room its drawing left below
+  const stand = (g, pic, x, ground, scale = 3, flip = false, seconds) => draw(g, pic, x - pic.width * scale / 2, ground - (pic.feet ?? pic.height) * scale, scale, flip, seconds);
+  const patterns = new WeakMap();
+  function fill(g, t, x, y, w, h, scale = 3) { // a rectangle covered with a tile; rectangles side by side join
+    let p = patterns.get(t); if (!p) patterns.set(t, p = g.createPattern(t, 'repeat')); p.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0])); g.save(); g.imageSmoothingEnabled = false; g.fillStyle = p; g.fillRect(x, y, w, h); g.restore();
+  }
+  function three(THREE, pic, across = 1, down = across) { // a texture for a three.js material
+    const c = pick(pic, 0), m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(across, down); m.anisotropy = 4; if (c.isBumps) return m;
+    m.magFilter = THREE.NearestFilter; m.minFilter = THREE.NearestMipmapLinearFilter; m.colorSpace = THREE.SRGBColorSpace; return m;
+  }
+
+  // ---- saving them ----
+  const strip = (pic) => { if (!pic.frames) return pic; const c = paper(pic.width * pic.frames.length, pic.height), g = c.getContext('2d'); pic.frames.forEach((f, i) => g.drawImage(f, i * pic.width, 0)); return c; };
+  const bytes = (pic) => { const b = atob(strip(pic).toDataURL('image/png').split(',')[1]); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+  const hand = (data, name, type) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([data], { type })); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 20000); };
+  const save = (pic, name = 'picture') => hand(bytes(pic), name + '.png', 'image/png');
+  const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+  function zip(files) { // [name, bytes] …, stored as they are
+    const text = new TextEncoder(), parts = [], book = []; let at = 0;
+    const words = (...v) => { const b = new DataView(new ArrayBuffer(v.reduce((n, [, s]) => n + s, 0))); let o = 0; for (const [x, s] of v) { s === 2 ? b.setUint16(o, x, true) : b.setUint32(o, x, true); o += s; } return new Uint8Array(b.buffer); };
+    for (const [name, data] of files) {
+      const n = text.encode(name); let crc = -1; for (const b of data) crc = TABLE[(crc ^ b) & 255] ^ (crc >>> 8); crc = (crc ^ -1) >>> 0;
+      const same = [[20, 2], [0x800, 2], [0, 2], [0, 2], [0x5b99, 2], [crc, 4], [data.length, 4], [data.length, 4], [n.length, 2], [0, 2]], head = words([0x04034b50, 4], ...same);
+      parts.push(head, n, data); book.push(words([0x02014b50, 4], [20, 2], ...same, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), n); at += head.length + n.length + data.length;
+    }
+    const size = book.reduce((n, b) => n + b.length, 0); return new Blob([...parts, ...book, words([0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2])], { type: 'application/zip' });
+  }
+
+  // ---- a page that shows them all: Pixel.sheet({ title, sprites, moving, tiles, scene }) ----
+  const CSS = `*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.4 Archivo,Inter,system-ui,sans-serif}
+.px-top{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between;padding:clamp(20px,4vw,48px) clamp(16px,4vw,48px) 20px}.px-top h1{margin:0;font-size:clamp(38px,8vw,112px);line-height:.92;letter-spacing:-.045em;font-weight:750;max-width:14ch;text-wrap:balance}.px-top button{background:var(--accent);color:var(--on);border:0;font:600 15px/1 Archivo,Inter,system-ui,sans-serif;padding:0 22px;min-height:46px;cursor:pointer}
+.px-scene{display:block;width:100%;height:max(var(--h)*2px,min(64vh,100vw*var(--h)/var(--w)));object-fit:cover;object-position:50% 100%;image-rendering:pixelated}
+.px-grid{display:flex;flex-wrap:wrap;gap:1px;padding-block:1px}.px-grid figure{flex:1 1 min(46%,208px);margin:0;box-shadow:0 0 0 1px var(--line)}
+.px-pic{height:208px;display:grid;place-items:center;overflow:hidden}.px-pic canvas{image-rendering:pixelated;display:block}.px-pic p{padding:16px;color:var(--ink);overflow-wrap:anywhere}figcaption{display:flex;align-items:center;gap:8px;min-height:44px;padding:2px 8px 2px 14px}figcaption span{color:var(--soft)}figcaption button{margin-left:auto;background:none;border:0;color:var(--link);font:inherit;min-height:40px;padding:0 8px;cursor:pointer}
+button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}`;
+  // the page's own --paper and --accent, as far as they can be read, and the other colours so that everything stands out against them
+  function dress() {
+    const root = document.documentElement, has = (k) => getComputedStyle(root).getPropertyValue(k).trim(), set = (k, v) => root.style.setProperty(k, v);
+    const read = (k, or) => { const v = has(k), c = v && CSS_supports(v) ? v : (v.match(/#([0-9a-f]{6}|[0-9a-f]{3})\b/i) || [or])[0], g = paper(1, 1).getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 1, 1); set(k, c); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const shine = (c) => { const [r, g, b] = c.map((v) => (v / 255) ** 2.2); return .2126 * r + .7152 * g + .0722 * b; }, apart = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    const ground = shine(read('--paper', '#15171c')), accent = shine(read('--accent', '#ffb44a')), day = ground > .2;
+    for (const [k, v] of Object.entries({ '--ink': day ? '#1c1a17' : '#eceae4', '--soft': day ? '#5c5850' : '#9aa0ab', '--line': day ? '#1c1a1733' : '#ffffff1f' })) if (!has(k)) set(k, v);
+    set('--on', accent > .2 ? '#17130b' : '#ffffff'); set('--link', apart(accent, ground) < 3 ? 'var(--ink)' : 'var(--accent)'); root.style.colorScheme = day ? 'light' : 'dark';
+  }
+  const CSS_supports = (v) => window.CSS.supports('color', v);
+  // where in the page an error came from, by the calls that led to it, in the words Chimera's play of a page has for it
+  function cameFrom(e) {
+    const row = String(e.stack || '').split('\n').map((l) => l.match(/((?:https?|file):[^\s()]*):(\d+):(\d+)\)?$/)).find((m) => m && !/\/pixel\.js$/.test(m[1])); if (!row) return '';
+    const end = (u) => u.split(/[?#]/)[0].split('/').pop(), name = end(row[1]); return ` (${name === end(location.href) ? 'the page' : '`' + name + '`'}, line ${row[2]}, column ${row[3]})`;
+  }
+  function sheet(art, into = document.body) {
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }, still = matchMedia('(prefers-reduced-motion: reduce)').matches, live = [], made = { sprites: {}, moving: {}, tiles: {} }, files = [];
+    const wrong = (what, name, e) => console.error(`The ${what} "${name}" can't be drawn: ${e.message}${cameFrom(e)}`), full = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n / (d.length / 4); };
+    const raw = (v) => typeof v === 'function' || Array.isArray(v), make = { sprites: (v) => { const c = raw(v) ? sprite(v) : v; if (full(c) < .03) throw new Error('it is nearly empty'); return c; },
+      moving: (v) => { const m = raw(v) ? moving(v) : v, u = m.frames.map((f) => f.toDataURL()); if (full(m.frames[0]) < .02 && full(m.frames[m.frames.length >> 1]) < .02) throw new Error('it is nearly empty'); if (new Set(u).size < 2) throw new Error('all its pictures are alike, so nothing moves'); return m; },
+      tiles: (v) => raw(v) ? tile(v) : v };
+    const css = el('style'); css.textContent = CSS; document.head.prepend(css); dress(); if (art.title && !document.title) document.title = art.title;
+    const top = el('header', 'px-top'), all = el('button', '', 'Save all'); all.type = 'button'; all.onclick = () => hand(zip(files), (art.title || 'pixel-art').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.zip', 'application/zip'); top.append(el('h1', '', art.title || 'Pixel art'), all); into.append(top);
+    const place = el('canvas', 'px-scene'); if (art.scene) into.append(place);
+    const grid = el('main', 'px-grid'); into.append(grid);
+    for (const [kind, what] of [['sprites', 'picture'], ['moving', 'moving picture'], ['tiles', 'tile']]) {
+      for (const [name, v] of Object.entries(art[kind] || {})) {
+        const f = el('figure'), pic = el('div', 'px-pic'), cap = el('figcaption', '', name); if (kind !== 'sprites') cap.append(el('span', '', kind === 'tiles' ? 'tile' : 'moves')); f.append(pic, cap); grid.append(f);
+        try {
+          const m = made[kind][name] = make[kind](v), w = m.width, h = m.height, k = Math.max(1, Math.floor(184 / Math.max(w, h)));
+          if (kind === 'tiles') { pic.style.cssText = `background:url(${m.toDataURL()}) 0 0/192px;image-rendering:pixelated`; } else { const c = paper(w, h); c.style.width = w * k + 'px'; pic.append(c); const g = c.getContext('2d'), show = (s) => { g.clearRect(0, 0, w, h); g.drawImage(pick(m, s), 0, 0); }; show(0); if (m.frames && !still) live.push(show); }
+          files.push([name + '.png', bytes(m)]); const b = el('button', '', 'PNG'); b.type = 'button'; b.setAttribute('aria-label', `Save ${name} as a PNG`); b.onclick = () => save(m, name); cap.append(b);
+        } catch (e) { wrong(what, name, e); pic.append(el('p', '', e.message)); }
+      }
+    }
+    if (art.scene) {
+      const [w, h] = art.sceneSize || [320, 112]; place.width = w; place.height = h; place.style.setProperty('--w', w); place.style.setProperty('--h', h); const g = place.getContext('2d'); let bad = false;
+      const show = (s) => { if (bad) return; g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false; g.clearRect(0, 0, w, h); try { art.scene(g, s, { ...made.sprites, ...made.moving, ...made.tiles }); } catch (e) { bad = true; console.error(`The scene can't be drawn: ${e.message}${cameFrom(e)}`); } }; show(0); if (!still) live.push(show);
+    }
+    if (live.length) { const t0 = now(); let last = -1; const step = () => { const s = now() - t0, k = Math.floor(s * 30); if (k !== last) { last = k; for (const f of live) f(s); } requestAnimationFrame(step); }; requestAnimationFrame(step); }
+    return made;
+  }
+  const inside = (k) => () => { throw new Error(`Pixel.${k}() isn't there: shapes belong in a picture, as p.${k}(…) in Pixel.sprite((p) => { … }, size), and Pixel.draw puts that into a scene`); };
+  return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), sprite, moving, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
+})();

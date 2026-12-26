@@ -859,6 +859,29 @@ func TestASecondCopyTakenOutLeavesNothingOut(t *testing.T) {
 	}
 }
 
+// An edit that takes a line out and says where what it did is done now has given its reason, and goes in. FX4's Qwen 4
+// took out the second of two step sounds with "(steps handled above)" and lost all six of its edits by it (Dec 26 2026).
+func TestALineTakenOutWithItsReasonGoesOut(t *testing.T) {
+	draw := "    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }"
+	step := "    if (p.onGround && this.stepT <= 0) { this.stepT = 0.3; play(\"steps\"); }"
+	page := strings.Replace(editTestPage, draw, step+"\n"+draw, 1)
+	for _, l := range []string{"// (steps handled above)", "// step sounds are played above now", "// steps already above", "// steps: counted once above",
+		"/* the footsteps are handled below */"} {
+		if r := editPage(page, []pageEdit{{Find: step, Replace: "    " + l}}); len(r.Misses) > 0 || r.Applied != 1 || strings.Contains(r.Page, "this.stepT") || !strings.Contains(r.Page, l) {
+			t.Errorf("%s: %d applied, %q", l, r.Applied, r.Misses)
+		}
+	}
+	for _, l := range []string{"// steps as handled above", "// step sounds unchanged, defined above", "// existing steps handled above", "// the rest is done above", "// steps above", "// step code here"} {
+		if r := editPage(page, []pageEdit{{Find: step, Replace: "    " + l}}); r.Applied != 0 || r.Page != page || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out") {
+			t.Errorf("%s: should have been refused: %d applied, %q", l, r.Applied, r.Misses)
+		}
+	}
+	// A function's own lines aren't taken out by such words: they may as well stand for it.
+	if r := editPage(page, []pageEdit{{Find: draw, Replace: "    // draw() is defined above"}}); r.Applied != 0 || r.Page != page || len(r.Misses) != 1 {
+		t.Errorf("a function taken out as defined above: %d applied, %q", r.Applied, r.Misses)
+	}
+}
+
 func TestACommentEndingAPieceKeepsTheRestOfItsLine(t *testing.T) {
 	page := "<script>\nfunction frame() { drawShip(); drawRocks(); drawHUD(); }\n</script>"
 	for _, e := range []pageEdit{

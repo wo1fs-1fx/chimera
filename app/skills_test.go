@@ -922,6 +922,17 @@ func TestAPhraseMatchesWithWordsBetween(t *testing.T) {
 	}
 }
 
+// The chip that suggests one, or two, under the message box (testdata/web_skillhint_test.js, with Node).
+func TestThePageSuggestsASkill(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_skillhint_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%s\n%v", out, err)
+	}
+}
+
 // Each of Chimera's own skills gets the requests meant for it when the words decide (no
 // model in memory to ask), and its keywords don't take another's: the night's test
 // prompts of Nov 28 and requests that sit between two skills.
@@ -1067,6 +1078,14 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		{"make a piece of 3d art with northern lights over a frozen lake", "atmosphere"},
 		{"make an animated 3d ocean at night for my wall", "atmosphere"},
 		{"make a 3d night scene with a lighthouse and a stormy sea", "atmosphere"},
+		// Pixel art, drawn with a kit (Dec 26 2026).
+		{"make pixel art of a small harbour at night", "pixel-art"},
+		{"make me a tileset of dithered textures for a dungeon", "pixel-art"},
+		{"create 8-bit textures of stone, moss and lava", "pixel-art"},
+		{"draw an animated sprite of a ghost with a lantern, i want to save it as a png", "pixel-art"},
+		{"make 16-bit sprites of a fox, an owl and a bear", "pixel-art"},
+		{"make a sprite sheet of a slime that hops", "pixel-art"},
+		{"make a 3d viewer for a sprite of mine", "three-scene"},
 		{"make a three.js page that shows my excavator and lets me turn it", "three-scene"},
 		{"make a 3d viewer for a model of my house", "three-scene"},
 		{"write me a short story about a storm at sea", ""},
@@ -1084,6 +1103,33 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 	} {
 		if got := pick(c.text); got != c.want {
 			t.Errorf("%q went to %q, want %s", c.text, got, c.want)
+		}
+	}
+	// A game in pixel art gets the game's own starting point and what its pictures are drawn with; pictures for a game only that.
+	both := func(text string) (names []string) {
+		words := skillWords(text)
+		var cands []Skill
+		for _, sk := range all {
+			if !sk.Style && len(skillHits(sk, words)) > 0 {
+				cands = append(cands, sk)
+			}
+		}
+		for _, sk := range pickByWords(&skillJob{text: text, cands: cands}) {
+			names = append(names, sk.Name)
+		}
+		return names
+	}
+	for text, want := range map[string]string{
+		"make a pixel art platformer with a fox":                               "platformer pixel-art",
+		"make a space shooter with 8-bit sprites":                              "space-shooter pixel-art",
+		"build an endless runner in pixel art where a cat runs over the roofs": "endless-runner pixel-art",
+		"make a platformer with a fox":                                         "platformer",
+		"make 8-bit sprites for my platformer game":                            "pixel-art",
+		"make pixel art textures of brick and moss for a first person shooter": "pixel-art",
+		"make a pixel art picture of a harbour":                                "pixel-art",
+	} {
+		if got := strings.Join(both(text), " "); got != want {
+			t.Errorf("%q went to %q, want %q", text, got, want)
 		}
 	}
 	// A third-person shooter isn't a sword fight (the user's marine and zombies, Nov 29).

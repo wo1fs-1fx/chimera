@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -209,15 +210,30 @@ func (l *pageLog) short(u string) string {
 	return u
 }
 
-// calledFrom is where in the page an error in a library's file came from, by the error's own stack: the page's is the
-// line that can be put right. "" when the page isn't in it.
-func (l *pageLog) calledFrom(stack string) string {
+// calledFrom is where in the page an error in another file came from: the page's is the line that can be put right. It
+// goes by the error's own stack, else by Chrome's list of the calls (frames): of a file beside a page that runs shut off,
+// which counts as another site's, Chrome gives no error, only that list, so a model heard "draw is not a function
+// (`pixel.js`, line 40)" of a file it hadn't written and changed something else (Dec 26). "" when the page isn't in it.
+func (l *pageLog) calledFrom(stack string, frames []callFrame) string {
+	at := func(line, col string) string { return ", called from the page, line " + line + ", column " + col }
 	for _, row := range strings.Split(stack, "\n") {
 		if m := stackPlaceRe.FindStringSubmatch(row); m != nil && l.short(m[1]) == "the page" {
-			return ", called from the page, line " + m[2] + ", column " + m[3]
+			return at(m[2], m[3])
+		}
+	}
+	for _, f := range frames {
+		if l.short(f.URL) == "the page" {
+			return at(strconv.Itoa(f.LineNumber+1), strconv.Itoa(f.ColumnNumber+1))
 		}
 	}
 	return ""
+}
+
+// callFrame is one of the calls an error came through, as Chrome lists them, the innermost first.
+type callFrame struct {
+	URL          string `json:"url"`
+	LineNumber   int    `json:"lineNumber"`
+	ColumnNumber int    `json:"columnNumber"`
 }
 
 var stackPlaceRe = regexp.MustCompile(`^\s+at .*?(https?://[^\s()]+):(\d+):(\d+)\)?$`)
@@ -252,6 +268,9 @@ func (l *pageLog) take(m cdpMsg) {
 				Exception    *struct {
 					Description string `json:"description"`
 				} `json:"exception"`
+				StackTrace struct {
+					CallFrames []callFrame `json:"callFrames"`
+				} `json:"stackTrace"`
 			} `json:"exceptionDetails"`
 		}
 		if json.Unmarshal(m.Params, &p) != nil {
@@ -279,8 +298,12 @@ func (l *pageLog) take(m cdpMsg) {
 		}
 		if d.URL != "" {
 			from := ""
-			if d.Exception != nil && l.short(d.URL) != "the page" {
-				from = l.calledFrom(d.Exception.Description)
+			if l.short(d.URL) != "the page" {
+				stack := ""
+				if d.Exception != nil {
+					stack = d.Exception.Description
+				}
+				from = l.calledFrom(stack, d.StackTrace.CallFrames)
 			}
 			what += fmt.Sprintf(" (%s, line %d, column %d%s)", l.short(d.URL), d.LineNumber+1, d.ColumnNumber+1, from)
 		}

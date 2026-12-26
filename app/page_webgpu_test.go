@@ -92,6 +92,16 @@ loop(() => {
 	if len(pc.Problems) != 1 || !strings.Contains(pc.Problems[0], "(`loop.js`, line ") || !strings.HasSuffix(pc.Problems[0], ", called from the page, line 5, column 30). Line 5 is `document.title = \"Boat \" + far(boat);`") {
 		t.Errorf("%q", pc.Problems)
 	}
+	// A plain script beside the page counts as another site's, since the page runs shut off: Chrome gives no error then,
+	// only the calls it came through.
+	os.WriteFile(filepath.Join(dir, "kit.js"), []byte("const Kit = { sprite(draw) {\n  const p = {};\n  draw(p);\n} };\n"), 0o644)
+	plain := `<!doctype html><html><head><title>Boat</title></head><body><p>A boat on a dark lake, with a lamp at its bow.</p><script src="kit.js"></script><script>
+const size = [24, 32];
+const lamp = Kit.sprite([size, (p) => {}]);
+</script></body></html>`
+	if pc := playPage(t.Context(), plain, dir, false); len(pc.Problems) != 1 || !strings.Contains(pc.Problems[0], "draw is not a function (`kit.js`, line 3, column 3, called from the page, line 3, column 18). Line 3 is `const lamp = Kit.sprite(") {
+		t.Errorf("a plain script beside it: %q", pc.Problems)
+	}
 	own := `<!doctype html><html><head><title>Boat</title></head><body><p>A boat on a dark lake, with a lamp at its bow.</p><script>
 const boat = {};
 boat.place.x = 1;

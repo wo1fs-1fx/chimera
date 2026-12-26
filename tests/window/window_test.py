@@ -346,7 +346,7 @@ def the_page(start, base, url, work, bundle, old):
     pid = a.run()['pid']
     end_now(pid)
     wait('it again', lambda: a.run().get('pid') not in (pid, None), 20); wait('its word', lambda: _try(lambda: get(base, '/api/ping'))); time.sleep(1)
-    a.ask('hide off'); time.sleep(.3)
+    a.ask('hide off'); wait('it in sight again', lambda: a.ask('windows')['shown'], 5)  # (a busy Mac took longer than 0.3 s once)
     check("one that was only hidden with ⌘H doesn't count as put away", get(base, '/api/work').get('hidden') is not True and a.ask('sound')['held'] is False and a.ask('windows')['shown'], (get(base, '/api/work'), a.ask('sound'), a.ask('windows')))
 
     print_('Quitting')

@@ -526,6 +526,9 @@ func TestAProblemQuotesThePagesLine(t *testing.T) {
 	if got := quoteLines([]string{"console error: bad (the page, line 4)"}, page)[0]; got != "console error: bad (the page, line 4)" {
 		t.Errorf("a console error, whose line is where it was logged: %q", got)
 	}
+	if got := quoteLines([]string{"console error: The scene can't be drawn: Pixel.lien is not a function (the page, line 4, column 5) (`pixel.js`, line 172)"}, page)[0]; !strings.HasSuffix(got, "(`pixel.js`, line 172). Line 4 is `let zombies = [];`") {
+		t.Errorf("a console error that names the place itself: %q", got)
+	}
 	if got := quoteLines([]string{"script error: Uncaught ReferenceError: dx is not defined (the page, line 4, column 1)"}, page)[0]; !strings.HasSuffix(got, ". Line 4 is `let zombies = [];`") {
 		t.Errorf("another script error: %q", got)
 	}

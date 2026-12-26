@@ -360,6 +360,34 @@ func TestAReplyIsPickedUpWhereItWasWritten(t *testing.T) {
 	if m.Content != "Here is the game." || m.Cut || m.Device != "FX4" || len(m.Rounds) != 1 || m.Note != pickUpNote(1) {
 		t.Fatalf("the reply: %q on %q, cut %v, %d steps, note %q", m.Content, m.Device, m.Cut, len(m.Rounds), m.Note)
 	}
+
+	// A model picked by name gets all the room it has for its thinking, so what it goes on from can't ask for more: the
+	// other computer turned that down, and 25 minutes of work ended in an error (FX0, Dec 26).
+	long := "make a souls-like game with three rooms. " + strings.Repeat("Each room has its own light and its own sounds. ", 1700)
+	gen, err = me.gens.Start(chatReq{Message: long, Model: "qwen4:35b", Target: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, me, gen)
+	s, _ = me.sessions.Get(gen.sessionID)
+	m, reqs = s.Messages[1], o.sent()[3:]
+	if m.Error != "" || m.Content != "Here is the game." || m.Note != pickUpNote(1) || len(reqs) != 3 {
+		t.Fatalf("with all the room taken: %q, error %q, note %q, %d requests", m.Content, m.Error, m.Note, len(reqs))
+	}
+	most, _, _ := me.chatModel(chatReq{Model: "qwen4:35b", Target: "w"})
+	for _, c := range []struct {
+		model            string
+		need, more, want int
+	}{{"qwen4:35b", 5000, 700, 5700}, {"qwen4:35b", most.CtxMax - 100, 700, most.CtxMax}, {"qwen4:35b", most.CtxMax + 9, 700, most.CtxMax + 9}, {"nobody:7b", 5000, 700, 5000}} {
+		if got := me.roomBeside(submitReq{NeedCtx: c.need}, c.model, "w", false, c.more); got != c.want {
+			t.Errorf("room for %d and %d more on %s: %d, want %d", c.need, c.more, c.model, got, c.want)
+		}
+	}
+	for i, r := range reqs {
+		if n := r["options"].(map[string]any)["num_ctx"]; most.CtxMax == 0 || n != float64(most.CtxMax) || r["shift"] != false {
+			t.Fatalf("request %d of them: a window of %v where it holds %d, shift %v", i+1, n, most.CtxMax, r["shift"])
+		}
+	}
 }
 
 // A reply that stops after its thinking, with no tool call and no answer, is asked once to carry on

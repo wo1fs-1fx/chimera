@@ -453,8 +453,27 @@ func pickByWords(j *skillJob) []Skill {
 	if len(list) == 0 || list[0].score == 0 {
 		return nil
 	}
-	return []Skill{j.cands[list[0].i]}
+	best := j.cands[list[0].i]
+	alone := artAlone.MatchString(text)
+	// "A pixel art platformer": the game's own starting point, and what its pictures are drawn with. "Sprites for my
+	// platformer": those alone.
+	for _, o := range list[1:] {
+		switch sk := j.cands[o.i]; {
+		case o.score == 0:
+		case alone && best.Game && sk.WithGames:
+			return []Skill{sk}
+		case alone:
+		case best.WithGames && sk.Game:
+			return []Skill{sk, best}
+		case best.Game && sk.WithGames:
+			return []Skill{best, sk}
+		}
+	}
+	return []Skill{best}
 }
+
+// artAlone finds a message that wants pictures for a game, not the game: "sprites for my platformer".
+var artAlone = regexp.MustCompile(`(?i)\b(art|sprites?|sprite ?sheets?|textures?|tiles?|tile ?sets?|icons?|graphics|pictures?|characters?|items?)\b[^.!?\n]{0,80}?\bfor\b`)
 
 // pickSkills decides which skills go with a message.
 func (a *App) pickSkills(ctx context.Context, j *skillJob, status func(string)) []Skill {

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night shift</title>
+<style>:root{--paper:#15171c;--accent:#ffb44a}</style>
+</head>
+<body>
+<script src="pixel.js"></script>
+<script>
+const { noise, rand, bricks, cells } = Pixel, TURN = Math.PI * 2;
+
+// ---- Pictures: 32 x 32 points, or [[width, height], draw] ----
+const sprites = {
+  owl(p) {
+    p.line(0, 26, 31, 27, 'wood', 3, .45);                                   // the branch
+    p.poly([[6, 3], [12, 8], [6, 13]], 'wood', .55); p.mirror();             // ear tufts
+    p.ball(5, 6, 22, 22, 'wood'); p.ball(10, 17, 12, 10, 'straw');           // body and belly
+    p.dots([[12, 20], [16, 20], [19, 20], [14, 23], [18, 23]], 'straw', .2);
+    p.ball(6, 7, 9, 9, 'straw'); p.ball(7, 8, 7, 7, 'black'); p.ball(8, 9, 5, 5, 'yellow'); p.box(10, 10, 2, 3, 'black'); p.mirror(); // the eyes
+    p.dots([[9, 9], [19, 9]], 'white', 1);
+    p.poly([[14, 14], [18, 14], [16, 19]], 'orange', .7);                    // the beak
+    p.box(11, 25, 3, 3, 'yellow'); p.box(18, 25, 3, 3, 'yellow');
+  },
+  potion(p) {
+    p.glow(16, 21, 15, 'green');
+    p.tube(13, 1, 6, 4, 'wood'); p.tube(13, 5, 6, 6, 'teal');                // cork and neck
+    p.ball(6, 9, 20, 21, 'teal'); p.ball(7, 17, 18, 12, 'green');            // the glass, half full
+    p.ball(12, 21, 3, 3, 'white'); p.dots([[18, 19], [20, 24], [15, 26], [17, 14]], 'white', .9);
+    p.line(9, 13, 9, 18, 'white', 1, 1);
+  },
+  lamp: [[24, 72], (p) => {                                                  // a street lamp, taller than wide
+    p.glow(12, 13, 13, 'yellow');
+    p.roof(4, 2, 16, 6, 'iron'); p.ball(10, 0, 4, 3, 'brass');
+    p.box(6, 8, 12, 12, 'yellow'); p.ball(10, 10, 4, 7, 'white');
+    for (const x of [6, 11, 17]) p.line(x, 8, x, 19, 'iron', 1, .35);
+    p.box(5, 20, 14, 2, 'iron'); p.tube(10, 22, 4, 42, 'iron'); p.box(8, 38, 8, 2, 'brass');
+    p.tube(8, 62, 8, 6, 'iron'); p.box(5, 67, 14, 5, 'stone');
+  }],
+};
+
+// ---- Moving pictures: t goes from 0 to 1 and begins again ----
+const moving = {
+  ghost(p, t) {
+    const up = Math.round(Math.sin(t * TURN) * 3), hem = (i) => 27 + up + Math.round(Math.sin(t * TURN * 2 + i * 1.7) * 2) - (i % 2) * 3;
+    p.glow(25, 22 + up, 9, 'yellow');
+    p.poly([[6, 14 + up], [24, 14 + up], ...[6, 5, 4, 3, 2, 1, 0].map((i) => [6 + i * 3, hem(i)])], 'white', .72);
+    p.ball(6, 4 + up, 18, 19, 'white');
+    p.ball(10, 10 + up, 3, 5, 'black'); p.ball(16, 10 + up, 3, 5, 'black'); p.dots([[10, 10 + up], [16, 10 + up]], 'white', 1);
+    p.line(22, 18 + up, 25, 18 + up, 'white', 2, .5);
+    p.box(23, 19 + up, 5, 6, 'yellow'); p.box(22, 18 + up, 7, 1, 'brass'); p.box(22, 25 + up, 7, 2, 'brass');
+  },
+  coin(p, t) {
+    const c = Math.cos(t * TURN), w = Math.max(3, Math.abs(c) * 26);         // wide, narrow, its edge, and wide again
+    if (w < 6) return p.tube(16 - w / 2, 3, w, 26, 'yellow');
+    p.ball(16 - w / 2, 3, w, 26, 'yellow');
+    p.poly(Array.from({ length: 10 }, (_, i) => { const r = i % 2 ? 2.8 : 7, a = i * TURN / 10 - TURN / 4; return [16 + Math.cos(a) * r * Math.abs(c), 16 + Math.sin(a) * r]; }), 'orange', .55);
+  },
+};
+
+// ---- Tiles: 64 x 64 points without a seam: [colours from dark to light, tone(x, y) from 0 to 1] ----
+const tiles = {
+  brick: ['1c0f10 4a1f1c 7d3428 ab5638 c98a5e', (x, y) => {
+    const b = bricks(x, y, 4, 8, .5); if (b.edge < 1) return .04 + .1 * noise(x, y, 16);
+    let t = .32 + .33 * rand(b.id); if (b.v < .3) t += .22; if (b.v > .75 || b.u > .9) t -= .22; if (rand(b.id + 500) < .15) t *= .5;
+    return t + .2 * (noise(x, y, 16) - .5);
+  }],
+  cobble: ['0b0d12 1f2530 3a4452 66727f a9b4b8', (x, y) => {
+    const c = cells(x, y, 6); if (c.edge < .16) return .05;
+    return .3 + .3 * rand(c.id) - .28 * c.dy - .16 * c.dx + .16 * (noise(x, y, 20) - .5);
+  }],
+  lava: ['0d0506 2c0b0a 7c1a0c d8541a ffd35c', (x, y) => {
+    const c = cells(x, y, 4); if (c.edge < .22) return .62 + .36 * (1 - c.edge / .22) * (.5 + noise(x, y, 6) / 2);
+    return .08 + .14 * rand(c.id) + .16 * Math.max(0, .5 - c.edge) - .06 * c.dy + .1 * (noise(x, y, 14) - .5);
+  }],
+};
+
+// ---- A place that shows them together: g is a canvas of 320 x 112 points, t the seconds, art everything above ----
+const GROUND = 95;
+const sky = Pixel.sprite((p) => {
+  p.fade(0, 0, 320, 94, 'blue', .05, .62, 'purple');
+  for (let i = 0; i < 46; i++) p.dots([[rand(i) * 320, rand(i + 99) * 46]], 'white', .4 + .6 * rand(i + 7));
+  p.ball(236, 10, 24, 24, 'bone');
+}, [320, 94]);
+function scene(g, t, art) {
+  Pixel.draw(g, sky, 0, 0, 1);
+  Pixel.fill(g, art.brick, 0, 46, 116, 48, 1);
+  Pixel.fill(g, art.cobble, 0, 94, 320, 18, 1);
+  Pixel.stand(g, art.lamp, 140, GROUND, 1);                                  // its middle, and what it stands on
+  Pixel.stand(g, art.owl, 46, 46, 1);
+  Pixel.stand(g, art.potion, 296, GROUND, 1);
+  for (let i = 0; i < 3; i++) Pixel.draw(g, art.coin, 176 + i * 26, 74, .5, false, t + i * .12);
+  const x = 190 + Math.sin(t * .4) * 72;
+  Pixel.draw(g, art.ghost, x, 62, 1, Math.cos(t * .4) < 0, t);
+}
+
+Pixel.sheet({ title: 'Night shift', sprites, moving, tiles, scene });
+</script>
+</body>
+</html>

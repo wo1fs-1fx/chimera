@@ -97,6 +97,17 @@ func carryOnLine(thinking string) string {
 		fence + "\n" + excerpt + "\n" + fence
 }
 
+// roomBeside is the window a request asks for that is r and more tokens beside, as far as its model has any: one for a
+// model that thinks takes all the room there is already (thinkingRoom), and a computer turns down what asks for more
+// than its model holds. A reply FX0 had worked at for 25 minutes ended in that error (Dec 26 2026).
+func (a *App) roomBeside(r submitReq, model, target string, local bool, more int) int {
+	m, _, ok := a.chatModel(chatReq{Model: model, Here: local, Target: target})
+	if !ok || m.CtxMax <= 0 {
+		return r.NeedCtx
+	}
+	return max(r.NeedCtx, min(r.NeedCtx+more, m.CtxMax))
+}
+
 // pickUpNote is the reply's note once it was picked up.
 func pickUpNote(times int) string {
 	how := ""
@@ -190,7 +201,7 @@ func (g *GenManager) pickUp(ctx context.Context, gen *generation, sreq submitReq
 		cont := sreq
 		cont.Model, cont.Target = meta.Model, target
 		cont.Messages = withLastUser(sreq.Messages, line)
-		cont.NeedCtx = sreq.NeedCtx + estimateTokens(line)
+		cont.NeedCtx = g.app.roomBeside(sreq, meta.Model, target, local, estimateTokens(line))
 		final = ask(cont, local, emit)
 	}
 	return final

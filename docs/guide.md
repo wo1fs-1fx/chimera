@@ -694,8 +694,11 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 | `comparison-cards` | Products or plans side by side: ratings, pros and cons, a table of specs that marks the best |
 | `three-scene` | A 3D page with three.js that loads a model from the chat's folder and moves its parts by name |
 | `atmosphere` | A 3D picture that moves, with sky, water, mist, light and weather ready-made |
+| `pixel-art` | A page of sprites, moving sprites and tiles in pixel art, with a small scene of them, each to save as a PNG file |
 
 What `atmosphere` brings is in `air.js`, which Chimera puts in the chat's folder beside the page: a sky with stars, clouds, a moon, a sun or northern lights, water that mirrors, clouds seen from above, grass, puddles, mist, beams of light, lamps, fire, rain and snow. Models find these the hardest to write, so here they only build what the scene is about: `/atmosphere a lighthouse in a foggy bay at night`. It goes with a game's skill too: `/third-person-shooter /atmosphere …`.
+
+What `pixel-art` brings is in `pixel.js`, beside the page as well: shapes that shade themselves, real dithering, dark outlines, and tiles that join without a seam. So a model only says what goes where, and small ones draw well with it: `/pixel-art a set for a game in a swamp at night: a frog on a lily pad, a crooked hut on stilts, a bat that flaps its wings, tiles for mud and moss`. Every picture has a **PNG** button (a moving one gives all its frames side by side), and **Save all** puts the whole set in a ZIP file. Together with a game's skill, it draws that game: `/platformer /pixel-art a fox collects lanterns in a snowy forest`.
 
 **Websites**
 

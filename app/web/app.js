@@ -4855,9 +4855,9 @@ function suggestSkillSoon() {
     } catch { /* no suggestion */ }
   }, 600);
 }
-// Puts the suggested /name at the start of the message.
-function takeSkillHint(name) {
-  const ta = $("#prompt"), at = ta.selectionStart, add = `/${name} `;
+// Puts the suggested /name (or both) at the start of the message.
+function takeSkillHint(names) {
+  const ta = $("#prompt"), at = ta.selectionStart, add = names.split(" ").map((n) => `/${n} `).join("");
   ta.value = add + ta.value.replace(/^\s+/, "");
   skillHint.names = [];
   ta.focus();
@@ -4867,10 +4867,10 @@ function takeSkillHint(name) {
 }
 function hintHTML() {
   if (!$("#prompt").value.trim()) { skillHint.names = []; skillHint.for = ""; return ""; } // sent, or cleared
-  const name = skillHint.names.find((n) => !skillHint.dismissed.has(n));
-  const c = name && commandList().find((x) => x.name === name);
-  if (!c || draftCalls().length) return "";
-  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(c.name)}" title="${esc(`A tested starting point fits what you're asking: ${c.about || c.name}. Click to start from it, with /${c.name} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>Start from /${esc(c.name)}?</span><span class="x" data-skill-nohint="${esc(c.name)}" title="Not this one" aria-label="Not this one">×</span></button>`;
+  const all = skillHint.names.filter((n) => !skillHint.dismissed.has(n)).map((n) => commandList().find((x) => x.name === n)).filter(Boolean); // two at most: a game, and what its pictures are drawn with
+  if (!all.length || draftCalls().length) return "";
+  const names = all.map((c) => c.name).join(" "), slashes = all.map((c) => `/${c.name}`).join(" "), one = all.length === 1;
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${one ? "A tested starting point fits" : "Tested starting points fit"} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to start from ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>Start from ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
 }
 
 // The chips for what the draft calls, and what it means for sending.
@@ -10321,7 +10321,7 @@ $("#prompt").addEventListener("blur", () => setTimeout(closeSlash, 120));
 $("#slash-menu").addEventListener("mousedown", (e) => { e.preventDefault(); const b = e.target.closest("[data-cmd]"); if (b) slashPick(b.dataset.cmd); });
 $("#cmd-chips").addEventListener("click", (e) => {
   const no = e.target.closest("[data-skill-nohint]");
-  if (no) { skillHint.dismissed.add(no.dataset.skillNohint); skillHint.names = []; renderCalls(); $("#prompt").focus(); return; }
+  if (no) { for (const n of no.dataset.skillNohint.split(" ")) skillHint.dismissed.add(n); skillHint.names = []; renderCalls(); $("#prompt").focus(); return; }
   const hint = e.target.closest("[data-skill-hint]");
   if (hint) { takeSkillHint(hint.dataset.skillHint); return; }
   const b = e.target.closest("[data-uncall]");

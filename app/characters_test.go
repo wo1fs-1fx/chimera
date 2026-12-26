@@ -218,7 +218,7 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	}
 	have, err := os.ReadFile(filepath.Join(sess.Folder, "characters", "knight.glb"))
 	want, _ := os.ReadFile("skills/third-person-duel/assets/characters/knight.glb")
-	if err != nil || string(have) != string(want) {
+	if err != nil || string(have) != string(oneSided(want)) || string(have) == string(want) { // as it was made, but drawn from outside (assets_skin.go)
 		t.Fatalf("the knight in %q: %v", sess.Folder, err)
 	}
 	mu.Lock()

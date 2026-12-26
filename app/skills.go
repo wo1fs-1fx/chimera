@@ -66,6 +66,9 @@ type Skill struct {
 	// A starting point for a game (metadata.game): a chat that started from one gets no
 	// other picked by its words later (skills_pick.go).
 	Game bool `json:"game,omitempty"`
+	// What a game's pictures are drawn with (metadata.with_games: pixel-art): when a message's words
+	// point at it and at a game as well, both go (skills_pick.go).
+	WithGames bool `json:"with_games,omitempty"`
 	// A look rather than a starting point (metadata.style): given only when the person
 	// calls it with /name (skills_command.go), never picked or listed by itself.
 	Style bool `json:"style,omitempty"`
@@ -312,7 +315,7 @@ func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill
 	}
 	sk.Description, sk.Keywords, sk.body = desc, kw, body
 	head := skillHeader(string(md))
-	sk.Game = head["metadata.game"] == "true"
+	sk.Game, sk.WithGames = head["metadata.game"] == "true", head["metadata.with_games"] == "true"
 	sk.Characters = head["metadata.characters"] == "true"
 	sk.Assets = head["metadata.assets"] == "true"
 	sk.Style, sk.Look = head["metadata.style"] == "true", head["metadata.look"] == "true"

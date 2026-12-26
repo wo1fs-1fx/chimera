@@ -751,6 +751,10 @@ var (
 	// "rest" in a thing's own name says nothing of lines: "the rest sphere is only a safety net",
 	// "their rest positions". It cost a koi pond its last repair (Dec 25).
 	restNameRe = regexp.MustCompile(`(?i)\brest[ -](?:pose|positions?|lengths?|shape|sphere|angles?|states?|height|width|offsets?|rotations?|orientation|transforms?|matrix|matrices|quaternions?|frame|radius|scale|curvature|curve|bounds|volume|density|distance|spacing|timer|time|level|mode|period|mass|energy|api|endpoint)\b`)
+	// words saying why lines went: what they did is done in another place. A small model took out the second of two sounds
+	// for one step with "(steps handled above)", and lost all of its repair by it (Dec 26). Not for lines that give a name
+	// to something (cut.names): "helpers defined above" may as well stand for the helpers.
+	doneElsewhereRe = regexp.MustCompile(`\b(?:as\s+)?(?:handled|done|covered|dealt with|taken care of|moved|merged|folded|played|counted|checked|drawn|called|created|declared|defined|set)\s+(?:already\s+|once\s+|only\s+)*(?:above|below)\b|\balready\s+(?:above|below)\b`)
 	// a line of script that gives a name to something, which a page can do only once
 	declaresRe = regexp.MustCompile(`^(?:export\s+)?(?:const|let|class|function\*?|async\s+function)\s+[\w$\[{]`)
 )
@@ -931,7 +935,18 @@ func leftOut(l, prev string, c cut) bool {
 	case (stillThereRe.MatchString(w) || stillNamedRe.MatchString(w)) && namesGone(s, c):
 		return true
 	}
-	return c.lossy && (dotsRe.MatchString(s) || placeholderWordRe.MatchString(w))
+	return c.lossy && (dotsRe.MatchString(s) || placeholderWordRe.MatchString(w) && (c.names || placeholderWordRe.MatchString(withoutReasons(w))))
+}
+
+// withoutReasons is what a comment says without its words for why lines went (doneElsewhereRe). "helpers as defined
+// above" gives no such reason: it stands for the helpers.
+func withoutReasons(w string) string {
+	return doneElsewhereRe.ReplaceAllStringFunc(w, func(s string) string {
+		if strings.HasPrefix(s, "as ") {
+			return s
+		}
+		return ""
+	})
 }
 
 // uncommented is a line without the comment marks round it, and whether it had any.
@@ -971,6 +986,7 @@ func sayingWords(s string) string {
 type cut struct {
 	drops bool            // a line it finds, changed or gone (dropsLines)
 	lossy bool            // lines with nothing in their place, at some place in it
+	names bool            // among those a line that gives a name to something, which the page may need
 	gone  map[string]bool // the words of the lines of code it finds that none of its new lines keeps (namedWords)
 }
 
@@ -989,6 +1005,7 @@ func cutOf(find, repl []string) cut {
 		if out := a[ka+1 : k[0]]; !secondCopy(out, b) {
 			if codeCount(out) > codeCount(b[kb+1:k[1]]) {
 				c.lossy = true
+				c.names = c.names || slices.ContainsFunc(out, func(l string) bool { return declaresRe.MatchString(strings.TrimSpace(l)) })
 			}
 			for _, l := range out {
 				if codeLine(l) {

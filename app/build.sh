@@ -125,8 +125,9 @@ if [ -z "$ONLY" ]; then
   ( cd "$OUT" && rm -f Chimera-mac.zip Chimera-windows.zip Chimera-linux.tar.gz \
     && zip -qry Chimera-mac.zip Chimera.app \
     && ( cd windows && zip -q ../Chimera-windows.zip Chimera.exe ) \
-    && tar --numeric-owner -czf Chimera-linux.tar.gz -C linux chimera )
-  # (--numeric-owner: the archive keeps no user or group names from the computer that built it)
+    && COPYFILE_DISABLE=1 tar --numeric-owner -czf Chimera-linux.tar.gz -C linux chimera )
+  # (--numeric-owner: the archive keeps no user or group names from the computer that built it; COPYFILE_DISABLE: nor a
+  # second file "._chimera" with what macOS notes about the program)
 fi
 echo "Done:"
 ls -la "$OUT"
