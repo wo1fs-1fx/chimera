@@ -86,7 +86,7 @@ Chimera fills these in for each request.
 | `{{cache}}` | a folder kept between runs (models, caches) |
 | `{{blender}}` | Blender's full path on this computer |
 | `{{seed}}` | a random number (unless you add a setting called `seed`) |
-| `{{your_setting}}` | the setting's value, read from the request or its default |
+| `{{your_setting}}` | the setting's value, read from the request or its default (one that says how the tool works inside, such as `steps`, `seed` or `guidance`, only from a request that names it) |
 
 The command runs the program directly, never through a shell, so a request's words can't run anything:
 `{{prompt}}` is always one argument. Quote paths with spaces: `"/Applications/My Tool.app/Contents/MacOS/tool"`.

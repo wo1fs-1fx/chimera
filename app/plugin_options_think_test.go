@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,35 @@ func TestReadingAHeadsOptionsDoesntThink(t *testing.T) {
 		}
 		if opts["duration"] != 30.0 || note != "Options from your request: duration 30." {
 			t.Fatalf("%s: options %v, note %q", c.model, opts, note)
+		}
+	}
+}
+
+// How a tool works inside is set only by a request that names it: a small model that reads the options likes to fill in
+// steps, guidance and a seed as well, and a picture model with steps and guidance it wasn't made for draws rubbish.
+func TestAToolsKnobsAreSetOnlyByName(t *testing.T) {
+	o := newThinkOllama(t)
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "Linux", RAMGB: 128, GPUs: []GPUInfo{{Name: "NVIDIA RTX 6000 Ada Generation", VRAMGB: 48}}}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	num := `{"type":"number"}`
+	m := PluginManifest{ID: "pictures", Name: "Pictures", Summary: "Draws.",
+		Options: json.RawMessage(`{"type":"object","properties":{"steps":` + num + `,"num_inference_steps":` + num + `,"cfg":` + num + `,"guidance_scale":` + num + `,"seed":` + num + `,"octree_resolution":` + num + `,"Sampler":{"type":"string"},"width":` + num + `,"negative":{"type":"string"},"footsteps":` + num + `,"seedlings":` + num + `}}`)}
+	o.next(`{"steps":30,"num_inference_steps":30,"cfg":7.5,"guidance_scale":7.5,"seed":0,"octree_resolution":256,"Sampler":"euler","width":768,"negative":"shadow, text","footsteps":4,"seedlings":3}`, "", "", 5)
+	for _, c := range []struct{ request, want string }{
+		{"a rose, no shadow, no text, 768 wide", `{"footsteps":4,"negative":"shadow, text","seedlings":3,"width":768}`},
+		{"a rose in 30 steps, seed 0", `{"footsteps":4,"negative":"shadow, text","num_inference_steps":30,"seed":0,"seedlings":3,"steps":30,"width":768}`},
+		{"a rose with CFG 7.5, the Euler sampler and an octree of 256", `{"Sampler":"euler","cfg":7.5,"footsteps":4,"negative":"shadow, text","octree_resolution":256,"seedlings":3,"width":768}`},
+		{"a rose, guidance 7.5, one step", `{"footsteps":4,"guidance_scale":7.5,"negative":"shadow, text","num_inference_steps":30,"seedlings":3,"steps":30,"width":768}`},
+	} {
+		opts, note := a.readPluginOptions(context.Background(), m, c.request, true, func(string) {})
+		if got, _ := json.Marshal(opts); string(got) != c.want {
+			t.Errorf("%q: %s\nwant %s", c.request, got, c.want)
+		}
+		if named := strings.Contains(c.request, "seed"); named != strings.Contains(note, "seed 0") {
+			t.Errorf("%q: the note says %q", c.request, note)
 		}
 	}
 }

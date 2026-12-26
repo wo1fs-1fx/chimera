@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -817,7 +818,7 @@ func (a *App) readPluginOptions(ctx context.Context, m PluginManifest, text stri
 	if !extractJSON(reply.String(), &raw) {
 		return out, optionsFailed
 	}
-	out = cleanOptions(schema, raw)
+	out = withoutUnasked(cleanOptions(schema, raw), text)
 	if len(out) == 0 {
 		return out, ""
 	}
@@ -835,6 +836,23 @@ func sortedKeys(m map[string]any) []string {
 	}
 	sort.Strings(ks)
 	return ks
+}
+
+// knobOption is an option for how a tool works inside, which nobody means without naming it.
+var knobOption = regexp.MustCompile(`(?i)(^|_)(steps?|seed|cfg|guidance|sampler|scheduler|octree)(_|$)`)
+
+// withoutUnasked leaves out such options where the request doesn't name them. A small model fills them in all the same,
+// as it has seen them everywhere: "steps 30, cfg 7.5" for a rose with "no shadow, no text", of which a picture model
+// made for eight steps without guidance drew flat black shapes, and "seed 0", with which a second try is the first
+// picture again. In 269 replies by tools, up to Dec 25 2026, that happened 90 times, and once a request had named one.
+func withoutUnasked(opts map[string]any, request string) map[string]any {
+	request = strings.ToLower(request)
+	for k := range opts {
+		if m := knobOption.FindStringSubmatch(k); m != nil && !strings.Contains(request, strings.TrimSuffix(strings.ToLower(m[2]), "s")) {
+			delete(opts, k)
+		}
+	}
+	return opts
 }
 
 // cleanOptions keeps only options the schema knows, with values it allows.
