@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,7 +27,11 @@ func TestServedFileType(t *testing.T) {
 		{"mp4", []byte("\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41"), "video/mp4"},
 		{"webm", []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"), "video/webm"},
 		{"html", []byte("<html><script>alert(1)</script>"), "application/octet-stream"},
-		{"svg", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), "application/octet-stream"},
+		{"svg", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), "image/svg+xml"},
+		{"svg with a header", []byte("\ufeff<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [ <!ENTITY a \"b\"> ]>\n<svg width='4'>"), "image/svg+xml"},
+		{"a page with an svg in it", []byte("<html><body><svg xmlns='http://www.w3.org/2000/svg'/></body></html>"), "application/octet-stream"},
+		{"words before an svg", []byte("Here it is: <svg/>"), "application/octet-stream"},
+		{"svgfoo", []byte("<svgfoo>"), "application/octet-stream"},
 		{"glb", []byte("glTF\x02\x00\x00\x00"), "application/octet-stream"},
 	}
 	for _, c := range cases {
@@ -61,6 +68,8 @@ func TestAChatsVideosPlayInlineAndPagesDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := a.sessions.SaveFile(s.ID, "x.html", "text/html", []byte("<html><script>alert(1)</script></html>"))
+	const drawn = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><script>alert(1)</script><rect width="9" height="9"/></svg>`
+	drawing, _ := a.sessions.SaveFile(s.ID, "sign.svg", sniffMIME("sign.svg", []byte(drawn)), []byte(drawn))
 	mux := http.NewServeMux()
 	a.fileRoutes(mux)
 	get := func(id, rng string) *httptest.ResponseRecorder {
@@ -82,5 +91,70 @@ func TestAChatsVideosPlayInlineAndPagesDownload(t *testing.T) {
 	}
 	if w = get(page.ID, ""); w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("Content-Disposition") != "attachment" {
 		t.Fatalf("a page: %v", w.Header())
+	}
+	// An SVG shows as a picture, whose scripts a browser never runs; opened by itself it's a file to save, sandboxed.
+	if w = get(drawing.ID, ""); w.Header().Get("Content-Type") != "image/svg+xml" || w.Header().Get("Content-Disposition") != "attachment" ||
+		w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("an SVG: %v", w.Header())
+	}
+	if drawing.MIME != "image/svg+xml" || drawing.Width != 640 || drawing.Height != 360 {
+		t.Errorf("an SVG is kept as %+v", drawing)
+	}
+}
+
+// A script in an SVG that a tool made runs nowhere: a chat shows the file as a picture, and whatever frames it, embeds it or
+// goes to it gets a download at most. Tried in a real Chrome, where the same drawing served plainly does run its script.
+func TestAToolsSVGNeverRunsItsScript(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := &App{sessions: NewSessionStore(t.TempDir())}
+	s := a.sessions.New()
+	var mu sync.Mutex
+	ran := map[string]int{}
+	mux := http.NewServeMux()
+	a.fileRoutes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	drawn := func(which string) []byte {
+		at := srv.URL + "/ran?by=" + which
+		return []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360" onload="fetch('` + at + `')"><script>fetch('` + at + `')</script><rect width="640" height="360" style="fill:#c81e1e"/></svg>`)
+	}
+	mux.HandleFunc("GET /ran", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran[r.URL.Query().Get("by")]++
+	})
+	mux.HandleFunc("GET /plain", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(drawn("plain"))
+	})
+	made, _ := a.sessions.SaveFile(s.ID, "sign.svg", "image/svg+xml", drawn("tool"))
+	tool := srv.URL + "/api/files/" + s.ID + "/" + made.ID
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	rig, why := startPageRig(ctx, false)
+	if rig == nil {
+		t.Fatal(why)
+	}
+	defer rig.stop()
+	for _, at := range []string{srv.URL + "/plain", tool} {
+		page := fmt.Sprintf(`<!doctype html><html><body><img id="i" src="%[1]s"><iframe src="%[1]s"></iframe><object data="%[1]s" type="image/svg+xml"></object><embed src="%[1]s" type="image/svg+xml"></body></html>`, at)
+		if run := rig.run(ctx, page, "", "", "await T.wait(1200); return document.getElementById('i').naturalWidth + ' wide'", "test"); run.Said != "640 wide" {
+			t.Fatalf("%s doesn't show as a picture: %q %v", at, run.Said, run.Problems)
+		}
+	}
+	// Going there downloads it (which this Chrome refuses), so the page is still the one it was.
+	if run := rig.run(ctx, `<!doctype html><html><body>here</body></html>`, "", "", "location.href = '"+tool+"'; await T.wait(1200); return document.body.textContent", "test"); run.Said != "here" {
+		t.Fatalf("a page that goes to it ends as %q %v", run.Said, run.Problems)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ran["tool"] != 0 {
+		t.Fatalf("its script ran %d times", ran["tool"])
+	}
+	if ran["plain"] == 0 {
+		t.Fatal("the plain one's script didn't run either: this proves nothing")
 	}
 }

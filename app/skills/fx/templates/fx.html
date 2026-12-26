@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The evening train</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  p { position: absolute; left: 20px; bottom: 14px; margin: 0; color: #ffe9c9; font: 14px system-ui, sans-serif; opacity: .8; }
+  label { text-decoration: underline; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<p>Click the sky: a lantern rises. Or <label>open a picture or film of your own<input type="file" accept="image/*,video/*" hidden></label></p>
+<script>
+// ===== The page's own picture: an ordinary canvas that knows nothing of the effects =====
+const canvas = document.querySelector("#scene"), g = canvas.getContext("2d");
+const W = 1600, H = 900, SEA = 560, SUN = 1040; // the scene is drawn in these units, whatever the window's size
+const lanterns = [], still = document.createElement("canvas");
+let scale = 1, left = 0, top0 = 0;
+
+const wave = (x, seed) => Math.sin(x * 0.0041 + seed) * 0.55 + Math.sin(x * 0.0113 + seed * 2.7) * 0.3 + Math.sin(x * 0.031 + seed * 5.1) * 0.1;
+function shades(c, y0, y1, stops) {
+  const s = c.createLinearGradient(0, y0, 0, y1);
+  stops.forEach((colour, i) => s.addColorStop(i / (stops.length - 1), colour));
+  return s;
+}
+function halo(c, x, y, r, colour, strength = 1) {
+  const s = c.createRadialGradient(x, y, 0, x, y, r);
+  s.addColorStop(0, colour); s.addColorStop(1, colour + "00");
+  c.globalAlpha = strength; c.fillStyle = s; c.fillRect(x - r, y - r, r * 2, r * 2); c.globalAlpha = 1;
+}
+
+// What doesn't move is painted once for each size: sky, sun, hills and the viaduct.
+function paintStill() {
+  const c = still.getContext("2d");
+  still.width = canvas.width; still.height = canvas.height;
+  c.setTransform(scale, 0, 0, scale, left, top0);
+  c.fillStyle = shades(c, 0, SEA, ["#141b41", "#2f3266", "#7a4a7c", "#d9705f", "#ffb36b"]);
+  c.fillRect(-900, -900, W + 1800, SEA + 900);
+  c.fillStyle = "#fff";
+  for (let i = 0; i < 110; i++) { c.globalAlpha = 0.15 + (i * 37 % 50) / 90; c.fillRect((i * 733) % W, (i * 397) % 260, 1.6, 1.6); }
+  c.globalAlpha = 1;
+  for (let i = 0; i < 16; i++) { // thin clouds, lit from below
+    c.fillStyle = i % 3 ? "#ff9d7a" : "#ffd2a0"; c.globalAlpha = 0.1 + (i % 4) * 0.05;
+    c.beginPath(); c.ellipse((i * 419) % W, 250 + (i * 67) % 230, 130 + (i * 53) % 210, 4 + (i % 5) * 2.4, 0, 0, 7); c.fill();
+  }
+  halo(c, SUN, SEA - 74, 420, "#ffcf8a", 0.75);
+  c.fillStyle = "#fff3cf"; c.beginPath(); c.arc(SUN, SEA - 74, 52, 0, 7); c.fill();
+  [["#a85f76", 86, 1.3], ["#6c4469", 58, 4.2], ["#3b3054", 30, 2.2]].forEach(([colour, high, seed]) => {
+    c.fillStyle = colour; c.beginPath(); c.moveTo(-900, SEA);
+    for (let x = -900; x <= W + 900; x += 8) c.lineTo(x, SEA - high - wave(x, seed) * high * 0.8);
+    c.lineTo(W + 900, SEA); c.fill();
+  });
+  c.fillStyle = shades(c, SEA, H, ["#e58a68", "#8a4f73", "#2c2c58", "#0d1330"]);
+  c.fillRect(-900, SEA, W + 1800, H);
+}
+
+function train(t, x, y) { // an engine and five carriages with their lights on
+  for (let i = 0; i < 6; i++) {
+    const at = x - i * 118;
+    g.fillStyle = i ? "#241b33" : "#170f22";
+    g.beginPath(); g.roundRect(at, y - 38, 110, 38, i ? 5 : [5, 26, 4, 4]); g.fill();
+    g.fillStyle = i ? "#ffd98c" : "#fff3c4";
+    for (let k = 0; k < (i ? 6 : 1); k++) g.fillRect(at + (i ? 9 + k * 16.5 : 84), y - 29, i ? 10 : 16, 12);
+  }
+}
+
+// A picture or a film of your own in the scene's place, to try looks on: opened below, or dropped onto the page.
+let own = null;
+function show(file) {
+  const film = file.type.startsWith("video/"), el = document.createElement(film ? "video" : "img");
+  const say = (words) => { document.querySelector("p").firstChild.data = file.name + words + " "; document.querySelector("label").firstChild.data = "Open another"; };
+  el[film ? "onloadeddata" : "onload"] = () => { own = el; say("."); if (film) el.play(); };
+  el.onerror = () => say(" can't be shown here.");
+  el.loop = el.muted = el.playsInline = true;
+  el.src = URL.createObjectURL(file);
+}
+document.querySelector("input").onchange = (e) => { if (e.target.files[0]) show(e.target.files[0]); e.target.value = ""; };
+ondragover = (e) => e.preventDefault();
+ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) show(e.dataTransfer.files[0]); };
+
+function draw(ms) {
+  const t = ms / 1000;
+  requestAnimationFrame(draw);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (own) { // all of it, as large as fits
+    const w = own.videoWidth || own.naturalWidth, h = own.videoHeight || own.naturalHeight, s = Math.min(canvas.width / w, canvas.height / h);
+    g.fillStyle = "#0b1020"; g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(own, (canvas.width - w * s) / 2, (canvas.height - h * s) / 2, w * s, h * s);
+    return;
+  }
+  g.drawImage(still, 0, 0);
+  g.setTransform(scale, 0, 0, scale, left, top0);
+  // the sun's path on the water
+  for (let i = 0; i < 70; i++) {
+    const d = i / 70, y = SEA + 3 + d * d * 330, w = (14 + 130 * d) * (0.5 + 0.5 * Math.sin(t * 2.1 + i * 1.9));
+    g.globalAlpha = 0.75 - d * 0.6; g.fillStyle = i % 3 ? "#ffc583" : "#fff0c9";
+    g.fillRect(SUN - w + Math.sin(t * 0.9 + i * 2.4) * (4 + 46 * d), y, w * 2, 1.6 + d * 4);
+  }
+  g.globalAlpha = 1;
+  // the viaduct, the train on it, and both in the water
+  const x = (t * 74) % (W + 1500) - 200;
+  for (const mirror of [true, false]) {
+    g.save();
+    if (mirror) { g.translate(0, SEA * 2 + 92); g.scale(1, -1); g.globalAlpha = 0.28; }
+    train(t, x, SEA - 58);
+    g.fillStyle = "#1b1529"; g.fillRect(-900, SEA - 58, W + 1800, 13);
+    for (let k = -6; k < 18; k++) { g.fillRect(k * 128, SEA - 50, 17, 98); g.beginPath(); g.arc(k * 128 + 72, SEA - 2, 56, Math.PI, 0); g.lineTo(k * 128 + 136, SEA - 50); g.lineTo(k * 128 + 8, SEA - 50); g.fill(); }
+    g.restore();
+  }
+  halo(g, x + 118, SEA - 80, 70, "#fff0b8", 0.8);
+  for (let i = 0; i < 9; i++) { // smoke
+    const a = (t * 0.6 + i / 9) % 1;
+    g.globalAlpha = 0.3 * (1 - a); g.fillStyle = "#d9a7a0"; g.beginPath(); g.arc(x + 88 - a * 260, SEA - 104 - a * 74 + Math.sin(i * 5) * 9, 8 + a * 34, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1;
+  // lanterns, one more for each click
+  for (const l of lanterns) {
+    const age = t - l.t, px = l.x + Math.sin(age * 0.8 + l.x) * 16, py = l.y - age * 26, f = 0.85 + 0.15 * Math.sin(age * 9 + l.x);
+    halo(g, px, py, 64, "#ff9a3d", 0.6 * f);
+    g.fillStyle = shades(g, py - 18, py + 15, ["#ffb45e", "#fff0c0"]); g.beginPath(); g.roundRect(px - 11, py - 17, 22, 31, 8); g.fill();
+  }
+  // reeds on the near bank
+  g.strokeStyle = "#070a18"; g.fillStyle = "#070a18"; g.lineWidth = 3.4;
+  g.beginPath(); g.ellipse(170, H + 32, 560, 92, 0, 0, 7); g.fill();
+  for (let i = 0; i < 80; i++) {
+    const bx = (i * 61) % 620 - 60, high = 70 + (i * 43) % 130, sway = Math.sin(t * 1.1 + i * 0.7) * 7 + 9;
+    g.beginPath(); g.moveTo(bx, H - 10); g.quadraticCurveTo(bx + 2, H - high * 0.6, bx + sway, H - high); g.stroke();
+    if (i % 4 === 0) { g.beginPath(); g.ellipse(bx + sway, H - high, 4.6, 17, 0.12, 0, 7); g.fill(); }
+  }
+}
+
+function fit() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = innerWidth * d; canvas.height = innerHeight * d;
+  scale = Math.max(canvas.width / W, canvas.height / H);
+  left = (canvas.width - W * scale) * 0.6; top0 = (canvas.height - H * scale) * 0.6;
+  paintStill();
+}
+addEventListener("resize", fit);
+canvas.addEventListener("pointerdown", (e) => lanterns.push({ t: performance.now() / 1000, x: (e.offsetX * canvas.width / canvas.clientWidth - left) / scale, y: (e.offsetY * canvas.height / canvas.clientHeight - top0) / scale }));
+for (let i = 0; i < 7; i++) lanterns.push({ t: i * 1.7 - 14, x: 240 + i * 71, y: 470 - (i * 97) % 200 });
+fit();
+requestAnimationFrame(draw);
+</script>
+<!-- The effects: these three lines are all a page needs, whatever it draws. looks.js and fx.js lie beside it. -->
+<script src="looks.js"></script>
+<script src="fx.js"></script>
+<script>fx({ look: "Film" });</script>
+</body>
+</html>

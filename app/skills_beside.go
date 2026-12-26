@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -36,7 +37,8 @@ func missingBeside(sk *Skill) string {
 // putBeside puts a skill's files beside the page, in folder. A file already there with
 // the same bytes is left as it is, and one whose first line is the skill's (an older
 // copy of it) brought up to date; anything else of that name is someone's own and
-// stays, which is an error.
+// stays, which is an error. A file that's the person's to change (Yours) goes there with a
+// mark, and is only brought up to date while nobody has changed it.
 func putBeside(sk Skill, folder string) ([]string, error) {
 	root, err := filepath.EvalSymlinks(folder)
 	if err != nil {
@@ -47,6 +49,10 @@ func putBeside(sk Skill, folder string) ([]string, error) {
 		data, err := os.ReadFile(filepath.Join(sk.Dir, "assets", name))
 		if err != nil || !besideNameRe.MatchString(name) {
 			return put, fmt.Errorf("the skill's %s can't be read", name)
+		}
+		yours := slices.Contains(sk.Yours, name)
+		if yours {
+			data = markedCopy(data)
 		}
 		dst, err := saveTarget(root, name, false)
 		if err != nil {
@@ -60,11 +66,11 @@ func putBeside(sk Skill, folder string) ([]string, error) {
 			if err != nil {
 				return put, err
 			}
-			if bytes.Equal(old, data) {
+			if bytes.Equal(old, data) || yours && !asItWasPut(old) {
 				put = append(put, name)
 				continue
 			}
-			if !sameFirstLine(old, data) {
+			if !yours && !sameFirstLine(old, data) {
 				return put, fmt.Errorf("the chat's folder has a %s of its own, which Chimera leaves as it is", name)
 			}
 		}
@@ -74,6 +80,37 @@ func putBeside(sk Skill, folder string) ([]string, error) {
 		put = append(put, name)
 	}
 	return put, nil
+}
+
+// copyMark ends a file that's the person's to change: a sum of all before it, so a copy that was changed since shows it.
+const copyMark = "\n// Chimera's mark: until this file is changed, a newer one may take its place. "
+
+func markedCopy(data []byte) []byte {
+	return fmt.Appendf(bytes.Clone(data), "%s%x\n", copyMark, sha256.Sum256(data))
+}
+
+func asItWasPut(copied []byte) bool {
+	i := bytes.LastIndex(copied, []byte(copyMark))
+	return i >= 0 && bytes.Equal(copied, markedCopy(copied[:i]))
+}
+
+// changedBeside names the files of a skill that are the person's to change and were changed in this folder: they stay, so
+// what the skill's own have got since isn't in them.
+func changedBeside(sk Skill, folder string) (out []string) {
+	for _, n := range sk.Yours {
+		if b, err := readReal(filepath.Join(folder, n)); err == nil && slices.Contains(sk.Beside, n) && !asItWasPut(b) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// keptYours says so to the person.
+func keptYours(names []string) string {
+	if len(names) > 1 {
+		return fmt.Sprintf("This chat's %s have changes of your own, so they stay as you left them.", andList(names))
+	}
+	return fmt.Sprintf("This chat's %s has changes of your own, so it stays as you left it.", andList(names))
 }
 
 func sameFirstLine(a, b []byte) bool {
@@ -132,6 +169,9 @@ func (g *GenManager) putSkillsBeside(gen *generation, names []string) string {
 		if err != nil {
 			gen.addNote(fmt.Sprintf("Chimera couldn't put the skill %s's %s beside the page: %v.", sk.Name, andList(sk.Beside), err))
 		}
+		if own := changedBeside(sk, folder); len(own) > 0 {
+			gen.addNote(keptYours(own))
+		}
 	}
 	return besideWords(put)
 }
@@ -158,5 +198,9 @@ func (ts *toolSet) putBeside(sk Skill) string {
 	if err != nil {
 		return fmt.Sprintf("Chimera couldn't put the skill's %s beside the page (%v): %s", andList(sk.Beside), err, read)
 	}
-	return besideWords(put)
+	words := besideWords(put)
+	if own := changedBeside(sk, ts.folder); len(own) > 0 {
+		words += fmt.Sprintf(" The person has changed %s there by hand: leave it as it is.", andList(own))
+	}
+	return words
 }

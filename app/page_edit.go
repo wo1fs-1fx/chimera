@@ -281,9 +281,38 @@ func editPage(page string, edits []pageEdit) pageEdited {
 	if len(r.Misses) > 0 || r.Applied == 0 {
 		return r
 	}
+	if endsTooMany(text) > max(endsTooMany(page), 0) {
+		for i, e := range edits { // one it put right itself, further down in its reply
+			adds := linesNotIn(strings.Split(e.Replace, "\n"), append(strings.Split(e.Find, "\n"), "</script>"))
+			if len(adds) == 0 || !slices.ContainsFunc(edits[i+1:], func(o pageEdit) bool { return len(linesNotIn(adds, strings.Split(o.Replace, "\n"))) == 0 }) {
+				continue
+			}
+			if again := editPage(page, slices.Delete(slices.Clone(edits), i, i+1)); len(again.Misses) == 0 && again.Applied > 0 {
+				return again
+			}
+		}
+		r.Misses = append(r.Misses, "with them the page's script would end in its middle")
+		return r
+	}
 	r.Page = text
 	r.Removed = wordsGone(page, text)
 	return r
+}
+
+var scriptEdgeRe = regexp.MustCompile(`(?i)<(/?)script\b`)
+
+// endsTooMany is how many more </script> a page has than <script>. One too many ends a script in its middle, and the rest of
+// its code stands on the page as words, with no error to tell of it. A small model put three lines "right before </body>"
+// behind animate(), closing the script there first, saw it, and gave the right edit after it (Dec 26 2026).
+func endsTooMany(page string) (n int) {
+	for _, m := range scriptEdgeRe.FindAllStringSubmatch(page, -1) {
+		if m[1] == "" {
+			n--
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 // pieceMin is the shortest piece of a line an edit may find on its own: the lab's forgiving
@@ -291,7 +320,7 @@ func editPage(page string, edits []pageEdit) pageEdited {
 const pieceMin = 12
 
 // placeEdit puts one edit into the page: how it was found ("lines", "piece", "spacing",
-// "line by line", "around it"; "same" for an edit that changes nothing, "there" for one whose
+// "line by line", "around it", "between"; "same" for an edit that changes nothing, "there" for one whose
 // change is made already), or why it fits nowhere.
 func placeEdit(text string, e pageEdit) (string, string, string) {
 	find := blankTrimmed(strings.Split(e.Find, "\n"))
@@ -376,6 +405,9 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	}
 	if out, ok := carried(lines, find, repl); ok {
 		return out, "around it", ""
+	}
+	if out, ok := putBetween(lines, find, repl); ok {
+		return out, "between", ""
 	}
 	return text, "", notOnPage(lines, find)
 }

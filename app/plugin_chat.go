@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -834,7 +835,11 @@ func (a *App) readPluginOptions(ctx context.Context, m PluginManifest, text stri
 	}
 	var parts []string
 	for _, k := range sortedKeys(out) {
-		parts = append(parts, fmt.Sprintf("%s %v", strings.ReplaceAll(k, "_", " "), out[k]))
+		v := out[k]
+		if f, ok := v.(float64); ok { // JSON's numbers: Go writes a long seed as 2.29544445e+08
+			v = strconv.FormatFloat(f, 'f', -1, 64)
+		}
+		parts = append(parts, fmt.Sprintf("%s %v", strings.ReplaceAll(k, "_", " "), v))
 	}
 	return out, "Options from your request: " + strings.Join(parts, ", ") + "."
 }

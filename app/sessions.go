@@ -140,6 +140,9 @@ type SessionMessage struct {
 	// to put back. Content is your version, which is what later turns send.
 	AsWritten string `json:"as_written,omitempty"`
 
+	// The drawing the person made of the plan in this reply (plan_board.go).
+	Drawing *PlanDrawing `json:"drawing,omitempty"`
+
 	// Edits to the page instead of the whole page again (page_edit.go). On your message that
 	// asked for a change to the page (Ask it to fix that, Change it): the line it went with,
 	// asking for edits, or for the whole page when edits weren't used, sent the same on

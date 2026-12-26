@@ -356,9 +356,11 @@ func TestFilesAreServedSafely(t *testing.T) {
 		mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/files/abc123/"+id, nil))
 		return rr
 	}
-	if rr := get(fs.ID); rr.Header().Get("Content-Type") != "application/octet-stream" || rr.Header().Get("Content-Disposition") != "attachment" ||
-		!strings.Contains(rr.Header().Get("Content-Security-Policy"), "sandbox") {
-		t.Fatalf("an SVG must download, never render: %v", rr.Header())
+	// An SVG that calls itself a PNG: a download when it's opened, and boxed in with no scripts should a browser show it all
+	// the same (TestAToolsSVGNeverRunsItsScript has a real one try).
+	if h := get(fs.ID).Header(); h.Get("Content-Type") == "image/png" || h.Get("Content-Disposition") != "attachment" ||
+		h.Get("Content-Security-Policy") != "default-src 'none'; sandbox" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("an SVG must download, never open as a page: %v", h)
 	}
 	if rr := get(fp.ID); rr.Header().Get("Content-Type") != "image/png" || rr.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("a PNG shows inline: %v", rr.Header())
@@ -578,6 +580,16 @@ func TestMeshFilesKeepTheirType(t *testing.T) {
 	}
 	if acceptsType([]string{"model/gltf-binary"}, sniffMIME("mesh.glb", []byte("\x89PNG\r\n\x1a\n"))) {
 		t.Fatal("a PNG claiming to be a mesh must still be refused")
+	}
+	// By its letters an SVG is text: a tracing Head's drawing was left out for that (Dec 26 2026).
+	svg := []string{"image/png", "image/svg+xml"}
+	if !acceptsType(svg, sniffMIME("sign.SVG", []byte("<?xml version='1.0'?>\n<svg viewBox='0 0 9 9'/>"))) {
+		t.Error("a Head that produces image/svg+xml should keep its .svg")
+	}
+	for _, not := range [][2]string{{"sign.svg", "a sign, in words"}, {"sign.svg", "<html><svg/></html>"}, {"notes.txt", "<svg/>"}} {
+		if m := sniffMIME(not[0], []byte(not[1])); acceptsType(svg, m) {
+			t.Errorf("%s holding %q counts as %s", not[0], not[1], m)
+		}
 	}
 }
 

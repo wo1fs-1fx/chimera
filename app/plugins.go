@@ -929,6 +929,8 @@ func sniffMIME(name string, data []byte) string {
 	t := http.DetectContentType(data)
 	ext := strings.ToLower(filepath.Ext(name))
 	switch {
+	case ext == ".svg" && isSVG(data): // by its letters alone it's text
+		return "image/svg+xml"
 	case ext == ".usdz" && t == "application/zip":
 		return "model/vnd.usdz+zip"
 	case (ext == ".m4a" || ext == ".aac") && t == "video/mp4":
@@ -965,8 +967,17 @@ func sniffMIME(name string, data []byte) string {
 	return t
 }
 
-// imageSize reads the size of a PNG, JPEG or WebP without decoding it.
+// isSVG is whether a file is an SVG by how it begins: its own tag, with an XML header, comments and a doctype before it at most.
+func isSVG(b []byte) bool { return svgBegins.Match(b[:min(len(b), 64<<10)]) }
+
+var svgBegins = regexp.MustCompile(`(?is)^\x{FEFF}?\s*(?:(?:<\?xml[^>]*\?>|<!--.*?-->|<!DOCTYPE\s+svg[^>\[]*(?:\[[^\]]*\]\s*)?>)\s*)*<svg[\s/>]`)
+
+// imageSize reads the size of a PNG, JPEG or WebP without decoding it, and the one an SVG gives itself.
 func imageSize(b []byte) (int, int) {
+	if isSVG(b) {
+		x := svgFacts(b[:min(len(b), 64<<10)], int64(len(b)))
+		return x.Width, x.Height
+	}
 	switch {
 	case len(b) > 24 && bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) && string(b[12:16]) == "IHDR":
 		return int(binary.BigEndian.Uint32(b[16:20])), int(binary.BigEndian.Uint32(b[20:24]))

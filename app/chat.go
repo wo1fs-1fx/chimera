@@ -601,8 +601,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// writes from its skill. Ask it to fix that's message in words that ask for the whole page
 		// (as the version before edits wrote them) goes as it is.
 		whole := fixAsksWholePage(text)
-		change := !whole && (asksForFix(text) || changeAsked) && imgData == nil && len(called) == 0
 		msgs := compactedMessages(sess)
+		// One that adds to a page (/fx) goes onto the page the chat has, so it's a change to that one.
+		onto := allAdd(called) && newestPage(msgs).Page != ""
+		change := !whole && (asksForFix(text) || changeAsked || onto) && imgData == nil && (len(called) == 0 || onto)
 		// Ask it to fix that about another page than the one a change goes into asks for the whole
 		// page, as before edits: its edits went into the newest page (page_edit.go).
 		if change && !req.Edits && asksForFix(text) && !fixesNewest(msgs, text) {
@@ -649,8 +651,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		switch {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
+			skills.onto, skills.whole = skills.onto && gen.edit != nil, false // it answers with edits
 		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto:
-			skills = g.app.skillJobFor(sess, text, req)
+			skills = g.app.skillJobFor(sess, text, req, false)
 		}
 	}
 	// The visual memory's brief, in a chat that has it on (vmc_chat_brief.go): its words go after the

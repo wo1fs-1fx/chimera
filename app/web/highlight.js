@@ -516,6 +516,17 @@ function yaml(code) {
     return value(line, "#");
   }).join("\n");
 }
+// D2, what diagrams are written in: boxes' names, what they're called, arrows between them.
+function d2(code) {
+  const part = /(^|\s)(#.*)|("(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?)|(<->|<-+|-+>|--+|[{}:;|])|\b((?:direction|shape|label|near|style|class|classes|width|height|vars|grid-\w+)(?=[.\w-]*\s*:))/gm;
+  let out = "", from = 0;
+  for (const m of code.matchAll(part)) {
+    const own = m[2] || m[0]; // a comment without the space before it
+    out += esc(code.slice(from, m.index + m[0].length - own.length)) + tk(m[2] ? "com" : m[3] ? "str" : m[4] ? "op" : "prop", own);
+    from = m.index + m[0].length;
+  }
+  return out + esc(code.slice(from));
+}
 function toml(code) {
   return code.split("\n").map((line) => {
     if (/^\s*[#;]/.test(line)) return tk("com", line);
@@ -582,7 +593,7 @@ const ALIASES = {
   lua: "lua", ruby: "ruby", rb: "ruby", php: "php", sql: "sql", gdscript: "gdscript", gd: "gdscript",
   yaml: "yaml", yml: "yaml", toml: "toml", ini: "toml", cfg: "toml", conf: "toml", env: "toml",
   md: "markdown", markdown: "markdown", mdx: "markdown", diff: "diff", patch: "diff",
-  dockerfile: "dockerfile", makefile: "makefile", make: "makefile",
+  dockerfile: "dockerfile", makefile: "makefile", make: "makefile", d2: "d2",
   text: "plain", txt: "plain", plaintext: "plain", output: "plain", log: "plain", csv: "plain",
 };
 // The language to color code as: its fence's word ("py", "main.py"), else a careful guess
@@ -608,6 +619,7 @@ function color(code, lang) {
     case "shell": return shell(code);
     case "yaml": return yaml(code);
     case "toml": return toml(code);
+    case "d2": return d2(code);
     case "markdown": return markdown(code);
     case "diff": return diff(code);
     case "dockerfile": return dockerfile(code);

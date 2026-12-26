@@ -75,7 +75,7 @@ func TestStylesAreOnlyGivenWhenCalled(t *testing.T) {
 			}
 		}
 	}
-	if j := a.skillJobFor(&Session{}, "make a mosaic club page about the race signal", chatReq{}); j != nil {
+	if j := a.skillJobFor(&Session{}, "make a mosaic club page about the race signal", chatReq{}, false); j != nil {
 		for _, sk := range j.cands {
 			if sk.Style {
 				t.Errorf("the words picked the style %s", sk.Name)
@@ -283,5 +283,99 @@ func TestAnEngineCallingAModelSkillIsToldToCallMakeAssets(t *testing.T) {
 	waitSaved(t, a, g2)
 	if s2, _ := a.sessions.Get(g2.sessionID); s2.Messages[0].SkillLine == "" || strings.Contains(s2.Messages[0].SkillLine, "make_assets") {
 		t.Fatalf("a skill that makes nothing: %q", s2.Messages[0].SkillLine)
+	}
+}
+
+// A skill that adds to a page (/fx) goes onto the one a chat has: its notes go without its sample page, the answer is a small
+// change to that page, and what it brings lies beside it. In a new chat it's a skill as any other, and beside one that a page
+// is built from its sample page stays out.
+func TestASkillThatAddsGoesOntoTheChatsPage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c := newEditChat(t)
+	dir := writeTestSkill(t, c.a.skills.dir, "veil", "A veil over a picture.", "veil", testSkillPage, "")
+	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	os.WriteFile(filepath.Join(dir, "assets", "veil.js"), []byte("// veil.js: don't change it.\nwindow.veil = () => {};\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "assets", "colours.js"), []byte("// colours.js: yours to change.\nwindow.veilColours = { red: 1 };\n"), 0o644)
+	md := func(text string) {
+		os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: veil\ndescription: A veil over a picture.\nmetadata:\n  adds: \"true\"\n  beside: veil.js, colours.js\n  yours: colours.js\n  keywords: veil\n---\n\n# veil\n\n"+text+"\n"), 0o644)
+		trustSkill(t, c.a.skills, "veil")
+	}
+	md("Put the veil's two lines before </body>.")
+	writeTestSkill(t, c.a.skills.dir, "alpha", "Racing starter.", "racing, race, game", testSkillPage, "")
+	trustSkill(t, c.a.skills, "alpha")
+	sent := func() string {
+		msgs, _ := c.o.requests(1)
+		return msgs[0][len(msgs[0])-1].Content
+	}
+	const sample = "## The skill veil: templates/veil.html"
+
+	// In a new chat, alone and beside one to build from.
+	c.ask(chatReq{Message: "/veil a foggy lake"})
+	if s := sent(); !strings.Contains(s, "the person asked for the veil skill with /veil. Its notes and template follow") || !strings.Contains(s, sample) || strings.Contains(s, pageEditAsk) {
+		t.Fatalf("alone in a new chat: %s", s)
+	}
+	c.sid = ""
+	c.ask(chatReq{Message: "/alpha /veil make a racing game in the fog"})
+	if s := sent(); !strings.Contains(s, "the alpha skill and the veil skill with /alpha /veil. Its notes and template follow") || !strings.Contains(s, "## The skill alpha: templates/alpha.html") ||
+		!strings.Contains(s, "Put the veil's two lines") || strings.Contains(s, sample) || strings.Contains(s, pageEditAsk) {
+		t.Fatalf("beside one to build from: %s", s)
+	}
+
+	// In a chat with a page.
+	c.sid = ""
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	veiled := strings.Replace(editTestPage, "</body>", "<script src=\"colours.js\"></script>\n<script src=\"veil.js\"></script>\n<script>veil();</script>\n</body>", 1)
+	raw := "A veil lies over the game now.\n\n<<<<<<< FIND\n</body>\n=======\n<script src=\"colours.js\"></script>\n<script src=\"veil.js\"></script>\n<script>veil();</script>\n</body>\n>>>>>>> END"
+	c.o.answer(raw)
+	user, reply := c.ask(chatReq{Message: "/veil put some fog over it"})
+	s := sent()
+	if !strings.HasSuffix(s, pageEditAsk) || user.EditLine != pageEditAsk || !strings.Contains(s, "with /veil. Its notes follow. It goes onto the page this chat has already: put in the lines its notes give with a small change") ||
+		!strings.Contains(s, "Put the veil's two lines") || strings.Contains(s, sample) || strings.Contains(s, "one complete HTML file") {
+		t.Fatalf("onto the chat's page: %s", s)
+	}
+	if p, _ := pageInReply(reply.Content); p != veiled || reply.Edits != raw || reply.PageCheck == nil {
+		t.Fatalf("the reply holds\n%s", reply.Content)
+	}
+	sess, _ := c.a.sessions.Get(c.sid)
+	own := filepath.Join(sess.Folder, "colours.js")
+	if b, err := os.ReadFile(own); err != nil || !asItWasPut(b) || !strings.HasPrefix(string(b), "// colours.js: yours to change.\nwindow.veilColours = { red: 1 };\n") {
+		t.Fatalf("colours.js beside the page: %v\n%s", err, b)
+	}
+
+	// Again: a sentence and the change. What nobody changed by hand gets the skill's newest, what somebody did stays.
+	os.WriteFile(filepath.Join(dir, "assets", "colours.js"), []byte("// colours.js: yours to change.\nwindow.veilColours = { red: 1, blue: 2 };\n"), 0o644)
+	md("Put the veil's two lines before </body>, once.")
+	c.o.answer("Thicker.\n\n<<<<<<< FIND\n<script>veil();</script>\n=======\n<script>veil(2);</script>\n>>>>>>> END")
+	user, reply = c.ask(chatReq{Message: "/veil thicker"})
+	if s := sent(); !strings.Contains(s, "asked for /veil again: keep to what came with it") || !strings.HasSuffix(s, pageEditAsk) || !strings.Contains(reply.Content, "<script>veil(2);</script>") {
+		t.Fatalf("again: %s\n---\n%s", s, reply.Content)
+	}
+	if b, _ := os.ReadFile(own); !strings.Contains(string(b), "blue: 2") || !asItWasPut(b) || strings.Contains(reply.Note, "changes of your own") {
+		t.Fatalf("colours.js nobody changed isn't the newest: %s\n%s", b, reply.Note)
+	}
+	b, _ := os.ReadFile(own)
+	mine := strings.Replace(string(b), "red: 1", "rust: 9", 1)
+	os.WriteFile(own, []byte(mine), 0o644)
+	c.o.answer("Thinner.\n\n<<<<<<< FIND\n<script>veil(2);</script>\n=======\n<script>veil(1);</script>\n>>>>>>> END")
+	_, reply = c.ask(chatReq{Message: "/veil thinner"})
+	if b, _ := os.ReadFile(own); string(b) != mine || !strings.Contains(reply.Note, "This chat's colours.js has changes of your own, so it stays as you left it.") {
+		t.Fatalf("colours.js changed by hand: %s\n%s", b, reply.Note)
+	}
+
+	// An engine that wrote its page into the folder is told the same, and changes it with its tools.
+	veil, _ := c.a.skills.Get("veil")
+	wrote := &Session{Messages: []SessionMessage{{Role: "user", Content: "a game"}, {Role: "assistant", Content: "Done.", Rounds: []ToolRound{{Calls: []ToolCall{{Name: "write_file", File: "game.html"}}}}}}}
+	if line, _, room := c.a.calledLine(c.a.calledJob(wrote, "/veil fog", chatReq{}, []Skill{veil}), nil, false); !strings.Contains(line, "It goes onto the page this chat has already") || !strings.Contains(line, "never write that page out again") || strings.Contains(line, sample) || room > 1000 {
+		t.Fatalf("for an engine (room %d): %s", room, line)
+	}
+	// One whose page stands in its reply can't change it there: it sends it again.
+	said := &Session{Messages: []SessionMessage{{Role: "user", Content: "a game"}, {Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"}}}
+	if line, _, _ := c.a.calledLine(c.a.calledJob(said, "/veil fog", chatReq{}, []Skill{veil}), nil, false); !strings.Contains(line, "so send it again as one HTML file, with the lines its notes give put in") || strings.Contains(line, "never write") || strings.Contains(line, sample) {
+		t.Fatalf("for an engine that answered with its page: %s", line)
+	}
+	alpha, _ := c.a.skills.Get("alpha")
+	if j := c.a.calledJob(wrote, "/veil /alpha fog", chatReq{}, []Skill{veil, alpha}); j.onto {
+		t.Fatal("beside one to build from it isn't only added")
 	}
 }

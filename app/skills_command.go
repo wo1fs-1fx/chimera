@@ -132,7 +132,7 @@ func (a *App) calledJob(sess *Session, text string, req chatReq, called []Skill)
 		words := skillWords(j.text)
 		game := a.gameChat(sess)
 		for _, sk := range a.skills.Offered() {
-			if sk.Style || sk.Look || given[sk.Name] || game && sk.Game || len(skillHits(sk, words)) == 0 {
+			if sk.Style || sk.Look || sk.Adds || given[sk.Name] || game && sk.Game || len(skillHits(sk, words)) == 0 {
 				continue
 			}
 			if (sk.Characters || sk.Assets) && detailOf(req.Detail) == "off" || sk.Characters && a.noCharactersWhy(req) != "" {
@@ -142,7 +142,19 @@ func (a *App) calledJob(sess *Session, text string, req chatReq, called []Skill)
 		}
 		j.biggest = biggestSkill(j.cands)
 	}
+	msgs := compactedMessages(sess)
+	j.onto, j.whole = allAdd(called) && hasPage(msgs), newestPage(msgs).Page != ""
 	return j
+}
+
+// allAdd says whether everything a message called goes onto a page (/fx).
+func allAdd(called []Skill) bool {
+	return len(called) > 0 && !slices.ContainsFunc(called, func(sk Skill) bool { return !sk.Adds })
+}
+
+// hasPage says whether a reply of the chat holds a page, or wrote one into its folder.
+func hasPage(msgs []SessionMessage) bool {
+	return newestPage(msgs).Page != "" || slices.ContainsFunc(msgs, func(m SessionMessage) bool { return m.Role == "assistant" && wrotePage(m) })
 }
 
 // noCharactersWhy is why no computer can make characters for this chat ("" when one can).
@@ -190,6 +202,7 @@ func (a *App) calledLine(j *skillJob, picked []Skill, compact bool) (string, []s
 	var b strings.Builder
 	var names []string
 	skills := append(append([]Skill(nil), j.called...), picked...)
+	build := slices.ContainsFunc(skills, func(sk Skill) bool { return !sk.Adds }) // one of them is something to build with
 	room := 0
 	if j.style != nil {
 		st := *j.style
@@ -201,7 +214,7 @@ func (a *App) calledLine(j *skillJob, picked []Skill, compact bool) (string, []s
 		switch {
 		case compact || page == "":
 			room = 3500 // a page of its own, from the notes
-		case len(skills) == 0:
+		case !build:
 			fence := tickFence(page)
 			fmt.Fprintf(&b, "\n\n## The %s style: a sample page in it, tested as it is\n\n%shtml\n%s\n%s", title, fence, strings.TrimRight(page, "\n"), fence)
 			room = len(page) / 3
@@ -214,11 +227,14 @@ func (a *App) calledLine(j *skillJob, picked []Skill, compact bool) (string, []s
 	var went []string
 	most := 0
 	for _, sk := range skills {
-		if part := a.skillSection(sk, j.text, b.Len()); part != "" {
+		bare := sk.Adds && (j.onto || build || j.style != nil)
+		if part := a.skillSection(sk, j.text, b.Len(), bare); part != "" {
 			b.WriteString(part)
 			names = append(names, sk.Name)
 			went = append(went, sk.Name)
-			most = max(most, skillRoomFor(sk, j.text))
+			if !bare {
+				most = max(most, skillRoomFor(sk, j.text))
+			}
 		}
 	}
 	if len(names) == 0 && len(j.again) == 0 {
@@ -270,8 +286,17 @@ func calledHead(j *skillJob, skills []string, compact bool) string {
 	if len(picked) > 0 {
 		head += " Chimera also picked the " + strings.Join(picked, " and ") + " skill to build with."
 	}
+	build := slices.ContainsFunc(skills, func(n string) bool { // beside what only adds to a page
+		return !slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Name == n && sk.Adds })
+	})
 	switch {
-	case j.style != nil && len(skills) == 0:
+	case j.onto && len(asked) > 0:
+		how := "put in the lines its notes give with a small change, and leave everything else in that page as it is. Don't build the same thing yourself, and never write that page out again."
+		if j.whole {
+			how = "it stands in your reply, where nothing can be changed in its place, so send it again as one HTML file, with the lines its notes give put in and everything else in it as it is. Don't build the same thing yourself."
+		}
+		return head + " Its notes follow. It goes onto the page this chat has already: " + how + " Plan in a line or two. If they're only asking something, answer that instead. This is from Chimera, not something the person wrote.]"
+	case j.style != nil && !build:
 		what := "its notes follow, then a sample page in it that was run in a browser and works"
 		if compact {
 			what = "its notes follow, with the main parts of its CSS"

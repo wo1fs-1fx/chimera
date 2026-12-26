@@ -40,7 +40,7 @@ var builtinSkills embed.FS
 
 const (
 	skillMDMax     = 100_000 // characters of a SKILL.md (Hermes's cap)
-	skillFileMax   = 1 << 20 // bytes of any other file in a skill
+	skillFileMax   = 6 << 20 // bytes of any other file in a skill: /fx's looks.js holds colour tables, up to 144 KB each
 	skillFilesMax  = 200
 	skillDescMax   = 1024 // characters of a description (Claude Code's cap)
 	skillIndexDesc = 60   // characters of a description in an engine's list (Hermes's width)
@@ -69,12 +69,19 @@ type Skill struct {
 	// What a game's pictures are drawn with (metadata.with_games: pixel-art): when a message's words
 	// point at it and at a game as well, both go (skills_pick.go).
 	WithGames bool `json:"with_games,omitempty"`
+	// What it brings goes onto a page rather than being one (metadata.adds: fx): beside another
+	// skill, or in a chat that has a page, its sample page stays out, and a call of it is answered
+	// with a change to that page (skills_command.go).
+	Adds bool `json:"adds,omitempty"`
 	// A look rather than a starting point (metadata.style): given only when the person
 	// calls it with /name (skills_command.go), never picked or listed by itself.
 	Style bool `json:"style,omitempty"`
 	// Files of its assets/ its pages load from beside them (metadata.beside: duo.js), put
 	// into the chat's folder whenever it's given (skills_beside.go).
 	Beside []string `json:"beside,omitempty"`
+	// Those of them that are the person's to change (metadata.yours: fx's looks.js). In a chat's
+	// folder one that was changed stays as it is (skills_beside.go).
+	Yours []string `json:"yours,omitempty"`
 	// Mostly a look already (metadata.look): not picked beside a style the person calls.
 	Look     bool        `json:"look,omitempty"`
 	Title    string      `json:"title,omitempty"`  // how the / menu names it (metadata.title)
@@ -316,12 +323,18 @@ func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill
 	sk.Description, sk.Keywords, sk.body = desc, kw, body
 	head := skillHeader(string(md))
 	sk.Game, sk.WithGames = head["metadata.game"] == "true", head["metadata.with_games"] == "true"
+	sk.Adds = head["metadata.adds"] == "true"
 	sk.Characters = head["metadata.characters"] == "true"
 	sk.Assets = head["metadata.assets"] == "true"
 	sk.Style, sk.Look = head["metadata.style"] == "true", head["metadata.look"] == "true"
 	for _, n := range strings.Split(head["metadata.beside"], ",") {
 		if n = strings.TrimSpace(n); n != "" {
 			sk.Beside = append(sk.Beside, n)
+		}
+	}
+	for _, n := range strings.Split(head["metadata.yours"], ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			sk.Yours = append(sk.Yours, n)
 		}
 	}
 	sk.Title, sk.About, sk.From = oneLine(head["metadata.title"]), oneLine(head["metadata.about"]), head["metadata.from"]

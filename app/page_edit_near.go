@@ -219,3 +219,38 @@ func carried(lines, find, repl []string) (string, bool) {
 	}
 	return strings.Join(out, "\n"), true
 }
+
+// putBetween puts in an edit that only adds lines, whatever else it quotes wrong, when the two lines they go between stand
+// together in one place of the page. A small model quoted the end of its game from memory, "requestAnimationFrame(gameLoop);"
+// for "gameLoop();" right before </script> and </body>. It was asked for the whole page instead, and wrote 20,000
+// characters again for three new lines (Dec 26 2026).
+func putBetween(lines, find, repl []string) (string, bool) {
+	f, r, p := rowsOf(find), rowsOf(repl), rowsOf(lines)
+	if len(r) <= len(f) {
+		return "", false
+	}
+	same := func(a, b row) bool { return a.s == b.s }
+	k := 0 // how many of its lines stand before the new ones
+	for k < len(f) && same(f[k], r[k]) {
+		k++
+	}
+	for k = min(k, len(f)-1); k > 0 && !slices.EqualFunc(f[k:], r[len(r)-len(f)+k:], same); k-- {
+	}
+	if k < 1 || !tells(f[k-1].s) && !tells(f[k].s) {
+		return "", false
+	}
+	at := -1
+	for i := 1; i < len(p); i++ {
+		if same(p[i-1], f[k-1]) && same(p[i], f[k]) {
+			if at >= 0 {
+				return "", false // two places it may mean
+			}
+			at = p[i-1].at
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	add := repl[r[k].at : r[len(r)-len(f)+k-1].at+1]
+	return strings.Join(slices.Concat(lines[:at+1], reindented(add, []string{find[f[k-1].at]}, lines[at:at+1]), lines[at+1:]), "\n"), true
+}

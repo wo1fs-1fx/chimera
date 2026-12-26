@@ -799,7 +799,7 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	onOlderSet(t, toolSetSite)
 	folder, _ := toolFolder(t)
-	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 20480 })
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 20480 + estimateTokens(withDiagrams(diagramNote, "")) })
 	gen, err := a.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
 	if err != nil {
 		t.Fatal(err)

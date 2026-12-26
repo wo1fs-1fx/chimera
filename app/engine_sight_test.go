@@ -555,7 +555,7 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	sess, _ := a.sessions.Get(gen.sessionID)
 	st := sess.Start
 	spec, _ := a.engines.Spec("fake")
-	if st == nil || !st.Sees || st.Tools != toolSetVersion || st.Note != spec.noteFor(kitOf(st), true, a.deskFacts(), st.Skills, notesBlock(st.Notes)) || !noteSees(st.Note) {
+	if st == nil || !st.Sees || st.Tools != toolSetVersion || st.Note != spec.noteFor(kitOf(st), true, a.deskFacts(), st.Skills, withDiagrams(diagramsFor(kitOf(st)), notesBlock(st.Notes))) || !noteSees(st.Note) {
 		t.Fatalf("its start: %+v", st)
 	}
 	m, reply := sess.Messages[0], sess.Messages[1]
@@ -640,7 +640,7 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	if v := a.sessionView(sess); !v.Sees || v.ToolTokens != kit.tokens() || v.NoteTokens != estimateTokens(st.Note)+roomLineTokens+kit.tokens() {
 		t.Fatalf("the chat's view: sees %v, %d and %d tokens", v.Sees, v.NoteTokens, v.ToolTokens)
 	}
-	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.noteFor(kit, !a.config().SkillsAuto, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() ||
+	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.noteFor(kit, !a.config().SkillsAuto, a.deskFacts(), a.skillIndexFor(toolSetVersion), withDiagrams(diagramsFor(kit), "")))+roomLineTokens+kit.tokens() ||
 		v.ToolTokens != kit.tokens() {
 		t.Fatalf("the engine's view: %+v", v)
 	}

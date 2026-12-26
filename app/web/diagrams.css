@@ -1,0 +1,9 @@
+/* A diagram in a reply (diagrams.js): the picture in the block its text stands in, and a line under one that has none. */
+.preview.drawn { display: block; height: auto; min-height: 0; resize: none; background: #1e2124; }
+.preview.drawn .dg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.preview.drawn .preview-bar { background: none; border-bottom: 0; }
+.preview.drawn:fullscreen, .preview.drawn.pseudo-full { display: flex; flex-direction: column; height: 100%; }
+.preview.drawn:fullscreen .dg, .preview.drawn.pseudo-full .dg { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.code[data-lang="d2"].previewing .code-lines { display: none; }
+.dg-told { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 12px; border-top: 1px solid var(--edge-soft); color: var(--pewter); font-size: 12.5px; }
+.dg-told > span:nth-child(2) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }

@@ -1605,7 +1605,8 @@ function filesHTML(m) {
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
+    const open = f.mime === "image/svg+xml" ? `download="${esc(f.name)}"` : `target="_blank" rel="noopener"`; // an SVG is only ever handed out as a file
+    return `<figure><a href="${esc(u)}" ${open}><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {
@@ -2740,7 +2741,8 @@ function mdTable(rows, sep) {
 }
 
 // ---------- code blocks ----------
-const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts", json: "json", python: "py", py: "py", bash: "sh", sh: "sh", zsh: "sh", shell: "sh", go: "go", rust: "rs", c: "c", cpp: "cpp", java: "java", swift: "swift", sql: "sql", yaml: "yaml", yml: "yaml", xml: "xml", md: "md", markdown: "md", glsl: "glsl", lua: "lua", ruby: "rb", php: "php" };
+const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts", json: "json", python: "py", py: "py", bash: "sh", sh: "sh", zsh: "sh", shell: "sh", go: "go", rust: "rs", c: "c", cpp: "cpp", java: "java", swift: "swift", sql: "sql", yaml: "yaml", yml: "yaml", xml: "xml", md: "md", markdown: "md", glsl: "glsl", lua: "lua", ruby: "rb", php: "php", d2: "d2" };
+const isDiagram = (lang) => lang === "d2"; // diagrams.js draws it
 const isPageCode = (lang, code) => lang === "html" || lang === "htm" || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code));
 const isSVGCode = (lang, code) => lang === "svg" || (lang === "xml" && /^\s*<svg[\s>]/i.test(code)) || (!lang && /^\s*<svg[\s>]/i.test(code));
 function codeBlock(code, lang, n, closed, opts, was) {
@@ -2752,13 +2754,13 @@ function codeBlock(code, lang, n, closed, opts, was) {
     }
   }
   const lines = code ? code.split("\n").length : 0;
-  const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
+  const page = isPageCode(lang, code), svg = isSVGCode(lang, code), diagram = isDiagram(lang);
   // A finished page or drawing can be shown; a whole page is shown straight away.
   // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
-  const preview = closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
-  const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
+  const preview = closed && !opts.live && diagram ? "auto" : closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
+  const heldNote = preview && opts.held && !diagram ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
-  const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
+  const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">${diagram ? "Text" : "Code"}</button><button type="button" class="code-tab" data-code-act="preview">${diagram ? "Diagram" : svg ? "Picture" : "Preview"}</button>` : "";
   // Colored as it's written too, however long (highlight.js): a long reply is drawn
   // again less often instead (painter), so the page stays quick.
   const colored = highlightCode(code, lang, closed);
@@ -2766,7 +2768,7 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const edited = opts.edit && was !== undefined && was !== code
     ? `<span class="code-edited">edited by you</span><button type="button" class="code-putback" data-code-act="putback" title="Put back the code the model wrote">Put back</button>` : "";
   return `<div class="code${long ? " long" : ""}" data-code="${n}" data-lang="${esc(lang)}"${preview ? ` data-preview="${preview}"` : ""}>
-<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${heldNote}${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
+<div class="code-head"><span class="code-lang">${esc(diagram ? "diagram" : lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${heldNote}${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
 <pre><code>${colored}</code></pre>${long ? `<button type="button" class="code-more" data-code-act="more">Show all ${fmtNum(lines)} lines</button>` : ""}</div>`;
 }
 function codeText(block) { return $(":scope > pre > code", block).textContent; }
@@ -2934,6 +2936,7 @@ async function showPageFile(block, box) {
 // files next to it (in the chat's folder) are served from a one-off address
 // that runs on an origin of its own, so it can't reach Chimera.
 async function showPreview(block) {
+  if (isDiagram(block.dataset.lang) && !$(".preview", block)) { showDiagram(block); return; } // diagrams.js
   block.classList.add("previewing");
   $$(".code-tab", block).forEach((b) => b.classList.toggle("on", b.dataset.codeAct === "preview"));
   if ($(".preview", block)) return;
@@ -3040,6 +3043,9 @@ async function codeAction(t) {
     case "cancel-edit": cancelCode(block); break;
     case "save-edit": saveCode(block); break;
     case "putback": putBackCode(block); break;
+    case "picture": saveDiagram(block); break; // diagrams.js, and the two below
+    case "redraw": showDiagram(block); break;
+    case "askdiagram": askDiagram(block); break;
   }
 }
 
@@ -3366,7 +3372,7 @@ function messageEl(m, idx) {
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
 <div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
-<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
+<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
@@ -4004,6 +4010,7 @@ function fillAssistant(el, m) {
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
   syncChange();
   setSaveFiles(tools, live ? "" : m.content);
+  planButton(el, m); // plans.js
   if (!live) { watchPreviews(body); watchModels(body); }
   fillRate(el, m);
 }
@@ -4746,7 +4753,7 @@ async function enterChat() {
 const slash = { open: false, items: [], pick: 0, q: null, dismissed: -1 };
 const styleName = (n) => (skills.list.find((s) => s.name === n) || {}).title || n.charAt(0).toUpperCase() + n.slice(1);
 const swatchHTML = (colors) => ((colors || []).length ? `<span class="cmd-sw" aria-hidden="true">${colors.slice(0, 3).map((c) => `<i style="background:${esc(c)}"></i>`).join("")}</span>` : "");
-const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ name: s.name, style: !!s.style, title: s.title || "", colors: s.colors || [],
+const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ name: s.name, style: !!s.style, adds: !!s.adds, title: s.title || "", colors: s.colors || [],
   about: s.about || String(s.description || "").split(/\.(?:\s|$)/)[0], keywords: s.keywords || [], off: !!s.off, failed: !!(s.check && s.check.status === "failed") }))
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
@@ -4870,7 +4877,8 @@ function hintHTML() {
   const all = skillHint.names.filter((n) => !skillHint.dismissed.has(n)).map((n) => commandList().find((x) => x.name === n)).filter(Boolean); // two at most: a game, and what its pictures are drawn with
   if (!all.length || draftCalls().length) return "";
   const names = all.map((c) => c.name).join(" "), slashes = all.map((c) => `/${c.name}`).join(" "), one = all.length === 1;
-  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${one ? "A tested starting point fits" : "Tested starting points fit"} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to start from ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>Start from ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
+  const adds = one && all[0].adds, fits = adds ? "This fits" : one ? "A tested starting point fits" : "Tested starting points fit"; // one that goes onto a page is nothing to start from
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${fits} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to ${adds ? "use" : "start from"} ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>${adds ? "Use" : "Start from"} ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
 }
 
 // The chips for what the draft calls, and what it means for sending.
@@ -7276,6 +7284,7 @@ async function msgAction(t) {
     case "edit": editMessage(el); break;
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
+    case "plan": openPlan(el); break; // plans.js
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";

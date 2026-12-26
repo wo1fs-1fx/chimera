@@ -258,7 +258,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]int{"deleted": n})
 	})
-	mux.HandleFunc("PUT /api/sessions/{id}/messages/{index}/content", a.handleEditReply) // a reply's code changed by hand (code_edit.go)
+	mux.HandleFunc("PUT /api/sessions/{id}/messages/{index}/content", a.handleEditReply)   // a reply's code changed by hand (code_edit.go)
+	mux.HandleFunc("PUT /api/sessions/{id}/messages/{index}/drawing", a.handlePlanDrawing) // the drawing of a reply's plan (plan_board.go)
 	mux.HandleFunc("POST /api/sessions/{id}/save-page", a.handleSavePage)
 	mux.HandleFunc("POST /api/sessions/{id}/save-files", a.handleSaveFiles) // a message's files (save_files.go)
 	mux.HandleFunc("GET /api/sessions/{id}/notes-file", a.handleNotesFile)  // its folder's notes file (notes_file.go)

@@ -652,6 +652,7 @@ function liveSameFolds(old, fresh) {
 function liveCited(box) {
   for (const el of $$(":scope > .msg.assistant", box)) {
     const m = el._m, body = $(".body", el);
+    if (m) planButton(el, m); // plans.js: whether it's a plan goes by what was asked, too
     if (!m || m.status === "pending" || !body || $(".cite", body) || !prevHits(el).length) continue;
     citeChips(el, body, m.content || "");
     fillDocsCited(el, m);

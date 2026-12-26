@@ -187,3 +187,63 @@ func TestARepairThatWasMadeAlready(t *testing.T) {
 		}
 	}
 }
+
+// Edits that would end the page's script in its middle don't go in (Dec 26 2026: the rest of the code stood on the page as
+// words, and nothing told of it), unless the reply puts it right itself, further down.
+func TestAnEditNeverEndsAScriptInItsMiddle(t *testing.T) {
+	const page = "<!DOCTYPE html>\n<html><body>\n<canvas></canvas>\n<script>\nfunction animate() {\n  requestAnimationFrame(animate);\n}\n\nanimate();\n\n// resize\naddEventListener('resize', fit);\n</script>\n</body>\n</html>"
+	const lines = "<script src=\"looks.js\"></script>\n<script src=\"fx.js\"></script>\n<script>fx({ look: \"Film\" });</script>"
+	early := pageEdit{Find: "animate();\n", Replace: "animate();\n</script>\n" + lines}
+	right := pageEdit{Find: "</body>\n</html>", Replace: lines + "\n</body>\n</html>"}
+	if r := editPage(page, []pageEdit{early}); len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "end in its middle") || r.Page != page {
+		t.Errorf("the script ends in its middle: %q\n%s", r.Misses, r.Page)
+	}
+	want := strings.Replace(page, "</body>", lines+"\n</body>", 1)
+	for name, edits := range map[string][]pageEdit{
+		"the right one alone":     {right},
+		"put right by the reply":  {pageEdit{Find: "animate();\n", Replace: "animate();\n" + lines + "\n</script>"}, right},
+		"the last end stays last": {pageEdit{Find: "</script>\n</body>", Replace: "</script>\n" + lines + "\n</body>"}},
+	} {
+		if r := editPage(page, edits); len(r.Misses) > 0 || r.Page != want {
+			t.Errorf("%s: %q\n%s", name, r.Misses, r.Page)
+		}
+	}
+	// a page that had one too many before, or writes tags in its words, is changed as ever
+	odd := strings.Replace(page, "</body>", "</script>\n</body>", 1)
+	says := strings.Replace(page, "// resize", "const tag = '<script>';", 1)
+	for _, p := range []string{odd, says} {
+		if r := editPage(p, []pageEdit{{Find: "addEventListener('resize', fit);", Replace: "addEventListener('resize', again);"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "again);") {
+			t.Errorf("%q\n%s", r.Misses, r.Page)
+		}
+	}
+}
+
+// New lines go where the two lines around them stand together, though another line of the edit is quoted wrong (Dec 26 2026).
+func TestNewLinesGoBetweenTheTwoTheyBelongBetween(t *testing.T) {
+	const page = "<script>\nfunction gameLoop() {\n  if (over) {\n    requestAnimationFrame(gameLoop);\n    return;\n  }\n  draw();\n  requestAnimationFrame(gameLoop);\n}\n\nfunction startGame() {\n  lives = 3;\n}\n\ngameLoop();\n</script>\n</body>\n</html>"
+	edit := func(find, repl string) pageEdited { return editPage(page, []pageEdit{{Find: find, Replace: repl}}) }
+	const lines = "<script src=\"fx.js\"></script>\n<script>fx({ look: \"VHS\" });</script>"
+	r := edit("requestAnimationFrame(gameLoop);\n</script>\n</body>", "requestAnimationFrame(gameLoop);\n</script>\n"+lines+"\n</body>")
+	if want := strings.Replace(page, "</script>\n</body>", "</script>\n"+lines+"\n</body>", 1); len(r.Misses) > 0 || r.Page != want || r.Eased != 1 {
+		t.Errorf("before </body>: %q\n%s", r.Misses, r.Page)
+	}
+	r = edit("  lives = 5;\n}\n\ngameLoop();", "  lives = 5;\n}\n\nlet best = 0;\n\ngameLoop();")
+	if want := strings.Replace(page, "}\n\ngameLoop();", "}\nlet best = 0;\n\ngameLoop();", 1); len(r.Misses) > 0 || r.Page != want {
+		t.Errorf("between two parts: %q\n%s", r.Misses, r.Page)
+	}
+	for name, e := range map[string][2]string{
+		"the two stand together in two places":     {"over();\nrequestAnimationFrame(gameLoop);\nreturn;", "over();\nrequestAnimationFrame(gameLoop);\nscore++;\nreturn;"},
+		"the two never stand together":             {"stopEverything();\nfunction startGame() {\n</script>", "stopEverything();\nfunction startGame() {\nscore = 0;\n</script>"},
+		"neither says enough":                      {"stop();\n}\n}", "stop();\n}\nscore = 0;\n}"},
+		"it takes something out, too":              {"stop();\n</script>\n</body>", "</script>\n" + lines + "\n</body>"},
+		"it changes the line it has wrong as well": {"stop();\n</script>\n</body>", "start();\n</script>\n" + lines + "\n</body>"},
+	} {
+		where := page
+		if strings.HasPrefix(name, "the two stand") {
+			where = strings.Replace(page, "  draw();\n  requestAnimationFrame(gameLoop);\n}", "  draw();\n  requestAnimationFrame(gameLoop);\n  return;\n}", 1)
+		}
+		if r := editPage(where, []pageEdit{{Find: e[0], Replace: e[1]}}); len(r.Misses) != 1 || r.Page != where {
+			t.Errorf("%s: it went in\n%s", name, r.Page)
+		}
+	}
+}

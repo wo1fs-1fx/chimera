@@ -1085,6 +1085,10 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		{"draw an animated sprite of a ghost with a lantern, i want to save it as a png", "pixel-art"},
 		{"make 16-bit sprites of a fox, an owl and a bear", "pixel-art"},
 		{"make a sprite sheet of a slime that hops", "pixel-art"},
+		{"make it look like an old vhs tape", "fx"},
+		{"make me a page with sliders to color grade a photo", "fx"},
+		{"create a crt effect with scanlines", "fx"},
+		{"make it look like a 35mm film with film grain", "fx"},
 		{"make a 3d viewer for a sprite of mine", "three-scene"},
 		{"make a three.js page that shows my excavator and lets me turn it", "three-scene"},
 		{"make a 3d viewer for a model of my house", "three-scene"},
@@ -1114,7 +1118,7 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 				cands = append(cands, sk)
 			}
 		}
-		for _, sk := range pickByWords(&skillJob{text: text, cands: cands}) {
+		for _, sk := range pickByWords(&skillJob{text: text, cands: cands, offer: true}) {
 			names = append(names, sk.Name)
 		}
 		return names
@@ -1127,10 +1131,59 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		"make 8-bit sprites for my platformer game":                            "pixel-art",
 		"make pixel art textures of brick and moss for a first person shooter": "pixel-art",
 		"make a pixel art picture of a harbour":                                "pixel-art",
+		"make a platformer with a crt filter":                                  "platformer fx",
+		"make a racing game with a game boy look":                              "racing-game fx",
+		"make a small harbour scene in three.js with film grain":               "three-scene fx",
+		"make a noir detective text adventure":                                 "text-adventure",
+		"make a platformer with sound fx":                                      "platformer",
+		"add a vhs look to my game":                                            "fx",
+		"put some film grain and a vignette on it":                             "fx",
+		"can you give it a crt effect?":                                        "fx",
+		"give the zombies a minesweeper hat":                                   "",
+		"add two more levels to the platformer":                                "",
+		"why does film grain look good?":                                       "",
 	} {
 		if got := strings.Join(both(text), " "); got != want {
 			t.Errorf("%q went to %q, want %q", text, got, want)
 		}
+	}
+	// What's meant for a program of its own gets no page's starting point, whatever its words are about.
+	for text, want := range map[string]string{
+		"write a blender script that adds film grain and a vignette in the compositor": "",
+		"write a python script that adds film grain to a video with ffmpeg":            "",
+		"make a lut for davinci resolve that looks like kodak film":                    "",
+		"make a vhs effect in after effects":                                           "",
+		"make a crt shader for blender":                                                "",
+		"add film grain to my blender render":                                          "",
+		"write a python script that draws charts with matplotlib":                      "",
+		"make a page that shows my blender renders with film grain":                    "fx",
+		"make a flashcards app to learn python functions":                              "flashcards",
+		"make a landing page for my blender add-on":                                    "landing-page",
+	} {
+		if got := strings.Join(a.suggestSkills("", text, chatReq{}), " "); got != want {
+			t.Errorf("for %q it suggests %q, want %q", text, got, want)
+		}
+	}
+	// One that adds to a page is offered again in a chat it was given to; one to build from isn't.
+	sess := a.sessions.New()
+	sess.Messages = []SessionMessage{{Role: "user", Content: "/platformer /fx a fox", Skills: []string{"platformer", "fx"}}, {Role: "assistant", Content: "Here it is."}}
+	a.sessions.Save(sess)
+	if got := strings.Join(a.suggestSkills(sess.ID, "make it look like an old vhs tape", chatReq{}), " "); got != "fx" {
+		t.Errorf("in a chat that has it already: %q", got)
+	}
+	if got := strings.Join(a.suggestSkills(sess.ID, "make a platformer with a crt filter", chatReq{}), " "); got != "fx" {
+		t.Errorf("a platformer again: %q", got)
+	}
+	// Where skills are picked by themselves, it goes with a new page, never over one the chat has.
+	if j := a.skillJobFor(&Session{}, "make a platformer with a crt filter", chatReq{}, false); j == nil || !hasSkill(j.cands, "fx") {
+		t.Errorf("a new page picks %+v", j)
+	}
+	sess.Messages[1].Content = "Here it is.\n\n```html\n<!doctype html>\n<html><body><canvas></canvas><script>draw()</script></body></html>\n```"
+	if j := a.skillJobFor(sess, "make it look like an old vhs tape", chatReq{}, false); j != nil {
+		t.Errorf("over the page it picks %+v", j.cands)
+	}
+	if got := pickByWords(&skillJob{text: "add a vhs look to my game", cands: []Skill{{Name: "fx", Keywords: []string{"vhs look"}, Adds: true}}}); len(got) != 0 {
+		t.Errorf("adding to something isn't making it: %+v", got)
 	}
 	// A third-person shooter isn't a sword fight (the user's marine and zombies, Nov 29).
 	for _, text := range []string{"make a third person zombie shooter",
@@ -1162,20 +1215,20 @@ func TestAGameChatTakesNoOtherGame(t *testing.T) {
 		return &Session{Messages: []SessionMessage{{Role: "user", Content: "make it", Skills: []string{skill}}, {Role: "assistant", Content: "done"}}}
 	}
 	game := after("third-person-shooter")
-	if got := picks(a.skillJobFor(&Session{}, "make the zombies faster", req)); !contains(got, "top-down-shooter") {
+	if got := picks(a.skillJobFor(&Session{}, "make the zombies faster", req, false)); !contains(got, "top-down-shooter") {
 		t.Fatalf("a new chat: %v", got)
 	}
-	if got := picks(a.skillJobFor(game, "make the zombies faster", req)); len(got) != 0 {
+	if got := picks(a.skillJobFor(game, "make the zombies faster", req, false)); len(got) != 0 {
 		t.Fatalf("a game chat: %v", got)
 	}
-	if got := picks(a.skillJobFor(game, "and a dashboard of my kills", req)); !contains(got, "dashboard") {
+	if got := picks(a.skillJobFor(game, "and a dashboard of my kills", req, false)); !contains(got, "dashboard") {
 		t.Fatalf("a game chat asking for an app: %v", got)
 	}
-	if got := picks(a.skillJobFor(after("dashboard"), "now a zombie game", req)); !contains(got, "top-down-shooter") {
+	if got := picks(a.skillJobFor(after("dashboard"), "now a zombie game", req, false)); !contains(got, "top-down-shooter") {
 		t.Fatalf("an app chat: %v", got)
 	}
 	fix := pageFixAsk + " Chimera played it in a hidden Chrome and found:\n- script error. Line 6 is `zombies = [];`\n\nFix that and send the whole page again, as one HTML file."
-	if j := a.skillJobFor(&Session{}, fix, req); j != nil {
+	if j := a.skillJobFor(&Session{}, fix, req, false); j != nil {
 		t.Fatalf("Ask it to fix that picked %v", picks(j))
 	}
 	signal, _ := a.skills.Get("signal")
@@ -1285,7 +1338,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	}
 	spec, _ := a.engines.Spec("fake")
 	kit := a.startKit(spec.context(), false)
-	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
+	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), withDiagrams(diagramsFor(kit), "")))+roomLineTokens+kit.tokens() {
 		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
 	}
 
@@ -1306,7 +1359,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	}
 	waitSaved(t, a, g5)
 	s5, _ := a.sessions.Get(g5.sessionID)
-	if s5.Start.Note != spec.noteFor(kitOf(s5.Start), false, a.deskFacts(), s5.Start.Skills, notesBlock(s5.Start.Notes)) || !strings.Contains(s5.Start.Note, "When a request matches one") {
+	if s5.Start.Note != spec.noteFor(kitOf(s5.Start), false, a.deskFacts(), s5.Start.Skills, withDiagrams(diagramsFor(kitOf(s5.Start)), notesBlock(s5.Start.Notes))) || !strings.Contains(s5.Start.Note, "When a request matches one") {
 		t.Fatalf("with the switch on, the note:\n%s", s5.Start.Note)
 	}
 
@@ -1332,4 +1385,45 @@ func TestAnOpenSkillShowsWhatAnotherWindowSaved(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	t.Log(strings.TrimSpace(string(out)))
+}
+
+// A skill's file may hold a folder of colour tables (/fx's looks.js), and its window still shows and saves it (Dec 26 2026: over
+// 200 KB it said that the file isn't text).
+func TestASkillsWindowTakesALargeFile(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	dir := writeTestSkill(t, a.skills.dir, "veil", "A veil over a picture.", "veil", testSkillPage, "")
+	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	looks := "window.looks = [\n" + strings.Repeat(`"`+strings.Repeat("AbC9", 36000)+"\",\n", 20) + "];\n"
+	os.WriteFile(filepath.Join(dir, "assets", "looks.js"), []byte(looks), 0o644)
+	ask := func(method, body string) (int, string) {
+		req := httptest.NewRequest(method, "http://127.0.0.1:7470/api/skills/veil", strings.NewReader(body))
+		req.Header.Set("X-Chimera", "1")
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	var got struct {
+		Files []skillFileView `json:"files"`
+	}
+	code, body := ask("GET", "")
+	json.Unmarshal([]byte(body), &got)
+	if i := slices.IndexFunc(got.Files, func(f skillFileView) bool { return f.Path == "assets/looks.js" }); code != 200 || i < 0 || got.Files[i].Text != looks {
+		t.Fatalf("a file of %s isn't shown (%d)", humanBytes(int64(len(looks))), code)
+	}
+	put := func(text string) (int, string) {
+		b, _ := json.Marshal(map[string]any{"files": map[string]string{"assets/looks.js": text}})
+		return ask("PUT", string(b))
+	}
+	if code, body := put(looks + "// one more\n"); code != 200 {
+		t.Fatalf("it can't be saved: %d %s", code, body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "assets", "looks.js")); string(b) != looks+"// one more\n" {
+		t.Fatal("what was saved isn't what was sent")
+	}
+	if sk, _ := a.skills.Get("veil"); sk.Problem != "" {
+		t.Fatalf("with it the skill can't be used: %s", sk.Problem)
+	}
+	if code, body := put(strings.Repeat("x", skillFileMax+1)); code == 200 || !strings.Contains(body, "over the 6 MB a skill's file may be") {
+		t.Fatalf("one that's too large: %d %s", code, body)
+	}
 }

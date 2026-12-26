@@ -85,4 +85,9 @@ func TestAToolsKnobsAreSetOnlyByName(t *testing.T) {
 			t.Errorf("%q: the note says %q", c.request, note)
 		}
 	}
+	// A long number is written out: a seed in the note is there to be asked for again.
+	o.next(`{"seed":229544445,"cfg":7.5}`, "", "", 5)
+	if _, note := a.readPluginOptions(context.Background(), m, "a rose, cfg 7.5, seed 229544445", true, func(string) {}); note != "Options from your request: cfg 7.5, seed 229544445." {
+		t.Errorf("a long seed: %q", note)
+	}
 }
