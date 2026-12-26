@@ -27,8 +27,11 @@ type assetMaker struct {
 	Name   string
 	Image  string // a Head that makes a picture from words
 	Draw   string // one that can redraw a given picture (a character over the rig's pose)
+	Edits  bool   // its Draw changes a picture by an instruction, as FLUX.2 klein does, rather than drawing over it
 	Mesh   string // a Head that makes a 3D mesh from a picture
 	Rig    string // this computer's rig Head
+	// RigGiven: that one also rigs a model it's given, which another 3D tool made of the same drawing.
+	RigGiven bool
 	// Textured is a Head that makes whole textured models: it makes the shapes only when no computer has a mesh
 	// Head (shapesFromTextured).
 	Textured string
@@ -96,7 +99,7 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 			m.Image = p.ID
 		}
 		if redraw && m.Draw == "" {
-			m.Draw = p.ID
+			m.Draw, m.Edits = p.ID, slices.Contains(p.Caps, "image-edit")
 		}
 		if meshHead(p) {
 			kind, paints := slices.Contains(p.TaskKinds, "mesh-generation"), paintsWell(p)
@@ -150,6 +153,9 @@ func (a *App) rigHead() string {
 	return ""
 }
 
+// rigsGiven is what a rig Head's probe says when it can rig a model it's given (heads/rig-transfer/run.py, GIVEN).
+const rigsGiven = "rigs-a-given-model"
+
 // assetMakers is the computers that can make assets for a request: this one first.
 func (a *App) assetMakers(scope pluginScope) []assetMaker {
 	cfg := a.config()
@@ -157,6 +163,9 @@ func (a *App) assetMakers(scope pluginScope) []assetMaker {
 	if a.tools != nil {
 		here.add(a.tools.PluginInfos())
 		here.Rig = a.rigHead()
+		if p := a.tools.Plugin(here.Rig); p != nil {
+			here.RigGiven = slices.Contains(p.Probe.Caps, rigsGiven)
+		}
 	}
 	var out []assetMaker
 	if here.useful() {
@@ -265,6 +274,26 @@ func assetInput(words string, opts map[string]any, name string, picture []byte) 
 	return b
 }
 
+// rigInput is a character's drawing for the rig Head, with a model of it when another tool has made one.
+func rigInput(name string, drawing, model []byte) []byte {
+	in := map[string]any{"request": "rig this character", "return": "files", "options": map[string]any{},
+		"image": map[string]string{"name": name + ".png", "data_base64": base64.StdEncoding.EncodeToString(drawing)}}
+	if model != nil && base64.StdEncoding.EncodedLen(len(model)+len(drawing)) < pluginInputMax-1<<20 {
+		in["mesh"] = map[string]string{"name": name + ".glb", "data_base64": base64.StdEncoding.EncodeToString(model)}
+	}
+	b, _ := json.Marshal(in)
+	return b
+}
+
+// characterPicture is what a picture Head is asked for a character, given the picture of the rig's pose: a tool that
+// edits needs an instruction, and what a tool that draws over the picture needs is poseWords.
+func characterPicture(look string, edits bool) string {
+	if look = dressChildren(look); edits {
+		return "Replace the grey mannequin in this picture with " + strings.TrimRight(look, " .") + ". " + poseEdit
+	}
+	return look + ". " + poseWords
+}
+
 // ---------- the run ----------
 
 type assetJob struct {
@@ -361,8 +390,13 @@ func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
 	if s.avoid[m.Device] || m.Looker && s.kind != "look" && s.kind != "check" || !m.has(s.kind) {
 		return false
 	}
-	if s.kind == "mesh" && !m.Paints && s.began.IsZero() && r != nil && r.paintersKeepUp(s) {
-		return false
+	if s.kind == "mesh" && !m.Paints {
+		if s.job.made.Kind == kindCharacter { // the rig Head makes such a shape itself
+			return false
+		}
+		if s.began.IsZero() && r != nil && r.paintersKeepUp(s) {
+			return false
+		}
 	}
 	// While an engine writes here, this computer leaves the pictures and 3D shapes to
 	// the others that can make them, and rigs only (the rig Head is its own).
@@ -382,6 +416,14 @@ const paintersAhead = 4
 // hasPainter says whether a computer's 3D Head paints its models well (paintsWell).
 func (r *assetRun) hasPainter() bool {
 	return slices.ContainsFunc(r.makers, func(m assetMaker) bool { return m.Paints && m.Mesh != "" })
+}
+
+// modelsCharacters says whether a character's model comes from such a tool, with textures all round, and is only rigged
+// here. The rig Head by itself builds a bare shape and paints it from the drawing, which shows nothing but the front; and
+// that shape takes this computer's graphics chip a minute or more, where rigging alone takes its processor ten seconds
+// (Dec 25 2026).
+func modelsCharacters(makers []assetMaker) bool {
+	return slices.ContainsFunc(makers, func(m assetMaker) bool { return m.RigGiven }) && slices.ContainsFunc(makers, func(m assetMaker) bool { return m.Paints && m.Mesh != "" })
 }
 
 // paintersKeepUp says whether a shape is left to the computers whose 3D Head paints well. One made elsewhere is painted
@@ -512,8 +554,9 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 		return !slices.ContainsFunc(r.makers, func(o assetMaker) bool { return o.lane() != m.lane() && s.canRun(o, r) })
 	}
 	// feeds: a prop's picture whose 3D shape another computer would make while it has
-	// nothing to do. On Nov 30 the Studio drew and rigged both characters first, and
-	// FX2, which could only make 3D shapes, waited 11 minutes for its first picture.
+	// nothing to do, or a character's drawing where another makes its model. On Nov 30 the
+	// Studio drew and rigged both characters first, and FX2, which could only make 3D
+	// shapes, waited 11 minutes for its first picture.
 	hungry := map[string]bool{}
 	for _, o := range r.makers {
 		if o.lane() != m.lane() && !o.Looker && o.Mesh != "" && (o.Paints || !r.hasPainter()) && !slices.ContainsFunc(r.ready, func(x *assetStep) bool { return x.canRun(o, r) }) {
@@ -521,7 +564,7 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 		}
 	}
 	feeds := func(s *assetStep) bool {
-		return len(hungry) > 0 && s.kind == "picture" && budgetClass(s.job.made.Kind) == 1
+		return len(hungry) > 0 && (s.kind == "picture" && budgetClass(s.job.made.Kind) == 1 || s.kind == "draw" && modelsCharacters(r.makers))
 	}
 	type key struct {
 		look, feeds, only bool
@@ -621,7 +664,7 @@ func (r *assetRun) work(m assetMaker) {
 
 		files, summary, seen, looked, err := r.runStep(ctx, m, s, func(_ string, f float64) {
 			r.mu.Lock()
-			if part := stepPart(s.kind, f); s.twin == nil || part > s.job.part {
+			if part := stepPart(s, f); s.twin == nil || part > s.job.part {
 				s.job.part = part
 			}
 			r.reportLocked(false)
@@ -658,6 +701,8 @@ func (r *assetRun) work(m assetMaker) {
 				s.twin.twin = nil
 			} else if slices.ContainsFunc(r.makers, func(o assetMaker) bool { return s.canRun(o, r) }) {
 				r.ready = append(r.ready, s)
+			} else if s.kind == "mesh" && s.job.made.Kind == kindCharacter { // the rig Head can do without
+				r.pushLocked(&assetStep{job: s.job, kind: "rig", avoid: map[string]bool{}})
 			} else {
 				r.failLocked(s.job, err)
 			}
@@ -677,18 +722,23 @@ func (r *assetRun) work(m assetMaker) {
 }
 
 // stepPart is how far an asset is, given how far one of its steps is.
-func stepPart(kind string, f float64) float64 {
+func stepPart(s *assetStep, f float64) float64 {
 	f = min(1, max(0, f))
-	switch kind {
-	case "draw":
+	character := s.job.made.Kind == kindCharacter
+	switch {
+	case s.kind == "draw":
 		return 0.2 * f
-	case "check":
+	case s.kind == "check":
 		return 0.2
-	case "rig":
+	case s.kind == "rig" && s.job.mesh != nil:
+		return 0.85 + 0.15*f
+	case s.kind == "rig":
 		return 0.2 + 0.8*f
-	case "picture":
+	case s.kind == "picture":
 		return 0.25 * f
-	case "mesh":
+	case s.kind == "mesh" && character:
+		return 0.2 + 0.65*f
+	case s.kind == "mesh":
 		return 0.25 + 0.65*f
 	}
 	return 0
@@ -698,9 +748,9 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 	j := s.job
 	switch s.kind {
 	case "draw":
-		files, summary, err = r.run(ctx, m, m.Draw, assetInput(dressChildren(j.made.Look)+". "+poseWords, nil, "pose.png", r.pose), progress)
+		files, summary, err = r.run(ctx, m, m.Draw, assetInput(characterPicture(j.made.Look, m.Edits), nil, "pose.png", r.pose), progress)
 	case "rig":
-		files, summary, err = r.run(ctx, m, m.Rig, assetInput("rig this character", nil, j.made.Name+".png", j.made.Picture), progress)
+		files, summary, err = r.run(ctx, m, m.Rig, rigInput(j.made.Name, j.made.Picture, j.mesh), progress)
 	case "picture":
 		words, opts := assetPicture(j.made.assetAsk)
 		if j.corner {
@@ -711,6 +761,9 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		opts := map[string]any{"texture": false}
 		if s.own {
 			opts = map[string]any{"texture": true, "faces": ownTriangles[j.made.Kind]}
+		}
+		if j.made.Kind == kindCharacter { // as drawn: with its arms held out, a tool that stands things up straight tilted a knight by 10 degrees
+			opts["upright"] = false
 		}
 		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", j.made.Picture), progress)
 	case "look":
@@ -751,7 +804,7 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			r.pushLocked(&assetStep{job: j, kind: "check", avoid: map[string]bool{}})
 			return
 		}
-		r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
+		r.drawnLocked(j)
 	case "rig":
 		glb := firstFile(files, isGLB)
 		if glb == nil {
@@ -786,13 +839,28 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 		}
 		r.picturedLocked(j)
 	case "mesh":
-		if j.mesh = firstFile(files, isGLB); j.mesh == nil {
+		j.mesh = firstFile(files, isGLB)
+		if j.made.Kind == kindCharacter { // with none, the rig Head makes the shape
+			r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
+			return
+		}
+		if j.mesh == nil {
 			r.failLocked(j, errors.New("the 3D tool made no mesh"))
 			return
 		}
 		j.part, j.own = 0.9, s.own
 		r.maybeFinishLocked(j)
 	}
+}
+
+// drawnLocked goes on with a character once its drawing is there: to a 3D tool that makes a whole model of it, textures
+// all round, where there is one and the rig Head takes it (modelsCharacters), else straight to the rig.
+func (r *assetRun) drawnLocked(j *assetJob) {
+	s := &assetStep{job: j, kind: "mesh", avoid: map[string]bool{}}
+	if !modelsCharacters(r.makers) || !slices.ContainsFunc(r.makers, func(m assetMaker) bool { return s.canRun(m, r) }) {
+		s.kind = "rig"
+	}
+	r.pushLocked(s)
 }
 
 // picturedLocked goes on with an asset once its picture is there: a flat one is done, a prop's is cut out for its mesh.
@@ -861,7 +929,7 @@ func (r *assetRun) checkedLocked(j *assetJob, seen assetSeen, ok bool) {
 	default:
 		j.armsSay = ""
 	}
-	r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
+	r.drawnLocked(j)
 }
 
 // prepare cuts a prop's picture out and queues a look at it, or its mesh.

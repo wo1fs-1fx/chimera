@@ -812,8 +812,9 @@ func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
 			}
 		}
 	}
-	if !slices.ContainsFunc(toMake, func(a assetAsk) bool { return budgetClass(a.Kind) == 1 }) {
-		shapes = nil // nothing 3D to make but characters, which are rigged here
+	models := modelsCharacters(makers)
+	if !slices.ContainsFunc(toMake, func(a assetAsk) bool { return budgetClass(a.Kind) == 1 || a.Kind == kindCharacter && models }) {
+		shapes = nil // nothing 3D to make but characters, which are made and rigged here
 	}
 	var parts []string
 	switch {

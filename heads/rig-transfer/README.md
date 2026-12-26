@@ -22,6 +22,16 @@ and look. Chimera draws each with a picture Head over the template picture named
 has to be on the computer the chat is on; the drawing can come from any computer in the network with a
 picture Head.
 
+## A model that's there already
+
+By itself this Head builds a bare shape and paints it from the picture, which shows only the front. Some
+3D tools give a character whole, with good textures all round. Where a computer in the network has one
+(`textured-3d` among its `caps`), Chimera has it make the model from the same drawing and hands it over
+beside the picture: `"mesh": {"name": "knight.glb", "data_base64": "…"}`. Then this Head only fits the
+skeleton, the weights and the animations, keeps the model's textures (their hues held to the picture's,
+the metal toned down to half, so that it isn't black in a page without surroundings to mirror) and is
+done in about ten seconds, on the processor alone. The model has to stand as in the picture, upright.
+
 ## The open template (CC0)
 
 `templates/open-male/` comes with this Head (and with Chimera): a template built from Quaternius's

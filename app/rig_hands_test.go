@@ -20,6 +20,7 @@ type rigBody struct {
 	result struct {
 		FingerKeep float64 `json:"finger_keep"`
 		Bones      int     `json:"bones"`
+		Own        bool    `json:"own"`
 		Arms       map[string]struct {
 			Turned []float64 `json:"turned"`
 		} `json:"arms"`
@@ -45,8 +46,9 @@ func runBlender(t *testing.T, blender, dir, script string, args ...string) strin
 // Head's bare shape would come to it, with its own picture cut out by its own outline, as
 // cutout.py would cut a drawing over it. down turns the body's arms down by that many degrees
 // first, as a character drawn with its arms hanging (an A-pose), and forward its forearms
-// towards the front; 0 and 0 leave it in its T-pose.
-func rigTheTemplatesOwnBody(t *testing.T, blender string, down, forward float64) rigBody {
+// towards the front; 0 and 0 leave it in its T-pose. given: it comes as a model another 3D tool made,
+// "painted" (all metal, with a picture of its colours) or "bare"; "" is the bare shape rig.py paints.
+func rigTheTemplatesOwnBody(t *testing.T, blender string, down, forward float64, given string) rigBody {
 	t.Helper()
 	head, err := filepath.Abs(filepath.Join("builtin-heads", "rig-transfer"))
 	if err != nil {
@@ -58,7 +60,7 @@ func rigTheTemplatesOwnBody(t *testing.T, blender string, down, forward float64)
 	mesh := filepath.Join(dir, "mesh.glb")
 	runBlender(t, blender, dir, `import bpy, math, sys
 from mathutils import Matrix
-tmpl, out, down, forward = sys.argv[sys.argv.index("--") + 1:][:4]
+tmpl, out, down, forward, given = sys.argv[sys.argv.index("--") + 1:][:5]
 down, forward = float(down), float(forward)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 with bpy.data.libraries.load(tmpl + "/template.blend", link=False) as (src, dst):
@@ -90,8 +92,29 @@ for o in list(bpy.context.scene.objects):
 bpy.ops.object.select_all(action="DESELECT")
 body.select_set(True)
 bpy.context.view_layer.objects.active = body
+if given:
+    body.data.materials.clear()
+if given == "painted":
+    if not body.data.uv_layers:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project()
+        bpy.ops.object.mode_set(mode="OBJECT")
+    im = bpy.data.images.new("green", 64, 64)
+    im.pixels = [0.1, 0.5, 0.2, 1.0] * (64 * 64)
+    im.pack()
+    m = bpy.data.materials.new("itsown")
+    m.use_nodes = True
+    p = m.node_tree.nodes["Principled BSDF"]
+    p.inputs["Metallic"].default_value = 1.0
+    n = m.node_tree.nodes.new("ShaderNodeTexImage")
+    n.image = im
+    m.node_tree.links.new(n.outputs["Color"], p.inputs["Base Color"])
+    body.data.materials.append(m)
+    for f in body.data.polygons:
+        f.material_index = 0
 bpy.ops.export_scene.gltf(filepath=out, use_selection=True, export_format="GLB", export_animations=False, export_skins=False)
-`, tmpl, mesh, strconv.FormatFloat(down, 'f', -1, 64), strconv.FormatFloat(forward, 'f', -1, 64))
+`, tmpl, mesh, strconv.FormatFloat(down, 'f', -1, 64), strconv.FormatFloat(forward, 'f', -1, 64), given)
 
 	cut := filepath.Join(dir, "cut.png")
 	rgb, alpha := readPNG(t, filepath.Join(tmpl, "template.png")), readPNG(t, filepath.Join(tmpl, "template-alpha.png"))
@@ -113,7 +136,7 @@ bpy.ops.export_scene.gltf(filepath=out, use_selection=True, export_format="GLB",
 	}
 	f.Close()
 
-	job, _ := json.Marshal(map[string]string{"template": tmpl, "mesh": mesh, "picture": cut,
+	job, _ := json.Marshal(map[string]any{"template": tmpl, "mesh": mesh, "own": given != "", "picture": cut,
 		"glb": filepath.Join(dir, "out.glb"), "poses": filepath.Join(dir, "poses.png")})
 	jobPath := filepath.Join(dir, "job.json")
 	if err := os.WriteFile(jobPath, job, 0o600); err != nil {
@@ -139,7 +162,7 @@ bpy.ops.export_scene.gltf(filepath=out, use_selection=True, export_format="GLB",
 // template's own T-pose has no arm turned to fit it (Dec 15).
 func TestTheRigKeepsGeneratedFingersFromCurlingTooFar(t *testing.T) {
 	blender := testBlender(t)
-	rb := rigTheTemplatesOwnBody(t, blender, 0, 0)
+	rb := rigTheTemplatesOwnBody(t, blender, 0, 0, "")
 	if rb.result.FingerKeep != 0.35 || rb.result.Bones < 20 {
 		t.Fatalf("result.json: %+v", rb.result)
 	}
@@ -191,7 +214,7 @@ print("HANDS " + json.dumps({"most": most, "moving": moving, "hands": hands}))
 // template's own are, nothing beside the hips on a thigh.
 func TestTheRigFitsArmsHeldDown(t *testing.T) {
 	blender := testBlender(t)
-	rb := rigTheTemplatesOwnBody(t, blender, 45, 25)
+	rb := rigTheTemplatesOwnBody(t, blender, 45, 25, "")
 	for _, side := range []string{"left", "right"} {
 		arm, ok := rb.result.Arms[side]
 		if !ok || len(arm.Turned) != 3 || arm.Turned[0] < 40 || arm.Turned[0] > 50 || arm.Turned[1] < 19 || arm.Turned[1] > 31 ||

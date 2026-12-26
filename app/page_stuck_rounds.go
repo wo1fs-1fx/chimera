@@ -404,7 +404,8 @@ func roundWords(names []string, rounds []stuckRound) string {
 	case len(same) == 0 && len(on) == 0:
 		return ""
 	case all:
-		return "each time round " + andList(same) + ", so nothing changes and it never ends"
+		// The reason alone didn't help models more than the line did (2 of 5 right either way); with what would end it 4 of 4 were (Dec 25 2026).
+		return "each time round " + andList(same) + ", so nothing changes and it never ends: something in it has to be different each time round, such as a counter that goes up and goes into them"
 	case len(same) == 0:
 		return "in it " + andList(on)
 	}

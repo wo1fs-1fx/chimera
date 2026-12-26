@@ -8,6 +8,9 @@ silicon, or a PC (Windows or Linux) with an NVIDIA card.
    that Chimera puts there when it installs this Head (a Head can't read another Head's folder).
    Untextured: rig.py paints the character from its picture anyway, so Hunyuan3D's own texturing
    (15 GB more, and a compiled extension) isn't needed.
+   Chimera may hand over a model instead ("mesh" beside "image"): one that another computer's 3D tool
+   made of the same drawing, with textures of its own all round. Then nothing is built here, and
+   rig.py keeps those textures (GIVEN in what the probe says it can).
 2. cutout.py, on the 3D Head's Python, cuts the character out and checks its pose.
 3. rig.py, in Blender, thins the shape to 40,000 triangles, turns the template's arms to fit the
    character's (arms held down, forearms off the template's), puts the template's skeleton,
@@ -21,6 +24,7 @@ import base64, importlib.util, json, os, random, re, shutil, subprocess, sys, th
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "templates")
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window for each step
+GIVEN = "rigs-a-given-model"
 INSTALL = "Models → Browse → Picture and 3D tools → Rigged characters → Install, in Chimera"
 
 # The words that ask for each option. Chimera reads the options with a small model, which
@@ -127,7 +131,7 @@ def probe():
             missing.append("Chimera found Blender %d.%d, and the rig needs %d.%d or newer: %s" % (v + OLDEST + (INSTALL,)))
     if not templates():
         missing.append("there is no rig template in templates/: build one with template.py (see README.md)")
-    return {"have": not missing, "caps": ["character-rigging", "image-to-rigged-3d"], "missing": missing, "sandbox": {"read": sorted(set(reads))}}
+    return {"have": not missing, "caps": ["character-rigging", "image-to-rigged-3d", GIVEN], "missing": missing, "sandbox": {"read": sorted(set(reads))}}
 
 
 def clock(s):
@@ -242,24 +246,31 @@ def run(req, out_dir):
     if check.get("error"):
         return {"ok": False, "error": "Couldn't use that picture: " + check["error"] + ".", "retryable": False}, 2
 
-    progress(0.03, "Building the 3D shape with Hunyuan3D")
-    seed = int(opts.get("seed", random.randint(0, 2**31 - 1)))
-    # The bare shape: rig.py paints the character from its picture, so a texture would be thrown away.
-    shape_req = {"image": {"name": base + ".png", "data_base64": base64.b64encode(open(cut, "rb").read()).decode()},
-                 "options": dict({k: opts[k] for k in ("octree_resolution",) if k in opts}, seed=seed, remove_background=False, texture=False)}
     sub = os.path.join(work, "shape")
     os.makedirs(sub, exist_ok=True)
-    shaped = run_shape(path, shape_req, sub, (0.03, 0.62))
-    glbs = [f["path"] for f in shaped.get("files", []) if f["path"].endswith(".glb")]
-    if not shaped.get("ok") or not glbs:
-        return {"ok": False, "error": shaped.get("error") or "the 3D step made no mesh", "retryable": shaped.get("retryable", False)}, 1
+    given, seed, begins = (req.get("mesh") or {}).get("data_base64"), None, 0.05
+    if given:
+        mesh = os.path.join(sub, "given.glb")
+        with open(mesh, "wb") as f:
+            f.write(base64.b64decode(given))
+    else:
+        progress(0.03, "Building the 3D shape with Hunyuan3D")
+        seed, begins = int(opts.get("seed", random.randint(0, 2**31 - 1))), 0.62
+        # The bare shape: rig.py paints the character from its picture, so a texture would be thrown away.
+        shape_req = {"image": {"name": base + ".png", "data_base64": base64.b64encode(open(cut, "rb").read()).decode()},
+                     "options": dict({k: opts[k] for k in ("octree_resolution",) if k in opts}, seed=seed, remove_background=False, texture=False)}
+        shaped = run_shape(path, shape_req, sub, (0.03, 0.62))
+        glbs = [f["path"] for f in shaped.get("files", []) if f["path"].endswith(".glb")]
+        if not shaped.get("ok") or not glbs:
+            return {"ok": False, "error": shaped.get("error") or "the 3D step made no mesh", "retryable": shaped.get("retryable", False)}, 1
+        mesh = os.path.join(sub, glbs[0])
 
-    job = {"template": template, "mesh": os.path.join(sub, glbs[0]), "picture": cut,
+    job = {"template": template, "mesh": mesh, "own": bool(given), "picture": cut,
            "glb": os.path.join(out_dir, base + "_rigged.glb"), "poses": os.path.join(out_dir, base + "_poses.png")}
     job_path = os.path.join(work, "job.json")
     with open(job_path, "w") as f:
         json.dump(job, f)
-    run_blender(job_path, cache, (0.62, 0.97))
+    run_blender(job_path, cache, (begins, 0.97))
     with open(os.path.join(work, "result.json")) as f:
         result = json.load(f)
 
@@ -268,9 +279,10 @@ def run(req, out_dir):
     viewer.write(job["glb"], os.path.join(out_dir, base + "_viewer.html"), base.replace("_", " ") + ", rigged")
     shutil.rmtree(work, ignore_errors=True)
     size = os.path.getsize(job["glb"])
-    summary = ("Rigged %s on the %s template in %s (seed %d): %s triangles, %d bones with weights, animations %s. "
+    how = "seed %d" % seed if not given else "the model it was given" + (", with its own textures" if result.get("own") else "")
+    summary = ("Rigged %s on the %s template in %s (%s): %s triangles, %d bones with weights, animations %s. "
                "Save %s_viewer.html and double-click it to watch them; %s_rigged.glb (%.1f MB) is the three.js file."
-               % (base.replace("_", " "), name, clock(time.time() - t0), seed, "{:,}".format(result["faces"]), result["bones"],
+               % (base.replace("_", " "), name, clock(time.time() - t0), how, "{:,}".format(result["faces"]), result["bones"],
                   ", ".join(result["clips"]), base, base, size / 1e6))
     words, dropped = arms_words(result.get("arms"))
     summary += words

@@ -176,6 +176,7 @@ OUT`
 
 // What the rounds say: the place that shows the most, at least two times round.
 func TestWhatTheRoundsSay(t *testing.T) {
+	const different = ": something in it has to be different each time round, such as a counter that goes up and goes into them"
 	at := func(line, col int, kv ...string) stuckRound {
 		r := stuckRound{line: line, column: col, vals: map[string]string{}}
 		for i := 0; i < len(kv); i += 2 {
@@ -188,12 +189,12 @@ func TestWhatTheRoundsSay(t *testing.T) {
 		want   string
 	}{
 		{[]stuckRound{at(3, 1, "x", "0.311712345", "y", "2")}, ""}, // once isn't a round
-		{[]stuckRound{at(3, 1, "x", "0.311712345", "y", "2"), at(3, 1, "x", "0.311712345", "y", "2")}, "each time round `x` is 0.3117 and `y` is 2, so nothing changes and it never ends"},
+		{[]stuckRound{at(3, 1, "x", "0.311712345", "y", "2"), at(3, 1, "x", "0.311712345", "y", "2")}, "each time round `x` is 0.3117 and `y` is 2, so nothing changes and it never ends" + different},
 		{[]stuckRound{at(3, 1, "x", "1"), at(4, 1, "x", "1", "y", "5"), at(3, 1, "x", "1"), at(4, 1, "x", "1", "y", "6"), at(4, 1, "x", "1", "y", "4")}, "each time round `x` is 1, and only `y` changes"},
 		{[]stuckRound{at(3, 1, "x", "1", "y", "7"), at(3, 1, "x", "2", "y", "9"), at(3, 1, "x", "1", "y", "8")}, ""}, // everything changes: nothing to tell
 		{[]stuckRound{at(3, 1, "n.length", "1"), at(3, 1, "n.length", "20"), at(3, 1, "n.length", "20"), at(3, 1, "n.length", "33"), at(3, 1, "n.length", "920331")}, "in it `n.length` goes on and on (it was 1, then 920331)"},
 		{[]stuckRound{at(3, 1, "x", "1", "y", "4"), at(3, 1, "x", "2", "y", "4")}, "each time round `y` is 4, and only `x` changes"}, // two looks at a number that grew say nothing of where it goes
-		{[]stuckRound{at(3, 1, "x", "false", "y", "\"b\""), at(3, 1, "x", "false", "y", "\"b\"")}, "each time round `x` is false and `y` is \"b\", so nothing changes and it never ends"},
+		{[]stuckRound{at(3, 1, "x", "false", "y", "\"b\""), at(3, 1, "x", "false", "y", "\"b\"")}, "each time round `x` is false and `y` is \"b\", so nothing changes and it never ends" + different},
 	} {
 		if got := roundWords([]string{"x", "y", "n"}, c.rounds); got != c.want {
 			t.Errorf("says %q, want %q", got, c.want)

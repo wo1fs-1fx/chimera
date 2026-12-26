@@ -31,7 +31,7 @@ var assetTriangles = map[string]int{kindWeapon: 8000, kindVehicle: 15000, kindOb
 
 // ownTriangles is the same for one that keeps the textures it came with: they follow finer shapes, and thinning such a
 // mesh afterwards would pull them out of place, so its Head is asked for no more than this.
-var ownTriangles = map[string]int{kindWeapon: 20000, kindVehicle: 30000, kindObject: 20000}
+var ownTriangles = map[string]int{kindWeapon: 20000, kindVehicle: 30000, kindObject: 20000, kindCharacter: 40000}
 
 type finishJob struct {
 	Mesh      string      `json:"mesh"`

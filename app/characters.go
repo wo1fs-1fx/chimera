@@ -32,6 +32,7 @@ const (
 	// What the picture Head is asked, after the look: the rig needs the template's pose. At
 	// "keep it 35%" a ghillie-suited marine stayed the grey mannequin (Nov 29); 22% dresses it.
 	poseWords = "Full body, front view, standing straight in the same pose, arms out to the sides, empty hands, plain light background, keep it 22%"
+	poseEdit  = "Keep exactly the same pose, the arms straight out to the sides with empty hands, the same size and place in the picture, the full body from head to feet seen from the front, and the plain light background."
 )
 
 type characterAsk struct {
@@ -215,7 +216,7 @@ func (a *App) makeCharacter(ctx context.Context, job string, mk characterMakers,
 		}
 		return res, nil
 	}
-	res, err := run(mk.picture.Manifest.ID, characterInput(ask.Look+". "+poseWords, "pose.png", mk.pose), 0, 0.2, "Drawing it in the rig's pose")
+	res, err := run(mk.picture.Manifest.ID, characterInput(characterPicture(ask.Look, slices.Contains(mk.picture.Probe.Caps, "image-edit")), "pose.png", mk.pose), 0, 0.2, "Drawing it in the rig's pose")
 	if err != nil {
 		return c, err
 	}
