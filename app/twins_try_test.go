@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -238,22 +239,132 @@ check("a button and a choice", async (T) => {
 check("a card dragged over", async (T) => { T.drag("#card", "#b"); T.assert($("#b").contains($("#card")), "it's in " + $("#card").parentElement.id); });
 check("a box moved", async (T) => { await T.drag("#box", "#spot"); T.assert(Math.abs($("#box").offsetLeft - 320) < 3 && moving === null, "it's at " + $("#box").offsetLeft); });
 check("a call where nothing can be waited for", async (T) => { ["x", "y"].forEach((k) => { T.key(k); }); await T.until(() => keys.length === 2); T.assert(keys.length === 2); });
+check("in haste", async (T) => { setTimeout(() => { chosen = "late"; }, 900); await T.wait(400); T.assert(chosen === "late" && T.down, "it's " + chosen); });
 check("nothing there", async (T) => { await T.click("#nowhere"); });
 check("said in its own words", async (T) => { T.assert(keys.length > 3 || innerWidth < 9); });`
 	list, why := pageChecks(context.Background(), code, page, "", false)
-	if why != "" || len(list) != 8 {
+	if why != "" || len(list) != 9 {
 		t.Fatalf("%q, %s", why, mustJSON(list))
 	}
-	for i, c := range list[:6] {
+	for i, c := range list[:7] {
 		if !c.OK {
 			t.Errorf("%d, %s: %q", i, c.Name, c.Said)
 		}
 	}
-	if c := list[6]; !c.Cant || c.Said != "Error: nothing on the page matches #nowhere" {
+	if c := list[7]; !c.Cant || c.Said != "Error: nothing on the page matches #nowhere" {
 		t.Errorf("a wrong selector: %s", mustJSON(c))
 	}
-	if c := list[7]; c.Was != "keys = none" || c.OK || c.Cant || c.Code != "async (T) => { T.assert(keys.length > 3 || innerWidth < 9); }" {
+	if c := list[8]; c.Was != "keys = none" || c.OK || c.Cant || c.Code != "async (T) => { T.assert(keys.length > 3 || innerWidth < 9); }" {
 		t.Errorf("one that comes out wrong, with what's the page's own, and its code as he wrote it: %s", mustJSON(c))
+	}
+}
+
+// A click is a person's: on what's to be seen and lies on top, after a moment when it takes one to come, scrolled to when
+// it's further down. What nobody could click says so: a click on a hidden "Play again" used to go to whatever was at the
+// window's corner, and the game went on, for which the model blamed the page (Dec 26 2026).
+func TestAClickIsAPersons(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := `<!doctype html><html><head><title>Clicks</title><style>
+#title{position:fixed;inset:0;background:#123}#over{position:fixed;inset:0;background:#321;display:none}.box{position:absolute;left:40px;width:90px;height:30px}
+</style></head><body style="height:3000px">
+<button class="box" id="under" style="top:120px">Under</button><div id="veil" style="position:absolute;left:0;top:100px;width:300px;height:80px"></div>
+<button class="go box" style="top:200px;display:none">Go</button><button class="go box" id="second" style="top:240px">Go</button>
+<input type="checkbox" id="chk" style="position:absolute;width:0;height:0;opacity:0"><label for="chk" class="box" style="top:300px">Rain</label>
+<button class="box" id="far" style="top:2600px">Far</button><button class="box" id="later" style="top:340px;visibility:hidden">Later</button>
+<button id="tiny" style="position:absolute;width:0;height:0;padding:0;border:0"></button><div id="wrap" class="box" style="top:380px"><button id="ghost" style="pointer-events:none">Ghost</button></div>
+<div id="over"><h2>The night is over</h2><button id="again">Play again</button></div>
+<div id="title"><h1>Night watch</h1><button id="start">Start</button></div>
+<script>
+const hits = [], $ = (q) => document.querySelector(q);
+let state = "title", games = 0;
+for (const b of document.querySelectorAll("button, #chk")) b.addEventListener("click", () => hits.push(b.id || "go"));
+$("#start").onclick = () => { state = "play"; games++; $("#title").style.display = "none"; };
+$("#again").onclick = () => { state = "play"; games++; $("#over").style.display = "none"; };
+$("#wrap").onclick = () => hits.push("wrap");
+const end = () => { state = "over"; setTimeout(() => { $("#over").style.display = "block"; }, 300); };
+const soon = () => { setTimeout(() => { $("#later").style.visibility = "visible"; }, 300); };
+</script></body></html>`
+	code := `check("the start button once more does no harm", async (T) => { await T.click("#start"); T.assert(state === "play" && games === 1, state + " " + games); });
+check("of two the one that shows", async (T) => { await T.click(".go"); T.assert(hits.at(-1) === "second", hits.join()); });
+check("a box by its label", async (T) => { await T.click("#chk"); T.assert($("#chk").checked, "it isn't ticked"); });
+check("further down", async (T) => { await T.click($("#far")); T.assert(hits.at(-1) === "far", hits.join()); });
+check("a moment later", async (T) => { soon(); await T.click("#later"); T.assert(hits.at(-1) === "later", hits.join()); });
+check("one that lets it through", async (T) => { await T.click("#ghost"); T.assert(hits.at(-1) === "wrap", hits.join()); });
+check("again, once it's over", async (T) => { end(); await T.click("#again"); T.assert(games === 2 && state === "play", state + " " + games); });
+check("again, in the middle of a game", async (T) => { await T.click("#again"); });
+check("one without a size", async (T) => { await T.click("#tiny"); });
+check("what lies under another thing", async (T) => { await T.click("#under"); });
+check("nothing of that name", async (T) => { await T.click("#nowhere"); });
+check("what an element says of itself", async (T) => { const box = $("#over"); const l = T.look(["#over", "#over.style.display", ".go", "#second", "#nobody", "games", "#title.hidden"]); T.assert(false, l.join(" | ")); });`
+	list, why := pageChecks(context.Background(), code, page, "", false)
+	if why != "" || len(list) != 10 {
+		t.Fatalf("%q, %s", why, mustJSON(list))
+	}
+	more, _ := pageChecksOf(context.Background(), code, page, "", false, func(name string) bool { return strings.HasPrefix(name, "what ") || strings.HasPrefix(name, "nothing ") })
+	list = append(list[:9], more...)
+	for i, c := range list[:7] {
+		if !c.OK {
+			t.Errorf("%d, %s: %q", i, c.Name, c.Said)
+		}
+	}
+	for i, want := range []string{"nobody could click #again then: it isn't shown", "nobody could click #tiny then: it isn't shown", `nobody could click #under then: <div id="veil"> lies over it`, "Error: nothing on the page matches #nowhere",
+		`<div> "The night is overPlay again", not shown | "" | <button> "Go", not shown | <button> "Go" | (nothing on the page matches it) | 1 | false`} {
+		if c := list[7+i]; c.OK || c.Said != want || c.Cant != (i == 3) {
+			t.Errorf("%s:\n%s\nwant %s", c.Name, mustJSON(c), want)
+		}
+	}
+}
+
+// Of a check that comes out wrong the page's own variables are told as well, from when it began to just then: those its
+// script makes outside its functions, however it writes them down, and what changed first.
+func TestWhatThePagesOwnVariablesDid(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	script := `const BAR = 5, thing = (x) => ({ isObject3D: true, position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, big: "no" });
+let speed = 1.5, heading = 0, // one "let" to a line, isn't it
+    playing = true, left = 180;
+let word = "a, b; c", list = [{ missed: true, at: -95 }, { missed: false }], fn = () => { let inner = 9; return inner; }
+const boat = thing(0), forks = [], seen = new Set(), state = { score: 0, over: false, deep: { more: 1 }, go() {} }, { log } = console;
+var gone = null
+class Game { constructor() { this.wave = 1; this.hero = { hp: 3 }; this.el = document.body; } }
+const game = new Game(), tool = new (function () { return class Tool { constructor() { this.inside = 1; } }; }())();
+window.word = "on the window";
+function drive() { let nothing = 1; speed = -2.5; boat.position.x = 3.294; forks.push(1, 2); seen.add("x"); state.score++; game.hero.hp--; game.wave = 1; heading = NaN; }`
+	want := "speed 1.5 → -2.5; heading 0 → NaN; forks.length 0 → 2; seen.size 0 → 1; state.score 0 → 1; game.hero.hp 3 → 2; boat.position 0, 0, 0 → 3.29, 0, 0." +
+		" As before: playing true; left 180; word \"a, b; c\"; gone null; list.length 2; list[0].missed true; list[0].at -95; state.over false; state.deep.more 1; game.wave 1"
+	for how, page := range map[string]string{
+		"a module":            `<script type="module">` + "\n" + script + "\n</script>",
+		"a script":            "<script>\n" + script + "\n</script>",
+		"a function round it": "<script>\n(() => {\n  " + strings.ReplaceAll(script, "\n", "\n  ") + "\n})();\n</script>",
+	} {
+		list, why := pageChecks(context.Background(), "check(\"driving\", async (T) => { drive(); T.assert(false, \"it stands\"); });\ncheck(\"nothing at all\", async (T) => { T.assert(speed > 9 || boat.position.x > 9, \"slow\"); });\ncheck(\"it goes\", async (T) => { window.speed = 7; drive(); T.assert(window.word === \"on the window\" && word === \"a, b; c\" && speed === -2.5 && window.heading !== 0); });",
+			"<!doctype html><html><head><title>Boat</title></head><body>"+page+"</body></html>", "", false)
+		if why != "" || len(list) != 3 {
+			t.Fatalf("%s: %q, %s", how, why, mustJSON(list))
+		}
+		if list[0].Its != want {
+			t.Errorf("%s:\n%s\nwant\n%s", how, list[0].Its, want)
+		}
+		if !strings.HasPrefix(list[1].Its, "none of them changed. As before: speed 1.5; heading 0; playing true;") || list[1].Was != "speed = 1.5; boat = a thing at 0, 0, 0" || list[2].Its != "" || !list[2].OK {
+			t.Errorf("%s: %s", how, mustJSON(list[1:]))
+		}
+	}
+	// A page with very many.
+	var many strings.Builder
+	for i := range 90 {
+		fmt.Fprintf(&many, "let v%02d = %d;\n", i, i)
+	}
+	list, _ := pageChecks(context.Background(), `check("a", async (T) => { for (let i = 10; i < 90; i++) T.assert(T.look(["v" + i + " += 1"])); T.assert(false, "no"); });`, "<!doctype html><title>x</title><p>x<script>\n"+many.String()+"</script>", "", false)
+	if len(list) != 1 || !strings.HasPrefix(list[0].Its, "v10 10 → 11; v11 11 → 12; ") || !regexp.MustCompile(`→ \d\d; and \d\d more\. As before: v00 0; v01 1; .*; v09 9$`).MatchString(list[0].Its) || len(list[0].Its) > 900 {
+		t.Errorf("ninety of them: %s", mustJSON(list))
+	}
+	// Nothing to tell of: a page without a script of its own.
+	list, _ = pageChecks(context.Background(), `check("a", async (T) => { T.assert(false, "no"); });`, `<!doctype html><title>x</title><p>x`, "", false)
+	if len(list) != 1 || list[0].Its != "" || list[0].Said != "no" {
+		t.Errorf("a page without a script: %s", mustJSON(list))
 	}
 }
 
@@ -371,7 +482,7 @@ func TestRemusTriesAPageOut(t *testing.T) {
 		t.Errorf("how he's asked for checks (thinking %v):\n%s", reqs[1]["think"], q)
 	}
 	q := lastOf(reqs[3])
-	for _, say := range []string{"Remus, who didn't write it, tried your page out with checks", "2 of 3 came out right. This one didn't:\n\n1. a caught crate lands on the forks\nIt came out wrong: the forks hold 0.\nJust then: forks = none\nWhat he saw when he followed it through your page: `  caught++;` the crate is gone once it's caught.\n```js\nasync (T) => {\n  landed({});",
+	for _, say := range []string{"Remus, who didn't write it, tried your page out with checks", "2 of 3 came out right. This one didn't:\n\n1. a caught crate lands on the forks\nIt came out wrong: the forks hold 0.\nJust then: forks = none\nThe page's own variables, from when the check began to just then: caught 0 → 1. As before: lives 3; paused false; x 10; forks.length 0\nWhat he saw when he followed it through your page: `  caught++;` the crate is gone once it's caught.\n```js\nasync (T) => {\n  landed({});",
 		"He has left out the checks that were wrong themselves. About the cause he can be mistaken", "follow each one through your code first", "never bend the page to it: put the check right instead", "copied from the check or the page, with their indentation"} {
 		if !strings.Contains(q, say) {
 			t.Errorf("Romulus isn't told %q:\n%s", say, q)
@@ -650,6 +761,84 @@ func TestCheckingAPageHasAnEnd(t *testing.T) {
 	t0 = time.Now()
 	if pageChecks(ctx, code.String(), cratesPage("<script>", "</script>"), "", false); time.Since(t0) > 7*time.Second {
 		t.Errorf("stopped after 3 s, it ended after %v", time.Since(t0))
+	}
+}
+
+// The page's own names, however its script writes them down.
+func TestOwnNames(t *testing.T) {
+	for script, want := range map[string]string{
+		"let a = 1, b = [1, 2], c;\nconst { d } = x, e = (f, g) => {\n  let h = 1;\n  return h;\n};\nvar i\nlet j = 1\n  , k = 2\nlet l =\n  3,\n  m = 4;":          "let a, let b, let c, const e, var i, let j, let k, let l, let m",
+		"  function draw(ctx) { let x = 1; }\n  async function go() {}\n  class Game { a = 1; }\n    let inner = 2;\n  // let no = 1;\n  const s = 'let t = 1, u';": "function draw, async go, class Game, const s",
+		"let word = \"a, b\", n = x ? 1 : 2, re = /[,;]/;\nstate = 1;\nletter = 2;\nif (n) let_it = 3;":                                                             "let word, let n, let re",
+		"for (const x of y) { const z = 1; }\nconst big = `\nconst float w = 1.0;\n`, after = 1;":                                                                   "const big, const after",
+		"": "",
+	} {
+		var got []string
+		for _, n := range ownNames("<html><script type=\"importmap\">{}</script><script src=\"x.js\">let no = 1;</script><script type=\"module\">\n" + script + "\n</script>") {
+			got = append(got, n[1]+" "+n[0])
+		}
+		if s := strings.Join(got, ", "); s != want {
+			t.Errorf("%q:\n%s\nwant\n%s", script, s, want)
+		}
+	}
+	if got := ownNames("<script type=\"text/plain\">let a = 1;</script><script>let b = 1;</script><script type='text/javascript'>\nvar c;</script><p>let d = 1;</p>"); len(got) != 2 || got[0][0] != "b" || got[1][0] != "c" {
+		t.Errorf("which scripts: %v", got)
+	}
+	// What he's told of them: what changes first, functions last, and no more than are of use.
+	p := twinPiece{page: true, files: []codeFile{{Name: "page.html", Text: "<script>const boat = 1, sea = 2;\nfunction go() {}\nlet speed = 0;\nlet speed = 1;</script>"}, {Name: "a.css", Text: "b { c: d }"}}}
+	if s := namesToGoBy(p); !strings.Contains(s, "without window in front: `speed`, `boat`, `sea`, `go()`. So a check") {
+		t.Errorf("what he's told: %q", s)
+	}
+	many := strings.Repeat("x", 0)
+	for i := range 60 {
+		many += fmt.Sprintf("let v%d = 1;\n", i)
+	}
+	if s := namesToGoBy(twinPiece{files: []codeFile{{Text: "<script>" + many + "</script>"}}}); !strings.Contains(s, "`v39`. So") || strings.Contains(s, "v40") {
+		t.Errorf("sixty of them: %q", s)
+	}
+	if s := namesToGoBy(twinPiece{files: []codeFile{{Text: "<p>no script"}}}); s != "" {
+		t.Errorf("none of them: %q", s)
+	}
+}
+
+// Checks that couldn't be run he may put right, once and all together; what they find counts like the others then.
+func TestChecksThatCouldntRunArePutRight(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := cratesPage(`<script type="module">`, "</script>")
+	checks := "```js\n" + `check("a missed one costs a life", async (T) => { const s = window; missed(); await T.until(() => lives === 2); });
+check("a caught one counts", async (T) => { s.landed({}); T.assert(caught === 1, "caught: " + caught); });
+check("P stops it", async (T) => { await s.press("p"); T.assert(paused, "it goes on"); });
+check("it never ends", async (T) => { await new Promise(() => {}); });` + "\n```"
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	try := func(again string) (*TwinWork, []string, int) {
+		t.Helper()
+		o.mu.Lock()
+		o.stuck, o.asked, o.replies, o.again = nil, nil, nil, again
+		o.mu.Unlock()
+		o.next(toolsSay(inHTML(page)), toolsSay(checks))
+		_, m := send(chatReq{Message: "make a game that catches crates on its forks", Model: "eyes:12b", Here: true, Twins: true})
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return m.Twins, o.stuck, len(o.asked)
+	}
+	w, stuck, asked := try("```js\n" + `check("a caught one counts", async (T) => { window.landed({}); T.assert(window.caught === 1, "caught: " + caught); });
+check("P stops it", async (T) => { window.paused = false; await T.key("p"); T.assert(paused, "it goes on"); });` + "\n```")
+	if w == nil || w.Over != "clean" || len(w.Turns) != 2 || strings.Join(w.Turns[1].Right, "; ") != "a missed one costs a life; a caught one counts; P stops it" || w.Turns[1].Out != 1 || asked != 2 {
+		t.Fatalf("%d asked: %s", asked, mustJSON(w))
+	}
+	if len(stuck) != 1 || !strings.HasPrefix(stuck[0], "Someone asked for the page below in these words:\n\n\"\"\"\nmake a game that catches crates on its forks\n\"\"\"") || strings.Contains(stuck[0], "it never ends") || strings.Contains(stuck[0], "a missed one costs a life") ||
+		!strings.Contains(stuck[0], "You wrote checks for it, and these couldn't be run:\n\n1. a caught one counts\n```js\nasync (T) => { s.landed({});") || !strings.Contains(stuck[0], "\nIt stopped on: ReferenceError: s is not defined.\n\n2. P stops it\n") ||
+		!strings.Contains(stuck[0], "`caught`, `lives`, `paused`") || !strings.HasSuffix(stuck[0], "One ```js block, and not a word besides.") {
+		t.Errorf("how he's asked for them:\n%s", strings.Join(stuck, "\n=====\n"))
+	}
+	// He gives none, or some that can't be read: it goes on with those that ran.
+	for _, again := range []string{"", "```js\ncheck(\"a caught one counts\", async (T) => { landed({});\n```"} {
+		if w, stuck, _ := try(again); w == nil || len(w.Turns) < 2 || strings.Join(w.Turns[1].Right, "; ") != "a missed one costs a life" || w.Turns[1].Out != 3 || len(stuck) != 1 {
+			t.Errorf("%q: %s", again, mustJSON(w))
+		}
 	}
 }
 

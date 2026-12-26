@@ -38,7 +38,7 @@ Who is wrong, the WORK or the check? Both happen, and the first time it's more o
 %s
 %s
 
-Take them one after the other. Follow the check through the WORK's code as it would run, in two to five short sentences: what it sets or asks, what the WORK's own code does with that, and why it came out so. Then give one line, which is one of these:
+Take them one after the other. Follow the check through the WORK's code as it would run, in two to five short sentences: what it sets or asks, what the WORK's own code does with that, and why it came out so. Then a sentence that begins with "By hand:". %s That decides: when they get what they asked for, the check is wrong, and when they don't, the WORK is, however clumsily the check went about it. Then give one line, which is one of these:
 
 VERDICT 1: WORK ` + "`the one line of the WORK that does it wrong, copied exactly`" + ` and what the person would run into
 
@@ -70,7 +70,7 @@ const doubtPage = `- it puts a thing where the WORK's own loop moves it on or se
 - it walks, turns or aims another way than the WORK's code does with those keys or angles, or stops short of the place,
 - it looks before the WORK had the time for it, or wants an exact number of something that goes on by itself,
 - it sets a number by hand on which the WORK only acts where the thing really happens,
-- it wants something nobody asked for, or looks at how a thing is made (which objects, how many lights) instead of what comes of it.`
+- it wants something the request doesn't hold (nobody said what a touched wall does, so that's for its maker to choose), or looks at how a thing is made (which objects, how many lights) instead of what comes of it.`
 
 const doubtCode = `- it expects something else than what was asked for comes to, worked out by hand,
 - it calls the WORK another way than it's made for, or with what nobody would give it,
@@ -93,23 +93,31 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 		} else if c.Was != "" {
 			b.WriteString("\nJust then: " + c.Was)
 		}
+		if c.Its != "" {
+			b.WriteString(itsSaid + c.Its)
+		}
 		if c.anew > 0 {
-			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same. That speaks for a fault in the code.)")
+			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same.)")
 		}
 		see, saw = see || c.looks < doubtLooks, saw || len(c.Saw) == 3
+	}
+	if f := wrong[0].First; f != "" {
+		b.WriteString("\n\nAnd this is what the page's own variables did without any check, " + f + ". (That's what the person begins with.)")
 	}
 	if look {
 		return twinHead(p, asked) + fmt.Sprintf(doubtLook, b.String())
 	}
 	work, how, wrongWhen, workWhen := "code", "them beside it", doubtCode, "The WORK is wrong when somebody who uses it as they asked would get the wrong thing, or nothing."
+	byHand := "It says what somebody gets who uses it for just this, the way they asked for it."
 	if page {
-		work, how, wrongWhen = "page", "each one on the page, loaded afresh and past its start screen", doubtPage
-		workWhen = "The WORK is wrong when it happens to the person too, who has only the keys, the mouse and the screen: a door nobody can ever go through, a hit that never counts. What only a check can bring about, by setting things from inside, is the check's own fault."
+		byHand = "It goes through the same for the person, who has only the keys and the mouse, sets nothing from inside, and begins with what the page's variables hold after its first second. Take the condition in the code that has to come true for them, put those values in, and say what it gives."
+		work, how, wrongWhen = "page", "each one on the page, loaded afresh and past its start screen, among the page's own code: the variables of its script are there to read and to set, inside a module too", doubtPage
+		workWhen = "The WORK is wrong when it happens to the person too, who has only the keys, the mouse and the screen: a door nobody can ever go through, a hit that never counts. What was already so when the check began, the WORK did by itself, and the person meets it too: a door that's locked before anybody has come near it. What only a check can bring about, by setting things from inside, is the check's own fault."
 	}
 	if saw {
 		workWhen += "\n\nYou have seen now what things held. Go by that, not by what the code should have done: which of those values isn't as it has to be for this to work, since when, and which of the lines that set it made it so?"
 	}
-	s := fmt.Sprintf(twinDoubt, how, "\x01", wrongWhen, workWhen, lang, map[bool]string{true: doubtSee}[page && see])
+	s := fmt.Sprintf(twinDoubt, how, "\x01", wrongWhen, workWhen, byHand, lang, map[bool]string{true: doubtSee}[page && see])
 	s = strings.NewReplacer("VERDICT 1: WORK", "VERDICT 1: "+strings.ToUpper(work), "WORK", work, "\x01", b.String()).Replace(s)
 	return twinHead(p, asked) + s + "\n\nNow go through " + map[bool]string{true: "the check", false: "the checks, one after the other"}[len(wrong) == 1] + ", each with its VERDICT line at the end."
 }
@@ -241,12 +249,14 @@ func seeing(c twinCheck, see []string) string {
 		"\n)(T);\n  } catch (e) {\n    e.saw = [see, began, T.look(see)];\n    throw e;\n  }\n});"
 }
 
-// verdictsIn are the ones an answer to that many checks holds, by the check's number.
-func verdictsIn(answer string, checks int, page bool) map[int]verdict {
+// verdictsIn are the ones an answer about those checks holds, by the check's number. When he gives two of one, the later
+// counts if he asks to see something after all, has put the check right after all, or finds it's the work after all; a
+// check written out once more as it was, or named again at the end, says nothing new.
+func verdictsIn(answer string, checks []twinCheck, page bool) map[int]verdict {
 	all := map[int]verdict{}
 	from := 0
 	found := verdictRe.FindAllStringSubmatchIndex(answer, -1)
-	same := len(found) == checks && !slices.ContainsFunc(found, func(m []int) bool { return answer[m[2]:m[3]] != "1" }) // "VERDICT 1" under each, as in the example
+	same := len(found) == len(checks) && !slices.ContainsFunc(found, func(m []int) bool { return answer[m[2]:m[3]] != "1" }) // "VERDICT 1" under each, as in the example
 	for i, m := range found {
 		n, _ := strconv.Atoi(answer[m[2]:m[3]])
 		if same {
@@ -280,20 +290,26 @@ func verdictsIn(answer string, checks int, page bool) map[int]verdict {
 			}
 		}
 		if !v.work && v.see == nil && end < till {
-			if blocks := codeBlocks(answer[end:till]); len(blocks) > 0 { // what comes after it is about the next one
-				v.anew = checksIn("```\n"+blocks[0].Body+"\n```", page)
-				if body := strings.TrimRight(strings.TrimSpace(blocks[0].Body), ";"); v.anew == "" && page && checkBodyRe.MatchString(body) {
+			blocks := codeBlocks(answer[end:till])
+			for k := len(blocks) - 1; k >= 0 && v.anew == ""; k-- { // "that's too weak, let me write it properly": the last that is one
+				b := blocks[k].Body
+				v.anew = checksIn("```\n"+b+"\n```", page)
+				if body := strings.TrimRight(strings.TrimSpace(b), ";"); v.anew == "" && page && checkBodyRe.MatchString(body) {
 					v.anew = body // only what it does, as he was shown it
 				}
-				if j := strings.Index(answer[end:till], blocks[0].Body); j >= 0 {
-					from = end + j + len(blocks[0].Body)
+				if j := strings.LastIndex(answer[end:till], b); (v.anew != "" || k == 0) && j >= 0 { // what comes after it is about the next one
+					from = end + j + len(b)
 					if m := fenceEndRe.FindStringIndex(answer[from:till]); m != nil {
 						from += m[1]
 					}
 				}
 			}
 		}
-		if _, had := all[n]; !had {
+		if n >= 1 && n <= len(checks) && checks[n-1].Code != "" && strings.Contains(noSpace(v.anew), noSpace(checks[n-1].Code)) {
+			v.anew = "" // as it was
+		}
+		was, had := all[n]
+		if back := !was.work && was.see == nil && was.anew == ""; !had || v.see != nil && was.see == nil || v.anew != "" && was.anew == "" || v.work && back {
 			all[n] = v
 		}
 	}
@@ -349,13 +365,13 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 		}
 		prompt := doubtAsk(p, t.asked, ask, page, look)
 		answer, ok := say(prompt, doubtRoom)
-		given := verdictsIn(answer, len(ask), page)
+		given := verdictsIn(answer, ask, page)
 		if see := valuesIn(answer); look && len(ask) == 1 && len(given) == 0 && see != nil && strings.Contains(answer, "`") {
 			given[1] = verdict{see: see} // the names alone
 		}
 		if ok && !look && len(given) < len(ask) && strings.TrimSpace(answer) != "" {
 			more, _ := say(prompt+doubtOnly+outBlock(answer, doubtRoom*3), 1_024)
-			for n, v := range verdictsIn(more, len(ask), page) {
+			for n, v := range verdictsIn(more, ask, page) {
 				if _, had := given[n]; !had {
 					given[n] = v
 				}

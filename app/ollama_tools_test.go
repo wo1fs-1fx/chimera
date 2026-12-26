@@ -30,7 +30,10 @@ type toolsOllama struct {
 	// asked, and what they're answered with ("": nothing of use, so the checks are asked for without).
 	promised []string
 	promises string
-	left     int // replies whose reader went before their end
+	// And the checks of his that couldn't be run: the questions, and what he gives for them ("": none).
+	stuck []string
+	again string
+	left  int // replies whose reader went before their end
 }
 
 // toolsReply is one answer: its lines, or an error with its status. wait holds it up before each line after the first.
@@ -118,6 +121,14 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			if said := lastOf(req); strings.HasPrefix(said, "You're going to try out a page that was made for someone.") { // what must be so (twins_try.go): answered beside the others
 				o.promised = append(o.promised, said)
 				next := toolsSay(firstOf(o.promises, "I can't say yet."))
+				o.mu.Unlock()
+				for _, l := range next.lines {
+					json.NewEncoder(w).Encode(l)
+				}
+				return
+			} else if strings.Contains(said, "You wrote checks for it, and ") && strings.Contains(said, " couldn't be run:\n\n1. ") {
+				o.stuck = append(o.stuck, said)
+				next := toolsSay(firstOf(o.again, "They're fine as they are."))
 				o.mu.Unlock()
 				for _, l := range next.lines {
 					json.NewEncoder(w).Encode(l)

@@ -67,9 +67,9 @@ check("P stops it"`, 1)
 // right; when it doesn't, he looks once more, and then it's the work after all.
 func TestACheckPutRightRunsInItsPlace(t *testing.T) {
 	page, fixed, ask, o, send := forksGame(t)
-	// (It never waits long enough: missed() costs a life half a second later.)
+	// (It never waits long enough: missed() costs a life three seconds later.)
 	slow := func(s string) string {
-		return strings.Replace(s, "function missed() { lives--; }", "function missed() { setTimeout(() => { lives--; }, 1500); }", 1)
+		return strings.Replace(s, "function missed() { lives--; }", "function missed() { setTimeout(() => { lives--; }, 3000); }", 1)
 	}
 	page, fixed = slow(page), slow(fixed)
 	checks := "```js\n" + `check("a caught crate lands on the forks", async (T) => {
@@ -102,7 +102,7 @@ check("P stops it", async (T) => { await T.key("p"); T.assert(paused); });` + "\
 	if q := lastOf(reqs[3]); !strings.Contains(q, "You have put right what was wrong with these, and they came out wrong all the same:\n\n1. a caught crate lands on the forks\n") || !strings.HasSuffix(q, "Chimera runs the check once more and tells you what each held as it began and when it went wrong.") || strings.Contains(q, "Who is wrong") || strings.Contains(q, "a missed one") {
 		t.Errorf("how he's asked what he wants to see:\n%s", q)
 	}
-	if q := lastOf(reqs[4]); !strings.Contains(q, "These came out wrong:\n\n1. a caught crate lands on the forks\n```js\nasync (T) => {\n  landed({}); landed({});") || !strings.Contains(q, "the forks hold 0.\nWhat you asked to see, as the check began") || !strings.Contains(q, "\n- `caught`: 0, then 2. Set on line 4") || !strings.Contains(q, "`const forks = [];`\n(That's the check as you put it right, and it came out wrong all the same. That speaks for a fault in the code.)\n\nWho is wrong") || strings.Contains(q, "a missed one") {
+	if q := lastOf(reqs[4]); !strings.Contains(q, "These came out wrong:\n\n1. a caught crate lands on the forks\n```js\nasync (T) => {\n  landed({}); landed({});") || !strings.Contains(q, "the forks hold 0.\nWhat you asked to see, as the check began") || !strings.Contains(q, "\n- `caught`: 0, then 2. Set on line 4") || !strings.Contains(q, "`const forks = [];`\nThe page's own variables, from when the check began to just then: caught 0 → 2. As before: lives 3; paused false; x 10; forks.length 0\n(That's the check as you put it right, and it came out wrong all the same.)\n\nWho is wrong") || strings.Contains(q, "a missed one") {
 		t.Errorf("how he's asked again:\n%s", q)
 	}
 	if q := lastOf(reqs[5]); !strings.Contains(q, "2 of 3 came out right. This one didn't:\n\n1. a caught crate lands on the forks\nIt came out wrong: two were caught, and the forks hold 0.") {
@@ -136,15 +136,22 @@ func TestVerdictsAreRead(t *testing.T) {
 		"as asked for": {"It turns.\nVERDICT 1: CHECK\n\nIt opens.\n\nVERDICT 2: PAGE `if (!door.opening)` the door never lets anybody through", map[int]verdict{1: {why: "It turns."}, 2: {work: true, why: "`if (!door.opening)` the door never lets anybody through"}}, 0},
 		"put right": {"VERDICT 1: CHECK\n```js\ncheck(\"a\", async (T) => { T.assert(1); });\n```\nThe door:\n\nVERDICT 2: PAGE\n```js\ncheck(\"b\", async (T) => {});\n```\nVERDICT 3: CHECK\n```\nlet x = 1;\n```",
 			map[int]verdict{1: {anew: "check(\"a\", async (T) => { T.assert(1); });"}, 2: {work: true, why: "The door:"}, 3: {why: "```js\ncheck(\"b\", async (T) => {});\n```"}}, 0},
-		"in bold":          {"## Check 1\nThe key goes to the document.\n\n**VERDICT 1: CHECK** -- the page listens on the window, so it never comes there\n\n**VERDICT 2: CODE**", map[int]verdict{1: {why: "the page listens on the window, so it never comes there"}, 2: {work: true}}, 0},
-		"twice":            {"VERDICT 1: PAGE\nNo:\nVERDICT 1: CHECK", map[int]verdict{1: {work: true}}, 1},
-		"a long way there": {long + "\n\nVERDICT 1: PAGE", map[int]verdict{1: {work: true, why: "…" + strings.TrimSpace(long)[len(strings.TrimSpace(long))-doubtTells:]}}, 0},
-		"all numbered one": {"It walks.\nVERDICT 1: CHECK\n\nIt turns.\n\nVERDICT 1: PAGE\n\nVERDICT 1: CHECK", map[int]verdict{1: {why: "It walks."}, 2: {work: true, why: "It turns."}, 3: {}}, 3},
+		"in bold":            {"## Check 1\nThe key goes to the document.\n\n**VERDICT 1: CHECK** -- the page listens on the window, so it never comes there\n\n**VERDICT 2: CODE**", map[int]verdict{1: {why: "the page listens on the window, so it never comes there"}, 2: {work: true}}, 0},
+		"wait, no":           {"It stands.\nVERDICT 1: PAGE\nWait, no: it turns.\nVERDICT 1: CHECK\n```js\nasync (T) => { T.assert(turns); }\n```", map[int]verdict{1: {why: "Wait, no: it turns.", anew: "async (T) => { T.assert(turns); }"}}, 1},
+		"it is, after all":   {"It stands.\nVERDICT 1: CHECK\nNo, it's the line below:\nVERDICT 1: PAGE `x = 0;` it never moves", map[int]verdict{1: {work: true, why: "No, it's the line below: `x = 0;` it never moves"}}, 1},
+		"written anew twice": {"It turns.\nVERDICT 1: CHECK\n```js\nasync (T) => { T.assert(true); }\n```\nThat's too weak:\n```js\nasync (T) => { T.assert(turns); }\n```\nas `turns` says:\n```js\nturns = true;\n```\nThe door:\nVERDICT 2: PAGE", map[int]verdict{1: {why: "It turns.", anew: "async (T) => { T.assert(turns); }"}, 2: {work: true, why: "as `turns` says:\n```js\nturns = true;\n```\nThe door:"}}, 0},
+		"as it was":          {"It stands.\nVERDICT 1: PAGE\n\nVERDICT 1: CHECK\n```js\nasync (T) => {  T.assert(stands);\n}\n```", map[int]verdict{1: {work: true, why: "It stands."}}, 1},
+		"and to see":         {"VERDICT 1: PAGE it stands\nIt should turn, though.\nVERDICT 1: SHOW `speed`", map[int]verdict{1: {why: "It should turn, though. `speed`", see: []string{"speed"}}}, 1},
+		"said once more":     {"It turns.\nVERDICT 1: CHECK\n```js\nasync (T) => { T.assert(1); }\n```\nSo:\nVERDICT 1: CHECK", map[int]verdict{1: {why: "It turns.", anew: "async (T) => { T.assert(1); }"}}, 1},
+		"a long way there":   {long + "\n\nVERDICT 1: PAGE", map[int]verdict{1: {work: true, why: "…" + strings.TrimSpace(long)[len(strings.TrimSpace(long))-doubtTells:]}}, 0},
+		"all numbered one":   {"It walks.\nVERDICT 1: CHECK\n\nIt turns.\n\nVERDICT 1: PAGE\n\nVERDICT 1: CHECK", map[int]verdict{1: {why: "It walks."}, 2: {work: true, why: "It turns."}, 3: {}}, 3},
 		"to see": {"It should have stopped there.\nVERDICT 1: SHOW `stations[0].missed`, `v`\n\nVERDICT 2: SHOW a[0], f(1, 2), a[0], {x: 1}.x;\n\nVERDICT 3: SHOW\n\nVERDICT 4: CHECK\n```js\ncheck(\"d\", async (T) => {});\n```",
 			map[int]verdict{1: {why: "It should have stopped there. `stations[0].missed`, `v`", see: []string{"stations[0].missed", "v"}}, 2: {why: "a[0], f(1, 2), a[0], {x: 1}.x", see: []string{"a[0]", "f(1, 2)", "{x: 1}.x"}}, 4: {anew: "check(\"d\", async (T) => {});"}}, 4},
 		"none": {"The page is right. VERDICT: neither", map[int]verdict{}, 0},
 	} {
-		got := verdictsIn(c.said, map[bool]int{true: 2, false: c.of}[c.of == 0], true)
+		of := make([]twinCheck, map[bool]int{true: 2, false: c.of}[c.of == 0])
+		of[0].Code = "async (T) => { T.assert(stands); }"
+		got := verdictsIn(c.said, of, true)
 		if len(got) != len(c.want) {
 			t.Errorf("%s: %+v", name, got)
 		}

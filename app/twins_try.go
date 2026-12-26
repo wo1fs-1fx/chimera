@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"runtime"
 	"slices"
@@ -26,6 +27,7 @@ import (
 const (
 	twinChecksMost = 10    // checks he may write,
 	twinChecksRoom = 6_144 // in this many tokens
+	twinNames      = 40    // of the page's own names, that many are told for them
 	twinChecksDo   = 3     // with this many that ran nobody needs to read it through as well
 	twinCheckSecs  = 10    // seconds a check may take on a page, and
 	twinCheckPy    = 2     // beside a script
@@ -34,7 +36,7 @@ const (
 )
 
 // twinTryTime is how long all of a page's checks may take (a variable, for tests).
-var twinTryTime = 75 * time.Second
+var twinTryTime = 100 * time.Second
 
 // twinCheck is one of his checks, and how it went.
 type twinCheck struct {
@@ -42,8 +44,11 @@ type twinCheck struct {
 	Code string `json:"code,omitempty"`
 	OK   bool   `json:"ok,omitempty"`
 	Said string `json:"said,omitempty"` // what came out wrong,
-	Was  string `json:"was,omitempty"`  // and what the things it names held just then
-	Cant bool   `json:"cant,omitempty"` // it couldn't be made: it's wrong itself, or can't reach what it's about
+	Was  string `json:"was,omitempty"`  // and what the things it names held just then,
+	Its  string `json:"its,omitempty"`  // and the page's own variables
+	// First is what those did in the page's first second, before anybody did anything. The same for all of a page's checks.
+	First string `json:"-"`
+	Cant  bool   `json:"cant,omitempty"` // it couldn't be made: it's wrong itself, or can't reach what it's about
 	// Broke: it came out right the time before.
 	Broke bool `json:"-"`
 	// Why: what he saw when he looked again at one that came out wrong (twins_doubt.go). Saw is what the things held that he
@@ -81,10 +86,10 @@ check("P stops everything, and P goes on", async (T) => {
 });
 
 - await T.key(k) presses a key and lets it go, T.down(k) and T.up(k) hold one ("ArrowLeft", "a", "Space", "Alt+ArrowDown"). await T.type(css, words) fills in a field, await T.click(css) clicks an element, await T.drag(css, css) drags one onto another, await T.tap(x, y) taps there, await T.wait(ms) lets time pass, await T.until(() => condition, ms) waits until something is so. T.assert(ok, words) says what was wrong, with the numbers.
-- The functions and variables at the top of the page's script (score, stars and basket above) can be read and set by their names. localStorage works, and is empty as each check begins.
+- The variables and functions of the page's script (score, stars and basket above) can be read and set by their names. localStorage works, and is empty as each check begins.
 - A check takes 10 seconds at most, so set things up rather than play: put the one thing it's about where the rule matters, and what it meets there too, by the numbers in the page's own code. Leave nothing to chance: what the page places at random you place yourself. Then let the page's own code run, and look.
 - One thing in each check, in a few lines: one that goes through everything says nothing of what is wrong. First of all what the page is for: that what is caught, typed, bought or hit really gets where it should and counts. Then the other things that were asked for, one each.
-- Two keys that belong together (left and right, up and down) go into one check, which finds that they do the opposite of each other, not only that something changes.
+- Two keys that belong together (left and right, up and down) go into one check, each from the same beginning, and each is held against that beginning: one makes it more, the other less. Held only against each other, two that both turn left by 0.74 and 0.72 look like opposites.
 - Check what comes out, not how it's written or how it looks. Compare (more, fewer, the same as before) unless the exact number was asked for.
 - Take from the code how things are named, placed and set up. What should come of it you take from what was asked for, worked out by yourself: the code may have it wrong, and that's what the checks are for. One that's wrong itself sends the writer the wrong way, so leave out what you can't be sure of.`
 
@@ -146,7 +151,7 @@ Before you see it, write down what must be so when it does what they asked for: 
 - a star that falls into the basket counts one, and stays in it
 - a new game begins with no points and three lives
 
-First, of a game, how it's won and how it's lost. Then what one can do there, each thing in a line of its own: "I can walk, jump, dig and build" makes four lines. Only what the words ask for, and what goes without saying. What's only to be seen or heard (rain, a night sky, a glow) gets no line. No page and no code: only these lines, and not a word besides.`
+First, of a game, how it's won and how it's lost. Then what one can do there, each thing in a line of its own: "I can walk, jump, dig and build" makes four lines. Only what the words ask for, and what goes without saying. What they leave open you leave open: what a touched wall does, how fast it all goes. What's only to be seen or heard (rain, a night sky, a glow) gets no line. No page and no code: only these lines, and not a word besides.`
 
 // twinPromised is what the checks are asked for with then.
 const twinPromised = `
@@ -196,7 +201,39 @@ func twinChecksAsk(p twinPiece, asked, near, promises string) string {
 	if near != "" {
 		task += "\n\n" + near
 	}
+	if p.page {
+		task += namesToGoBy(p)
+	}
 	return twinHead(p, asked) + task + twinBlockOnly
+}
+
+// namesToGoBy tells him which of the page's own variables and functions his checks can go by. It was one of the rules, and
+// a model wrote "we can't access rocks or positions from outside the module" into eight checks of a boat, which then only
+// looked whether there was a clock on the screen: all eight came out right, and the game can't be won (Dec 26 2026).
+func namesToGoBy(p twinPiece) string {
+	var first, then, last, all []string
+	for _, f := range p.files {
+		for _, n := range ownNames(f.Text) {
+			switch n[1] {
+			case "let", "var":
+				first = append(first, n[0])
+			case "const":
+				then = append(then, n[0])
+			default:
+				last = append(last, n[0]+"()")
+			}
+		}
+	}
+	for _, n := range slices.Concat(first, then, last) {
+		if n = "`" + n + "`"; !slices.Contains(all, n) && len(all) < twinNames {
+			all = append(all, n)
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return "\n\nYour checks run inside the page's own script, in its module too. What it makes outside its functions is there for them by its name, to read and to set, without window in front: " + strings.Join(all, ", ") +
+		". So a check can bring about the very thing it's about, and look at what came of it. One that only finds that there's something on the screen has tried nothing."
 }
 
 // twinBlockOnly stands last: he'd write his way through all the code first.
@@ -256,6 +293,7 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 			t.doing("tries", "Trying it out with his checks…")
 			if list, why = run(ctx, code, nil); why == "" {
 				t.checks = code
+				list = t.unstuck(ctx, p, once, run, list)
 				break
 			}
 			ask = twinChecksAsk(p, t.asked, t.near, promises) + "\n\n[Chimera: these are the checks you wrote, and they can't be run. " + sentence(capFirst(why)) + " Give the whole block again with that put right, and nothing else.]\n\n" + outBlock(code, twinChecksRoom*3)
@@ -306,6 +344,64 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 	return wrong, true
 }
 
+// unstuck has him put right, once and all together, those of his checks that couldn't be run at all: of eight checks of a
+// boat five went by a name he had only made in the first of them, and what they'd have found nobody would have heard.
+func (t *twins) unstuck(ctx context.Context, p twinPiece, once twinOnce, run twinTries, list []twinCheck) []twinCheck {
+	var b strings.Builder
+	names, known := map[string]bool{}, map[string]bool{}
+	lang := map[bool]string{true: "js", false: "python"}[p.page]
+	for _, c := range list {
+		if known[c.Name] = true; !c.Cant || twinTooLateRe.MatchString(c.Said) {
+			continue
+		}
+		names[c.Name] = true
+		code := c.Code
+		if len(code) > doubtShows {
+			code = strings.ToValidUTF8(code[:doubtShows], "") + "\n…"
+		}
+		f := tickFence(code)
+		fmt.Fprintf(&b, "\n\n%d. %s\n%s%s\n%s\n%s\nIt stopped on: %s", len(names), c.Name, f, lang, code, f, sentence(c.Said))
+	}
+	if len(names) == 0 || ctx.Err() != nil {
+		return list
+	}
+	t.doing("writes", "Remus is putting right the checks that couldn't be run…")
+	ask := twinHead(p, t.asked) + "You wrote checks for it, and " + map[bool]string{true: "this one", false: "these"}[len(names) == 1] + " couldn't be run:" + b.String()
+	if p.page {
+		ask += namesToGoBy(p)
+	}
+	ask += "\n\nGive " + map[bool]string{true: "it", false: "each of them"}[len(names) == 1] + " anew under the same name, whole, so that it can be run and tests the same thing. Each stands alone: what one makes isn't there in another. One ```" + lang + " block, and not a word besides."
+	b.Reset()
+	n, _, no := once(ctx, ask, twinAtOnce, twinChecksRoom, func(ev genEvent) {
+		if ev.Type == "requeued" || ev.Type == "replay" {
+			b.Reset()
+		}
+		b.WriteString(ev.Content)
+	})
+	t.work.Tokens += n
+	code := checksIn(b.String(), p.page)
+	if no != "" || code == "" || ctx.Err() != nil {
+		return list
+	}
+	t.doing("tries", "Trying those out…")
+	more, why := run(ctx, t.checks+"\n\n"+code, func(name string) bool { return names[name] || !known[name] })
+	if why != "" {
+		return list
+	}
+	t.checks += "\n\n" + code // the last of a name is the one that counts
+	for _, c := range more {
+		if i := slices.IndexFunc(list, func(was twinCheck) bool { return was.Name == c.Name }); i >= 0 {
+			list[i] = c
+		} else {
+			list = append(list, c)
+		}
+	}
+	return list
+}
+
+// twinTooLateRe is what's said of a check that ran, and couldn't come to its end.
+var twinTooLateRe = regexp.MustCompile(`it wasn't done after \d+ seconds|loads itself again there`)
+
 // promises has him write down what must be so on a page before he sees it ("": he didn't, or it's a script, where the
 // examples in the request say as much).
 func (t *twins) promises(ctx context.Context, p twinPiece, once twinOnce) string {
@@ -340,6 +436,9 @@ func checkOf(f twinFind) string {
 	return name
 }
 
+// itsSaid comes before what the page's own variables did in a check that came out wrong.
+const itsSaid = "\nThe page's own variables, from when the check began to just then: "
+
 // triedWhat is what Romulus is told of the checks that came out wrong, and triedAsk what he's to do about them.
 func triedWhat(wrong []twinCheck, ran int, page bool) string {
 	var b strings.Builder
@@ -360,6 +459,9 @@ func triedWhat(wrong []twinCheck, ran int, page bool) string {
 		}
 		if c.Was != "" {
 			b.WriteString("\nJust then: " + c.Was)
+		}
+		if c.Its != "" {
+			b.WriteString(itsSaid + c.Its)
 		}
 		if c.Why != "" {
 			b.WriteString("\nWhat he saw when he followed it through your " + work + ": " + sentence(c.Why))
@@ -510,6 +612,65 @@ func openNames(html string) string {
 	})
 }
 
+// ownNames are the names a page's own scripts make outside their functions, each with how (let, const, function …), as far
+// as they can be told from the text: the declarations that stand furthest to the left, where one line may make several and
+// one of them may go on over many. His checks can read and set these, inside a module too.
+func ownNames(html string) (names [][2]string) {
+	for _, m := range inlineScriptRe.FindAllStringSubmatch(html, -1) {
+		if t := scriptTypeRe.FindStringSubmatch(m[2]); scriptSrcRe.MatchString(m[2]) || t != nil && t[1] != "" && !strings.EqualFold(t[1], "module") && !strings.Contains(strings.ToLower(t[1]), "javascript") {
+			continue
+		}
+		code := blankScript(m[3])
+		all := ownDeclRe.FindAllStringSubmatchIndex(code, -1)
+		least := math.MaxInt
+		for _, d := range all {
+			least = min(least, d[3]-d[2])
+		}
+		for _, d := range all {
+			if d[3]-d[2] > least {
+				continue
+			}
+			how := strings.Fields(code[d[4]:d[5]])[0]
+			for i, next := d[1], true; i < len(code); i++ {
+				c, n := code[i], ""
+				if next {
+					n = ownNameRe.FindString(code[i:])
+				}
+				if n != "" {
+					names = append(names, [2]string{n, how})
+					i, next = i+len(n)-1, false
+					continue
+				}
+				if strings.IndexByte("([{", c) >= 0 {
+					for open := 0; i < len(code); i++ {
+						if strings.IndexByte("([{", code[i]) >= 0 {
+							open++
+						} else if strings.IndexByte(")]}", code[i]) >= 0 {
+							if open--; open == 0 {
+								break
+							}
+						}
+					}
+					next = false
+					continue
+				}
+				if c == ';' || c == '\n' && !next && !goesOnRe.MatchString(code[max(0, i-20):i]) && !comesOnRe.MatchString(code[i+1:]) {
+					break
+				}
+				next = c == ',' || next && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			}
+		}
+	}
+	return names
+}
+
+var (
+	ownDeclRe = regexp.MustCompile(`(?m)^([ \t]*)(let|var|const|class|function\*?|async function\*?)[ \t]+`)
+	ownNameRe = regexp.MustCompile(`^[A-Za-z_$][\w$]*`)
+	goesOnRe  = regexp.MustCompile(`[,=+\-*/&|?:(]\s*$`)
+	comesOnRe = regexp.MustCompile(`^\s*[,.?:+\-*/&|=]`)
+)
+
 var (
 	scriptSrcRe = regexp.MustCompile(`(?i)\bsrc\s*=`)
 	wrapHeadRe  = regexp.MustCompile(`^(?:;|!|\+)?\s*(?:\(\s*(?:async\s*)?(?:function\b[^{]*|\([^)]*\)\s*=>\s*)\{|(?:window|document|self|globalThis)?\.?(?:addEventListener\s*\(\s*["'](?:load|DOMContentLoaded)["']\s*,|onload\s*=|\$\()\s*(?:async\s*)?(?:function\b[^{]*|\([^)]*\)\s*=>\s*)\{)`)
@@ -552,8 +713,37 @@ const press = (type, k) => {
   if (key === "Enter" && el.tagName === "INPUT" && el.form) el.form.requestSubmit(); // as a browser does with a person's key
   else if (key === "Enter" && /^(BUTTON|A|SUMMARY)$/.test(el.tagName) || key === " " && (el.tagName === "BUTTON" || /^(checkbox|radio)$/.test(el.type))) el.click();
 };
+// at is where a person would click something, or why nobody can ("": it lies outside the window).
+const at = (el) => {
+  const all = [el.getBoundingClientRect(), ...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  if (!all.length || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) return "it isn't shown";
+  let over = null, spot = null;
+  for (const r of all) {
+    const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+    if (top && el.contains(top)) return [x, y];
+    if (top && !over) { over = top; spot = [x, y]; }
+  }
+  if (!over || over.contains(el)) return spot || "";
+  return "<" + over.tagName.toLowerCase() + (over.id ? ' id="' + over.id + '"' : "") + "> lies over it";
+};
+const slow = @SLOW@; // how much longer he waits than he wrote
 const kit = { ...T,
-  key: async (k, ms = 60) => { press("keydown", k); await T.wait(ms); press("keyup", k); await T.frames(2); }, down: (k) => press("keydown", k), up: (k) => press("keyup", k),
+  wait: (ms) => T.wait(Math.min(ms * slow, Math.max(ms, 3000))),
+  click: async (what) => { // of several that match, the first that can be clicked; and it may take a moment to come
+    const all = typeof what === "string" ? [...document.querySelectorAll(what)] : what && what.getBoundingClientRect ? [what] : [], its = typeof what === "string" ? what : "that";
+    if (!all.length) throw new Error("nothing on the page matches " + what);
+    const can = (e) => Array.isArray(at(e)), label = (e) => e.labels && [...e.labels].find(can);
+    let el = null;
+    for (const t0 = performance.now(); ; await T.wait(30)) {
+      if ((el = all.find(can) || all.map(label).find(Boolean))) break;
+      const far = all.find((e) => at(e) === "");
+      if (far) { far.scrollIntoView({ block: "center", inline: "center" }); await T.frames(2); if (can(el = far)) break; }
+      if (performance.now() - t0 < 1000) continue;
+      throw mine("nobody could click " + its + " then: " + (at(all[0]) || "it's out of the window"));
+    }
+    await T.tap(...at(el));
+  },
+  key: async (k, ms = 60) => { press("keydown", k); await (ms > 60 ? kit : T).wait(ms); press("keyup", k); await T.frames(2); }, down: (k) => press("keydown", k), up: (k) => press("keyup", k),
   type: async (at, text) => {
     const el = typeof at === "string" ? document.querySelector(at) : at;
     if (!el) throw new Error("nothing on the page matches " + at);
@@ -595,22 +785,33 @@ const kit = { ...T,
     for (const t0 = performance.now(); ;) {
       let bad = null;
       try { if (await ok()) return; } catch (e) { bad = e; }
-      if (performance.now() - t0 > 700) { if (bad) throw bad; let m; try { m = msg && await msg(); } catch (e) {} throw mine(m || "it isn't so that " + words(ok)); }
+      if (performance.now() - t0 > 700 * slow) { if (bad) throw bad; let m; try { m = msg && await msg(); } catch (e) {} throw mine(m || "it isn't so that " + words(ok)); }
       await T.wait(30);
     }
   },
   until: async (fn, ms = 0, msg) => { ms = Math.max(ms, 4000); const t0 = performance.now(); let bad = null; for (;;) { let v = false; bad = null; try { v = await fn(); } catch (e) { bad = e; } if (v) return v; if (performance.now() - t0 > ms) { if (bad) throw bad; throw mine(typeof msg === "string" ? msg : "waited " + ms + " ms in vain for " + words(fn)); } await T.wait(25); } } };
-// look is what the things he asked to see hold (twins_doubt.go).
+// look is what the things he asked to see hold (twins_doubt.go): names, "#again", or "#again.hidden".
+const pick = (n) => {
+  const m = /^#([\w-]+)((?:\.[A-Za-z_$][\w$]*)+)$/.exec(n);
+  if (m) { let v = document.getElementById(m[1]); for (const k of m[2].slice(1).split(".")) v = v == null ? undefined : v[k]; if (v !== undefined) return v; }
+  if (!/^[#.][A-Za-z_-]/.test(n)) return read("(" + named(n) + "\n)");
+  const e = document.querySelector(n);
+  if (!e) throw new Error("nothing on the page matches it");
+  return e;
+};
 kit.look = (names) => names.map((n) => {
-  let v; try { v = read("(" + n + "\n)"); } catch (e) { return "(" + String((e && e.message) || e) + ")"; }
+  let v; try { v = pick(n); } catch (e) { return "(" + String((e && e.message) || e) + ")"; }
   return typeof v === "number" ? String(Number(v.toPrecision(4))) : typeof v === "function" ? "a function" : show(v, 2).slice(0, 300);
 });
+const spot = (v) => [v.x, v.y, v.z].filter((x) => x !== undefined).map((x) => Math.round(x * 100) / 100).join(", ");
 // asWas is what the things a check names held as it came out wrong: "caught: 1, st: 0 items" says more than any reading.
 const show = (v, deep) => {
   if (typeof v === "string") return JSON.stringify(v.length > 40 ? v.slice(0, 40) + "…" : v);
   if (typeof v === "number") return String(Math.round(v * 100) / 100);
   if (v === null || typeof v !== "object") return String(v);
-  if (v instanceof Element) return "<" + v.tagName.toLowerCase() + "> " + show((v.value || v.textContent || "").trim().replace(/\s+/g, " "));
+  if (v.isObject3D) return "a thing at " + spot(v.position);
+  if (v.isVector3 || v.isVector2) return "(" + spot(v) + ")";
+  if (v instanceof Element) return "<" + v.tagName.toLowerCase() + "> " + show((v.value || v.textContent || "").trim().replace(/\s+/g, " ")) + (v.isConnected && v.checkVisibility && !v.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? ", not shown" : "");
   const n = Array.isArray(v) ? v.length : v instanceof Map || v instanceof Set ? v.size : -1;
   if (n >= 0) return n === 0 ? "none" : Array.isArray(v) && n <= 6 && v.every((x) => x === null || typeof x !== "object") ? "[" + v.map((x) => show(x)).join(", ") + "]" : n + (n === 1 ? " item" : " items") + (deep > 0 ? (n > 1 ? ", the first " : " ") + show(v.values().next().value, deep - 1) : "");
   if (deep <= 0) return "{…}";
@@ -628,33 +829,70 @@ const asWas = (src) => {
   }
   return out.join("; ").slice(0, 700);
 };
+// past is the end of the string, comment or pattern that begins there in a piece of code (0: none does), shut the end of
+// the bracket that opens there.
+const past = (s, i) => {
+  const c = s[i], end = (j) => (j < 0 ? s.length : j);
+  if (c === "/" && s[i + 1] === "/") return end(s.indexOf("\n", i));
+  if (c === "/" && s[i + 1] === "*") return end(s.indexOf("*/", i + 2)) + 2;
+  if (c === '"' || c === "'") { let j = i + 1; while (j < s.length && s[j] !== c) j += s[j] === "\\" ? 2 : 1; return j + 1; }
+  if (c === "\x60") { let j = i + 1; while (j < s.length && s[j] !== c) j = s[j] === "\\" ? j + 2 : s[j] === "$" && s[j + 1] === "{" ? shut(s, j + 1) : j + 1; return j + 1; }
+  if (c === "/" && /(^|[(,=:[!&|?{};\n]|=>|\breturn)\s*$/.test(s.slice(Math.max(0, i - 20), i))) { let j = i + 1, set = false; while (j < s.length && (s[j] !== "/" || set) && s[j] !== "\n") { if (s[j] === "\\") j++; else if (s[j] === "[") set = true; else if (s[j] === "]") set = false; j++; } return j + 1; }
+  return 0;
+};
+const shut = (s, i) => {
+  for (let n = 0; i < s.length;) { const j = past(s, i); if (j) { i = j; continue; } if ("([{".includes(s[i])) n++; else if (")]}".includes(s[i]) && --n === 0) return i + 1; i++; }
+  return s.length;
+};
+// its is what the page's own variables hold, those its scripts make outside their functions, each in a few words: a number,
+// a word, how many there are, where a thing of its scene stands. Of a check that came out wrong those that changed since it
+// began say most: "speed 5.4 -> -2.5", and the boat does go backwards, where the model that judged it had followed the
+// code four times and found that it can't (Dec 26 2026).
+const its = () => {
+  const all = new Map();
+  // rank: 0 for a variable of its own, 1 for what an object or a list holds, 2 for where a thing stands.
+  const put = (n, v, rank, deep) => {
+    if (v === undefined || typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") return;
+    if (v === null || typeof v !== "object") { all.set(n, [show(v), rank]); return; }
+    if (v.isObject3D) { all.set(n + ".position", [spot(v.position), 2]); all.set(n + ".rotation", [spot(v.rotation), 2]); return; }
+    if (v.isVector3 || v.isVector2) { all.set(n, [spot(v), 2]); return; }
+    if (Array.isArray(v) || v instanceof Map || v instanceof Set) {
+      all.set(n + (Array.isArray(v) ? ".length" : ".size"), [String(Array.isArray(v) ? v.length : v.size), 1]);
+      if (deep > 0 && Array.isArray(v) && v[0] && typeof v[0] === "object") put(n + "[0]", v[0], 1, deep - 1);
+      return;
+    }
+    const of = Object.getPrototypeOf(v); // a plain object, or one of a class of the page's own: not a renderer, a node or a sound
+    if (deep <= 0 || of && of !== Object.prototype && !MADE.has(v.constructor && v.constructor.name)) return;
+    for (const k of Object.keys(v).slice(0, 60)) { let x; try { x = v[k]; } catch (e) { continue; } put(n + "." + k, x, 1, deep - 1); }
+  };
+  for (const [n, made] of MADE) try { const v = read(n); if (made !== "const" || v && typeof v === "object") put(n, v, 0, 2); } catch (e) {}
+  return all;
+};
+const itsWords = (was, now, all = true) => { // what changed goes first, then what could have
+  const moved = [[], [], []], still = [[], [], []];
+  for (const [n, [v, rank]] of now) {
+    const old = was.get(n);
+    if (old && old[0] === v) still[rank].push(n + " " + v);
+    else moved[rank].push(n + " " + (old ? old[0] : "(not there)") + " \u2192 " + v);
+  }
+  const some = (list, room) => { let out = "", n = 0; for (const x of list) { if (out && out.length + x.length > room) return out + "; and " + (list.length - n) + " more"; out += (out ? "; " : "") + x; n++; } return out; };
+  const a = some(moved.flat(), 600), b = all ? some([...still[0], ...still[1]], 300) : "";
+  return a || b ? (a || "none of them changed") + (b ? ". As before: " + b : "") : "";
+};
 // eased is his code with what he forgot to wait for waited for, and what he asserts given a moment to come true: a page
 // takes a key or a click in its next frame, and he looks at once.
 const eased = (s) => {
-  const past = (i) => { // the end of the string, comment or pattern that begins here (0: none does)
-    const c = s[i], end = (j) => (j < 0 ? s.length : j);
-    if (c === "/" && s[i + 1] === "/") return end(s.indexOf("\n", i));
-    if (c === "/" && s[i + 1] === "*") return end(s.indexOf("*/", i + 2)) + 2;
-    if (c === '"' || c === "'") { let j = i + 1; while (j < s.length && s[j] !== c) j += s[j] === "\\" ? 2 : 1; return j + 1; }
-    if (c === "\x60") { let j = i + 1; while (j < s.length && s[j] !== c) j = s[j] === "\\" ? j + 2 : s[j] === "$" && s[j + 1] === "{" ? shut(j + 1) : j + 1; return j + 1; }
-    if (c === "/" && /(^|[(,=:[!&|?{};\n]|=>|\breturn)\s*$/.test(s.slice(Math.max(0, i - 20), i))) { let j = i + 1, set = false; while (j < s.length && (s[j] !== "/" || set) && s[j] !== "\n") { if (s[j] === "\\") j++; else if (s[j] === "[") set = true; else if (s[j] === "]") set = false; j++; } return j + 1; }
-    return 0;
-  };
-  const shut = (i) => { // the end of the bracket that opens here
-    for (let n = 0; i < s.length;) { const j = past(i); if (j) { i = j; continue; } if ("([{".includes(s[i])) n++; else if (")]}".includes(s[i]) && --n === 0) return i + 1; i++; }
-    return s.length;
-  };
   let out = "";
   for (let i = 0; i < s.length;) {
-    const j = past(i);
+    const j = past(s, i);
     if (j) { out += s.slice(i, j); i = j; continue; }
     const m = /^T\.(assert|key|click|tap|type|drag|wait|until|frames)\(/.exec(s.slice(i, i + 12));
     if (m && !/[\w$.]$/.test(out)) {
       const wait = /\bawait\s*$|\breturn\s*$|=>\s*$/.test(out) ? "" : "await ";
       if (m[1] === "assert") {
-        const from = i + m[0].length, to = shut(from - 1) - 1;
+        const from = i + m[0].length, to = shut(s, from - 1) - 1;
         let k = from;
-        while (k < to && s[k] !== ",") k = past(k) || ("([{".includes(s[k]) ? shut(k) : k + 1);
+        while (k < to && s[k] !== ",") k = past(s, k) || ("([{".includes(s[k]) ? shut(s, k) : k + 1);
         const msg = s.slice(k + 1, to).trim();
         out += wait + "T.soon(async () => (" + s.slice(from, Math.min(k, to)) + "\n)" + (msg ? ", async () => (" + msg.replace(/,$/, "") + "\n)" : "") + ")";
         i = to + 1;
@@ -677,7 +915,10 @@ for (const name of ["MouseEvent", "PointerEvent", "Event"]) kit[name] = function
 const whole = (code) => "(async (T, __at, __ms) => { const { KeyboardEvent, MouseEvent, PointerEvent, Event } = T; const __list = []; const check = (name, fn) => { const at = __list.findIndex((c) => c[0] === String(name)); __list[at < 0 ? __list.length : at] = [String(name), fn]; };\n" + code + "\n;if (__at < 0) return __list.map((c) => ({ name: c[0], code: String(c[1]) })); const __c = __list[__at]; if (!__c) return null; let __t; const __late = new Promise((_, no) => { __t = setTimeout(() => no(Object.assign(new Error(\"it wasn't done after \" + __ms / 1000 + \" seconds\"), { name: \"\" })), __ms); }); try { await Promise.race([__c[1](T), __late]); } finally { clearTimeout(__t); } return true; })";
 const ways = (globalThis.__chimeraIn || []).slice().sort((a, b) => a[0] - b[0]);
 const read = ways.length ? ways[ways.length - 1][1] : (0, eval);
-const code = @CODE@, own = @OWN@;
+// MADE are the page's own names, as its scripts make them outside their functions (ownNames). "window.score" is one of those too,
+// unless the page has put something of that name there: it had read nothing, and what it set nobody saw.
+const MADE = new Map(@NAMES@), named = (s) => s.replace(/\b(?:window|globalThis|self)\.([A-Za-z_$][\w$]*)/g, (all, n) => (MADE.has(n) && !(n in window) ? n : all));
+const code = named(@CODE@), own = named(@OWN@);
 // begin gets the page past its start screen, when there is one: its button, or else a click, Enter or Space.
 const begin = async () => {
   const title = () => { for (const n of ["game.state", "state", "game.mode", "mode"]) try { const v = read("typeof " + n.split(".")[0] + ' === "undefined" ? "" : ' + n); if (typeof v === "string" && v) return /^(title|start|menu|intro|ready|idle|attract|splash|home|wait|waiting|begin)([ _-]?screen)?$/i.test(v); } catch (e) {} return false; };
@@ -690,20 +931,29 @@ const begin = async () => {
   }
   return did;
 };
-let begun = false;
-if (@PAST@) try { begun = await begin(); } catch (e) {}
-let run;
+let titled = false, first = "";
+// The page's first second, as nobody has touched it (twins_first.go; heldFramesJS held its first frame until now), or from
+// its start screen on.
+if (@AT@ < 0) try { const a = its(); if (window.__chimeraGo) __chimeraGo(); titled = await begin(); await T.wait(1000); first = itsWords(a, its(), false); } catch (e) {}
+if (@PAST@) try { titled = await begin(); } catch (e) {}
+let run, was0 = new Map();
 if (own) try { run = read(whole(code.replace(own, () => eased(own)))); } catch (e) {} // (a call he makes in a function of its own can't be waited for)
 if (!run) try { run = read(whole(code)); } catch (e) { return JSON.stringify({ broken: String((e && e.message) || e) }); }
 try {
+  if (@AT@ >= 0) try { was0 = its(); } catch (e) {}
   const v = await run(kit, @AT@, @MS@);
-  return JSON.stringify(@AT@ < 0 ? { list: v } : { ok: true, begun });
+  return JSON.stringify(@AT@ < 0 ? { list: v, first, begun: titled } : { ok: true, begun: titled });
 } catch (e) {
   const said = e && e.isCheck ? String(e.message) : (e && e.name ? e.name + ": " : "") + String((e && e.message) || e);
-  let was = "";
+  let was = "", since = "";
   try { was = asWas(own); } catch (e) {}
-  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, saw: (e && e.saw) || undefined, begun });
+  try { since = itsWords(was0, its()); } catch (e) {}
+  return JSON.stringify({ said: said.slice(0, 400), is: e && e.isCheck ? "check" : "error", was, its: since, saw: (e && e.saw) || undefined, begun: titled });
 }`
+
+// heldFramesJS holds a page's first picture until it's asked for: what its variables hold then is what its script gave them.
+const heldFramesJS = `{ const raf = window.requestAnimationFrame.bind(window), all = []; let on = true;
+window.requestAnimationFrame = (f) => (on ? all.push(f) : raf(f)); window.__chimeraGo = () => { on = false; all.splice(0).forEach((f) => raf(f)); }; }`
 
 // twinStoreJS runs before a page's own code. It notes which names are the browser's own (asWas), and gives a page that
 // can't reach the browser's storage (it's sandboxed) one that's empty and lasts as long as the page, so that what it
@@ -745,6 +995,7 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		return nil, why
 	}
 	defer rig.stop()
+	names, _ := json.Marshal(ownNames(html))
 	html = openNames(html)
 	his, _ := json.Marshal(code)
 	type answer struct {
@@ -754,22 +1005,31 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		Said   string      `json:"said"`
 		Is     string      `json:"is"`
 		Was    string      `json:"was"`
+		Its    string      `json:"its"`
 		Saw    [][]string  `json:"saw"`
 		Begun  bool        `json:"begun"`
+		First  string      `json:"first"`
 	}
 	var first answer
 	var run pageRun
 	var ok bool
-	try := func(rig *pageRig, at int, past bool) (a answer, run pageRun, ok bool) {
+	try := func(rig *pageRig, at int, past bool, slow int) (a answer, run pageRun, ok bool) {
 		own := []byte(`""`)
 		if at >= 0 {
 			own, _ = json.Marshal(first.List[at].Code)
 		}
-		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@PAST@", fmt.Sprint(past), "@MS@", fmt.Sprint(twinCheckSecs*1000)).Replace(twinTryJS)
+		js := strings.NewReplacer("@CODE@", string(his), "@OWN@", string(own), "@AT@", fmt.Sprint(at), "@PAST@", fmt.Sprint(past), "@NAMES@", string(names), "@SLOW@", fmt.Sprint(slow), "@MS@", fmt.Sprint(twinCheckSecs*slow*1000)).Replace(twinTryJS)
 		run = rig.run(cctx, html, folder, folder, js, "Remus's check")
 		return a, run, json.Unmarshal([]byte(run.Said), &a) == nil
 	}
-	first, run, ok = try(rig, -1, false)
+	var held1 struct {
+		ID string `json:"identifier"`
+	}
+	if res, err := rig.cc.call(cctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": heldFramesJS}); err == nil {
+		_ = json.Unmarshal(res, &held1)
+	}
+	first, run, ok = try(rig, -1, false, 1)
+	_, _ = rig.cc.call(cctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": held1.ID})
 	switch {
 	case ctx.Err() != nil:
 		return nil, "stopped"
@@ -786,16 +1046,19 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 			list, at = append(list, c), append(at, i)
 		}
 	}
-	// once is one of them on a page loaded afresh, past its start screen (past); begun says that it had one, threw that the
-	// page itself broke.
-	once := func(rig *pageRig, was twinCheck, i int, past bool) (c twinCheck, begun, broke bool) {
+	// once is one of them on a page loaded afresh, past its start screen (past), with its waits that many times as long
+	// (slow); begun says that it had one, broke that the page itself broke.
+	once := func(rig *pageRig, was twinCheck, i int, past bool, slow int) (c twinCheck, begun, broke bool) {
 		c = twinCheck{Name: was.Name, Code: was.Code}
+		if first.First != "" {
+			c.First = map[bool]string{true: "from its start screen to a second into it, with nothing pressed but that button: ", false: "in its first second, with nobody touching a key: "}[first.Begun] + first.First
+		}
 		if cctx.Err() != nil { // the time is up: the rest weren't made
 			c.Cant = true
 			return c, false, false
 		}
-		a, run, ok := try(rig, at[i], past)
-		c.Was, c.Saw = a.Was, a.Saw
+		a, run, ok := try(rig, at[i], past, slow)
+		c.Was, c.Its, c.Saw = a.Was, a.Its, a.Saw
 		threw := ""
 		for _, p := range run.Problems { // the page's own, as the check used it
 			if strings.HasPrefix(p, "script error: ") {
@@ -811,7 +1074,8 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		case !ok:
 			c.Cant = true
 		case a.OK:
-			c.OK = true
+			c.Said = setsBack(was.Code, html, c.First)
+			c.OK = c.Said == ""
 		case a.Is == "check":
 			c.Said = a.Said
 		default: // the check's own mistake, a name it can't reach, or it wanted more time than there is
@@ -820,12 +1084,24 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		return c, a.Begun, threw != ""
 	}
 	one := func(rig *pageRig, i int) {
-		c, begun, broke := once(rig, list[i], i, true)
-		// What came out wrong gets a second go. On a page with a start screen that's the page as it loads: he may have
-		// pressed the button himself, or it's about that screen. On another it's the same again: with three browsers at work a
-		// game's frames come late now and then, and a boat that moves two meters in a second moved thirty centimeters.
-		if !c.OK && !broke && (begun || !c.Cant) && cctx.Err() == nil {
-			if as, _, _ := once(rig, list[i], i, !begun); as.OK || c.Cant && !as.Cant {
+		c, begun, broke := once(rig, list[i], i, true, 1)
+		if strings.HasPrefix(c.Said, onlySetBack) {
+			list[i] = c
+			return
+		}
+		past := true
+		// What came out wrong gets another go. On a page with a start screen that's the page as it loads: he may have pressed
+		// the button himself, or it's about that screen.
+		if !c.OK && !broke && begun && cctx.Err() == nil {
+			if as, _, _ := once(rig, list[i], i, false, 1); as.OK || c.Cant && !as.Cant {
+				c, past = as, false
+			}
+		}
+		// Then with all its waits three times as long. A balloon that goes on rising for a moment once its flame is out
+		// "didn't sink" within 0.8 seconds, and Romulus made it three times as heavy for that. And with three browsers at work
+		// a game's frames come late now and then: a boat that moves two meters in a second had moved thirty centimeters.
+		if !c.OK && !c.Cant && !broke && cctx.Err() == nil {
+			if as, _, _ := once(rig, list[i], i, past, 3); as.OK {
 				c = as
 			}
 		}
