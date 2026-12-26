@@ -126,10 +126,17 @@ T.assert([Pixel.sprite(broad), Pixel.sprite((p) => p.box(2, 2, 34, 28, "wood")),
 const falls = Pixel.moving((p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"));
 T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 x 48") && size(Pixel.moving({ frames: 4, size: [16, 16] }, (p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"))) === "16 x 16", "one size for all that a moving one draws: " + size(falls));
 
+// Asked for a picture there isn't, the kit says so.
+const noted = (f) => { try { f(); return ""; } catch (e) { return e.message; } }, g0 = document.createElement("canvas").getContext("2d");
+T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites.none, 0, 0, 9, 9)) === `Pixel.${k}() got no picture: there is none by that name`) && /^Pixel\.three\(\) got no picture/.test(noted(() => Pixel.three({}, undefined))) && noted(() => Pixel.draw(g0, Pixel.sprite(sprites.owl), 0, 0)) === "", "a picture that isn't there: " + noted(() => Pixel.fill(g0, undefined, 0, 0, 9, 9)));
+
 // The names a page has for colours count too, in a picture and in a tile's list; one that nobody knows is told.
 const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
 T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");
 T.assert(same(Pixel.tile("navy fff", (x) => x / 64), Pixel.tile("000080 ffffff", (x) => x / 64)) === 0, "a tile from navy to white");
+const over = (x) => x / 64, four = Pixel.tile("24405c 5189ab 9ad0e4 eefaff", over);
+T.assert(same(Pixel.tile("24405c", "5189ab", "9ad0e4", "eefaff", over), four) === 0 && same(Pixel.make({ tiles: { snow: ["24405c", "5189ab", "9ad0e4", "eefaff", over] } }).snow, four) === 0 && same(Pixel.tile(["24405c", "5189ab", "9ad0e4", "eefaff"], over), four) === 0, "a tile's colours one by one, or as a list of their own");
+T.assert(same(Pixel.tile("ice", over), four) === 0 && same(Pixel.tile("snow", over), Pixel.tile("5a6478 98a2b3 d3d9de ffffff", over)) === 0 && same(Pixel.tile("c03a2b", over), Pixel.tile("ice", over)) > 99, "one colour gets its shades");
 T.assert(/no colour "hurt": use stone, iron, .*black, or a code like #c03a2b$/.test(told0(() => Pixel.sprite(flat("hurt")))) && told0(() => Pixel.tile("000 hurt", () => 1)) === '"hurt" is no colour: write six digits, like c03a2b', "but hurt isn't: " + told0(() => Pixel.sprite(flat("hurt"))));
 
 // A game gets its pictures by name from the same three lists, or from one of everything, and goes on when one of them breaks.

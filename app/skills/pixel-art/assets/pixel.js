@@ -9,7 +9,7 @@ const Pixel = (() => {
   const SAME = { grey: 'stone', gray: 'stone', steel: 'stone', silver: 'stone', metal: 'iron', brown: 'wood', bark: 'wood', gold: 'yellow', golden: 'yellow', bronze: 'brass', copper: 'brass', cyan: 'teal', turquoise: 'teal', violet: 'purple', cream: 'bone', beige: 'bone', sand: 'straw', grass: 'green', snow: 'white' };
   const named = (c) => { const g = paper(1, 1).getContext('2d'); g.fillStyle = '#010203'; g.fillStyle = c; return /^#[0-9a-f]{6}$/.test(g.fillStyle) && g.fillStyle !== '#010203' ? g.fillStyle.slice(1) : ''; }; // a page's own names for colours: crimson, navy, rgb(…)
   const num = (v, or = 0) => { v = Number(v); return Number.isFinite(v) ? v : or; }, hex = (h) => { h = String(h).trim().replace('#', ''); if (/^[0-9a-f]{3}$/i.test(h)) h = [...h].map((c) => c + c).join(''); const six = /^[0-9a-f]{6}$/i.test(h) ? h : named(h); if (!six) throw new Error(`"${h}" is no colour: write six digits, like c03a2b`); return [0, 2, 4].map((i) => parseInt(six.slice(i, i + 2), 16)); };
-  const list = (c) => (Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/)).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const list0 = (c) => Array.isArray(c) ? c : String(c).trim().split(/[\s,]+/), list = (c) => list0(c).map(hex), mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
   const mixed = {}, shades = {}; for (const k in RAMP) shades[k] = list(RAMP[k]);
   const colour = (name, four) => { const c = list(four); if (c.length !== 4) throw new Error(`the colour "${name}" needs four shades, from dark to light, and got ${c.length}`); shades[String(name).toLowerCase()] = c; };
   const ink = (c) => {
@@ -26,7 +26,7 @@ const Pixel = (() => {
     try { const g = new Function(...names, 'return ' + (/^(?:async\b|function\b|\(|[\w$]+\s*=>)/.test(s) ? `(${s})` : `({ ${s} })[${JSON.stringify(f.name)}]`))(...names.map((k) => kit[k])); return (...a) => { try { return g(...a); } catch (e) { if (e instanceof ReferenceError) return f(...a); throw e; } }; } catch { return f; }
   };
   // Everything takes its function and its size, colours or options in either order, or as one list, as the sheet's lists are written
-  const both = (a, what) => { if (a.length === 1 && Array.isArray(a[0])) a = a[0]; if (typeof a[0] === 'number' && typeof a[1] === 'number') a = [[a[0], a[1]], ...a.slice(2)]; const f = a.find((v) => typeof v === 'function'); if (!f) throw new Error(`${what} needs a function`); return [own(f), a.find((v) => v !== f && v !== undefined && v !== null)]; };
+  const both = (a, what) => { if (a.length === 1 && Array.isArray(a[0])) a = a[0]; if (typeof a[0] === 'number' && typeof a[1] === 'number') a = [[a[0], a[1]], ...a.slice(2)]; const f = a.find((v) => typeof v === 'function'); if (!f) throw new Error(`${what} needs a function`); const rest = a.filter((v) => v !== f && v !== undefined && v !== null); return [own(f), rest[0], rest]; };
   const sized = (s) => s && typeof s === 'object' && !Array.isArray(s) ? s.size ?? (s.width ? [s.width, s.height ?? s.width] : null) : s ?? null;
   // the size of pictures that were given none: 32 x 32, or as large as what's drawn in them when that goes well beyond
   const grown = (pics) => { const far = [0, 1].map((k) => Math.max(...pics.map((c) => c.far[k]))); return far.some((v) => v >= 40) ? far.map((v) => v >= 40 ? v + 1 : 32) : null; };
@@ -88,7 +88,7 @@ const Pixel = (() => {
     const c = (t) => Math.max(-1, Math.min(1, t * 1.5)); return { id, edge: Math.min(1, (two - one) * 1.5), dx: c(dx), dy: c(dy) };
   };
   function tile(...a) {
-    const [tone, colours] = both(a, 'a tile'), c = list(colours ?? '1a1c22 3a3f4a 646b78 959da8 ccd2d8'), last = c.length - 1, tones = new Float32Array(N * N), out = paper(N, N), g = out.getContext('2d'), im = g.createImageData(N, N); if (last < 1) throw new Error('a tile needs at least two colours, from dark to light');
+    const [tone, first, rest] = both(a, 'a tile'), given = list0(rest.length > 1 && rest.every((v) => typeof v === 'string') ? rest : first ?? '1a1c22 3a3f4a 646b78 959da8 ccd2d8'), c = given.length > 1 ? list(given) : ink(given[0]), last = c.length - 1, tones = new Float32Array(N * N), out = paper(N, N), g = out.getContext('2d'), im = g.createImageData(N, N);
     const light = (x, y) => { const v = Number(tone(x, y)); if (!Number.isFinite(v)) throw new Error(`its tone(${x}, ${y}) gives ${v}`); return Math.max(0, Math.min(1, v)); };
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) tones[y * N + x] = light(x, y);
     for (const [dx, dy] of [[1, 0], [0, 1]]) { // a seam: far more change over the edge than anywhere inside. Its last 16 points are led over into its beginning
@@ -108,19 +108,20 @@ const Pixel = (() => {
   }
 
   // ---- using them ----
+  const there = (pic, by) => { if (pic && pic.width) return pic; throw new Error(`Pixel.${by}() got no picture: there is none by that name`); };
   const now = () => performance.now() / 1000, pick = (pic, s) => pic.frames ? pic.at(s ?? now()) : pic;
   // in a 2D canvas: x, y is the picture's upper left corner; a moving picture shows the frame of its moment
   function draw(g, pic, x, y, scale = 3, flip = false, seconds) {
-    const c = pick(pic, seconds), w = c.width * scale, h = c.height * scale; g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x) + (flip ? w : 0), Math.round(y)); if (flip) g.scale(-1, 1); g.drawImage(c, 0, 0, w, h); g.restore();
+    const c = pick(there(pic, 'draw'), seconds), w = c.width * scale, h = c.height * scale; g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x) + (flip ? w : 0), Math.round(y)); if (flip) g.scale(-1, 1); g.drawImage(c, 0, 0, w, h); g.restore();
   }
   // the same by its feet: x is its middle, ground the height it stands on, whatever room its drawing left below
-  const stand = (g, pic, x, ground, scale = 3, flip = false, seconds) => draw(g, pic, x - pic.width * scale / 2, ground - (pic.feet ?? pic.height) * scale, scale, flip, seconds);
+  const stand = (g, pic, x, ground, scale = 3, flip = false, seconds) => draw(g, there(pic, 'stand'), x - pic.width * scale / 2, ground - (pic.feet ?? pic.height) * scale, scale, flip, seconds);
   const patterns = new WeakMap();
   function fill(g, t, x, y, w, h, scale = 3) { // a rectangle covered with a tile; rectangles side by side join
-    let p = patterns.get(t); if (!p) patterns.set(t, p = g.createPattern(t, 'repeat')); p.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0])); g.save(); g.imageSmoothingEnabled = false; g.fillStyle = p; g.fillRect(x, y, w, h); g.restore();
+    let p = patterns.get(there(t, 'fill')); if (!p) patterns.set(t, p = g.createPattern(t, 'repeat')); p.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0])); g.save(); g.imageSmoothingEnabled = false; g.fillStyle = p; g.fillRect(x, y, w, h); g.restore();
   }
   function three(THREE, pic, across = 1, down = across) { // a texture for a three.js material
-    const c = pick(pic, 0), m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(across, down); m.anisotropy = 4; if (c.isBumps) return m;
+    const c = pick(there(pic, 'three'), 0), m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.set(across, down); m.anisotropy = 4; if (c.isBumps) return m;
     m.magFilter = THREE.NearestFilter; m.minFilter = THREE.NearestMipmapLinearFilter; m.colorSpace = THREE.SRGBColorSpace; return m;
   }
 

@@ -7,9 +7,9 @@ Most nights Chimera gets something to do on five computers that one person owns.
 **How to read it**
 
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
-- The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which.
+- The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
 - **Yes** means we use it. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 26, 2026, with Chimera 1.3.7. Where a mistake has a fix, that version has it, unless it says otherwise.
+- Last updated on December 26, 2026, with Chimera 1.3.8. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -84,9 +84,13 @@ The questions had one right answer each, and the code checks came with five smal
 |---|---|---|
 | Starting from a template that already works | **Yes** | In one night two models made 151 games and pages from templates that pass their own tests. 68 of 73 ran clean on a 27B model and 55 of 78 on a 9B one. |
 | Pictures painted for a website, all in one style | **Yes** | Nine versions of one game's website, judged together: 8.0 points of 10 on average with painted pictures, 5.3 without. It was the pictures that made the difference, not the computers that painted them. |
-| 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That takes two to four minutes each. |
+| 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That took two to four minutes each. With a newer tool (TRELLIS.2, since December 25) it's under two, bones and twenty movements included. |
 | A game from one sentence | **Yes**, with help | From a tested shooter template. The big MacBook wrote it, the gaming laptop drew and modeled eight new characters and props, and the Mac Studio gave the characters their bones. Playable after 12 minutes. |
 | 3D scenes in three.js | **Yes**, for big models | Six scenes, such as a drowned cathedral and a brass orrery. Hy4.1 Flash got 37 of 50 points on average in 15 minutes each, Flash Next 12 in 32. A second judge agreed 12 of 12 times. |
+| Ready 3D models in such a scene | **Sort of** | Two sizes of Qwen 4 made six night scenes twice, with 3D models from the gaming laptop and all in code. The things in them got better and the work quicker: 71 minutes for the six on the Mac Studio, not 104. The whole pictures didn't. The bigger one got 206 points of 300 with models and 212 without, the smaller one 173 and 161. |
+| Pixel art, point by point | **No** | Eight small models set every point themselves. A person called 0 of 43 sprites good. |
+| Pixel art from a kit of shapes | **Yes** | Balls, boxes and roofs that shade themselves. With them the person called 20 of 66 sprites good. The kit has grown since. A set of six pictures, three tiles and a scene with all of them takes the big MacBook about two minutes, and the iMac Pro eight to ten. |
+| Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote nine on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 6 minutes each. Three broke at first over slips our kit takes in its stride now, and with it all nine play from their first reply. A tenth, a block world, got nothing from the kit, since its template draws its own textures. |
 | A spec sheet and building blocks for Blender | **Yes** | A 9B model doesn't know how long an excavator's arm is. With a sheet of real sizes, ready-made parts and a check that measures the result, all seven machines passed in 41 minutes. |
 | Short commands instead of Blender code | **Yes**, for clean-ups | 20 jobs on 3D models, five small models each way, with [Chimera3D](https://github.com/wo1fs-1fx/chimera3D)'s commands or with Blender code: 45 of 100 right against 32. Commands won at cleaning up a model (17 of 25 against 4), code by a little at building one from shapes (12 of 30 against 10). |
 | Thinking off, with a template | **Sort of** | 116 seconds a page, not 182. 16 of 18 ran clean, against 17 of 17 with thinking. |
@@ -110,6 +114,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Measuring a document | **Yes** | Chimera reads a finished PDF itself and names titles alone at the foot of a page and lines cut in two. One book had eight such titles. Its maker had looked at every page, two helpers had too, and none of them noticed. |
 | Counting arms | **Yes** | A model that sees counted the arms of 38 drawn characters before they got their bones. It caught all 4 with extra ones, and nobody else. |
 | Telling a model in words what changed | **Yes** | Given one measured line ("Cab moved 0.30 m back"), three models named the part and the change 81 of 81 times. From pictures, the best of them managed 48%. |
+| Measuring what hangs in the air | **Yes** | "Best one, but the lighthouse is floating," a person wrote about a scene. Its model had looked at two pictures of it and seen nothing. Told how far it floats, it mended the scene 3 of 3 times. |
 | A model that looks at the finished picture | **Sort of** | Of 40 Blender scenes it caught 15 of the 27 broken ones, and none of the 13 good ones by mistake. It says whether things are there, not whether they look good. |
 | A memory of every round | **Sort of** | An excavator built over 12 rounds. Without a memory a model sent the same build back in 19 of 45 rounds, with one in 8 of 71. But the machine at the end wasn't reliably better. |
 | Saying why a loop never ends | **Sort of** | With the reason and what would end it, two models mended a loop in 6 of 8 tries. With the reason alone it was 3 of 6, as often as without. |
@@ -166,7 +171,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (16)</summary>
+<summary><b>Games, pages and pictures</b> (22)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -186,6 +191,12 @@ The questions had one right answer each, and the code checks came with five smal
 | Thinking that ran on | A 27B model spent over 15 minutes on a small platform game, mostly thinking. | Turn thinking off for work that starts from a template. |
 | A check that went silent | The model that counts arms was removed to free space. The check stopped, and nothing said so. | Let the next model that sees take over, after a test. |
 | A small idle model in the way | A picture tool ran out of memory 4 of 4 times. A 3.5 GB model was still on the card beside it, doing nothing. | Have idle models leave before a picture or 3D tool starts. |
+| "Null", and nothing more | Two games in a row were written without the canvas they draw on. All a browser says of that is "cannot read properties of null", and the model changed something else. | Say what's missing: nothing on the page has the id `game`. |
+| Repairs that were right but for a slip | Of 38 replies whose changes didn't fit their page, 11 could mean only one thing: a mark written another way, a line skipped, a change the page already had. | Put those in. Writing the whole page again takes a slow computer seven minutes. |
+| A coat with its lining out | 3D tools have their models drawn from both sides. A yellow oilskin showed dark patches where its lining came through. | Draw a closed model from its outside alone. |
+| A sky with an edge | Games hung their sky on a ring round the map, and whoever looked up saw where it ended. | Make the drawn sky into one that goes all the way round and overhead. |
+| A message that named the wrong cause | A squid was drawn larger than its picture. Our kit cut it off, then said that nothing in it moves. The model changed how it moves, twice. | Make the picture as large as what's drawn in it. |
+| A name that was taken | A drawing called our kit's `rand`, and most of our game templates have one of their own. The ice of a sledge race came out plain grey. | Have the kit bring its own helpers into the drawing. |
 
 </details>
 
@@ -207,7 +218,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Models, windows and memory</b> (10)</summary>
+<summary><b>Models, windows and memory</b> (11)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -219,6 +230,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Two big models at once | Changing the lead left both loaded: 51 and 61 GB on a 96 GB Mac. | An idle model stops when the one you picked needs its room. |
 | A computer called too small | The iMac Pro has 8 GB on its card, so it lent no model over 7. With its processor it runs 36 GB well. | Time every model where it runs, and go by that. |
 | A long job cut off without a word | The room for one answer was counted over all 41 steps of a job. | Count it for each step, and ask for a last word near the end. |
+| Thinking that filled three windows | A coding model on the iMac Pro thought about one game for 70 minutes. Twice it wrote itself notes and thought again, and then it had room left for a third of the page. | After the second time it has to answer without thinking. |
 | The biggest model got all the work | All three steps of a long task went to a 70B model that writes 15 tokens a second. Two quicker computers did nothing. | Pick by time, not by size. |
 | Long texts lost through one graphics driver | On the iMac Pro, InferSSD lost everything after the first 2,048 tokens of a text. It read an index before it was written. | We found the cause, and InferSSD took in [our fix](https://github.com/wici-ai/inferssd/pull/875). |
 
@@ -244,6 +256,10 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to six on the big MacBook. |
+| Dec 25 | Six night scenes, with ready 3D models and all in code | Quicker with them, 71 minutes instead of 104, but no better as a whole. |
+| Dec 25 | Sprites by eight small models | 0 of 43 good point by point, 20 of 66 with a kit of shapes. |
+| Dec 25 | A lighthouse keeper's last night, a 3D game from one sentence | 22 minutes on two computers. Then six wishes in a player's words, 45 to 85 seconds each. |
 | Dec 25 | A new 3D library, vgpu, against three.js | Still black after 39 and 45 minutes. In three.js the same scene had taken 9 and 20. |
 | Dec 25 | A shooter from one sentence, made by three computers | Playable after 12 minutes, with eight new characters and props in it. |
 | Dec 25 | Which line broke a 3D page, and why it's black | 4 of 4 mended with the line, 0 of 4 without. 3 of 3 with the reason, 1 of 3 without. |
