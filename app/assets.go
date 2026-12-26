@@ -412,7 +412,7 @@ func lowerArticle(s string) string {
 
 // assetPicture is the words the picture Head gets for an asset, and its options.
 func assetPicture(a assetAsk) (words string, opts map[string]any) {
-	photo, look := productPhoto(a), strings.TrimRight(dressChildren(a.Look), ". ")
+	photo, look, wide := productPhoto(a), strings.TrimRight(dressChildren(a.Look), ". "), pictureShapes["wide"]
 	switch a.Kind {
 	case kindPicture:
 		return pageWords(a)
@@ -425,7 +425,7 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 	case kindGround:
 		return "Top-down photo of " + look + ", looking straight down, flat even light, no shadows, the surface fills the whole picture, a seamless repeating texture", map[string]any{}
 	case kindSky:
-		return "Wide panorama of " + look + ", the distant horizon in the lower third, nothing in the foreground, no people, wide picture", map[string]any{"shape": "wide"}
+		return "Wide panorama of " + look + ", the distant horizon in the lower third, nothing in the foreground, no people, wide picture", map[string]any{"shape": "wide", "width": wide[0], "height": wide[1]} // some tools know only numbers: a square one stretched round the horizon has a flat moon
 	}
 	return look + ", exact front view. " + photo, map[string]any{}
 }
@@ -519,7 +519,7 @@ func assetLine(m assetMade) string {
 	case kindGround:
 		fmt.Fprintf(&b, "%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
 	case kindSky:
-		fmt.Fprintf(&b, "%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", m.Path, m.Name, m.Look)
+		fmt.Fprintf(&b, "%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 4 times around (an even number, or its ends don't meet).", m.Path, m.Name, m.Look)
 	}
 	return b.String()
 }

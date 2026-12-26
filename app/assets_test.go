@@ -133,7 +133,7 @@ func TestDetailDecidesHowMuchIsMade(t *testing.T) {
 	if words, _ = assetPicture(assetAsk{Kind: kindPlant, Look: "a pine tree"}); !strings.Contains(words, "white background") {
 		t.Fatalf("a pine: %q", words)
 	}
-	if words, opts = assetPicture(assetAsk{Kind: kindSky, Look: "storm clouds"}); !strings.Contains(words, "panorama") || opts["shape"] != "wide" {
+	if words, opts = assetPicture(assetAsk{Kind: kindSky, Look: "storm clouds"}); !strings.Contains(words, "panorama") || opts["shape"] != "wide" || opts["width"] != 1536 || opts["height"] != 640 {
 		t.Fatalf("a sky: %q %v", words, opts)
 	}
 }
@@ -648,7 +648,7 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 		!strings.Contains(first.Note, "Chimera made rifle, oak, ground and sky here") {
 		t.Fatalf("note: %q", first.Note)
 	}
-	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.png (sky", "MirroredRepeatWrapping", "Now write the whole game",
+	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.png (sky", "MirroredRepeatWrapping", "4 times around", "Now write the whole game",
 		// what Detail left out is said to the model too, or it loads a file that isn't there
 		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).`,
 		"Load only the files listed above: what wasn't made has no file, so leave it out of the game."} {

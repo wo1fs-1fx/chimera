@@ -118,7 +118,7 @@ async function world() {
   scene.add(floor);
   if (sky) {
     sky.wrapS = THREE.MirroredRepeatWrapping;
-    sky.repeat.x = 3;
+    sky.repeat.x = 4; // an even number, or its ends don't meet
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(95, 95, 70, 48, 1, true), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false }));
     ring.position.y = 24;
     scene.add(ring);

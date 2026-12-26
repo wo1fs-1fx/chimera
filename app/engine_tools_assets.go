@@ -895,7 +895,7 @@ func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 	case kindGround:
 		return fmt.Sprintf("%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", rel, a.Name, a.Look, a.Size, a.Size)
 	case kindSky:
-		return fmt.Sprintf("%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", rel, a.Name, a.Look)
+		return fmt.Sprintf("%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 4 times around (an even number, or its ends don't meet).", rel, a.Name, a.Look)
 	}
 	return rel
 }
