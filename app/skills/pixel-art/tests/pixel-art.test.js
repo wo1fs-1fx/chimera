@@ -138,6 +138,32 @@ T.assert(heard.length === 2 && /picture "bad".*no colour "mauvish"/.test(heard[0
 T.assert(set.hop.frames.length === 3 && set.hop.width === 18, "a pose that stands still is fine in a game");
 T.assert(!mixed.owl.frames && mixed.door.width === 24 && mixed.ghost.frames && mixed.bat.frames.length === 4 && mixed.bat.width === 40 && mixed.brick.tones && mixed.made.frames && mixed.wall.tones && mixed.done.width === 32, "one list of everything");
 
+// A page that forgot to take the helpers out of the kit finds them by their names; what it has under such a name stays.
+T.assert(window.cells === Pixel.cells && window.noise === Pixel.noise && window.bricks === Pixel.bricks && window.rand === Pixel.rand && window.TURN === Math.PI * 2, "the helpers by their plain names");
+const kit = await (await fetch("pixel.js")).text(), mine = () => 7, theirs = window.rand;
+window.rand = mine;
+new Function(kit + "; return Pixel")();
+T.assert(window.rand === mine, "a page's own rand stays");
+window.rand = theirs;
+
+// In a game that has a rand(a, b) or a noise of its own, a drawing gets the kit's all the same, and still finds what else the page has.
+const frame = document.createElement("iframe"), answer = new Promise((ok) => addEventListener("message", (e) => ok(e.data), { once: true }));
+frame.srcdoc = `<script src="${new URL("pixel.js", location.href)}"><\/script><script>
+const said = []; console.error = (...x) => said.push(x.join(" "));
+const noise = () => NaN, third = 1 / 3;
+const ART = Pixel.make({
+  sprites: { stars(p) { for (let i = 0; i < 9; i++) p.dots([[rand(i) * 30, rand(i + 50) * 30]], "white"); }, moss: p => { const q = cells(9, 9, 4); p.box(2, 2, 20, 20, "green"); p.dots([[4 + rand(q.id) * 9, 5]], "white"); } },
+  tiles: { wall: ["000000 888888 ffffff", (x, y) => rand(cells(x, y, 5).id) * third + .5 * noise(x, y, 4)] } });
+const rand = (a, b) => a + Math.random() * (b - a);
+const LATE = Pixel.make({ bar(p) { p.box(0, 0, rand(20, 20), 4, "white"); } }), inner = (() => { const hue = "white"; return Pixel.sprite((p) => { noise(1, 1); p.box(2, 2, 12, 12, hue); }); })();
+const spots = (c) => { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 2] > 200) n++; return n; };
+parent.postMessage({ said, stars: spots(ART.stars), moss: spots(ART.moss), bar: spots(LATE.bar), inner: spots(inner), tones: new Set(ART.wall.tones).size }, "*");
+<\/script>`;
+document.body.append(frame);
+const theirGame = await answer;
+frame.remove();
+T.assert(!theirGame.said.length && theirGame.stars > 6 && theirGame.moss === 1 && theirGame.bar > 30 && theirGame.inner > 50 && theirGame.tones > 99, "the kit's own helpers in a game with a rand: " + JSON.stringify(theirGame));
+
 // What breaks in a scene or a picture is told with the place in the file that called for it, and a shape asked of the kit itself with where shapes belong.
 const told = [], nook = document.createElement("div"); console.error = (...x) => told.push(x.join(" ")); document.body.append(nook);
 try { Pixel.sheet({ sprites: { bent() { sprites.owl({}); }, tinted(p) { sprites.owl(new Proxy(p, { get: (kit) => () => kit.box(1, 1, 9, 9, "mauvish") })); } }, scene() { Pixel.line(1, 2, 3, 4, "red"); } }, nook); } finally { console.error = say; nook.remove(); }

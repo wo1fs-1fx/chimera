@@ -55,11 +55,11 @@ The game's page stays as it is, its `<canvas>` too. One line comes in, right abo
 <script>
 ```
 ```js
-const { noise, rand, bricks, cells } = Pixel, TURN = Math.PI * 2;  // at the very top of the script
+const TURN = Math.PI * 2;  // at the very top of the script
 const ART = Pixel.make({
   sprites: { owl(p) { … }, door: [[24, 40], (p) => { … }] },
   moving: { ghost(p, t) { … } },
-  tiles: { wall: ['1c0f10 4a1f1c 7d3428 ab5638 c98a5e', (x, y) => …] },
+  tiles: { wall: ['1c0f10 4a1f1c 7d3428 ab5638 c98a5e', (x, y) => …] },  // here with Pixel.rand, Pixel.noise, Pixel.bricks and Pixel.cells: a game has a rand of its own
 });
 Pixel.stand(ctx, ART.ghost, middle, feet, 3, facesLeft);  // three times as large, its feet at that height; a moving one moves by itself
 Pixel.draw(ctx, ART.owl, x, y, 3);                         // the same by its upper left corner
@@ -74,4 +74,4 @@ In three.js: `map: Pixel.three(THREE, ART.wall, 6, 3)` repeats a tile 6 times ac
 - In a sheet each thing is drawn for itself: if one breaks, its place says why, and the console too.
 
 ## Verification
-Tested in a hidden Chrome the way Chimera's chat shows pages (sandboxed, 1280 × 800, pixel.js beside the page), by `tests/pixel-art.test.js`: every picture is drawn with its outline and shades, the moving ones move and come back, the tiles join without a seam, the scene moves, a picture and the whole set are saved as real PNG and ZIP files, a broken drawing leaves the others alone and is named in the console, a colour there isn't is named with those there are, and a game's canvas and a three.js texture take them.
+Tested in a hidden Chrome the way Chimera's chat shows pages (sandboxed, 1280 × 800, pixel.js beside the page), by `tests/pixel-art.test.js`: every picture is drawn with its outline and shades, the moving ones move and come back, one without a size is as large as what's drawn in it, the tiles join without a seam, the scene moves, a picture and the whole set are saved as real PNG and ZIP files, a broken drawing leaves the others alone and is named in the console, a colour there isn't is named with those there are, a game's canvas and a three.js texture take them, and in a game with a `rand` of its own a drawing gets the kit's.

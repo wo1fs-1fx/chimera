@@ -18,8 +18,14 @@ const Pixel = (() => {
   };
   const paper = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
+  // A drawing that calls rand(n), noise, bricks or cells by their plain names means the kit's. Most games have a rand(a, b) of their own, often further down: then the kit's is put into the drawing
+  const known = (k) => { try { return (0, eval)(k); } catch { return null; } };
+  const own = (f) => {
+    const s = String(f), kit = { noise, rand, bricks, cells }, names = Object.keys(kit).filter((k) => new RegExp(`(?<![.\\w$])${k}\\(${k === 'rand' ? '(?:[^(),]|\\([^()]*\\))+\\)' : ''}`).test(s) && known(k) !== kit[k]); if (!names.length) return f;
+    try { const g = new Function(...names, 'return ' + (/^(?:async\b|function\b|\(|[\w$]+\s*=>)/.test(s) ? `(${s})` : `({ ${s} })[${JSON.stringify(f.name)}]`))(...names.map((k) => kit[k])); return (...a) => { try { return g(...a); } catch (e) { if (e instanceof ReferenceError) return f(...a); throw e; } }; } catch { return f; }
+  };
   // Everything takes its function and its size, colours or options in either order, or as one list, as the sheet's lists are written
-  const both = (a, what) => { if (a.length === 1 && Array.isArray(a[0])) a = a[0]; if (typeof a[0] === 'number' && typeof a[1] === 'number') a = [[a[0], a[1]], ...a.slice(2)]; const f = a.find((v) => typeof v === 'function'); if (!f) throw new Error(`${what} needs a function`); return [f, a.find((v) => v !== f && v !== undefined && v !== null)]; };
+  const both = (a, what) => { if (a.length === 1 && Array.isArray(a[0])) a = a[0]; if (typeof a[0] === 'number' && typeof a[1] === 'number') a = [[a[0], a[1]], ...a.slice(2)]; const f = a.find((v) => typeof v === 'function'); if (!f) throw new Error(`${what} needs a function`); return [own(f), a.find((v) => v !== f && v !== undefined && v !== null)]; };
   const sized = (s) => s && typeof s === 'object' && !Array.isArray(s) ? s.size ?? (s.width ? [s.width, s.height ?? s.width] : null) : s ?? null;
   // the size of pictures that were given none: 32 x 32, or as large as what's drawn in them when that goes well beyond
   const grown = (pics) => { const far = [0, 1].map((k) => Math.max(...pics.map((c) => c.far[k]))); return far.some((v) => v >= 40) ? far.map((v) => v >= 40 ? v + 1 : 32) : null; };
@@ -199,3 +205,5 @@ button:hover{filter:brightness(1.12)}button:focus-visible{outline:2px solid var(
   const inside = (k) => () => { throw new Error(`Pixel.${k}() isn't there: shapes belong in a picture, as p.${k}(…) in Pixel.sprite((p) => { … }, size), and Pixel.draw puts that into a scene`); };
   return { ...Object.fromEntries('box ball tube roof poly line dots fade glow mirror'.split(' ').map((k) => [k, inside(k)])), make, sprite, moving, tile, bumps, colour, draw, stand, fill, three, save, zip, sheet, noise, rand, bricks, cells, colours: () => Object.keys(shades) };
 })();
+// a tile may call these by their plain names, also in a page that forgot to take them out of the kit; the page's own come first
+for (const [k, v] of Object.entries({ noise: Pixel.noise, rand: Pixel.rand, bricks: Pixel.bricks, cells: Pixel.cells, TURN: Math.PI * 2 })) if (!(k in window)) window[k] = v;
