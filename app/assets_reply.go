@@ -159,10 +159,11 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			},
 			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) },
 			tell:     func(now []makerNow) { gen.emit(genEvent{Type: "makers", Makers: now}) }}
-		if _, ok := g.app.describeModel(); ok {
-			run.look, run.lookRoom = g.app.lookAtAsset, g.app.lookRoom
-		}
 		if g.app.canCheckCharacters(scope) {
+			run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+				return g.app.lookAtAsset(ctx, scope, kind, cut)
+			}
+			run.lookRoom = g.app.lookRoom
 			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
 				return g.app.checkCharacter(ctx, scope, drawing)
 			}

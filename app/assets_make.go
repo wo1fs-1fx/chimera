@@ -1,16 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
-	"image/jpeg"
 	"log"
 	"slices"
 	"strings"
@@ -1086,60 +1083,39 @@ func (a *App) lookRoom() bool {
 	}
 	if a.engines.AnyRunning() {
 		// Beside an engine the GPU lane finishing its step makes no room (the memory is the
-		// engine's), so the look goes now and lookAtAsset decides whether it can.
+		// engine's), so the look goes now and lookAtAsset decides who can.
 		return true
 	}
 	room, _ := a.roomToLoad(m.SizeBytes)
 	return room
 }
 
-// lookAtAsset asks a vision model here which way a weapon or vehicle points in its
-// picture, where a hand holds a weapon, and whether a vehicle was drawn side on.
-func (a *App) lookAtAsset(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
-	var none assetSeen
-	m, ok := a.describeModel()
-	if !ok || a.ollama == nil || !a.ollama.Running() {
-		return none, false
-	}
-	was := a.modelInUse(m)
-	if !was {
-		// With an engine running here, only memory that isn't the engine's counts (roomToLoad):
-		// a look loaded on its idle pages pushes its cache out.
-		if ok, why := a.roomToLoad(m.SizeBytes); !ok {
-			log.Printf("assets: no look at the %s: %s", kind, why)
-			return none, false
-		}
-	}
-	src, _, err := image.Decode(bytes.NewReader(cut))
-	if err != nil {
-		return none, false
-	}
-	img := shrinkNRGBA(toNRGBA(src), 1024)
-	flat := image.NewRGBA(img.Rect)
-	draw.Draw(flat, flat.Rect, image.NewUniform(color.Gray{128}), image.Point{}, draw.Src)
-	draw.Draw(flat, flat.Rect, img, img.Rect.Min, draw.Over)
-	var jpg bytes.Buffer
-	if jpeg.Encode(&jpg, flat, &jpeg.Options{Quality: 90}) != nil {
-		return none, false
-	}
-	q := "This is a vehicle, cut out onto grey. Which way does its front point in the picture: left or right? And is it seen exactly from the side (side_on true), or at an angle that shows its front or back face too (side_on false)?"
-	schema := `{"type":"object","properties":{"points":{"type":"string","enum":["left","right"]},"side_on":{"type":"boolean"}},"required":["points","side_on"]}`
+// assetQuestion is what a vision model is asked about a weapon or vehicle in its picture.
+func assetQuestion(kind string) pictureQuestion {
+	q := pictureQuestion{system: assetLookPrompt, purpose: "Seeing which way a " + kind + " points", keep: "1m",
+		ask:    "This is a vehicle, cut out onto grey. Which way does its front point in the picture: left or right? And is it seen exactly from the side (side_on true), or at an angle that shows its front or back face too (side_on false)?",
+		schema: json.RawMessage(`{"type":"object","properties":{"points":{"type":"string","enum":["left","right"]},"side_on":{"type":"boolean"}},"required":["points","side_on"]}`)}
 	if kind == kindWeapon {
-		q = "This is a weapon seen from the side, cut out onto grey. Which way does its tip or muzzle point: left, right or up? And where would the right hand hold it (pistol grip or handle)? Give grip_x and grip_y as fractions of the picture's width and height from its top left corner."
-		schema = `{"type":"object","properties":{"points":{"type":"string","enum":["left","right","up"]},"grip_x":{"type":"number"},"grip_y":{"type":"number"}},"required":["points","grip_x","grip_y"]}`
+		q.ask = "This is a weapon seen from the side, cut out onto grey. Which way does its tip or muzzle point: left, right or up? And where would the right hand hold it (pistol grip or handle)? Give grip_x and grip_y as fractions of the picture's width and height from its top left corner."
+		q.schema = json.RawMessage(`{"type":"object","properties":{"points":{"type":"string","enum":["left","right","up"]},"grip_x":{"type":"number"},"grip_y":{"type":"number"}},"required":["points","grip_x","grip_y"]}`)
 	}
-	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	reply, err := a.ollama.Client().ChatImageN(cctx, m.Name, assetLookPrompt, q, jpg.Bytes(), json.RawMessage(schema), 200)
-	if !was {
-		uctx, uc := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = a.ollama.Client().Unload(uctx, m.Name)
-		uc()
-	}
-	if err != nil {
-		log.Printf("assets: the look at a %s failed: %v", kind, err)
-		return none, false
-	}
+	return q
+}
+
+// lookAtAsset asks a vision model which way a weapon or vehicle points in its picture, where a hand holds a weapon, and
+// whether a vehicle was drawn side on: this computer's, or, where that has no room (beside a big engine that's writing), one
+// another computer lends. Only this one's was asked until Dec 25 2026, and what nobody had looked at was taken to point
+// right: of four vehicles drawn that day "pointing towards the lower right", an excavator pointed left.
+func (a *App) lookAtAsset(ctx context.Context, scope pluginScope, kind string, cut []byte) (seen assetSeen, ok bool) {
+	ok = a.askOfPicture(ctx, scope, cut, assetQuestion(kind), func(reply, _ string) (read bool) {
+		seen, read = readAssetSeen(reply)
+		return read
+	})
+	return seen, ok
+}
+
+// readAssetSeen reads the vision model's answer.
+func readAssetSeen(reply string) (assetSeen, bool) {
 	var ans struct {
 		Points string   `json:"points"`
 		X      *float64 `json:"grip_x"`
@@ -1147,7 +1123,7 @@ func (a *App) lookAtAsset(ctx context.Context, kind string, cut []byte) (assetSe
 		SideOn *bool    `json:"side_on"`
 	}
 	if !extractJSON(reply, &ans) || !slices.Contains([]string{"left", "right", "up"}, ans.Points) {
-		return none, false
+		return assetSeen{}, false
 	}
 	seen := assetSeen{Facing: ans.Points, SideOn: ans.SideOn == nil || *ans.SideOn}
 	if ans.X != nil && ans.Y != nil && *ans.X >= 0 && *ans.X <= 1 && *ans.Y >= 0 && *ans.Y <= 1 {

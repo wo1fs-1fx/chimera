@@ -474,10 +474,11 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			},
 			progress: ea.progress, spare: ea.spare, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
-		if _, ok := app.describeModel(); ok {
-			run.look, run.lookRoom = app.lookAtAsset, app.lookRoom
-		}
 		if scope := ea.scope; app.canCheckCharacters(scope) {
+			run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+				return app.lookAtAsset(ctx, scope, kind, cut)
+			}
+			run.lookRoom = app.lookRoom
 			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
 				return app.checkCharacter(ctx, scope, drawing)
 			}

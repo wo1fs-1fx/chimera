@@ -364,6 +364,27 @@ func TestACharactersDrawingIsCheckedOnAnotherComputer(t *testing.T) {
 		t.Fatal("Offline, a drawing was checked on another computer")
 	}
 
+	// Which way a vehicle points in its picture, and where a weapon is held, is seen there too.
+	o.mu.Lock()
+	o.loaded, o.says = false, `{"points": "left", "side_on": false}`
+	o.mu.Unlock()
+	if seen, ok := me.lookAtAsset(ctx, pluginScope{}, kindVehicle, drawing); !ok || seen.Facing != "left" || seen.SideOn || seen.Grip != nil {
+		t.Fatalf("a vehicle: %+v %v", seen, ok)
+	}
+	o.mu.Lock()
+	req = o.asked[len(o.asked)-1]
+	o.says = `{"points": "up", "grip_x": 0.5, "grip_y": 0.9}`
+	o.mu.Unlock()
+	if contents, images := sentImages(t, req); !strings.HasPrefix(contents[1], "This is a vehicle, cut out onto grey.") || len(images[1]) != 1 || req["keep_alive"] != "1m0s" {
+		t.Fatalf("FX2 was asked %q with keep_alive %v", contents, req["keep_alive"])
+	}
+	if seen, ok := me.lookAtAsset(ctx, pluginScope{}, kindWeapon, drawing); !ok || seen.Facing != "up" || seen.Grip == nil || *seen.Grip != [2]float64{0.5, 0.9} {
+		t.Fatalf("a weapon: %+v %v", seen, ok)
+	}
+	if _, ok := me.lookAtAsset(ctx, pluginScope{Offline: true}, kindVehicle, drawing); ok {
+		t.Fatal("Offline, a vehicle was looked at on another computer")
+	}
+
 	// A picture from the web is looked at there too when nothing here can: a cover, and a logo that isn't one.
 	f := &picFinder{a: me, ctx: ctx}
 	look := func(says string) (bool, bool, int) {

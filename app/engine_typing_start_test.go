@@ -502,7 +502,7 @@ func TestLooksBesideAnyRunningEngine(t *testing.T) {
 		t.Fatal("nothing is running yet")
 	}
 	n := asked()
-	a.lookAtAsset(context.Background(), kindWeapon, pic)
+	a.lookAtAsset(context.Background(), pluginScope{}, kindWeapon, pic)
 	a.lookAt(context.Background(), resultCheck{}, "a red chair", pic)
 	if asked() != n+2 {
 		t.Fatalf("with no engine running, %d of 2 looks went ahead", asked()-n)
@@ -522,7 +522,7 @@ func TestLooksBesideAnyRunningEngine(t *testing.T) {
 	if !a.lookRoom() {
 		t.Fatal("beside an engine a look shouldn't wait for the GPU lane: it decides at once")
 	}
-	if _, ok := a.lookAtAsset(context.Background(), kindWeapon, pic); ok {
+	if _, ok := a.lookAtAsset(context.Background(), pluginScope{}, kindWeapon, pic); ok {
 		t.Fatal("an asset look went ahead beside the engine")
 	}
 	a.lookAt(context.Background(), resultCheck{}, "a red chair", pic)
@@ -558,7 +558,7 @@ func TestLooksBesideAnyRunningEngine(t *testing.T) {
 
 	// With room that really is free, looks go ahead beside it.
 	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true }
-	a.lookAtAsset(context.Background(), kindWeapon, pic)
+	a.lookAtAsset(context.Background(), pluginScope{}, kindWeapon, pic)
 	a.lookAt(context.Background(), resultCheck{}, "a red chair", pic)
 	if asked() != n+2 {
 		t.Fatalf("with room beside the engine, %d of 2 looks went ahead", asked()-n)
