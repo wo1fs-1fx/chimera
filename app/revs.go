@@ -173,7 +173,7 @@ func (a *App) watchFolders() (done func()) {
 			r.pace = usualWatch
 		}
 		if r.dirs == nil {
-			r.dirs = []*watchedDir{{path: a.styles.dir, kind: revStyles}, {path: a.skills.dir, kind: revSkills}}
+			r.dirs = []*watchedDir{{path: a.styles.dir, kind: revStyles}, {path: a.skills.dir, kind: revSkills, forget: a.skills.forget}}
 		}
 	}
 	stop, pace, dirs := r.unwatch, r.pace, r.dirs
@@ -181,9 +181,7 @@ func (a *App) watchFolders() (done func()) {
 	if first { // what was put there while nobody listened is counted now
 		a.sessions.look(true)
 		for _, d := range dirs {
-			if d.look(true) {
-				r.bump(d.kind)
-			}
+			r.lookInto(d, true)
 		}
 		go func() {
 			tick := time.NewTicker(pace.every)
@@ -197,9 +195,7 @@ func (a *App) watchFolders() (done func()) {
 				whole := n%pace.whole == 0
 				a.sessions.look(whole)
 				for _, d := range dirs {
-					if d.look(whole) {
-						r.bump(d.kind)
-					}
+					r.lookInto(d, whole)
 				}
 			}
 		}()
@@ -216,11 +212,24 @@ func (a *App) watchFolders() (done func()) {
 	}
 }
 
+// lookInto counts what changed in a folder. What was kept of it goes first: a window that hears of the change asks at once,
+// and got the skills as they had been until Dec 25 2026, with nobody to tell it a second time.
+func (r *revs) lookInto(d *watchedDir, whole bool) {
+	if !d.look(whole) {
+		return
+	}
+	if d.forget != nil {
+		d.forget()
+	}
+	r.bump(d.kind)
+}
+
 // watchedDir is a folder others put things into: rounds of styles, skills. The folders in it and their
 // times say that something was added, taken out or put into one of them; a whole look also goes over
 // every file under it. A change of Chimera's own shows too: a window then asks once more than it had to.
 type watchedDir struct {
 	path, kind string
+	forget     func() // what was read of it before doesn't hold any more
 
 	mu        sync.Mutex
 	seen      bool

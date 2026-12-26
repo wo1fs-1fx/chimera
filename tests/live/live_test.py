@@ -417,9 +417,15 @@ class Window(cdp.Chrome):
         self.key("Enter")
 
     def hide(self):
-        """Another tab in front of it in its window: nobody can see it now."""
+        """Another tab in front of it in its window: nobody can see it now. The page opens that tab itself, since one
+        that's asked of Chrome may come up in another window, with this one still in sight."""
         self.browser.call("Target.activateTarget", {"targetId": self.target})
-        self.cover = self.browser.call("Target.createTarget", dict(url="about:blank", **self.where))["targetId"]
+        self.call("Runtime.evaluate", {"expression": "void window.open('about:blank')", "userGesture": True})
+        for t in self.browser.call("Target.getTargets")["targetInfos"]:
+            if t.get("openerId") == self.target:
+                self.cover = t["targetId"]
+        if not self.soon("document.hidden", 2)[0]:
+            raise AssertionError("%s can't be hidden" % self.name)
 
     def show(self):
         self.browser.call("Target.activateTarget", {"targetId": self.target})
@@ -1147,7 +1153,7 @@ def part_rest(c, a, b, phone):
     b.sees("a chat put into the folder while nobody looked", ROW % "while00001")
     a.open("library")
     a.show()
-    a.sees("and a skill", "$$('#view-library .skill-card').some((x) => x.textContent.includes('abacus'))", 5, "$$('#view-library .skill-card').length")
+    a.sees("and a skill", "$$('#view-library .skill-card').some((x) => x.textContent.includes('abacus'))", 7, "JSON.stringify([$$('#view-library .skill-card').length, (skills.list || []).length, skills.loaded, skills.error, view, document.hidden, [...live.due], [...live.asking], live.ok, live.resting, live.n])")
     a.open("chat")
 
 

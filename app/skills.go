@@ -536,6 +536,13 @@ func copySkillFS(src fs.FS, dir, name string) error {
 // ---------- the list ----------
 
 // List is every skill in the folder, with whether it's offered and why not.
+// forget has the next look at the skills go through their folders again, though the list is only just made.
+func (s *SkillStore) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cache = nil
+}
+
 func (s *SkillStore) List() []Skill {
 	s.mu.Lock()
 	defer s.mu.Unlock()

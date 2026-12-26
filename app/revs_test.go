@@ -453,8 +453,12 @@ func TestTheFoldersAreWatchedWhileAWindowListens(t *testing.T) {
 	since()
 	write("styles/round-4/round.json", `{"name":"Four"}`) // the last file of it
 	found("the round's last file", revStyles)
+	a.skills.List() // the list is kept for a while
 	write("skills/knots/SKILL.md", "---\nname: knots\n---\n")
 	found("a skill copied in", revSkills)
+	if !slices.ContainsFunc(a.skills.List(), func(sk Skill) bool { return sk.Name == "knots" }) {
+		t.Error("the windows are told of a skill, and get the list without it")
+	}
 	time.Sleep(50 * time.Millisecond)
 	since()
 	one()
