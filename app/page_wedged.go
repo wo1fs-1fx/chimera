@@ -8,7 +8,7 @@ package main
 // times nearer than the scene's things usually are, hides a third of the picture and most of its middle. All three are so by
 // mistake. The next one, a narrow lane between houses, has a fifth of it hidden and a free middle. In one more the flat side
 // of a wall, a few steps away, goes right across the picture and takes up most of its middle, and that's a mistake too. Told
-// of it, the model that had built the cathedral put its camera right three times out of three, in about a minute.
+// of it, the two models that had built these cathedrals put their cameras right six times out of six, in one to two minutes.
 //
 // In a game one may well end up with one's nose at a wall, so the play looks twice, before it presses a key and after, and
 // says so when it's so both times. Like what floats, it only looks off: somebody may want it that way.
