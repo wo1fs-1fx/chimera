@@ -715,6 +715,9 @@ func servedFileType(data []byte) string {
 	if bytes.HasPrefix(data, []byte("fLaC")) {
 		return "audio/flac"
 	}
+	if isSVG(data) {
+		return "image/svg+xml" // shown as a picture only (fileRoutes): opened by itself it could run
+	}
 	return "application/octet-stream"
 }
 
@@ -730,9 +733,10 @@ func (a *App) fileRoutes(mux *http.ServeMux) {
 		}
 		// These bytes may come from another computer's plugin: only raster images and sound are
 		// shown inline (sound in the chat's player, with ranges so it can seek), anything else
-		// downloads, and nothing can run as a page on this origin.
+		// downloads, and nothing can run as a page on this origin. An SVG is a picture in the
+		// chat, where a browser runs none of its scripts, and a download everywhere else.
 		w.Header().Set("Content-Type", servedFileType(data))
-		if w.Header().Get("Content-Type") == "application/octet-stream" {
+		if t := w.Header().Get("Content-Type"); t == "application/octet-stream" || t == "image/svg+xml" {
 			w.Header().Set("Content-Disposition", "attachment")
 		}
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")

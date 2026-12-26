@@ -92,5 +92,17 @@ check(!h.includes("data-room") && !h.includes("onload"), `a size that's no numbe
   check(gone[0] && gone[1], "once it's there, or can't be, the room goes: it's as big as it is");
 }
 
+// A Head's files: a picture opens in a tab, an SVG, which could run there, is only ever a file to save.
+{
+  const at = app.indexOf("const isAudio"), end = app.indexOf("// 3D previews mount when");
+  const body = app.slice(app.lastIndexOf("\n", app.indexOf("function isImage")) + 1, end);
+  if (at < 0 || end < 0) throw new Error("app.js has moved: filesHTML isn't where this check looks");
+  const names = ["isAudio", "isVideo", "isModel"].map((n) => app.split("\n").find((l) => l.startsWith(`function ${n}(`) || l.startsWith(`const ${n} `))).filter((l) => l && !body.includes(l)).join("\n");
+  const filesHTML = new Function(`${escLine}\nconst chat = {}, chi = () => "", fileURL = (f) => "/api/files/c/" + f.id, fmtBytes = String, edit3dShown = () => false, picRoom = () => "";\n${names}\n${body}\nreturn filesHTML;`)();
+  const h = filesHTML({ role: "assistant", files: [{ id: "a", name: "sign.png", mime: "image/png", width: 9, height: 9 }, { id: "b", name: 'sign "2".svg', mime: "image/svg+xml", width: 9, height: 9 }] });
+  check(/<a href="\/api\/files\/c\/a" target="_blank" rel="noopener"><img src="\/api\/files\/c\/a"/.test(h), "a picture opens in a tab: " + h);
+  check(/<a href="\/api\/files\/c\/b" download="sign &quot;2&quot;.svg"><img src="\/api\/files\/c\/b"/.test(h) && !/c\/b" target/.test(h), "an SVG is shown and saved, never opened: " + h);
+}
+
 console.log(`${checks} checks, ${fails} failed`);
 if (fails) process.exit(1);

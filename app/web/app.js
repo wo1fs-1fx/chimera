@@ -1605,7 +1605,8 @@ function filesHTML(m) {
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
+    const open = f.mime === "image/svg+xml" ? `download="${esc(f.name)}"` : `target="_blank" rel="noopener"`; // an SVG is only ever handed out as a file
+    return `<figure><a href="${esc(u)}" ${open}><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {

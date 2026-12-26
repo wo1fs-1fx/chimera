@@ -579,6 +579,16 @@ func TestMeshFilesKeepTheirType(t *testing.T) {
 	if acceptsType([]string{"model/gltf-binary"}, sniffMIME("mesh.glb", []byte("\x89PNG\r\n\x1a\n"))) {
 		t.Fatal("a PNG claiming to be a mesh must still be refused")
 	}
+	// By its letters an SVG is text: a tracing Head's drawing was left out for that (Dec 26 2026).
+	svg := []string{"image/png", "image/svg+xml"}
+	if !acceptsType(svg, sniffMIME("sign.SVG", []byte("<?xml version='1.0'?>\n<svg viewBox='0 0 9 9'/>"))) {
+		t.Error("a Head that produces image/svg+xml should keep its .svg")
+	}
+	for _, not := range [][2]string{{"sign.svg", "a sign, in words"}, {"sign.svg", "<html><svg/></html>"}, {"notes.txt", "<svg/>"}} {
+		if m := sniffMIME(not[0], []byte(not[1])); acceptsType(svg, m) {
+			t.Errorf("%s holding %q counts as %s", not[0], not[1], m)
+		}
+	}
 }
 
 // Asking for someone else's Head never uses the asker's GPU: the asker leaves

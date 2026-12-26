@@ -24,7 +24,11 @@ func TestServedFileType(t *testing.T) {
 		{"mp4", []byte("\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41"), "video/mp4"},
 		{"webm", []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"), "video/webm"},
 		{"html", []byte("<html><script>alert(1)</script>"), "application/octet-stream"},
-		{"svg", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), "application/octet-stream"},
+		{"svg", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), "image/svg+xml"},
+		{"svg with a header", []byte("\ufeff<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [ <!ENTITY a \"b\"> ]>\n<svg width='4'>"), "image/svg+xml"},
+		{"a page with an svg in it", []byte("<html><body><svg xmlns='http://www.w3.org/2000/svg'/></body></html>"), "application/octet-stream"},
+		{"words before an svg", []byte("Here it is: <svg/>"), "application/octet-stream"},
+		{"svgfoo", []byte("<svgfoo>"), "application/octet-stream"},
 		{"glb", []byte("glTF\x02\x00\x00\x00"), "application/octet-stream"},
 	}
 	for _, c := range cases {
@@ -61,6 +65,8 @@ func TestAChatsVideosPlayInlineAndPagesDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := a.sessions.SaveFile(s.ID, "x.html", "text/html", []byte("<html><script>alert(1)</script></html>"))
+	const drawn = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><script>alert(1)</script><rect width="9" height="9"/></svg>`
+	drawing, _ := a.sessions.SaveFile(s.ID, "sign.svg", sniffMIME("sign.svg", []byte(drawn)), []byte(drawn))
 	mux := http.NewServeMux()
 	a.fileRoutes(mux)
 	get := func(id, rng string) *httptest.ResponseRecorder {
@@ -82,5 +88,13 @@ func TestAChatsVideosPlayInlineAndPagesDownload(t *testing.T) {
 	}
 	if w = get(page.ID, ""); w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("Content-Disposition") != "attachment" {
 		t.Fatalf("a page: %v", w.Header())
+	}
+	// An SVG shows as a picture, whose scripts a browser never runs; opened by itself it's a file to save, sandboxed.
+	if w = get(drawing.ID, ""); w.Header().Get("Content-Type") != "image/svg+xml" || w.Header().Get("Content-Disposition") != "attachment" ||
+		w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("an SVG: %v", w.Header())
+	}
+	if drawing.MIME != "image/svg+xml" || drawing.Width != 640 || drawing.Height != 360 {
+		t.Errorf("an SVG is kept as %+v", drawing)
 	}
 }

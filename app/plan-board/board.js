@@ -11,7 +11,7 @@
 const { React, createRoot, flushSync, Excalidraw, convertToExcalidrawElements, restoreElements, CaptureUpdateAction } = window.ExcalidrawBoard;
 const { readBoard, boxesOf, rowsOf, dropped, target } = planRead;
 const NARROW = innerWidth < 620, WIDE = NARROW ? 226 : 340, IN = 14, BESIDE = NARROW ? 24 : 36, BELOW = 42; // a box, the room round its words, and beside and below it
-const INK = "#1e1e1e", FILL = "#ccd9e3", LINE = "#4a6a80", MINE = "#a06a10", PAPER = "#ededed"; // the dark look turns them round: pale words on dark slate
+const INK = "#1e1e1e", FILL = "#ccd9e3", LINE = "#4a6a80", MINE = "#a06a10", PAPER = "#ebeff3"; // the dark look turns them round: pale words on dark slate
 const $ = (s) => document.querySelector(s), say = (m) => parent.postMessage(m, "*");
 
 let api = null;
