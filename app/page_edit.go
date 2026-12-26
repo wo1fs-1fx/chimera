@@ -320,7 +320,7 @@ func endsTooMany(page string) (n int) {
 const pieceMin = 12
 
 // placeEdit puts one edit into the page: how it was found ("lines", "piece", "spacing",
-// "line by line", "around it"; "same" for an edit that changes nothing, "there" for one whose
+// "line by line", "around it", "between"; "same" for an edit that changes nothing, "there" for one whose
 // change is made already), or why it fits nowhere.
 func placeEdit(text string, e pageEdit) (string, string, string) {
 	find := blankTrimmed(strings.Split(e.Find, "\n"))
@@ -405,6 +405,9 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	}
 	if out, ok := carried(lines, find, repl); ok {
 		return out, "around it", ""
+	}
+	if out, ok := putBetween(lines, find, repl); ok {
+		return out, "between", ""
 	}
 	return text, "", notOnPage(lines, find)
 }
