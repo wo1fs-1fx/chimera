@@ -187,3 +187,33 @@ func TestARepairThatWasMadeAlready(t *testing.T) {
 		}
 	}
 }
+
+// Edits that would end the page's script in its middle don't go in (Dec 26 2026: the rest of the code stood on the page as
+// words, and nothing told of it), unless the reply puts it right itself, further down.
+func TestAnEditNeverEndsAScriptInItsMiddle(t *testing.T) {
+	const page = "<!DOCTYPE html>\n<html><body>\n<canvas></canvas>\n<script>\nfunction animate() {\n  requestAnimationFrame(animate);\n}\n\nanimate();\n\n// resize\naddEventListener('resize', fit);\n</script>\n</body>\n</html>"
+	const lines = "<script src=\"looks.js\"></script>\n<script src=\"fx.js\"></script>\n<script>fx({ look: \"Film\" });</script>"
+	early := pageEdit{Find: "animate();\n", Replace: "animate();\n</script>\n" + lines}
+	right := pageEdit{Find: "</body>\n</html>", Replace: lines + "\n</body>\n</html>"}
+	if r := editPage(page, []pageEdit{early}); len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "end in its middle") || r.Page != page {
+		t.Errorf("the script ends in its middle: %q\n%s", r.Misses, r.Page)
+	}
+	want := strings.Replace(page, "</body>", lines+"\n</body>", 1)
+	for name, edits := range map[string][]pageEdit{
+		"the right one alone":     {right},
+		"put right by the reply":  {pageEdit{Find: "animate();\n", Replace: "animate();\n" + lines + "\n</script>"}, right},
+		"the last end stays last": {pageEdit{Find: "</script>\n</body>", Replace: "</script>\n" + lines + "\n</body>"}},
+	} {
+		if r := editPage(page, edits); len(r.Misses) > 0 || r.Page != want {
+			t.Errorf("%s: %q\n%s", name, r.Misses, r.Page)
+		}
+	}
+	// a page that had one too many before, or writes tags in its words, is changed as ever
+	odd := strings.Replace(page, "</body>", "</script>\n</body>", 1)
+	says := strings.Replace(page, "// resize", "const tag = '<script>';", 1)
+	for _, p := range []string{odd, says} {
+		if r := editPage(p, []pageEdit{{Find: "addEventListener('resize', fit);", Replace: "addEventListener('resize', again);"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "again);") {
+			t.Errorf("%q\n%s", r.Misses, r.Page)
+		}
+	}
+}
