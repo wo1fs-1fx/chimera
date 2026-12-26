@@ -583,3 +583,58 @@ func TestAScriptErrorIsToldBeforeWhatComesOfIt(t *testing.T) {
 		t.Errorf("a page with both: %q", pc.Problems)
 	}
 }
+
+// A start screen whose button isn't in the middle of the window kept the play from the game behind it (Dec 26): its
+// button is pressed, whatever word it has, and nothing else is.
+func TestThePlayPressesAStartButton(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := func(body, script string) string {
+		return `<!DOCTYPE html><html><head><style>html,body{margin:0;height:100%}canvas{display:block;width:100%;height:100%}
+.over{position:fixed;inset:0;background:#0008;color:#fff;padding-top:55vh;text-align:center}.hidden{display:none}</style></head><body><canvas id="c" width="640" height="400"></canvas>` + body + `<script>
+const c = document.getElementById("c").getContext("2d"); let on = false, x = 0;
+(function draw() { x += on ? 3 : 1; c.fillStyle = "#245"; c.fillRect(0, 0, 640, 400); c.fillStyle = "#fc6"; c.fillRect(x % 600, 100 + 40 * Math.sin(x / 20), 60, 60); requestAnimationFrame(draw); })();
+` + script + `</script></body></html>`
+	}
+	const breaks = `document.querySelectorAll("button, a").forEach((b) => b.onclick = () => { document.querySelector(".over")?.remove(); throw new Error(b.id + " was pressed"); });`
+	const over = `<div class="over"><h1>The voyage</h1>`
+	for name, c := range map[string]struct{ page, pressed, broke string }{
+		"a word of its own":        {page(over+`<button id="b1">Cast off</button></div>`, breaks), "“Cast off”", "b1 was pressed"},
+		"after what only explains": {page(over+`<button id="b1">How to play</button><button id="b2">Options</button><button id="b3">Down into the deep</button></div>`, breaks), "“Down into the deep”", "b3 was pressed"},
+		"start among several":      {page(over+`<button id="b1">Easy</button><button id="b2">▶ Start game</button></div>`, breaks), "“▶ Start game”", "b2 was pressed"},
+		"beside the canvas":        {page(`<div style="position:absolute;bottom:0"><button id="b1">Reset</button><button id="b2">Start</button></div>`, breaks), "“Start”", "b2 was pressed"},
+		"two screens":              {page(over+`<button id="b1">Continue</button></div>`, `b1.onclick = () => { document.querySelector(".over").innerHTML = '<button id="b2">The red ship</button>'; b2.onclick = () => { throw new Error("aboard"); }; };`), "“Continue”, pressed “The red ship”", "aboard"},
+		"nothing that starts":      {page(`<div style="position:absolute;bottom:0"><button id="b1">Reset</button><button id="b2">Start over from the saved game</button></div>`, breaks), "", ""},
+		"only what takes away":     {page(over+`<button id="b1">Clear all</button></div>`, breaks), "", ""},
+		"started by a key":         {page(over+`<button id="b1">Cast off</button></div>`, breaks+`addEventListener("keydown", () => document.querySelector(".over")?.remove());`), "", ""},
+		"a hidden one, and greyed": {page(over+`<button id="b1" style="opacity:0">Go</button><button id="b2" disabled>Go</button></div>`, breaks), "", ""},
+		"the game's own display":   {page(`<div style="position:fixed;inset:0"><span>Score 0</span><button id="b1">Inventory</button></div>`, breaks), "", ""},
+		"and one under its start": {page(`<div style="position:fixed;inset:0"><span>Score 0</span><button id="b1">New game</button></div>`+over+`<button id="b2">Cast off</button></div>`,
+			`b1.onclick = () => { throw new Error("b1 was pressed"); }; b2.onclick = () => document.querySelector(".over").remove();`), "“Cast off”", ""},
+		"a frame that holds the canvas": {strings.Replace(page(`<button id="b1" style="position:absolute;top:0;left:0">Inventory</button></div>`, breaks), "<canvas", `<div style="position:absolute;inset:0;background:#123"><canvas`, 1), "", ""},
+		"a shade over the game":         {page(`<div style="position:fixed;inset:0;pointer-events:none;background:linear-gradient(#0000,#0008)"><button id="b1" style="pointer-events:auto">Inventory</button></div>`, breaks), "", ""},
+		"a panel in the middle":         {page(`<div class="over" style="inset:auto;left:35%;top:40%;width:30%;padding:9vh 0"><h1>The voyage</h1><button id="b1">Down we go</button></div>`, breaks), "“Down we go”", "b1 was pressed"},
+		"a page that isn't a game": {`<!DOCTYPE html><html><body style="margin:0"><section style="min-height:100vh;background:#234;color:#fff"><h1>Firewood, dry and split</h1><button id="b1">Get a quote</button></section>
+<script>b1.onclick = () => { throw new Error("b1 was pressed"); };</script></body></html>`, "", ""},
+		"one that stays where it is": {page(over+`<button id="b1">Go on</button></div>`, `let n = 0; b1.onclick = () => { if (n++) throw new Error("pressed twice"); };`), "“Go on”", ""},
+		"a title without a backdrop": {page(`<div class="over" style="background:none"><h2>The voyage</h2><button id="b1">Down we go</button></div>`, breaks), "“Down we go”", "b1 was pressed"},
+		"a button under the canvas":  {page(`<button id="b1" style="position:absolute;top:0;z-index:-1">Start</button>`, breaks), "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pc := playPage(context.Background(), c.page, t.TempDir(), false)
+			said := "tapped the middle of its canvas"
+			if !strings.Contains(c.page, "<canvas") {
+				said = "tapped the middle of the page"
+			}
+			if c.pressed != "" {
+				said += ", pressed " + c.pressed
+			}
+			said += ", then held the arrow keys"
+			if !strings.Contains(pc.Played, said) || pc.OK != (c.broke == "") || c.broke != "" && !strings.Contains(strings.Join(pc.Problems, "\n"), c.broke) {
+				t.Errorf("%q: %v (%s)", pc.Played, pc.Problems, pc.Why)
+			}
+		})
+	}
+}

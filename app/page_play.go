@@ -46,7 +46,11 @@ type PageCheck struct {
 var pagePlayTime = 75 * time.Second // what it does itself has a minute of that (runSkillTest); shorter in a test
 
 // pagePlayScript is what the play does once the page has loaded (with skillTestKit's T):
-// what starts most games and moves most players. A page that isn't a game comes to no harm:
+// what starts most games and moves most players. A start screen that's still there after that
+// has its button pressed, "Cast off" as well as "Start": a game about a balloon waited for its
+// "Launch" below the middle of the window, and what broke behind it nobody would have been told
+// (Dec 26 2026). It's the button on what covers the window, or else one that says just "Start",
+// "Play" and the like, never "Reset" or "Delete". A page that isn't a game comes to no harm:
 // the keys are synthetic, so they don't scroll, type or send a form, and the tap clicks
 // whatever is at the middle of the page (its canvas's, when it has one). A link that click
 // follows, a form it sends or a reload the page asks for is called off, and a dialog the
@@ -61,6 +65,32 @@ let at, tapped = "the middle of its canvas";
 try { at = T.at(0.5, 0.5); } catch (e) { at = [innerWidth / 2, innerHeight / 2]; tapped = "the middle of the page"; }
 await T.tap(at[0], at[1], 80);
 await T.wait(500);
+const words = (e) => (e.textContent || e.value || e.getAttribute("aria-label") || "").replace(/[\s"“”]+/g, " ").trim().slice(0, 30);
+const shown = (e) => {
+  const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = r.width > 8 && r.height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && document.elementFromPoint(x, y);
+  return top && !e.disabled && e.contains(top) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+};
+const covers = (e) => { // it stands on a screen or a panel of its own: over the window's middle, with a heading or a backdrop. A game's own display lies there too, with its "Pause"
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (p.querySelector("canvas")) return false;
+    const s = getComputedStyle(p);
+    if (/fixed|absolute/.test(s.position) && p.contains(middle)
+      && (p.querySelector("h1, h2, h3") || s.backdropFilter !== "none" || s.backgroundImage !== "none" || !/, 0(\.0\d*)?\)$/.test(s.backgroundColor))) return true;
+  }
+  return false;
+};
+const starts = /^\W*(start|play|begin|launch|new game)( the)?( game| now)?\W*$/i, aside = /pause|menu|how|help|option|setting|credit|about|mute|sound|music|back|close|cancel|quit|exit|reset|clear|delete|remove|download|copy|share|full|^\W*$/i;
+const pressed = [];
+for (let n = 0; n < 3; n++) {
+  const all = [...document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"], a[href="#"]')].filter((e) => !pressed.includes(e) && shown(e)), on = all.filter(covers);
+  const b = on.find((e) => starts.test(words(e))) || on.find((e) => !aside.test(words(e))) || (!pressed.length && all.find((e) => starts.test(words(e))));
+  if (!b) break;
+  tapped += ", pressed “" + words(b) + "”";
+  pressed.push(b);
+  await T.click(b);
+  await T.wait(400);
+}
 for (const k of ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "KeyD", "KeyW", "KeyA", "KeyS", "Space"]) await press(k, 220);
 await T.wait(1200);
 return "pressed Space and Enter, tapped " + tapped + ", then held the arrow keys, WASD and Space in turn, for about 4 seconds";`
@@ -122,7 +152,7 @@ func quoteLines(problems []string, page string) []string {
 		if n < 1 || n > len(lines) || strings.TrimSpace(lines[n-1]) == "" {
 			continue
 		}
-		out[i] = fmt.Sprintf("%s. Line %d is %s", p, n, inlineCode(clipLine(lines[n-1], col))) + missingElement(p, lines, n, col)
+		out[i] = fmt.Sprintf("%s. Line %d is %s", p, n, inlineCode(clipLine(lines[n-1], col))) + missingElement(p, lines, n, col) + callersLines(p, lines) + whereItsMade(p, lines, n)
 		if strings.Contains(p, "Assignment to constant variable") {
 			if name, at := constBehind(lines, n-1, col); at >= 0 && at != n-1 {
 				out[i] += fmt.Sprintf(". %s is a const, declared on line %d: %s", inlineCode(name), at+1, inlineCode(clipLine(lines[at], 0)))
