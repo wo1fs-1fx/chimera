@@ -179,7 +179,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (35)</summary>
+<summary><b>Games, pages and pictures</b> (36)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -217,6 +217,7 @@ The questions had one right answer each, and the code checks came with five smal
 | A picture that went black | Our kit made a small canvas for every shape in every frame: 67,253 in six seconds. The browser gave up and dropped them all. | Draw on a few shared ones. Seventeen do, and a frame takes 2.6 milliseconds, not 40. |
 | "There is no color stone-dark" | In twelve chats a page broke over a name like stone-dark, pinkish-white or stormRock. Anybody can see what they mean. | Mix what's known of a name, and refuse only one with nothing in it. |
 | A camera inside a pillar | A ruined cathedral, built in 80 seconds, and all one saw was the edge of two stone blocks. The page ran, nothing was dark, no error came. | Draw the scene small, on the processor, and measure what stands close before the camera. Told of it, both models that had done this put it right, six times of six. |
+| The sea inside the boats | Every boat had the scene's water in it, since its floor lies below the waves. From above it was a wooden ring on the water. | Find the hollow the way rain would fill it, and lay an unseen lid over it just before the water is drawn. It takes a few milliseconds, once for each boat. |
 | Mist with a straight edge | Banks of mist stood in the water and ended there, in a line across the picture and once right through a boat. | Let them thin out just above the water or the ground. |
 | Pages that showed nothing from a folder | They ran in Chimera. Opened with a double-click they stayed black, since a browser refuses a page there the kind of file our kit came in. | Make the kit a plain script. |
 

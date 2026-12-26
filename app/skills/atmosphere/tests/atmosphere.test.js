@@ -81,6 +81,7 @@ sea.material.uniforms.uClear.value = 1;
 T.assert(apart(hidden, look()) > 0.1, "clear water shows what's under it");
 sea.material.uniforms.uClear.value = 0;
 scene.remove(fish);
+sea.material.transparent = false; sea.material.needsUpdate = true;
 T.assert(colours.size === 9, "the nine kinds of small things are nine");
 air.tick(2);
 
@@ -120,6 +121,66 @@ for (const [make, size, wide, long] of [["water", [20, 8], 20, 8], ["water", 9, 
 boat.position.y = 9;
 air.float(sea, boat);
 T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named first");
+
+// No sea stands in a boat. Seen from above, its hollow looks the same with the water and without it, whatever it's built of; what has none stays as it is.
+{
+  const above = new THREE.PerspectiveCamera(30, 1, 0.1, 100), lidOf = (b) => b.children.filter((c) => c.name === "keeps the water out");
+  const from = (x, y, at) => { above.position.set(x, y, 40.01); above.lookAt(at, 0, 40); };
+  const middle = (wide, tall) => { // the points in the middle of the picture
+    renderer.render(scene, above);
+    const w = Math.round(gl.drawingBufferWidth * wide), h = Math.round(gl.drawingBufferHeight * tall), all = new Uint8Array(w * h * 4);
+    gl.readPixels(Math.round((gl.drawingBufferWidth - w) / 2), Math.round((gl.drawingBufferHeight - h) / 2), w, h, gl.RGBA, gl.UNSIGNED_BYTE, all);
+    return all;
+  };
+  const wood = (side = 0) => new THREE.MeshStandardMaterial({ color: "#c08a55", emissive: "#402a18", side });
+  const shell = (m, y = 0.36) => { const k = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1.3, 0.5, 0.6), m); k.position.y = y; return k; };
+  const block = (w, h, d, x, y, z) => { const k = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wood()); k.position.set(x, y, z); return k; };
+  const pole = () => { const k = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.4, 8), wood()); k.position.set(0.3, 0.6, 0); return k; };
+  const lone = wood(), turned = () => { const k = shell(wood()); k.scale.x = -1; return k; };
+  const kinds = {
+    "a hull with thwart, mast and boom": [[shell(wood(2)), block(0.5, 0.04, 1, 0, 0.12, 0), pole(), block(0.06, 0.04, 1, 0.45, 1.2, 0)], true],
+    "a hull drawn from outside alone": [[shell(lone)], true],
+    "the same, mirrored": [[turned()], true],
+    "a box of planks": [[block(2.4, 0.06, 1, 0, -0.1, 0), block(2.4, 0.5, 0.04, 0, 0.1, 0.5), block(2.4, 0.5, 0.04, 0, 0.1, -0.5), block(0.04, 0.5, 1, 1.2, 0.1, 0), block(0.04, 0.5, 1, -1.2, 0.1, 0)], true],
+    "a raft": [[block(2.4, 0.2, 1, 0, 0, 0)], false],
+    "a hull with its deck": [[shell(wood(2)), block(2.6, 0.04, 1.2, 0, 0.38, 0)], false],
+    "a bowl on a raft": [[block(2.4, 0.2, 1, 0, 0, 0), shell(wood(2), 0.75)], false],
+    "a glass hull": [[shell(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4, side: 2 }))], false],
+  };
+  for (const [name, [parts, dry]] of Object.entries(kinds)) {
+    const b = new THREE.Group();
+    b.position.set(40, 0, 40); b.add(...parts); scene.add(b);
+    air.float(b, sea, { length: 2.6, draught: 0.02 });
+    const lid = lidOf(b);
+    T.assert(lid.length === (dry ? 1 : 0), `${name} ${dry ? "is kept dry" : "needs no lid"}: ${lid.length}`);
+    if (dry) {
+      for (const [x, y, at, wide, tall] of [[40, 5, 40, 0.55, 0.12], [42.6, 2.6, 39.5, 0.15, 0.04]]) { // from above, and from its bow past the thwart
+        from(x, y, at);
+        const now = middle(wide, tall);
+        sea.visible = false; const without = middle(wide, tall); sea.visible = true;
+        const worst = now.reduce((m, v, i) => Math.max(m, Math.abs(v - without[i])), 0);
+        T.assert(worst < 3, `no water shows in ${name}, seen from ${y} m up: ${worst}`);
+        lid[0].visible = false; const wet = middle(wide, tall); lid[0].visible = true;
+        T.assert(wet.some((v, i) => Math.abs(v - without[i]) > 20), `without its lid it would, in ${name}`);
+      }
+      T.assert(parts[0].material.side === 2 || parts.length === 5, `${name} is drawn from inside`);
+      lid[0].castShadow = true; T.assert(!lid[0].castShadow, "and it throws no shadow");
+      T.assert(new THREE.Raycaster(new THREE.Vector3(40, 5, 40), new THREE.Vector3(0, -1, 0)).intersectObject(b, true).every((x) => x.object !== lid[0]), "nor does a click meet it");
+      air.float(b, sea, { length: 2.6 }); air.float(b, sea, { length: 2.6 });
+      T.assert(lidOf(b)[0] === lid[0] && lidOf(b).length === 1, "the lid is made once");
+    }
+    scene.remove(b);
+  }
+  T.assert(lone.side === 0 && kinds["a hull drawn from outside alone"][0][0].material.side === 2, "a hull gets its inside, and what else has that material stays");
+  const late = new THREE.Group(); late.position.set(40, 0, 40); late.add(pole()); scene.add(late);
+  air.float(late, sea); T.assert(lidOf(late).length === 0, "nothing there yet");
+  late.add(shell(wood(2))); air.float(late, sea); T.assert(lidOf(late).length === 1, "a hull that comes later is seen");
+  const old = lidOf(late)[0];
+  late.add(block(0.2, 0.04, 1, 0, 0.2, 0)); air.float(late, sea); T.assert(lidOf(late).length === 1 && lidOf(late)[0] !== old, "and gets another lid when more comes");
+  const small = new THREE.Group(); small.add(shell(wood(2))); small.scale.setScalar(0.3); small.position.set(40, 0, 40); scene.add(small);
+  air.float(small, sea); T.assert(lidOf(small).length === 0, "a paper lantern needs none");
+  scene.remove(late, small);
+}
 
 // A lamp's strength reaches its light; another size is followed.
 const l = air.lamp({ strength: 1 });

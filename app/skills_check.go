@@ -583,7 +583,7 @@ func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture b
 	limit := skillTestTime
 	if end, has := ctx.Deadline(); has { // something has to be left for looking at the page after it
 		left := time.Until(end)
-		limit = min(limit, left-min(12*time.Second, left/6))
+		limit = min(limit, left-min(12*time.Second, left/3))
 	}
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

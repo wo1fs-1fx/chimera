@@ -171,7 +171,7 @@ function water(o) {
       c += beamsAt(vAt) * (.05 + .25 * F) * (.4 + n0);
       if (uFoam > 0.) { float w = smoothstep(.45, 1.1, vTop * 1.3 + (noise(vec3(q * 1.9, t * .3)) - .45) * 1.5) * smoothstep(.36, .74, .6 * noise(vec3(q * 9., t * .5)) + .4 * noise(vec3(q * 21., t * .7))) * min(1., uHigh * uHigh * 8.); c = mix(c, (uHorizon + uTop + uSunCol * .35 + .04) * 1.2 + .3 * lampsAt(vAt, .3) + beamsAt(vAt), clamp(w * uFoam, 0., .85)); }
       gl_FragColor = vec4(c, uPuddles > 0. ? there * clamp(.45 + 2.5 * F, 0., 1.) : 1. - uClear * clamp(.95 - 2.2 * F - .22 * dot(c, vec3(.4)), 0., 1.));${FOG_END}`);
-  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; w.position.copy(vec(o.at, [0, 0, 0])); w.userData.waves = waves; seas.push(w);
+  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; w.position.copy(vec(o.at, [0, 0, 0])); w.userData.waves = waves; seas.push(w); if (!mat.transparent) w.renderOrder = 2; // after the lids of the boats in it (keepDry)
   if (mirror) {
     const cam2 = new THREE.PerspectiveCamera(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), size2 = new THREE.Vector2(), up = V(0, 1, 0), at = V(0, 0, 0), eye = V(0, 0, 0), aim = V(0, 0, 0), m = new THREE.Matrix4();
     w.onBeforeRender = (r, s, cam) => {
@@ -180,7 +180,7 @@ function water(o) {
       m.extractRotation(cam.matrixWorld); aim.set(0, 0, -1).applyMatrix4(m); cam2.position.set(eye.x, 2 * at.y - eye.y, eye.z); cam2.up.set(0, 1, 0).applyMatrix4(m).reflect(up); cam2.lookAt(eye.x + aim.x, 2 * at.y - eye.y - aim.y, eye.z + aim.z); cam2.near = cam.near; cam2.far = cam.far; cam2.updateMatrixWorld(); cam2.projectionMatrix.copy(cam.projectionMatrix);
       mM.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(cam2.projectionMatrix).multiply(cam2.matrixWorldInverse);
       plane.setFromNormalAndCoplanarPoint(up, at).applyMatrix4(cam2.matrixWorldInverse); clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant); const P = cam2.projectionMatrix.elements; q.set((Math.sign(clip.x) + P[8]) / P[0], (Math.sign(clip.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]); clip.multiplyScalar(2 / clip.dot(q)); P[2] = clip.x; P[6] = clip.y; P[10] = clip.z + 1 - .003; P[14] = clip.w; cam2.projectionMatrixInverse.copy(cam2.projectionMatrix).invert();
-      const sh = r.shadowMap.autoUpdate, tone = r.toneMapping; mirroring = true; w.visible = false; r.shadowMap.autoUpdate = false; r.toneMapping = THREE.NoToneMapping; r.setRenderTarget(mirror); r.state.buffers.depth.setMask(true); r.clear(); r.render(s, cam2); r.setRenderTarget(now); r.shadowMap.autoUpdate = sh; r.toneMapping = tone; w.visible = true; mirroring = false;
+      const sh = r.shadowMap.autoUpdate, tone = r.toneMapping; mirroring = true; w.visible = false; r.shadowMap.autoUpdate = false; r.toneMapping = THREE.NoToneMapping; r.setRenderTarget(mirror); r.state.buffers.depth.setMask(true); r.state.buffers.color.setMask(true); r.clear(); /* (both may be off, after a lid) */ r.render(s, cam2); r.setRenderTarget(now); r.shadowMap.autoUpdate = sh; r.toneMapping = tone; w.visible = true; mirroring = false;
     };
   }
   w.waterHeight = w.heightAt = w.getHeight = (...p) => waterHeight(w, ...p.slice(-2)); w.float = (boat, o) => float(boat, w, o); // asked of the water itself
@@ -192,8 +192,38 @@ function puddles(o) { o = said(o); const w = water({ size: 60, detail: 1, foam: 
 
 /** How high the water stands at a place, so that a boat can ride on it. */
 function waterHeight(w, x, z) { const v = w.material.uniforms; let y = w.position.y; for (const k of v.uWave.value) y += k.w * v.uHigh.value * Math.cos(k.z * (k.x * x + k.y * z) - Math.sqrt(9.81 * k.z) * .8 * v.uSpeed.value * v.uTime.value); return y; }
-/** Lets a boat ride on the water: call it once a frame. draught is how deep it sits, length how long it is. */
-function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, boat]; o = said(o); const L = num(o.length, 2) / 2, d = num(o.draught, 0), x = boat.position.x, z = boat.position.z, a = boat.rotation.y, c = Math.cos(a) * L, s = Math.sin(a) * L; boat.position.y = waterHeight(w, x, z) - d; boat.rotation.order = 'YXZ'; boat.rotation.z = Math.atan2(waterHeight(w, x + c, z - s) - waterHeight(w, x - c, z + s), 2 * L); boat.rotation.x = -Math.atan2(waterHeight(w, x + s, z + c) - waterHeight(w, x - s, z - c), 2 * L); }
+/** Keeps the water out of a boat: an unseen lid on the hollow of its hull, drawn right before the water, which then isn't drawn behind it.
+    Seen from above on a small grid, the hollow is what rain would fill up to the rim, thwarts and all, if it goes down below the waterline.
+    A hull that's drawn from outside alone is drawn from inside as well from then on. */
+const lids = new WeakMap(), unseen = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+function keepDry(boat, level) {
+  const had = lids.get(boat), n = boat.children.length - (had?.lid?.parent === boat ? 1 : 0); if (had && (had.n === n || had.times > 5)) return;
+  if (had?.lid) { boat.remove(had.lid); had.lid.geometry.dispose(); } const now = { n, times: (had?.times ?? 0) + 1, lid: null }; lids.set(boat, now);
+  boat.updateWorldMatrix(true, true); const back = boat.matrixWorld.clone().invert(), M = new THREE.Matrix4(), box = new THREE.Box3(), v = V(0, 0, 0), parts = [];
+  boat.traverse((m) => {
+    const p = m.isMesh && !m.isSkinnedMesh && !m.isInstancedMesh && m.visible && m.geometry.attributes.position, a = [m.material].flat()[0]; if (!p || p.count > 3e5 || !a || a.transparent || a.isShaderMaterial) return;
+    M.multiplyMatrices(back, m.matrixWorld); const q = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(M); box.expandByPoint(v); q[i * 3] = v.x; q[i * 3 + 1] = v.y; q[i * 3 + 2] = v.z; }
+    parts.push([q, m.geometry.index?.array, a.side, M.determinant() < 0, m]);
+  });
+  const W = box.max.x - box.min.x, D = box.max.z - box.min.z; if (!(Math.max(W, D) * boat.matrixWorld.getMaxScaleOnAxis() > 1)) return; // a paper lantern has no hold
+  const step = Math.max(W, D) / 90, nx = Math.ceil(W / step) + 2, nz = Math.ceil(D / step) + 2, x0 = box.min.x - step, z0 = box.min.z - step, top = new Float32Array(nx * nz).fill(-1e9), dark = [];
+  for (const [q, ix, side, turned, mesh] of parts) for (let t = 0, m = ix ? ix.length : q.length / 3; t + 2 < m; t += 3) {
+    const a = 3 * (ix ? ix[t] : t), b = 3 * (ix ? ix[t + 1] : t + 1), c = 3 * (ix ? ix[t + 2] : t + 2), ax = (q[a] - x0) / step, az = (q[a + 2] - z0) / step, bx = (q[b] - x0) / step, bz = (q[b + 2] - z0) / step, cx = (q[c] - x0) / step, cz = (q[c + 2] - z0) / step;
+    const k = (bz - az) * (cx - ax) - (bx - ax) * (cz - az); if (!k) continue; const hid = side !== 2 && (k > 0 === turned) === (side === 0) ? mesh : null; // not drawn from above
+    for (let j = Math.max(0, Math.ceil(Math.min(az, bz, cz) - .5)), je = Math.min(nz - 1, Math.floor(Math.max(az, bz, cz) - .5)); j <= je; j++) for (let i = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - .5)), ie = Math.min(nx - 1, Math.floor(Math.max(ax, bx, cx) - .5)); i <= ie; i++) {
+      const x = i + .5 - ax, z = j + .5 - az, u = (z * (cx - ax) - x * (cz - az)) / k, w = ((bz - az) * x - (bx - ax) * z) / k; if (u < -1e-6 || w < -1e-6 || u + w > 1 + 1e-6) continue; const y = q[a + 1] + u * (q[b + 1] - q[a + 1]) + w * (q[c + 1] - q[a + 1]), e = j * nx + i; if (y > top[e]) { top[e] = y; dark[e] = hid; }
+    }
+  }
+  const full = top.map((y) => y > -1e9 ? 1e9 : -1e9); for (let more = true, r = 0; more && r < 400; r++) { more = false; for (let n = full.length, f = 0; f < n; f++) { const e = r % 2 ? n - 1 - f : f; if (top[e] <= -1e9) continue; const y = Math.max(top[e], Math.min(full[e - 1], full[e + 1], full[e - nx], full[e + nx])); if (y < full[e]) { full[e] = y; more = true; } } }
+  const at = [], wet = new Uint8Array(full.length), deep = (e) => full[e] > top[e] + .01;
+  for (let e = 0; e < full.length; e++) if (!wet[e] && deep(e) && top[e] < level + .05) for (const next = [e]; next.length;) { const c = next.pop(); if (wet[c] || !deep(c)) continue; wet[c] = 1; next.push(c - 1, c + 1, c - nx, c + nx); }
+  new Set(dark.filter((m, e) => m && wet[e])).forEach((m) => { const both = (a) => { a = a.clone(); a.side = THREE.DoubleSide; return a; }; m.material = Array.isArray(m.material) ? m.material.map(both) : both(m.material); });
+  const over = (e) => { if (wet[e]) return true; for (let k = 0; k < 6 && top[e + k] > -1e9; k++) if (wet[e + k]) return true; return false; }; // and on through a mast or an oar
+  for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) if (wet[j * nx + i]) { const from = i; let y = 1e9; for (; over(j * nx + i); i++) y = Math.min(y, full[j * nx + i]); const [a, b, c, d] = [x0 + (from - .5) * step, x0 + (i + .5) * step, z0 + (j - .5) * step, z0 + (j + 1.5) * step]; y -= .004; at.push(a, y, c, a, y, d, b, y, c, b, y, c, a, y, d, b, y, d); }
+  if (at.length < 18 * 4) return; const lid = now.lid = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3)), unseen); lid.name = 'keeps the water out'; lid.renderOrder = 1; lid.raycast = () => {}; Object.defineProperty(lid, 'castShadow', { get: () => false, set() {} }); boat.add(lid);
+}
+/** Lets a boat ride on the water, which stays out of its hull: call it once a frame. draught is how deep it sits, length how long it is. */
+function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, boat]; o = said(o); keepDry(boat, num(o.draught, 0) / (boat.scale.y || 1)); const L = num(o.length, 2) / 2, d = num(o.draught, 0), x = boat.position.x, z = boat.position.z, a = boat.rotation.y, c = Math.cos(a) * L, s = Math.sin(a) * L; boat.position.y = waterHeight(w, x, z) - d; boat.rotation.order = 'YXZ'; boat.rotation.z = Math.atan2(waterHeight(w, x + c, z - s) - waterHeight(w, x - c, z + s), 2 * L); boat.rotation.x = -Math.atan2(waterHeight(w, x + s, z + c) - waterHeight(w, x - s, z - c), 2 * L); }
 
 // ---- clouds from above -----------------------------------------------------------------------------------------------
 /** A sea of clouds, seen from above: things can stand in it. at.y is its middle. */
@@ -297,7 +327,7 @@ function finish(...given) {
   const of = (k) => given.find((x) => x && x[k]), renderer = given.find((x) => x && x.domElement && x.render), scene = of('isScene'), camera = of('isCamera'), o = said(given.find((x) => x && x !== renderer && !x.isObject3D)); if (!renderer || !scene || !camera) throw new Error('finish(renderer, scene, camera) needs all three');
   for (const l of [...lamps, ...beams]) if (!l.parent) scene.add(l); // made, and forgotten to add
   if (!scene.environment) { const s = new THREE.Scene(), g = new THREE.SphereGeometry(50, 32, 16), a = new THREE.Mesh(g, dome ? dome.material : new THREE.MeshBasicMaterial({ color: '#0d1016', side: THREE.BackSide })); s.add(a); const put = (x, y, z, r, c) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: c })); m.position.set(x, y, z); s.add(m); }; if (!dome) { put(20, 25, 10, 6, col('#fff').multiplyScalar(1.6)); put(-28, 12, -14, 5, col('#9fb6d8')); put(5, -6, 30, 5, col('#c08a5a').multiplyScalar(.7)); }
-    const p = new THREE.PMREMGenerator(renderer), old = shared.uTime.value; scene.environment = p.fromScene(s, dome ? .02 : .06).texture; scene.environmentIntensity = num(o.mirrors, .9); shared.uTime.value = old; p.dispose(); }
+    const p = new THREE.PMREMGenerator(renderer), old = shared.uTime.value; scene.environment = p.fromScene(s, dome ? .02 : .038).texture; scene.environmentIntensity = num(o.mirrors, .9); shared.uTime.value = old; p.dispose(); }
   const size = renderer.getSize(new THREE.Vector2()), c = new EffectComposer(renderer, new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), { type: THREE.HalfFloatType, samples: 4 })), bloom = new UnrealBloomPass(size.clone(), num(o.bloom, .4), num(o.radius, .6), num(o.threshold, shared.uSunCol.value.r > 1.5 ? 1.3 : .9)); c.addPass(new RenderPass(scene, camera)); if (num(o.bloom, .4) > 0) c.addPass(bloom); c.addPass(new OutputPass());
   c.addPass(new ShaderPass({ uniforms: { tDiffuse: u(null), uTime: shared.uTime, uV: u(num(o.vignette, .35)), uG: u(num(o.grain, .03)), uTint: u(col(o.tint, '#ffffff')) }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: /* glsl */`
     varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uTime, uV, uG; uniform vec3 uTint; float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
