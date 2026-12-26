@@ -23,7 +23,7 @@ A tested one-file page, `templates/pixel-art.html`: an owl, a potion, a street l
 3. Rewrite `scene(g, t, art)`, so that it shows them together in a place of their own, all at the same scale, with something that moves. `Pixel.stand(g, art.owl, x, ground, 1)` puts a thing on its feet: x is its middle, ground the height of what it stands on (the floor, a shelf, a wall's top). Nothing hangs in the air that can't fly. The scene is 320 × 112 points; `sceneSize: [240, 160]` in the sheet changes that. Leave it out if only single pictures are wanted.
 
 ### Pictures: `name(p) { … }`
-32 × 32 points, or `name: [[48, 32], (p) => { … }]` for one that's 48 wide and 32 high. x goes from 0 at the left, y from 0 at the top downwards. What's drawn later covers what's there. Each shape shades itself, lit from the upper left, and a dark outline comes around everything by itself.
+32 × 32 points, or `name: [[48, 32], (p) => { … }]` for one that's 48 wide and 32 high. Say the size of anything larger; a comment about it doesn't count. x goes from 0 at the left, y from 0 at the top downwards. What's drawn later covers what's there. Each shape shades itself, lit from the upper left, and a dark outline comes around everything by itself.
 - `p.box(x, y, width, height, colour)`: a block; x and y are its upper left corner.
 - `p.ball(x, y, width, height, colour)`: something round that fills that box: a ball, an egg, a belly, a cloud.
 - `p.tube(x, y, width, height, colour)`: an upright cylinder: a tower, a post, a bottle's neck, a leg.

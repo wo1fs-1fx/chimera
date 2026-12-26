@@ -113,11 +113,18 @@ const title = document.title;
 document.title = "";
 document.body.append(corner);
 try {
-  const made = Pixel.sheet({ title: "Odd ones", sprites: { good: sprites.owl, odd(p) { p.ball(2, 2, 20, 20, "mauvish"); }, empty(p) { p.dots([[3, 3]], "red"); } }, moving: { still(p) { p.ball(2, 2, 20, 20, "red"); } }, tiles: { torn: ["000000 ffffff", (x) => x / 0 * 0] } }, corner);
-  T.assert(Object.keys(made.sprites).join() === "good" && corner.querySelectorAll("figure").length === 5 && corner.querySelectorAll("figure button").length === 1, "the good one is there with its button");
+  const made = Pixel.sheet({ title: "Odd ones", sprites: { good: sprites.owl, odd(p) { p.ball(2, 2, 20, 20, "mauvish"); }, empty(p) { p.dots([[3, 3]], "red"); }, off: [[20, 20], (p) => p.box(30, 4, 9, 9, "wood")] }, moving: { still(p) { p.ball(2, 2, 20, 20, "red"); }, cut: [[20, 20], (p, t) => { p.ball(2, 2, 14, 14, "red"); p.box(4, 30 + t * 8, 9, 9, "wood"); }], gone: [[20, 20], (p, t) => p.box(30 + t * 8, 4, 9, 9, "wood")] }, tiles: { torn: ["000000 ffffff", (x) => x / 0 * 0] } }, corner);
+  T.assert(Object.keys(made.sprites).join() === "good" && corner.querySelectorAll("figure").length === 8 && corner.querySelectorAll("figure button").length === 1, "the good one is there with its button");
   T.assert(document.title === "Odd ones", "a page without a title gets the sheet's");
 } finally { console.error = say; corner.remove(); document.title = title; }
-T.assert(said.length === 4 && /picture "odd".*no colour "mauvish".*stone, iron/.test(said[0]) && /"empty".*nearly empty/.test(said[1]) && /"still".*nothing moves/.test(said[2]) && /"torn".*tone\(0, 0\) gives NaN/.test(said[3]), "what's said of them: " + said.join(" | "));
+T.assert(said.length === 7 && /"off".*nearly empty\. It's drawn as far as 39 x 13/.test(said[2]) && !/drawn as far/.test(said[1] + said[3]) && /"cut".*nothing moves\. It's drawn as far as 16 x 46, and its size is 20 x 20/.test(said[4]) && /"gone".*nearly empty\. It's drawn as far as 46 x 13/.test(said[5]), "what lies outside its picture is told: " + said.slice(2, 6).join(" | "));
+T.assert(/picture "odd".*no colour "mauvish".*stone, iron/.test(said[0]) && /"empty".*nearly empty/.test(said[1]) && /"still".*nothing moves/.test(said[3]) && /"torn".*tone\(0, 0\) gives NaN/.test(said[6]), "what's said of them: " + said.join(" | "));
+
+// Without a size a picture is 32 x 32, or as large as what's drawn in it when that goes well beyond; a size that's given stays.
+const size = (v) => v.width + " x " + v.height, broad = (p) => p.box(2, 2, 50, 60, "wood");
+T.assert([Pixel.sprite(broad), Pixel.sprite((p) => p.box(2, 2, 34, 28, "wood")), Pixel.sprite((p) => p.poly([[0, 0], [60, 0], [30, 9]], "red")), Pixel.sprite([20, 24], broad), Pixel.sprite(broad, { size: 48 })].map(size).join() === "53 x 63,32 x 32,61 x 32,20 x 24,48 x 48", "sizes nobody gave: " + [Pixel.sprite(broad), Pixel.sprite((p) => p.poly([[0, 0], [60, 0], [30, 9]], "red"))].map(size));
+const falls = Pixel.moving((p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"));
+T.assert(size(falls) === "32 x 48" && falls.frames.every((c) => size(c) === "32 x 48") && size(Pixel.moving({ frames: 4, size: [16, 16] }, (p, t) => p.box(2, 2 + t * 40, 10, 10, "wood"))) === "16 x 16", "one size for all that a moving one draws: " + size(falls));
 
 // A game gets its pictures by name from the same three lists, or from one of everything, and goes on when one of them breaks.
 const heard = []; console.error = (...x) => heard.push(x.join(" "));
