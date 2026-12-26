@@ -31,7 +31,7 @@ A tested one-file page, `templates/atmosphere.html`: a rowing boat with a lanter
 - `glow({ at, colour, size: 1.5, strength: .6 })`: only a soft glow, without light.
 - `beam({ at, length: 60, width: 10, start: .15, colour: '#ffe9b8', strength: 1, dust: .7 })`: a beam through the air that also lights what it falls on. It shines along its +Z: `beam.lookAt(x, y, z)`, or turn the group it's in.
 - `mist({ at, area: [60, 4, 60], count: 40, colour: '#8fa2b8', strength: .35, drift: 1 })`: banks of mist that drift. `at` is the middle of the area.
-- `particles('rain', { at, area: [20, 10, 20], count, size, colour, wind: [0, 0], speed: 1, strength: 1 })`: 'rain', 'snow', 'dust', 'embers', 'fireflies', 'petals', 'leaves', 'bubbles' or 'stars', all around `at`.
+- `particles('rain', { at, area: [20, 10, 20], count, size, colour, wind: [0, 0], speed: 1, strength: 1 })`: 'rain', 'snow', 'dust', 'embers', 'fireflies', 'petals', 'leaves', 'bubbles' or 'stars', all around `at`. `count` and `size` are right as they are; `strength` and `area` make a drizzle or a downpour.
 - `fire({ at, size: 1, colour, strength: 1.1, embers: true, shadow: false })`: a flame with embers and flickering light; `size` is how high it burns, .15 a candle, 1 a campfire.
 
 ## Pitfalls

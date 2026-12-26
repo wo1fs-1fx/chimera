@@ -104,6 +104,18 @@ const stray = air.lamp({ at: [0, 3, 0] });
 air.finish(renderer, scene, camera, { bloom: 0 });
 T.assert(stray.parent === scene, "a lamp that was added nowhere shines all the same");
 scene.remove(stray);
+
+// Rain asked for in thick drops is no curtain: the hut behind it is still there.
+const wall = new THREE.Mesh(new THREE.PlaneGeometry(60, 40), new THREE.MeshBasicMaterial({ color: "#ff2020" }));
+wall.position.copy(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(14).add(camera.position));
+wall.quaternion.copy(camera.quaternion);
+scene.add(wall);
+const before = look();
+const rain = air.particles("rain", { at: wall.position.toArray(), area: [46, 26, 46], count: 6500, size: 0.055, strength: 1 });
+scene.add(rain);
+const through = apart(before, look());
+T.assert(through > 0 && through < 12, "rain is seen, and one sees through it: " + through.toFixed(1));
+scene.remove(rain, wall);
 picture.resize();
 T.assert(Math.abs(camera.aspect - innerWidth / innerHeight) < 1e-6, "it fills the window");
 T.assert(scene.environment, "metal has something to mirror");

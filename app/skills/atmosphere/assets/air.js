@@ -257,7 +257,8 @@ const KINDS = { // n how many, size in metres, fall in metres a second, sway, ad
 /** Small things in the air: 'dust', 'snow', 'rain', 'embers', 'fireflies', 'petals', 'leaves', 'bubbles' or 'stars'. */
 export function particles(kind, o) {
   if (kind && typeof kind === 'object') { o = kind; kind = o.kind || o.type; } o = said(o); const K = KINDS[String(kind).toLowerCase()] || KINDS.dust, A = vec(o.area, [20, 10, 20]), w = Array.isArray(o.wind) ? [num(o.wind[0], 0), num(o.wind[o.wind.length - 1], 0)] : [num(o.wind, 0), 0];
-  const mat = material({ transparent: true, depthWrite: false, blending: K.add ? THREE.AdditiveBlending : THREE.NormalBlending, side: THREE.DoubleSide }, { uA: u(A), uSize: u(num(o.size, K.size)), uLong: u(K.long || 1), uFall: u(K.fall * num(o.speed, 1)), uSway: u(K.sway), uWind: u(new THREE.Vector2(...w)), uCol: u(col(o.colour, K.colour)), uK: u(num(o.strength, 1) * (K.a || 1)), uSoft: u(K.soft || 0), uBlink: u(K.blink || 0), uTurn: u(K.turn || 0), uRing: u(K.ring || 0), uAdd: u(K.add || 0) }, /* glsl */`
+  let big = num(o.size, K.size) / K.size; if (K.long) big = Math.min(1.5, Math.max(.6, Math.pow(big, .4))); // rain is asked for by the drop, .02 or .05, and that drawn as a streak is a curtain
+  const mat = material({ transparent: true, depthWrite: false, blending: K.add ? THREE.AdditiveBlending : THREE.NormalBlending, side: THREE.DoubleSide }, { uA: u(A), uSize: u(K.size * big), uLit: u(K.long ? 1.2 : 2.2), uLong: u(K.long || 1), uFall: u(K.fall * num(o.speed, 1)), uSway: u(K.sway), uWind: u(new THREE.Vector2(...w)), uCol: u(col(o.colour, K.colour)), uK: u(num(o.strength, 1) * (K.a || 1) / (K.long ? big : 1)), uSoft: u(K.soft || 0), uBlink: u(K.blink || 0), uTurn: u(K.turn || 0), uRing: u(K.ring || 0), uAdd: u(K.add || 0) }, /* glsl */`
     attribute vec4 aR; varying vec2 vUv; varying float vA, vR; varying vec3 vAt; uniform float uSize, uLong, uFall, uSway, uBlink, uTurn; uniform vec2 uWind; uniform vec3 uA;
     void main() {
       float t = uTime, f = uFall * (.6 + .8 * aR.w); vec3 p = aR.xyz * uA + vec3(uWind.x, 0., uWind.y) * t * (.7 + .6 * aR.w); p.y += f * t; p += uSway * .5 * vec3(sin(t * (.5 + aR.x) + aR.y * 40.), .25 * sin(t * (.7 + aR.z) + aR.x * 30.), cos(t * (.4 + aR.y) + aR.z * 50.));
@@ -266,10 +267,10 @@ export function particles(kind, o) {
       if (uLong > 1.) { vec3 d = (viewMatrix * vec4(uWind.x, f, uWind.y, 0.)).xyz; vec2 up = normalize(d.xy + 1e-5); q = vec2(up.y, -up.x) * q.x * max(1., -v.z * .22) + up * q.y * uLong; }
       v.xy += q * s; vA *= smoothstep(.2, 1.2, -v.z); vAt = w.xyz; gl_Position = projectionMatrix * v;
     }`, /* glsl */`
-    varying vec2 vUv; varying float vA, vR; varying vec3 vAt; uniform vec3 uCol; uniform float uK, uSoft, uTurn, uRing, uAdd;
+    varying vec2 vUv; varying float vA, vR; varying vec3 vAt; uniform vec3 uCol; uniform float uK, uSoft, uTurn, uRing, uAdd, uLit;
     void main() {
       float d = length(vUv), a = uTurn > .5 ? 1. - smoothstep(.86, 1., length(vUv * vec2(1., 1. + .5 * vUv.x))) : uSoft > .5 ? pow(max(0., 1. - d), 1.6) * 1.6 : 1. - smoothstep(.5, 1., abs(vUv.x)); if (uRing > .5) a = smoothstep(.7, .9, d) * (1. - smoothstep(.92, 1., d)) + .5 * (1. - smoothstep(0., .25, length(vUv - vec2(-.4, .4)))); a = min(1., a) * vA * uK; if (a < .004) discard;
-      vec3 around = (uHorizon + uTop) * 1.1 + uSunCol * .45 + .03 + lampsAt(vAt, .45) * 2.2 + beamsAt(vAt) * 2.4; gl_FragColor = vec4(uCol * (uAdd > 0. ? vec3(uAdd) + (uAdd < 1. ? around : vec3(0.)) : around * (.8 + .4 * vR)), a);${END}`);
+      vec3 around = (uHorizon + uTop) * 1.1 + uSunCol * .45 + .03 + lampsAt(vAt, .45) * uLit + beamsAt(vAt) * 2.4; gl_FragColor = vec4(uCol * (uAdd > 0. ? vec3(uAdd) + (uAdd < 1. ? around : vec3(0.)) : around * (.8 + .4 * vR)), a);${END}`);
   const m = new THREE.Mesh(cards(Math.min(80000, Math.round(num(o.count, K.n)))), mat); m.frustumCulled = false; m.renderOrder = 7; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
 }
 
