@@ -46,6 +46,7 @@ type skillJob struct {
 	called []Skill
 	again  []Skill
 	notes  []string
+	onto   bool // all it called adds to a page, and the chat has one: that's where it goes
 }
 
 // commanded says whether the message called anything by name.
@@ -497,7 +498,7 @@ func (a *App) skillLine(picked []Skill, message string) (string, []string) {
 	var b strings.Builder
 	var names []string
 	for _, sk := range picked {
-		if part := a.skillSection(sk, message, b.Len()); part != "" {
+		if part := a.skillSection(sk, message, b.Len(), sk.Adds && len(picked) > 1); part != "" {
 			b.WriteString(part)
 			names = append(names, sk.Name)
 		}
@@ -518,8 +519,12 @@ func (a *App) skillLine(picked []Skill, message string) (string, []string) {
 
 // skillSection is one skill's part of the line: its notes and the templates that go with
 // this message, given what's in the line already; "" when there's no room for any.
-func (a *App) skillSection(sk Skill, message string, before int) string {
+// bare leaves the templates out: a skill that adds to a page has another to go onto.
+func (a *App) skillSection(sk Skill, message string, before int, bare bool) string {
 	notes := fmt.Sprintf("\n\n## The skill %s: its notes\n\n%s", sk.Name, strings.TrimSpace(a.skills.Body(sk.Name)))
+	if bare {
+		return notes
+	}
 	templates, others := skillTemplatesFor(sk, message)
 	named := len(others) > 0
 	// The templates that fit, in order; one that doesn't is left out and named, so a
