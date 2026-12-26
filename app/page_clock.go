@@ -57,9 +57,6 @@ var stepRe = regexp.MustCompile(`\b(\w+)\s*-\s*(\w+)\b`)
 // sinceTheLast is where in the function that draws the frames the time since the last one is worked out: x - last, with
 // last = x in the lines after it. 0 when that isn't plain.
 func sinceTheLast(name, page string) (line, col int) {
-	if name == "" || name == "?" {
-		return 0, 0
-	}
 	q := regexp.QuoteMeta(name)
 	all := regexp.MustCompile(`(?:function\s+`+q+`\s*\(|(?:const|let|var)\s+`+q+`\s*=)`).FindAllStringIndex(page, 2)
 	if len(all) != 1 {
