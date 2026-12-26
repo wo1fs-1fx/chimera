@@ -132,8 +132,8 @@ T.assert(!mixed.owl.frames && mixed.door.width === 24 && mixed.ghost.frames && m
 
 // What breaks in a scene or a picture is told with the place in the file that called for it, and a shape asked of the kit itself with where shapes belong.
 const told = [], nook = document.createElement("div"); console.error = (...x) => told.push(x.join(" ")); document.body.append(nook);
-try { Pixel.sheet({ sprites: { bent() { sprites.owl({}); } }, scene() { Pixel.line(1, 2, 3, 4, "red"); } }, nook); } finally { console.error = say; nook.remove(); }
-T.assert(told.length === 2 && /"bent" can't be drawn: p\.\w+ is not a function \(the page, line \d+, column \d+\)$/.test(told[0]) && /The scene can't be drawn: Pixel\.line\(\) isn't there: shapes belong in a picture, as p\.line\(…\)/.test(told[1]), told.join(" | "));
+try { Pixel.sheet({ sprites: { bent() { sprites.owl({}); }, tinted(p) { sprites.owl(new Proxy(p, { get: (kit) => () => kit.box(1, 1, 9, 9, "mauvish") })); } }, scene() { Pixel.line(1, 2, 3, 4, "red"); } }, nook); } finally { console.error = say; nook.remove(); }
+T.assert(told.length === 3 && /no colour "mauvish".* \(the page, line \d+, column \d+\)$/.test(told[1]) && /"bent" can't be drawn: p\.\w+ is not a function \(the page, line \d+, column \d+\)$/.test(told[0]) && /The scene can't be drawn: Pixel\.line\(\) isn't there: shapes belong in a picture, as p\.line\(…\)/.test(told[2]), told.join(" | "));
 
 // The page's colours: what can be read of a slip counts, and words and buttons stand out on a light page as on a dark one.
 const root = document.documentElement, spot = document.createElement("div"), worn = root.getAttribute("style"), lum = (e, k) => { const [r, g, b] = getComputedStyle(e)[k].match(/[\d.]+/g).map((v) => (v / 255) ** 2.2); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, apart = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
