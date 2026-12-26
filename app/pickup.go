@@ -10,7 +10,9 @@ package main
 // a new request with that summary after the message. The cut thinking and the line it went on
 // from stay with the reply as a step of its own (a ToolRound with PickUp), which the page shows
 // folded; an engine's later turns send that line where it went. A model may carry on from its
-// summary, or start its thinking over: at most two pick-ups a reply.
+// summary, or start its thinking over: at most two pick-ups a reply, and after the second it
+// answers without thinking (Dec 26 2026: Qwen 4 Code on FX0 had thought its window full three
+// times in 70 minutes, and had room left for a third of its page).
 
 import (
 	"context"
@@ -203,6 +205,9 @@ func (g *GenManager) pickUp(ctx context.Context, gen *generation, sreq submitReq
 		cont.Model, cont.Target = meta.Model, target
 		cont.Messages = withLastUser(sreq.Messages, line)
 		cont.NeedCtx = g.app.roomBeside(sreq, meta.Model, target, local, estimateTokens(line))
+		if times == pickUpMax {
+			cont.Think = sum.Think // two windows full of thinking are enough: now it answers
+		}
 		final = ask(cont, local, emit)
 	}
 	return final

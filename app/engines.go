@@ -4499,7 +4499,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return finish(part)
 			}
 			rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: pickUpLine(summary)}
-			pickUps++
+			if pickUps++; pickUps == pickUpMax && (spec.Ollama != nil || slices.Contains(spec.Thinking, "off")) {
+				run.Thinking = "off" // it has thought its room full twice: now it answers
+			}
 			emit(genEvent{Type: "round", Round: &rec})
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)

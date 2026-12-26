@@ -52,7 +52,8 @@ type pickUpOllama struct {
 	thought string
 	evals   int
 	answer  string // content of a reply that isn't picked up; "" thinks until cut
-	again   bool   // given its summary, it fills its window thinking again
+	again   bool   // given its summary, it fills its window thinking again, as long as it may think
+	mute    bool   // it does so without thinking, too
 	failSum bool   // asked for a summary, it fails
 }
 
@@ -74,7 +75,7 @@ func newPickUpOllama(t *testing.T) *pickUpOllama {
 			json.NewDecoder(r.Body).Decode(&req)
 			o.mu.Lock()
 			o.got = append(o.got, req)
-			thought, evals, answer, again, failSum := o.thought, o.evals, o.answer, o.again, o.failSum
+			thought, evals, answer, again, failSum := o.thought, o.evals, o.answer, o.again && (req["think"] != false || o.mute), o.failSum
 			o.mu.Unlock()
 			msgs, _ := req["messages"].([]any)
 			last := ""
@@ -197,9 +198,19 @@ func TestAReplyThatFillsItsWindowThinkingGoesOn(t *testing.T) {
 		t.Fatalf("the reply: %q, cut %v, %d steps, note %q", m.Content, m.Cut, len(m.Rounds), m.Note)
 	}
 
-	// Filling it again as it goes on: picked up once more, then it ends there, with both notes.
+	// Filling it again as it goes on: picked up once more, and now it answers without thinking.
 	o.mu.Lock()
 	o.got, o.again = nil, true
+	o.mu.Unlock()
+	m = ask("make it brighter")
+	reqs = o.sent()
+	if len(reqs) != 5 || reqs[2]["think"] != "max" || reqs[4]["think"] != false || m.Content != "Here is the game." || m.Cut || len(m.Rounds) != 2 || m.Note != pickUpNote(2) {
+		t.Fatalf("picked up twice, it answers: %d requests, thinking %v and %v, %q, cut %v, %d steps, note %q", len(reqs), reqs[2]["think"], reqs[len(reqs)-1]["think"], m.Content, m.Cut, len(m.Rounds), m.Note)
+	}
+
+	// One that fills it all the same ends there, with both notes.
+	o.mu.Lock()
+	o.got, o.mute = nil, true
 	o.mu.Unlock()
 	m = ask("make it bigger")
 	reqs = o.sent()
@@ -213,7 +224,7 @@ func TestAReplyThatFillsItsWindowThinkingGoesOn(t *testing.T) {
 
 	// The summary failing: the reply ends where it was, saying so.
 	o.mu.Lock()
-	o.got, o.again, o.failSum = nil, false, true
+	o.got, o.again, o.mute, o.failSum = nil, false, false, true
 	o.mu.Unlock()
 	m = ask("and again")
 	if n := len(o.sent()); n != 2 || !m.Cut || len(m.Rounds) != 0 || !strings.Contains(m.Note, "Chimera couldn't have it sum up what it had worked out") ||
@@ -290,6 +301,21 @@ func TestAnEngineThatFillsItsRoomThinkingGoesOn(t *testing.T) {
 	if r.Content != "Here is the answer, from my summary." || r.Cut || len(r.Rounds) != 1 || !strings.HasPrefix(r.Rounds[0].Thinking, "Let me lay out the rooms") ||
 		r.Rounds[0].PickUp != went["content"] || !strings.Contains(r.Note, pickUpNote(1)) {
 		t.Fatalf("the reply: %q, cut %v, %d steps, note %q", r.Content, r.Cut, len(r.Rounds), r.Note)
+	}
+	// One that thinks its room full a second time answers without thinking after that.
+	twice, err := a.gens.Start(chatReq{Message: "thinklong always about the rooms", Model: "engine:fake", Thinking: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, twice)
+	var thinks []any
+	for _, r := range requests(t, logPath)[3:] {
+		kw, _ := r["chat_template_kwargs"].(map[string]any)
+		thinks = append(thinks, kw["enable_thinking"])
+	}
+	s2, _ := a.sessions.Get(twice.sessionID)
+	if r := s2.Messages[1]; fmt.Sprint(thinks) != "[true false true false false]" || r.Content != "Here is the answer, from my summary." || r.Cut || len(r.Rounds) != 2 || !strings.Contains(r.Note, pickUpNote(2)) {
+		t.Fatalf("picked up twice: thinking %v, %q, cut %v, %d steps, note %q", thinks, r.Content, r.Cut, len(r.Rounds), r.Note)
 	}
 	// The next turn: the line it went on from, after your message, and none of the cut thinking.
 	g2, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "hello", Model: "engine:fake", Thinking: "high"})

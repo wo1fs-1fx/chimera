@@ -258,6 +258,11 @@ func TestFakeEngineServer(t *testing.T) {
 			stop("stop", 6)
 			return
 		case strings.HasPrefix(last, pickUpLineMark):
+			if kw, _ := req["chat_template_kwargs"].(map[string]any); kw["enable_thinking"] == true && strings.Contains(fmt.Sprint(req["messages"]), "thinklong always") { // it thinks its room full again
+				delta("reasoning_content", strings.Repeat("Let me lay out the rooms, one by one. ", 300))
+				stop("length", 4000)
+				return
+			}
 			delta("content", "Here is the answer, from my summary.")
 			stop("stop", 8)
 			return
