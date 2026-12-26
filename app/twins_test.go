@@ -232,11 +232,21 @@ func TestWhenRemusOrRomulusCant(t *testing.T) {
 	}
 }
 
+// manySentences is a long text of one sentence, with its number each time: a model that says the very same thing over and
+// over is stopped (job_circles.go).
+func manySentences(s string, n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "%d. %s", i, s)
+	}
+	return b.String()
+}
+
 // A reply longer than the model can take at once isn't read half: it's said why.
 func TestWorkTooLongForItsWindow(t *testing.T) {
 	o := newToolsOllama(t)
 	_, send := toolsApp(t, o)
-	long := strings.Repeat("The first train leaves at nine and the ride takes two hours, so it's there at eleven. ", 300)
+	long := manySentences("The first train leaves at nine and the ride takes two hours, so it's there at eleven. ", 300)
 	o.next(toolsSay(long), toolsSay("[]"))
 	_, m := send(chatReq{Message: "Tell me about trains", Model: "small:8k", Here: true, Twins: true})
 	if reqs, _, _ := o.got(); len(reqs) != 1 || m.Twins == nil || m.Twins.Over != "unread" || m.Twins.Why != "it's too long for small:8k's window" {

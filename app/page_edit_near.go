@@ -15,16 +15,19 @@ import (
 var (
 	findMarkRe  = regexp.MustCompile(`^([ \t]*<{5,}[ \t]*)(?i:FIND|AFTER|SEARCH)\b`)
 	splitMarkRe = regexp.MustCompile(`^[ \t]*={5,}[ \t]*$`)
-	endMarkRe   = regexp.MustCompile(`^[ \t]*(?:>{5,}[ \t]*(?i:END|REPLACE)\b.*|={5,}[ \t]*(?i:END|REPLACE)[ \t]*)$`)
+	endMarkRe   = regexp.MustCompile(`^[ \t]*(?:>{5,}[ \t]*(?i:END|REPLACE)\b.*|>{3,}[ \t]*(?i:END|REPLACE|FIND|AFTER|SEARCH)[ \t]*|={5,}[ \t]*(?i:END|REPLACE)[ \t]*)$`)
+	bareMarkRe  = regexp.MustCompile(`^[ \t]*<*[ \t]*(?i:(FIND|AFTER|SEARCH))[ \t]*:?[ \t]*$`) // an opener without its <<<<<<<, or with too few of them
 	searchRe    = regexp.MustCompile(`(?i)SEARCH`)
 	endAskedRe  = regexp.MustCompile(`^[ \t]*>{5,}[ \t]*(?i:END)\b`)
 )
 
 // evenMarks is a reply with its edits' markers as they're asked for where a model wrote others in their places that can
-// mean only them: SEARCH for FIND, REPLACE for END, "======= END", and a ======= too many right before the end. A reply
-// that holds a whole page stays as it is: which of the two counts is for others to say (applyPageEdits).
+// mean only them: SEARCH for FIND, REPLACE for END, "======= END", ">>>>>>> FIND" at an edit's end, "<<< FIND" or a bare
+// "FIND:" before the rest of an edit, and a ======= too many right before the end. (The last three but one are small
+// models': on Dec 26 one of 9 billion parameters ended nine edits of eleven with ">>>>>>> FIND".) A reply that holds a
+// whole page stays as it is: which of the two counts is for others to say (applyPageEdits).
 func evenMarks(reply string) string {
-	if !strings.Contains(reply, "<<<<<") {
+	if !strings.Contains(reply, "=====") {
 		return reply
 	}
 	if _, _, _, page := pageBlock(reply); page {
@@ -32,7 +35,11 @@ func evenMarks(reply string) string {
 	}
 	var out []string
 	in, spare := 0, 0 // 1 among what an edit finds, 2 among its new lines; how many ======= stand last in them
-	for _, l := range strings.Split(strings.ReplaceAll(reply, "\r\n", "\n"), "\n") {
+	lines := strings.Split(strings.ReplaceAll(reply, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		if m := bareMarkRe.FindStringSubmatch(l); in == 0 && m != nil && !findMarkRe.MatchString(l) && restOfEdit(lines[i+1:]) {
+			l = "<<<<<<< " + strings.ToUpper(m[1])
+		}
 		switch {
 		case findMarkRe.MatchString(l):
 			if m := findMarkRe.FindString(l); searchRe.MatchString(m) {
@@ -60,6 +67,23 @@ func evenMarks(reply string) string {
 		out = append(out, l)
 	}
 	return strings.Join(out, "\n")
+}
+
+// restOfEdit says whether lines begin with all of an edit that stands after its opener: a line of =======, then an end,
+// and no other opener before that.
+func restOfEdit(lines []string) bool {
+	split := false
+	for _, l := range lines {
+		switch {
+		case findMarkRe.MatchString(l) || bareMarkRe.MatchString(l):
+			return false
+		case splitMarkRe.MatchString(l):
+			split = true
+		case endMarkRe.MatchString(l):
+			return split
+		}
+	}
+	return false
 }
 
 // tells says whether a line says enough to know its place by: not a bracket, a tag's end or a blank one.

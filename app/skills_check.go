@@ -318,10 +318,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		return out
 	}
 	time.Sleep(skillSettle)
-	begins := wedged{} // before a key is pressed (page_wedged.go)
-	if r.play.Load() && !stuck {
-		begins = cameraWedged(ctx, r.cc)
-	}
+	begins := wedged{} // where its camera stood before a key was pressed (page_wedged.go)
 	if script != "" && !stuck {
 		// One that freezes while it's used never lets the test end: it's asked for a sign of life meanwhile.
 		tctx, cancel := context.WithCancel(ctx)
@@ -341,6 +338,9 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 				}
 			}
 		}()
+		if r.play.Load() { // (watched as well: one that has frozen by now never answers)
+			begins = cameraWedged(tctx, r.cc)
+		}
 		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load(), max(r.said, 400))
 		cancel()
 		if where, is := <-at; is {
@@ -582,7 +582,8 @@ var stackLineRe = regexp.MustCompile(`<anonymous>:(\d+):\d+`)
 func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture bool, most int) (said, why string) {
 	limit := skillTestTime
 	if end, has := ctx.Deadline(); has { // something has to be left for looking at the page after it
-		limit = min(limit, time.Until(end)-12*time.Second)
+		left := time.Until(end)
+		limit = min(limit, left-min(12*time.Second, left/6))
 	}
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

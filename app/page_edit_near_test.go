@@ -18,6 +18,10 @@ func TestMarkersThatCanMeanOnlyOneThing(t *testing.T) {
 		"one ======= too many":      strings.Replace(asked, "a = 2;\n", "a = 2;\n=======\n", 1),
 		"more, and a blank line":    strings.Replace(asked, "a = 2;\n", "a = 2;\n=======\n=======\n\n", 1),
 		"Windows' line ends in one": strings.ReplaceAll(strings.Replace(asked, ">>>>>>> END", "======= END", 1), "\n", "\r\n"),
+		">>>>>>> FIND at the end":   strings.ReplaceAll(asked, ">>>>>>> END", ">>>>>>> FIND"),
+		"too few marks":             strings.NewReplacer("<<<<<<< FIND", "<<< FIND", ">>>>>>> END", ">>> END").Replace(asked),
+		"FIND without its marks":    strings.Replace(asked, "<<<<<<< FIND\nb", "FIND\nb", 1),
+		"FIND: in both":             strings.ReplaceAll(asked, "<<<<<<< FIND", "Find:"),
 	} {
 		got := evenMarks(reply)
 		if want := strings.Replace(asked, "a = 2;\n", "a = 2;\n\n", 1); got != asked && !(name == "more, and a blank line" && got == want) {
@@ -29,16 +33,23 @@ func TestMarkersThatCanMeanOnlyOneThing(t *testing.T) {
 		}
 	}
 	for name, reply := range map[string]string{
-		"as asked":                    asked,
-		"no edits":                    "a ======= END\n=======\n>>>>>>> REPLACE",
-		"a ======= in the new lines":  strings.Replace(asked, "a = 2;\n", "a = 2;\n=======\na = 3;\n", 1),
-		"SEARCH in what it finds":     strings.Replace(asked, "a = 1;", "SEARCH = 1;", 1),
-		"an end before the =======":   "<<<<<<< FIND\na\n======= END\n<<<<<<< FIND\nb\n=======\nc\n>>>>>>> END",
-		"words after such an end":     strings.Replace(asked, ">>>>>>> END", "======= END of the edit", 1),
-		"a whole page beside an edit": strings.NewReplacer("FIND", "SEARCH", "END", "REPLACE").Replace(asked) + "\n\n```html\n" + editTestPage + "\n```",
-		"someone else's conflict":     "<<<<<<< HEAD\na\n=======\nb\n======= END\n>>>>>>> main",
-		"an end after the last one":   asked + "\n=======\n======= END",
-		"a marker after an end":       asked + " <<<<<<< FIND\nc = 1;",
+		"as asked":                     asked,
+		"no edits":                     "a ======= END\n=======\n>>>>>>> REPLACE",
+		"a ======= in the new lines":   strings.Replace(asked, "a = 2;\n", "a = 2;\n=======\na = 3;\n", 1),
+		"SEARCH in what it finds":      strings.Replace(asked, "a = 1;", "SEARCH = 1;", 1),
+		"an end before the =======":    "<<<<<<< FIND\na\n======= END\n<<<<<<< FIND\nb\n=======\nc\n>>>>>>> END",
+		"words after such an end":      strings.Replace(asked, ">>>>>>> END", "======= END of the edit", 1),
+		"a whole page beside an edit":  strings.NewReplacer("FIND", "SEARCH", "END", "REPLACE").Replace(asked) + "\n\n```html\n" + editTestPage + "\n```",
+		"someone else's conflict":      "<<<<<<< HEAD\na\n=======\nb\n======= END\n>>>>>>> main",
+		"an end after the last one":    asked + "\n=======\n======= END",
+		"a marker after an end":        asked + " <<<<<<< FIND\nc = 1;",
+		"FIND: with no edit after it":  "Find:\n" + asked + "\nFIND:\nthe line, and change it",
+		"a bare FIND without an end":   asked + "\nFIND\nc = 1;\n=======\nc = 2;",
+		"a bare FIND without a split":  asked + "\nFIND\nc = 1;\n>>>>>>> END",
+		"find in what an edit holds":   strings.NewReplacer("a = 1;", "a = 1;\nfind\nb;", "a = 2;", "a = 2;\nfind\nb;").Replace(asked),
+		"find in what it finds alone":  strings.Replace(asked, "a = 1;", "a = 1;\nfind\nb;", 1),
+		"FIND with its line beside it": asked + "\nFIND c = 1;\n=======\nc = 2;\n>>>>>>> END",
+		"three marks in a sentence":    strings.Replace(asked, "a = 2;", "a = 2;\n>>> find more", 1),
 	} {
 		if got := evenMarks(reply); got != reply {
 			t.Errorf("%s was changed:\n%s", name, got)

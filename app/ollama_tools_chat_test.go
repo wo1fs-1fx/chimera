@@ -474,7 +474,7 @@ func TestAChatWithToolsIsSummedUp(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	const long = "Bees make honey in summer. "
-	o.next(toolsSay(strings.Repeat(long, 900)), toolsSay("Two."), toolsSay("Three."))
+	o.next(toolsSay(manySentences(long, 900)), toolsSay("Two."), toolsSay("Three."))
 	sess, _ := send(chatReq{Message: "One", Model: "tiny:4b", Here: true, ToolsOn: true})
 	for _, w := range []string{"Two", "Three"} {
 		send(chatReq{SessionID: sess.ID, Message: w, Model: "tiny:4b", Here: true})
@@ -490,7 +490,7 @@ func TestAChatWithToolsIsSummedUp(t *testing.T) {
 	if reqs[0]["model"] != "tiny:4b" || reqs[0]["options"].(map[string]any)["num_ctx"] != 131072.0 {
 		t.Errorf("the summary was asked for with %v", reqs[0]["options"])
 	}
-	if all := mustJSON(msgsOf(reqs[1])); strings.Contains(all, long+long) || !strings.Contains(all, "Said that bees make honey") {
+	if all := mustJSON(msgsOf(reqs[1])); strings.Contains(all, "450. "+long) || !strings.Contains(all, "Said that bees make honey") {
 		t.Errorf("what went after it: %s", shortened1500(all))
 	}
 	// Its newest exchange stays whole when Chimera picks what to sum up: the page it works on may be nowhere else.
