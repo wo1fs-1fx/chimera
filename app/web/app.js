@@ -3371,7 +3371,7 @@ function messageEl(m, idx) {
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
 <div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
-<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
+<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
@@ -4009,6 +4009,7 @@ function fillAssistant(el, m) {
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
   syncChange();
   setSaveFiles(tools, live ? "" : m.content);
+  planButton(el, m); // plans.js
   if (!live) { watchPreviews(body); watchModels(body); }
   fillRate(el, m);
 }
@@ -7281,6 +7282,7 @@ async function msgAction(t) {
     case "edit": editMessage(el); break;
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
+    case "plan": openPlan(el); break; // plans.js
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";

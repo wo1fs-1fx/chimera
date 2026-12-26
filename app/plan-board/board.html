@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>A plan as a drawing</title>
+<style>/*excalidraw.css*/</style>
+<style>
+  :root { --bg: #1e2124; --panel: #272b30; --line: rgba(255, 255, 255, .09); --text: #e6e8ea; --soft: #a5adb5; --ice: #93d4ee; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  #bar span { flex: 1; min-width: 6px; }
+  #bar button { flex: none; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; cursor: pointer; }
+  #bar button:hover:not(:disabled) { border-color: rgba(147, 212, 238, .5); }
+  #bar button[aria-pressed="true"] { background: var(--ice); border-color: var(--ice); color: #10161a; }
+  #bar button:disabled { opacity: .4; cursor: default; }
+  #bar button:focus-visible { outline: 2px solid var(--ice); outline-offset: 1px; }
+  #bar i { font-style: normal; }
+  @media (pointer: coarse) { #bar button { min-height: 40px; } }
+  @media (max-width: 560px) { /* a phone: two fingers zoom */
+    #bar { gap: 5px; padding: 6px; }
+    #bar button { padding: 5px 8px; font-size: 12.5px; }
+    #bar i, #bar [data-do="in"], #bar [data-do="out"], #bar [data-do="redo"] { display: none; }
+  }
+  #draw { flex: 1; min-height: 0; position: relative; touch-action: none; }
+  /* Only the drawing itself is Excalidraw's here: what a plan needs is in the bar. */
+  .excalidraw .layer-ui__wrapper, .excalidraw .FixedSideContainer, .excalidraw .App-bottom-bar, .excalidraw .App-menu, .excalidraw .context-menu, .excalidraw .welcome-screen-center, .excalidraw .Toast { display: none !important; }
+  .excalidraw { --ui-font: -apple-system, "Segoe UI", system-ui, sans-serif; }
+  #drop { position: absolute; z-index: 5; display: none; background: var(--ice); border-radius: 2px; pointer-events: none; }
+  #wait { padding: 24px; color: var(--soft); }
+</style>
+</head>
+<body>
+<div id="bar" role="toolbar" aria-label="Change the plan">
+  <button type="button" data-do="step" title="A new step after the one you've picked, or at the end">Add<i> a step</i></button>
+  <button type="button" data-do="arrow" aria-pressed="false" title="Draw from one step to another that has to wait for it">Arrow</button>
+  <button type="button" data-do="note" aria-pressed="false" title="Words beside a step">Note</button>
+  <button type="button" data-do="delete" disabled>Delete</button>
+  <span></span>
+  <button type="button" data-do="undo" disabled>Undo</button>
+  <button type="button" data-do="redo" disabled>Redo</button>
+  <button type="button" data-do="out" aria-label="Zoom out">−</button>
+  <button type="button" data-do="in" aria-label="Zoom in">+</button>
+  <button type="button" data-do="fit" title="The whole plan">Fit</button>
+</div>
+<div id="draw"><p id="wait">Opening the drawing…</p></div>
+<div id="drop"></div>
+<script>/*excalidraw.js*/</script>
+<script>/*plan-read.js*/</script>
+<script>/*board.js*/</script>
+</body>
+</html>

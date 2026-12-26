@@ -43,6 +43,8 @@ func (a *App) buildRoutes() *http.ServeMux {
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /model-viewer", serveViewer3D)
+	mux.HandleFunc("GET /plan-board", servePlanBoard)
+	mux.HandleFunc("GET /plan-board/licences", servePlanBoardLicences)
 	mux.HandleFunc("POST /api/diagram", a.handleDiagram)
 
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {

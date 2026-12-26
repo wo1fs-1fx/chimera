@@ -1,0 +1,14 @@
+{
+  "name": "chimera-plan-board",
+  "private": true,
+  "description": "Packs Excalidraw into app/plan-board/excalidraw.js and .css, for plans changed as drawings (plan_board.go). npm ci && node build.mjs",
+  "type": "module",
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
