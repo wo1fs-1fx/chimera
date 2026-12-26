@@ -362,7 +362,7 @@ def reply(model, job, body):
         return json.dumps({"done": True, "score": 88, "critique": ""})
     if job == "worker":
         if "Write the long part." in user:
-            return "# filler line for a long piece of work\n" * 500 + "# TAILMARK"
+            return "".join("# bolt %d of a long piece of work\n" % i for i in range(500)) + "# TAILMARK"  # each line its own: the same one 500 times is a model going round in circles, which gets stopped
         return "A paragraph about tea, written by %s." % model
     if job == "mend":
         return mend_reply(marker(user), user)
