@@ -1,18 +1,18 @@
 # Screenshots
 
-Makes the pictures in [`docs/screenshots/`](../../docs/screenshots) (the ones in the main README) from a made-up pool, so they can be taken again whenever the interface changes.
+Makes the pictures in [`docs/screenshots/`](../../docs/screenshots) (the ones in the README and the guide) from a made-up pool, so they can be taken again whenever the interface changes.
 
 ```bash
 cd app && go build -o /tmp/chimera . && cd ..
 python3 tests/screenshots/screenshots.py /tmp/chimera docs/screenshots
 ```
 
-It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `long-task.png`, `long-task-done.png` and `setup.png`.
+It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `twins.png`, `long-task.png`, `long-task-done.png` and `setup.png`.
 
 ## What it does
 
-1. Starts four copies of the app, each with its own data folder, its own `HOME` and its own fake Ollama (`fake_ollama_shots.py`). Three are a pool called Friends: Maya's MacBook hosts it, Leo's Gaming PC and Priya's Mac mini join, and all three lend. The fourth is a fresh computer for the first-run card.
-2. Drives the real interface in headless Chrome over the DevTools protocol (`cdp.py`, no Playwright): opens each tab, sends a chat to another computer, starts a long task, and waits for it to finish.
+1. Starts four copies of the app, each with its own data folder, its own `HOME` and its own fake Ollama (`fake_ollama_shots.py`). Three are one person's pool, called Home: Maya's MacBook Pro hosts it, her Gaming PC and Mac mini join, and all three lend. The fourth is a fresh computer for the first-run card.
+2. Drives the real interface in headless Chrome over the DevTools protocol (`cdp.py`, no Playwright): opens each tab, sends a chat to another computer, has a second agent go over a reply, starts a long task, and waits for it to finish.
 3. Saves the seven PNGs, then stops everything, the workers before the host. It does that after an error or Ctrl-C too.
 
 Everything on screen is invented: names, hardware, models, replies and the bakery plan. Three things the real app would show are replaced first, and the pictures should still be looked at before they're committed:

@@ -1,0 +1,299 @@
+# What we've tried
+
+Most nights Chimera gets something to do on five computers that one person owns. This page keeps what came of it, above all what went wrong, so you can skip our dead ends.
+
+[The short version](#the-short-version) · [One model, or a team?](#one-model-or-a-team) · [The models](#the-models) · [Making things](#making-things) · [Checking the work](#checking-the-work) · [Speed and memory](#speed-and-memory) · [Mistakes, and what fixed them](#mistakes-and-what-fixed-them) · [Every test, by date](#every-test-by-date)
+
+**How to read it**
+
+- Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
+- The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which.
+- **Yes** means we use it. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
+- Last updated on December 26, 2026, with Chimera 1.3.7. Where a mistake has a fix, that version has it, unless it says otherwise.
+
+| What we call it | What it is |
+|---|---|
+| Mac Studio | M3 Ultra, 96 GB of memory |
+| Big MacBook | M4 Max, 36 GB |
+| Small MacBook | M4 Pro, 24 GB |
+| Gaming laptop | RTX 3080 Ti with 16 GB, and 32 GB beside it, on Linux |
+| iMac Pro | From 2017: Radeon Vega 56 with 8 GB, and 32 GB beside it, on Linux |
+
+## The short version
+
+1. **Start with one good model that can see its own work.** On games and websites no team has beaten it when it had the same kind of pictures to work with.
+2. **Give the other computers jobs of their own:** pictures, 3D models, research, a second reading. Not whole pages, and not opinions on things they can't see.
+3. **Run what a model makes before you judge it,** and tell it the exact line that broke.
+4. **Have facts checked one at a time,** each with its source beside it.
+5. **Time your computers.** The biggest model is rarely the quickest, and the speeds they list are often wrong.
+
+## One model, or a team?
+
+| What we tried | Works? | What happened |
+|---|---|---|
+| One strong model alone, looking at its own screenshots | **Yes** | On the first night Qwen 3.8 Flash Next alone beat every team on all three tasks. A 3D walk got 7.5 points of 10, against 4.5 and 3.0. A small game got 7.0 against 4.5, a website 7.0 against 6.0. It opened its own pages up to 21 times in a run and fixed what it saw. |
+| Other computers making pictures and 3D models meanwhile | **Yes** | Six 3D models took 12½ minutes on three Macs. Eight took 4½ with the gaming laptop's help. Meanwhile the lead goes on writing. |
+| One computer doing all of it | **Yes** | The Mac Studio wrote a website and painted its 8 pictures in 32 minutes, for 8.5 points. With two more computers painting, the best one took 41 minutes and got 7.5. |
+| One quick model for a pile of small jobs | **Yes** | 96 made-up customer mails, to answer by a shop's rules. Qwen 4 35B alone took 11.1 minutes and got 94 entirely right. A 125B model alone took 17.1 and got 84. |
+| Helpers doing the same job too, to be sure | **Yes** | The 125B model answered the 96 mails itself while two other computers did so as well, and then compared. All 96 were right, in 22.6 minutes. |
+| A second reader | **Yes** | Another computer reads a finished site for words that don't agree, or a game's code for mistakes. It found 16 slips on four sites, and 9 and 7 faults in two games. We checked each one, and all were real. |
+| Critics that see, testers that play | **Yes** | Shown a PDF, a 9B model found all 4 faults we had planted, in 8 seconds. Another helper played a small game 20 times and found all 5 planted in it. |
+| One model in two roles | **Yes** | The model that wrote a page or a script then writes tests for it, and Chimera runs them. Five pages with a planted fault each were right again in about a minute. Four scripts went from 19 failed tests to 3. |
+| A smaller model in the lead | **Sort of** | On websites Qwen 4 35B keeps up and is quicker: 16 to 23 minutes, against 28 to 34 for the 125B model. Its 3D game came last of four. |
+| A long task split over three computers | **Sort of** | The 96 mails took 16.6 minutes that way, against 11.1 on the quickest computer alone. The last step writes every answer out once more, and the other two computers are three to four times slower. |
+| A free hand: the lead decides who does what | **Sort of** | The first night's website came out fuller but less polished, 6.0 against 7.0. The next night's got 4.75. |
+| A relay: one model designs, another builds, the first goes over it | **Sort of** | It tied for first at 8.5 points, but ran into its 75-minute limit. One model with the same kind of pictures took 32. |
+| Critics that only get words | **No** | They judged how a page looks from its code. One suggestion put static noise over the whole picture. Every team with such critics lost to the model alone. |
+| Helpers writing whole pages | **No** | 4.5 and 5.5 points, each below the model alone. A page is only three to four times as long as the brief it needs, so a quick lead saves two or three minutes and loses them again checking. |
+| Waiting for helpers | **No** | More than a third of the teams' time went on it, and over half in one run. All three runs with critics hit the 100-minute limit. Alone, the model took 21 to 47. |
+
+## The models
+
+Speeds are tokens a second, as measured on that computer. A token is about three quarters of a word.
+
+| Model | Where, and how fast | What it did here | Works? |
+|---|---|---|---|
+| **Qwen 4 35B** | Mac Studio 68 to 70 at 8 bits, 91 at 4. Big MacBook 82, gaming laptop 22, iMac Pro 18 | Our everyday model: piles of small jobs, websites, checking facts. It makes slips in big 3D games. (Ours is a community finetune of it.) | **Yes** |
+| **Qwen 3.8 Flash Next**, 125B | Mac Studio 32 to 38 from the SSD, 48 whole in memory. Gaming laptop 8 to 17, iMac Pro 8 | Leads long jobs and reads chats of 500,000 tokens. Without thinking it got lost repairing 3D scenes. | **Yes** |
+| **Hy4.1 Flash**, 220B at 3 bits | Mac Studio 19 | Better than Flash Next in all six 3D scenes, in half the time. It looks at its page three or four times, mends two or three things and stops. | **Yes** |
+| **Qwen 3.8 27B** | Mac Studio 85 | Pages from templates, where 68 of 73 ran the first time, and judging pictures. | **Yes** |
+| **Gemma 4 26B** | iMac Pro 31 | The best pick on an 8 GB card: 20 of 20 questions, 44 of 47 code checks. It's twice the card's size and still twice as fast as the 9B models there. | **Yes** |
+| **Flint 1.1 40B** | iMac Pro 21 | 18 of 20 questions, all 47 code checks. | **Yes** |
+| **MiniCPM5 15B** | iMac Pro 32 | 20 of 20 questions both times, 39 and then 44 of 47 code checks. | **Yes** |
+| **Nemotron 3.5 Bolt E4B** | iMac Pro 44 | 17 of 20 questions, 42 of 47 code checks. Quick, and good for its size. | **Yes** |
+| **Hydra 1.0**, 4B, trained by us | Mac Studio 110 | Plans a long task in 6 to 13 seconds. As a reviewer it caught 49 of 50 flawed short results, but 11 of 30 long ones. | **Yes**, for plans |
+| **Nemotron 3.5 Lightning 30B** | iMac Pro 27 | 17 of 20 questions, all 47 code checks. In 3D scenes 15 points of 300. | **Sort of** |
+| **Nemotron Cascade 3 30B** | iMac Pro 22 | 15 of 20 questions, 44 of 47 code checks. In 3D scenes 43 of 300. | **Sort of** |
+| **Qwen 3.5 9B** | Gaming laptop 49, iMac Pro 16 | 55 of 78 pages from templates ran. 19 of 20 questions, 35 of 47 code checks. In 3D scenes 37 of 300. | **Sort of** |
+| **MiMo V2.6 9B** | iMac Pro 16 | 20 of 20 questions, but 27 of 47 code checks. | **Sort of** |
+| **Mistral 5 Nano**, 95B | Mac Studio 43, iMac Pro 11 | 26 of 26 facts out of a long text. It always thinks first, and it hasn't had much real work yet. | **Sort of** |
+| **DeepSeek V4.1 Flash** | Mac Studio 3 to 8 from the SSD | Good answers, but a long one takes hours. The longest, 114,000 tokens, took ten. | **Sort of** |
+| **Mistral 5 Flash**, 422B | Mac Studio 5 to 6 from the SSD | It runs, and it searched the web with its tools. Too slow for more than a question. | **Sort of** |
+| **Nemotron 3.5 Bolt 74B** | iMac Pro 7 | 18 of 20 questions, 41 of 47 code checks, at a crawl: only 2.3 of its 25 GB sat on the graphics card. | **Sort of** |
+| **Qwen 3.5 2B**, **Nanbeige 4.3 3B** | iMac Pro 56 and 22 | 13 and 11 of 20 questions. Too small to trust with an answer. | **No** |
+| **Kimi K3.1 Pro** | Mac Studio 1.3 from the SSD | It runs. Too slow to use. | **No** |
+| GPT-OSS 120B, DeepSeek R1 70B, Qwen3-Coder-Next | Mac Studio | What we used until early December. Qwen 4 took their place. | Stopped |
+
+The questions had one right answer each, and the code checks came with five small Python jobs, thinking off. The six 3D scenes for the smaller models came with up to five rounds of "fix that"; Qwen 4 35B at 4 bits got 145 of 300 there, and a coding version of it 80.
+
+**4 bits, 8 bits or full precision?** Qwen 4 35B answered 40 questions with one right answer. Without thinking it got 25 right at 4 bits, 24 at 8 and 24 at full precision. With a little thinking it was 40, 40 and 40. At 4 bits it takes 25 GB and writes 91 tokens a second. At 8 it takes 61 GB and writes 68. At full precision it ran from the SSD at 9.
+
+## Making things
+
+| What we tried | Works? | What happened |
+|---|---|---|
+| Starting from a template that already works | **Yes** | In one night two models made 151 games and pages from templates that pass their own tests. 68 of 73 ran clean on a 27B model and 55 of 78 on a 9B one. |
+| Pictures painted for a website, all in one style | **Yes** | Nine versions of one game's website, judged together: 8.0 points of 10 on average with painted pictures, 5.3 without. It was the pictures that made the difference, not the computers that painted them. |
+| 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That takes two to four minutes each. |
+| A game from one sentence | **Yes**, with help | From a tested shooter template. The big MacBook wrote it, the gaming laptop drew and modeled eight new characters and props, and the Mac Studio gave the characters their bones. Playable after 12 minutes. |
+| 3D scenes in three.js | **Yes**, for big models | Six scenes, such as a drowned cathedral and a brass orrery. Hy4.1 Flash got 37 of 50 points on average in 15 minutes each, Flash Next 12 in 32. A second judge agreed 12 of 12 times. |
+| A spec sheet and building blocks for Blender | **Yes** | A 9B model doesn't know how long an excavator's arm is. With a sheet of real sizes, ready-made parts and a check that measures the result, all seven machines passed in 41 minutes. |
+| Short commands instead of Blender code | **Yes**, for clean-ups | 20 jobs on 3D models, five small models each way, with [Chimera3D](https://github.com/wo1fs-1fx/chimera3D)'s commands or with Blender code: 45 of 100 right against 32. Commands won at cleaning up a model (17 of 25 against 4), code by a little at building one from shapes (12 of 30 against 10). |
+| Thinking off, with a template | **Sort of** | 116 seconds a page, not 182. 16 of 18 ran clean, against 17 of 17 with thinking. |
+| A 3D game from one picture | **Sort of** | Four versions got 3.75 to 6.25 points of 10. None gave an error. The judges found rocks that bury the path, statues over a pile of plinths, left and right swapped, and a mouse that never turned the camera. |
+| A game with no template to start from | **Sort of** | One page of 35,000 characters had four mistakes one behind the other. A window of 32,000 tokens held about two rounds of repairs. |
+| A room or a landscape, rebuilt from one photo | **Sort of** | A castle picture became 12 textured objects in 23 minutes on the gaming laptop. From the photo's own side it looks right. Whatever the photo doesn't show is a guess. |
+| A whole book from one message | **Sort of** | 29 pages on a series of games, with covers from the web. It took ten messages and close to five hours, most of them for checking facts and mending pages. The first version had games in it that don't exist. |
+| A platform game from one prompt, by eight small models | **No** | Eight models on the iMac Pro, one try each. None could be finished as a proper game. |
+| A brand-new 3D library | **No** | We tried a WebGPU library (vgpu) that no local model has learned. One scene had taken two Qwen 4s 9 and 20 minutes in three.js. In the new library it was still black after 39 and 45. |
+
+## Checking the work
+
+| What we tried | Works? | What happened |
+|---|---|---|
+| Playing every page in a hidden browser first | **Yes** | It finds what broke before a person does. A checker that also scrolls, presses every button, sends forms and tries ten screen widths raised no false alarm on 41 good pages and sites. |
+| Quoting the line that broke | **Yes** | Told only "line 414", a model sent the same page back. In 3D scenes, two pages were mended 4 times out of 4 with the line, and 0 out of 4 without. |
+| Saying why a picture is black | **Yes** | 12 of 42 scenes in one night ended black, eight without an error that said why. Told the reason (the camera looks at a wall, no light, fog), a model mended 3 of 3. Without it, 1 of 3. |
+| The program's real names beside an error | **Yes** | 18 of 21 crashed Blender scripts were fixed, against 11 without the names, with half the tokens. |
+| One entry, one article | **Yes** | Two helpers with web search went over a book and passed nearly all of it. Then a model got one entry at a time, with nothing beside it but that thing's Wikipedia article. In 15 minutes it listed 151 things the articles don't say or say otherwise. After one round of corrections it was 52. |
+| A little thinking, for a checker | **Yes** | On the gaming laptop a small version of the same model found 21 of 58 of those without thinking, and 55 of 62 with a little. |
+| Measuring a document | **Yes** | Chimera reads a finished PDF itself and names titles alone at the foot of a page and lines cut in two. One book had eight such titles. Its maker had looked at every page, two helpers had too, and none of them noticed. |
+| Counting arms | **Yes** | A model that sees counted the arms of 38 drawn characters before they got their bones. It caught all 4 with extra ones, and nobody else. |
+| Telling a model in words what changed | **Yes** | Given one measured line ("Cab moved 0.30 m back"), three models named the part and the change 81 of 81 times. From pictures, the best of them managed 48%. |
+| A model that looks at the finished picture | **Sort of** | Of 40 Blender scenes it caught 15 of the 27 broken ones, and none of the 13 good ones by mistake. It says whether things are there, not whether they look good. |
+| A memory of every round | **Sort of** | An excavator built over 12 rounds. Without a memory a model sent the same build back in 19 of 45 rounds, with one in 8 of 71. But the machine at the end wasn't reliably better. |
+| Saying why a loop never ends | **Sort of** | With the reason and what would end it, two models mended a loop in 6 of 8 tries. With the reason alone it was 3 of 6, as often as without. |
+| Fixed rules, to spot a broken 3D scene | **No** | They compare what the scene holds with what was asked for. Of the same 27 broken scenes they caught 4. |
+| Judging motion from still pictures | **No** | Shown one picture or nine moments of a scene, two models named a fault in 15 of 16 answers, also for the scenes that had none. |
+
+## Speed and memory
+
+| What we tried | Works? | What happened |
+|---|---|---|
+| Giving each step to whoever will finish it first | **Yes** | One long task went from 342 seconds to 178. Before, the biggest model got every step. |
+| A model from the SSD, when it doesn't fit in memory | **Yes** | A 98 GB model writes 32 to 38 tokens a second on the Mac Studio. A 66 GB version of it writes 8 on the 2017 iMac Pro, with an 8 GB card. |
+| Moving more of that work onto the Mac's graphics chip | **Yes** | Over 80% faster on one prompt. It's part of [InferSSD](https://github.com/wici-ai/inferssd) since its December 22 release. |
+| Two SSDs as one | **Yes** | 26% faster for a model whose speed hangs on the drive, from 3.5 to 4.5 tokens a second. |
+| A 98 GB model on a 96 GB Mac | **Yes**, just | 29 GB of it is a lookup table that can stay on the drive. 48 tokens a second instead of 38, but little room is left for anything else. |
+| Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
+| A model bigger than the graphics card | **Yes** | On the iMac Pro's 8 GB card, models of 19 to 36 GB write 17 to 31 tokens a second with the processor's help. They did best there. |
+| A window twice as long as the model was trained on | **Yes** | 108 of 110 things found in 521,000 tokens of code. It writes 15 tokens a second there, against 38 in a short chat. |
+| Four answers at once from one computer | **Sort of** | Qwen 4 35B writes 67 tokens a second for one answer and 160 for four together. Chimera still asks it one thing at a time, so that's unused. |
+| Real work at the far end of a long chat | **Sort of** | Eleven jobs with three planted mistakes: 42 of 43 points at 100,000 and at 200,000 tokens, 38 at 460,000. It still found the mistakes there, but lost count of its own answers. |
+| A window three times as long | **No** | At 780,000 tokens it found 55 of 59 and wrote 11 tokens a second. |
+| One model split over Wi-Fi | **No** | 18 to 22% slower than the Mac Studio alone. Each token waited about 32 milliseconds on the Wi-Fi. Over a cable it's under 1. |
+| Training a small worker model of our own | **No**, so far | Six rounds of making training data with local teachers. Bad examples went from 55% down to 6%, then up to 24% as we asked for more. Nothing is trained. |
+
+## Mistakes, and what fixed them
+
+<details>
+<summary><b>Working with helpers</b> (21)</summary>
+
+| Mistake | What happened | What fixed it |
+|---|---|---|
+| Critics that couldn't see | Helpers got words, not pictures, and judged a page's looks from its code. | Give them the page, the picture or the PDF itself, and let only a model that sees judge looks. |
+| Testers that only read | Asked whether a game works, a helper read its code and guessed. | Let it play the game or run the script. If it answers without trying, send it back once. |
+| Helpers that never saw the text | A plan said to answer mails 1 to 8, and the computers with that step asked where the mails were. | Send the person's own text along with every step. 24 mails went from 93 points of 100 to 100. |
+| The strongest computer sat idle | The Mac that asked had the quickest model, but it was too big to lend, so its own network didn't know of it. | Let the computer that asks take steps too. The 24 mails then took 4.8 minutes, not 11. |
+| One slow share | Five of six shares were done after 8 minutes. The sixth sat on one computer for 25. | When nothing is left to hand out, a free computer does the late share too, and the first one done counts. 32 minutes became 16.6. |
+| Untried models that looked quick | By a short timing, one that had never done real work looked quicker than the one that does it well. It thought for 25 minutes about a share that takes 5. | Go by how long real steps take on that computer. |
+| Listed speeds | A MacBook's model listed 52 tokens a second and wrote 4.7. It had been given a million-token window on 36 GB of memory. | Size each window to the memory it runs in. With 128,000 tokens it writes about 40 again. |
+| One busy computer | Something else kept a MacBook's processor busy all night, and its model wrote half a token to 2 tokens a second. The lead waited for it. | Watch each job's speed, and move one that crawls to a free computer. |
+| A lead that waited for everyone | Answers were handed over only once every helper was done. Over four runs that cost 41 minutes. | Hand over each answer as it comes. |
+| Advice nobody picked up | A list of 7 mistakes in a game was ready at minute 22. The lead asked for it at minute 52. | Hand it over with the lead's next step, whatever that step is. |
+| Reviews done twice | Asked to think hard, helpers used up their room before they answered. All 8 reviews came back empty, 125 minutes of work. | Give a thinking job more room. If it still runs out, have the same model answer from the thinking it did. |
+| Jobs that ended with the reply | A reply had 60 tool calls, and running out of them stopped the helpers in the middle of a review. | Let jobs outlive the reply that started them. |
+| A lead that didn't know its team | Nobody had told it which computer it ran on or what the others have. It spent much of its thinking on guesses. | Tell it with each message: who takes jobs, with which models, how fast, and which of them see. |
+| "It can't see," when it could | A lead was told a model can't see pictures. It can. On that computer it only held too little at a time. | Give the true reason, and the job to a model that has the room. |
+| Helpers whose time ran out | Two were stopped after 45 minutes. One had written its whole report, and all of it was lost. | Hand in what's there, and tell a helper how long it still has. |
+| A fast laptop that counted as slow | One job was far too long for its time. After that its computer was passed over for hours. | Go by how fast it wrote, not by whether it finished. |
+| A question that held up a computer | A chat waited for a click, which counted as work. The strongest computer sat out a job. | After half a minute without an answer, let it take other work. |
+| A helper that repeated itself | It had its findings after half a minute, then wrote them out over and over for twelve. | Stop it when it says the same things for the third time, and keep what it had. |
+| An idle model that blocked its computer | A graphics card holds one big model. With one loaded and idle, the laptop sat out all the 3D work of a night. | An idle model stops as soon as other work needs the card. |
+| No room left to draw | A chat model stayed in a MacBook's memory after its job, and the picture tool crawled beside it. | It steps aside now. The same round took 9.1 minutes, not 27.7. |
+| A small question that stopped a big model | A 4B model was loaded beside a big one for a yes or no. The big one found no room to compute, and every answer after that was an error. | The small one leaves right after its answer, and a stuck server is started anew. |
+
+</details>
+
+<details>
+<summary><b>Games, pages and pictures</b> (16)</summary>
+
+| Mistake | What happened | What fixed it |
+|---|---|---|
+| Looking without touching | A model opened its own pages 99 times in one night but could only look. To see its games played, it built hidden switches into them. | Let it click, type, hold keys and open a page at a phone's size. |
+| Our own note, sent back as the answer | When a small model's change didn't fit, we asked for the whole page. Four times it sent only the line we had put in place of an older version. | Ask once more with nothing but the page and the request. All four came whole, and one of them ran. |
+| Pages too big to mend | A model with a window of 32,000 tokens turned down every change to a page over 45 KB, since room was kept for writing all of it again. | Keep room for the changes alone. |
+| Ground nobody could see | A game drew its ground facing down. It ran without errors, and the model never knew. | Read the 3D scene itself and say what's wrong in it. |
+| A phone menu that broke after scrolling | Three of nine sites had one: the top bar turns to frosted glass and squeezes the open menu. The checker had only opened it at the top. | Open the menu again further down. |
+| A model that didn't ask for pictures | It cut the same three up to fill 21 places on a five-page site. | Count the pictures against the places they fill, and say so. |
+| Paintings that came out as photos | "An oil painting" stood at the end of a long description. | Say the style once for the whole set, and put it first in every request. |
+| Four arms | Characters are drawn over a grey mannequin. A tool that edits by instruction got words meant for one that paints over: 2 of 6 had extra arms. | Say where the two arms are, and that nothing else is beside the body. 27 drawings later, every one had two. |
+| A knight that walked backwards | From behind, a figure fits its pattern about as well as from the front. He was turned round for less than half a millimeter. | Look at his toes. |
+| Trees with white frost | They were drawn on white, and bits of the paper stayed between the twigs. | Draw them on bright blue and cut out by that color. |
+| A sky with a seam | The picture went round the horizon three times, every second time mirrored. | Four times. |
+| Settings nobody asked for | A small model that reads a request made up steps and starting numbers. 3 of 24 plants came out as flat black shapes. | Take a tool's settings only from a request that names them. |
+| Templates that made models escape text | Docs pages kept their text in JavaScript strings, and one apostrophe broke them. | Keep content in plain blocks the page reads itself. Sites went from 2 of 3 running to 8 of 8. |
+| Thinking that ran on | A 27B model spent over 15 minutes on a small platform game, mostly thinking. | Turn thinking off for work that starts from a template. |
+| A check that went silent | The model that counts arms was removed to free space. The check stopped, and nothing said so. | Let the next model that sees take over, after a test. |
+| A small idle model in the way | A picture tool ran out of memory 4 of 4 times. A 3.5 GB model was still on the card beside it, doing nothing. | Have idle models leave before a picture or 3D tool starts. |
+
+</details>
+
+<details>
+<summary><b>Reading, facts and documents</b> (9)</summary>
+
+| Mistake | What happened | What fixed it |
+|---|---|---|
+| Checkers that stop at the date | Two helpers looked up each game's date and studio, found them right and passed the rest, a mission that doesn't exist among it. | One entry at a time, with only its own article beside it. |
+| Facts from pages it had forgotten | A helper read up on seven games, then wrote about all of them. Five pages had left its memory by then, so it made those five up. | Write each part right after reading for it. |
+| Names nobody had read | Beside a correct date, one game got a map editor that never existed. | Look for every name and figure of an answer in what its writer has read, and send back the ones that stand nowhere. |
+| A picture seen only as a whole | A model gets a picture at most 1,024 pixels across. One wrote 22 scripts to enlarge four photos. | Let it ask for a part, shown as large as the whole was. |
+| A report nobody let it open | It had to download a PDF first, and a download asks the person. At night nobody answers. | Read a PDF on the web like a page, and save nothing. |
+| Scripts that started from nothing | Each ran in a fresh copy of the folder and couldn't open what the one before had made. | Carry over what earlier scripts made. |
+| A lead that lost its plan | Fourteen corrections it had just worked out made way when its memory was full. In the next step it made up others. | Have it write itself notes first, while everything is still there. |
+| Web pages that talk to your model | A page can hide instructions meant for AI. Our first rule against that dropped 64% of the text of a NASA page. | Leave out only what no visitor could ever see, and lines addressed to AI models. That dropped nothing on 30 real pages. |
+| Manual pages found, but not first | 20 everyday questions about a 720-page manual: the right page came first for 8. | Have a small model sort the 20 best finds. Then it was 15. |
+
+</details>
+
+<details>
+<summary><b>Models, windows and memory</b> (10)</summary>
+
+| Mistake | What happened | What fixed it |
+|---|---|---|
+| A model that couldn't read past 3,000 tokens | In Ollama 0.40.21, Qwen 4 called a working template "corrupted". It couldn't see past about 3,000 tokens. | One setting in the model's config. Test yours: paste a long file and ask for the lines after one near its end. |
+| Models guessing their own limits | One guessed it had 16,000 to 32,000 tokens of room when it had about 470,000, and stopped after 5 of 14 files. | Tell every model which model it is, where it runs, its window and the room its reply has. |
+| A reply that never stopped | A 27B model repeated its answer for 11 minutes, since its program ignored the window. | Cap every reply at what its window leaves. |
+| Models that could see, but didn't | A model keeps its sight in a file of its own, and three of ours had come without it. Nothing said so. | Tell from the model's own file which one fits, and add it. |
+| A window that stayed short | We stretched a model to read twice as far. Its server still gave each chat the old length. | Ask the server what a chat really gets, instead of trusting the setting. |
+| Two big models at once | Changing the lead left both loaded: 51 and 61 GB on a 96 GB Mac. | An idle model stops when the one you picked needs its room. |
+| A computer called too small | The iMac Pro has 8 GB on its card, so it lent no model over 7. With its processor it runs 36 GB well. | Time every model where it runs, and go by that. |
+| A long job cut off without a word | The room for one answer was counted over all 41 steps of a job. | Count it for each step, and ask for a last word near the end. |
+| The biggest model got all the work | All three steps of a long task went to a 70B model that writes 15 tokens a second. Two quicker computers did nothing. | Pick by time, not by size. |
+| Long texts lost through one graphics driver | On the iMac Pro, InferSSD lost everything after the first 2,048 tokens of a text. It read an index before it was written. | We found the cause, and InferSSD took in [our fix](https://github.com/wici-ai/inferssd/pull/875). |
+
+</details>
+
+<details>
+<summary><b>Testing itself</b> (5)</summary>
+
+| Mistake | What happened | What fixed it |
+|---|---|---|
+| Two graphics programs at once | A video test took 88 GB. A second copy was started beside it, the drive's swap filled up, and the Mac restarted in the middle of the night. | One program on the graphics chip at a time, and Chimera now stops whatever fills a Mac's memory. |
+| Hidden browsers that left themselves behind | On a Mac, each headless Chrome copies its whole app to a hidden folder and leaves it. A day of tests made 26,800 copies. | Start it with `--disable-features=MacAppCodeSignClone`. |
+| A folder made in one being deleted | A test did that 20,000 times, and macOS never gives such a place back. In the end no program could open a file. | 40 times is enough for the test. |
+| Stand-ins better than the real thing | A made-up server always printed a line that the real one prints only when asked. The test passed, and the first real start failed. | Make stand-ins behave as the real program does by default. |
+| Writing down what we remembered | We wrote that seven models had come without the file they see with. It was three. The other four had theirs, and their computers hadn't said so. | Work every number out again from the raw records first. |
+
+</details>
+
+## Every test, by date
+
+<details>
+<summary><b>December 2026</b></summary>
+
+| Date | Test | What came of it |
+|---|---|---|
+| Dec 25 | A new 3D library, vgpu, against three.js | Still black after 39 and 45 minutes. In three.js the same scene had taken 9 and 20. |
+| Dec 25 | A shooter from one sentence, made by three computers | Playable after 12 minutes, with eight new characters and props in it. |
+| Dec 25 | Which line broke a 3D page, and why it's black | 4 of 4 mended with the line, 0 of 4 without. 3 of 3 with the reason, 1 of 3 without. |
+| Dec 25 | Six 3D scenes, by two big models and five smaller ones | Hy4.1 Flash 37 points of 50 on average, Flash Next 12. Of the smaller ones Qwen 4 35B did best, with 24. |
+| Dec 25 | Real work far into a long chat | 42 of 43 points at 100,000 and 200,000 tokens, 38 at 460,000. |
+| Dec 24 to 25 | A window longer than the model was trained on | Twice as long works, three times doesn't. |
+| Dec 24 | A book by three computers | 29 pages, ten messages, close to five hours. |
+| Dec 24 | One, two, three and four answers at once | 67, 106, 137 and 160 tokens a second in all. |
+| Dec 24 | A messy ledger to put right with a script | Qwen 4 35B alone got all of it right in 2.2 minutes, a long task over three computers in 3.8. |
+| Dec 24 | 24 and 96 customer mails, one computer or three | One quick model alone was fastest. With helpers doing the same work, all 96 were right. |
+| Dec 23 | One model in two roles | Five planted faults in five pages found and mended, 19 failed script tests down to 3. |
+| Dec 22 to 23 | 14 models on a 2017 iMac Pro | Gemma 4 26B was the best pick. The ones too big for its card did best. |
+| Dec 22 | Nine websites and four games, judged together | Painted pictures lift a website by almost three points. No game got past 6.25 of 10. |
+| Dec 21 to 22 | A second night of teams: ten websites, two games | Sites with painted pictures came first twice. |
+| Dec 21 | One model, or a team? Seven runs overnight | Alone won all three tasks. |
+| Dec 16 to 19 | A 125B model's work moved onto the Mac's graphics chip | Over 80% faster on one prompt. Offered to InferSSD and taken in. |
+| Dec 14 to 15 | Words or pictures, and a memory of every round | 81 of 81 right from words, 48% at most from pictures. |
+| Dec 9 to 14 | 3D commands against Blender code, 20 jobs | 45 of 100 right against 32. |
+| Dec 14 | Eight 3D models for a game | 4½ minutes with a gaming laptop's graphics card. |
+| Dec 13 to 14 | Two MacBooks, one cable, one 60 GB model | About 29 tokens a second. |
+| Dec 9 | One model split over Wi-Fi | 18 to 22% slower than one computer alone. |
+| Dec 8 | A website copied from four screenshots | All 74 lines of text and every link right after 28 minutes. Then the model spent 47 more on one dot that sat 8 pixels off. |
+| Dec 8 | A six-page site for a made-up studio | 96 minutes, 6,150 words, five 3D models in it, no page errors. |
+| Dec 8 | Four long tasks on four computers | A Python module, a guide and a timer app in 3 to 8 minutes. A Blender still life took 38, about 12 of them lost to a model whose program crashed four times. |
+| Dec 8 | Arms counted on 38 drawn characters | All 4 with extra arms caught, no false alarm. |
+| Dec 4 to 5 | A dungeon game from one message, by four models | None could be played at first. After a round of fixes to Chimera one ran clean, in 166 minutes. |
+| Dec 4 | Qwen 4 35B at 4 bits, 8 bits and full precision | The same answers. Only the speed changed. |
+| Dec 2 | Hidden instructions on web pages | A narrow rule beat a strict one. |
+
+</details>
+
+<details>
+<summary><b>October and November 2026</b></summary>
+
+| Date | Test | What came of it |
+|---|---|---|
+| Nov 29 to 30 | A shooter with its own characters and props | Seven models in 14 minutes on one Mac. Eight in 25 with a MacBook's help. |
+| Nov 28 | Seven machines built in Blender by a 9B model | Crude from words alone. With a spec sheet and ready-made parts, all seven passed. |
+| Nov 28 | 20 everyday questions about a 720-page manual | The right page first for 15, once a small model sorted the finds. |
+| Nov 28 | The same pages with thinking off | 116 seconds a page, not 182. |
+| Nov 28 | 151 games and pages from templates, overnight | 68 of 73 ran clean on a 27B model, 55 of 78 on a 9B one. |
+| Nov 9 | A whole game from one long prompt | 5 of 14 files. The model had guessed its own limits. |
+| Nov 6 | A big model from one SSD and from two as one | 26% faster from two. |
+| Nov 3 to 6 | Training data for a small worker model, six rounds | Not good enough yet ([notes](../worker-model/results/DATAGEN-SMOKE.md)). |
+| Nov 1 | A model that looks at each finished picture | 15 of 27 broken scenes caught, no false alarm ([notes](joint-task-oct31.md)). |
+| Oct 31 | Each step to whoever will finish it first | 342 seconds became 178. |
+| Oct 31 | Crashed scripts, with the program's real names beside the error | 18 of 21 fixed, against 11. |
+| Oct 31 | The first long task over three computers | 23 steps, none failed, and still no working script: every round wrote it anew instead of fixing it ([notes](joint-task-oct31.md)). |
+| Oct 29 to 30 | A small helper model of our own, Hydra 1.0 | Good at plans, blind to flaws in long results ([notes](../helper-model/README.md)). |
+
+</details>
+
+Tried something like this yourself, or think we measured it wrong? [Open an issue](https://github.com/wo1fs-1fx/chimera/issues).

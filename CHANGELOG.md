@@ -4,14 +4,14 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.3.7** | not yet | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
-| **1.3.6** | not yet | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
-| **1.3.5** | not yet | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
-| **1.3.4** | not yet | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
-| **1.3.3** | not yet | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
-| **1.3.2** | not yet | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, models look closer at pictures, read PDFs on the web and work in steps, and small repairs |
-| **1.3.1** | not yet | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
-| **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
+| **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
+| **1.3.6** | with 1.3.7 | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
+| **1.3.5** | with 1.3.7 | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
+| **1.3.4** | with 1.3.7 | Helpers see what they check, look things up and try things out, models know your computers, you can read what they're told, and pictures from the web without a question for each |
+| **1.3.3** | with 1.3.7 | PDFs on websites are read without a question, and a chat that waits for your answer holds nothing up |
+| **1.3.2** | with 1.3.7 | Long tasks hand your own text to every computer that works on them, the computer you ask on helps too, models look closer at pictures, read PDFs on the web and work in steps, and small repairs |
+| **1.3.1** | with 1.3.7 | Every shared model timed on its own computer, and PCs share models bigger than their graphics card |
+| **1.3.0** | with 1.3.7 | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
 | **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
 | **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux and new Heads |
 | **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
@@ -26,7 +26,9 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### 1.3.7: repairs that get through (not released yet)
+**Coming from 1.2.0?** All of 1.3 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.3.7: repairs that get through (Dec 26, 2026)
 
 - **Right repairs are no longer turned down.** When a model sends only the changes to its page, Chimera refuses one whose comment stands for lines it left out ("// rest unchanged"), since the page would lose them. It took two good ones for that. One spoke of a koi's "rest sphere", which is a term from 3D graphics. The other took out a block that stood in the page twice and broke it, and its comment said "created here once". Each cost its model a round, and a small model may not get another. Both kinds go in now.
 - **The line behind a wrong number.** When a thing in a page's 3D scene has a place, a size or a turn that isn't a number (NaN), nothing of it is drawn, and no error says why. A model worked on such a page for nine replies: it heard that "an unnamed Group" had one, and never found where. Now Chimera opens the page once more, keeps an eye on every place, turn, size and corner, and names the line that gave the first wrong one: "`rotation.z` is set to NaN as the scene is built, on line 466: `pageGroup.rotation.z = …`". A page that's played after its reply gets this, and so does check_page.
@@ -52,7 +54,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **A skill put into its folder shows at once.** When nobody looked at Chimera meanwhile, the Library could open without it, and it stayed missing until something else changed.
 - **A chat no longer opens half drawn.** When a window's page came in slowly, as it can right after an update or on a phone, a chat could be drawn before the page had all its parts. It broke off at the first reply then, and the rest stayed empty until you opened it again. Now it waits for them.
 
-### 1.3.6: pages that get mended (not released yet)
+### 1.3.6: pages that get mended
 
 - **A model hears why its 3D scene is black.** Until now a page that showed nothing got "no errors". Now Chimera looks at how the picture came about and tells the model in a sentence or two what's in the way: the camera looks past everything or stands right before a wall, too little light reaches the things, metal has nothing to mirror, the fog swallows it all, a few points aren't numbers and the glow spreads them over the whole picture, or the picture was never put into the page. It says the same of one that's burnt out to white. In a night of scenes by seven models, 12 of 42 pages had ended black, eight of them without an error that said why, and one model had looked at black 22 times. A page that only fades in slowly isn't called broken, nor a dark night with a light in it. Models hear it when they check their page, and so do you when Chimera plays one in a chat: **Ask it to fix that** carries the reason. We gave one model the same three black pages twice. With the reason it mended all three, one of them in 36 seconds. Without it, it mended one and was still searching the other two after five minutes.
 - **Models in Ollama look at the pages they make.** With **Let it use this computer** on, a model in Ollama can now open a page it saved, hear what broke and, when it sees pictures, look at it. Only models outside Ollama could before. It comes with new chats.
@@ -60,7 +62,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Big pages can be changed on computers with little room.** Chimera kept room free for writing the whole page again, though a change takes little of it. So a computer whose model holds 32,000 tokens at a time turned down every change to a page of more than about 45 KB. Now the chat goes with room for the changes alone. When it's too long even for that, only the page and your message go, and the reply says so.
 - **A model that gets its vision file stays in the network.** Chimera took it for a new model and forgot how quick it is. One that's bigger than its computer's graphics card is shared only once that's known, so it was gone from the network until its computer had rested for a while.
 
-### 1.3.5: models get their missing vision files (not released yet)
+### 1.3.5: models get their missing vision files
 
 - **A vision file with one press.** A model that can see pictures keeps the part that does it in a file of its own. What you download on the Models page brings it along. But one that somebody trained further and you imported into Ollama, or set up by hand, often comes without it: then it can't see, and nothing said why. Now its row under **Models → On this computer** says so, with **Add it** beside it (0.9 GB for Qwen 4 35B and Qwen3.8 Flash Next). Everything else about the model stays as it was, and **Take it out** undoes it.
 - **On your other computers too.** On the **Network** page of the computer that hosts your network, a computer's row says when some of its models lack their vision files. **Add vision files** there has that computer fetch and add them by itself. Nobody has to go to it.
@@ -69,7 +71,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - A model you add by the address of its page on Hugging Face gets its maker's vision file where that page has none.
 - A folder's list says how many pages a PDF has, so a model needn't write a script to count them, which had it ask you for Python.
 
-### 1.3.4: helpers that look, look things up and try things out (not released yet)
+### 1.3.4: helpers that look, look things up and try things out
 
 When an engine hands out work, the models on your other computers got words and gave words back. Asked how a page looked they read its code, asked for facts they went from memory, and asked whether a game works they guessed. In new chats that's over (**Update this chat** brings it to an older one):
 
@@ -104,12 +106,12 @@ When an engine hands out work, the models on your other computers got words and 
 - A reply may search the web 16 times, not 8.
 - Tencent's Hy4 Flash and Hy4.1 Flash think or don't, as you pick. Their chat template has a word of its own for no thinking, which Chimera didn't know, so they always thought.
 
-### 1.3.3: fewer questions, and none that hold things up (not released yet)
+### 1.3.3: fewer questions, and none that hold things up
 
 - **A PDF on a website is read without a question, also when the model would have saved it.** Since 1.3.2 a model can read such a PDF like a page. But some asked to save it all the same, though you only wanted to know what it says, and the chat waited for your yes. Now Chimera gives the model what the PDF says instead. You're asked as before when you spoke of downloading or saving something, or when the model still needs the file itself.
 - **A chat that waits for your answer holds no long task up.** While a model waited for you to allow something, this computer's own model kept out of your long tasks, for up to ten minutes. Now it does its share once a question has been open for half a minute, and your chat goes on as soon as you answer.
 
-### 1.3.2: long tasks about your own text, a closer look at pictures, and repairs (not released yet)
+### 1.3.2: long tasks about your own text, a closer look at pictures, and repairs
 
 - **A long task about something you give it works now.** You could send a contract, a ledger or a pile of mails with a long task, but the computers that did its steps never got to see them: they had only the plan, and asked where the mails were. Now each of them gets your text with its step, and thinks it over a little. A step that comes back empty is asked for once more, and no longer counts as done. A text too long for Hydra 1.0, which plans such tasks, is planned by a bigger model: that one could think until its room was full and end the task without a plan. It plans at once now.
 - **The computer you ask on does its share of a long task.** Its best model is often too big to lend. So the network didn't know of it, and the strongest computer could sit idle while the others worked on its task. While it's connected and you aren't using it, that model takes steps too now, one at a time, and it fetches back the ones that still wait for a computer. When nothing waits any more, it also does a step that takes much longer elsewhere, and whichever is done first counts: with a pile of 96 mails the quickest computer had stood idle for minutes while the slowest was still at its first share. It puts the result together when nobody has a bigger model, and that last step has room for all of it now, however long it gets.
@@ -123,7 +125,7 @@ When an engine hands out work, the models on your other computers got words and 
 - When an install on the **Models** page ended, its row could say **Ready** and still show **Update** for a moment.
 - **The hidden Chrome that tries pages out leaves your USB devices alone.** On a Mac, Chrome opens every one of them each time it starts, and macOS kept half of those connections until the Mac was started again.
 
-### 1.3.1: every model timed where it runs (not released yet)
+### 1.3.1: every model timed where it runs
 
 - **Chimera knows how fast each model is on each computer.** Once a computer lends, Chimera times each model it shares, by itself, once: the same page to read, a few lines to find in it and some words to write. It waits until the computer has nothing to do (never on a laptop's battery) and stops at once when anything comes. Work then goes where it will be done soonest, long texts included, and an engine that hands out jobs is told what each model writes and reads in a second, how long it takes to start and whether it can find things in a long text. Until now it had a guess from the memory's speed, and for some graphics cards not even that. A big model that runs from your SSD is timed too, once you switch **Shared** on for it.
 - **PCs share models that are bigger than their graphics card.** Such a model runs partly on the processor, and Chimera called all of them too big to lend. Now it times them first and shares those that write 5 tokens a second or more. On a 2017 iMac Pro with an 8 GB card, models of 19 to 36 GB write 17 to 31.
@@ -131,13 +133,13 @@ When an engine hands out work, the models on your other computers got words and 
 - **Romulus & Remus** try more of what you didn't spell out. Remus puts the examples from your message into one check and then writes others for what people will do all the same: another way of writing it, a limit, input that makes no sense. In our tests on four scripts with faults in them, three came out with nothing wrong. When a script breaks in a new place after each repair, Romulus may go on longer.
 - **Every update has a number of its own.** From here on each one counts up, 1.3.1, 1.3.2 and so on, with a few words here on what it changes. The number beside the logo says which Chimera a computer runs. The **Network** page says which one is ready, which one a computer that's behind still runs, and what it was updated to.
 
-### 1.3.0: an app of its own (not released yet)
+### 1.3.0: an app of its own
 
 Chimera stops being a page in Chrome. It opens in **its own window**, brings Ollama with it, updates your other computers over your network, and uses far less power when nothing is going on. Everything looks and works the way it did.
 
 - **An app, not a browser window.** On a Mac, Chimera has a window of its own, a Dock icon and menus. **⌘Q** quits, and asks first when something would be cut off, such as a reply being written. Closing the window leaves Chimera running, so it keeps lending. The Dock icon shows a number when a chat waits for your answer. On Linux it has its own window too, where Ubuntu's web view is installed. On Windows it still opens as an app window of Edge or Chrome. Your settings and chats come along. What the page itself kept in Chrome (the model you had picked, the sizes of its parts) the Mac window offers once to bring along.
 - **Nothing else to install.** Ollama, which runs the models, is inside the Mac app. On Windows and Linux Chimera downloads it when there's none. It starts and stops with Chimera, and uses the models you already have. An Ollama you run yourself is used as it is, never stopped or changed ([how](docs/guide.md#ollama-inside-chimera)).
-- **One computer updates the others.** Put a new version on the computer that hosts your network, and its **Network** page says **A newer Chimera is ready**, with **Update all**. Each computer fetches it over the network, waits until nothing there would be cut off, starts again by itself and goes back to the version it had if the new one won't run. Only updates signed with your own key are taken. The first 1.3.0 goes on each computer by hand; from then on nobody carries files around ([how](docs/guide.md#updating)).
+- **One computer updates the others.** Put a new version on the computer that hosts your network, and its **Network** page says **A newer Chimera is ready**, with **Update all**. Each computer fetches it over the network, waits until nothing there would be cut off, starts again by itself and goes back to the version it had if the new one won't run. Only updates signed with the key your Chimera was built with are taken. The first 1.3 goes on each computer by hand; after that one computer can hand a newer one to the rest ([how](docs/guide.md#updating)).
 - **Nothing to reload.** Every page shows what's new by itself: a chat written in another window or on your phone, a reply coming in, a test chat a script added, a computer that joins, a finished download, a changed setting. What you're typing, your place in a chat and a page that's playing in it stay as they are. When Chimera is updated, an open page opens itself again at a quiet moment, with everything where it was.
 - **Light on power.** With nothing going on, Chimera and its window took about 18% of one processor core. Now it's 1 to 4%, about 6% while the **Network** page shows (its logo moves), and under 1% when the window is covered or put away. Pages are drawn only while you can see them, small animations stop when nobody looks, computers in a network send each other only what changed, and programs like Blender aren't looked for again and again. The hidden Chrome that tries pages out is ready in half the time on a Mac, and leaves nothing behind: before, Chrome copied its whole app each time (1,945 files) to a folder macOS hides, where the copies piled up until the Mac was started again.
 - **Models work on your computer, and ask first.** A model used to see only its chat's folder. Now it can find a file anywhere you let it, read Word, Excel, PowerPoint and PDF files and make them, sort a folder (with **Undo**), convert pictures, sound, video and documents, run a command, open an app or a link, remind you, and save a download. Before it touches anything outside its chat's folder a question in the chat says exactly what would happen, and you allow it once, for that chat or always. Passwords, keys, browsers and mail stay closed whatever you say ([how](docs/guide.md#what-models-can-do-on-your-computer)).

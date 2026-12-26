@@ -1,10 +1,10 @@
 # Chimera guide
 
-Everything Chimera does. New here? Start with [Get started](../README.md#get-started).
+Everything Chimera does. New here? Start with [Get started](../README.md#get-started). What worked and what didn't when we tried it all ourselves is in [What we've tried](what-we-tried.md).
 
 [How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
-Chimera is an app for macOS, Windows and Linux that runs AI models on your own computer and links computers into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera works in the background, whether its window is open or not.
+Chimera is an app for macOS, Windows and Linux that runs AI models on your own computers and links them into one shared **pool**, so that a chat, a big job or a tool can use whichever of them fits it best. One computer is enough to begin with. Friends can join your pool too, and [credits](#credits) keep that fair, much like at [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender. Chimera works in the background, whether its window is open or not.
 
 ## How it works
 
@@ -129,7 +129,7 @@ Models run in [Ollama](https://ollama.com), and Chimera looks after that by itse
 
 ### 2. Set up this computer
 
-Type your name (friends see it next to your credits) and a name for this computer. You can ignore **Host a network** and **Join a network**: click **Skip for now** and Chimera looks for a pool on your Wi-Fi by itself. It joins one if it finds one, or starts one if there isn't one. Pools are open and unencrypted, so do this on a network you trust (see [Safety, privacy and limits](#safety-privacy-and-limits)).
+Type your name (whoever shares a pool with you sees it) and a name for this computer. You can ignore **Host a network** and **Join a network**: click **Skip for now** and Chimera looks for a pool on your Wi-Fi by itself. It joins one if it finds one, or starts one if there isn't one. Pools are open and unencrypted, so do this on a network you trust (see [Safety, privacy and limits](#safety-privacy-and-limits)).
 
 <p align="center">
   <img src="screenshots/setup.png" width="420" alt="Chimera's first-run card: a name, a computer name, and the choices Host a network, Join a network or Skip for now">
@@ -144,7 +144,7 @@ Open **Models** and choose **Browse**. It recommends a download for each job (ch
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
   <br>
-  <sub>Models → Browse: for each job, a model that fits this computer with room to spare.</sub>
+  <sub>Models → Browse, on a Mac mini with 24 GB: for each job, a model that fits this computer with room to spare.</sub>
 </p>
 
 For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 4B for quick replies (Chimera's picks as of December 2026). The 4B also answers Chimera's own small questions, such as whether a message needs the web, so it's worth having even beside a big model. Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
@@ -231,9 +231,9 @@ Small tags beside them say when **Offline**, **Long task**, **Romulus & Remus** 
 Drag the edge of your chat list or of Session to make it wider or narrower (double-click the edge for the usual width), and use the button at the top left of a chat to hide your chat list or bring it back. Every page uses the whole window: in a wide one its lists stand in more columns, and a chat's pages, code and tables get the extra room while its text keeps to a width that's easy to read.
 
 <p align="center">
-  <img src="screenshots/chat.png" width="860" alt="A chat reply from another computer, with the model, speed and credit cost under it, and the controls under the message box">
+  <img src="screenshots/chat.png" width="860" alt="A chat reply from another computer, with the model and its speed under it, and the controls under the message box">
   <br>
-  <sub>A reply that ran on another computer: the line under it says where it ran, how fast, and what it cost.</sub>
+  <sub>A reply that ran on another computer: the line under it says where it ran, with which model and how fast. Work on your own computers is free.</sub>
 </p>
 
 **In a chat.** Replies render as Markdown, with tables, lists, and code blocks in color (as they're written, too) that have **Edit**, **Copy** and **Download**. A long block you open or scroll while it's being written stays that way, and scrolled to its end it follows the newest lines. **Edit** opens a block in an editor with line numbers, so you can fix a line or change a number yourself: **Save** (Cmd-S, Ctrl-S on Windows and Linux) puts your version into the reply, which the preview, **Save files** and the model on your next message then use, and **Put back** restores what the model wrote. A model's thinking sits in a box that folds away when it answers. Once an engine's reply is done, its thinking and everything it did fold into one bar that says how long it thought, how many tokens the reply took in all and how many actions: **Show** opens it, and **Minimize** on the same bar puts it away again. Its answer, the **Helpers** panel and the pages and files it made stay in view. A finished long task folds into its title the same way. If you're reading further up as a reply finishes, it stays open. Replies have **Copy**, and **Write again** redoes the last reply with the model you've picked now; **Edit** changes one of your messages and asks again. Each chat keeps its model, on the computer and on your phone alike: opening one sets **Model** to the model its last reply came from, if that model is still there (a model **Best available** chose on this computer is passed over), and a model you pick in a chat stays with it; a new chat starts on the one you last picked on that device. Search your chats with Cmd-K (Ctrl-K on Windows and Linux), drag chats into groups, and select and delete old ones. If a model writes a web page or an SVG, it runs right in the chat, sandboxed, and you can save it to the chat's folder; a page that runs code is played first, and a line under the reply says whether it ran ([Played after](#skills)). Chat models are told to write a game or an app as one self-contained HTML file, and when one still splits it into `index.html` and `game.js` (or a stylesheet) in the same reply, Chimera puts them together so it plays.
@@ -279,9 +279,9 @@ Chat is for questions. A **long task** is for jobs too big for one reply: a smal
 Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help my long tasks**). One you disconnected by hand stays off meanwhile.
 
 <p align="center">
-  <img src="screenshots/long-task-done.png" width="860" alt="The finished long task: each step shows its computer, model and cost, followed by the combined result">
+  <img src="screenshots/long-task-done.png" width="860" alt="The finished long task: each step shows its computer and model, followed by the page they made, running in the chat">
   <br>
-  <sub>The same task when it's done: which computer and model did each step and what it cost (work on your own computer is free), then the combined result.</sub>
+  <sub>The same task when it's done, with its steps opened: which computer and model did each one, then the page they made together.</sub>
 </p>
 
 ### Keep going until done
@@ -998,7 +998,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 - Linux: Hunyuan3D needs Ubuntu 22.04 or newer.
 - On Windows Chimera's window is still an app window of Edge or Chrome (or your browser), not one of its own.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.
-- Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
+- Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page is used every day in Chimera's own window on a Mac and has been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
 - Heads: one picture per message; long tasks don't call Heads yet.
 - Chimera downloads models, Blender and its picture and 3D tools, a ComfyUI of its own among them, when you ask for them (**Models → Browse**). It finds and links other tools you have, but doesn't install them.
 - Pages built from some skills load their library from jsDelivr when they open (three.js for the 3D ones, Matter.js for the physics sandbox, ECharts for charts), so those need the internet.
@@ -1012,7 +1012,7 @@ Put the same version on all your computers (1.3.7 now; every update has a number
 
 From 1.3.0 on, the computer that hosts your network can put a newer Chimera on the others. Nobody has to carry files around:
 
-1. **Give the host the update.** That's the `Chimera-update.zip` that comes with a build (or the `update` folder beside it), for every system at once. On a Mac, in Terminal:
+1. **Give the host the update.** That's a file named `Chimera-update.zip`, for every system at once. A release that has one lists it beside the downloads, and [a build of your own](#for-developers) makes one. On a Mac, in Terminal:
 
    ```bash
    /Applications/Chimera.app/Contents/MacOS/chimera --add-update ~/Downloads/Chimera-update.zip
@@ -1020,7 +1020,7 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
 
    On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
 
-2. **Press Update all.** The host's **Network** page now says that it's ready, by its number: **Chimera 1.3.2 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+2. **Press Update all.** The host's **Network** page now says that it's ready, by its number, such as **Chimera 1.3.8 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Meanwhile it goes on lending; it stops only just before it restarts, and what waits for it is answered once it's back. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
 4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. Open Chimera yourself in that moment, and it shows the new one as soon as that's up. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 
@@ -1030,9 +1030,9 @@ On a Mac, macOS asks once, when Chimera first needs to, whether it may read your
 
 ### By hand
 
-Opening a newer Chimera replaces the older one that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3.0, since it can't take updates yet: its row says to update it by hand once. Start with the host, because that's where work is matched to computers. If the older one is in the middle of something, the new one asks: it waits, or you pick **Switch Now** or **Keep the Old One**.
+Download the newer Chimera on that computer and open it: it takes the place of the older one, also while that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3, since it can't take updates over the network yet: its row says to update it by hand once. It's also the way when a release has no update file. Start with the host, because that's where work is matched to computers. If the older one is in the middle of something, the new one asks: it waits, or you pick **Switch Now** or **Keep the Old One**.
 
-To go back to 1.2.0, quit Chimera first, then open the older one. Your chats and settings are all there. Going on in 1.3.0 after that, you're asked again for what you had allowed a chat to do.
+To go back to 1.2.0, quit Chimera first, then open the older one. Your chats and settings are all there. Going on in the newer one after that, you're asked again for what you had allowed a chat to do.
 
 To check that it worked, look beside the logo at the top left. It shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 
@@ -1054,6 +1054,6 @@ To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_ic
 | [`tests/`](../tests/) | End-to-end tests (Python) that start real Chimera copies against fake Ollama servers. The Go tests sit next to the code in `app/`. |
 | [`styles/`](../styles/) | The style lab's rounds of page styles; `make_style_skills.py` turns round 3 into the eight style skills. |
 | [`tools/`](../tools/) | Chimera for other tools: the visual memory's skill and hook for Claude Code ([tools/claude-code/chimera-vmc](../tools/claude-code/chimera-vmc/README.md)). |
-| [`docs/`](./) | Notes from real runs and design handoffs. |
+| [`docs/`](./) | This guide, [what we've tried](what-we-tried.md), notes from real runs and design handoffs. |
 
 Found a bug, or something in this guide is confusing? [Open an issue](https://github.com/wo1fs-1fx/chimera/issues).

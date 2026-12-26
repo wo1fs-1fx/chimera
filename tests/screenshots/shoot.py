@@ -9,7 +9,7 @@ from cdp import Chrome
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = None  # set by run()
-A, D = "http://127.0.0.1:18470/", "http://127.0.0.1:18473/"
+A, C, D = "http://127.0.0.1:18470/", "http://127.0.0.1:18472/", "http://127.0.0.1:18473/"
 W, SCALE = 1100, 1.5  # css pixels wide, and the pixel density of the saved PNGs
 READY = "document.readyState === 'complete' && document.querySelector('#state-word') && document.querySelector('#state-word').textContent.length > 0"
 GOAL = "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours."
@@ -35,9 +35,9 @@ def seed_chat(message):
             break
 
 
-def open_view(c, view, size):
+def open_view(c, view, size, at=A):
     c.resize(*size)
-    c.goto(A, ready=READY)
+    c.goto(at, ready=READY)
     c.eval("document.fonts.ready.then(() => true)", wait=True)
     c.eval("document.querySelector('button.mode[data-view=%s]').click()" % view)
     time.sleep(1.5)
@@ -63,7 +63,8 @@ def run(out):
     OUT = os.path.abspath(out)
     os.makedirs(OUT, exist_ok=True)
     profile = tempfile.mkdtemp(prefix="chimera-shots-chrome-")
-    c = Chrome(profile, size=(W, 960), scale=SCALE)
+    # A page a model wrote sits in a frame of its own, which hidden Chrome otherwise draws at another size than the page round it.
+    c = Chrome(profile, size=(W, 960), scale=SCALE, features_off="IsolateSandboxedIframes")
     try:
         # 1. Network
         open_view(c, "network", (1340, 930, 1.2))   # wide: keeps the two-column layout
@@ -74,11 +75,13 @@ def run(out):
         addresses = re.findall(r"\d{1,3}(?:\.\d{1,3}){3}:\d+", shown)
         # The LAN example, and the Tailscale one when this computer has Tailscale: anything else may be a real address.
         assert addresses in (["192.168.1.20:7480"], ["192.168.1.20:7480", "100.101.102.103:7480"]), "the real address may still be on screen: " + shown
-        c.shot(os.path.join(OUT, "network.png"))
+        bottom = c.eval("(() => { const e = [...document.querySelectorAll('#rack > *, #mine > *, #view-network button')].filter(e => e.offsetParent); return Math.max(...e.map(e => e.getBoundingClientRect().bottom)) + scrollY; })()")
+        c.shot(os.path.join(OUT, "network.png"), clip=(0, 0, 1340, bottom + 34))  # ends under the last computer, not in an empty page
         print("network ok")
 
-        # 2. Models (the Tools block is left out: it lists what this real Mac happens to have installed)
-        open_view(c, "models", (1340, 900, 1.2))
+        # 2. Models, on the smallest computer, which has the most left to get (the Tools block is left out: it lists
+        # what this real Mac happens to have installed)
+        open_view(c, "models", (1340, 900, 1.2), at=C)
         c.eval("document.querySelector('#models-tabs [data-mtab=browse]').click()")  # the picks are under Browse
         time.sleep(0.8)
         c.until("document.querySelectorAll('#picks > *').length >= 5", 30, "the picks")
@@ -107,7 +110,7 @@ def run(out):
         twins = "(() => { const t = document.querySelector('#chk-twins'); if (t.checked !== %s) t.click(); })()"
         c.eval(twins % "true")
         c.resize(W, 1020)
-        type_and_send(c, FUNCTION, device="Maya's MacBook")
+        type_and_send(c, FUNCTION, device="MacBook Pro")
         c.until("!!document.querySelector('#messages .twins') && !!document.querySelector('#messages .thumb')", 90, "the two to be done")
         c.eval("document.querySelector('.twins .tw-more').open = true")
         time.sleep(1)
@@ -131,10 +134,15 @@ def run(out):
             print("no mid-run frame:", e)
         c.until("document.querySelector('#messages').innerText.includes('finished page') && !!document.querySelector('#messages .thumb')", 120, "the finished task")
         time.sleep(1.5)
-        c.resize(W, 1000)
+        c.resize(W, 1230)
         time.sleep(0.8)
+        # a finished task folds to its title: its steps are opened, and the page it made is shown instead of its code
+        c.eval("(() => { const h = document.querySelector('#messages button.plan-head[aria-expanded=false]'); if (h) h.click(); })()")
+        c.eval("document.querySelector('#messages [data-code-act=preview]').click()")
+        c.until("!!document.querySelector('#messages .preview > iframe') && document.querySelectorAll('#messages .plan .pstep, #messages .plan li, #messages .plan .step').length >= 4", 20, "the steps and the page")
+        time.sleep(1.5)
         c.eval("(() => { const m = document.querySelector('#messages'); const card = m.querySelector('.msg.assistant.task') || m.children[1]; m.scrollTop += card.getBoundingClientRect().top - m.getBoundingClientRect().top - 14; })()")
-        time.sleep(1)
+        time.sleep(1.2)
         c.shot(os.path.join(OUT, "long-task-done.png"))
         print("long task (done) ok")
 
@@ -143,7 +151,7 @@ def run(out):
         c.goto(D, ready=READY)
         c.until("!document.querySelector('#setup').hidden", 20, "the setup card")
         c.eval("""(() => { const o = document.querySelector('#su-owner'), d = document.querySelector('#su-device');
-          o.value = 'Maya'; o.dispatchEvent(new Event('input', {bubbles: true})); d.value = "Maya's MacBook"; d.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+          o.value = 'Maya'; o.dispatchEvent(new Event('input', {bubbles: true})); d.value = "MacBook Pro"; d.dispatchEvent(new Event('input', {bubbles: true})); })()""")
         time.sleep(1)
         r = c.eval("(() => { const b = document.querySelector('#setup .setup-card').getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })()")
         pad = 1

@@ -64,7 +64,7 @@ class WS:
 
 
 class Chrome:
-    def __init__(self, workdir, port=19222, size=(1340, 860), scale=1.2):
+    def __init__(self, workdir, port=19222, size=(1340, 860), scale=1.2, features_off=""):
         self.size, self.scale, self.id = size, scale, 0
         self.profile = os.path.join(workdir, "chrome-profile")
         shutil.rmtree(self.profile, ignore_errors=True)
@@ -72,7 +72,7 @@ class Chrome:
                                       "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
                                       "--use-mock-keychain", "--password-store=basic",  # no keychain question on the person's screen
                                       "--disable-background-networking", "--disable-component-update",  # it fetches nothing for itself
-                                      "--disable-features=Translate,MacAppCodeSignClone,WebUsbDeviceDetection", "about:blank"],
+                                      "--disable-features=Translate,MacAppCodeSignClone,WebUsbDeviceDetection" + ("," + features_off if features_off else ""), "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         url = None
         for _ in range(60):
