@@ -78,7 +78,7 @@ const planRead = (() => {
           const next = best[k + 1] ? best[k + 1].i : lines.findIndex((l, i) => i > x.i && l.trim() && !/^\s{2,}/.test(l) && !/^\s*[-*•+]\s/.test(l));
           const to = next < 0 ? lines.length : next, k2 = KIND.exec(plain(x.text)), [name, about] = parts(k2 && k2[3] ? x.text.replace(/^(\W*)\w+\s*#?\s*\w+[\s:.)–—-]*/, "$1") : x.text);
           const more = under(x.i, to, x.in + 1);
-          return { name: cut(name), lines: more.length ? more : about && !SAME.test(about.slice(0, 40)) ? [cut(about)] : [], all: lines.slice(x.i, to).join(" ") };
+          return { name: cut(name), lines: more.length ? more : about ? [cut(about)] : [], all: lines.slice(x.i, to).join(" ") };
         });
       }
     }

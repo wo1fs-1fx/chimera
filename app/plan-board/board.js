@@ -118,18 +118,19 @@ function changed(elements, s) {
   if (was.length > 100) was.shift();
   next = [];
   show(plan);
+  tell(0); // whoever lets go of a step may close the board right after
 }
 const chained = (p) => p.rows.slice(1).reduce((n, r, i) => n + pairs(p.rows[i], r).length, 0);
 
 // The chat's page hears what the plan is now, a moment after the last change.
-function tell() {
+function tell(wait = 120) {
   clearTimeout(telling);
   telling = setTimeout(() => {
     const elements = api.getSceneElements(), plan = readBoard(elements), key = JSON.stringify([now.rows, plan.links, plan.notes, plan.loose, plan.other]);
     if (key === sent) return;
     sent = key;
     say({ type: "chimera-plan-drawn", plan: { ...plan, rows: now.rows }, elements: JSON.parse(JSON.stringify(elements)) });
-  }, 120);
+  }, wait);
 }
 
 // ---------- where it would land ----------

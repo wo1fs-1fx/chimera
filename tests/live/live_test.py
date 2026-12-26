@@ -125,6 +125,17 @@ echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width=
 
 
 # ---------- the test copy ----------
+PLAN = """## A dungeon game in a weekend
+
+1. **Decide the rules**: lives, how you win.
+2. **Draw the characters**: a hero and two monsters.
+3. **Build the level**: three rooms. (At the same time as step 2.)
+4. **Write the combat**: sword swings and damage.
+5. **Test with a friend**: watch where they get stuck.
+
+Want me to start with the rules?"""
+
+
 class Copy:
     """A Chimera of its own, that can be stopped, killed and started again as another build."""
 
@@ -173,6 +184,7 @@ class Copy:
         self.chat("knots00001", "Knots", [("user", "Which knot holds best?"), ("assistant", "A bowline.")], day(3))
         self.chat("draws00001", "Diagrams", [("user", "How does the router pick?"), ("assistant", "It scores them.\n\n```d2\nrouter -> expert: \"score\"\n```\n\n" + long),
                                              ("user", "And the sun?"), ("assistant", "The panels make current.\n\n```d2\nsun: \"The sun\"\nsun -> panels: \"light\"\n```\n\nThat's all.")], day(2.7))
+        self.chat("plans00001", "A dungeon game", [("user", "Make me a plan for a small dungeon game"), ("assistant", PLAN)], day(2.6))
         self.chat("faulty0001", "A diagram with a slip", [("user", "Draw it"), ("assistant", "Here:\n\n```d2\na: \"SLIP\"\n```")], day(2.8))
         d2 = os.path.join(self.data, "d2", "0.11.0", "bin")  # what draws them (diagram.go), as a stand-in that says what it was given
         os.makedirs(d2)
@@ -770,6 +782,107 @@ def part_diagrams(c, a, b, phone):
     a.eval("$('#prompt').value = ''")
     for w in (a, b):
         w.eval("document.activeElement.blur()")
+
+
+class Board:
+    """The drawing board in a window, which is a page of its own origin: reached through its own DevTools target."""
+
+    def __init__(self, w, home):
+        end = time.time() + 10
+        while True:
+            # The windows' boards look alike from outside: this window's is the one inside its page.
+            here = {f["frame"]["id"] for f in w.call("Page.getFrameTree")["frameTree"].get("childFrames", [])}
+            for t in json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/list" % w.browser.port)):
+                if t.get("url", "").endswith("/plan-board") and (t["id"] in here or t.get("parentId") == w.target):
+                    self.ws, self.id, self.w = cdp.WS(t["webSocketDebuggerUrl"]), 0, w
+                    return
+            if time.time() > end:
+                raise RuntimeError("the board isn't there")
+            time.sleep(0.05)
+
+    def call(self, method, params=None):
+        self.id += 1
+        self.ws.send(json.dumps({"id": self.id, "method": method, "params": params or {}}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get("id") == self.id:
+                return m.get("result", {})
+
+    def eval(self, expr):
+        return self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True}).get("result", {}).get("value")
+
+    def rows(self):
+        return self.eval("window.board && board.plan() ? board.plan().rows.map((r) => r.map((s) => s.name).join(' + ')).join(' / ') : ''")
+
+    def shows(self, what, rows, within=5):
+        t = time.time()
+        while self.rows() != rows and time.time() - t < within:
+            time.sleep(0.05)
+        return check("%s shows %s" % (self.w.name, what), self.rows() == rows, self.rows())
+
+    def where(self, name):
+        """The middle of a step's box in the window."""
+        x, y = self.eval("""(() => { const s = board.plan().rows.flat().find((x) => x.name === %s), p = board.laid().get(s.id), a = board.api.getAppState(), z = a.zoom.value, d = document.querySelector("#draw").getBoundingClientRect();
+          return [d.left + (p.x + p.w / 2 + a.scrollX) * z, d.top + (p.y + p.h / 2 + a.scrollY) * z]; })()""" % json.dumps(name))
+        fx, fy = self.w.eval("(() => { const r = $('.plan-board iframe').getBoundingClientRect(); return [r.x, r.y]; })()")
+        return x + fx, y + fy
+
+
+def part_plans(c, a, b, phone):
+    """A plan is changed as a drawing, by mouse and on a phone by finger; the model's told, and the drawing stays with its reply."""
+    steps = "Decide the rules / Draw the characters + Build the level / Write the combat / Test with a friend"
+    a.chat("plans00001")
+    a.sees("the way to change a plan", "$$('#messages [data-msg-act=plan]').some((x) => x.getClientRects().length)", 3, "$$('#messages .msg:last-child [data-msg-act]').map((x) => [x.dataset.msgAct, x.hidden])")
+    a.click("#messages > .msg:last-child [data-msg-act=plan]")
+    a.sees("the board's place", "!!$('.plan-board iframe')", 3)
+    d = Board(a, c)
+    d.shows("the plan as a drawing", steps)
+    # The last step, dragged to between the first two rows.
+    x, y = d.where("Test with a friend")
+    to = (d.where("Decide the rules")[1] + d.where("Build the level")[1]) / 2
+    for i, t in enumerate(["mouseMoved", "mousePressed"] + ["mouseMoved"] * 10 + ["mouseReleased"]):
+        k = max(0, min(10, i - 1)) / 10
+        a.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y + (to - y) * k, "button": "left", "buttons": 1, "clickCount": 1})
+        time.sleep(0.02)
+    d.shows("the step where it was dropped", "Decide the rules / Test with a friend / Draw the characters + Build the level / Write the combat")
+    a.sees("what the model will be told", "/“Test with a friend” was moved: now it comes after “Decide the rules” and before “Draw the characters” and “Build the level”/.test($('.plan-said').innerText)", 3, "$('.plan-said').innerText")
+    a.click("[data-plan=tell]")
+    a.sees("it in the message box", "!$('.plan-board') && /^I changed your plan “A dungeon game in a weekend” in its drawing:/.test($('#prompt').value)", 3, "$('#prompt').value.slice(0, 200)")
+    a.eval("$('#prompt').value = ''; $('#prompt').dispatchEvent(new Event('input', { bubbles: true }))")
+    b.chat("plans00001")
+    b.sees("that there's a drawing", "!!$('#messages > .msg:last-child')._m.drawing", 4)
+    b.click("#messages > .msg:last-child [data-msg-act=plan]")
+    e = Board(b, c)
+    e.shows("the plan as it was left in the other window", "Decide the rules / Test with a friend / Draw the characters + Build the level / Write the combat")
+    b.sees("a way to start over", "!$('[data-plan=over]').disabled", 3)
+    b.click("[data-plan=over]")
+    e.shows("it as the model wrote it, started over", steps)
+    b.click("[data-plan=close]")
+    # A phone's page, by finger: through the phones' own door.
+    c.api("POST", "/api/phone", {"on": True})
+    key = next(x["pair"] for x in c.api("GET", "/api/phone")["addresses"]).split("k=")[1]
+    p = phone("http://phone.test:%d/pair?k=%s" % (c.port + 2, key))
+    p.soon("typeof chat !== 'undefined' && document.documentElement.classList.contains('remote') && !!S", 8)
+    p.open("chat")
+    p.soon("chat.sessions.length > 3")
+    p.eval("openSession('plans00001')")
+    p.soon("live.shown === 'plans00001' && $$('#messages > .msg').length === 2")
+    p.click("#messages > .msg:last-child [data-msg-act=plan]")
+    f = Board(p, c)
+    f.shows("the plan as a drawing", steps)
+    x, y = f.where("Write the combat")
+    to = (f.where("Decide the rules")[1] + f.where("Build the level")[1]) / 2
+    for i in range(12):
+        p.call("Input.dispatchTouchEvent", {"type": "touchStart" if not i else "touchEnd" if i == 11 else "touchMove", "touchPoints": [] if i == 11 else [{"x": x, "y": y + (to - y) * i / 10}]})
+        time.sleep(0.02)
+    f.shows("the step where a finger dropped it", "Decide the rules / Write the combat / Draw the characters + Build the level / Test with a friend")
+    p.click("[data-plan=close]")
+    end = time.time() + 4
+    while time.time() < end and not c.api("GET", "/api/sessions/plans00001")["messages"][1].get("drawing"):
+        time.sleep(0.05)
+    check("what a phone drew is kept", bool(c.api("GET", "/api/sessions/plans00001")["messages"][1].get("drawing")))
+    p.goto("about:blank")
+    c.api("POST", "/api/phone", {"on": False})
 
 
 def part_unsent(c, a, b, phone):
@@ -1402,7 +1515,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("diagrams", part_diagrams), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("diagrams", part_diagrams), ("plans", part_plans), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("first", part_first), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):

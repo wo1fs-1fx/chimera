@@ -11,10 +11,11 @@ let planView = null; // the one that's open
 // The plan in a finished reply, or null. Read once: a chat is drawn again and again.
 function planOf(el, m) {
   if (!m || m.role !== "assistant" || m.status === "pending" || m.status === "error" || m.plugin || !m.content || el.dataset.index === undefined) return null;
-  if (m._planOf !== m.content) {
-    const before = el.previousElementSibling, asked = before && before._m && before._m.role === "user" ? before._m.content || "" : "";
+  const before = el.previousElementSibling, asked = before && before._m && before._m.role === "user" ? before._m.content || "" : "";
+  if (m._planOf !== m.content || m._planFor !== asked) {
     m._plan = planRead.readPlan(m.content, asked);
     m._planOf = m.content;
+    m._planFor = asked;
   }
   return m._plan;
 }
@@ -48,7 +49,7 @@ function openPlan(el) {
     const b = e.target.closest("[data-plan]");
     if (!b) return;
     if (b.dataset.plan === "close") closePlan();
-    else if (b.dataset.plan === "over") tellBoard({ type: "chimera-plan-open", plan });
+    else if (b.dataset.plan === "over") { keepDrawing(false); tellBoard({ type: "chimera-plan-open", plan }); }
     else if (b.dataset.plan === "tell") tellPlan();
   });
 }
