@@ -143,11 +143,7 @@ func (l *pageLog) roundAndRound(parent context.Context, cc *cdpConn, now []stuck
 	// walk goes through it step by step; read has what each step shows, and says when that's enough
 	walk := func(read func(stuckFrame) bool) {
 		for i, end := 0, time.Now().Add(roundsWalk); i < roundsSteps && time.Now().Before(end) && ctx.Err() == nil; i++ {
-			f, top := in(ask("Debugger.stepOver", stepOutTime))
-			if f.ID == "" {
-				return
-			}
-			if top && read(f) {
+			if f, _ := in(ask("Debugger.stepOver", stepOutTime)); f.ID == "" || read(f) {
 				return
 			}
 		}
