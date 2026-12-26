@@ -394,6 +394,11 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			}
 		}
 	}
+	if r.play.Load() && !stuck && dark == "" { // it draws all the time, and nothing moves (page_clock.go)
+		if why := clockStands(ctx, r.cc, html); why != "" {
+			problems = append(problems, why)
+		}
+	}
 	if r.play.Load() { // what the play gave it that a hidden Chrome can't (playStandIns)
 		if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "JSON.stringify(window.__chimeraGave || [])", "returnByValue": true}); err == nil {
 			var v struct {

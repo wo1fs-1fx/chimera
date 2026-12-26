@@ -104,7 +104,7 @@ func quoteLines(problems []string, page string) []string {
 	for i, p := range problems {
 		out[i] = p
 		m := pageLineRe.FindStringSubmatch(p)
-		if m == nil || !strings.HasPrefix(p, "script error: ") && !(strings.HasPrefix(p, "console error: ") && m[2] != "") {
+		if m == nil || !strings.HasPrefix(p, "script error: ") && !(strings.HasPrefix(p, "console error: ") && m[2] != "") && !strings.HasPrefix(p, stillClock) {
 			continue
 		}
 		n, _ := strconv.Atoi(m[1])

@@ -148,6 +148,9 @@ T.assert(["draw", "stand", "fill"].every((k) => noted(() => Pixel[k](g0, sprites
 // The names a page has for colours count too, in a picture and in a tile's list; one that nobody knows is told.
 const flat = (c) => (p) => p.box(2, 2, 20, 20, c), told0 = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
 T.assert(same(Pixel.sprite(flat("Crimson")), Pixel.sprite(flat("#dc143c"))) === 0 && same(Pixel.sprite(flat("rgb(220, 20, 60)")), Pixel.sprite(flat("dc143c"))) === 0 && same(Pixel.sprite(flat("tan")), Pixel.sprite(flat("navy"))) > 99, "crimson is a colour, and tan");
+// What lets some light through counts as the colour it is, and so does a code with a digit too many.
+T.assert(["#dc143c80", "rgba(220, 20, 60, 0.5)", "#dc143c8", "dc143c80"].every((c) => same(Pixel.sprite(flat(c)), Pixel.sprite(flat("#dc143c"))) === 0), "colours with some light through them");
+T.assert(same(Pixel.tile("10203080 c0d0e0", (x) => x / 64), Pixel.tile("102030 c0d0e0", (x) => x / 64)) === 0, "in a tile, too");
 T.assert(same(Pixel.tile("navy fff", (x) => x / 64), Pixel.tile("000080 ffffff", (x) => x / 64)) === 0, "a tile from navy to white");
 const over = (x) => x / 64, four = Pixel.tile("24405c 5189ab 9ad0e4 eefaff", over);
 T.assert(same(Pixel.tile("24405c", "5189ab", "9ad0e4", "eefaff", over), four) === 0 && same(Pixel.make({ tiles: { snow: ["24405c", "5189ab", "9ad0e4", "eefaff", over] } }).snow, four) === 0 && same(Pixel.tile(["24405c", "5189ab", "9ad0e4", "eefaff"], over), four) === 0, "a tile's colours one by one, or as a list of their own");
