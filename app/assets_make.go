@@ -975,7 +975,7 @@ func (r *assetRun) flat(j *assetJob) {
 	switch made.Kind {
 	case kindPlant:
 		var img *image.NRGBA
-		if img, _, err = cutOut(made.Picture, true); err == nil {
+		if img, err = cutPlant(made.Picture); err == nil {
 			var width float64
 			made.Data, width, err = cardGLB(made.Name, img, made.Size)
 			made.MIME = "model/gltf-binary"

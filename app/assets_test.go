@@ -130,8 +130,11 @@ func TestDetailDecidesHowMuchIsMade(t *testing.T) {
 	if !strings.HasPrefix(words, "Side profile view of a white van,") || !strings.Contains(words, "grey background") || len(opts) != 0 {
 		t.Fatalf("a white van: %q", words)
 	}
-	if words, _ = assetPicture(assetAsk{Kind: kindPlant, Look: "a pine tree"}); !strings.Contains(words, "white background") {
-		t.Fatalf("a pine: %q", words)
+	for look, on := range map[string]string{"a pine tree": "bright blue background", "a birch with white bark": "bright blue background", "a bush of blue hydrangeas": "pure magenta background",
+		"a field of lavender": "pure white background", "white wisteria": "grey background", "a gnarled oak, its nicest side": "bright blue background"} {
+		if words, _ = assetPicture(assetAsk{Kind: kindPlant, Look: look}); !strings.HasPrefix(words, look+", the whole plant") || !strings.Contains(words, on) {
+			t.Errorf("%s: %q", look, words)
+		}
 	}
 	if words, opts = assetPicture(assetAsk{Kind: kindSky, Look: "storm clouds"}); !strings.Contains(words, "panorama") || opts["shape"] != "wide" || opts["width"] != 1536 || opts["height"] != 640 {
 		t.Fatalf("a sky: %q %v", words, opts)
@@ -213,7 +216,8 @@ func TestAPlantBecomesCrossedCards(t *testing.T) {
 			Max   []float64 `json:"max"`
 		} `json:"accessors"`
 		Materials []struct {
-			AlphaMode string `json:"alphaMode"`
+			AlphaMode   string  `json:"alphaMode"`
+			AlphaCutoff float64 `json:"alphaCutoff"`
 		} `json:"materials"`
 		BufferViews []struct {
 			ByteOffset, ByteLength int
@@ -231,7 +235,21 @@ func TestAPlantBecomesCrossedCards(t *testing.T) {
 	if err != nil || pic.Bounds().Dx() != 100 {
 		t.Fatalf("its picture: %v", err)
 	}
-	if doc.Materials[0].AlphaMode != "MASK" || doc.Accessors[0].Count != 16 || doc.Accessors[3].Count != 24 || doc.Accessors[0].Max[1] != 4 {
+	// Seen from afar it's drawn from its picture made smaller, so what's see-through has the block's colour, not the paper's.
+	clear, white := 0, 0
+	for y := range pic.Bounds().Dy() {
+		for x := range pic.Bounds().Dx() {
+			if c := pic.(*image.NRGBA).NRGBAAt(x, y); c.A == 0 {
+				if clear++; max(c.R, c.G, c.B) > 80 {
+					white++
+				}
+			}
+		}
+	}
+	if clear < 100 || white > 0 {
+		t.Fatalf("%d of its picture's %d see-through pixels are as light as the paper it was drawn on", white, clear)
+	}
+	if doc.Materials[0].AlphaMode != "MASK" || doc.Materials[0].AlphaCutoff > 0.4 || doc.Accessors[0].Count != 16 || doc.Accessors[3].Count != 24 || doc.Accessors[0].Max[1] != 4 {
 		t.Fatalf("%+v", doc)
 	}
 	if f, err := readCharacterGLB(glb); err != nil || f.Height != 4 {

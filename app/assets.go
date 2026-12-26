@@ -421,7 +421,7 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 	case kindVehicle:
 		return "Side profile view of " + lowerArticle(look) + ", photographed exactly from the side, seen straight from the side, wheels perfect circles, dark tinted windows, the front pointing to the right. " + photo, map[string]any{}
 	case kindPlant:
-		return look + ", the whole plant from the ground up, front view. " + photo, map[string]any{}
+		return look + ", the whole plant from the ground up, front view. " + plantPhoto(a), map[string]any{}
 	case kindGround:
 		return "Top-down photo of " + look + ", looking straight down, flat even light, no shadows, the surface fills the whole picture, a seamless repeating texture", map[string]any{}
 	case kindSky:
@@ -436,6 +436,24 @@ func productPhoto(a assetAsk) string {
 		return fmt.Sprintf(assetPhoto, assetBackdropGrey)
 	}
 	return fmt.Sprintf(assetPhoto, assetBackdrop)
+}
+
+// What has a colour that's mixed of the two a plant can be drawn on, and what has one of them.
+var (
+	violetThing = regexp.MustCompile(`(?i)\b(violet|purple|lavender|lilac|mauve|amethyst|wisteria|heather|iris(?:es)?|indigo)\b`)
+	blueThing   = regexp.MustCompile(`(?i)\b(blue\w*|azure|turquoise|teal|cyan|sapphire|cobalt|cornflowers?|hydrangeas?|forget-me-nots?|ic[ey]|frozen|crystals?|glowing)\b`)
+)
+
+// plantPhoto is how a plant is drawn: on a strong colour that it has nothing of, so that it can be cut out by that
+// colour (cutPlant). A violet one has some of both, and is drawn as other things are.
+func plantPhoto(a assetAsk) string {
+	on := "bright blue background (#0050FF)"
+	if violetThing.MatchString(a.Look) {
+		return productPhoto(a)
+	} else if blueThing.MatchString(a.Look) {
+		on = "pure magenta background (#FF00FF)"
+	}
+	return "Cut-out photo of only this, on a perfectly flat, solid, " + on + ", the whole plant in frame with a margin around it, centred, soft even light, no shadow, no ground, no text"
 }
 
 // cornerPicture asks for a vehicle seen from its front corner, for a 3D tool that brings its own textures. Drawn exactly

@@ -267,7 +267,10 @@ func encodePNG(img image.Image) ([]byte, error) {
 
 // ---------- plant cards ----------
 
-const cardTextureMax = 1024
+const (
+	cardTextureMax = 1024
+	cardCutoff     = 0.35 // how solid a spot is that shows; at a half a tree thirty metres off has lost its twigs
+)
 
 // shrinkNRGBA is img scaled down (box filter) so its longest side is at most side.
 func shrinkNRGBA(img *image.NRGBA, side int) *image.NRGBA {
@@ -295,10 +298,56 @@ func shrinkNRGBA(img *image.NRGBA, side int) *image.NRGBA {
 	return out
 }
 
+// fillClear gives every see-through pixel the colour of the solid ones around it, however far away they are. A card
+// that's far off, or seen from its side, is drawn from its picture made smaller, where what's see-through has its share
+// of the colour: the paper it was drawn on had far trees white, and a blue one would have them blue.
+func fillClear(img *image.NRGBA) {
+	type level struct {
+		w, h int
+		c    [][4]float32 // red, green and blue, each times how much of it is solid, and how much that is
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	at := level{w, h, make([][4]float32, w*h)}
+	for i := range at.c {
+		if p := img.Pix[4*i : 4*i+4]; p[3] > 0 {
+			at.c[i] = [4]float32{float32(p[0]), float32(p[1]), float32(p[2]), 1}
+		}
+	}
+	levels := []level{at}
+	for at.w > 1 || at.h > 1 {
+		half := level{(at.w + 1) / 2, (at.h + 1) / 2, make([][4]float32, ((at.w+1)/2)*((at.h+1)/2))}
+		for i, c := range at.c {
+			to := &half.c[i/at.w/2*half.w+i%at.w/2]
+			for k := range to {
+				to[k] += c[k]
+			}
+		}
+		at = half
+		levels = append(levels, at)
+	}
+	for l := len(levels) - 2; l >= 0; l-- {
+		at, from := levels[l], levels[l+1]
+		for i := range at.c {
+			if at.c[i][3] > 0 {
+				continue
+			}
+			c := from.c[i/at.w/2*from.w+i%at.w/2]
+			if c[3] == 0 {
+				return // nothing in it is solid
+			}
+			at.c[i] = [4]float32{c[0] / c[3], c[1] / c[3], c[2] / c[3], 1}
+			if l == 0 {
+				img.Pix[4*i], img.Pix[4*i+1], img.Pix[4*i+2] = uint8(at.c[i][0]), uint8(at.c[i][1]), uint8(at.c[i][2])
+			}
+		}
+	}
+}
+
 // cardGLB is a plant as two crossed cards, height metres tall and standing on y = 0, with
 // the picture's see-through parts cut away (alphaMode MASK). Each card has two faces so
 // both sides show, and every normal points up, so neither side goes dark.
 func cardGLB(name string, img *image.NRGBA, height float64) (data []byte, width float64, err error) {
+	fillClear(img)
 	img = shrinkNRGBA(img, cardTextureMax)
 	tex, err := encodePNG(img)
 	if err != nil {
@@ -350,7 +399,7 @@ func cardGLB(name string, img *image.NRGBA, height float64) (data []byte, width 
 		"scene": 0, "scenes": []any{map[string]any{"nodes": []int{0}}},
 		"nodes":  []any{map[string]any{"mesh": 0, "name": name}},
 		"meshes": []any{map[string]any{"name": name, "primitives": []any{map[string]any{"attributes": map[string]int{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}}}},
-		"materials": []any{map[string]any{"name": name, "alphaMode": "MASK", "alphaCutoff": 0.5,
+		"materials": []any{map[string]any{"name": name, "alphaMode": "MASK", "alphaCutoff": cardCutoff,
 			"pbrMetallicRoughness": map[string]any{"baseColorTexture": map[string]int{"index": 0}, "metallicFactor": 0, "roughnessFactor": 1}}},
 		"textures": []any{map[string]int{"source": 0, "sampler": 0}},
 		"samplers": []any{map[string]int{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}},
