@@ -384,7 +384,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		if v, has := lookIntoThree(ctx, r.cc); has {
 			three, threeAt = v, len(problems)
 			for _, s := range v.faults(true) {
-				problems = append(problems, "in its 3D scene: "+s)
+				problems = append(problems, inScene+s)
 			}
 			out.Hints = append(out.Hints, v.hints()...)
 			if dark != "" && !stuck {
@@ -432,16 +432,41 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		if whence := whenceNaN(ctx, r.cc, base); whence != "" && three.wrongNumbers() {
 			three.Whence = whence
 			for i, s := range three.faults(true) {
-				problems[threeAt+i] = "in its 3D scene: " + s
+				problems[threeAt+i] = inScene + s
 			}
 		} else if whence != "" {
 			problems[radius] += ". " + whence
 		}
 	}
-	if len(problems) > 6 {
+	if problems = causeFirst(problems); len(problems) > 6 {
 		problems = append(problems[:6], fmt.Sprintf("and %d more", len(problems)-6))
 	}
 	out.Problems = problems
+	return out
+}
+
+// inScene begins what's wrong with a page's 3D scene.
+const inScene = "in its 3D scene: "
+
+// causeFirst puts what's wrong with a page's 3D scene behind its script errors, since it mostly comes of them: of a page
+// that had stopped at its first picture it was said first that everything is drawn 60% too wide (Dec 26 2026).
+func causeFirst(problems []string) []string {
+	last := -1
+	for i, p := range problems {
+		if strings.HasPrefix(p, "script error: ") {
+			last = i
+		}
+	}
+	var out, scene []string
+	for i, p := range problems {
+		if i < last && strings.HasPrefix(p, inScene) {
+			scene = append(scene, p)
+			continue
+		}
+		if out = append(out, p); i == last {
+			out = append(out, scene...)
+		}
+	}
 	return out
 }
 

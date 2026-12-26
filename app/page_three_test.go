@@ -48,16 +48,11 @@ func TestWhatA3DScenesFaultsAreCalled(t *testing.T) {
 	}
 }
 
-// check_page looks into the scene of a page that draws one, from tool set 12 on.
-func TestCheckPageLooksIntoThe3DScene(t *testing.T) {
-	if chromePath() == "" {
-		t.Skip("no Chrome here")
-	}
-	dir := t.TempDir()
-	page := func(name, order string) {
-		os.WriteFile(filepath.Join(dir, name), []byte(`<!doctype html><html><head><title>Gorge</title></head><body><canvas id="c" width="320" height="200" style="width:640px;height:400px"></canvas><script type="module">
+// groundPage is a page with a ground seen from above in it, drawn by a stand-in for three.js: order is that of its corners.
+func groundPage(order, more string) string {
+	return `<!doctype html><html><head><title>Gorge</title></head><body><canvas id="c" width="320" height="200" style="width:640px;height:400px"></canvas><script type="module">
 const attr = (a) => ({ count: a.length / 3, getX: (i) => a[i * 3], getY: (i) => a[i * 3 + 1], getZ: (i) => a[i * 3 + 2] }), I = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-const idx = [`+order+`], ground = { isMesh: true, type: "Mesh", name: "earth", visible: true, children: [], matrixWorld: { elements: I() }, material: { isMeshStandardMaterial: true, side: 0 },
+const idx = [` + order + `], ground = { isMesh: true, type: "Mesh", name: "earth", visible: true, children: [], matrixWorld: { elements: I() }, material: { isMeshStandardMaterial: true, side: 0 },
   geometry: { type: "BufferGeometry", attributes: { position: attr([-40, 0, -40, 40, 0, -40, -40, 0, 40, 40, 0, 40]) }, index: { count: 6, getX: (i) => idx[i] } } };
 const sun = { isLight: true, intensity: 1, visible: true, children: [], matrixWorld: { elements: I() } }, scene = { isScene: true, visible: true, children: [sun, ground], matrixWorld: { elements: I() } };
 const at = I(), back = I(); at[13] = 2; back[13] = -2;
@@ -65,7 +60,18 @@ const camera = { isPerspectiveCamera: true, aspect: 1.6, matrixWorld: { elements
 const c = document.getElementById("c"), g = c.getContext("2d"), r = { domElement: c, info: { render: { calls: 1, triangles: 2 } }, render() { g.fillStyle = "#889"; g.fillRect(0, 0, 320, 100); } };
 if (window.__THREE_DEVTOOLS__) __THREE_DEVTOOLS__.dispatchEvent(new CustomEvent("observe", { detail: r }));
 (function loop() { r.render(scene, camera); requestAnimationFrame(loop); })();
-</script></body></html>`), 0o644)
+` + more + `
+</script></body></html>`
+}
+
+// check_page looks into the scene of a page that draws one, from tool set 12 on.
+func TestCheckPageLooksIntoThe3DScene(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	dir := t.TempDir()
+	page := func(name, order string) {
+		os.WriteFile(filepath.Join(dir, name), []byte(groundPage(order, "")), 0o644)
 	}
 	page("down.html", "0, 1, 2, 1, 3, 2")
 	page("up.html", "0, 2, 1, 1, 2, 3")

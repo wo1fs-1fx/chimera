@@ -95,8 +95,11 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 	defer s.mu.Unlock()
 	s.loadLocked()
 	ext := ".glb"
-	if m.MIME == "image/png" {
+	switch m.MIME {
+	case "image/png":
 		ext = ".png"
+	case "image/jpeg":
+		ext = ".jpg"
 	}
 	it := shelfItem{ID: m.Name + "-" + randomID(3), Name: m.Name, Kind: m.Kind, Look: m.Look, Size: m.Size, Facts: m.Facts,
 		Warning: m.Warning, Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
@@ -193,6 +196,32 @@ func (s *Shelf) Use(it shelfItem) (data, thumb []byte, err error) {
 		}
 	}
 	return data, thumb, s.saveLocked()
+}
+
+// shelfMIME is what one of the shelf's files is.
+func shelfMIME(file string) string {
+	switch filepath.Ext(file) {
+	case ".png":
+		return "image/png"
+	case ".jpg":
+		return "image/jpeg"
+	}
+	return "model/gltf-binary"
+}
+
+// offShelf is what a chat gets of an item: as it is, but a sky from before Dec 26 2026 is a strip, and is made into one of
+// all directions first (assets_sky.go).
+func offShelf(a assetAsk, it shelfItem, data, thumb []byte) (m assetMade, err error) {
+	m = assetMade{assetAsk: a, Data: data, MIME: shelfMIME(it.File), Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
+	m.Kind, m.Size = it.Kind, it.Size
+	if m.Look == "" {
+		m.Look = it.Look
+	}
+	if m.Kind == kindSky && m.MIME == "image/png" {
+		m.Picture, m.MIME = data, "image/jpeg"
+		m.Data, err = skyAround(data)
+	}
+	return m, err
 }
 
 func (s *Shelf) Remove(id string) error {
@@ -312,11 +341,7 @@ func (a *App) shelfRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		mime := "model/gltf-binary"
-		if strings.HasSuffix(path, ".png") {
-			mime = "image/png"
-		}
-		w.Header().Set("Content-Type", mime)
+		w.Header().Set("Content-Type", shelfMIME(path))
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Write(data)

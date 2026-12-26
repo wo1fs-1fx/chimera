@@ -618,7 +618,7 @@ func TestStoppingAnEngineStopsItsAssets(t *testing.T) {
 	if r := sess.Messages[len(sess.Messages)-1]; r.Status != "cancelled" {
 		t.Fatalf("the reply: %q", r.Status)
 	}
-	if _, err := os.Stat(filepath.Join(folder, "assets", "sky.png")); err == nil {
+	if _, err := os.Stat(filepath.Join(folder, "assets", "sky.jpg")); err == nil {
 		t.Error("a stopped sky was saved")
 	}
 }

@@ -1023,6 +1023,9 @@ func (r *assetRun) flat(j *assetJob) {
 		if made.Data, w, h, err = pageJPEG(made.Picture); err == nil {
 			made.MIME, made.Facts.Pixels = "image/jpeg", [2]int{w, h}
 		}
+	case kindSky:
+		made.Data, err = skyAround(made.Picture)
+		made.MIME = "image/jpeg"
 	default:
 		made.Data, made.MIME = made.Picture, "image/png"
 	}

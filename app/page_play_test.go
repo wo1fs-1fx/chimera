@@ -557,3 +557,26 @@ func TestAskItToFixThatsWordsAreKnown(t *testing.T) {
 		t.Error("asksForFix knows other words")
 	}
 }
+
+// A script error that stopped a page is told before what its 3D scene lacks, which comes of it.
+func TestAScriptErrorIsToldBeforeWhatComesOfIt(t *testing.T) {
+	blank, wide, dark, script, second, console := "it looks blank", inScene+"Everything is drawn 60% too wide", inScene+"There's no light", "script error: a is not defined", "script error: b is not defined", "console error: x"
+	for _, c := range []struct{ in, want []string }{
+		{[]string{blank, wide, dark, script, console}, []string{blank, script, wide, dark, console}},
+		{[]string{wide, script, second}, []string{script, second, wide}},
+		{[]string{wide, console}, []string{wide, console}},
+		{[]string{script, wide}, []string{script, wide}},
+		{nil, nil},
+	} {
+		if got := causeFirst(slices.Clone(c.in)); !slices.Equal(got, c.want) {
+			t.Errorf("%q\nbecomes %q\nwant    %q", c.in, got, c.want)
+		}
+	}
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	pc := playPage(context.Background(), groundPage("0, 1, 2, 1, 3, 2", "setTimeout(() => lamp.on(), 300);"), "", false)
+	if len(pc.Problems) != 2 || !strings.HasPrefix(pc.Problems[0], "script error: ") || !strings.HasPrefix(pc.Problems[1], inScene+"Nothing of `earth`") {
+		t.Errorf("a page with both: %q", pc.Problems)
+	}
+}

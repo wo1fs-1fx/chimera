@@ -491,9 +491,9 @@ func assetPath(a assetAsk) string {
 	switch a.Kind {
 	case kindCharacter:
 		return "characters/" + a.Name + ".glb"
-	case kindGround, kindSky:
+	case kindGround:
 		return "assets/" + a.Name + ".png"
-	case kindPicture:
+	case kindPicture, kindSky:
 		return "assets/" + a.Name + ".jpg"
 	}
 	return "assets/" + a.Name + ".glb"
@@ -537,7 +537,7 @@ func assetLine(m assetMade) string {
 	case kindGround:
 		fmt.Fprintf(&b, "%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
 	case kindSky:
-		fmt.Fprintf(&b, "%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 4 times around (an even number, or its ends don't meet).", m.Path, m.Name, m.Look)
+		fmt.Fprintf(&b, "%s (sky %q: %s): %s", m.Path, m.Name, m.Look, skyWords)
 	}
 	return b.String()
 }

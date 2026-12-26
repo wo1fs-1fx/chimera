@@ -39,7 +39,7 @@ const ENEMY = { file: "characters/zombie.glb", hp: 70, speed: 1.4, damage: 10, r
 const GUNS = [{ file: "assets/rifle.glb", name: "Rifle", damage: 26, every: 0.12, mag: 30, auto: true }];
 const PROPS = [["assets/car.glb", -6, -5, 0.7], ["assets/crate.glb", 3.5, -3, 0.3], ["assets/crate.glb", -3, 8, 1.2]]; // file, x, z, turn
 const PLANTS = [["assets/oak.glb", 18]]; // file, how many round the edge
-const GROUND = "assets/ground.png", SKY = "assets/sky.png";
+const GROUND = "assets/ground.png", SKY = "assets/sky.jpg";
 const HALF = 18; // the map runs from -HALF to HALF
 const WAVES = [3, 5, 8];
 const FOG = 0x8a928a;
@@ -116,13 +116,7 @@ async function world() {
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
-  if (sky) {
-    sky.wrapS = THREE.MirroredRepeatWrapping;
-    sky.repeat.x = 4; // an even number, or its ends don't meet
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(95, 95, 70, 48, 1, true), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false }));
-    ring.position.y = 24;
-    scene.add(ring);
-  }
+  if (sky) { sky.mapping = THREE.EquirectangularReflectionMapping; scene.background = sky; } // all round and overhead: it needs no dome
   const files = [...new Set([...PROPS, ...PLANTS].map((p) => p[0]))];
   const got = Object.fromEntries(await Promise.all(files.map(async (f) => [f, await model(f)])));
   for (const [file, x, z, turn] of PROPS) {
@@ -442,7 +436,7 @@ function frame() {
 }
 
 window.game = { get state() { return state; }, get hp() { return hp; }, get kills() { return kills; }, get wave() { return wave + 1; },
-  get ammo() { return guns[gun]?.ammo; }, get zombies() { return zombies; }, get hero() { return hero; }, guns, boxes, renderer,
+  get ammo() { return guns[gun]?.ammo; }, get zombies() { return zombies; }, get hero() { return hero; }, guns, boxes, renderer, scene,
   get yaw() { return yaw; }, set yaw(a) { yaw = a; }, set pitch(p) { pitch = p; }, set frozen(f) { frozen = f; }, set hp(n) { hp = n; } };
 screen.querySelector("h1").textContent = TITLE;
 try {

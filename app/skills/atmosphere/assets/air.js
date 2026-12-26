@@ -14,6 +14,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 const LAMPS = 8, BEAMS = 2, lamps = [], beams = [], here = new THREE.Vector3(), turn = new THREE.Quaternion();
 const V = (x, y, z) => new THREE.Vector3(x, y, z), num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
 const vec = (v, d) => (typeof v === 'number' ? V(v, d[1], v) : Array.isArray(v) ? V(num(v[0], d[0]), num(v[1], d[1]), num(v[2], num(v[1], d[2]))) : v && typeof v === 'object' ? V(num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])) : V(...d));
+const pair = (v, d) => (Array.isArray(v) ? [num(v[0], d), num(v[v.length - 1], d)] : [num(v, d), num(v, d)]); // how wide and how long, from one number or two
 const col = (c, d) => new THREE.Color(c ?? d), mix = (a, b, t) => col(a).lerp(col(b), t);
 // other words for the same things
 const said = (o) => { const r = { ...(o || {}) }; for (const [a, b] of [['color', 'colour'], ['cloudColor', 'cloudColour'], ['position', 'at'], ['pos', 'at'], ['intensity', 'strength'], ['opacity', 'strength'], ['amplitude', 'waves'], ['bottom', 'horizon']]) if (r[a] !== undefined && r[b] === undefined) r[b] = r[a]; return r; };
@@ -135,8 +136,8 @@ export function beam(o) {
 let mirroring = false;
 /** Open water: waves that roll, and in it everything that stands above it, the moon's path and the lamps. */
 export function water(o) {
-  o = said(o); const size = num(o.size, 400), n = Math.min(500, Math.round(num(o.detail, 280))), geo = new THREE.PlaneGeometry(2, 2, n, n), p = geo.attributes.position, ix = geo.index.array;
-  const f = (v) => Math.sign(v) * (Math.abs(v) * .16 + Math.abs(v) ** 3 * .84) * size / 2; for (let i = 0; i < p.count; i++) p.setXYZ(i, f(p.getX(i)), 0, f(p.getY(i))); for (let i = 0; i < ix.length; i += 3) { const t = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = t; }
+  o = said(o); const [sx, sz] = pair(o.size, 400), n = Math.min(500, Math.round(num(o.detail, 280))), geo = new THREE.PlaneGeometry(2, 2, n, n), p = geo.attributes.position, ix = geo.index.array;
+  const f = (v) => Math.sign(v) * (Math.abs(v) * .16 + Math.abs(v) ** 3 * .84) / 2; for (let i = 0; i < p.count; i++) p.setXYZ(i, f(p.getX(i)) * sx, 0, f(p.getY(i)) * sz); for (let i = 0; i < ix.length; i += 3) { const t = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = t; }
   const a = num(o.wind, .6), high = num(o.waves, .3), long = num(o.length, 1), waves = own(6, (_, i) => { const d = a + (i % 2 ? 1 : -1) * (.18 + i * .16); return new THREE.Vector4(Math.cos(d), Math.sin(d), Math.PI * 2 / ([23, 13.7, 7.9, 4.6, 2.7, 1.6][i] * long), [.5, .31, .18, .1, .05, .025][i]); });
   const deep = col(o.colour, '#06141c'), mirror = o.mirror === false ? null : new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 }), mM = new THREE.Matrix4();
   const mat = material({ fog: true, transparent: num(o.puddles, 0) > 0 || num(o.clear, 0) > 0, depthWrite: !(num(o.puddles, 0) > 0) }, { uClear: u(Math.min(1, num(o.clear, 0))), uPuddles: u(num(o.puddles, 0)), uWave: u(waves), uHigh: u(high), uDeep: u(deep), uCrest: u(col(o.crest, mix(deep, '#6fb0b4', .4))), uFoam: u(num(o.foam, .18)), uRipple: u(num(o.ripples, 1)), uSpeed: u(num(o.speed, 1)), uRain: u(num(o.rain, 0)), tMirror: u(mirror ? mirror.texture : null), uMirrorM: u(mM), uLevel: u(0), uHas: u(mirror ? 1 : 0), uSees: u(0) }, /* glsl */`
@@ -194,28 +195,28 @@ export function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, b
 // ---- clouds from above -----------------------------------------------------------------------------------------------
 /** A sea of clouds, seen from above: things can stand in it. at.y is its middle. */
 export function cloudSea(o) {
-  o = said(o); const size = num(o.size, 300), thick = num(o.height, 5), N = Math.min(40, Math.round(num(o.layers, 26))), geo = new THREE.InstancedBufferGeometry(), flat = new THREE.PlaneGeometry(size, size, 1, 1).rotateX(-Math.PI / 2); geo.index = flat.index; geo.attributes.position = flat.attributes.position; geo.setAttribute('aL', new THREE.InstancedBufferAttribute(new Float32Array(own(N, (_, i) => i / (N - 1))), 1)); geo.instanceCount = N;
-  const mat = material({ fog: true, transparent: true, depthWrite: false }, { uThick: u(thick), uCol: u(col(o.colour, '#93a4c4')), uScale: u(1 / num(o.scale, 11)), uDrift: u(num(o.drift, 1)), uK: u(num(o.strength, 1)), uEdge: u(size * .5) }, /* glsl */`
+  o = said(o); const [sx, sz] = pair(o.size, 300), thick = num(o.height, 5), N = Math.min(40, Math.round(num(o.layers, 26))), geo = new THREE.InstancedBufferGeometry(), flat = new THREE.PlaneGeometry(sx, sz, 1, 1).rotateX(-Math.PI / 2); geo.index = flat.index; geo.attributes.position = flat.attributes.position; geo.setAttribute('aL', new THREE.InstancedBufferAttribute(new Float32Array(own(N, (_, i) => i / (N - 1))), 1)); geo.instanceCount = N;
+  const mat = material({ fog: true, transparent: true, depthWrite: false }, { uThick: u(thick), uCol: u(col(o.colour, '#93a4c4')), uScale: u(1 / num(o.scale, 11)), uDrift: u(num(o.drift, 1)), uK: u(num(o.strength, 1)), uEdge: u(new THREE.Vector2(sx / 2, sz / 2)) }, /* glsl */`
     attribute float aL; varying vec3 vAt; varying float vL; varying vec2 vP; uniform float uThick;
     #include <fog_pars_vertex>
     void main() { vL = aL; vP = position.xz; vec4 w = modelMatrix * vec4(position.x, (aL - .5) * uThick, position.z, 1.); vAt = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
       #include <fog_vertex>
     }`, /* glsl */`
-    varying vec3 vAt; varying float vL; varying vec2 vP; uniform float uScale, uDrift, uK, uEdge; uniform vec3 uCol;
+    varying vec3 vAt; varying float vL; varying vec2 vP; uniform float uScale, uDrift, uK; uniform vec2 uEdge; uniform vec3 uCol;
     #include <fog_pars_fragment>
     float heap(vec2 q) { vec3 w = vec3(uTime * .02 * uDrift, 0., uTime * .013 * uDrift); return cloudy(vec3(q.x, 0., q.y) * uScale + w) * .74 + .26 * puffs(vec3(q.x, 3., q.y) * uScale * 3.1 - w * 1.4); }
     void main() {
       float h = smoothstep(.26, .74, heap(vAt.xz)), a = smoothstep(vL - .05, vL + .16, h); if (a < .01) discard; float far = length(cameraPosition - vAt);
       vec2 s = normalize(uSun.xz + 1e-4); float hs = smoothstep(.26, .74, heap(vAt.xz + s * 1.1 / (uScale * 11.))), lit = clamp(.5 + (h - hs) * 2.4, 0., 1.);
       vec3 c = uCol * ((uHorizon * 1.3 + uTop * 1.6) * (.45 + .9 * vL) + uSunCol * (.10 + .75 * lit) * (.35 + .65 * vL) + lampsAt(vAt, .16) * 1.1 + beamsAt(vAt) * .8); c += uCol * uSunCol * .5 * pow(max(dot(normalize(vAt - cameraPosition), uSun), 0.), 8.) * (1. - h);
-      gl_FragColor = vec4(c, a * uK * (.30 + .5 * (1. - vL)) * smoothstep(1., .82, length(vP) / uEdge) * smoothstep(.3, 2.5, far));${FOG_END}`);
+      gl_FragColor = vec4(c, a * uK * (.30 + .5 * (1. - vL)) * smoothstep(1., .82, length(vP / uEdge)) * smoothstep(.3, 2.5, far));${FOG_END}`);
   const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 2; m.position.copy(vec(o.at, [0, 0, 0])); return m;
 }
 
 // ---- grass -----------------------------------------------------------------------------------------------------------
 /** Grass, wheat (ears: true) or reeds that bend in the wind, each blade by itself. ground(x, z) gives the height it stands at. */
 export function grass(o) {
-  o = said(o); const n = Math.min(250000, Math.round(num(o.count, 60000))), A = Array.isArray(o.area) ? [num(o.area[0], 30), num(o.area[o.area.length - 1], 30)] : [num(o.area, 30), num(o.area, 30)], H = num(o.height, .5), y = typeof o.ground === 'function' ? o.ground : () => 0, keep = typeof o.where === 'function' ? o.where : () => true, geo = new THREE.InstancedBufferGeometry(), S = 6, p = [], ix = [];
+  o = said(o); const n = Math.min(250000, Math.round(num(o.count, 60000))), A = pair(o.area, 30), H = num(o.height, .5), y = typeof o.ground === 'function' ? o.ground : () => 0, keep = typeof o.where === 'function' ? o.where : () => true, geo = new THREE.InstancedBufferGeometry(), S = 6, p = [], ix = [];
   for (let i = 0; i <= S; i++) p.push(-1, i / S, 0, 1, i / S, 0); for (let i = 0; i < S; i++) { const a = i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setIndex(ix);
   const at = new Float32Array(n * 3), r = new Float32Array(n * 4); let k = 0; for (let i = 0; i < n; i++) { const x = (Math.random() - .5) * A[0], z = (Math.random() - .5) * A[1]; if (!keep(x, z)) continue; at.set([x, num(y(x, z), 0), z], k * 3); r.set([Math.random(), Math.random(), Math.random(), Math.random()], k++ * 4); } geo.setAttribute('aAt', new THREE.InstancedBufferAttribute(at, 3)); geo.setAttribute('aR', new THREE.InstancedBufferAttribute(r, 4)); geo.instanceCount = k;
   const mat = material({ fog: true, side: THREE.DoubleSide }, { uH: u(H), uW: u(num(o.width, H * .016 + .004)), uWind: u(num(o.wind, .5)), uRoot: u(col(o.colour, '#22331a')), uTip: u(col(o.tip, '#a3b264')), uEar: u(o.ears ? 1 : 0) }, /* glsl */`

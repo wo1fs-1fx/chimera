@@ -196,14 +196,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
 				continue
 			}
-			m = assetMade{assetAsk: a, Data: data, Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
-			m.Kind, m.Size = it.Kind, it.Size
-			if m.Look == "" {
-				m.Look = it.Look
-			}
-			m.MIME = "model/gltf-binary"
-			if strings.HasSuffix(it.File, ".png") {
-				m.MIME = "image/png"
+			if m, err = offShelf(a, it, data, thumb); err != nil {
+				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
+				continue
 			}
 			reused = append(reused, a.Name)
 		} else {
@@ -432,7 +427,7 @@ func assetsInFolder(folder string) []string {
 		}
 		for _, e := range entries {
 			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || ext != ".glb" && ext != ".png" {
+			if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || ext != ".glb" && ext != ".png" && ext != ".jpg" {
 				continue
 			}
 			if dir == "characters" && ext != ".glb" {

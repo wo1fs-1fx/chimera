@@ -34,10 +34,10 @@ func TestPicturesForAPageAreAskedFor(t *testing.T) {
 		t.Fatalf("%v %+v", ok, asks)
 	}
 	want := []struct{ name, shape, file string }{{"harbour-at-dusk", "wide", ".jpg"}, {"keeper", "portrait", ".jpg"}, {"top", "wide", ".jpg"}, {"thumb", "square", ".jpg"},
-		{"story", "tall", ".jpg"}, {"map", "landscape", ".jpg"}, {"sky", "", ".png"}, {"crate", "", ".glb"}}
+		{"story", "tall", ".jpg"}, {"map", "landscape", ".jpg"}, {"sky", "", ".jpg"}, {"crate", "", ".glb"}}
 	for i, w := range want {
 		a := asks[i]
-		if a.Name != w.name || a.Shape != w.shape || assetPath(a) != "assets/"+w.name+w.file || (a.Kind == kindPicture) != (w.file == ".jpg") || a.Kind == kindPicture && a.Size != 0 {
+		if a.Name != w.name || a.Shape != w.shape || assetPath(a) != "assets/"+w.name+w.file || (a.Kind == kindPicture) != (w.file == ".jpg" && w.name != "sky") || a.Kind == kindPicture && a.Size != 0 {
 			t.Errorf("%d: %+v at %s", i, a, assetPath(a))
 		}
 	}

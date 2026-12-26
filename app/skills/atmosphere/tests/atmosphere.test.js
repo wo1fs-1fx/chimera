@@ -87,6 +87,11 @@ air.tick(2);
 // Models ask the water itself how high it stands, with it or without.
 const high = air.waterHeight(sea, 1, 2);
 T.assert(high !== 0 && sea.waterHeight(1, 2) === high && sea.waterHeight(sea, 1, 2) === high, "the water knows how high it stands");
+// Two lengths, so that it can end at a beach.
+for (const [make, size, wide, long] of [["water", [20, 8], 20, 8], ["water", 9, 9, 9], ["cloudSea", [30, 12], 30, 12]]) {
+  const g = air[make]({ size }).geometry; g.computeBoundingBox(); const b = g.boundingBox;
+  T.assert(Math.abs(b.max.x - b.min.x - wide) < 0.01 && Math.abs(b.max.z - b.min.z - long) < 0.01, `${make} of ${size} is ${wide} by ${long}`);
+}
 boat.position.y = 9;
 air.float(sea, boat);
 T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named first");

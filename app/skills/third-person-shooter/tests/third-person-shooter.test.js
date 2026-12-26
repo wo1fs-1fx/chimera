@@ -7,6 +7,7 @@ for (const clip of ["Idle_", "Walk_", "PistolAim^", "PistolShoot^", "PistolReloa
 T.assert(game.guns.length >= 1 && game.guns[0].o.parent?.name === "hand_r", "the gun is in the right hand");
 T.assert(game.guns[0].length > 0.2 && game.guns[0].length < 1.5, "the gun is sized in metres");
 T.assert(game.boxes.length >= 1, "the props are solid");
+T.assert(game.scene.background.isTexture && game.scene.background.mapping === 303, "the sky goes all round and overhead");
 
 await T.key("Enter");
 T.assert(game.state === "playing" && game.zombies.length >= 3, "Enter starts the first wave");

@@ -659,14 +659,14 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	for _, f := range first.Files {
 		names = append(names, f.Name)
 	}
-	if !slices.Equal(names, []string{"rifle.glb", "rifle-drawing.png", "oak.glb", "oak-drawing.png", "ground.png", "sky.png"}) {
+	if !slices.Equal(names, []string{"rifle.glb", "rifle-drawing.png", "oak.glb", "oak-drawing.png", "ground.png", "sky.jpg", "sky-drawing.png"}) {
 		t.Fatalf("files on the reply: %v", names)
 	}
 	if !strings.Contains(first.Note, "Left out moon: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).") ||
 		!strings.Contains(first.Note, "Chimera made rifle, oak, ground and sky here") {
 		t.Fatalf("note: %q", first.Note)
 	}
-	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.png (sky", "MirroredRepeatWrapping", "4 times around", "Now write the whole game",
+	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.jpg (sky", "MirroredRepeatWrapping", "scene.background = sky", "Now write the whole game",
 		// what Detail left out is said to the model too, or it loads a file that isn't there
 		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).`,
 		"Load only the files listed above: what wasn't made has no file, so leave it out of the game."} {
@@ -677,10 +677,15 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	if by.By != byChimera || last.Status != "" || !strings.Contains(last.Content, "console.log") {
 		t.Fatalf("then: %+v / %+v", by.By, last)
 	}
-	for _, f := range []string{"assets/rifle.glb", "assets/oak.glb", "assets/ground.png", "assets/sky.png"} {
+	for _, f := range []string{"assets/rifle.glb", "assets/oak.glb", "assets/ground.png", "assets/sky.jpg"} {
 		if _, err := os.Stat(filepath.Join(sess.Folder, f)); err != nil {
 			t.Error(err)
 		}
+	}
+	if b, err := os.ReadFile(filepath.Join(sess.Folder, "assets/sky.jpg")); err != nil {
+		t.Error(err)
+	} else if c, kind, err := image.DecodeConfig(bytes.NewReader(b)); err != nil || kind != "jpeg" || c.Width != skyW || c.Height != skyH {
+		t.Errorf("the sky isn't one of all directions: %v %s %v", c, kind, err) // assets_sky.go
 	}
 	shelf := a.shelf.List()
 	if len(shelf) != 4 {
@@ -702,7 +707,7 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(sess.Folder, "assets", ".hidden.png"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(sess.Folder, "assets", "notes.txt"), []byte("x"), 0o644)
-	if have := a.assetsWords("medium", pluginScope{}, sess.Folder); !strings.Contains(have, "This chat's folder already has assets/ground.png, assets/oak.glb, assets/rifle.glb and assets/sky.png: use those by their paths, and ask only for new ones.") || strings.Contains(have, "no models yet") {
+	if have := a.assetsWords("medium", pluginScope{}, sess.Folder); !strings.Contains(have, "This chat's folder already has assets/ground.png, assets/oak.glb, assets/rifle.glb and assets/sky.jpg: use those by their paths, and ask only for new ones.") || strings.Contains(have, "no models yet") {
 		t.Errorf("a chat with models: %s", have)
 	}
 	var rifle string
