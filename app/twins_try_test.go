@@ -105,6 +105,13 @@ check("too long a wait", async (T) => { await T.wait(7000); await T.until(() => 
 		if list, why = pageChecks(context.Background(), late, page, "", false); why != "" || len(list) != 2 || !list[0].Cant || list[0].Said != "it wasn't done after 10 seconds" || !list[1].Cant || list[1].Said != list[0].Said {
 			t.Errorf("checks that take too long: %q, %s", why, mustJSON(list))
 		}
+		// A game that starts again by loading its page again: that isn't let here, so there's nothing to say of it.
+		page = strings.Replace(page, "function missed() {", "function again() { location.reload(); }\nfunction missed() {", 1)
+		twice := `check("it starts again", async (T) => { landed({}); again(); await T.wait(300); T.assert(caught === 0, "still " + caught); });
+check("and can", async (T) => { again(); await T.wait(300); T.assert(typeof again === "function"); });`
+		if list, why = pageChecks(context.Background(), twice, page, "", false); why != "" || len(list) != 2 || !list[0].Cant || list[0].Said != "the page loads itself again there" || !list[1].OK || list[1].Cant {
+			t.Errorf("a page that loads itself again: %q, %s", why, mustJSON(list))
+		}
 		if _, why = pageChecks(context.Background(), `check("x", async (T) => { T.assert(; });`, page, "", false); !strings.HasPrefix(why, "his checks don't run: ") {
 			t.Errorf("checks that don't run: %q", why)
 		}

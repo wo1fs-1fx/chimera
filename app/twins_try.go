@@ -653,6 +653,8 @@ func pageChecks(ctx context.Context, code, html, folder string, held bool) (list
 			}
 		}
 		switch {
+		case !a.OK && slices.Contains(run.Left, "reloading"): // where that isn't let; it starts everything afresh, as "Play again" often does
+			c.Cant, c.Said = true, "the page loads itself again there"
 		case threw != "":
 			c.Said = "the page itself threw " + strings.TrimPrefix(threw, "script error: ")
 		case !ok:

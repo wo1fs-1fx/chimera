@@ -770,6 +770,9 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 	}
 	// The version that did best: it ran, and the fewest of Remus's checks came out wrong on it.
 	good, goodPlay, fewest := "", (*PageCheck)(nil), 0
+	// And while there's none, the last that at least ran to its end: a boat game whose rocks were torn had become one that
+	// didn't start, and stayed that way (Dec 26 2026).
+	whole, wholePlay := "", (*PageCheck)(nil)
 	var broke, meant []twinFind // what went wrong the last time; and what Romulus says is as it should be
 	hit := map[string]bool{}    // everything that broke it so far
 	same := 0                   // times it went wrong the same way in a row,
@@ -794,6 +797,9 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 		}
 		if good == content {
 			good, goodPlay = last.content, last.played
+		}
+		if whole == content {
+			whole, wholePlay = last.content, last.played
 		}
 		r := ran
 		put(last.content)
@@ -830,6 +836,9 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 				further = false
 			}
 			hit[f.Wrong] = true
+		}
+		if len(faults) > 0 && r.whole {
+			whole, wholePlay = content, played
 		}
 		var wrong []twinCheck
 		doing := "It broke when Chimera ran it: Romulus is putting it right…"
@@ -947,6 +956,9 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 	for over == "" {
 		over = round()
 	}
+	if good == "" {
+		good, goodPlay = whole, wholePlay
+	}
 	if good != "" && content != good { // what worked before stays
 		t.work.Back = true
 		put(good)
@@ -1029,6 +1041,7 @@ func (g *GenManager) twinFaults(ctx context.Context, t *twins, content string, p
 	for _, s := range played.Problems[:min(len(played.Problems), twinFinds)] {
 		r.faults = append(r.faults, twinFind{Wrong: s})
 	}
+	r.whole = !slices.ContainsFunc(played.Problems, func(s string) bool { return !strings.HasPrefix(s, inScene) })
 	r.what = "Chimera opened your page in a hidden browser and used it for a few seconds" + inBrackets(played.Played) + ". This went wrong:" + findsList(r.faults)
 	r.ask = "Find what causes it and put that right, wherever else in the page it does the same too. Leave everything else as it is."
 	return r

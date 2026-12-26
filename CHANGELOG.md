@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.10** | not yet | A colour with a word in it, which left a stone white or stopped a whole page, is put right, and Romulus & Remus never leave you with a version that doesn't run when one of theirs did |
 | **1.3.9** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps about, `/fx` gives any game or picture a look, `/pixel-art` draws whole pictures that move, a model that goes round in circles is stopped, and a tool's SVG drawing comes through |
 | **1.3.8** | not yet | A page whose 3D scene has something hanging in the air is told so, more of the repairs a model sends go into its page, an update of a Mac no longer waits for a second window that was left open and opens it again afterwards, a game's sky has no edge and its figures no patches, `/pixel-art` draws sprites and tiles, and rain from `/atmosphere` stays fine rain |
 | **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
@@ -29,6 +30,12 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.3.10: small things (not released yet)
+
+- **Colours with a word in them.** Now and then Qwen 4 writes `#2b3category` or `#4a3venue` where it meant a colour. A browser passes over such a thing, so in a night scene one stone stood there in plain white. Written as a number, `0x2c3murky`, it's worse: nothing on the page runs. It was so on 11 of its 676 pages here, and no other model does it. What the word begins with is right, though, and the rest can be told from it. Chimera puts the colour right before it plays the page and says so under the reply. Twice the model had seen it itself and written "change `#2b3category` to `#2b3550`" under its page: then it takes that one. Hashtags and links stay as they are.
+- **Romulus & Remus keep what runs.** A game about a boat ran, but its rocks were torn into loose triangles. Romulus mended that with a tool he forgot to load, so the game didn't start at all any more, and that was the version you got, since neither had come out without a fault. Now the last one that ran to its end stays.
+- **"Play again" may load the page again.** Many games start over that way. In the hidden browser where Remus tries a game out a page can't do that, so he called a button broken that works, and Romulus went to mend it. Such a check doesn't count any more.
 
 ### 1.3.9: drawings and looks (not released yet)
 

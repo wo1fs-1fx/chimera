@@ -1653,6 +1653,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			gen.addNote("Stopped before its edits went into the page, so the page stays as it was.")
 		}
 	}
+	if final.Type == "done" && ctx.Err() == nil {
+		g.mendReplyColours(gen) // "#2b3category" (colour_slips.go)
+	}
 	// A whole page in the reply is played before the reply is done (page_play.go): from a skill
 	// or not (on Dec 8 a game written from scratch died as it started, and nothing said so), if
 	// it runs code (runsCode) or a line of backticks in it cut it short; not one in a reply that

@@ -121,6 +121,38 @@ func TestAScriptItsOwnCheckStopsIsPutRight(t *testing.T) {
 	}
 }
 
+// No version comes out right. The one whose own tests fail ran to its end, and the ones after it stop on an error: it
+// stays. So does a page with something wrong in its picture, when what came after it doesn't start.
+func TestTheVersionThatRanToItsEndStays(t *testing.T) {
+	for want, problems := range map[bool][]string{true: {inScene + "16 things are torn", inScene + "it's dark"}, false: {inScene + "16 things are torn", "script error: Uncaught ReferenceError: x is not defined"}} {
+		if r := (&GenManager{}).twinFaults(context.Background(), nil, inHTML(cratesPage("<script>", "</script>")), &PageCheck{Problems: problems}); len(r.faults) != 2 || r.whole != want {
+			t.Errorf("%q: %+v", problems, r)
+		}
+	}
+	o := newToolsOllama(t)
+	_, send := appWithPython(t, o)
+	script := func(top, end string) string {
+		return inPython("# " + top + "\nimport unittest\n\nclass Week(unittest.TestCase):\n    def test_week(self):\n        self.assertEqual(sum([3, 5]), 9)\n\n" + manyDefs(5) + end)
+	}
+	first := script("adds up a week", "unittest.main()")
+	breaks := editing("Now it's right.", "unittest.main()", "unittest.mian()")
+	o.next(toolsSay(first), breaks, editing("Now.", "# adds up a week", "# adds"), editing("Now.", "# adds up a week", "# adds up"), toolsSay("never asked"))
+	_, m := send(chatReq{Message: "Write a Python script that adds up my week, with tests", Model: "eyes:12b", Here: true, Twins: true})
+	if _, _, left := o.got(); left != 1 || m.Content != first || !m.Twins.Back || m.Twins.Over != "broken" || m.Twins.First != "" || len(m.Twins.Turns) != 3 || !strings.Contains(mustJSON(m.Twins.Turns[1].Finds), "mian") {
+		t.Errorf("%d left, %s\n%s", left, mustJSON(m.Twins), m.Content)
+	}
+	// His last change to it made no difference, so it isn't the one that comes back.
+	o.next(toolsSay(first), editing("Now.", "# adds up a week", "# adds"), editing("Now.", "# adds up a week", "# adds up"), toolsSay("never asked"))
+	_, m = send(chatReq{Message: "Write a Python script that adds up my week, with tests", Model: "eyes:12b", Here: true, Twins: true})
+	if _, _, left := o.got(); left != 1 || m.Content != first || m.Twins.Over != "broken" || m.Twins.First != "" {
+		t.Errorf("changes that make no difference: %d left, %s\n%s", left, mustJSON(m.Twins), m.Content)
+	}
+}
+
+func manyDefs(n int) string {
+	return strings.Repeat("def nothing():\n    return 0\n\n", n)
+}
+
 // A script too short to be read through is run all the same: one that runs has nobody look at it and nothing said of it,
 // and one that breaks is put right.
 func TestAShortScriptIsRunToo(t *testing.T) {
