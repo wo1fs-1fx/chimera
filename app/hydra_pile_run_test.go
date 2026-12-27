@@ -415,8 +415,8 @@ func TestTheRulesMayStandEarlierInTheChat(t *testing.T) {
 		}
 	}
 	s := a.sessions.New()
-	s.Messages = []SessionMessage{{Role: "user", Content: "Long ago."}, {Role: "assistant", Content: "Yes?"},
-		{Role: "user", Content: "Our rules. " + strings.Repeat("We are kind to everyone who writes to us. ", 150) + "Every reply ends with “Tern & Fell”."},
+	rules := "Our rules. " + lots(1, 150, "We are kind to customer @ who writes to us. ") + "Every reply ends with “Tern & Fell”."
+	s.Messages = []SessionMessage{{Role: "user", Content: "Long ago."}, {Role: "assistant", Content: "Yes?"}, {Role: "user", Content: rules},
 		{Role: "assistant", Content: "I'll keep to them. " + strings.Repeat("Promised. ", 900) + "The end."}}
 	if err := a.sessions.Save(s); err != nil {
 		t.Fatal(err)
@@ -433,7 +433,7 @@ func TestTheRulesMayStandEarlierInTheChat(t *testing.T) {
 	for _, o := range by {
 		for _, q := range o.was("question", "part") {
 			said := q.msgs[1].Content
-			if i, j := strings.Index(said, "[user]\nLong ago.\n\n[assistant]\nYes?\n\n[user]\nOur rules. We"), strings.Index(said, "Every reply ends with “Tern & Fell”.\n\n[assistant]\nI'll keep to them."); i < 0 || j < i || strings.Index(said, "\nThe task:\nAnswer these") < j {
+			if i := strings.Index(said, "[user]\nLong ago.\n\n[assistant]\nYes?\n\n[user]\n"+rules+"\n\n[assistant]\nI'll keep to them."); i < 0 || strings.Index(said, "\nThe task:\nAnswer these") < i {
 				t.Errorf("a %s doesn't have what was said before:\n%s", q.kind, middleOut(said, 600, 600))
 			}
 			if n := strings.Count(said, "Promised. "); n < 200 || n > 260 || !strings.Contains(said, "The end.") {
@@ -446,6 +446,29 @@ func TestTheRulesMayStandEarlierInTheChat(t *testing.T) {
 	}
 	if b := rec.Pile.Back; parts < 2 || len(b) != 1 || !b[0].Mended || !strings.Contains(b[0].What, "Mail 6: \"reply\"") || !strings.Contains(b[0].What, "Tern & Fell") {
 		t.Errorf("%d parts, and went back: %+v", parts, b)
+	}
+}
+
+// A rule that the models stand by breaking isn't one: after a few answers that came back as they were nobody is sent
+// anything back for it, and the answers are taken as they are.
+func TestNobodyIsSentBackForWhatStandsAsItWas(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(30 * time.Millisecond) }
+		o.says = func(q pileAsked) string {
+			if q.kind == "part" || q.kind == "back" {
+				return mailsOf(q.things, `"case": "return"`, `"case": "goodwill"`)
+			}
+			return ""
+		}
+	}
+	run := pileTask(t, a, pileMails(40))
+	rec := hereEnds(t, run)
+	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(40)) {
+		t.Fatalf("the reply has the mails %v", ns)
+	}
+	if n := len(rec.Pile.Back); n == 0 || n > 3 || len(rec.Steps) != 5 {
+		t.Errorf("%d of %d parts went back", n, len(rec.Steps))
 	}
 }
 

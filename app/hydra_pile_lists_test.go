@@ -71,11 +71,17 @@ numbers 96 [1 "Mail 1" "## Mail 1\n\nHello, my order A-001 isn't what I hoped fo
 		{"nine sections, and forty texts in the last", lots(1, 8, "# Rule R@\n\nKeep to it.\n\n") + "# The texts\n\n" + lots(1, 40, "@. The cat has @ lives.\n"), `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
 		{"nine orders, and forty texts in the last", lots(1, 8, "@. Keep to rule @.\n") + "9. Here they are:\n" + lots(1, 40, "(@) The cat has @ lives.\n"), `numbers 40 [1 "1" "(1) The cat has 1 lives."] [40 "40" "(40) The cat has 40 lives."]`},
 		{"a longer list within one of them", lots(1, 4, "Question @\nWhy?\n") + "Question 5\n" + lots(1, 20, "(@) this\n") + lots(6, 9, "Question @\nWhy?\n"), `numbers 9 [1 "Question 1" "Question 1\nWhy?"] [9 "Question 9" "Question 9\nWhy?"]`},
-		{"titles in the shops, above the shops' own", "## How\n\nBriefly.\n\n" + lots(1, 6, "### Shop N@\n\n### Shop M@\n\n# Its story @\n\nLong.\n\n") + lots(1, 9, "(@) a door\n"), `numbers 9 [1 "1" "(1) a door"] [9 "9" "(9) a door"]`},
+		{"titles in the shops, above the shops' own", "## How\n\nBriefly.\n\n" + lots(1, 6, "### Shop N@\n\n### Shop M@\n\n# Story S@\n\nLong.\n\n") + lots(1, 9, "(@) a door\n"), `numbers 9 [1 "1" "(1) a door"] [9 "9" "(9) a door"]`},
 		{"a list within a list numbered alike, beside one that isn't", "Rules:\n" + lots(1, 9, "(@) rule\n") + "\n" + lots(1, 12, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n"), `numbers 9 [1 "1" "(1) rule"] [9 "9" "(9) rule"]`},
 		{"two lists one after the other", "Rules:\n" + lots(1, 10, "@. rule\n") + "\nTexts:\n" + lots(1, 12, "@. text\n"), `numbers 10 [1 "1" "1. rule"] [10 "10" "10. rule"]
 numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 		{"sections with names", "Write a text for each shop.\n\n" + lots(1, 9, "### The Shop of N@\nIt sells @ things.\n\n"), `headings 9 [1 "The Shop of N1" "### The Shop of N1\nIt sells 1 things."] [9 "The Shop of N9" "### The Shop of N9\nIt sells 9 things."]`},
+		{"mails from a mail program", "Answer them.\n\n" + lots(1, 9, "From: c@@example.com\nSubject: Order @\n\nHello,\n\nit broke.\n\nBest, C@\n\n") + "Be friendly.", `labels 9 [1 "c11example.com" "From: c11example.com\nSubject: Order 1\n\nHello,\n\nit broke.\n\nBest, C1"] [9 "c99example.com" "From: c99example.com\nSubject: Order 9\n\nHello,\n\nit broke.\n\nBest, C9"]`},
+		{"questions with their answers", "Is each right?\n\n" + lots(1, 9, "**Q:** What is @ and @?\n**A:** @\n"), `labels 9 [1 "What is 1 and 1?" "**Q:** What is 1 and 1?\n**A:** 1"] [9 "What is 9 and 9?" "**Q:** What is 9 and 9?\n**A:** 9"]`},
+		{"prices are no numbers of theirs", lots(3, 10, "Price: @\nColour: c@\n\n"), `labels 8 [1 "3" "Price: 3\nColour: c3"] [8 "10" "Price: 10\nColour: c10"]`},
+		{"texts in the second of three orders", "1. Keep the names.\n2. These are the texts:\n" + lots(1, 40, "@. The cat has @ lives.\n") + "3. Answer in German.", `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
+		{"texts in the second of three orders, numbered otherwise", "1) Keep the names.\n2) These are the texts:\n" + lots(1, 40, "@. The cat has @ lives.\n") + "3) Answer in German.", `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
+		{"a shorter list in the last one", lots(1, 11, "Question @\nWhy?\n") + "Question 12\nWhich of them?\n" + lots(1, 8, "(@) This one, which is said in many more words than the questions are\n"), `numbers 12 [1 "Question 1" "Question 1\nWhy?"] [12 "Question 12" "Question 12\nWhich of them?\n` + strings.ReplaceAll(strings.TrimSpace(lots(1, 8, "(@) This one, which is said in many more words than the questions are\n")), "\n", `\n`) + `"]`},
 		{"points", "A line for each product:\n\n" + lots(1, 8, "- Product a@\n  with a note\n") + "\nFriendly, please.", `points 8 [1 "Product a1" "- Product a1\n  with a note"] [8 "Product a8" "- Product a8\n  with a note"]`},
 		{"lines", "Give the capital of each of these countries:\n" + strings.Join(strings.Fields("France Spain Italy Peru Chad Cuba Iran Iraq Mali"), "\n"), `lines 9 [1 "France" "France"] [9 "Mali" "Mali"]`},
 		{"columns with commas", "Sort each into a kind.\n\nname,price\n" + lots(1, 9, "thing @,@0\n"), `lines 9 [1 "thing 1,10" "thing 1,10"] [9 "thing 9,90" "thing 9,90"]`},
@@ -110,6 +116,10 @@ func TestARequestWithoutAListHasNone(t *testing.T) {
 		"steps numbered like their recipes": "Translate them.\n\n" + lots(1, 12, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n\n"),
 		"recipes with a step each":          "Translate them.\n\n" + lots(1, 12, "@. Recipe @\n1. Mix it all @\n\n"),
 		"recipes with a list of nine in the last one": lots(1, 7, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n") + "8. Recipe 8\n" + lots(1, 9, "@. do @\n"),
+		"a step in the first, nine in the ninth":      "Translate them.\n\n1. Recipe 1\n1. Mix it all\n" + lots(2, 9, "@. Recipe @\n") + lots(1, 9, "@. do @\n") + lots(10, 12, "@. Recipe @\n"),
+		"titles above the shops' own":                 "## How\n\nBriefly.\n\n" + lots(1, 9, "### Shop N@\n\n### Shop M@\n\n# Story S@\n\nLong.\n\n"),
+		"nine of nineteen shops in a row":             "Shorten them.\n\n" + lots(1, 9, "### Shop N@\n\n") + lots(1, 5, "# Story S@\n\nLong.\n\n### Shop M@\n\n### Shop O@\n\n"),
+		"mails that nothing parts":                    "Answer them.\n\n" + lots(1, 9, "Hello,\n\nmy order @ came broken, and I'd like a new one.\n\nBest,\nMia M@\n\n"),
 		"sections of a paper":                         "Shorten this paper.\n\n" + lots(1, 8, "## Part @\n\nShort.\n\n") + "## Part 9\n\n" + strings.Repeat("Most of it is in here. ", 200),
 	} {
 		if got := listsSaid(text); got != "" {
@@ -225,7 +235,7 @@ func TestNoWordOfARequestGetsLost(t *testing.T) {
 // the last thing, where nothing shows its end, what isn't in it is noted as what may belong to it.
 func TestAListIsCutRightOrNotAtAll(t *testing.T) {
 	r := rand.New(rand.NewPCG(12, 27))
-	heads := []string{"@. Thing w", "@) w", "[@] w", "Mail @: w", "## Mail @", "## @. Shop w", "**Text @**", "=== Text @ ===", "#@ w", "Question @", "- @. w", "### Shop w"}
+	heads := []string{"From: w\nSubject: w", "Q: w", "@. Thing w", "@) w", "[@] w", "Mail @: w", "## Mail @", "## @. Shop w", "**Text @**", "=== Text @ ===", "#@ w", "Question @", "- @. w", "### Shop w"}
 	inner := []string{"@. step w", "@) step w", "- point w", "  @. step w", "(@) w", "| w | @ |", "@ w", "* w", "Mail @: w", "# w", "**@.** w"}
 	made := 0
 	word := func() string { made++; return fmt.Sprintf("w%dx", made) }

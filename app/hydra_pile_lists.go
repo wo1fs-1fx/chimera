@@ -32,7 +32,7 @@ const (
 
 // textList is a run of equal things in a text.
 type textList struct {
-	Kind  string     // what shows that they are: numbers, headings, rows, objects, points, lines or paragraphs
+	Kind  string     // what shows that they are: numbers, headings, rows, objects, points, labels, lines or paragraphs
 	Head  string     // what it takes to read one of them: a table's first lines
 	Items []textItem // in order, none within another
 
@@ -74,6 +74,7 @@ var (
 	// pileNumberRe is a line that begins with a number, as "17.", "Mail 17:", "## Mail 17", "[17]", "**Text 17**" or "17" alone
 	// do: the spaces before it, a heading's marks, other marks, words, the number, marks, and what comes after.
 	pileNumberRe = regexp.MustCompile(`^( {0,3})(#{1,6}[ \t]+)?([^\p{L}\p{N}\s|]{0,6})[ \t]?((?:\p{L}[\p{L}'’]*[ .] ?){0,3}?)#?(\d{1,4})([^\p{L}\p{N}\s|]{0,6})(?:[ \t]+|$)(.*)$`)
+	pileLabelRe  = regexp.MustCompile(`^ {0,3}(?:\*\*|__)?(\p{L}[\p{L}'’ -]{0,24}?)(?:\*\*|__)?:(?:\*\*|__)?(?:[ \t]+(.*))?$`)
 	pointRe      = regexp.MustCompile(`^( {0,3})([-*•·▪◦‣–—+]) +(\S.*)$`)
 	tableCutRe   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$`)
 )
@@ -135,6 +136,10 @@ func listsIn(s string) []textList {
 	add(objectLists(s))
 	add(numberLists(lines, pileLeast))
 	add(headingLists(lines, held, pileLeast))
+	if l, ok := labelList(lines); ok && equalThings(s, l) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) {
+		found = slices.DeleteFunc(found, func(f textList) bool { return f.crosses(l) }) // one within it has taken the line that begins the next of them
+		add([]textList{l})
+	}
 	add(pointLists(lines, held))
 	add(plainLists(lines, held))
 	found = slices.DeleteFunc(slices.Clone(found), func(f textList) bool {
@@ -257,7 +262,13 @@ func numberLists(lines []textLine, least int) []textList {
 		if len(r.lines) < least {
 			continue
 		}
-		l := textList{Kind: "numbers", Items: thingsAt(lines, r.lines, kind[r])}
+		end, last := len(lines), r.lines[len(r.lines)-1] // or where a list goes on in which this one stands: "2. The texts: 1. …" and then "3."
+		for _, o := range runs {
+			if k, _ := slices.BinarySearch(o.lines, last+1); o.lines[0] < r.lines[0] && k < len(o.lines) {
+				end = min(end, o.lines[k])
+			}
+		}
+		l := textList{Kind: "numbers", Items: thingsAt(lines[:end], r.lines, kind[r])}
 		if from, is := r.unsure(); is { // all that counts of it is where it stands
 			out = append(out, textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true})
 			continue
@@ -526,6 +537,63 @@ func objectName(s string) string {
 	return ""
 }
 
+// ---------- labels ----------
+
+// labelList finds things that each begin with the same word and a colon, as mails do that were pasted from a mail program
+// ("From:", "Subject:"), questions with their answers ("Q:", "A:") or products ("Product:", "Price:"). Which word that
+// is: the first of those that come about as often as any. Each begins after an empty line, or all have the same words in
+// the same order.
+func labelList(lines []textLine) (l textList, ok bool) {
+	at, order := map[string][]int{}, map[string][]string{} // by label: its lines, and the labels between one and the next
+	var labels []string
+	for i, l := range lines {
+		m := pileLabelRe.FindStringSubmatch(l.s)
+		if m == nil || l.fence < 0 {
+			continue
+		}
+		label := strconv.Itoa(l.fence) + " " + strings.ToLower(m[1])
+		if at[label] == nil {
+			labels = append(labels, label)
+		}
+		at[label], order[label] = append(at[label], i), append(order[label], "")
+		for _, o := range labels {
+			if k := len(order[o]) - 1; o != label {
+				order[o][k] += label + "\n"
+			}
+		}
+	}
+	most := 0
+	for _, a := range at {
+		most = max(most, len(a))
+	}
+	for _, label := range labels {
+		a := at[label]
+		if len(a) < pileLeast || 5*len(a) < 4*most {
+			continue
+		}
+		apart := 0
+		for _, i := range a {
+			if i == 0 || lines[i-1].blank() || partingLine(lines[i-1].s) {
+				apart++
+			}
+		}
+		if apart < len(a)-1 && len(slices.Compact(slices.Clone(order[label][:len(a)-1]))) > 1 {
+			return l, false
+		}
+		l = textList{Kind: "labels", Items: thingsAt(lines, a, 0)}
+		for k, i := range a {
+			l.Items[k].Name = strings.TrimSpace(pileLabelRe.FindStringSubmatch(lines[i].s)[2])
+		}
+		l = l.namedOnce()
+		l.Numbered = false // "Price: 1" is no number of a thing's
+		for k := range l.Items {
+			l.Items[k].N = k + 1
+		}
+		return l, true
+	}
+	return l, false
+}
+
 // ---------- points, lines and paragraphs ----------
 
 // pointLists finds lists with a mark before each point.
@@ -640,9 +708,30 @@ func plainIn(lines []textLine) []textList {
 		if last := blocks[0][len(blocks[0])-1].s; strings.HasSuffix(last, ":") {
 			blocks = blocks[1:]
 		}
-		out = append(out, listOfBlocks("paragraphs", blocks))
+		if !piecesOfTexts(blocks) {
+			out = append(out, listOfBlocks("paragraphs", blocks))
+		}
 	}
 	return out
+}
+
+// piecesOfTexts says whether paragraphs are pieces of longer texts and not a thing each: beside those with a sentence or
+// more are many of a word or three that no sentence ends with, like the "Hello," and the "Best, Mia" of mails that were
+// pasted one after the other. Where one ends and the next begins no program can tell.
+func piecesOfTexts(blocks [][]textLine) bool {
+	var words []int
+	few := 0
+	for _, b := range blocks {
+		n := 0
+		for _, l := range b {
+			n += len(strings.Fields(l.s))
+		}
+		if words = append(words, n); n <= 3 && !strings.ContainsAny(b[len(b)-1].s[len(b[len(b)-1].s)-1:], ".!?)") {
+			few++
+		}
+	}
+	slices.Sort(words)
+	return 8*few >= len(blocks) && words[len(words)*3/4] >= 8
 }
 
 // paragraphsOf is where the paragraphs of some lines begin.

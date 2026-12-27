@@ -122,7 +122,11 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 			b.WriteString(n + ". " + text + "\n")
 			continue
 		case short && !named && th.name != "":
-			b.WriteString("- **" + th.name + ":** " + text + "\n")
+			colon := ":"
+			if strings.HasSuffix(th.name, "?") {
+				colon = "" // the question it answers
+			}
+			b.WriteString("- **" + th.name + colon + "** " + text + "\n")
 			continue
 		case short && named && k > 0 && strings.HasPrefix(text, n):
 			b.WriteString(text + "\n")

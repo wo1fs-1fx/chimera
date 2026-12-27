@@ -177,8 +177,33 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	if only == nil || len(only.things) != 9 || !strings.HasPrefix(only.common, "Earlier in this chat (for context only):\n\n[user]\nI'll send you some reviews.") {
 		t.Errorf("after an instruction in the chat it's %+v", only)
 	}
+	made, _ := newPile("Earlier: only wooden things.\n", "Write 12 shops for a street.", nil, 12, pileSays{Pile: true, List: "new", One: "shop", Many: "shops", Form: "text"})
+	if made == nil || made.common != "Earlier: only wooden things.\nWrite 12 shops for a street." {
+		t.Errorf("things to make up after something in the chat: %+v", made)
+	}
 	if ask := pileMessages(p, []int{3, 4})[1].Content; !strings.Contains(ask, "[4] The blue one, bought in 4.") || !strings.Contains(ask, "like [[4]]") {
 		t.Errorf("things without a number of their own aren't told apart:\n%s", ask)
+	}
+}
+
+// Of the chat before a request come the last six messages, the person's own with more room than the replies, and not more
+// than a part can read beside its things.
+func TestWhatWasSaidBeforeIsKeptShort(t *testing.T) {
+	var chat []ChatMessage
+	for i := 1; i <= 9; i++ {
+		chat = append(chat, ChatMessage{Role: map[bool]string{true: "user", false: "assistant"}[i%2 == 1], Content: fmt.Sprintf("Message %d.", i)})
+	}
+	if got := earlierWords(chat); strings.Contains(got, "Message 3.") || !strings.Contains(got, "for context only):\n\n[assistant]\nMessage 4.\n\n[user]\nMessage 5.") || !strings.HasSuffix(got, "[user]\nMessage 9.\n\n---\nThe task:\n") {
+		t.Errorf("of nine messages there's\n%s", got)
+	}
+	for i := range chat {
+		chat[i].Content = strings.Repeat("ä", 20_000)
+	}
+	if got := earlierWords(chat); strings.Count(got, "ä") < 15_000 || strings.Count(got, "ä") > pileEarlier || strings.Count(got, "[user]") != 2 {
+		t.Errorf("of nine long ones there are %d characters in %d of the person's", strings.Count(got, "ä"), strings.Count(got, "[user]"))
+	}
+	if earlierWords(nil) != "" {
+		t.Error("a chat that begins with the request has something before it")
 	}
 }
 

@@ -27,7 +27,7 @@ func pileCases(t *testing.T) (out []pileCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(b, &out); err != nil || len(out) != 48 {
+	if err := json.Unmarshal(b, &out); err != nil || len(out) != 51 {
 		t.Fatalf("%d requests, %v", len(out), err)
 	}
 	return out
@@ -53,7 +53,9 @@ func TestEveryPileIsAskedAbout(t *testing.T) {
 			t.Errorf("%s: %d things, and found were %q and %d (%q)", c.Name, c.Things, found, n, said)
 		}
 	}
-	t.Logf("%d of the 48 are asked about", asked)
+	if asked != 50 { // all but the mails that nothing parts
+		t.Errorf("%d of the 51 are asked about", asked)
+	}
 }
 
 // What a real model says of the requests: CHIMERA_TEST_PILE="http://127.0.0.1:11434 qwen4:35b-a3b", with "held" behind it

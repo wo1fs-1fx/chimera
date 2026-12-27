@@ -264,6 +264,28 @@
   "held": true
  },
  {
+  "name": "mails from a mail program",
+  "goal": "Answer each of these mails in at most 70 words. Sign with \"The Lantern Shop\". Our rules: we open Tuesday to Saturday from 10 to 6, we send within two days, things can come back for 30 days and the customer pays for that unless it was our mistake, and there is no discount.\n\nFrom: mia.hart@example.com\nSubject: Lamp arrived broken\n\nHello,\n\nthe lamp came yesterday, and the glass is in two pieces. I have photos if you need them.\n\nCan I have a new one?\n\nBest,\nMia\n\nFrom: leo.b@example.com\nSubject: Where is it?\n\nHi, I ordered a wall clock nine days ago and nothing has come. Is it on its way?\n\nLeo\n\nFrom: anna.berg@example.com\nSubject: Sending a chair back\n\nGood morning,\n\nthe blue chair is too low for our table. It has never been used.\n\nHow do I send it back, and who pays for that?\n\nKind regards\nAnna Berg\n\nFrom: tomasz@example.com\nSubject: Rug\n\nDo you have the green rug in 2 by 3 metres?\n\nThanks, Tomasz\n\nFrom: office@example.com\nSubject: Invoice\n\nDear team,\n\nplease send the invoice for our order of last week once more, with our company name on it: Acme Tea.\n\nOffice of Acme Tea\n\nFrom: ruth@example.com\nSubject: Opening hours\n\nAre you open on Sunday mornings? I would like to come by with my mother.\n\nRuth\n\nFrom: sam.k@example.com\nSubject: Two instead of one\n\nHello, I got two vases and only paid for one. What shall I do with the other?\n\nSam\n\nFrom: ines@example.com\nSubject: A gift\n\nHi!\n\nCould you wrap the teapot as a present and put a card in it? It should say: For Oma, from all of us.\n\nInes\n\nFrom: paul.w@example.com\nSubject: Wrong colour\n\nI ordered the cushion in grey and got a yellow one. I need it on Friday.\n\nPaul\n\nFrom: noor@example.com\nSubject: Lost key\n\nGood evening,\n\nthe key of the small cupboard is lost. Can I buy a new one from you?\n\nThank you\nNoor\n\nFrom: greta@example.com\nSubject: Discount?\n\nIf I take six of the lanterns, is there a discount?\n\nGreta\n\nFrom: emil@example.com\nSubject: Card not accepted\n\nYour page does not take my card, though it works everywhere else. Can I pay some other way?\n\nEmil",
+  "pile": true,
+  "things": 12,
+  "many": "mails",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "questions with answers",
+  "goal": "My son wrote these for his quiz. Is each answer right? Say yes or no, and when it is no, the right one in half a sentence.\n\nQ: What is the longest river in Africa?\nA: The Nile\nQ: How many legs has a spider?\nA: Six\nQ: What colour do you get from blue and yellow?\nA: Green\nQ: Who painted the Mona Lisa?\nA: Michelangelo\nQ: What is the capital of Australia?\nA: Sydney\nQ: How many minutes has a day?\nA: 1440\nQ: Which planet is closest to the sun?\nA: Mercury\nQ: What gas do plants take in?\nA: Oxygen\nQ: How many strings has a violin?\nA: Four",
+  "pile": true,
+  "things": 9,
+  "many": "questions",
+  "form": "",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
   "name": "features of an app",
   "goal": "Build a task board as one HTML file. It should have:\n\n- Drag cards between columns\n- A due date on every card\n- Labels with colours\n- Search over all cards\n- A dark theme\n- Undo with Ctrl+Z\n- Save in the browser\n- Export as JSON\n- Keyboard shortcuts\n- A counter on each column\n- Archive for finished cards\n- Works on a phone",
   "pile": false,
@@ -332,6 +354,12 @@
  {
   "name": "a game with levels",
   "goal": "Make a browser game with 12 levels that get harder, a boss at the end and a high score list.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "mails that nothing parts",
+  "goal": "Answer each of these mails in a friendly tone, two or three sentences each.\n\nHello,\n\nthe lamp came yesterday, and the glass is in two pieces. I have photos if you need them.\n\nCan I have a new one?\n\nBest,\nMia\n\nHi, I ordered a wall clock nine days ago and nothing has come. Is it on its way?\n\nLeo\n\nGood morning,\n\nthe blue chair is too low for our table. It has never been used.\n\nHow do I send it back, and who pays for that?\n\nKind regards\nAnna Berg\n\nDo you have the green rug in 2 by 3 metres?\n\nThanks, Tomasz\n\nDear team,\n\nplease send the invoice for our order of last week once more, with our company name on it: Acme Tea.\n\nOffice of Acme Tea\n\nAre you open on Sunday mornings? I would like to come by with my mother.\n\nRuth\n\nHello, I got two vases and only paid for one. What shall I do with the other?\n\nSam\n\nHi!\n\nCould you wrap the teapot as a present and put a card in it? It should say: For Oma, from all of us.\n\nInes\n\nI ordered the cushion in grey and got a yellow one. I need it on Friday.\n\nPaul\n\nGood evening,\n\nthe key of the small cupboard is lost. Can I buy a new one from you?\n\nThank you\nNoor",
   "pile": false,
   "held": false
  },
