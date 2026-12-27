@@ -79,6 +79,11 @@ numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 		{"mails from a mail program", "Answer them.\n\n" + lots(1, 9, "From: c@@example.com\nSubject: Order @\n\nHello,\n\nit broke.\n\nBest, C@\n\n") + "Be friendly.", `labels 9 [1 "c11example.com" "From: c11example.com\nSubject: Order 1\n\nHello,\n\nit broke.\n\nBest, C1"] [9 "c99example.com" "From: c99example.com\nSubject: Order 9\n\nHello,\n\nit broke.\n\nBest, C9"]`},
 		{"questions with their answers", "Is each right?\n\n" + lots(1, 9, "**Q:** What is @ and @?\n**A:** @\n"), `labels 9 [1 "What is 1 and 1?" "**Q:** What is 1 and 1?\n**A:** 1"] [9 "What is 9 and 9?" "**Q:** What is 9 and 9?\n**A:** 9"]`},
 		{"prices are no numbers of theirs", lots(3, 10, "Price: @\nColour: c@\n\n"), `labels 8 [1 "3" "Price: 3\nColour: c3"] [8 "10" "Price: 10\nColour: c10"]`},
+		{"numbers before labels", "Describe them.\n\n" + lots(1, 9, "@. Thing T@\nPrice: p@\nColour: c@\n"), `numbers 9 [1 "1" "1. Thing T1\nPrice: p1\nColour: c1"] [9 "9" "9. Thing T9\nPrice: p9\nColour: c9"]`},
+		{"what was said at a meeting", "Write the minutes.\n\n" + lots(1, 4, "Nora: So, @?\nTom: Yes, @.\nNora: When, @?\nAda: Soon, @.\nTom: Good, @.\n"), `lines 20 [1 "Nora: So, 1?" "Nora: So, 1?"] [20 "Tom: Good, 4." "Tom: Good, 4."]`},
+		{"reviews, some of a word", "Good or bad?\n\n" + lots(1, 7, "It came on time and does what it should, number @.\n\n") + "Great!\n\nLove it!\n\nReally?", `paragraphs 11 [1 "" "Good or bad?"] [11 "" "Really?"]`},
+		{"reviews, one of a word without its point", "Good or bad?\n\n" + lots(1, 18, "It came on time and does what it should, number @.\n\n") + "Lovely", `paragraphs 20 [1 "" "Good or bad?"] [20 "" "Lovely"]`},
+		{"words with empty lines between", "In which country is each of these:\n\n" + strings.Join(strings.Fields("Rome Paris Oslo Bern Prague Vienna Lisbon Madrid"), "\n\n"), `paragraphs 8 [1 "" "Rome"] [8 "" "Madrid"]`},
 		{"texts in the second of three orders", "1. Keep the names.\n2. These are the texts:\n" + lots(1, 40, "@. The cat has @ lives.\n") + "3. Answer in German.", `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
 		{"texts in the second of three orders, numbered otherwise", "1) Keep the names.\n2) These are the texts:\n" + lots(1, 40, "@. The cat has @ lives.\n") + "3) Answer in German.", `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
 		{"a shorter list in the last one", lots(1, 11, "Question @\nWhy?\n") + "Question 12\nWhich of them?\n" + lots(1, 8, "(@) This one, which is said in many more words than the questions are\n"), `numbers 12 [1 "Question 1" "Question 1\nWhy?"] [12 "Question 12" "Question 12\nWhich of them?\n` + strings.ReplaceAll(strings.TrimSpace(lots(1, 8, "(@) This one, which is said in many more words than the questions are\n")), "\n", `\n`) + `"]`},
@@ -98,6 +103,9 @@ numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 	}
 	if l := listsIn("Sort each into a kind.\n\nname,price\n" + lots(1, 9, "thing @,@0\n")); l[0].Head != "name,price" {
 		t.Errorf("the columns' names aren't with it: %q", l[0].Head)
+	}
+	if l := listsIn(lots(3, 10, "Price: @\nColour: c@\n\n")); l[0].Numbered {
+		t.Error("prices are taken for the things' numbers")
 	}
 	if l := listsIn(pileMails(20)); !strings.HasPrefix(l[1].Head, "| Order | Customer | Price |\n|---") {
 		t.Errorf("a table's head isn't with it: %q", l[1].Head)
@@ -119,6 +127,7 @@ func TestARequestWithoutAListHasNone(t *testing.T) {
 		"a step in the first, nine in the ninth":      "Translate them.\n\n1. Recipe 1\n1. Mix it all\n" + lots(2, 9, "@. Recipe @\n") + lots(1, 9, "@. do @\n") + lots(10, 12, "@. Recipe @\n"),
 		"titles above the shops' own":                 "## How\n\nBriefly.\n\n" + lots(1, 9, "### Shop N@\n\n### Shop M@\n\n# Story S@\n\nLong.\n\n"),
 		"nine of nineteen shops in a row":             "Shorten them.\n\n" + lots(1, 9, "### Shop N@\n\n") + lots(1, 5, "# Story S@\n\nLong.\n\n### Shop M@\n\n### Shop O@\n\n"),
+		"some mails with a line before the others'":   "Answer them.\n\n" + lots(1, 8, "Priority: high\nFrom: p@x\nSubject: s@\n\nHello,\n\nit broke.\n\nBest, Mia\n\n") + lots(9, 20, "From: p@x\nSubject: s@\n\nHello,\n\nit broke.\n\nBest, Mia\n\n"),
 		"mails that nothing parts":                    "Answer them.\n\n" + lots(1, 9, "Hello,\n\nmy order @ came broken, and I'd like a new one.\n\nBest,\nMia M@\n\n"),
 		"sections of a paper":                         "Shorten this paper.\n\n" + lots(1, 8, "## Part @\n\nShort.\n\n") + "## Part 9\n\n" + strings.Repeat("Most of it is in here. ", 200),
 	} {
