@@ -29,6 +29,8 @@ def lead(talk, body):
     if "tools" not in body:
         return "Write both.md: the two haikus, one under the other, with the word fog."
     if talk[-1]["role"] != "tool":
+        return {"tool_calls": [{"function": {"name": "run_command", "arguments": {"command": "touch asked.txt"}}}]}  # which the person is asked about
+    if "run_command" in json.dumps(talk[-2]):
         return {"tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "both.md", "content": "Fog on the harbor.\n\nRain on the roof.\n"}}}]}
     return "Both are in both.md."
 
@@ -101,6 +103,8 @@ class Net(unittest.TestCase):
         row = measure.rows_of("first", "whole").rows[0]
         self.assertTrue(row["right"], (said, row))
         self.assertEqual([row[k] for k in ("worked", "pieces", "done", "ended")], [True, 2, 2, "done"])
+        self.assertFalse(os.path.exists(os.path.join(row["folder"], "asked.txt")))  # nobody was there to say yes
+        self.assertTrue(any("run_command" in json.dumps(b.get("tools") or "") for b in self.leads.asked))
         self.assertIn("with attic", said)
         self.assertNotIn("Network page", said)
         asked = json.dumps(self.leads.asked)

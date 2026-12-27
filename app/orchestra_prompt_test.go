@@ -15,6 +15,7 @@ import (
 var orchWordsKept = map[int]string{
 	1: "b1f798914b7a3b9aca6f23cbec608ae8b67b63d0c83cac48fa2d338051451b9a",
 	2: "873a5a01f936f43f4af47a68b5350bced2dc23423887394ff70acac931c70522", // what a picture comes from (Dec 27 2026)
+	3: "a3763f2d026785084a1073ce6eafd29eb942455194f1b8eb8c52408241a06102", // a program is tried, not read
 }
 
 // orchSmall is a catalogue with one of everything, written out here, so that a new tool or Head changes no word of it.

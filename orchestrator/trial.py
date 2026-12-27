@@ -7,7 +7,7 @@
 
 It uses the models of this computer's Ollama, and has a folder of its own for its chats and settings, .work/trials/<name>/.
 measure.py has it do the requests, one after another; its chats can be watched at the address it says, and with --by-hand it
-stays there to be tried, until Ctrl-C.
+stays there to be tried, until Ctrl-C. Nobody is asked anything meanwhile: a question a reply has for the person gets a no.
 
 Without --on it has this computer alone. With --on it goes into the network of the Chimera that's running here: it's one more
 computer on the Network page there, called "Orchestrator trial", that lends nothing. It asks the computers named and no
@@ -198,7 +198,7 @@ def main(argv=None):
                 while True:
                     time.sleep(1)
             measure.main(["whole", "--as", a.name, "--model", a.model, "--set", a.set, "--thinking", a.thinking, "--minutes", str(a.minutes), "--port", run.url.rsplit(":", 1)[1], "--app", app,
-                          "--eyes", a.ollama, "--work", os.path.join(folder, "made")] + (["--only", a.only] if a.only else []))
+                          "--nobody", "--eyes", a.ollama, "--work", os.path.join(folder, "made")] + (["--only", a.only] if a.only else []))
     except Wrong as e:
         sys.exit(str(e))
     except KeyboardInterrupt:

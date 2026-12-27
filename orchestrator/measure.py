@@ -158,7 +158,7 @@ def one_whole(run, app, a, q, folder, files_at, title):
         body = {"message": q["request"], "model": a.model, "folder": folder, "thinking": a.thinking, "attachments": sent, "group": a.group, "no_notes": True, "orchestra": kind == "orchestra"}
         if not a.model.startswith("engine:"):  # a model in Ollama here, with Chimera's tools
             body.update(here=True, tools_on=True)
-        chat, ended = run.follow("/api/chat", body, a.minutes, named)
+        chat, ended = run.follow("/api/chat", body, a.minutes, named, a.nobody)
     session, last = run.last(chat)
     answer = last.get("content") or ""
     if kind == "hydra":
@@ -324,6 +324,7 @@ def main(argv=None):
             s.add_argument("--work", default="~/Documents/Chimera/Orchestrator", help="where each request gets a folder of its own")
             s.add_argument("--eyes", help="an Ollama with a model that sees, for checks of how something looks (else they stay open)")
             s.add_argument("--port", type=int)
+            s.add_argument("--nobody", action="store_true", help="nobody is there to answer: what a reply asks the person gets a no")
     s = sub.add_parser("report")
     s.add_argument("names", nargs="+", help="the first is what the others are compared with")
     a = p.parse_args(argv)

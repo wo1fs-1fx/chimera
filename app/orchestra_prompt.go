@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const orchPromptVersion = 2
+const orchPromptVersion = 3
 
 const (
 	orchBeforeMax  = 12_000 // characters of the chat before the request
@@ -60,7 +60,7 @@ Each has "id" (a short name of its own), "by" (job, head or tool), and "checks".
 - Files that the request names keep their names.
 
 # Checks
-They're how a program finds out whether something came out right, so choose ones that only hold when it did. Each is {"kind": "..."} with what that kind takes, and with "file" when there are several files:
+They're how a program finds out whether something came out right, so choose ones that only hold when it did. A program is tried, not read: have whoever writes it end it with a line that prints what it gives for an example you know the answer to, and check for that answer. Each is {"kind": "..."} with what that kind takes, and with "file" when there are several files:
 %s
 
 # An example

@@ -1464,9 +1464,9 @@ func (r *orchRun) buildLine(prompt string) string {
 	} else {
 		b.WriteString("\n\nAnswer the request now.")
 	}
-	// Three models wrote a function each, one of them with a slip: the one that led found it, and still named that one the best
-	// (Dec 27 2026).
-	b.WriteString(" A mistake you find in what came back you put right first. If it's to stay as it came, say so before anything else, and recommend nothing that's wrong.")
+	// Three models wrote a function each. The one that led found the slip in one of them, and still named that one the best; the
+	// next time it read them, called them right, and one was wrong for nearly every text (Dec 27 2026).
+	b.WriteString(" Try a program that came back before you call it right, on examples you know the answer to: reading it isn't enough. A mistake you find you put right first. If it's to stay as it came, say so before anything else, and recommend nothing that's wrong.")
 	return b.String()
 }
 
