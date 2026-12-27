@@ -310,3 +310,31 @@ func TestThisMacsMemoryIsRead(t *testing.T) {
 		t.Errorf("it and what it started hold %d, its group %d, and nothing %d", all, group, engineHolds(0))
 	}
 }
+
+// runWatched alone looks at a program's memory. Whoever calls it has put the program under a watchdog itself; for the
+// rest there's runGuarded. A diagram's program and the file converter's had none until 1.4.1.
+func TestNoProgramIsRunThatCouldOutliveChimera(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "runaway.go" {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range strings.Split(string(b), "\nfunc ") {
+			if !strings.Contains(part, "runWatched(") {
+				continue
+			}
+			n++
+			if name, _, _ := strings.Cut(part, "{"); !strings.Contains(part, "watchedCommand(") {
+				t.Errorf("%s: func %sruns a program that goes on when Chimera is killed", f, name)
+			}
+		}
+	}
+	if n < 5 {
+		t.Fatalf("only %d places were found that run one", n)
+	}
+}

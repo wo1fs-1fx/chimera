@@ -4,6 +4,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +66,95 @@ func TestAWatchdogEndsWhatChimeraStarted(t *testing.T) {
 	}
 	killGroup(cmd)
 	<-over
+}
+
+// The real thing: a Chimera is killed while it draws a diagram and while it converts a file, and the program goes too.
+func TestDiagramsAndConversionsEndWithChimera(t *testing.T) {
+	const env = "CHIMERA_TEST_STUCK"
+	if what, exe, ok := strings.Cut(os.Getenv(env), "|"); ok { // the Chimera that is killed
+		if what == "a diagram" {
+			_, err := runD2(context.Background(), exe, "a -> b")
+			t.Fatal("it came to an end: ", err)
+		}
+		convertProgram = func(string) string { return exe }
+		c := &converting{ctx: context.Background(), dir: filepath.Dir(exe)}
+		_, err := c.program(time.Minute, nil, "ffmpeg")
+		t.Fatal("it came to an end: ", err)
+	}
+	for _, what := range []string{"a diagram", "a conversion"} {
+		t.Run(what, func(t *testing.T) {
+			exe := stuckProgram(t, "")
+			me := exec.Command(os.Args[0], "-test.run=^TestDiagramsAndConversionsEndWithChimera$")
+			me.Env = append(os.Environ(), env+"="+what+"|"+exe)
+			var said bytes.Buffer
+			me.Stdout, me.Stderr = &said, &said
+			if err := me.Start(); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan struct{})
+			go func() { _ = me.Wait(); close(ended) }()
+			defer func() { _ = me.Process.Kill(); <-ended }()
+			waitWithin(t, "the program to run", time.Minute, func() bool {
+				select {
+				case <-ended:
+					t.Fatalf("it didn't run: %s", said.String())
+				default:
+				}
+				return len(runningAs(exe)) > 0
+			})
+			time.Sleep(500 * time.Millisecond) // it has only just begun
+			if len(runningAs(exe)) == 0 {
+				t.Fatal("the program ended before Chimera did")
+			}
+			_ = me.Process.Kill()
+			<-ended
+			waitWithin(t, "the program to end", 20*time.Second, func() bool { return len(runningAs(exe)) == 0 })
+		})
+	}
+}
+
+// A D2 that hangs, and doesn't listen when it's told to stop, is ended all the same.
+func TestADrawingThatHangsIsEnded(t *testing.T) {
+	exe := stuckProgram(t, "trap '' TERM")
+	most, end := diagramTime, diagramEnd
+	diagramTime, diagramEnd = 700*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { diagramTime, diagramEnd = most, end })
+	over := make(chan error, 1)
+	go func() { _, err := runD2(context.Background(), exe, "a -> b"); over <- err }()
+	select {
+	case err := <-over:
+		if err == nil || !strings.Contains(err.Error(), "too long") {
+			t.Errorf("it's said to have ended with %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the drawing never comes to an end")
+	}
+	waitWithin(t, "the program to end", 5*time.Second, func() bool { return len(runningAs(exe)) == 0 })
+}
+
+// stuckProgram is one that never comes to an end by itself, and is gone after the test; first is what it does before.
+func stuckProgram(t *testing.T, first string) string {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "stuck")
+	if err := os.WriteFile(exe, []byte("#!/bin/bash\n"+first+"\nwhile :; do :; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, pid := range runningAs(exe) {
+			_ = killProgram(pid)
+		}
+	})
+	return exe
+}
+
+// runningAs is every program with this file in its command line.
+func runningAs(file string) (pids []int) {
+	for _, l := range strings.Split(programTable(), "\n") {
+		if f := strings.Fields(l); len(f) > 3 && strings.Contains(l, file) {
+			pids = append(pids, atoiDefault(f[0], 0))
+		}
+	}
+	return pids
 }
 
 // shells are the ones sh may be: bash on a Mac, dash on Ubuntu.

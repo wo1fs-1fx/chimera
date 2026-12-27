@@ -135,7 +135,7 @@ func (c *converting) program(most time.Duration, each func(string), name string,
 		cmd.Stdout, cmd.Stderr = w, w
 		heard = func() { w.Close(); <-done }
 	}
-	err := runWatched(cmd)
+	err := runGuarded(cmd)
 	heard()
 	switch {
 	case c.ctx.Err() != nil:
