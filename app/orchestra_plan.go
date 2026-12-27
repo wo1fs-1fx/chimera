@@ -376,7 +376,15 @@ func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong
 	}
 	if p.Build != nil {
 		f.madeBy("build", p.Build.Makes, &wrong)
-		orchChecksOK("build", p.Build.Checks, p.Build.Makes, &wrong)
+		var there []string // it may check what the pieces made, too, by name
+		for _, k := range p.Build.Checks {
+			for _, x := range p.Pieces {
+				if hasFold(x.Makes, k.File) && !hasFold(p.Build.Makes, k.File) && !hasFold(there, k.File) {
+					there = append(there, k.File)
+				}
+			}
+		}
+		orchChecksOK("build", p.Build.Checks, slices.Concat(p.Build.Makes, there), &wrong)
 		c.buildOK(p, &wrong)
 	}
 	for i := range p.Pieces {

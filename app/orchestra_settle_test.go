@@ -57,6 +57,19 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 			a := p.Pieces[0]
 			return a.Computer == "" && a.Model == "" && a.Tools == nil && len(a.Makes) == 0 && a.Checks[0].File == ""
 		}},
+		"a Head's options among its args": {piece(`"by": "head", "head": "trellis-3d", "args": {"options": {"texture": true}, "seed": 7}, "uses": ["pier.png"], "makes": ["pier.glb"]`), func(p *orchPlan) bool {
+			a := p.Pieces[0]
+			return len(a.Args) == 0 && len(a.Options) == 2 && a.Options["texture"] == true && a.Options["seed"] == 7.0
+		}},
+		"a job called a Head": {piece(`"by": "head", "prompt": "Read the story and write a page about it.", "uses": ["story.txt"], "makes": ["about.md"], ` + ok), func(p *orchPlan) bool {
+			return p.Pieces[0].By == byJob
+		}},
+		"a new file with no ending": {piece(`"by": "tool", "tool": "chimeradaw", "args": {"action": "make", "style": "roll", "save_as": "night"}, "makes": ["night.wav"]`), func(p *orchPlan) bool {
+			return p.Pieces[0].Args["save_as"] == "night.wav" && p.Pieces[0].Checks[0].Kind == "sound"
+		}},
+		"what a piece made, checked at the end": {`{"pieces": [{"id": "lamp", "by": "job", "prompt": "Write.", "makes": ["lamp.py"], ` + ok + `}], "build": {"checks": [{"kind": "runs", "file": "lamp.py"}]}}`, func(p *orchPlan) bool {
+			return p.Build.Checks[0].File == "lamp.py"
+		}},
 		"an app's action beside its args": {piece(`"by": "tool", "tool": "chimerafx", "action": "apply", "args": {"look": "warm", "picture": "pier.png", "save_as": "pier-warm.png"}, "uses": ["pier.png", "looks/warm.json"], "makes": ["pier-warm.png"]`), func(p *orchPlan) bool {
 			a := p.Pieces[0]
 			return a.Action == "" && a.Args["action"] == "apply" && slices.Equal(a.Uses, []string{"pier.png"}) && a.Checks[0].Kind == "picture"
@@ -97,6 +110,7 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 
 	// What takes a thought goes back to the model.
 	for plan, want := range map[string]string{
+		piece(`"by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "knight", "kind": "character", "look": "a knight"}]}, "makes": ["knight.png"]`): "won't make `knight.png`: it saves these as characters/knight.glb",
 		piece(`"by": "job", "prompt": "Write.", "makes": ["b.md"]`):                                                                                                                                                  "it has no checks",
 		piece(`"by": "job", "prompt": "Judge the page.", "tools": ["check_page"]`):                                                                                                                                   "check_page is only for a job that has a page in uses",
 		piece(`"by": "job", "prompt": "Read it.", "tools": ["read_file"]`):                                                                                                                                           "read_file is only for a job",

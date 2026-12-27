@@ -125,6 +125,26 @@ func (c *orchCatalogue) settleBy(x *orchPiece) {
 		}
 		x.Args = nil
 	}
+	if x.By == byHead && x.Head == "" && x.Tool == "" && x.Prompt != "" && !slices.ContainsFunc(x.Makes, func(m string) bool { return jobWritesWords(m) != nil }) {
+		x.By = byJob // it's told what to write, and no Head is named
+	}
+	if x.By == byHead { // what a tool has in args a Head has in options, and some put the one into the other
+		for _, from := range []orchArgs{x.Args, orchArgsIn(x.Args["options"]), orchArgsIn(x.Options["options"])} {
+			for k, v := range from {
+				if k == "options" {
+					continue
+				}
+				if x.Options == nil {
+					x.Options = orchArgs{}
+				}
+				if _, there := x.Options[k]; !there {
+					x.Options[k] = v
+				}
+			}
+		}
+		x.Args = nil
+		delete(x.Options, "options")
+	}
 	if x.By != byJob { // only a job has them
 		x.Tools, x.Model = nil, ""
 	}
@@ -154,6 +174,7 @@ func (c *orchCatalogue) settleBy(x *orchPiece) {
 			}
 		}
 	case byTool:
+		c.settleEndings(x)
 		if !strings.Contains(x.Tool, "/") {
 			x.Computer = "" // its tools are this computer's
 		}
@@ -230,6 +251,33 @@ func (c *orchCatalogue) buildOK(p *orchPlan, wrong *orchWrong) {
 	}
 }
 
+// orchArgsIn is an argument that holds arguments (nil: it doesn't).
+func orchArgsIn(v any) orchArgs {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+// settleEndings gives a new file of an app's the ending that this kind of file has, when it has none.
+func (c *orchCatalogue) settleEndings(x *orchPiece) {
+	a := c.app(x.Tool)
+	if a == nil {
+		return
+	}
+	for _, p := range a.Params {
+		s, words := x.Args[p.Name].(string)
+		if p.Type != "new_file" || len(p.Ends) == 0 || !words || s == "" || path.Ext(s) != "" {
+			continue
+		}
+		is := s + "." + p.Ends[0]
+		for _, m := range x.Makes { // as the plan calls it, if it does
+			if strings.EqualFold(strings.TrimSuffix(m, path.Ext(m)), s) && slices.Contains(p.Ends, strings.TrimPrefix(fileExt(m), ".")) {
+				is = m
+			}
+		}
+		x.Args[p.Name] = is
+	}
+}
+
 // option says whether a Head has an option of that name.
 func (h *orchHead) option(name string) bool {
 	var o optionSchema
@@ -293,7 +341,10 @@ func (c *orchCatalogue) namesFor(x *orchPiece) (out [][2]string) {
 			}
 		}
 		for _, m := range left {
-			same := func(at string) bool { return strings.EqualFold(orchStem(at), orchStem(m)) }
+			// (Of the same kind: a picture that's called like the character that would be made is another thing, and a thought.)
+			same := func(at string) bool {
+				return strings.EqualFold(orchStem(at), orchStem(m)) && orchGives(at) == orchGives(m)
+			}
 			if i := slices.IndexFunc(free, same); i >= 0 {
 				out = append(out, [2]string{m, free[i]})
 				free = slices.Delete(free, i, i+1)
@@ -303,7 +354,9 @@ func (c *orchCatalogue) namesFor(x *orchPiece) (out [][2]string) {
 			i := slices.IndexFunc(left, func(m string) bool {
 				return !slices.ContainsFunc(out, func(n [2]string) bool { return n[0] == m })
 			})
-			out = append(out, [2]string{left[i], free[0]})
+			if orchGives(left[i]) == orchGives(free[0]) {
+				out = append(out, [2]string{left[i], free[0]})
+			}
 		}
 	case x.By == byHead && len(x.Makes) == 1:
 		h, m := c.head(x.Head), x.Makes[0]
