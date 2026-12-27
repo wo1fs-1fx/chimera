@@ -419,7 +419,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	} else {
 		n.hubOK, n.hubErr = true, ""
 		n.downAt, n.refused, n.unknown = time.Time{}, false, false
-		n.snap = snap
+		n.snap = trialSees(snap, cfg.DeviceID)
 		n.lastBeat = time.Now()
 		if netChanged(cfg, snap.Network) {
 			// The network's name, and its hub's id and addresses (hub_reach.go), kept with the

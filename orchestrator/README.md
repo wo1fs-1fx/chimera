@@ -2,9 +2,9 @@
 
 An orchestrator is a model that splits a request, gives each piece to the computer or tool that fits, and builds the result
 from what comes back. Chimera can have any model with tools do that (`app/orchestra_*.go`). It's still in the making: no
-release can switch it on until it has been tried with real models (`orchestratorTried`). A copy to try it with is built with
-`go build -tags orchestra`, in `app/`, and has it on after `POST /api/settings {"orchestrator": true}`; Settings has no switch
-for it yet. This folder measures how well a model leads, and has what it takes to teach one to do it better.
+release can switch it on until it has been tried with real models (`orchestratorTried`). `trial.py` starts a copy that can, beside
+the Chimera that's in use, and ends it again. This folder measures how well a model leads, and has what it takes to teach one to
+do it better.
 
 **The order:** measure plain models first. Collect examples and train only if a better model clearly leads better than the
 one that runs here.
@@ -12,9 +12,9 @@ one that runs here.
 | | What it does | What it needs |
 |---|---|---|
 | 1 | `measure.py plans` has a model write plans for the test requests | a model server. No other computer is asked for anything |
-| 2 | `measure.py whole` has requests done from start to end | a running Chimera built with `-tags orchestra`, with `orchestrator` on, and its computers free |
+| 2 | `trial.py` has requests done from start to end, by a copy of Chimera that's there for as long as it takes | this computer's Ollama, and the other computers it may ask (`--on`), all of them free |
 | 3 | `measure.py report` puts models side by side and says whether one is clearly better | |
-| 4 | `asks.py` has a teacher write new requests, `measure.py whole` has it do them, `data.py` keeps what worked | the teacher, for a long time |
+| 4 | `asks.py` has a teacher write new requests, `trial.py` has it do them, `data.py` keeps what worked | the teacher, for a long time |
 | 5 | `train/` teaches Qwen 4 with those | a rented machine: [what, how and what it costs](train/README.md) |
 
 Every program says how it's used with `--help`, writes things down as they come, and goes on where it was after a stop. They
@@ -29,6 +29,21 @@ need Python 3.11 or newer and the app's own program, which they build from `../a
 counts only if its plan was carried out, all its checks passed, and so did the request's own checks, which the model never
 saw. Nothing that Claude wrote is trained on. `data.py` leaves out what looks private; words of your own, such as names and
 clients, go in `.work/private.txt`, a line each.
+
+## A trial
+
+    python3 trial.py --as first --model qwen4:q8 --on "Attic,Laptop" --only text-03,page-01
+
+The copy goes into the network of the Chimera that's running here as one more computer, "Orchestrator trial". It lends nothing,
+and it sees and asks only the computers that `--on` names (`app/orchestra_trial.go`); without `--on` it isn't in the network at
+all. Its chats and settings are its own, in `.work/trials/<name>/`, and can be watched at the address it says. When it's over it
+leaves the network and ends, also when it's stopped or killed. `--by-hand` leaves it on to be tried, until Ctrl-C. With
+`--lead alone` the same model does the requests by itself, to see whether splitting them is any better. By itself it has the
+tools of its own computer only (`handsShortNames` in `app/engine_tools_hands.go`): it can't have a picture made or ask another
+model. Where a request needs that, the comparison says what those tools are worth, not what the splitting is.
+
+Ask whoever works on those computers first. `measure.py whole --port …` does the same with a Chimera that's running already, if
+that one was built with `go build -tags orchestra` and has it on (`POST /api/settings {"orchestrator": true}`).
 
 ## The test requests
 
@@ -64,7 +79,7 @@ asks a model that sees.
 
 ## Trying it
 
-    python3 -m unittest tests.test_measure tests.test_data tests.test_train
+    python3 -m unittest tests.test_measure tests.test_trial tests.test_data tests.test_train
 
 With no model and no other computer: stand-ins answer. `tests/test_train.py` says at its top what the training's own tests
 need; without that they're left out. The app's side, from `app/`:

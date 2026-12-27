@@ -623,11 +623,12 @@ func yesOrNo(said string) (yes, sure bool) {
 	return m != nil && strings.EqualFold(m[1], "yes"), m != nil
 }
 
-// lookHere asks this computer's own model that sees, through look_at and check_page. It goes by the tool set as it is now.
-func (ts *toolSet) lookHere() orchLook {
+// lookHere asks a model on this computer that sees, through look_at and check_page: eyes, one in Ollama, or the one that looks
+// for Chimera (""). It goes by the tool set as it is now.
+func (ts *toolSet) lookHere(eyes string) orchLook {
 	folder, held := ts.folder, ts.holdsPages()
 	return func(ctx context.Context, file, ask string) (string, string) {
-		here := &toolSet{app: ts.app, engine: ts.engine, folder: folder, set: toolSetVersion, webBefore: held, noWeb: ts.noWeb, status: ts.status}
+		here := &toolSet{app: ts.app, engine: ts.engine, eyes: eyes, folder: folder, set: toolSetVersion, webBefore: held, noWeb: ts.noWeb, status: ts.status}
 		defer here.finish()
 		name, args := "look_at", map[string]any{"path": file, "question": ask}
 		if isPageFile(file) {

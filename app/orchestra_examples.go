@@ -68,7 +68,7 @@ func (r *orchRecord) examples(variant int) (out []orchLesson, err error) {
 	add("plan", talk, plan)
 	if n := len(r.Tries); n > 1 {
 		before := r.Tries[n-2]
-		add("again", orchAskAgain(talk, orchOnlyJSON(before.Said.Text), orchWrong(before.Wrong).words()), plan)
+		add("again", orchAskAgain(talk, firstOf(before.Shown, (*orchPlan)(nil).shown(before.Said.Text)), orchWrong(before.Wrong).words()), plan)
 	}
 	if n := len(r.Briefs); p.Build != nil && n > 0 && len(r.Briefs[n-1].Wrong) == 0 && r.Back != "" {
 		prompt := r.Briefs[n-1].Said.Text

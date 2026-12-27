@@ -3,6 +3,7 @@ server of a model, and files that a run which was stopped goes on from.
 
 Nothing here is a second version of something in the app: the words a model is asked in, how its plan is read and
 judged, the checks of a result and the examples all come from the command."""
+import contextlib
 import json
 import os
 import re
@@ -27,6 +28,10 @@ class Wrong(Exception):
 
 # ---------- Chimera's own code ----------
 
+def go():
+    return shutil.which("go") or "/opt/homebrew/bin/go"
+
+
 def binary(path=None):
     """The app's program: the one named, or one built from the code beside this folder."""
     path = path or os.environ.get("CHIMERA_APP")
@@ -34,12 +39,11 @@ def binary(path=None):
         if not os.path.exists(path):
             raise Wrong(f"there's no {path}")
         return path
-    go = shutil.which("go") or "/opt/homebrew/bin/go"
     os.makedirs(WORK, exist_ok=True)
     new, out = os.path.join(WORK, f"chimera-{os.getpid()}"), os.path.join(WORK, "chimera")
     try:
         # (the tag: a copy whose orchestrator can be switched on, which a release's can't yet)
-        subprocess.run([go, "build", "-tags", "orchestra", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
+        subprocess.run([go(), "build", "-tags", "orchestra", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         raise Wrong(f"the app couldn't be built ({e}): name a finished one with --app") from None
     os.replace(new, out)  # a file of its own, not written over: macOS stops a program whose file changes
@@ -212,10 +216,11 @@ class Running:
                 return g["id"]
         raise Wrong(f"there's no group {name!r} in the sidebar: make it first, or leave --group out")
 
-    def follow(self, path, body, minutes, began=lambda chat: None):
+    def follow(self, path, body, minutes, began=lambda chat: None, nobody=False):
         """Sends a message and follows its reply to its end, or for so many minutes and then stops it. Gives the chat's id
-        and how it ended: done, error, cancelled, or late."""
-        until, ids, late, kind = time.time() + minutes * 60, {}, False, path.split("/")[2]
+        and how it ended: done, error, cancelled, or late. A question it asks waits for the person; with nobody there it
+        gets a no, never a yes."""
+        until, ids, late, kind, asked = time.time() + minutes * 60, {}, False, path.split("/")[2], set()
         r, tries = self.open("POST", path, body, timeout=60), 0
         while True:
             try:
@@ -228,6 +233,10 @@ class Running:
                                     ids[k] = e[k]
                                     if k == "session_id":
                                         began(e[k])
+                            if nobody and e.get("type") == "ask" and (e.get("ask") or {}).get("id") and e["ask"]["id"] not in asked:
+                                asked.add(e["ask"]["id"])
+                                with contextlib.suppress(Wrong):  # it may have been taken back
+                                    self("POST", f"/api/{kind}/{ids.get('gen_id')}/answer", {"ask": e["ask"]["id"], "yes": False})
                             if e.get("type") in ("done", "error", "cancelled"):
                                 return ids.get("session_id"), "late" if late else e["type"]
                         if time.time() > until and not late and (ids.get("gen_id") or ids.get("task_id")):

@@ -128,6 +128,11 @@ def files_in(answer, wanted):
     return out
 
 
+def script_of(q):
+    """The program that judges what came of a request, for those that have one."""
+    return os.path.join(chimera.HERE, "checks", q["script"]) if q.get("script") else None
+
+
 def one_whole(run, app, a, q, folder, files_at, title):
     """One request done by the running app, and what came of it."""
     began, kind = time.time(), a.lead
@@ -153,7 +158,7 @@ def one_whole(run, app, a, q, folder, files_at, title):
         body = {"message": q["request"], "model": a.model, "folder": folder, "thinking": a.thinking, "attachments": sent, "group": a.group, "no_notes": True, "orchestra": kind == "orchestra"}
         if not a.model.startswith("engine:"):  # a model in Ollama here, with Chimera's tools
             body.update(here=True, tools_on=True)
-        chat, ended = run.follow("/api/chat", body, a.minutes, named)
+        chat, ended = run.follow("/api/chat", body, a.minutes, named, a.nobody)
     session, last = run.last(chat)
     answer = last.get("content") or ""
     if kind == "hydra":
@@ -167,7 +172,7 @@ def one_whole(run, app, a, q, folder, files_at, title):
         told = app("run", file=row["file"], expect=q["plan"])
         row.update({k: told.get(k) for k in ("worked", "why", "plans", "plan", "judged", "pieces", "done", "rounds", "lead_secs", "words")})
         row["lead_tokens"] = told["tokens"]
-    found = app("check", folder=folder, answer=answer, gives=q.get("gives"), result=q["result"], script=os.path.join(chimera.HERE, q["script"]) if q.get("script") else None)
+    found = app("check", folder=folder, answer=answer, gives=q.get("gives"), result=q["result"], script=script_of(q))
     row.update(right=found["right"], unknown=found["unknown"], found=[f"{v['check']['kind']} {v['check'].get('file', '')}: {v['state']}" + (f", {v['why']}" if v.get("why") else "") for v in found["found"]])
     return row
 
@@ -291,7 +296,7 @@ def report_of(names, kinds, say=print):
                     say(f"- {r['id']} ({r['run']}): " + "; ".join(why)[:300])
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="do", required=True)
     for name in ("plans", "whole"):
@@ -319,9 +324,10 @@ def main():
             s.add_argument("--work", default="~/Documents/Chimera/Orchestrator", help="where each request gets a folder of its own")
             s.add_argument("--eyes", help="an Ollama with a model that sees, for checks of how something looks (else they stay open)")
             s.add_argument("--port", type=int)
+            s.add_argument("--nobody", action="store_true", help="nobody is there to answer: what a reply asks the person gets a no")
     s = sub.add_parser("report")
     s.add_argument("names", nargs="+", help="the first is what the others are compared with")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.do == "whole" and a.lead != "hydra" and not a.model:
         p.error("--model is needed")
     try:

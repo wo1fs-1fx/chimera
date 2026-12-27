@@ -24,6 +24,7 @@ import (
 type orchTry struct {
 	Said  orchSaid `json:"said"`
 	Wrong []string `json:"wrong,omitempty"`
+	Shown string   `json:"shown,omitempty"` // a plan as the model was reminded of it, when it was asked again or to go on
 }
 
 // orchBuilt is what the build came to.

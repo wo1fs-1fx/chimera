@@ -106,8 +106,8 @@ class TheWholeWay(unittest.TestCase):
             if "Who paints the shed, going by minutes.md?" in last:
                 return ALONE if "# The request\n" in last else "Ada does, on Friday."
             if "# The request\n" in last:
-                return '{"title": "Two", "pieces": [{"id": "read", "by": "tool", "tool": "read_file", "args": {"path": "minutes.md"}}]}'
-            if len(talk) == 4 and "tools" not in body and talk[2]["content"].startswith('{"title": "Two"') and "checks" not in talk[2]["content"]:
+                return '{"title": "Two", "pieces": [{"id": "read", "by": "tool", "tool": "read_minutes", "args": {"path": "minutes.md"}}]}'
+            if len(talk) == 4 and "tools" not in body and talk[2]["content"].startswith('{"title": "Two"') and "read_minutes" in talk[2]["content"]:
                 return ('{"title": "Two", "pieces": [{"id": "read", "by": "tool", "tool": "read_file", "args": {"path": "minutes.md"}, "checks": [{"kind": "length", "min": 5}]}],'
                         ' "build": {"makes": ["parents.md", "town.md"], "checks": [{"kind": "has", "words": ["Friday"]}]}}')
             if "tools" not in body:
@@ -145,7 +145,7 @@ class TheWholeWay(unittest.TestCase):
             self.assertNotIn("Studio", json.dumps(everything))
             again = next(x for x in everything if x["kind"] == "again")["messages"]
             self.assertEqual([m["role"] for m in again], ["system", "user", "assistant", "user", "assistant"])
-            self.assertIn("it has no checks", again[3]["content"])
+            self.assertIn("there's no tool", again[3]["content"])
             plans = {x["messages"][-1]["content"] for x in everything if x["kind"] == "plan"}
             self.assertEqual(len(plans), 2)
             self.assertIn(again[-1]["content"], plans)
