@@ -64,11 +64,20 @@ type orchReply struct {
 	ownJobs, ownAssets bool // made for the run alone, and ended with it: the reply has none (a model in Ollama has neither)
 }
 
+// orchestratorTried stays false until the points of the orchestrator's first review are mended and it has run with real
+// models (Dec 26 2026). Until then nobody can switch it on, nor the programs it would work in (programs.go), whatever
+// the settings say.
+var orchestratorTried = false
+
+var errOrchestratorUntried = errors.New("the orchestrator is still in the making, so it can't be switched on yet")
+
 // orchestraAsked is what a message that asks for an orchestrator needs to have.
 func (g *GenManager) orchestraAsked(req chatReq) error {
 	switch {
 	case !req.Orchestra:
 		return nil
+	case !orchestratorTried:
+		return errOrchestratorUntried
 	case !g.app.config().Orchestrator:
 		return errors.New("the orchestrator is switched off on this computer")
 	case req.Twins:

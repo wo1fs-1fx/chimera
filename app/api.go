@@ -426,6 +426,10 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Your name is tied to your credits in this network. Leave and rejoin to change it.")
 		return
 	}
+	if req.Orchestrator != nil && *req.Orchestrator && !orchestratorTried {
+		writeErr(w, 409, errOrchestratorUntried.Error())
+		return
+	}
 	newURL := ""
 	if req.DeviceName != nil && strings.TrimSpace(*req.DeviceName) != "" {
 		defer func() { // the network this computer hosts is named after it (Hub.FollowName)
