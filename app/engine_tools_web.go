@@ -45,7 +45,8 @@ func webLinksIn(msgs []ChatMessage) map[string]bool {
 	}
 	for _, m := range msgs {
 		if m.Role == "user" {
-			add(m.Content)
+			own, _, _ := strings.Cut(m.Content, orchLineMark) // what other models gave after it may name any link
+			add(own)
 		}
 		for _, r := range m.toolRounds() {
 			for _, c := range r.Calls {

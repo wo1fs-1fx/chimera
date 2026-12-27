@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -70,7 +71,7 @@ const orchGood = `Here is my plan.
 {"title": "Tugboat game", "pieces": [
  {"id": "models", "by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "tugboat", "kind": "vehicle", "look": "a small red tugboat", "size": 6}, {"name": "water", "kind": "ground", "look": "dark harbor water"}]}, "checks": [{"kind": "model"}]},
  {"id": "facts", "by": "job", "computer": "laptop", "tools": ["web_search", "read_url"], "makes": "facts.md", "prompt": "Find three facts about tugboats, each with its link.", "checks": [{"kind": "links", "min": 3}]},
- {"id": "eyes", "by": "job", "uses": ["assets/water.png", "facts.md"], "prompt": "Say whether the picture shows water, and whether the facts read well.", "checks": {"kind": "length", "min": 5}},
+ {"id": "eyes", "by": "job", "uses": ["assets/water.jpg", "facts.md"], "prompt": "Say whether the picture shows water, and whether the facts read well.", "checks": {"kind": "length", "min": 5}},
  {"id": "song", "by": "head", "head": "songs", "prompt": "a cheerful accordion tune", "makes": ["song.mp3"], "checks": [{"kind": "sound", "min": 20}]},
  {"id": "show", "by": "tool", "tool": "chimeramx", "args": "{\"action\": \"make\", \"song\": \"song.mp3\", \"look\": \"tide\"}", "checks": [{"kind": "look", "file": "song-visualizer.blend", "ask": "Does it glow?"}]}],
  "build": {"makes": ["game.html"], "checks": [{"kind": "page", "steps": ["press ArrowUp 2", "read document.title"]}]}}
@@ -92,11 +93,17 @@ func TestAPlanIsReadAndFilledIn(t *testing.T) {
 	if got := c.check(&p, nil).words(); !strings.Contains(got, `- "show": it has no checks`) || !strings.HasPrefix(got, "Nothing was started") {
 		t.Errorf("without checks: %s", got)
 	}
+	// written down as the rules have it, it reads the same again
+	if again, err := readOrchPlan(p.text()); err != nil || strings.Contains(p.text(), `"depends_on"`) {
+		t.Errorf("written down: %v\n%s", err, p.text())
+	} else if c.check(&again, nil); !reflect.DeepEqual(again, p) {
+		t.Errorf("it comes back otherwise:\n%+v\n%+v", again, p)
+	}
 	x := p.Pieces
-	if !slices.Equal(x[0].Makes, []string{"assets/tugboat.glb", "assets/water.png"}) || x[1].Computer != "Laptop" || !slices.Equal(x[1].Makes, []string{"facts.md"}) {
+	if !slices.Equal(x[0].Makes, []string{"assets/tugboat.glb", "assets/water.jpg"}) || x[1].Computer != "Laptop" || !slices.Equal(x[1].Makes, []string{"facts.md"}) {
 		t.Errorf("made: %+v, %+v", x[0], x[1])
 	}
-	if !slices.Equal(x[2].DependsOn, []string{"models", "facts"}) || !slices.Equal(x[2].Show, []string{"assets/water.png"}) {
+	if !slices.Equal(x[2].DependsOn, []string{"models", "facts"}) || !slices.Equal(x[2].Show, []string{"assets/water.jpg"}) {
 		t.Errorf("the one that looks waits for %v and sees %v", x[2].DependsOn, x[2].Show)
 	}
 	if !slices.Equal(x[4].DependsOn, []string{"song"}) || !slices.Equal(x[4].Makes, []string{"song-visualizer.blend"}) || !slices.Equal(x[4].Uses, []string{"song.mp3"}) {
@@ -109,6 +116,17 @@ func TestAPlanIsReadAndFilledIn(t *testing.T) {
 		if _, err := readOrchPlan(reply); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", reply, err)
 		}
+	}
+	// what this chat made before may be read and made anew, and the person's own may not
+	again := `{"title": "Faster", "pieces": [{"id": "read", "by": "job", "uses": "game.html", "prompt": "List what makes this game slow.", "checks": {"kind": "length", "min": 20}},
+	 {"id": "css", "by": "job", "uses": "style.css", "makes": "style.css", "prompt": "Make it dark.", "checks": {"kind": "has", "words": "color"}}], "build": {"makes": "game.html", "checks": {"kind": "page"}}}`
+	p, err = readOrchPlan(again)
+	if got := c.check(&p, nil, "game.html", "style.css"); err != nil || len(got) > 0 || len(p.Pieces[0].DependsOn)+len(p.Pieces[1].DependsOn) > 0 {
+		t.Errorf("made anew: %q %v %+v", got, err, p.Pieces)
+	}
+	p, _ = readOrchPlan(again)
+	if got := c.check(&p, []string{"game.html", "style.css"}); len(got) != 2 || !strings.Contains(got[0], "the person's own file") {
+		t.Errorf("the person's made anew: %q", got)
 	}
 	if p, err := readOrchPlan(`{"alone": "yes", "why": "it's one sum"}`); err != nil || !bool(p.Alone) || len(c.check(&p, nil)) > 0 {
 		t.Errorf("alone: %+v %v", p, err)
@@ -280,7 +298,7 @@ func TestTheCatalogueSaysWhatsThere(t *testing.T) {
 	}
 	words := c.words()
 	for _, want := range []string{"You run on Workshop", "- Attic: scout:9b (9B, writes 48 tokens a second", "sees pictures", "Not now: Shed (on, but not lending), Cellar (off).", "- web_search: search the web.", "- look_at: see a picture",
-		"- paint: Paints a picture. Takes words. Gives image/png. On Attic and Desk (Desk's graphics card is with a model now, so it waits there). Options: count = 1 to 4.", "- read_file(path, ", "Kinds that can be made now: picture, plant, ground, sky."} {
+		"- paint: Paints a picture. Takes words. Gives image/png. On Attic and Desk (Desk's graphics card is with a model now, so it waits there). Options: count = 1 to 4.", "- read_file(path, ", "Kinds that can be made now: picture, plant, ground, wall, sky."} {
 		if !strings.Contains(words, want) {
 			t.Errorf("it doesn't say %q in\n%s", want, words)
 		}

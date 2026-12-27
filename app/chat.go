@@ -54,6 +54,8 @@ type genEvent struct {
 	Pictures []ReplyPicture `json:"pictures,omitempty"`
 	// What Romulus and Remus have done with it so far ("twins"; twins.go).
 	Twins *TwinWork `json:"twins,omitempty"`
+	// How the pieces an orchestrator had made for it stand ("orchestra"; orchestra_chat.go).
+	Orchestra *OrchWork `json:"orchestra,omitempty"`
 	// The reply Chimera started next, after making characters this one asked for (characters.go).
 	Next string `json:"next,omitempty"`
 	// On a replay of a reply whose edits went into the page: the reply as the model wrote it;
@@ -120,6 +122,8 @@ type generation struct {
 	pageCheck  *PageCheck     // how the play of its page went (page_play.go)
 	pictures   []ReplyPicture // the pictures it asked for, as found so far (web_pictures.go)
 	twins      *TwinWork      // what Romulus and Remus have done with it so far (twins.go)
+	orch       *orchReply     // the orchestrator's run it's written after (orchestra_chat.go)
+	orchestra  *OrchWork      // and how that stands
 	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
@@ -220,6 +224,9 @@ type chatReq struct {
 	// Twins: Romulus & Remus (twins.go): once the reply is written a second agent goes over it, and what he
 	// finds is put right.
 	Twins bool `json:"twins,omitempty"`
+	// Orchestra: the model that answers plans first and has pieces made by the other computers, Heads and tools, then
+	// builds from them (orchestra_chat.go). Only while the settings have the orchestrator on.
+	Orchestra bool `json:"orchestra,omitempty"`
 }
 
 type chatImage struct {
@@ -256,6 +263,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 				return nil, errors.New(notOffline(m))
 			}
 		}
+	}
+	if err := g.orchestraAsked(req); err != nil {
+		return nil, err
 	}
 	text := strings.TrimSpace(req.Message)
 	engine, isEngine := engineID(req.Model)
@@ -383,10 +393,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
-	var undos []fileChange // what they changed in files, while it can still be put back
+	var undos []fileChange      // what they changed in files, while it can still be put back
+	var again map[string]string // and the files they made, which an orchestrator may make anew
 	if cut < len(sess.Messages) {
 		g.dropJobs(sess.ID, replyIDs(sess.Messages[cut:])) // engine_tools_jobs.go
 		undos = g.app.leftToUndo(sess.Messages[cut:])
+		again = modelWrote(sess.Messages[cut:])
 		sess.Messages = sess.Messages[:cut]
 	}
 	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
@@ -490,6 +502,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50), AutoCompact: auto}
 	if req.Twins {
 		run.Twin = g.twinRounds(gen, req) // Romulus & Remus, for a reply with tools (twins_tools.go)
+	}
+	if req.Orchestra {
+		gen.orch = &orchReply{req: req, again: again} // the pieces are made before it's written (orchestra_chat.go)
 	}
 	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
@@ -706,6 +721,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
+	if gen.orch != nil && gen.tools == nil && (!toEngine || run.NoTools) {
+		gen.orch = nil
+		gen.addNote("The orchestrator needs a model with Chimera's tools, so this was answered without it.")
+	}
 	gen.skills, gen.skillNames = skills, user.Skills
 	if len(gen.skillNames) == 0 && !toEngine {
 		gen.skillNames = chatSkills(sess) // a page written again later in the chat: its room, its characters
@@ -869,9 +888,11 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	if run.Assets != nil {
 		run.Assets.ctx = ctx // Stop stops what it asked Chimera to make, too
 	}
+	history = g.orchestrate(ctx, gen, engine, history, &run) // its pieces first, when it has any (orchestra_chat.go)
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
 	g.twinKeep(gen, final)
+	final = g.orchestrated(ctx, gen, final)
 	if run.Jobs != nil { // the files other computers are still writing; the rest go on (engine_tools_jobs.go)
 		final = run.Jobs.settle(ctx, final)
 	}
@@ -1068,6 +1089,13 @@ func (g *GenManager) folderMaker(gen *generation, id, title string) func() (stri
 func modelWrote(msgs []SessionMessage) map[string]string {
 	out := map[string]string{}
 	for _, m := range msgs {
+		if m.Orchestra != nil { // what its pieces made, before it was written
+			for _, p := range m.Orchestra.Pieces {
+				for f, sum := range p.Files {
+					out[strings.ToLower(f)] = sum
+				}
+			}
+		}
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
 				if c.File != "" && c.Sum != "" && !c.Error {
@@ -1103,7 +1131,10 @@ func (g *GenManager) forgetLater(gen *generation) {
 func (g *GenManager) savePartial(gen *generation, saved int) int {
 	content, thinking, _ := gen.Snapshot()
 	rounds := gen.Rounds()
-	n := len(content) + len(thinking)
+	gen.mu.Lock()
+	orchestra := gen.orchestra
+	gen.mu.Unlock()
+	n := len(content) + len(thinking) + orchestra.weight()
 	for _, r := range rounds {
 		n += 1 + len(r.Thinking) + len(r.Text) + len(r.Calls)
 	}
@@ -1113,7 +1144,7 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 	_, err := g.app.sessions.UpdateQuietly(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.GenID == gen.id && m.Status == "pending" {
-				m.Content, m.Thinking, m.Rounds = content, thinking, rounds
+				m.Content, m.Thinking, m.Rounds, m.Orchestra = content, thinking, rounds, orchestra
 			}
 		}
 	})
@@ -1223,7 +1254,7 @@ func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []C
 			if edit == pageEditAsk {
 				edit = ""
 			}
-			c.Content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine), edit)
+			c.Content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine), edit), m.OrchLine)
 			// The pictures it was shown with (its visual memory's brief's after them), to an engine
 			// that sees: the request sends them, or lines in their place (engineMessages).
 			if pics := sentPictures(m); m.RoomLine != "" || len(pics) > 0 {
@@ -1338,6 +1369,8 @@ func (gen *generation) emit(ev genEvent) {
 		gen.pictures = ev.Pictures
 	case "twins":
 		gen.twins = ev.Twins
+	case "orchestra":
+		gen.orchestra = ev.Orchestra
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
@@ -1436,6 +1469,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	}
 	if gen.twins != nil {
 		replay = append(replay, genEvent{Type: "twins", GenID: gen.id, Twins: gen.twins})
+	}
+	if gen.orchestra != nil {
+		replay = append(replay, genEvent{Type: "orchestra", GenID: gen.id, Orchestra: gen.orchestra})
 	}
 	if gen.final != nil {
 		return append(replay, *gen.final), nil
@@ -1766,7 +1802,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
-	pair := gen.twins
+	pair, orchestra := gen.twins, gen.orchestra
 	if pair != nil && pair.Over == "" { // it ended while they were at it
 		cut := *pair
 		cut.Doing, cut.Over = "", "stopped"
@@ -1806,6 +1842,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			m.PageCheck = pageCheck
 			m.Pictures = pictures
 			m.Twins = pair
+			m.Orchestra = orchestra
 			m.Makers = makers
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))

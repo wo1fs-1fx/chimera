@@ -17,6 +17,7 @@ package main
 // not told: a piece that takes another's file waits for it, whether or not the plan says so.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,23 +43,24 @@ type orchPlan struct {
 	Build  *orchBuild  `json:"build,omitempty"` // what's made of the pieces here (nil: they are the result)
 }
 
-// orchPiece is one part of the work.
+// orchPiece is one part of the work. Its fields stand in the order a plan has them (orchPlan.text): who does it, what it
+// takes, what it's told, what it makes, and how to tell that it's right.
 type orchPiece struct {
 	ID        string     `json:"id"`
 	Title     string     `json:"title,omitempty"`
-	By        string     `json:"by"`              // job, head or tool
-	Makes     orchList   `json:"makes,omitempty"` // the files it gives, by their paths in the chat's folder (none: it answers in words)
-	Uses      orchList   `json:"uses,omitempty"`  // files it takes: the person's, or other pieces'
-	Show      orchList   `json:"show,omitempty"`  // a job's: those of them its model has to see, not only read
-	DependsOn orchList   `json:"depends_on,omitempty"`
-	Prompt    string     `json:"prompt,omitempty"` // a job's or a Head's, whole: it's all they know
+	By        string     `json:"by"` // job, head or tool
+	Head      string     `json:"head,omitempty"`
+	Tool      string     `json:"tool,omitempty"`
 	Computer  string     `json:"computer,omitempty"`
 	Model     string     `json:"model,omitempty"`
 	Tools     orchList   `json:"tools,omitempty"` // what a job's model may use
-	Head      string     `json:"head,omitempty"`
+	Uses      orchList   `json:"uses,omitempty"`  // files it takes: the person's, or other pieces'
+	Show      orchList   `json:"show,omitempty"`  // a job's: those of them its model has to see, not only read
+	DependsOn orchList   `json:"depends_on,omitempty"`
+	Args      orchArgs   `json:"args,omitempty"`    // the tool's
 	Options   orchArgs   `json:"options,omitempty"` // a Head's
-	Tool      string     `json:"tool,omitempty"`
-	Args      orchArgs   `json:"args,omitempty"` // the tool's
+	Prompt    string     `json:"prompt,omitempty"`  // a job's or a Head's, whole: it's all they know
+	Makes     orchList   `json:"makes,omitempty"`   // the files it gives, by their paths in the chat's folder (none: it answers in words)
 	Checks    orchChecks `json:"checks,omitempty"`
 }
 
@@ -73,8 +75,8 @@ type orchCheck struct {
 	Kind  string    `json:"kind"`            // one of orchCheckKinds
 	File  string    `json:"file,omitempty"`  // which file ("": the only one, or the first the check fits)
 	Steps orchList  `json:"steps,omitempty"` // page: what's done with it, as check_page's steps
-	Words orchList  `json:"words,omitempty"` // what has to be in it, or not
 	Args  orchList  `json:"args,omitempty"`  // runs: what the script is given
+	Words orchList  `json:"words,omitempty"` // what has to be in it, or not
 	Min   flexFloat `json:"min,omitempty"`
 	Max   flexFloat `json:"max,omitempty"`
 	Ask   string    `json:"ask,omitempty"` // look: a yes or no question to a model that sees
@@ -84,23 +86,26 @@ type orchCheckKind struct {
 	kind, does string
 	files      []string
 	needs      string
+	like       string // how one is written, where that isn't plain
 }
 
 // orchCheckKinds are the checks there are: what each finds out, the files it's for (nil: words of any kind), and what
 // it can't do without.
 var orchCheckKinds = []orchCheckKind{
-	{"page", "opens without an error, and each of steps works", []string{".html", ".htm"}, ""},
-	{"runs", "runs to its end, with args, and prints words", []string{".py"}, ""},
-	{"has", "has all of words in it", nil, "words"},
-	{"lacks", "has none of words in it", nil, "words"},
-	{"length", "is min to max words long", nil, "size"},
-	{"links", "names min different links or more", nil, "min"},
-	{"json", "is whole JSON, with words among its keys", []string{".json"}, ""},
-	{"rows", "is a table of min to max rows, with words as columns", []string{".csv", ".tsv"}, ""},
-	{"picture", "is a picture, min pixels wide or more", []string{".png", ".jpg", ".jpeg", ".webp"}, ""},
-	{"model", "is a 3D model that loads", []string{".glb", ".obj", ".stl", ".ply"}, ""},
-	{"sound", "can be played, for min to max seconds", []string{".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aiff"}, ""},
-	{"look", "a model that sees says yes to ask", []string{".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".glb", ".pdf"}, "ask"},
+	{"page", "opens without an error, each of steps works, and what its read steps give has words in it", []string{".html", ".htm"}, "",
+		`{"kind": "page", "steps": ["type 12 into #eggs", "click #go", "press ArrowUp 2", "read document.querySelector('#sum').textContent"], "words": ["144"]}`},
+	{"runs", "runs to its end, with args, and prints words", []string{".py"}, "", `{"kind": "runs", "args": ["2026-01-15"], "words": ["Thursday"]}`},
+	{"has", "has all of words in it", nil, "words", ""},
+	{"lacks", "has none of words in it", nil, "words", ""},
+	{"length", "is min to max words long", nil, "size", `{"kind": "length", "min": 250, "max": 400}`},
+	{"links", "names min different links or more", nil, "min", ""},
+	{"json", "is whole JSON, with words among its keys", []string{".json"}, "", ""},
+	{"rows", "is a table of min to max rows, with words as columns", []string{".csv", ".tsv"}, "", ""},
+	{"picture", "is a picture, min pixels wide or more", []string{".png", ".jpg", ".jpeg", ".webp"}, "", ""},
+	{"model", "is a 3D model that loads", []string{".glb", ".obj", ".stl", ".ply"}, "", ""},
+	{"sound", "can be played, for min to max seconds", []string{".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aiff"}, "", ""},
+	{"look", "a model that sees says yes to ask", []string{".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".glb", ".pdf"}, "ask",
+		`{"kind": "look", "ask": "Does the picture show a red boat?"}`},
 }
 
 // orchList is a list of words, or the one there is. (flexStrings cuts one with spaces in it into several.)
@@ -172,6 +177,75 @@ func readOrchPlan(reply string) (orchPlan, error) {
 	return orchPlan{}, errors.New(`the plan has neither pieces nor "alone": true`)
 }
 
+// text is a plan as the rules' example has it (orchExample), a piece to a line: the one way it's written in what a model
+// learns from. Of what Chimera filled in, it leaves out what the rules say goes without saying: that a piece waits for
+// whoever makes its files, and which file a check is of where there's one.
+func (p *orchPlan) text() string {
+	bare := func(checks orchChecks, makes orchList) orchChecks {
+		checks = slices.Clone(checks)
+		for i := range checks {
+			if len(makes) == 1 && strings.EqualFold(checks[i].File, makes[0]) {
+				checks[i].File = ""
+			}
+		}
+		return checks
+	}
+	var b strings.Builder
+	b.WriteString(`{"title": ` + spacedJSON(p.Title))
+	if len(p.Pieces) == 0 {
+		b.WriteString(`, "alone": true`)
+	}
+	if p.Why != "" {
+		b.WriteString(`, "why": ` + spacedJSON(p.Why))
+	}
+	makes := map[string]string{}
+	for _, x := range p.Pieces {
+		for _, m := range x.Makes {
+			makes[strings.ToLower(m)] = x.ID
+		}
+	}
+	for i, x := range p.Pieces {
+		b.WriteString(map[bool]string{true: `, "pieces": [`, false: ","}[i == 0] + "\n ")
+		x.DependsOn = slices.DeleteFunc(slices.Clone(x.DependsOn), func(id string) bool {
+			return slices.ContainsFunc(x.Uses, func(u string) bool { return makes[strings.ToLower(u)] == id })
+		})
+		x.Checks = bare(x.Checks, x.Makes)
+		b.WriteString(spacedJSON(x))
+	}
+	if len(p.Pieces) > 0 {
+		b.WriteByte(']')
+	}
+	if p.Build != nil {
+		b.WriteString(map[bool]string{true: ",\n ", false: ", "}[len(p.Pieces) > 0] + `"build": ` + spacedJSON(orchBuild{Makes: p.Build.Makes, Checks: bare(p.Build.Checks, p.Build.Makes)}))
+	}
+	return b.String() + "}"
+}
+
+// spacedJSON is JSON on one line, with a space after each comma and colon, as it's written by hand.
+func spacedJSON(v any) string {
+	var raw, b bytes.Buffer
+	enc := json.NewEncoder(&raw)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return "null"
+	}
+	in, escaped := false, false
+	for _, c := range bytes.TrimSpace(raw.Bytes()) {
+		b.WriteByte(c)
+		switch {
+		case escaped:
+			escaped = false
+		case in && c == '\\':
+			escaped = true
+		case c == '"':
+			in = !in
+		case !in && (c == ',' || c == ':'):
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
+}
+
 // orchWrong is what's wrong with a plan, each with the piece it's about.
 type orchWrong []string
 
@@ -188,8 +262,9 @@ func (w orchWrong) words() string {
 }
 
 // check says all that keeps a plan from working with what there is, before any of it runs. given are the person's own
-// files, by their paths in the chat's folder. It fills in what can mean only one thing.
-func (c *orchCatalogue) check(p *orchPlan, given []string) (wrong orchWrong) {
+// files, by their paths in the chat's folder, and own those this chat's replies made before, which may be made anew. It
+// fills in what can mean only one thing.
+func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong orchWrong) {
 	switch {
 	case bool(p.Alone) && len(p.Pieces) > 0:
 		wrong.add("alone", "it's true, and there are pieces too: leave one of them out")
@@ -198,9 +273,10 @@ func (c *orchCatalogue) check(p *orchPlan, given []string) (wrong orchWrong) {
 	case len(p.Pieces) > orchPiecesMost:
 		wrong.add("pieces", "%d are more than the %d a plan may have: put together what one model can do at once", len(p.Pieces), orchPiecesMost)
 	}
-	f := orchFiles{from: map[string]string{}, paths: map[string]string{}}
-	for _, g := range given {
-		f.from[strings.ToLower(g)], f.paths[strings.ToLower(g)] = "", g
+	f := orchFiles{from: map[string]string{}, paths: map[string]string{}, own: map[string]bool{}}
+	for i, g := range slices.Concat(given, own) {
+		low := strings.ToLower(g)
+		f.from[low], f.paths[low], f.own[low] = "", g, i >= len(given)
 	}
 	ids := map[string]string{} // as they're written, by their lower case
 	for i := range p.Pieces {
@@ -365,8 +441,12 @@ func orchWordsIn(v any) (out []string) {
 
 // ---------- what goes from piece to piece ----------
 
-// orchFiles are the files a plan speaks of, by their lower case: which piece makes each ("": the person gave it).
-type orchFiles struct{ from, paths map[string]string }
+// orchFiles are the files a plan speaks of, by their lower case: which piece makes each ("": it's there already), and
+// which of those that are there this chat's replies made.
+type orchFiles struct {
+	from, paths map[string]string
+	own         map[string]bool
+}
 
 func (f orchFiles) madeBy(id string, makes orchList, wrong *orchWrong) {
 	for i, m := range makes {
@@ -377,7 +457,7 @@ func (f orchFiles) madeBy(id string, makes orchList, wrong *orchWrong) {
 		}
 		makes[i] = rel
 		low := strings.ToLower(rel)
-		if by, had := f.from[low]; !had {
+		if by, had := f.from[low]; !had || by == "" && f.own[low] {
 			f.from[low], f.paths[low] = id, rel
 		} else if by == "" {
 			wrong.add(id, "makes `%s`, which is the person's own file: use another name", rel)
@@ -403,6 +483,9 @@ func (f orchFiles) waitsFor(x *orchPiece, ids map[string]string, wrong *orchWron
 	}
 	for _, u := range x.Uses {
 		by, ok := f.from[strings.ToLower(u)]
+		if f.own[strings.ToLower(u)] && (by == "build" || by == x.ID) {
+			by = "" // the file as it is now, which that one then makes anew
+		}
 		switch {
 		case ok && by == "build":
 			wrong.add(x.ID, "it uses `%s`, which is only made at the end, by the build", u)

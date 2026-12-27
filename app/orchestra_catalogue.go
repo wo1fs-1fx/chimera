@@ -160,7 +160,7 @@ func (c *orchCatalogue) addHead(p PluginInfo, on string) {
 // orchAssetKinds are the kinds make_assets can make with what the network has.
 func orchAssetKinds(picture, mesh, character bool) (kinds []string) {
 	if picture {
-		kinds = append(kinds, kindPicture, kindPlant, kindGround, kindSky)
+		kinds = append(kinds, kindPicture, kindPlant, kindGround, kindWall, kindSky)
 	}
 	if mesh {
 		kinds = append(kinds, kindObject, kindWeapon, kindVehicle)
