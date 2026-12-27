@@ -36,7 +36,7 @@ function openPlan(el) {
   const box = document.createElement("div");
   box.className = "overlay plan-view";
   box.innerHTML = `<div class="dialog plan-dlg" role="dialog" aria-modal="true" aria-labelledby="plan-title">
-    <div class="plan-head"><div class="plan-titles"><h2 class="dialog-title" id="plan-title">${esc(plan.title || "The plan as a drawing")}</h2>
+    <div class="plan-top"><div class="plan-titles"><h2 class="dialog-title" id="plan-title">${esc(plan.title || "The plan as a drawing")}</h2>
       <p class="fine">Drag a step to where it belongs, or beside another to do both at once. Double-click one to change its words.</p></div>
       <div class="plan-acts"><button type="button" class="btn quiet small" data-plan="over" disabled>Start over</button><button type="button" class="btn small" data-plan="close">Close</button></div></div>
     <div class="plan-body"><div class="plan-board"><iframe sandbox="allow-scripts" src="plan-board" title="The plan as a drawing"></iframe></div>
