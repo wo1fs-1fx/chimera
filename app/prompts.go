@@ -190,6 +190,7 @@ It is a pile only when all of this is true:
 1. Every thing gets an answer of its own, by the same instructions.
 2. Whoever answers for one thing doesn't need to see the other things, nor what was answered for them.
 3. The result is those answers one after the other: a list, a table, or a text or a program for each thing.
+One more line about all of them, a total at the end or an introduction, doesn't stand in the way: say it under "also".
 
 It is no pile when the things belong together or have to be seen together: chapters of one story, paragraphs of one text, steps of one plan, wishes for one page, game or program, parts of a program that call each other, numbers to add up, things to compare, sort, rank, group or choose from. It is no pile when the person wants it done in one go or by one alone. When you aren't sure, it is no pile.
 
@@ -199,24 +200,24 @@ Reply with JSON only. When it's no pile, only this:
 When it is one, all of this:
 {"why": "one sentence: what the job is, and why nobody needs the other things for it",
  "pile": true,
- "list": "the letter of the list whose things get the answers. \"new\" when the things aren't there yet and the person wants a number of them made up",
+ "list": "the letter of the list that says what each answer is about, like the mails to answer or the descriptions of the programs to write. \"new\" only when no list says it, and the person wants a number of things made up",
  "first": the number in square brackets of the first thing on it that really is one: 1, or 2 when [1] still belongs to the instructions,
  "after": "the first five words of what stands in the last thing but is meant for all of them, copied exactly. \"\" when there's nothing like that",
  "title": "two to four words for the whole job, like Customer mails",
  "one": "what one of the things is called, like mail",
  "many": "what several are called, like mails",
  "answer": "what one answer holds, how long it is and in what tone, so that writers who don't know of each other write alike. Only what the request says or plainly wants, with what earlier messages say about it",
- "form": "objects when the request wants JSON, table, csv, code when all of them go into one program or file one after the other, else text",
- "fields": ["for objects, table and csv: the names of the fields or columns of one answer, in their order, as the request names them"],
+ "form": "how the result looks to the person. table when they want a table or columns, csv when they want CSV, objects only when they want JSON, code when all answers go into one program or file one after the other, text for everything else",
+ "fields": ["for table, csv and objects: the names of the columns or fields of one answer, in their order, as the request names them"],
  "words": about how many words one answer has,
- "hard": true when an answer has to be worked out (rules to apply, dates, sums, logic, facts to weigh), false when it's only written, translated, described or put into a kind,
- "also": "what the request wants besides one answer for each thing, about all of them together: a total, a summary, the three best, an introduction. \"\" when it wants nothing like that",
+ "hard": true when an answer has to be worked out from rules, dates, sums or logic, false when it's written, translated, described, programmed or put into a kind,
+ "also": "something more that has to be written about all of them together, besides one answer for each: a total, a summary, the three best, an introduction. \"\" when nothing more is to be written. What the person will do with the answers isn't it",
  "where": "before or after: where that stands",
- "checks": [up to 8 rules of the request that a program can test on one answer without knowing the right one, each like one of these, with the field it's about ("" for a text):
-   {"field": "kind", "one_of": ["all", "the", "values", "it", "may", "have"]},
-   {"field": "reply", "most_words": 80},
-   {"field": "reply", "has": "words that have to stand in every one, exactly"},
-   {"field": "reply", "names": "the other field whose value has to be named in it when there is one"}]}`
+ "checks": [rules that the request itself makes for every answer and that a program can test without knowing the right one, 6 at most, none when there are none. Each has one of these forms, with the field it's about, or "" for a text:
+   {"field": "colour", "one_of": ["red", "blue"]} when it lists all the values the field may have,
+   {"field": "note", "most_words": 80} when it says how long the text may be,
+   {"field": "note", "has": "Best wishes"} when these very words have to stand in every one,
+   {"field": "note", "names": "price"} when the text has to say what another field holds]}`
 
 // pileAskEnd stands after the request: its last words are often an order, and a model that reads one begins with it.
 const pileAskEnd = "\n\n---\nDon't do the job. Say only whether this request is a pile, as the JSON described."

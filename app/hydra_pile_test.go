@@ -267,39 +267,123 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 		t.Errorf("its model is told\n%s", back)
 	}
 	// An order that isn't there needs no naming, and a few words over the limit are a matter of how one counts.
-	fine := p.read("["+mail(1, `"A-001"`, `""`, "About A-001: yes.", "About it: yes. Tern and Fell")+","+good(2, "yes.", strings.Repeat("w ", 76))+"]", things[:2], false)
+	if n := len(strings.Fields("About A-002: " + strings.Repeat("w ", 79) + "Tern and Fell")); n != 84 {
+		t.Fatalf("the long one has %d words", n)
+	}
+	fine := p.read("["+mail(1, `"A-001"`, `""`, "About A-001: yes.", "About it: yes. Tern and Fell")+","+mail(2, "yes.", strings.Repeat("w ", 79)+"Tern and Fell")+"]", things[:2], false)
 	if _, said := p.faults(things[:2], fine, &ruleWatch{}); len(said) > 0 {
 		t.Errorf("good ones went back: %q", said)
 	}
 }
 
-// A rule that most answers of two parts break isn't one the request makes, and nobody is held to it any more. In one
-// part alone it's the part that's wrong: on Dec 27 2026 one had forgotten the number in seven of its eight mails.
-func TestARuleThatMostAnswersBreakIsLetGo(t *testing.T) {
-	p := madePile(t, pileMails(20), pileYes) // a reply names its order
-	w := &ruleWatch{}
-	part := func(from, wrong int) map[int]pileAnswer {
+// A rule that's easily read into a request, like what a text has to name, counts only while most answers keep it: so one
+// part that forgot it goes back, and a rule that nobody keeps is none. How long a text may be counts from the start, and
+// any rule goes when what went back for it stays as it was.
+func TestARuleThatIsntTheRequestsIsLetGo(t *testing.T) {
+	goal := strings.Replace(pileMails(40), "# The rules", "At most 80 words a reply.\n\n# The rules", 1)
+	p := madePile(t, goal, pileYes)
+	names := slices.IndexFunc(p.rules, func(r pileRule) bool { return r.Names != "" })
+	most := slices.IndexFunc(p.rules, func(r pileRule) bool { return r.Most > 0 })
+	if names < 0 || most < 0 {
+		t.Fatalf("the rules are %+v", p.rules)
+	}
+	part := func(from, wrong int, how ...string) map[int]pileAnswer {
 		var all []string
 		var things []int
 		for n := from; n < from+4; n++ {
 			o := mail(n)
 			if n < from+wrong {
-				o = mail(n, "About A", "About B")
+				o = mail(n, how...)
 			}
 			all, things = append(all, o), append(things, n-1)
 		}
 		return p.read("["+strings.Join(all, ",")+"]", things, false)
 	}
-	names := slices.IndexFunc(p.rules, func(r pileRule) bool { return r.Names != "" })
-	w.saw(p, part(1, 4))
-	w.saw(p, part(5, 0))
-	if !w.holds(names) {
-		t.Error("one bad part let the rule go")
+	forgot, long := []string{"About A", "About B"}, []string{"yes", strings.Repeat("yes ", 100)}
+	w := &ruleWatch{}
+	w.saw(p, part(1, 4, forgot...))
+	if w.holds(p, names) {
+		t.Error("the first four answers all break it, and nothing says that it's a rule")
 	}
-	w.saw(p, part(9, 4))
-	w.saw(p, part(13, 1))
-	if w.holds(names) {
-		t.Error("9 of 16 answers break the rule, and it still counts")
+	w = &ruleWatch{}
+	w.saw(p, part(1, 0))
+	w.saw(p, part(5, 4, forgot...))
+	if !w.holds(p, names) {
+		t.Error("one part forgot what the other had, and isn't told so")
+	}
+	w.saw(p, part(9, 4, forgot...))
+	if w.holds(p, names) {
+		t.Error("8 of 12 answers break it, and it still counts")
+	}
+	w = &ruleWatch{}
+	first := part(1, 4, long...)
+	w.saw(p, first)
+	if !w.holds(p, most) {
+		t.Error("the request says how long they may be, and it doesn't count since all are longer")
+	}
+	for i := range 3 {
+		w.cameBack(p, first[i], first[i])
+	}
+	if !w.holds(p, most) {
+		t.Error("three that stay as they were let it go")
+	}
+	w.cameBack(p, first[3], first[3])
+	if w.holds(p, most) {
+		t.Error("four came back as they were, and it still counts")
+	}
+	good := part(1, 0)
+	for i := range 2 {
+		w.cameBack(p, first[i], good[i])
+	}
+	if !w.holds(p, most) {
+		t.Error("two of six came back right, so it can be kept")
+	}
+}
+
+// What isn't in the request is no rule of it, and a number is one of words only where it says so.
+func TestARuleHasToStandInTheRequest(t *testing.T) {
+	fields := []pileField{{name: "kind"}, {name: "note", kind: "words"}, {name: "price", kind: "number"}, {name: "nr", kind: "number"}}
+	common := "Sort these 40 notes: each is a wish, a bug or praise. A note has max. 60 words, or eighty words if needed, and ends with “Best wishes, Alex”. Name the price in it."
+	for _, c := range []struct {
+		rule pileRule
+		ok   bool
+	}{
+		{pileRule{Field: "kind", OneOf: []string{"wish", "bug", "praise"}}, true},
+		{pileRule{Field: "Kind", OneOf: []string{"Wish", "Bug"}}, true},
+		{pileRule{Field: "kind", OneOf: []string{"wish", "bug", "question"}}, false},
+		{pileRule{Field: "kind", OneOf: []string{"wish"}}, false},
+		{pileRule{Field: "sort", OneOf: []string{"wish", "bug"}}, false},
+		{pileRule{Field: "note", Most: 60}, true},
+		{pileRule{Field: "note", Most: 80}, true},
+		{pileRule{Field: "note", Most: 40}, false}, // that's how many notes there are
+		{pileRule{Field: "price", Most: 60}, false},
+		{pileRule{Field: "note", Has: "best wishes, Alex"}, true},
+		{pileRule{Field: "note", Has: "Kind regards"}, false},
+		{pileRule{Field: "note", Names: "price"}, true},
+		{pileRule{Field: "price", Names: "note"}, false},
+		{pileRule{Field: "note", Names: "nr"}, false},
+		{pileRule{Field: "note", Names: "size"}, false},
+	} {
+		if got := pileRules([]pileRule{c.rule}, common, fields, "nr"); (len(got) == 1) != c.ok {
+			t.Errorf("%+v: %+v", c.rule, got)
+		}
+	}
+}
+
+// A model's answer with a slip in it is read up to there, and what the request itself says settles what a model mixes up:
+// a table that it calls objects, things to make up that stand in a list.
+func TestASlipInTheAnswerCostsOnlyItself(t *testing.T) {
+	towns := "Give me a table of these towns with the country:\n" + strings.Join(strings.Fields("Paris Rome Oslo Bern Prague Vienna Lisbon Madrid"), "\n")
+	says := `{"pile": true, "list": "new", "one": "town", "many": "towns", "form": "objects", "fields": ["Town", "Country"], "words": 4, "checks": [{"field": "Town", "has": '"""'}]}`
+	p := madePile(t, towns, says)
+	if len(p.things) != 8 || p.made || p.form != pileTable || len(p.rules) != 0 {
+		t.Errorf("%d things, made up: %v, %s, %+v", len(p.things), p.made, p.form, p.rules)
+	}
+	if p := madePile(t, strings.Replace(towns, "a table", "CSV", 1), says); p.form != pileCSV {
+		t.Errorf("CSV came as %s", p.form)
+	}
+	if p := madePile(t, strings.Replace(towns, "a table", "JSON", 1), says); p.form != pileObjects {
+		t.Errorf("JSON came as %s", p.form)
 	}
 }
 

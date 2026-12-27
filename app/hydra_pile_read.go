@@ -7,8 +7,7 @@ package main
 //
 // It says "wrong" only about what it's sure of, since a good answer that's written again may come back worse. So it
 // forgives what it can put right itself: a list that isn't quite JSON, a number written as words, a part numbered from 1
-// again, a field in another place. And a rule that most answers of two parts break is taken for one the request doesn't
-// make: it isn't held against any others.
+// again, a field in another place. And a rule may be one the request doesn't make, however a model came to it (ruleWatch).
 
 import (
 	"bytes"
@@ -23,8 +22,8 @@ import (
 )
 
 const (
-	pileBackMost  = 12 // faults named in one message
-	pileRuleLeast = 6  // answers a rule has been tried on before it can be let go
+	pileBackMost = 12 // faults named in one message
+	pileStands   = 4  // answers that come back as they were before a rule is let go
 )
 
 // pileAnswer is what came back for one thing.
@@ -498,34 +497,59 @@ func withThousands(s string) string {
 	return whole
 }
 
-// ruleWatch counts how many answers break each rule as they first come back. A rule that most of them break isn't one of
-// the request, however the model came to it.
+// ruleWatch finds the rules that aren't any of the request's. That a text has to have certain words in it, or to name
+// what another field holds, is easily read into one: such a rule counts only as long as at least half of the answers keep
+// it as they first come back. (On Dec 27 2026 one part had forgotten the number in seven of its eight mails, where the
+// others had it.) How long a text may be and which values there are stands in the request, and models do break that at
+// first, so it counts from the start. Any rule goes when answers that went back for it stay as they were.
 type ruleWatch struct {
-	tried, broke, parts []int // by the rule's place
+	tried, broke, stood, mended []int // by the rule's place
+}
+
+func (w *ruleWatch) ready(p *pile) {
+	if w.tried == nil {
+		n := len(p.rules)
+		w.tried, w.broke, w.stood, w.mended = make([]int, n), make([]int, n), make([]int, n), make([]int, n)
+	}
 }
 
 // saw takes a part's first answers in.
 func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
-	if w.tried == nil {
-		w.tried, w.broke, w.parts = make([]int, len(p.rules)), make([]int, len(p.rules)), make([]int, len(p.rules))
-	}
+	w.ready(p)
 	for k, r := range p.rules {
-		n := 0
 		for _, a := range answers {
+			w.tried[k]++
 			if r.breaks(p, a) != "" {
-				n++
+				w.broke[k]++
 			}
 		}
-		w.tried[k], w.broke[k] = w.tried[k]+len(answers), w.broke[k]+n
-		if n > 0 {
-			w.parts[k]++
+	}
+}
+
+// cameBack takes in what became of an answer that went back.
+func (w *ruleWatch) cameBack(p *pile, was, now pileAnswer) {
+	w.ready(p)
+	for k, r := range p.rules {
+		if r.breaks(p, was) == "" {
+			continue
+		}
+		if r.breaks(p, now) == "" {
+			w.mended[k]++
+		} else {
+			w.stood[k]++
 		}
 	}
 }
 
 // holds says whether a rule counts.
-func (w *ruleWatch) holds(k int) bool {
-	return w.tried == nil || w.parts[k] < 2 || w.tried[k] < pileRuleLeast || 2*w.broke[k] <= w.tried[k]
+func (w *ruleWatch) holds(p *pile, k int) bool {
+	if w.tried == nil {
+		return true
+	}
+	if r := p.rules[k]; (r.Has != "" || r.Names != "") && 2*w.broke[k] > w.tried[k] {
+		return false
+	}
+	return w.stood[k] < pileStands || w.stood[k] <= 2*w.mended[k]
 }
 
 // ---------- what goes back ----------
@@ -541,7 +565,7 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 		default:
 			why = slices.Clone(a.broken)
 			for k, r := range p.rules {
-				if b := r.breaks(p, a); b != "" && w.holds(k) {
+				if b := r.breaks(p, a); b != "" && w.holds(p, k) {
 					why = append(why, b)
 				}
 			}

@@ -595,6 +595,11 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		r.took(g, ev)
 		taken := false
 		for i, a := range r.p.read(again, bad, ev.DoneReason == "length") {
+			if was, had := got[i]; had {
+				r.mu.Lock()
+				r.watch.cameBack(r.p, was, a)
+				r.mu.Unlock()
+			}
 			if was, had := got[i]; better(a, was, had, r.p) && (!had || a.text != was.text) {
 				got[i], taken = a, true
 			}

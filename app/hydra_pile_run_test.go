@@ -403,17 +403,31 @@ func TestWhatsWrongGoesBackToItsModel(t *testing.T) {
 // first whole answer counts. The slow one is called off, and nobody waits for it.
 func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
-	never := make(chan struct{})
+	never, calledOff := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(never) })
+	go func() { // the last part is done only once the slow one has heard that nobody waits for it any more
+		for end := time.Now().Add(18 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			by["Attic"].mu.Lock()
+			off := by["Attic"].off
+			by["Attic"].mu.Unlock()
+			if off > 0 {
+				break
+			}
+		}
+		close(calledOff)
+	}()
 	for name, o := range by {
 		o.waits = func(q pileAsked) chan struct{} {
-			if name == "Attic" && q.kind == "part" {
+			switch {
+			case q.kind != "part":
+			case name == "Attic":
 				return never
+			case slices.Contains(q.things, 24):
+				return calledOff
 			}
 			return after(30 * time.Millisecond)
 		}
 	}
-	by["Attic"].says = func(q pileAsked) string { return "" }
 	began := time.Now()
 	run := pileTask(t, a, pileMails(24))
 	also := false
@@ -508,6 +522,17 @@ func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
 	if len(by["Laptop"].was("part")) == 0 {
 		t.Error("the one with no use was never asked, so this shows nothing")
 	}
+	tries := 0
+	for _, o := range by {
+		for _, q := range o.was("part") {
+			if slices.Contains(q.things, 7) {
+				tries++
+			}
+		}
+	}
+	if tries != pileGoes {
+		t.Errorf("mail 7 was begun %d times", tries)
+	}
 	seen := map[int]int{}
 	for _, q := range by["Laptop"].was("part") {
 		for _, n := range q.things {
@@ -595,12 +620,19 @@ func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 // Things that a request gives only a number for get a list first, and every part has all of it, so that no two are alike.
 func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
+	var mu sync.Mutex
+	lists := 0
 	for _, o := range by {
 		o.says = func(q pileAsked) string {
 			switch q.kind {
 			case "question":
 				return `{"pile": true, "list": "new", "title": "Night market", "one": "shop", "many": "shops", "answer": "a paragraph about the shop", "form": "text", "words": 120}`
 			case "list":
+				mu.Lock()
+				defer mu.Unlock()
+				if lists++; lists == 1 {
+					return lots(1, 11, "@. **Shop N@**: sells @ kinds of lamps\n") // one short
+				}
 				return "Here you are:\n" + lots(1, 12, "@. **Shop N@**: sells @ kinds of lamps\n")
 			}
 			var b strings.Builder
@@ -615,6 +647,9 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 	m := replyOf(t, a, run)
 	if rec.Phase != "done" || rec.Pile == nil || !rec.Pile.Made || rec.Pile.Count != 12 || strings.Count(m.Content, "### Shop N") != 12 || !strings.HasPrefix(m.Content, "### Shop N1\n\nThe lamps glow, all 1 of them.\nCome in.\n\n### Shop N2\n\n") {
 		t.Fatalf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
+	}
+	if lists != 2 {
+		t.Errorf("a list that was one short was taken: %d were asked for", lists)
 	}
 	for _, o := range by {
 		for _, q := range o.was("part") {

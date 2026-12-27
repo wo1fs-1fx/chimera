@@ -81,6 +81,7 @@ type pile struct {
 	made             bool   // a model wrote the list
 	common           string // the request without its things: what every part gets
 	head             string // what it takes to read a thing: a table's first lines
+	inJSON           bool   // the things are objects in JSON themselves
 
 	form   string
 	answer string      // what an answer holds, so that several writers write alike
@@ -182,12 +183,31 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 // commaRe is a comma before the end of a list or an object, which models write and JSON doesn't have.
 var commaRe = regexp.MustCompile(`,\s*([}\]])`)
 
+// fieldsRead is the fields of the object in a model's reply, as far as it's JSON: what comes after a slip is left out.
+func fieldsRead(reply string) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	at := strings.IndexByte(reply, '{')
+	if at < 0 {
+		return out
+	}
+	dec := json.NewDecoder(strings.NewReader(commaRe.ReplaceAllString(reply[at:], "$1")))
+	_, _ = dec.Token()
+	for dec.More() {
+		k, err := dec.Token()
+		var v json.RawMessage
+		if err != nil || dec.Decode(&v) != nil {
+			break
+		}
+		if name, ok := k.(string); ok {
+			out[name] = v
+		}
+	}
+	return out
+}
+
 // readPileSays reads the model's answer, field by field: one it wrote in another way than asked costs only itself.
 func readPileSays(reply string) (s pileSays, ok bool) {
-	var raw map[string]json.RawMessage
-	if !extractJSON(reply, &raw) && !extractJSON(commaRe.ReplaceAllString(reply, "$1"), &raw) {
-		return s, false
-	}
+	raw := fieldsRead(reply)
 	words := func(k string) string {
 		var t flexText
 		if json.Unmarshal(raw[k], &t) != nil {
@@ -300,7 +320,13 @@ func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, st
 		p.title = upperFirst(p.many)
 	}
 	numbered := false
-	switch at, made := says.which(len(lists)); {
+	at, made := says.which(len(lists))
+	if made { // but one of the request's lists has just as many, or it names no number: then that's what they are about
+		if k := slices.IndexFunc(lists, func(l textList) bool { return len(l.Items) == asked || asked < pileLeast && len(lists) == 1 }); k >= 0 {
+			at, made = k, false
+		}
+	}
+	switch {
 	case made && asked < pileLeast:
 		return nil, "the request names no number of things to make up"
 	case made:
@@ -351,7 +377,7 @@ func (p *pile) takeThings(goal string, l textList, first int, after string) {
 	}
 	last := &items[len(items)-1]
 	last.To = endBefore(goal, *last, after)
-	p.head, p.tagged = l.Head, !l.Numbered
+	p.head, p.tagged, p.inJSON = l.Head, !l.Numbered, l.Kind == "objects"
 	for k, it := range items {
 		th := pileThing{n: it.N, name: it.Name, text: strings.TrimSpace(goal[it.From:it.To])}
 		if !l.Numbered {
@@ -360,7 +386,7 @@ func (p *pile) takeThings(goal string, l textList, first int, after string) {
 		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
 			th.name = "" // "Mail 17" is its number again
 		}
-		if l.Kind == "objects" {
+		if p.inJSON {
 			th.key = ownKey(th.text)
 		}
 		p.things = append(p.things, th)
@@ -452,6 +478,8 @@ var (
 	pileForms = []string{pileObjects, pileTable, pileCSV, pileText, pileCode}
 	// numberFields are what a field with a thing's number is called, beside what the things are called.
 	numberFields = []string{"#", "n", "no", "no.", "nr", "nr.", "num", "number", "id", "index", "item", "nummer"}
+	jsonAskedRe  = regexp.MustCompile(`(?i)\bjsonl?\b|\byaml\b`)
+	csvAskedRe   = regexp.MustCompile(`(?i)\bcsv\b|comma[- ]separated|separated by (?:commas|semicolons)`)
 	quotedKeyRe  = regexp.MustCompile(`"([^"\\\n]{1,60})"\s*:`)
 )
 
@@ -466,6 +494,11 @@ func (p *pile) takeForm(says pileSays, numbered bool) (why string) {
 	}
 	if p.form == pileText || p.form == pileCode {
 		return ""
+	}
+	if p.form == pileObjects && !p.inJSON && !jsonAskedRe.MatchString(p.common) && !strings.Contains(p.common, `{"`) { // nobody wants JSON who doesn't say so
+		if p.form = pileTable; csvAskedRe.MatchString(p.common) {
+			p.form = pileCSV
+		}
 	}
 	for _, f := range says.Fields {
 		if f = strings.TrimSpace(f); f != "" && utf8.RuneCountInString(f) <= 60 && !slices.ContainsFunc(p.fields, func(g pileField) bool { return g.name == f }) && f != pileMark {
@@ -624,17 +657,20 @@ func braceEnd(s string) int {
 func pileRules(rules []pileRule, common string, fields []pileField, number string) (out []pileRule) {
 	plain := alikeText(common)
 	has := func(s string) bool { return s != "" && containsWord(plain, alikeText(s)) }
+	kind := map[string]string{}
 	field := func(name string) (string, bool) {
 		if len(fields) == 0 {
 			return "", true // a text: it's about all of it
 		}
 		for _, f := range fields {
 			if strings.EqualFold(f.name, name) {
+				kind[f.name] = f.kind
 				return f.name, true
 			}
 		}
 		return "", false
 	}
+	aText := func(name string) bool { return kind[name] == "" || kind[name] == "words" }
 	for _, r := range rules {
 		name, ok := field(r.Field)
 		if !ok || len(out) == 8 {
@@ -644,11 +680,11 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 		switch {
 		case len(r.OneOf) > 1 && len(r.OneOf) <= 40 && len(fields) > 0 && !slices.ContainsFunc(r.OneOf, func(v string) bool { return !has(v) }):
 			one.OneOf = r.OneOf
-		case r.Most > 2 && r.Most <= 5000 && (has(strconv.Itoa(r.Most)) || has(numberSaid(r.Most))):
+		case r.Most > 2 && r.Most <= 5000 && aText(name) && saysWords(plain, r.Most):
 			one.Most = r.Most
-		case utf8.RuneCountInString(r.Has) > 1 && utf8.RuneCountInString(r.Has) <= 80 && has(r.Has):
+		case utf8.RuneCountInString(r.Has) > 1 && utf8.RuneCountInString(r.Has) <= 80 && aText(name) && has(r.Has):
 			one.Has = r.Has
-		case r.Names != "" && len(fields) > 0:
+		case r.Names != "" && len(fields) > 0 && aText(name):
 			other, ok := field(r.Names)
 			if !ok || other == name || other == number { // its number is ours, not its customer's
 				continue
@@ -661,6 +697,19 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 	}
 	return out
 }
+
+// saysWords says whether a text names that number of words: "at most 80 words", not "80 mails".
+func saysWords(plain string, n int) bool {
+	for _, m := range wordLimitRe.FindAllStringSubmatch(plain, -1) {
+		if m[1] == strconv.Itoa(n) || m[1] != "" && m[1] == numberSaid(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// wordLimitRe is a number, or a word for one, with a word for words behind it, in the languages people are likely to write in.
+var wordLimitRe = regexp.MustCompile(`([0-9]+|[a-z]+(?:-[a-z]+)?)(?:-| )(?:words?|wörtern?|worte?n?|mots?|palabras?|parole?|palavras?|woorden|ord|słów)(?:[^\p{L}]|$)`)
 
 // numberSaid is a number as a word, "" for one that isn't said in a word or two here.
 func numberSaid(n int) string {
