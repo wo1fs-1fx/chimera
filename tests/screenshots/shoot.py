@@ -84,6 +84,13 @@ def drag(c, a, b):
     c.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": b[0], "y": b[1], "button": "left", "clickCount": 1})
 
 
+def press(c, js):
+    """A click with the mouse. One made by a script counts as the keyboard's, and what has the focus after it is drawn with a frame."""
+    x, y = c.eval("(() => { const e = %s; e.scrollIntoView({block: 'nearest'}); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()" % js)
+    for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+        c.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})})
+
+
 def run(out):
     """Take the eight screenshots into the folder `out`."""
     global OUT
@@ -152,7 +159,7 @@ def run(out):
         c.resize(W, 900)
         type_and_send(c, IDEA, device="MacBook Pro")
         c.until("[...document.querySelectorAll('#messages [data-msg-act=plan]')].some((x) => x.getClientRects().length)", 60, "the way to change the plan")
-        c.eval("[...document.querySelectorAll('#messages [data-msg-act=plan]')].find((x) => x.getClientRects().length).click()")
+        press(c, "[...document.querySelectorAll('#messages [data-msg-act=plan]')].find((x) => x.getClientRects().length)")
         c.until("!!document.querySelector('.plan-board iframe')", 10, "the board")
         time.sleep(2.5)
         board = inside(c, "/plan-board")
@@ -169,7 +176,8 @@ def run(out):
         time.sleep(1.2)
         print("the plan:", c.eval("document.querySelector('.plan-said').innerText").replace("\n", " | ")[:300])
         c.shot(os.path.join(OUT, "plan.png"))
-        c.eval("document.querySelector('[data-plan=close]').click()")
+        press(c, "document.querySelector('[data-plan=close]')")
+        c.until("!document.querySelector('.plan-board')", 5, "the board to go")
         print("plan ok")
 
         # 6. a long task, as a person would start it
