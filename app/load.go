@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -337,7 +338,7 @@ func (m *loadMeter) readMac(sys SysInfo, now time.Time) (Load, bool) {
 	case len(ns) > 0 && was == nil:
 		return l, false // the first look
 	case len(ns) > 0:
-		l.GPU, l.Others = gpuShares(was, ns, now.Sub(at), chimerasAmong(working(was, ns), os.Getpid(), procs()))
+		l.GPU, l.Others = gpuShares(was, ns, now.Sub(at), nobodysWork(working(was, ns), os.Getpid(), procs()))
 	default: // a Mac whose driver doesn't say who: how busy it is now
 		l.GPU, m.moment = macGPUBusy(), true
 	}
@@ -447,6 +448,24 @@ func chimerasAmong(pids []int, self int, of func(pid int) (ppid int, name string
 		ours[pid] = is(pid, 0)
 	}
 	return ours
+}
+
+// desktops are the programs that draw a computer's desktop, by their names (Linux cuts them at 15 letters). They draw most while
+// something moves on it, Chimera's own lights as well: on a laptop they had a quarter of the card beside a model, and once it stood
+// still a third (Dec 27 2026).
+var desktops = []string{"gnome-shell", "xorg", "xwayland", "mutter-x11-fram", "kwin_wayland", "kwin_x11", "plasmashell", "cinnamon", "muffin", "cosmic-comp",
+	"sway", "hyprland", "weston", "labwc", "wayfire", "niri", "river", "xfwm4", "marco", "compiz", "picom", "dwm", "windowserver"}
+
+// nobodysWork is which of pids use a card for nobody's work: Chimera's and Ollama's programs, and what draws the desktop. A program
+// that the desktop started isn't one of them.
+func nobodysWork(pids []int, self int, of func(pid int) (ppid int, name string, ok bool)) map[int]bool {
+	none := chimerasAmong(pids, self, of)
+	for _, pid := range pids {
+		if _, name, ok := of(pid); ok && slices.Contains(desktops, strings.ToLower(strings.TrimSuffix(name, ".exe"))) {
+			none[pid] = true
+		}
+	}
+	return none
 }
 
 // working is the programs that used the GPU between two looks.
@@ -601,7 +620,7 @@ func (m *loadMeter) nvidiaOthers(gpu int, now time.Time) int {
 			users = append(users, pid)
 		}
 	}
-	ours := chimerasAmong(users, os.Getpid(), procs())
+	ours := nobodysWork(users, os.Getpid(), procs())
 	rest := 0
 	for _, pid := range users {
 		if !ours[pid] {

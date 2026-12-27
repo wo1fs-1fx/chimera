@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.5** | not yet | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
 | **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
 | **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
 | **1.4.2** | not yet | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
@@ -32,6 +33,11 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.5: and drawing it costs less (not released yet)
+
+- **What draws the desktop never holds a model up.** On a Linux laptop it still had a quarter of the card for as long as a step ran, and the model there went on making room for it. It's left out of what other programs use, on Macs and Windows too.
+- **Chimera's window on Linux is calmer.** The ring around the logo breathes while a step runs, and there that had the whole desktop drawn again at the screen's full rate. It breathes in small steps now.
 
 ### 1.4.4: a desktop isn't work (not released yet)
 

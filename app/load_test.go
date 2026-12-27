@@ -569,3 +569,19 @@ func TestASlowCardsTimeIsWorthLess(t *testing.T) {
 		}
 	}
 }
+
+// A desktop being drawn is nobody's work, a game that was started from it is its person's.
+func TestADesktopIsNobodysWork(t *testing.T) {
+	type one struct {
+		ppid int
+		name string
+	}
+	all := map[int]one{1: {0, "systemd"}, 500: {1, "chimera"}, 510: {500, "llama-server"}, 700: {1, "gnome-shell"}, 710: {700, "game"}, 720: {1, "Xwayland"}, 730: {700, "ollama"}, 740: {1, "dwm.exe"}, 750: {1, "WindowServer"}, 760: {1, "blender"}}
+	of := func(pid int) (int, string, bool) { p, ok := all[pid]; return p.ppid, p.name, ok }
+	got := nobodysWork([]int{510, 700, 710, 720, 730, 740, 750, 760, 999}, 500, of)
+	for pid, want := range map[int]bool{510: true, 700: true, 710: false, 720: true, 730: true, 740: true, 750: true, 760: false, 999: false} {
+		if got[pid] != want {
+			t.Errorf("%s: nobody's work %v, want %v", all[pid].name, got[pid], want)
+		}
+	}
+}

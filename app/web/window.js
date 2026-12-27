@@ -26,6 +26,7 @@
 // player under a reply stays empty, or has only sound: a line there says which package it is.
 (function () {
   if (!window.chimeraApp || window.chimeraApp.kind !== "linux") return;
+  document.documentElement.classList.add("on-linux"); // app.css: what breathes does so in steps
   const look = (e) => {
     const v = e.target, figure = v instanceof HTMLVideoElement && v.closest("figure.video");
     if (!figure || figure.querySelector(".needs") || !/\.mp4\b/i.test(figure.textContent)) return;

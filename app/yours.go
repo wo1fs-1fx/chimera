@@ -339,7 +339,7 @@ func (y *yoursFirst) see(ctx context.Context, d time.Duration, still bool) int {
 		if !ok || !known || len(now) == 0 {
 			return -1
 		}
-		_, others := gpuShares(was, now, time.Since(at), chimerasAmong(working(was, now), os.Getpid(), procs()))
+		_, others := gpuShares(was, now, time.Since(at), nobodysWork(working(was, now), os.Getpid(), procs()))
 		return others
 	}
 	wait()
