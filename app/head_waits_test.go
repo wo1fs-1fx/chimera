@@ -316,10 +316,10 @@ func TestAComputerWhoseCardIsTakenLeavesTheWorkToOthers(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if all := strings.Join(said, "\n"); !strings.Contains(all, "Making the mud: picture of mud once FX4's graphics card is free… 0.00\n") || !strings.Contains(all, "Making the mud: picture of mud on FX4… 0.1") {
+	if all := strings.Join(said, "\n"); !strings.Contains(all, "Making the mud: texture of mud once FX4's graphics card is free… 0.00\n") || !strings.Contains(all, "Making the mud: texture of mud on FX4… 0.47") {
 		t.Errorf("it said:\n%s", all)
 	}
-	if took := run.took["fx4 picture"]; took < time.Second || took > 2*time.Second {
+	if took := run.took["fx4 surface"]; took < time.Second || took > 2*time.Second {
 		t.Errorf("the wait counts as its time: %s", took)
 	}
 }

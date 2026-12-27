@@ -50,8 +50,8 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	}
 	h.heardUpdateLocked(d, says(stampA, nil))
 	state("")
-	d.appVer = "1.4.0"
-	if n, err := h.OrderUpdate(m, []string{"dev1"}); n != 0 || err == nil || !strings.Contains(err.Error(), "a later version already, Chimera 1.4.0") {
+	d.appVer = "9.0.0"
+	if n, err := h.OrderUpdate(m, []string{"dev1"}); n != 0 || err == nil || !strings.Contains(err.Error(), "a later version already, Chimera 9.0.0") {
 		t.Errorf("one that wouldn't take it is asked: %d, %v", n, err)
 	}
 	d.appVer = "1.3.0"

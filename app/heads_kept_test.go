@@ -35,7 +35,7 @@ func TestWhatAProgramPrintsIsKeptUpToItsLimit(t *testing.T) {
 // A step that was lost with the network's host is asked for once more, on the only computer that can do it too. A second
 // time, or for a reason of its own, it isn't.
 func TestAStepLostWithTheHostIsAskedForAgain(t *testing.T) {
-	pic, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+	pic := propPicture(t)
 	lost := errors.New(stepLost)
 	for _, c := range []struct {
 		says  []error
