@@ -177,7 +177,7 @@ def whole(a):
     rows, run = rows_of(a.name, "whole"), chimera.Running(a.port)
     state = run("GET", "/api/state")
     if a.lead == "orchestra" and not (state.get("settings") or {}).get("orchestrator"):
-        raise Wrong("the orchestrator is off in that Chimera, or it's one from before there was one. Whether it's on is for its person to say")
+        raise Wrong("the orchestrator is off in that Chimera, or it's a release, which has it locked (README.md). Whether it's on is for its person to say")
     if a.group:
         a.group = run.group(a.group)
     how = {"model": a.model if a.lead != "hydra" else "hydra", "lead": a.lead, "thinking": a.thinking}

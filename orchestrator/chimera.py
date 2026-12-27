@@ -38,7 +38,8 @@ def binary(path=None):
     os.makedirs(WORK, exist_ok=True)
     new, out = os.path.join(WORK, f"chimera-{os.getpid()}"), os.path.join(WORK, "chimera")
     try:
-        subprocess.run([go, "build", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
+        # (the tag: a copy whose orchestrator can be switched on, which a release's can't yet)
+        subprocess.run([go, "build", "-tags", "orchestra", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         raise Wrong(f"the app couldn't be built ({e}): name a finished one with --app") from None
     os.replace(new, out)  # a file of its own, not written over: macOS stops a program whose file changes

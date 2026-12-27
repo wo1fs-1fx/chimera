@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -225,7 +226,7 @@ func TestAPlansJobsKeepToTheChatsLimits(t *testing.T) {
 	w := newWebStandIns(t)
 	var mu sync.Mutex
 	var told []string
-	_, o, send := orchChatBench(t, func(q submitReq, _ int) genEvent {
+	a, o, _ := orchChatBench(t, func(q submitReq, _ int) genEvent {
 		mu.Lock()
 		defer mu.Unlock()
 		if told = append(told, q.Messages[0].Content); len(told) == 1 {
@@ -235,12 +236,32 @@ func TestAPlansJobsKeepToTheChatsLimits(t *testing.T) {
 	})
 	o.next(toolsSay(`{"title": "Lamps", "pieces": [{"id": "facts", "by": "job", "prompt": "Research the history of lamps and look up when the first ones were made.", "checks": [{"kind": "length", "min": 1}]}], "build": {"checks": [{"kind": "length", "min": 1}]}}`),
 		toolsSay("Say it."), toolsSay("Lamps are old."))
-	s, _ := send(chatReq{Message: "Write about lamps.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: chatFolderWith(t, nil), Orchestra: true, NoWeb: true})
+	gen, err := a.gens.Start(chatReq{Message: "Write about lamps.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: chatFolderWith(t, nil), Orchestra: true, NoWeb: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
 	mu.Lock()
-	if searches, _ := w.asked(); !s.NoWeb || len(searches) > 0 || len(told) == 0 || strings.Contains(told[0], "web_search") {
-		t.Errorf("kept off the web %v, and searched for %q (%d jobs)", s.NoWeb, searches, len(told))
+	if searches, _ := w.asked(); len(searches) > 0 || len(told) == 0 || strings.Contains(told[0], "web_search") {
+		t.Errorf("kept off the web, and searched for %q (%d jobs)", searches, len(told))
 	}
 	mu.Unlock()
+	if x := gen.orch.run; !x.ts.noWeb || !x.tools.noWeb || !x.ts.tester(nil).ts.noWeb {
+		t.Error("its tools, or those of its checks, don't know that it's kept off the web")
+	}
+
+	// Where the web may be used, a job has it when the plan gives it the tools, not for a word in its prompt.
+	r, b, _ := orchRunBench(t, `{"title": "x", "pieces": [{"id": "a", "by": "job", "prompt": "Look up the tides.", "checks": [{"kind": "length", "min": 1}]}, {"id": "b", "by": "job", "tools": ["web_search"], "prompt": "Look up the moon.", "checks": [{"kind": "length", "min": 1}]}]}`)
+	if _, err := r.before(t.Context()); err != nil {
+		t.Fatal(err, r.rec.Tries)
+	}
+	b.mu.Lock()
+	for _, q := range b.got {
+		if has, want := strings.Contains(q.Messages[0].Content, "web_search"), strings.Contains(q.Messages[1].Content, "the moon"); has != want {
+			t.Errorf("%q: the web %v", shortLine(q.Messages[1].Content, 60), has)
+		}
+	}
+	b.mu.Unlock()
 
 	const plan = `{"title": "x", "pieces": [{"id": "a", "by": "job", "prompt": "Say teal.", "checks": [{"kind": "length", "min": 1}]}, {"id": "b", "by": "job", "prompt": "Say plum.", "checks": [{"kind": "length", "min": 1}]}]}`
 	for _, scope := range []pluginScope{{Private: true}, {Target: "laptop"}} {
@@ -418,7 +439,7 @@ func TestWhatPiecesGaveIsRemembered(t *testing.T) {
 	_, o, send := orchChatBench(t, func(submitReq, int) genEvent { return genEvent{Type: "done", Content: facts, Tokens: 90} })
 	o.next(toolsSay(`{"title": "Lamps", "pieces": [{"id": "facts", "by": "job", "prompt": "Tell the story of the Lantern Works in six sentences.", "checks": [{"kind": "length", "min": 1}]}], "build": {"makes": ["lamps.docx"], "checks": [{"kind": "length", "min": 1}]}}`),
 		toolsSay("Make lamps.docx from the facts."), callsTool("web_search", `{"query": "moons of mars"}`),
-		callsTool("write_file", `{"path": "lamps.docx", "content": "# The Lantern Works\n\n`+facts+`"}`), toolsSay("It's in lamps.docx."))
+		callsTool("write_file", `{"path": "lamps.docx", "content": "# The Lantern Works\n\n`+facts+`\n\n`+strings.Repeat("Mars has two small moons, Phobos and Deimos. Phobos is spiralling inward. ", 14)+`"}`), toolsSay("It's in lamps.docx."))
 	s, m := send(chatReq{Message: "Write a document about the works.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: chatFolderWith(t, nil), Orchestra: true})
 	wrote := false
 	for _, r := range m.Rounds {
@@ -434,7 +455,8 @@ func TestWhatPiecesGaveIsRemembered(t *testing.T) {
 		t.Errorf("%v, note %q", wrote, m.Note)
 	}
 	s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: "Thanks."})
-	if text := compactTranscript(s, 1, 2, 72000); !strings.Contains(text, "Quillfeather") || !strings.Contains(text, "made before it built") {
+	s.Messages[1].Orchestra.Pieces[0].Files = map[string]string{"harbor.md": "x"}
+	if text := compactTranscript(s, 1, 2, 72000); !strings.Contains(text, "Quillfeather") || !strings.Contains(text, "made before it built") || !strings.Contains(text, "The files they made: harbor.md") {
 		t.Errorf("the summary's writer reads:\n%s", text)
 	}
 	s.Compact = &Compaction{Upto: 2, At: time.Now()}
@@ -614,13 +636,21 @@ func TestNoesAddUpAndWhatAProgramDidIsKept(t *testing.T) {
 	r := &orchRun{app: a, permits: ask, plan: &orchPlan{}, rec: newOrchRecord("Fake Flash", "", orchRequest{}), testing: make(chan struct{}, 3),
 		ts: &toolSet{app: a, engine: "Fake Flash", set: toolSetVersion, folder: t.TempDir(), permits: ask}}
 	r.tools = r.ts.besides()
+	code := func(words string) error {
+		return r.outside(t.Context(), &orchPiece{ID: "x", By: byTool, Tool: "modeler/run_code", Args: orchArgs{"code": words}}, &orchDone{})
+	}
+	if one, two := code("piece(0)"), code("piece(0)"); !errors.Is(one, errSaidNo) || !errors.Is(two, errSaidNo) || asked.Swap(0) != 1 {
+		t.Errorf("the same thing twice, after a no: %v, %v", one, two)
+	}
+	r.permits = &permits{app: a, gen: gen, chat: ask.chat} // the next reply
+	r.ts.permits = r.permits
 	r.ts.refused = []Grant{{Kind: "run", What: "echo one"}} // one no already, to a command
 	var all sync.WaitGroup
 	for i := range 6 { // all at the same time
 		all.Add(1)
 		go func() {
 			defer all.Done()
-			if err := r.outside(t.Context(), &orchPiece{ID: "x", By: byTool, Tool: "modeler/run_code", Args: orchArgs{"code": fmt.Sprintf("piece(%d)", i%3)}}, &orchDone{}); err == nil {
+			if err := code(fmt.Sprintf("piece(%d)", i)); err == nil {
 				t.Error("done after a no")
 			}
 		}()
@@ -653,7 +683,7 @@ func TestNoesAddUpAndWhatAProgramDidIsKept(t *testing.T) {
 		t.Errorf("a render: %+v; its words count as the person's own: %v", d, r.shows().Past)
 	}
 	b, _ := os.ReadFile(filepath.Join(a.dataDir, "actions.jsonl"))
-	if s := string(b); strings.Count(s, `"answer":"no"`) != noMax-1 || !strings.Contains(s, `"model":"Fake Flash","tool":"modeler/render_to"`) || !strings.Contains(s, `"answer":"yes, once"`) {
+	if s := string(b); strings.Count(s, `"answer":"no"`) != noMax || !strings.Contains(s, `"model":"Fake Flash","tool":"modeler/render_to"`) || !strings.Contains(s, `"answer":"yes, once"`) {
 		t.Errorf("actions.jsonl: %s", s)
 	}
 	// Only a picture it has just made, from such a folder.

@@ -165,7 +165,11 @@ func compactTranscript(sess *Session, from, upto, budget int) string {
 		}
 		if m.Role == "assistant" && i > 0 && sess.Messages[i-1].OrchLine != "" { // the same goes for the pieces an orchestrator had made
 			_, back, _ := strings.Cut(sess.Messages[i-1].OrchLine, "\n")
-			body = "[It split this into pieces, which other models and tools made before it built. " + shortenForSummary(strings.TrimSpace(back), compactJobsMax) + "]\n\n" + body
+			files := ""
+			if made := madeIn(SessionMessage{Orchestra: m.Orchestra}); len(made) > 0 {
+				files = "\nThe files they made: " + strings.Join(made, ", ")
+			}
+			body = "[It split this into pieces, which other models and tools made before it built. " + shortenForSummary(strings.TrimSpace(back), compactJobsMax) + files + "]\n\n" + body
 		}
 		if m.Status == "error" && m.Error != "" {
 			body += "\n\n[This reply failed: " + m.Error + "]"
