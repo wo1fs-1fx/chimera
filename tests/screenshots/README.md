@@ -7,7 +7,7 @@ cd app && go build -o /tmp/chimera . && cd ..
 python3 tests/screenshots/screenshots.py /tmp/chimera docs/screenshots
 ```
 
-It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `twins.png`, `long-task.png`, `long-task-done.png` and `setup.png`.
+It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `plan.png`, `twins.png`, `long-task.png`, `long-task-done.png` and `setup.png`.
 
 ## What it does
 
@@ -20,6 +20,16 @@ Everything on screen is invented: names, hardware, models, replies and the baker
 - The Network tab shows this computer's LAN address (and its Tailscale address, if it has Tailscale) and an invite code. They're swapped for the examples the app's own join form uses (a made-up `100.101.102.103` for Tailscale), and the run stops if a real address is still on screen.
 - The first-run card prefills this computer's real name. It's replaced with a made-up one.
 - The Models page ends before its Tools block, which lists what is installed on this computer.
+
+## The looks of /fx
+
+`fx.jpg` (fifteen looks, for the README) and `fx-all.jpg` (all of them, for the guide) have a script of their own. Run it again when a look is added or changed:
+
+```bash
+python3 tests/screenshots/looks.py docs/screenshots
+```
+
+It shows the skill's own scene, held still at one moment, in every look that `app/skills/fx/assets/looks.js` has. It takes about a minute, and Chrome draws on the processor alone, so it leaves the graphics chip to others.
 
 ## Safe beside a real Chimera
 

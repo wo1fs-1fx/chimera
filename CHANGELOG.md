@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.6** | not yet | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | not yet | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
 | **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
 | **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
@@ -34,6 +35,11 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
+### 1.4.6: your own programs go first, there too (not released yet)
+
+- **Between many short jobs.** With AMD's graphics cards Chimera can't tell who uses them. There a model stands still for a moment once a minute, to see who else wants the card. That minute began anew with every job, so with short ones in a row nobody ever looked. What one job has found out holds for the next now.
+- **On Windows.** A model can't be stopped in the middle there, nor on Linux in an Ollama that runs as a system service. It finishes its reply, and then nothing new begins while your programs need the card. Until now that took half a minute without any work first.
+
 ### 1.4.5: and drawing it costs less (not released yet)
 
 - **What draws the desktop never holds a model up.** On a Linux laptop the desktop had about a quarter of the card for as long as a step ran, so with 1.4.3 and 1.4.4 the model there kept making room for nobody and worked half of the time. It's left out of what other programs use, on Macs and Windows too.
@@ -50,7 +56,8 @@ A computer that lends its models is somebody's computer. Until now a reply it wr
 - **A model gives way.** While one writes for the network, Chimera notices when another program there takes a share of the graphics chip. It has the model stand still for a moment and sees how much the others take when they may. A game or a render gets the chip alone until it's done, a film cut or a video takes turns with the model, and for a desktop that's only being drawn nothing changes. The model goes on where it was, and no word is lost.
 - **Nothing new begins there meanwhile.** Work goes to a computer that's free, or waits. Lending stays switched on and goes on by itself. A piece of a long task that has waited for two minutes goes to another computer, if one is free that can do it.
 - **Everyone sees why.** Whoever asked reads *Waits: other programs on Laptop need its graphics chip*, and the Network page says *Its own work first*.
-- **Settings → Lending → My own programs go first** switches it off. On a PC with Windows a model that's already writing can't be stopped, so only new work waits there.
+- **Settings → Lending → My own programs go first** switches it off.
+- **Where it does less.** On a PC with Windows, and on Linux with an Ollama that runs as a system service, a model can't be stopped in the middle. New work waits there only once nothing of the network's has run for half a minute.
 
 ### 1.4.2: two tabs over a page (not released yet)
 
