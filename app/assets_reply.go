@@ -163,16 +163,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			},
 			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) },
 			tell:     func(now []makerNow) { gen.emit(genEvent{Type: "makers", Makers: now}) }}
-		if g.app.canCheckCharacters(scope) {
-			run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
-				return g.app.lookAtAsset(ctx, scope, kind, cut)
-			}
-			run.lookRoom = g.app.lookRoom
-			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
-				return g.app.checkCharacter(ctx, scope, drawing)
-			}
-			run.dressed = func(ctx context.Context, pic []byte) (bool, bool) { return g.app.childrenDressed(ctx, scope, pic) }
-		}
+		g.app.looksFor(run, scope)
 		jobs = run.Make(ctx, toMake)
 		run.makersOver()
 	}

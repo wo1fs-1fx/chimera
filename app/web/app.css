@@ -1001,6 +1001,8 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .model3d-wait { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--lead); font-size: 12.5px; text-align: center; pointer-events: none; }
 .files .model3d-wait img { max-width: 16px; border: 0; border-radius: 0; background: none; }
 .model3d.shown .model3d-wait { display: none; }
+.files figure.model3d .model3d-note { margin: 5px 0 0; color: var(--amber); font-size: 12.5px; } /* what Chimera found on looking it over */
+.model3d:fullscreen .model3d-note { margin: 0; padding: 0 12px 8px; }
 .model3d.failed iframe { visibility: hidden; }
 .model3d.failed .model3d-wait img { display: none; }
 .model3d-wait.asks { pointer-events: auto; } /* it waits for a click (held.js) */
@@ -1644,6 +1646,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .shelf-card figcaption { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px 10px; font-size: 12.5px; color: var(--lead); }
 .shelf-card figcaption b { color: var(--silver); font-size: 13.5px; }
 .shelf-card .sc-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.shelf-card .sc-rig { color: var(--amber); }
 .shelf-card .btn { align-self: flex-start; margin-top: 4px; }
 .shelf-card .sc-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }

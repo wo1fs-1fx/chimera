@@ -571,6 +571,28 @@ func TestARiggedCharacterEditedWithItsRig(t *testing.T) {
 	}
 }
 
+// What was said of a model goes once it's mended by hand, and comes back with the first version (assets_rig.go).
+func TestWhatsOffWithAModelIsMeasuredAgainAfterAnEdit(t *testing.T) {
+	t.Setenv("STANDIN_RIG", "1")
+	r := newEditRig(t)
+	sf, err := r.a.sessions.SaveFile(r.sess.ID, "knight.glb", "model/gltf-binary", walker(t, handOnThigh))
+	must(t, err)
+	r.sess.Messages[1].Files = []SessionFile{sf}
+	must(t, r.a.sessions.Save(r.sess))
+	var open edit3dReply
+	if code := r.post("/api/edit3d/open", map[string]string{"chat": r.sess.ID, "file": sf.ID}, &open); code != 200 || r.replyFile().Note != handOnThighSays {
+		t.Fatalf("open: %d %+v, %q", code, open, r.replyFile().Note)
+	}
+	must(t, os.WriteFile(r.work(open.ID), walker(t, walkerIs{}), 0o600))
+	var saved edit3dSaved
+	if code := r.post("/api/edit3d/"+open.ID+"/saved", map[string]any{"path": r.work(open.ID)}, &saved); code != 200 || !saved.OK || r.replyFile().Note != "" || r.replyFile().ID == sf.ID {
+		t.Fatalf("mended: %d %+v, %q", code, saved, r.replyFile().Note)
+	}
+	if code := r.post("/api/edit3d/"+open.ID+"/putback", map[string]any{}, nil); code != 200 || r.replyFile().Note != handOnThighSays || r.replyFile().ID != sf.ID {
+		t.Fatalf("put back: %d, %q", code, r.replyFile().Note)
+	}
+}
+
 // What can't be edited says why; a phone is told to use the Mac's window.
 func TestWhatCantBeEditedSaysWhy(t *testing.T) {
 	r := newEditRig(t)
