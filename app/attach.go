@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -200,9 +201,14 @@ func safeAttachName(seg string) string {
 	return out
 }
 
-// newChatFolder makes a folder for a chat's files and pages, named after the
-// chat, in Documents/Chimera (or ~/Chimera where there's no Documents).
-func newChatFolder(title string) (string, error) {
+// NewFolder makes a folder for a chat's files and pages, named after the chat, in
+// Documents/Chimera (or ~/Chimera where there's no Documents). It's that chat's from
+// the start, before anything is in it: chats that began with the same words at the same
+// moment got one folder between them until 1.4.7, and one's pictures took the place of
+// another's (Dec 27 2026). An empty one that's nobody's is used again.
+func (s *SessionStore) NewFolder(title string) (string, error) {
+	s.giving.Lock()
+	defer s.giving.Unlock()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -223,17 +229,29 @@ func newChatFolder(title string) (string, error) {
 		}
 		p := filepath.Join(root, cand)
 		err := os.Mkdir(p, 0o755)
-		if err == nil {
-			return p, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
+		if err != nil && !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
-		if entries, err := os.ReadDir(p); err == nil && len(entries) == 0 {
-			return p, nil
+		if err != nil {
+			if entries, err := os.ReadDir(p); err != nil || len(entries) > 0 || s.folderIsSomebodys(p) {
+				continue
+			}
 		}
+		if s.given == nil {
+			s.given = map[string]bool{}
+		}
+		s.given[strings.ToLower(p)] = true
+		return p, nil
 	}
 	return "", errors.New("couldn't make a folder for this chat in " + root)
+}
+
+// folderIsSomebodys says whether a chat has this folder, or was given it a moment ago
+// and hasn't been saved with it yet.
+func (s *SessionStore) folderIsSomebodys(p string) bool {
+	return s.given[strings.ToLower(p)] || slices.ContainsFunc(s.List(), func(c SessionSummary) bool {
+		return c.Folder != "" && strings.EqualFold(filepath.Clean(c.Folder), p)
+	})
 }
 
 func folderNameFrom(title string) string {
@@ -286,6 +304,11 @@ func placeAttachments(uploads, folder string, atts []chatAttachment) ([]Attached
 	if err != nil {
 		return nil, fmt.Errorf("the chat's folder can't be used: %s", osWords(err))
 	}
+	// One message at a time in a folder: two that bring a different logo.png each (chats that
+	// share a project's folder) would both find the name free.
+	one, _ := placing.LoadOrStore(strings.ToLower(root), new(sync.Mutex))
+	one.(*sync.Mutex).Lock()
+	defer one.(*sync.Mutex).Unlock()
 	taken := map[string]bool{} // this message's paths (in any case: most Mac disks don't tell case apart)
 	out := make([]AttachedFile, 0, len(items))
 	for _, it := range items {
@@ -317,6 +340,8 @@ func placeAttachments(uploads, folder string, atts []chatAttachment) ([]Attached
 	}
 	return out, nil
 }
+
+var placing sync.Map // a folder → the lock of whoever puts files in it
 
 // freeAttachPath finds where a file goes: its own path if that's free (or holds
 // the same bytes already), else the same name with a number.

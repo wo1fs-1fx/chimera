@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -58,6 +59,81 @@ func stage(t *testing.T, dir string, data []byte) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// Chats that begin with the same words at the same moment each get a folder of their own, though nothing is in
+// it yet; one that's empty and nobody's is used again (Dec 27 2026: four chats of a swarm got one, and a chat
+// about a bridge looked at another's picture of an observatory).
+func TestEachNewChatGetsAFolderOfItsOwn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the same on Windows
+	if err := os.MkdirAll(filepath.Join(home, "Documents", "Chimera", "A bridge at night"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSessionStore(t.TempDir())
+	var all sync.WaitGroup
+	got := make([]string, 12)
+	for i := range got {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			var err error
+			if got[i], err = s.NewFolder("A bridge at night"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	all.Wait()
+	seen := map[string]bool{}
+	for _, p := range got {
+		if seen[p] {
+			t.Errorf("two chats got %s", p)
+		}
+		seen[p] = true
+	}
+	if !seen[filepath.Join(home, "Documents", "Chimera", "A bridge at night")] {
+		t.Error("the empty folder that was nobody's wasn't used")
+	}
+	// After a restart: an empty folder that a chat has stays that chat's, in any case of its letters.
+	sess := s.New()
+	sess.Title, sess.Folder = "A bridge at night", filepath.Join(home, "Documents", "Chimera", "a bridge at night 3")
+	if err := s.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	next := NewSessionStore(filepath.Dir(s.dir))
+	for _, want := range []string{"A bridge at night", "A bridge at night 2", "A bridge at night 4"} {
+		if p, err := next.NewFolder("A bridge at night"); err != nil || filepath.Base(p) != want {
+			t.Errorf("got %s %v, want %s", p, err, want)
+		}
+	}
+}
+
+// Two messages at the same moment, each with a different picture of the same name for the same folder: both are
+// kept, and each message says where its own is.
+func TestFilesOfOneNameFromTwoChatsAtOnceAreAllKept(t *testing.T) {
+	up, folder := t.TempDir(), t.TempDir()
+	var all sync.WaitGroup
+	for i := range 16 {
+		data := fmt.Appendf(nil, "picture %d", i)
+		id := stage(t, up, data)
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			files, err := placeAttachments(up, folder, []chatAttachment{{Upload: id, Path: "scene.jpg"}})
+			if err != nil || len(files) != 1 {
+				t.Error(files, err)
+				return
+			}
+			if b, err := os.ReadFile(filepath.Join(folder, files[0].Path)); err != nil || !bytes.Equal(b, data) {
+				t.Errorf("%s holds %q %v, want %q", files[0].Path, b, err, data)
+			}
+		}()
+	}
+	all.Wait()
+	if l, _ := os.ReadDir(folder); len(l) != 16 {
+		t.Errorf("%d files, want 16", len(l))
+	}
 }
 
 func TestAttachedFilesLandInTheFolderOnceEach(t *testing.T) {

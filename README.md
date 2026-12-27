@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 1.4.2</h1>
+<h1 align="center">Chimera 1.4.7</h1>
 
 <p align="center">
   <b>Local AI, across all your computers.</b><br>
@@ -43,14 +43,15 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
 ## New in 1.4
 
 - **Answers you can see.** How something works comes with a diagram, and a plan can be changed by dragging its steps.
-- **A look for any game or picture.** `/fx` turns it into old film, a video tape, a Game Boy or moving letters, with a slider for everything.
+- **A look for any game or picture.** `/fx` turns it into old film, a video tape, a Game Boy or moving letters. The **Effects** tab over a game does it without a model, with a slider for everything.
 - **Pixel art.** `/pixel-art` has a model draw sprites, tiles and whole pictures that move.
-- **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them.
+- **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them. The **C3D assets** tab makes each model in it larger or smaller.
 - **Games that can be won.** Romulus & Remus find the condition that never comes true, and the line behind it.
 - **Pages that get mended more often.** A model hears what broke, what hangs in the air and what isn't in the picture, and its small slips are put right for it.
+- **Your own programs go first.** When your game or your render needs the graphics chip, a model that works there for another computer waits. On Windows it finishes its reply first.
 
 <p align="center">
-  <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in the fifteen looks of /fx, from film and noir to a Game Boy, printed dots and letters">
+  <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in fifteen of the looks of /fx, from film and noir to a Game Boy, printed dots and letters">
 </p>
 
 **Coming from 1.2.0?** Then 1.3 is new to you as well, and that was nearly a full rebuild: a window of its own with Ollama inside, updates over your network, big models with one click, models that use your computer and ask first, helpers that look and try things out, and every model timed where it runs. [Every change](CHANGELOG.md)
@@ -93,7 +94,7 @@ Split the task, not the model: every step runs whole on one computer that fits i
 
 ## What we've tried
 
-Hundreds of runs on five computers at home, and plenty that went wrong. This is what worked, what sort of worked and what didn't, so you can skip our dead ends. Every number was measured, most of them once. **[All of it, with every mistake and its fix](docs/what-we-tried.md)**
+More than 4,000 test chats on five computers at home, and plenty that went wrong. This is what worked, what sort of worked and what didn't, so you can skip our dead ends. Every number was measured, most of them once. **[All of it, with every mistake and its fix](docs/what-we-tried.md)**
 
 <details>
 <summary><b>Orchestration: one model, or a team?</b></summary>
@@ -102,14 +103,19 @@ Hundreds of runs on five computers at home, and plenty that went wrong. This is 
 |---|---|---|
 | One strong model alone, looking at its own screenshots | **Yes** | It beat every team on the first night: 7.0 to 7.5 points of 10, against 3.0 to 6.0. |
 | Other computers making pictures and 3D models meanwhile | **Yes** | Eight 3D models in 4½ minutes, while the lead goes on writing. |
+| A pile of equal pieces, shared by five computers | **Yes** | Two to three times as fast: 96 customer mails in 3.3 minutes instead of 9.8, and just as good. |
+| Two answers that have to agree, after a program's check | **Yes** | 95 of those 96 mails right, in 6.8 minutes. One answer each got 85 to 93. |
+| Several tries of the same thing, then a pick | **Yes** | Sixteen small programs: 14 right, against 8.8 on average with one try. Tests that the other computers wrote did the picking. |
 | A second reader for finished work | **Yes** | It found 16 slips on four websites and 16 faults in two games. All were real. |
 | Helpers that can look and try things out | **Yes** | One found all 4 faults planted in a PDF in 8 seconds. Another played a game 20 times and found all 5. |
 | One model in two roles, writing and testing | **Yes** | Four scripts went from 19 failed tests to 3. |
-| A long task split over three computers | **Sort of** | 96 customer mails took 16.6 minutes, against 11.1 on the quickest computer alone. |
+| A long task split over three computers | **Sort of** | The same mails took 16.6 minutes, against 11.1 on the quickest computer alone. The last step writes every answer out again. |
 | A relay: one model designs, another builds | **Sort of** | As good as one model alone, in more than twice the time. |
 | Critics that only get words | **No** | They judged a page's looks from its code. Every team with them lost to the model alone. |
 | Helpers writing whole pages | **No** | 4.5 and 5.5 points, below the model alone each time. |
 | Waiting for helpers | **No** | More than a third of the teams' time went on it. |
+
+The pile, the two answers and the several tries ran from a script of ours. Chimera can't do them by itself yet.
 
 </details>
 
@@ -118,7 +124,7 @@ Hundreds of runs on five computers at home, and plenty that went wrong. This is 
 
 | Model | Works? | Tokens a second, and what it's good for |
 |---|---|---|
-| **Qwen 4 35B** | **Yes** | 68 to 91 on a 96 GB Mac, 82 on a 36 GB one, 22 on a gaming laptop. Our everyday model. |
+| **Qwen 4 35B** | **Yes** | 68 to 91 on a 96 GB Mac, 82 to 87 on a 36 GB one, 22 to 34 on a gaming laptop. Our everyday model. |
 | **Qwen 3.8 Flash Next**, 125B | **Yes** | 32 to 38 from a 96 GB Mac's SSD. It leads long jobs and reads chats of 500,000 tokens. |
 | **Hy4.1 Flash**, 220B | **Yes** | 19 on the same Mac. It beat Flash Next in all six 3D scenes, in half the time. |
 | **Gemma 4 26B** | **Yes** | 31 on a 2017 iMac Pro with an 8 GB card, the best pick there. |
@@ -161,11 +167,11 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | Telling a model in words what changed | **Yes** | 81 of 81 right. From pictures, 48% at best. |
 | Giving each step to whoever will finish it first | **Yes** | One long task went from 342 seconds to 178. |
 | Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
+| Four answers at once from one computer | **Yes** | The 96 mails in 5.5 minutes instead of 9.8. Chimera can't use that yet. |
 | A window twice as long as the model was trained on | **Yes** | It found 108 of 110 things in 521,000 tokens of code. |
 | Saying what isn't in the picture, and where to put it | **Yes** | The place is tried out first. Told it, models had everything in the picture after one try, in five scenes of five. Told only what's missing, they got nothing right in four tries. |
 | Finding why a game doesn't do what it should | **Sort of** | Ten of twelve planted faults were found at least once, and 33 of 63 tries were right. |
 | A model that looks at the finished picture | **Sort of** | It caught 15 of 27 broken scenes and flagged no good one. |
-| Four answers at once from one computer | **Sort of** | More than twice the words in all, but Chimera can't use that yet. |
 | Judging motion from still pictures | **No** | Two models named a fault in 15 of 16 answers, also where there was none. |
 | One model split over Wi-Fi | **No** | 18 to 22% slower than one computer alone. |
 

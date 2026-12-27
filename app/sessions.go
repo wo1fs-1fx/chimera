@@ -249,6 +249,9 @@ type SessionStore struct {
 	cache map[string]cachedSummary
 	revs  *revs      // counts each change for the open windows (revs.go)
 	watch *chatWatch // and finds those made from outside Chimera
+	// The folders given to chats since the start (NewFolder), in lower case.
+	giving sync.Mutex
+	given  map[string]bool
 }
 
 type cachedSummary struct {

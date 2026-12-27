@@ -8,8 +8,8 @@ Most nights Chimera gets something to do on five computers that one person owns.
 
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
 - The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
-- **Yes** means we use it. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 26, 2026, with Chimera 1.4.0. By then it was 3,216 test chats with 4,181 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
+- **Yes** means it works and we use it; where Chimera can't do it by itself yet, the row says so. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
+- Last updated on December 27, 2026, with Chimera 1.4.7. By then it was 4,413 test chats with 5,828 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -22,10 +22,11 @@ Most nights Chimera gets something to do on five computers that one person owns.
 ## The short version
 
 1. **Start with one good model that can see its own work.** On games and websites no team has beaten it when it had the same kind of pictures to work with.
-2. **Give the other computers jobs of their own:** pictures, 3D models, research, a second reading. Not whole pages, and not opinions on things they can't see.
+2. **Give the other computers jobs of their own:** pictures, 3D models, research, a second reading, or their share of a pile of equal pieces. Not whole pages, and not opinions on things they can't see.
 3. **Run what a model makes before you judge it,** and tell it the exact line that broke.
 4. **Have facts checked one at a time,** each with its source beside it.
 5. **Time your computers.** The biggest model is rarely the quickest, and the speeds they list are often wrong.
+6. **When it has to be right, have a program check it, and ask twice.** Small slips go back at once, and where two answers differ, a third decides. Of 96 mails 95 came out right that way. One answer each got 85 to 93.
 
 ## One model, or a team?
 
@@ -34,15 +35,20 @@ Most nights Chimera gets something to do on five computers that one person owns.
 | One strong model alone, looking at its own screenshots | **Yes** | On the first night Qwen 3.8 Flash Next alone beat every team on all three tasks. A 3D walk got 7.5 points of 10, against 4.5 and 3.0. A small game got 7.0 against 4.5, a website 7.0 against 6.0. It opened its own pages up to 21 times in a run and fixed what it saw. |
 | Other computers making pictures and 3D models meanwhile | **Yes** | Six 3D models took 12½ minutes on three Macs. Eight took 4½ with the gaming laptop's help. Meanwhile the lead goes on writing. |
 | One computer doing all of it | **Yes** | The Mac Studio wrote a website and painted its 8 pictures in 32 minutes, for 8.5 points. With two more computers painting, the best one took 41 minutes and got 7.5. |
-| One quick model for a pile of small jobs | **Yes** | 96 made-up customer mails, to answer by a shop's rules. Qwen 4 35B alone took 11.1 minutes and got 94 entirely right. A 125B model alone took 17.1 and got 84. |
+| One quick model for a pile of small jobs | **Yes** | 96 made-up customer mails, to answer by a shop's rules. Qwen 4 35B alone worked through all of them in one go, in 11.1 minutes, and got 94 entirely right. A 125B model alone took 17.1 and got 84. |
 | Helpers doing the same job too, to be sure | **Yes** | The 125B model answered the 96 mails itself while two other computers did so as well, and then compared. All 96 were right, in 22.6 minutes. |
 | A second reader | **Yes** | Another computer reads a finished site for words that don't agree, or a game's code for mistakes. It found 16 slips on four sites, and 9 and 7 faults in two games. We checked each one, and all were real. |
 | Critics that see, testers that play | **Yes** | Shown a PDF, a 9B model found all 4 faults we had planted, in 8 seconds. Another helper played a small game 20 times and found all 5 planted in it. |
+| A pile of equal pieces, shared by five computers | **Yes** | Qwen 4 35B on each, at 4 bits or 3. The 96 mails took 3.3 minutes, against 9.8 on the Mac Studio alone, and were just as good. 24 small shops for a street in 3D took 18 minutes, against 48 on the big MacBook alone. Of 24 tiny games the five had 23 after 27 minutes, where the quickest of them alone had 9. Whoever is free takes the next piece. At the end a quick computer also does what a slow one is still at, and the first answer counts. A script of ours handed the pieces out: Chimera can't do that by itself yet. |
+| Two answers that have to agree | **Yes** | Each piece by two computers, with a third where they differ. Half to two thirds of the mistakes went away. One answer each got 85 to 93 of the 96 mails right, in eleven rounds. Two that agree got 92, in 7.1 minutes. With a program that checked every reply first it was 95, in 6.8. Of sixty puzzles it was 58, where one answer got 54 to 56. This was our script, too. |
+| Several tries of the same thing, then a pick | **Yes** | Sixteen small programs with many odd cases, by the same model on five computers. A single try got 8.8 right on average, 4 to 12 by computer. What most of five tries agree on got 13.3. The version that passes the most examples, written by the others from the same description, got 14. With three tries it was 10.9 and 12.9. It took about two and a half times as long as one computer alone, again with our script. |
 | One model in two roles | **Yes** | The model that wrote a page or a script then writes tests for it, and Chimera runs them. Five pages with a planted fault each were right again in about a minute. Four scripts went from 19 failed tests to 3. |
 | A smaller model in the lead | **Sort of** | On websites Qwen 4 35B keeps up and is quicker: 16 to 23 minutes, against 28 to 34 for the 125B model. Its 3D game came last of four. |
+| Examples by others, then one more pair of eyes | **Sort of** | The same sixteen programs, one try each. Where it didn't agree with the examples of two other computers, a third worked out who was right and mended it: 11.6 right instead of 8.8. Three tries and a pick cost about as much and got more. |
 | A long task split over three computers | **Sort of** | The 96 mails took 16.6 minutes that way, against 11.1 on the quickest computer alone. The last step writes every answer out once more, and the other two computers are three to four times slower. |
 | A free hand: the lead decides who does what | **Sort of** | The first night's website came out fuller but less polished, 6.0 against 7.0. The next night's got 4.75. |
 | A relay: one model designs, another builds, the first goes over it | **Sort of** | It tied for first at 8.5 points, but ran into its 75-minute limit. One model with the same kind of pictures took 32. |
+| Handing a finished piece on, to make it prettier | **No** | 22 tiny games were made over by another computer. Shown both versions in both orders, models that see preferred five of the new ones and five of the old ones. For the other twelve they couldn't tell. |
 | Critics that only get words | **No** | They judged how a page looks from its code. One suggestion put static noise over the whole picture. Every team with such critics lost to the model alone. |
 | Helpers writing whole pages | **No** | 4.5 and 5.5 points, each below the model alone. A page is only three to four times as long as the brief it needs, so a quick lead saves two or three minutes and loses them again checking. |
 | Waiting for helpers | **No** | More than a third of the teams' time went on it, and over half in one run. All three runs with critics hit the 100-minute limit. Alone, the model took 21 to 47. |
@@ -53,7 +59,7 @@ Speeds are tokens a second, as measured on that computer. A token is about three
 
 | Model | Where, and how fast | What it did here | Works? |
 |---|---|---|---|
-| **Qwen 4 35B** | Mac Studio 68 to 70 at 8 bits, 91 at 4. Big MacBook 82, gaming laptop 22, iMac Pro 18 | Our everyday model: piles of small jobs, websites, checking facts. A person who didn't know who had made what gave its 3D scenes the most stars of seven models. It makes slips in big 3D games. (Ours is a community finetune of it.) | **Yes** |
+| **Qwen 4 35B** | Mac Studio 68 to 70 at 8 bits, 74 to 91 at 4. Big MacBook 82 to 87, small MacBook 78 at 3 bits, gaming laptop 22 to 34, iMac Pro 18 to 22 | Our everyday model: piles of small jobs, websites, checking facts. A person who didn't know who had made what gave its 3D scenes the most stars of seven models. It makes slips in big 3D games. (Ours is a community finetune of it.) | **Yes** |
 | **Qwen 3.8 Flash Next**, 125B | Mac Studio 32 to 38 from the SSD, 48 whole in memory. Gaming laptop 8 to 17, iMac Pro 8 | Leads long jobs and reads chats of 500,000 tokens. Without thinking it got lost repairing 3D scenes. | **Yes** |
 | **Hy4.1 Flash**, 220B at 3 bits | Mac Studio 19 | Better than Flash Next in all six 3D scenes, in half the time. It looks at its page three or four times, mends two or three things and stops. | **Yes** |
 | **Qwen 3.8 27B** | Mac Studio 85 | Pages from templates, where 68 of 73 ran the first time, and judging pictures. | **Yes** |
@@ -76,7 +82,7 @@ Speeds are tokens a second, as measured on that computer. A token is about three
 
 The questions had one right answer each, and the code checks came with five small Python jobs, thinking off. The six 3D scenes for the smaller models came with up to five rounds of "fix that"; Qwen 4 35B at 4 bits got 145 of 300 there, and a coding version of it 80.
 
-**4 bits, 8 bits or full precision?** Qwen 4 35B answered 40 questions with one right answer. Without thinking it got 25 right at 4 bits, 24 at 8 and 24 at full precision. With a little thinking it was 40, 40 and 40. At 4 bits it takes 25 GB and writes 91 tokens a second. At 8 it takes 61 GB and writes 68. At full precision it ran from the SSD at 9.
+**4 bits, 8 bits or full precision?** Qwen 4 35B answered 40 questions with one right answer. Without thinking it got 25 right at 4 bits, 24 at 8 and 24 at full precision. With a little thinking it was 40, 40 and 40. The 96 mails, eight at a time, say the same: 86 and 88 right at 8 bits, 85 to 93 at 4. At 4 bits it takes 25 GB and writes 91 tokens a second. At 8 it takes 61 GB and writes 68. At full precision it ran from the SSD at 9.
 
 ## Making things
 
@@ -126,6 +132,7 @@ The questions had one right answer each, and the code checks came with five smal
 | One entry, one article | **Yes** | Two helpers with web search went over a book and passed nearly all of it. Then a model got one entry at a time, with nothing beside it but that thing's Wikipedia article. In 15 minutes it listed 151 things the articles don't say or say otherwise. After one round of corrections it was 52. |
 | A little thinking, for a checker | **Yes** | On the gaming laptop a small version of the same model found 21 of 58 of those without thinking, and 55 of 62 with a little. |
 | Measuring a document | **Yes** | Chimera reads a finished PDF itself and names titles alone at the foot of a page and lines cut in two. One book had eight such titles. Its maker had looked at every page, two helpers had too, and none of them noticed. |
+| A robot that has to win the game | **Yes** | Whoever writes a small game also writes a robot that plays it, with a person's hands: no faster mouse, no quicker fingers. A program lets it play twelve times, and lets nobody play, and somebody who presses anything. Of 23 first versions 7 were without a fault. Six broke, eight ran but couldn't always be won, and two were won by pressing anything or nothing. In the end every robot won its game 12 times of 12. The last one, a bat that flaps through a cave, came out only when its description was made simpler, after nine tries. A script of ours let the robots play: Chimera can't do that by itself yet. |
 | Counting arms | **Yes** | A model that sees counted the arms of 38 drawn characters before they got their bones. It caught all 4 with extra ones, and nobody else. |
 | Telling a model in words what changed | **Yes** | Given one measured line ("Cab moved 0.30 m back"), three models named the part and the change 81 of 81 times. From pictures, the best of them managed 48%. |
 | Saying what isn't in the picture, and where to put it | **Yes** | A cat was asked for and built, but the camera didn't see it. Told only that, two models did nothing right in four tries. Told another place for the camera, tried out by drawing the scene small, they had the cat in the picture, but some pictures were the worse for it: from forty meters away a whole market is a row of dots. So now each missing thing is moved to where the picture has room for it, and the scene is drawn once more. Told those places, models had everything in the picture after one try, in five scenes of five. |
@@ -133,8 +140,10 @@ The questions had one right answer each, and the code checks came with five smal
 | Measuring whether a character's skin follows its bones | **Yes** | Moved as it walks, reaches and aims, a good one hardly stretches above the hips. 13 of 14 broken characters were found, and so were all 120 with a fault put in on purpose. One of 44 good ones was accused. |
 | Showing finished 3D models to a model that sees | **Sort of** | Two models were shown 304 pictures, some of faulty 3D models: Qwen 4 35B judged 222 right, Qwen3.8 27B 219. Asked whether a thing stands right, they missed one in five that didn't. Asked which of six positions is right, they do well, with 79 and 76 of 82 right. Still, one turned a shachihoko over, a roof ornament whose fish belongs on its head. So a look alone changes nothing. |
 | Measuring what hangs in the air | **Yes** | "Best one, but the lighthouse is floating," a person wrote about a scene. Its model had looked at two pictures of it and seen nothing. Told how far it floats, it mended the scene 3 of 3 times. |
+| A program that sends back what breaks a rule | **Yes** | The mails had rules a program can check: name the order and the amount, stay under 80 words. It knows the rules and never the right answer. Of 83 mistakes in eleven rounds, 37 were only a missing order number, from none to eight in a round. With such a check one round went from 85 right to 93, for half a minute of work. Two others had nothing of the kind. A script of ours did it: Chimera can't do that by itself yet. |
 | A model that looks at the finished picture | **Sort of** | Of 40 Blender scenes it caught 15 of the 27 broken ones, and none of the 13 good ones by mistake. It says whether things are there, not whether they look good. |
 | A memory of every round | **Sort of** | An excavator built over 12 rounds. Without a memory a model sent the same build back in 19 of 45 rounds, with one in 8 of 71. But the machine at the end wasn't reliably better. |
+| Asking a model which of two pictures is better | **Sort of** | Shown a pair twice, the second time with the two swapped, a model that sees gave the same answer for 26 of 30 pairs of different scenes. For two versions of the same small game, which hardly differ, it said "the first one" 34 of 44 times. So ask twice, and count only what it says both times. |
 | Finding why a game doesn't do what it should | **Sort of** | Twelve small games with one planted fault each, for one model in two roles. It found ten of the twelve at least once, and got 33 of 63 tries right. |
 | Saying why a loop never ends | **Sort of** | With the reason and what would end it, two models mended a loop in 6 of 8 tries. With the reason alone it was 3 of 6, as often as without. |
 | Fixed rules, to spot a broken 3D scene | **No** | They compare what the scene holds with what was asked for. Of the same 27 broken scenes they caught 4. |
@@ -152,7 +161,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
 | A model bigger than the graphics card | **Yes** | On the iMac Pro's 8 GB card, models of 19 to 36 GB write 17 to 31 tokens a second with the processor's help. They did best there. |
 | A window twice as long as the model was trained on | **Yes** | 108 of 110 things found in 521,000 tokens of code. It writes 15 tokens a second there, against 38 in a short chat. |
-| Four answers at once from one computer | **Sort of** | Qwen 4 35B writes 67 tokens a second for one answer and 160 for four together. Chimera still asks it one thing at a time, so that's unused. |
+| Four answers at once from one computer | **Yes** | Qwen 4 35B on the Mac Studio writes 74 tokens a second for one answer and about 170 for four together. The 96 mails took it 5.5 minutes that way instead of 9.8, and were just as good. At 8 bits it was 6.6 instead of 14. Chimera still asks it one thing at a time, so that's unused. Beside four more computers it brought nothing: a pile of twelve pieces can't be shared by eight. |
 | Real work at the far end of a long chat | **Sort of** | Eleven jobs with three planted mistakes: 42 of 43 points at 100,000 and at 200,000 tokens, 38 at 460,000. It still found the mistakes there, but lost count of its own answers. |
 | A window three times as long | **No** | At 780,000 tokens it found 55 of 59 and wrote 11 tokens a second. |
 | One model split over Wi-Fi | **No** | 18 to 22% slower than the Mac Studio alone. Each token waited about 32 milliseconds on the Wi-Fi. Over a cable it's under 1. |
@@ -161,7 +170,7 @@ The questions had one right answer each, and the code checks came with five smal
 ## Mistakes, and what fixed them
 
 <details>
-<summary><b>Working with helpers</b> (21)</summary>
+<summary><b>Working with helpers</b> (25)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -186,6 +195,10 @@ The questions had one right answer each, and the code checks came with five smal
 | An idle model that blocked its computer | A graphics card holds one big model. With one loaded and idle, the laptop sat out all the 3D work of a night. | An idle model stops as soon as other work needs the card. |
 | No room left to draw | A chat model stayed in a MacBook's memory after its job, and the picture tool crawled beside it. | It steps aside now. The same round took 9.1 minutes, not 27.7. |
 | A small question that stopped a big model | A 4B model was loaded beside a big one for a yes or no. The big one found no room to compute, and every answer after that was an error. | The small one leaves right after its answer, and a stuck server is started anew. |
+| A desktop that looked like a game | A model that works for another computer makes room for its own person's programs. A laptop's desktop took about a quarter of its card while a step ran, so the model there stood still half of the time for nobody. | Leave out what draws the desktop. After that the model never stood still for it again. |
+| A minute that began anew | With some graphics cards we can't tell who uses them. There a model stands still once a minute, to see who else wants the card. The minute began anew with every job. Played through on a made-up computer, it made room for a game during one long job, and never during 25 short ones. | What one job has found out holds for the next. |
+| Planning every plank | For a small shop in 3D a model that was to think only a little took 11,000 tokens, and its walls hung in the air: it had put each thing where its middle belongs, not its foot. | A kit builds what's always the same, a program measures each piece in a hidden browser and says what's off, and the model doesn't think at all: 3,000 tokens, and it stands. The six hardest of the tiny games were tried with a little thinking, too: 5,000 to 24,000 tokens a reply instead of 2,000, and every first version still had a fault. |
+| Four chats, one folder | They had begun in the same instant with the same words, and were given the same folder. One was to look at a bridge and wrote about an observatory in the snow: it had got another chat's picture. | A folder is its chat's from the moment it's made, also while it's still empty. |
 
 </details>
 
@@ -304,6 +317,8 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 27 | The same model on five computers at once, 955 chats | Two to three times as fast for piles of small pieces, among them 24 shops and 24 tiny games. Better answers where the same thing is done several times and a program picks. With a program's check and two answers that agree, 95 of 96 mails were right. |
+| Dec 27 | One computer that answers four things at once | 96 mails in 5.5 minutes instead of 9.8. |
 | Dec 27 | The first scene full of things ordered in the app | Three computers made its eight things in ten minutes, and the page was black, for two slips in it. With both made harmless in 1.4.1 the very same page runs. |
 | Dec 26 | 173 pictures, scenes and small games, with stars from a person who saw no names | 3.4 of 5. All twelve with five stars are by Qwen 4 35B. A few 3D models among shapes make a scene worse. |
 | Dec 26 | Scenes full of 3D models, made by three computers | 57 things in one evening. The first scene had 41 pieces in it after three minutes. |

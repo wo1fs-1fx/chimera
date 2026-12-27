@@ -5,7 +5,9 @@ package main
 
 func standStill([]int) []int { return nil }
 
-func runnersNow() []int { return nil }
+func runnersNow() map[int][]ollamaRunner { return nil }
+
+func listensOn(pid, port int) bool { return false }
 
 func goOn([]int) {}
 

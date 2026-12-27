@@ -1072,7 +1072,7 @@ func (g *GenManager) compactNow(ctx context.Context, id string, keep int) (*Comp
 // event). A folder picked meanwhile is used instead.
 func (g *GenManager) folderMaker(gen *generation, id, title string) func() (string, error) {
 	return func() (string, error) {
-		made, err := newChatFolder(title)
+		made, err := g.app.sessions.NewFolder(title)
 		if err != nil {
 			return "", err
 		}
@@ -1211,7 +1211,7 @@ func (g *GenManager) usingLocal(model string, except ...string) bool {
 // chat has none) and writes what the model is told about them.
 func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAttachment, engine string) error {
 	if sess.Folder == "" {
-		f, err := newChatFolder(sess.Title)
+		f, err := g.app.sessions.NewFolder(sess.Title)
 		if err != nil {
 			return fmt.Errorf("couldn't make a folder for this chat's files: %v", err)
 		}

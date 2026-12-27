@@ -137,7 +137,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 
 	folder := sess.Folder
 	if folder == "" {
-		if folder, err = newChatFolder(sess.Title); err == nil {
+		if folder, err = g.app.sessions.NewFolder(sess.Title); err == nil {
 			_, err = g.app.sessions.Update(gen.sessionID, func(s *Session) {
 				if s.Folder == "" {
 					s.Folder = folder

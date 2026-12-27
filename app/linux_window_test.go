@@ -542,3 +542,30 @@ func TestChimeraAndItsLinuxWindow(t *testing.T) {
 		t.Error(logged())
 	}
 }
+
+// In the window on Linux what breathes for as long as a step runs does so in steps: evenly, it had the whole desktop drawn again
+// at the screen's full rate.
+func TestTheLinuxWindowBreathesInSteps(t *testing.T) {
+	css, err := os.ReadFile("web/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := os.ReadFile("web/window.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `classList.add("on-linux")`) {
+		t.Error("the page doesn't say that it's in that window")
+	}
+	for _, line := range strings.Split(string(css), "\n") {
+		if !strings.Contains(line, "infinite") || !strings.Contains(line, "ease") || strings.Contains(line, ".mark2d") { // (.mark2d is the logo beside a reply that's being thought about)
+			continue
+		}
+		if !strings.Contains(line, ".mark-switch") {
+			t.Errorf("this moves evenly in the Linux window: %s", line)
+		}
+	}
+	if !strings.Contains(string(css), ".on-linux .mark-switch .ring::before, .on-linux .mark-switch .ring::after { animation-timing-function: steps(") {
+		t.Error("the ring breathes evenly there")
+	}
+}

@@ -823,6 +823,9 @@ func (n *Node) lendLoop() {
 			n.waitWake(2 * time.Second)
 			continue
 		}
+		if n.app.yours.look(running) { // where a model can't stand still: what its person's programs want, between two steps (yours.go)
+			continue
+		}
 		c, err := n.client()
 		if err != nil {
 			n.waitChange()
@@ -990,7 +993,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			n.runEngineStep(ctx, cancel, c, a, rs, out)
 			return
 		}
-		stood := n.app.yours.begin(rs, out.waits) // the person's own programs go first (yours.go)
+		began, stood := time.Now(), n.app.yours.begin(rs, out.waits) // the person's own programs go first (yours.go)
 
 		notOffered := func() string {
 			if n.offersOllama(a.Model) {
@@ -1045,7 +1048,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			if held == 0 { // else it was slower than the model is
+			if hardlyHeld(held, time.Since(began)) { // else it was slower than the model is
 				n.app.perf.Record(a.Model, stats)
 			}
 			if cerr := c.handIn(a.StepID, stats, nil, out); cerr != nil {

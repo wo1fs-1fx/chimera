@@ -32,6 +32,7 @@ func terminateGroup(cmd *exec.Cmd) error {
 	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		return cmd.Process.Signal(syscall.SIGTERM)
 	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGCONT) // one that stands still (yours.go) hears of it only when it goes on
 	return nil
 }
 

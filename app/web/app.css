@@ -185,6 +185,10 @@ div.spaced:empty { height: 28px; }
 .mark-switch[data-state="paused"] .ring { border-color: rgba(226,176,98,.7); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+/* In Chimera's window on Linux (window.js) the ring breathes in steps: what changes evenly has the whole desktop drawn again there
+   at the screen's full rate. (A laptop's desktop took a quarter of its card for as long as a step ran, and nothing without one.
+   That it was the ring is a conclusion, not a measurement: Dec 27 2026.) */
+.on-linux .mark-switch .ring::before, .on-linux .mark-switch .ring::after { animation-timing-function: steps(8); }
 @keyframes breathe { 50% { opacity: 1; } }
 @keyframes breathe-out { 50% { opacity: 0; } }
 

@@ -4246,7 +4246,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		final.Tokens = written
 		if predSecs > 0 {
 			final.TokPerSec = round2(float64(predN) / predSecs)
-			if m.app.perf != nil && m.app.yours.stoodStill() == stood { // its speed here, which a lent engine is weighed by (node.go); not when it stood still for this computer's own programs
+			if m.app.perf != nil && hardlyHeld(m.app.yours.stoodStill()-stood, time.Duration((readSecs+predSecs)*1e9)) { // its speed here, which a lent engine is weighed by (node.go); not when it stood still for this computer's own programs
 				m.app.perf.Record(spec.perfKey(), ChatStats{EvalCount: predN, EvalDuration: int64(predSecs * 1e9),
 					PromptEvalCount: readN, PromptEvalDuration: int64(readSecs * 1e9)})
 			}

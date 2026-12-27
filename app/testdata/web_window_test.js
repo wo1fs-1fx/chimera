@@ -14,11 +14,11 @@ const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:",
 
 // The page with one line in it; answers are what Chimera says, one for each time it's asked.
 function settings(answers, { chimeraApp, remote } = {}) {
-  const line = { innerHTML: plain }, asked = [], heard = {};
+  const line = { innerHTML: plain }, asked = [], heard = {}, classes = [];
   let watch = null;
   const document = {
     querySelector: (q) => (q === '[data-setting="app_window"]' ? { closest: () => ({ nextElementSibling: line }) } : null),
-    documentElement: { classList: { contains: (c) => c === "remote" && !!remote } },
+    documentElement: { classList: { contains: (c) => c === "remote" && !!remote, add: (c) => classes.push(c) } },
     addEventListener: (type, f, capture) => { check(capture === true, `${type} is heard on its way down`); heard[type] = f; },
   };
   const api = async (method, where) => {
@@ -29,7 +29,7 @@ function settings(answers, { chimeraApp, remote } = {}) {
   };
   class IntersectionObserver { constructor(f) { watch = f; } observe(el) { check(el === line, "it watches the line"); } }
   new Function("window", "document", "api", "setHTML", "IntersectionObserver", "HTMLVideoElement", escLine + "\n" + web("window.js"))({ chimeraApp }, document, api, (el, html) => { el.innerHTML = html; }, IntersectionObserver, Video);
-  return { line, asked, heard, see: async (isIntersecting = true) => { if (watch) await watch([{ isIntersecting }]); } };
+  return { line, asked, heard, classes, see: async (isIntersecting = true) => { if (watch) await watch([{ isIntersecting }]); } };
 }
 
 // A video in a reply, in its figure as app.js draws it.
@@ -68,10 +68,11 @@ class Video {
   s = settings([], { chimeraApp: { kind: "linux" } });
   await s.see();
   check(s.line.innerHTML === "Opens in Chimera’s own window. With this off, in your browser." && !s.asked.length, `in that window: ${s.line.innerHTML}`);
+  check(s.classes.join() === "on-linux", `app.css is told where it is: ${s.classes}`);
   for (const where of [{ chimeraApp: { kind: "mac" } }, { remote: true }]) {
     s = settings([{ os: "linux", own: true }], where);
     await s.see();
-    check(s.line.innerHTML === plain && !s.asked.length, `${JSON.stringify(where)}: ${s.line.innerHTML}`);
+    check(s.line.innerHTML === plain && !s.asked.length && !s.classes.length, `${JSON.stringify(where)}: ${s.line.innerHTML} ${s.classes}`);
   }
 
   // A video that can't play in the window on Linux.

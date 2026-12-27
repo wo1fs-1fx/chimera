@@ -5,26 +5,44 @@ package main
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 )
+
+// mayStop says whether a number names a program, or a group of them below zero. Below them are the system's first program,
+// one's own group (0) and all that a person has running (-1): a signal to that one would stop the whole computer.
+func mayStop(pid int) bool { return pid > 1 || pid < -1 }
 
 // standStill stops programs where they are, a group by its number below zero, and says which it could: another person's it can't.
 func standStill(pids []int) (still []int) {
 	for _, pid := range pids {
-		if (pid > 1 || pid < -1) && syscall.Kill(pid, syscall.SIGSTOP) == nil {
+		if mayStop(pid) && syscall.Kill(pid, syscall.SIGSTOP) == nil {
 			still = append(still, pid)
 		}
 	}
 	return still
 }
 
-func runnersNow() []int { return ollamaRunners(programTable()) }
+var runnersNow = func() map[int][]ollamaRunner { return ollamaRunners(programTable()) } // a variable, for tests
+
+// listensOn says whether a program is the one that answers at a port of this computer.
+func listensOn(pid, port int) bool {
+	if runtime.GOOS == "linux" {
+		its := procSockets(strconv.Itoa(pid))
+		return len(its) > 0 && slices.Contains(procPorts("self", its), port)
+	}
+	return strings.HasPrefix(runOut(4*time.Second, "/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fp"), "p")
+}
 
 func goOn(pids []int) {
 	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGCONT)
+		if mayStop(pid) {
+			_ = syscall.Kill(pid, syscall.SIGCONT)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,18 +47,26 @@ func procGroupPorts(group int, fenced bool) (out []int) {
 		case fenced && s.parent == group:
 			out = append(out, procPorts(at, nil)...)
 		case !fenced && s.group == group:
-			open, _ := os.ReadDir(filepath.Join(procDir, at, "fd"))
-			for _, o := range open {
-				if to, err := os.Readlink(filepath.Join(procDir, at, "fd", o.Name())); err == nil {
-					its[to] = true
-				}
-			}
+			maps.Copy(its, procSockets(at))
 		}
 	}
 	if len(its) > 0 {
 		out = procPorts("self", its)
 	}
 	return out
+}
+
+// procSockets is what a program has open, sockets by their numbers ("socket:[31230]") among them. Nobody can read another person's.
+func procSockets(pid string) map[string]bool {
+	its := map[string]bool{}
+	dir := filepath.Join(procDir, pid, "fd")
+	open, _ := os.ReadDir(dir)
+	for _, o := range open {
+		if to, err := os.Readlink(filepath.Join(dir, o.Name())); err == nil {
+			its[to] = true
+		}
+	}
+	return its
 }
 
 // procGoesOn says whether anything else is in the group of programs this one is in. The first program there is, inside a

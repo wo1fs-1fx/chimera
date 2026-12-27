@@ -109,6 +109,12 @@ func TestAPCsLoadIsRead(t *testing.T) {
 	if l, ok := parseNvidia("5, [N/A], [N/A], [N/A]"); !ok || l.GPU != 5 || l.VRAM != 0 || l.Temp != 0 {
 		t.Errorf("only how busy it is: %+v %v", l, ok)
 	}
+	if l, ok := parseNvidia("57, 12900, 16384, 58, 210, 2100\n"); !ok || l.GPU != 57 || l.VRAM != 79 || l.Temp != 58 || l.Clock != 10 {
+		t.Errorf("a card that runs slowly: %+v %v", l, ok)
+	}
+	if l, ok := parseNvidia("57, 12900, 16384, 58, [N/A], [N/A]\n"); !ok || l.GPU != 57 || l.Clock != 0 {
+		t.Errorf("one that doesn't say how fast it runs: %+v %v", l, ok)
+	}
 	if _, ok := parseNvidia(""); ok {
 		t.Error("no card, and still a load")
 	}
@@ -150,14 +156,23 @@ func TestAPCsLoadIsRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, ok := amdLinuxLoad(filepath.Join(root, "drm")); ok {
+	if _, ok := amdLinuxLoad(filepath.Join(root, "drm")); ok {
 		t.Error("no AMD card, and still a load")
 	}
 	put("drm/card1/device/gpu_busy_percent", "62")
 	put("drm/card1/device/mem_info_vram_used", "4000")
 	put("drm/card1/device/mem_info_vram_total", "8000")
-	if g, v, ok := amdLinuxLoad(filepath.Join(root, "drm")); !ok || g != 62 || v != 50 {
-		t.Errorf("an AMD card: %d%%, %d%% of its memory, %v", g, v, ok)
+	if l, ok := amdLinuxLoad(filepath.Join(root, "drm")); !ok || l.GPU != 62 || l.VRAM != 50 || l.Clock != 0 {
+		t.Errorf("an AMD card: %+v, %v", l, ok)
+	}
+	put("drm/card1/device/pp_dpm_sclk", "0: 300Mhz\n1: 608Mhz *\n2: 1500Mhz")
+	if l, _ := amdLinuxLoad(filepath.Join(root, "drm")); l.GPU != 62 || l.Clock != 41 {
+		t.Errorf("one that says how fast it runs: %+v", l)
+	}
+	for steps, want := range map[string]int{"": 0, "0: 300Mhz\n1: 608Mhz\n": 0, "nothing\n": 0, "0: 1500Mhz *": 100} {
+		if got := amdClock(steps); got != want {
+			t.Errorf("%q: %d%%, want %d", steps, got, want)
+		}
 	}
 
 	pci := filepath.Join(root, "pci")
@@ -544,4 +559,29 @@ func TestThePageShowsEachComputersLoad(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	t.Log(strings.TrimSpace(string(out)))
+}
+
+// What a card's time is worth: next to nothing at the speed of rest, all of it from half its top speed on.
+func TestASlowCardsTimeIsWorthLess(t *testing.T) {
+	for _, c := range []struct{ clock, n, want int }{{0, 57, 57}, {10, 57, 11}, {30, 40, 24}, {50, 95, 95}, {90, 95, 95}, {10, 0, 0}, {10, -1, -1}} {
+		if got := (Load{Clock: c.clock}).strength(c.n); got != c.want {
+			t.Errorf("%d%% of the time at %d%% of the speed: %d, want %d", c.n, c.clock, got, c.want)
+		}
+	}
+}
+
+// A desktop being drawn is nobody's work, a game that was started from it is its person's.
+func TestADesktopIsNobodysWork(t *testing.T) {
+	type one struct {
+		ppid int
+		name string
+	}
+	all := map[int]one{1: {0, "systemd"}, 500: {1, "chimera"}, 510: {500, "llama-server"}, 700: {1, "gnome-shell"}, 710: {700, "game"}, 720: {1, "Xwayland"}, 730: {700, "ollama"}, 740: {1, "dwm.exe"}, 750: {1, "WindowServer"}, 760: {1, "blender"}}
+	of := func(pid int) (int, string, bool) { p, ok := all[pid]; return p.ppid, p.name, ok }
+	got := nobodysWork([]int{510, 700, 710, 720, 730, 740, 750, 760, 999}, 500, of)
+	for pid, want := range map[int]bool{510: true, 700: true, 710: false, 720: true, 730: true, 740: true, 750: true, 760: false, 999: false} {
+		if got[pid] != want {
+			t.Errorf("%s: nobody's work %v, want %v", all[pid].name, got[pid], want)
+		}
+	}
 }
