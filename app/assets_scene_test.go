@@ -62,7 +62,7 @@ func sceneStandIns(t *testing.T, a *App, meshes bool) {
 
 const sceneAsk = `[{"name":"desk","kind":"object","look":"a heavy oak desk","size":1.6},{"name":"lantern","kind":"object","look":"an old iron lantern, lit","size":0.4},` +
 	`{"name":"shelf","kind":"object","look":"a bookshelf","size":2.6},{"name":"chair","kind":"object","look":"a chair"},{"name":"skull","kind":"object","look":"a skull"},` +
-	`{"name":"chest","kind":"object","look":"a chest"},{"name":"broom","kind":"object","look":"a broom"},` +
+	`{"name":"chest","kind":"character","look":"a chest, a cat curled up asleep on it"},{"name":"broom","kind":"object","look":"a broom"},` +
 	`{"name":"slabs","kind":"ground","look":"stone slabs","size":3},{"name":"blocks","kind":"wall","look":"rough blocks","size":2}]`
 
 // A scene skill with Detail at medium: the model hears that it can have many things made and how it asks, they're made,
@@ -73,6 +73,7 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var asked []string
+	guard := "" // somebody on the shelf, once there is
 	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/version":
@@ -89,8 +90,12 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 			last := req.Messages[len(req.Messages)-1].Content
 			mu.Lock()
 			asked = append(asked, last)
+			ask := sceneAsk
+			if strings.Contains(last, "his cellar") {
+				ask = `[{"name":"guard","shelf":"` + guard + `"},{"name":"stool","kind":"object","look":"a stool"}]`
+			}
 			mu.Unlock()
-			reply := "It gets these.\n\n```chimera-assets\n" + sceneAsk + "\n```"
+			reply := "It gets these.\n\n```chimera-assets\n" + ask + "\n```"
 			if strings.Contains(last, "the things for this scene are ready") {
 				reply = "```js\nconsole.log('scene')\n```"
 			}
@@ -132,7 +137,7 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 		t.Fatalf("%d messages: %+v", len(sess.Messages), sess.Messages)
 	}
 	for _, want := range []string{"this chat's Detail is medium, so this scene can be full of real 3D models", "and then stop, with no page yet", "```chimera-assets\n[{\"name\": \"desk\"",
-		"Up to 1 character, 6 things and 3 grounds and walls can be made", "No computer can make characters now", "Chimera makes them on this computer."} {
+		"Up to 1 character, 6 things and 3 grounds and walls can be made", "an animal, or whoever sits, lies or sleeps, is an `object`", "No computer can make characters now", "Chimera makes them on this computer."} {
 		if !strings.Contains(sess.Messages[0].SkillLine, want) {
 			t.Errorf("before it asks it isn't told %q:\n%s", want, sess.Messages[0].SkillLine)
 		}
@@ -171,7 +176,17 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 		}
 	}
 	// Later on in that chat, a new page may have more made: what's there is said, and the shelf's things can be had too.
+	knight, err := a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "knight", Kind: kindCharacter, Look: "a knight in rusty armour", Size: 1.8}, Data: boxGLB(t, 8, false), MIME: "model/gltf-binary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	guard = knight.ID
+	mu.Unlock()
 	more := run(chatReq{SessionID: sess.ID, Message: "/mood now his cellar", Model: "qwen3:14b", Here: true, Detail: "high"})
+	if by := more.Messages[6]; !strings.Contains(by.Content, "`assets/guard.glb`: a knight in rusty armour.") || strings.Contains(by.Content, "characters/") {
+		t.Errorf("somebody from the shelf lies elsewhere than the rest:\n%s", by.Content)
+	}
 	line := more.Messages[4].SkillLine
 	if !strings.Contains(line, "/assets/") && !strings.Contains(line, "already has assets/") || !strings.Contains(line, "ask only for what's still lacking") || !strings.Contains(line, "Up to 2 characters, 12 things and 4 grounds and walls") {
 		t.Errorf("a second scene in the chat:\n%s", line)
@@ -226,6 +241,33 @@ func TestWhatASceneMayAskFor(t *testing.T) {
 	air, ok := builtinSkill(t, "atmosphere")
 	if !ok || !air.Scene || air.Assets {
 		t.Errorf("/atmosphere asks for a scene's things: %+v", air)
+	}
+}
+
+// Who isn't up and about on two legs is a thing, and everything of a scene lies in assets/, where a page's writer looks for it.
+func TestWhatSleepsInASceneIsAThing(t *testing.T) {
+	for look, want := range map[string]string{
+		"a plump grey tabby cat curled asleep in a ball on a small cushion": kindObject,
+		"an old wizard with a long grey beard and a dark blue robe":         kindCharacter,
+		"an old fisherman sitting on a crate, mending a net":                kindObject,
+		"a gravedigger with a barn owl on his shoulder":                     kindCharacter, // what he carries isn't what he is
+		"a barn owl":              kindObject,
+		"three crows on a branch": kindObject,
+		"a knight in black armour, a lion on his shield": kindCharacter,
+		"a lioness of a woman, a fencer":                 kindCharacter,
+		"a guard asleep at his post":                     kindObject,
+		"a robot":                                        kindCharacter,
+	} {
+		asks := []assetAsk{{Name: "it", Kind: kindCharacter, Look: look}, {Name: "desk", Kind: kindObject, Look: "a desk with a cat on it"}}
+		got := (&App{}).forAScene(asks)
+		if got[0].Kind != want || got[1].Kind != kindObject || asks[0].Kind != kindCharacter {
+			t.Errorf("%s: a %s", look, got[0].Kind)
+		}
+	}
+	for want, a := range map[string]assetAsk{"assets/wizard.glb": {Name: "wizard", Kind: kindCharacter}, "assets/desk.glb": {Name: "desk", Kind: kindObject}, "assets/slabs.jpg": {Name: "slabs", Kind: kindGround}} {
+		if got := scenePath(a); got != want || (&engineAssets{scene: true}).place(a) != want || a.Kind == kindCharacter && (&engineAssets{}).place(a) != "characters/wizard.glb" {
+			t.Errorf("%s goes to %s", a.Name, got)
+		}
 	}
 }
 
@@ -391,6 +433,14 @@ func TestWhatASceneIsToldOfAThing(t *testing.T) {
 	if s := sceneSheet([]assetMade{odd}, nil); !strings.Contains(s, "deep. Note: its outline didn't fit its picture") && !strings.Contains(s, "in depth. Note: its outline didn't fit its picture") {
 		t.Errorf("a warning: %s", s)
 	}
+	for _, with := range []bool{true, false} { // and that it's nothing to mend in the page, but only when there's one
+		if !with {
+			odd.Warning = ""
+		}
+		if s := sceneSheet([]assetMade{odd}, nil); strings.Contains(s, "\n"+sceneNoted+"\n") != with {
+			t.Errorf("with a note %v: %s", with, s)
+		}
+	}
 	if s := shinesSaid([]assetMade{thing(kindCharacter, "a man with a lantern"), thing(kindWall, "lit windows")}); s != "" {
 		t.Errorf("a character's or a wall's: %s", s)
 	}
@@ -459,8 +509,15 @@ func TestAnEngineFillsAScene(t *testing.T) {
 			id = it.ID
 		}
 	}
-	args, _ := json.Marshal([]map[string]any{{"name": "table", "shelf": id}, {"name": "stool", "kind": "object", "look": "a stool"}})
+	knight, err := a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "knight", Kind: kindCharacter, Look: "a knight in rusty armour", Size: 1.8}, Data: boxGLB(t, 8, false), MIME: "model/gltf-binary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal([]map[string]any{{"name": "table", "shelf": id}, {"name": "guard", "shelf": knight.ID}, {"name": "stool", "kind": "object", "look": "a stool"}})
 	plan, _, bad := ts.makeAssets(toolArgs{Assets: args})
+	if !strings.Contains(plan, "`assets/guard.glb`: a knight in rusty armour.") {
+		t.Errorf("somebody from the shelf lies elsewhere than the rest: %s", plan)
+	}
 	if bad || !strings.Contains(plan, "`assets/table.glb`: a heavy oak desk. 0.75 m high, 1.60 m wide, 0.80 m deep. Things can stand on it, 0.75 m up") || !strings.Contains(plan, " Ready now, from the shelf.") {
 		t.Errorf("from the shelf: %s", plan)
 	}

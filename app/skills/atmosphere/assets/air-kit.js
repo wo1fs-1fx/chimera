@@ -281,6 +281,13 @@ function surface(file, across, up, every) {
   file = String(file).replace(/\.(jpg|jpeg|png)$/i, ''); const e = num(every, 2), load = (end, colour) => { const t = new THREE.TextureLoader().load(file + end, undefined, undefined, () => console.error(`${file + end} couldn't be loaded`)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(num(across, 4) / e, num(up, 4) / e); t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const map = load('.jpg', true), rough = load('-rough.jpg'); return new THREE.MeshStandardMaterial({ map, normalMap: load('-normal.png'), roughnessMap: rough, aoMap: rough });
 }
+// It's a whole material. Given as the map of another one, which three.js answers with a black page, it lends that its pictures.
+const set = THREE.Material.prototype.setValues; THREE.Material.prototype.setValues = function (v) {
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (v?.[k]?.isMaterial) {
+    const from = v[k]; v = { ...v, [k]: from[k] || null }; if (k === 'map') for (const o of ['normalMap', 'roughnessMap', 'aoMap']) if (o in this && !v[o]) v[o] = from[o];
+  }
+  return set.call(this, v);
+};
 
 // ---- clouds from above -----------------------------------------------------------------------------------------------
 /** A sea of clouds, seen from above: things can stand in it. at.y is its middle. */

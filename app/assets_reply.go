@@ -54,6 +54,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		gen.addNote("Detail is Off, so nothing was made. Turn Detail up (by Thinking) and ask again.")
 		return nil, true
 	}
+	if scene {
+		asks = g.app.forAScene(asks)
+	}
 	budget := budgetFor(scene, detail)
 	if legacy { // a characters block keeps its own limit (charactersMax)
 		budget = assetBudget{Characters: charactersMax}
@@ -217,7 +220,11 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				m.ShelfID = it.ID
 			}
 		}
-		rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data, m.Also...)
+		place := assetPath(m.assetAsk)
+		if scene {
+			place = scenePath(m.assetAsk)
+		}
+		rel, err := saveAsset(root, place, m.Data, m.Also...)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%q couldn't be saved: %s", a.Name, err))
 			continue

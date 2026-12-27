@@ -325,6 +325,9 @@ func (ea *engineAssets) canPaint() int {
 // will be. It doesn't wait for any of them.
 func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, bool) {
 	app := ea.g.app
+	if ea.scene {
+		asks = app.forAScene(asks)
+	}
 	ea.mu.Lock()
 	ctx, used, earlier := ea.ctx, ea.usedLocked().byClass(), len(ea.jobs)
 	ea.mu.Unlock()
@@ -444,7 +447,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		}
 		p := again[a.Name].path
 		if p == "" {
-			p = freeAssetPath(root, assetPath(a), taken)
+			p = freeAssetPath(root, ea.place(a), taken)
 		}
 		job.paths[a.Name] = p
 		taken[strings.ToLower(p)] = true
@@ -576,6 +579,14 @@ func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
 }
 
 // fromShelf copies one made before into the chat's folder.
+// place is where an asset goes in the chat's folder.
+func (ea *engineAssets) place(a assetAsk) string {
+	if ea.scene {
+		return scenePath(a)
+	}
+	return assetPath(a)
+}
+
 func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetMade, error) {
 	data, thumb, err := ea.g.app.shelf.Use(it)
 	if err != nil {
@@ -589,7 +600,7 @@ func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetM
 	if err != nil {
 		return assetMade{}, err
 	}
-	rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data, m.Also...)
+	rel, err := saveAsset(root, ea.place(m.assetAsk), m.Data, m.Also...)
 	if err != nil {
 		return assetMade{}, fmt.Errorf("it couldn't be saved: %w", err)
 	}

@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.1** | not yet | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
 | **1.4.0** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps, `/fx` gives any game or picture a look and `/pixel-art` draws whole pictures that move, a 3D scene can be full of real models made by all your computers, Romulus & Remus find why a game can't be won, and a model hears far more of what's wrong with its page |
 | **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
 | **1.3.6** | with 1.3.7 | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
@@ -28,6 +29,17 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.1: what the first scene tripped over (not released yet)
+
+A small one, a few hours after 1.4.0 reached our own computers.
+
+- **Scenes full of things come out more often.** The first scene ordered in the app was a lantern maker's shop. Three computers made its eight things in ten minutes, and the page was black. It had used a floor's material where three.js wants a plain picture, and it looked for the sleeping cat in the wrong folder. Now such a material works there too, and everything of a scene lies in one folder. A cat that sleeps is made as a thing, not as somebody who can walk: that had taken two minutes and pulled its skin apart, and then the model tried to sew it up in the page. With all this the very same page runs as it was written.
+- **Somebody from the shelf walks into a scene.** A character made before and asked for by its name on the shelf wasn't found unless the model also said that it's a character.
+- **"Turn it into an SVG" right after a drawn picture** goes to a Head that makes SVGs, when you have one, as "make it a 3D model" and "make it a video" already did. Until now a chat model wrote an SVG of its own instead.
+- **What draws a diagram or converts a file ends with Chimera,** also when Chimera is ended by force. A drawing program that hangs is ended after two seconds.
+- **How long it thought** is right in a window that opens a chat while its answer is still being written. It had counted on until then.
+- **The orchestrator stays switched off.** The 35 points of its review are mended, each with a test, and what's left is to try it.
 
 ### 1.4.0: diagrams, looks and scenes full of things (not released yet)
 

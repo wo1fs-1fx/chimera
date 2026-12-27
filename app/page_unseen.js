@@ -16,7 +16,7 @@
   if (!all || !to.every(Number.isFinite) || Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) > .15 || from[3] * to[3] + from[4] * to[4] + from[5] * to[5] < .9994) return "{}";
   let THREE; try { THREE = await import("three"); } catch (e) { return "{}"; }
   const said = [console.error, console.warn]; console.error = console.warn = () => {}; // what three.js says of this isn't the page's
-  const undo = [], set = (o, key, v) => { const was = o[key]; undo.push(() => { o[key] = was; }); o[key] = v; };
+  const undo = [() => scene.updateMatrixWorld(true)], set = (o, key, v) => { const was = o[key]; undo.push(() => { o[key] = was; }); o[key] = v; };
   try {
     const W = 320, H = Math.max(80, Math.min(640, Math.round(W / (camera.aspect || 1.6)))), meshes = [], made = [], of = new Map(things.map((t, i) => [t, i]));
     const thingOf = (o) => { let p = o; while (p && !of.has(p)) p = p.parent; return p ? of.get(p) : -1; };
@@ -108,7 +108,7 @@
         ray.set(c, below); const land = on === undefined && cast(grounds);
         if (land && foot.y - land.point.y > Math.max(h * .5, wide * .03)) places.push(grid(-.8, .8, 9, .3, 2, 8, (x, l) => eye.clone().addScaledVector(flat, l * deep).addScaledVector(side, x * l * deep * Math.tan(camera.fov * Math.PI / 360) * camera.aspect).setY(foot.y))); // in the air
         else places.push(ground ||= grid(-.9, .9, 13, -.95, .5, 14, (x, y) => hit(x, y, grounds)));
-        const t = things[i], was = t.position.clone(), turn = new THREE.Matrix3().setFromMatrix4(t.parent.matrixWorld).invert();
+        const t = things[i], was = t.position.clone(); undo.push(() => { t.position.copy(was); }); const turn = new THREE.Matrix3().setFromMatrix4(t.parent.matrixWorld).invert();
         for (const [n0, list] of places.entries()) {
           const good = [], no = []; if (out[i].spot) break;
           for (const q of list) {

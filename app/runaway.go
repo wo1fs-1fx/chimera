@@ -74,12 +74,23 @@ func (h *hog) stop() bool {
 var errTooBig = errors.New("it took more memory than this computer has, so it was stopped")
 
 // runWatched runs cmd, in a process group of its own, to its end: errTooBig when it was ended for its memory.
-func runWatched(cmd *exec.Cmd) error {
+// It's for a program that ends with Chimera already (watchedCommand); any other goes through runGuarded.
+func runWatched(cmd *exec.Cmd) error { return runToEnd(cmd, false) }
+
+// runGuarded is runWatched with a watchdog put beside the program, so that it can't outlive Chimera either.
+func runGuarded(cmd *exec.Cmd) error { return runToEnd(cmd, true) }
+
+func runToEnd(cmd *exec.Cmd, guard bool) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	var watch *childWatch
+	if guard {
+		watch = startWatchdog(cmd, "")
+	}
 	mem := watchMemory(cmd)
 	err := cmd.Wait()
+	watch.stop()
 	if mem.stop() {
 		return errTooBig
 	}

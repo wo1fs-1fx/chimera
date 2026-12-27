@@ -114,6 +114,7 @@ type generation struct {
 	fraction   float64
 	files      []SessionFile  // what it made
 	thinkAt    time.Time      // its first thinking
+	thought    float64        // and for how many seconds, once its answer has begun
 	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
 	roomLine   string         // the line on the room left its message went with (engines with tools)
 	webNone    bool           // a small model said its message needs nothing from the web (web_chat.go)
@@ -1353,6 +1354,9 @@ func (gen *generation) emit(ev genEvent) {
 		if ev.Thinking != "" && gen.thinkAt.IsZero() {
 			gen.thinkAt = time.Now()
 		}
+		if ev.Content != "" && gen.content.Len() == 0 && !gen.thinkAt.IsZero() {
+			gen.thought = time.Since(gen.thinkAt).Seconds()
+		}
 		gen.content.WriteString(ev.Content)
 		gen.thinking.WriteString(ev.Thinking)
 	case "replay":
@@ -1367,7 +1371,7 @@ func (gen *generation) emit(ev genEvent) {
 		}
 		gen.content.Reset()
 		gen.thinking.Reset()
-		gen.thinkAt = time.Time{}
+		gen.thinkAt, gen.thought = time.Time{}, 0
 	case "room":
 		gen.roomLine = ev.Reason
 	case "page_check":
@@ -1464,7 +1468,7 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	if gen.content.Len() > 0 || gen.thinking.Len() > 0 {
 		d := genEvent{Type: "delta", GenID: gen.id, Content: gen.content.String(), Thinking: gen.thinking.String()}
 		if !gen.thinkAt.IsZero() {
-			d.ThinkAt = gen.thinkAt.Format(time.RFC3339Nano)
+			d.ThinkAt, d.ThinkSecs = gen.thinkAt.Format(time.RFC3339Nano), gen.thought
 		}
 		replay = append(replay, d)
 	}
@@ -1951,7 +1955,7 @@ func (g *GenManager) StopAll(wait time.Duration) {
 // right tool for it (see headForText), otherwise with a model as usual. When the
 // reply before was a picture a Head made (lastPic), the words may ask to change it
 // ("add a goblin driving") or to make something from it ("turn it into a 3D model",
-// "make it a video"): then that picture goes to a Head that does that
+// "make it a video", "as an SVG please"): then that picture goes to a Head that does that
 // (headForEdit), the same as if it had been attached. A song a Head made (lastSong)
 // goes the same way to a Head that changes songs ("add a rap vocal", song_above.go).
 func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile, lastWords string, lastSong *SessionFile) {

@@ -293,9 +293,11 @@ func TestAPageStaysAsItWasWhenItsThingsAreLookedFor(t *testing.T) {
 	rig.asPlay(t.Context())
 	looks := `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await there; await T.wait(300);
 const eyes = () => [...window.__chimeraThree.seen.values()].reduce((n, all) => n + all.size, 0), was = state() + eyes(), saw = JSON.parse(await (` + unseenJS + `)); const now = state() + eyes();
+if (!saw.things) return was === now ? "as it was, though it broke off" : "changed: " + was + " / " + now;
 return was === now && saw.views.length > 9 && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was, " + saw.things.filter((x) => x.spot).length : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`
 	hedged, _ := kitPage(t, "0, 1.6, 3, 0, 0.6, -3", `const move = null, hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(20, 1.55, 0.1), new THREE.MeshBasicMaterial({ color: "#ffee33" }), 1); hedge.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0.77, 1.5)); scene.add(hedge);`, "desk 0 0 -3", "cat 0 0 7", "lamp -9 0 -3", "tree -2 0 -3")
-	for _, c := range []struct{ page, said string }{{page, "as it was, 2"}, {hedged, "as it was, 0"}} { // before the hedge there's no room for anything, though it's tried
+	broken, _ := kitPage(t, "0, 1.6, 3, 0, 0.6, -3", `const move = null, read = renderer.readRenderTargetPixels.bind(renderer); let n = 0; renderer.readRenderTargetPixels = (...a) => { if (++n === 3) throw new Error("the context is lost"); return read(...a); };`, "desk 0 0 -3", "cat 0 0 7", "lamp -9 0 -3", "tree -2 0 -3")
+	for _, c := range []struct{ page, said string }{{page, "as it was, 2"}, {hedged, "as it was, 0"}, {broken, "as it was, though it broke off"}} { // before the hedge there's no room for anything, though it's tried; and the last breaks off while something is moved
 		run := rig.run(t.Context(), c.page, dir, dir, looks, "the test")
 		if len(run.Problems) != 0 || run.Said != c.said {
 			t.Errorf("%q %q", run.Said, run.Problems)

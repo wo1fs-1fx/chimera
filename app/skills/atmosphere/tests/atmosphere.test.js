@@ -208,6 +208,11 @@ T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named fir
   // the material of a floor
   const m = air.surface("assets/ground", 12, 6, 3);
   T.assert(m.map.repeat.x === 4 && m.map.repeat.y === 2 && m.normalMap.wrapS === THREE.RepeatWrapping && m.map.colorSpace === THREE.SRGBColorSpace && m.normalMap.colorSpace === THREE.NoColorSpace && m.roughnessMap === m.aoMap, "a surface repeats, its colours are colours and its bumps aren't");
+  // as the map of another material it lends that its pictures, and what's said beside it holds
+  const named0 = new THREE.Texture(), told0 = console.warn; let warned = 0; console.warn = () => { warned++; };
+  const lent = new THREE.MeshStandardMaterial({ map: air.surface("assets/ground", 12, 6, 3), roughness: .4 }), flat = new THREE.MeshBasicMaterial({ map: air.surface("assets/ground", 4, 4, 2) }), bumps = new THREE.MeshStandardMaterial({ normalMap: m, aoMap: null }), asEver = new THREE.MeshStandardMaterial({ map: m.map }), mine = new THREE.MeshStandardMaterial({ map: m, normalMap: named0 });
+  console.warn = told0;
+  T.assert(lent.map.isTexture && lent.map.repeat.x === 4 && lent.normalMap.isTexture && lent.roughnessMap === lent.aoMap && lent.roughness === .4 && flat.map.isTexture && !("normalMap" in flat && flat.normalMap) && bumps.normalMap === m.normalMap && !bumps.map && !bumps.aoMap && !bumps.roughnessMap && mine.normalMap === named0 && mine.map === m.map && !warned && asEver.map === m.map && !asEver.normalMap && new THREE.MeshStandardMaterial().map === null, "a surface given as a map lends its pictures");
   const named = air.surface("assets/ground.jpg", 4, 4, 2);
   await T.until(() => m.map.image && m.normalMap.image && m.roughnessMap.image && named.map.image, 8000, "its three files are found, with the ending or without");
   scene.remove(crate, table);

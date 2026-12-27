@@ -61,6 +61,8 @@ func TestPictureCandidates(t *testing.T) {
 		{ID: "comfyui-video", Produces: []string{"video/mp4"}},
 		{ID: "comfyui-music", Produces: []string{"audio/*"}},
 		{ID: "rig-transfer", Produces: []string{"image/png", "text/html", "model/gltf-binary"}},
+		{ID: "unlimited-svg", Produces: []string{"image/png", "image/svg+xml"}, Caps: []string{"vector-drawing"}},
+		{ID: "a-painter", Produces: []string{"image/png", "image/svg+xml"}, Caps: []string{"image-edit"}},
 	}
 	ids := func(kind string) []string {
 		var out []string
@@ -74,9 +76,10 @@ func TestPictureCandidates(t *testing.T) {
 		return out
 	}
 	for kind, want := range map[string][]string{
-		"edit":  {"comfyui-image", "zimage-mac"},
+		"edit":  {"comfyui-image", "a-painter", "zimage-mac"},
 		"3d":    {"hunyuan3d-mac", "comfyui-3d", "rig-transfer"},
 		"video": {"comfyui-video"},
+		"svg":   {"unlimited-svg"},
 	} {
 		if got := ids(kind); !slices.Equal(got, want) {
 			t.Errorf("%s: got %v, want %v", kind, got, want)
@@ -106,6 +109,11 @@ func TestPictureUseOrder(t *testing.T) {
 		"i want it rigged and animated":       "3d",
 		"turn it into an animation":           "video",
 		"3d-printed version please":           "3d",
+		"Turn it into an SVG.":                "svg",
+		"can i have that as a vector file":    "svg",
+		"vectorize it":                        "svg",
+		"trace it for my plotter":             "svg",
+		"put it on a railway track":           "edit",
 	} {
 		if got := pictureUseOrder(text)[0].kind; got != first {
 			t.Errorf("%q: asked %s first, want %s", text, got, first)
@@ -118,7 +126,7 @@ func TestPictureUseOrder(t *testing.T) {
 // alone only for "draw …"; anything else gets "ok" from the chat model.
 type pictureGate struct {
 	mu    sync.Mutex
-	asked []string // each gate's question: "edit", "3d", "video" or "words"
+	asked []string // each gate's question: "edit", "3d", "video", "svg" or "words"
 	chats int
 	srv   *httptest.Server
 }
@@ -155,6 +163,8 @@ func newPictureGate(t *testing.T) *pictureGate {
 				switch {
 				case strings.Contains(q, "into a 3D model, mesh or object"):
 					kind, use = "3d", strings.Contains(words, "3d")
+				case strings.Contains(q, "as an SVG or another vector file"):
+					kind, use = "svg", strings.Contains(words, "SVG")
 				case strings.Contains(q, "make a video, clip or animation"):
 					kind, use = "video", strings.Contains(words, "video")
 				default:
@@ -195,6 +205,9 @@ func TestWordsAfterAHeadsPictureUseIt(t *testing.T) {
 	a.tools.plugins["mesh"] = &installedPlugin{Manifest: PluginManifest{ID: "mesh", Name: "3D from a picture",
 		Summary: "A 3D model (GLB) of the object in one picture, with a preview.", TaskKinds: []string{"mesh-generation"},
 		Accepts: pics, Produces: []string{"model/gltf-binary", "image/png"}}, Probe: pluginProbe{Have: true}}
+	a.tools.plugins["svg"] = &installedPlugin{Manifest: PluginManifest{ID: "svg", Name: "A picture as an SVG",
+		Summary: "A picture drawn again in vector shapes.", TaskKinds: []string{"vector-drawing"},
+		Accepts: pics, Produces: []string{"image/png", "image/svg+xml"}}, Probe: pluginProbe{Have: true}}
 	chatAfter := func(head string, files ...SessionFile) string {
 		t.Helper()
 		s := a.sessions.New()
@@ -233,7 +246,12 @@ func TestWordsAfterAHeadsPictureUseIt(t *testing.T) {
 		!slices.Equal(asked, []string{"edit"}) || chats != 0 {
 		t.Fatalf("the picture above changed: %q, note %q, gates %v, %d chats", r.Plugin, r.Note, asked, chats)
 	}
-	r = send(chatAfter("pic", truck), "", "nice!")
+	r = send(chatAfter("pic", truck), "", "Turn it into an SVG.")
+	if asked, chats := g.took(); r.Plugin != "svg" || r.Note != "Drawing the picture above as an SVG." ||
+		!slices.Equal(asked, []string{"svg"}) || chats != 0 {
+		t.Fatalf("an SVG of the picture above: %q, note %q, gates %v, %d chats", r.Plugin, r.Note, asked, chats)
+	}
+	r = send(chatAfter("pic", truck), "", "nice!") // and nobody is asked about an SVG here
 	if asked, chats := g.took(); r.Plugin != "" || r.Content != "ok" || !slices.Equal(asked, []string{"edit", "3d"}) || chats != 1 {
 		t.Fatalf("a comment on it: %q %q, gates %v, %d chats", r.Plugin, r.Content, asked, chats)
 	}

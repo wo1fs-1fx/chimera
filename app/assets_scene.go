@@ -99,7 +99,7 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
  {"name": "slabs", "kind": "ground", "look": "worn grey stone slabs", "size": 3},
  {"name": "blocks", "kind": "wall", "look": "a wall of old rough stone blocks", "size": 3}]`)
 	s.WriteString("\n```\n\n")
-	fmt.Fprintf(&s, "Up to %s, %s and %d grounds and walls can be made. Ask for that many where the scene has room for them (an open sea needs two or three good ones): the big things that close the picture off at the back, what the scene is about, and small ones with character. What comes in numbers (shelves, barrels, gravestones, crates) you ask for once and place often. `look` is one thing alone in plain words, with what it's made of and how old it is; `size` is its longest side in metres, and of a ground or a wall how many metres one picture of it shows. No sky, water, mist, light or fire: the kit has those.",
+	fmt.Fprintf(&s, "Up to %s, %s and %d grounds and walls can be made. Ask for that many where the scene has room for them (an open sea needs two or three good ones): the big things that close the picture off at the back, what the scene is about, and small ones with character. What comes in numbers (shelves, barrels, gravestones, crates) you ask for once and place often. A `character` is somebody on two legs who stands and walks; an animal, or whoever sits, lies or sleeps, is an `object`. `look` is one thing alone in plain words, with what it's made of and how old it is; `size` is its longest side in metres, and of a ground or a wall how many metres one picture of it shows. No sky, water, mist, light or fire: the kit has those.",
 		plural(b.Characters, "character"), plural(b.Props, "thing"), b.Flats)
 	if !mesh {
 		s.WriteString(" No 3D tool is online now, so take what fits from the shelf and build the rest in code.")
@@ -130,7 +130,32 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 	return s.String()
 }
 
+// forAScene is what a scene's asks become. A character is given a person's bones and made to walk, so what isn't somebody on
+// two legs who's up and about is a thing: a cat curled up asleep was rigged in two minutes (Dec 27 2026). What's taken from
+// the shelf is what it is there: its entry needs no kind, and somebody asked for like that wasn't found.
+func (app *App) forAScene(asks []assetAsk) []assetAsk {
+	out := slices.Clone(asks)
+	for i, a := range out {
+		if a.Shelf != "" && app.shelf != nil {
+			if it, ok := app.shelf.Get(a.Shelf); ok {
+				out[i].Kind = it.Kind
+				continue
+			}
+		}
+		if a.Kind == kindCharacter && (restsRe.MatchString(a.Look) || beastRe.MatchString(itself(a))) {
+			out[i].Kind = kindObject
+		}
+	}
+	return out
+}
+
+// scenePath is where an asset of a scene goes: all of them into assets/, since that's where a page's writer looks for them.
+// One that was told of characters/cat.glb wrote assets/cat.glb (Dec 27 2026).
+func scenePath(a assetAsk) string { return "assets/" + path.Base(assetPath(a)) }
+
 var (
+	restsRe = regexp.MustCompile(`(?i)\b(?:asleep|sleep(?:s|ing)|slumped|curled|lying|lies|reclin(?:es|ing)|sitting|sits|seated|perched|crouch(?:es|ed|ing)|kneel(?:s|ing))\b`)
+	beastRe = regexp.MustCompile(`(?i)\b(?:cat|kitten|dog|hound|puppy|horse|pony|donkey|mule|cow|ox|goat|sheep|lamb|pig|deer|stag|fox|wolf|bear|lion|tiger|camel|elephant|bird|owl|raven|crow|gull|seagull|parrot|hen|rooster|duck|goose|swan|rat|mouse|rabbit|hare|squirrel|snake|lizard|crocodile|turtle|tortoise|frog|toad|fish|whale|shark|octopus|crab|spider|bat|dragon)s?\b`)
 	// shinesRe is a look that says something in it gives light.
 	shinesRe = regexp.MustCompile(`(?i)\b(?:lamps?|lanterns?|candles?|candelabra|chandelier|torch(?:es)?|(?:camp)?fires?|fireplace|flames?|burning|glow(?:s|ing)?|lit|lighthouse|embers?|brazier|neon|illuminated)\b`)
 	// noTableRe is one that's level somewhere, and yet nothing is put down there. It goes by what the thing is, not by what
@@ -352,7 +377,7 @@ var clipTimeRe = regexp.MustCompile(` [\d.]+ s$`)
 func sceneSheet(made []assetMade, failed []string) string {
 	var b strings.Builder
 	b.WriteString("[Chimera: the things for this scene are ready. They lie in this chat's folder, beside your page, each at its real size and with its own textures. Place them with the kit's `glb()`, and build none of them a second time in code:")
-	surfaces := false
+	surfaces, noted := false, false
 	for _, m := range made {
 		if isSurface(m.Kind) {
 			surfaces = true
@@ -361,6 +386,7 @@ func sceneSheet(made []assetMade, failed []string) string {
 		b.WriteString("\n- " + sceneLine(m))
 		if m.Warning != "" {
 			b.WriteString(" Note: " + m.Warning)
+			noted = true
 		}
 	}
 	if surfaces {
@@ -377,9 +403,14 @@ func sceneSheet(made []assetMade, failed []string) string {
 	if len(failed) > 0 {
 		b.WriteString("\nLoad only the files listed above: what wasn't made has no file, so build it in code or leave it out.")
 	}
+	if noted { // one wrote forty lines to sew a cat's skin together, and they broke its page (Dec 27 2026)
+		b.WriteString("\n" + sceneNoted)
+	}
 	b.WriteString(shinesSaid(made) + "\n\n" + sceneHow + "\n\nNow write the whole page, as one complete HTML file in a single ```html code block.]")
 	return b.String()
 }
+
+const sceneNoted = "What a note says of a thing can't be mended in the page, so don't try: stand it where that shows least."
 
 // shinesSaid names the things that give light, and how a scene has them do so.
 func shinesSaid(made []assetMade) string {
