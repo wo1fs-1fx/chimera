@@ -384,7 +384,9 @@ type assetRun struct {
 	// checked); one with extra arms is drawn again (assets_check.go).
 	check func(ctx context.Context, drawing []byte) (characterCount, bool)
 	// dressed looks whether every child in a picture that names one is dressed (nil: nothing can look; pictures_children.go).
-	dressed  func(ctx context.Context, pic []byte) (dressed, ok bool)
+	dressed func(ctx context.Context, pic []byte) (dressed, ok bool)
+	// wayUp picks the right one on a picture of a model's six positions (nil: nothing can look; assets_stands.go).
+	wayUp    func(ctx context.Context, sheet []byte) (place int, ok bool)
 	finish   func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
 	progress func(string, float64)
 	// lookRoom says whether the vision model has room now beside what runs here (nil:
@@ -818,6 +820,7 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		files, summary, err = r.run(ctx, m, m.Draw, assetInput(characterPicture(j.made.Look, m.Edits), nil, "pose.png", r.pose), progress)
 	case "rig":
 		files, summary, err = r.run(ctx, m, m.Rig, rigInput(j.made.Name, j.made.Picture, j.mesh), progress)
+		summary = rigSays(summary, firstFile(files, isGLB)) // assets_rig.go
 	case "picture":
 		words, opts := assetPicture(j.made.assetAsk)
 		if j.corner {
@@ -1120,6 +1123,10 @@ func (r *assetRun) maybeFinishLocked(j *assetJob) {
 // size runs the Blender finisher on a prop's mesh.
 func (r *assetRun) size(j *assetJob) {
 	defer r.local.Done()
+	r.mu.Lock()
+	mesh, cut := j.mesh, j.cut
+	r.mu.Unlock()
+	mesh, turned := standsRight(r.ctx, mesh, cut, r.wayUp) // assets_stands.go
 	select {
 	case r.blenders <- struct{}{}:
 	case <-r.ctx.Done():
@@ -1134,7 +1141,6 @@ func (r *assetRun) size(j *assetJob) {
 	if j.own {
 		job.Own = ownTriangles[j.made.Kind]
 	}
-	mesh, cut := j.mesh, j.cut
 	r.mu.Unlock()
 	glb, facts, err := r.finish(r.ctx, mesh, cut, job, nil)
 	r.mu.Lock()
@@ -1153,6 +1159,9 @@ func (r *assetRun) size(j *assetJob) {
 	j.made.Facts = assetFacts{Size: facts.Size, Triangles: facts.Triangles, Grip: facts.Grip}
 	if facts.Outline < 0.45 {
 		j.made.Warning = "the 3D shape doesn't match its picture well."
+	}
+	if turned != "" {
+		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + turned)
 	}
 	if j.unseen {
 		// Said, so whoever uses it knows (a running engine's memory isn't the vision model's).
@@ -1262,6 +1271,23 @@ type assetSeen struct {
 	Count characterCount
 	// Dressed: every child in it is; Children: a vision model could look (pictures_children.go).
 	Dressed, Children bool
+}
+
+// looksFor has pictures and models that are being made looked at, where something can: this computer's vision model or one
+// another computer lends.
+func (a *App) looksFor(run *assetRun, scope pluginScope) {
+	if !a.canCheckCharacters(scope) {
+		return
+	}
+	run.lookRoom = a.lookRoom
+	run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+		return a.lookAtAsset(ctx, scope, kind, cut)
+	}
+	run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
+		return a.checkCharacter(ctx, scope, drawing)
+	}
+	run.dressed = func(ctx context.Context, pic []byte) (bool, bool) { return a.childrenDressed(ctx, scope, pic) }
+	run.wayUp = func(ctx context.Context, sheet []byte) (int, bool) { return a.askWay(ctx, scope, sheet) }
 }
 
 // lookRoom says whether the vision model could look now beside what runs here: it's

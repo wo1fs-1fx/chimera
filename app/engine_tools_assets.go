@@ -478,16 +478,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			},
 			progress: ea.progress, spare: ea.spare, roomy: app.roomForMaterials, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
-		if scope := ea.scope; app.canCheckCharacters(scope) {
-			run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
-				return app.lookAtAsset(ctx, scope, kind, cut)
-			}
-			run.lookRoom = app.lookRoom
-			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
-				return app.checkCharacter(ctx, scope, drawing)
-			}
-			run.dressed = func(ctx context.Context, pic []byte) (bool, bool) { return app.childrenDressed(ctx, scope, pic) }
-		}
+		app.looksFor(run, ea.scope)
 		run.setup()
 		job.run = run
 		go ea.make(ctx, job, toMake)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,14 +35,17 @@ type shelfItem struct {
 	Size  float64    `json:"size,omitempty"`
 	Facts assetFacts `json:"facts"`
 	// Warning is what was said about it when it was made (not looked at, say), said again when reused.
-	Warning string    `json:"warning,omitempty"`
-	File    string    `json:"file"`            // in the shelf folder
-	Thumb   string    `json:"thumb,omitempty"` // the picture it was made from
-	Also    []string  `json:"also,omitempty"`  // the ends of the files that go with it, which lie beside it (a surface's relief and roughness)
-	Bytes   int       `json:"bytes"`
-	Made    time.Time `json:"made"`
-	Used    time.Time `json:"used"`
-	Uses    int       `json:"uses"`
+	Warning string `json:"warning,omitempty"`
+	// Rig is what's off with a character's rig, measured in its file (assets_rig.go); nil for one from before that was
+	// measured (measureRigs), and for whatever has none.
+	Rig   *string   `json:"rig,omitempty"`
+	File  string    `json:"file"`            // in the shelf folder
+	Thumb string    `json:"thumb,omitempty"` // the picture it was made from
+	Also  []string  `json:"also,omitempty"`  // the ends of the files that go with it, which lie beside it (a surface's relief and roughness)
+	Bytes int       `json:"bytes"`
+	Made  time.Time `json:"made"`
+	Used  time.Time `json:"used"`
+	Uses  int       `json:"uses"`
 }
 
 type Shelf struct {
@@ -49,6 +54,8 @@ type Shelf struct {
 	items []shelfItem
 	read  bool
 	revs  *revs // tells the open windows (revs.go)
+
+	measuring atomic.Bool // measureRigs is at it
 }
 
 func newShelf(dataDir string) *Shelf { return &Shelf{dir: filepath.Join(dataDir, "shelf")} }
@@ -104,6 +111,10 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 	}
 	it := shelfItem{ID: m.Name + "-" + randomID(3), Name: m.Name, Kind: m.Kind, Look: m.Look, Size: m.Size, Facts: m.Facts,
 		Warning: m.Warning, Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
+	if m.Kind == kindCharacter {
+		off := rigTrouble(m.Data)
+		it.Rig = &off
+	}
 	it.File = it.ID + ext
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return it, err
@@ -239,6 +250,10 @@ func offShelf(a assetAsk, it shelfItem, data, thumb []byte, also ...assetFile) (
 		m.Also = also
 	case m.MIME == "model/gltf-binary":
 		m.Data = oneSided(data)
+		if it.Kind == kindCharacter && it.Rig == nil {
+			it.rigIs(rigTrouble(data))
+			m.Warning = it.Warning
+		}
 	}
 	return m, err
 }
@@ -291,6 +306,9 @@ func (s *Shelf) Replace(id string, data []byte, size [3]float64, tris int) error
 		return err
 	}
 	it.Bytes = len(data)
+	if it.Kind == kindCharacter {
+		it.rigIs(rigTrouble(data))
+	}
 	if tris > 0 {
 		it.Facts.Triangles = tris
 	}
@@ -321,6 +339,46 @@ func (s *Shelf) Restore(id string, data []byte, size float64, facts assetFacts) 
 	return s.saveLocked()
 }
 
+// rigIs keeps what's off with an item's rig now, in its warning too, in the place of what was.
+func (it *shelfItem) rigIs(off string) {
+	if it.Rig != nil && *it.Rig != "" {
+		it.Warning = strings.Join(strings.Fields(strings.Replace(it.Warning, *it.Rig, "", 1)), " ")
+	}
+	if it.Rig = &off; off != "" && !strings.Contains(it.Warning, off) {
+		it.Warning = strings.TrimSpace(it.Warning + " " + off)
+	}
+}
+
+// measureRigs measures the characters that came onto the shelf before rigs were: once each, a tenth of a second or less.
+func (s *Shelf) measureRigs() {
+	if !s.measuring.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.measuring.Store(false)
+	found := map[string]string{} // by file, since an edit by hand may come between
+	for _, it := range s.List() {
+		if it.Kind != kindCharacter || it.Rig != nil {
+			continue
+		}
+		if b, err := readPlainFile(filepath.Join(s.dir, it.File), shelfFileMax); err == nil {
+			found[it.ID] = rigTrouble(b)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.items {
+		if off, ok := found[s.items[i].ID]; ok && s.items[i].Rig == nil {
+			s.items[i].rigIs(off)
+		}
+	}
+	if err := s.saveLocked(); err != nil {
+		log.Printf("shelf: %v", err)
+	}
+}
+
 // Path is a shelf item's file or thumbnail, for the window to show.
 func (s *Shelf) Path(id string, thumb bool) (string, bool) {
 	it, ok := s.Get(id)
@@ -345,7 +403,11 @@ func shelfLines(items []shelfItem) string {
 		if it.Size > 0 && it.Kind != kindCharacter && it.Kind != kindSky && !isSurface(it.Kind) {
 			size = fmt.Sprintf(", %.2g m", it.Size)
 		}
-		lines = append(lines, fmt.Sprintf("- %s (%s%s): %s", it.ID, it.Kind, size, capRunes(it.Look, 70)))
+		off := ""
+		if it.Rig != nil && *it.Rig != "" {
+			off = ", its rig is off"
+		}
+		lines = append(lines, fmt.Sprintf("- %s (%s%s%s): %s", it.ID, it.Kind, size, off, capRunes(it.Look, 70)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -359,6 +421,7 @@ func (a *App) shelfRoutes(mux *http.ServeMux) {
 			items = []shelfItem{}
 		}
 		writeJSON(w, 200, map[string]any{"items": items})
+		go a.shelf.measureRigs()
 	})
 	mux.HandleFunc("GET /api/shelf/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		thumb := r.URL.Query().Get("thumb") == "1"

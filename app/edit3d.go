@@ -1192,7 +1192,7 @@ func (e *Edit3D) write(ed *edit3dEdit, dataFor func(t *edit3dTarget) []byte, for
 				if i, j, ok := replyFile(sess, t.FileID); ok {
 					old := sess.Messages[i].Files[j]
 					if b, err := readPlainFile(a.sessions.FilePath(ed.Chat, old.Was), edit3dMax); old.Was != "" && err == nil && bytes.Equal(b, data) {
-						nf, again = SessionFile{ID: old.Was, Name: old.Name, MIME: old.MIME, Bytes: len(b), Path: old.Path}, true
+						nf, again = SessionFile{ID: old.Was, Name: old.Name, MIME: old.MIME, Bytes: len(b), Path: old.Path, Note: rigTrouble(b)}, true
 					}
 				}
 			}
