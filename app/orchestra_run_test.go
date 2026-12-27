@@ -324,8 +324,8 @@ func TestAHeadsModelIsLookedOver(t *testing.T) {
 	 {"id": "chair", "by": "head", "head": "hunyuan3d-mac", "uses": ["chair.png"], "prompt": "a chair", "makes": ["chair.glb"], "checks": [{"kind": "model"}]},
 	 {"id": "guard", "by": "head", "head": "hunyuan3d-mac", "uses": ["guard.png"], "prompt": "a guard", "makes": ["guard.glb"], "checks": [{"kind": "model"}]}]}`)
 	for i := range r.cat.Heads {
-		if r.cat.Heads[i].ID == "hunyuan3d-mac" {
-			r.cat.Heads[i].On = []string{"Studio"}
+		if h := &r.cat.Heads[i]; h.ID == "hunyuan3d-mac" {
+			h.On = []string{"Studio"}
 		}
 	}
 	right := chair(t)
@@ -352,6 +352,29 @@ func TestAHeadsModelIsLookedOver(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("it isn't told %q:\n%s", want, line)
 		}
+	}
+	// One that was handed in lies as it's meant to: nobody is asked about it.
+	o := newArmsOllama(t)
+	o.loaded, o.says = true, `{"right":"C"}`
+	r.app.ollama = NewOllamaMonitor(r.app, o.srv.URL)
+	r.app.sysMu.Lock()
+	r.app.sys = detectSysInfo()
+	r.app.sysMu.Unlock()
+	r.app.ollama.check()
+	asked := func(uses string) (int, string) {
+		d := &orchDone{}
+		if err := r.once(t.Context(), &orchPiece{ID: "again", By: byHead, Head: "hunyuan3d-mac", Uses: []string{uses}, Prompt: "a chair", Makes: []string{"again.glb"}}, d, ""); err != nil {
+			t.Fatalf("%s: %v", uses, err)
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return len(o.asked), d.Answer
+	}
+	if n, said := asked("chair.glb"); n > 0 || said != "a chair of two parts." {
+		t.Errorf("a model that was handed in: %d looks, %q", n, said)
+	}
+	if n, _ := asked("guard.png"); n == 0 {
+		t.Error("a picture that doesn't tell: nobody is asked")
 	}
 }
 

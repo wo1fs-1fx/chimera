@@ -845,9 +845,10 @@ func (r *orchRun) head(ctx context.Context, x *orchPiece, d *orchDone, also stri
 		if !isGLB(files[i]) {
 			continue
 		}
-		glb, found := standsRight(ctx, oneSided(paintUpright(files[i].Data)), file, func(ctx context.Context, sheet []byte) (int, bool) {
-			return r.app.askWay(ctx, r.scope, sheet)
-		})
+		glb, found := oneSided(paintUpright(files[i].Data)), ""
+		if !isGLB(StepFile{Data: file}) { // one that was handed in lies as it's meant to
+			glb, found = standsRight(ctx, glb, file, func(ctx context.Context, sheet []byte) (int, bool) { return r.app.askWay(ctx, r.scope, sheet) })
+		}
 		files[i].Data, said = glb, strings.TrimSpace(said+" "+firstOf(found, rigTrouble(glb)))
 	}
 	r.answer(d, said)
