@@ -209,6 +209,11 @@ func (l *pageLog) notThere(u string) string {
 	if l.folder == "" || l.base == "" {
 		return why
 	}
+	if filepath.IsLocal(rel) {
+		if _, err := os.Stat(filepath.Join(l.folder, filepath.FromSlash(rel))); err == nil { // and wasn't given (insideFolder)
+			return "refused (404): it's hidden, or reached by a link that leads out of the chat's folder"
+		}
+	}
 	near := nearNames(l.folder, rel)
 	for _, have := range assetsInFolder(l.folder) { // asked for without its folder, or in another one
 		if strings.EqualFold(path.Base(have), path.Base(rel)) && !slices.Contains(near, have) {

@@ -1,6 +1,7 @@
 // Which of the 3D models that a page placed with the kit of /atmosphere does its camera see (page_unseen.go)? The scene is
 // drawn once more, small, each thing in a colour of its own that says which it is. For those that aren't in the picture it's
-// said where they are: behind the camera, beside the picture, or behind what.
+// said where they are: behind the camera, beside the picture, or behind what. And it's drawn from other places as well, so
+// that it can be told from where they'd show.
 (async () => {
   const k = window.__chimeraThree; if (!k || !k.seen || !k.seen.size) return "{}";
   const views = []; for (const [scene, all] of k.seen) for (const [camera, v] of all) views.push({ scene, camera, ...v });
@@ -30,20 +31,49 @@
     });
     const target = new THREE.WebGLRenderTarget(W, H, { minFilter: 1003, magFilter: 1003 }), buf = new Uint8Array(W * H * 4), into = r.getRenderTarget(), colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
     set(scene, "background", null); set(scene, "overrideMaterial", null); set(scene, "fog", null); set(r.shadowMap, "autoUpdate", false); set(r, "autoClear", true); if (r.xr) set(r.xr, "enabled", false); set(k, "quiet", true);
-    undo.push(() => { r.setRenderTarget(into); r.setClearColor(colour, alpha); }); r.setClearColor(0, 0); r.setRenderTarget(target); r.render(scene, camera); r.readRenderTargetPixels(target, 0, 0, W, H, buf); target.dispose();
-    const seen = new Array(things.length).fill(0), at = (x, y) => { const i = (y * W + x) * 4; return buf[i] * 256 + buf[i + 1]; };
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const id = at(x, y); if (id > 0 && id <= meshes.length) { const t = thingOf(meshes[id - 1]); if (t >= 0) seen[t]++; } }
-    const hiding = new Map(), out = things.map((t, i) => {
+    undo.push(() => { r.setRenderTarget(into); r.setClearColor(colour, alpha); target.dispose(); }); r.setClearColor(0, 0); r.setRenderTarget(target);
+    const owner = meshes.map(thingOf), at = (x, y) => { const i = (y * W + x) * 4; return buf[i] * 256 + buf[i + 1]; };
+    const points = (cam) => { // of the picture, for each thing
+      const n = new Array(things.length).fill(0); r.render(scene, cam); r.readRenderTargetPixels(target, 0, 0, W, H, buf);
+      for (let i = 0; i < buf.length; i += 4) { const id = buf[i] * 256 + buf[i + 1]; if (id > 0 && id <= meshes.length && owner[id - 1] >= 0) n[owner[id - 1]]++; } return n;
+    };
+    const boxes = things.map((t, i) => { const b = new THREE.Box3(); t.traverse((o) => { if (o.isMesh && thingOf(o) === i) b.expandByObject(o); }); return b; });
+    const seen = points(camera), out = things.map((t, i) => {
       const f = { name: t.name || "", seen: seen[i] }; if (seen[i] > 2) return f;
-      const own = new THREE.Box3(); t.traverse((o) => { if (o.isMesh && thingOf(o) === i) own.expandByObject(o); }); if (own.isEmpty()) return { ...f, seen: 9 }; // nothing to see, and said elsewhere
+      const own = boxes[i]; if (own.isEmpty()) return { ...f, seen: 9 }; // nothing to see, and said elsewhere
       const c = own.getCenter(new THREE.Vector3()), v = c.clone().applyMatrix4(camera.matrixWorldInverse), p = c.clone().project(camera), s = own.getSize(new THREE.Vector3()).length();
-      if (made.length && !meshes.some((o) => thingOf(o) === i)) return { ...f, seen: 9 }; // cards with holes, which weren't drawn here
+      if (!owner.includes(i)) return { ...f, seen: 9 }; // cards with holes, which weren't drawn here
+      f.at = c.toArray().map(num);
       if (v.z > 0) return { ...f, where: "behind the camera" };
       if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return { ...f, where: Math.abs(p.x) >= Math.abs(p.y) ? (p.x < 0 ? "left of the picture" : "right of the picture") : p.y < 0 ? "below the picture" : "above the picture" };
       const id = at(Math.min(W - 1, Math.floor((p.x + 1) / 2 * W)), Math.min(H - 1, Math.floor((p.y + 1) / 2 * H))), o = id > 0 && meshes[id - 1], by = o ? thingOf(o) : -1;
       if (!o || by === i) return s / -v.z < .02 ? { ...f, where: "too small to be seen from there" } : { ...f, seen: 9 };
-      const n = by >= 0 && things[by].name ? "`" + things[by].name + "`" : called(o); hiding.set(n, (hiding.get(n) || 0) + 1); return { ...f, where: "hidden behind " + n };
+      return { ...f, where: "hidden behind " + (by >= 0 && things[by].name ? "`" + things[by].name + "`" : called(o)) };
     });
-    return JSON.stringify({ eye: to.slice(0, 3).map(num), way: to.slice(3).map((x) => +x.toFixed(2)), things: out });
+    // From where would they show? Places round the middle of all the things, as near and as high as the camera stands and a
+    // bit nearer, further and higher (never above most things, nor looking down steeply: that shows all, and is no picture),
+    // each looking at the middle of all or of those that are missed: first by where the things lie, then the best of them drawn.
+    const views = [], lost = out.map((x, i) => x.where ? i : -1).filter((i) => i >= 0), whole = boxes.map((b, i) => b.isEmpty() ? -1 : i).filter((i) => i >= 0);
+    if (lost.length) {
+      const V = THREE.Vector3, mid = (list) => list.reduce((a, i) => a.add(boxes[i].getCenter(new V())), new V()).divideScalar(list.length), C = mid(whole), U = mid(lost), eye = new V(to[0], to[1], to[2]);
+      const low = Math.min(...whole.map((i) => boxes[i].min.y)), far = Math.hypot(eye.x - C.x, eye.z - C.z), turn = Math.atan2(eye.x - C.x, eye.z - C.z), high = Math.max(eye.y - low, 0), tops = whole.map((i) => boxes[i].max.y - low).sort((a, b) => a - b), most = Math.max(high, tops[Math.floor(tops.length * .75)] * 1.15), down = Math.max(.44, Math.asin(Math.min(1, -to[4])) + .05), tries = [], cam = camera.clone(), t0 = performance.now(), v = new V();
+      const spread = Math.max(...whole.map((i) => { const c = boxes[i].getCenter(v); return Math.hypot(c.x - C.x, c.z - C.z); })); cam.up.set(0, 1, 0);
+      const stand = (at, aim) => { cam.position.copy(at); cam.lookAt(aim); cam.updateMatrixWorld(true); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); };
+      for (const d of [0, 20, -20, 40, -40, 65, -65, 90, -90, 120, -120, 150, -150, 180]) for (const k of [1, .75, 1.3]) for (const h of [1, 1.4]) for (const aim of [C, U]) {
+        const a = turn + d * Math.PI / 180, l = Math.max(far, spread * .5) * k, p = new V(C.x + Math.sin(a) * l, low + Math.min(most, Math.max(high, spread * .1) * h), C.z + Math.cos(a) * l);
+        if (boxes.some((b) => !b.isEmpty() && b.distanceToPoint(p) < spread * .02) || Math.atan2(p.y - aim.y, Math.hypot(p.x - aim.x, p.z - aim.z)) > down) continue; // in something
+        stand(p, aim); let n = 0; const kinds = new Set();
+        for (const i of whole) { const c = boxes[i].getCenter(v), s = boxes[i].getSize(new V()).length() / c.distanceTo(p); c.project(cam); if (c.z < 1 && Math.abs(c.x) < .9 && Math.abs(c.y) < .9 && s > .03 && !kinds.has(things[i].name)) { kinds.add(things[i].name); n += lost.includes(i) ? 1.5 : 1; } }
+        tries.push({ p, aim, n: n - p.distanceTo(eye) / (spread + 1) });
+      }
+      for (const t of tries.sort((a, b) => b.n - a.n).slice(0, 40)) {
+        if (performance.now() - t0 > 3000) break;
+        stand(t.p, t.aim); const n = points(cam), kinds = {}; let near = 0;
+        for (const i of whole) if (!owner.includes(i)) { const c = boxes[i].getCenter(v).project(cam); if (c.z < 1 && Math.abs(c.x) < 1 && Math.abs(c.y) < 1) n[i] = 9; } // cards again
+        n.forEach((x, i) => { const s = things[i].name; if (x && s) kinds[s] = (kinds[s] || 0) + x; if (x > W * H * .02 && boxes[i].distanceToPoint(t.p) < .25 * t.p.distanceTo(t.aim)) near++; });
+        views.push({ at: t.p.toArray().map(num), to: t.aim.toArray().map(num), seen: kinds, near });
+      }
+    }
+    return JSON.stringify({ eye: to.slice(0, 3).map(num), way: to.slice(3).map((x) => +x.toFixed(2)), things: out, views, all: W * H });
   } catch (e) { return "{}"; } finally { for (const f of undo.reverse()) try { f(); } catch (e) {} [console.error, console.warn] = said; }
 })()

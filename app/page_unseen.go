@@ -22,18 +22,34 @@ var unseenJS string
 // cameraView is what the camera of a page's scene sees of its things: where it stands, which way it looks, and each thing,
 // by the name of its file, with how many points of the picture are of it and, if none, where it is.
 type cameraView struct {
-	Eye    [3]float64 `json:"eye"`
-	Way    [3]float64 `json:"way"`
-	Things []struct {
-		Name  string `json:"name"`
-		Seen  int    `json:"seen"`
-		Where string `json:"where"`
-	} `json:"things"`
+	Eye    [3]float64  `json:"eye"`
+	Way    [3]float64  `json:"way"`
+	Things []viewThing `json:"things"`
+	Views  []otherView `json:"views"` // from other places, if something isn't seen
+	All    int         `json:"all"`   // how many points the picture has
+}
+
+type viewThing struct {
+	Name  string     `json:"name"`
+	Seen  int        `json:"seen"`
+	Where string     `json:"where"`
+	At    [3]float64 `json:"at"` // its middle, for one that isn't seen
+}
+
+// otherView is the scene from another place: how many points each kind of thing has there.
+type otherView struct {
+	At   [3]float64     `json:"at"`
+	To   [3]float64     `json:"to"`
+	Seen map[string]int `json:"seen"`
+	Near int            `json:"near"` // how many things stand right before it
 }
 
 const (
-	viewKinds = 8 // so many different things make a scene of which something can be missed
-	viewShare = 3 // and one in three of them has to be in the picture
+	viewKinds = 8    // so many different things make a scene of which something can be missed
+	viewShare = 3    // and one in three of them has to be in the picture
+	viewWell  = 2500 // one in so many of the picture's points, and a thing is seen well
+	viewSpeck = 2    // so few points are none, here and in page_unseen.js
+	viewFills = 3    // one in so many, and a single kind of thing fills the picture
 )
 
 func whatItSees(ctx context.Context, cc *cdpConn) (v cameraView) {
@@ -52,40 +68,89 @@ func whatItSees(ctx context.Context, cc *cdpConn) (v cameraView) {
 	return v
 }
 
-// words says what's missing in the picture, "" when it's as it should be. asked is what the person wrote.
-func (v cameraView) words(asked string) string {
-	type kind struct {
-		name, where string
-		seen        bool
-	}
-	var kinds []*kind
+// viewKind is what's known of one kind of thing in a scene.
+type viewKind struct {
+	name, where string
+	at          [3]float64
+	points      int
+	wanted      bool // asked for by name
+}
+
+func (v cameraView) kinds(asked string) (out []*viewKind) {
+	names := namesIn(asked)
 	for _, t := range v.Things {
 		if t.Name == "" {
 			continue
 		}
-		i := slices.IndexFunc(kinds, func(k *kind) bool { return k.name == t.Name })
+		i := slices.IndexFunc(out, func(k *viewKind) bool { return k.name == t.Name })
 		if i < 0 {
-			i, kinds = len(kinds), append(kinds, &kind{name: t.Name})
+			i, out = len(out), append(out, &viewKind{name: t.Name, wanted: names.has(t.Name)})
 		}
-		if k := kinds[i]; t.Seen > 0 {
-			k.seen = true
+		if k := out[i]; t.Seen > 0 {
+			k.points += t.Seen
 		} else if k.where == "" {
-			k.where = t.Where
+			k.where, k.at = t.Where, t.At
 		}
 	}
-	names := namesIn(asked)
+	return out
+}
+
+// better is the place from which most of what was asked for shows, and of the rest: nil when none of those that were tried
+// shows more than the camera sees, and all it sees of what was asked for. shows are the kinds one sees from there.
+func (v cameraView) better(kinds []*viewKind) (best *otherView, shows int) {
+	well := max(v.All/viewWell, 1)
+	worth := func(points func(k *viewKind) int) (w float64, wanted, all int) {
+		for _, k := range kinds {
+			p := points(k)
+			if p*viewFills > v.All { // nobody wants to look at a wardrobe's back
+				w -= 4
+			}
+			part := min(float64(p)/float64(well), 1)
+			if w += part; k.wanted {
+				w += 3 * part
+			}
+			if p >= well {
+				if all++; k.wanted {
+					wanted++
+				}
+			}
+		}
+		return w, wanted, all
+	}
+	now, wantedNow, allNow := worth(func(k *viewKind) int { return k.points })
+	for i := range v.Views {
+		o := &v.Views[i]
+		w, wanted, all := worth(func(k *viewKind) int { return o.Seen[k.name] })
+		if w -= 2 * float64(o.Near); w <= now || wanted <= wantedNow && all <= allNow ||
+			slices.ContainsFunc(kinds, func(k *viewKind) bool { return k.wanted && k.points >= well && o.Seen[k.name] < well }) {
+			continue
+		}
+		best, now, shows = o, w, 0
+		for _, k := range kinds {
+			if o.Seen[k.name] > viewSpeck {
+				shows++
+			}
+		}
+	}
+	return best, shows
+}
+
+// words says what's missing in the picture, and from where it would show; "" when it's as it should be. asked is what the
+// person wrote.
+func (v cameraView) words(asked string) string {
+	kinds := v.kinds(asked)
 	seen, behind := 0, map[string]int{}
 	var places []string             // where those that are missed are, in the order they're met
 	missed := map[string][]string{} // and which
 	for _, k := range kinds {
-		if k.seen {
+		if k.points > 0 {
 			seen++
 			continue
 		}
 		if by, ok := strings.CutPrefix(k.where, "hidden "); ok {
 			behind[by]++
 		}
-		if names.has(k.name) {
+		if k.wanted {
 			if missed[k.where] == nil {
 				places = append(places, k.where)
 			}
@@ -111,7 +176,26 @@ func (v cameraView) words(asked string) string {
 		}
 		fmt.Fprintf(&s, "Asked for and placed, but not in its picture: %s. ", strings.Join(places, "; "))
 	}
-	fmt.Fprintf(&s, "The camera stands at %v, %v, %v and looks along %v, %v, %v. Move it, or what's in its way, so that they show.", v.Eye[0], v.Eye[1], v.Eye[2], v.Way[0], v.Way[1], v.Way[2])
+	place := func(p [3]float64) string { return fmt.Sprintf("%v, %v, %v", p[0], p[1], p[2]) }
+	fmt.Fprintf(&s, "The camera stands at %s and looks along %s. ", place(v.Eye), place(v.Way))
+	best, shows := v.better(kinds)
+	var still []string // what doesn't show from there either, or from anywhere
+	for _, k := range kinds {
+		if k.points == 0 && k.wanted && (best == nil || best.Seen[k.name] == 0) {
+			still = append(still, fmt.Sprintf("`%s` at %s", k.name, place(k.at)))
+		}
+	}
+	switch {
+	case best == nil && len(still) == 0:
+		s.WriteString("Move it, or what's in its way, so that they show.")
+	case best == nil:
+		fmt.Fprintf(&s, "Put them where it sees them: %s now. Or move it, or what's in its way.", andList(still))
+	default:
+		fmt.Fprintf(&s, "From %s one sees %d of the %d kinds, tried out: camera.position.set(%s); camera.lookAt(%s); (with OrbitControls, controls.target.set(%s) too).", place(best.At), shows, len(kinds), place(best.At), place(best.To), place(best.To))
+		if len(still) > 0 {
+			fmt.Fprintf(&s, " Still not to be seen from there: %s. Put it where nothing hides it.", andList(still))
+		}
+	}
 	return s.String()
 }
 

@@ -6,9 +6,14 @@
 window.Air = ((make) => {
   // It needs three.js, which comes from the page's import map: const { sky, water, tick } = await Air;
   const names = 'tick sky glow lamp beam water puddles waterHeight float cloudSea grass mist particles fire glb surface finish'.split(' '); let kit, coming;
-  const load = () => coming ??= Promise.all(['three', ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass'].map((n) => `three/addons/postprocessing/${n}.js`)].map((s) => import(s))).then(([THREE, ...of]) => kit = make(THREE, Object.assign({}, ...of)));
+  const load = () => coming ??= Promise.all(['three', ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass'].map((n) => `three/addons/postprocessing/${n}.js`)].map((s) => import(s))).then(([THREE, ...of]) => {
+    // A name it doesn't have is told as such where it's called, with those it has; a flame is a fire.
+    return kit = new Proxy(make(THREE, Object.assign({}, ...of)), { get: (all, n) => n in all || typeof n !== 'string' || n === 'then' ? all[n] : n === 'flame' ? all.fire : () => { throw new Error(`air-kit.js has no ${n}. It has ${names.join(', ')}.`); } });
+  });
   const Air = () => load(); Air.then = (ok, no) => load().then(ok, no);
   for (const n of names) Object.defineProperty(Air, n, { enumerable: true, get() { if (!kit) throw new Error(`Air.${n} isn't there yet. Write this first: const { ${n} } = await Air;`); return kit[n]; } });
+  // A page that uses one without having taken it out of the kit finds it on window, unless something else has that name there.
+  for (const n of names) if (!(n in window)) Object.defineProperty(window, n, { configurable: true, get: () => document.getElementById(n) || (kit ? kit[n] : () => Air[n]()), set: (value) => Object.defineProperty(window, n, { value, configurable: true, writable: true, enumerable: true }) });
   return Air;
 })((THREE, { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass }) => {
 
@@ -107,6 +112,8 @@ function sky(o) {
 
 // ---- light -----------------------------------------------------------------------------------------------------------
 let soft;
+// A lamp is as wide as a lantern, not a point: what stands right beside it is lit well, not burnt out.
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('max( pow( lightDistance, decayExponent ), 0.01 )', '( pow( lightDistance, decayExponent ) + .3 * min( decayExponent, 1. ) )');
 /** A soft round glow that always looks at the camera. */
 function glow(o) {
   o = said(o); if (!soft) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 16; i++) g.addColorStop(i / 16, `rgba(255,255,255,${((1 - i / 16) ** 2.6).toFixed(3)})`); x.fillStyle = g; x.fillRect(0, 0, 128, 128); soft = new THREE.CanvasTexture(c); }

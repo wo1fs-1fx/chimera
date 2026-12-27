@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,15 +16,20 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 		v.Eye, v.Way = [3]float64{4.6, 1.7, 2.6}, [3]float64{0, -0.03, -1}
 		for _, s := range things {
 			name, where, _ := strings.Cut(s, " ")
-			v.Things = append(v.Things, struct {
-				Name  string `json:"name"`
-				Seen  int    `json:"seen"`
-				Where string `json:"where"`
-			}{name, map[bool]int{true: 40}[where == ""], where})
+			v.Things = append(v.Things, viewThing{Name: name, Seen: map[bool]int{true: 40}[where == ""], Where: where, At: [3]float64{1, 0.5, -2}})
 		}
 		return v
 	}
-	const camera = " The camera stands at 4.6, 1.7, 2.6 and looks along 0, -0.03, -1. Move it, or what's in its way, so that they show."
+	const camera, now = " The camera stands at 4.6, 1.7, 2.6 and looks along 0, -0.03, -1.", " at 1, 0.5, -2"
+	put := func(what ...string) string { // no other place was tried
+		if len(what) == 0 {
+			return camera + " Move it, or what's in its way, so that they show."
+		}
+		for i := range what {
+			what[i] = "`" + what[i] + "`" + now
+		}
+		return camera + " Put them where it sees them: " + andList(what) + " now. Or move it, or what's in its way."
+	}
 	asked := "A wizard's workshop: his desk, bookshelves up to the ceiling, his cat, a street lamp and wolves. The wizard stands at his work."
 	hidden := []string{"desk hidden behind `wall`", "wizard hidden behind `wall`", "chair hidden behind `wall`", "globe hidden behind `wall`", "orrery hidden behind `wall`", "chest left of the picture", "skull behind the camera"}
 	for _, c := range []struct {
@@ -34,15 +40,15 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 	}{
 		{"all is seen", view("desk", "wizard", "cat"), asked, ""},
 		{"nobody asked for what isn't", view("desk", "globe behind the camera", "chair"), asked, ""},
-		{"the cat", view("desk", "cat behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `cat` (behind the camera)." + camera},
+		{"the cat", view("desk", "cat behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `cat` (behind the camera)." + put("cat")},
 		{"another cat is", view("desk", "cat behind the camera", "cat"), asked, ""},
-		{"whatever its file is called", view("desk", "old-black_cat2 behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `old-black_cat2` (behind the camera)." + camera},
+		{"whatever its file is called", view("desk", "old-black_cat2 behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `old-black_cat2` (behind the camera)." + put("old-black_cat2")},
 		{"it's only like one", view("desk", "cat-basket behind the camera", "chair"), asked, ""},
 		{"one of many", view("bookshelf left of the picture", "wolf below the picture", "streetlamp left of the picture"), asked,
-			"Asked for and placed, but not in its picture: `bookshelf` and `streetlamp` (left of the picture); `wolf` (below the picture)." + camera},
+			"Asked for and placed, but not in its picture: `bookshelf` and `streetlamp` (left of the picture); `wolf` (below the picture)." + put("bookshelf", "wolf", "streetlamp")},
 		{"hardly anything", view(append(hidden, "books", "lamp")...), asked,
-			"Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`. Asked for and placed, but not in its picture: `desk` and `wizard` (hidden behind `wall`)." + camera},
-		{"and nobody asked for it", view(append(hidden, "books", "lamp")...), "", "Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`." + camera},
+			"Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`. Asked for and placed, but not in its picture: `desk` and `wizard` (hidden behind `wall`)." + put("desk", "wizard")},
+		{"and nobody asked for it", view(append(hidden, "books", "lamp")...), "", "Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`." + put()},
 		{"a third is enough", view(append(hidden, "books", "lamp", "vase", "rug")...), "", ""},
 		{"a few things alone", view(hidden[:6]...), "", ""},
 		{"with no names", view(" behind the camera", " behind the camera"), asked, ""},
@@ -58,6 +64,39 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 	}
 	if pc.missed("a cat"); len(pc.Hints) != 2 {
 		t.Errorf("no hint: %q", pc.Hints)
+	}
+}
+
+// From another place more would show: the best of those that were tried is told, with what doesn't show from there either.
+func TestFromWhereACameraWouldSeeIt(t *testing.T) {
+	const wall = "hidden behind `wall`"
+	shows := func(near int, seen map[string]int) otherView {
+		return otherView{At: [3]float64{float64(len(seen)), 2, float64(near)}, To: [3]float64{0, 1, 0}, Seen: seen, Near: near}
+	}
+	from := func(at string, n int) string {
+		return fmt.Sprintf(" From %s one sees %d of the 4 kinds, tried out: camera.position.set(%s); camera.lookAt(0, 1, 0); (with OrbitControls, controls.target.set(0, 1, 0) too).", at, n, at)
+	}
+	const begins = " The camera stands at 0, 1, 5 and looks along 0, 0, -1."
+	for _, c := range []struct {
+		what   string
+		views  []otherView
+		expect string
+	}{
+		{"the one that shows most of what was asked for", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60}), shows(0, map[string]int{"desk": 90, "cat": 60, "skull": 30}), shows(0, map[string]int{"desk": 90, "vase": 60, "skull": 30})}, from("3, 2, 0", 3)},
+		{"what doesn't show from there either", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60})}, from("2, 2, 0", 2) + " Still not to be seen from there: `skull` at 1, 1, 1. Put it where nothing hides it."},
+		{"seen, but hardly", []otherView{shows(0, map[string]int{"desk": 90, "cat": 24, "skull": 24})}, ""},
+		{"it loses one that was asked for", []otherView{shows(0, map[string]int{"cat": 90, "vase": 90})}, ""},
+		{"nearly all of it is one thing", []otherView{shows(0, map[string]int{"desk": 30000, "cat": 60})}, ""},
+		{"something stands right before it", []otherView{shows(2, map[string]int{"desk": 90, "cat": 60})}, ""},
+		{"none was tried", nil, ""},
+	} {
+		v := cameraView{Eye: [3]float64{0, 1, 5}, Way: [3]float64{0, 0, -1}, All: 64000, Views: c.views, Things: []viewThing{{Name: "desk", Seen: 80}, {Name: "vase", Where: wall}, {Name: "cat", Where: wall, At: [3]float64{2, 1, 1}}, {Name: "skull", Where: wall, At: [3]float64{1, 1, 1}}}}
+		if c.expect == "" {
+			c.expect = " Put them where it sees them: `cat` at 2, 1, 1 and `skull` at 1, 1, 1 now. Or move it, or what's in its way."
+		}
+		if got, want := v.words("a desk, a cat and a skull"), "Asked for and placed, but not in its picture: `cat` and `skull` ("+wall+")."+begins+c.expect; got != want {
+			t.Errorf("%s:\n got %s\nwant %s", c.what, got, want)
+		}
 	}
 }
 
@@ -128,6 +167,21 @@ func TestWhichThingsACameraSees(t *testing.T) {
 	pc.missed("a desk with a lamp and a cat")
 	if n := len(pc.Hints); n != 1 || !strings.HasPrefix(pc.Hints[0], "Of the 10 different 3D models it places its camera sees 3. Asked for and placed, but not in its picture: `cat` (behind the camera); `lamp` (left of the picture). The camera stands at 0, 1.6, 3 and looks along 0, -0.16, -0.99.") {
 		t.Errorf("the hints: %q", pc.Hints)
+	}
+	// From where it says that more is seen, more is seen.
+	place := regexp.MustCompile("one sees (\\d+) of the 10 kinds, tried out: camera.position.set\\(([^)]*)\\); camera.lookAt\\(([^)]*)\\);").FindStringSubmatch(strings.Join(pc.Hints, " "))
+	if place == nil {
+		t.Fatalf("no other place: %q", pc.Hints)
+	}
+	from, _ := kitPage(t, place[2]+", "+place[3], wall, things...)
+	there, names := playPage(t.Context(), from, dir, false), map[string]bool{}
+	for _, x := range there.view.Things {
+		if x.Seen > 0 {
+			names[x.Name] = true
+		}
+	}
+	if n := len(names); fmt.Sprint(n) != place[1] || n <= 3 || !names["desk"] || !names["cat"] && !names["lamp"] {
+		t.Errorf("from %s, %s: %v, said were %s", place[2], place[3], names, place[1])
 	}
 	if err := os.WriteFile(filepath.Join(dir, "room.html"), []byte(page), 0o644); err != nil {
 		t.Fatal(err)

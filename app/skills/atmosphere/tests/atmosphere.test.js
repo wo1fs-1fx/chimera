@@ -300,10 +300,29 @@ T.assert(scene.environment, "metal has something to mirror");
 
 // However a page asks for the kit, it's the same one; and who takes a piece of it before it's there is told how.
 T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 17 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
+// One that's used without having been taken out of it is there all the same, unless the page has something of that name; and
+// a name it doesn't have is told with those it has.
+T.assert(window.surface === air.surface && window.fire === air.fire && air.flame === air.fire, "its pieces are on window, and a flame is a fire");
+const pond = document.createElement("i");
+pond.id = "water";
+document.body.append(pond);
+T.assert(window.water === pond, "the page's own element goes first");
+pond.remove();
+window.sky = 5;
+T.assert(window.sky === 5 && air.sky !== 5, "and so does what it puts there");
+let has = "";
+try { air.candles({}); } catch (e) { has = e.message; }
+T.assert(has.startsWith("air-kit.js has no candles. It has tick, sky, glow, ") && !("then" in air), has);
+T.assert(THREE.ShaderChunk.lights_pars_begin.includes("+ .3 * min( decayExponent"), "a lamp is as wide as a lantern");
+delete window.mist;
+window.beam = 7; // the page's own, there before the kit is
 const loaded = Air, tag = document.createElement("script");
 await new Promise((done) => { tag.src = "air-kit.js"; tag.onload = done; document.head.append(tag); });
 let said = "";
 try { const { mist } = Air; mist(); } catch (e) { said = e.message; }
 window.Air = loaded;
+let early = "";
+try { window.mist({}); } catch (e) { early = e.message; }
+T.assert(early === said && window.beam === 7, `${early} ${window.beam}`);
 T.assert(said === "Air.mist isn't there yet. Write this first: const { mist } = await Air;", said);
 return "boat afloat, water mirrors, " + Object.keys(ways).length + " pieces drawn, " + renderer.info.programs.length + " shaders";

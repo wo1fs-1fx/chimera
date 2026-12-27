@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,16 @@ fetch("assets/croc.glb").then((r) => { if (!r.ok) console.error("no crocodile (a
 		"assets/desk.glb couldn't be loaded": false, "404": false, "https://cdn.example/x.js couldn't be loaded": false} {
 		if onlyOfFiles(said, failed) != only {
 			t.Errorf("%q says no more than that: %v", said, !only)
+		}
+	}
+	// One that's there and isn't given: a link out of the folder, or a hidden one. What lies outside isn't spoken of.
+	outside := t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(outside, "moon.glb"), []byte("x"), 0o644), os.Symlink(outside, filepath.Join(dir, "attic"))); err != nil {
+		t.Fatal(err)
+	}
+	for ask, want := range map[string]string{"attic/moon.glb": "refused (404): it's hidden, or reached by a link that leads out of the chat's folder", "attic/sun.glb": "not in the chat's folder (404)", "../" + filepath.Base(outside) + "/moon.glb": "not in the chat's folder (404)"} {
+		if why := (&pageLog{base: "http://x/", folder: dir}).notThere("http://x/" + ask); why != want {
+			t.Errorf("%s: %s", ask, why)
 		}
 	}
 	// With nothing to compare with it's said as ever.
