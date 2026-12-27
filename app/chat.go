@@ -1710,7 +1710,12 @@ func (g *GenManager) playReply(ctx context.Context, gen *generation) *PageCheck 
 	asked, game := "", false
 	if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
 		folder, read = s.Folder, append(read, s.Messages...)
-		asked, game = personsWords(s.Messages, SessionMessage{}), g.app.gameChat(s)
+		for _, m := range s.Messages { // but for what Ask it to fix that said, which names what Chimera saw
+			if m.Role == "user" && m.By == "" && !asksForFix(m.Content) {
+				asked += m.Content + "\n"
+			}
+		}
+		game = g.app.gameChat(s)
 	}
 	web, past := readTheWeb(read), readPast(read) // played off the internet then (web_guard.go)
 	gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})

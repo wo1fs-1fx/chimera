@@ -56,7 +56,7 @@
     const views = [], lost = out.map((x, i) => x.where ? i : -1).filter((i) => i >= 0), whole = boxes.map((b, i) => b.isEmpty() ? -1 : i).filter((i) => i >= 0);
     if (lost.length) {
       const V = THREE.Vector3, mid = (list) => list.reduce((a, i) => a.add(boxes[i].getCenter(new V())), new V()).divideScalar(list.length), C = mid(whole), U = mid(lost), eye = new V(to[0], to[1], to[2]);
-      const low = Math.min(...whole.map((i) => boxes[i].min.y)), far = Math.hypot(eye.x - C.x, eye.z - C.z), turn = Math.atan2(eye.x - C.x, eye.z - C.z), high = Math.max(eye.y - low, 0), tops = whole.map((i) => boxes[i].max.y - low).sort((a, b) => a - b), most = Math.max(high, tops[Math.floor(tops.length * .75)] * 1.15), down = Math.max(.44, Math.asin(Math.min(1, -to[4])) + .05), tries = [], cam = camera.clone(), t0 = performance.now(), v = new V();
+      const low = Math.min(...whole.map((i) => boxes[i].min.y)), far = Math.hypot(eye.x - C.x, eye.z - C.z), turn = Math.atan2(eye.x - C.x, eye.z - C.z), high = Math.max(eye.y - low, 0), tops = whole.map((i) => boxes[i].max.y - low).sort((a, b) => a - b), most = Math.max(high, tops[Math.floor(tops.length * .75)] * 1.15), down = Math.max(.44, Math.asin(Math.min(1, -to[4])) + .05), room = whole.reduce((b, i) => b.union(boxes[i]), new THREE.Box3()), within = (p) => p.x > room.min.x && p.x < room.max.x && p.z > room.min.z && p.z < room.max.z, tries = [], cam = camera.clone(), t0 = performance.now(), v = new V();
       const spread = Math.max(...whole.map((i) => { const c = boxes[i].getCenter(v); return Math.hypot(c.x - C.x, c.z - C.z); })); cam.up.set(0, 1, 0);
       const stand = (at, aim) => { cam.position.copy(at); cam.lookAt(aim); cam.updateMatrixWorld(true); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); };
       for (const d of [0, 20, -20, 40, -40, 65, -65, 90, -90, 120, -120, 150, -150, 180]) for (const k of [1, .75, 1.3]) for (const h of [1, 1.4]) for (const aim of [C, U]) {
@@ -64,11 +64,14 @@
         if (boxes.some((b) => !b.isEmpty() && b.distanceToPoint(p) < spread * .02) || Math.atan2(p.y - aim.y, Math.hypot(p.x - aim.x, p.z - aim.z)) > down) continue; // in something
         stand(p, aim); let n = 0; const kinds = new Set();
         for (const i of whole) { const c = boxes[i].getCenter(v), s = boxes[i].getSize(new V()).length() / c.distanceTo(p); c.project(cam); if (c.z < 1 && Math.abs(c.x) < .9 && Math.abs(c.y) < .9 && s > .03 && !kinds.has(things[i].name)) { kinds.add(things[i].name); n += lost.includes(i) ? 1.5 : 1; } }
-        tries.push({ p, aim, n: n - p.distanceTo(eye) / (spread + 1) });
+        const out = within(eye) && !within(p); // behind a wall of the room, which may not be drawn from there
+        tries.push({ d, p, aim, out, n: n - p.distanceTo(eye) / (spread + 1) - (out ? 2 : 0) });
       }
-      for (const t of tries.sort((a, b) => b.n - a.n).slice(0, 40)) {
+      // The best of each side in turn, since what hides a thing on one of them can't be known before it's drawn.
+      const sides = new Map(); for (const t of tries.sort((a, b) => b.n - a.n)) { t.turn = sides.get(t.d) || 0; sides.set(t.d, t.turn + 1); }
+      for (const t of tries.sort((a, b) => a.turn - b.turn || b.n - a.n).slice(0, 40)) {
         if (performance.now() - t0 > 3000) break;
-        stand(t.p, t.aim); const n = points(cam), kinds = {}; let near = 0;
+        stand(t.p, t.aim); const n = points(cam), kinds = {}; let near = t.out ? 1 : 0;
         for (const i of whole) if (!owner.includes(i)) { const c = boxes[i].getCenter(v).project(cam); if (c.z < 1 && Math.abs(c.x) < 1 && Math.abs(c.y) < 1) n[i] = 9; } // cards again
         n.forEach((x, i) => { const s = things[i].name; if (x && s) kinds[s] = (kinds[s] || 0) + x; if (x > W * H * .02 && boxes[i].distanceToPoint(t.p) < .25 * t.p.distanceTo(t.aim)) near++; });
         views.push({ at: t.p.toArray().map(num), to: t.aim.toArray().map(num), seen: kinds, near });

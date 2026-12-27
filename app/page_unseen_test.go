@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -224,5 +225,78 @@ return was === now && saw.things.length === 4 && !window.__chimeraThree.quiet ? 
 	}
 	if slices.Contains(run.Hints, "") {
 		t.Error("an empty hint")
+	}
+}
+
+// The places that are tried are such as a person might stand in: not in a thing or right before one, not above everything,
+// not looking straight down.
+func TestThePlacesThatAreTried(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page, dir := kitPage(t, "0, 1.6, 6, 0, 0.8, 0", "const move = null;", "desk 0 0 0", "wardrobe 2 0 -1 2", "shelf -2 0 -1 2", "cat 2 0 -3 0.3", "chair 1 0 1.5 0.9", "stove -1 0 -3 1", "tree -3 0 1 1.5")
+	pc := playPage(t.Context(), page, dir, false)
+	if len(pc.view.Views) < 15 || pc.view.All < 50000 {
+		t.Fatalf("%d places, %d points: %+v", len(pc.view.Views), pc.view.All, pc)
+	}
+	aims, cats, trees := map[[3]float64]bool{}, 0, 0
+	for _, v := range pc.view.Views {
+		aims[v.To] = true
+		if v.Seen["cat"] > 0 {
+			cats++
+		}
+		if v.Seen["tree"] > 0 {
+			trees++
+		}
+		dx, dy, dz := v.At[0]-v.To[0], v.At[1]-v.To[1], v.At[2]-v.To[2]
+		if v.At[1] < 1.5 || v.At[1] > 2.35 {
+			t.Errorf("%.1f m up", v.At[1])
+		}
+		if a := math.Atan2(dy, math.Hypot(dx, dz)); a > 0.5 {
+			t.Errorf("from %v it looks down at %v by %.2f", v.At, v.To, a)
+		}
+		for _, b := range [][3]float64{{2, 0, -1}, {-2, 0, -1}} { // the two that are as high as a person
+			if math.Abs(v.At[0]-b[0]) < 0.95 && math.Abs(v.At[2]-b[2]) < 0.95 && v.At[1] < 2 {
+				t.Errorf("%v is in a wardrobe", v.At)
+			}
+		}
+	}
+	if len(aims) != 2 || cats == 0 || cats == len(pc.view.Views) || trees == 0 {
+		t.Errorf("it looks at %v; the cat is seen from %d, the tree from %d of %d", aims, cats, trees, len(pc.view.Views))
+	}
+	near := slices.ContainsFunc(pc.view.Views, func(v otherView) bool { return v.Near > 0 })
+	if pc.missed("a cat"); !near || len(pc.Hints) != 1 || !strings.Contains(pc.Hints[0], "tried out: camera.position.set(") {
+		t.Errorf("near %v, %q", near, pc.Hints)
+	}
+}
+
+// What's said of a page in a chat goes by what the person asked for there: not by the words of Ask it to fix that, which
+// name what Chimera saw, nor by a model's; and not at all of a game, whose camera is the player's.
+func TestAChatIsToldWhatItsSceneLacks(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.skills.installBuiltins()
+	page, dir := kitPage(t, "0, 1.6, 6, 0, 0.8, 0", "const move = null;", "desk 0 0 0", "cat 0 0 9", "owl 0 0 10", "bat 0 0 11", "rat 0 0 12")
+	for what, c := range map[string]struct {
+		skill  string
+		expect string
+	}{"a scene": {"", "`cat` (behind the camera)"}, "a game": {"platformer", ""}} {
+		sess := a.sessions.New()
+		sess.Folder = dir
+		sess.Messages = []SessionMessage{{Role: "user", Content: "A desk with a cat"}, {Role: "assistant", Content: "With an owl!"}, {Role: "user", Content: pageOffAsk + " a bat"}, {Role: "user", By: "chimera", Content: "a rat"}}
+		if c.skill != "" {
+			sess.Messages[0].Skills = []string{c.skill}
+		}
+		if err := a.sessions.Save(sess); err != nil {
+			t.Fatal(err)
+		}
+		gen := &generation{id: "g", sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+		gen.content.WriteString("Here it is.\n\n```html\n" + page + "\n```\n")
+		pc := a.gens.playReply(t.Context(), gen)
+		if pc == nil || !pc.OK || (c.expect == "") != (len(pc.Hints) == 0) || c.expect != "" && !strings.HasPrefix(pc.Hints[0], "Asked for and placed, but not in its picture: "+c.expect+". The camera") {
+			t.Errorf("%s: %+v", what, pc)
+		}
 	}
 }

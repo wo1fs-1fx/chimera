@@ -41,7 +41,7 @@ type otherView struct {
 	At   [3]float64     `json:"at"`
 	To   [3]float64     `json:"to"`
 	Seen map[string]int `json:"seen"`
-	Near int            `json:"near"` // how many things stand right before it
+	Near int            `json:"near"` // what speaks against it: things right before it, and that it's outside of the room the camera is in
 }
 
 const (
