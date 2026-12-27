@@ -108,6 +108,14 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		}
 	}
 
+	// What the person asked for by its name isn't called something else.
+	fox := piece(`"by": "head", "head": "zimage-mac", "prompt": "a fox", "makes": ["fox.jpg"]`)
+	c.asked = "Paint me a fox, as Fox.jpg."
+	if _, wrong := readOrchTry(fox, false, c, nil, nil); !strings.Contains(wrong.words(), "doesn't make `fox.jpg`: it gives image/png") {
+		t.Errorf("a name the person gave: %q", wrong)
+	}
+	c.asked = ""
+
 	// What takes a thought goes back to the model.
 	for plan, want := range map[string]string{
 		piece(`"by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "knight", "kind": "character", "look": "a knight"}]}, "makes": ["knight.png"]`): "won't make `knight.png`: it saves these as characters/knight.glb",

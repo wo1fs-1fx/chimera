@@ -312,11 +312,14 @@ func settleChecks(x *orchPiece) {
 }
 
 // settleNames gives files the names their makers give them, everywhere in the plan: nobody but make_assets knows that it saves
-// a picture as a .jpg, and a character in characters/.
+// a picture as a .jpg, and a character in characters/. One that the person asked for by its name keeps it: how it comes to be
+// is for the plan to say.
 func (c *orchCatalogue) settleNames(p *orchPlan) {
 	for i := range p.Pieces {
 		for _, n := range c.namesFor(&p.Pieces[i]) {
-			p.rename(n[0], n[1])
+			if !strings.Contains(strings.ToLower(c.asked), strings.ToLower(path.Base(n[0]))) {
+				p.rename(n[0], n[1])
+			}
 		}
 	}
 }

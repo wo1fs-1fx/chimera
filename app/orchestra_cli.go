@@ -219,6 +219,9 @@ func (c *orchCLI) plan(q orchCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cat.asked = ""; len(q.Talk) > 1 { // (orchAskPlan's)
+		_, cat.asked, _ = strings.Cut(q.Talk[1].Content, "\n\n# The request\n")
+	}
 	told := orchPlanTold{Wrong: []string{}, Judged: []string{}}
 	p, wrong := readOrchTry(q.Said, q.Cut, cat, q.Files, nil)
 	if p != nil {

@@ -167,6 +167,7 @@ func (r *orchRun) makePlan(ctx context.Context) error {
 	for _, a := range r.cat.Apps {
 		r.ts.cards = append(r.ts.cards, a.ToolCard)
 	}
+	r.cat.asked = r.req.Text
 	r.talk = orchAskPlan(r.cat, r.req)
 	r.rec.Catalogue, r.rec.Ask = r.cat, r.talk
 	talk := r.talk
