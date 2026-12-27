@@ -844,7 +844,7 @@ The memory is kept in the project's `.vmc` folder, or where `--dir` says (`--dir
 
 **Docs** lets a chat's model answer from your own documents and say where each answer came from.
 
-1. **Make a collection** in **Library → Docs**: pick folders or files, or type their paths. Chimera reads PDFs (a scanned page by macOS's text recognition), Word files, Markdown, plain text, code and web pages into short passages and indexes them on this computer. Indexing again only reads the files that changed (and once the Word files and PDFs an earlier Chimera indexed, which read better since 1.3.0), and keeps what came from a drive that isn't plugged in just now. Removing a collection never touches your documents.
+1. **Make a collection** in **Library → Docs**: pick folders or files, or type their paths. Chimera reads PDFs (a scanned page by macOS's text recognition), Word files, Markdown, plain text, code and web pages into short passages and indexes them on this computer. Indexing again only reads the files that changed (and once the Word files an earlier Chimera indexed, which read better since 1.3.0, and the PDFs, which do since 1.4.0), and keeps what came from a drive that isn't plugged in just now. Removing a collection never touches your documents.
 2. **Turn it on for a chat** in **Session → Docs**. A **Docs** tag by the message box shows it's on.
 3. **Ask.** Each message goes with the best passages from your collections, numbered, and the model is told to answer from them. Its reply cites them as [1], [2]: click one to read the passage, or open its file. **From your docs** under the reply lists what it cited.
 
