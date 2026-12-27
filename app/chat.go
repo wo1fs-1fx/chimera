@@ -519,6 +519,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; !run.Short && (set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets) {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
+				run.Assets.scene = g.app.sceneChat(chatSkills(sess), req.Detail)
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
 					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
@@ -568,7 +569,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			}
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
-			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
+			if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
+				run.Assets.scene = true
+				if words := engineAssetsWords(g.app, run.Assets, sess.Folder); words != "" {
+					user.SkillLine += "\n\n" + words
+				}
+			} else if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
 				if run.Assets == nil {
 					gen.addNote("That skill builds from models Chimera makes on request, which this chat can't ask for: start a new chat for it, or pick an Ollama model.")
 				}

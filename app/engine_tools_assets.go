@@ -42,6 +42,7 @@ type engineAssets struct {
 	detail string // the message's Detail (assets.go)
 	scope  pluginScope
 	sees   bool // the engine sees pictures in this reply: it's shown a page's (assets_picture.go)
+	scene  bool // it's a scene full of things it asks for them for, not a game (assets_scene.go)
 
 	waiting  atomic.Int32 // asset_status calls waiting for them: this computer helps too
 	answered atomic.Bool  // the engine has answered: this computer helps too
@@ -91,7 +92,7 @@ func (g *GenManager) newEngineAssets(gen *generation, sessID string, req chatReq
 // usedLocked is what this reply's earlier calls took of the Detail. One that came to nothing gives its place back, up
 // to half of what the Detail allows: what can't be made isn't tried all night.
 func (ea *engineAssets) usedLocked() assetBudget {
-	used, full := ea.used.byClass(), detailBudgets[ea.detail].byClass()
+	used, full := ea.used.byClass(), budgetFor(ea.scene, ea.detail).byClass()
 	var back [4]int
 	for _, j := range ea.jobs {
 		j.mu.Lock()
@@ -163,6 +164,9 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 	if ea.detail == "off" {
 		return "[Chimera: this chat's Detail is off, so make_assets makes nothing: build the models in code, and tell the person they can set Detail (beside Thinking, under the message box) and ask again.]"
 	}
+	if ea.scene {
+		return a.sceneWords(ea.detail, ea.scope, folder, true)
+	}
 	picture, mesh, character, names := assetAbilities(a.assetMakers(ea.scope))
 	if _, why := a.turntableBlender(); why != "" {
 		mesh = false
@@ -170,7 +174,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 	ea.mu.Lock()
 	used := ea.usedLocked()
 	ea.mu.Unlock()
-	b := detailBudgets[ea.detail]
+	b := budgetFor(ea.scene, ea.detail)
 	var s strings.Builder
 	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
 		"and it answers at once with each file's path while they're made. This chat's Detail is %s, so it may make up to %s. "+
@@ -284,7 +288,7 @@ func (ea *engineAssets) before(asks []assetAsk) map[string]paintedBefore {
 	defer ea.mu.Unlock()
 	out := map[string]paintedBefore{}
 	for _, a := range asks {
-		if !isPicture(a) || ea.redone+len(out) >= max(2, detailBudgets[ea.detail].Pictures/2) {
+		if !isPicture(a) || ea.redone+len(out) >= max(2, budgetFor(ea.scene, ea.detail).Pictures/2) {
 			continue
 		}
 		for _, j := range ea.jobs {
@@ -307,7 +311,7 @@ func (ea *engineAssets) canPaint() int {
 	ea.mu.Lock()
 	used := ea.usedLocked().Pictures
 	ea.mu.Unlock()
-	n := detailBudgets[ea.detail].Pictures - used
+	n := budgetFor(ea.scene, ea.detail).Pictures - used
 	if n <= 0 {
 		return 0
 	}
@@ -327,7 +331,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	left := detailBudgets[ea.detail].byClass()
+	left := budgetFor(ea.scene, ea.detail).byClass()
 	for i := range left {
 		left[i] = max(0, left[i]-used[i])
 	}
@@ -742,6 +746,8 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	b.WriteString(" Each is saved into this chat's folder as soon as it's ready, at these paths, which your page loads them by")
 	if pics {
 		b.WriteString(".")
+	} else if ea.scene {
+		b.WriteString(" (things with the kit's `glb()`, grounds and walls with its `surface()`), each at its real size, in metres. Build none of them a second time in code.")
 	} else {
 		b.WriteString(" (models with three.js's GLTFLoader, pictures with TextureLoader, set colorSpace = THREE.SRGBColorSpace). Sizes are in metres; +Y is up.")
 	}
@@ -757,7 +763,7 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 		}
 		kinds[a.Kind] = true
 		if m, ok := job.made[a.Name]; ok {
-			b.WriteString("\n- " + assetLine(m) + " Ready now, from the shelf.")
+			b.WriteString("\n- " + ea.lineOf(m) + " Ready now, from the shelf.")
 			continue
 		}
 		b.WriteString("\n- " + plannedLine(a, job.paths[a.Name], rig))
@@ -771,7 +777,11 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
 	}
-	b.WriteString(surfacesSaid(kinds))
+	if ea.scene {
+		b.WriteString("\n\n" + sceneHow)
+	} else {
+		b.WriteString(surfacesSaid(kinds))
+	}
 	if pics && len(toMake) > 0 {
 		b.WriteString("\nThey aren't in the folder yet: each takes about half a minute, and the computers make several at once. Go on with the page meanwhile, against these paths. " +
 			"Then call asset_status with wait_seconds before you check the page")
@@ -779,12 +789,23 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 			b.WriteString(": it shows you all of them at once, so you see whether one came out wrong")
 		}
 		b.WriteString(". Make the page cope with one that never comes: a colour behind it, and its alt text.")
+	} else if len(toMake) > 0 && ea.scene {
+		b.WriteString("\n\nThey aren't in the folder yet: a thing takes two to five minutes, a ground or a wall under three, a character about four, and the computers make several at once. Write the page now, against these paths, with the big things and the light. " +
+			"Then call asset_status with wait_seconds (up to 900): it says how wide, how high and how deep each came out and where something can stand on it. Put the small ones on after that, and only then check the page with check_page: a file that isn't ready doesn't load.")
 	} else if len(toMake) > 0 {
 		b.WriteString("\nThey aren't in the folder yet: a character takes about 4 minutes, " + propTime(toMake, makers) +
 			"Write the game now, against these paths. Then call asset_status with wait_seconds (up to 900) before you check the page with check_page: a file that isn't ready doesn't load. " +
 			"Make the page cope with one that never comes (leave it out, or a plain shape in its place).")
 	}
 	return capResult(b.String())
+}
+
+// lineOf is what an engine hears of a thing that's made.
+func (ea *engineAssets) lineOf(m assetMade) string {
+	if ea.scene {
+		return sceneLine(m)
+	}
+	return assetLine(m)
 }
 
 // makersWords says who makes them: what each other computer does (pictures, 3D shapes),
@@ -969,7 +990,7 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 			if m, ok := j.made[a.Name]; ok {
 				ready++
 				kinds[m.Kind] = true
-				line := assetLine(m)
+				line := ea.lineOf(m)
 				if m.Reused {
 					line += " (From the shelf.)"
 				}

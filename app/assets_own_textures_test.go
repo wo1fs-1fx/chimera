@@ -437,6 +437,39 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 	}
 }
 
+// Real Blender: a samurai helmet's outline fitted better from behind, so it was finished with its back to the front
+// (Dec 26 2026). A tool that brings its own textures gives a thing with its front where the picture has it, and only from
+// there are its colours held to the drawing's.
+func TestRealBlenderKeepsTheFrontAThingCameWith(t *testing.T) {
+	blender := testBlender(t)
+	glb := anyBox(t, [3]float32{1, 1, .4}, 0, 64, false, sidePaint)
+	n := int(binary.LittleEndian.Uint32(glb[12:]))
+	for i := range 24 { // it leans over to one side, which its outline shows
+		if at := glb[28+n+12*i:]; math.Float32frombits(binary.LittleEndian.Uint32(at[4:])) > .5 {
+			binary.LittleEndian.PutUint32(at, math.Float32bits(math.Float32frombits(binary.LittleEndian.Uint32(at))+.8))
+		}
+	}
+	im := image.NewNRGBA(image.Rect(0, 0, 360, 200)) // and here to the other, as it would from behind
+	for y := range 200 {
+		for x := range 200 {
+			im.SetNRGBA(x+y*160/200, y, color.NRGBA{150, 150, 150, 255})
+		}
+	}
+	photo, err := encodePNG(im)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, facts, err := finishProp(ctx, blender, glb, photo, finishJob{Kind: kindObject, Size: 1, Facing: "right", Triangles: 8000, Own: 20000, Texture: 256}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facesFront(t, out); got != 0 || max(facts.Turned, -facts.Turned) > 90 {
+		t.Errorf("side %d is in front, seen from %d degrees", got, facts.Turned)
+	}
+}
+
 // The shapes are left to a computer whose 3D Head paints well: the others help once many are waiting, with what it
 // failed at, and when none does.
 func TestShapesAreLeftToTheHeadThatPaintsWell(t *testing.T) {
