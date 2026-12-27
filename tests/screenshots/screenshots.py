@@ -5,7 +5,7 @@ Usage: python3 screenshots.py <chimera binary> <folder for the pictures>
 
 It starts four copies of the app (three computers of one person in a pool called Home, and a fresh one for the first-run card),
 each with its own data folder and HOME and its own fake Ollama, drives the real interface in headless Chrome the way a
-person would, saves seven PNGs and stops everything again, workers before the host, also after an error or Ctrl-C.
+person would, saves eight PNGs and stops everything again, workers before the host, also after an error or Ctrl-C.
 Nothing on screen is real: names, hardware, models and replies are invented. See README.md in this folder."""
 import os, shutil, signal, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

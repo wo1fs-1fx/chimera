@@ -124,7 +124,24 @@ function round(n, places) {
 function round(n, places = 0) {
 >>>>>>> END"""
 
+BAKERY = """Here's a plan for the first three months.
+
+## Opening a small bakery
+
+1. **Write down what you'll sell**: six things, done well.
+2. **Find a place**: a corner shop with a back room.
+3. **Buy an oven**: a used one is fine. (At the same time as step 2.)
+4. **Set up the shop**: paint, shelves, one long weekend.
+5. **Bake for the neighbours**
+   - see what's gone first
+   - ask what's missing
+6. **Open the door**: on a Saturday morning.
+7. **Tell people**: a sign in the window and a page online.
+
+Shall we start with the six things?"""
+
 CHATS = [
+    (("a plan", "bakery"), BAKERY),
     (("these were found before",), "[]"),
     (("as its tester",), json.dumps(FOUND)),
     (("has gone over your work",), FIXED),

@@ -49,6 +49,10 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
 - **Games that can be won.** Romulus & Remus find the condition that never comes true, and the line behind it.
 - **Pages that get mended more often.** A model hears what broke, what hangs in the air and what isn't in the picture, and its small slips are put right for it.
 
+<p align="center">
+  <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in the fifteen looks of /fx, from film and noir to a Game Boy, printed dots and letters">
+</p>
+
 **Coming from 1.2.0?** Then 1.3 is new to you as well, and that was nearly a full rebuild: a window of its own with Ollama inside, updates over your network, big models with one click, models that use your computer and ask first, helpers that look and try things out, and every model timed where it runs. [Every change](CHANGELOG.md)
 
 ## Get started
