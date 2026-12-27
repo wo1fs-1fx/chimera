@@ -5,7 +5,7 @@ the reviewer) with made-up text, so the screenshots show a believable pool witho
 Usage: python3 fake_ollama_shots.py <port> <config json>
 Config: {"models": [{"name", "size_gb", "params", "arch", "layers", "heads", "kv", "emb", "ctx", "tps",
 "caps", "think", "think_first", "loaded"}], "step_seconds": 4}. tps is the speed the reply claims; the text itself streams faster."""
-import hashlib, json, sys, time
+import hashlib, json, re, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 PORT, CONF = int(sys.argv[1]), json.load(open(sys.argv[2]))
@@ -140,6 +140,20 @@ BAKERY = """Here's a plan for the first three months.
 
 Shall we start with the six things?"""
 
+# A pile (app/hydra_pile.go): forty mails to the bakery, which shoot.py sends as one long task.
+PILE = {"why": "each mail gets an answer by the bakery's rules, and none needs the others", "pile": True, "list": "A", "first": 1, "after": "", "title": "Mails to the bakery", "one": "mail", "many": "mails",
+        "answer": "a friendly answer of one to three sentences that names the customer", "form": "text", "fields": [], "words": 60, "hard": True, "also": "", "where": "after", "checks": []}
+
+
+def pile_part(messages):
+    """A part's answers, each after its number. One leaves a mail out, which goes back to it."""
+    last = messages[-1]["content"]
+    m = re.search(r"(?:Your part is \d+ of the \d+ mails: |again: )(\d+)(?: to (\d+)| and (\d+))?", last)
+    a, b = int(m[1]), int(m[2] or m[3] or m[1])
+    names = dict(re.findall(r"## Mail (\d+)\n\n[^\n]*?(\w+)\n", "\n".join(x["content"] for x in messages if x["role"] == "user") + "\n"))
+    return "\n\n".join(f"[[{n}]]\nDear {names.get(str(n), 'neighbour')}, thank you for writing to us. We'll put it aside for you, and you can pick it up from 7 in the morning. See you on Maple Street!"
+                       for n in range(a, b + 1) if not (n == 19 and len(messages) == 2))
+
 CHATS = [
     (("a plan", "bakery"), BAKERY),
     (("these were found before",), "[]"),
@@ -156,6 +170,7 @@ def job_of(body):
     sys_msg = next((m["content"] for m in body.get("messages", []) if m["role"] == "system"), "")
     for prefix, job in (("You are Hydra, the planner", "planner"), ("You are Hydra's reviewer", "reviewer"),
                         ("You are one worker in Chimera", "worker"), ("You are Hydra's final editor", "combine"),
+                        ("You look at a request before", "pile"), ("You do one part of a pile", "part"),
                         ("You repair one script in Chimera", "mend"), ("You check a rendered picture", "look"),
                         ("You decide whether a request should be handled by a tool", "gate"),
                         ("You maintain the shared library", "library"), ("You check entries before", "library")):
@@ -183,6 +198,10 @@ def reply(job, body, helper):
         return json.dumps({"done": True, "score": 90, "critique": ""})
     if job == "worker":
         return piece_for(user)
+    if job == "pile":
+        return json.dumps(PILE)
+    if job == "part":
+        return pile_part(body["messages"])
     if job == "combine":
         return ("Here is the finished page. Save it as `index.html` and open it in a browser.\n\n```html\n" + PAGE +
                 "\n```\n\nThe menu comes from step 3 and the hours and contact details from step 4. The styling from step 2 sits in one `<style>` block, so the whole site is a single file.")
@@ -258,7 +277,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write((json.dumps({"model": m["name"], "done": True, "done_reason": "unload"}) + "\n").encode())
             return
         job = job_of(body)
-        if job == "worker":
+        if job in ("worker", "part"):
             time.sleep(STEP_SECONDS)
         text = reply(job, body, m["name"].startswith("hydra:"))
         step = 6

@@ -671,6 +671,9 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		log.Printf("hydra: task %s, part %d on %s: %s", r.run.id, part.step+1, firstOf(g.name, "no computer"), why)
 	}
 	over, whole := part.over, len(part.left) == 0
+	r.run.mu.Lock()
+	r.run.rec.Pile.Done = len(r.got)
+	r.run.mu.Unlock()
 	var saved, mine string
 	if over {
 		saved, mine = r.p.join(r.got), r.partTextLocked(part)

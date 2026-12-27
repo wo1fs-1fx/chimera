@@ -15,6 +15,10 @@ READY = "document.readyState === 'complete' && document.querySelector('#state-wo
 GOAL = "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours."
 FUNCTION = "Write a JavaScript function that reports the average of a list of numbers."
 IDEA = "Make me a plan for opening a small neighbourhood bakery."
+WISHES = ["Could you keep two sourdough loaves for Saturday?", "Is the pumpkin loaf still there this month?", "Do you have anything without nuts?", "Can I order twelve cinnamon rolls for Friday?", "The rye was so good. When do you bake it again?"]
+NAMES = ["Alex", "Nora", "Sam", "Ines", "Tom", "Mina", "Leo", "Ruth"]
+PILE = ("Answer these 40 mails to our bakery, each in one to three friendly sentences, by these rules: we open at 7, we keep an order for a day, and we never promise a discount.\n\n"
+        + "\n".join("## Mail %d\n\n%s %s\n" % (n, WISHES[n % 5], NAMES[n * 3 % 8]) for n in range(1, 41)))
 QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please."
 
 SCRUB = r"""(() => {
@@ -91,8 +95,28 @@ def press(c, js):
         c.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})})
 
 
+def pile(c, done=False):
+    """A long task that is a pile: its card while three computers are at it, and with done once it's over, opened."""
+    c.resize(W, 900)
+    type_and_send(c, PILE, long_task=True)
+    c.until("(() => { const p = document.querySelector('#messages .plan'); return !!p && /put right/.test(p.innerText) && p.querySelectorAll('.pile-who li').length === 3 && p.querySelectorAll('.pile-light .led.pulse').length === 3; })()", 60, "a pile with three computers at it")
+    c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = m.scrollHeight; })()")
+    time.sleep(0.3)
+    c.shot(os.path.join(OUT, "pile.png"))
+    print("pile:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:600])
+    c.until("!!document.querySelector('#messages .thumb')", 120, "the finished pile")
+    if done:
+        c.eval("document.querySelector('#messages button.plan-head[aria-expanded=false]').click()")
+        c.eval("document.querySelectorAll('#messages .pile-light')[4].click()")
+        time.sleep(0.5)
+        c.eval("(() => { const m = document.querySelector('#messages'), p = m.querySelector('.plan'); m.scrollTop += p.getBoundingClientRect().top - m.getBoundingClientRect().top - 14; })()")
+        time.sleep(0.5)
+        c.shot(os.path.join(OUT, "pile-done.png"))
+        print("done:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:900])
+
+
 def run(out):
-    """Take the eight screenshots into the folder `out`."""
+    """Take the nine screenshots into the folder `out`."""
     global OUT
     OUT = os.path.abspath(out)
     os.makedirs(OUT, exist_ok=True)
@@ -204,6 +228,7 @@ def run(out):
         time.sleep(1.2)
         c.shot(os.path.join(OUT, "long-task-done.png"))
         print("long task (done) ok")
+        pile(c)
 
         # 7. the first-run card, on a fresh computer (its prefilled computer name is replaced)
         c.resize(W, 800)

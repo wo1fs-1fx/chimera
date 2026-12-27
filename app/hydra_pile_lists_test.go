@@ -92,6 +92,7 @@ func TestARequestWithoutAListHasNone(t *testing.T) {
 		"a program":           "Mend this:\n```python\n" + lots(1, 30, "x@ = @\n") + "```",
 		"a text with breaks":  "Shorten this.\n\nIt was a bright cold day in April, and the clocks were striking\nthirteen, and a man went up the stairs with his chin on his chest\nin an effort to get out of the wind, which had been blowing since\nthe early morning over the roofs and the empty yards of the town,\nand nobody in the street had seen him come in or would have been\nable to say what he looked like, had anybody asked them about it\nlater on, when it was all over and the doors were shut again, and\nthe lamps were lit.",
 		"dates and amounts":   "On these days we met:\n2026-03-01 at noon, all of us\n12:30 lunch\n3 eggs and 2 cups\n1.4.7 came out\n$12 million went out",
+		"the same over again": "Answer them." + strings.Repeat("\nRule: money goes back within 45 days of delivery.", 20) + "\nMail ALPHA: too big\nMail BRAVO: it leaks",
 		"sections of a paper": "Shorten this paper.\n\n" + lots(1, 8, "## Part @\n\nShort.\n\n") + "## Part 9\n\n" + strings.Repeat("Most of it is in here. ", 200),
 	} {
 		if got := listsSaid(text); got != "" {

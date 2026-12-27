@@ -1429,6 +1429,24 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .steps li .sout { grid-column: 3 / -1; margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: #1a1d20; border: 1px solid var(--edge-soft); font-size: 13px; max-height: 360px; overflow: auto; }
 .steps li .sout pre { margin: .4em 0; }
 .plan-foot { margin: 10px 0 0; color: var(--lead); font-size: 12px; }
+/* A pile's card (pile.js): a light for each part, a line for each computer */
+.pile-lights { display: flex; flex-wrap: wrap; margin: 10px 0 0 -5px; }
+.pile-light { display: inline-flex; padding: 5px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.pile-light:disabled { cursor: default; }
+.pile-light:not(:disabled):hover, .pile-light.on { background: var(--panel-2); }
+.pile-part { position: relative; margin: 8px 0 4px; font-size: 13.5px; }
+.pile-part b { font-weight: 540; }
+.pile-part .ssub { display: block; color: var(--lead); font-size: 12px; }
+.pile-part > .link { position: absolute; top: 0; right: 0; padding: 0; }
+.pile-part .sout { margin-top: 6px; padding: 10px 12px; border-radius: 9px; background: #1a1d20; border: 1px solid var(--edge-soft); font-size: 13px; max-height: 360px; overflow: auto; }
+.pile-part .sout pre { margin: .4em 0; }
+.pile-who { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr) auto; column-gap: 18px; list-style: none; margin: 8px 0 0; padding: 0; color: var(--pewter); font-size: 12.5px; }
+.pile-who li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; padding: 6px 0; border-top: 1px solid var(--edge-soft); }
+.pile-who li:first-child { border-top: 0; }
+.pile-who li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pile-who .n { color: var(--lead); }
+@media (max-width: 520px) { .pile-who .tok { display: none; } }
+@media (pointer: coarse) { .pile-light { padding: 9px; } }
 .plan-checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12px; color: var(--lead); }
 .plan-checks li { display: flex; gap: 8px; align-items: baseline; }
 .check-out summary { cursor: pointer; color: var(--pewter); }

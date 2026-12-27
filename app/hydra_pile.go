@@ -52,6 +52,7 @@ type TaskPile struct {
 	One   string         `json:"one"`  // what one of the things is called: mail
 	Many  string         `json:"many"` // and several
 	Count int            `json:"count"`
+	Done  int            `json:"done"`           // how many have an answer
 	Made  bool           `json:"made,omitempty"` // a model wrote the list: the request gave only a number
 	Back  []TaskPileBack `json:"back,omitempty"` // what the check sent back
 }

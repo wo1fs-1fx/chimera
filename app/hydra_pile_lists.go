@@ -111,7 +111,7 @@ func listsIn(s string) []textList {
 	var found []textList
 	add := func(lists []textList) {
 		for _, l := range lists {
-			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(l) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 				continue
 			}
 			found = append(found, l)
@@ -145,14 +145,16 @@ func (l textList) crosses(other textList) bool {
 	return l.from() < other.to() && other.from() < l.to() && !l.holds(other) && !other.holds(l)
 }
 
-// equalThings says whether no single thing holds most of the list: ten chapters of a text, of which the last holds the
-// table it's about, are no list of equal things.
-func equalThings(l textList) bool {
+// equalThings says whether it's a list of equal things and not of the same one: no single thing holds most of it (ten
+// chapters of a text, of which the last holds the table it's about), and more than half of them differ.
+func equalThings(s string, l textList) bool {
 	most, all := 0, 0
+	texts := map[string]bool{}
 	for _, it := range l.Items {
 		most, all = max(most, it.To-it.From), all+it.To-it.From
+		texts[s[it.From:it.To]] = true
 	}
-	return all < 2000 || float64(most) <= pileShare*float64(all)
+	return 2*len(texts) > len(l.Items) && (all < 2000 || float64(most) <= pileShare*float64(all))
 }
 
 // ---------- things with numbers, and headings ----------

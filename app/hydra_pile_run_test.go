@@ -640,3 +640,22 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 		t.Errorf("%d parts were asked for, of %d", n, len(rec.Steps))
 	}
 }
+
+// The card draws a pile's record as Chimera writes it (testdata/web_pile_test.js, web/pile.js).
+func TestAPilesCard(t *testing.T) {
+	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	step := func(k int, title, status, device string) hydraStep {
+		return hydraStep{ID: fmt.Sprintf("s%d", k), Title: title, Status: status, Device: device, Model: "mid:14b", Things: 4, Started: at.Add(time.Duration(k) * time.Second)}
+	}
+	rec := TaskRecord{Goal: "Answer them.", Phase: "working", Started: at, hydraPlan: hydraPlan{Title: "Customer mails", Steps: []hydraStep{
+		step(1, "Mails 1 to 4", "done", "Studio"), step(2, "Mails 5 to 8", "done", "Laptop"), step(3, "Mails 9 to 12", "running", "Attic"),
+		step(4, "Mails 13 to 16", "running", "Studio"), {ID: "s5", Title: "Mails 17 to 20", Status: "waiting"}, step(6, "Mails 21 to 24", "failed", ""),
+	}}, Pile: &TaskPile{One: "mail", Many: "mails", Count: 24, Done: 8, Back: []TaskPileBack{
+		{Step: "s2", Device: "Laptop", What: "Mail 5 is missing.", Mended: true}, {Step: "s4", Device: "Studio", What: `Mail 13: "case" is "refund".`, Open: true},
+	}}}
+	rec.Steps[0].Output, rec.Steps[0].Local = "one", true
+	rec.Steps[1].Output, rec.Steps[1].Tokens, rec.Steps[1].Back = "five <b>", 1200, 1
+	rec.Steps[2].Also, rec.Steps[2].AlsoModel = "Laptop", "mid:14b"
+	rec.Steps[5].Output, rec.Steps[5].Error, rec.Steps[5].Model = "twenty-one", "Mail 22 came back without an answer.", ""
+	pageAgrees(t, "web_pile_test.js", rec)
+}
