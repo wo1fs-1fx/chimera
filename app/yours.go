@@ -28,8 +28,12 @@ import (
 //
 // A model stands still by stopping its program (SIGSTOP) and goes on where it was (SIGCONT): it keeps its place and its memory,
 // and whoever asked reads why no words come. What can't be stopped (somebody else's Ollama on Linux, any program on Windows)
-// only gets nothing new. Heads aren't stopped: many work through a server of their own (ComfyUI), whose work looks like another
-// program's. Nor is a model that a chat here uses at the same time: its person is waiting for it.
+// writes to its end, and then, before the next step is asked for, comes the look that it couldn't stand still for (look). Heads
+// aren't stopped: many work through a server of their own (ComfyUI), whose work looks like another program's. Nor is a model that
+// a chat here uses at the same time: its person is waiting for it.
+//
+// Each step has a look-out of its own, and many are over in seconds. So what one has found out the next goes on from (yoursKnows),
+// until nothing has run here for a while (heard).
 
 const (
 	yoursNotices = 12 // the others' share of the chip beside a model at work, in percent: more than a desktop being drawn
@@ -44,6 +48,7 @@ const (
 	yoursRestMost = 2 * time.Minute  // up to this
 	yoursAgain    = 5 * time.Second  // it couldn't be stopped, since a chat here uses it, say: asked again after this
 	yoursBlind    = time.Minute      // where nobody can say who uses the chip while a model does: one such look every so often
+	yoursDeaf     = 10 * time.Minute // and where nobody can say it even then (a card that Chimera can't read)
 	yoursBreath   = 30 * time.Second // waiting, the model goes on for a moment every so often: some programs never end
 	yoursBreathes = 3 * time.Second
 
@@ -64,16 +69,40 @@ type yoursWatch struct {
 	hold func(still bool) bool // has the model stand still, or go on; false: it can't be stopped
 	tell func(how string)      // what it does now: "" when it works
 	now  func() time.Time
+	keep func(yoursKnows) // what it knows now, for the next one
 }
 
-// run goes on until ctx ends, and leaves the model at work.
-func (w yoursWatch) run(ctx context.Context) {
+// yoursKnows is what a look-out has found out about the person's programs.
+type yoursKnows struct {
+	ask  time.Time     // where nobody can say who uses the chip: the next look with the model standing still comes then
+	next time.Time     // and where they can: none before this, since the last one found nothing
+	rest time.Duration // how long that was
+}
+
+// looked is what's known after a look at what they take with no model in their way: n, and whether they went on wanting it.
+func (k yoursKnows) looked(n int, went bool, now time.Time) yoursKnows {
+	if k.ask = now.Add(yoursBlind); n < 0 {
+		k.ask = now.Add(yoursDeaf)
+	}
+	if k.rest = min(max(2*k.rest, yoursRest), yoursRestMost); went {
+		k.rest = 0
+	}
+	k.next = now.Add(k.rest)
+	return k
+}
+
+// run goes on until ctx ends, from what the last one knew, and leaves the model at work.
+func (w yoursWatch) run(ctx context.Context, k yoursKnows) {
 	defer w.hold(false)
-	rest, next, asked, noticed := yoursRest, time.Time{}, w.now(), 0
-	for ctx.Err() == nil {
-		switch n := w.see(ctx, yoursLook, false); {
-		case n < 0 && w.now().Sub(asked) >= yoursBlind: // nobody can say: ask with it standing still
-		case n >= yoursNotices && w.now().After(next):
+	noticed := 0
+	for {
+		n := w.see(ctx, yoursLook, false)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case n < 0 && !w.now().Before(k.ask): // nobody can say: ask with it standing still
+		case n >= yoursNotices && w.now().After(k.next):
 			if noticed++; noticed < 2 { // one look may catch a window that opens
 				continue
 			}
@@ -81,23 +110,23 @@ func (w yoursWatch) run(ctx context.Context) {
 			noticed = 0
 			continue
 		}
-		noticed, asked = 0, w.now()
+		noticed = 0
 		if !w.hold(true) {
-			next = w.now().Add(yoursAgain)
+			k.ask, k.next = w.now().Add(yoursBlind), w.now().Add(yoursAgain)
+			w.keep(k)
 			continue
 		}
-		n := w.see(ctx, yoursListen, true)
-		if n < yoursSome {
+		went := false
+		if n = w.see(ctx, yoursListen, true); n < yoursSome {
 			w.hold(false)
-			next, rest = w.now().Add(rest), min(2*rest, yoursRestMost)
-			continue
+		} else { // over as soon as they had room (false), it isn't looked at again so soon either
+			went = w.give(ctx, n)
 		}
-		if w.give(ctx, n) {
-			rest = yoursRest
-		} else { // it was over as soon as they had room: a look like that isn't taken again so soon either
-			next, rest = w.now().Add(rest), min(2*rest, yoursRestMost)
+		if ctx.Err() != nil { // the step ended meanwhile: such a look says nothing
+			return
 		}
-		asked = w.now()
+		k = k.looked(n, went, w.now())
+		w.keep(k)
 	}
 }
 
@@ -148,9 +177,13 @@ type yoursFirst struct {
 	end   context.CancelFunc                       // ends the look-out for them
 	how   string                                   // what they do now: "", yoursTurns or yoursWaits
 	alone bool                                     // with nothing of the network's here: the person's programs have the chip
+	knows yoursKnows                               // what the last look-out knew, or a look between two steps
+	cant  bool                                     // it wanted a look with the model standing still, and that can't be stopped (look)
+	saw   time.Time                                // when a look between two steps found them at it
 	still []int                                    // the programs that stand still now
 	guard *stillGuard                              // has them go on should Chimera end meanwhile
-	users loadMeter                                // asks a PC's card who uses it
+	users loadMeter                                // asks a PC's card who uses it, one look at a time (asks)
+	asks  sync.Mutex
 	since time.Time
 	held  time.Duration // how long it has stood still so far, in all
 }
@@ -173,7 +206,10 @@ func (y *yoursFirst) begin(rs *runningStep, say func(how, words string)) (done f
 	if y.end == nil && y.on() {
 		ctx, cancel := context.WithCancel(context.Background())
 		y.end = cancel
-		go yoursWatch{see: y.see, hold: y.hold, tell: y.tell, now: time.Now}.run(ctx)
+		if y.knows.ask.IsZero() {
+			y.knows.ask = time.Now().Add(yoursBlind)
+		}
+		go yoursWatch{see: y.see, hold: y.hold, tell: y.tell, now: time.Now, keep: y.keep}.run(ctx, y.knows)
 	}
 	return func() time.Duration {
 		y.mu.Lock()
@@ -207,6 +243,36 @@ func (y *yoursFirst) heldLocked() time.Duration {
 	return y.held
 }
 
+func (y *yoursFirst) keep(k yoursKnows) {
+	y.mu.Lock()
+	y.knows = k
+	y.mu.Unlock()
+}
+
+// look is for a model that can't stand still. What its person's programs want shows between two steps all the same: so before the
+// next one is asked for (lendLoop), it's looked at then, with nothing of the network's at work here (running, the Heads' steps
+// among them). It says whether it was. Where several steps run at once there's hardly ever such a moment.
+func (y *yoursFirst) look(running int) bool {
+	if y == nil || running > 0 {
+		return false
+	}
+	y.mu.Lock()
+	wanted := y.cant && y.on()
+	y.mu.Unlock()
+	if !wanted || y.app.gens != nil && y.app.gens.anyLocal() { // a chat here has the chip
+		return false
+	}
+	n := y.see(context.Background(), yoursListen, true) // for a second a card still shows the last step
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	now := time.Now()
+	if y.alone = n >= yoursMuch; y.alone { // until they're done (heard)
+		y.saw = now
+	}
+	y.cant, y.knows = false, y.knows.looked(n, y.alone, now)
+	return true
+}
+
 // hold has the models at work here stand still, or go on.
 func (y *yoursFirst) hold(still bool) bool {
 	y.mu.Lock()
@@ -218,9 +284,15 @@ func (y *yoursFirst) hold(still bool) bool {
 	if still && !already {
 		programs = y.app.node.modelPrograms()
 	}
+	wanted := still
 	still = still && len(programs) > 0
 	y.mu.Lock()
 	defer y.mu.Unlock()
+	defer func() {
+		if wanted && len(y.works) > 0 {
+			y.cant = y.still == nil
+		}
+	}()
 	if y.still != nil && (!still || len(y.works) == 0) {
 		goOn(y.still)
 		y.held += time.Since(y.since)
@@ -282,13 +354,17 @@ func (y *yoursFirst) heard(l *Load) {
 	}
 	idle := y.app.node.idleFor() > loadSettles // its chip still shows the last step for a while
 	y.mu.Lock()
+	if idle && n >= 0 { // it shows by itself now, and what a look-out knew is over
+		y.cant, y.knows = false, yoursKnows{ask: time.Now().Add(yoursBlind)}
+	}
 	was := y.alone
 	switch {
 	case !y.on():
 		y.alone = false
 	case len(y.works) > 0 || !idle:
-		// what runs here has its own look-out; a pause that began before it goes on until the chip is free
-		y.alone = y.alone && n >= yoursSome
+		// what runs here has its own look-out; a pause that began before it goes on until the chip is free. Just after a look
+		// between two steps, the load, an average, still has the time before it in it: a model that works mostly on the processor.
+		y.alone = y.alone && (n >= yoursSome || time.Since(y.saw) < loadSmooth*loadEvery)
 	case n >= yoursMuch:
 		y.alone = true
 	case n < yoursSome:
@@ -343,6 +419,8 @@ func (y *yoursFirst) see(ctx context.Context, d time.Duration, still bool) int {
 		return others
 	}
 	wait()
+	y.asks.Lock() // a step's look-out may still be at its last one when the next step's begins
+	defer y.asks.Unlock()
 	if still {
 		g, ok := cardLoad()
 		if !ok {

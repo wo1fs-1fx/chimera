@@ -375,6 +375,68 @@ func TestTheNetworksWorkGivesWayHere(t *testing.T) {
 	}
 }
 
+// Many steps are over in seconds. Where a card doesn't say who uses it, a look is due once a minute, whichever step runs then: the
+// model of a short one stands still as well.
+func TestShortStepsGiveWayToo(t *testing.T) {
+	pid, count := aCounter(t)
+	load := filepath.Join(t.TempDir(), "sys.json")
+	card := func(gpu int) {
+		t.Helper()
+		if err := os.WriteFile(load, []byte(fmt.Sprintf(`{"load":{"gpu":%d,"cpu":5,"mem":40,"others":-1}}`, gpu)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card(5)
+	t.Setenv("CHIMERA_SYSINFO", load)
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	step := func(took time.Duration) {
+		rs := &runningStep{ID: "s1", engine: "writer"}
+		a.node.mu.Lock()
+		a.node.running["s1"] = rs
+		a.node.mu.Unlock()
+		done := a.yours.begin(rs, (&relay{}).waits)
+		time.Sleep(took)
+		a.node.mu.Lock()
+		delete(a.node.running, "s1")
+		a.node.ranAt = time.Now()
+		a.node.mu.Unlock()
+		done()
+	}
+	// Its first step ever isn't held up at once. (Nothing could be stopped yet: a look between two steps would come of it.)
+	if step(1500 * time.Millisecond); a.yours.look(0) {
+		t.Error("a look within the first seconds")
+	}
+	a.engines.mu.Lock()
+	a.engines.engines["writer"] = &engine{spec: EngineSpec{ID: "writer", Name: "Writer"}, status: "ready", cmd: &exec.Cmd{Process: &os.Process{Pid: pid}}}
+	a.engines.mu.Unlock()
+	due := func(in time.Duration) {
+		a.yours.mu.Lock()
+		a.yours.knows.ask, a.yours.cant = time.Now().Add(in), true // the model before this one couldn't stand still
+		a.yours.mu.Unlock()
+	}
+	due(4 * time.Second) // most of the minute is over
+	steps := 0
+	for from := time.Now(); a.yours.stoodStill() == 0 && time.Since(from) < 12*time.Second; steps++ {
+		step(1500 * time.Millisecond)
+	}
+	if steps < 3 || a.yours.stoodStill() == 0 {
+		t.Errorf("after %d steps in a row the model has stood still for %v", steps, a.yours.stoodStill())
+	}
+	// Nobody else wanted the chip. So it isn't asked again for a minute, whatever steps come.
+	due(0)
+	step(3500 * time.Millisecond)
+	was := a.yours.stoodStill()
+	if step(3 * time.Second); a.yours.stoodStill() != was {
+		t.Errorf("each step stands still for a look: %v, and then %v", was, a.yours.stoodStill())
+	}
+	if !counts(count, 5*time.Second) {
+		t.Error("it was left standing still")
+	}
+	if a.yours.look(0) {
+		t.Error("a look between two steps, though the model can stand still")
+	}
+}
+
 // yoursNet is a network of two: this person's computer, and one that lends (w, "FX4"), whose other programs take what theirs says.
 type yoursNet struct {
 	t        *testing.T
@@ -384,10 +446,13 @@ type yoursNet struct {
 	load     string
 }
 
-func newYoursNet(t *testing.T) *yoursNet {
+func newYoursNet(t *testing.T) *yoursNet { t.Helper(); return newYoursNetOn(t, 0) }
+
+// newYoursNetOn is one whose lending computer has a card that says who uses it (others: 0), or that doesn't (-1).
+func newYoursNetOn(t *testing.T, others int) *yoursNet {
 	t.Helper()
 	n := &yoursNet{t: t, load: filepath.Join(t.TempDir(), "sys.json")}
-	n.theirs(0)
+	n.card(0, others)
 	t.Setenv("CHIMERA_SYSINFO", n.load)
 	n.hub = helperTestHub(t)
 	hubSrv := httptest.NewServer(n.hub.routes())
@@ -411,9 +476,12 @@ func newYoursNet(t *testing.T) *yoursNet {
 	return n
 }
 
-func (n *yoursNet) theirs(share int) {
+func (n *yoursNet) theirs(share int) { n.t.Helper(); n.card(share, share) }
+
+// card is the same where it doesn't say whose work that is: others is -1 then.
+func (n *yoursNet) card(gpu, others int) {
 	n.t.Helper()
-	if err := os.WriteFile(n.load+".new", []byte(fmt.Sprintf(`{"load":{"gpu":%d,"cpu":5,"mem":40,"others":%d}}`, share, share)), 0o644); err != nil {
+	if err := os.WriteFile(n.load+".new", []byte(fmt.Sprintf(`{"load":{"gpu":%d,"cpu":5,"mem":40,"others":%d}}`, gpu, others)), 0o644); err != nil {
 		n.t.Fatal(err)
 	}
 	if err := os.Rename(n.load+".new", n.load); err != nil {
@@ -558,6 +626,57 @@ func TestAReplyWaitsForAnotherComputersPerson(t *testing.T) {
 	n.until("kept for its person", func() bool { return n.host(func(d *hubDevice) bool { return d.givesWay && !d.lending }) })
 	n.theirs(0)
 	n.until("lending again", func() bool { return n.host(func(d *hubDevice) bool { return !d.givesWay && d.lending }) })
+}
+
+// Where nothing can stand still (Windows; an Ollama of another account's), a reply is written to its end. The next one waits all the
+// same, also when one step comes right after the other, until the person there is done. Its card doesn't say who uses it either.
+func TestTheNextStepWaitsWhereNothingStandsStill(t *testing.T) {
+	was := runnersNow
+	runnersNow = func() map[int][]ollamaRunner { return nil }
+	t.Cleanup(func() { runnersNow = was })
+	n := newYoursNetOn(t, -1)
+	n.ollama.next("", "", "", 40)
+	answers := n.ollama.srv.Config.Handler
+	n.ollama.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/chat" {
+			for i := 0; i < 40 && r.Context().Err() == nil; i++ {
+				fmt.Fprintf(w, "%s\n", mustJSON(map[string]any{"message": map[string]string{"role": "assistant", "content": "w "}, "done": false}))
+				w.(http.Flusher).Flush()
+				time.Sleep(60 * time.Millisecond)
+			}
+		}
+		answers.ServeHTTP(w, r)
+	})
+	n.until("offering its models", func() bool {
+		return n.host(func(d *hubDevice) bool { return d.lending && hasModel(d.models, "qwen3:14b") })
+	})
+	first, _, _ := n.ask("one", "qwen3:14b")
+	waitSaved(t, n.me, first)
+	n.lent.yours.mu.Lock()
+	n.lent.yours.knows.ask = time.Now() // the minute is over
+	n.lent.yours.mu.Unlock()
+	n.card(90, -1)
+	second, _, _ := n.ask("two", "qwen3:14b")
+	third, _, length := n.ask("three", "qwen3:14b")
+	waitSaved(t, n.me, second)
+	n.until("giving way", func() bool {
+		return n.host(func(d *hubDevice) bool { return d.givesWay && !d.lending && d.lendsSoon })
+	})
+	time.Sleep(3 * time.Second)
+	if !n.host(func(d *hubDevice) bool { return d.givesWay && n.hub.activeLocked(d.ID) == 0 }) || length() > 0 {
+		t.Errorf("the next one begins there all the same (%d letters)", length())
+	}
+	n.lent.yours.mu.Lock()
+	n.lent.yours.saw = n.lent.yours.saw.Add(-time.Minute) // a load's average takes a while (heard)
+	n.lent.yours.mu.Unlock()
+	n.card(0, -1)
+	waitSaved(t, n.me, third)
+	for _, gen := range []*generation{first, second, third} {
+		n.came(gen, strings.Repeat("w ", 40))
+	}
+	if held := n.held(); held != 0 {
+		t.Errorf("something stood still for %d ms", held)
+	}
 }
 
 // The same with a model in Ollama: it's Ollama's program for that model that stands still, and only a reply that was never held up
