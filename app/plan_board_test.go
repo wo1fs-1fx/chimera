@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -128,6 +131,55 @@ func TestAPhoneMayDraw(t *testing.T) {
 		httptest.NewRequest("PUT", "/api/sessions/abc/messages/1/drawing", nil), httptest.NewRequest("POST", "/api/diagram", nil)} {
 		if why := phoneRefused(r); why != "" {
 			t.Errorf("%s %s from a phone: %s", r.Method, r.URL.Path, why)
+		}
+	}
+}
+
+// The styles of the board and of diagrams reach nothing else on the page: each of their rules names something of their own.
+// The board's top was called plan-head, as a long task's title is, and moved the words beside that by three pixels.
+func TestTheBoardsAndTheDiagramsStylesStayTheirOwn(t *testing.T) {
+	names := regexp.MustCompile(`\.([a-zA-Z][\w-]*)`)
+	others := map[string]bool{}
+	files, _ := filepath.Glob("web/*")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		switch base := filepath.Base(f); {
+		case strings.HasPrefix(base, "plan") || strings.HasPrefix(base, "diagrams."):
+		case strings.HasSuffix(base, ".css"):
+			for _, m := range names.FindAllStringSubmatch(string(b), -1) {
+				others[m[1]] = true
+			}
+		case strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".html"):
+			for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(string(b), -1) {
+				for _, c := range strings.Fields(m[1]) {
+					others[c] = true
+				}
+			}
+		}
+	}
+	if !others["plan-title"] || !others["dialog"] {
+		t.Fatal("the page's own names weren't found")
+	}
+	for _, f := range []string{"web/plans.css", "web/diagrams.css"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, n := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(b), ""), 0
+		for _, m := range regexp.MustCompile(`([^{}]+)\{`).FindAllStringSubmatch(rules, -1) {
+			if strings.HasPrefix(strings.TrimSpace(m[1]), "@") {
+				continue
+			}
+			for _, one := range strings.Split(m[1], ",") {
+				n++
+				own := func(c []string) bool { return !others[c[1]] }
+				if !slices.ContainsFunc(names.FindAllStringSubmatch(one, -1), own) && !strings.Contains(one, `[data-lang="d2"]`) {
+					t.Errorf("%s: %q reaches into another part of the page", f, strings.TrimSpace(one))
+				}
+			}
+		}
+		if n < 5 {
+			t.Errorf("%s: only %d rules were read", f, n)
 		}
 	}
 }

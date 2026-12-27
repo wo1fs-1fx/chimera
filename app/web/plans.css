@@ -1,6 +1,6 @@
 /* A plan changed as a drawing (plans.js): the board over the chat, and what the model will be told beside it. */
 .dialog.plan-dlg { width: min(1480px, 100%); height: calc(100vh - 48px); max-height: none; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; overflow: hidden; }
-.plan-head { flex: none; display: flex; align-items: flex-start; gap: 12px; }
+.plan-top { flex: none; display: flex; align-items: flex-start; gap: 12px; }
 .plan-titles { flex: 1; min-width: 0; }
 .plan-titles .dialog-title { margin: 0; overflow-wrap: anywhere; }
 .plan-titles .fine { margin: 4px 0 0; max-width: none; }
@@ -19,7 +19,7 @@
 @media (max-width: 860px) { /* a phone: the whole screen, down to its own edges */
   html .overlay.plan-view.plan-view { padding: 0; }
   .dialog.plan-dlg { width: 100%; height: 100%; border-radius: 0; border: 0; gap: 8px; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-  .plan-head { align-items: center; }
+  .plan-top { align-items: center; }
   .plan-titles .dialog-title { font-size: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .plan-titles .fine { display: none; }
   .plan-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(130px, 32%); gap: 10px; }
