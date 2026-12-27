@@ -92,8 +92,11 @@ func docKind(path string) (kind, why string) {
 // docReading says which way a file is read now: one that was indexed when Chimera read its kind another way is read
 // anew by Index again, though it hasn't changed.
 func docReading(path string) int {
-	if kind, _ := docKind(path); kind == "word" {
+	switch kind, _ := docKind(path); kind {
+	case "word":
 		return 1 // with its clause numbers and tables (1.3.0)
+	case "pdf":
+		return 1 // a table row by row, its cells apart (1.3.0)
 	}
 	return 0
 }
