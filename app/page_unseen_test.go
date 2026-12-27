@@ -43,6 +43,8 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 		{"nobody asked for what isn't", view("desk", "globe behind the camera", "chair"), asked, ""},
 		{"the cat", view("desk", "cat behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `cat` (behind the camera)." + put("cat")},
 		{"another cat is", view("desk", "cat behind the camera", "cat"), asked, ""},
+		{"or a black one", view("desk", "cat behind the camera", "black-cat"), asked, ""},
+		{"neither of two", view("desk", "cat behind the camera", "black-cat behind the camera"), asked, "Asked for and placed, but not in its picture: `cat` and `black-cat` (behind the camera)." + put("cat", "black-cat")},
 		{"whatever its file is called", view("desk", "old-black_cat2 behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `old-black_cat2` (behind the camera)." + put("old-black_cat2")},
 		{"it's only like one", view("desk", "cat-basket behind the camera", "chair"), asked, ""},
 		{"one of many", view("bookshelf left of the picture", "wolf below the picture", "streetlamp left of the picture"), asked,
