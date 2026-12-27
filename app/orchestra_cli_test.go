@@ -155,9 +155,9 @@ func TestWhatARunTeaches(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.checkBuild(t.Context(), "", "done")
-	r.rec.Built.Ended = "done"
+	r.rec.Built.Ended, r.rec.ID = "done", "20261226-120000-0a1b" // whose id gives each variant's computers another name than the first's
 	r.rec.keep(r.app.dataDir)
-	file := filepath.Join(orchRunsDir(r.app.dataDir), r.rec.ID+".json")
+	file := filepath.Join(orchRunsOf(r.app.dataDir, r.rec.Chat), r.rec.ID+".json")
 	var got struct {
 		Examples []orchLesson
 		Why      string

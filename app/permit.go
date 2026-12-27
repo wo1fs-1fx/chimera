@@ -294,6 +294,72 @@ type permits struct {
 	app  *App
 	gen  *generation
 	chat string
+
+	// What an open program was to do in this reply and they said no to (eachTime). asking is held while one of those is
+	// asked, so a no counts for whoever waits behind it.
+	asking    sync.Mutex
+	mu        sync.Mutex
+	no        []string
+	elsewhere int // and how often they said no to its other tools (toolSet.refused), as far as it's known here
+}
+
+// noes is how often the person said no to a program in this reply.
+func (p *permits) noes() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.no)
+}
+
+func (p *permits) saidNoElsewhere(n int) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.elsewhere = max(p.elsewhere, n)
+}
+
+// eachTime asks for something that's asked about each time it's done, whatever was said before. what names it: a no to it
+// holds for the rest of the reply, and after noMax of them nothing more is asked, as in allow. asked says whether they were.
+func (p *permits) eachTime(ctx context.Context, what string, ask Ask) (asked bool, err error) {
+	if p == nil || p.gen == nil {
+		return false, errNobodyHere
+	}
+	p.asking.Lock()
+	defer p.asking.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	p.mu.Lock()
+	again, many := slices.Contains(p.no, what), len(p.no)+p.elsewhere >= noMax
+	p.mu.Unlock()
+	switch {
+	case again:
+		return false, errSaidNo
+	case many:
+		return false, errors.New(notAskedAnyMore)
+	}
+	_, err = p.permit(ctx, Grant{}, ask)
+	if errors.Is(err, errSaidNo) {
+		p.mu.Lock()
+		p.no = append(p.no, what)
+		p.mu.Unlock()
+	}
+	return true, err
+}
+
+// did keeps what was done past the chat's folder by a tool that has no tool set, or what was refused (actions.jsonl).
+func (p *permits) did(tool, what, answer string, failed bool) {
+	x := action{Tool: tool, What: what, Answer: answer, Failed: failed, Chat: p.chat}
+	if p.gen != nil {
+		p.gen.mu.Lock()
+		x.Model = p.gen.meta.Model
+		p.gen.mu.Unlock()
+	}
+	p.app.logAction(x)
 }
 
 // allowed says whether need was said yes to before, for this chat or for every one.

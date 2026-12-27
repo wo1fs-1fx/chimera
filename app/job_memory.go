@@ -412,7 +412,7 @@ func (ts *toolSet) chatBefore() []ChatMessage {
 	}
 	ts.wholeTalk = make([]ChatMessage, 0, n-1)
 	for _, m := range s.Messages[:n-1] {
-		ts.wholeTalk = append(ts.wholeTalk, ChatMessage{Role: m.Role, Content: m.Content, extra: &engineExtra{rounds: m.Rounds}})
+		ts.wholeTalk = append(ts.wholeTalk, ChatMessage{Role: m.Role, Content: withNotesLine(m.Content, m.OrchLine), extra: &engineExtra{rounds: m.Rounds}})
 	}
 	return ts.wholeTalk
 }

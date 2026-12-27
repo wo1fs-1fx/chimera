@@ -235,7 +235,7 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 	run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), gen.undos...)
 	run.Runs = runsOf(sess.Messages)
-	run.ReadWeb, run.ReadPast = readTheWeb(sess.Messages), readPast(sess.Messages)
+	run.ReadWeb, run.ReadPast, run.WebLinks = readTheWeb(sess.Messages), readPast(sess.Messages), piecesLinks(sess.Messages)
 	run.Asked = personsWords(sess.Messages, user)
 	if user.By == "" {
 		run.Newest = user.Content

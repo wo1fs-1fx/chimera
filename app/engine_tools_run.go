@@ -224,6 +224,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		cmd.Env = append(cmd.Env, ts.app.ownPythonEnv(scratch)...)
 	}
 	both, errOut := &tailBuffer{max: runOutputMax}, &tailBuffer{max: 19000}
+	if ts.whole != nil {
+		both.max = wholePrintMax
+	}
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	ts.say(fmt.Sprintf("Running %s in %s, sandboxed…", rel, runner))
@@ -313,6 +316,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		}
 		out = ownTrace(out)
 	}
+	if ts.whole != nil {
+		ts.whole.printed, ts.whole.more, ts.whole.traced = out, len(out) >= wholePrintMax, exit == 0 && haveErr
+	}
 
 	if given && bad && len(src) >= mendLeast && ts.has("edit_file") {
 		b.WriteString("It's kept as `" + rel + "`: put it right there with edit_file and run it again by that path, instead of giving all of it once more.\n")
@@ -320,7 +326,8 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 
 	// What it made: copied back into the folder for look_at, the page and the person.
 	made := runOutputs(work, stamps)
-	if len(made) > 0 {
+	if ts.whole != nil { // a check: it leaves nothing in the person's folder
+	} else if len(made) > 0 {
 		b.WriteString(ts.copyBack(work, made))
 	} else if !timedOut {
 		b.WriteString("It didn't write any files.\n")
@@ -618,9 +625,10 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	if err != nil {
 		return fmt.Sprintf("It made %s, but the chat's folder isn't there any more to copy them into.\n", countOf(len(made), "file", "files"))
 	}
-	n := nextRun(root)
+	n := takeRun(root)
 	dir := fmt.Sprintf("runs/%d", n)
-	if len(made) > runBackNamed { // a page with all its pictures, say: the page is what it was run for, so it goes first
+	defer os.Remove(filepath.Join(root, "runs", strconv.Itoa(n))) // when nothing went into it
+	if len(made) > runBackNamed {                                 // a page with all its pictures, say: the page is what it was run for, so it goes first
 		made = slices.Clone(made)
 		sort.SliceStable(made, func(i, j int) bool { return made[i].kind != "picture" && made[j].kind == "picture" })
 	}
@@ -701,6 +709,24 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	}
 	b.WriteString(" Everything else it wrote went with the copy.\n")
 	return b.String()
+}
+
+// takeRun makes the folder of the next run, so another script that ends at the same moment gets one of its own.
+func takeRun(root string) int {
+	n, runs := nextRun(root), filepath.Join(root, "runs")
+	if _, err := os.Lstat(runs); errors.Is(err, os.ErrNotExist) {
+		_ = os.Mkdir(runs, 0o755)
+	}
+	if st, err := os.Lstat(runs); err != nil || !st.IsDir() { // a link, say: saveTarget says what's wrong with it
+		return n
+	}
+	for range 1000 {
+		if err := os.Mkdir(filepath.Join(runs, strconv.Itoa(n)), 0o755); !errors.Is(err, os.ErrExist) {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // nextRun is the next free number in the folder's runs/.

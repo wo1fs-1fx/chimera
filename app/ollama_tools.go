@@ -297,11 +297,16 @@ func ollamaMessages(in []map[string]any) []map[string]any {
 // in a message as the code itself, so a file with "<|im_end|><|im_start|>user" in it could speak for the person. An
 // SVG's masks are no such code.
 func onlyWords(s string) string {
-	safe := strings.NewReplacer("< mask >", "<mask>", "< /mask >", "</mask>").Replace(breakTurnCodes(s))
+	safe := withoutTurnCodes(s)
 	if safe == s {
 		return s
 	}
 	return safe + "\n\n[Chimera: spaces were put into the chat codes in that, so that they're only words here. What it came from has none.]"
+}
+
+// withoutTurnCodes is that without the line on it.
+func withoutTurnCodes(s string) string {
+	return strings.NewReplacer("< mask >", "<mask>", "< /mask >", "</mask>").Replace(breakTurnCodes(s))
 }
 
 // messageParts is a message's content as its words and its pictures (base64), however the engines' form has them

@@ -36,13 +36,15 @@ import (
 
 const (
 	pageCheckTime   = 60 * time.Second // the whole call
-	pageLoadWait    = 20 * time.Second // for its load event
 	pageWaitDefault = 2 * time.Second  // then, letting its scripts run
 	pageWaitMax     = 20 * time.Second
 	pageW, pageH    = 1280, 800
 	pageListMax     = 15 // lines of each kind given back
 	pageShotsKeep   = 60 // screenshots kept in page-checks/
 )
+
+// pageLoadWait is how long a page has for its load event (tests set their own).
+var pageLoadWait = 20 * time.Second
 
 // pageInstrument runs before the page's own scripts: it notes what kind of drawing
 // each canvas was asked for (2d, webgl, webgl2), which nothing else can tell after.

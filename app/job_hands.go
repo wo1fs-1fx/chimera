@@ -681,6 +681,9 @@ func (ts *toolSet) jobExtras(ctx context.Context, j *remoteJob, k jobAsk, files 
 	if len(j.sights) == 0 && j.Files == "" && saysItsShown(j.Task) {
 		return nil, errors.New(`its task says that a PDF or a picture goes with it, and none does: name it in show, by its path in this chat's folder, like "show": ["book.pdf"]`)
 	}
+	if ts.planned != nil {
+		j.Files += ts.planned.brings
+	}
 	j.SaveAs = strings.TrimSpace(firstOf(k.SaveAs, k.Path)) // checked further on (jobTarget)
 	web := ts.webForJobs() == "" && (k.Web != nil && bool(*k.Web) || k.Web == nil && jobLooksUp.MatchString(j.Task))
 	if names := j.handsFor(web, page, script, reads); len(names) > 0 {
@@ -802,7 +805,7 @@ func (ts *toolSet) someoneSees(k jobAsk) bool {
 	if ts.app == nil {
 		return false
 	}
-	for _, d := range jobLenders(ts.app) {
+	for _, d := range ts.lenders() {
 		if k.Computer != "" && !strings.EqualFold(strings.TrimSpace(k.Computer), d.Name) {
 			continue
 		}

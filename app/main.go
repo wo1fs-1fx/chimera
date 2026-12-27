@@ -92,11 +92,7 @@ func main() {
 	_ = flags.Parse(args)
 
 	if *showVersion {
-		if b := builtWords(); b != "" {
-			fmt.Println("chimera", Version, "built", b)
-		} else {
-			fmt.Println("chimera", Version)
-		}
+		fmt.Println("chimera", versionWords())
 		return
 	}
 
@@ -170,7 +166,11 @@ func main() {
 		os.Exit(runDrivesCLI(dir))
 	}
 	setupLogging(dir, line == nil)
-	log.Printf("Chimera %s starting (data folder: %s)", Version, dir)
+	is := Version
+	if trialBuild != "" {
+		is = versionWords()
+	}
+	log.Printf("Chimera %s starting (data folder: %s)", is, dir)
 
 	if *hubOnly {
 		runHubOnly(dir, *hubPort)

@@ -1,9 +1,10 @@
 # A model that leads
 
 An orchestrator is a model that splits a request, gives each piece to the computer or tool that fits, and builds the result
-from what comes back. Chimera can have any model with tools do that (`app/orchestra_*.go`; off unless
-`"orchestrator": true` is set, and Settings has no switch for it yet). This folder measures how well a model leads, and has
-what it takes to teach one to do it better.
+from what comes back. Chimera can have any model with tools do that (`app/orchestra_*.go`). It's still in the making: no
+release can switch it on until it has been tried with real models (`orchestratorTried`). A copy to try it with is built with
+`go build -tags orchestra`, in `app/`, and has it on after `POST /api/settings {"orchestrator": true}`; Settings has no switch
+for it yet. This folder measures how well a model leads, and has what it takes to teach one to do it better.
 
 **The order:** measure plain models first. Collect examples and train only if a better model clearly leads better than the
 one that runs here.
@@ -11,7 +12,7 @@ one that runs here.
 | | What it does | What it needs |
 |---|---|---|
 | 1 | `measure.py plans` has a model write plans for the test requests | a model server. No other computer is asked for anything |
-| 2 | `measure.py whole` has requests done from start to end | a running Chimera with `orchestrator` on, and its computers free |
+| 2 | `measure.py whole` has requests done from start to end | a running Chimera built with `-tags orchestra`, with `orchestrator` on, and its computers free |
 | 3 | `measure.py report` puts models side by side and says whether one is clearly better | |
 | 4 | `asks.py` has a teacher write new requests, `measure.py whole` has it do them, `data.py` keeps what worked | the teacher, for a long time |
 | 5 | `train/` teaches Qwen 4 with those | a rented machine: [what, how and what it costs](train/README.md) |

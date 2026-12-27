@@ -1,7 +1,7 @@
 package main
 
-// What an orchestrator's runs leave behind (Dec 26 2026): one file for each, on this computer only, under
-// <data>/orchestra/runs. It holds what the model that led was sent, word for word, every plan it wrote with what was
+// What an orchestrator's runs leave behind (Dec 26 2026): one file for each, on this computer only, in a folder for its chat
+// under <data>/orchestra/runs. It holds what the model that led was sent, word for word, every plan it wrote with what was
 // wrong with it, what came of each piece and its checks, and the build. Two things need that: finding out how well a
 // model leads (orchestrator/measure.py), and the examples a model for this may one day be trained on
 // (orchestrator/data.py), which are taken only from runs that worked.
@@ -103,13 +103,24 @@ func (r *orchRecord) worked() (bool, string) {
 
 // ---------- where they're kept ----------
 
-var orchRecordID = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]+$`)
+var (
+	orchRecordID = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]+$`)
+	orchChatID   = regexp.MustCompile(`^[0-9A-Za-z_-]{1,80}$`)
+)
 
 func orchRunsDir(dataDir string) string { return filepath.Join(dataDir, "orchestra", "runs") }
 
+// orchRunsOf is the folder of one chat's runs, so they go with it unread.
+func orchRunsOf(dataDir, chat string) string {
+	if !orchChatID.MatchString(chat) {
+		chat = "none"
+	}
+	return filepath.Join(orchRunsDir(dataDir), chat)
+}
+
 // keep writes a run down. One that can't be is only missed later: the reply goes on.
 func (r *orchRecord) keep(dataDir string) {
-	dir := orchRunsDir(dataDir)
+	dir := orchRunsOf(dataDir, r.Chat)
 	err := os.MkdirAll(dir, 0o700)
 	if err == nil {
 		var b []byte
@@ -132,15 +143,18 @@ func (a *App) keepRun(r *orchRecord) {
 
 // orchRuns are the runs that were kept, oldest first.
 func orchRuns(dataDir string) (out []*orchRecord) {
-	files, _ := os.ReadDir(orchRunsDir(dataDir))
-	for _, f := range files {
-		id, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok || !orchRecordID.MatchString(id) {
-			continue
-		}
-		r := &orchRecord{}
-		if readKept(filepath.Join(orchRunsDir(dataDir), f.Name()), r); r.ID == id {
-			out = append(out, r)
+	chats, _ := os.ReadDir(orchRunsDir(dataDir))
+	for _, c := range chats {
+		files, _ := os.ReadDir(filepath.Join(orchRunsDir(dataDir), c.Name()))
+		for _, f := range files {
+			id, ok := strings.CutSuffix(f.Name(), ".json")
+			if !ok || !orchRecordID.MatchString(id) {
+				continue
+			}
+			r := &orchRecord{}
+			if readKept(filepath.Join(orchRunsDir(dataDir), c.Name(), f.Name()), r); r.ID == id {
+				out = append(out, r)
+			}
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *orchRecord) int { return a.At.Compare(b.At) })
@@ -149,14 +163,10 @@ func orchRuns(dataDir string) (out []*orchRecord) {
 
 // forgetOrchestra drops the runs of a chat that's gone.
 func (a *App) forgetOrchestra(chat string) {
-	if chat == "" {
+	if !orchChatID.MatchString(chat) {
 		return
 	}
-	for _, r := range orchRuns(a.dataDir) {
-		if r.Chat == chat {
-			if err := os.Remove(filepath.Join(orchRunsDir(a.dataDir), r.ID+".json")); err != nil {
-				log.Printf("orchestra: %v", err)
-			}
-		}
+	if err := os.RemoveAll(orchRunsOf(a.dataDir, chat)); err != nil {
+		log.Printf("orchestra: %v", err)
 	}
 }

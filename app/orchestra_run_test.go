@@ -134,7 +134,7 @@ func TestAPlanIsCarriedOut(t *testing.T) {
 	if len(m.asked) != 3 || len(r.rec.Briefs) != 2 || !strings.Contains(m.asked[2][len(m.asked[2])-1].Content, "there's no `waves.png`") || !strings.Contains(r.rec.Prompt, "teal all over") {
 		t.Errorf("asked %d times; the prompts: %+v", len(m.asked), r.rec.Briefs)
 	}
-	for _, want := range []string{orchLineMark, "# What came back\n- facts (m-attic on Attic", "made `facts.md` (", "Checked, and right", "- tone (m-laptop on Laptop", "answered in words, below", "Teal, slate, copper and plum.",
+	for _, want := range []string{orchLineMark, "# What came back\n" + orchBackSays + "\n- facts (m-attic on Attic", "made `facts.md` (", "Checked, and right", "- tone (m-laptop on Laptop", "answered in words, below", "Teal, slate, copper and plum.",
 		"Harbors are old", "The pier opens at nine.", "# The prompt you wrote for the build\nBuild harbor.html", "Build it now, as `harbor.html`."} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the build isn't told %q:\n%s", want, line)
@@ -381,11 +381,11 @@ func TestAHeadsModelIsLookedOver(t *testing.T) {
 // Files that are there and that this chat's replies didn't make stay as they are, whatever a piece makes.
 func TestAPieceKeepsThePersonsFiles(t *testing.T) {
 	r, _, _ := orchRunBench(t, `{"title": "Tune", "pieces": [{"id": "song", "by": "head", "head": "songs", "prompt": "a tune", "makes": ["song.wav"], "checks": [{"kind": "sound"}]}]}`)
+	mine := filepath.Join(r.ts.folder, "song.wav")
 	r.app.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		os.WriteFile(mine, []byte("my own"), 0o644) // the person puts it there while the Head is at work (a plan isn't made for one that's there: taken)
 		return []StepFile{{Name: "x.wav", Data: []byte(orchWAV(2))}}, "", nil
 	}
-	mine := filepath.Join(r.ts.folder, "song.wav")
-	os.WriteFile(mine, []byte("my own"), 0o644)
 	if _, err := r.before(context.Background()); err != nil || r.piece("song").State != pieceFailed || !strings.Contains(r.piece("song").Why, "didn't make") {
 		t.Errorf("%v %+v", err, r.piece("song"))
 	}

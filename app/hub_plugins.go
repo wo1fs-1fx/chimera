@@ -393,6 +393,11 @@ type pluginScope struct {
 	writer characterChecker // the model on another computer that asked for what's being made, which may look at it (never sent)
 }
 
+// takes says whether what has this scope may go to a computer that lends, for a request of owner's.
+func (s pluginScope) takes(d DeviceView, owner string) bool {
+	return !s.Offline && (s.Target == "" || d.ID == s.Target) && (!s.Private || sameOwner(d.Owner, owner))
+}
+
 // mimeBase is a MIME type without its parameters: "text/plain; charset=utf-8" is text/plain.
 func mimeBase(t string) string {
 	t, _, _ = strings.Cut(t, ";")

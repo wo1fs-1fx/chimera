@@ -52,9 +52,11 @@ type mcpServer struct {
 	cmd    *exec.Cmd
 	watch  *childWatch
 	out    chan []byte   // messages to it
+	back   chan []byte   // and answers to what it asks, a few at most: a server that asks without end gets no more
 	over   chan struct{} // closed when it has ended
 	errs   mcpTail
 	modern atomic.Bool // it speaks 2026-07-28; else it was greeted
+	big    atomic.Bool // it was ended for the memory it took (runaway.go)
 
 	mu      sync.Mutex
 	last    int64
@@ -98,6 +100,14 @@ func (e *mcpError) Error() string { return shortLine(e.Message, 600) }
 
 var errMCPEnded = errors.New("its server ended")
 
+// whyOver is that, with why when Chimera knows it.
+func (m *mcpServer) whyOver() error {
+	if m.big.Load() {
+		return fmt.Errorf("%w: %w", errMCPEnded, errTooBig)
+	}
+	return errMCPEnded
+}
+
 // mcpTool is a tool as its server describes it.
 type mcpTool struct {
 	Name        string          `json:"name"`
@@ -135,12 +145,13 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	if err != nil {
 		return nil, err
 	}
-	m := &mcpServer{cmd: cmd, out: make(chan []byte), over: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
+	m := &mcpServer{cmd: cmd, out: make(chan []byte), back: make(chan []byte, 8), over: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
 	cmd.Stderr = &m.errs
 	cmd.WaitDelay = mcpEndWait
 	if err := cmd.Start(); err != nil {
 		return nil, errors.New("its server couldn't be started: " + osWords(err))
 	}
+	mem := watchMemory(cmd)
 	m.watch = startWatchdog(cmd, "")
 	go func() {
 		defer in.Close()
@@ -153,6 +164,10 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 				if _, err := in.Write(b); err != nil {
 					return
 				}
+			case b := <-m.back:
+				if _, err := in.Write(b); err != nil {
+					return
+				}
 			case <-m.over:
 				return
 			}
@@ -161,6 +176,8 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	go func() {
 		m.read(from)
 		_ = cmd.Wait()
+		m.big.Store(mem.stop())
+		killGroup(cmd) // what it started ends with it: now, while its number can't be another's yet
 		m.watch.stop()
 		close(m.over)
 	}()
@@ -232,7 +249,7 @@ func (m *mcpServer) send(ctx context.Context, msg map[string]any) error {
 	case m.out <- append(b, '\n'):
 		return nil
 	case <-m.over:
-		return errMCPEnded
+		return m.whyOver()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -294,7 +311,7 @@ func (m *mcpServer) ask(ctx context.Context, method string, params map[string]an
 		case a := <-got:
 			return answer(a)
 		default:
-			return nil, errMCPEnded
+			return nil, m.whyOver()
 		}
 	case <-ctx.Done():
 		if method != "server/discover" && method != "initialize" { // those can't be called off
@@ -360,15 +377,16 @@ func (m *mcpServer) heard(line []byte) {
 		m.stale = true
 		m.mu.Unlock()
 	case msg.Method != "" && asks && !m.modern.Load(): // earlier servers may ask too: whether anybody is there, or for more than Chimera does
-		reply := map[string]any{"id": msg.ID, "error": map[string]any{"code": -32601, "message": "Chimera doesn't do that"}}
+		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "Chimera doesn't do that"}}
 		if msg.Method == "ping" {
-			reply = map[string]any{"id": msg.ID, "result": map[string]any{}}
+			reply = map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}}
 		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = m.send(ctx, reply)
-		}()
+		if b, err := json.Marshal(reply); err == nil {
+			select {
+			case m.back <- append(b, '\n'):
+			default:
+			}
+		}
 	case msg.Method == "" && asks:
 		m.mu.Lock()
 		got := m.waiting[id]
@@ -527,7 +545,6 @@ func (m *mcpServer) stop() {
 				wait()
 			}
 		}
-		killGroup(m.cmd) // what it started ends with it
 	})
 }
 

@@ -1400,7 +1400,7 @@ async function updateChatStart(id) {
   let chars = 0, pics = 0;
   const newestPics = sight ? vmcNewestBriefPics(sess.messages || []) : null; // only the newest brief's pictures go
   for (const m of sess.messages || []) {
-    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length + (m.jobs_line || "").length; // a visual memory's brief goes with its message, and what it was told of its jobs
+    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length + (m.jobs_line || "").length + (m.orch_line || "").length; // a visual memory's brief goes with its message, what it was told of its jobs, and what its plan's pieces gave
     if (sight) for (const f of m.attached || []) if (f.seen && f.seen.sum) pics += f.seen.tokens || 0;
     if (sight && m === newestPics) for (const p of m.vmc_pictures || []) pics += (p && p.tokens) || 0;
   }
@@ -2890,11 +2890,12 @@ function markLaterPages(msgs) {
 // shows it as before.
 function readsWeb(m) {
   if (!m) return "";
-  if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return "web";
+  const pieces = m.orchestra || {}; // what the pieces of its plan had (orchestra_chat.go)
+  if ((m.doc_hits || []).some((h) => h && h.collection === "web") || pieces.web) return "web";
   const calls = (m.rounds || []).flatMap((r) => (r && r.calls) || []).filter(Boolean);
   if (calls.some((c) => !c.error && (["web_search", "read_url", "download_file", "look_up", "find_pictures"].includes(c.name) || c.web)
     || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))) return "web";
-  return calls.some((c) => c.past) ? "files" : "";
+  return calls.some((c) => c.past) || pieces.past ? "files" : "";
 }
 function markHeldPages(msgs) {
   let seen = "";
@@ -4637,6 +4638,7 @@ function liveMessage(el) {
           break;
         case "jobs": m._jobs = ev.reason || ""; m._doing = ev.doing || {}; m._began = ev.began || {}; break; // the jobs an engine handed to your other computers, and what each does now
         case "makers": m.makers = ev.makers || []; break; // your other computers at a game's pictures and models
+        case "orchestra": m.orchestra = ev.orchestra || null; break; // the pieces it's having made first (orchestra_chat.go)
         case "ask": m._ask = ev.ask || null; break; // a tool asks you before it goes past the chat's folder (permit.go)
         case "asking": { // whom ask_computer has answering, till its round says what came back
           const asks = m._asks || (m._asks = []), last = asks[asks.length - 1];
@@ -7483,13 +7485,14 @@ function chatParts(tools, sees, engine) {
   let asked = ""; // the line on the page the message before a reply went with
   let briefPics; // whether the model picked now gets the visual memory's pictures, worked out once it matters
   let newestPics; // and the newest message whose brief's pictures go (only its do), worked out once it matters
-  for (const { m } of last) {
+  for (const { m, i } of last) {
     if (m._summary) { p.summary += comp.after || 0; asked = ""; continue; }
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
       else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.net_line ? `\n\n${m.net_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
+      if (m.orch_line && !(comp && i === 0)) p.calls += est(m.orch_line) - 64; // what the pieces of its plan gave (a summary has the first message's)
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
       // words after the time line, and its pictures, at the tokens Chimera recorded for each, for a model
@@ -7745,7 +7748,7 @@ function spanTokens(els, from, upto, work) {
     if (brief && (m.vmc_pictures || []).length && newestPics === undefined) newestPics = vmcNewestBriefPics(els.map((x) => x._m).filter((x) => x && vmcBriefSent(x, comp)));
     const briefTokens = brief && m === newestPics ? (m.vmc_pictures || []).reduce((n, x) => n + ((x && x.tokens) || 0), 0) : 0;
     // estimateTokens' 64, and compactBefore's own 64 a message
-    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.net_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "") + (m.jobs_line || "")) + 128;
+    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.net_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "") + (m.jobs_line || "") + (m.orch_line || "")) + 128;
     if (sees === undefined) { tokens += briefTokens; continue; } // not an engine's chat: its pictures went only to a model that takes them
     const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
     if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0) + briefTokens;

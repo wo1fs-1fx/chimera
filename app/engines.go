@@ -3549,9 +3549,11 @@ type engineRun struct {
 	// the reply's own server.
 	Twin func(ctx context.Context, folder string, rounds []ToolRound, answer string, room int, self twinOnce) string
 	// TwinSays is the reply's status as it goes on from that ("": Remus went over it). WebLinks are links read_url may
-	// read besides those the chat has (webLinksIn). Both are an orchestrator's (orchestra_chat.go).
+	// read besides those the chat has (webLinksIn). After is the tool set its pieces were made with, which its own goes on
+	// from (goesOnFrom). All three are an orchestrator's (orchestra_chat.go).
 	TwinSays string
 	WebLinks map[string]bool
+	After    *toolSet
 	// For another computer's step (node.go): Lent words what it says without this
 	// computer's folders, MaxTokens caps the reply, thinking included (the asker's
 	// longest reply; 0: as the engine allows), and Sampling goes with each request
@@ -4116,6 +4118,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.wrote[k] = v
 		}
 		maps.Copy(ts.webLinks, run.WebLinks)
+		if run.After != nil {
+			ts.goesOnFrom(run.After)
+		}
 		ts.before, ts.talk = run.Wrote, msgs[:max(len(msgs)-1, 0)]
 		if run.Assets != nil {
 			run.Assets.sees = sees && run.Pictures != nil

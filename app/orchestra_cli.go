@@ -90,11 +90,34 @@ type orchCLI struct {
 func runOrchestratorCLI(ctx context.Context, in io.Reader, out io.Writer, ollama string) int {
 	c := &orchCLI{ollama: ollama, catalogues: map[string]*orchCatalogue{}}
 	defer c.close()
-	lines := bufio.NewReaderSize(in, 1<<20)
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	for ctx.Err() == nil {
-		line, end := lines.ReadBytes('\n')
+	type read struct {
+		line []byte
+		err  error
+	}
+	next := make(chan read)
+	go func() { // reading can't be called off, so Ctrl-C doesn't wait for it
+		for lines := bufio.NewReaderSize(in, 1<<20); ; {
+			line, err := lines.ReadBytes('\n')
+			select {
+			case next <- read{line, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for {
+		var got read
+		select {
+		case got = <-next:
+		case <-ctx.Done():
+			return 0
+		}
+		line, end := got.line, got.err
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			got, err := c.answer(ctx, line)
 			if err != nil {

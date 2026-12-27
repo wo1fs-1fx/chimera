@@ -124,7 +124,8 @@ func TestStandInProgram(t *testing.T) {
 					answer(words(`{"status": "error", "message": "no such object"}`))
 					continue
 				}
-				answer(words(fmt.Sprintf(`{"status": "ok", "result": {"changes": %d}}`, changes)))
+				at, _ := json.Marshal(m.Params.Arguments["file"]) // where it rendered to, as Blender's server says it
+				answer(words(fmt.Sprintf(`{"status": "ok", "filepath": %s, "result": {"changes": %d}}`, at, changes)))
 			case "sleep":
 				note("asleep")
 			case "fall_over":
@@ -345,6 +346,43 @@ func TestAServerThatMisbehaves(t *testing.T) {
 	}
 	if n := strings.Count(noted(), "started"); n != 3 {
 		t.Errorf("%d servers", n)
+	}
+}
+
+// A server that takes all the memory there is is ended before the computer goes down with it, and the next call gets a new one.
+func TestAProgramsServerCantTakeAllTheMemory(t *testing.T) {
+	mem := newMadeUpMemory(t)
+	a, _, ask := askingReply(t)
+	p, noted := madeUpProgram(t, "new")
+	a.programs.knows = []outsideProgram{p}
+	t.Cleanup(a.programs.Stop)
+	if err := a.programs.Switch("modeler", true); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tool string) error {
+		_, err := a.programs.Call(t.Context(), ask, "modeler/"+tool, nil, "")
+		return err
+	}
+	if err := call("list_objects"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- call("sleep") }()
+	waitFor(t, "the call", func() bool { return strings.Contains(noted(), "asleep") })
+	mem.out.Store(90)
+	mem.short.Store(true)
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "its server ended: it took more memory than this computer has") {
+			t.Errorf("the call hears: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it goes on taking memory")
+	}
+	mem.short.Store(false)
+	mem.out.Store(0)
+	if err := call("list_objects"); err != nil || strings.Count(noted(), "started") != 2 {
+		t.Errorf("the next call: %v, %d servers", err, strings.Count(noted(), "started"))
 	}
 }
 

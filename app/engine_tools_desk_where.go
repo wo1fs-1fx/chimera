@@ -1102,7 +1102,10 @@ func (ts *toolSet) hasRead(web string) string {
 }
 
 // noMax is how many times a person says no in one reply before its tools stop asking.
-const noMax = 3
+const (
+	noMax           = 3
+	notAskedAnyMore = "Not asked: the person said no 3 times in this reply. Go on with what's in this chat's folder, and say at the end what you would have needed."
+)
 
 // saidNoTo says whether a no holds for need too: for the same place and what's in it. A no to looking there is
 // one to changing things there; a no to changing them isn't one to looking.
@@ -1124,8 +1127,8 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	}
 	ask.Fresh = ts.webRead()
 	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
-	if len(ts.refused) >= noMax && !before {
-		return "", &noReach{fmt.Sprintf("Not asked: the person said no %d times in this reply. Go on with what's in this chat's folder, and say at the end what you would have needed.", noMax), "you said no before"}
+	if len(ts.refused)+ts.permits.noes() >= noMax && !before {
+		return "", &noReach{notAskedAnyMore, "you said no before"}
 	}
 	what := need.What // for actions.jsonl
 	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {

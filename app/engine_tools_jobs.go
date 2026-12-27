@@ -195,8 +195,9 @@ type remoteJob struct {
 	hands  *jobHands
 	talked []ChatMessage
 	need   int
-	also   []string // files its task names, sent along though they weren't given
-	mute   []string // the models that gave nothing for it, not even a thought (muteKey)
+	may    func(DeviceView) bool // the computers it may go to (nil: any that lends)
+	also   []string              // files its task names, sent along though they weren't given
+	mute   []string              // the models that gave nothing for it, not even a thought (muteKey)
 }
 
 func (j *remoteJob) over() bool { return j.state == "done" || j.state == "failed" }
@@ -721,6 +722,21 @@ func rosterOf(ds []DeviceView, pace *JobPaceStore, hands bool) string {
 	return b.String()
 }
 
+// plannedJob is what an orchestrator's plan adds to the job that's being handed over (orchestra_run.go).
+type plannedJob struct {
+	may    func(DeviceView) bool // the computers it may go to (nil: any that lends)
+	brings string                // words of other models and of the web that go with its files: its task is read without them
+}
+
+// lenders are the computers a job of this reply may go to now.
+func (ts *toolSet) lenders() []DeviceView {
+	ds := jobLenders(ts.app)
+	if ts.planned == nil || ts.planned.may == nil {
+		return ds
+	}
+	return slices.DeleteFunc(slices.Clone(ds), func(d DeviceView) bool { return !ts.planned.may(d) })
+}
+
 func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, bool) {
 	const couldnt = "Couldn't hand over jobs"
 	if ts.offline {
@@ -738,7 +754,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	if err != nil {
 		return `Nothing was started: jobs couldn't be read (` + err.Error() + `). Give a list like [{"name": "lion-head", "task": "…", "save_as": "heads/lion.py"}].`, couldnt, true
 	}
-	ds := jobLenders(ts.app)
+	ds := ts.lenders()
 	pace := ts.app.jobPaceOf()
 	if len(asks) == 0 {
 		return ts.roster(ds, pace) + "\nNothing was started: give start_jobs the jobs when you know them.", "Looked at which computers can take jobs", false
@@ -775,6 +791,9 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	}
 	for i, k := range asks {
 		j := &remoteJob{state: "waiting", not: map[string]bool{}, Model: strings.TrimSpace(k.Model), reply: reply}
+		if ts.planned != nil {
+			j.may = ts.planned.may
+		}
 		j.Name = shortLine(firstOf(k.Name, k.ID, fmt.Sprintf("job %d", had+i+1)), 60)
 		j.Task = strings.TrimSpace(firstOf(k.Task, k.Text))
 		for base, n := j.Name, 2; taken[strings.ToLower(j.Name)]; n++ {
@@ -1005,7 +1024,7 @@ func firstOf(s ...string) string {
 
 // fitsOn says whether a computer can do the job at all.
 func (j *remoteJob) fitsOn(d DeviceView) bool {
-	if j.Computer != "" && d.ID != j.Computer || j.not[d.ID] {
+	if j.Computer != "" && d.ID != j.Computer || j.not[d.ID] || j.may != nil && !j.may(d) {
 		return false
 	}
 	d = j.on(d)
@@ -2404,6 +2423,22 @@ func (ej *engineJobs) back() (words string, readers []string) {
 		words += "\njob_results gives what " + map[bool]string{true: "it gave", false: "they gave"}[wait == 1] + " back."
 	}
 	return words, readers
+}
+
+// drop stops one job and forgets it.
+func (ej *engineJobs) drop(j *remoteJob, why string) {
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	switch {
+	case j.over():
+	case j.state == "waiting":
+		j.state, j.why = "failed", why
+	case j.stop != nil: // its end frees its computer
+		j.why, j.halted = why, true
+		j.stop()
+	}
+	ej.jobs = slices.DeleteFunc(ej.jobs, func(x *remoteJob) bool { return x == j })
+	ej.movedLocked()
 }
 
 // stopAllLocked stops every job of the chat's and waits for them, and forgets them all.

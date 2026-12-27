@@ -12,9 +12,11 @@ package main
 // When no plan comes of it, the model does the whole thing by itself, and the reply says so.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"slices"
@@ -30,6 +32,27 @@ type OrchWork struct {
 	Pieces []OrchPart `json:"pieces,omitempty"`
 	Rounds int        `json:"rounds,omitempty"` // how often what was built was checked
 	Wrong  []string   `json:"wrong,omitempty"`  // what the last of those checks found
+
+	// What its pieces' calls leave for the chat's later replies, as the calls of a reply's own rounds do: that something
+	// came from the web, or from past the chat's folder (web_guard.go), the links that came with it, which read_url may
+	// read, and the runs of scripts in the folder's runs/.
+	Web   bool     `json:"web,omitempty"`
+	Past  bool     `json:"past,omitempty"`
+	Links []string `json:"links,omitempty"`
+	Runs  []int    `json:"runs,omitempty"`
+}
+
+// piecesLinks are the links that came with what the pieces of a chat's earlier replies read.
+func piecesLinks(msgs []SessionMessage) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range msgs {
+		if m.Orchestra != nil {
+			for _, l := range m.Orchestra.Links {
+				out[l] = true
+			}
+		}
+	}
+	return out
 }
 
 // OrchPart is one of its pieces.
@@ -51,8 +74,17 @@ func (w *OrchWork) weight() (n int) {
 	for _, p := range w.Pieces {
 		n += 1 + len(p.State) + len(p.Who) + len(p.Files)
 	}
-	return n + w.Rounds
+	if w.Web {
+		n++
+	}
+	if w.Past {
+		n++
+	}
+	return n + w.Rounds + len(w.Links) + len(w.Runs)
 }
+
+// orchFreeLeast is how many tokens the chat and its tools have to leave of the biggest window the model that leads can have.
+const orchFreeLeast = 4_000
 
 // orchReply is the run behind a reply (generation.orch).
 type orchReply struct {
@@ -101,7 +133,7 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	}
 	name, req, thinks := g.app.engines.Name(engine), o.req, run.Thinking
 	if words, ok := orchTrained(engine); ok {
-		if thinks = "off"; words != 0 && words != orchPromptVersion {
+		if thinks = "off"; words != orchPromptVersion {
 			gen.addNote(fmt.Sprintf("%s was trained on version %d of what an orchestrator is told, and this Chimera has version %d, so its plans may be worse than they were.", name, words, orchPromptVersion))
 		}
 	}
@@ -117,7 +149,8 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	ts := &toolSet{app: g.app, engine: name, folder: run.Folder, set: toolSetVersion, status: func(string) {}, emit: gen.emit, offline: run.Offline, makeFolder: run.MakeFolder,
 		wrote: maps.Clone(run.Wrote), before: run.Wrote, runs: maps.Clone(run.Runs), changes: slices.Clone(run.Changes), assets: assets, jobs: jobs,
 		webLinks: webLinksIn(history), webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, room: orchAnswerMax,
-		inOllama: strings.HasPrefix(engine, ollamaEngine), newest: run.Newest, talk: history[:len(history)-1]}
+		noWeb: sess.NoWeb, inOllama: strings.HasPrefix(engine, ollamaEngine), newest: run.Newest, talk: history[:len(history)-1]}
+	maps.Copy(ts.webLinks, run.WebLinks)
 	if ts.wrote == nil {
 		ts.wrote = map[string]string{}
 	}
@@ -130,14 +163,33 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	asked := orchRequestOf(sess, gen.id, run.Folder)
 	r := &orchRun{app: g.app, ts: ts, permits: run.Permits, scope: req.pluginScope(), req: asked, again: slices.Collect(maps.Keys(o.again)), offWeb: sess.NoWeb, say: say, rec: newOrchRecord(name, gen.sessionID, asked),
 		mind: g.app.orchMindOf(engine, thinks, historyTokens(history), gen.emit)}
+	if top := g.app.engines.topWindow(engine); top > 0 {
+		// What came back stays with the person's message, beside the chat, the tools and the prompt it writes. It has a third of
+		// what those leave, and the build two: with 16K of window three long answers once left no room to build at all.
+		kit := toolKit{set: cmp.Or(run.ToolSet, toolSetVersion), short: run.Short, names: run.ToolNames, cards: run.Cards}
+		free := top - historyTokens(history) - estimateTokens(string(kit.defs())) - orchBriefRoom
+		if run.Note != nil {
+			free -= estimateTokens(*run.Note)
+		}
+		if free < orchFreeLeast {
+			gen.addNote(name + " did this one by itself: its window has no room for what the pieces of a plan give back.")
+			return history
+		}
+		r.room = min(orchBackMax, free) // characters: about three make a token
+	}
 	r.changed = func() { gen.emit(genEvent{Type: "orchestra", Orchestra: r.shows()}) }
+	r.had.links, r.had.runs = maps.Clone(ts.webLinks), maps.Clone(ts.runs)
 	o.run, o.began = r, time.Now()
 
 	line, err := r.before(ctx)
 	r.takeOver()
-	run.Folder, run.Wrote, run.Runs, run.Changes = ts.folder, ts.wrote, ts.runs, ts.changes
-	run.WebLinks = ts.webLinks
+	if line != "" {
+		ts.keepRead(line) // what the pieces gave was read for this reply, not remembered (job_memory.go)
+	}
+	made := ts.changes[min(len(run.Changes), len(ts.changes)):]
+	run.Folder, run.Wrote, run.Runs, run.Changes, run.After = ts.folder, ts.wrote, ts.runs, ts.changes, ts
 	run.ReadWeb, run.ReadPast = ts.webRead(), ts.pastBefore || ts.pastSeen
+	g.keepUndos(gen, made)
 	r.moved()
 	if ctx.Err() != nil {
 		return history
@@ -150,10 +202,13 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	case line == "":
 		return history // it chose to
 	}
+	now := r.shows()
 	keep := func(s *Session) {
 		for i := range s.Messages {
 			if s.Messages[i].GenID == gen.id && i > 0 && s.Messages[i-1].Role == "user" {
-				s.Messages[i-1].OrchLine = line
+				// Both at once: were Chimera ended before the reply is next saved, what the pieces read on the web would go
+				// along with the chat, and nobody would know that it had read any.
+				s.Messages[i-1].OrchLine, s.Messages[i].Orchestra = line, now
 			}
 		}
 	}
@@ -162,10 +217,32 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	}
 	history = slices.Clone(history)
 	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
-	run.Twin, run.TwinSays = func(ctx context.Context, folder string, _ []ToolRound, answer string, _ int, _ twinOnce) string {
+	run.Twin, run.TwinSays = func(ctx context.Context, folder string, rounds []ToolRound, answer string, _ int, _ twinOnce) string {
+		r.builtBy(rounds)
 		return r.checkBuild(ctx, folder, answer)
 	}, "Putting right what the check found…"
 	return history
+}
+
+// keepUndos keeps what the pieces changed in files with the reply: that's where the person's Undo is, and the chat's later
+// replies know of it.
+func (g *GenManager) keepUndos(gen *generation, made []fileChange) {
+	if len(made) == 0 {
+		return
+	}
+	gen.mu.Lock()
+	gen.undos = append(slices.Clone(gen.undos), made...)
+	all := gen.undos
+	gen.mu.Unlock()
+	if _, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
+		for i := range s.Messages {
+			if m := &s.Messages[i]; m.GenID == gen.id && m.Role == "assistant" {
+				m.Undos = slices.Clone(all)
+			}
+		}
+	}); err != nil {
+		log.Printf("orchestra: what the pieces changed isn't kept with the reply: %v", err)
+	}
 }
 
 // orchestrated ends the run behind a reply, and keeps it. The reply's own end may be changed: an answer that Chimera's
@@ -219,7 +296,7 @@ func (g *GenManager) orchestrated(ctx context.Context, gen *generation, final ge
 func (r *orchRun) shows() *OrchWork {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	w := &OrchWork{Run: r.rec.ID, Rounds: r.rec.Built.Rounds}
+	w := &OrchWork{Run: r.rec.ID, Rounds: r.rec.Built.Rounds, Web: r.web, Past: r.past, Links: slices.Clone(r.links), Runs: slices.Clone(r.runs)}
 	if r.plan != nil {
 		w.Title = r.plan.Title
 		if len(r.plan.Pieces) == 0 {

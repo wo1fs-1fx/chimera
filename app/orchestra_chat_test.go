@@ -178,7 +178,8 @@ func TestAnEngineLeads(t *testing.T) {
 
 // A model trained to lead is known by its name, is asked as it was trained, and is for nothing else by itself.
 func TestATrainedOrchestratorIsKnown(t *testing.T) {
-	for name, want := range map[string]int{"orchestrator:w1-q4": 1, "ollama:orchestrator:w12-iq3": 12, "orchestrator-w3-q8": 3, "me/orchestrator:latest": 0, "Orchestrator W2": 2, "orchestrators:w1": -1, "qwen4:35b": -1, "my-orchestrator:w1": -1} {
+	for name, want := range map[string]int{"orchestrator:w1-q4": 1, "ollama:orchestrator:w12-iq3": 12, "orchestrator-w3-q8": 3, "Orchestrator W2": 2,
+		"me/orchestrator:latest": -1, "orchestrator:8b": -1, "orchestrators:w1": -1, "qwen4:35b": -1, "my-orchestrator:w1": -1} { // somebody else's of that name is a model like any other
 		words, ok := orchTrained(name)
 		if ok != (want >= 0) || ok && words != want {
 			t.Errorf("%s: %d %v", name, words, ok)
@@ -216,10 +217,11 @@ func TestAnOrchestratorsReplyIsWrittenAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "facts.md"), []byte("my own words"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	o.next(toolsSay(plan), toolsSay("Not this time."))
+	o.next(toolsSay(plan), toolsSay(strings.ReplaceAll(plan, "facts.md", "facts-2.md")), toolsSay("In a file beside yours."))
 	_, m = send(chatReq{SessionID: s.ID, Regenerate: true, Model: "tiny:4b", Here: true, Orchestra: true})
-	if b, _ = os.ReadFile(filepath.Join(folder, "facts.md")); string(b) != "my own words" || m.Orchestra.Pieces[0].State != pieceFailed || !strings.Contains(m.Orchestra.Pieces[0].Why, "changed since") {
-		t.Errorf("the person's own: %s, %+v", b, m.Orchestra)
+	asked, _, _ = o.got()
+	if b, _ = os.ReadFile(filepath.Join(folder, "facts.md")); string(b) != "my own words" || len(m.Orchestra.Pieces) != 1 || m.Orchestra.Pieces[0].Files["facts-2.md"] == "" || !strings.Contains(lastOf(asked[1]), "or that has changed since. Give the new one another name") {
+		t.Errorf("the person's own: %s, %+v; the model was told:\n%s", b, m.Orchestra, lastOf(asked[1]))
 	}
 }
 

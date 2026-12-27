@@ -486,6 +486,8 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
+	planned   *plannedJob    // what an orchestrator adds to the job it hands over now (nil: nothing)
+	whole     *gaveWhole     // for a check of Chimera's own: what the call gives before it's cut to a model's size (nil: it's a model's)
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
 	stays     bool           // the call just run began something that stays, were it stopped now (leftSome)
 	given     []Grant        // yeses to the call just run: one to a folder holds for all of its files there (past)

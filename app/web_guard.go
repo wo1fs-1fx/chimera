@@ -572,6 +572,9 @@ func heldWhy(hosts []string, web, past bool) string {
 // readPast says whether a chat has had anything from past its folder, through its model's tools.
 func readPast(msgs []SessionMessage) bool {
 	for _, m := range msgs {
+		if m.Orchestra != nil && m.Orchestra.Past {
+			return true
+		}
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
 				if c.Past {
@@ -587,6 +590,9 @@ func readPast(msgs []SessionMessage) bool {
 // messages (web_chat.go), or an engine's web_search or read_url that gave something.
 func readTheWeb(msgs []SessionMessage) bool {
 	for _, m := range msgs {
+		if m.Orchestra != nil && m.Orchestra.Web { // its pieces did
+			return true
+		}
 		for _, h := range m.DocHits {
 			if h.Collection == "web" {
 				return true
