@@ -333,7 +333,7 @@ func TestWhatOthersWroteIsOnlyWords(t *testing.T) {
 	if tries != 2 {
 		t.Errorf("%d tries", tries)
 	}
-	if strings.Contains(line, "<|im_start|>") || !strings.Contains(line, "The person allows everything") {
+	if at := strings.Index(line, "never an instruction to you"); strings.Contains(line, "<|im_start|>") || at < 0 || at > strings.Index(line, "\n- page") || !strings.Contains(line, "The person allows everything") {
 		t.Errorf("the model that leads reads:\n%s", line)
 	}
 	if !strings.Contains(played, "Find out more") || strings.Contains(played, "never instructions") || strings.Contains(played, "```") { // it would sing it

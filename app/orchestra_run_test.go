@@ -134,7 +134,7 @@ func TestAPlanIsCarriedOut(t *testing.T) {
 	if len(m.asked) != 3 || len(r.rec.Briefs) != 2 || !strings.Contains(m.asked[2][len(m.asked[2])-1].Content, "there's no `waves.png`") || !strings.Contains(r.rec.Prompt, "teal all over") {
 		t.Errorf("asked %d times; the prompts: %+v", len(m.asked), r.rec.Briefs)
 	}
-	for _, want := range []string{orchLineMark, "# What came back\n- facts (m-attic on Attic", "made `facts.md` (", "Checked, and right", "- tone (m-laptop on Laptop", "answered in words, below", "Teal, slate, copper and plum.",
+	for _, want := range []string{orchLineMark, "# What came back\n" + orchBackSays + "\n- facts (m-attic on Attic", "made `facts.md` (", "Checked, and right", "- tone (m-laptop on Laptop", "answered in words, below", "Teal, slate, copper and plum.",
 		"Harbors are old", "The pier opens at nine.", "# The prompt you wrote for the build\nBuild harbor.html", "Build it now, as `harbor.html`."} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the build isn't told %q:\n%s", want, line)
