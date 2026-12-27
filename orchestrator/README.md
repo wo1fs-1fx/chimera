@@ -40,7 +40,9 @@ all. Its chats and settings are its own, in `.work/trials/<name>/`, and can be w
 leaves the network and ends, also when it's stopped or killed. `--by-hand` leaves it on to be tried, until Ctrl-C. With
 `--lead alone` the same model does the requests by itself, to see whether splitting them is any better. By itself it has the
 tools of its own computer only (`handsShortNames` in `app/engine_tools_hands.go`): it can't have a picture made or ask another
-model. Where a request needs that, the comparison says what those tools are worth, not what the splitting is.
+model. The exception is a chat with a skill that has things made, `/atmosphere` with Detail at medium or more and the 3D games:
+there its reply asks for them, and Chimera has them made and goes on (`app/assets_reply.go`). Where a request needs what the
+model hasn't got, the comparison says what those tools are worth, not what the splitting is.
 
 Ask whoever works on those computers first. `measure.py whole --port …` does the same with a Chimera that's running already, if
 that one was built with `go build -tags orchestra` and has it on (`POST /api/settings {"orchestrator": true}`).
