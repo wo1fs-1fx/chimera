@@ -132,16 +132,17 @@ type generation struct {
 		jobs, asking genEvent
 		makers       []makerNow
 	}
-	pics       *attachPrep  // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
-	tools      *toolJob     // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
-	drawn      string       // the words a Head that can only draw got for the picture above (picture_above.go)
-	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
-	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
-	pageAfter  int          // tokens of the page sent after its message, which it may write again
-	kept       bool         // finished, and in its chat (saveResult)
-	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
-	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
-	undos      []fileChange // SessionMessage.Undos
+	pics       *attachPrep    // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
+	tools      *toolJob       // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
+	drawn      string         // the words a Head that can only draw got for the picture above (picture_above.go)
+	surface    *SurfaceChange // what the reply did to a 3D model's surface (model_above.go)
+	edit       *pageEditJob   // its message asked for edits to the page (page_edit.go)
+	editAnyway *pageEditJob   // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
+	pageAfter  int            // tokens of the page sent after its message, which it may write again
+	kept       bool           // finished, and in its chat (saveResult)
+	unsaved    error          // finished, but why its chat couldn't be written: tried again until it can (saveResult)
+	jobs       bool           // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	undos      []fileChange   // SessionMessage.Undos
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -806,6 +807,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			history = g.compactFirst(gen, req, history, pageChange, sent, auto)
 		}
 	}
+	// Words that ask for a model of the chat to be of another material, where the reply would come from a model without
+	// tools (model_above.go).
+	covers := gen.tools == nil && user.By == "" && len(called) == 0 && len(req.Attachments) == 0 && !req.Edits && !pageChange
 	switch {
 	case img != nil:
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
@@ -820,11 +824,21 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
 		go func() {
 			giveWay()
+			if covers && g.coverFirst(gen, req, text) {
+				return
+			}
 			compactFirst()
 			g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong)
 		}()
 	default:
-		go func() { giveWay(); compactFirst(); g.run(gen, req, history) }()
+		go func() {
+			giveWay()
+			if covers && g.coverFirst(gen, req, text) {
+				return
+			}
+			compactFirst()
+			g.run(gen, req, history)
+		}()
 	}
 	return gen, nil
 }
@@ -1826,6 +1840,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
+	surface := gen.surface
 	pair, orchestra := gen.twins, gen.orchestra
 	if pair != nil && pair.Over == "" { // it ended while they were at it
 		cut := *pair
@@ -1871,7 +1886,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
 			}
-			m.Files, m.Plugin, m.Drawn = files, plugin, drawn
+			m.Files, m.Plugin, m.Drawn, m.Surface = files, plugin, drawn, surface
 			if plugin != "" {
 				m.StepID = stepID
 			}

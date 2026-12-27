@@ -482,6 +482,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			progress: ea.progress, spare: ea.spare, roomy: app.roomForMaterials, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
 		app.looksFor(run, ea.scope)
+		app.coversFor(run, ea.scope)
 		run.setup()
 		job.run = run
 		go ea.make(ctx, job, toMake)

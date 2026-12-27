@@ -354,6 +354,7 @@ func sceneLine(m assetMade) string {
 	if m.Kind == kindWeapon {
 		s += " It lies level, its tip toward the front."
 	}
+	s += m.coveredWords()
 	if m.Kind == kindObject && !noTableRe.MatchString(itself(m.assetAsk)) {
 		if t, ok := topOf(m.Data); ok {
 			s += fmt.Sprintf(" Things can stand on it, %.2f m up, from %.1f to %.1f across and %.1f to %.1f in depth.", t.y, t.x0, t.x1, t.z0, t.z1)

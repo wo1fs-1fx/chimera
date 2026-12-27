@@ -167,6 +167,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) },
 			tell:     func(now []makerNow) { gen.emit(genEvent{Type: "makers", Makers: now}) }}
 		g.app.looksFor(run, scope)
+		g.app.coversFor(run, scope)
 		jobs = run.Make(ctx, toMake)
 		run.makersOver()
 	}

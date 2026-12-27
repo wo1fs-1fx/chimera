@@ -51,7 +51,7 @@ func (ts *toolSet) showMade() {
 var madeMIMEs = map[string]string{".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".aiff": "audio/aiff", ".flac": "audio/flac", ".ogg": "audio/ogg", ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
-	".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".html": "text/html"}
+	".glb": "model/gltf-binary", ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".html": "text/html"}
 
 func madeMIME(name string) string {
 	if m := madeMIMEs[strings.ToLower(filepath.Ext(name))]; m != "" {

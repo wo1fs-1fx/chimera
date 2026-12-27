@@ -42,7 +42,9 @@ type finishJob struct {
 	Grip      *[2]float64 `json:"grip"`
 	Triangles int         `json:"triangles"`
 	Texture   int         `json:"texture"`
-	Own       int         `json:"own"` // the most triangles it keeps with the textures it came with (0: it's painted from its picture)
+	Own       int         `json:"own"`   // the most triangles it keeps with the textures it came with (0: it's painted from its picture)
+	Bare      bool        `json:"bare"`  // only its shape: a material is laid on it after (assets_covered.go)
+	Front     bool        `json:"front"` // its shape came as its picture shows it, facing the camera
 	Out       string      `json:"out"`
 	FactsPath string      `json:"facts"`
 }

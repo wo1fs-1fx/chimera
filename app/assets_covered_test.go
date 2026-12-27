@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/color"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// aRound is a run of orders with stand-ins for the tools, which note what they're asked.
+type aRound struct {
+	t    *testing.T
+	mu   sync.Mutex
+	asks map[string][]string // by tool: its words, and its options
+	got  map[string][]byte   // by thing: the picture its 3D tool got
+	jobs map[string][]finishJob
+	said []string
+	fail map[string]bool // tools that fail
+	mesh []byte
+	pic  []byte
+	slow map[string]time.Duration
+}
+
+func newRound(t *testing.T) *aRound {
+	return &aRound{t: t, asks: map[string][]string{}, got: map[string][]byte{}, jobs: map[string][]finishJob{}, fail: map[string]bool{}, slow: map[string]time.Duration{},
+		mesh: testMesh(t, []testPart{{tris: ball(vec3{0, 1, 0}, 1, 12)}}, false), pic: propPicture(t)}
+}
+
+// start is the run, with a picture tool and one for materials here, and a 3D tool that paints well on another computer.
+func (r *aRound) start() *assetRun {
+	return &assetRun{
+		makers: []assetMaker{{Name: "Studio", Image: "pictures", Surface: "materials"}, {Device: "fx4", Name: "FX4", Mesh: "shapes", Paints: true}},
+		run: func(ctx context.Context, m assetMaker, head string, input []byte, _ func(string, float64)) ([]StepFile, string, error) {
+			var in struct {
+				Request string
+				Options json.RawMessage
+				Image   struct {
+					Name string
+					Data string `json:"data_base64"`
+				}
+			}
+			json.Unmarshal(input, &in)
+			r.mu.Lock()
+			said := in.Request
+			if head == "shapes" {
+				said = strings.TrimSuffix(in.Image.Name, ".png") + " " + string(in.Options)
+				r.got[strings.TrimSuffix(in.Image.Name, ".png")], _ = base64.StdEncoding.DecodeString(in.Image.Data)
+			}
+			r.asks[head] = append(r.asks[head], said)
+			fail, wait := r.fail[head], r.slow[head]
+			r.mu.Unlock()
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return nil, "", ctx.Err()
+			}
+			if fail {
+				return nil, "", errors.New("it broke")
+			}
+			switch head {
+			case "shapes":
+				return []StepFile{{Name: "m.glb", Data: r.mesh}}, "", nil
+			case "materials":
+				c := testCoat(r.t, color.NRGBA{220, 218, 214, 255}, false)
+				img, _, _ := image.Decode(strings.NewReader(string(c.Colour)))
+				colour, _ := encodePNG(img)
+				return []StepFile{{Name: "x-basecolor.png", Data: colour}, {Name: "x-normal.png", Data: c.Relief}}, "", nil
+			}
+			return []StepFile{{Name: "p.png", Data: r.pic}}, "", nil
+		},
+		finish: func(_ context.Context, mesh, _ []byte, job finishJob, _ func(string)) ([]byte, finishFacts, error) {
+			r.mu.Lock()
+			r.jobs[job.Kind+" "+fmtMetres(job.Size)] = append(r.jobs[job.Kind+" "+fmtMetres(job.Size)], job)
+			r.mu.Unlock()
+			return mesh, finishFacts{Size: [3]float64{1, 1, 1}, Triangles: 10, Outline: .9}, nil
+		},
+		progress: func(s string, _ float64) { r.mu.Lock(); r.said = append(r.said, s); r.mu.Unlock() },
+	}
+}
+
+func (r *aRound) make(run *assetRun, asks ...assetAsk) map[string]*assetJob {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out := map[string]*assetJob{}
+	for _, j := range run.Make(ctx, asks) {
+		out[j.made.Name] = j
+	}
+	if ctx.Err() != nil {
+		r.t.Fatal("it never ended")
+	}
+	if len(out) != len(asks) {
+		r.t.Fatalf("%d things asked for, %d came", len(asks), len(out))
+	}
+	return out
+}
+
+// Two things of white marble get their bare shapes from the 3D tool and one real marble between them, made once; a crate
+// with iron bands keeps the paint of the 3D tool. The next time the marble is there.
+func TestAStatueOfMarbleGetsRealMarble(t *testing.T) {
+	r := newRound(t)
+	run := r.start()
+	var kept []assetMade
+	var stuff itsStuff
+	run.keepCoat = func(s itsStuff, m assetMade) { r.mu.Lock(); kept, stuff = append(kept, m), s; r.mu.Unlock() }
+	made := r.make(run, assetAsk{Name: "statue", Kind: kindObject, Look: "a statue of white marble", Size: 2}, assetAsk{Name: "column", Kind: kindObject, Look: "a tall white marble column", Size: 4},
+		assetAsk{Name: "crate", Kind: kindObject, Look: "a wooden crate with iron bands", Size: 1})
+	for name, of := range map[string]string{"statue": "white marble", "column": "white marble", "crate": ""} {
+		if j := made[name]; j.err != nil || j.made.Of != of || coveredWith(j.made.Data) != of || j.made.Warning != "" {
+			t.Errorf("the %s: %v, of %q, its file says %q, %q", name, j.err, j.made.Of, coveredWith(j.made.Data), j.made.Warning)
+		}
+	}
+	slices.Sort(r.asks["shapes"])
+	if got := strings.Join(r.asks["shapes"], "\n"); got != "column {\"faces\":48000,\"texture\":false}\ncrate {\"faces\":20000,\"texture\":true}\nstatue {\"faces\":48000,\"texture\":false}" {
+		t.Errorf("the 3D tool was asked for\n%s", got)
+	}
+	if got := r.asks["materials"]; len(got) != 1 || got[0] != surfaceWords(assetAsk{Look: stuffNamed("white marble").surfaceAsked()}) {
+		t.Errorf("the tool for materials was asked for %q", got)
+	}
+	for _, w := range r.asks["pictures"] {
+		if marble := strings.Contains(w, "marble"); marble != strings.Contains(w, ", every part of it made of the same white marble") {
+			t.Errorf("drawn from %q", w)
+		}
+	}
+	if j := r.jobs["object 2"]; len(j) != 1 || !j[0].Bare || j[0].Own != 0 || j[0].Triangles != 24000 || !j[0].Front {
+		t.Errorf("the statue was finished with %+v", j)
+	}
+	if j := r.jobs["object 1"]; len(j) != 1 || j[0].Bare || j[0].Own != 20000 {
+		t.Errorf("the crate was finished with %+v", j)
+	}
+	for _, s := range r.said {
+		if strings.HasPrefix(s, "Making") && !strings.HasPrefix(s, "Making 3 assets") {
+			t.Errorf("the marble is counted as a thing: %q", s)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	r.mu.Lock()
+	if len(kept) != 1 || stuff.words != "white marble" || len(kept[0].Also) != 2 || kept[0].Kind != kindWall {
+		t.Errorf("kept %d materials, %q", len(kept), stuff.words)
+	}
+	r.mu.Unlock()
+	if s := assetLine(made["statue"].made); !strings.Contains(s, "Its surface is a real material, white marble, with its own relief and gloss.") {
+		t.Errorf("a game is told: %s", s)
+	}
+
+	again := newRound(t)
+	run = again.start()
+	c := testCoat(t, color.NRGBA{220, 218, 214, 255}, false)
+	run.coatKept = func(s itsStuff) (coat, bool) { return c, s.key() == stuffNamed("white marble").key() }
+	made = again.make(run, assetAsk{Name: "bust", Kind: kindObject, Look: "a bust of white marble", Size: 1})
+	if j := made["bust"]; j.err != nil || j.made.Of != "white marble" || len(again.asks["materials"]) != 0 {
+		t.Errorf("with the marble there: %v, of %q, %d made", j.err, j.made.Of, len(again.asks["materials"]))
+	}
+}
+
+// Where no material can be made a thing is painted from its picture, as it was before there were any, and that's said.
+func TestWithoutAMaterialAThingIsPainted(t *testing.T) {
+	r := newRound(t)
+	run := r.start()
+	r.fail["materials"] = true
+	was := run.run
+	run.run = func(ctx context.Context, m assetMaker, head string, input []byte, p func(string, float64)) ([]StepFile, string, error) {
+		if head == "pictures" && strings.Contains(string(input), "the surface fills the whole picture") {
+			return nil, "", errors.New("nor can this one")
+		}
+		return was(ctx, m, head, input, p)
+	}
+	made := r.make(run, assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})
+	j := made["gate"]
+	if j.err != nil || j.made.Of != "" || !strings.Contains(j.made.Warning, "no iron could be made for it, so it's painted from its picture") {
+		t.Errorf("%v, of %q: %s", j.err, j.made.Of, j.made.Warning)
+	}
+	if f := r.jobs["object 3"]; len(f) != 1 || f[0].Bare || f[0].Triangles != assetTriangles[kindObject] || !f[0].Front {
+		t.Errorf("finished with %+v", f)
+	}
+
+	// A shape that a material can't be laid on is painted as well.
+	r = newRound(t)
+	r.mesh = append([]byte("glTF"), make([]byte, 40)...)
+	made = r.make(r.start(), assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})
+	if f := r.jobs["object 3"]; made["gate"].err != nil || len(f) != 2 || !f[0].Bare || f[1].Bare {
+		t.Errorf("one that can't be covered: %v, finished with %+v", made["gate"].err, f)
+	}
+}
+
+// A thing whose paint came as a patchwork gets the material its words name, or what a model that sees says it's of; one
+// that's of several stuffs keeps it, with a word.
+func TestAPatchworkGetsAMaterial(t *testing.T) {
+	quilt := paintedBall(t, func(_ vec3, n int) color.NRGBA {
+		return color.NRGBA{uint8(n * 97), uint8(n * 57), uint8(n * 31), 255}
+	})
+	if !quilted(quilt) {
+		t.Fatal("that's no patchwork")
+	}
+	r := newRound(t)
+	r.mesh = quilt
+	run := r.start()
+	looks := 0
+	run.stuffSeen = func(_ context.Context, cut []byte) (itsStuff, bool) {
+		looks++
+		return stuffNamed("grey granite"), len(cut) > 0
+	}
+	made := r.make(run, assetAsk{Name: "gate", Kind: kindObject, Look: "a stone gate covered in signs", Size: 5}, assetAsk{Name: "arch", Kind: kindObject, Look: "an old arch", Size: 4})
+	if a, b := made["gate"].made, made["arch"].made; a.Of != "stone" || b.Of != "grey granite" || a.Warning+b.Warning != "" || looks != 1 {
+		t.Errorf("the gate is of %q (%s), the arch of %q (%s), after %d looks", a.Of, a.Warning, b.Of, b.Warning, looks)
+	}
+	if f := r.jobs["object 5"]; len(f) != 1 || !f[0].Bare {
+		t.Errorf("the gate was finished with %+v", f)
+	}
+	slices.Sort(r.asks["shapes"])
+	if got := r.asks["shapes"]; len(got) != 2 || !strings.Contains(got[1], `"texture":true`) { // its words didn't promise that it's all stone
+		t.Errorf("asked for %q", got)
+	}
+
+	r = newRound(t)
+	r.mesh = quilt
+	run = r.start()
+	run.stuffSeen = func(context.Context, []byte) (itsStuff, bool) { return itsStuff{}, false }
+	if m := r.make(run, assetAsk{Name: "stall", Kind: kindObject, Look: "a market stall", Size: 2})["stall"].made; m.Of != "" || !strings.Contains(m.Warning, "a patchwork") || len(r.asks["materials"]) != 0 {
+		t.Errorf("a stall: of %q, %q", m.Of, m.Warning)
+	}
+}
+
+// A material isn't waited for once nothing wants it: a statue whose shape can't be made is over at once.
+func TestNobodyWaitsForAMaterialNobodyWants(t *testing.T) {
+	r := newRound(t)
+	r.fail["shapes"], r.slow["materials"] = true, 15*time.Second
+	t0 := time.Now()
+	made := r.make(r.start(), assetAsk{Name: "statue", Kind: kindObject, Look: "a statue of white marble", Size: 2})
+	if made["statue"].err == nil || time.Since(t0) > 5*time.Second {
+		t.Errorf("%v after %s", made["statue"].err, time.Since(t0))
+	}
+}
+
+// A drawing before a grey that goes from light to dark is cut out by macOS where it can, and the 3D tool gets the thing
+// alone; one on an even backdrop goes as it was drawn.
+func TestADrawingIsLiftedOffAnUnevenBackdrop(t *testing.T) {
+	uneven := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	for y := range 200 {
+		for x := range 200 {
+			c := color.NRGBA{uint8(40 + y), uint8(40 + y), uint8(42 + y), 255}
+			if x > 60 && x < 140 && y > 50 && y < 180 {
+				c = color.NRGBA{200, 60, 40, 255}
+			}
+			uneven.SetNRGBA(x, y, c)
+		}
+	}
+	pic, _ := encodePNG(uneven)
+	alone := propPicture(t)
+	clear := image.NewNRGBA(image.Rect(0, 0, 80, 130))
+	for i := range clear.Pix {
+		clear.Pix[i] = 255
+	}
+	for _, even := range []bool{false, true} {
+		r := newRound(t)
+		if !even {
+			r.pic = pic
+		}
+		run := r.start()
+		lifts := 0
+		run.lift = func(_ context.Context, data []byte) (aLift, error) {
+			lifts++
+			return aLift{plain: alone, clear: clear, sure: .9}, nil
+		}
+		var cut []byte
+		was := run.finish
+		run.finish = func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
+			cut = photo
+			return was(ctx, mesh, photo, job, line)
+		}
+		j := r.make(run, assetAsk{Name: "crate", Kind: kindObject, Look: "a red crate", Size: 1})["crate"]
+		size, _, _ := image.DecodeConfig(strings.NewReader(string(cut)))
+		if j.err != nil || (lifts == 1) == even || string(r.got["crate"]) != string(alone) || !even && (size.Width != 80 || size.Height != 130) || string(j.made.Picture) != string(r.pic) {
+			t.Errorf("even %v: %v, lifted %d times, painted from %d x %d", even, j.err, lifts, size.Width, size.Height)
+		}
+	}
+	// macOS isn't sure of it: it's cut out by its colour, as before
+	r := newRound(t)
+	r.pic = pic
+	run := r.start()
+	run.lift = func(context.Context, []byte) (aLift, error) { return aLift{sure: .4}, errUnsure }
+	if j := r.make(run, assetAsk{Name: "crate", Kind: kindObject, Look: "a red crate", Size: 1})["crate"]; j.err != nil || string(r.got["crate"]) != string(pic) {
+		t.Errorf("unsure: %v", j.err)
+	}
+}
+
+// The shelf knows a material again however it's asked for, and gives a thing back with the material it has.
+func TestTheShelfKeepsMaterials(t *testing.T) {
+	a := &App{shelf: newShelf(t.TempDir())}
+	if a.hasCoats() {
+		t.Error("an empty shelf has materials")
+	}
+	c := testCoat(t, color.NRGBA{220, 218, 214, 255}, false)
+	s := stuffNamed("white marble")
+	a.keepCoat(s, assetMade{assetAsk: assetAsk{Name: "white marble", Kind: kindWall, Look: s.surfaceAsked(), Size: 2.2}, Data: c.Colour, MIME: "image/jpeg", Also: []assetFile{{reliefEnd, c.Relief}, {roughEnd, c.Rough}}, Facts: assetFacts{Every: .5}})
+	if _, err := a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "slabs", Kind: kindGround, Look: "white marble slabs"}, Data: c.Colour, MIME: "image/jpeg"}); err != nil {
+		t.Fatal(err)
+	}
+	k, ok := a.shelfCoat(stuffNamed("marble, white"))
+	if !ok || string(k.Colour) != string(c.Colour) || string(k.Relief) != string(c.Relief) || k.Every != 1.1 || k.Name != "marble, white" || !a.hasCoats() {
+		t.Errorf("there: %v, %q, %v m", ok, k.Name, k.Every)
+	}
+	for _, other := range []string{"black marble", "marble", "white marble slabs"} {
+		if _, ok := a.shelfCoat(stuffNamed(other)); ok {
+			t.Errorf("%s was found", other)
+		}
+	}
+	it, _ := a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "statue", Kind: kindObject, Look: "a statue"}, Data: testMesh(t, []testPart{{tris: slab(vec3{}, vec3{1, 1, 1})}}, false), MIME: "model/gltf-binary", Of: "white marble"})
+	data, thumb, err := a.shelf.Use(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := offShelf(assetAsk{Name: "s", Kind: kindObject}, it, data, thumb); err != nil || m.Of != "white marble" {
+		t.Errorf("off the shelf it's of %q: %v", m.Of, err)
+	}
+}
