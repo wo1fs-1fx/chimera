@@ -42,7 +42,7 @@ Newest first. Dates are given where the project's history records them. Every re
 ### 1.4.8: a pile is shared out
 
 - **Long tasks know a pile.** When the same job is to be done for many things, like mails to answer by the same rules, texts to translate or products to describe, Chimera cuts it into small parts, and whoever is free takes the next one. At the end a quick computer also does what a slow one is still at, and the first answer counts. Nobody plans it, and no model writes everything out again at the end: a program puts the answers in a row. PILE_NUMBERS
-- **It works out by itself whether something is one.** A program counts the lists in your message. Only when it finds eight equal things or more, or a number of them you want made up, a model is asked whether each can be done without the others. Everything else goes as before.
+- **It works out by itself whether something is one.** A program counts the lists in your message. Only when it finds eight equal things or more, or a number of them you want made up, a model is asked whether each can be done without the others. Everything else goes as before. Your rules can stand in the same message or earlier in the chat.
 - **A program reads every part first.** A missing answer, a field that isn't there or a rule that's broken goes back to the model that wrote it, in the same conversation. What no computer gets done is named under the reply.
 - **A card of its own.** A small light for each part, in the colour of the computer that has it, and a line for each computer. A click on a light opens what came back. **Stop** keeps what's done.
 

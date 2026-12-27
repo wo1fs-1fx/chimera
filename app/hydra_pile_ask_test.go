@@ -78,9 +78,10 @@ func TestThePileQuestionForReal(t *testing.T) {
 			continue // it goes the old way, and nobody is asked
 		}
 		q := pileQuestion(taskReq{Goal: k.Goal}, lists, asked)
+		q.Options["num_ctx"] = ctxBucket(q.NeedCtx, 0)
 		var text strings.Builder
 		start := time.Now()
-		stats, err := c.ChatStreamTurn(context.Background(), at[1], q.Messages, chatTurn{Think: q.Think, KeepAlive: "5m", Options: map[string]any{"num_ctx": ctxBucket(q.NeedCtx, 0), "num_predict": pileAskRoom}}, func(s, _ string) { text.WriteString(s) })
+		stats, err := c.ChatStreamTurn(context.Background(), at[1], q.Messages, chatTurn{Think: q.Think, KeepAlive: "5m", Options: q.Options}, func(s, _ string) { text.WriteString(s) })
 		if err != nil {
 			t.Fatal(err)
 		}
