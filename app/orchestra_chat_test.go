@@ -65,7 +65,7 @@ func TestAReplyWithAnOrchestrator(t *testing.T) {
 	if len(runs) != 1 || runs[0].Chat != s.ID || runs[0].ID != w.Run {
 		t.Fatalf("%d runs are kept", len(runs))
 	}
-	if ok, why := runs[0].worked(); !ok || runs[0].Model != "tiny:4b" || runs[0].Built.Answer != "Now it's right." || len(runs[0].Built.Files) != 1 || runs[0].Built.Files[0].Path != "lamps.md" {
+	if ok, why := runs[0].worked(); !ok || runs[0].Built.Secs <= 0 || runs[0].Secs < runs[0].Built.Secs || runs[0].Model != "tiny:4b" || runs[0].Built.Answer != "Now it's right." || len(runs[0].Built.Files) != 1 || runs[0].Built.Files[0].Path != "lamps.md" {
 		t.Errorf("it worked, and it's kept as %v, %s: %+v", ok, why, runs[0].Built)
 	}
 	if b, _ := os.ReadFile(filepath.Join(folder, "lamps.md")); string(b) != "Amber lamps: https://example.org/oil" {

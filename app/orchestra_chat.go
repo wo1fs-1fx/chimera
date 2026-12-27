@@ -92,6 +92,7 @@ type orchReply struct {
 	again map[string]string // the files of replies this one is written in place of, with their sums: it may make them anew
 	run   *orchRun          // nil until it begins
 	began time.Time
+	built time.Time // its pieces were over, and it began to build
 
 	ownJobs, ownAssets bool // made for the run alone, and ended with it: the reply has none (a model in Ollama has neither)
 }
@@ -182,6 +183,7 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	o.run, o.began = r, time.Now()
 
 	line, err := r.before(ctx)
+	o.built = time.Now()
 	r.takeOver()
 	if line != "" {
 		ts.keepRead(line) // what the pieces gave was read for this reply, not remembered (job_memory.go)
@@ -272,7 +274,10 @@ func (g *GenManager) orchestrated(ctx context.Context, gen *generation, final ge
 	}
 	b := &r.rec.Built
 	b.Answer, b.Ended, b.Tokens = content, final.Type, final.Tokens
-	b.Secs, r.rec.Secs = 0, time.Since(o.began).Seconds()
+	r.rec.Secs = time.Since(o.began).Seconds()
+	if !o.built.IsZero() {
+		b.Secs = time.Since(o.built).Seconds()
+	}
 	if final.Type == "done" && final.DoneReason == "length" {
 		b.Ended = "length"
 	}
