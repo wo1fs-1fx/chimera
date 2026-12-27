@@ -205,18 +205,32 @@ func TestMakeTheStatueMarble(t *testing.T) {
 	if m = say("", "make it black"); m.Status != "error" || !strings.Contains(m.Error, "There's no black marble kept here yet, and no tool that could make it is online") || string(lies()) != string(marble) {
 		t.Errorf("%q %q", m.Status, m.Error)
 	}
-	keep("black marble")
-	if m = say("", "make it black"); m.Status != "error" { // the reply before has no model on it
-		if m.Plugin == surfacePlugin {
-			t.Errorf("it took %q", m.Content)
-		}
-	}
-	if m = say("qwen3:14b", "make the statue black"); m.Status != "" || coveredWith(lies()) != "black marble" || m.Surface.Was != "white marble" {
+	keep("black marble") // "it" is still the statue, though the reply before has nothing on it
+	if m = say("qwen3:14b", "make it black"); m.Status != "" || coveredWith(lies()) != "black marble" || m.Surface.Was != "white marble" {
 		t.Errorf("%q %q, of %q", m.Error, m.Content, coveredWith(lies()))
 	}
 	if m = say("qwen3:14b", "Put the old one back please"); m.Status != "" || string(lies()) != string(marble) || !strings.Contains(m.Content, "The statue is as it was before.") {
 		t.Errorf("back: %q %q, of %q", m.Error, m.Content, coveredWith(lies()))
 	}
+	if m = say("qwen3:14b", "make the statue white marble"); m.Status != "" || !strings.Contains(m.Content, "The statue is white marble already, so it stays as it is.") || string(lies()) != string(marble) || m.Surface != nil {
+		t.Errorf("already: %q %q", m.Error, m.Content)
+	}
+	// asked again it goes back one more, to the painted one, and before that there's none
+	if m = say("qwen3:14b", "put the old one back"); m.Status != "" || string(lies()) != string(statue) || string(file(m)) != string(statue) {
+		t.Errorf("back once more: %q %q, of %q", m.Error, m.Content, coveredWith(lies()))
+	}
+	if m = say("qwen3:14b", "put the old one back"); m.Status != "" || !strings.Contains(m.Content, "The statue is as it was at first: there's none before it.") || string(lies()) != string(statue) {
+		t.Errorf("back past the first: %q %q", m.Error, m.Content)
+	}
+	say("qwen3:14b", "make it white marble")
+	say("qwen3:14b", "make it black marble")
+	if m = say("qwen3:14b", "put the original one back"); m.Status != "" || string(lies()) != string(statue) || asked.Load() != 0 {
+		t.Errorf("the original: %q %q, of %q; the chat's model was asked %d times", m.Error, m.Content, coveredWith(lies()), asked.Load())
+	}
+	if m = say("qwen3:14b", "make it white marble"); coveredWith(lies()) != "white marble" {
+		t.Errorf("and marble again: %q %q", m.Error, m.Content)
+	}
+	marble = lies()
 	if m = say("qwen3:14b", "make the statue glass"); m.Status != "" || !strings.Contains(m.Content, "Light goes through glass") || string(lies()) != string(marble) || m.Surface != nil {
 		t.Errorf("glass: %q %q", m.Error, m.Content)
 	}
@@ -238,8 +252,15 @@ func TestAPartOfAModelIsntChanged(t *testing.T) {
 	a, _ := engineApp(t, nil)
 	knight := SessionMessage{Role: "assistant", Files: []SessionFile{{ID: "x", Name: "knight.glb"}}}
 	job := a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{knight}}, chatReq{}, "make the sword gold")
-	if job == nil || !strings.Contains(job.why, "The model here is the knight, and it's one piece, so only all of it can be gold. If that's what you'd like, say “make it gold”.") {
+	if job == nil || !strings.Contains(job.why, "The model here is the knight. It's one piece, so it can only be gold all over. If that's what you'd like, say “make it gold”.") {
 		t.Errorf("a part: %+v", job)
+	}
+	// and then says what was suggested
+	user, ours := func(s string) SessionMessage { return SessionMessage{Role: "user", Content: s} }, func(s string) SessionMessage {
+		return SessionMessage{Role: "assistant", Content: s, Plugin: surfacePlugin}
+	}
+	if job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{knight, user("make the sword gold"), ours(job.why), user("make it gold"), {Role: "assistant", Status: "pending"}}}, chatReq{}, "make it gold"); job == nil || job.why != "" || job.model.name != "knight" {
+		t.Errorf("what was suggested isn't taken: %+v", job)
 	}
 	two := SessionMessage{Role: "assistant", Files: []SessionFile{{ID: "x", Name: "cup.glb"}, {ID: "y", Name: "jug.glb"}}}
 	job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{two}}, chatReq{}, "make it gold")
@@ -248,6 +269,19 @@ func TestAPartOfAModelIsntChanged(t *testing.T) {
 	}
 	if said, err := a.gens.cover(context.Background(), nil, chatReq{}, job); err != nil || said != "Which one do you mean: cup or jug?" {
 		t.Errorf("%q %v", said, err)
+	}
+	for text, want := range map[string]string{"The jug": "jug", "the cup, please": "cup", "I mean the jug.": "jug", "both": "", "a jug of milk": "", "neither": ""} {
+		job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{two, user("make it gold"), ours("Which one do you mean: cup or jug?"), user(text)}}, chatReq{}, text)
+		got := ""
+		if job != nil {
+			got = job.model.name
+		}
+		if got != want || job != nil && (job.ask.of != "gold" || job.why != "") {
+			t.Errorf("%q is taken for %q, and should be for %q: %+v", text, got, want, job)
+		}
+	}
+	if job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{two, user("Two of them"), {Role: "assistant", Content: "Which one do you mean: cup or jug?"}, user("the jug")}}, chatReq{}, "the jug"); job != nil {
+		t.Errorf("an answer to somebody else's question: %+v", job)
 	}
 	if job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{{Role: "assistant", Content: "Hello."}}}, chatReq{}, "make it gold"); job != nil {
 		t.Errorf("with no model in the chat: %+v", job)

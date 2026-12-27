@@ -921,7 +921,7 @@ func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 }
 
 var stepWordsNow = map[string]string{"draw": "drawing it", "check": "checking its drawing for extra arms", "rig": "rigging it", "picture": "its picture", "surface": "its texture", "mesh": "its 3D shape",
-	"look": "a look at its picture", "finish": "finishing it in Blender"}
+	"look": "a look at its picture", "finish": "finishing it in Blender", "coat": "the material it's covered with"}
 
 func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string, bool) {
 	ea := ts.assets

@@ -34,7 +34,7 @@ type SurfaceChange struct {
 	Old  string `json:"old"`            // and as it was: a file kept with the chat
 	Name string `json:"name"`           // its name, without the ending
 	Path string `json:"path,omitempty"` // where it lies in the chat's folder
-	Sum  string `json:"sum,omitempty"`  // and what was written there
+	Sum  string `json:"sum,omitempty"`  // which model that is, byte for byte
 	Of   string `json:"of,omitempty"`   // what it's covered with now ("": the old one was put back)
 	Was  string `json:"was,omitempty"`  // and what with before
 }
@@ -45,6 +45,7 @@ type surfaceAsk struct {
 	of    string // what it's to be of
 	tint  bool   // of only says how it looks ("black"), for a model whose material is known
 	back  bool   // the old one is wanted back
+	first bool   // the very first one, not only the one before
 	sure  bool   // the message says nothing else
 }
 
@@ -76,6 +77,7 @@ var (
 	makesItRe = regexp.MustCompile(`^(?:make|have|do|paint|colou?r) (.+)$`)
 	aThingRe  = regexp.MustCompile(`^` + whichThing + `$`)
 	theOldRe  = regexp.MustCompile(`^(?:old|original|first|previous|earlier)\b`)
+	theFirst  = regexp.MustCompile(`\b(?:original|first)\b`)
 	noNameRe  = regexp.MustCompile(`^(?:img|image|photo|picture|pic|screenshot|screen|shot|pasted|untitled|file|input|download|dsc|pxl|unnamed|at|am|pm|textured|mesh|preview|png|jpe?g|webp|[a-z]?[0-9]+|[0-9a-f]+)$`)
 	askBack   = regexp.MustCompile(`^(?:undo (?:that|it|this|the last one)|(?:put|bring|change|turn|switch|set|take) ` + whichThing + ` back(?: (?:to )?(?:how|the way|as|what) (?:it|he|she) was(?: before)?| to (?:the (?:old|original|first)(?: one| surface| material| paint)?|before))?|(?:put|bring|give|get|take)(?: me| it)?(?: back)? the (?:old|original|first|previous|earlier)(?: one| surface| material| paint| look| version)?(?: back)?|i (?:liked|like|prefer(?:red)?|want) the (?:old|original|first|previous|earlier) one(?: better| more| back)?)$`)
 	// notAboutRe is a message that's about something else than what a model is made of, whatever else it names.
@@ -90,7 +92,7 @@ func readSurfaceAsk(text string) (a surfaceAsk, ok bool) {
 	}
 	plain := askEnding.ReplaceAllString(askOpening.ReplaceAllString(t, ""), "")
 	if m := askBack.FindStringSubmatch(plain); m != nil {
-		if a = (surfaceAsk{thing: thingNamed(m[1]), back: true, sure: true}); theOldRe.MatchString(a.thing) {
+		if a = (surfaceAsk{thing: thingNamed(m[1]), back: true, first: theFirst.MatchString(plain), sure: true}); theOldRe.MatchString(a.thing) {
 			a.thing = ""
 		}
 		return a, true
@@ -198,8 +200,8 @@ type chatModel struct {
 func modelsIn(sess *Session) []chatModel {
 	var out []chatModel
 	said, last := "", -1
-	for i := len(sess.Messages) - 1; i >= 0 && last < 0; i-- {
-		if m := sess.Messages[i]; m.Role == "assistant" && m.Status != "pending" {
+	for i := len(sess.Messages) - 1; i >= 0 && last < 0; i-- { // one of ours that changed nothing doesn't stand between: "say “make it gold”"
+		if m := sess.Messages[i]; m.Role == "assistant" && m.Status != "pending" && (m.Plugin != surfacePlugin || len(m.Files) > 0) {
 			last = i
 		}
 	}
@@ -334,14 +336,14 @@ type aCoverJob struct {
 // model with tools.
 func (g *GenManager) coverAsked(ctx context.Context, sess *Session, req chatReq, text string) *aCoverJob {
 	ask, ok := readSurfaceAsk(text)
-	if !ok {
-		return nil
-	}
 	if ask.back {
 		return coverToUndo(sess, ask)
 	}
 	models := modelsIn(sess)
-	if len(models) == 0 {
+	if !ok {
+		ask, ok = whichAnswered(sess, models, text)
+	}
+	if !ok || len(models) == 0 {
 		return nil
 	}
 	one, several, part := whichModel(models, ask.thing)
@@ -356,7 +358,7 @@ func (g *GenManager) coverAsked(ctx context.Context, sess *Session, req chatReq,
 		job.model = *one
 	case part != nil && !ask.tint:
 		job.model = *part
-		job.why = fmt.Sprintf("The model here is the %s, and it's one piece, so only all of it can be %s. If that's what you'd like, say “make it %s”.", spoken(part.name), ask.of, ask.of)
+		job.why = fmt.Sprintf("The model here is the %s. It's one piece, so it can only be %s all over. If that's what you'd like, say “make it %s”.", spoken(part.name), ask.of, ask.of)
 		return job
 	case len(several) == 0:
 		return nil // of something else than a model
@@ -373,27 +375,72 @@ func (g *GenManager) coverAsked(ctx context.Context, sess *Session, req chatReq,
 	return job
 }
 
-// coverToUndo is the last change of a model's surface in the chat, when the message comes right after it or names the model.
-func coverToUndo(sess *Session, ask surfaceAsk) *aCoverJob {
-	first := true
-	for i := len(sess.Messages) - 1; i >= 0; i-- {
-		m := sess.Messages[i]
-		if m.Role != "assistant" || m.Status == "pending" {
-			continue
-		}
-		if s := m.Surface; s != nil && s.Of != "" && m.Status == "" {
-			if first && ask.thing == "" || ask.thing != "" && strings.Contains(strings.ToLower(s.Name), strings.ToLower(ask.thing)) {
-				return &aCoverJob{ask: ask, undo: s, model: chatModel{name: s.Name, rel: s.Path}}
-			}
-		}
-		if m.Plugin == surfacePlugin && (m.Surface == nil || m.Status != "") { // one that changed nothing, right after it
-			continue
-		}
-		if first = false; ask.thing == "" {
-			return nil
+// whichAnswered is what was asked before, now that a message says which model was meant: "the jug", to "Which one do you
+// mean: cup or jug?".
+func whichAnswered(sess *Session, models []chatModel, text string) (ask surfaceAsk, ok bool) {
+	i := len(sess.Messages) - 1
+	for ; i > 0; i-- {
+		if m := sess.Messages[i]; m.Role == "assistant" && m.Status != "pending" {
+			break
 		}
 	}
-	return nil
+	if i <= 0 || sess.Messages[i].Plugin != surfacePlugin || sess.Messages[i].Surface != nil || sess.Messages[i].Status != "" || sess.Messages[i-1].Role != "user" {
+		return ask, false
+	}
+	if ask, ok = readSurfaceAsk(sess.Messages[i-1].Content); !ok {
+		return ask, false
+	}
+	_, several, _ := whichModel(models, ask.thing)
+	name := askEnding.ReplaceAllString(askOpening.ReplaceAllString(strings.ToLower(strings.Join(strings.Fields(text), " ")), ""), "")
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "i mean "), "the ")
+	for _, m := range models {
+		if slices.Contains(several, m.name) && (name == strings.ToLower(m.name) || name == strings.ToLower(spoken(m.name))) {
+			ask.thing = name
+			return ask, true
+		}
+	}
+	return ask, false
+}
+
+// coverToUndo is the change of a model's surface to undo, when the message comes right after it or names the model. Asked
+// again, it goes back one more: what's there by then was made by an earlier change, and that one is undone.
+func coverToUndo(sess *Session, ask surfaceAsk) *aCoverJob {
+	var now *SurfaceChange // the last change of that model, or its undoing: what's there now
+	var before []*SurfaceChange
+	for i := len(sess.Messages) - 1; i >= 0; i-- {
+		m := sess.Messages[i]
+		s := m.Surface
+		switch {
+		case m.Role != "assistant" || m.Status == "pending":
+		case s == nil || m.Status != "":
+			if now == nil && ask.thing == "" && m.Plugin != surfacePlugin { // one that changed nothing may come between
+				return nil
+			}
+		case now == nil:
+			if ask.thing == "" || strings.Contains(strings.ToLower(s.Name), strings.ToLower(ask.thing)) {
+				now = s
+			}
+		}
+		if s != nil && m.Status == "" && s.Of != "" && now != nil && s.Name == now.Name && s.Path == now.Path {
+			before = append(before, s)
+		}
+	}
+	if now == nil {
+		return nil
+	}
+	job := &aCoverJob{ask: ask, model: chatModel{name: now.Name, rel: now.Path}}
+	for _, s := range before {
+		if s.Sum == now.Sum { // the change that made what's there now
+			back := *s
+			if back.File = now.File; ask.first {
+				back.Old = before[len(before)-1].Old
+			}
+			job.undo = &back
+			return job
+		}
+	}
+	job.why = fmt.Sprintf("The %s is as it was at first: there's none before it.", spoken(now.Name))
+	return job
 }
 
 // surfaceGate is the gate's question about words after a 3D model.
@@ -478,6 +525,9 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 		return "", err
 	}
 	stuff := stuffNamed(newStuff(job.ask.of, coveredWith(was)))
+	if strings.EqualFold(stuff.words, coveredWith(was)) {
+		return fmt.Sprintf("The %s is %s already, so it stays as it is.", spoken(job.model.name), stuff.words), nil
+	}
 	c, made, err := a.coatFor(ctx, req.pluginScope(), stuff, func(s string, f float64) { gen.emit(genEvent{Type: "status", Reason: s, Fraction: f}) })
 	if err != nil {
 		return "", err
@@ -488,13 +538,12 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 		return "", fmt.Errorf("%s keeps the surface it has: %w", job.model.name, err)
 	}
 	now = oneSided(now)
-	change := &SurfaceChange{Name: job.model.name, Path: job.model.rel, Of: stuff.words, Was: coveredWith(was)}
+	change := &SurfaceChange{Name: job.model.name, Path: job.model.rel, Sum: sumOf(now), Of: stuff.words, Was: coveredWith(was)}
 	where := ""
 	if job.model.rel != "" {
 		if where, err = putInPlace(sess.Folder, job.model.rel, was, now); err != nil {
 			return "", err
 		}
-		change.Sum = sumOf(now)
 	}
 	if old == "" { // it was only in the folder: what's there now is written over
 		kept, err := a.sessions.SaveFile(sess.ID, job.model.name+".glb", "model/gltf-binary", was)

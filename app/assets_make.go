@@ -575,6 +575,7 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 		if s, sure, _ := coverFor(a); sure {
 			j.shell, j.stuff = true, s
 			r.coverLocked(j, s)
+			j.shell = j.covered.err == nil // with nothing that could make it, the 3D tool paints it
 		}
 		r.pushLocked(&assetStep{job: j, kind: first, avoid: map[string]bool{}})
 	}
@@ -733,7 +734,7 @@ func (r *assetRun) work(m assetMaker) {
 			where = "this computer"
 		}
 		ctx, stop := context.WithCancel(r.ctx)
-		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints && !s.job.shell || s.kind == "surface" && m.Surface != "" && !s.plain && r.roomForSurface(m)
+		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints && !s.job.bareLocked() || s.kind == "surface" && m.Surface != "" && !s.plain && r.roomForSurface(m)
 		s.front = s.kind == "mesh" && m.Paints
 		r.going = append(r.going, s)
 		doing := stepWords[s.kind] + " " + s.job.made.Name
@@ -1224,7 +1225,7 @@ func (r *assetRun) size(j *assetJob) {
 	if turned != "" {
 		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + turned)
 	}
-	if of == "" && j.shell {
+	if of == "" && j.shell && !j.own {
 		j.made.Warning = strings.TrimSpace(j.made.Warning + " no " + j.stuff.words + " could be made for it, so it's painted from its picture, and what that doesn't show is only roughly right.")
 	} else if of == "" && j.quilt {
 		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + quiltNote)
@@ -1326,8 +1327,12 @@ func (r *assetRun) States() []assetState {
 	defer r.mu.Unlock()
 	out := make([]assetState, 0, len(r.jobs))
 	for _, j := range r.jobs {
-		out = append(out, assetState{Name: j.made.Name, Kind: j.made.Kind, Done: j.done, Err: j.err, Part: j.part,
-			Step: j.stepNow, On: j.onNow, Where: append([]string(nil), j.where...)})
+		s := assetState{Name: j.made.Name, Kind: j.made.Kind, Done: j.done, Err: j.err, Part: j.part,
+			Step: j.stepNow, On: j.onNow, Where: append([]string(nil), j.where...)}
+		if !j.done && s.Step == "" && j.mesh != nil && j.waitsForCoatLocked() {
+			s.Step, s.On = "coat", firstNonEmpty(j.covered.job.onNow, "the first computer that's free")
+		}
+		out = append(out, s)
 	}
 	return out
 }

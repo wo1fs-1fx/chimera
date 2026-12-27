@@ -699,3 +699,103 @@ func TestAStainGoesOverARoundThingWithoutABreak(t *testing.T) {
 		t.Error("the ball has the picture with its stains")
 	}
 }
+
+// A table's grain runs up its legs, across its rail and along its top, though legs and rail are one flat skin, and though
+// the table stands askew in its file; and a thing that stands askew gets the material from its own sides, so that it goes on
+// round its corners all the same.
+func TestATablesGrainRunsAlongItsBoards(t *testing.T) {
+	c := testCoat(t, color.NRGBA{150, 100, 60, 255}, true) // from top to bottom of its picture
+	c.Grain = true
+	// its front: two legs and a rail between them, all in one plane, as faces of one skin, and a top
+	var flat [][3]vec3
+	for _, r := range [][4]float64{{0, 0, .2, 1}, {1.8, 0, 2, 1}, {.2, .5, 1.8, .7}} { // left, foot, right, head
+		for x := r[0]; x < r[2]-1e-9; x += .1 {
+			for y := r[1]; y < r[3]-1e-9; y += .1 {
+				a, b, d, e := vec3{x, y, 0}, vec3{x + .1, y, 0}, vec3{x + .1, y + .1, 0}, vec3{x, y + .1, 0}
+				flat = append(flat, [3]vec3{a, b, d}, [3]vec3{a, d, e})
+			}
+		}
+	}
+	shape := append(flat, finer(slab(vec3{0, 1, -.8}, vec3{2, 1.05, 0}), 2)...)
+	for _, by := range []float64{0, 25} {
+		sin, cos := math.Sincos(by * math.Pi / 180)
+		turned := make([][3]vec3, len(shape))
+		for i, f := range shape {
+			for k, p := range f {
+				turned[i][k] = vec3{p[0]*cos + p[2]*sin, p[1], p[2]*cos - p[0]*sin}
+			}
+		}
+		now, _, err := covered(testMesh(t, []testPart{{tris: turned}}, false), c, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts, _ := cornersOf(t, now)
+		runs := func(face int) string { // which way the grain of its picture, from top to bottom, runs on a face
+			a, b, d := parts[0][3*face], parts[0][3*face+1], parts[0][3*face+2]
+			at := func(k aCorner) vec3 { // turned back
+				x, y, z := float64(k.at[0]), float64(k.at[1]), float64(k.at[2])
+				return vec3{x*cos - z*sin, y, z*cos + x*sin}
+			}
+			p, q := sub3(at(b), at(a)), sub3(at(d), at(a))
+			u1, v1, u2, v2 := float64(b.uv[0]-a.uv[0]), float64(b.uv[1]-a.uv[1]), float64(d.uv[0]-a.uv[0]), float64(d.uv[1]-a.uv[1])
+			det := u1*v2 - u2*v1
+			if math.Abs(det) < 1e-9 {
+				return "nowhere"
+			}
+			down := vec3{} // where one gets going down the picture
+			for k := range 3 {
+				down[k] = (u1*q[k] - u2*p[k]) / det
+			}
+			switch x, y, z := math.Abs(down[0]), math.Abs(down[1]), math.Abs(down[2]); {
+			case x > 3*y && x > 3*z:
+				return "across"
+			case y > 3*x && y > 3*z:
+				return "up"
+			case z > 3*x && z > 3*y:
+				return "in depth"
+			}
+			return "askew"
+		}
+		wrong := map[string]int{}
+		for i, f := range shape {
+			mid := vec3{(f[0][0] + f[1][0] + f[2][0]) / 3, (f[0][1] + f[1][1] + f[2][1]) / 3, 0}
+			want, what := "", ""
+			switch {
+			case i < len(flat) && (mid[0] < .2 || mid[0] > 1.8) && (mid[1] < .4 || mid[1] > .8): // not where the rail meets it
+				want, what = "up", "a leg"
+			case i < len(flat) && mid[0] > .3 && mid[0] < 1.7:
+				want, what = "across", "the rail"
+			case i >= len(flat) && f[0][1] == 1.05 && f[1][1] == 1.05 && f[2][1] == 1.05:
+				want, what = "across", "the top"
+			}
+			if got := runs(i); want != "" && got != want {
+				wrong[what+" "+got]++
+			}
+		}
+		if len(wrong) > 0 {
+			t.Errorf("turned by %.0f degrees: the grain runs wrong on %v", by, wrong)
+		}
+	}
+	// a box that stands askew: the picture goes on round its corners, at its real size
+	box := finer(slab(vec3{-1, 0, -.6}, vec3{1, 3, .6}), 2)
+	sin, cos := math.Sincos(-32 * math.Pi / 180)
+	for i := range box {
+		for k, p := range box[i] {
+			box[i][k] = vec3{p[0]*cos + p[2]*sin, p[1], p[2]*cos - p[0]*sin}
+		}
+	}
+	now, _, err := covered(testMesh(t, []testPart{{tris: box}}, false), testCoat(t, color.NRGBA{200, 200, 200, 255}, false), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, _ := cornersOf(t, now)
+	for i := 0; i < len(parts[0]); i += 3 {
+		for k := range 3 {
+			a, b := parts[0][i+k], parts[0][i+(k+1)%3]
+			far := math.Sqrt(math.Pow(float64(a.at[0]-b.at[0]), 2) + math.Pow(float64(a.at[1]-b.at[1]), 2) + math.Pow(float64(a.at[2]-b.at[2]), 2))
+			if on := math.Hypot(float64(a.uv[0]-b.uv[0]), float64(a.uv[1]-b.uv[1])); math.Abs(on/far-1) > 0.17 {
+				t.Fatalf("askew: a side %.2f m long takes %.2f of a picture that's 1 m wide", far, on)
+			}
+		}
+	}
+}

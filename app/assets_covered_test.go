@@ -160,31 +160,38 @@ func TestAStatueOfMarbleGetsRealMarble(t *testing.T) {
 	}
 }
 
-// Where no material can be made a thing is painted from its picture, as it was before there were any, and that's said.
+// Where no material can be made, a thing gets the paint of its 3D tool after all when that's known in time, and else it's
+// painted from its picture, as it was before there were any; and that's said.
 func TestWithoutAMaterialAThingIsPainted(t *testing.T) {
-	r := newRound(t)
-	run := r.start()
-	r.fail["materials"] = true
-	was := run.run
-	run.run = func(ctx context.Context, m assetMaker, head string, input []byte, p func(string, float64)) ([]StepFile, string, error) {
-		if head == "pictures" && strings.Contains(string(input), "the surface fills the whole picture") {
-			return nil, "", errors.New("nor can this one")
+	for _, late := range []bool{false, true} {
+		r := newRound(t)
+		run := r.start()
+		r.fail["materials"] = true
+		if late {
+			r.slow["materials"], r.slow["shapes"] = 200*time.Millisecond, 50*time.Millisecond
+		} else {
+			r.slow["shapes"], r.slow["pictures"] = 50*time.Millisecond, 100*time.Millisecond
 		}
-		return was(ctx, m, head, input, p)
-	}
-	made := r.make(run, assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})
-	j := made["gate"]
-	if j.err != nil || j.made.Of != "" || !strings.Contains(j.made.Warning, "no iron could be made for it, so it's painted from its picture") {
-		t.Errorf("%v, of %q: %s", j.err, j.made.Of, j.made.Warning)
-	}
-	if f := r.jobs["object 3"]; len(f) != 1 || f[0].Bare || f[0].Triangles != assetTriangles[kindObject] || !f[0].Front {
-		t.Errorf("finished with %+v", f)
+		was := run.run
+		run.run = func(ctx context.Context, m assetMaker, head string, input []byte, p func(string, float64)) ([]StepFile, string, error) {
+			if head == "pictures" && strings.Contains(string(input), "the surface fills the whole picture") {
+				return nil, "", errors.New("nor can this one")
+			}
+			return was(ctx, m, head, input, p)
+		}
+		run.makers = append(run.makers, assetMaker{Device: "fx1", Name: "FX1", Image: "pictures"}) // so that the picture needn't wait for the material
+		j := r.make(run, assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})["gate"]
+		asked, f := strings.Join(r.asks["shapes"], " "), r.jobs["object 3"]
+		if j.err != nil || j.made.Of != "" || len(f) != 1 || f[0].Bare || !f[0].Front || strings.Contains(asked, `"texture":false`) != late || (f[0].Own == 0) != late ||
+			strings.Contains(j.made.Warning, "no iron could be made for it, so it's painted from its picture") != late {
+			t.Errorf("late %v: %v, of %q: %q; its 3D tool was asked for %s, finished with %+v", late, j.err, j.made.Of, j.made.Warning, asked, f)
+		}
 	}
 
 	// A shape that a material can't be laid on is painted as well.
-	r = newRound(t)
+	r := newRound(t)
 	r.mesh = append([]byte("glTF"), make([]byte, 40)...)
-	made = r.make(r.start(), assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})
+	made := r.make(r.start(), assetAsk{Name: "gate", Kind: kindObject, Look: "an iron gate", Size: 3})
 	if f := r.jobs["object 3"]; made["gate"].err != nil || len(f) != 2 || !f[0].Bare || f[1].Bare {
 		t.Errorf("one that can't be covered: %v, finished with %+v", made["gate"].err, f)
 	}

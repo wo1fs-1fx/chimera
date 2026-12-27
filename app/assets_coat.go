@@ -162,8 +162,14 @@ func covered(glb []byte, c coat, smooth bool) (out []byte, facts coatFacts, err 
 	if c.Every > 0 {
 		facts.Every = min(facts.Every, c.Every)
 	}
+	m.squareUp()
 	sides := m.sidesOf()
-	places := m.placesOf(sides, facts.Every, c.Grain, grainOf(c))
+	places, turned := m.placesOf(sides, facts.Every, c.Grain, grainOf(c))
+	for t := range turned { // a corner where the picture is turned is two
+		if turned[t] {
+			sides[t] += 8
+		}
+	}
 	var apart *tones
 	if m.showsTones(facts.Every) {
 		if p, ok := c.parted(); ok {
@@ -479,6 +485,56 @@ func newCoatMesh(parts []coatPart) *coatMesh {
 	return m
 }
 
+// squareUp turns the corners, as the material is laid on them, until the thing's own sides are the sides it's laid on from:
+// one that was drawn a little from the side stands askew in its file. The file's corners stay as they are.
+func (m *coatMesh) squareUp() {
+	some := make([][2]float64, 0, 4096)
+	for i := 0; i < len(m.places); i += max(1, len(m.places)/4096) {
+		some = append(some, [2]float64{m.places[i][0], m.places[i][2]})
+	}
+	ground := func(by float64) float64 { // how much ground the box round it takes
+		sin, cos := math.Sincos(by * math.Pi / 180)
+		x0, x1, z0, z1 := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+		for _, p := range some {
+			x, z := p[0]*cos+p[1]*sin, p[1]*cos-p[0]*sin
+			x0, x1, z0, z1 = min(x0, x), max(x1, x), min(z0, z), max(z1, z)
+		}
+		return (x1 - x0) * (z1 - z0)
+	}
+	best, least := 0.0, ground(0)
+	first := least
+	for by := -44.0; by <= 45; by++ {
+		if g := ground(by); g < least {
+			best, least = by, g
+		}
+	}
+	for near, by := best, best-0.75; by <= near+0.8; by += 0.25 {
+		if g := ground(by); g < least {
+			best, least = by, g
+		}
+	}
+	if least >= 0.95*first { // a round thing has no sides of its own
+		return
+	}
+	sin, cos := math.Sincos(best * math.Pi / 180)
+	turn := func(p vec3) vec3 { return vec3{p[0]*cos + p[2]*sin, p[1], p[2]*cos - p[0]*sin} }
+	for i, p := range m.at {
+		m.at[i] = turn(p)
+	}
+	for i, p := range m.places {
+		m.places[i] = turn(p)
+	}
+	for i, n := range m.normal {
+		m.normal[i] = turn(n)
+	}
+	m.lo, m.hi = vec3{math.Inf(1), m.lo[1], math.Inf(1)}, vec3{math.Inf(-1), m.hi[1], math.Inf(-1)}
+	for _, q := range m.order {
+		for _, a := range [2]int{0, 2} {
+			m.lo[a], m.hi[a] = min(m.lo[a], m.at[q][a]), max(m.hi[a], m.at[q][a])
+		}
+	}
+}
+
 // ---------- which side each face takes its picture from ----------
 
 // The sides, going round a thing as somebody walking round it sees them, then its top and its foot.
@@ -597,35 +653,38 @@ func (m *coatMesh) withoutSpots(sides []uint8) {
 }
 
 // placesOf is where on the picture each corner of each face lies, in pictures. Going round a thing the picture goes on from
-// side to side, and from the front over its top; where it goes round twice or more, it also ends where it began.
-func (m *coatMesh) placesOf(sides []uint8, every float64, grain, across bool) [][2]float32 {
+// side to side, and from the front over its top; where it goes round twice or more, it also ends where it began. turned are
+// the faces that have the picture turned, to have its grain run along the thing.
+func (m *coatMesh) placesOf(sides []uint8, every float64, grain, across bool) (out [][2]float32, turned []bool) {
 	w, h, deep := m.hi[0]-m.lo[0], m.hi[1]-m.lo[1], m.hi[2]-m.lo[2]
 	round := every
 	if n := math.Round(2 * (w + deep) / every); n >= 2 {
 		round = 2 * (w + deep) / n
 	}
-	turn := [6]bool{} // which sides have the picture turned, to have its grain run along the thing
+	turned = make([]bool, m.tris)
 	if grain {
+		usual := [6]bool{} // the thing's length runs from left to right on these sides
 		long := 1
 		if w > h && w >= deep {
 			long = 0
 		} else if deep > h {
 			long = 2
 		}
-		for s := range turn {
-			along := false // the thing's length runs from left to right on this side
+		for s := range usual {
 			switch s {
 			case sideFront, sideBack:
-				along = long == 0
+				usual[s] = long == 0
 			case sideRight, sideLeft:
-				along = long == 2
+				usual[s] = long == 2
 			default:
-				along = long != 2
+				usual[s] = long != 2
 			}
-			turn[s] = along != across
+		}
+		for t, along := range m.grainAlong(sides, usual) {
+			turned[t] = along != across
 		}
 	}
-	out := make([][2]float32, len(m.order))
+	out = make([][2]float32, len(m.order))
 	for i, q := range m.order {
 		p := m.at[q]
 		x, y, z := p[0]-m.lo[0], m.hi[1]-p[1], m.hi[2]-p[2] // from its left, its top and its front
@@ -645,12 +704,12 @@ func (m *coatMesh) placesOf(sides []uint8, every float64, grain, across bool) []
 		default:
 			u, v = x/round, (h+z)/every
 		}
-		if turn[s] {
+		if turned[i/3] {
 			u, v = v, -u
 		}
 		out[i] = [2]float32{float32(u), float32(v)}
 	}
-	return out
+	return out, turned
 }
 
 // grainOf says whether the grain of a material that has one runs from left to right on its picture: light and dark change

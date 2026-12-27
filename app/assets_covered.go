@@ -130,6 +130,11 @@ func (r *assetRun) coatsNobodyWantsLocked() {
 	r.overLocked()
 }
 
+// bareLocked says whether its shape alone is asked for: a material for it is there, or on its way.
+func (j *assetJob) bareLocked() bool {
+	return j.shell && (j.covered == nil || j.covered.err == nil)
+}
+
 // waitsForCoatLocked says whether a thing's finishing has to wait for the material it gets.
 func (j *assetJob) waitsForCoatLocked() bool {
 	return j.covered != nil && !j.covered.ready && j.covered.err == nil
@@ -141,6 +146,8 @@ func (r *assetRun) quiltLocked(j *assetJob, seen itsStuff, ok bool) (waits bool)
 	j.quilt = true
 	if s, _, named := coverFor(j.made.assetAsk); named {
 		seen, ok = s, true
+	} else if ok {
+		seen.words = capRunes(seen.words, materialMax)
 	}
 	if !ok {
 		return false

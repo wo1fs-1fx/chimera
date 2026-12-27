@@ -48,9 +48,9 @@ func TestToolSetSixteen(t *testing.T) {
 		return s.noteFor(toolKit{set: set, sees: sees, short: short}, true, "FACTS", []string{"- platformer: a game"}, "NOTES")
 	}
 	for name, c := range map[string][2]string{
-		"full definitions":                 {sha(string(engineToolDefsSurface)), "FULL"},
-		"seeing definitions":               {sha(string(engineToolDefsSeesSurface)), "SEES"},
-		"short definitions":                {sha(string(deskShortDefsSurface)), "SHORT"},
+		"full definitions":                 {sha(string(engineToolDefsSurface)), "2833f254664c6ee8e54541a036bd2d7553df9cf51fce97d07d81d3a78496c304"},
+		"seeing definitions":               {sha(string(engineToolDefsSeesSurface)), "7cbbfe8e12d60ab5c97ec107daf259cec4582151584915bbebf6c67bb47ad7e1"},
+		"short definitions":                {sha(string(deskShortDefsSurface)), "2e26acbc64a305112466d7277bec1335cf6e2472f40ca69ccbf27f7b6aa5eaf8"},
 		"full note, 15's and a sentence":   {strings.Replace(strings.Replace(note(toolSetSurface, false, false), surfaceNote, "", 1), toolsSentenceSurface, toolsSentenceHands, 1), note(toolSetHands, false, false)},
 		"seeing note, 15's and a sentence": {strings.Replace(strings.Replace(note(toolSetSurface, true, false), surfaceNote, "", 1), toolsSentenceSurface, toolsSentenceHands, 1), note(toolSetHands, true, false)},
 		"short note, 15's":                 {note(toolSetSurface, false, true), note(toolSetHands, false, true)},
@@ -97,13 +97,16 @@ func TestChangeSurface(t *testing.T) {
 	ts := &toolSet{app: a, engine: "Fake Flash", folder: folder, set: toolSetVersion}
 
 	res, shown, bad := toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "Rusty iron"}`)
-	if bad || !strings.Contains(res, "`assets/statue.glb` is rusty iron now. Its shape, size and place are as they were, and so are its bones and movements.") || !strings.Contains(res, "Garden.html loads it by that path and needs no change.") ||
+	if bad || !strings.Contains(res, "`assets/statue.glb` is rusty iron now. Its shape, size and place are as they were, and so are its bones and movements.") || !strings.Contains(res, "`garden.html` loads it by that path: nothing to change there.") ||
 		!strings.Contains(res, "Its old version is kept at ") || shown != "Made `assets/statue.glb` of rusty iron" {
 		t.Fatalf("%q, %q", res, shown)
 	}
 	iron := lies()
 	if bones, _ := glbRig(iron); coveredWith(iron) != "rusty iron" || bones != 2 || ts.lastFile != "assets/statue.glb" || ts.lastSum != bytesSum(iron) || len(ts.made) != 1 {
 		t.Errorf("of %q, %d bones; %q, shown %v", coveredWith(iron), bones, ts.lastFile, ts.made)
+	}
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "rusty iron"}`); bad || res != "`assets/statue.glb` is rusty iron already, so it stays as it is." || !bytes.Equal(lies(), iron) {
+		t.Errorf("already: %q", res)
 	}
 	// by its name, in a model's own words for the arguments
 	put("assets/slabs.jpg", c.Colour)

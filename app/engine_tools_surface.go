@@ -67,6 +67,9 @@ func (ts *toolSet) changeSurface(ctx context.Context, a toolArgs) (string, strin
 	if slices.Contains(asBefore, strings.ToLower(strings.Trim(material, ". "))) {
 		return ts.surfaceBefore(to, data)
 	}
+	if have := coveredWith(data); have != "" && ts.surfaceFile(material) == "" && strings.EqualFold(stuffNamed(material).words, have) {
+		return fmt.Sprintf("`%s` is %s already, so it stays as it is.", to.rel, have), shownP + " was " + have + " already", false
+	}
 	stuff, c, made, err := ts.coatNamed(ctx, material)
 	if ctx.Err() != nil {
 		return bad("Stopped.", "Stopped changing "+shownP)
@@ -94,7 +97,11 @@ func (ts *toolSet) changeSurface(ctx context.Context, a toolArgs) (string, strin
 		out += " Its glass, or what else is see-through in it, kept what it had."
 	}
 	if pages := pagesLoading(ts.folder, to.rel); len(pages) > 0 {
-		out += " " + upperFirst(andList(pages)) + " loads it by that path and needs no change."
+		verb := "loads"
+		if len(pages) > 1 {
+			verb = "load"
+		}
+		out += " `" + strings.Join(pages, "`, `") + "` " + verb + " it by that path: nothing to change there."
 	}
 	if made != "" {
 		out += " The material is new, made on " + made + ", and kept for the next thing of it."
@@ -189,13 +196,21 @@ func (ts *toolSet) surfaceBefore(to writeTo, now []byte) (string, string, bool) 
 	return fmt.Sprintf("There's no earlier version of `%s` kept, so it stays as it is.", to.rel), "Found no earlier `" + to.rel + "`", true
 }
 
+// surfaceFile is the picture a call names as a material, given with or without its ending ("": it names no file).
+func (ts *toolSet) surfaceFile(material string) string {
+	if slices.Contains([]string{".jpg", ".jpeg", ".png"}, strings.ToLower(path.Ext(material))) {
+		return material
+	}
+	if fileExists(filepath.Join(ts.folder, filepath.FromSlash(material+".jpg"))) {
+		return material + ".jpg"
+	}
+	return ""
+}
+
 // coatNamed is the material a call names: a surface or a picture in the folder, one that's kept, or a new one.
 func (ts *toolSet) coatNamed(ctx context.Context, material string) (s itsStuff, c coat, made string, err error) {
-	if ext := strings.ToLower(path.Ext(material)); slices.Contains([]string{".jpg", ".jpeg", ".png"}, ext) || fileExists(filepath.Join(ts.folder, filepath.FromSlash(material+".jpg"))) {
-		if !slices.Contains([]string{".jpg", ".jpeg", ".png"}, ext) {
-			material += ".jpg"
-		}
-		return ts.coatFromFile(material)
+	if f := ts.surfaceFile(material); f != "" {
+		return ts.coatFromFile(f)
 	}
 	s = stuffNamed(capRunes(material, materialMax))
 	if s.kin == kinClear {
