@@ -531,6 +531,39 @@ func TestThinkingLevelsAsOllamaGivesThem(t *testing.T) {
 	}
 }
 
+// A window that opens a chat while its answer is being written is told how long it thought, once the answer has begun; the
+// next round's thinking is counted anew.
+func TestALateWindowHearsHowLongItThought(t *testing.T) {
+	gen := &generation{id: "g", subs: map[chan genEvent]struct{}{}}
+	late := func() genEvent {
+		replay, ch := gen.Subscribe()
+		delete(gen.subs, ch)
+		for _, ev := range replay {
+			if ev.Type == "delta" {
+				return ev
+			}
+		}
+		return genEvent{}
+	}
+	gen.emit(genEvent{Type: "delta", Thinking: "Hm."})
+	time.Sleep(60 * time.Millisecond)
+	if ev := late(); ev.ThinkAt == "" || ev.ThinkSecs != 0 {
+		t.Errorf("still thinking: %+v", ev)
+	}
+	gen.emit(genEvent{Type: "delta", Content: "So"})
+	first := late().ThinkSecs
+	time.Sleep(60 * time.Millisecond)
+	gen.emit(genEvent{Type: "delta", Content: " it is"})
+	if ev := late(); first < 0.05 || ev.ThinkSecs != first || ev.Content != "So it is" {
+		t.Errorf("it thought for %v, and later %+v", first, ev)
+	}
+	gen.emit(genEvent{Type: "round", Round: &ToolRound{Text: "So it is"}})
+	gen.emit(genEvent{Type: "delta", Thinking: "Again."})
+	if ev := late(); ev.ThinkSecs != 0 {
+		t.Errorf("the next round: %+v", ev)
+	}
+}
+
 // The page's Thinking picker offers the levels a model's Ollama gives (testdata/web_think_test.js,
 // with Node).
 func TestThePageOffersAModelsOwnThinkingLevels(t *testing.T) {

@@ -4659,6 +4659,7 @@ function liveMessage(el) {
         case "delta":
           if (ev.think_at) m._thinkStart = Date.parse(ev.think_at); // a replay: thinking began before this window opened the chat
           else if (ev.thinking && !m._thinkStart) m._thinkStart = Date.now();
+          if (ev.think_s) m.think_s = ev.think_s; // and how long it took, when its answer had begun by then
           m.content += ev.content || ""; m.thinking += ev.thinking || "";
           if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : m._runner;
           break;
@@ -4666,7 +4667,7 @@ function liveMessage(el) {
         case "round": { // an engine's tool calls ran: what it wrote before them goes with them
           if (ev.round) m.rounds = (m.rounds || []).concat([ev.round]);
           m._asks = [];
-          m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0;
+          m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0; m.think_s = 0;
           const det = ownThink(el); if (det) { det._mine = undefined; $(".think-body", det)._len = -1; }
           break;
         }

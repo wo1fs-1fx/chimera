@@ -13,7 +13,9 @@ check(chi("gpu") === `<svg class="chi" viewBox="0 0 16 16" aria-hidden="true">${
 
 // The names asked for: chi("name"), data-chi="name class", and the lists that hold names.
 const used = new Map(), use = (name, where) => used.set(name, where);
-for (const f of ["app.js", "cable.js", "phone.js", "asset-tools.js"]) {
+const allOf = (end) => fs.readdirSync(web).filter((f) => f.endsWith(end) && f !== "icons.js"); // all of them, so that a new one is looked at too
+check(allOf(".js").length > 8 && allOf(".css").length > 3, `the page's files: ${allOf("s")}`);
+for (const f of allOf(".js")) {
   const src = read(f);
   for (const m of src.matchAll(/\bchi\("([^"]+)"/g)) if (!m[1].endsWith("-")) use(m[1], f); // chi("arrow-" + …) below
 }
@@ -63,7 +65,7 @@ for (const name of Object.keys(CHI)) check(used.has(name), `"${name}" is made an
 
 // The pictures the styles and the page name are there, and nothing old is still asked for.
 const pics = new Set();
-for (const f of ["pixels.css", "app.css", "cable.css", "phone.css", "app.js", "cable.js", "phone.js", "asset-tools.js", "index.html"]) {
+for (const f of [...allOf(".css"), ...allOf(".js"), "index.html"]) {
   for (const m of read(f).matchAll(/icons\/([\w-]+\.(?:svg|png))/g)) pics.add(m[1]);
   check(!/chimera-hd-(chevron|close|image)/.test(read(f)), `${f} still asks for a smooth icon`);
 }
