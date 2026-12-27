@@ -132,6 +132,22 @@ func TestADrawingThatHangsIsEnded(t *testing.T) {
 	waitWithin(t, "the program to end", 5*time.Second, func() bool { return len(runningAs(exe)) == 0 })
 }
 
+// whileItsTest begins the endless loop of a program that a test starts by itself, without Chimera's watchdog: it goes on as long
+// as the test program runs. A test can be cut off (a time limit, a memory guard) before it has cleaned up: a counter counted on for
+// seven hours after its test, 50 programs a second (Dec 27 2026).
+const whileItsTest = `while kill -0 $PPID 2>/dev/null; do`
+
+func TestAStandInEndsWithItsTest(t *testing.T) {
+	// A shell plays the test program: it starts the counter and is gone at once.
+	out, err := exec.Command("/bin/sh", "-c", `/bin/sh -c "$1" "$2" >/dev/null 2>&1 & echo $!`, "x", counting, filepath.Join(t.TempDir(), "count")).Output()
+	pid := atoiDefault(strings.TrimSpace(string(out)), 0)
+	if err != nil || pid < 2 {
+		t.Fatalf("no counter: %q %v", out, err)
+	}
+	t.Cleanup(func() { _ = killProgram(pid) })
+	waitWithin(t, "the counter to end", 5*time.Second, func() bool { return !programRuns(pid) })
+}
+
 // stuckProgram is one that never comes to an end by itself, and is gone after the test; first is what it does before.
 func stuckProgram(t *testing.T, first string) string {
 	t.Helper()
@@ -171,7 +187,7 @@ func shells() (out []string) {
 func TestAWatchdogLetsAProgramFinish(t *testing.T) {
 	for _, sh := range shells() {
 		saved := filepath.Join(t.TempDir(), "saved")
-		cmd := exec.Command("/bin/sh", "-c", `trap 'sleep 1; echo x > "$1"; exit 0' INT; echo ready; while :; do sleep 0.1; done`, "x", saved)
+		cmd := exec.Command("/bin/sh", "-c", `trap 'sleep 1; echo x > "$1"; exit 0' INT; echo ready; `+whileItsTest+` sleep 0.1; done`, "x", saved)
 		newProcessGroup(cmd)
 		says, err := cmd.StdoutPipe()
 		if err != nil {
