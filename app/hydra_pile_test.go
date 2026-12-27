@@ -77,7 +77,7 @@ func TestWhatTheFieldsAreIsSaidOnceMore(t *testing.T) {
 	for name, c := range map[string]struct{ common, want string }{
 		"points":              {"Rules.\n- \"order\": its number\n- `case`: one of a, b,\n  or c\n- **Refund:** the money,\n  in dollars\nBe kind.\n- reply: to them", "- \"order\": its number\n- `case`: one of a, b,\nor c\n- **Refund:** the money,\nin dollars"},
 		"lines with numbers":  {"1. Order: its number\n\n2. Case: what it is\n\n3. Total: a sum\n", "1. Order: its number\n2. Case: what it is"},
-		"the place with most": {"order: by mail\n\nOther things.\n\nOrder = its number\nRefund = the money\nReply = a text", "Order = its number\nRefund = the money\nReply = a text"},
+		"the place with most": {"order: by mail\nrefund: by bank\n\nOther things.\n\nOrder = its number\nRefund = the money\nReply = a text", "Order = its number\nRefund = the money\nReply = a text"},
 		"only one of them":    {"- \"order\": its number\n- whatever: no field", ""},
 		"an example":          {"```json\n{\n  \"order\": \"A-000\",\n  \"case\": \"a\",\n  \"refund\": 0.00\n}\n```", ""},
 		"a table":             {"| Order | Case |\n|---|---|\n| a | b |", ""},
