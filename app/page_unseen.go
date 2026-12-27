@@ -92,6 +92,10 @@ func (v cameraView) kinds(asked string) (out []*viewKind) {
 			k.where, k.at = t.Where, t.At
 		}
 	}
+	last := func(k *viewKind) string { w := thingWords(k.name); return w[len(w)-1] }
+	for _, k := range out { // a second crow needn't be seen where the first one is
+		k.wanted = k.wanted && (k.points > 0 || !slices.ContainsFunc(out, func(o *viewKind) bool { return o.wanted && o.points > 0 && last(o) == last(k) }))
+	}
 	return out
 }
 

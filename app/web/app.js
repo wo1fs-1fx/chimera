@@ -1601,7 +1601,7 @@ function filesHTML(m) {
     const edit = sid && edit3dShown() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
     return `<figure class="model3d" data-src="${esc(u)}" data-file="${esc(f.id)}">
       <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
-      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}</span><span class="grow"></span>${edit}<button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
+      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}</span><span class="grow"></span>${edit}<button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption>${f.note ? `<p class="model3d-note">${esc(f.note)}</p>` : ""}</figure>`;
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
@@ -8497,7 +8497,7 @@ function renderShelf() {
     const size = it.size && !["character", "ground", "wall", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
     return `<figure class="shelf-card">${drawn ? `<img src="${img}" alt="" loading="lazy">` : `<div class="no-pic">No picture of it</div>`}
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
-      <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
+      <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>${it.rig ? `<span class="sc-rig" title="${esc(it.rig)}">${esc(it.rig.replace(/\. .*/, "."))}</span>` : ""}
       <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dShown() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
   }).join(""));
 }

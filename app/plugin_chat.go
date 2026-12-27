@@ -115,6 +115,34 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 	}
 
 	saved := map[string]bool{} // a reconnect replays the files; keep each once
+	keep := func(f *StepFile, mime string, data []byte, said string) {
+		sf, err := a.sessions.SaveFile(gen.sessionID, f.Name, mime, data)
+		if err != nil {
+			note("Couldn't save " + f.Name + ": " + err.Error())
+			return
+		}
+		if said != "" {
+			sf.Note = said
+		}
+		gen.emit(genEvent{Type: "file", File: &sf})
+	}
+	// Its models are kept once it's through: a look at which way up one stands may take some seconds, and what a tool
+	// says is read as it comes.
+	type aModel struct {
+		*StepFile
+		mime string
+	}
+	var models []aModel
+	finish := func(final genEvent) genEvent {
+		for _, f := range models {
+			glb, said := standsRight(ctx, oneSided(paintUpright(f.Data)), data, func(ctx context.Context, sheet []byte) (int, bool) {
+				gen.emit(genEvent{Type: "status", Reason: "Looking at which way up it stands…"})
+				return a.askWay(ctx, req.pluginScope(), sheet)
+			})
+			keep(f.StepFile, f.mime, glb, said)
+		}
+		return final
+	}
 	emit := func(ev genEvent) {
 		switch ev.Type {
 		case "note": // from the computer running the plugin: the options it read
@@ -137,12 +165,12 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 					f.Name, choice.Name, strings.Join(choice.Produces, ", "), mime))
 				return
 			}
-			sf, err := a.sessions.SaveFile(gen.sessionID, f.Name, mime, oneSided(paintUpright(f.Data)))
-			if err != nil {
-				note("Couldn't save " + f.Name + ": " + err.Error())
+			if isGLB(*f) {
+				models = append(models, aModel{f, mime})
 				return
 			}
-			ev = genEvent{Type: "file", File: &sf}
+			keep(f, mime, f.Data, "")
+			return
 		}
 		gen.emit(ev)
 	}
@@ -167,7 +195,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 				gen.mu.Lock()
 				gen.stepID = id
 				gen.mu.Unlock()
-				return a.followStep(ctx, c, id, emit)
+				return finish(a.followStep(ctx, c, id, emit))
 			}
 			if !a.headRunsHere(choice.ID) || req.Target != "" {
 				return genEvent{Type: "error", Error: friendlyNetErr(serr, "the hub")}
@@ -177,7 +205,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 			return genEvent{Type: "error", Error: err.Error()}
 		}
 	}
-	return a.runPluginHere(ctx, gen, choice.PluginCandidate, input, emit)
+	return finish(a.runPluginHere(ctx, gen, choice.PluginCandidate, input, emit))
 }
 
 // runPluginHere runs a plugin on this computer (not through the network): one

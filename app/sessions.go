@@ -180,6 +180,8 @@ type SessionFile struct {
 	By   string `json:"by,omitempty"` // the app of the person's that made it (apps_run.go)
 	// Tool: a model wrote or made it with its tools, and it's a copy of the file itself (engine_tools_made.go).
 	Tool bool `json:"tool,omitempty"`
+	// Note: what Chimera found on looking over a 3D model, shown under it (assets_rig.go, assets_stands.go).
+	Note string `json:"note,omitempty"`
 }
 
 type Session struct {
@@ -416,6 +418,7 @@ func (s *SessionStore) SaveFile(sessionID, name, mime string, data []byte) (Sess
 	}
 	f := SessionFile{ID: randomID(8), Name: cleanFileName(name), MIME: mime, Bytes: len(data)}
 	f.Width, f.Height = imageSize(data)
+	f.Note = rigTrouble(data) // nothing for whatever has no skeleton
 	if err := writeFileAtomic(filepath.Join(dir, f.ID), data); err != nil {
 		return SessionFile{}, err
 	}

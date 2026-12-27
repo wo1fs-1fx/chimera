@@ -43,6 +43,8 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 		{"nobody asked for what isn't", view("desk", "globe behind the camera", "chair"), asked, ""},
 		{"the cat", view("desk", "cat behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `cat` (behind the camera)." + put("cat")},
 		{"another cat is", view("desk", "cat behind the camera", "cat"), asked, ""},
+		{"or a black one", view("desk", "cat behind the camera", "black-cat"), asked, ""},
+		{"neither of two", view("desk", "cat behind the camera", "black-cat behind the camera"), asked, "Asked for and placed, but not in its picture: `cat` and `black-cat` (behind the camera)." + put("cat", "black-cat")},
 		{"whatever its file is called", view("desk", "old-black_cat2 behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `old-black_cat2` (behind the camera)." + put("old-black_cat2")},
 		{"it's only like one", view("desk", "cat-basket behind the camera", "chair"), asked, ""},
 		{"one of many", view("bookshelf left of the picture", "wolf below the picture", "streetlamp left of the picture"), asked,
@@ -219,8 +221,8 @@ func TestAPageStaysAsItWasWhenItsThingsAreLookedFor(t *testing.T) {
 	defer rig.stop()
 	rig.asPlay(t.Context())
 	run := rig.run(t.Context(), page, dir, dir, `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await T.wait(1500);
-const was = state(), saw = JSON.parse(await (`+unseenJS+`)); const now = state();
-return was === now && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was" : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`, "the test")
+const eyes = () => [...window.__chimeraThree.seen.values()].reduce((n, all) => n + all.size, 0), was = state() + eyes(), saw = JSON.parse(await (`+unseenJS+`)); const now = state() + eyes();
+return was === now && saw.views.length > 9 && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was" : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`, "the test")
 	if len(run.Problems) != 0 || run.Said != "as it was" {
 		t.Errorf("%q %q", run.Said, run.Problems)
 	}
@@ -235,8 +237,22 @@ func TestThePlacesThatAreTried(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
 	}
-	page, dir := kitPage(t, "0, 1.6, 6, 0, 0.8, 0", "const move = null;", "desk 0 0 0", "wardrobe 2 0 -1 2", "shelf -2 0 -1 2", "cat 2 0 -3 0.3", "chair 1 0 1.5 0.9", "stove -1 0 -3 1", "tree -3 0 1 1.5")
+	page, dir := kitPage(t, "0, 1.6, 4.5, 0, 0.8, 0", "const move = null;", "desk 0 0 0", "wardrobe 3 0 -1.6 2", "shelf -3 0 -1.6 2", "cat 3 0 -4.2 0.3", "chair 1.6 0 2.4 0.9", "stove -1.6 0 -4.5 1", "tree -4.5 0 5.5 1.5")
 	pc := playPage(t.Context(), page, dir, false)
+	out, best := 0, 0
+	for i, v := range pc.view.Views {
+		if v.At[0] < -5.6 || v.At[0] > 4.6 || v.At[2] < -5.4 || v.At[2] > 6.6 { // of the room they make
+			if out++; v.Near == 0 {
+				t.Errorf("nothing speaks against %v, outside", v.At)
+			}
+			if i < 14 {
+				best++
+			}
+		}
+	}
+	if out == 0 || best > 5 { // the first of each side; it's more of them if a place inside isn't preferred
+		t.Errorf("%d of %d places are outside, %d of the first 14", out, len(pc.view.Views), best)
+	}
 	if len(pc.view.Views) < 15 || pc.view.All < 50000 {
 		t.Fatalf("%d places, %d points: %+v", len(pc.view.Views), pc.view.All, pc)
 	}
@@ -256,7 +272,7 @@ func TestThePlacesThatAreTried(t *testing.T) {
 		if a := math.Atan2(dy, math.Hypot(dx, dz)); a > 0.5 {
 			t.Errorf("from %v it looks down at %v by %.2f", v.At, v.To, a)
 		}
-		for _, b := range [][3]float64{{2, 0, -1}, {-2, 0, -1}} { // the two that are as high as a person
+		for _, b := range [][3]float64{{3, 0, -1.6}, {-3, 0, -1.6}} { // the two that are as high as a person
 			if math.Abs(v.At[0]-b[0]) < 0.95 && math.Abs(v.At[2]-b[2]) < 0.95 && v.At[1] < 2 {
 				t.Errorf("%v is in a wardrobe", v.At)
 			}
@@ -268,6 +284,17 @@ func TestThePlacesThatAreTried(t *testing.T) {
 	near := slices.ContainsFunc(pc.view.Views, func(v otherView) bool { return v.Near > 0 })
 	if pc.missed("a cat"); !near || len(pc.Hints) != 1 || !strings.Contains(pc.Hints[0], "tried out: camera.position.set(") {
 		t.Errorf("near %v, %q", near, pc.Hints)
+	}
+	// Small things on the ground: from nearer one would look down on them.
+	page, dir = kitPage(t, "0, 1.6, 4, 0, 0, 0", "const move = null;", "cup 0 0 0 0.1", "pen 0.3 0 0 0.05", "coin -0.3 0 0.2 0.05", "owl 0 0 9 0.3")
+	pc = playPage(t.Context(), page, dir, false)
+	for _, v := range pc.view.Views {
+		if a := math.Atan2(v.At[1]-v.To[1], math.Hypot(v.At[0]-v.To[0], v.At[2]-v.To[2])); a > 0.47 {
+			t.Errorf("from %v it looks down at %v by %.2f", v.At, v.To, a)
+		}
+	}
+	if len(pc.view.Views) < 10 {
+		t.Errorf("%d places", len(pc.view.Views))
 	}
 }
 
