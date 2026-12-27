@@ -41,7 +41,7 @@ func (a pileAnswer) whole() bool { return len(a.broken) == 0 && (a.text != "" ||
 
 // call is how a thing is spoken of: "Mail 17".
 func (p *pile) call(i int) string {
-	return strings.ToUpper(p.one[:1]) + p.one[1:] + " " + strconv.Itoa(p.things[i].n)
+	return upperFirst(p.one) + " " + strconv.Itoa(p.things[i].n)
 }
 
 // names is how several things are spoken of: "17 to 24", "3, 5 and 9".
@@ -333,6 +333,8 @@ func (p *pile) objectAnswer(o map[string]json.RawMessage, i int) pileAnswer {
 		switch {
 		case f.name == p.number:
 			v = json.RawMessage(strconv.Itoa(p.things[i].n))
+		case p.things[i].key[f.name] != nil: // it goes by that, whatever a model has made of it
+			v = p.things[i].key[f.name]
 		case !ok:
 			a.broken = append(a.broken, fmt.Sprintf("has no %q", f.name))
 			continue

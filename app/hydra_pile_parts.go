@@ -73,6 +73,7 @@ type pileGo struct {
 	since                      time.Time // since when a computer has it, zero while it waits for one
 	first                      time.Time // when its answers began
 	written                    int       // how many of them have
+	again                      int       // answers that went back to it, 0 for none
 }
 
 // pileRun is a pile being done.
@@ -176,7 +177,11 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 
 	text, lost := p.join(r.got), r.lost()
 	if ctx.Err() != nil {
-		r.ends("cancelled", text, fmt.Sprintf("Stopped: %s of the %d %s are here.", firstOf(countSaid(len(p.things)-len(lost)), "none"), len(p.things), p.many))
+		note := fmt.Sprintf("Stopped: %s of the %s %s are here.", fmtNum(len(p.things)-len(lost)), fmtNum(len(p.things)), p.many)
+		if text == "" {
+			note = fmt.Sprintf("Stopped before any of the %s %s was done.", fmtNum(len(p.things)), p.many)
+		}
+		r.ends("cancelled", text, note)
 		return
 	}
 	if text == "" {
@@ -188,11 +193,14 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 	}
 	note := ""
 	if len(lost) > 0 {
-		have := "have"
+		have, them, which := "have", "them", p.names(lost)
 		if len(lost) == 1 {
-			have = "has"
+			have, them = "has", "it"
 		}
-		note = fmt.Sprintf("%s of the %d %s %s no answer: %s. The tries at them came to nothing.", countSaid(len(lost)), len(p.things), p.many, have, p.names(lost))
+		if len(lost) > 12 {
+			which = fmt.Sprintf("%s and %d more", strings.ReplaceAll(p.names(lost[:11]), " and ", ", "), len(lost)-11)
+		}
+		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, which, them)
 	}
 	if p.also != "" {
 		more, ok := r.more(ctx, text)
@@ -211,19 +219,14 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 	r.ends("done", text, note)
 }
 
-// countSaid is a number, "" for none.
-func countSaid(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return fmtNum(n)
-}
-
 // ends puts the result in the reply.
 func (r *pileRun) ends(phase, text, note string) {
 	r.t.showResult(r.run, text)
 	r.run.mu.Lock()
 	r.run.saved, r.run.rec.Phase, r.run.rec.Note = text, phase, note
+	for i := range r.run.rec.Pile.Back {
+		r.run.rec.Pile.Back[i].Open = false
+	}
 	for i := range r.run.rec.Steps {
 		if s := &r.run.rec.Steps[i]; s.Status == "waiting" || s.Status == "running" { // it was stopped
 			s.Status, s.Error, s.Also = "failed", "cancelled", ""
@@ -236,14 +239,13 @@ func (r *pileRun) ends(phase, text, note string) {
 
 // summary is the line under the card's title.
 func (p *pile) summary(parts int) string {
-	what := fmt.Sprintf("The same job for every %s", p.one)
-	if p.made {
-		what = fmt.Sprintf("%d %s by one description. A list of what each one is came first, so that no two are alike", len(p.things), p.many)
+	switch {
+	case p.made:
+		return fmt.Sprintf("%s %s by one description. A list of what each one is came first, so that no two are alike. Now whoever is free takes the next part.", fmtNum(len(p.things)), p.many)
+	case parts == 1:
+		return fmt.Sprintf("The same job for every %s, and little enough for one computer.", p.one)
 	}
-	if parts == 1 {
-		return what + "."
-	}
-	return fmt.Sprintf("%s, so it's cut into %d parts. Whoever is free takes the next one.", strings.Replace(what, ". A list", ": a list", 1), parts)
+	return fmt.Sprintf("The same job for every %s, so it's cut into %d parts. Whoever is free takes the next one.", p.one, parts)
 }
 
 // partTitle is what a part is called: "Mails 17 to 24", or for one thing what that is.
@@ -254,7 +256,7 @@ func (p *pile) partTitle(things []int) string {
 		}
 		return p.call(things[0])
 	}
-	return strings.ToUpper(p.many[:1]) + p.many[1:] + " " + p.names(things)
+	return upperFirst(p.many) + " " + p.names(things)
 }
 
 // lost is the things without an answer.
@@ -377,7 +379,7 @@ func (r *pileRun) free() []DeviceView {
 func (r *pileRun) lateLocked(free []DeviceView) (late *pilePart) {
 	most := pileWorth.Seconds()
 	for _, part := range r.parts {
-		if part.over || len(part.goes) != 1 {
+		if part.over || len(part.goes) != 1 || time.Now().Before(part.after) {
 			continue
 		}
 		g := part.goes[0]
@@ -399,12 +401,15 @@ func (r *pileRun) lateLocked(free []DeviceView) (late *pilePart) {
 
 // leftLocked is how many seconds a go still takes, as its answers so far show it, else going by how long one takes there.
 func (r *pileRun) leftLocked(g *pileGo) float64 {
-	if done := g.written - 1; done > 0 && !g.first.IsZero() { // the one it's writing isn't done
+	things := len(g.things)
+	if g.again > 0 {
+		things = g.again
+	} else if done := g.written - 1; done > 0 && !g.first.IsZero() { // the one it's writing isn't done
 		return max(time.Since(g.first).Seconds()/float64(done)*float64(len(g.things)-done), 0)
 	}
 	likely := math.Inf(1)
 	if d, ok := r.device(g.device); ok {
-		likely = r.secsLocked(d, len(g.things))
+		likely = r.secsLocked(d, things)
 	}
 	at := time.Since(g.since).Seconds()
 	if math.IsInf(likely, 1) || at > likely { // it should have been done: the longer it's overdue, the longer it may take
@@ -573,7 +578,13 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 			return got
 		}
 		at := r.goesBack(g, said)
+		if at < 0 {
+			return got
+		}
 		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said)})
+		r.mu.Lock()
+		g.again, g.since = len(bad), time.Now()
+		r.mu.Unlock()
 		room := r.p.room(len(bad), false)
 		ask.Think, ask.alone, ask.Options, ask.NeedCtx = "off", false, map[string]any{"num_predict": room}, max(r.need, historyTokens(ask.Messages)+room)
 		again, ev := r.say(g, ask, true)
@@ -661,6 +672,7 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		}
 		part.goes = nil
 	case len(part.goes) > 0: // somebody else is at it as well
+		part.after = time.Now().Add(pileSecond) // and it isn't tried a third time at once
 	default:
 		part.began++
 		part.over, part.after = part.began >= pileGoes, time.Now().Add(pileAgainIn)
@@ -742,8 +754,13 @@ func (r *pileRun) show(part *pilePart) {
 	})
 }
 
-// goesBack notes on the card what went back to its model, and gives its place there.
+// goesBack notes on the card what went back to its model, and gives its place there (-1: nobody wants it any more).
 func (r *pileRun) goesBack(g *pileGo, said []string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.shut || g.part.over {
+		return -1
+	}
 	what := strings.Join(said[:min(2, len(said))], " ")
 	if len(said) > 2 {
 		what += fmt.Sprintf(" And %d more like this.", len(said)-2)

@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.8** | not yet | A long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -37,6 +38,13 @@ Newest first. Dates are given where the project's history records them. Every re
 **Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.8: a pile is shared out
+
+- **Long tasks know a pile.** When the same job is to be done for many things, like mails to answer by the same rules, texts to translate or products to describe, Chimera cuts it into small parts, and whoever is free takes the next one. At the end a quick computer also does what a slow one is still at, and the first answer counts. Nobody plans it, and no model writes everything out again at the end: a program puts the answers in a row. PILE_NUMBERS
+- **It works out by itself whether something is one.** A program counts the lists in your message. Only when it finds eight equal things or more, or a number of them you want made up, a model is asked whether each can be done without the others. Everything else goes as before.
+- **A program reads every part first.** A missing answer, a field that isn't there or a rule that's broken goes back to the model that wrote it, in the same conversation. What no computer gets done is named under the reply.
+- **A card of its own.** A small light for each part, in the colour of the computer that has it, and a line for each computer. A click on a light opens what came back. **Stop** keeps what's done.
 
 ### 1.4.7: a folder for every chat (Dec 27, 2026)
 

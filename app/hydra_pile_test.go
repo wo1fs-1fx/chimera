@@ -98,6 +98,16 @@ func TestOnlyAClearYesMakesAPile(t *testing.T) {
 			t.Errorf("%q was read", says)
 		}
 	}
+	for list, want := range map[string]int{"C": 2, "c": 2, "List B": 1, "A (the rules)": 0, `"C"`: 2, "F": -1, "the mails": -1, "": -1} {
+		if at, made := (pileSays{List: list}).which(3); at != want || made {
+			t.Errorf("list %q is the one at %d, made up: %v", list, at, made)
+		}
+	}
+	for list, want := range map[string]bool{"new": true, "New": true, "": true} {
+		if _, made := (pileSays{List: list}).which(0); made != want {
+			t.Errorf("list %q, where there is none: made up %v", list, made)
+		}
+	}
 	// One that a model wrote a little oddly is read all the same, field by field.
 	s, ok := readPileSays("Here it is:\n```json\n" + `{"pile": "yes", "list": "List C", "words": "about 60", "hard": "true", "fields": "mail", "checks": [{"field": "reply", "most_words": "80"},],}` + "\n```")
 	if !ok || !s.Pile || !s.Hard || s.List != "List C" || s.Words != 0 || !slices.Equal(s.Fields, []string{"mail"}) || len(s.Rules) != 1 || s.Rules[0].Most != 80 {
@@ -355,6 +365,16 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 	p = madePile(t, towns, strings.Replace(says, "table", "csv", 1))
 	if text := p.join(all(p, strings.ReplaceAll(reply, "A|B", `A, \"B\"`))); !strings.HasPrefix(text, "```csv\nTown,Country,People\nT1,\"A, \"\"B\"\"\",1000\n") {
 		t.Errorf("the columns are\n%s", text)
+	}
+
+	// What goes by a key of its own keeps it, whatever a model has made of that.
+	var things []string
+	for i := range 9 {
+		things = append(things, fmt.Sprintf(`{"id": "a%d", "name": "Tent %d"}`, 7*i, i))
+	}
+	p = madePile(t, "Add the French name as \"fr\".\n["+strings.Join(things, ",\n")+"]", `{"pile": true, "list": "A", "one": "product", "many": "products", "form": "objects", "fields": ["id", "name", "fr"], "words": 4}`)
+	if text := p.join(all(p, "["+strings.TrimSuffix(lots(1, 9, `{"#": @, "id": @, "name": "Tent", "fr": "Tente @"},`), ",")+"]")); !strings.HasPrefix(text, "```json\n[\n{\"id\": \"a0\", \"name\": \"Tent\", \"fr\": \"Tente 1\"},\n{\"id\": \"a7\",") {
+		t.Errorf("the keys are\n%s", text)
 	}
 
 	marked := func(line string) string { return lots(1, 8, "[[@]]\n"+line+"\n") }

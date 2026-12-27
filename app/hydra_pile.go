@@ -71,6 +71,7 @@ type pileThing struct {
 	n    int    // its number, as the person knows it
 	name string // what it's called, "" when it's only a number
 	text string
+	key  map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
 }
 
 // pile is a request that is one, sized up.
@@ -296,27 +297,38 @@ func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, st
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
 		also: says.Also, first: says.Where == "before"}
 	if p.title = strings.TrimSpace(strings.Trim(says.Title, `."`)); p.title == "" || utf8.RuneCountInString(p.title) > 60 {
-		p.title = strings.ToUpper(p.many[:1]) + p.many[1:]
+		p.title = upperFirst(p.many)
 	}
 	numbered := false
-	switch letter := strings.ToUpper(strings.TrimSpace(says.List)); {
-	case letter == "NEW":
-		if asked < pileLeast {
-			return nil, "the request names no number of things to make up"
-		}
+	switch at, made := says.which(len(lists)); {
+	case made && asked < pileLeast:
+		return nil, "the request names no number of things to make up"
+	case made:
 		p.made, p.common, numbered = true, goal, true // its things come with the list (takeList)
-	case letter == "" || int(letter[len(letter)-1])-'A' < 0 || int(letter[len(letter)-1])-'A' >= len(lists):
+	case at < 0:
 		return nil, "it named no list of the request"
 	default:
-		l := lists[letter[len(letter)-1]-'A']
-		numbered = l.Numbered
-		p.takeThings(goal, l, says.First, says.After)
+		numbered = lists[at].Numbered
+		p.takeThings(goal, lists[at], says.First, says.After)
 	}
 	if why := p.takeForm(says, numbered); why != "" {
 		return nil, why
 	}
-	p.rules = pileRules(says.Rules, p.common, p.fields)
+	p.rules = pileRules(says.Rules, p.common, p.fields, p.number)
 	return p, ""
+}
+
+// which is the list the model named, by its place (-1: none that's there), or that the things are to be made up.
+func (s pileSays) which(lists int) (at int, made bool) {
+	for _, w := range strings.FieldsFunc(s.List, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if strings.EqualFold(w, "new") {
+			return -1, true
+		}
+		if len(w) == 1 && unicode.ToUpper(rune(w[0])) >= 'A' && int(unicode.ToUpper(rune(w[0]))-'A') < lists {
+			return int(unicode.ToUpper(rune(w[0])) - 'A'), false
+		}
+	}
+	return -1, lists == 0
 }
 
 // pileWord is what a thing is called, when it's a word or three.
@@ -333,7 +345,9 @@ func pileWord(s, other string) string {
 func (p *pile) takeThings(goal string, l textList, first int, after string) {
 	items := slices.Clone(l.Items)
 	if first == 2 || first == 3 {
-		items = items[first-1:]
+		if !l.Numbered { // one that has a number is a thing
+			items = items[first-1:]
+		}
 	}
 	last := &items[len(items)-1]
 	last.To = endBefore(goal, *last, after)
@@ -345,6 +359,9 @@ func (p *pile) takeThings(goal string, l textList, first int, after string) {
 		}
 		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
 			th.name = "" // "Mail 17" is its number again
+		}
+		if l.Kind == "objects" {
+			th.key = ownKey(th.text)
 		}
 		p.things = append(p.things, th)
 	}
@@ -364,6 +381,20 @@ func (p *pile) takeThings(goal string, l textList, first int, after string) {
 		}
 	}
 	p.common = middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
+}
+
+// ownKey is what an object goes by, as it stands in it: {"id": 107}.
+func ownKey(text string) map[string]json.RawMessage {
+	var o map[string]json.RawMessage
+	if json.Unmarshal([]byte(text), &o) != nil {
+		return nil
+	}
+	for k := range o {
+		if !slices.Contains([]string{"id", "key", "sku", "uuid", "code", "number", "no", "nr"}, strings.ToLower(k)) {
+			delete(o, k)
+		}
+	}
+	return o
 }
 
 // endBefore is where a thing ends when the words after begin what's meant for all of them: at the line they stand at the
@@ -590,7 +621,7 @@ func braceEnd(s string) int {
 
 // pileRules is those of the model's rules that the request bears out: each value, number and word of them stands in it.
 // A made-up rule would send good answers back.
-func pileRules(rules []pileRule, common string, fields []pileField) (out []pileRule) {
+func pileRules(rules []pileRule, common string, fields []pileField, number string) (out []pileRule) {
 	plain := alikeText(common)
 	has := func(s string) bool { return s != "" && containsWord(plain, alikeText(s)) }
 	field := func(name string) (string, bool) {
@@ -619,7 +650,7 @@ func pileRules(rules []pileRule, common string, fields []pileField) (out []pileR
 			one.Has = r.Has
 		case r.Names != "" && len(fields) > 0:
 			other, ok := field(r.Names)
-			if !ok || other == name {
+			if !ok || other == name || other == number { // its number is ours, not its customer's
 				continue
 			}
 			one.Names = other

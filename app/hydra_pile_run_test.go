@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -214,7 +215,19 @@ func pileNet(t *testing.T, names ...string) (h *Hub, asker *App, by map[string]*
 	t.Setenv("CHIMERA_SYSINFO", quiet)
 	quickPile(t)
 	h = helperTestHub(t)
-	hub := httptest.NewServer(h.routes())
+	routes := h.routes()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pileRefuses != nil && strings.HasSuffix(r.URL.Path, "/steps") {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if pileRefuses(string(b)) {
+				w.WriteHeader(409)
+				w.Write([]byte(`{"error":"No device is lending a model right now."}`))
+				return
+			}
+		}
+		routes.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
 	by = map[string]*pileOllama{}
 	for _, name := range names {
@@ -233,6 +246,9 @@ func pileNet(t *testing.T, names ...string) (h *Hub, asker *App, by map[string]*
 	})
 	return h, asker, by
 }
+
+// pileRefuses has the hub take no step whose request it says so of.
+var pileRefuses func(body string) bool
 
 // quickPile has a pile look and wait as a test can wait for.
 func quickPile(t *testing.T) {
@@ -431,6 +447,40 @@ func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {
 	})
 }
 
+// A computer that says no when it's to do a slow one's part too is asked again after a while, not at once and without end.
+func TestASecondGoThatNobodyTakesIsntTriedWithoutEnd(t *testing.T) {
+	var mu sync.Mutex
+	refused := 0
+	pileRefuses = func(body string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(body, `"except":["`) {
+			refused++
+			return true
+		}
+		return false
+	}
+	t.Cleanup(func() { pileRefuses = nil })
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for name, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if name == "Laptop" && q.kind == "part" {
+				return after(1500 * time.Millisecond)
+			}
+			return after(20 * time.Millisecond)
+		}
+	}
+	run := pileTask(t, a, pileMails(12))
+	if rec := hereEnds(t, run); rec.Phase != "done" || rec.Pile.Done != 12 {
+		t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if refused < 1 || refused > 20 { // a second and a half, a tenth of a second apart
+		t.Errorf("it was tried %d times", refused)
+	}
+}
+
 // A computer whose answers are no use doesn't get the same part again: another one does it. What nobody gets done is
 // left out, and the reply says which it is.
 func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
@@ -452,7 +502,7 @@ func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
 	if ns := theMails(t, m.Content); !slices.Equal(ns, want) || rec.Phase != "done" {
 		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
 	}
-	if m.Note != "1 of the 12 mails has no answer: 7. The tries at them came to nothing." {
+	if m.Note != "1 of the 12 mails has no answer: 7. The tries at it came to nothing." {
 		t.Errorf("the note is %q", m.Note)
 	}
 	if len(by["Laptop"].was("part")) == 0 {
@@ -627,12 +677,15 @@ func TestWhatIsNoPileGoesAsBefore(t *testing.T) {
 // One computer in no network does a pile too, part by part.
 func TestAPileOnOneComputerAlone(t *testing.T) {
 	quickPile(t)
-	o := newPileOllama(t)
+	o := newPileOllama(t, hereModel("slow:60b", "60B", 40), hereModel("mid:30b", "30B", 18), hereModel("quick:9b", "9B", 6))
 	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
 	t.Cleanup(a.engines.StopAll)
 	a.sysMu.Lock()
 	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
 	a.sysMu.Unlock()
+	for model, toks := range map[string]int{"slow:60b": 12, "mid:30b": 50, "quick:9b": 150} {
+		a.perf.Record(model, ChatStats{EvalCount: 10 * toks, EvalDuration: 10e9})
+	}
 	a.ollama.check()
 	run := pileTask(t, a, pileMails(20))
 	rec := hereEnds(t, run)
@@ -641,6 +694,11 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 	}
 	if n := len(o.was("part")); n != len(rec.Steps) || n < 2 {
 		t.Errorf("%d parts were asked for, of %d", n, len(rec.Steps))
+	}
+	for _, q := range o.was() {
+		if q.model != "mid:30b" { // neither the slowest, nor a small one beside it
+			t.Errorf("a %s went to %s", q.kind, q.model)
+		}
 	}
 }
 
