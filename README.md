@@ -162,7 +162,7 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | Giving each step to whoever will finish it first | **Yes** | One long task went from 342 seconds to 178. |
 | Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
 | A window twice as long as the model was trained on | **Yes** | It found 108 of 110 things in 521,000 tokens of code. |
-| Saying what isn't in the picture, and from where it would be | **Yes** | Told both, two models had it in the picture after one try and after two. Told only the first, they got nothing right in four. |
+| Saying what isn't in the picture, and where to put it | **Yes** | The place is tried out first. Told it, models had everything in the picture after one try, in five scenes of five. Told only what's missing, they got nothing right in four tries. |
 | Finding why a game doesn't do what it should | **Sort of** | Ten of twelve planted faults were found at least once, and 33 of 63 tries were right. |
 | A model that looks at the finished picture | **Sort of** | It caught 15 of 27 broken scenes and flagged no good one. |
 | Four answers at once from one computer | **Sort of** | More than twice the words in all, but Chimera can't use that yet. |

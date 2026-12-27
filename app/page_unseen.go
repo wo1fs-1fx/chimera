@@ -6,12 +6,18 @@ package main
 // look. So the play of a page whose things come from the kit of /atmosphere (glb() in air-kit.js) finds out which of them are
 // in the picture, and says of those that were asked for by name and aren't, where they are; and it says so when hardly any
 // of all the things is. It's a hint: the page ran. A camera that moves is left alone, and so is a game.
+//
+// Told only what's missing, models did nothing right. Told a better place for the camera, tried out here, they had it in the
+// picture, and twice a worse picture: the place was behind the market, or forty meters away. A camera is where it is for a
+// reason. So what's missing is moved to where the picture has room for it, which is tried out as well, and told by numbers
+// that stand in the page like that (atWords): five scenes of five were mended in one step (Dec 27 2026).
 
 import (
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -33,7 +39,13 @@ type viewThing struct {
 	Name  string     `json:"name"`
 	Seen  int        `json:"seen"`
 	Where string     `json:"where"`
-	At    [3]float64 `json:"at"` // its middle, for one that isn't seen
+	At    [3]float64 `json:"at"` // for one that isn't seen: its position, as the page gives it
+	// Spot is where it would show, tried out (nil: no such place was found). It's known of the first of its kind.
+	Spot *[3]float64 `json:"spot"`
+	On   string      `json:"on"`  // what the kit has put it on, from where At is measured then
+	Off  bool        `json:"off"` // Spot isn't on that any more, and is a place in the scene
+	// Along is what it stands on, if it shows once that's moved to its own Spot.
+	Along string `json:"along"`
 }
 
 // otherView is the scene from another place: how many points each kind of thing has there.
@@ -48,6 +60,7 @@ const (
 	viewKinds = 8    // so many different things make a scene of which something can be missed
 	viewShare = 3    // and one in three of them has to be in the picture
 	viewWell  = 2500 // one in so many of the picture's points, and a thing is seen well
+	viewLarge = 40   // one in so many, and it needn't be larger; half as wide and high as now is a quarter of the points
 	viewSpeck = 2    // so few points are none, here and in page_unseen.js
 	viewFills = 3    // one in so many, and a single kind of thing fills the picture
 )
@@ -71,9 +84,31 @@ func whatItSees(ctx context.Context, cc *cdpConn) (v cameraView) {
 // viewKind is what's known of one kind of thing in a scene.
 type viewKind struct {
 	name, where string
-	at          [3]float64
+	first       viewThing // of those that aren't seen
 	points      int
 	wanted      bool // asked for by name
+}
+
+// atWords is a place as a person says it, by its axes: a page may keep a thing's place as two numbers or three, and a small
+// model that was told three wrote them all where two belong (Dec 27 2026). high says the height even if it's the ground.
+func atWords(p [3]float64, high bool) string {
+	if high || math.Abs(p[1]) >= 0.05 {
+		return fmt.Sprintf("x %v, y %v, z %v", p[0], p[1], p[2])
+	}
+	return fmt.Sprintf("x %v, z %v", p[0], p[2])
+}
+
+// moves says where to put it so that it shows, and from where.
+func (k *viewKind) moves() string {
+	from, to := k.first.At, *k.first.Spot
+	switch {
+	case k.first.Off:
+		return fmt.Sprintf("`%s` off `%s` to %s (so without `on`, and added to the scene like the others)", k.name, k.first.On, atWords(to, true))
+	case k.first.On != "":
+		return fmt.Sprintf("`%s` on `%s` from at: [%v, %v] to at: [%v, %v]", k.name, k.first.On, from[0], from[2], to[0], to[2])
+	}
+	high := math.Abs(from[1]-to[1]) >= 0.05
+	return fmt.Sprintf("`%s` from %s to %s", k.name, atWords(from, high), atWords(to, high))
 }
 
 func (v cameraView) kinds(asked string) (out []*viewKind) {
@@ -89,7 +124,7 @@ func (v cameraView) kinds(asked string) (out []*viewKind) {
 		if k := out[i]; t.Seen > 0 {
 			k.points += t.Seen
 		} else if k.where == "" {
-			k.where, k.at = t.Where, t.At
+			k.where, k.first = t.Where, t
 		}
 	}
 	last := func(k *viewKind) string { w := thingWords(k.name); return w[len(w)-1] }
@@ -100,10 +135,11 @@ func (v cameraView) kinds(asked string) (out []*viewKind) {
 }
 
 // better is the place from which most of what was asked for shows, and of the rest: nil when none of those that were tried
-// shows more than the camera sees, and all it sees of what was asked for. shows are the kinds one sees from there.
+// shows more than the camera sees, and all it sees of what was asked for, about as large: from forty meters away one sees a
+// whole market, as a row of dots (Dec 26 2026). shows are the kinds one sees from there.
 func (v cameraView) better(kinds []*viewKind) (best *otherView, shows int) {
 	well := max(v.All/viewWell, 1)
-	worth := func(points func(k *viewKind) int) (w float64, wanted, all int) {
+	worth := func(points func(k *viewKind) int) (w float64, all int) {
 		for _, k := range kinds {
 			p := points(k)
 			if p*viewFills > v.All { // nobody wants to look at a wardrobe's back
@@ -114,19 +150,20 @@ func (v cameraView) better(kinds []*viewKind) (best *otherView, shows int) {
 				w += 3 * part
 			}
 			if p >= well {
-				if all++; k.wanted {
-					wanted++
-				}
+				all++
 			}
 		}
-		return w, wanted, all
+		return w, all
 	}
-	now, wantedNow, allNow := worth(func(k *viewKind) int { return k.points })
+	now, allNow := worth(func(k *viewKind) int { return k.points })
 	for i := range v.Views {
 		o := &v.Views[i]
-		w, wanted, all := worth(func(k *viewKind) int { return o.Seen[k.name] })
-		if w -= 2 * float64(o.Near); w <= now || wanted <= wantedNow && all <= allNow ||
-			slices.ContainsFunc(kinds, func(k *viewKind) bool { return k.wanted && k.points >= well && o.Seen[k.name] < well }) {
+		w, all := worth(func(k *viewKind) int { return o.Seen[k.name] })
+		found := slices.ContainsFunc(kinds, func(k *viewKind) bool { return k.wanted && k.points == 0 && o.Seen[k.name] >= well })
+		if w -= 2*float64(o.Near) + 3*v.turned(o); w <= now || !found && all <= allNow*3/2 ||
+			slices.ContainsFunc(kinds, func(k *viewKind) bool {
+				return k.wanted && k.points >= well && o.Seen[k.name] < max(well, min(k.points, v.All/viewLarge)/4)
+			}) {
 			continue
 		}
 		best, now, shows = o, w, 0
@@ -139,8 +176,22 @@ func (v cameraView) better(kinds []*viewKind) (best *otherView, shows int) {
 	return best, shows
 }
 
-// words says what's missing in the picture, and from where it would show; "" when it's as it should be. asked is what the
-// person wrote.
+// turned is how far another view is turned from the camera's: 0 is the same way, 1 a right angle, 2 the opposite way, from
+// where one sees the backs of all that was made to face the camera.
+func (v cameraView) turned(o *otherView) float64 {
+	var dot, a, b float64
+	for i := range o.To {
+		d := o.To[i] - o.At[i]
+		dot, a, b = dot+d*v.Way[i], a+d*d, b+v.Way[i]*v.Way[i]
+	}
+	if a*b == 0 {
+		return 0
+	}
+	return 1 - dot/math.Sqrt(a*b)
+}
+
+// words says what's missing in the picture, and where to put it, or from where it would show; "" when it's as it should be.
+// asked is what the person wrote.
 func (v cameraView) words(asked string) string {
 	kinds := v.kinds(asked)
 	seen, behind := 0, map[string]int{}
@@ -183,24 +234,55 @@ func (v cameraView) words(asked string) string {
 	place := func(p [3]float64) string { return fmt.Sprintf("%v, %v, %v", p[0], p[1], p[2]) }
 	fmt.Fprintf(&s, "The camera stands at %s and looks along %s. ", place(v.Eye), place(v.Way))
 	best, shows := v.better(kinds)
-	var still []string // what doesn't show from there either, or from anywhere
+	var put, open, still []string  // what has a place in the picture, what hasn't, and what the other place doesn't show either
+	along := map[string][]string{} // what comes into it with what it stands on, which needn't be asked for
 	for _, k := range kinds {
-		if k.points == 0 && k.wanted && (best == nil || best.Seen[k.name] == 0) {
-			still = append(still, fmt.Sprintf("`%s` at %s", k.name, place(k.at)))
+		if a := k.first.Along; k.points == 0 && k.wanted && a != "" {
+			along[a] = append(along[a], "`"+k.name+"`")
 		}
 	}
-	switch {
-	case best == nil && len(still) == 0:
-		s.WriteString("Move it, or what's in its way, so that they show.")
-	case best == nil:
-		fmt.Fprintf(&s, "Put them where it sees them: %s now. Or move it, or what's in its way.", andList(still))
-	default:
+	for _, k := range kinds {
+		if with := along[k.name]; k.points == 0 && k.first.Spot != nil && with != nil {
+			put = append(put, k.moves()+", with "+andList(with)+" on it")
+			continue
+		} else if k.points > 0 || !k.wanted || k.first.Along != "" {
+			continue
+		}
+		at := fmt.Sprintf("`%s` at %s", k.name, atWords(k.first.At, false))
+		if k.first.On != "" {
+			at = fmt.Sprintf("`%s` on `%s`", k.name, k.first.On)
+		}
+		if k.first.Spot != nil {
+			put = append(put, k.moves())
+		} else {
+			open = append(open, at)
+		}
+		if best != nil && best.Seen[k.name] <= viewSpeck {
+			still = append(still, at)
+		}
+	}
+	// A camera that's moved makes another picture: what's missed comes into this one, if it can and the rest is there.
+	if best != nil && (seen*2 < len(kinds) || len(open) > len(put)) {
 		fmt.Fprintf(&s, "From %s one sees %d of the %d kinds, tried out: camera.position.set(%s); camera.lookAt(%s); (with OrbitControls, controls.target.set(%s) too).", place(best.At), shows, len(kinds), place(best.At), place(best.To), place(best.To))
 		if len(still) > 0 {
 			fmt.Fprintf(&s, " Still not to be seen from there: %s. Put it where nothing hides it.", andList(still))
 		}
+		return s.String()
 	}
-	return s.String()
+	if len(put) > 0 {
+		it := "it"
+		if len(put) > 1 {
+			it = "them"
+		}
+		fmt.Fprintf(&s, "Leave the camera as it is, and move %s: tried out, one sees %s there.", strings.Join(put, "; "), it)
+	}
+	if len(open) > 0 {
+		fmt.Fprintf(&s, " Put %s where nothing hides it.", andList(open))
+	}
+	if len(put)+len(open) == 0 {
+		s.WriteString("Move it, or what's in its way, so that they show.")
+	}
+	return strings.ReplaceAll(s.String(), "  ", " ")
 }
 
 // missed adds to what's off in a page what its camera doesn't see and should.

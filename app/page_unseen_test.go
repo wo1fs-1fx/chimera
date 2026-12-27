@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,15 +22,15 @@ func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
 		}
 		return v
 	}
-	const camera, now = " The camera stands at 4.6, 1.7, 2.6 and looks along 0, -0.03, -1.", " at 1, 0.5, -2"
-	put := func(what ...string) string { // no other place was tried
+	const camera, now = " The camera stands at 4.6, 1.7, 2.6 and looks along 0, -0.03, -1.", " at x 1, y 0.5, z -2"
+	put := func(what ...string) string { // no place was found for them, nor another for the camera
 		if len(what) == 0 {
 			return camera + " Move it, or what's in its way, so that they show."
 		}
 		for i := range what {
 			what[i] = "`" + what[i] + "`" + now
 		}
-		return camera + " Put them where it sees them: " + andList(what) + " now. Or move it, or what's in its way."
+		return camera + " Put " + andList(what) + " where nothing hides it."
 	}
 	asked := "A wizard's workshop: his desk, bookshelves up to the ceiling, his cat, a street lamp and wolves. The wizard stands at his work."
 	hidden := []string{"desk hidden behind `wall`", "wizard hidden behind `wall`", "chair hidden behind `wall`", "globe hidden behind `wall`", "orrery hidden behind `wall`", "chest left of the picture", "skull behind the camera"}
@@ -87,19 +88,79 @@ func TestFromWhereACameraWouldSeeIt(t *testing.T) {
 	}{
 		{"the one that shows most of what was asked for", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60}), shows(0, map[string]int{"desk": 90, "cat": 60, "skull": 30}), shows(0, map[string]int{"desk": 90, "vase": 60, "skull": 30})}, from("3, 2, 0", 3)},
 		{"what was asked for goes before the rest", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60, "vase": 90}), {At: [3]float64{7, 2, 0}, To: [3]float64{0, 1, 0}, Seen: map[string]int{"desk": 90, "cat": 60, "skull": 30}}}, from("7, 2, 0", 3)},
-		{"what doesn't show from there either", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60})}, from("2, 2, 0", 2) + " Still not to be seen from there: `skull` at 1, 1, 1. Put it where nothing hides it."},
+		{"what doesn't show from there either", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60})}, from("2, 2, 0", 2) + " Still not to be seen from there: `skull` at x 1, y 1, z 1. Put it where nothing hides it."},
 		{"seen, but hardly", []otherView{shows(0, map[string]int{"desk": 90, "cat": 24, "skull": 24})}, ""},
 		{"it loses one that was asked for", []otherView{shows(0, map[string]int{"cat": 90, "vase": 90})}, ""},
 		{"nearly all of it is one thing", []otherView{shows(0, map[string]int{"desk": 30000, "cat": 60})}, ""},
 		{"something stands right before it", []otherView{shows(2, map[string]int{"desk": 90, "cat": 60})}, ""},
 		{"none was tried", nil, ""},
+		{"it looks from behind", []otherView{{At: [3]float64{5, 1, -5}, To: [3]float64{5, 1, 0}, Seen: map[string]int{"desk": 90, "cat": 60}}, shows(0, map[string]int{"desk": 90, "vase": 30, "cat": 60, "skull": 30})}, from("4, 2, 0", 4)},
+		{"and that shows no more than now", []otherView{{At: [3]float64{5, 1, -5}, To: [3]float64{5, 1, 0}, Seen: map[string]int{"desk": 90, "vase": 60, "cat": 60}}}, ""},
 	} {
 		v := cameraView{Eye: [3]float64{0, 1, 5}, Way: [3]float64{0, 0, -1}, All: 64000, Views: c.views, Things: []viewThing{{Name: "desk", Seen: 80}, {Name: "vase", Where: wall}, {Name: "cat", Where: wall, At: [3]float64{2, 1, 1}}, {Name: "skull", Where: wall, At: [3]float64{1, 1, 1}}}}
 		if c.expect == "" {
-			c.expect = " Put them where it sees them: `cat` at 2, 1, 1 and `skull` at 1, 1, 1 now. Or move it, or what's in its way."
+			c.expect = " Put `cat` at x 2, y 1, z 1 and `skull` at x 1, y 1, z 1 where nothing hides it."
 		}
 		if got, want := v.words("a desk, a cat and a skull"), "Asked for and placed, but not in its picture: `cat` and `skull` ("+wall+")."+begins+c.expect; got != want {
 			t.Errorf("%s:\n got %s\nwant %s", c.what, got, want)
+		}
+	}
+	// From far away one sees all of it, as a row of dots: the desk is to stay half as wide and high as it is.
+	v := cameraView{Eye: [3]float64{0, 1, 5}, Way: [3]float64{0, 0, -1}, All: 64000, Things: []viewThing{{Name: "desk", Seen: 1200}, {Name: "cat", Where: wall}, {Name: "skull", Where: wall}}}
+	for points, want := range map[int]bool{299: false, 300: true} {
+		v.Views = []otherView{shows(0, map[string]int{"desk": points, "cat": 60, "skull": 60})}
+		if got := v.words("a desk, a cat and a skull"); strings.Contains(got, "tried out") != want {
+			t.Errorf("a desk of %d points instead of 1200: %s", points, got)
+		}
+	}
+	v.Things = append(v.Things, viewThing{Name: "urn", Seen: 90}, viewThing{Name: "jug", Seen: 90}, viewThing{Name: "mat", Where: wall}, viewThing{Name: "bed", Where: wall}, viewThing{Name: "tub", Where: wall}) // of the five it sees three now
+	for more, want := range map[string]bool{"mat bed": true, "mat": false} {                                                                                                                                       // and what's missed isn't seen from there: it has to show far more of the rest
+		seen := map[string]int{"desk": 1200, "urn": 90, "jug": 90}
+		for _, k := range strings.Fields(more) {
+			seen[k] = 90
+		}
+		v.Views = []otherView{{At: [3]float64{1, 1, 5}, To: [3]float64{1, 1, 0}, Seen: seen}}
+		if got := v.words("a desk, a cat and a skull"); strings.Contains(got, "tried out") != want {
+			t.Errorf("a place that shows %s as well: %s", more, got)
+		}
+	}
+	v.Things[0].Seen, v.Views = 30000, []otherView{shows(0, map[string]int{"desk": 400, "cat": 60, "skull": 60})} // it fills half of the picture now
+	if got := v.words("a desk, a cat and a skull"); !strings.Contains(got, "tried out") {
+		t.Errorf("a desk that needn't be as large: %s", got)
+	}
+}
+
+// What's missed is to go where the picture has room for it, if there is such a place and the rest of the picture is there:
+// a camera that's moved makes another picture.
+func TestWhatsMissedComesIntoThePicture(t *testing.T) {
+	spot := func(x float64) *[3]float64 { return &[3]float64{x, 0, 1} }
+	other := []otherView{{At: [3]float64{1, 2, 4}, To: [3]float64{0, 1, 0}, Seen: map[string]int{"desk": 900, "lamp": 60, "cat": 60, "skull": 60, "owl": 60}}}
+	const moves = "From 1, 2, 4 one sees "
+	for _, c := range []struct {
+		what   string
+		things []viewThing
+		expect string // how what's to be done begins
+		not    string
+	}{
+		{"one of them", []viewThing{{Name: "desk", Seen: 900}, {Name: "lamp", Seen: 60}, {Name: "cat", Where: "left of the picture", At: [3]float64{-9, 0, 2.5}, Spot: spot(2)}},
+			"Leave the camera as it is, and move `cat` from x -9, z 2.5 to x 2, z 1: tried out, one sees it there.", moves},
+		{"two, and none was found for a third", []viewThing{{Name: "desk", Seen: 900}, {Name: "lamp", Seen: 60}, {Name: "bed", Seen: 60}, {Name: "cat", Where: "left of the picture", Spot: spot(2)}, {Name: "owl", Where: "left of the picture", At: [3]float64{3, 0, 3}}, {Name: "skull", Where: "left of the picture", Spot: spot(-2)}},
+			"Leave the camera as it is, and move `cat` from x 0, z 0 to x 2, z 1; `skull` from x 0, z 0 to x -2, z 1: tried out, one sees them there. Put `owl` at x 3, z 3 where nothing hides it.", moves},
+		{"what hangs, what stood on something and what stays on it", []viewThing{{Name: "desk", Seen: 900}, {Name: "lamp", Seen: 60}, {Name: "bed", Seen: 60}, {Name: "owl", Where: "left of the picture", At: [3]float64{3, 2.4, 3}, Spot: &[3]float64{1, 2.42, 1}},
+			{Name: "cat", Where: "left of the picture", At: [3]float64{0.1, 0.75, 0.2}, Spot: spot(2), On: "desk", Off: true}, {Name: "skull", Where: "left of the picture", At: [3]float64{0.1, 0.75, -0.2}, Spot: &[3]float64{-0.35, 0.74, 0.1}, On: "desk"}},
+			"Leave the camera as it is, and move `owl` from x 3, y 2.4, z 3 to x 1, y 2.42, z 1; `cat` off `desk` to x 2, y 0, z 1 (so without `on`, and added to the scene like the others); `skull` on `desk` from at: [0.1, -0.2] to at: [-0.35, 0.1]: tried out, one sees them there.", moves},
+		{"down on the ground", []viewThing{{Name: "desk", Seen: 900}, {Name: "cat", Where: "left of the picture", At: [3]float64{3, 0.8, 3}, Spot: spot(2)}}, "Leave the camera as it is, and move `cat` from x 3, y 0.8, z 3 to x 2, y 0, z 1: tried out, one sees it there.", moves},
+		{"up from it", []viewThing{{Name: "desk", Seen: 900}, {Name: "cat", Where: "left of the picture", At: [3]float64{3, 0, 3}, Spot: &[3]float64{1, 0.8, 1}}}, "Leave the camera as it is, and move `cat` from x 3, y 0, z 3 to x 1, y 0.8, z 1: tried out, one sees it there.", moves},
+		{"no place for what stands on something", []viewThing{{Name: "desk", Seen: 900}, {Name: "bed", Seen: 60}, {Name: "owl", Where: "left of the picture", Spot: spot(2)}, {Name: "cat", Where: "left of the picture", At: [3]float64{3, 0.8, 3}, On: "desk"}}, "Leave the camera as it is, and move `owl` from x 0, z 0 to x 2, z 1: tried out, one sees it there. Put `cat` on `desk` where nothing hides it.", moves},
+		{"what comes along with what it stands on", []viewThing{{Name: "desk", Seen: 900}, {Name: "bed", Seen: 60}, {Name: "rug", Seen: 60}, {Name: "cat", Where: "behind the camera", At: [3]float64{0.1, 0.5, 0}, On: "cart", Along: "cart"}, {Name: "owl", Where: "behind the camera", On: "cart", Along: "cart"}, {Name: "cart", Where: "behind the camera", At: [3]float64{3, 0, 8}, Spot: spot(2)}},
+			"Leave the camera as it is, and move `cart` from x 3, z 8 to x 2, z 1, with `cat` and `owl` on it: tried out, one sees it there.", moves},
+		{"none for most of them", []viewThing{{Name: "desk", Seen: 900}, {Name: "lamp", Seen: 60}, {Name: "bed", Seen: 60}, {Name: "cat", Where: "left of the picture"}, {Name: "owl", Where: "left of the picture"}, {Name: "skull", Where: "left of the picture", Spot: spot(-2)}}, moves, "Leave"},
+		{"hardly anything is in the picture", []viewThing{{Name: "desk", Seen: 900}, {Name: "bed", Where: "left of the picture"}, {Name: "rug", Where: "left of the picture"}, {Name: "cat", Where: "left of the picture", Spot: spot(2)}}, moves, "Leave"},
+	} {
+		v := cameraView{Eye: [3]float64{0, 1, 5}, Way: [3]float64{0, 0, -1}, All: 64000, Things: c.things, Views: other}
+		_, got, _ := strings.Cut(v.words("a desk, a cat, an owl and a skull"), "looks along 0, 0, -1. ")
+		if !strings.HasPrefix(got, c.expect) || strings.Contains(got, c.not) {
+			t.Errorf("%s:\n got %s\nwant %s", c.what, got, c.expect)
 		}
 	}
 }
@@ -148,7 +209,7 @@ window.there = Promise.all(scene.children.map((o) => o.userData.here));
 const cam = [` + camera + `]; camera.position.set(cam[0], cam[1], cam[2]); camera.lookAt(cam[3], cam[4], cam[5]);
 ` + inPage + `
 let before = null; renderer.setAnimationLoop((t) => { tick(t / 1000); move?.(t / 1000); renderer.render(scene, camera); });
-window.state = () => { const s = []; scene.traverse((o) => s.push(o.name + o.layers.mask + (o.material ? o.material.uuid : "") + o.visible)); return s.join() + (scene.background && scene.background.getHexString()) + renderer.getRenderTarget() + renderer.autoClear + renderer.shadowMap.autoUpdate + renderer.getClearAlpha(); };
+window.state = () => { const s = []; scene.traverse((o) => s.push(o.name + o.layers.mask + (o.material ? o.material.uuid : "") + o.visible + (o.userData.here ? o.position.toArray() + "/" + o.matrixWorld.elements : ""))); return s.join() + (scene.background && scene.background.getHexString()) + renderer.getRenderTarget() + renderer.autoClear + renderer.shadowMap.autoUpdate + renderer.getClearAlpha(); };
 </script></body></html>`, dir
 }
 
@@ -230,14 +291,18 @@ func TestAPageStaysAsItWasWhenItsThingsAreLookedFor(t *testing.T) {
 	}
 	defer rig.stop()
 	rig.asPlay(t.Context())
-	run := rig.run(t.Context(), page, dir, dir, `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await there; await T.wait(300);
-const eyes = () => [...window.__chimeraThree.seen.values()].reduce((n, all) => n + all.size, 0), was = state() + eyes(), saw = JSON.parse(await (`+unseenJS+`)); const now = state() + eyes();
-return was === now && saw.views.length > 9 && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was" : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`, "the test")
-	if len(run.Problems) != 0 || run.Said != "as it was" {
-		t.Errorf("%q %q", run.Said, run.Problems)
-	}
-	if slices.Contains(run.Hints, "") {
-		t.Error("an empty hint")
+	looks := `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await there; await T.wait(300);
+const eyes = () => [...window.__chimeraThree.seen.values()].reduce((n, all) => n + all.size, 0), was = state() + eyes(), saw = JSON.parse(await (` + unseenJS + `)); const now = state() + eyes();
+return was === now && saw.views.length > 9 && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was, " + saw.things.filter((x) => x.spot).length : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`
+	hedged, _ := kitPage(t, "0, 1.6, 3, 0, 0.6, -3", `const move = null, hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(20, 1.55, 0.1), new THREE.MeshBasicMaterial({ color: "#ffee33" }), 1); hedge.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0.77, 1.5)); scene.add(hedge);`, "desk 0 0 -3", "cat 0 0 7", "lamp -9 0 -3", "tree -2 0 -3")
+	for _, c := range []struct{ page, said string }{{page, "as it was, 2"}, {hedged, "as it was, 0"}} { // before the hedge there's no room for anything, though it's tried
+		run := rig.run(t.Context(), c.page, dir, dir, looks, "the test")
+		if len(run.Problems) != 0 || run.Said != c.said {
+			t.Errorf("%q %q", run.Said, run.Problems)
+		}
+		if slices.Contains(run.Hints, "") {
+			t.Error("an empty hint")
+		}
 	}
 }
 
@@ -288,11 +353,11 @@ func TestThePlacesThatAreTried(t *testing.T) {
 			}
 		}
 	}
-	if len(aims) != 2 || cats == 0 || cats == len(pc.view.Views) || trees == 0 {
+	if len(aims) < 3 || len(aims) > 5 || cats == 0 || cats == len(pc.view.Views) || trees == 0 {
 		t.Errorf("it looks at %v; the cat is seen from %d, the tree from %d of %d", aims, cats, trees, len(pc.view.Views))
 	}
 	near := slices.ContainsFunc(pc.view.Views, func(v otherView) bool { return v.Near > 0 })
-	if pc.missed("a cat"); !near || len(pc.Hints) != 1 || !strings.Contains(pc.Hints[0], "tried out: camera.position.set(") {
+	if pc.missed("a cat"); !near || len(pc.Hints) != 1 || !strings.Contains(pc.Hints[0], " and move `cat` from x 3, z -4.2 to x ") {
 		t.Errorf("near %v, %q", near, pc.Hints)
 	}
 	// Small things on the ground: from nearer one would look down on them.
@@ -305,6 +370,178 @@ func TestThePlacesThatAreTried(t *testing.T) {
 	}
 	if len(pc.view.Views) < 10 {
 		t.Errorf("%d places", len(pc.view.Views))
+	}
+}
+
+// What isn't in the picture is put where there's room for it, and drawn: on the ground, not on water; on the desk or in the
+// shelf it stood in, unless that's full; as high as it hung. It isn't put into another thing, nor before one, and all of it is
+// in the picture, near to where it was. The page shows it when it's done as told.
+func TestWhereTheresRoomForWhatsMissed(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	things := []string{"owl 0 0 12 0.5", "desk 0 0 0 1", "crystal 0 1 0.2 0.6", "skull 0 1 -0.3 0.2", "stove -3 0 -1.5 1.4", "cat 0 0 9 0.3", "dog 0 0 9 0.3", "bat 1 2.4 8 0.3", "wardrobe -9 0 0 2.2", "cupboard -9 0 0 2.2",
+		"house 0 0 40 16", "stool 3 0 -2 0.4", "globe 3 0.4 -2 0.4", "mug 3 0.4 -2 0.2", "clock 3 1.02 -3.85 0.5", "vase 3 1.02 -4.1 0.3", "owl -2.4 0 -5.5 0.5", "bench 2 0 9 0.4", "ball 2 0.4 9 0.2"}
+	const inPage = `const move = null; camera.fov = 45; camera.updateProjectionMatrix();
+const box = (into, x, y, z, w, h, d) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), floor.material); b.position.set(x, y, z); into.add(b); }, group = (name) => { const g = new THREE.Group(); g.name = name; g.userData.here = Promise.resolve(); scene.add(g); return g; };
+const water = (z, more) => { const w = new THREE.Mesh(new THREE.PlaneGeometry(30, 1.2).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#224466", ...more })); w.position.set(0, 0.02, z); w.onBeforeRender = () => {}; scene.add(w); };
+water(2.8); water(1.6, { transparent: true, opacity: 0.3 });
+const fence = group("fence"); for (const [x, z] of [[-6, -6], [6, -6], [-6, 5.5], [6, 5.5]]) box(fence, x, 0.5, z, 0.1, 1, 0.1);
+const roof = group("roof"), carpet = group("carpet"), canes = group("canes"); box(roof, 0, 2.95, -0.25, 11.9, 0.1, 11.4); box(carpet, 0, 0.005, -2.6, 11, 0.01, 6.8);
+box(roof, -5.8, 1.5, -5.8, 0.1, 3, 0.1); box(roof, 5.8, 1.5, 5.3, 0.1, 3, 0.1); box(carpet, 5.4, 1, -5.9, 0.05, 2, 0.05);
+const five = new THREE.InstancedMesh(new THREE.BoxGeometry(0.03, 0.6, 0.03), floor.material, 5); for (let i = 0; i < 5; i++) five.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i / 5 - 0.4, 0.3, 0.7)); canes.add(five);
+const shelf = group("shelf"); for (const y of [0, 1, 2]) box(shelf, 3.4, y, -4, 2.4, 0.04, 0.7); box(shelf, 3.4, 1, -4.35, 2.4, 2, 0.04);
+const cart = new THREE.Group(); cart.rotation.y = Math.PI / 2; cart.scale.setScalar(0.5); cart.position.set(3, 0, 9); cart.add(glb("assets/desk.glb", { at: [0, 0, 0], height: 2 })); cart.children[0].name = "barrel"; scene.add(cart);`
+	page, dir := kitPage(t, "0, 1.7, 6, 0, 0.8, 0", inPage, things...)
+	at := func(list []viewThing) map[string]viewThing {
+		m := map[string]viewThing{}
+		for _, x := range list {
+			m[x.Name] = x
+		}
+		return m
+	}
+	pc := playPage(t.Context(), page, dir, false)
+	was := at(pc.view.Things)
+	if len(was) != 24 || !pc.OK || pc.view.Things[0].Spot != nil { // another owl is in the picture
+
+		t.Fatalf("%+v", pc)
+	}
+	// The stand-ins are crates, 1.43 times as wide as high and 1.05 times as deep.
+	type crate struct{ x, y, z, h float64 }
+	now, put := map[string]crate{"barrel": {3, 0, 9, 1}}, slices.Clone(things)
+	for i, s := range append(things, "barrel 3 0 9 1") {
+		var name string
+		var c crate
+		fmt.Sscan(s, &name, &c.x, &c.y, &c.z, &c.h)
+		if p := was[name].Spot; p != nil {
+			c.x, c.y, c.z = p[0], p[1], p[2]
+			if name == "barrel" { // its place is one in the cart, as in the page
+				c.x, c.z = 3+p[2]/2, 9-p[0]/2
+			}
+			if i < len(put) {
+				put[i] = fmt.Sprintln(name, c.x, c.y, c.z, c.h)
+			}
+		}
+		now[name] = c
+	}
+	inPicture := func(c crate) bool { // from 0, 1.7, 6 towards 0, 0.8, 0
+		wide, down := 320/float64(pc.view.All/320), math.Atan2(0.9, 6)
+		for n := range 8 {
+			x, y, z := c.x+c.h*0.71*float64(n&1*2-1), c.y+c.h*float64(n>>1&1)-1.7, 6-c.z-c.h*0.52*float64(n>>2*2-1)
+			deep, up := z*math.Cos(down)-y*math.Sin(down), y*math.Cos(down)+z*math.Sin(down)
+			if half := deep * math.Tan(math.Pi/8); deep < 0 || math.Abs(up) > half*1.01 || math.Abs(x) > half*wide*1.01 {
+				return false
+			}
+		}
+		return true
+	}
+	moved := []string{"skull", "cat", "dog", "bat", "wardrobe", "cupboard", "barrel", "mug", "vase", "bench", "ball"} // the ball not on the bench, which nobody may have asked for
+	for _, name := range moved {
+		x, c := was[name], now[name]
+		if x.Where == "" || x.Spot == nil {
+			t.Errorf("%s: %+v", name, x)
+			continue
+		}
+		good := c.y == 0 && c.z < 1 // on the ground, and not in the water
+		switch name {
+		case "skull":
+			good = math.Abs(c.y-1) < 0.09 && math.Abs(c.x) < 0.8 && math.Abs(c.z) < 0.6
+		case "vase":
+			good = c.y == 1.02 && c.x > 2.2 && c.x < 4.6 && c.z > -4.35 && c.z < -3.65
+		case "bat":
+			good = c.y == 2.4 && c.x > 0
+		case "wardrobe", "cupboard":
+			good = good && c.x < 0
+		case "cat", "dog": // among the canes
+			good = good && math.Abs(c.x) < 1.5 && (c.x < -0.6 || c.x > 0.6 || math.Abs(c.z-0.7) > 0.15)
+		}
+		if !good || c.h < 2 && (math.Abs(c.x) > 6 || c.z < -6) || !inPicture(c) { // the fence is no wall
+			t.Errorf("%s is put at %v", name, *x.Spot)
+		}
+		for other, o := range now {
+			if other != name && math.Abs(c.x-o.x) < c.h*0.55+o.h*0.7 && math.Abs(c.z-o.z) < c.h*0.55+o.h*0.5 && c.y+c.h*0.1 < o.y+o.h && o.y < c.y+c.h*0.9 {
+				t.Errorf("%s at %v is in %s at %v", name, c, other, o)
+			}
+		}
+	}
+	for name, x := range was { // no picture of this has room for a house, and the others are in it
+		if !slices.Contains(moved, name) && (x.Spot != nil || (x.Where == "") != (name != "house")) {
+			t.Errorf("%s: %+v", name, x)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	put, off := append(put, fmt.Sprintln("barrel", now["barrel"].x, 0, now["barrel"].z, 1)), strings.Index(inPage, "const cart") // taken off its cart
+	page, dir = kitPage(t, "0, 1.7, 6, 0, 0.8, 0", inPage[:off], put...)
+	for name, x := range at(playPage(t.Context(), page, dir, false).view.Things) {
+		if name != "house" && (x.Seen < 10 || x.Seen*2 < was[name].Seen) {
+			t.Errorf("done as told, %s is seen with %d points, before with %d; %q", name, x.Seen, was[name].Seen, put)
+		}
+	}
+}
+
+// What the kit has put on something is told as the page has it: with its place on that, or as taken off it.
+func TestWhatStandsOnSomethingIsToldSo(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	scene := func(mug, pen string) PageCheck {
+		page, dir := kitPage(t, "0, 1.6, 4, 0, 0.6, 0", `const move = null, put = (name, o) => { const g = glb("assets/cup.glb", o); g.name = name; if (!o.on) scene.add(g); return g; };
+const desk = put("desk", { at: [-0.5, 0, 0], height: 0.8, turn: 0.1 }), stool = put("stool", { at: [1.6, 0, 0.4], height: 0.4 });
+put("globe", { on: desk, at: [0.25, 0.12], height: 0.4 }); put("jar", { on: stool, at: [0, 0], height: 0.5 });
+const cart = put("cart", { at: [0, 0, 8], height: 0.5 }); put("pot", { on: cart, at: [0, 0], height: 0.3 }); put("coin", { on: cart, at: [0, 0], height: 0.1 });
+const tower = put("tower", { at: [0, 0, 30], height: 14 }); put("vane", { on: tower, at: [0, 0], height: 0.4 }); `+mug+pen, "cup -3 0 -2 0.4", "bowl -2 0 -2 0.4", "vase -1 0 -3 0.4", "urn 0.4 0 -3 0.4", "tub 2 0 -3 0.4", "box 3 0 -2 0.4", "tray 3 0 -4 0.4")
+		return playPage(t.Context(), page, dir, false)
+	}
+	first := scene(`put("mug", { on: desk, at: [0.25, -0.25], height: 0.15 });`, `put("pen", { on: stool, at: [0, 0], height: 0.12 });`)
+	at := map[string]viewThing{}
+	for _, x := range first.view.Things {
+		at[x.Name] = x
+	}
+	mug, pen, pot := at["mug"], at["pen"], at["pot"]
+	if pot.Spot != nil || pot.On != "cart" || pot.Along != "cart" || at["cart"].Spot == nil { // it goes where its cart goes
+		t.Errorf("pot %+v, cart %+v", pot, at["cart"])
+	}
+	for _, name := range []string{"coin", "vane"} { // in the pot nobody sees it; and there's no room for a tower
+		if x := at[name]; x.Along != "" || !x.Off || x.Spot == nil || x.Spot[1] != 0 || math.Abs(x.Spot[0]) > 4 || x.Spot[2] > 3 || x.Spot[2] < -13 {
+			t.Errorf("%s: %+v", name, x)
+		}
+	}
+	if mug.Spot == nil || pen.Spot == nil || mug.On != "desk" || mug.Off || pen.On != "stool" || !pen.Off || mug.At[0] != 0.25 || mug.At[2] != -0.25 || pen.Spot[1] != 0 {
+		t.Fatalf("mug %+v, pen %+v, %+v", mug, pen, first)
+	}
+	if x, z := mug.Spot[0], mug.Spot[2]; math.Abs(x) > 0.57 || math.Abs(z) > 0.42 {
+		t.Errorf("the mug is to go beside its desk, to %v, %v on it", x, z)
+	}
+	first.missed("a mug and a pen")
+	told := strings.Join(first.Hints, " ")
+	m := regexp.MustCompile("move `mug` on `desk` from at: \\[0.25, -0.25\\] to (at: \\[[^]]*\\]); `pen` off `stool` to x ([^ ]*), y 0, z ([^ ]*) \\(so without `on`, and added to the scene like the others\\): tried out, one sees them there\\.").FindStringSubmatch(told)
+	if m == nil || regexp.MustCompile("[.][0-9]{3}").MatchString(told) {
+		t.Fatalf("told: %s", told)
+	}
+	for _, x := range scene(`put("mug", { on: desk, `+m[1]+`, height: 0.15 });`, `put("pen", { at: [`+m[2]+`, 0, `+m[3]+`], height: 0.12 });`).view.Things {
+		if (x.Name == "mug" || x.Name == "pen" || at[x.Name].Seen > 0) && x.Seen < 10 {
+			t.Errorf("done as told, %s is seen with %d points: %s", x.Name, x.Seen, told)
+		}
+	}
+}
+
+// A camera behind a wall is told of a place before it, on the same side: the only one there is in a corridor.
+func TestACameraBehindAWallIsToldOfAPlaceBeforeIt(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page, dir := kitPage(t, "0, 1.6, 4.2, 0, 0.8, -2", `const move = null; for (const [x, z, turn, wide] of [[0, 4, 0, 3], [0, -8, 0, 3], [1.5, -2, 1, 12], [-1.5, -2, 1, 12]]) { const wall = new THREE.Mesh(new THREE.BoxGeometry(wide, 5, 0.1), floor.material); wall.rotation.y = turn * Math.PI / 2; wall.position.set(x, 2.5, z); scene.add(wall); }`,
+		"desk -0.9 0 0 0.6", "cat 0.9 0 1 0.3", "lamp 0.9 0 -1.2 0.7", "shelf -0.9 0 -2.4 0.7", "skull 0.2 0 -3.4 0.3", "barrel -0.9 0 -4.6 0.7", "kite 0.9 0 -5.2 0.7", "globe -0.3 0 -6 0.6")
+	pc := playPage(t.Context(), page, dir, false)
+	pc.missed("a desk, a cat, a lamp, a shelf and a skull")
+	m := regexp.MustCompile("^Of the 8 different 3D models it places its camera sees 0\\. Most of the others are behind an unnamed .*From [^ ]*, [^ ]*, ([^ ]*) one sees ([5-8]) of the 8 kinds, tried out: ").FindStringSubmatch(strings.Join(pc.Hints, " "))
+	if m == nil {
+		t.Fatalf("%q", pc.Hints)
+	}
+	if z, _ := strconv.ParseFloat(m[1], 64); z > 4 || z < 0.5 {
+		t.Errorf("it's told of a place at %s: %q", m[1], pc.Hints)
 	}
 }
 
