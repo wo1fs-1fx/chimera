@@ -27,6 +27,10 @@ class Wrong(Exception):
 
 # ---------- Chimera's own code ----------
 
+def go():
+    return shutil.which("go") or "/opt/homebrew/bin/go"
+
+
 def binary(path=None):
     """The app's program: the one named, or one built from the code beside this folder."""
     path = path or os.environ.get("CHIMERA_APP")
@@ -34,12 +38,11 @@ def binary(path=None):
         if not os.path.exists(path):
             raise Wrong(f"there's no {path}")
         return path
-    go = shutil.which("go") or "/opt/homebrew/bin/go"
     os.makedirs(WORK, exist_ok=True)
     new, out = os.path.join(WORK, f"chimera-{os.getpid()}"), os.path.join(WORK, "chimera")
     try:
         # (the tag: a copy whose orchestrator can be switched on, which a release's can't yet)
-        subprocess.run([go, "build", "-tags", "orchestra", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
+        subprocess.run([go(), "build", "-tags", "orchestra", "-o", new, "."], cwd=os.path.join(HERE, "..", "app"), check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         raise Wrong(f"the app couldn't be built ({e}): name a finished one with --app") from None
     os.replace(new, out)  # a file of its own, not written over: macOS stops a program whose file changes

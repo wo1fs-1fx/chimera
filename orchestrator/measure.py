@@ -291,7 +291,7 @@ def report_of(names, kinds, say=print):
                     say(f"- {r['id']} ({r['run']}): " + "; ".join(why)[:300])
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="do", required=True)
     for name in ("plans", "whole"):
@@ -321,7 +321,7 @@ def main():
             s.add_argument("--port", type=int)
     s = sub.add_parser("report")
     s.add_argument("names", nargs="+", help="the first is what the others are compared with")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.do == "whole" and a.lead != "hydra" and not a.model:
         p.error("--model is needed")
     try:

@@ -189,7 +189,7 @@ func (a *App) buildState() UIState {
 			AutoStartOllama: cfg.AutoStartOllama, FreeMemoryOnDisconnect: cfg.FreeMemoryOnDisconnect,
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
-			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, NoSandbox: noSandboxHere(), ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto, Orchestrator: cfg.Orchestrator,
+			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, NoSandbox: noSandboxHere(), ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto, Orchestrator: cfg.Orchestrator && orchestratorTried,
 			WebSearch: a.webView(), HeadLending: a.headLending(cfg),
 		},
 		DataDir:    a.dataDir,

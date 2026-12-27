@@ -1,5 +1,6 @@
 """Stand-ins for what these programs talk with: a model's server that says what a test wants, in Ollama's way or in
 OpenAI's, and a Chimera of its own (its data, its home, no network) in front of one."""
+import atexit
 import http.server
 import json
 import os
@@ -75,17 +76,17 @@ class Model:
 class App:
     """A Chimera of the test's own, in front of a stand-in model."""
 
-    def __init__(self, program, model):
-        self.dir, self.port = tempfile.TemporaryDirectory(prefix="orch-app-"), chimera.free_port()
+    def __init__(self, program, model, name="Studio"):
+        self.dir, self.port, self.name = tempfile.TemporaryDirectory(prefix="orch-app-"), chimera.free_port(), name
         home, data, hardware = (os.path.join(self.dir.name, x) for x in ("home", "data", "hardware.json"))
         os.makedirs(home)
         os.makedirs(data)
         with open(hardware, "w") as f:
             json.dump({"os": "macOS", "os_version": "26.2", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16}, f)
         with open(os.path.join(data, "config.json"), "w") as f:
-            json.dump({"device_id": "dev-studio", "device_name": "Studio", "owner": "Robin", "setup_done": True, "auto_join": False, "orchestrator": True}, f)
+            json.dump({"device_id": "dev-" + name.lower(), "device_name": name, "owner": "Robin", "setup_done": True, "auto_join": False, "orchestrator": True}, f)
         self.home, self.log = home, open(os.path.join(self.dir.name, "out.log"), "w")
-        self.process = subprocess.Popen([program, "--data-dir", data, "--ui-port", str(self.port), "--no-open", "--ollama", model.url], stdout=self.log, stderr=self.log,
+        self.process = subprocess.Popen([program, "--data-dir", data, "--ui-port", str(self.port), "--hub-port", str(chimera.free_port()), "--no-open", "--ollama", model.url], stdout=self.log, stderr=self.log,
                                         env={**os.environ, "HOME": home, "CHIMERA_NO_AUTOPOOL": "1", "CHIMERA_NO_DAEMON": "1", "CHIMERA_SYSINFO": hardware})
 
     def __enter__(self):
@@ -110,7 +111,7 @@ class App:
         self.dir.cleanup()
 
 
-_program = None
+_program, _release = None, None
 
 
 def program():
@@ -118,3 +119,14 @@ def program():
     global _program
     _program = _program or chimera.binary()
     return _program
+
+
+def release():
+    """The same as a release has it, with the orchestrator locked."""
+    global _release
+    if not _release:
+        d = tempfile.TemporaryDirectory(prefix="orch-release-")
+        atexit.register(d.cleanup)
+        _release = os.path.join(d.name, "chimera")
+        subprocess.run([chimera.go(), "build", "-o", _release, "."], cwd=os.path.join(chimera.HERE, "..", "app"), check=True)
+    return _release
