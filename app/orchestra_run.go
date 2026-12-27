@@ -94,6 +94,7 @@ type orchRun struct {
 	permits *permits
 	scope   pluginScope
 	mind    orchMind
+	eyes    string       // its model, when that's one in Ollama that sees
 	say     func(string) // the reply's status line (nil: nobody reads it)
 	changed func()       // a piece moved on (nil: nobody wants to know)
 	req     orchRequest
@@ -1201,10 +1202,15 @@ func (r *orchRun) headTurn(ctx context.Context, device string) (leave func(), er
 
 // ---------- looks ----------
 
-// look has a model that sees answer a question about a file: one on another computer when there is one, since the model
-// that leads has this one's memory, else this computer's.
+// look has a model that sees answer a question about a file: the one that leads, if it sees, for it's loaded and has nothing
+// else to do meanwhile; else one on another computer, since the one that leads has this one's memory; else this computer's.
 func (r *orchRun) look(ctx context.Context, file, ask string) (string, string) {
 	ext := fileExt(file)
+	if r.eyes != "" {
+		if said, why := r.lookHere(ctx, r.eyes, file, ask); why == "" || ctx.Err() != nil {
+			return said, why
+		}
+	}
 	if (isShownPicture(ext) || ext == ".pdf" || isPageFile(file)) && r.ts.jobs != nil &&
 		slices.ContainsFunc(r.cat.Lending, func(d DeviceView) bool {
 			return slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return seesFor(d, m) })
@@ -1215,12 +1221,17 @@ func (r *orchRun) look(ctx context.Context, file, ask string) (string, string) {
 			return "", "it was stopped"
 		}
 	}
+	return r.lookHere(ctx, "", file, ask)
+}
+
+// lookHere is a look by a model of this computer's.
+func (r *orchRun) lookHere(ctx context.Context, eyes, file, ask string) (string, string) {
 	if r.turn(ctx) != nil {
 		return "", "it was stopped"
 	}
 	defer r.side.Unlock()
 	r.main.Lock()
-	look := r.ts.lookHere() // by what has been read so far
+	look := r.ts.lookHere(eyes) // by what has been read so far
 	r.main.Unlock()
 	return look(ctx, file, ask)
 }

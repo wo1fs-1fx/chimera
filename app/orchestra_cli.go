@@ -292,7 +292,7 @@ func (c *orchCLI) check(ctx context.Context, q orchCall) (any, error) {
 	ts := &toolSet{app: a, folder: q.Folder, set: toolSetVersion, status: func(string) {}}
 	var look orchLook
 	if c.ollama != "" {
-		look = ts.lookHere()
+		look = ts.lookHere("")
 	}
 	t := ts.tester(look)
 	t.answer = q.Answer

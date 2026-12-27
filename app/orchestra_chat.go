@@ -164,6 +164,11 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	asked := orchRequestOf(sess, gen.id, run.Folder)
 	r := &orchRun{app: g.app, ts: ts, permits: run.Permits, scope: req.pluginScope(), req: asked, again: slices.Collect(maps.Keys(o.again)), offWeb: sess.NoWeb, say: say, rec: newOrchRecord(name, gen.sessionID, asked),
 		mind: g.app.orchMindOf(engine, thinks, historyTokens(history), gen.emit)}
+	if model, in := strings.CutPrefix(engine, ollamaEngine); in {
+		if m, sees := g.app.visionModel(model); sees && m.Name == model {
+			r.eyes = model
+		}
+	}
 	if top := g.app.engines.topWindow(engine); top > 0 {
 		// What came back stays with the person's message, beside the chat, the tools and the prompt it writes. It has a third of
 		// what those leave, and the build two: with 16K of window three long answers once left no room to build at all.

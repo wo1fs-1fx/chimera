@@ -1244,7 +1244,7 @@ func (ts *toolSet) askAboutShotAs(ctx context.Context, file string, c *shotCopy,
 	if ts.app == nil {
 		return "", "", "there's no vision model here"
 	}
-	m, ok := ts.app.describeModel()
+	m, ok := ts.looks()
 	if !ok {
 		return "", "", "there's no vision model on this computer (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama)"
 	}
@@ -1276,7 +1276,7 @@ func (ts *toolSet) askAboutShotAs(ctx context.Context, file string, c *shotCopy,
 	prompt := what + " " + q + "\nAnswer in plain words, in at most 150 words."
 	lctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
-	ans, err := client.ChatImageN(lctx, m.Name, lookAtSystem, prompt, data, nil, 600)
+	ans, err := ts.askEyes(lctx, client, m.Name, prompt, data, 600)
 	if !loaded && ts.looker == "" {
 		ts.looker = m.Name // loaded now: let go of after the reply
 	}
