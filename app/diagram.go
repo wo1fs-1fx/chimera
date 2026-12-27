@@ -61,6 +61,7 @@ const (
 
 var (
 	diagramTime  = 20 * time.Second // for one drawing
+	diagramEnd   = 2 * time.Second  // for D2 to stop by itself once it's told to
 	diagramFetch = 10 * time.Minute // for getting D2
 	diagramAgain = time.Minute      // before it's tried again after it couldn't be had
 )
@@ -238,7 +239,9 @@ func runD2(ctx context.Context, exe, text string, args ...string) ([]byte, error
 	hideWindow(cmd)
 	newProcessGroup(cmd)
 	cmd.Cancel = func() error { return terminateGroup(cmd) }
-	if err := runWatched(cmd); err != nil {
+	cmd.WaitDelay = diagramEnd
+	defer killGroup(cmd)
+	if err := runGuarded(cmd); err != nil {
 		switch {
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
