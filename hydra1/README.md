@@ -17,6 +17,14 @@ Hydra is how Chimera handles a long task: one big job turned into small pieces t
 
 You see every step in the chat as it happens: which computer and model is on it, its output, and the final result. Credits are charged per step like any other request.
 
+## When the task is a pile
+
+The same job for many things that need nothing from each other, like 96 mails to answer by the same rules, goes another way (`app/hydra_pile.go` and the files beside it). Before anything is planned, a program counts the lists in the task: things with numbers, a table's rows, points, lines, JSON. Where it finds eight things or more, or a number of them that are to be made up, a model gets one question with a prompt of its own: is the same to be done for each, and can each be done without the others? What it answers is held against the task, and anything but a clear yes leaves the four steps above as they are, word for word.
+
+A pile is cut into parts of a few things each, small enough that a quick computer takes less than a minute over one. Every part gets the task without its list, then its own things, so a computer that takes its second part has read the beginning already. As many parts go out as there are computers lending, and whoever is free takes the next one. Once none waits, a computer with nothing to do also takes one that another is still at, if it would be done sooner; the first whole answer counts, and the other is called off.
+
+A program reads what comes back: is there an answer for each thing, with the fields that were asked for, and does it keep to the rules that can be tested without knowing the right answer? What's wrong goes back into the same conversation, on the same computer, and only that is written again. What's still missing then is begun anew by another computer, twice at most. At the end a program puts the answers in a row. If the task wants something about all of them together, one model reads them and writes only that.
+
 ## Keep going until done (looping)
 
 Turn on **Keep going until done** with a long task and Hydra doesn't stop at one pass. After combining, Hydra 1.0 (or, without it, the biggest model) reviews the result against your goal and answers: is this done, and if not, what's missing? If it's not done, Hydra plans another round that builds on the previous result and fixes what the review flagged, runs it, and reviews again — up to six rounds, stopping as soon as the result is good enough. The task card shows the round it's on and when it's reviewing. This is the BlenderGym finding in practice: more rounds of generating and checking beat a single pass from a bigger model.

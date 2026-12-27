@@ -16,7 +16,7 @@ function pilePhase(t) {
   const p = t.pile, steps = t.steps || [], many = p.count === 1 ? p.one : p.many, all = p.done >= p.count;
   switch (t.phase) {
     case "working": return `${fmtNum(p.done || 0)} of ${fmtNum(p.count)} ${many} done`;
-    case "combining": return `Writing what's about all of them${t.synth_model ? ` on ${deviceLabel(t.synth_device, t.synth_owner)} with ${t.synth_model}` : ""}…`;
+    case "combining": return `Writing about all ${fmtNum(p.count)} ${many} together${t.synth_model ? ` on ${deviceLabel(t.synth_device, t.synth_owner)} with ${t.synth_model}` : ""}…`;
     case "done": {
       const devs = new Set(steps.filter((s) => s.device && s.status === "done").map((s) => s.device));
       return `Done: ${all ? "" : `${fmtNum(p.done || 0)} of `}${fmtNum(p.count)} ${many}${steps.length > 1 ? ` in ${steps.length} parts` : ""}${devs.size > 1 ? ` on ${devs.size} computers` : ""}`;

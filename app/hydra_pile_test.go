@@ -74,8 +74,8 @@ func TestOnlyAClearYesMakesAPile(t *testing.T) {
 	yes := func(change ...string) string { return strings.NewReplacer(change...).Replace(pileYes) }
 	for name, c := range map[string]struct{ goal, says, why string }{
 		"no":                 {goal, `{"why": "the chapters belong together", "pile": false}`, "the chapters belong together"},
-		"no such list":       {goal, yes(`"list": "C"`, `"list": "F"`), "it named no list"},
-		"no list":            {goal, yes(`"list": "C"`, `"list": ""`), "it named no list"},
+		"no such list":       {goal, yes(`"list": "C"`, `"list": "F"`, `"one": "mail"`, `"one": "letter"`), "it named no list"},
+		"no list":            {goal, yes(`"list": "C"`, `"list": ""`, `"one": "mail"`, `"one": "letter"`), "it named no list"},
 		"nothing asked for":  {goal, yes(`"list": "C"`, `"list": "new"`), "names no number"},
 		"no fields":          {strings.ReplaceAll(goal, `{"mail": 1, "order": "A-000", "case": "return", "refund": 0.00, "reply": "…"}`, "as you like"), yes(`["mail", "order", "case", "refund", "reply"]`, "[]"), "the fields"},
 		"more than the list": {strings.ReplaceAll(goal, `{"mail": 1,`, `{"total": 0, "replies": [{"mail": 1,`) + "", yes(), ""},
@@ -96,6 +96,12 @@ func TestOnlyAClearYesMakesAPile(t *testing.T) {
 	for _, says := range []string{"I think so.", `{"why": "yes"}`, `{"pile": "perhaps"}`, ""} {
 		if _, ok := readPileSays(says); ok {
 			t.Errorf("%q was read", says)
+		}
+	}
+	// One that says "mails" and names the rules, or no list at all, means the list whose things are called so.
+	for _, list := range []string{"A", "B", "F", ""} {
+		if p := madePile(t, goal, yes(`"list": "C"`, `"list": "`+list+`"`)); len(p.things) != 20 || !strings.HasPrefix(p.things[0].text, "## Mail 1\n") {
+			t.Errorf("list %q: %d things, the first is %q", list, len(p.things), p.things[0].text)
 		}
 	}
 	for list, want := range map[string]int{"C": 2, "c": 2, "List B": 1, "A (the rules)": 0, `"C"`: 2, "F": -1, "the mails": -1, "": -1} {
@@ -134,6 +140,10 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	p = madePile(t, "Say how each of these sounds\n\n"+lots(1, 9, "The blue one, bought in @.\nI liked it.\n\n"), `{"pile": true, "list": "A", "first": 2, "one": "review", "many": "reviews", "form": "text", "words": 1}`)
 	if len(p.things) != 9 || p.things[0].n != 1 || !strings.HasPrefix(p.things[0].text, "The blue one, bought in 1.") || !strings.HasPrefix(p.common, "Say how each of these sounds\n\n[Here stand the 9 reviews.") {
 		t.Errorf("%d things, the first is %+v, every part gets\n%s", len(p.things), p.things[0], p.common)
+	}
+	same := madePile(t, "Say how each of these sounds\n\n"+lots(1, 9, "The blue one, bought in @.\nI liked it.\n\n"), `{"pile": true, "list": "A", "first": 1, "one": "review", "many": "reviews", "form": "text", "words": 1}`)
+	if len(same.things) != 9 || same.common != p.common {
+		t.Errorf("a model that missed it has %d things, and every part gets\n%s", len(same.things), same.common)
 	}
 	if ask := pileMessages(p, []int{3, 4})[1].Content; !strings.Contains(ask, "[4] The blue one, bought in 4.") || !strings.Contains(ask, "like [[4]]") {
 		t.Errorf("things without a number of their own aren't told apart:\n%s", ask)
@@ -384,6 +394,9 @@ func TestASlipInTheAnswerCostsOnlyItself(t *testing.T) {
 	}
 	if p := madePile(t, strings.Replace(towns, "a table", "JSON", 1), says); p.form != pileObjects {
 		t.Errorf("JSON came as %s", p.form)
+	}
+	if p := madePile(t, strings.Replace(towns, "a table", "a JSON file", 1), strings.Replace(says, `"objects"`, `"code"`, 1)); p.form != pileObjects {
+		t.Errorf("a file of JSON came as %s", p.form)
 	}
 }
 

@@ -104,7 +104,7 @@ func (p *pile) perThing() int {
 
 func (p *pile) perAnswer() int {
 	if p.form == pileCode {
-		return 10 + p.words*5/2
+		return 10 + max(p.words, 200)*5/2 // models take a program for shorter than it gets
 	}
 	return 10 + p.words*7/5 + 7*len(p.fields)
 }

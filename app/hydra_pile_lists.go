@@ -522,6 +522,18 @@ func plainIn(lines []textLine) []textList {
 			}
 			start = i + 1
 		}
+		if last := len(blocks) - 1; last >= pileLeast-1 { // what's to be done with them stands in one with the first, or the last
+			most, first, end := 1, paragraphsOf(blocks[0]), paragraphsOf(blocks[last])
+			for _, b := range blocks[1:last] {
+				most = max(most, len(paragraphsOf(b)))
+			}
+			if n := len(first) - most; n > 0 {
+				blocks[0] = blocks[0][first[n]:]
+			}
+			if len(end) > most {
+				blocks[last] = withoutBlank(blocks[last][:end[most]])
+			}
+		}
 		return []textList{listOfBlocks("paragraphs", blocks)}
 	}
 	var out []textList
@@ -545,6 +557,16 @@ func plainIn(lines []textLine) []textList {
 		out = append(out, listOfBlocks("paragraphs", blocks))
 	}
 	return out
+}
+
+// paragraphsOf is where the paragraphs of some lines begin.
+func paragraphsOf(b []textLine) (at []int) {
+	for i, l := range b {
+		if !l.blank() && (i == 0 || b[i-1].blank()) {
+			at = append(at, i)
+		}
+	}
+	return at
 }
 
 func listOfBlocks(kind string, blocks [][]textLine) textList {

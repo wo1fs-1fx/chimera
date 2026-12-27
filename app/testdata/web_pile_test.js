@@ -48,7 +48,7 @@ same(lib.phaseText(over, false), "Done: 24 mails in 6 parts on 2 computers", "wh
 same(words(lib.pileCard(over, key, false)), "| Studio (here) with mid:14b 2 parts , 2,000 tokens | Laptop with mid:14b 4 parts , 4,000 tokens", "who did how much, with which model");
 over.pile.done = 23;
 same(lib.phaseText(over, false), "Done: 23 of 24 mails in 6 parts on 2 computers", "and that one is missing");
-same(lib.phaseText({ ...over, phase: "combining", synth_model: "big:40b", synth_device: "Studio" }, true), "Writing what's about all of them on Studio with big:40b…", "the last lines, about all of them");
+same(lib.phaseText({ ...over, phase: "combining", synth_model: "big:40b", synth_device: "Studio" }, true), "Writing about all 24 mails together on Studio with big:40b…", "the last lines, about all of them");
 same([lib.phaseText({ ...over, phase: "cancelled" }, false), lib.phaseText({ ...over, phase: "error", error: "None of the parts came back." }, false)], ["Stopped", "None of the parts came back."], "stopped, or come to nothing, as every long task says it");
 // Eighty parts are as short as twelve, and of many that went back the newest three show.
 const many = { ...over, steps: Array.from({ length: 80 }, (_, i) => ({ ...over.steps[0], id: "s" + i })), pile: { ...over.pile, back: Array.from({ length: 9 }, (_, i) => ({ step: "s1", device: "Laptop", what: `Mail ${i} is missing.`, mended: true })) } };

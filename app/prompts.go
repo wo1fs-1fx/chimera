@@ -192,7 +192,7 @@ It is a pile only when all of this is true:
 3. The result is those answers one after the other: a list, a table, or a text or a program for each thing.
 One more line about all of them, a total at the end or an introduction, doesn't stand in the way: say it under "also".
 
-It is no pile when the things belong together or have to be seen together: chapters of one story, paragraphs of one text, steps of one plan, wishes for one page, game or program, parts of a program that call each other, numbers to add up, things to compare, sort, rank, group or choose from. It is no pile when the person wants it done in one go or by one alone. When you aren't sure, it is no pile.
+It is no pile when the things belong together or have to be seen together: chapters of one story, paragraphs of one text, steps of one plan, wishes for one page, game or program, parts of a program that call each other, numbers to add up, things to compare, sort, rank, group or choose from. That they are about the same subject or should sound alike is no reason: whoever answers knows the instructions. It is no pile when the person wants it done in one go or by one alone. When you aren't sure, it is no pile.
 
 Reply with JSON only. When it's no pile, only this:
 {"why": "one sentence: what the job is, and why the things have to be seen together", "pile": false}

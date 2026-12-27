@@ -177,7 +177,7 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 		{Role: "user", Content: contextBlock(req.history) + pileOutline(req.Goal, lists) + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
 	need := max(historyTokens(msgs)+pileAskRoom, (len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
 	return submitReq{Private: req.Private, Messages: msgs, Prefer: "part", Think: "off", TaskWork: true, NeedCtx: need,
-		Options: map[string]any{"num_predict": pileAskRoom}, Purpose: "Hydra: is it a pile?"}
+		Options: map[string]any{"num_predict": pileAskRoom, "temperature": 0}, Purpose: "Hydra: is it a pile?"} // the same request gets the same answer
 }
 
 // commaRe is a comma before the end of a list or an object, which models write and JSON doesn't have.
@@ -262,6 +262,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 			return nil, firstOf(ev.Error, "the question was called off")
 		}
 		says, ok = readPileSays(text)
+		q.Options = map[string]any{"num_predict": pileAskRoom} // asked the same way, it would say the same again
 	}
 	if !ok {
 		return nil, "the model's answer couldn't be read"
@@ -316,6 +317,9 @@ func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, st
 	}
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
 		also: says.Also, first: says.Where == "before"}
+	if says.Words <= 0 {
+		p.words = 80 // it didn't say
+	}
 	if p.title = strings.TrimSpace(strings.Trim(says.Title, `."`)); p.title == "" || utf8.RuneCountInString(p.title) > 60 {
 		p.title = upperFirst(p.many)
 	}
@@ -324,6 +328,11 @@ func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, st
 	if made { // but one of the request's lists has just as many, or it names no number: then that's what they are about
 		if k := slices.IndexFunc(lists, func(l textList) bool { return len(l.Items) == asked || asked < pileLeast && len(lists) == 1 }); k >= 0 {
 			at, made = k, false
+		}
+	}
+	if !made && (at < 0 || !lists[at].callsThem(p.one)) { // "mails", and it named the rules: the things called so are meant
+		if k := slices.IndexFunc(lists, func(l textList) bool { return l.callsThem(p.one) }); k >= 0 {
+			at = k
 		}
 	}
 	switch {
@@ -357,6 +366,17 @@ func (s pileSays) which(lists int) (at int, made bool) {
 	return -1, lists == 0
 }
 
+// callsThem says whether a list's things have that word in their names: "Mail 17".
+func (l textList) callsThem(one string) bool {
+	n := 0
+	for _, it := range l.Items {
+		if containsWord(alikeText(it.Name), alikeText(one)) {
+			n++
+		}
+	}
+	return one != "thing" && 5*n >= 4*len(l.Items)
+}
+
 // pileWord is what a thing is called, when it's a word or three.
 func pileWord(s, other string) string {
 	s = strings.TrimSpace(strings.Trim(s, `."'`))
@@ -370,10 +390,11 @@ func pileWord(s, other string) string {
 // the instructions, and after the first words of what's meant for all at the end of its last thing.
 func (p *pile) takeThings(goal string, l textList, first int, after string) {
 	items := slices.Clone(l.Items)
-	if first == 2 || first == 3 {
-		if !l.Numbered { // one that has a number is a thing
-			items = items[first-1:]
-		}
+	if first < 2 && strings.TrimSpace(goal[:l.from()]+goal[l.to():]) == "" {
+		first = 2 // the list is all there is, so what's to be done with it stands at its beginning
+	}
+	if (first == 2 || first == 3) && !l.Numbered { // one that has a number is a thing
+		items = items[first-1:]
 	}
 	last := &items[len(items)-1]
 	last.To = endBefore(goal, *last, after)
@@ -491,6 +512,9 @@ func (p *pile) takeForm(says pileSays, numbered bool) (why string) {
 		if len(says.Fields) > 0 {
 			p.form = pileObjects
 		}
+	}
+	if p.form == pileCode && len(says.Fields) > 0 && (p.inJSON || jsonAskedRe.MatchString(p.common)) { // JSON is no program
+		p.form = pileObjects
 	}
 	if p.form == pileText || p.form == pileCode {
 		return ""
