@@ -2892,7 +2892,7 @@ func (a *App) handleChatVMCSet(w http.ResponseWriter, r *http.Request) {
 	}
 	folder := ""
 	if on && sess.Folder == "" {
-		if folder, err = newChatFolder(sess.Title); err != nil {
+		if folder, err = a.sessions.NewFolder(sess.Title); err != nil {
 			writeErr(w, 500, "Couldn't make a folder for this chat: "+err.Error())
 			return
 		}

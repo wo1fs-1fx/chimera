@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.7** | not yet | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | not yet | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | not yet | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
 | **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
@@ -34,6 +35,11 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.7: a folder for every chat (not released yet)
+
+- **Each chat its own folder.** A new chat could be given a folder that another one had just got and hadn't put anything into yet. So the same words sent in two chats at once, to compare two models for instance, could land in one folder, and one chat's pictures took the place of the other's. A folder is its chat's from the start now.
+- **Two files of one name.** When two chats work in the same folder and each brings a different `logo.png` at the same moment, both are kept.
 
 ### 1.4.6: your own programs go first, there too (not released yet)
 
