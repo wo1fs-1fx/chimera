@@ -1022,7 +1022,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.3.10 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.4.0 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
@@ -1036,7 +1036,7 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
 
    On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
 
-2. **Press Update all.** The host's **Network** page now says that it's ready, by its number, such as **Chimera 1.3.10 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+2. **Press Update all.** The host's **Network** page now says that it's ready, by its number, such as **Chimera 1.4.0 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Meanwhile it goes on lending; it stops only just before it restarts, and what waits for it is answered once it's back. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
 4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. Pictures and pages you had opened in windows of their own on a Mac are opened again too, each in its place. Open Chimera yourself in that moment, and it shows the new one as soon as that's up. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 
