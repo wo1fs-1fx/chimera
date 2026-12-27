@@ -126,6 +126,7 @@ func TestStandInProgram(t *testing.T) {
 				}
 				answer(words(fmt.Sprintf(`{"status": "ok", "result": {"changes": %d}}`, changes)))
 			case "sleep":
+				note("asleep")
 			case "fall_over":
 				os.Exit(3)
 			case "huge":
@@ -344,6 +345,73 @@ func TestAServerThatMisbehaves(t *testing.T) {
 	}
 	if n := strings.Count(noted(), "started"); n != 3 {
 		t.Errorf("%d servers", n)
+	}
+}
+
+// Switched off, a program is let go of at once, also in the middle of a call; who waits for it gets none of it either. And
+// while it's busy, a new request's catalogue doesn't wait for it.
+func TestAProgramIsLetGoOfAtOnce(t *testing.T) {
+	a, _, ask := askingReply(t)
+	p, noted := madeUpProgram(t, "new")
+	a.programs.knows = []outsideProgram{p}
+	t.Cleanup(a.programs.Stop)
+	was := programTurnMost
+	t.Cleanup(func() { programTurnMost = was })
+	programTurnMost = 200 * time.Millisecond
+	call := func(tool string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.programs.Call(context.Background(), ask, "modeler/"+tool, nil, "")
+			done <- err
+		}()
+		return done
+	}
+	ended := func(what string, done chan error, says string) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("%s: %v", what, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: it goes on", what)
+		}
+	}
+	for i, end := range []func(){func() {
+		if err := a.programs.Switch("modeler", false); err != nil {
+			t.Error(err)
+		}
+	}, a.programs.Stop} { // the second as Chimera quits
+		if err := a.programs.Switch("modeler", true); err != nil {
+			t.Fatal(err)
+		}
+		busy := call("sleep")
+		waitFor(t, "the call", func() bool { return strings.Count(noted(), "asleep") == i+1 })
+		c := &orchCatalogue{Here: "Workshop"}
+		start := time.Now()
+		a.addPrograms(context.Background(), c, pluginScope{}, "Render a gate")
+		if took := time.Since(start); took > 3*time.Second || len(c.Outside) > 0 || !slices.Equal(c.NotNow, []string{"Modeler (busy with something else)"}) {
+			t.Errorf("a request meanwhile: %s, %v, %v", took, c.Outside, c.NotNow)
+		}
+		waits := call("list_objects")
+		time.Sleep(100 * time.Millisecond)
+		end()
+		ended("the call", busy, "switched off")
+		ended("the one that waited", waits, "isn't switched on")
+		waitFor(t, "its server's end", func() bool { return strings.Count(noted(), "ended\n") == i+1 })
+		if n := strings.Count(noted(), "started"); n != i+1 {
+			t.Errorf("%d servers, not %d", n, i+1)
+		}
+	}
+	// A yes that's gone by the time its server would be started doesn't start one.
+	s := NewProgramStore(a.dataDir)
+	l := s.liveAt("modeler", p.at())
+	if l == nil || s.liveAt("modeler", "/somewhere/else") != nil || s.liveAt("painter", p.at()) != nil {
+		t.Fatal("a server is there for the yes at that place alone")
+	}
+	l.over()
+	if err := l.ready(context.Background(), append([]string{p.at()}, p.Args...), nil); err == nil || l.server != nil || strings.Count(noted(), "started") != 2 {
+		t.Errorf("it was started though it's off: %v, %s", err, noted())
 	}
 }
 
