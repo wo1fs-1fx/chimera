@@ -84,6 +84,7 @@ func TestFromWhereACameraWouldSeeIt(t *testing.T) {
 		expect string
 	}{
 		{"the one that shows most of what was asked for", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60}), shows(0, map[string]int{"desk": 90, "cat": 60, "skull": 30}), shows(0, map[string]int{"desk": 90, "vase": 60, "skull": 30})}, from("3, 2, 0", 3)},
+		{"what was asked for goes before the rest", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60, "vase": 90}), {At: [3]float64{7, 2, 0}, To: [3]float64{0, 1, 0}, Seen: map[string]int{"desk": 90, "cat": 60, "skull": 30}}}, from("7, 2, 0", 3)},
 		{"what doesn't show from there either", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60})}, from("2, 2, 0", 2) + " Still not to be seen from there: `skull` at 1, 1, 1. Put it where nothing hides it."},
 		{"seen, but hardly", []otherView{shows(0, map[string]int{"desk": 90, "cat": 24, "skull": 24})}, ""},
 		{"it loses one that was asked for", []otherView{shows(0, map[string]int{"cat": 90, "vase": 90})}, ""},
