@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // orchChatBench is a chat's app with a stand-in Ollama and two computers that take jobs, and the orchestrator on.
@@ -101,7 +102,14 @@ func TestAReplyWithAnOrchestrator(t *testing.T) {
 		t.Errorf("what the next plan would be told: %+v", got)
 	}
 
-	// deleted, the chat takes its run along
+	// deleted, the chat takes its run along; one that has to stay keeps it
+	kept := len(orchRuns(a.dataDir))
+	os.Chmod(a.sessions.dir, 0o555)
+	err := a.deleteChat(s.ID)
+	os.Chmod(a.sessions.dir, 0o755)
+	if time.Sleep(100 * time.Millisecond); err == nil || kept == 0 || len(orchRuns(a.dataDir)) != kept {
+		t.Errorf("a chat that stays: %v, %d runs of %d", err, len(orchRuns(a.dataDir)), kept)
+	}
 	if err := a.deleteChat(s.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -196,18 +196,18 @@ class Packing(unittest.TestCase):
             m = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(m)
             os.makedirs(os.path.join(t, ".venv", "bin"))
-            for name, does in (("python", 'case "$*" in *"train.py train"*) while [ ! -f stop ]; do sleep 0.05; done; mkdir -p trained/best; echo x > trained/best/a; echo y > trained/log.jsonl; echo Done;; esac'), ("hf", "mkdir -p model")):
+            for name, does in (("python", 'case "$*" in "-c "*) [ ! -f no-cuda ] && exit 0; echo "No CUDA GPUs are available"; exit 1;; *"train.py train"*) while [ ! -f stop ]; do sleep 0.05; done; mkdir -p trained/best; echo x > trained/best/a; echo y > trained/log.jsonl; echo Done;; esac'), ("hf", "mkdir -p model")):
                 path = os.path.join(t, ".venv", "bin", name)
                 with open(path, "w") as f:
-                    f.write(f'#!/bin/sh\necho "{name} $*" >> did.txt\n{does}\n')
+                    f.write(f'#!/bin/sh\necho "{name} $*" | cut -c1-120 >> did.txt\n{does}\n')
                 os.chmod(path, 0o755)
 
-            def ready(card, *args):
-                """machine.py ready on a machine with such a card."""
+            def ready(card, driver, *args):
+                """machine.py ready on a machine with such a card and driver."""
                 out, was = io.StringIO(), os.getcwd()
                 try:
                     with contextlib.redirect_stdout(out), mock.patch.object(sys, "argv", ["machine.py", "ready", *args]), mock.patch.object(m.shutil, "disk_usage", return_value=mock.Mock(free=500 * 10**9)), \
-                            mock.patch.object(m, "memory", return_value=128), mock.patch.object(m, "cards", return_value=[card]):
+                            mock.patch.object(m, "memory", return_value=128), mock.patch.object(m, "cards", return_value=(card, driver)):
                         m.main()
                 except SystemExit as e:
                     out.write(str(e))
@@ -219,12 +219,25 @@ class Packing(unittest.TestCase):
                 got = subprocess.run([sys.executable, os.path.join(t, "machine.py"), what], capture_output=True, text=True, timeout=30)
                 return got.stdout + got.stderr
 
-            self.assertIn("won't do. Nothing was downloaded.", ready(47))
+            for card, driver, needs in ((47, 595, "47 GB in the cards: it needs 90"), (95, 570, "driver 570 for them: it needs 580"), (0, 0, "0 GB in the cards")):
+                said = ready(card, driver)
+                self.assertIn(needs, said)
+                self.assertIn("won't do. Nothing was downloaded.", said)
             self.assertFalse(os.path.exists(os.path.join(t, "did.txt")))
+            open(os.path.join(t, "no-cuda"), "w").close()
+            self.assertIn("The model wasn't downloaded.", ready(95, 580))
+            self.assertNotIn(b"hf ", read(t, "did.txt"))
+            for name in ("no-cuda", "did.txt"):
+                os.remove(os.path.join(t, name))
             self.assertIn("The model isn't here yet", say("train"))
-            self.assertIn("To train:", ready(95, "--price", "2.5", "--rounds", "2"))
-            self.assertEqual(read(t, "did.txt").decode().splitlines(), ["python -m pip install -q -r requirements.txt", f"hf download {m.MODEL} --revision {m.REVISION} --local-dir model", "python train.py try --price 2.5 --rounds 2"])
+            self.assertIn("To train:", ready(95, 580, "--price", "2.5", "--rounds", "2"))
+            did = read(t, "did.txt").decode().splitlines()
+            self.assertIn("python -c import torch", did.pop(1))
+            self.assertEqual(did, ["python -m pip install -q -r requirements.txt", f"hf download {m.MODEL} --revision {m.REVISION} --local-dir model", "python train.py try --price 2.5 --rounds 2"])
             self.assertEqual(read(t, "model", "FROM").decode(), f"{m.MODEL} {m.REVISION}\n")
+            for said, cards in (("97887, 580.95.05\n97887, 595.12\n", (190, 580)), ("", (0, 0)), ("No devices were found\n", (0, 0))):
+                with mock.patch.object(m.subprocess, "run", return_value=mock.Mock(stdout=said)):
+                    self.assertEqual(m.cards(), cards)
             self.assertIn("It's training now", say("train"))
             for what, says in (("train", "It's training already"), ("look", "It's training."), ("pack", "It's still training")):
                 self.assertIn(says, say(what))

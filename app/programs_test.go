@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,6 +126,7 @@ func TestStandInProgram(t *testing.T) {
 				}
 				answer(words(fmt.Sprintf(`{"status": "ok", "result": {"changes": %d}}`, changes)))
 			case "sleep":
+				note("asleep")
 			case "fall_over":
 				os.Exit(3)
 			case "huge":
@@ -345,6 +348,73 @@ func TestAServerThatMisbehaves(t *testing.T) {
 	}
 }
 
+// Switched off, a program is let go of at once, also in the middle of a call; who waits for it gets none of it either. And
+// while it's busy, a new request's catalogue doesn't wait for it.
+func TestAProgramIsLetGoOfAtOnce(t *testing.T) {
+	a, _, ask := askingReply(t)
+	p, noted := madeUpProgram(t, "new")
+	a.programs.knows = []outsideProgram{p}
+	t.Cleanup(a.programs.Stop)
+	was := programTurnMost
+	t.Cleanup(func() { programTurnMost = was })
+	programTurnMost = 200 * time.Millisecond
+	call := func(tool string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.programs.Call(context.Background(), ask, "modeler/"+tool, nil, "")
+			done <- err
+		}()
+		return done
+	}
+	ended := func(what string, done chan error, says string) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("%s: %v", what, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: it goes on", what)
+		}
+	}
+	for i, end := range []func(){func() {
+		if err := a.programs.Switch("modeler", false); err != nil {
+			t.Error(err)
+		}
+	}, a.programs.Stop} { // the second as Chimera quits
+		if err := a.programs.Switch("modeler", true); err != nil {
+			t.Fatal(err)
+		}
+		busy := call("sleep")
+		waitFor(t, "the call", func() bool { return strings.Count(noted(), "asleep") == i+1 })
+		c := &orchCatalogue{Here: "Workshop"}
+		start := time.Now()
+		a.addPrograms(context.Background(), c, pluginScope{}, "Render a gate")
+		if took := time.Since(start); took > 3*time.Second || len(c.Outside) > 0 || !slices.Equal(c.NotNow, []string{"Modeler (busy with something else)"}) {
+			t.Errorf("a request meanwhile: %s, %v, %v", took, c.Outside, c.NotNow)
+		}
+		waits := call("list_objects")
+		time.Sleep(100 * time.Millisecond)
+		end()
+		ended("the call", busy, "switched off")
+		ended("the one that waited", waits, "isn't switched on")
+		waitFor(t, "its server's end", func() bool { return strings.Count(noted(), "ended\n") == i+1 })
+		if n := strings.Count(noted(), "started"); n != i+1 {
+			t.Errorf("%d servers, not %d", n, i+1)
+		}
+	}
+	// A yes that's gone by the time its server would be started doesn't start one.
+	s := NewProgramStore(a.dataDir)
+	l := s.liveAt("modeler", p.at())
+	if l == nil || s.liveAt("modeler", "/somewhere/else") != nil || s.liveAt("painter", p.at()) != nil {
+		t.Fatal("a server is there for the yes at that place alone")
+	}
+	l.over()
+	if err := l.ready(context.Background(), append([]string{p.at()}, p.Args...), nil); err == nil || l.server != nil || strings.Count(noted(), "started") != 2 {
+		t.Errorf("it was started though it's off: %v, %s", err, noted())
+	}
+}
+
 // A catalogue holds a few tools of an open program that's switched on, for a request about such work.
 func TestACatalogueHoldsAFewOfAProgramsTools(t *testing.T) {
 	a, _, _ := askingReply(t)
@@ -430,5 +500,103 @@ func TestBlendersCard(t *testing.T) {
 		if code, _ := do("POST", path, body); code != 404 && code != 400 {
 			t.Errorf("%s: %d", path, code)
 		}
+	}
+}
+
+// CHIMERA_TEST_OPEN_BLENDER is a Blender (5.1 or newer) that this opens a window of its own with: a new scene, its first
+// settings and the MCP add-on that's installed for it. A plan has the objects listed, a crate added and a picture taken,
+// as a request would, and a no changes nothing. CHIMERA_TEST_KEEP is a folder for the picture.
+func TestARealBlenderWithItsServer(t *testing.T) {
+	blender, p := os.Getenv("CHIMERA_TEST_OPEN_BLENDER"), &ownPrograms[0]
+	if blender == "" || p.at() == "" {
+		t.Skip("CHIMERA_TEST_OPEN_BLENDER isn't set, or Blender's server isn't here")
+	}
+	if p.open() {
+		t.Fatal("a Blender listens already, and what's open in it may be the person's")
+	}
+	cmd := exec.Command(blender, "--factory-startup", "--online-mode", "--no-window-focus", "--window-geometry", "60", "60", "1200", "800", "--python-expr",
+		"import bpy\nbpy.context.preferences.view.show_splash = False\nbpy.ops.preferences.addon_enable(module='bl_ext.user_default.mcp')")
+	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir()) // where it puts the scene it's closed with
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	waitFor(t, "Blender to listen", p.open)
+
+	const code = "import bpy\nbpy.ops.mesh.primitive_cube_add(size=1.5, location=(2.6, -1.2, 0.75))\nbpy.context.object.name = 'Crate'\nresult = {'made': bpy.context.object.name}"
+	quoted, _ := json.Marshal(code)
+	r, _, m := orchRunBench(t, `{"title": "A crate", "pieces": [
+	 {"id": "before", "by": "tool", "tool": "blender/get_objects_summary", "checks": [{"kind": "has", "words": ["Cube", "Camera", "Light"]}, {"kind": "lacks", "words": ["Crate"]}]},
+	 {"id": "crate", "by": "tool", "tool": "blender/execute_blender_code", "args": {"code": `+string(quoted)+`}, "depends_on": ["before"], "checks": [{"kind": "has", "words": ["Crate"]}]},
+	 {"id": "after", "by": "tool", "tool": "blender/get_objects_summary", "depends_on": ["crate"], "checks": [{"kind": "has", "words": ["Crate"]}]},
+	 {"id": "view", "by": "tool", "tool": "blender/get_screenshot_of_area_as_image", "args": {"area_ui_type": "VIEW_3D"}, "makes": ["view.png"], "depends_on": ["after"], "checks": [{"kind": "picture", "min": 400}]}],
+	 "build": {"makes": "crate.md", "checks": [{"kind": "has", "words": ["view.png"]}]}}`, "Write crate.md: what's in the scene now, and `view.png` under it.")
+	r.req.Text = "Put a crate beside the cube in my Blender scene and show me the view."
+	a := r.app
+	sess := a.sessions.New()
+	if err := a.sessions.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	gen := &generation{id: "g1", sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+	a.gens.mu.Lock()
+	a.gens.gens[gen.id] = gen
+	a.gens.mu.Unlock()
+	r.permits = &permits{app: a, gen: gen, chat: sess.ID}
+	t.Cleanup(a.programs.Stop)
+	if err := a.programs.Switch(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	a.addPrograms(t.Context(), r.cat, pluginScope{}, r.req.Text)
+	_, ch := gen.Subscribe()
+	asked, yes := make(chan *Ask, 9), atomic.Bool{}
+	yes.Store(true)
+	go func() { // the person
+		for ev := range ch {
+			if ev.Type == "ask" && ev.Ask != nil {
+				asked <- ev.Ask
+				answerIt(t, a, fmt.Sprintf(`{"ask": %q, "yes": %v}`, ev.Ask.ID, yes.Load()), false)
+			}
+		}
+	}()
+	line, err := r.before(t.Context())
+	if err != nil {
+		t.Fatal(err, r.rec.Tries)
+	}
+	for _, d := range r.done {
+		if d.State != pieceDone {
+			t.Errorf("%s: %s, %s\n%s", d.ID, d.State, d.Why, truncate(d.Answer, 600))
+		}
+		t.Logf("%s: %s in %.1f s: %s", d.ID, d.State, d.Secs, truncate(d.Answer, 300))
+	}
+	if len(asked) != 1 {
+		t.Errorf("%d questions, and only the code can change anything", len(asked))
+	} else if q := <-asked; q.Code != code || q.Title != "Use execute_blender_code in Blender?" {
+		t.Errorf("the question: %+v", q)
+	}
+	if !strings.Contains(line, "view.png") || !strings.Contains(line, "Crate") {
+		t.Errorf("the build hears:\n%s", line)
+	}
+	if talk := m.asked[0]; !strings.Contains(talk[len(talk)-1].Content, "- blender/execute_blender_code(code): ") {
+		t.Error("the model isn't told of Blender's tools")
+	}
+	if at := os.Getenv("CHIMERA_TEST_KEEP"); at != "" {
+		b, _ := os.ReadFile(filepath.Join(r.ts.folder, "view.png"))
+		if err := os.WriteFile(filepath.Join(at, "view.png"), b, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+
+	call := func(tool string, args orchArgs) (mcpSaid, error) {
+		return a.programs.Call(t.Context(), r.permits, p.ID+"/"+tool, args, "")
+	}
+	if said, err := call("execute_blender_code", orchArgs{"code": "import bpy\nresult = {'at': bpy.data.objects['Barrel'].name}"}); err != nil || !said.Failed || !strings.Contains(said.Words, "Barrel") {
+		t.Errorf("code that goes wrong: %+v, %v", said, err)
+	}
+	yes.Store(false)
+	if _, err := call("execute_blender_code", orchArgs{"code": "import bpy\nbpy.data.objects.remove(bpy.data.objects['Crate'])"}); !errors.Is(err, errSaidNo) {
+		t.Errorf("a no: %v", err)
+	}
+	if said, err := call("get_objects_summary", nil); err != nil || !strings.Contains(said.Words, "Crate") {
+		t.Errorf("after the no: %+v, %v", said, err)
 	}
 }

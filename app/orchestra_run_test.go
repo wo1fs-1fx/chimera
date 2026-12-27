@@ -278,6 +278,18 @@ func TestARunIsStopped(t *testing.T) {
 	}
 	r.ts.jobs.settle(ctx, genEvent{Type: "cancelled"})
 	waitFor(t, "the jobs' end", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.stopped == 2 })
+	// What waited for this computer's tools doesn't begin with them afterwards.
+	r.app.programs = NewProgramStore(t.TempDir())
+	r.ts.assets = r.app.gens.newEngineAssets(&generation{id: "g2", subs: map[chan genEvent]struct{}{}}, "", chatReq{Detail: "medium"})
+	for tool, args := range map[string]orchArgs{"read_file": {"path": "notes.md"}, "modeler/list_objects": nil,
+		"make_assets": {"assets": []any{map[string]any{"kind": "picture", "look": "a harbor gate"}}}} {
+		if err := r.once(ctx, &orchPiece{ID: "late", By: byTool, Tool: tool, Args: args}, &orchDone{}, ""); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s begins after the stop: %v", tool, err)
+		}
+	}
+	if said, why := r.look(ctx, "song.wav", "Is it slow?"); said != "" || why != "it was stopped" {
+		t.Errorf("a look after the stop: %q, %q", said, why)
+	}
 }
 
 // A plan that can't work goes back with what's wrong, three times at most.
@@ -303,6 +315,66 @@ func TestAPlanIsWrittenAgain(t *testing.T) {
 	r, _, _ = orchRunBench(t)
 	if _, err := r.before(context.Background()); err == nil || err.Error() != "its server has gone" {
 		t.Errorf("with nobody there: %v", err)
+	}
+}
+
+// A 3D model that a Head makes for a plan is looked over like one in a chat, and the model that leads hears what was found.
+func TestAHeadsModelIsLookedOver(t *testing.T) {
+	r, _, _ := orchRunBench(t, `{"title": "Hall", "pieces": [
+	 {"id": "chair", "by": "head", "head": "hunyuan3d-mac", "uses": ["chair.png"], "prompt": "a chair", "makes": ["chair.glb"], "checks": [{"kind": "model"}]},
+	 {"id": "guard", "by": "head", "head": "hunyuan3d-mac", "uses": ["guard.png"], "prompt": "a guard", "makes": ["guard.glb"], "checks": [{"kind": "model"}]}]}`)
+	for i := range r.cat.Heads {
+		if h := &r.cat.Heads[i]; h.ID == "hunyuan3d-mac" {
+			h.On = []string{"Studio"}
+		}
+	}
+	right := chair(t)
+	for name, b := range map[string][]byte{"chair.png": drawingOf(t, right, true), "guard.png": []byte(orchPNG(t, 64, 64))} {
+		r.req.Files = append(r.req.Files, orchFile{Path: name})
+		if err := os.WriteFile(filepath.Join(r.ts.folder, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.app.assetSteps = func(_ context.Context, _ assetMaker, _ string, input []byte, _ func(string, float64)) ([]StepFile, string, error) {
+		if strings.Contains(string(input), "a chair") {
+			return []StepFile{{Name: "mesh.glb", Data: turnedGLB(right, 1)}}, "a chair of two parts.", nil
+		}
+		return []StepFile{{Name: "mesh.glb", Data: walker(t, handOnThigh)}}, "", nil
+	}
+	line, err := r.before(t.Context())
+	if err != nil {
+		t.Fatal(err, r.rec.Tries)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.ts.folder, "chair.glb")); err != nil || !sameShape3D(t, b, right) {
+		t.Errorf("the chair doesn't stand: %v, %+v", err, r.piece("chair"))
+	}
+	for _, want := range []string{"a chair of two parts. It came upside down, so Chimera turned it.", handOnThighSays} {
+		if !strings.Contains(line, want) {
+			t.Errorf("it isn't told %q:\n%s", want, line)
+		}
+	}
+	// One that was handed in lies as it's meant to: nobody is asked about it.
+	o := newArmsOllama(t)
+	o.loaded, o.says = true, `{"right":"C"}`
+	r.app.ollama = NewOllamaMonitor(r.app, o.srv.URL)
+	r.app.sysMu.Lock()
+	r.app.sys = detectSysInfo()
+	r.app.sysMu.Unlock()
+	r.app.ollama.check()
+	asked := func(uses string) (int, string) {
+		d := &orchDone{}
+		if err := r.once(t.Context(), &orchPiece{ID: "again", By: byHead, Head: "hunyuan3d-mac", Uses: []string{uses}, Prompt: "a chair", Makes: []string{"again.glb"}}, d, ""); err != nil {
+			t.Fatalf("%s: %v", uses, err)
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return len(o.asked), d.Answer
+	}
+	if n, said := asked("chair.glb"); n > 0 || said != "a chair of two parts." {
+		t.Errorf("a model that was handed in: %d looks, %q", n, said)
+	}
+	if n, _ := asked("guard.png"); n == 0 {
+		t.Error("a picture that doesn't tell: nobody is asked")
 	}
 }
 

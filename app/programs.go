@@ -40,9 +40,12 @@ const programToolsMost = 8 // of one program, in one catalogue
 // (Tests set their own.)
 var (
 	programCallMost  = 5*time.Minute + 10*time.Second // Blender's own server gives up after five minutes
+	programTurnMost  = 5 * time.Second                // how long a request's catalogue waits for one that's busy
 	programIdleMost  = 10 * time.Minute               // then its server is stopped
 	programListsLast = 5 * time.Minute                // how long a list of its tools is good for
 )
+
+var errProgramBusy = errors.New("busy with something else")
 
 // outsideProgram is what Chimera knows of such a program.
 type outsideProgram struct {
@@ -88,8 +91,11 @@ type ProgramStore struct {
 
 // programLive is a program's server while it runs. turn is held by whoever uses it: such a program does one thing at a time.
 type programLive struct {
-	turn   chan struct{}
-	server *mcpServer // with the turn
+	turn chan struct{}
+	off  context.Context // ends once it isn't to be used any more, and whatever is done with it ends too
+	over context.CancelFunc
+
+	server *mcpServer // with the turn, like the rest
 	tools  []mcpTool
 	listed time.Time
 	idle   *time.Timer
@@ -192,27 +198,30 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 		l = nil
 	}
 	s.mu.Unlock()
-	l.end()
+	if l != nil {
+		ended := make(chan struct{})
+		go func() { defer close(ended); l.end() }()
+		select {
+		case <-ended:
+		case <-time.After(time.Second): // the page isn't kept waiting for a server that takes its time
+		}
+	}
 	return err
 }
 
 // end stops a server that isn't to be used any more, also in the middle of a call.
 func (l *programLive) end() {
-	if l == nil {
-		return
-	}
-	select {
-	case l.turn <- struct{}{}:
-	default: // a call has it: once its server ends, so does the call
-		go func() {
-			l.turn <- struct{}{}
-			l.close()
-			<-l.turn
-		}()
-		return
-	}
+	l.over() // who has the turn is called off by that, and gives it back
+	l.turn <- struct{}{}
 	l.close()
 	<-l.turn
+}
+
+// while is ctx, which ends as well once the program isn't to be used any more.
+func (l *programLive) while(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(l.off, cancel)
+	return ctx, func() { stop(); cancel() }
 }
 
 // close stops the server. For who has the turn.
@@ -241,23 +250,48 @@ func (s *ProgramStore) Stop() {
 	wg.Wait()
 }
 
-// take has a program's server ready, with its tools listed, for the caller alone until leave is called.
-func (s *ProgramStore) take(ctx context.Context, p *outsideProgram) (l *programLive, leave func(), err error) {
+// liveAt is a program's while the person's yes to its server at that place holds (nil: it doesn't).
+func (s *ProgramStore) liveAt(id, at string) *programLive {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || at == "" || s.on[id] != at {
+		return nil
+	}
+	l := s.live[id]
+	if l == nil {
+		l = &programLive{turn: make(chan struct{}, 1)}
+		l.off, l.over = context.WithCancel(context.Background())
+		s.live[id] = l
+	}
+	return l
+}
+
+// take has a program's server ready, with its tools listed, for the caller alone until leave is called. most is how long
+// it may wait while somebody else has it (0: until ctx ends).
+func (s *ProgramStore) take(ctx context.Context, p *outsideProgram, most time.Duration) (l *programLive, leave func(), err error) {
+	off := errors.New(p.Name + " isn't switched on for models")
 	at := s.use(p)
 	if at == "" {
-		return nil, nil, errors.New(p.Name + " isn't switched on for models")
+		return nil, nil, off
 	}
 	if !p.open() {
 		return nil, nil, errors.New(p.notOpen())
 	}
-	s.mu.Lock()
-	if l = s.live[p.ID]; l == nil {
-		l = &programLive{turn: make(chan struct{}, 1)}
-		s.live[p.ID] = l
+	if l = s.liveAt(p.ID, at); l == nil {
+		return nil, nil, off
 	}
-	s.mu.Unlock()
+	var late <-chan time.Time
+	if most > 0 {
+		t := time.NewTimer(most)
+		defer t.Stop()
+		late = t.C
+	}
 	select {
 	case l.turn <- struct{}{}:
+	case <-l.off.Done():
+		return nil, nil, off
+	case <-late:
+		return nil, nil, errProgramBusy
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	}
@@ -265,7 +299,7 @@ func (s *ProgramStore) take(ctx context.Context, p *outsideProgram) (l *programL
 		l.idle.Stop()
 	}
 	leave = func() {
-		if !s.has(p.ID, l) { // switched off meanwhile
+		if l.off.Err() != nil { // switched off meanwhile
 			l.close()
 		} else if l.server != nil {
 			l.idle = time.AfterFunc(programIdleMost, func() {
@@ -279,37 +313,43 @@ func (s *ProgramStore) take(ctx context.Context, p *outsideProgram) (l *programL
 		}
 		<-l.turn
 	}
-	if l.server != nil && l.server.ended() {
-		l.close()
-	}
-	if l.server == nil {
-		if l.server, err = startMCP(ctx, append([]string{at}, p.Args...), programEnv(), os.TempDir()); err != nil {
-			l.server = nil
-			leave()
-			return nil, nil, fmt.Errorf("%s: %w", p.Name, err)
-		}
-	}
-	if l.tools == nil || l.server.changedTools() || time.Since(l.listed) > programListsLast {
-		tctx, cancel := context.WithTimeout(ctx, mcpStartWait)
-		tools, err := l.server.tools(tctx)
-		cancel()
-		if err != nil {
-			leave()
-			return nil, nil, fmt.Errorf("%s: %w", p.Name, err)
-		}
-		l.tools, l.listed = slices.DeleteFunc(tools, func(t mcpTool) bool { return slices.Contains(p.Never, t.Name) }), time.Now()
-	}
-	if !s.has(p.ID, l) {
+	if err = l.ready(ctx, append([]string{at}, p.Args...), p.Never); err != nil {
 		leave()
-		return nil, nil, errors.New(p.Name + " isn't switched on for models")
+		if err = fmt.Errorf("%s: %w", p.Name, err); l.off.Err() != nil {
+			err = off
+		}
+		return nil, nil, err
 	}
 	return l, leave, nil
 }
 
-func (s *ProgramStore) has(id string, l *programLive) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.live[id] == l
+// ready starts the server unless it runs, and lists its tools unless they were lately. For who has the turn.
+func (l *programLive) ready(ctx context.Context, argv, never []string) error {
+	if err := l.off.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := l.while(ctx)
+	defer cancel()
+	if l.server != nil && l.server.ended() {
+		l.close()
+	}
+	if l.server == nil {
+		m, err := startMCP(ctx, argv, programEnv(), os.TempDir())
+		if err != nil {
+			return err
+		}
+		l.server = m
+	}
+	if l.tools == nil || l.server.changedTools() || time.Since(l.listed) > programListsLast {
+		tctx, cancel := context.WithTimeout(ctx, mcpStartWait)
+		defer cancel()
+		tools, err := l.server.tools(tctx)
+		if err != nil {
+			return err
+		}
+		l.tools, l.listed = slices.DeleteFunc(tools, func(t mcpTool) bool { return slices.Contains(never, t.Name) }), time.Now()
+	}
+	return l.off.Err()
 }
 
 func (p *outsideProgram) notOpen() string {
@@ -346,11 +386,14 @@ func (a *App) addPrograms(ctx context.Context, c *orchCatalogue, scope pluginSco
 		if a.programs.use(p) == "" || !slices.ContainsFunc(p.About, func(w string) bool { return said[w] }) {
 			continue
 		}
-		l, leave, err := a.programs.take(ctx, p)
+		l, leave, err := a.programs.take(ctx, p, programTurnMost)
 		if err != nil {
-			log.Printf("programs: %v", err)
+			log.Printf("programs: %s isn't offered: %v", p.Name, err)
 			why := "it couldn't be reached"
-			if !p.open() {
+			switch {
+			case errors.Is(err, errProgramBusy):
+				why = err.Error()
+			case !p.open():
 				why = "not open, or its MCP add-on is off"
 			}
 			c.NotNow = append(c.NotNow, p.Name+" ("+why+")")
@@ -428,7 +471,7 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 		return said, fmt.Errorf("There's no program %q here.", shortLine(from, 60))
 	}
 	find := func() (l *programLive, leave func(), t mcpTool, err error) {
-		if l, leave, err = s.take(ctx, p); err != nil {
+		if l, leave, err = s.take(ctx, p, 0); err != nil {
 			return
 		}
 		i := slices.IndexFunc(l.tools, func(t mcpTool) bool { return t.Name == name })
@@ -466,6 +509,8 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 	defer leave()
 	cctx, cancel := context.WithTimeout(ctx, programCallMost)
 	defer cancel()
+	cctx, done := l.while(cctx)
+	defer done()
 	start := time.Now()
 	said, err = l.server.call(cctx, name, args)
 	log.Printf("programs: %s: %.1fs, failed %v, error %v", id, time.Since(start).Seconds(), said.Failed, err != nil)
@@ -473,6 +518,8 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 		switch {
 		case ctx.Err() != nil:
 			err = errors.New("the person stopped it")
+		case l.off.Err() != nil:
+			err = errors.New("it was switched off for models meanwhile")
 		case cctx.Err() != nil:
 			err = fmt.Errorf("it took longer than %s, so Chimera gave up on it", fmtSecs(programCallMost.Seconds()))
 		}
