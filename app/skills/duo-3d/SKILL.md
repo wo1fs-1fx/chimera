@@ -26,7 +26,7 @@ If this chat has no model files yet, reply with one or two sentences and one blo
  {"name": "ground", "kind": "ground", "look": "dry dirt with patches of grass and small stones"}]
 ```
 
-- Kinds: character (human shapes, standing, no weapons or backpacks in the look), weapon, vehicle, object, plant, ground.
+- Kinds: character (human shapes, standing, no weapons or backpacks in the look), weapon, vehicle, object, plant, ground, wall.
 - `size` is the longest side in metres (plants: the height). Pick looks that differ clearly.
 - Chimera then answers with each file's path, size and facing. Only then write the game.
 

@@ -123,7 +123,7 @@ func TestDetailDecidesHowMuchIsMade(t *testing.T) {
 	if !slices.Equal(names, []string{"oak", "ground", "sky"}) || !strings.HasPrefix(note, "Left out bush:") {
 		t.Fatalf("medium kept %v, %q", names, note)
 	}
-	if kept, note = withinBudget(scene, detailBudgets["low"], nil); len(kept) != 0 || !strings.Contains(note, "no plants, ground or sky") {
+	if kept, note = withinBudget(scene, detailBudgets["low"], nil); len(kept) != 0 || !strings.Contains(note, "no plants, ground, walls or sky") {
 		t.Fatalf("low kept %d, %q", len(kept), note)
 	}
 	words, opts := assetPicture(assetAsk{Kind: kindVehicle, Look: "A white van."})
@@ -344,7 +344,24 @@ func TestAssetWorkIsSharedAmongComputers(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeComputers{png: propPicture(t), glb: glb}
+	both := make(chan struct{}) // closed once both computers have a step: with stand-ins this quick, the first one could be through with everything before the other begins
+	var one sync.Mutex
+	first := "?"
 	f.fail = func(device, kind string) error {
+		one.Lock()
+		switch first {
+		case "?":
+			first = device
+		case device, "both":
+		default:
+			first = "both"
+			close(both)
+		}
+		one.Unlock()
+		select {
+		case <-both:
+		case <-time.After(3 * time.Second):
+		}
 		if device == "fx2" && kind == "mesh" {
 			return errors.New("out of memory")
 		}
@@ -403,8 +420,8 @@ func TestAssetWorkIsSharedAmongComputers(t *testing.T) {
 	if o := jobs[4].made; o.Facts.Triangles != 8 || o.MIME != "model/gltf-binary" || o.Facts.Size[1] != 6 {
 		t.Fatalf("the oak: %+v", o.Facts)
 	}
-	if g := jobs[5].made; g.MIME != "image/png" {
-		t.Fatalf("the ground: %s", g.MIME)
+	if g := jobs[5].made; g.MIME != "image/jpeg" || len(g.Also) != 2 {
+		t.Fatalf("the ground: %s and %d files with it", g.MIME, len(g.Also))
 	}
 	mu := strings.Join(f.ran, "\n")
 	if strings.Count(mu, "picture ") < 6 { // the angled car was drawn twice
@@ -659,16 +676,16 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	for _, f := range first.Files {
 		names = append(names, f.Name)
 	}
-	if !slices.Equal(names, []string{"rifle.glb", "rifle-drawing.png", "oak.glb", "oak-drawing.png", "ground.png", "sky.jpg", "sky-drawing.png"}) {
+	if !slices.Equal(names, []string{"rifle.glb", "rifle-drawing.png", "oak.glb", "oak-drawing.png", "ground.jpg", "sky.jpg", "sky-drawing.png"}) {
 		t.Fatalf("files on the reply: %v", names)
 	}
-	if !strings.Contains(first.Note, "Left out moon: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).") ||
+	if !strings.Contains(first.Note, "Left out moon: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground, walls and sky).") ||
 		!strings.Contains(first.Note, "Chimera made rifle, oak, ground and sky here") {
 		t.Fatalf("note: %q", first.Note)
 	}
-	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.jpg (sky", "MirroredRepeatWrapping", "scene.background = sky", "Now write the whole game",
+	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.jpg (ground", "assets/sky.jpg (sky", "function surface(file, across, up, every)", "scene.background = sky", "Now write the whole game",
 		// what Detail left out is said to the model too, or it loads a file that isn't there
-		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).`,
+		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground, walls and sky).`,
 		"Load only the files listed above: what wasn't made has no file, so leave it out of the game."} {
 		if !strings.Contains(by.Content, want) {
 			t.Errorf("Chimera's message lacks %q:\n%s", want, by.Content)
@@ -677,7 +694,7 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	if by.By != byChimera || last.Status != "" || !strings.Contains(last.Content, "console.log") {
 		t.Fatalf("then: %+v / %+v", by.By, last)
 	}
-	for _, f := range []string{"assets/rifle.glb", "assets/oak.glb", "assets/ground.png", "assets/sky.jpg"} {
+	for _, f := range []string{"assets/rifle.glb", "assets/oak.glb", "assets/ground.jpg", "assets/ground-normal.png", "assets/ground-rough.jpg", "assets/sky.jpg"} {
 		if _, err := os.Stat(filepath.Join(sess.Folder, f)); err != nil {
 			t.Error(err)
 		}
@@ -707,7 +724,7 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(sess.Folder, "assets", ".hidden.png"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(sess.Folder, "assets", "notes.txt"), []byte("x"), 0o644)
-	if have := a.assetsWords("medium", pluginScope{}, sess.Folder); !strings.Contains(have, "This chat's folder already has assets/ground.png, assets/oak.glb, assets/rifle.glb and assets/sky.jpg: use those by their paths, and ask only for new ones.") || strings.Contains(have, "no models yet") {
+	if have := a.assetsWords("medium", pluginScope{}, sess.Folder); !strings.Contains(have, "This chat's folder already has assets/ground.jpg, assets/oak.glb, assets/rifle.glb and assets/sky.jpg: use those by their paths, and ask only for new ones.") || strings.Contains(have, "no models yet") {
 		t.Errorf("a chat with models: %s", have)
 	}
 	var rifle string

@@ -39,7 +39,7 @@ const ENEMY = { file: "characters/zombie.glb", hp: 70, speed: 1.4, damage: 10, r
 const GUNS = [{ file: "assets/rifle.glb", name: "Rifle", damage: 26, every: 0.12, mag: 30, auto: true }];
 const PROPS = [["assets/car.glb", -6, -5, 0.7], ["assets/crate.glb", 3.5, -3, 0.3], ["assets/crate.glb", -3, 8, 1.2]]; // file, x, z, turn
 const PLANTS = [["assets/oak.glb", 18]]; // file, how many round the edge
-const GROUND = "assets/ground.png", SKY = "assets/sky.jpg";
+const GROUND = "assets/ground", SKY = "assets/sky.jpg"; // a ground or wall goes by its name without an ending: it has three files
 const HALF = 18; // the map runs from -HALF to HALF
 const WAVES = [3, 5, 8];
 const FOG = 0x8a928a;
@@ -69,6 +69,11 @@ scene.add(sun, new THREE.HemisphereLight(0xdde8ff, 0x55483a, 1.8));
 const gltf = new GLTFLoader(), textures = new THREE.TextureLoader();
 const model = (file) => gltf.loadAsync(file).catch((e) => (console.warn(file, e.message), null));
 const picture = (file) => textures.loadAsync(file).then((t) => ((t.colorSpace = THREE.SRGBColorSpace), t)).catch(() => null);
+async function surface(file, across, up, every) { // a ground or wall from Chimera, for a shape so many metres wide and high; every: how many metres one picture of it covers
+  const [map, normalMap, rough] = await Promise.all([".jpg", "-normal.png", "-rough.jpg"].map((end) => (file ? picture(file + end) : null)));
+  for (const t of [map, normalMap, rough]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(across / every, up / every); t.anisotropy = 8; if (t !== map) t.colorSpace = THREE.NoColorSpace; }
+  return new THREE.MeshStandardMaterial({ color: map ? 0xffffff : 0x56524a, map, normalMap, roughnessMap: rough, aoMap: rough });
+}
 const shade = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
 function block(w, h, d, color) {
   const g = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
@@ -110,9 +115,8 @@ function wallAt(ray) {
   return best;
 }
 async function world() {
-  const [ground, sky] = await Promise.all([picture(GROUND), picture(SKY)]);
-  if (ground) { ground.wrapS = ground.wrapT = THREE.MirroredRepeatWrapping; ground.repeat.set(HALF, HALF); }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 4, HALF * 4), new THREE.MeshStandardMaterial({ color: ground ? 0xffffff : 0x56524a, map: ground, roughness: 0.95 }));
+  const [ground, sky] = await Promise.all([surface(GROUND, HALF * 4, HALF * 4, 4), picture(SKY)]);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 4, HALF * 4), ground);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);

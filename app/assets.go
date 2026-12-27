@@ -48,14 +48,15 @@ var kindWords = map[string]string{
 	"vehicle": kindVehicle, "car": kindVehicle, "truck": kindVehicle, "tank": kindVehicle, "ship": kindVehicle, "aircraft": kindVehicle,
 	"object": kindObject, "prop": kindObject, "item": kindObject, "furniture": kindObject, "crate": kindObject, "building": kindObject, "rock": kindObject, "mesh": kindObject,
 	"plant": kindPlant, "tree": kindPlant, "bush": kindPlant, "grass": kindPlant, "foliage": kindPlant, "flower": kindPlant,
-	"ground": kindGround, "floor": kindGround, "terrain": kindGround, "texture": kindGround,
+	"ground": kindGround, "floor": kindGround, "terrain": kindGround,
+	"wall": kindWall, "walls": kindWall, "ceiling": kindWall, "roof": kindWall, "facade": kindWall, "material": kindWall, "texture": kindWall, "surface": kindWall, "pattern": kindWall, "wallpaper": kindWall, "tile": kindWall,
 	"picture": kindPicture, "image": kindPicture, "photo": kindPicture, "photograph": kindPicture, "illustration": kindPicture, "painting": kindPicture, "artwork": kindPicture, "art": kindPicture,
 	"scene": kindPicture, "portrait": kindPicture, "poster": kindPicture, "banner": kindPicture, "hero": kindPicture, "key art": kindPicture,
 	"sky": kindSky, "skybox": kindSky, "backdrop": kindSky, "background": kindSky, "panorama": kindSky,
 }
 
 // assetDefaultSize is each kind's size when the model gives none, in metres.
-var assetDefaultSize = map[string]float64{kindCharacter: 1.8, kindWeapon: 0.9, kindVehicle: 4.2, kindObject: 1.0, kindPlant: 4.0, kindGround: 4.0}
+var assetDefaultSize = map[string]float64{kindCharacter: 1.8, kindWeapon: 0.9, kindVehicle: 4.2, kindObject: 1.0, kindPlant: 4.0, kindGround: 4.0, kindWall: 3.0}
 
 // assetBudget is what one request may ask for: characters, 3D props (weapon, vehicle,
 // object), flat things (plant cards, ground, sky) and pictures for a page.
@@ -320,7 +321,7 @@ func assetSize(v any, kind string) float64 {
 
 // withinBudget keeps what a budget allows, in the order asked, and says what was left
 // out. Things used again from the shelf cost no time, so they don't count. The first
-// ground and the first sky take their places before any plant: a scene is set in them,
+// ground, wall and sky take their places before any plant: a scene is set in them,
 // and the first watched run lost its sky to a tree (Nov 29).
 func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kept []assetAsk, note string) {
 	limit := b.byClass()
@@ -337,7 +338,7 @@ func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kep
 	var order []int
 	backdrop := map[string]bool{}
 	for i, a := range asks {
-		if (a.Kind == kindGround || a.Kind == kindSky) && !backdrop[a.Kind] {
+		if (isSurface(a.Kind) || a.Kind == kindSky) && !backdrop[a.Kind] {
 			backdrop[a.Kind] = true
 			order = append(order, i)
 		}
@@ -382,9 +383,9 @@ func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kep
 }
 
 func budgetWords(b assetBudget) string {
-	flats := "no plants, ground or sky"
+	flats := "no plants, ground, walls or sky"
 	if b.Flats > 0 {
-		flats = fmt.Sprintf("%d of plants, ground and sky", b.Flats)
+		flats = fmt.Sprintf("%d of plants, ground, walls and sky", b.Flats)
 	}
 	return fmt.Sprintf("%s, %s and %s", plural(b.Characters, "character"), plural(b.Props, "3D prop"), flats)
 }
@@ -424,6 +425,8 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 		return look + ", the whole plant from the ground up, front view. " + plantPhoto(a), map[string]any{}
 	case kindGround:
 		return "Top-down photo of " + look + ", looking straight down, flat even light, no shadows, the surface fills the whole picture, a seamless repeating texture", map[string]any{}
+	case kindWall:
+		return "Photo of " + look + ", seen exactly from the front, flat even light, no shadows, the surface fills the whole picture edge to edge, no floor, no ceiling, no other objects, a seamless repeating texture", map[string]any{}
 	case kindSky:
 		return "Wide panorama of " + look + ", the distant horizon in the lower third, nothing in the foreground, no people, wide picture", map[string]any{"shape": "wide", "width": wide[0], "height": wide[1]} // some tools know only numbers: a square one stretched round the horizon has a flat moon
 	}
@@ -471,6 +474,7 @@ type assetFacts struct {
 	Grip      bool            `json:"grip,omitempty"`      // a weapon whose grip is at the origin
 	Character *characterFacts `json:"character,omitempty"`
 	Pixels    [2]int          `json:"pixels,omitempty"` // a page's picture
+	Every     float64         `json:"every,omitempty"`  // a surface: one repeat of it, as a share of what was drawn (0: all of it; assets_surface.go)
 }
 
 type assetMade struct {
@@ -478,8 +482,9 @@ type assetMade struct {
 	Path    string // in the chat's folder
 	Data    []byte
 	MIME    string
-	Picture []byte // what it was built from
-	Poses   []byte // a character's pose sheet
+	Also    []assetFile // what goes with that file: a surface's relief and roughness
+	Picture []byte      // what it was built from
+	Poses   []byte      // a character's pose sheet
 	Facts   assetFacts
 	Warning string
 	ShelfID string
@@ -491,9 +496,7 @@ func assetPath(a assetAsk) string {
 	switch a.Kind {
 	case kindCharacter:
 		return "characters/" + a.Name + ".glb"
-	case kindGround:
-		return "assets/" + a.Name + ".png"
-	case kindPicture, kindSky:
+	case kindPicture, kindSky, kindGround, kindWall:
 		return "assets/" + a.Name + ".jpg"
 	}
 	return "assets/" + a.Name + ".glb"
@@ -534,8 +537,8 @@ func assetLine(m assetMade) string {
 		fmt.Fprintf(&b, "%s (object %q: %s): %.2f × %.2f × %.2f (x, y, z), faces +Z, stands on y = 0 at the origin, %s triangles.", m.Path, m.Name, m.Look, size[0], size[1], size[2], fmtNum(m.Facts.Triangles))
 	case kindPlant:
 		fmt.Fprintf(&b, "%s (plant %q: %s): %.2f tall, %.2f wide, two crossed picture cards with alphaTest, stands on y = 0; only %s triangles, so clone it freely.", m.Path, m.Name, m.Look, size[1], size[0], fmtNum(m.Facts.Triangles))
-	case kindGround:
-		fmt.Fprintf(&b, "%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
+	case kindGround, kindWall:
+		return surfaceLine(m.Path, m.assetAsk, m.every())
 	case kindSky:
 		fmt.Fprintf(&b, "%s (sky %q: %s): %s", m.Path, m.Name, m.Look, skyWords)
 	}
@@ -566,6 +569,7 @@ func assetSheet(made []assetMade, failed []string) string {
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
 	}
+	b.WriteString(surfacesSaid(kinds))
 	b.WriteString("\nNow write the whole game with these files, as one complete HTML file in a single ```html code block.]")
 	return b.String()
 }

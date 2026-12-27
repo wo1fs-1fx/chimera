@@ -39,6 +39,8 @@ type assetMaker struct {
 	// Paints: its Mesh Head gives models with good textures of their own (paintsWell). A prop keeps them, instead of
 	// being painted from its one picture.
 	Paints bool
+	// Surface is a Head that makes materials that repeat, with their relief and roughness (assets_surface.go).
+	Surface string
 	// Looker is this computer's lane for the vision model's looks, beside its GPU steps:
 	// a weapon another computer drew isn't held up behind a rig here (Make adds it).
 	Looker bool
@@ -61,6 +63,8 @@ func (m assetMaker) has(kind string) bool {
 		return m.Rig != ""
 	case "picture":
 		return m.Image != ""
+	case "surface": // a picture tool can draw one too
+		return m.Surface != "" || m.Image != ""
 	case "mesh":
 		return m.Mesh != ""
 	case "look", "check": // a check may ask another computer itself (assets_check.go)
@@ -111,18 +115,24 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 		if m.Textured == "" && texturedHead(p) {
 			m.Textured = p.ID
 		}
+		if m.Surface == "" && surfaceHead(p) {
+			m.Surface = p.ID
+		}
 	}
 }
 
 func (m assetMaker) useful() bool {
-	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != "" || m.Textured != ""
+	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != "" || m.Textured != "" || m.Surface != ""
 }
 
 // paintsWell says whether a mesh Head's models come with good textures of their own. FX4's says so of itself: a ship it
 // made kept its rigging, its planks and its patched sails, where the same mesh painted from one picture had smears on every
 // side the picture didn't show (Dec 25 2026). Hunyuan3D's paint on a Mac is patchy, and it doesn't say so.
+//
+// It was upside down (assets_upright.go, Dec 26 2026): turned over it's good all round, and the Head says "pbr-texture"
+// where that part of it is installed.
 func paintsWell(p PluginInfo) bool {
-	return slices.Contains(p.Caps, "textured-3d")
+	return slices.Contains(p.Caps, "textured-3d") || slices.Contains(p.Caps, "pbr-texture")
 }
 
 // texturedHead says whether a Head makes whole textured models of one object, as TRELLIS.2's does.
@@ -327,8 +337,9 @@ type assetJob struct {
 	onNow   string
 	cut     []byte // the cut-out the mesh is painted from
 	mesh    []byte
-	own     bool // the mesh came with textures of its own, which it keeps
-	corner  bool // a vehicle drawn from its front corner, for a 3D tool that paints well (cornerPicture)
+	maps    []StepFile // a surface's files from a tool that makes materials
+	own     bool       // the mesh came with textures of its own, which it keeps
+	corner  bool       // a vehicle drawn from its front corner, for a 3D tool that paints well (cornerPicture)
 	facing  string
 	grip    *[2]float64
 	redrawn bool   // a vehicle drawn at an angle is drawn once more
@@ -359,7 +370,8 @@ type assetStep struct {
 	stop   context.CancelFunc
 	twin   *assetStep
 	beaten bool
-	own    bool // the mesh is asked for with its own textures there (assetMaker.Paints)
+	own    bool // the mesh is asked for with its own textures there (assetMaker.Paints), or a surface as a material (assetMaker.Surface)
+	plain  bool // a surface no tool for materials could make: a picture tool draws it
 }
 
 type assetRun struct {
@@ -382,6 +394,11 @@ type assetRun struct {
 	// other computers that can make them: an engine is writing here (nil: never). It's
 	// asked often, so it must be quick; call wake when it changes.
 	spare func() bool
+	// roomy says whether this computer has the memory for a tool that makes materials (nil: it has), asked only while an
+	// engine writes here; roomyAt is when it was, and isRoomy what it said.
+	roomy   func() bool
+	roomyAt time.Time
+	isRoomy bool
 	// taken says whether another computer's graphics card is with a model now, so that its picture and 3D tools wait for
 	// their turn (nil: never; head_waits.go). Quick, too.
 	taken func(m assetMaker) bool
@@ -409,7 +426,7 @@ type assetRun struct {
 	last     time.Time
 }
 
-var stepWords = map[string]string{"draw": "drawing", "check": "checking the drawing of", "rig": "rigging", "picture": "picture of", "mesh": "3D of", "look": "looking at"}
+var stepWords = map[string]string{"draw": "drawing", "check": "checking the drawing of", "rig": "rigging", "picture": "picture of", "surface": "texture of", "mesh": "3D of", "look": "looking at"}
 
 // lookRoomPoll is how often the look lane asks again whether the vision model has room.
 const lookRoomPoll = 2 * time.Second
@@ -426,9 +443,16 @@ func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
 			return false
 		}
 	}
+	surfacer := s.kind == "surface" && m.Surface != "" && !s.plain && (r == nil || r.roomForSurface(m))
+	if s.kind == "surface" && !surfacer {
+		if m.Image == "" || s.began.IsZero() && r != nil && r.leftToSurfacers(s) {
+			return false
+		}
+	}
 	// While an engine writes here, this computer leaves the pictures and 3D shapes to
-	// the others that can make them, and rigs only (the rig Head is its own).
-	if m.Device == "" && s.kind != "look" && s.kind != "check" && s.kind != "rig" && r != nil && r.spare != nil && r.spare() {
+	// the others that can make them, and rigs only (the rig Head is its own). A surface it
+	// makes itself all the same when it has the tool for materials, and the room.
+	if m.Device == "" && s.kind != "look" && s.kind != "check" && s.kind != "rig" && !surfacer && r != nil && r.spare != nil && r.spare() {
 		for _, o := range r.makers {
 			if o.Device != "" && !s.avoid[o.Device] && o.has(s.kind) {
 				return false
@@ -521,7 +545,7 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 		j := &assetJob{idx: i, made: assetMade{assetAsk: a}, facing: "right", corner: a.Kind == kindVehicle && r.hasPainter()}
 		r.jobs = append(r.jobs, j)
 		r.open++
-		first := "picture"
+		first := drawsAs(a.Kind)
 		if a.Kind == kindCharacter {
 			first = "draw"
 			if r.pose == nil {
@@ -567,7 +591,7 @@ func (r *assetRun) pushLocked(s *assetStep) {
 		r.checkedLocked(s.job, assetSeen{}, false)
 		return
 	}
-	what := map[string]string{"draw": "drawing tool", "rig": "rigging tool", "picture": "picture tool", "mesh": "3D tool"}[s.kind]
+	what := map[string]string{"draw": "drawing tool", "rig": "rigging tool", "picture": "picture tool", "surface": "picture tool", "mesh": "3D tool"}[s.kind]
 	r.failLocked(s.job, fmt.Errorf("no %s online can make it", what))
 }
 
@@ -577,7 +601,7 @@ func (r *assetRun) pushLocked(s *assetStep) {
 // character before a 3D shape another computer could make), then one finishing an asset
 // before one starting another, then in the order asked.
 func (r *assetRun) nextLocked(m assetMaker) *assetStep {
-	rank := map[string]int{"look": 0, "check": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2}
+	rank := map[string]int{"look": 0, "check": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2, "surface": 2}
 	only := func(s *assetStep) bool {
 		return !slices.ContainsFunc(r.makers, func(o assetMaker) bool { return o.lane() != m.lane() && s.canRun(o, r) })
 	}
@@ -686,7 +710,7 @@ func (r *assetRun) work(m assetMaker) {
 			where = "this computer"
 		}
 		ctx, stop := context.WithCancel(r.ctx)
-		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints
+		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints || s.kind == "surface" && m.Surface != "" && !s.plain && r.roomForSurface(m)
 		r.going = append(r.going, s)
 		doing := stepWords[s.kind] + " " + s.job.made.Name
 		r.doing[m.lane()] = doing + " on " + where
@@ -730,6 +754,8 @@ func (r *assetRun) work(m assetMaker) {
 			log.Printf("assets: %s failed on %s: %v", doing, where, err)
 			if err.Error() == stepLost && !s.lost {
 				s.lost = true // once more, there too
+			} else if s.kind == "surface" && s.own {
+				s.plain = true // a picture tool draws it, there too
 			} else {
 				s.avoid[m.Device] = true
 			}
@@ -775,6 +801,8 @@ func stepPart(s *assetStep, f float64) float64 {
 		return 0.2 + 0.8*f
 	case s.kind == "picture":
 		return 0.25 * f
+	case s.kind == "surface":
+		return 0.95 * f
 	case s.kind == "mesh" && character:
 		return 0.2 + 0.65*f
 	case s.kind == "mesh":
@@ -796,6 +824,13 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 			words = cornerPicture(j.made.assetAsk)
 		}
 		files, summary, err = r.run(ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
+	case "surface":
+		if s.own {
+			files, summary, err = r.run(ctx, m, m.Surface, assetInput(surfaceWords(j.made.assetAsk), nil, "", nil), progress)
+			break
+		}
+		words, opts := assetPicture(j.made.assetAsk)
+		files, summary, err = r.run(ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
 	case "mesh":
 		opts := map[string]any{"texture": false}
 		if s.own {
@@ -805,6 +840,11 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 			opts["upright"] = false
 		}
 		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", j.made.Picture), progress)
+		for i := range files {
+			if s.own && isGLB(files[i]) {
+				files[i].Data = paintUpright(files[i].Data)
+			}
+		}
 	case "look":
 		seen, looked = r.look(ctx, j.made.Kind, j.cut)
 	case "check":
@@ -877,6 +917,21 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			return
 		}
 		r.picturedLocked(j)
+	case "surface":
+		pic := firstFile(files, isPNG)
+		if pic == nil {
+			r.failLocked(j, errors.New("the picture tool made no picture"))
+			return
+		}
+		j.made.Picture, j.part, j.maps = pic, 0.95, nil
+		if s.own {
+			j.maps = files
+		}
+		if childLook(j) {
+			r.pushLocked(&assetStep{job: j, kind: "check", avoid: map[string]bool{}})
+			return
+		}
+		r.picturedLocked(j)
 	case "mesh":
 		j.mesh = firstFile(files, isGLB)
 		if j.made.Kind == kindCharacter { // with none, the rig Head makes the shape
@@ -906,7 +961,7 @@ func (r *assetRun) drawnLocked(j *assetJob) {
 func (r *assetRun) picturedLocked(j *assetJob) {
 	r.local.Add(1)
 	switch j.made.Kind {
-	case kindPlant, kindGround, kindSky, kindPicture:
+	case kindPlant, kindGround, kindWall, kindSky, kindPicture:
 		go r.flat(j)
 	default:
 		go r.prepare(j)
@@ -940,10 +995,7 @@ func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
 // extra arms is drawn again, by another computer when one can (the one that drew it may
 // draw it the same way), up to characterRedraws times; then it's rigged.
 func (r *assetRun) checkedLocked(j *assetJob, seen assetSeen, ok bool) {
-	c, kind := seen.Count, "draw"
-	if j.made.Kind != kindCharacter {
-		kind = "picture"
-	}
+	c, kind := seen.Count, drawsAs(j.made.Kind)
 	if childLook(j) && r.notDressedLocked(j, kind, seen.Dressed, seen.Children) {
 		return
 	}
@@ -1004,7 +1056,18 @@ func (r *assetRun) prepare(j *assetJob) {
 	}
 }
 
-// flat finishes a plant (cards), the ground, the sky or a page's picture.
+// drawsAs is the step a kind of thing begins with.
+func drawsAs(kind string) string {
+	switch {
+	case kind == kindCharacter:
+		return "draw"
+	case isSurface(kind):
+		return "surface"
+	}
+	return "picture"
+}
+
+// flat finishes a plant (cards), a surface, the sky or a page's picture.
 func (r *assetRun) flat(j *assetJob) {
 	defer r.local.Done()
 	made := j.made
@@ -1027,7 +1090,13 @@ func (r *assetRun) flat(j *assetJob) {
 		made.Data, err = skyAround(made.Picture)
 		made.MIME = "image/jpeg"
 	default:
-		made.Data, made.MIME = made.Picture, "image/png"
+		made.MIME = "image/jpeg"
+		if j.maps != nil {
+			made.Data, made.Also, err = surfaceMade(j.maps)
+		}
+		if made.Data == nil { // drawn by a picture tool, or by one for materials that gave no maps
+			made.Data, made.Also, made.Facts.Every, err = surfaceDrawn(made.Picture)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

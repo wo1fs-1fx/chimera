@@ -139,7 +139,7 @@ func TestASkyFromTheShelf(t *testing.T) {
 	}{
 		{assetMade{assetAsk: assetAsk{Name: "dusk", Kind: kindSky, Look: "dusk"}, Data: all, MIME: "image/jpeg", Picture: strip}, ".jpg", "image/jpeg"},
 		{assetMade{assetAsk: assetAsk{Name: "old", Kind: kindSky, Look: "an old one"}, Data: strip, MIME: "image/png", Picture: strip}, ".png", "image/jpeg"},
-		{assetMade{assetAsk: assetAsk{Name: "sand", Kind: kindGround, Look: "sand", Size: 6}, Data: strip, MIME: "image/png", Picture: strip}, ".png", "image/png"},
+		{assetMade{assetAsk: assetAsk{Name: "sand", Kind: kindGround, Look: "sand", Size: 6}, Data: strip, MIME: "image/png", Picture: strip}, ".png", "image/jpeg"}, // from before surfaces: made one as it's taken
 	} {
 		it, err := a.shelf.Add(c.m)
 		if err != nil || filepath.Ext(it.File) != c.file {

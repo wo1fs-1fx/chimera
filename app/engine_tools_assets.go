@@ -174,7 +174,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
 		"and it answers at once with each file's path while they're made. This chat's Detail is %s, so it may make up to %s. "+
-		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground and sky make a real place); never more than that. "+
+		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that. "+
 		"Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them.",
 		assetsFence, charactersFence, ea.detail, budgetWords(b))
 	if used != (assetBudget{}) {
@@ -187,7 +187,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 		s.WriteString(" No 3D tool is online, so don't ask for weapons, vehicles or objects: build those in code.")
 	}
 	if !picture {
-		s.WriteString(" No picture tool is online, so don't ask for plants, ground or sky.")
+		s.WriteString(" No picture tool is online, so don't ask for plants, ground, walls or sky.")
 	}
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
@@ -214,7 +214,7 @@ func assetsFromArgs(raw json.RawMessage) ([]assetAsk, error) {
 	if len(b) > 0 && b[0] == '"' && json.Unmarshal(b, &s) == nil {
 		b = []byte(strings.TrimSpace(s))
 	}
-	const want = `make_assets needs a list like {"assets": [{"name": "rifle", "kind": "weapon", "look": "a black assault rifle with a scope", "size": 0.9}]}: each with a name, a kind (character, weapon, vehicle, object, plant, ground or sky) and a look.`
+	const want = `make_assets needs a list like {"assets": [{"name": "rifle", "kind": "weapon", "look": "a black assault rifle with a scope", "size": 0.9}]}: each with a name, a kind (character, weapon, vehicle, object, plant, ground, wall or sky) and a look.`
 	if len(b) == 0 || string(b) == "null" {
 		return nil, errors.New(want)
 	}
@@ -472,7 +472,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			finish: func(ctx context.Context, mesh, photo []byte, fj finishJob, line func(string)) ([]byte, finishFacts, error) {
 				return app.finishAsset(ctx, blender, mesh, photo, fj, line)
 			},
-			progress: ea.progress, spare: ea.spare, tell: ea.tellMakers,
+			progress: ea.progress, spare: ea.spare, roomy: app.roomForMaterials, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
 		if scope := ea.scope; app.canCheckCharacters(scope) {
 			run.look = func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
@@ -555,7 +555,7 @@ func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
 	if redo {
 		rel, err = saveInPlace(job.root, planned, m.Data, was.sum)
 	} else {
-		rel, err = saveAssetAt(job.root, planned, m.Data)
+		rel, err = saveAssetAt(job.root, planned, m.Data, m.Also...)
 	}
 	job.mu.Lock()
 	if err != nil {
@@ -586,11 +586,15 @@ func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetM
 	if err != nil {
 		return assetMade{}, fmt.Errorf("it couldn't be taken from the shelf: %w", err)
 	}
-	m, err := offShelf(a, it, data, thumb)
+	also, err := ea.g.app.shelf.With(it)
+	if err != nil {
+		return assetMade{}, fmt.Errorf("it couldn't be taken from the shelf: %w", err)
+	}
+	m, err := offShelf(a, it, data, thumb, also...)
 	if err != nil {
 		return assetMade{}, err
 	}
-	rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data)
+	rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data, m.Also...)
 	if err != nil {
 		return assetMade{}, fmt.Errorf("it couldn't be saved: %w", err)
 	}
@@ -611,7 +615,7 @@ func (ea *engineAssets) keepFiles(m assetMade) {
 		data       []byte
 	}
 	files := []file{{m.Name + ext, m.MIME, m.Data}}
-	if ext != ".png" && m.Picture != nil && m.Kind != kindPicture {
+	if ext != ".png" && m.Picture != nil && m.Kind != kindPicture && !isSurface(m.Kind) {
 		files = append(files, file{m.Name + "-drawing.png", "image/png", m.Picture})
 	}
 	if m.Poses != nil {
@@ -655,13 +659,8 @@ func freeAssetPath(root, rel string, taken map[string]bool) string {
 
 // saveAssetAt writes an asset at the path it was given, unless another file has come
 // there meanwhile; then it's numbered (saveAsset).
-func saveAssetAt(root, rel string, data []byte) (string, error) {
-	if dst, err := saveTarget(root, rel, true); err == nil {
-		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-			return rel, writeReal(dst, data, 0o644)
-		}
-	}
-	return saveAsset(root, rel, data)
+func saveAssetAt(root, rel string, data []byte, also ...assetFile) (string, error) {
+	return saveAsset(root, rel, data, also...)
 }
 
 // saveInPlace writes a picture made again over the one before it, unless that has changed since; then it's numbered.
@@ -772,6 +771,7 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
 	}
+	b.WriteString(surfacesSaid(kinds))
 	if pics && len(toMake) > 0 {
 		b.WriteString("\nThey aren't in the folder yet: each takes about half a minute, and the computers make several at once. Go on with the page meanwhile, against these paths. " +
 			"Then call asset_status with wait_seconds before you check the page")
@@ -888,15 +888,15 @@ func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 		return fmt.Sprintf("%s (object %q: %s): %.2f m on its longest side, facing +Z, standing on y = 0 at the origin.", rel, a.Name, a.Look, a.Size)
 	case kindPlant:
 		return fmt.Sprintf("%s (plant %q: %s): %.1f m tall, two crossed picture cards with alphaTest, standing on y = 0; only 8 triangles, so clone it freely.", rel, a.Name, a.Look, a.Size)
-	case kindGround:
-		return fmt.Sprintf("%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", rel, a.Name, a.Look, a.Size, a.Size)
+	case kindGround, kindWall:
+		return surfaceLine(rel, a, a.Size)
 	case kindSky:
 		return fmt.Sprintf("%s (sky %q: %s): %s", rel, a.Name, a.Look, skyWords)
 	}
 	return rel
 }
 
-var stepWordsNow = map[string]string{"draw": "drawing it", "check": "checking its drawing for extra arms", "rig": "rigging it", "picture": "its picture", "mesh": "its 3D shape",
+var stepWordsNow = map[string]string{"draw": "drawing it", "check": "checking its drawing for extra arms", "rig": "rigging it", "picture": "its picture", "surface": "its texture", "mesh": "its 3D shape",
 	"look": "a look at its picture", "finish": "finishing it in Blender"}
 
 func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string, bool) {

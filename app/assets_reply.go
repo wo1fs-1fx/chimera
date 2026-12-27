@@ -196,7 +196,11 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
 				continue
 			}
-			if m, err = offShelf(a, it, data, thumb); err != nil {
+			also, err := g.app.shelf.With(it)
+			if err == nil {
+				m, err = offShelf(a, it, data, thumb, also...)
+			}
+			if err != nil {
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
 				continue
 			}
@@ -221,7 +225,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				m.ShelfID = it.ID
 			}
 		}
-		rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data)
+		rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data, m.Also...)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%q couldn't be saved: %s", a.Name, err))
 			continue
@@ -241,7 +245,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			name, mime string
 			data       []byte
 		}{{m.Name + ext, m.MIME, m.Data}}
-		if ext != ".png" && m.Picture != nil {
+		if ext != ".png" && m.Picture != nil && !isSurface(m.Kind) {
 			files = append(files, struct {
 				name, mime string
 				data       []byte
@@ -328,9 +332,9 @@ func asCharacters(made []assetMade) []madeCharacter {
 	return out
 }
 
-// saveAsset writes data into the chat's folder (root) at rel, numbering the name when a
-// different file already has it.
-func saveAsset(root, rel string, data []byte) (string, error) {
+// saveAsset writes data into the chat's folder (root) at rel, with what goes along beside
+// it, numbering the name when a different file already has one of theirs.
+func saveAsset(root, rel string, data []byte, also ...assetFile) (string, error) {
 	ext := path.Ext(rel)
 	stem := strings.TrimSuffix(rel, ext)
 	for n := 1; n < 100; n++ {
@@ -338,21 +342,37 @@ func saveAsset(root, rel string, data []byte) (string, error) {
 		if n > 1 {
 			try = fmt.Sprintf("%s-%d%s", stem, n, ext)
 		}
-		dst, err := saveTarget(root, try, true)
-		if err != nil {
-			return "", err
+		if ok, err := saveTogether(root, try, data, also); ok || err != nil {
+			return try, err
 		}
-		if st, err := os.Lstat(dst); err == nil {
-			if st.Mode().IsRegular() && st.Size() == int64(len(data)) {
-				if have, err := readReal(dst); err == nil && string(have) == string(data) {
-					return try, nil
-				}
-			}
-			continue
-		}
-		return try, writeReal(dst, data, 0o644)
 	}
 	return "", errors.New("there are too many files of that name already")
+}
+
+// saveTogether writes a file and what goes along with it, unless another file has the place of one of them.
+func saveTogether(root, rel string, data []byte, also []assetFile) (bool, error) {
+	places := []assetFile{{End: rel, Data: data}}
+	for _, f := range also {
+		places = append(places, assetFile{fileBeside(rel, f.End), f.Data})
+	}
+	todo := map[string][]byte{}
+	for _, f := range places {
+		dst, err := saveTarget(root, f.End, true)
+		if err != nil {
+			return false, err
+		}
+		if st, err := os.Lstat(dst); err != nil {
+			todo[dst] = f.Data
+		} else if have, err := readReal(dst); !st.Mode().IsRegular() || st.Size() != int64(len(f.Data)) || err != nil || string(have) != string(f.Data) {
+			return false, nil
+		}
+	}
+	for dst, data := range todo {
+		if err := writeReal(dst, data, 0o644); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // assetStep runs a Head step on a maker (tests stand in their own).
@@ -387,7 +407,7 @@ func (a *App) assetsWords(detail string, scope pluginScope, folder string) strin
 	}
 	b := detailBudgets[detail]
 	var s strings.Builder
-	fmt.Fprintf(&s, "[Chimera: this chat's Detail is %s, so a ```%s block may ask for up to %s. Use them as fully as the game can show (vehicles and objects as cover, plants, the ground and sky make a real place); never more than that.",
+	fmt.Fprintf(&s, "[Chimera: this chat's Detail is %s, so a ```%s block may ask for up to %s. Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that.",
 		detail, assetsFence, budgetWords(b))
 	if !character {
 		s.WriteString(" No computer can make characters now, so don't ask for any.")
@@ -396,7 +416,7 @@ func (a *App) assetsWords(detail string, scope pluginScope, folder string) strin
 		s.WriteString(" No 3D tool is online, so don't ask for weapons, vehicles or objects: build those in code.")
 	}
 	if !picture {
-		s.WriteString(" No picture tool is online, so don't ask for plants, ground or sky.")
+		s.WriteString(" No picture tool is online, so don't ask for plants, ground, walls or sky.")
 	}
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
@@ -432,6 +452,9 @@ func assetsInFolder(folder string) []string {
 			}
 			if dir == "characters" && ext != ".glb" {
 				continue
+			}
+			if n := e.Name(); slices.ContainsFunc([]string{reliefEnd, roughEnd}, func(end string) bool { return strings.HasSuffix(n, end) }) {
+				continue // it goes with a surface's own file
 			}
 			have = append(have, dir+"/"+e.Name())
 		}

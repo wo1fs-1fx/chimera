@@ -148,7 +148,9 @@ def square_up(ob, box=False):
 def align(ob, kind, alpha, facing, own=False):
     """Puts a weapon's or vehicle's length on X, then finds the view the picture was taken
     from. Returns (theta, phi, how well the outlines match). A 3D tool that brings its own
-    textures (own) gives a model as its picture shows it, facing the camera."""
+    textures (own) gives a model as its picture shows it, facing the camera, or squared up with
+    its front there: so an object of its is seen from that side, whatever the outline says (a
+    helmet's fits as well from behind)."""
     turned = 0
     if kind == "object" and own:
         turned = square_up(ob, box=True)
@@ -165,7 +167,8 @@ def align(ob, kind, alpha, facing, own=False):
         return find_view(points, alpha, list(range(-20, 21, 5)) + list(range(160, 201, 5)), [0, 6, 12], side=0.003, home=home)
     if kind == "vehicle":  # often drawn at an angle, whatever the words say, and from its corner for a tool that brings its own textures
         return find_view(points, alpha, list(range(-180, 180, 10)), [0, 6, 12, 18, 24, 30, 36], side=0.0 if own else 0.001, home=home)
-    return find_view(points, alpha, list(range(-180, 180, 15)), [0, 8, 16, 24], home=home)
+    around = [t for t in range(-180, 180, 15) if home is None or abs((t - home + 180) % 360 - 180) <= 80]
+    return find_view(points, alpha, around, [0, 8, 16, 24], home=home)
 
 
 def thin(ob, most):
@@ -550,10 +553,10 @@ def as_drawn(ob, px, view):
 
 # ---------- size, pivot and facing ----------
 
-def place(ob, kind, size, facing, grip, view, grip_at):
+def place(ob, kind, size, facing, grip, view, grip_at, own=False):
     """Scales so the longest side is size metres; the pivot is a weapon's grip, else the
     middle of the base. A weapon's or vehicle's front then points to -Y (glTF +Z), and an
-    object keeps the side the picture saw to -Y."""
+    object keeps the side the picture saw to -Y: one that brings its own textures (own) came so."""
     co = coords(ob.data)
     lo, hi = co.min(0), co.max(0)
     centre = (lo + hi) / 2
@@ -571,7 +574,7 @@ def place(ob, kind, size, facing, grip, view, grip_at):
     elif kind in ("weapon", "vehicle"):
         front = right[0] * (-1 if facing == "left" else 1)  # along X, as the picture shows it
         turn = Matrix.Rotation(-math.pi / 2 if front > 0 else math.pi / 2, 4, "Z")
-    else:
+    elif not own:
         quarter = round(math.atan2(toward[0], -toward[1]) / (math.pi / 2))
         turn = Matrix.Rotation(-quarter * math.pi / 2, 4, "Z")
     m = turn @ Matrix.Scale(scale, 4) @ Matrix.Translation(-Vector(pivot.tolist()))
@@ -644,7 +647,7 @@ def main():
         share = paint(ob, image, views, int(job.get("texture", 1024)))
     say("Sizing it")
     grip_at = grip_point(ob, views, job.get("grip")) if job["kind"] == "weapon" else None
-    gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at)
+    gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at, own)
     say("Saving it")
     export(ob, job["out"])
     co = coords(ob.data)

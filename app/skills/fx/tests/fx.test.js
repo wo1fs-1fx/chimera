@@ -1,5 +1,5 @@
 // Runs in the page once it has loaded. T is Chimera's test kit (skills_check.go).
-T.assert(typeof window.fx === "function" && window.fxLooks, "fx.js and looks.js lie beside the page"); const { NUMBERS, PALETTES, readCube } = fx, looks = fxLooks, picture = fx();
+T.assert(typeof window.fx === "function" && window.fxLooks, "fx.js and looks.js lie beside the page"); const { NUMBERS, PALETTES, SIGNS, readCube } = fx, looks = fxLooks, picture = fx();
 const names = Object.keys(looks), began = { look: picture.look(), values: JSON.stringify(picture.values()) }; if (!picture.active()) picture.set({ vignette: 0.3 }); // the looks are the person's to change: what's tested here goes by none of them
 await T.until(() => picture.shown, 15000, "it draws above the page's canvas"); T.assert(picture.panel && (began.look === "Film" || !looks.Film), "with the look the page asked for, and a panel");
 
@@ -44,7 +44,7 @@ T.assert(!p.shown, "then the page's own canvas is what one sees");
 const only = (o, t) => { p.look("none"); p.set(o); return seen(p, t); };
 const changed = {};
 for (const k of Object.keys(NUMBERS)) {
-  if (/strength|dotSize|lutStrength/.test(k)) continue;
+  if (/strength|dotSize|lutStrength|letterSize|letterEdges/.test(k)) continue;
   const [, least, , usual] = NUMBERS[k], now = only({ [k]: true });
   T.assert(p.values()[k] === usual, k + ": true gives its usual value");
   T.assert((changed[k] = mean(now, plain)) > 0.35, k + " changes the picture: " + changed[k].toFixed(2));
@@ -81,6 +81,27 @@ T.assert(light(A({ fade: 1 }, 1, 15)) > 20 && light(A({ fade: 1 }, 158, 15)) < 2
   }
   const by = ["bayer", "fine", "noise", "lines"].map((pattern) => only({ palette: "1bit", pattern }).slice()); T.assert(by.every((a, i) => by.every((b, j) => i === j || mean(a, b) > 1)), "four patterns, each its own");
 }
+{ // letters: one sign for each place of 6 by 10, that covers as much of it as the place is light
+  const o = { letters: 1, letterSize: 10, letterEdges: 0, letterColor: "#00ff00", ground: "#200000" }, a = only(o).slice(), ink = (a, x0, y0, x1, y1, i = 1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n += px(a, x, y)[i]; return n / 255 / (x1 - x0) / (y1 - y0); };
+  const by = [0, 42, 84, 120].map((x) => ink(a, x, 0, x + 36, 30)); T.assert(by.every((v, i) => !i || v > by[i - 1] + 0.03) && by[3] > 0.25, "the lighter the more ink: " + by.map((v) => v.toFixed(2)));
+  T.assert(near(px(a, 2, 5), [32, 0, 0], 1) && a.every((v, i) => i % 4 !== 2 || v < 3), "on its ground, and in no colour but its own");
+  const own = only({ ...o, letterColor: "own" }), hue = [0, 1, 2].map((i) => ink(own, 24, 60, 36, 90, i)); T.assert(hue[0] > hue[1] + 0.05 && hue[1] > hue[2], "or in the picture's: orange is written in orange: " + hue.map((v) => v.toFixed(2)));
+  const cells = (a, w = W) => { const all = new Set(); for (let r = 0; r < 12; r++) for (let c = 0; c < 26; c++) { let k = ""; for (let y = 0; y < 10; y++) for (let x = 0; x < 6; x++) k += px(a, c * 6 + x, r * 10 + y, w)[1] > 60 ? 1 : 0; all.add(k); } return all.size; };
+  const two = cells(only({ ...o, letterColor: "#ffffff", signs: " #" })), ten = cells(only({ ...o, letterColor: "#ffffff" })); T.assert(two <= 3 && ten > 6, `its signs can be chosen: two of them make ${two} kinds of places, the usual ones ${ten}`);
+  for (const n of Object.keys(SIGNS)) T.assert(mean(only({ signs: n }), plain) > 1 && p.values().letters === 1 && p.values().signs === n, "the signs called " + n);
+  // on paper: a light picture's dark is written, and a dark one's light, so that most of the page stays paper
+  for (const [back, mark] of [["#f4f4f4", "#101010"], ["#0c0e12", "#ffffff"]]) {
+    const c = stage(120, 120, "left:200px"), x = c.getContext("2d"); x.fillStyle = back; x.fillRect(0, 0, 120, 120); x.fillStyle = mark; x.fillRect(36, 40, 36, 40); const q = fx(c, { letters: 1, letterSize: 10, letterEdges: 0, letterColor: "#000000", ground: "#ffffff", panel: false }), b = seen(q);
+    T.assert(near(px(b, 6, 15, 120), [255, 255, 255], 2) && 1 - ((b) => { let n = 0; for (let y = 50; y < 70; y++) for (let x = 42; x < 66; x++) n += px(b, x, y, 120)[1]; return n / 255 / 480; })(b) > 0.25, `${mark} on ${back} is written on paper, and what's round it stays blank`); q.remove(); c.remove();
+  }
+  for (const [name, at, line] of [["an upright", [33, 0, 87, 120], (k) => [0, 1, 2, 3, 4, 5].some((x) => k.every((r) => r[x]))], ["a level", [0, 45, 120, 75], (k) => k.some((r) => r.every(Boolean))]]) { // an edge gets the line that runs along it
+    const c = stage(120, 120, "left:200px"), x = c.getContext("2d"); x.fillStyle = "#000"; x.fillRect(0, 0, 120, 120); x.fillStyle = "#fff"; x.fillRect(at[0], at[1], at[2], at[3]); const q = fx(c, { letters: 1, letterSize: 10, letterEdges: 1, signs: " .", letterColor: "#ffffff", panel: false }), b = seen(q);
+    const cell = (cx, cy) => Array.from({ length: 10 }, (_, y) => Array.from({ length: 6 }, (_, x) => px(b, cx * 6 + x, cy * 10 + y, 120)[1] > 100)); T.assert(line(name === "a level" ? cell(9, 4) : cell(5, 6)), name + " edge is a line of its kind"); q.remove(); c.remove();
+  }
+  p.look("none"); p.set({ ascii: true, charset: "@%#*+=-:. ", textColor: "lime", fontSize: "9px" }); T.assert(p.letters === 1 && p.signs === "@%#*+=-:. " && p.letterColor === "#00ff00" && p.letterSize === 9, "and called by other names: " + json([p.letters, p.signs, p.letterColor, p.letterSize]));
+}
+quiet("letters are written");
+p.set({ signs: "x" }); told("signs that are only one", "two different ones", "blocks");
 { p.look("none"); p.set({ exposure: 1, strength: 0.5 }); const half = seen(p), whole = only({ exposure: 1 }); T.assert(most(half, whole.map((v, i) => (v + plain[i]) / 2)) <= 1.6, "half the strength is half the change"); }
 quiet("every number is set");
 

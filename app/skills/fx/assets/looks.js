@@ -48,5 +48,11 @@ window.fxLooks = {
   "PICO-8": { contrast: 0.12, saturation: 0.15, pixels: 3, dither: 1, palette: "pico8" },
   "Blueprint": { exposure: -0.6, contrast: 0.1, outline: 1, outlineColor: "#eaf4fc", dither: 1, palette: "blueprint" },
   "Print": { contrast: 0.1, saturation: 0.1, print: 1, dotSize: 6 },
+  "ASCII": { contrast: 0.2, saturation: 0.25, letters: 1, letterSize: 12 },
+  "Terminal": {
+    contrast: 0.25, letters: 1, letterSize: 12, letterColor: "#8dffa0", ground: "#041009",
+    scanlines: 0.35, curve: 0.3, vignette: 0.25,
+  },
+  "Typewriter": { contrast: 0.2, saturation: -1, letters: 1, letterSize: 11, letterColor: "#23201c", ground: "#f0eadc" },
   "Comic ink": { contrast: 0.2, saturation: 0.3, bands: 5, outline: 1, halftone: 0.18, dotSize: 5 },
 };

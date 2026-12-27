@@ -39,7 +39,7 @@ const ENEMY = { file: "characters/zombie.glb", hp: 60, speed: 1.6, damage: 10, r
 const GUNS = [{ file: "assets/rifle.glb", name: "Rifle", damage: 24, every: 0.13, mag: 30 }];
 const PROPS = [["assets/car.glb", -5, -4, 0.6], ["assets/crate.glb", 4, -2, 0.3], ["assets/crate.glb", -3, 7, 1.1], ["assets/crate.glb", 6, 6, 2]]; // file, x, z, turn
 const PLANTS = [["assets/oak.glb", 16]]; // file, how many round the edge
-const GROUND = "assets/ground.png"; // the camera looks down on the yard, so it needs no sky
+const GROUND = "assets/ground.jpg"; // the camera looks down on the yard, so it needs no sky
 const HALF = 15; // the yard runs from -HALF to HALF
 const WAVES = [4, 7, 11];
 const FOG = 0x7d857c;
@@ -126,7 +126,7 @@ function wallAt(ray) {
 }
 async function world() {
   const ground = await picture(GROUND);
-  if (ground) { ground.wrapS = ground.wrapT = THREE.MirroredRepeatWrapping; ground.repeat.set(HALF, HALF); }
+  if (ground) { ground.wrapS = ground.wrapT = THREE.RepeatWrapping; ground.repeat.set(HALF, HALF); }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 5, HALF * 5), new THREE.MeshStandardMaterial({ color: ground ? 0xffffff : 0x56524a, map: ground, roughness: 0.95 }));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;

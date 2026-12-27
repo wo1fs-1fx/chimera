@@ -222,6 +222,7 @@ def things(folder):
     bpy.context.view_layer.update()
     save(cards, os.path.join(folder, "oak.glb"))
     os.remove(os.path.join(folder, "oak-leaves.png"))
+    # in the skills it's ground.jpg with its relief and roughness, made of this picture by surfaceDrawn (app/assets_surface.go)
     picture(os.path.join(folder, "ground.png"), 96, 96, lambda u, v, n: (0.2 + n * 0.08, 0.17 + n * 0.07, 0.13 + n * 0.05, 1))
     picture(os.path.join(folder, "sky.png"), 192, 64, lambda u, v, n: (0.62 - v * 0.28, 0.6 - v * 0.24, 0.58 - v * 0.12, 1))
 

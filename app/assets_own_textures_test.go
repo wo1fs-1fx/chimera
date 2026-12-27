@@ -26,6 +26,7 @@ func TestTheHeadThatPaintsWellMakesTheShapes(t *testing.T) {
 	comfy := pluginOf("comfyui-3d", []string{"mesh-generation"}, "image-to-3d", "textured-3d", "text-to-3d", "upright")
 	plain := pluginOf("hunyuan3d-win", []string{"mesh-generation"}, "mesh-gen", "image-to-3d")
 	mac := pluginOf("hunyuan3d-mac", []string{"mesh-generation"}, "mesh-gen", "image-to-3d", "pbr-texture")
+	bare := pluginOf("hunyuan3d-mac", []string{"mesh-generation"}, "mesh-gen", "image-to-3d")
 	old := pluginOf("hunyuan3d-glb-mac", []string{"3d", "mesh"})
 	own := pluginOf("my-3d", []string{"3d"}, "textured-3d")
 	for _, c := range []struct {
@@ -36,10 +37,11 @@ func TestTheHeadThatPaintsWellMakesTheShapes(t *testing.T) {
 	}{
 		{"FX4", []PluginInfo{comfy, plain}, "comfyui-3d", true},
 		{"FX4, the other way round", []PluginInfo{plain, comfy}, "comfyui-3d", true},
-		{"a Mac, whose paint is patchy", []PluginInfo{old, mac}, "hunyuan3d-mac", false},
-		{"the same, listed the other way", []PluginInfo{mac, old}, "hunyuan3d-mac", false},
-		{"one that paints well, but names its job its own way", []PluginInfo{mac, own}, "my-3d", true},
-		{"the same, listed the other way", []PluginInfo{own, mac}, "my-3d", true},
+		{"a Mac, whose paint only lies upside down", []PluginInfo{old, mac}, "hunyuan3d-mac", true},
+		{"the same, listed the other way", []PluginInfo{mac, old}, "hunyuan3d-mac", true},
+		{"a Mac without the part that paints", []PluginInfo{old, bare}, "hunyuan3d-mac", false},
+		{"one that paints well, but names its job its own way", []PluginInfo{plain, own}, "my-3d", true},
+		{"the same, listed the other way", []PluginInfo{own, plain}, "my-3d", true},
 		{"two that paint well", []PluginInfo{own, comfy}, "comfyui-3d", true},
 	} {
 		var m assetMaker
@@ -408,6 +410,8 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 	}{
 		{"a chest from the front", kindObject, chest, 0, 0, 0, "right", 0},
 		{"a chest a little from the side", kindObject, chest, 20, -20, 8, "right", 0},
+		{"a chest seen well from its side, by a tool that squares it up itself", kindObject, chest, 0, -60, 8, "right", 0},
+		{"a chest that looks more like it does from behind", kindObject, chest, 0, 155, 8, "right", 0},
 		{"a wagon from its front corner", kindVehicle, wagon, 45, -45, 22, "right", 0},
 		{"the same from its other front corner", kindVehicle, wagon, -40, 40, 22, "left", 0},
 		{"a wagon from behind", kindVehicle, wagon, -130, 130, 22, "left", 0},

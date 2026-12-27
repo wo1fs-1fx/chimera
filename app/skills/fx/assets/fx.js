@@ -19,11 +19,12 @@ const NUMBERS = {
   glow: ['Glow', 0, 1, .4, 'bloom halo halation'], soft: ['Soft focus', 0, 1, .4, 'softness softfocus blur diffusion'], fringe: ['Colour fringe', 0, 1, .3, 'chromatic chromaticaberration aberration rgbshift rgbsplit colorfringe'], vignette: ['Dark corners', 0, 1, .4, 'vignetting darkcorners'], grain: ['Grain', 0, 1, .3, 'noise filmgrain'],
   pixels: ['Pixel size', 0, 24, 4, 'pixelsize pixelate pixelation pixel pixelated mosaic'], dither: ['Dither', 0, 1, 1, 'dithering'], halftone: ['Black dots', 0, 1, 1, 'dots blackdots newspaper'], print: ['Colour print', 0, 1, 1, 'cmyk cmykhalftone colorhalftone fourcolor fourcolorprint risograph'],
   dotSize: ['Dot size', 3, 20, 6, 'cellsize cell dotpitch halftonesize'], outline: ['Ink outlines', 0, 1, .8, 'outlines ink inkoutline inkoutlines edge edges'], bands: ['Flat colours', 0, 12, 5, 'posterize posterise levels celshading cel'],
+  letters: ['Letters', 0, 1, 1, 'ascii asciiart textart textmode'], letterSize: ['Letter size', 5, 32, 12, 'fontsize charsize charactersize asciisize'], letterEdges: ['On edges', 0, 1, .6, 'edgeletters asciiedges'],
   scanlines: ['Scan lines', 0, 1, .5, 'scanline crt'], curve: ['Curved screen', 0, 1, .4, 'curvature barrel bulge screencurve'], tape: ['Video tape', 0, 1, .5, 'vhs glitch tracking'],
 };
-const GROUPS = { 'Light and colour': 'exposure contrast saturation warmth tint fade tone', Lens: 'glow soft fringe vignette grain', 'Pixels, print and ink': 'pixels dither halftone print dotSize outline bands', 'Old screens': 'scanlines curve tape' };
+const GROUPS = { 'Light and colour': 'exposure contrast saturation warmth tint fade tone', Lens: 'glow soft fringe vignette grain', 'Pixels, print and ink': 'pixels dither halftone print dotSize outline bands', 'Letters (ASCII)': 'letters letterSize letterEdges', 'Old screens': 'scanlines curve tape' };
 /** The picture as the page draws it. */
-const PLAIN = { ...Object.fromEntries(Object.keys(NUMBERS).map((k) => [k, 0])), strength: 1, lutStrength: 1, dotSize: 6, shadows: '#16233c', highlights: '#ffe2b0', outlineColor: '#14161a', palette: 'own', pattern: 'bayer', lut: '' };
+const PLAIN = { ...Object.fromEntries(Object.keys(NUMBERS).map((k) => [k, 0])), strength: 1, lutStrength: 1, dotSize: 6, letterSize: 12, letterEdges: .6, signs: 'classic', letterColor: 'own', ground: '#0b0d10', shadows: '#16233c', highlights: '#ffe2b0', outlineColor: '#14161a', palette: 'own', pattern: 'bayer', lut: '' };
 /** The dither's colours. A / before the first: one ramp from dark to light, picked by brightness alone. */
 const PALETTES = {
   own: '', '1bit': '/111111 f4f1ea', gameboy: '/0f380f 306230 7f9f17 c2d24a', pocket: '/1a1c1a 52584c 98a18e dce2d3', amber: '/120902 5c2d06 c86e0c ffbe4f', 'green-crt': '/041208 0d4a1e 26a34a 9dff9e',
@@ -32,9 +33,13 @@ const PALETTES = {
   pico8: '000000 1d2b53 7e2553 008751 ab5236 5f574f c2c3c7 fff1e8 ff004d ffa300 ffec27 00e436 29adff 83769c ff77a8 ffccaa',
 };
 const PATTERNS = ['bayer', 'fine', 'noise', 'lines'];
+const light = (c) => c[0] * .2126 + c[1] * .7152 + c[2] * .0722;
+/** The letters' signs, in any order: each picture's shade gets the one that covers as much of its place. */
+const SIGNS = { classic: ' .,:;-~=+*oxO#%8&@', blocks: ' \u2591\u2592\u2593\u2588', binary: ' 01', hex: ' 0123456789abcdef', dots: ' \u00b7\u2022\u25cf', lines: ' \u00b7-=\u2261#', stars: ' \u00b7+*\u2736\u2605', maths: ' \u00b7\u2212+\u00d7\u00f7=\u2260\u221e\u2211\u220f\u222b\u221a' };
 const ALSO = {
   shadows: 'shadow shadowcolor shadowscolor shadowtint darkcolor', highlights: 'highlight highlightcolor highlightscolor highlighttint lightcolor', outlineColor: 'inkcolor edgecolor', lut: 'cube lutfile luturl',
   palette: 'colors palettename ditherpalette', pattern: 'method ditherpattern algorithm',
+  signs: 'chars characters charset characterset glyphs ramp sign', letterColor: 'lettercolour asciicolor textcolor charcolor', ground: 'groundcolor background backgroundcolor papercolor',
 };
 const plainName = (s) => String(s).toLowerCase().replace(/colour/g, 'color').replace(/[^a-z0-9]/g, ''), NAMES = {};
 for (const k in PLAIN) for (const w of `${k} ${(NUMBERS[k] || [])[4] || ALSO[k] || ''}`.split(' ')) NAMES[plainName(w)] = k;
@@ -73,11 +78,14 @@ function read(asked) {
       if (Array.isArray(v)) { v = v.map(colour).filter(Boolean).slice(0, 32).map(hex); if (v.length > 1) out[k] = v; else tell('a palette needs two colours or more.'); }
       else { v = v === false || /^(none|off)$/i.test(v) ? 'own' : find(PALETTES, v) || tell(`there's no palette "${v}". They are: ${Object.keys(PALETTES).join(', ')}, or a list of colours.`); if (v) out[k] = v; }
     } else if (k === 'pattern') out[k] = PATTERNS.find((w) => plainName(v).includes(w)) || 'bayer';
+    else if (k === 'signs') { v = Array.isArray(v) ? v.join('') : String(v); out[k] = SIGNS[v.toLowerCase()] ? v.toLowerCase() : [...new Set(v)].length > 1 ? v : tell('signs needs two different ones or more, or one of these names: ' + Object.keys(SIGNS).join(', ') + '.') || 'classic'; }
+    else if (k === 'letterColor' && (v === true || v === false || /^(own|picture|original|colou?r|none|)$/i.test(v))) out[k] = 'own';
     else if (k === 'lut') out[k] = !v ? '' : /\n/.test(v) ? new File([v], (/^\s*TITLE\s+"?([^"\r\n]+)/m.exec(v) || [0, 'colours'])[1].replace(/\.cube$/i, '') + '.cube') : v; // its text, its address or a file
     else { const c = colour(v); if (c) out[k] = hex(c); else tell(`${name}: "${v}" isn't a colour.`); }
   }
   if (odd.length) tell(`${odd.join(', ')}: no such effect, so it's left out. They are: ${Object.keys(PLAIN).join(', ')}.`);
   if (out.palette && out.palette !== 'own' && !('dither' in out)) out.dither = 1; // a palette alone means: use it
+  if ((out.signs || out.letterColor) && !('letters' in out)) out.letters = 1;
   return out;
 }
 
@@ -172,6 +180,7 @@ const MAIN = HEAD + SEEN + ORDER.map((k, i) => `#define ${k} V[${i >> 2}].${'xyz
 uniform vec4 V[${Math.ceil(ORDER.length / 4)}]; uniform sampler2D uB, uL1; uniform sampler3D uL3; // the glow, the colour table's curves and its cube
 uniform vec2 uSize, uSrc; uniform float uK, uT; uniform bool uSharp; // our size and the picture's in pixels, how many of ours make a CSS pixel, seconds; whether its pixels are to stay squares
 uniform vec3 uShadow, uLight, uInk, uLo, uHi, uPal[32], uLab[32]; uniform vec4 uMany; uniform float uPattern; out vec4 o; // uMany: the palette's colours, whether it's a ramp, the curves' and the cube's size
+uniform sampler2D uGl; uniform vec4 uCell; uniform vec3 uGround, uLetter, uSign[32]; uniform float uDark; // the signs side by side; a letter's width and height, how many there are, whether they have the picture's colours; how much of its place each covers; whether a light ground has a dark picture
 #define uN ivec4(uMany)
 
 uvec3 pcg(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
@@ -271,6 +280,22 @@ vec3 dithered(vec3 c, float t) {
   return part > (b > a ? t : 1. - t) ? uPal[b] : uPal[a];
 }
 
+// ---- letters: each place gets the sign that covers as much of it as its shade asks for, and on an edge one that runs along it
+vec3 lettered(vec2 px) {
+  vec2 n = floor(px / uCell.xy), g = min((n + .5) * uCell.xy / uSize, 1. - .5 / uSize), h = uCell.xy / uSize; float size = uCell.y; bool paper = luma(uGround) > .5;
+  vec4 m = .5 * (mean(g - vec2(0., h.y * .22), size * .55) + mean(g + vec2(0., h.y * .22), size * .55)); vec3 c = m.a > 0. ? graded(m.rgb / m.a, g) : vec3(0.);
+  float y = luma(c), most = max(c.r, max(c.g, c.b)), cover = m.a * (paper && uDark < .5 ? max(0., .94 - y) / .94 : pow(max(0., y - .035) / .965, .62)); int i = 0, all = int(uCell.z);
+  float best = 9.; for (int j = 0; j < all; j++) { float d = abs(uSign[j].x - cover); if (d < best) { best = d; i = j; } }
+  if (letterEdges > 0.) { // which way the light changes here, from four places: the edge runs across that
+    float xx = 0., yy = 0., xy = 0.; for (int k = 0; k < 4; k++) { vec2 q = g + h * (vec2(k & 1, k >> 1) - .5) * .8, a = vec2(uCell.y * .5) / uSize; vec4 l = at(q - vec2(a.x, 0.), size * .5), r = at(q + vec2(a.x, 0.), size * .5), t = at(q - vec2(0., a.y), size * .5), b = at(q + vec2(0., a.y), size * .5);
+      vec2 v = vec2(luma(r.rgb) - luma(l.rgb) + .5 * (r.a - l.a), luma(b.rgb) - luma(t.rgb) + .5 * (b.a - t.a)); xx += v.x * v.x; yy += v.y * v.y; xy += v.x * v.y; }
+    float one = length(vec2(xx - yy, 2. * xy)), sum = xx + yy; // one of them alone says which way; where they disagree it's no edge
+    if (one > .55 * sum && sqrt(sum * .25) > mix(.5, .1, letterEdges)) { float turn = atan(2. * xy, xx - yy) * .5 / 3.14159265 * 4.; i = all + int(mod(floor(turn + .5) + 4., 4.)); cover = max(cover, .5); }
+  }
+  float ink = texelFetch(uGl, ivec2(px - n * uCell.xy) + ivec2(i * int(uCell.x), 0), 0).a;
+  vec3 own = paper ? c * min(1., .42 / max(y, .001)) : c * mix(1., 1. / max(most, .16), .62); return mix(uGround, clamp(uCell.w > .5 ? own : uLetter * (paper ? 1. : .35 + .65 * smoothstep(0., .8, cover)), 0., 1.), ink);
+}
+
 void main() {
   vec2 px = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y), p = px / uSize, d = p * 2. - 1.; float glass = 1.;
   if (curve > 0.) { // a tube: its sides stay where they are, its corners come in
@@ -291,6 +316,7 @@ void main() {
     if (halftone > 0.) c = mix(mix(c, PAPER, halftone * halftone), vec3(.075, .075, .09), halftone * dots(px, .7854, size, 1. - pow(luma(lin(t)), .6)));
   }
   if (outline > 0.) c = mix(c, uInk, outline * edges(g, max(1.6 * uK, s)));
+  if (letters > 0.) { c = mix(c, lettered(px), letters); now.a = max(now.a, letters); }
   if (grain > 0.) { float f = floor(uT * 24.), y = luma(c); vec3 a = rnd(px / max(1., uK), f), b = rnd(px / (2. * max(1., uK)) + 900., f); c += ((a.x + a.y - 1.) * .75 + (b.x - .5) * .5) * grain * .34 * (.35 + 2.6 * y * (1. - y)); }
   if (dither > 0.) c = mix(c, dithered(clamp(c, 0., 1.), threshold(n)), dither);
   if (scanlines > 0.) {
@@ -378,11 +404,11 @@ class Picture {
   showPanel(where) { if (where === this.where) return; this.where = where; if (this.panel) this.panel.host.remove(); this.panel = where === false || !this.gl ? null : new Panel(this, where); }
 
   changed() {
-    const { lut } = this.v; this.dirty = true; if (lut === this.lutAsked) return this; this.lutAsked = lut; this.lutNow = null;
+    const { lut } = this.v; this.dirty = this.turned = true; if (lut === this.lutAsked) return this; this.lutAsked = lut; this.lutNow = null;
     if (lut) this.ready = table(lut).then((t) => { if (this.v.lut === lut) { this.lutNow = t; this.dirty = true; } }, (e) => { tell(`the colour table ${lutName(lut)} can't be used: ${e.message}.`); if (this.v.lut === lut) this.v.lut = this.lutAsked = ''; }).then(() => this);
     return this;
   }
-  active() { const v = this.v; return v.strength > 0 && ((!!this.lutNow && v.lutStrength > 0) || Object.keys(NUMBERS).some((k) => v[k] && !/trength|dotSize/.test(k) && !(/pixels|bands/.test(k) && v[k] <= 1))); }
+  active() { const v = this.v; return v.strength > 0 && ((!!this.lutNow && v.lutStrength > 0) || Object.keys(NUMBERS).some((k) => v[k] && !/trength|dotSize|letterSize|letterEdges/.test(k) && !(/pixels|bands/.test(k) && v[k] <= 1))); }
 
   // -- the page's picture
   find() {
@@ -487,17 +513,34 @@ class Picture {
     const gl = this.gl; if (!gl) return; this.quick = gl.getExtension('KHR_parallel_shader_compile'); this.fine = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
     this.parts = [DOWN, UP, MAIN].map((src) => { const p = gl.createProgram(); for (const [type, text] of [[gl.VERTEX_SHADER, EACH], [gl.FRAGMENT_SHADER, src]]) { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s); } gl.linkProgram(p); return p; });
     const s = gl.createSampler(); gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); for (const k of ['S', 'T']) gl.samplerParameteri(s, gl['TEXTURE_WRAP_' + k], gl.CLAMP_TO_EDGE);
-    this.t = []; for (let i = 0; i < 5; i++) { gl.bindSampler(i, s); if (i) this.store(i, 'RGBA8', i === 3 ? [1, 1, 1] : [1, 1]); } this.steps = []; this.stepsFor = this.lutIn = this.backFor = this.palFor = this.key = null; this.ok = this.have = false;
+    this.t = []; for (let i = 0; i < 6; i++) { gl.bindSampler(i, s); if (i) this.store(i, 'RGBA8', i === 3 ? [1, 1, 1] : [1, 1]); } this.steps = []; this.stepsFor = this.lutIn = this.backFor = this.palFor = this.key = this.signsFor = null; this.ok = this.have = false;
+  }
+  /** The signs drawn side by side, as large as they'll stand there, the four for edges after them; and how much of its place each covers. */
+  letter(v) {
+    const h = Math.max(4, Math.round(v.letterSize * this.K)), w = Math.max(3, Math.round(h * .56)), key = [w, h, v.signs].join(); if (key === this.signsFor) return; this.signsFor = key;
+    let all = [...new Set(SIGNS[v.signs] || v.signs)]; const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }), edge = 4;
+    const draw = () => { c.width = w * (all.length + edge); c.height = h; x.fillStyle = x.strokeStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${Math.round(h * .92)}px ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace`; all.forEach((s, i) => { x.save(); x.beginPath(); x.rect(i * w, 0, w, h); x.clip(); if (/[\u2591-\u2593\u2588]/.test(s)) { x.globalAlpha = { '\u2591': .25, '\u2592': .5, '\u2593': .75, '\u2588': 1 }[s]; x.fillRect(i * w, 0, w, h); } else x.fillText(s, (i + .5) * w, h * .53, w * 1.15); x.restore(); }); };
+    draw(); const px = x.getImageData(0, 0, c.width, h).data, sum = all.map((_, i) => { let n = 0; for (let y = 0; y < h; y++) for (let j = 0; j < w; j++) n += px[(y * c.width + i * w + j) * 4 + 3]; return n / 255 / w / h; });
+    let by = all.map((s, i) => [s, sum[i]]).sort((a, b) => a[1] - b[1]); if (by[0][1] > .01) by.unshift([' ', 0]); by = by.filter((a, i) => !i || a[1] - by[i - 1][1] > .004); while (by.length > 32) by.splice(1 + by.slice(1, -1).reduce((m, a, i, l) => (by[i + 2][1] - by[i][1] < by[m + 2][1] - by[m][1] ? i : m), 0), 1);
+    all = by.map((a) => a[0]); draw(); const top = by[by.length - 1][1] || 1; this.weights = new Float32Array(96); by.forEach((a, i) => { this.weights[i * 3] = a[1] / top; }); this.cell = [w, h, all.length];
+    x.lineWidth = Math.max(1, h * .1); x.lineCap = 'square'; for (const [i, a, b, d, e] of [[0, .5, 0, .5, 1], [1, 1, 0, 0, 1], [2, 0, .5, 1, .5], [3, 0, 0, 1, 1]]) { const o = (all.length + i) * w; x.save(); x.beginPath(); x.rect(o, 0, w, h); x.clip(); x.beginPath(); x.moveTo(o + a * w, b * h); x.lineTo(o + d * w, e * h); x.stroke(); x.restore(); }
+    this.store(5, 'RGBA8', [c.width, h], c);
   }
   built(now) { // the browser makes them meanwhile, so that the page doesn't stand still: some 150 frames long at most
     const gl = this.gl; if (this.ok || gl.isContextLost()) return this.ok; if (!now && this.quick && this.n < 150 && !this.parts.every((p) => gl.getProgramParameter(p, this.quick.COMPLETION_STATUS_KHR))) return false;
     for (const p of this.parts) {
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('its shader doesn\'t run here: ' + (gl.getProgramInfoLog(p) || gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s)).join(' ')));
-      p.at = {}; gl.useProgram(p); ['uS', 'uB', 'uL1', 'uL3', 'uBd'].forEach((k, i) => gl.uniform1i(gl.getUniformLocation(p, k), i)); // the places of store()
+      p.at = {}; gl.useProgram(p); ['uS', 'uB', 'uL1', 'uL3', 'uBd', 'uGl'].forEach((k, i) => gl.uniform1i(gl.getUniformLocation(p, k), i)); // the places of store()
     }
     return this.ok = true;
   }
-  // A picture for the shader, in one of its five places: 0 the page's, 1 the glow, 2 and 3 the colour table's curves and cube, 4 what lies behind.
+  // Whether the picture is a dark one: on a light ground its light is written then, or most of the page would be black with letters. Asked now and then, ever less often.
+  dark() {
+    if (this.n < (this.askDark || 0) && !this.turned) return this.isDark; this.askDark = this.n * 2 + 10; this.turned = false; const gl = this.gl, L = Math.max(0, Math.floor(Math.log2(Math.max(this.w, this.h))) - 4), w = this.w >> L || 1, h = this.h >> L || 1, a = new Uint8Array(w * h * 4), to = gl.createFramebuffer(); // a copy of it some 20 points wide: the smallest isn't the middle of them all in every browser
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.t[0], L); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); gl.deleteFramebuffer(to);
+    let l = 0; for (let i = 0; i < a.length; i += 4) l += light(a.subarray(i)) + 255 - a[i + 3]; l /= w * h; return this.isDark = l < (this.isDark ? 140 : 95); // see-through counts as light, and near the middle it stays as it was
+  }
+  // A picture for the shader, in one of its six places: 0 the page's, 1 the glow, 2 and 3 the colour table's curves and cube, 4 what lies behind, 5 the letters.
   store(i, format, size, data, levels = 1) {
     const gl = this.gl, D = size.length + 'D', kind = gl['TEXTURE_' + D], own = data && data.getContext; gl.deleteTexture(this.t[i]); const t = this.t[i] = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(kind, t); gl['texStorage' + D](kind, levels, gl[format], ...size);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); if (data) gl['texSubImage' + D](kind, 0, ...size.map(() => 0), ...(own ? [] : size), gl.RGBA, own ? gl.UNSIGNED_BYTE : gl.FLOAT, data); return t;
@@ -509,7 +552,7 @@ class Picture {
   }
   paint(t) {
     const { gl, v, W, H, w, h, canvas: c, parts: [down, up, main], lutNow: l } = this, D2 = gl.TEXTURE_2D, uSee = +this.back, per = Math.max(w / W, h / H), px = (s) => [1 / s.w, 1 / s.h]; this.dirty = false; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-    if (!this.small && (v.pixels > 1 || v.dither + v.halftone + v.print + v.outline + v.tape + v.glow + v.soft > 0 || per > 1.2)) { gl.activeTexture(gl.TEXTURE0); gl.generateMipmap(D2); this.small = true; }
+    if (!this.small && (v.pixels > 1 || v.dither + v.halftone + v.print + v.outline + v.tape + v.glow + v.soft + v.letters > 0 || per > 1.2)) { gl.activeTexture(gl.TEXTURE0); gl.generateMipmap(D2); this.small = true; }
     if (v.glow + v.soft > 0) {
       const size = W + ',' + H; if (this.stepsFor !== size) { // each step half as big as the one before
         this.stepsFor = size; for (const s of this.steps) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.to); } this.steps = [];
@@ -525,8 +568,9 @@ class Picture {
       const ramp = own.length > 1 && (own[0][0] === '/' || all.every(([, a]) => all.every(([, b]) => Math.hypot(a[1] - b[1], a[2] - b[2]) < .12))); if (ramp) all.sort((a, b) => a[1][0] - b[1][0]);
       this.pal = [0, 1].map((k) => { const f = new Float32Array(96); all.forEach((x, i) => f.set(x[k], i * 3)); return f; }); this.many = [all.length, +ramp];
     }
+    if (v.letters > 0) this.letter(v); const own = v.letterColor === 'own', cell = [...(this.cell || [1, 1, 1]), +own];
     const V = new Float32Array(Math.ceil(ORDER.length / 4) * 4); ORDER.forEach((k, i) => { V[i] = v[k]; });
-    this.run(main, { V, uSee, uSize: [W, H], uSrc: [w, h], uK: this.K, uT: t % 3600, uSharp: +this.sharp, uShadow: rgb(v.shadows), uLight: rgb(v.highlights), uInk: rgb(v.outlineColor), uLo: l ? l.lo : [0, 0, 0], uHi: l ? l.hi : [1, 1, 1], uPal: this.pal[0], uLab: this.pal[1], uMany: [...this.many, l ? l.n : 0, l ? l.m : 0], uPattern: PATTERNS.indexOf(v.pattern) }, null, W, H);
+    this.run(main, { V, uSee, uSize: [W, H], uSrc: [w, h], uK: this.K, uT: t % 3600, uSharp: +this.sharp, uShadow: rgb(v.shadows), uLight: rgb(v.highlights), uInk: rgb(v.outlineColor), uLo: l ? l.lo : [0, 0, 0], uHi: l ? l.hi : [1, 1, 1], uPal: this.pal[0], uLab: this.pal[1], uMany: [...this.many, l ? l.n : 0, l ? l.m : 0], uPattern: PATTERNS.indexOf(v.pattern), uCell: cell, uDark: +(v.letters > 0 && light(rgb(v.ground)) > .5 && this.dark()), uGround: rgb(v.ground), uLetter: own ? [1, 1, 1] : rgb(v.letterColor), uSign: this.weights || new Float32Array(96) }, null, W, H);
   }
 }
 for (const k in PLAIN) Object.defineProperty(Picture.prototype, k, { get() { return this.v[k]; }, set(x) { this.set(k, x); } }); // picture.glow = 0.4 does it too
@@ -541,7 +585,7 @@ main{overflow:auto;overscroll-behavior:contain;padding:0 12px 10px;scrollbar-wid
 .looks{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px}.looks button,footer button,.file{padding:5px 8px;border-radius:6px;background:#ffffff12;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}button:hover,.file:hover{background:#ffffff24}.looks .on{background:#9fc3dc;color:#15191c}
 .row{display:grid;grid-template-columns:100px 1fr 34px;align-items:center;height:22px}.row a{height:100%;display:flex;align-items:center;cursor:ew-resize;touch-action:pan-y}.row a b{position:relative;flex:1;height:4px;border-radius:2px;background:#ffffff28}
 .row i{position:absolute;height:4px;border-radius:2px;background:#9fc3dc}.row u{position:absolute;top:-4px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#dfe3e6}.row em{font-style:normal;text-align:right;color:#8d969c}.row.set em{color:inherit}
-.few{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:3px 0}.pal{width:42px;height:16px;border-radius:4px;overflow:hidden;display:flex}.pal.on{outline:2px solid #9fc3dc;outline-offset:1px}.pal s{flex:1}.dot{display:flex;align-items:center;gap:5px;margin-right:9px}.dot input{width:24px;height:18px;padding:0;border:0;background:none}
+.few{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:3px 0}.pal{width:42px;height:16px;border-radius:4px;overflow:hidden;display:flex}.pal.on{outline:2px solid #9fc3dc;outline-offset:1px}.pal s{flex:1}.sg{height:20px;padding:0 6px;border-radius:4px;background:#ffffff12;font:11px/20px ui-monospace,monospace}.sg.on{background:#9fc3dc;color:#15191c}.dot{display:flex;align-items:center;gap:5px;margin-right:9px}.dot input{width:24px;height:18px;padding:0;border:0;background:none}
 footer{display:grid;grid-template-columns:4fr 3fr 3fr;gap:5px;padding:8px 12px 10px;border-top:1px solid #ffffff18}textarea{width:100%;height:112px;margin-top:6px;padding:6px;border:1px solid #9fc3dc;border-radius:6px;background:#15181a;color:inherit;font:11px/1.4 ui-monospace,monospace;resize:none}
 @media (pointer:coarse){.row{height:34px}.row u{top:-7px;width:18px;height:18px;margin-left:-9px}.looks button,footer button,.file{padding:9px 8px}.pal,.dot input{height:26px}.fold{padding:9px 14px}}`;
 
@@ -550,14 +594,14 @@ class Panel {
     const w = String(where).toLowerCase(), side = /bottom/.test(w) ? 'bottom' : 'top', h = this.host = document.createElement('fx-panel'), root = h.attachShadow({ mode: 'open' }), $ = this.$ = (s) => root.querySelector(s), on = (e, types, f) => types.split(' ').forEach((t) => e.addEventListener(t, f)); this.p = p; this.root = root;
     h.style = `all:initial;position:fixed;z-index:2147483000;${side}:calc(12px + env(safe-area-inset-${side}, 0px));${/left/.test(w) ? 'left' : 'right'}:12px;`.replace(/;/g, '!important;');
     const row = (k) => { const [name, a, b] = NUMBERS[k]; return `<div class="row" data-k="${k}" title="Double-click: back to nothing"><span>${name}</span><a role="slider" aria-label="${name}" aria-valuemin="${a}" aria-valuemax="${b}"><b><i></i><u></u></b></a><em></em></div>`; }, dot = (k, name) => `<label class="dot"><input type="color" tabindex="-1" data-c="${k}">${name}</label>`;
-    const more = { fade: '', tone: `<div class="few">${dot('shadows', 'Shadows')}${dot('highlights', 'Lights')}</div>${row('lutStrength')}<div class="few"><label class="file"><input type="file" accept=".cube,.txt" hidden>Load a .cube file</label></div>`, bands: `<div class="few">${Object.entries(PALETTES).map(([n, c]) => `<button class="pal" data-p="${n}" title="${n}">${(c || 'e06c5a e8b339 4fa86a 4f8fc0').replace('/', '').split(' ').slice(0, 8).map((x) => `<s style="background:#${x}"></s>`).join('')}</button>`).join('')}</div>${dot('outlineColor', 'Ink')}` };
+    const more = { fade: '', tone: `<div class="few">${dot('shadows', 'Shadows')}${dot('highlights', 'Lights')}</div>${row('lutStrength')}<div class="few"><label class="file"><input type="file" accept=".cube,.txt" hidden>Load a .cube file</label></div>`, bands: `<div class="few">${Object.entries(PALETTES).map(([n, c]) => `<button class="pal" data-p="${n}" title="${n}">${(c || 'e06c5a e8b339 4fa86a 4f8fc0').replace('/', '').split(' ').slice(0, 8).map((x) => `<s style="background:#${x}"></s>`).join('')}</button>`).join('')}</div>${dot('outlineColor', 'Ink')}`, letters: `<div class="few">${Object.keys(SIGNS).map((n) => `<button class="sg" data-s="${n}" title="${n}">${[...SIGNS[n]].slice(-4).join('')}</button>`).join('')}</div><div class="few">${dot('letterColor', 'Letters')}${dot('ground', 'Ground')}<button class="sg" data-o="1">Own colours</button></div>` };
     root.innerHTML = `<style>${CSS}</style><button class="tab" title="Picture effects"><svg width="18" height="18" fill="#1e2124" stroke="#9fc3dc" stroke-width="1.8" stroke-linecap="round"><path d="M2 5h14M2 13h14"/><circle cx="6" cy="5" r="2.2"/><circle cx="12" cy="13" r="2.2"/></svg></button><section aria-label="Picture effects"><header><div>Effects<i></i></div><button class="fold" title="Fold it up">&#8211;</button></header>
 <main tabindex="-1"><div class="looks"></div>${row('strength')}${Object.entries(GROUPS).map(([t, ks], i) => `<details${i ? '' : ' open'}><summary tabindex="-1">${t}</summary>${ks.split(' ').map((k) => row(k) + (more[k] || '')).join('')}</details>`).join('')}<textarea readonly hidden></textarea></main><footer><button class="was">Hold: before</button><button class="reset">Reset</button><button class="copy">Copy</button></footer></section>`;
     for (const b of root.querySelectorAll('button')) b.tabIndex = -1; this.left = /left/.test(w); this.auto = !/open|fold|closed/.test(w); this.fold(!/open/.test(w));
     // what's pressed here is meant for here: the page's own shots, jumps and zooms don't hear of it, and the focus stays where it was
     on(h, 'pointerdown mousedown touchstart click dblclick contextmenu wheel', (e) => e.stopPropagation()); const words = (e) => e.composedPath()[0] === $('textarea'); on(h, 'mousedown', (e) => { if (!words(e)) e.preventDefault(); }); on(h, 'keydown keyup', (e) => { if (words(e)) e.stopPropagation(); });
-    on(root, 'click', (e) => { const b = e.target.closest('button'), d = b && b.dataset; if (e.target !== $('textarea')) $('textarea').hidden = true; if (!b) return; if ('l' in d) p.look(d.l); else if (d.p) p.set({ palette: d.p, dither: p.v.dither || 1 }); else if (b.matches('.tab, .fold')) { this.auto = false; this.fold(b.matches('.fold')); } else if (b.matches('.copy')) this.copy(); else if (b.matches('.reset')) { p.v = { ...p.first.v }; p.name = p.first.name; p.changed(); } });
-    on(root, 'input change', (e) => { const t = e.target, k = t.dataset.c; if (k) p.set({ [k]: t.value, ...(k !== 'outlineColor' && !p.v.tone ? { tone: .3 } : {}) }); if (t.files && t.files[0]) { p.set({ lut: t.files[0], lutStrength: p.v.lutStrength || 1 }); t.value = ''; } if (e.type === 'change') t.blur(); });
+    on(root, 'click', (e) => { const b = e.target.closest('button'), d = b && b.dataset; if (e.target !== $('textarea')) $('textarea').hidden = true; if (!b) return; if ('l' in d) p.look(d.l); else if (d.p) p.set({ palette: d.p, dither: p.v.dither || 1 }); else if (d.s) p.set({ signs: d.s, letters: p.v.letters || 1 }); else if (d.o) p.set({ letterColor: 'own', letters: p.v.letters || 1 }); else if (b.matches('.tab, .fold')) { this.auto = false; this.fold(b.matches('.fold')); } else if (b.matches('.copy')) this.copy(); else if (b.matches('.reset')) { p.v = { ...p.first.v }; p.name = p.first.name; p.changed(); } });
+    on(root, 'input change', (e) => { const t = e.target, k = t.dataset.c; if (k) p.set({ [k]: t.value, ...(/shadows|highlights/.test(k) && !p.v.tone ? { tone: .3 } : /letterColor|ground/.test(k) ? { letters: p.v.letters || 1 } : {}) }); if (t.files && t.files[0]) { p.set({ lut: t.files[0], lutStrength: p.v.lutStrength || 1 }); t.value = ''; } if (e.type === 'change') t.blur(); });
     // a slider: a press sets it, a finger only once it goes sideways, so that the list can be pushed up and down
     let held = null, from = null; const slide = (e) => { const b = held.getBoundingClientRect(), k = held.parentNode.dataset.k, [, lo, hi] = NUMBERS[k], x = lo + (hi - lo) * hold((e.clientX - b.left) / b.width, 0, 1); from = null; p.set(k, hi > 2 ? Math.round(x) : Math.abs(x) < .02 ? 0 : Math.round(x * 100) / 100); };
     on(root, 'pointerdown', (e) => { this.auto = false; const b = e.target.closest('a, .was'); if (!b) return; try { b.setPointerCapture(e.pointerId); } catch { /* a script's */ } if (b.matches('.was')) { p.off(); return; } held = b; from = e; if (e.pointerType !== 'touch') slide(e); });
@@ -582,11 +626,11 @@ class Panel {
       const k = r.dataset.k, [, lo, hi] = NUMBERS[k], v = p.v[k], at = (x) => (hold(x, lo, hi) - lo) / (hi - lo) * 100, [a, b] = [at(0), at(v)].sort((x, y) => x - y);
       r.querySelector('i').style.cssText = `left:${a}%;width:${b - a}%`; r.querySelector('u').style.left = at(v) + '%'; r.querySelector('em').textContent = +v.toFixed(2); r.querySelector('a').setAttribute('aria-valuenow', v); r.classList.toggle('set', v !== PLAIN[k]); r.hidden = k === 'lutStrength' && !p.v.lut;
     }
-    for (const c of this.root.querySelectorAll('[data-c]')) c.value = p.v[c.dataset.c]; for (const b of this.root.querySelectorAll('.pal')) b.classList.toggle('on', p.v.dither > 0 && b.dataset.p === p.v.palette); $('.file').lastChild.textContent = p.v.lut ? lutName(p.v.lut) : 'Load a .cube file';
+    for (const c of this.root.querySelectorAll('[data-c]')) c.value = p.v[c.dataset.c] === 'own' ? '#ffffff' : p.v[c.dataset.c]; for (const b of this.root.querySelectorAll('.sg')) b.classList.toggle('on', p.v.letters > 0 && (b.dataset.o ? p.v.letterColor === 'own' : b.dataset.s === p.v.signs)); for (const b of this.root.querySelectorAll('.pal')) b.classList.toggle('on', p.v.dither > 0 && b.dataset.p === p.v.palette); $('.file').lastChild.textContent = p.v.lut ? lutName(p.v.lut) : 'Load a .cube file';
   }
   /** What's set now and does something, as a block for looks.js. A colour table goes in whole, on a line of its own: the look needs no file beside the page. */
   block() {
-    const { v, name, looks, lutNow } = this.p, file = lutName(v.lut), uses = { shadows: v.tone, highlights: v.tone, outlineColor: v.outline, palette: v.dither, pattern: v.dither, dotSize: v.print + v.halftone, lutStrength: v.lut, lut: 0 };
+    const { v, name, looks, lutNow } = this.p, file = lutName(v.lut), uses = { shadows: v.tone, highlights: v.tone, outlineColor: v.outline, palette: v.dither, pattern: v.dither, dotSize: v.print + v.halftone, letterSize: v.letters, letterEdges: v.letters, signs: v.letters, letterColor: v.letters, ground: v.letters, lutStrength: v.lut, lut: 0 };
     const own = Object.keys(PLAIN).filter((k) => json(v[k]) !== json(PLAIN[k]) && uses[k] !== 0 && uses[k] !== '').map((k) => `${k}: ${json(v[k])}`), lines = []; while (own.length) lines.push(`    ${own.splice(0, 5).join(', ')},\n`);
     if (lutNow) { const { text, off } = itself(v.lut) ? { text: v.lut } : short(lutNow, cleaned(file)); lines.push(off > 4 ? `    // Coarser than its file, and up to ${Math.round(off)} of 255 off in places. The exact one: lut: ${json(file)}, with that file beside the page.\n` : '', `    lut: ${json(text)},\n`); }
     const from = lutNow && file !== (name ? lutName(read(looks[name]).lut || '') : '') ? cleaned(file) : name || 'My look'; let title = from; for (let i = 2; Object.keys(looks).some((k) => plainName(k) === plainName(title)); i++) title = `${from} ${i}`; // a table that was loaded gives it its name; none comes twice
@@ -612,5 +656,5 @@ const effects = (target, options) => {
   let p = without || all.find((q) => q.asked == target); if (!p && all.length) { const e = el(); p = e && all.find((q) => q.el === e); } if (p) return p.set(rest);
   p = new Picture(target); p.set({ panel: true, ...rest }); p.first = { v: p.values(), name: p.name }; return p; // what Reset goes back to
 };
-window.fx = Object.assign(effects, { NUMBERS, PALETTES, readCube });
+window.fx = Object.assign(effects, { NUMBERS, PALETTES, SIGNS, readCube });
 })();
