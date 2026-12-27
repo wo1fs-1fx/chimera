@@ -805,6 +805,8 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	inThree, has := lookIntoThree(cctx, cc)
 	if len(steps) > 0 { // they may have taken a player up to a wall
 		inThree.Wedged = wedged{}
+	} else if has {
+		inThree.Missed = whatItSees(cctx, cc).words(ts.asked)
 	}
 	if has {
 		three, unseen = inThree.words()

@@ -318,12 +318,13 @@ func (r *pageRig) stop() {
 // pageRun is how one page went: what its script gave back, and what went wrong.
 type pageRun struct {
 	Said     string
-	Problems []string // with "not in the chat's folder" for a file that isn't there
-	Hints    []string // what looks off in a page that's played, and may be meant so
-	Slow     string   // how slowly it draws, should its play not have come to its end (page_loops.go)
-	Offline  bool     // something it loads from the internet couldn't be reached
-	Silent   bool     // its Chrome gave no sign of life, and neither did another (silentWords)
-	Kept     []string // held: the sites it was kept from (web_guard.go)
+	Problems []string   // with "not in the chat's folder" for a file that isn't there
+	Hints    []string   // what looks off in a page that's played, and may be meant so
+	View     cameraView // which of its things the camera of a page that's played sees (page_unseen.go)
+	Slow     string     // how slowly it draws, should its play not have come to its end (page_loops.go)
+	Offline  bool       // something it loads from the internet couldn't be reached
+	Silent   bool       // its Chrome gave no sign of life, and neither did another (silentWords)
+	Kept     []string   // held: the sites it was kept from (web_guard.go)
 	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
 	// was given that a hidden Chrome can't give (playStandIns)
 	Dialogs []string
@@ -526,6 +527,9 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 				}
 			}
 		}
+	}
+	if r.play.Load() && !stuck && !r.brief {
+		out.View = whatItSees(ctx, r.cc)
 	}
 	if r.play.Load() && !stuck { // page_loops.go
 		frames := watchedFrames(ctx, r.cc)

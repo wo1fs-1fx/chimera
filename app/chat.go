@@ -1707,14 +1707,19 @@ func (g *GenManager) playReply(ctx context.Context, gen *generation) *PageCheck 
 		return nil
 	}
 	folder, read := "", []SessionMessage{{Rounds: gen.Rounds()}} // what this reply read with its tools, and the chat before it
+	asked, game := "", false
 	if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
 		folder, read = s.Folder, append(read, s.Messages...)
+		asked, game = personsWords(s.Messages, SessionMessage{}), g.app.gameChat(s)
 	}
 	web, past := readTheWeb(read), readPast(read) // played off the internet then (web_guard.go)
 	gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
 	pc := playPage(ctx, page, folder, web || past)
 	if past && !web {
 		pc.HeldFor = "files"
+	}
+	if !game { // a player's camera goes everywhere
+		pc.missed(asked)
 	}
 	if fenceInPage(content, page) && pc.Why == "" {
 		pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)

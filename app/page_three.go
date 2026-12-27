@@ -196,6 +196,7 @@ type threeLook struct {
 	Aspect []float64  `json:"aspect"` // the camera's, and that of the canvas as it's shown
 	Floats []floating `json:"-"`      // what stands on nothing (page_floats.go)
 	Wedged wedged     `json:"-"`      // what hides its picture from right before the camera (page_wedged.go)
+	Missed string     `json:"-"`      // what was asked for and isn't in the picture (page_unseen.go)
 }
 
 // lookIntoThree is what's in the 3D scene the page draws now; false for a page that draws none.
@@ -283,6 +284,9 @@ func (v threeLook) faults(sure bool) (bad []string) {
 	}
 	if s := v.Wedged.words(""); !sure && s != "" {
 		bad = append(bad, s)
+	}
+	if !sure && v.Missed != "" {
+		bad = append(bad, v.Missed)
 	}
 	const copyIt = "a plain .clone() of a rigged model does that. Copy it with SkeletonUtils.clone (three/addons/utils/SkeletonUtils.js), and give the copy an AnimationMixer of its own"
 	if v.Strays > 0 {
