@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -143,12 +144,12 @@ func TestVerdictsAreRead(t *testing.T) {
 		"it is, after all":   {"It stands.\nVERDICT 1: CHECK\nNo, it's the line below:\nVERDICT 1: PAGE `x = 0;` it never moves", map[int]verdict{1: {work: true, why: "No, it's the line below: `x = 0;` it never moves"}}, 1},
 		"written anew twice": {"It turns.\nVERDICT 1: CHECK\n```js\nasync (T) => { T.assert(true); }\n```\nThat's too weak:\n```js\nasync (T) => { T.assert(turns); }\n```\nas `turns` says:\n```js\nturns = true;\n```\nThe door:\nVERDICT 2: PAGE", map[int]verdict{1: {why: "It turns.", anew: "async (T) => { T.assert(turns); }"}, 2: {work: true, why: "as `turns` says:\n```js\nturns = true;\n```\nThe door:"}}, 0},
 		"as it was":          {"It stands.\nVERDICT 1: PAGE\n\nVERDICT 1: CHECK\n```js\nasync (T) => {  T.assert(stands);\n}\n```", map[int]verdict{1: {work: true, why: "It stands."}}, 1},
-		"and to see":         {"VERDICT 1: PAGE it stands\nIt should turn, though.\nVERDICT 1: SHOW `speed`", map[int]verdict{1: {why: "It should turn, though. `speed`", see: []string{"speed"}}}, 1},
+		"and to see":         {"VERDICT 1: PAGE it stands\nIt should turn, though.\nVERDICT 1: SHOW `speed`", map[int]verdict{1: {why: "It should turn, though.", see: []string{"speed"}}}, 1},
 		"said once more":     {"It turns.\nVERDICT 1: CHECK\n```js\nasync (T) => { T.assert(1); }\n```\nSo:\nVERDICT 1: CHECK", map[int]verdict{1: {why: "It turns.", anew: "async (T) => { T.assert(1); }"}}, 1},
 		"a long way there":   {long + "\n\nVERDICT 1: PAGE", map[int]verdict{1: {work: true, why: "…" + strings.TrimSpace(long)[len(strings.TrimSpace(long))-doubtTells:]}}, 0},
 		"all numbered one":   {"It walks.\nVERDICT 1: CHECK\n\nIt turns.\n\nVERDICT 1: PAGE\n\nVERDICT 1: CHECK", map[int]verdict{1: {why: "It walks."}, 2: {work: true, why: "It turns."}, 3: {}}, 3},
 		"to see": {"It should have stopped there.\nVERDICT 1: SHOW `stations[0].missed`, `v`\n\nVERDICT 2: SHOW a[0], f(1, 2), a[0], {x: 1}.x;\n\nVERDICT 3: SHOW\n\nVERDICT 4: CHECK\n```js\ncheck(\"d\", async (T) => {});\n```",
-			map[int]verdict{1: {why: "It should have stopped there. `stations[0].missed`, `v`", see: []string{"stations[0].missed", "v"}}, 2: {why: "a[0], f(1, 2), a[0], {x: 1}.x", see: []string{"a[0]", "f(1, 2)", "{x: 1}.x"}}, 4: {anew: "check(\"d\", async (T) => {});"}}, 4},
+			map[int]verdict{1: {why: "It should have stopped there.", see: []string{"stations[0].missed", "v"}}, 2: {see: []string{"a[0]", "f(1, 2)", "{x: 1}.x"}}, 4: {anew: "check(\"d\", async (T) => {});"}}, 4},
 		"none": {"The page is right. VERDICT: neither", map[int]verdict{}, 0},
 	} {
 		of := make([]twinCheck, map[bool]int{true: 2, false: c.of}[c.of == 0])
@@ -178,7 +179,8 @@ func TestHeMayAskToSee(t *testing.T) {
 	}
 	q := lastOf(reqs[3])
 	for _, say := range []string{"\n1. a caught crate lands on the forks\n```js\nasync (T) => {\n  landed({});\n", "It came out wrong: the forks hold 0.\nWhat you asked to see, as the check began and when it went wrong (what's already so as it begins is the page's own doing):\n- `caught`: 0, then 1. Set on line 4: `let caught = 0, lives = 3, paused = false, x = 10;`; line 8: `caught++;`\n- `forks.length`: 0 all along. Set on line 5: `const forks = [];`",
-		"\n- `lives / 7`: 0.4286 all along\n- `nowhere.at`: (nowhere is not defined) all along\n- `not a value`: (", "Leave the block out", "You have seen now what things held. Go by that, not by what the code should have done:"} {
+		"\n- `lives / 7`: 0.4286 all along\n- `nowhere.at`: (nowhere is not defined) all along\n- `not a value`: (", "Leave the block out", "You have seen now what things held. Go by that, not by what the code should have done:",
+		"\nAnd this is what you wrote as you asked for that:\n```text\nThe crate should lie there.\n```"} {
 		if !strings.Contains(q, say) {
 			t.Errorf("he isn't shown %q:\n%s", say, q)
 		}
@@ -346,6 +348,117 @@ check("B burns some", async (T) => { await T.key("b"); T.assert(fuel < 1, "it's 
 	}
 	if q := lastOf(reqs[3]); !strings.Contains(q, "1. E puts a block\n```js\nasync (T) => {\n  T.down(\"e\");") || !strings.Contains(q, "\n(You had put it right so that it calls `setBlock()` by itself, where it has `T.down(\"e\")` here. Of course that came out right") || strings.Contains(q, "as you put it right, and it came out wrong") || !strings.Contains(q, "then from 1 to 0, called by line 16") {
 		t.Errorf("what he's told then:\n%s", q)
+	}
+}
+
+// Nor may it leave out what had come out wrong: wood that feeds no fire still gives its points.
+func TestACheckPutRightStillLooksAtWhatWasWrong(t *testing.T) {
+	_, _, ask, o, send := forksGame(t)
+	page := whyPage(`let fuel = 0.5, score = 0, steps = 0;
+const me = { x: 0 }, logs = [{ x: 2 }], WIDE = 12;
+function pickUp() {
+  const i = logs.findIndex((l) => l.x === me.x);
+  if (i < 0) return;
+  logs.splice(i, 1);
+  score += 5;
+  fuel = Math.min(fuel, fuel + 0.2);
+}
+// The clearing as it lies there: you, the wood, and snow everywhere else. It's drawn anew for each step of the clock, and
+// under it stands how much is left of the fire, and how many points there were for the wood.
+function draw() {
+  let row = "";
+  for (let x = 0; x < WIDE; x++) row += x === me.x ? "@" : logs.some((l) => l.x === x) ? "=" : ".";
+  document.querySelector("p").textContent = row + " Fire " + Math.round(fuel * 100) + "%, " + score + " points after " + steps + " steps";
+}
+setInterval(() => { pickUp(); draw(); }, 30);
+addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight" && me.x < WIDE - 1) { me.x++; steps++; }
+  if (e.key === "ArrowLeft" && me.x > 0) { me.x--; steps++; }
+  if (e.key === "r") { fuel = 0.5; score = 0; steps = 0; me.x = 0; logs.splice(0, logs.length, { x: 2 }); }
+});`)
+	checks := "```js\n" + `check("wood feeds the fire", async (T) => {
+  const was = fuel;
+  await T.key("ArrowRight"); await T.key("ArrowRight"); await T.wait(100);
+  T.assert(fuel > was, "it had " + was + " and has " + fuel);
+});
+check("it begins without points", async (T) => { T.assert(score === 0); });
+check("the wood lies there", async (T) => { T.assert(logs.length === 1); });` + "\n```"
+	points := "The fuel is capped, so that isn't told by it.\n\nVERDICT 1: CHECK\n\n```js\nasync (T) => {\n  await T.key(\"ArrowRight\"); await T.key(\"ArrowRight\"); await T.wait(100);\n  T.assert(score === 5, \"there are \" + score);\n}\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), toolsSay(points), toolsSay("It never gets more.\n\nVERDICT 1: PAGE `fuel = Math.min(fuel, fuel + 0.2);` the wood is gone, and the fire has no more of it"),
+		editing("Wood feeds it now.", "Math.min(fuel, fuel + 0.2)", "Math.min(1, fuel + 0.2)"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || len(reqs) != 5 || w == nil || w.Over != "clean" || m.Content != inHTML(strings.Replace(page, "Math.min(fuel, fuel", "Math.min(1, fuel", 1)) {
+		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(w))
+	}
+	if a := w.Turns[1]; len(a.Finds) != 1 || a.Finds[0].Wrong != "wood feeds the fire: it had 0.5 and has 0.5" || a.Own != 0 || len(a.Right) != 2 {
+		t.Errorf("the turn: %s", mustJSON(a))
+	}
+	if q := lastOf(reqs[3]); !strings.Contains(q, "1. wood feeds the fire\n```js\nasync (T) => {\n  const was = fuel;") || !strings.Contains(q, "\nYou have put it right like this, and so it comes out right:\n```js\nasync (T) => {\n  await T.key(") ||
+		!strings.Contains(q, "T.assert(score === 5") || !strings.Contains(q, "\nBut that no longer goes by `fuel > was`, which is what had come out wrong") || strings.Contains(q, "as you put it right, and it came out wrong") {
+		t.Errorf("what he's told then:\n%s", q)
+	}
+
+	// Nobody asked for it: the one he wrote counts, whatever its name, and he isn't asked a third time.
+	stands := func(name, second string) (wrong, right, took []twinCheck, tw *twins, asked int) {
+		tw = &twins{asked: "a fire", checks: "x", show: func(TwinWork) {}, say: func(string) {}, went: map[string]bool{}}
+		first := "It never says so.\n\nVERDICT 1: CHECK\n\n```js\ncheck(\"" + name + "\", async (T) => { T.assert(score === 5); });\n```"
+		wrong, right, took = tw.doubts(context.Background(), twinPiece{page: true, files: []codeFile{{Name: "p.html", Text: page}}}, func(_ context.Context, _ string, _ twinWay, _ int, emit func(genEvent)) (int, string, string) {
+			asked++
+			emit(genEvent{Type: "delta", Content: map[bool]string{true: first, false: second}[asked == 1]})
+			return 1, "stop", ""
+		}, func(_ context.Context, code string, want func(string) bool) (list []twinCheck, why string) {
+			for _, n := range []string{"a", "b"} {
+				if want(n) && strings.Contains(code, `check("`+n+`"`) {
+					list = append(list, twinCheck{Name: n, Code: "async (T) => { T.assert(score === 5); }", OK: true})
+				}
+			}
+			return list, ""
+		}, []twinCheck{{Name: "a", Code: "async (T) => { T.assert(fuel > 1); }", Said: "it's 0.5", of: "async () => (fuel > 1\n)"}}, true)
+		return wrong, right, took, tw, asked
+	}
+	for _, name := range []string{"a", "b"} {
+		for _, second := range []string{"Nobody asked for that much.\n\nVERDICT 1: CHECK", "I can't tell."} {
+			wrong, right, took, tw, asked := stands(name, second)
+			if len(wrong) != 0 || len(took) != 0 || len(right) != 1 || right[0].Name != name || right[0].fair != nil || tw.off[name] || (name != "a") != tw.off["a"] || !strings.HasSuffix(tw.checks, `check("`+name+`", async (T) => { T.assert(score === 5); });`) || asked > 3 {
+				t.Errorf("%s, %q: asked %d, wrong %s, right %s, took %s, off %v, checks:\n%s", name, second, asked, mustJSON(wrong), mustJSON(right), mustJSON(took), tw.off, tw.checks)
+			}
+		}
+	}
+	for i, x := range []struct{ of, was, is, want string }{
+		{"async () => (fuel > was\n)", "async (T) => { const was = fuel; T.assert(fuel > was); }", "async (T) => { T.assert(score > 0); }", "`fuel > was`"},
+		{"async () => (fuel > was\n)", "async (T) => { const was = fuel; T.assert(fuel > was); }", "async (T) => { const now = fuel; await T.wait(9); T.assert(now >= 0.5); }", ""},
+		{"() => Math.hypot(s.x, s.z) > 65", "async (T) => { await T.until(() => Math.hypot(s.x, s.z) > 65); }", "async (T) => { T.assert(s.saved === true); T.assert(game.saved === was + 1); }", "`Math.hypot(s.x, s.z) > 65`"},
+		{"() => Math.hypot(s.x, s.z) > 65", "async (T) => { await T.until(() => Math.hypot(s.x, s.z) > 65); }", "async (T) => { const d = Math.hypot(ship.x, ship.z); T.assert(ship.saved && d > 60); }", ""},
+		{"", "async (T) => { await T.click(\"#again\"); }", "async (T) => { T.assert(score > 0); }", ""},
+		{"async () => (true\n)", "async (T) => { T.assert(true); }", "async (T) => { T.assert(score > 0); }", ""},
+	} {
+		if got := droppedPart(twinCheck{Code: x.was, of: x.of}, twinCheck{Code: x.is}); got != x.want {
+			t.Errorf("%d: %q, want %q", i, got, x.want)
+		}
+	}
+
+	// The same thing, and yet no longer what the line says: the third became the fourth.
+	third := twinCheck{Name: "the third ship on the rocks ends the night", Code: "async (T) => { lost = 3; await T.wait(99); T.assert(lost >= 3 && over, `over ${over}`); }", of: "async () => (lost >= 3 && over\n)"}
+	for is, want := range map[string]string{
+		"async (T) => { lost = 4; await T.wait(99); T.assert(lost >= 4 && over); }":                              "the 3 its line names",
+		"async (T) => { lost = 2; await T.wait(99); T.assert(lost === 2 && !over); }":                            "the 3 its line names",
+		"async (T) => { lost = 3; await T.wait(999); T.assert(lost === 3 && over); }":                            "",
+		"async (T) => { lost = 3; await T.wait(999); T.assert(over && lost > 0); }":                              "",
+		"async (T) => { for (let i = 0; i < 4; i++) lost++; await T.wait(999); T.assert(over && lost >= 3); }":   "",
+		"async (T) => { lost = 3; await T.wait(99); T.assert(over && score === 40 && lost > 0, `4 ${score}`); }": "",
+	} {
+		if got := droppedPart(third, twinCheck{Name: third.Name, Code: is}); got != want {
+			t.Errorf("%s: %q, want %q", is, got, want)
+		}
+	}
+	for s, want := range map[string]string{
+		"the third ship, two lamps and 12 crates in 0.5 s": "[3 2 12]", "at 7:30 one of the 3.": "[3]", "lost >= 3 && a[4] === x.y2": "[3 4]", "#333 and $5 and 1": "[]", "a Third time, THREE times": "[3]",
+	} {
+		if got := fmt.Sprint(numbersIn(s)); got != want {
+			t.Errorf("the numbers in %q: %s, want %s", s, got, want)
+		}
 	}
 }
 

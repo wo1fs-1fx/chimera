@@ -48,7 +48,6 @@ const (
 	stepSettle   = 250 * time.Millisecond
 	stepStirWait = 600 * time.Millisecond // how long a click has to change something before it's said it didn't
 	stepLoadWait = 10 * time.Second       // for a page a step goes to
-	stepCallTime = 8 * time.Second        // one call to Chrome: a page that doesn't answer in that runs without end
 	stepReadMax  = 800                    // characters of what a read gives back
 	stepTextMax  = 2000                   // characters one step types
 )

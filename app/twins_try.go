@@ -66,6 +66,8 @@ type twinCheck struct {
 	// InWay is what kept from happening what it wanted to see (twins_why.go), and of the condition that wasn't so.
 	InWay string `json:"-"`
 	of    string
+	fair  *twinCheck // as he had put it right: that came out right, and no longer looks at what had come out wrong (droppedPart)
+	told  string     // what he had written about it as he asked to see something
 }
 
 // twinHead begins every question about a piece of work: what was asked for, and the code. It's the same each time, so a
@@ -173,7 +175,7 @@ Before you saw it, you wrote down what must be so:
 
 %s
 
-Write one check for each of these lines, in this order, as far as it can be checked. It has to come out wrong when its line isn't so, any part of it: where the line says that a ship turns away and counts as saved, it looks at where the ship goes and at the count. Where the code does something else than a line says, the line is right and the code is wrong: write the check by the line.`
+Write one check for each of these lines, in this order, as far as it can be checked. It has to come out wrong when its line isn't so, any part of it: where the line says that a ship turns away and counts as saved, it looks at where the ship goes and at the count, both, never at one or the other (||). Where the line gives a number, it brings about just that many: where the fifth crate fills the truck, it loads five and looks, and no sixth to be safe. Where the code does something else than a line says, the line is right and the code is wrong: write the check by the line.`
 
 // promisesIn are the lines of his answer, eight at most ("": none). The dashes are left out now and then, and the ends of
 // the lines too: then each sentence is one.
@@ -491,7 +493,7 @@ func (t *twins) lesser(ctx context.Context, p twinPiece, once twinOnce, run twin
 
 const twinLesser = `You wrote checks for it, and these came to nothing: they were wrong themselves, or never got to their end. So nobody knows yet whether the page does what their lines say:%s
 
-Write a smaller check for each, by the shortest way to the one thing in it that counts most. A check has 10 seconds in all, so it doesn't play its way there: it begins right before the end of it, with everything the way the page itself has it by then. The last skeleton of the last wave stands before the player with one hit left. Nine of ten crates are counted, and the boat lies beside the tenth. The door is open, and the player two steps from it. Then it does the one thing that's left, as the person would, gives the page a second or two, and looks at what came of it. Where a line holds two such things (when the last one falls the door opens, and whoever walks through it has won), that's two checks, each with a name of its own. Read in the page's code what it goes by at that very place, all of it, and set up just that. Leave a line out when they never asked for it. One ` + "```js" + ` block, each check whole as check("its name", async (T) => { … }), and not a word besides.`
+Write a smaller check for each, by the shortest way to the one thing in it that counts most. That's mostly just what it came out wrong at, since nobody has answered that yet. A check has 10 seconds in all, so it doesn't play its way there: it begins right before the end of it, with everything the way the page itself has it by then. The last skeleton of the last wave stands before the player with one hit left. Nine of ten crates are counted, and the boat lies beside the tenth. The door is open, and the player two steps from it. Then it does the one thing that's left, as the person would, gives the page a second or two, and looks at what came of it. Where a line holds two such things (when the last one falls the door opens, and whoever walks through it has won), that's two checks, each with a name of its own. Read in the page's code what it goes by at that very place, all of it, and set up just that. Leave a line out when they never asked for it. One ` + "```js" + ` block, each check whole as check("its name", async (T) => { … }), and not a word besides.`
 
 const twinEmpty = `You wrote checks for it, and these came out right. But they come out right just the same when nobody does anything: Chimera ran them once more with every key, click and touch in them left out. So they don't show that it works:%s
 
@@ -1153,6 +1155,25 @@ for (const name of ["localStorage", "sessionStorage"]) {
 // startsItRe is a check that gets a game past its start screen by itself.
 var startsItRe = regexp.MustCompile(`\bT\.(?:click|tap)\(|\bT\.key\(\s*["'](?:Enter|Space| )["']|\b(?:start|begin|go|play)\w*\(\s*\)`)
 
+// setsIts says of a check that it sets something of the page's own by hand: a variable, or what's in one.
+func setsIts(code, html string) bool {
+	code = blankScript(code)
+	for _, n := range ownNames(html) {
+		if n[1] == "class" || strings.Contains(n[1], "function") || !strings.Contains(code, n[0]) {
+			continue
+		}
+		name := regexp.QuoteMeta(n[0])
+		its := regexp.MustCompile(`(?:^|[^\w$.])` + name + itsSetEnd + `|(?:\+\+|--)\s*` + name + `\b`)
+		if its.MatchString(code) && !regexp.MustCompile(`\b(?:const|let|var)\s+`+name+`\b`).MatchString(code) {
+			return true
+		}
+	}
+	return false
+}
+
+// itsSetEnd is what follows a name whose thing is set: `.fuel = 1`, `[0].x += 2`, `.ships.push(…)`, `++`.
+const itsSetEnd = `(?:\.[\w$]+|\[[^\[\]\n]*\])*(?:\s*(?:=(?:[^=>]|$)|[-+*/%|&^]=|\*\*=|\+\+|--)|\.(?:push|pop|shift|unshift|splice|fill|sort|set|add|delete|clear|copy)\()`
+
 // tryRig is a hidden browser for his checks.
 func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 	rig, why := startPageRig(ctx, held, playSwitches...)
@@ -1296,9 +1317,12 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		}
 		past := true
 		// What came out wrong gets another go. On a page with a start screen that's the page as it loads: he may have pressed
-		// the button himself, or it's about that screen.
+		// the button himself, or it's about that screen. One that sets things in a game nobody has begun says nothing of the
+		// game: put to "playing" by hand, it had begun its first wave right then, with a little more fire for it, and wood that
+		// feeds no fire passed.
 		if !c.OK && !broke && begun && cctx.Err() == nil {
-			if as, _, _ := once(rig, list[i], i, false, 1); as.OK || c.Cant && !as.Cant && startsItRe.MatchString(c.Code) {
+			begins := startsItRe.MatchString(c.Code)
+			if as, _, _ := once(rig, list[i], i, false, 1); as.OK && (begins || !setsIts(c.Code, html)) || c.Cant && !as.Cant && begins {
 				c, past = as, false
 			}
 		}

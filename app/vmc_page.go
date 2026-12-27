@@ -1179,6 +1179,9 @@ func (t *vmcPageTab) shot(ctx context.Context) (*image.NRGBA, error) {
 		pcancel()
 	}
 	if err != nil {
+		if ctx.Err() == nil && !t.answers(ctx) { // stopped scripts and all: it's Chrome itself (page_stuck.go)
+			chromeSilent()
+		}
 		return nil, fmt.Errorf("Chrome gave no picture of the page (%v)", err)
 	}
 	var r struct {

@@ -318,6 +318,58 @@ check("what an element says of itself", async (T) => { const box = $("#over"); c
 	}
 }
 
+// A check that comes out wrong once the game runs is tried on the page as it loads too, before its start screen is gone. One
+// that then sets things by hand in a game nobody has begun has found nothing: the fire of a real game (Dec 26 2026) got a
+// little more for each new wave, the first one came just as the check had put the game to "playing", and wood that feeds no
+// fire passed, in six of eight tries.
+func TestAGameNobodyHasBegunSaysNothingOfIt(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := `<!doctype html><html><head><title>Fire</title><style>#title{position:fixed;inset:0;background:#123}</style></head><body><canvas id="c" width="200" height="100"></canvas>
+<div id="title"><h1>The long night</h1><p id="best"></p><button id="start">Start</button></div>
+<script>
+const game = { state: "title", fuel: 1, wave: 0, best: 7 }, logs = [{ x: 4 }], player = { x: 0 }, g = document.getElementById("c").getContext("2d");
+let steps = 0;
+document.getElementById("best").textContent = "Best night: " + game.best;
+document.getElementById("start").onclick = () => { game.state = "playing"; document.getElementById("title").style.display = "none"; };
+function frame() {
+  requestAnimationFrame(frame);
+  if (game.state !== "playing") return;
+  steps++;
+  if (!game.wave) { game.wave = 1; game.fuel += 0.05; }
+  game.fuel -= 0.0001;
+  for (const l of [...logs]) if (Math.abs(l.x - player.x) < 1) { logs.splice(logs.indexOf(l), 1); game.fuel = Math.min(game.fuel, game.fuel + 0.15); }
+  g.fillStyle = "hsl(" + steps + ",80%,50%)"; g.fillRect(0, 0, 200, 100);
+}
+requestAnimationFrame(frame);
+</script></body></html>`
+	code := `check("wood feeds the fire", async (T) => { game.state = "playing"; game.fuel = 0.5; player.x = logs[0].x; await T.until(() => logs.length === 0); T.assert(game.fuel > 0.5, "the fire has " + game.fuel); });
+check("the start screen tells the best night", async (T) => { T.assert(document.elementFromPoint(20, 20).closest("#title") && document.getElementById("best").textContent.includes(game.best), "it doesn't"); });
+check("the start button begins a game", async (T) => { game.fuel = 0.9; await T.click("#start"); await T.wait(100); T.assert(steps > 0 && game.state === "playing" && game.fuel < 1, game.state + " " + steps); });`
+	list, why := pageChecks(context.Background(), code, page, "", false)
+	if why != "" || len(list) != 3 {
+		t.Fatalf("%q, %s", why, mustJSON(list))
+	}
+	if list[0].OK || list[0].Cant || !strings.HasPrefix(list[0].Said, "the fire has 0.4") {
+		t.Errorf("wood that feeds no fire: %s", mustJSON(list[0]))
+	}
+	for _, c := range list[1:] {
+		if !c.OK {
+			t.Errorf("%s: %s", c.Name, mustJSON(c))
+		}
+	}
+	for code, sets := range map[string]bool{
+		"game.fuel = 0.5;": true, "logs.length = 0;": true, "logs[0].x += 2;": true, "logs.push({ x: 1 });": true, "steps++": true, "--steps": true, "player.x = 3": true,
+		"T.assert(game.fuel === 0.5 && steps >= 2)": false, `T.assert(true, "game.fuel = 1")`: false, "const steps = 4, was = game.fuel;": false, "const logs = []; logs.push(1);": false,
+		"my.game.fuel = 2": false, "frame = 1": false, "logs.filter((l) => l.x > 1)": false, "let f = (x) => game.fuel": false,
+	} {
+		if got := setsIts(code, page); got != sets {
+			t.Errorf("%s: %v", code, got)
+		}
+	}
+}
+
 // Of a check that comes out wrong the page's own variables are told as well, from when it began to just then: those its
 // script makes outside its functions, however it writes them down, and what changed first.
 func TestWhatThePagesOwnVariablesDid(t *testing.T) {
