@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"math"
@@ -278,7 +279,13 @@ func TestASkinThatFollowsTheWrongBonesIsTold(t *testing.T) {
 		"which only a movement shows":                      {walkerIs{follow: armLeftBehind.follow, still: true}, ""},
 		"a plinth":                                         {walkerIs{base: true}, "What it stands on is part of its skin, so it bends with every step. Ask for it without a base."},
 		"another tool's skeleton, whose names say nothing": {walkerIs{follow: handOnThigh.follow, named: other}, ""},
-		"both arms":                                        {walkerIs{follow: both}, "Its rig is off: as it moves, the skin is pulled apart at both its upper arms and its chest." + again},
+		"a patch of a leg that follows the root": {walkerIs{follow: func(p vec3) string {
+			if p[0] > .02 && p[0] < .2 && p[1] > .55 && p[1] < .7 {
+				return "root"
+			}
+			return ""
+		}}, ""},
+		"both arms": {walkerIs{follow: both}, "Its rig is off: as it moves, the skin is pulled apart at both its upper arms and its chest." + again},
 	} {
 		if got := rigTrouble(walker(t, c.is)); got != c.says {
 			t.Errorf("%s: %q, want %q", name, got, c.says)
@@ -303,10 +310,26 @@ func TestWhatIsntAReadableRigSaysNothing(t *testing.T) {
 		"a joint too many": func(d map[string]any) {
 			d["skins"].([]any)[0].(map[string]any)["joints"] = []int{0, 1, 2, 999}
 		},
+		"a huge step between its corners": func(d map[string]any) {
+			d["bufferViews"].([]any)[0].(map[string]any)["byteStride"] = 1 << 62
+		},
+		"no triangles": func(d map[string]any) { d["meshes"].([]any)[0].(map[string]any)["primitives"] = []any{} },
+		"one bone":     func(d map[string]any) { d["skins"].([]any)[0].(map[string]any)["joints"] = []int{1} },
+		"clips without keys, or without a joint to move": func(d map[string]any) {
+			for i, c := range d["animations"].([]any) {
+				c.(map[string]any)[[]string{"samplers", "channels"}[i%2]] = []any{}
+			}
+			d["skins"].([]any)[0].(map[string]any)["joints"] = []int{0, 1, 2}
+		},
 		"no bone at all": func(d map[string]any) { d["skins"].([]any)[0].(map[string]any)["joints"] = []int{} },
 	} {
-		if got := rigTrouble(walker(t, walkerIs{follow: handOnThigh.follow, change: change})); got != "" {
+		glb := walker(t, walkerIs{follow: handOnThigh.follow, change: change})
+		if got := rigTrouble(glb); got != "" {
 			t.Errorf("%s: %q", name, got)
+		}
+		readRig(glb) // nothing catches what goes wrong here
+		if m, ok := readDrawn(glb); ok && strings.Contains(name, "step") {
+			t.Errorf("%s: read all the same, %d corners", name, len(m.points))
 		}
 	}
 }
@@ -342,6 +365,26 @@ func TestNoOddModelStopsTheChecks(t *testing.T) {
 	}
 	if took := time.Since(began); took > 90*time.Second {
 		t.Errorf("it took %s", took)
+	}
+}
+
+// Whatever goes wrong with a file all the same, it ends there.
+func TestAFileThatCantBeLookedOverEndsNothing(t *testing.T) {
+	did := func() (out []byte, note string) {
+		out = []byte("as it was")
+		defer unharmed("a test")
+		var none []string
+		return []byte(none[len(note)]), "not reached"
+	}
+	if out, note := did(); string(out) != "as it was" || note != "" {
+		t.Errorf("%s, %q", out, note)
+	}
+	glb := chair(t)
+	if out, note := standsRight(t.Context(), glb, nil, func(context.Context, []byte) (int, bool) { panic("a test") }); !bytes.Equal(out, glb) || note != "" {
+		t.Errorf("a look that went wrong: %d bytes, %q", len(out), note)
+	}
+	if worstParts(map[string]int{"": 3, "left shin": 2}) != "some of its parts" {
+		t.Error("nothing above the hips is torn, and it's named")
 	}
 }
 

@@ -135,10 +135,13 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 	var models []aModel
 	finish := func(final genEvent) genEvent {
 		for _, f := range models {
-			glb, said := standsRight(ctx, oneSided(paintUpright(f.Data)), data, func(ctx context.Context, sheet []byte) (int, bool) {
-				gen.emit(genEvent{Type: "status", Reason: "Looking at which way up it stands…"})
-				return a.askWay(ctx, req.pluginScope(), sheet)
-			})
+			glb, said := oneSided(paintUpright(f.Data)), ""
+			if !isGLB(StepFile{Data: data}) { // a model that was handed in lies as its person wants it
+				glb, said = standsRight(ctx, glb, data, func(ctx context.Context, sheet []byte) (int, bool) {
+					gen.emit(genEvent{Type: "status", Reason: "Looking at which way up it stands…"})
+					return a.askWay(ctx, req.pluginScope(), sheet)
+				})
+			}
 			keep(f.StepFile, f.mime, glb, said)
 		}
 		return final
