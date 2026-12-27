@@ -329,6 +329,9 @@ func (h *orchHead) option(name string) bool {
 // settleChecks gives a piece the one check that goes without saying, where it has none: that a picture is one, that a model
 // loads. How words have to be is for the plan to say.
 func settleChecks(x *orchPiece) {
+	if orchCheckNames(x.Makes) == "" {
+		x.Checks = nil // there's no check for files like these
+	}
 	if len(x.Checks) > 0 {
 		return
 	}

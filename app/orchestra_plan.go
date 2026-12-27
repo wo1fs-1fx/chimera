@@ -392,8 +392,8 @@ func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong
 		x.DependsOn = f.waitsFor(x, ids, &wrong)
 		c.pieceOK(x, &wrong)
 		orchChecksOK(x.ID, x.Checks, x.Makes, &wrong)
-		if len(x.Checks) == 0 {
-			wrong.add(x.ID, "it has no checks: say how a program can tell that it's right (%s)", orchCheckNames(x.Makes))
+		if can := orchCheckNames(x.Makes); len(x.Checks) == 0 && can != "" { // (of a .blend it's only seen that it's there)
+			wrong.add(x.ID, "it has no checks: say how a program can tell that it's right (%s)", can)
 		}
 	}
 	if circle := orchCircle(p.Pieces); len(circle) > 0 {

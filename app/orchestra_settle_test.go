@@ -73,6 +73,9 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		"what a piece made, checked at the end": {`{"pieces": [{"id": "lamp", "by": "job", "prompt": "Write.", "makes": ["lamp.py"], ` + ok + `}], "build": {"checks": [{"kind": "runs", "file": "lamp.py"}]}}`, func(p *orchPlan) bool {
 			return p.Build.Checks[0].File == "lamp.py"
 		}},
+		"a file there's no check for": {piece(`"by": "tool", "tool": "chimeramx", "args": {"action": "make", "song": "pier.wav", "look": "tide"}, "uses": ["pier.wav"], "makes": ["pier-visualizer.blend"], "checks": [{"kind": "picture"}]`), func(p *orchPlan) bool {
+			return len(p.Pieces[0].Checks) == 0
+		}},
 		"an app's action beside its args": {piece(`"by": "tool", "tool": "chimerafx", "action": "apply", "args": {"look": "warm", "picture": "pier.png", "save_as": "pier-warm.png"}, "uses": ["pier.png", "looks/warm.json"], "makes": ["pier-warm.png"]`), func(p *orchPlan) bool {
 			a := p.Pieces[0]
 			return a.Action == "" && a.Args["action"] == "apply" && slices.Equal(a.Uses, []string{"pier.png"}) && a.Checks[0].Kind == "picture"
@@ -99,13 +102,13 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 			return slices.Equal(p.Pieces[1].DependsOn, []string{"draft"})
 		}},
 	} {
-		p, wrong := readOrchTry(x.plan, false, c, []string{"old.html", "pier.png", "story.txt"}, nil)
+		p, wrong := readOrchTry(x.plan, false, c, []string{"old.html", "pier.png", "story.txt", "pier.wav"}, nil)
 		if p == nil || len(wrong) > 0 || !x.is(p) {
 			t.Errorf("%s: %q\n%s", name, wrong, p.text())
 			continue
 		}
 		// It's told to the model as it is now, and stays like that when it's read again.
-		again, wrong := readOrchTry(p.shown(x.plan), false, c, []string{"old.html", "pier.png", "story.txt"}, nil)
+		again, wrong := readOrchTry(p.shown(x.plan), false, c, []string{"old.html", "pier.png", "story.txt", "pier.wav"}, nil)
 		if again == nil || len(wrong) > 0 || again.settled || again.text() != p.text() {
 			t.Errorf("%s, once more: %q\n%s\n%s", name, wrong, p.text(), again.text())
 		}

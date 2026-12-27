@@ -86,11 +86,11 @@ func TestAPlanIsReadAndFilledIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.check(&p, nil); len(got) != 1 || !strings.Contains(got[0], `"show": the check look is for .html`) {
-		t.Fatalf("wrong with it: %q", got)
+	if got := c.check(&p, nil); len(got) != 0 || len(p.Pieces[4].Checks) != 0 {
+		t.Fatalf("wrong with it: %q, and the .blend is to be checked by %+v", got, p.Pieces[4].Checks)
 	}
-	p.Pieces[4].Checks = nil
-	if got := c.check(&p, nil).words(); !strings.Contains(got, `- "show": it has no checks`) || !strings.HasPrefix(got, "Nothing was started") {
+	p.Pieces[1].Checks = nil
+	if got := c.check(&p, nil).words(); !strings.Contains(got, `- "facts": it has no checks`) || !strings.HasPrefix(got, "Nothing was started") {
 		t.Errorf("without checks: %s", got)
 	}
 	// written down as the rules have it, it reads the same again
