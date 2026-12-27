@@ -412,6 +412,7 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 		{"a chest a little from the side", kindObject, chest, 20, -20, 8, "right", 0},
 		{"a chest seen well from its side, by a tool that squares it up itself", kindObject, chest, 0, -60, 8, "right", 0},
 		{"a chest that looks more like it does from behind", kindObject, chest, 0, 155, 8, "right", 0},
+		{"a chest drawn from its side", kindObject, chest, 0, -90, 0, "right", 0},
 		{"a wagon from its front corner", kindVehicle, wagon, 45, -45, 22, "right", 0},
 		{"the same from its other front corner", kindVehicle, wagon, -40, 40, 22, "left", 0},
 		{"a wagon from behind", kindVehicle, wagon, -130, 130, 22, "left", 0},
@@ -423,6 +424,9 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 		cancel()
 		if err != nil {
 			t.Fatalf("%s: %v", c.what, err)
+		}
+		if c.kind == kindObject && max(facts.Turned, -facts.Turned) > 84 {
+			t.Errorf("%s: its colours are held to what the drawing shows of another side (%d)", c.what, facts.Turned)
 		}
 		if got := facesFront(t, glb); got != c.front {
 			t.Errorf("%s: side %d is in front, want %d (turned %d, outline %v)", c.what, got, c.front, facts.Turned, facts.Outline)

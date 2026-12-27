@@ -182,6 +182,38 @@ T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named fir
   scene.remove(late, small);
 }
 
+// 3D models from beside the page: as high as asked for, on the ground or on another thing, and there at once.
+{
+  const size = (g) => { g.updateWorldMatrix(true, true); return new THREE.Box3().setFromObject(g); };
+  const crate = await air.glb("assets/crate.glb", { at: [30, 0, 30], turn: 0.4, height: 1.2 });
+  scene.add(crate);
+  const b = size(crate);
+  T.assert(crate.isGroup && Math.abs(b.min.y) < 0.01 && Math.abs(b.max.y - 1.2) < 0.01 && crate.position.x === 30 && crate.rotation.y === 0.4, `a model stands on its own foot, 1.2 m high: ${b.min.y.toFixed(2)} to ${b.max.y.toFixed(2)}`);
+  let shadows = 0; crate.traverse((m) => { if (m.isMesh && m.castShadow && m.receiveShadow) shadows++; }); T.assert(shadows > 0, "it takes and throws shadows");
+  const small = air.glb("assets/crate.glb", { on: crate, at: [0.1, 0.05], height: 0.3 }), top = await air.glb("assets/crate.glb", { on: small, height: 0.1 });
+  T.assert(small.parent === crate && Math.abs(size(small).min.y - 1.2) < 0.02 && Math.abs(size(top).min.y - 1.5) < 0.03, `one on it, and one on that: ${size(small).min.y.toFixed(2)}, ${size(top).min.y.toFixed(2)}`);
+  const lit = (g) => { let n = 0; g.traverse((m) => { if (m.isMesh && m.material.emissiveMap && m.material.emissiveIntensity === 2) n++; }); return n; };
+  const [dark, bright] = [await air.glb("assets/oak.glb", { height: 2 }), await air.glb("assets/oak.glb", { height: 2, shine: 2 })];
+  T.assert(lit(bright) > 0 && lit(dark) === 0, "one that shines does, and the others of its file don't");
+  // on something of the page's own, with a rim round it: on the board, not on the rim; and it goes where that goes
+  const table = new THREE.Group(), part = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.position.set(x, y, z); table.add(m); };
+  part(2, 0.1, 1, 0, 0.75, 0); part(2, 0.4, 0.05, 0, 0.9, 0.5); table.position.set(40, 1, 20); table.rotation.y = 0.7; scene.add(table);
+  const cup = await air.glb("assets/crate.glb", { on: table, at: [0.6, 9, 0.35], height: 0.2 }); // three numbers are x, y, z: how high it stands there is found
+  T.assert(Math.abs(size(cup).min.y - 1.8) < 0.01 && Math.abs(cup.position.x - 0.6) + Math.abs(cup.position.z - 0.35) < 1e-6, `on the board: ${size(cup).min.y.toFixed(2)}`);
+  const warn = console.warn, told = []; console.warn = (x) => told.push(String(x));
+  const lost = await air.glb("assets/crate.glb", { on: table, at: [5, 0], height: 0.2 });
+  console.warn = warn;
+  T.assert(lost.position.y === 0 && told.length === 1 && told[0].includes("beside"), `one beside it is told so: ${told}`);
+  // the material of a floor
+  const m = air.surface("assets/ground", 12, 6, 3);
+  T.assert(m.map.repeat.x === 4 && m.map.repeat.y === 2 && m.normalMap.wrapS === THREE.RepeatWrapping && m.map.colorSpace === THREE.SRGBColorSpace && m.normalMap.colorSpace === THREE.NoColorSpace && m.roughnessMap === m.aoMap, "a surface repeats, its colours are colours and its bumps aren't");
+  await T.until(() => m.map.image && m.normalMap.image && m.roughnessMap.image, 8000, "its three files are found");
+  scene.remove(crate, table);
+  // dust is as thick in a room as in a hall, and never larger than dust
+  const dust = (o) => air.particles("dust", o), many = (p) => p.geometry.instanceCount ?? p.geometry.attributes.aR.count, room = dust({ area: [7, 3, 6], count: 900, size: 0.05 }), hall = dust({ area: [20, 10, 20] });
+  T.assert(many(room) < 200 && many(hall) === 700 && room.material.uniforms.uSize.value < 0.014, `dust: ${many(room)} in a room, ${many(hall)} in a hall`);
+}
+
 // A lamp's strength reaches its light; another size is followed.
 const l = air.lamp({ strength: 1 });
 scene.add(l);
@@ -212,7 +244,7 @@ T.assert(Math.abs(camera.aspect - innerWidth / innerHeight) < 1e-6, "it fills th
 T.assert(scene.environment, "metal has something to mirror");
 
 // However a page asks for the kit, it's the same one; and who takes a piece of it before it's there is told how.
-T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 15 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
+T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 17 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
 const loaded = Air, tag = document.createElement("script");
 await new Promise((done) => { tag.src = "air-kit.js"; tag.onload = done; document.head.append(tag); });
 let said = "";
