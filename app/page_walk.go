@@ -373,6 +373,9 @@ func walkSite(ctx context.Context, folder string, pages []string, held bool, say
 				}
 				mu.Unlock()
 				walked[i] = rig.walkPage(ctx, folder, pages[i])
+				if rig.quiet && ctx.Err() == nil && rig.renew(ctx) { // page_stuck.go
+					walked[i] = rig.walkPage(ctx, folder, pages[i])
+				}
 			}
 		}()
 	}
@@ -443,6 +446,10 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	ctx, cancel := context.WithTimeout(ctx, walkPageTime)
 	defer cancel()
 	w.Rel = rel
+	if r.cc == nil { // the one that was to take a silent one's place couldn't be started
+		w.Why = "it couldn't be walked through now: " + silentWords
+		return w
+	}
 	h := &pageHands{cc: r.cc}
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, r.pa.previews.addFile(rel, folder))
 	var log *pageLog
@@ -487,6 +494,9 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	}
 	defer func() {
 		r.cur.Store(nil)
+		if r.quiet {
+			return
+		}
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Fetch.disable", nil)
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Page.navigate", map[string]any{"url": "about:blank"})
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Emulation.setScriptExecutionDisabled", map[string]any{"value": false}) // off after one that ran without end
@@ -502,7 +512,9 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		if w.Why == "" {
 			w.Why = "it wasn't walked through to its end (" + what + ")"
 			if err == errPageStuck {
-				if where, stuck := log.halt(ctx, r.cc); stuck {
+				if where, stuck := log.halt(ctx, r.cc); log.silent.Load() {
+					w.Why, r.quiet = "it couldn't be walked through now: "+silentWords, true
+				} else if stuck {
 					w.Why = err.Error()
 					if where != "" {
 						where = " (it was stopped in " + where + ")"

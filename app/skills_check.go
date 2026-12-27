@@ -54,6 +54,7 @@ type SkillPageResult struct {
 	Said     string   `json:"said,omitempty"`    // what the test gave back
 	Problems []string `json:"problems,omitempty"`
 	Secs     float64  `json:"secs,omitempty"`
+	silent   bool     // its Chrome gave no sign of life
 }
 
 // skillTestKit is what a page's test gets as T.
@@ -163,6 +164,54 @@ type pageRig struct {
 	brief bool
 	// loads is how long a page may take to load, when that isn't pageLoadWait (0): a test's.
 	loads time.Duration
+	// What a Chrome that takes a silent one's place starts with (renew): its switches, and the scripts that run before
+	// each page's own (before). heard ends with what listens to the one there now; quiet: that one has gone silent.
+	switches []string
+	scripts  []*rigScript
+	heard    chan struct{}
+	quiet    bool
+}
+
+type rigScript struct{ js, id string }
+
+// before has a script run before the page's own, on every page from here on, until drop.
+func (r *pageRig) before(ctx context.Context, js string) (drop func()) {
+	x := &rigScript{js: js}
+	x.id = r.addScript(ctx, js)
+	r.scripts = append(r.scripts, x)
+	return func() {
+		r.scripts = slices.DeleteFunc(r.scripts, func(y *rigScript) bool { return y == x })
+		_, _ = r.cc.call(ctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": x.id})
+	}
+}
+
+func (r *pageRig) addScript(ctx context.Context, js string) string {
+	var v struct {
+		ID string `json:"identifier"`
+	}
+	if res, err := r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": js}); err == nil {
+		_ = json.Unmarshal(res, &v)
+	}
+	return v.ID
+}
+
+// renew has another Chrome take a silent one's place (chromeSilent, page_stuck.go), and says whether it could.
+func (r *pageRig) renew(ctx context.Context) bool {
+	r.cc.close()
+	<-r.heard
+	r.h.stop()
+	r.h, r.cc = nil, nil
+	if r.open(ctx) != "" {
+		return false
+	}
+	if r.play.Load() {
+		r.focus(ctx)
+	}
+	for _, x := range r.scripts {
+		x.id = r.addScript(ctx, x.js)
+	}
+	r.quiet = false
+	return true
 }
 
 // startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
@@ -187,32 +236,44 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 		r.stop()
 		return nil, why
 	}
-	var extra []string
 	if held {
-		if extra, r.unhold, err = heldChrome(r.port); err != nil {
+		if r.switches, r.unhold, err = heldChrome(r.port); err != nil {
 			return fail("Chimera couldn't keep the page off the internet (" + err.Error() + ")")
 		}
 	}
-	if r.h, err = startHeadless(ctx, chrome, pageW, pageH, append(extra, switches...)...); err != nil {
-		return fail("Chrome couldn't start here (" + err.Error() + ")")
+	r.switches = append(r.switches, switches...)
+	if why := r.open(ctx); why != "" {
+		return fail(why)
+	}
+	return r, ""
+}
+
+// open starts the rig's Chrome and readies it for pages. why says why it couldn't.
+func (r *pageRig) open(ctx context.Context) (why string) {
+	var err error
+	if r.h, err = startHeadless(ctx, chromePath(), pageW, pageH, r.switches...); err != nil {
+		return "Chrome couldn't start here (" + err.Error() + ")"
 	}
 	ws, err := r.h.pageSocket(ctx)
 	if err != nil {
-		return fail(err.Error())
+		return err.Error()
 	}
-	if r.cc, err = cdpDial(ctx, ws); err != nil {
-		return fail("Chimera couldn't talk to Chrome (" + err.Error() + ")")
+	cc, err := cdpDial(ctx, ws)
+	if err != nil {
+		return "Chimera couldn't talk to Chrome (" + err.Error() + ")"
 	}
-	go func() {
-		for m := range r.cc.events {
-			if r.play.Load() && r.keep(m) {
+	r.cc, r.heard = cc, make(chan struct{})
+	go func(heard chan struct{}) {
+		defer close(heard)
+		for m := range cc.events {
+			if r.play.Load() && r.keep(cc, m) {
 				continue
 			}
-			if l := r.cur.Load(); l != nil && !l.debugEvent(r.cc, m) {
+			if l := r.cur.Load(); l != nil && !l.debugEvent(cc, m) {
 				l.take(m)
 			}
 		}
-	}()
+	}(r.heard)
 	for _, x := range []struct {
 		method string
 		params any
@@ -222,7 +283,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
 	} {
 		if _, err := r.cc.call(ctx, x.method, x.params); err != nil {
-			return fail("Chrome didn't do what was asked (" + err.Error() + ")")
+			return "Chrome didn't do what was asked (" + err.Error() + ")"
 		}
 	}
 	watchScripts(ctx, r.cc)
@@ -232,7 +293,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 	if _, err := r.cc.call(ctx, "Browser.setDownloadBehavior", deny); err != nil {
 		_, _ = r.cc.call(ctx, "Page.setDownloadBehavior", deny)
 	}
-	return r, ""
+	return ""
 }
 
 func (r *pageRig) stop() {
@@ -258,6 +319,7 @@ type pageRun struct {
 	Hints    []string // what looks off in a page that's played, and may be meant so
 	Slow     string   // how slowly it draws, should its play not have come to its end (page_loops.go)
 	Offline  bool     // something it loads from the internet couldn't be reached
+	Silent   bool     // its Chrome gave no sign of life, and neither did another (silentWords)
 	Kept     []string // held: the sites it was kept from (web_guard.go)
 	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
 	// was given that a hidden Chrome can't give (playStandIns)
@@ -269,8 +331,19 @@ type pageRun struct {
 // run opens html with folder behind it (logFolder is where a missing file was looked
 // for, which may not exist), lets it settle, runs script with T in it if there is one,
 // and says what went wrong: script and console errors, failed loads, pictures that
-// didn't show, a blank screen.
-func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scriptName string) (out pageRun) {
+// didn't show, a blank screen. One whose Chrome goes silent is run once more in another.
+func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scriptName string) pageRun {
+	out := r.runOnce(ctx, html, folder, logFolder, script, scriptName)
+	if out.Silent && ctx.Err() == nil && r.renew(ctx) {
+		out = r.runOnce(ctx, html, folder, logFolder, script, scriptName)
+	}
+	return out
+}
+
+func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, scriptName string) (out pageRun) {
+	if r.cc == nil { // the one that was to take a silent one's place couldn't be started
+		return pageRun{Silent: true}
+	}
 	tok := r.pa.previews.add(html, folder)
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
 	log := &pageLog{base: base, page: html, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
@@ -278,6 +351,11 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	stuck := false
 	defer func() {
 		r.cur.Store(nil)
+		if log.silent.Load() { // whatever it's asked now waits for its time to run out
+			r.quiet = true
+			out = pageRun{Silent: true}
+			return
+		}
 		_, _ = r.cc.call(ctx, "Page.navigate", map[string]any{"url": "about:blank"})
 		if stuck { // its scripts are off (halt): the next page's run again
 			_, _ = r.cc.call(ctx, "Emulation.setScriptExecutionDisabled", map[string]any{"value": false})
@@ -318,6 +396,8 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		case <-time.After(wait):
 			where, is := log.unstick(ctx, r.cc)
 			switch far := log.waitsFor(); {
+			case log.silent.Load():
+				return out
 			case is:
 				froze(where)
 			case far != "" && !again: // the internet is slow, not the page: as long again
@@ -360,7 +440,9 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		}
 		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load(), max(r.said, 400))
 		cancel()
-		if where, is := <-at; is {
+		if where, is := <-at; log.silent.Load() {
+			return out
+		} else if is {
 			froze(where)
 		} else if out.Said = said; why != "" {
 			problems = append(problems, why)
@@ -541,7 +623,7 @@ func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
 		return c
 	}
 	defer rig.stop()
-	ok, offline := true, ""
+	ok, offline, silent := true, "", ""
 	for _, p := range pages {
 		r := checkSkillPage(ctx, rig, dir, p)
 		c.Pages = append(c.Pages, r)
@@ -553,6 +635,9 @@ func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
 			if r.Offline && offline == "" {
 				offline = p
 			}
+			if r.silent && silent == "" {
+				silent = p
+			}
 		}
 	}
 	c.Status = "passed"
@@ -560,6 +645,9 @@ func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
 	case offline != "": // what follows from a library that didn't load says nothing about the skill
 		c.Status = "untested"
 		c.Why = offline + " loads something from the internet, which couldn't be reached, so it couldn't be tested now: it's tested again when Chimera starts, or with Test again"
+	case silent != "":
+		c.Status = "untested"
+		c.Why = silent + " couldn't be tested now: " + silentWords + ". It's tested again when Chimera starts, or with Test again"
 	case !ok:
 		c.Status = "failed"
 	}
@@ -593,11 +681,11 @@ func checkSkillPage(ctx context.Context, rig *pageRig, dir, rel string) (r Skill
 		script = string(code)
 	}
 	run := rig.run(ctx, string(html), folder, assets, script, r.Test)
-	r.Said, r.Offline = run.Said, run.Offline
+	r.Said, r.Offline, r.silent = run.Said, run.Offline, run.Silent
 	for _, p := range run.Problems {
 		r.Problems = append(r.Problems, strings.ReplaceAll(p, "not in the chat's folder", "not in the skill's assets/ folder"))
 	}
-	r.OK = len(r.Problems) == 0
+	r.OK = len(r.Problems) == 0 && !run.Silent
 	return r
 }
 

@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -79,13 +83,19 @@ func (l *pageLog) unstick(ctx context.Context, cc *cdpConn) (where string, stuck
 
 // halt stops the script that keeps a page from answering: where says where it was ("" when that can't be told). With no
 // script at work there the page is asked once more, and one that answers now was never stuck: twice a page with one small
-// drawing on it was called frozen, since Chrome itself had been busy for sixteen seconds (Dec 26 2026).
+// drawing on it was called frozen, since Chrome itself had been busy for sixteen seconds (Dec 26 2026). One that still
+// doesn't isn't to blame either: its Chrome has gone silent (l.silent, chromeSilent).
 func (l *pageLog) halt(ctx context.Context, cc *cdpConn) (where string, stuck bool) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second+roundsTime+stuckAgain)
 	defer cancel()
 	where, none := l.whatRuns(c, cc)
-	if none && answers(c, cc, stuckAgain) {
-		return "", false
+	if none {
+		if answers(c, cc, stuckAgain) {
+			return "", false
+		}
+		l.silent.Store(true)
+		chromeSilent()
+		return "", true
 	}
 	// Its scripts are off from now on, or a timer would start the same loop again.
 	_, _ = cc.call(c, "Emulation.setScriptExecutionDisabled", map[string]any{"value": true})
@@ -101,7 +111,13 @@ func (l *pageLog) whatRuns(c context.Context, cc *cdpConn) (where string, none b
 	l.mu.Lock()
 	l.pause = at
 	l.mu.Unlock()
-	if _, err := cc.call(c, "Debugger.pause", nil); err == nil {
+	p, cancel := context.WithTimeout(c, 3*time.Second)
+	_, err := cc.call(p, "Debugger.pause", nil)
+	cancel()
+	switch {
+	case err != nil: // a script at work lets this through; not even that is answered
+		none = p.Err() != nil && c.Err() == nil
+	default:
 		select {
 		case p := <-at:
 			if where = l.stackWords(p); where != "" {
@@ -118,6 +134,32 @@ func (l *pageLog) whatRuns(c context.Context, cc *cdpConn) (where string, none b
 	l.pause = nil // (one that comes yet is let go on: debugEvent)
 	l.mu.Unlock()
 	return where, none
+}
+
+// All Chromes on a Mac share one store of compiled shaders on the drive, behind locks. Some that start side by side can end
+// up waiting there for good: Chrome's graphics process stands in it (MTLCompilerFSCache::openSync, open_data_file, flock),
+// the page waits for that process with its first picture, and nothing on it answers any more, not even its debugger. It
+// happened about once in two hundred starts with many of them at once (Dec 26 2026), and such a page was said to have a
+// script that runs without end. A Chrome without that store can't wait there. A page with a 3D scene takes three seconds
+// longer to show then, so it's only for the one that takes a silent one's place, and those of the next few minutes.
+const chromeSilentFor = 10 * time.Minute
+
+var silentUntil atomic.Int64
+
+// silentWords is said of a page that couldn't be looked at since its Chrome was silent twice.
+const silentWords = "the hidden browser gave no sign of life, which isn't the page's doing"
+
+func chromeSilent() { silentUntil.Store(time.Now().Add(chromeSilentFor).Unix()) }
+
+// withoutShaders has a Chrome go without that store while it's needed.
+func withoutShaders(cmd *exec.Cmd) {
+	if runtime.GOOS != "darwin" || time.Now().Unix() >= silentUntil.Load() {
+		return
+	}
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "MTL_SHADER_CACHE_SIZE=0")
 }
 
 // stackWords is a stopped script's place: the function it was in, and those that called it, three at most.

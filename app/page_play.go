@@ -398,6 +398,10 @@ func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck
 		pc.Why = "something it loads from the internet couldn't be reached, so it couldn't be played now"
 		return pc
 	}
+	if run.Silent {
+		pc.Why = silentWords + ", so it couldn't be played now"
+		return pc
+	}
 	for _, p := range quoteLines(run.Problems, html) {
 		if strings.HasPrefix(p, "its test (the play) didn't finish") && run.Slow != "" { // nothing broke
 			run.Hints = append([]string{run.Slow}, run.Hints...)
@@ -471,8 +475,12 @@ var playSwitches = []string{"--autoplay-policy=no-user-gesture-required"}
 // pointer lock"). In the chat's preview a person's key or click allows each of them.
 func (r *pageRig) asPlay(ctx context.Context) {
 	r.play.Store(true)
+	r.focus(ctx)
+	r.before(ctx, playStandIns+"\n"+webgpuHookJS+"\n"+threeHookJS+"\n"+loopsHookJS)
+}
+
+func (r *pageRig) focus(ctx context.Context) {
 	_, _ = r.cc.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true})
-	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + webgpuHookJS + "\n" + threeHookJS + "\n" + loopsHookJS})
 }
 
 // playStandIns runs before a played page's own scripts. A hidden Chrome has no screen to fill
@@ -508,7 +516,7 @@ const playStandIns = `(() => { try {
 } catch (e) {} })();`
 
 // keep answers an event that would take a played page away, and says whether it was one.
-func (r *pageRig) keep(m cdpMsg) bool {
+func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 	l := r.cur.Load()
 	switch m.Method {
 	case "Page.javascriptDialogOpening":
@@ -521,7 +529,7 @@ func (r *pageRig) keep(m cdpMsg) bool {
 			}
 			l.mu.Unlock()
 		}
-		go r.answer("Page.handleJavaScriptDialog", answer)
+		go r.answer(cc, "Page.handleJavaScriptDialog", answer)
 		return true
 	case "Fetch.requestPaused":
 		var p struct {
@@ -537,9 +545,9 @@ func (r *pageRig) keep(m cdpMsg) bool {
 			return true
 		}
 		if l != nil && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) {
-			go r.answer("Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
+			go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
 		} else {
-			go r.answer("Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
+			go r.answer(cc, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
 		}
 		return true
 	}
@@ -547,10 +555,10 @@ func (r *pageRig) keep(m cdpMsg) bool {
 }
 
 // answer sends Chrome what keep decided, off the loop that reads its events.
-func (r *pageRig) answer(method string, params any) {
+func (r *pageRig) answer(cc *cdpConn, method string, params any) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _ = r.cc.call(ctx, method, params)
+	_, _ = cc.call(ctx, method, params)
 }
 
 // leaving says whether a document asked for is the page going elsewhere: the first one asked

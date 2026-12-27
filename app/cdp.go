@@ -352,6 +352,7 @@ func tryHeadless(ctx context.Context, chrome string, width, height int, extra ..
 	args = append(append(args, extra...), "about:blank")
 	cmd := chromeCommand(chrome, profile, args)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	withoutShaders(cmd) // page_stuck.go
 	newProcessGroup(cmd)
 	hideWindow(cmd)
 	h := &headless{cmd: cmd, profile: profile, exited: make(chan struct{})}

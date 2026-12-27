@@ -1160,7 +1160,7 @@ func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 		return nil, why
 	}
 	rig.asPlay(ctx)
-	_, _ = rig.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": twinStoreJS + twinSeeJS})
+	rig.before(ctx, twinStoreJS+twinSeeJS)
 	rig.said, rig.brief = 40_000, true
 	return rig, ""
 }
@@ -1226,19 +1226,16 @@ func pageChecksOf(ctx context.Context, code, html, folder string, held bool, wan
 		run = rig.run(cctx, html, folder, folder, js, "Remus's check")
 		return a, run, json.Unmarshal([]byte(run.Said), &a) == nil
 	}
-	var held1 struct {
-		ID string `json:"identifier"`
-	}
-	if res, err := rig.cc.call(cctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": heldFramesJS}); err == nil {
-		_ = json.Unmarshal(res, &held1)
-	}
+	drop := rig.before(cctx, heldFramesJS)
 	first, run, ok = try(rig, html, -1, tryHow{})
-	_, _ = rig.cc.call(cctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": held1.ID})
+	drop()
 	switch {
 	case ctx.Err() != nil:
 		return nil, "stopped"
 	case run.Offline:
 		return nil, "something the page loads from the internet couldn't be reached"
+	case run.Silent:
+		return nil, silentWords
 	case !ok:
 		return nil, "his checks couldn't be run"
 	case first.Broken != "":

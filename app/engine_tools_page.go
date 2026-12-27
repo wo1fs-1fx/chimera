@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -126,6 +127,7 @@ type pageLog struct {
 	scripts map[string]string
 	starts  map[string]int
 	pause   chan json.RawMessage
+	silent  atomic.Bool // no script of it is at work, and it doesn't answer: its Chrome's doing (chromeSilent)
 }
 
 // heldBack takes the pictures a held page was kept from out of broken (they're kept, not
@@ -510,6 +512,20 @@ func queryEscape(q string) string {
 
 func isHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
 
+// anotherLook is check_page once more, its Chrome having gone silent (page_stuck.go); the second time that's said.
+func (ts *toolSet) anotherLook(ctx context.Context, a toolArgs, h *headless, shown string) (string, string, bool) {
+	h.stop()
+	switch {
+	case ctx.Err() != nil:
+		return "Stopped.", "Stopped checking " + shown, true
+	case ctx.Value(lookedAgain{}) != nil:
+		return "Nothing was checked: " + silentWords + ". Go on, and check it again later.", "Couldn't check " + shown, true
+	}
+	return ts.checkPage(context.WithValue(ctx, lookedAgain{}, true), a)
+}
+
+type lookedAgain struct{}
+
 func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, bool) {
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which page: check_page needs its path in the chat's folder.", "Asked to check a page without saying which", true
@@ -731,12 +747,18 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if !stuck {
 		stuckAt, stuck = log.unstick(cctx, cc)
 	}
+	if log.silent.Load() {
+		return ts.anotherLook(ctx, a, h, shown)
+	}
 	var told []string
 	done, now := 0, rel // the page it's on: the steps may have taken it to another of the folder's
 	if len(steps) > 0 && !stuck {
 		told, done = ts.doSteps(cctx, cc, log, scr, steps, page, rel, nav.FrameID)
 		if ctx.Err() != nil {
 			return "Stopped.", "Stopped checking " + shown, true
+		}
+		if log.silent.Load() {
+			return ts.anotherLook(ctx, a, h, shown)
 		}
 		log.mu.Lock()
 		now = strings.Trim(log.at, "`")
