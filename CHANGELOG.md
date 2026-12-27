@@ -50,7 +50,8 @@ A computer that lends its models is somebody's computer. Until now a reply it wr
 - **A model gives way.** While one writes for the network, Chimera notices when another program there takes a share of the graphics chip. It has the model stand still for a moment and sees how much the others take when they may. A game or a render gets the chip alone until it's done, a film cut or a video takes turns with the model, and for a desktop that's only being drawn nothing changes. The model goes on where it was, and no word is lost.
 - **Nothing new begins there meanwhile.** Work goes to a computer that's free, or waits. Lending stays switched on and goes on by itself. A piece of a long task that has waited for two minutes goes to another computer, if one is free that can do it.
 - **Everyone sees why.** Whoever asked reads *Waits: other programs on Laptop need its graphics chip*, and the Network page says *Its own work first*.
-- **Settings → Lending → My own programs go first** switches it off. On a PC with Windows a model that's already writing can't be stopped, so only new work waits there.
+- **Settings → Lending → My own programs go first** switches it off.
+- **Where it does less.** On a PC with Windows, and on Linux with an Ollama that runs as a system service, a model can't be stopped in the middle. New work waits there only once nothing of the network's has run for half a minute.
 
 ### 1.4.2: two tabs over a page (not released yet)
 

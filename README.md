@@ -43,14 +43,15 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
 ## New in 1.4
 
 - **Answers you can see.** How something works comes with a diagram, and a plan can be changed by dragging its steps.
-- **A look for any game or picture.** `/fx` turns it into old film, a video tape, a Game Boy or moving letters, with a slider for everything.
+- **A look for any game or picture.** `/fx` turns it into old film, a video tape, a Game Boy or moving letters. The **Effects** tab over a game does it without a model, with a slider for everything.
 - **Pixel art.** `/pixel-art` has a model draw sprites, tiles and whole pictures that move.
-- **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them.
+- **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them. The **C3D assets** tab makes each model in it larger or smaller.
 - **Games that can be won.** Romulus & Remus find the condition that never comes true, and the line behind it.
 - **Pages that get mended more often.** A model hears what broke, what hangs in the air and what isn't in the picture, and its small slips are put right for it.
+- **Your own programs go first.** When your game or your render needs the graphics chip, a model that works there for another computer waits. (Not on Windows yet.)
 
 <p align="center">
-  <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in the fifteen looks of /fx, from film and noir to a Game Boy, printed dots and letters">
+  <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in fifteen of the looks of /fx, from film and noir to a Game Boy, printed dots and letters">
 </p>
 
 **Coming from 1.2.0?** Then 1.3 is new to you as well, and that was nearly a full rebuild: a window of its own with Ollama inside, updates over your network, big models with one click, models that use your computer and ask first, helpers that look and try things out, and every model timed where it runs. [Every change](CHANGELOG.md)
