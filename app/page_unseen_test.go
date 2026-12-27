@@ -104,6 +104,14 @@ func TestFromWhereACameraWouldSeeIt(t *testing.T) {
 	}
 }
 
+var kitImports = func() string {
+	s := ""
+	for _, n := range []string{"EffectComposer", "RenderPass", "UnrealBloomPass", "OutputPass", "ShaderPass"} {
+		s += `import "three/addons/postprocessing/` + n + `.js"; `
+	}
+	return s
+}()
+
 // kitPage is a page whose things come from the kit of /atmosphere, in a folder with stand-ins for them. inPage goes before
 // its first frame, camera is where that stands and where it looks.
 func kitPage(t *testing.T, camera, inPage string, things ...string) (page, dir string) {
@@ -128,13 +136,15 @@ func kitPage(t *testing.T, camera, inPage string, things ...string) (page, dir s
 	}
 	return `<!doctype html><html><body style="margin:0"><script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script src="air-kit.js"></script><script type="module">
-import * as THREE from "three";
+import * as THREE from "three"; // and what the kit takes from the internet, so that the page has loaded only once it's there
+` + kitImports + `
 const { glb, sky, tick, mist } = await Air;
 const renderer = new THREE.WebGLRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
 renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement); scene.background = new THREE.Color("#557799");
 scene.add(new THREE.HemisphereLight("#fff", "#888", 3), mist({ at: [0, 1, 0], area: [4, 1, 4], count: 6 }));
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#998877" })); floor.name = "floor"; scene.add(floor);
 for (const [name, x, y, z, height] of [` + strings.Join(list, ", ") + `]) scene.add(glb("assets/" + name + ".glb", { at: [x, y, z], height }));
+window.there = Promise.all(scene.children.map((o) => o.userData.here));
 const cam = [` + camera + `]; camera.position.set(cam[0], cam[1], cam[2]); camera.lookAt(cam[3], cam[4], cam[5]);
 ` + inPage + `
 let before = null; renderer.setAnimationLoop((t) => { tick(t / 1000); move?.(t / 1000); renderer.render(scene, camera); });
@@ -220,7 +230,7 @@ func TestAPageStaysAsItWasWhenItsThingsAreLookedFor(t *testing.T) {
 	}
 	defer rig.stop()
 	rig.asPlay(t.Context())
-	run := rig.run(t.Context(), page, dir, dir, `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await T.wait(1500);
+	run := rig.run(t.Context(), page, dir, dir, `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await there; await T.wait(300);
 const eyes = () => [...window.__chimeraThree.seen.values()].reduce((n, all) => n + all.size, 0), was = state() + eyes(), saw = JSON.parse(await (`+unseenJS+`)); const now = state() + eyes();
 return was === now && saw.views.length > 9 && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was" : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`, "the test")
 	if len(run.Problems) != 0 || run.Said != "as it was" {
