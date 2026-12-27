@@ -40,20 +40,16 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
   <img src="docs/screenshots/network.png" width="860" alt="Chimera's Network tab: three computers in one pool, each lending its own models">
 </p>
 
-## New in 1.3
+## New in 1.4
 
-Nearly a full rebuild since 1.2.0. [Every change](CHANGELOG.md)
-
-- **An app of its own.** Chimera has its own window on Mac and Linux, and brings Ollama along. There's nothing else to install.
-- **Updates over your network.** Give a new version to one computer, and it can put it on the others ([how](docs/guide.md#updating)).
-- **Big models with one click.** They run from your SSD, so they needn't fit in memory.
-- **Models that use your computer,** and ask you first.
-- **Helpers that look and try things out.** Your other computers get the page, the picture or the PDF itself. They can search the web, play the game and run the script before they say what's wrong.
-- **Pages that get mended.** Chimera finds the line that broke, why a 3D scene is black and why a loop never ends.
-- **Better games.** Textured 3D models, characters that walk the right way, trees without white edges, and skies without a seam.
 - **Answers you can see.** How something works comes with a diagram, and a plan can be changed by dragging its steps.
-- **Pixel art and film looks.** `/pixel-art` has a model draw sprites, tiles and whole pictures that move, and `/fx` puts a look over any game or picture.
-- **Every model timed where it runs,** so work goes to the computer that will finish it first.
+- **A look for any game or picture.** `/fx` turns it into old film, a video tape, a Game Boy or moving letters, with a slider for everything.
+- **Pixel art.** `/pixel-art` has a model draw sprites, tiles and whole pictures that move.
+- **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them.
+- **Games that can be won.** Romulus & Remus find the condition that never comes true, and the line behind it.
+- **Pages that get mended more often.** A model hears what broke, what hangs in the air and what isn't in the picture, and its small slips are put right for it.
+
+**Coming from 1.2.0?** Then 1.3 is new to you as well, and that was nearly a full rebuild: a window of its own with Ollama inside, updates over your network, big models with one click, models that use your computer and ask first, helpers that look and try things out, and every model timed where it runs. [Every change](CHANGELOG.md)
 
 ## Get started
 
@@ -120,7 +116,7 @@ Hundreds of runs on five computers at home, and plenty that went wrong. This is 
 |---|---|---|
 | **Qwen 4 35B** | **Yes** | 68 to 91 on a 96 GB Mac, 82 on a 36 GB one, 22 on a gaming laptop. Our everyday model. |
 | **Qwen 3.8 Flash Next**, 125B | **Yes** | 32 to 38 from a 96 GB Mac's SSD. It leads long jobs and reads chats of 500,000 tokens. |
-| **Hy4.1 Flash**, 220B | **Yes** | 19 on the same Mac. It won all six 3D scenes, in half the time. |
+| **Hy4.1 Flash**, 220B | **Yes** | 19 on the same Mac. It beat Flash Next in all six 3D scenes, in half the time. |
 | **Gemma 4 26B** | **Yes** | 31 on a 2017 iMac Pro with an 8 GB card, the best pick there. |
 | **Qwen 3.5 9B** | **Sort of** | 49 on the gaming laptop. 55 of 78 pages ran when it had a template. Without one it gets lost. |
 | **DeepSeek V4.1 Flash** | **Sort of** | 3 to 8 from the SSD. Good answers, but the longest took ten hours. |
@@ -140,7 +136,8 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | Pictures painted for a website | **Yes** | 8.0 points of 10 on average with them, 5.3 without. |
 | 3D models from words | **Yes** | Two to four minutes each, with their textures. |
 | A game from one sentence | **Yes**, with help | Playable after 12 minutes, from a template and with eight new characters and props. |
-| 3D scenes in three.js | **Yes**, for big models | 37 points of 50 on average for the best big model, 24 for the best small one. |
+| 3D scenes in three.js | **Yes** | A person gave 81 of them stars without knowing who had made what. Qwen 4 35B got the most, 3.8 to 4.1 of 5, ahead of two models several times its size. |
+| A scene full of ready 3D models | **Yes**, so far | It takes many: 41 pieces stood there after three minutes. With only a few among shapes built in code, a scene looks worse than without. |
 | Pixel art from a kit of shapes | **Yes** | A person called 20 of 66 sprites good, and none of 43 when small models set every point themselves. A small pixel game takes a MacBook 3 to 7 minutes. |
 | A 3D game from one picture | **Sort of** | 3.75 to 6.25 points of 10. None gave an error, and each had faults only a player sees. |
 | A room or a landscape from one photo | **Sort of** | It looks right from the photo's own side. The rest is a guess. |
@@ -161,6 +158,8 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | Giving each step to whoever will finish it first | **Yes** | One long task went from 342 seconds to 178. |
 | Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
 | A window twice as long as the model was trained on | **Yes** | It found 108 of 110 things in 521,000 tokens of code. |
+| Saying what isn't in the picture, and from where it would be | **Yes** | Told both, two models had it in the picture after one try and after two. Told only the first, they got nothing right in four. |
+| Finding why a game doesn't do what it should | **Sort of** | Ten of twelve planted faults were found at least once, and 33 of 63 tries were right. |
 | A model that looks at the finished picture | **Sort of** | It caught 15 of 27 broken scenes and flagged no good one. |
 | Four answers at once from one computer | **Sort of** | More than twice the words in all, but Chimera can't use that yet. |
 | Judging motion from still pictures | **No** | Two models named a fault in 15 of 16 answers, also where there was none. |
