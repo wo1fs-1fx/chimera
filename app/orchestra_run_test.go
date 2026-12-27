@@ -318,6 +318,43 @@ func TestAPlanIsWrittenAgain(t *testing.T) {
 	}
 }
 
+// A 3D model that a Head makes for a plan is looked over like one in a chat, and the model that leads hears what was found.
+func TestAHeadsModelIsLookedOver(t *testing.T) {
+	r, _, _ := orchRunBench(t, `{"title": "Hall", "pieces": [
+	 {"id": "chair", "by": "head", "head": "hunyuan3d-mac", "uses": ["chair.png"], "prompt": "a chair", "makes": ["chair.glb"], "checks": [{"kind": "model"}]},
+	 {"id": "guard", "by": "head", "head": "hunyuan3d-mac", "uses": ["guard.png"], "prompt": "a guard", "makes": ["guard.glb"], "checks": [{"kind": "model"}]}]}`)
+	for i := range r.cat.Heads {
+		if r.cat.Heads[i].ID == "hunyuan3d-mac" {
+			r.cat.Heads[i].On = []string{"Studio"}
+		}
+	}
+	right := chair(t)
+	for name, b := range map[string][]byte{"chair.png": drawingOf(t, right, true), "guard.png": []byte(orchPNG(t, 64, 64))} {
+		r.req.Files = append(r.req.Files, orchFile{Path: name})
+		if err := os.WriteFile(filepath.Join(r.ts.folder, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.app.assetSteps = func(_ context.Context, _ assetMaker, _ string, input []byte, _ func(string, float64)) ([]StepFile, string, error) {
+		if strings.Contains(string(input), "a chair") {
+			return []StepFile{{Name: "mesh.glb", Data: turnedGLB(right, 1)}}, "a chair of two parts.", nil
+		}
+		return []StepFile{{Name: "mesh.glb", Data: walker(t, handOnThigh)}}, "", nil
+	}
+	line, err := r.before(t.Context())
+	if err != nil {
+		t.Fatal(err, r.rec.Tries)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.ts.folder, "chair.glb")); err != nil || !sameShape3D(t, b, right) {
+		t.Errorf("the chair doesn't stand: %v, %+v", err, r.piece("chair"))
+	}
+	for _, want := range []string{"a chair of two parts. It came upside down, so Chimera turned it.", handOnThighSays} {
+		if !strings.Contains(line, want) {
+			t.Errorf("it isn't told %q:\n%s", want, line)
+		}
+	}
+}
+
 // Files that are there and that this chat's replies didn't make stay as they are, whatever a piece makes.
 func TestAPieceKeepsThePersonsFiles(t *testing.T) {
 	r, _, _ := orchRunBench(t, `{"title": "Tune", "pieces": [{"id": "song", "by": "head", "head": "songs", "prompt": "a tune", "makes": ["song.wav"], "checks": [{"kind": "sound"}]}]}`)

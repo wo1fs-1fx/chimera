@@ -841,6 +841,15 @@ func (r *orchRun) head(ctx context.Context, x *orchPiece, d *orchDone, also stri
 	if err != nil {
 		return err
 	}
+	for i := range files { // a model is looked over as one in a chat is (plugin_chat.go, sessions.go), and what's found is said
+		if !isGLB(files[i]) {
+			continue
+		}
+		glb, found := standsRight(ctx, oneSided(paintUpright(files[i].Data)), file, func(ctx context.Context, sheet []byte) (int, bool) {
+			return r.app.askWay(ctx, r.scope, sheet)
+		})
+		files[i].Data, said = glb, strings.TrimSpace(said+" "+firstOf(found, rigTrouble(glb)))
+	}
 	r.answer(d, said)
 	r.main.Lock()
 	defer r.main.Unlock()
@@ -855,11 +864,7 @@ func (r *orchRun) head(ctx context.Context, x *orchPiece, d *orchDone, also stri
 			}
 			return fmt.Errorf("it gave no file that `%s` could be: %s", m, firstOf(strings.Join(gave, ", "), "no file at all"))
 		}
-		data := files[i].Data
-		if fileExt(m) == ".glb" {
-			data = oneSided(paintUpright(data)) // as in a chat (plugin_chat.go)
-		}
-		if err := r.keep(m, data); err != nil {
+		if err := r.keep(m, files[i].Data); err != nil {
 			return fmt.Errorf("`%s` couldn't be saved: %w", m, err)
 		}
 		files = slices.Delete(files, i, i+1)
