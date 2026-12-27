@@ -92,28 +92,35 @@ func (w yoursWatch) run(ctx context.Context) {
 			next, rest = w.now().Add(rest), min(2*rest, yoursRestMost)
 			continue
 		}
-		w.give(ctx, n)
-		rest, asked = yoursRest, w.now()
+		if w.give(ctx, n) {
+			rest = yoursRest
+		} else { // it was over as soon as they had room: a look like that isn't taken again so soon either
+			next, rest = w.now().Add(rest), min(2*rest, yoursRestMost)
+		}
+		asked = w.now()
 	}
 }
 
-// give lets them have the chip until they're done with it: n is what they took at the last look.
-func (w yoursWatch) give(ctx context.Context, n int) {
+// give lets them have the chip until they're done with it, and says whether they went on wanting it: n is what they took at the
+// last look. It tells of it from the second look on: a desktop catches up for a moment when it has room again, and then it's over.
+func (w yoursWatch) give(ctx context.Context, n int) (went bool) {
 	defer func() { w.hold(false); w.tell("") }()
 	calm, some, breath := 0, 0, w.now()
 	for ctx.Err() == nil && calm < yoursCalm {
-		ours := yoursTurn
+		ours, how := yoursTurn, ""
 		switch {
 		case n >= yoursMuch:
-			some = 3
-			w.tell(yoursWaits)
+			some, how = 3, yoursWaits
 			if ours = yoursBreathes; w.now().Sub(breath) < yoursBreath {
 				ours = 0
 			}
 		case n >= yoursSome: // a look or two of it, on the way from much to nothing or back, say nothing new
 			if some--; some <= 0 {
-				w.tell(yoursTurns)
+				how = yoursTurns
 			}
+		}
+		if went && how != "" {
+			w.tell(how)
 		}
 		if ours > 0 {
 			w.hold(false)
@@ -121,14 +128,15 @@ func (w yoursWatch) give(ctx context.Context, n int) {
 			breath = w.now()
 		}
 		if !w.hold(true) { // a chat here has begun, say, and its person waits for that
-			return
+			return true
 		}
 		if n = w.see(ctx, yoursTurn, true); n < yoursSome {
 			calm++
 		} else {
-			calm = 0
+			calm, went = 0, true
 		}
 	}
+	return went
 }
 
 // yoursFirst is this computer's side of it.
@@ -270,7 +278,7 @@ func (y *yoursFirst) heard(l *Load) {
 	}
 	n := l.Others
 	if runtime.GOOS != "darwin" || n < 0 { // only a Mac counts each program's time
-		n = l.GPU
+		n = l.strength(l.GPU)
 	}
 	idle := y.app.node.idleFor() > loadSettles // its chip still shows the last step for a while
 	y.mu.Lock()
@@ -319,7 +327,7 @@ func (y *yoursFirst) see(ctx context.Context, d time.Duration, still bool) int {
 		wait()
 		l, _ := (&loadMeter{}).read(SysInfo{})
 		if still {
-			return l.GPU
+			return l.strength(l.GPU)
 		}
 		return l.Others
 	}
@@ -336,13 +344,17 @@ func (y *yoursFirst) see(ctx context.Context, d time.Duration, still bool) int {
 	}
 	wait()
 	if still {
-		if g, ok := parseNvidia(runOut(4*time.Second, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits")); ok {
-			return g.GPU
+		g, ok := cardLoad()
+		if !ok {
+			return -1
 		}
-		if g, _, ok := amdLinuxLoad("/sys/class/drm"); ok {
-			return g
+		n := g.GPU
+		if g.nvidia { // the card's own figure still has some of the model's work in it for a moment
+			if o := y.users.nvidiaOthers(n, time.Now()); o >= 0 {
+				n = min(n, o)
+			}
 		}
-		return -1
+		return g.strength(n)
 	}
 	return y.users.nvidiaOthers(1, time.Now())
 }

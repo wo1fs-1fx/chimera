@@ -12,11 +12,15 @@ import (
 	"time"
 )
 
+// played is, in seconds, how long the model of yoursPlay stands still by now, and how long it worked before that.
+var played struct{ worked, stood float64 }
+
 // yoursPlay plays a computer whose other programs take what theirs says, second by second: working says what they get beside the
 // model, wanted what they take while it stands still. From cantFrom on, if it isn't 0, the model can't be stopped. What comes of
 // it is a line of what the model did in each second (w works, . stands still) and of what whoever asked was told.
 func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), cantFrom float64) (did string, told []string, stops int) {
 	at, still := time.Unix(1_000_000, 0), false
+	played.worked, played.stood = 0, 0
 	start := at
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -32,9 +36,11 @@ func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), cantFro
 				if still {
 					line.WriteByte('.')
 					sum += wanted
+					played.stood += .5
 				} else {
 					line.WriteByte('w')
 					sum += working
+					played.worked += .5
 				}
 				n++
 				at = at.Add(500 * time.Millisecond)
@@ -48,6 +54,9 @@ func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), cantFro
 			s = s && (cantFrom == 0 || at.Sub(start).Seconds() < cantFrom)
 			if s && !still {
 				stops++
+				played.stood = 0
+			} else if !s && still {
+				played.worked = 0
 			}
 			still = s
 			return still
@@ -110,6 +119,12 @@ func TestAPersonsOwnProgramsGoFirst(t *testing.T) {
 			}
 			return 20, 45
 		}, least: 30, most: 45, told: "waits,turns,", stops: -1},
+		{what: "a desktop that takes much for a moment once it has room", secs: 10 * minute, theirs: func(float64) (int, int) {
+			if played.worked >= 3 && played.stood < 1.5 {
+				return 20, 50
+			}
+			return 20, 5
+		}, least: 92, most: 97, told: "", stops: -1},
 		{what: "a film cut beside it", secs: 10 * minute, theirs: between(0, 1e9, 20, 45), least: 45, most: 55, told: "turns,", stops: -1},
 		{what: "a program that can't be made room for", secs: 10 * minute, theirs: between(0, 1e9, 30, 100), cantFrom: 0.1, least: 100, most: 100, told: ""},
 		{what: "a chat here that begins meanwhile", secs: minute, theirs: between(0, 1e9, 30, 100), cantFrom: 12, least: 80, most: 90, told: "waits,", stops: 1, begins: "wwww...", endsWith: strings.Repeat("w", 90)},

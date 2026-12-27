@@ -56,8 +56,20 @@ type Load struct {
 	VRAM   int `json:"vram,omitempty"` // a card's own memory in use
 	Temp   int `json:"temp,omitempty"` // the card, in °C
 	Others int `json:"others"`         // how much of the GPU programs other than Chimera's and Ollama's use
+	// Clock is how fast a PC's card runs, in percent of its top speed; 0: it doesn't say (strength).
+	Clock int `json:"clock,omitempty"`
 	// Timing: Chimera is timing one of its models (timing.go), or was a moment ago. That gives way to any step at once.
 	Timing bool `json:"timing,omitempty"`
+}
+
+// strength is how much of a card a share n of its time is worth. A card with little to do runs slowly, so that little takes much
+// of its time: a laptop's desktop being drawn beside a model took 20% of it, and once the model stood still, 40 (Dec 27 2026).
+// A game that needs the card brings its clock up; half the top speed counts as all of it, since many never reach that.
+func (l Load) strength(n int) int {
+	if n <= 0 || l.Clock <= 0 {
+		return n
+	}
+	return min(n, n*2*l.Clock/100)
 }
 
 // loadReading is one reading, and the time it's the average of.
@@ -268,8 +280,8 @@ func (m *loadMeter) glance(now time.Time) bool {
 	if runtime.GOOS == "darwin" {
 		return m.begins(cpu, macGPUBusy(), true)
 	}
-	gpu, _, ok := amdLinuxLoad("/sys/class/drm")
-	return m.begins(cpu, gpu, ok)
+	l, ok := amdLinuxLoad("/sys/class/drm")
+	return m.begins(cpu, l.GPU, ok)
 }
 
 // begins says whether what a glance saw may be something that begins: enough of the processor or the GPU
@@ -540,13 +552,27 @@ func (m *loadMeter) readPC(now time.Time) (Load, bool) {
 	l.Mem = memInUse()
 	if nvidiaAsleep("/sys/bus/pci/devices") {
 		l.GPU, l.Others = 0, 0
-	} else if g, ok := parseNvidia(runOut(4*time.Second, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits")); ok {
-		l.GPU, l.VRAM, l.Temp = g.GPU, g.VRAM, g.Temp
-		l.Others = m.nvidiaOthers(g.GPU, now)
-	} else if g, v, ok := amdLinuxLoad("/sys/class/drm"); ok {
-		l.GPU, l.VRAM = g, v
+	} else if g, ok := cardLoad(); ok {
+		l.GPU, l.VRAM, l.Temp, l.Clock = g.GPU, g.VRAM, g.Temp, g.Clock
+		if g.nvidia {
+			l.Others = m.nvidiaOthers(g.GPU, now)
+		}
 	}
 	return l, true
+}
+
+// cardLoad asks a PC's card, by its driver.
+func cardLoad() (l card, ok bool) {
+	if l.Load, l.nvidia = parseNvidia(runOut(4*time.Second, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,clocks.current.graphics,clocks.max.graphics", "--format=csv,noheader,nounits")); l.nvidia {
+		return l, true
+	}
+	l.Load, ok = amdLinuxLoad("/sys/class/drm")
+	return l, ok
+}
+
+type card struct {
+	Load
+	nvidia bool
 }
 
 // nvidiaOthers is how much of an NVIDIA card programs other than Chimera's use, -1 when its driver
@@ -623,6 +649,9 @@ func parseNvidia(out string) (Load, bool) {
 		}
 		if g := num(0); g >= 0 && int(g) > best.GPU {
 			best, ok = Load{GPU: min(int(g), 100), VRAM: max(0, percent(num(1), num(2))), Temp: max(0, int(num(3)))}, true
+			if len(f) > 5 && num(4) > 0 {
+				best.Clock = max(0, percent(num(4), num(5)))
+			}
 		}
 	}
 	return best, ok
@@ -653,8 +682,8 @@ func parseNvidiaUsers(out string) map[int]int {
 	return by
 }
 
-// amdLinuxLoad reads the amdgpu driver's own count of how busy a card and its memory are.
-func amdLinuxLoad(root string) (gpu, vram int, ok bool) {
+// amdLinuxLoad reads the amdgpu driver's own count of how busy a card and its memory are, and how fast it runs.
+func amdLinuxLoad(root string) (l Load, ok bool) {
 	num := func(path string) float64 {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -667,15 +696,39 @@ func amdLinuxLoad(root string) (gpu, vram int, ok bool) {
 		return v
 	}
 	cards, _ := filepath.Glob(filepath.Join(root, "card*", "device", "gpu_busy_percent"))
-	gpu = -1
+	l.GPU = -1
 	for _, c := range cards {
-		if g := num(c); g >= 0 && int(g) > gpu {
+		if g := num(c); g >= 0 && int(g) > l.GPU {
 			dev := filepath.Dir(c)
-			gpu, ok = min(int(g), 100), true
-			vram = max(0, percent(num(filepath.Join(dev, "mem_info_vram_used")), num(filepath.Join(dev, "mem_info_vram_total"))))
+			steps, _ := os.ReadFile(filepath.Join(dev, "pp_dpm_sclk"))
+			l, ok = Load{GPU: min(int(g), 100), VRAM: max(0, percent(num(filepath.Join(dev, "mem_info_vram_used")), num(filepath.Join(dev, "mem_info_vram_total")))),
+				Clock: amdClock(string(steps))}, true
 		}
 	}
-	return gpu, vram, ok
+	return l, ok
+}
+
+// amdClock reads the speeds that a card can run at, slowest first, with a star at the one it runs at ("1: 608Mhz *"): how much
+// of the fastest that is, in percent, 0 when it doesn't say.
+func amdClock(steps string) int {
+	var now, top float64
+	for _, line := range strings.Split(steps, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSuffix(strings.ToLower(f[1]), "mhz"), 64)
+		if err != nil {
+			continue
+		}
+		if top = max(top, v); f[len(f)-1] == "*" {
+			now = v
+		}
+	}
+	if now <= 0 {
+		return 0
+	}
+	return max(0, percent(now, top))
 }
 
 // parseProcStat reads Linux's /proc/stat: the ticks its processor worked, and all of them.
