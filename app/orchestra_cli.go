@@ -10,7 +10,7 @@ package main
 //	check     a folder, and checks          -> what they find
 //	run       a run that Chimera kept       -> how it went
 //	example   a run that Chimera kept       -> what a model can learn from it, or why nothing
-//	requests  a file of requests            -> what's wrong with it
+//	requests  a file of requests            -> what's wrong with it, and the checks there are
 //
 // It joins no network and opens no window. "check" runs what a model made as a chat would: a script in the sandbox, a
 // page in a hidden Chrome. Whether something looks right a model has to say: --ollama names the Ollama that's asked, and
@@ -45,8 +45,9 @@ type orchCall struct {
 	Answer    string        `json:"answer"`
 	Gives     []string      `json:"gives"`
 	Result    []orchCheck   `json:"result"`
-	Script    string        `json:"script"` // a program that finds out whether the result is right
-	File      string        `json:"file"`   // a run, or requests
+	Script    string        `json:"script"`  // a program that finds out whether the result is right
+	File      string        `json:"file"`    // a run, or requests
+	Variant   int           `json:"variant"` // of the run's examples (orchRecord.examples)
 }
 
 // orchPlanTold is what's made of a model's answer.
@@ -140,7 +141,7 @@ func (c *orchCLI) answer(ctx context.Context, line []byte) (any, error) {
 		if q.Do == "run" {
 			return r.told(q.Expect), nil
 		}
-		x, err := r.examples()
+		x, err := r.examples(q.Variant)
 		if err != nil {
 			return map[string]any{"examples": []orchLesson{}, "why": err.Error()}, nil
 		}
@@ -151,7 +152,7 @@ func (c *orchCLI) answer(ctx context.Context, line []byte) (any, error) {
 			return nil, err
 		}
 		s, wrong := readOrchSet(b)
-		return map[string]any{"requests": len(s.Requests), "canary": s.Canary, "wrong": append([]string{}, wrong...)}, nil
+		return map[string]any{"requests": len(s.Requests), "canary": s.Canary, "wrong": append([]string{}, wrong...), "checks": orchChecksTold()}, nil
 	}
 	return nil, fmt.Errorf("there's no %q to do here", q.Do)
 }

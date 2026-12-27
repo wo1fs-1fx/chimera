@@ -24,6 +24,9 @@ app/chimera
 # Python byte-code caches (the test scripts make them)
 __pycache__/
 
+# What orchestrator/'s programs build, measure and collect: runs on the person's own computers, and training data
+orchestrator/.work/
+
 # Rig templates: only the open (CC0) one ships; a template built from a paid pack never goes in
 heads/rig-transfer/templates/*
 !heads/rig-transfer/templates/open-male/

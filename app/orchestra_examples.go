@@ -8,7 +8,8 @@ package main
 // one form plans are written in (orchPlan.text), and the prompt that the build was made from.
 //
 // The computers have made-up names, other ones in each run. A model that's to read what there is mustn't learn by heart
-// that FX4 has the graphics card, and nothing of the person's network leaves with the examples.
+// which one has the graphics card, and nothing of the person's network leaves with the examples. For the same reason a
+// run can be told in more than one way: with some of what its plan had no use for not there.
 
 import (
 	"bytes"
@@ -31,15 +32,24 @@ type orchLesson struct {
 	Tokens   int           `json:"tokens"` // about
 }
 
-// examples are those a run has, or why it has none.
-func (r *orchRecord) examples() (out []orchLesson, err error) {
+// examples are those a run has, or why it has none. Variant 0 is the run as it was. The others have a catalogue with less
+// in it (less), and other names again.
+func (r *orchRecord) examples(variant int) (out []orchLesson, err error) {
 	if ok, why := r.worked(); !ok {
 		return nil, errors.New(why)
 	}
 	if r.Catalogue == nil || len(r.Tries) == 0 {
 		return nil, errors.New("it isn't kept whole")
 	}
-	if r, err = r.underOtherNames(); err != nil {
+	seed := fnv.New64a()
+	fmt.Fprint(seed, r.ID, " ", variant)
+	dice := rand.New(rand.NewSource(int64(seed.Sum64())))
+	if variant > 0 {
+		other := *r
+		other.Catalogue, other.Ask = r.less(dice), nil
+		r = &other
+	}
+	if r, err = r.underOtherNames(dice); err != nil {
 		return nil, err
 	}
 	p := r.Plan // as it was carried out: the names in it are the catalogue's own, however the model spelled them
@@ -68,6 +78,49 @@ func (r *orchRecord) examples() (out []orchLesson, err error) {
 		add("build", orchAskBuild(talk, plan, r.Back), strings.TrimSpace(prompt))
 	}
 	return out, nil
+}
+
+// less is a run's catalogue without some of what the plan has no use for. It stays one the plan is right for: the
+// computers that did something or are named are there, no fewer than there are jobs, and every Head is somewhere.
+func (r *orchRecord) less(dice *rand.Rand) *orchCatalogue {
+	c := *r.Catalogue
+	goes := func() bool { return dice.Intn(5) < 2 }
+	tools, jobs := map[string]bool{}, 0
+	told := r.Back
+	for _, x := range r.Plan.Pieces {
+		from, _, _ := strings.Cut(x.Tool, "/")
+		tools[from], told = true, told+"\n"+x.Computer+"\n"+x.Prompt
+		if x.By == "job" {
+			jobs++
+		}
+	}
+	c.NotNow = slices.DeleteFunc(slices.Clone(c.NotNow), func(string) bool { return goes() })
+	c.Apps = slices.DeleteFunc(slices.Clone(c.Apps), func(a orchApp) bool { return !tools[a.ID] && goes() })
+	programs := map[string]bool{}
+	c.Outside = slices.DeleteFunc(slices.Clone(c.Outside), func(o orchOutside) bool {
+		if _, seen := programs[o.From]; !seen {
+			programs[o.From] = !tools[o.From] && goes()
+		}
+		return programs[o.From]
+	})
+	c.Lending = slices.Clone(c.Lending)
+	dice.Shuffle(len(c.Lending), func(i, j int) { c.Lending[i], c.Lending[j] = c.Lending[j], c.Lending[i] })
+	spare, gone := len(c.Lending)-jobs, map[string]bool{}
+	left := func(names []string) []string {
+		return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return gone[n] })
+	}
+	c.Lending = slices.DeleteFunc(c.Lending, func(d DeviceView) bool {
+		onlyOne := slices.ContainsFunc(c.Heads, func(h orchHead) bool { return slices.Equal(left(h.On), []string{d.Name}) })
+		if spare > 0 && !onlyOne && !strings.Contains(told, d.Name) && goes() {
+			spare, gone[d.Name] = spare-1, true
+		}
+		return gone[d.Name]
+	})
+	c.Heads = slices.Clone(c.Heads)
+	for i, h := range c.Heads {
+		c.Heads[i].On, c.Heads[i].Waits = left(h.On), left(h.Waits)
+	}
+	return &c
 }
 
 // ---------- other names ----------
@@ -105,17 +158,17 @@ func (c *orchCatalogue) computers() []string {
 }
 
 // underOtherNames is the run with other computers in it, wherever it speaks of one, and with no home folder of anyone's.
-func (r *orchRecord) underOtherNames() (*orchRecord, error) {
+func (r *orchRecord) underOtherNames(dice *rand.Rand) (*orchRecord, error) {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
 	}
-	seed := fnv.New64a()
-	seed.Write([]byte(r.ID))
-	low := strings.ToLower(string(b))
-	free := slices.DeleteFunc(slices.Clone(orchOtherNames), func(n string) bool { return strings.Contains(low, strings.ToLower(n)) })
-	rand.New(rand.NewSource(int64(seed.Sum64()))).Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
-	was := r.Catalogue.computers()
+	was, low := r.Catalogue.computers(), strings.ToLower(string(b))
+	free := slices.DeleteFunc(slices.Clone(orchOtherNames), func(n string) bool { // none that's there, or has one that's there in it
+		n = strings.ToLower(n)
+		return strings.Contains(low, n) || slices.ContainsFunc(was, func(w string) bool { return strings.Contains(n, strings.ToLower(w)) })
+	})
+	dice.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
 	if len(was) > len(free) {
 		return nil, fmt.Errorf("it speaks of %d computers, more than there are names for", len(was))
 	}

@@ -148,7 +148,7 @@ func TestWhatARunTeaches(t *testing.T) {
 	if _, err := r.before(t.Context()); err != nil {
 		t.Fatal(err, r.rec.Tries)
 	}
-	if _, err := r.rec.examples(); err == nil {
+	if _, err := r.rec.examples(0); err == nil {
 		t.Error("one that isn't over teaches something")
 	}
 	if err := os.WriteFile(filepath.Join(r.ts.folder, "harbor.html"), []byte("<p>pier"), 0o644); err != nil {
@@ -204,6 +204,24 @@ func TestWhatARunTeaches(t *testing.T) {
 	var again struct{ Examples []orchLesson }
 	if orchTells(t, map[string]any{"do": "example", "file": file}, &again); again.Examples[0].Messages[2] != got.Examples[0].Messages[2] {
 		t.Error("the same run gives other names the second time")
+	}
+	// told in another way, some of what it had no use for isn't there, and what it's about is the same
+	fewer, lending := 0, len(r.cat.Lending)
+	for v := 1; v <= 8; v++ {
+		x, err := r.rec.examples(v)
+		if err != nil || len(x) != 3 {
+			t.Fatalf("variant %d: %v, %d examples", v, err, len(x))
+		}
+		p2, err := readOrchPlan(x[0].Messages[2].Content)
+		if err != nil || p2.Pieces[0].Prompt == p.Pieces[0].Prompt || len(p2.Pieces) != 1 || !strings.Contains(x[0].Messages[1].Content, "- "+p2.Pieces[0].Computer+": ") {
+			t.Errorf("variant %d: %v %+v", v, err, p2)
+		}
+		if n := strings.Count(x[0].Messages[1].Content, "\n- "); n < strings.Count(got.Examples[0].Messages[1].Content, "\n- ") || !strings.Contains(x[0].Messages[1].Content, "Not now: ") {
+			fewer++
+		}
+	}
+	if fewer == 0 || len(r.rec.Catalogue.Lending) != lending || len(r.rec.Catalogue.NotNow) != 1 {
+		t.Errorf("%d variants have less in them, and the run itself has %d computers", fewer, len(r.rec.Catalogue.Lending))
 	}
 	var told orchRunTold
 	if orchTells(t, map[string]any{"do": "run", "file": file, "expect": map[string]any{"uses": []string{"gives:picture"}}}, &told); !told.Worked || told.Plans != 2 || told.Pieces != 1 || told.Done != 1 || told.Rounds != 1 || len(told.Judged) != 1 || told.Model != "Fake Flash" || told.Tokens == 0 {
