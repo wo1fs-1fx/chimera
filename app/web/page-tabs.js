@@ -37,29 +37,29 @@ window.addEventListener("message", (e) => {
     if (/^data:image\/png;base64,[\w+/=]+$/.test(m.picture.url || "")) { st.pics[String(m.picture.name)] = m.picture.url; for (const i of $$(".pt-thing img", host)) if (st.pics[i.dataset.of]) setProp(i, "src", st.pics[i.dataset.of]); }
     return;
   }
-  const again = st.page !== m.id, alone = host.matches(".model3d"); // it's loaded, or loaded again
-  const mine = again && (alone || st.did.look); // set here, and the page doesn't know: a 3D model that was scrolled away and is back, or a page loaded before it was kept
-  if (again) { st.page = m.id; st.pics = {}; st.asked.clear(); st.things.clear(); if (!alone) st.fx = null; if (!mine) { st.look = ""; st.set = {}; } }
+  const again = st.page !== m.id, f = m.fx && m.fx.numbers ? m.fx : null; // it's loaded, or loaded again
+  const told = { look: "", set: {}, sizes: Object.fromEntries(Object.entries(m.sizes || {}).filter(([, k]) => +k > 0)) };
+  if (f && f.values && f.base) { told.look = f.look || ""; for (const k in f.values) if (f.values[k] !== f.base[k] && /^(number|string)$/.test(typeof f.values[k])) told.set[k] = f.values[k]; }
+  // Loaded again, a reply's page may be the one from before the last change, and a 3D model has nothing of its own: what's set
+  // here counts, and the page hears it. A page in the folder is as its file says now, but for what isn't kept yet.
+  const ours = again && st.page && !host.closest(".pagefile"), look = ours || (again && st.did.look), sizes = ours || !!st.did.sizes || !!st.moving;
+  if (again) { st.page = m.id; st.pics = {}; st.asked.clear(); st.things.clear(); st.fx = null; }
+  if (f) st.fx = f;
+  if (!look && (f || again)) Object.assign(st, { look: told.look, set: told.set });
+  if (!sizes) st.sizes = told.sizes;
   st.told = performance.now();
   st.canvas = !!m.canvas;
   for (const t of (Array.isArray(m.things) ? m.things : []).slice(0, 200)) {
     const name = String(t.name).slice(0, 120);
     st.things.set(name, { name, file: String(t.file || ""), n: +t.n || 0, big: +t.big || 0 });
   }
-  if (!st.moving && !st.did.sizes) st.sizes = Object.fromEntries(Object.entries(m.sizes || {}).filter(([, k]) => +k > 0));
-  if (m.fx && m.fx.numbers) {
-    const f = st.fx = m.fx;
-    if (!mine) {
-      st.look = f.look || ""; st.set = {};
-      if (f.values && f.base) for (const k in f.values) if (f.values[k] !== f.base[k] && /^(number|string)$/.test(typeof f.values[k])) st.set[k] = f.values[k];
-    }
-  }
   drawTools(host);
   askPictures(host);
   if (!again) return;
-  if (mine && (st.did.look || st.look || Object.keys(st.set).length)) sendEffects(host, { look: st.look || "none", ...st.set }, true);
+  const same = (x, y) => { const s = (o) => JSON.stringify(Object.entries(o).sort()); return s(x) === s(y); };
+  if (look && !same({ look: told.look, ...told.set }, { look: st.look, ...st.set })) sendEffects(host, { look: st.look || "none", ...st.set }, true);
   else if (st.open === "fx") sendEffects(host, {}, true);
-  if (st.did.sizes) toolSay(host, { sizes: st.sizes });
+  if (sizes && !same(told.sizes, st.sizes)) toolSay(host, { sizes: { ...Object.fromEntries(Object.keys(told.sizes).map((n) => [n, 1])), ...st.sizes } });
 });
 function askPictures(host) { // of what's in the list and has none yet
   const st = toolsOf(host), lack = st.open === "c3d" ? [...st.things.keys()].filter((n) => !st.asked.has(n)) : [];
@@ -297,7 +297,8 @@ function renewBlock(msg, block, r) {
 }
 // Reload, and the page in a window of its own, show it as it is now.
 async function renewPreview(host, block) {
-  const r = await api("POST", "/api/preview", { session_id: toolChat(host), html: bundledPage(block).html }), f = $("iframe", host), a = $(".preview-bar a.btn", host);
+  const f = $("iframe", host), a = $(".preview-bar a.btn", host);
+  const r = await api("POST", "/api/preview", { session_id: toolChat(host), html: bundledPage(block).html, instead: a ? new URL(a.href).pathname : "" });
   if (f) f._next = inChat(r.url);
   if (a) a.href = r.url;
 }

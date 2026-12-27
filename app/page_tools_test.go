@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -281,6 +282,34 @@ func TestThePageChangesByHand(t *testing.T) {
 			t.Errorf("%s with looks of their own: %d %s", name, code, says)
 		}
 	}
+	// Its preview is the same one after fifty changes, and the others are still there.
+	show := func(html, instead string) string {
+		t.Helper()
+		var r struct{ URL string }
+		if code, _, b := call(t, srv, "POST", "/api/preview", map[string]any{"session_id": sess.ID, "html": html, "instead": instead}, true); code != 200 || json.Unmarshal(b, &r) != nil {
+			t.Fatalf("a preview: %d %s", code, b)
+		}
+		return r.URL
+	}
+	shown := func(url string) string { _, _, b := call(t, srv, "GET", url, nil, false); return string(b) }
+	older, at := show("older", ""), show(page, "")
+	for i := range 50 {
+		if again := show(fmt.Sprintf("%s<!-- %d -->", page, i), at); again != at {
+			t.Fatalf("change %d has another address: %s, not %s", i, again, at)
+		}
+	}
+	if shown(older) != "older" || shown(at) != page+"<!-- 49 -->" {
+		t.Errorf("after fifty changes: %q and %q", shown(older), shown(at))
+	}
+	inFolder := "/preview/" + a.previews.addFile("game/index.html", folder) + "/"
+	for _, gone := range []string{"/preview/nothing/", "/preview/", inFolder} { // one that's gone, and one that isn't a reply's page, are left alone
+		if again := show("new", gone); again == gone || again == at || shown(again) != "new" {
+			t.Errorf("instead of %s: %s", gone, again)
+		}
+	}
+	if shown(inFolder+"game/index.html") != has("game/index.html") {
+		t.Error("the page in the folder was replaced")
+	}
 	// Save to folder brings them along, too.
 	for _, f := range []string{"fx.js", "looks.js", "c3d-sizes.js"} {
 		os.Remove(filepath.Join(folder, f))
@@ -345,9 +374,10 @@ const scene = new THREE.Scene(), loader = new GLTFLoader(), x = document.getElem
 const high = (o) => { const b = new THREE.Box3().setFromObject(o); return +(b.max.y - b.min.y).toFixed(3); };
 loader.load("assets/chapel.glb", (g) => { const h = high(g.scene); g.scene.scale.setScalar(8 / h); scene.add(g.scene); things.chapel = g.scene; });
 loader.load("assets/grave%20stone.glb?slow", (g) => { for (let i = 0; i < 5; i++) { const c = g.scene.clone(); c.position.set(i * 3, 0, 4); scene.add(c); things["stone" + i] = c; } });
+const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pictures) asked.push(...e.data.pictures); });
 (function draw() {
   scene.updateMatrixWorld(); const now = {}; x.fillStyle = "#204060"; x.fillRect(0, 0, 900, 500); x.fillStyle = "#e0c090";
-  Object.entries(things).forEach(([k, o], i) => { now[k] = high(o); x.fillRect(40 + i * 120, 480 - now[k] * 20, 80, now[k] * 20); }); parent.postMessage({ high: now, fx: [...document.querySelectorAll("*")].map((e) => e.localName).filter((n) => n.startsWith("fx-")).join() }, "*"); requestAnimationFrame(draw);
+  Object.entries(things).forEach(([k, o], i) => { now[k] = high(o); x.fillRect(40 + i * 120, 480 - now[k] * 20, 80, now[k] * 20); }); parent.postMessage({ high: now, fx: [...document.querySelectorAll("*")].map((e) => e.localName).filter((n) => n.startsWith("fx-")).join(), asked: asked.sort().join() }, "*"); requestAnimationFrame(draw);
 })();
 </script>
 </body></html>`
@@ -361,12 +391,12 @@ loader.load("assets/grave%20stone.glb?slow", (g) => { for (let i = 0; i < 5; i++
 	kept := func() string { s, _ := a.sessions.Get(sess.ID); return s.Messages[1].Content }
 
 	p := openPage(t, srv.URL)
-	p.eval(`document.querySelector("#setup").hidden = true; window.high = {}; window.parts = ""; addEventListener("message", (e) => { if (e.data && e.data.high) { high = e.data.high; parts = e.data.fx; } }); 1`)
+	p.eval(`document.querySelector("#setup").hidden = true; window.high = {}; window.parts = window.asked = ""; addEventListener("message", (e) => { if (e.data && e.data.high) { high = e.data.high; parts = e.data.fx; asked = e.data.asked; } }); 1`)
 	p.press(`.modes [data-view="chat"]`)
 	p.eval(`openSession("` + sess.ID + `").then(() => 1)`)
 	p.untilTrue(`document.querySelector(".pt-tab.c3d:not([hidden])") && high.stone4 === 1 && high.chapel === 8`, "showing the scene and its tabs")
 	frame := `document.querySelector(".preview iframe")`
-	p.eval(`window.first = ` + frame + `; 1`)
+	p.eval(`window.first = ` + frame + `; window.address = first.src; 1`)
 
 	// The things of the scene, the biggest first, each with a way into Chimera3D (stood in for: it says what it's asked to open).
 	p.eval(`S.edit3d = { ok: true }; openEdit3D = (what) => { window.opened = JSON.stringify(what); }; 1`)
@@ -412,7 +442,10 @@ loader.load("assets/grave%20stone.glb?slow", (g) => { for (let i = 0; i < 5; i++
 	// Loaded again, from the page itself.
 	p.eval(`high = {}; 1`)
 	p.press(`.preview-bar [data-code-act="reload"]`)
-	p.untilTrue(`high.chapel === 2 && high.stone4 === 4`, "as large after a reload")
+	p.untilTrue(`high.chapel === 2 && high.stone4 === 4 && asked === "chapel,grave stone"`, "as large after a reload, and asked once for a picture of each")
+	if p.eval(`String(`+frame+`.src === address && document.querySelector(".preview-bar a.btn").href === address.replace("?in=chat", ""))`) != "true" {
+		t.Error("the changed page has another address: each change would push an older preview out")
+	}
 	p.untilTrue(`document.querySelector('[data-thing="chapel"] [data-pt="one"]')?.textContent === "25%" && document.querySelector(".pt-thing").dataset.thing === "chapel"`, "saying so, the biggest as it was made still first")
 
 	// A look: there at once, kept, its files beside the page, and there after a reload.
@@ -442,10 +475,14 @@ loader.load("assets/grave%20stone.glb?slow", (g) => { for (let i = 0; i < 5; i++
 	p.untilTrue(`((s) => s.fx && s.look === "Noir" && s.set.grain === .8 && s.set.vignette === .3)(`+state+`)`, "in that look after a reload")
 
 	// What's pressed while it's being loaded again counts, not what the page had.
-	p.eval(`window.was = ` + state + `.page; 1`)
-	p.press(`.preview-bar [data-code-act="reload"]`)
-	p.press(`.pt-look[data-look="VHS"]`)
-	p.untilTrue(state+`.page !== was && `+state+`.look === "VHS" && /look: "VHS", panel/.test(document.querySelector(".code pre code").textContent)`, "in the look that was pressed last")
+	for _, look := range []string{"VHS", "none", "Film"} {
+		p.eval(`window.was = ` + state + `.page; document.querySelector('.preview-bar [data-code-act="reload"]').click(); document.querySelector('.pt-look[data-look="` + look + `"]').click(); 1`)
+		kept, on := `/look: "`+look+`", panel/`, look
+		if look == "none" {
+			kept, on = `/^(?![^]*page-look)/`, ""
+		}
+		p.untilTrue(state+`.page !== was && `+state+`.fx && `+state+`.look === "`+on+`" && (`+state+`.fx.look || "") === "`+on+`" && `+kept+`.test(document.querySelector(".code pre code").textContent)`, "in the look that was pressed last, "+look)
+	}
 
 	// All as it was: the very words the model wrote, with no mark on them.
 	p.press(`.pt-look[data-look="none"]`)

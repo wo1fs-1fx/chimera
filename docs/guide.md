@@ -702,7 +702,7 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 | `three-scene` | A 3D page with three.js that loads a model from the chat's folder and moves its parts by name |
 | `atmosphere` | A 3D picture that moves, with sky, water, mist, light and weather ready-made |
 | `pixel-art` | A page of sprites, moving sprites and tiles in pixel art, with a small scene of them, each to save as a PNG file, or one whole picture that moves |
-| `fx` | A look over any picture that moves or stands: fifteen looks, among them three made of letters, a panel of sliders, colour tables from other programs |
+| `fx` | A look over any picture that moves or stands: 22 looks, among them five made of letters, a panel of sliders, colour tables from other programs |
 
 What `atmosphere` brings is in `air-kit.js`, which Chimera puts in the chat's folder beside the page: a sky with stars, clouds, a moon, a sun or northern lights, water that mirrors, clouds seen from above, grass, puddles, mist, beams of light, lamps, fire, rain and snow. Models find these the hardest to write, so here they only build what the scene is about: `/atmosphere a lighthouse in a foggy bay at night`. It goes with a game's skill too: `/third-person-shooter /atmosphere …`.
 

@@ -334,8 +334,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		var req struct {
 			SessionID string `json:"session_id"`
 			HTML      string `json:"html"`
-			Path      string `json:"path"`  // a page in the chat's folder, as it is there now (previewFile)
-			Skill     string `json:"skill"` // a skill's template, played in its dialog: its assets/ are the page's folder
+			Path      string `json:"path"`    // a page in the chat's folder, as it is there now (previewFile)
+			Skill     string `json:"skill"`   // a skill's template, played in its dialog: its assets/ are the page's folder
+			Instead   string `json:"instead"` // the preview it takes the place of, by its address: the same page, changed over it (page-tabs.js)
 		}
 		err := readJSON(r, &req, previewMax+(1<<16))
 		if err == nil && strings.TrimSpace(req.Path) != "" {
@@ -355,7 +356,12 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				folder = d
 			}
 		}
-		tok := a.previews.add(req.HTML, folder)
+		tok, page := strings.Trim(strings.TrimPrefix(req.Instead, "/preview/"), "/"), &previewPage{html: req.HTML, folder: folder, at: time.Now()}
+		if old := a.previews.get(tok); old != nil && old.file == "" { // so that moving a slider fifty times doesn't push the others out
+			a.previews.again(tok, page)
+		} else {
+			tok = a.previews.put(page)
+		}
 		writeJSON(w, 200, map[string]any{"url": "/preview/" + tok + "/", "folder": folder != ""})
 	})
 	mux.HandleFunc("GET /preview/{token}", func(w http.ResponseWriter, r *http.Request) {
