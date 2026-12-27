@@ -667,6 +667,9 @@ func TestAListSaysAPDFsPages(t *testing.T) {
 	p := filepath.Join(folder, "flyer.pdf")
 	os.WriteFile(p, linesPDF([]string{"one"}, []string{"two"}, []string{"three"}), 0o644)
 	os.WriteFile(filepath.Join(folder, "broken.pdf"), []byte("%PDF-1.7 and no more"), 0o644)
+	if _, err := pdfReaderFor(t.Context(), a.dataDir); err != nil { // made beforehand: a list waits less than that takes
+		t.Fatal(err)
+	}
 	ts := &toolSet{app: a, folder: folder, set: toolSetHands}
 	list := func() string { res, _, _ := toolCall(t, ts, "list_files", `{}`); return res }
 	if res := list(); !strings.Contains(res, "`flyer.pdf`: document, PDF, 3 pages, 1 KB") || !strings.Contains(res, "`broken.pdf`: document, PDF, 20 bytes") {

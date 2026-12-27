@@ -174,10 +174,14 @@ func readPage(_ page: PDFPage, _ n: Int, _ pages: Int) async -> pageOut {
 // text goes by what was drawn first, and a title that was drawn last comes last in it, wherever it stands.
 func rows(_ page: PDFPage) -> String {
     let t = PageText(page, page.string ?? "")
-    let lines = (page.selection(for: page.bounds(for: .cropBox))?.selectionsByLine() ?? [])
-        .map { (words: t?.words(of: $0, on: page) ?? $0.string ?? "", at: $0.bounds(for: page)) }
-        .filter { !$0.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.at.height > 0 }
-        .sorted { $0.at.midY > $1.at.midY }
+    var lines: [(words: String, at: CGRect)] = [] // (as one chain of map, filter and sorted the compiler thinks five seconds about it)
+    for l in page.selection(for: page.bounds(for: .cropBox))?.selectionsByLine() ?? [] {
+        let words: String = t?.words(of: l, on: page) ?? l.string ?? "", at: CGRect = l.bounds(for: page)
+        if at.height > 0 && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append((words, at))
+        }
+    }
+    lines.sort { $0.at.midY > $1.at.midY }
     var out: [[(words: String, at: CGRect)]] = []
     for l in lines {
         if let first = out.last?.first, first.at.midY - l.at.midY < min(first.at.height, l.at.height) / 2 {
