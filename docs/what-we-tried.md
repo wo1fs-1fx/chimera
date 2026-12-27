@@ -317,8 +317,8 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
-| Dec 27 | Does a model know a pile when it sees one? 51 made-up requests for Qwen 4 35B | Of 24 kept back until the wording was settled, 22 were judged right, and the other two were left to the usual way. None of the 25 that are no pile was ever taken for one. It takes one to three seconds. |
-| Dec 27 | 24 and 96 customer mails as a pile, on one computer | 1.7 and 8.7 minutes, nothing missing or there twice, 22 of 24 and 91 of 96 entirely right. FIVE_NUMBERS |
+| Dec 27 | Does a model know a pile when it sees one? 51 made-up requests for Qwen 4 35B | Of 24 kept back until the wording was settled, 22 were judged right, and 23 after one more sentence. The others were left to the usual way. None of the 25 that are no pile was ever taken for one. It takes one to three seconds. |
+| Dec 27 | 24 and 96 customer mails as a pile, on one computer | 1.7 and 8.7 minutes, nothing missing or there twice, 22 of 24 and 91 of 96 entirely right. |
 | Dec 27 | The same model on five computers at once, 955 chats | Two to three times as fast for piles of small pieces, among them 24 shops and 24 tiny games. Better answers where the same thing is done several times and a program picks. With a program's check and two answers that agree, 95 of 96 mails were right. |
 | Dec 27 | One computer that answers four things at once | 96 mails in 5.5 minutes instead of 9.8. |
 | Dec 27 | The first scene full of things ordered in the app | Three computers made its eight things in ten minutes, and the page was black, for two slips in it. With both made harmless in 1.4.1 the very same page runs. |
