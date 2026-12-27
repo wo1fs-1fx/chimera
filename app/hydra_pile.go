@@ -38,6 +38,7 @@ const (
 	pileEarlier   = 16_000          // characters of what was said in the chat before
 	pileMineMost  = 8000            // of them in one of the person's messages: the rules may stand there
 	pileReplyMost = 2500            // and in a reply
+	pileToldMost  = 3000            // characters of the request's lines on the fields
 	pileMadeLeast = 1500            // tokens the answers of a made-up list have to come to: fewer are written in one go
 )
 
@@ -91,6 +92,7 @@ type pile struct {
 	answer string      // what an answer holds, so that several writers write alike
 	fields []pileField // of an answer, in their order; none for text and code
 	shown  bool        // the request itself has an example of one
+	told   string      // the lines of the request that say what its fields are
 	number string      // the field with a thing's number; "" when the answers' form has none (pileMark takes its place)
 	wrap   string      // the field the list stands in, when the request wants it in one
 	rules  []pileRule  // what can be tested on an answer
@@ -197,7 +199,7 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 		longest = max(longest, l.to()-l.from())
 	}
 	if asked != "" {
-		counted = append(counted, "The request asks for "+asked+".")
+		counted = append(counted, "The request asks for "+asked+". If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it, so no two come out alike: that they have to differ is no reason for no.")
 	}
 	earlier := earlierWords(req.history)
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
@@ -376,7 +378,7 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 	if why := p.takeForm(says, numbered); why != "" {
 		return nil, why
 	}
-	p.rules = pileRules(says.Rules, p.common, p.fields, p.number)
+	p.rules, p.told = pileRules(says.Rules, p.common, p.fields, p.number), fieldLines(p.common, p.fields)
 	return p, ""
 }
 
@@ -661,6 +663,43 @@ func fieldsOf(keys []string, values map[string]json.RawMessage) (out []pileField
 	}
 	return out
 }
+
+// fieldLines is the lines of a request that say what the fields of an answer are, like - "credit": the store credit; 0 when
+// none. They're repeated at the end of every part (pileFormAsk): of 15 mails with a store credit five had it in the
+// reply and a 0 in its field when those lines stood 14,000 characters before (Dec 27 2026). Lines like that stand
+// together; of several places it's the one with the most fields, two at least.
+func fieldLines(common string, fields []pileField) string {
+	var here, most []string
+	n, best := 0, 1
+	end := func() {
+		if n > best {
+			best, most = n, here
+		}
+		here, n = nil, 0
+	}
+	for _, l := range linesOfText(common) {
+		line := strings.TrimSpace(l.s)
+		m := fieldLineRe.FindStringSubmatch(line)
+		switch {
+		case line == "":
+		case m != nil && slices.ContainsFunc(fields, func(f pileField) bool { return strings.EqualFold(f.name, m[1]) }) && !json.Valid([]byte("{"+strings.TrimSuffix(line, ",")+"}")): // nor a piece of an example
+			here = append(here, line)
+			n++
+		case n > 0 && strings.HasPrefix(l.s, " "): // the line before goes on
+			here = append(here, line)
+		default:
+			end()
+		}
+	}
+	end()
+	if s := strings.Join(most, "\n"); len(s) <= pileToldMost {
+		return s
+	}
+	return ""
+}
+
+// fieldLineRe is a line that begins with a field's name and a colon, whatever marks stand around it.
+var fieldLineRe = regexp.MustCompile("^(?:[-*•·] +|\\d{1,2}[.)] +)?[\"'`*_“„]*([^\"'`*_“”„:|]{1,60}?)[\"'`*_”“]* ?[:=] ?\\S")
 
 // objectKeys is an object's keys in their order, with what they hold; nil values when it isn't JSON.
 func objectKeys(s string) (keys []string, values map[string]json.RawMessage) {
