@@ -35,9 +35,9 @@ Newest first. Dates are given where the project's history records them. Every re
 A small one, a few hours after 1.4.0 reached our own computers.
 
 - **Scenes full of things come out more often.** The first scene ordered in the app was a lantern maker's shop. Three computers made its eight things in ten minutes, and the page was black. It had used a floor's material where three.js wants a plain picture, and it looked for the sleeping cat in the wrong folder. Now such a material works there too, and everything of a scene lies in one folder. A cat that sleeps is made as a thing, not as somebody who can walk: that had taken two minutes and pulled its skin apart, and then the model tried to sew it up in the page. With all this the very same page runs as it was written.
-- **Somebody from the shelf walks into a scene.** A character made before and asked for by its name on the shelf wasn't found unless the model also said that it's a character.
+- **Somebody from the shelf walks into a scene.** A character made before and asked for by its name on the shelf wasn't found unless the model also said that it's a character. Now its name is enough.
 - **"Turn it into an SVG" right after a drawn picture** goes to a Head that makes SVGs, when you have one, as "make it a 3D model" and "make it a video" already did. Until now a chat model wrote an SVG of its own instead.
-- **What draws a diagram or converts a file ends with Chimera,** also when Chimera is ended by force. A drawing program that hangs is ended after two seconds.
+- **What draws a diagram or converts a file ends with Chimera,** also when Chimera is ended by force. A drawing that hangs is given up after 20 seconds, and its program is ended even when it doesn't listen.
 - **How long it thought** is right in a window that opens a chat while its answer is still being written. It had counted on until then.
 - **The orchestrator stays switched off.** The 35 points of its review are mended, each with a test, and what's left is to try it.
 
