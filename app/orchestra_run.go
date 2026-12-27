@@ -602,11 +602,10 @@ func (r *orchRun) tool(ctx context.Context, x *orchPiece, d *orchDone) error {
 	if x.Args == nil {
 		args = []byte("{}")
 	}
-	r.side.Lock()
-	defer r.side.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := r.turn(ctx); err != nil {
 		return err
 	}
+	defer r.side.Unlock()
 	r.main.Lock()
 	r.tools.folder = r.ts.folder
 	maps.Copy(r.tools.wrote, r.ts.wrote) // what jobs have written meanwhile
@@ -621,6 +620,16 @@ func (r *orchRun) tool(ctx context.Context, x *orchPiece, d *orchDone) error {
 	}
 	r.answer(d, said)
 	return r.bring(x.Makes, nil)
+}
+
+// turn waits for this computer's tools (side), and doesn't take them once the run is stopped.
+func (r *orchRun) turn(ctx context.Context) error {
+	r.side.Lock()
+	if err := ctx.Err(); err != nil {
+		r.side.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (r *orchRun) who(d *orchDone, who string) {
@@ -702,8 +711,10 @@ func (r *orchRun) assets(ctx context.Context, x *orchPiece, d *orchDone) error {
 		return errors.New("Chimera can't make assets in this reply")
 	}
 	args, _ := json.Marshal(x.Args)
+	if err := r.turn(ctx); err != nil {
+		return err
+	}
 	r.who(d, "make_assets")
-	r.side.Lock()
 	ea.mu.Lock()
 	had := len(ea.jobs)
 	ea.mu.Unlock()
@@ -762,7 +773,9 @@ func (r *orchRun) outside(ctx context.Context, x *orchPiece, d *orchDone) error 
 	if r.app.programs == nil {
 		return errors.New("no other program can be reached")
 	}
-	r.side.Lock()
+	if err := r.turn(ctx); err != nil {
+		return err
+	}
 	defer r.side.Unlock()
 	r.who(d, x.Tool)
 	said, err := r.app.programs.Call(ctx, r.permits, x.Tool, x.Args, firstOf(x.Title, r.plan.Title))
@@ -902,7 +915,9 @@ func (r *orchRun) look(ctx context.Context, file, ask string) (string, string) {
 			return "", "it was stopped"
 		}
 	}
-	r.side.Lock()
+	if r.turn(ctx) != nil {
+		return "", "it was stopped"
+	}
 	defer r.side.Unlock()
 	return r.ts.lookHere()(ctx, file, ask)
 }

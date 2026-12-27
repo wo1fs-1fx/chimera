@@ -278,6 +278,18 @@ func TestARunIsStopped(t *testing.T) {
 	}
 	r.ts.jobs.settle(ctx, genEvent{Type: "cancelled"})
 	waitFor(t, "the jobs' end", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.stopped == 2 })
+	// What waited for this computer's tools doesn't begin with them afterwards.
+	r.app.programs = NewProgramStore(t.TempDir())
+	r.ts.assets = r.app.gens.newEngineAssets(&generation{id: "g2", subs: map[chan genEvent]struct{}{}}, "", chatReq{Detail: "medium"})
+	for tool, args := range map[string]orchArgs{"read_file": {"path": "notes.md"}, "modeler/list_objects": nil,
+		"make_assets": {"assets": []any{map[string]any{"kind": "picture", "look": "a harbor gate"}}}} {
+		if err := r.once(ctx, &orchPiece{ID: "late", By: byTool, Tool: tool, Args: args}, &orchDone{}, ""); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s begins after the stop: %v", tool, err)
+		}
+	}
+	if said, why := r.look(ctx, "song.wav", "Is it slow?"); said != "" || why != "it was stopped" {
+		t.Errorf("a look after the stop: %q, %q", said, why)
+	}
 }
 
 // A plan that can't work goes back with what's wrong, three times at most.
