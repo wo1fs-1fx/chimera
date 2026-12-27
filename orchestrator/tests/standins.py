@@ -84,7 +84,7 @@ class App:
         with open(hardware, "w") as f:
             json.dump({"os": "macOS", "os_version": "26.2", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16}, f)
         with open(os.path.join(data, "config.json"), "w") as f:
-            json.dump({"device_id": "dev-" + name.lower(), "device_name": name, "owner": "Robin", "setup_done": True, "auto_join": False, "orchestrator": True}, f)
+            json.dump({"device_id": "dev-" + name.lower(), "device_name": name, "owner": "Robin", "setup_done": True, "auto_join": False, "yours_last": True, "orchestrator": True}, f)
         self.home, self.log = home, open(os.path.join(self.dir.name, "out.log"), "w")
         self.process = subprocess.Popen([program, "--data-dir", data, "--ui-port", str(self.port), "--hub-port", str(chimera.free_port()), "--no-open", "--ollama", model.url], stdout=self.log, stderr=self.log,
                                         env={**os.environ, "HOME": home, "CHIMERA_NO_AUTOPOOL": "1", "CHIMERA_NO_DAEMON": "1", "CHIMERA_SYSINFO": hardware})

@@ -115,7 +115,8 @@ class Whole(Case):
             row = measure.rows_of("three", "whole").rows[0]
             self.assertTrue(row["right"], (row, [b["messages"][-1]["content"][:300] for b in m.asked]))
             self.assertIn("| three | 1 | 1 | 100%", said)
-            self.assertEqual([row[k] for k in ("worked", "judged", "pieces", "done", "rounds", "ended", "plans", "words")], [True, [], 1, 1, 1, "done", 1, 1])
+            self.assertEqual([row[k] for k in ("worked", "judged", "pieces", "done", "rounds", "ended", "plans")], [True, [], 1, 1, 1, "done", 1])
+            self.assertGreaterEqual(row["words"], 2)
             session, _ = app.last(row["chat"])
             self.assertEqual((session["title"], session["group"]), ("three: t-1, 1", app.group("Tests")))
             with open(row["file"]) as f:
