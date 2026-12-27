@@ -66,6 +66,13 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 			a, b := p.Pieces[0], p.Pieces[1]
 			return len(a.Makes) == 0 && a.Checks[0].File == "" && len(b.Uses) == 0 && slices.Equal(b.DependsOn, []string{"facts"})
 		}},
+		"an answer that's to be a file": {piece(`"by": "tool", "tool": "look_up", "args": {"names": ["Tetris"]}, "makes": ["facts.md"]`), func(p *orchPlan) bool {
+			return len(p.Pieces[0].Makes) == 0 && p.Build != nil && slices.Equal(p.Build.Makes, []string{"facts.md"})
+		}},
+		"a picture that's only waited for": {`{"pieces": [{"id": "photo", "by": "head", "head": "zimage-mac", "prompt": "a fox", "makes": ["fox.png"]}, {"id": "line", "by": "job", "computer": "Attic", "depends_on": "photo", "prompt": "Write a line about a fox."},
+			{"id": "eyes", "by": "job", "depends_on": "photo", "tools": ["look_at"], "prompt": "Say what it shows."}]}`, func(p *orchPlan) bool {
+			return len(p.Pieces[1].Uses) == 0 && slices.Equal(p.Pieces[2].Show, []string{"fox.png"})
+		}},
 		"the files of the one before": {`{"pieces": [{"id": "draft", "by": "job", "prompt": "Write.", "makes": ["b.md"], "checks": [{"kind": "length", "min": 9}]}, {"id": "eyes", "by": "job", "depends_on": "draft", "tools": ["read_file"], "prompt": "Judge it."}]}`, func(p *orchPlan) bool {
 			return slices.Equal(p.Pieces[1].Uses, []string{"b.md"}) && len(p.Pieces[1].Tools) == 0
 		}},

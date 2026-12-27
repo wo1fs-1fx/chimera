@@ -33,8 +33,8 @@ func (c *orchCatalogue) settle(p *orchPlan) {
 var orchOnlyLook = []string{"list_files", "read_file", "search_files", "look_at", "check_page", "check_site", "web_search", "read_url", "look_up"}
 
 // settleWords has what one piece says in words go to those that want it. Models have a tool that only answers save its answer
-// in a file, for the next piece to use: that piece waits for the answer instead, which goes along with its prompt. And a job
-// that waits for a piece which makes files is given them.
+// in a file: a piece that uses that file waits for the answer instead, which goes along with its prompt, and one that nobody
+// uses is written by the build, for somebody wants it. And a job that waits for a piece which writes files is given them.
 func (c *orchCatalogue) settleWords(p *orchPlan) {
 	for i := range p.Pieces {
 		x := &p.Pieces[i]
@@ -42,13 +42,23 @@ func (c *orchCatalogue) settleWords(p *orchPlan) {
 			continue
 		}
 		for _, m := range x.Makes {
+			used := false
 			for j := range p.Pieces {
 				if y := &p.Pieces[j]; hasFold(y.Uses, m) {
+					used = true
 					same := func(f string) bool { return strings.EqualFold(f, m) }
 					y.Uses, y.Show = slices.DeleteFunc(y.Uses, same), slices.DeleteFunc(y.Show, same)
 					if !hasFold(y.DependsOn, x.ID) {
 						y.DependsOn = append(y.DependsOn, x.ID)
 					}
+				}
+			}
+			if !used {
+				if p.Build == nil {
+					p.Build = &orchBuild{}
+				}
+				if !hasFold(p.Build.Makes, m) {
+					p.Build.Makes = append(p.Build.Makes, m)
 				}
 			}
 		}
@@ -72,9 +82,11 @@ func (c *orchCatalogue) settleWords(p *orchPlan) {
 					continue
 				}
 				for _, m := range y.Makes {
-					switch ext := fileExt(m); {
-					case isShownPicture(ext):
-						x.Uses, x.Show = append(x.Uses, m), append(x.Show, m)
+					switch {
+					case isShownPicture(fileExt(m)):
+						if slices.Contains(x.Tools, "look_at") { // else it may only be waiting for it
+							x.Uses, x.Show = append(x.Uses, m), append(x.Show, m)
+						}
 					case jobWritesWords(m) == nil:
 						x.Uses = append(x.Uses, m)
 					}
