@@ -239,8 +239,13 @@ func TestAnOrchestratorsReplyIsStopped(t *testing.T) {
 	waitSaved(t, a, gen)
 	s, _ := a.sessions.Get(gen.sessionID)
 	m := s.Messages[1]
-	if _, _, left := o.got(); m.Status != "cancelled" || left != 1 || m.Orchestra == nil || m.Orchestra.Pieces[0].State != pieceFailed {
-		t.Errorf("%q, %d left: %+v", m.Status, left, m.Orchestra)
+	if _, _, left := o.got(); m.Status != "cancelled" || left != 1 || m.Orchestra == nil {
+		t.Fatalf("%q, %d left: %+v", m.Status, left, m.Orchestra)
+	}
+	for _, p := range m.Orchestra.Pieces { // (one whose answer came in the same moment is done)
+		if p.State != pieceDone && p.Why != "it was stopped" {
+			t.Errorf("%s: %s, %q", p.ID, p.State, p.Why)
+		}
 	}
 	waitFor(t, "the run to be kept", func() bool { return len(orchRuns(a.dataDir)) == 1 })
 	if r := orchRuns(a.dataDir)[0]; r.Built.Ended != "cancelled" || r.Plan == nil {
