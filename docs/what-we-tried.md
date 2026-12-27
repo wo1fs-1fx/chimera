@@ -305,6 +305,7 @@ The questions had one right answer each, and the code checks came with five smal
 |---|---|---|
 | Dec 26 | 173 pictures, scenes and small games, with stars from a person who saw no names | 3.4 of 5. All twelve with five stars are by Qwen 4 35B. A few 3D models among shapes make a scene worse. |
 | Dec 26 | Scenes full of 3D models, made by three computers | 57 things in one evening. The first scene had 41 pieces in it after three minutes. |
+| Dec 26 | Finished 3D models, measured and looked at | Measuring found 13 of 14 characters whose skin follows the wrong bones, and accused one of 44 good ones. Two models that see judged 222 and 219 of 304 pictures right. |
 | Dec 26 | Twelve small games with a planted fault, for one model in two roles | Ten found at least once, 33 of 63 tries right. |
 | Dec 26 | Ten surfaces from a picture tool, mended | None joined by itself, nine did after it. |
 | Dec 26 | Six broken pages, mended with and without the line that called | 16 of 18 repairs right with it, 7 of 18 without. |
