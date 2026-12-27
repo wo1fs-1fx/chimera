@@ -113,20 +113,48 @@ func surfaceDrawn(pic []byte) (colour []byte, also []assetFile, every float64, e
 }
 
 // What an even margin round a surface is: marginShare of what's within marginWide of the picture's edge lies within
-// marginTone of one tone, and hardly anything further in does.
+// marginTone of one tone, and hardly anything further in does. A thinner one, from marginThin on, counts when it's paper
+// white or black: else it's the joint round a slab.
 const (
 	marginWide  = 0.04
+	marginThin  = 0.01
 	marginShare = 0.97
 	marginTone  = 24
+	marginWhite = 236 // each of its three colours, or 255 less that at most
 )
 
 // withoutMargin cuts an even margin off a surface's picture: asked for an unbroken surface of bronze, a picture tool drew
-// one square sheet of it on white (Dec 27 2026), and what's covered with that has white stripes. None of the 900 surfaces
-// made before had one. part is how much of the picture is left, by its side: 1 when there's nothing to cut.
+// one square sheet of it on white (Dec 27 2026), and gold with a thin white rim, and what's covered with that has white
+// stripes. None of the 900 surfaces made before had one. part is how much of the picture is left, by its side: 1 when
+// there's nothing to cut.
 func withoutMargin(img image.Image) (cut image.Image, part float64) {
 	s := shrink(img, 200)
+	if in, tone, ok := marginIn(s, marginWide); ok {
+		return cutTo(img, s.Rect, in)
+	} else if in, tone, ok = marginIn(s, marginThin); ok && (min(tone[0], tone[1], tone[2]) >= marginWhite || max(tone[0], tone[1], tone[2]) <= 255-marginWhite) {
+		return cutTo(img, s.Rect, in)
+	}
+	return img, 1
+}
+
+// cutTo is the part of a picture that in is of a small one of it.
+func cutTo(img image.Image, small, in image.Rectangle) (image.Image, float64) {
+	sub, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return img, 1
+	}
+	b, w, h := img.Bounds(), small.Dx(), small.Dy()
+	r := image.Rect(b.Min.X+in.Min.X*b.Dx()/w, b.Min.Y+in.Min.Y*b.Dy()/h, b.Min.X+in.Max.X*b.Dx()/w, b.Min.Y+in.Max.Y*b.Dy()/h)
+	return sub.SubImage(r), math.Sqrt(float64(r.Dx()*r.Dy()) / float64(b.Dx()*b.Dy()))
+}
+
+// marginIn looks for a margin at least wide of a small picture's side all round it. in is what it's round, a little less of
+// that than there is.
+func marginIn(s *image.NRGBA, wide float64) (in image.Rectangle, tone [3]int, ok bool) {
 	w, h := s.Rect.Dx(), s.Rect.Dy()
-	ring := max(1, int(marginWide*float64(max(w, h))))
+	ring := max(1, int(wide*float64(max(w, h))))
 	var ch [3][]int
 	for y := range h {
 		for x := range w {
@@ -138,7 +166,6 @@ func withoutMargin(img image.Image) (cut image.Image, part float64) {
 			}
 		}
 	}
-	var tone [3]int
 	for i := range ch {
 		slices.Sort(ch[i])
 		tone[i] = ch[i][len(ch[i])/2]
@@ -160,9 +187,9 @@ func withoutMargin(img image.Image) (cut image.Image, part float64) {
 		return float64(n) / float64(max(of, 1))
 	}
 	if share(s.Rect, true) < marginShare {
-		return img, 1
+		return in, tone, false
 	}
-	in := s.Rect
+	in = s.Rect
 	for in.Min.Y < in.Max.Y && share(image.Rect(0, in.Min.Y, w, in.Min.Y+1), false) > 0.5 {
 		in.Min.Y++
 	}
@@ -176,15 +203,8 @@ func withoutMargin(img image.Image) (cut image.Image, part float64) {
 		in.Max.X--
 	}
 	in = in.Inset(max(w, h) / 40) // the sheet's own edge goes with it
-	sub, ok := img.(interface {
-		SubImage(image.Rectangle) image.Image
-	})
-	if !ok || in.Dx() < w*2/5 || in.Dy() < h*2/5 || share(in, false) > 0.05 { // a thing on a ground, or a pattern whose ground is of that tone
-		return img, 1
-	}
-	b := img.Bounds()
-	r := image.Rect(b.Min.X+in.Min.X*b.Dx()/w, b.Min.Y+in.Min.Y*b.Dy()/h, b.Min.X+in.Max.X*b.Dx()/w, b.Min.Y+in.Max.Y*b.Dy()/h)
-	return sub.SubImage(r), math.Sqrt(float64(r.Dx()*r.Dy()) / float64(b.Dx()*b.Dy()))
+	// less is a thing on a ground, and more of that tone in it a pattern whose ground is of it
+	return in, tone, in.Dx() >= w*2/5 && in.Dy() >= h*2/5 && share(in, false) <= 0.05
 }
 
 // surfaceFiles writes the three files; rough gives a place's shade (1: none) and its roughness.

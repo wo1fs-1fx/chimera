@@ -175,6 +175,19 @@ func TestAMarginRoundASurfaceIsCutOff(t *testing.T) {
 	if every < 0.35 || every > 0.76 {
 		t.Errorf("a repeat of it is %.2f of the picture: the sheet was three quarters of it", every)
 	}
+	// a thin white rim, as gold had one; a joint as thin, of another tone, is a slab's
+	rim := func(c color.NRGBA) *image.NRGBA {
+		return on(512, 512, func(img *image.NRGBA) {
+			draw.Draw(img, img.Rect, image.NewUniform(c), image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(12, 12, 500, 500), speckled(496, 496), image.Point{}, draw.Src)
+		})
+	}
+	if cut, part := withoutMargin(rim(color.NRGBA{254, 252, 253, 255})); part > 0.94 || part < 0.85 || cut.Bounds().Min.X < 12 || cut.Bounds().Max.X > 500 {
+		t.Errorf("a thin white rim is left: %v, %.2f", cut.Bounds(), part)
+	}
+	if cut, part := withoutMargin(rim(color.NRGBA{60, 58, 52, 255})); part != 1 {
+		t.Errorf("a slab lost its joint: %v, %.2f", cut.Bounds(), part)
+	}
 	made := materialFiles(t)
 	made[2].Data = encodedPNG(t, sheet)
 	if c, also, err := surfaceMade(made); c != nil || also != nil || err != nil {

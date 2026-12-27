@@ -114,7 +114,7 @@ func (r *assetRun) coverMadeLocked(j *assetJob) {
 func (r *assetRun) coatsNobodyWantsLocked() {
 	for _, c := range r.covers {
 		c.waiting = slices.DeleteFunc(c.waiting, func(j *assetJob) bool { return j.done })
-		if c.job == nil || c.job.done || len(c.waiting) > 0 {
+		if c.job == nil || c.job.done || len(c.waiting) > 0 || c.job.made.Picture != nil { // (its files are there: that's kept)
 			continue
 		}
 		c.err = context.Canceled

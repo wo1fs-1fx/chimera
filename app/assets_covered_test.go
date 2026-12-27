@@ -314,7 +314,10 @@ func TestTheShelfKeepsMaterials(t *testing.T) {
 	if !ok || string(k.Colour) != string(c.Colour) || string(k.Relief) != string(c.Relief) || k.Every != 1.1 || k.Name != "marble, white" || !a.hasCoats() {
 		t.Errorf("there: %v, %q, %v m", ok, k.Name, k.Every)
 	}
-	for _, other := range []string{"black marble", "marble", "white marble slabs"} {
+	if k, ok = a.shelfCoat(stuffNamed("marble")); !ok || k.Name != "marble" { // asked for by its name alone, it's the usual one
+		t.Errorf("marble alone: %v, %q", ok, k.Name)
+	}
+	for _, other := range []string{"black marble", "marble with green veins", "white marble slabs"} {
 		if _, ok := a.shelfCoat(stuffNamed(other)); ok {
 			t.Errorf("%s was found", other)
 		}
@@ -465,5 +468,12 @@ func TestAMaterialThatWasCalledOffCanBeAskedForAgain(t *testing.T) {
 	r.coverLocked(two, s)
 	if !two.waitsForCoatLocked() || len(r.ready) != 1 || r.open != 2 {
 		t.Errorf("waits %v, %d steps, %d open", two.waitsForCoatLocked(), len(r.ready), r.open)
+	}
+	// One whose files are there already is finished and kept: four minutes' work was thrown away a second before its end.
+	made := two.covered.job
+	made.made.Picture = []byte("x")
+	r.failLocked(two, context.DeadlineExceeded)
+	if made.done || r.open != 1 {
+		t.Errorf("a material that was as good as made is called off: %v, %d open", made.done, r.open)
 	}
 }
