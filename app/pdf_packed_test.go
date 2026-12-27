@@ -71,10 +71,15 @@ func tablePDF() []byte {
 }
 
 // pdfOf is a PDF of one Letter page with the drawing given.
-func pdfOf(draw string) []byte {
+func pdfOf(draw string) []byte { return pdfPageOf(draw, 0, "") }
+
+// pdfPageOf is one of a page turned by so many degrees, on which "/X0 Do" draws a form, if there is one.
+func pdfPageOf(draw string, turned int, form string) []byte {
+	const use = "/Resources << /Font << /F1 5 0 R >> /XObject << /X0 6 0 R >> >>"
 	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(draw), draw), "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"}
+		fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate %d /Contents 4 0 R %s >>", turned, use),
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(draw), draw), "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] %s /Length %d >>\nstream\n%s\nendstream", use, len(form), form)}
 	var b strings.Builder
 	b.WriteString("%PDF-1.4\n")
 	var offs []int

@@ -14,7 +14,11 @@ package main
 // tables come back as rows of cells). Which: a page whose own text has 250 words or more is
 // taken as it is; any other is drawn and read quickly, and only when that finds clearly more
 // words than its text has (or its text is made-up codes) is it read carefully, about half a
-// second a page here. All on this computer, with no model and nothing to download. It runs in
+// second a page here. PDFKit runs the cells of some tables together ("310", "890" as "310890") or
+// gives all their names and then all their numbers, so the helper puts a page's own text right by
+// where its letters are drawn (ownWords, Dec 23); a version of it that reads better has the words
+// kept from an earlier one read again, and docReading does the same for Docs.
+// All on this computer, with no model and nothing to download. It runs in
 // the scripts' sandbox (runner.go: no network, the home folder hidden, writes only to its own
 // folder), on a link to the PDF (or a copy) in that folder, since a PDF can come from anywhere.
 //
