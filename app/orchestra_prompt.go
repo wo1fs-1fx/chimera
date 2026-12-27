@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const orchPromptVersion = 1
+const orchPromptVersion = 2
 
 const (
 	orchBeforeMax  = 12_000 // characters of the chat before the request
@@ -53,6 +53,7 @@ Each has "id" (a short name of its own), "by" (job, head or tool), and "checks".
 "build" is what you make yourself when the pieces are back, with this computer's tools: its "makes" and "checks". What has to fit together, such as a page or a game's code, is one piece of work, and it's yours. Leave "build" out when the pieces are all that was asked for.
 
 # How to split
+- A picture, a 3D model, a song or a film comes from a Head or from make_assets, also when it's all that was asked for: "alone" can't make one. A script draws charts and plain shapes, and nothing that anybody would call a painting or a photo.
 - As few pieces as will do, and never more than 12. A piece is worth having when it needs a tool that the build doesn't have, or when it takes long and can go on beside others.
 - Use only what's there now, by the names it has there.
 - A computer does one job at a time, so more jobs than computers wait for each other.

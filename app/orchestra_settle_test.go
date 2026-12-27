@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +41,7 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		"a Head's file among its options": {piece(`"by": "head", "head": "hunyuan3d-mac", "options": {"image": "pier.png"}, "makes": ["pier.glb"]`), func(p *orchPlan) bool {
 			return slices.Equal(p.Pieces[0].Uses, []string{"pier.png"}) && len(p.Pieces[0].Options) == 0 && p.Pieces[0].Checks[0].Kind == "model"
 		}},
-		"a writer that would check itself": {piece(`"by": "job", "prompt": "Write.", "uses": ["old.html"], "makes": ["b.md"], "tools": ["read_file", "check_page", "web_search"], ` + ok), func(p *orchPlan) bool {
+		"a writer that would check itself": {piece(`"by": "job", "prompt": "Write.", "uses": ["old.html"], "makes": ["b.md"], "tools": ["read_file", "write_file", "check_page", "web_search"], ` + ok), func(p *orchPlan) bool {
 			return slices.Equal(p.Pieces[0].Tools, []string{"web_search"})
 		}},
 		"a reader of what's before it": {piece(`"by": "job", "prompt": "Judge it.", "uses": ["story.txt"], "tools": ["read_file", "search_files"]`), func(p *orchPlan) bool {
@@ -54,6 +56,18 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		"what only a job has": {piece(`"by": "tool", "tool": "read_file", "computer": "Attic", "model": "grand:35b", "tools": ["read_file"], "args": {"path": "story.txt"}, "makes": ["story.txt"], "checks": [{"kind": "has", "file": "story.txt", "words": ["sea"]}]`), func(p *orchPlan) bool {
 			a := p.Pieces[0]
 			return a.Computer == "" && a.Model == "" && a.Tools == nil && len(a.Makes) == 0 && a.Checks[0].File == ""
+		}},
+		"an app's action beside its args": {piece(`"by": "tool", "tool": "chimerafx", "action": "apply", "args": {"look": "warm", "picture": "pier.png", "save_as": "pier-warm.png"}, "uses": ["pier.png", "looks/warm.json"], "makes": ["pier-warm.png"]`), func(p *orchPlan) bool {
+			a := p.Pieces[0]
+			return a.Action == "" && a.Args["action"] == "apply" && slices.Equal(a.Uses, []string{"pier.png"}) && a.Checks[0].Kind == "picture"
+		}},
+		"an answer kept in a file": {`{"pieces": [{"id": "facts", "by": "tool", "tool": "look_up", "args": {"names": ["Tetris"]}, "makes": ["facts.md"], "checks": [{"kind": "has", "file": "facts.md", "words": ["Tetris"]}]},
+			{"id": "line", "by": "job", "uses": ["facts.md"], "prompt": "Say it in a line."}]}`, func(p *orchPlan) bool {
+			a, b := p.Pieces[0], p.Pieces[1]
+			return len(a.Makes) == 0 && a.Checks[0].File == "" && len(b.Uses) == 0 && slices.Equal(b.DependsOn, []string{"facts"})
+		}},
+		"the files of the one before": {`{"pieces": [{"id": "draft", "by": "job", "prompt": "Write.", "makes": ["b.md"], "checks": [{"kind": "length", "min": 9}]}, {"id": "eyes", "by": "job", "depends_on": "draft", "tools": ["read_file"], "prompt": "Judge it."}]}`, func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[1].Uses, []string{"b.md"}) && len(p.Pieces[1].Tools) == 0
 		}},
 		"the person's file, put right": {`{"pieces": [{"id": "why", "by": "job", "uses": ["old.html"], "prompt": "Find what's wrong."}], "build": {"makes": ["old.html"], "checks": [{"kind": "page"}]}}`, func(p *orchPlan) bool {
 			return len(p.Pieces[0].DependsOn) == 0 && slices.Equal(p.Build.Makes, []string{"old.html"})
@@ -128,5 +142,33 @@ func TestAPlanIsReadInSpiteOfItsBrackets(t *testing.T) {
 		if _, wrong := readOrchTry(cut, true, orchBench(t), nil, nil); len(wrong) != 1 || !strings.Contains(wrong[0], "cut off") {
 			t.Errorf("%s: %q", cut, wrong)
 		}
+	}
+}
+
+// A build may leave a piece's file as it is, for it was made just now; and it changes the person's own when they asked for
+// that. One it never touched is no result.
+func TestABuildGoesOnFromWhatIsThere(t *testing.T) {
+	_, o, send := orchChatBench(t, func(submitReq, int) genEvent {
+		return genEvent{Type: "done", Content: "```markdown\nA lighthouse in amber light.\n```", Tokens: 8}
+	})
+	folder := chatFolderWith(t, map[string]string{"mine.md": "Lamps I liek."})
+	draft := `{"title": "Lamps", "pieces": [{"id": "draft", "by": "job", "prompt": "Write a line about lamps, as Markdown.", "makes": "lamps.md", "checks": [{"kind": "has", "words": ["amber"]}]}],
+	 "build": {"makes": "lamps.md", "checks": [{"kind": "has", "words": ["amber"]}]}}`
+	o.next(toolsSay(draft), toolsSay("It's good as it is: say so."), toolsSay("It's in lamps.md."))
+	s, m := send(chatReq{Message: "Write about lamps.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder, Orchestra: true})
+	if _, _, left := o.got(); m.Status != "" || m.Content != "It's in lamps.md." || left != 0 {
+		t.Errorf("a draft left as it is: %q %q (%s), left %d", m.Status, m.Content, m.Error, left)
+	}
+
+	right := `{"title": "Put right", "pieces": [{"id": "read", "by": "tool", "tool": "read_file", "args": {"path": "mine.md"}}], "build": {"makes": "mine.md", "checks": [{"kind": "lacks", "words": ["liek"]}, {"kind": "has", "words": ["Lamps"]}]}}`
+	o.next(toolsSay(right), toolsSay("Put the slip in mine.md right."), toolsSay("Done."), callsTool("read_file", `{"path": "mine.md"}`),
+		callsTool("edit_file", `{"path": "mine.md", "old_string": "liek", "new_string": "like"}`), toolsSay("Now it's right."))
+	_, m = send(chatReq{SessionID: s.ID, Message: "There's a slip in mine.md: put it right.", Model: "tiny:4b", Here: true, ToolsOn: true, Orchestra: true})
+	asked, _, left := o.got()
+	if b, _ := os.ReadFile(filepath.Join(folder, "mine.md")); m.Status != "" || m.Content != "Now it's right." || left != 0 || string(b) != "Lamps I like." {
+		t.Errorf("the person's own: %q %q (%s), left %d: %q", m.Status, m.Content, m.Error, left, b)
+	}
+	if !slices.ContainsFunc(asked, func(q map[string]any) bool { return strings.Contains(lastOf(q), "it's as it was before you began") }) {
+		t.Error("nothing was done to it at first, and nobody said so")
 	}
 }

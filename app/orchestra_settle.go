@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -15,9 +16,14 @@ import (
 // settle puts all of it right, piece by piece, before the plan is checked.
 func (c *orchCatalogue) settle(p *orchPlan) {
 	for i := range p.Pieces {
-		c.settlePiece(&p.Pieces[i])
+		x := &p.Pieces[i]
+		if x.ID = strings.TrimSpace(x.ID); x.ID == "" {
+			x.ID = fmt.Sprintf("p%d", i+1)
+		}
+		c.settlePiece(x)
 	}
 	c.settleNames(p)
+	c.settleWords(p)
 	for i := range p.Pieces {
 		settleChecks(&p.Pieces[i])
 	}
@@ -25,6 +31,74 @@ func (c *orchCatalogue) settle(p *orchPlan) {
 
 // orchOnlyLook are the tools that make nothing.
 var orchOnlyLook = []string{"list_files", "read_file", "search_files", "look_at", "check_page", "check_site", "web_search", "read_url", "look_up"}
+
+// settleWords has what one piece says in words go to those that want it. Models have a tool that only answers save its answer
+// in a file, for the next piece to use: that piece waits for the answer instead, which goes along with its prompt. And a job
+// that waits for a piece which makes files is given them.
+func (c *orchCatalogue) settleWords(p *orchPlan) {
+	for i := range p.Pieces {
+		x := &p.Pieces[i]
+		if !c.onlyWords(x) {
+			continue
+		}
+		for _, m := range x.Makes {
+			for j := range p.Pieces {
+				if y := &p.Pieces[j]; hasFold(y.Uses, m) {
+					same := func(f string) bool { return strings.EqualFold(f, m) }
+					y.Uses, y.Show = slices.DeleteFunc(y.Uses, same), slices.DeleteFunc(y.Show, same)
+					if !hasFold(y.DependsOn, x.ID) {
+						y.DependsOn = append(y.DependsOn, x.ID)
+					}
+				}
+			}
+		}
+		x.Makes = nil
+		x.Checks = slices.DeleteFunc(x.Checks, func(k orchCheck) bool { // of a file there won't be
+			i := slices.IndexFunc(orchCheckKinds, func(o orchCheckKind) bool { return strings.EqualFold(o.kind, k.Kind) })
+			return i >= 0 && orchCheckKinds[i].files != nil
+		})
+		for j := range x.Checks {
+			x.Checks[j].File = ""
+		}
+	}
+	for i := range p.Pieces {
+		x := &p.Pieces[i]
+		if x.By != byJob {
+			continue
+		}
+		for _, id := range x.DependsOn {
+			for _, y := range p.Pieces {
+				if !strings.EqualFold(y.ID, strings.TrimSpace(id)) || y.ID == x.ID || slices.ContainsFunc(y.Makes, func(m string) bool { return hasFold(x.Uses, m) }) {
+					continue
+				}
+				for _, m := range y.Makes {
+					switch ext := fileExt(m); {
+					case isShownPicture(ext):
+						x.Uses, x.Show = append(x.Uses, m), append(x.Show, m)
+					case jobWritesWords(m) == nil:
+						x.Uses = append(x.Uses, m)
+					}
+				}
+			}
+		}
+	}
+}
+
+// onlyWords says whether a piece is a call that gives nothing but words.
+func (c *orchCatalogue) onlyWords(x *orchPiece) bool {
+	if x.By != byTool {
+		return false
+	}
+	if slices.Contains(orchOnlyLook, x.Tool) {
+		return true
+	}
+	a := c.app(x.Tool)
+	if a == nil {
+		return false
+	}
+	act := a.action(x)
+	return act != nil && act.New == "" && !slices.ContainsFunc(a.Params, func(p appParam) bool { return p.Type == "new_file" && act.takes(p.Name) })
+}
 
 // settleBy has a piece done by what it names: a Head that's called like a tool is a Head, with its prompt and its options where
 // those go.
@@ -42,6 +116,13 @@ func (c *orchCatalogue) settleBy(x *orchPiece) {
 	if x.By != byJob { // only a job has them
 		x.Tools, x.Model = nil, ""
 	}
+	if s := strings.TrimSpace(x.Action); s != "" && x.By == byTool && c.app(x.Tool) != nil && x.Args["action"] == nil {
+		if x.Args == nil {
+			x.Args = orchArgs{}
+		}
+		x.Args["action"] = s
+	}
+	x.Action = ""
 	switch x.By {
 	case byJob:
 		// What's no picture isn't shown: its words go along with the job.
@@ -64,15 +145,10 @@ func (c *orchCatalogue) settleBy(x *orchPiece) {
 		if !strings.Contains(x.Tool, "/") {
 			x.Computer = "" // its tools are this computer's
 		}
-		if slices.Contains(orchOnlyLook, x.Tool) { // it makes no file, and the one it looks at least of all
+		if slices.Contains(orchOnlyLook, x.Tool) { // the file it looks at is none it makes
 			for _, v := range x.Args {
 				for _, w := range orchWordsIn(v) {
 					x.Makes = slices.DeleteFunc(x.Makes, func(m string) bool { return strings.EqualFold(m, w) })
-					for i := range x.Checks {
-						if strings.EqualFold(x.Checks[i].File, w) {
-							x.Checks[i].File = ""
-						}
-					}
 				}
 			}
 		}

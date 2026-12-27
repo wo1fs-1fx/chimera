@@ -131,6 +131,12 @@ class Whole(Case):
             self.assertIn("| three | 1 | 1 | 100% (21% to 100%) | 100%", run("report", "four", "three"))
 
 
+class Sets(unittest.TestCase):
+    def test_what_judges_a_result_is_there(self):
+        named = [measure.script_of(q) for s in ("requests", "held-out") for q in chimera.Requests(s).list if q.get("script")]
+        self.assertTrue(len(named) > 3 and all(map(os.path.isfile, named)), named)
+
+
 class Numbers(unittest.TestCase):
     def test_shares_and_differences(self):
         self.assertEqual(tuple(round(x, 3) for x in measure.between(0.5, 10)), (0.237, 0.763))

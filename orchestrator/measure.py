@@ -128,6 +128,11 @@ def files_in(answer, wanted):
     return out
 
 
+def script_of(q):
+    """The program that judges what came of a request, for those that have one."""
+    return os.path.join(chimera.HERE, "checks", q["script"]) if q.get("script") else None
+
+
 def one_whole(run, app, a, q, folder, files_at, title):
     """One request done by the running app, and what came of it."""
     began, kind = time.time(), a.lead
@@ -167,7 +172,7 @@ def one_whole(run, app, a, q, folder, files_at, title):
         told = app("run", file=row["file"], expect=q["plan"])
         row.update({k: told.get(k) for k in ("worked", "why", "plans", "plan", "judged", "pieces", "done", "rounds", "lead_secs", "words")})
         row["lead_tokens"] = told["tokens"]
-    found = app("check", folder=folder, answer=answer, gives=q.get("gives"), result=q["result"], script=os.path.join(chimera.HERE, q["script"]) if q.get("script") else None)
+    found = app("check", folder=folder, answer=answer, gives=q.get("gives"), result=q["result"], script=script_of(q))
     row.update(right=found["right"], unknown=found["unknown"], found=[f"{v['check']['kind']} {v['check'].get('file', '')}: {v['state']}" + (f", {v['why']}" if v.get("why") else "") for v in found["found"]])
     return row
 

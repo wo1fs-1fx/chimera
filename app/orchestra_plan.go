@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"regexp"
@@ -66,6 +67,7 @@ type orchPiece struct {
 	Prompt    string     `json:"prompt,omitempty"`  // a job's or a Head's, whole: it's all they know
 	Makes     orchList   `json:"makes,omitempty"`   // the files it gives, by their paths in the chat's folder (none: it answers in words)
 	Checks    orchChecks `json:"checks,omitempty"`
+	Action    string     `json:"action,omitempty"` // an app's, which belongs among args: settleBy puts it there
 }
 
 // orchBuild is what the orchestrator makes itself at the end.
@@ -565,6 +567,12 @@ func (f orchFiles) waitsFor(x *orchPiece, ids map[string]string, wrong *orchWron
 			wrong.add(x.ID, "it depends on %q, and no piece has that id", d)
 		}
 	}
+	if x.By == byTool { // a tool takes what its call names: a file that's nobody's and isn't in there is of no use to it
+		x.Uses = slices.DeleteFunc(x.Uses, func(u string) bool {
+			_, there := f.from[strings.ToLower(u)]
+			return !there && !slices.ContainsFunc(slices.Collect(maps.Values(x.Args)), func(v any) bool { return hasFold(orchWordsIn(v), u) })
+		})
+	}
 	for _, u := range x.Uses {
 		by, ok := f.from[strings.ToLower(u)]
 		if f.own[strings.ToLower(u)] && (by == "build" || by == x.ID) {
@@ -699,9 +707,6 @@ func (c *orchCatalogue) jobOK(x *orchPiece, bad func(string, ...any)) {
 	}
 }
 
-// orchReadsHere are the tools a job has for the files that go with it, if it answers in words.
-var orchReadsHere = []string{"read_file", "search_files", "check_page", "run_script"}
-
 // jobTools checks a job's tools against what jobs with such files get (handsFor), and says what it takes to have one.
 func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ...any)) {
 	page, script, reads := false, false, false
@@ -731,8 +736,15 @@ func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ..
 	}
 	gets := j.handsFor(web, page, script, reads)
 	x.Tools = slices.DeleteFunc(x.Tools, func(t string) bool {
-		// What goes with a job stands in its prompt, so it needs no tool to read it; and what it writes has the plan's checks.
-		return !slices.Contains(gets, t) && slices.Contains(orchReadsHere, t) && (j.SaveAs != "" || len(x.Uses) > 0 && strings.HasSuffix(t, "_file") || len(x.Uses) > 0 && t == "search_files")
+		switch t {
+		case "write_file", "edit_file": // its answer is the file
+			return j.SaveAs != ""
+		case "read_file", "search_files": // what goes with a job stands in its prompt
+			return !slices.Contains(gets, t) && (j.SaveAs != "" || len(x.Uses) > 0)
+		case "check_page", "run_script": // what it writes has the plan's checks
+			return !slices.Contains(gets, t) && j.SaveAs != ""
+		}
+		return false
 	})
 	for _, t := range x.Tools {
 		switch {

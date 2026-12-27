@@ -14,6 +14,7 @@ import (
 // were kept, examples and trained models name the version they had.
 var orchWordsKept = map[int]string{
 	1: "b1f798914b7a3b9aca6f23cbec608ae8b67b63d0c83cac48fa2d338051451b9a",
+	2: "873a5a01f936f43f4af47a68b5350bced2dc23423887394ff70acac931c70522", // what a picture comes from (Dec 27 2026)
 }
 
 // orchSmall is a catalogue with one of everything, written out here, so that a new tool or Head changes no word of it.
