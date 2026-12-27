@@ -62,8 +62,30 @@ func TestAPileIsCutOutOfItsRequest(t *testing.T) {
 	if one[0].Content != pilePartPrompt || !strings.Contains(one[1].Content[:same], p.common) {
 		t.Error("two parts don't begin alike, so a computer reads the request again for each")
 	}
-	if !strings.Contains(one[1].Content, "Your part is 3 of the 20 mails: 1 to 3.") || !strings.HasSuffix(one[1].Content, `"mail" is its number: 1 to 3.`) || strings.Contains(one[1].Content, "Mail 4") {
+	if !strings.Contains(one[1].Content, "Your part is 3 of the 20 mails: 1 to 3.") || !strings.HasSuffix(one[1].Content, "\"mail\" is its number: 1 to 3.\n\nWhat the request says of them:\n- \"case\": one of \"return\", \"lost\", \"question\"\n- \"refund\": the money that goes back") || strings.Contains(one[1].Content, "Mail 4") {
 		t.Errorf("the first part is asked\n%s", one[1].Content)
+	}
+}
+
+// The lines of a request that say what the fields of an answer are stand at the end of every part again: there a model
+// has them before its eyes as it writes.
+func TestWhatTheFieldsAreIsSaidOnceMore(t *testing.T) {
+	var fields []pileField
+	for _, f := range []string{"order", "Case", "refund", "reply"} {
+		fields = append(fields, pileField{name: f})
+	}
+	for name, c := range map[string]struct{ common, want string }{
+		"points":              {"Rules.\n- \"order\": its number\n- `case`: one of a, b,\n  or c\n- **Refund:** the money,\n  in dollars\nBe kind.\n- reply: to them", "- \"order\": its number\n- `case`: one of a, b,\nor c\n- **Refund:** the money,\nin dollars"},
+		"lines with numbers":  {"1. Order: its number\n\n2. Case: what it is\n\n3. Total: a sum\n", "1. Order: its number\n2. Case: what it is"},
+		"the place with most": {"order: by mail\nrefund: by bank\n\nOther things.\n\nOrder = its number\nRefund = the money\nReply = a text", "Order = its number\nRefund = the money\nReply = a text"},
+		"only one of them":    {"- \"order\": its number\n- whatever: no field", ""},
+		"an example":          {"```json\n{\n  \"order\": \"A-000\",\n  \"case\": \"a\",\n  \"refund\": 0.00\n}\n```", ""},
+		"a table":             {"| Order | Case |\n|---|---|\n| a | b |", ""},
+		"too much of it":      {"- order: " + strings.Repeat("its number ", 200) + "\n- case: " + strings.Repeat("what it is ", 200), ""},
+	} {
+		if got := fieldLines(c.common, fields); got != c.want {
+			t.Errorf("%s:\n%s\nwant\n%s", name, got, c.want)
+		}
 	}
 }
 

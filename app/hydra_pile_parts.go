@@ -91,6 +91,8 @@ type pileRun struct {
 	pace  map[string]float64 // seconds a thing took, by computer
 	watch ruleWatch
 	shut  bool // the task goes on without whoever is still at something
+
+	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
 }
 
 // perThing is about how many tokens an answer takes, with the thinking that goes with it.
@@ -277,7 +279,8 @@ func (r *pileRun) lost() (out []int) {
 
 // ---------- handing the parts out ----------
 
-// work has all parts done, or as many of them as can be. It doesn't wait for whoever is called off.
+// work has all parts done, or as many of them as can be. It doesn't wait for whoever is called off, only for the chat, if
+// that's just being written: from here on what it holds is the end's to say.
 func (r *pileRun) work(ctx context.Context) {
 	ended := make(chan struct{})
 	left := make(chan struct{})
@@ -291,6 +294,8 @@ func (r *pileRun) work(ctx context.Context) {
 		}
 		r.mu.Unlock()
 		close(left)
+		r.saving.Lock()
+		defer r.saving.Unlock()
 	}()
 	look := time.NewTicker(pileLook)
 	defer look.Stop()
@@ -652,7 +657,22 @@ func (r *pileRun) took(g *pileGo, ev genEvent) {
 	r.run.rec.Credits += ev.Credits
 }
 
-// endGo takes in what a go came to. A part is done when all its things have an answer, whoever gave it.
+// keep writes what's there into the chat, in case Chimera closes now. Not after the last part: a state from a moment
+// before would take the place of the whole (Dec 27 2026: in one of 36 runs on a crowded computer three mails of 24 were
+// missing from the finished reply, and nothing said so).
+func (r *pileRun) keep() {
+	r.saving.Lock()
+	defer r.saving.Unlock()
+	r.mu.Lock()
+	shut := r.shut
+	r.mu.Unlock()
+	if !shut {
+		r.t.save(r.run, false)
+	}
+}
+
+// endGo takes in what a go came to. A part is done when all its things have an answer, whoever gave it. All that changes
+// with it changes in one go: the task may be over right after.
 func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	part := g.part
 	r.mu.Lock()
@@ -691,30 +711,26 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		}
 		log.Printf("hydra: task %s, part %d on %s: %s", r.run.id, part.step+1, firstOf(g.name, "no computer"), why)
 	}
-	over, whole := part.over, len(part.left) == 0
+	over := part.over
 	r.run.mu.Lock()
 	r.run.rec.Pile.Done = len(r.got)
-	r.run.mu.Unlock()
-	var saved, mine string
 	if over {
-		saved, mine = r.p.join(r.got), r.partTextLocked(part)
+		s := &r.run.rec.Steps[part.step]
+		s.Status, s.Output, s.Finished, s.Also, s.AlsoModel, s.Error = "done", r.partTextLocked(part), time.Now(), "", "", ""
+		s.Device, s.Owner, s.Model, s.Local = g.name, g.owner, g.model, g.local
+		if len(part.left) > 0 {
+			s.Status, s.Error = "failed", why
+		}
+		r.run.saved = r.p.join(r.got) // what's there if Chimera closes now
 	}
+	r.run.mu.Unlock()
 	r.mu.Unlock()
 	if !over {
 		r.show(part)
 		return
 	}
-	r.run.mu.Lock()
-	s := &r.run.rec.Steps[part.step]
-	s.Status, s.Output, s.Finished, s.Also, s.AlsoModel, s.Error = "done", mine, time.Now(), "", "", ""
-	s.Device, s.Owner, s.Model, s.Local = g.name, g.owner, g.model, g.local
-	if !whole {
-		s.Status, s.Error = "failed", why
-	}
-	r.run.saved = saved // what's there if Chimera closes now
-	r.run.mu.Unlock()
 	r.run.push(true)
-	r.t.save(r.run, false)
+	r.keep()
 }
 
 // partTextLocked is a part's answers, for whoever opens its light on the card.

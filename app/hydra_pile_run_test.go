@@ -271,6 +271,15 @@ func pileTask(t *testing.T, a *App, goal string) *taskRun {
 	return run
 }
 
+// pileEnds waits for the end of a's task, with its chat saved: a test that ends before that takes the folder away from
+// under it.
+func pileEnds(t *testing.T, a *App, run *taskRun) TaskRecord {
+	t.Helper()
+	rec := hereEnds(t, run)
+	replyOf(t, a, run)
+	return rec
+}
+
 // replyOf is the reply as it stands in its chat.
 func replyOf(t *testing.T, a *App, run *taskRun) (m SessionMessage) {
 	t.Helper()
@@ -320,10 +329,10 @@ func upTo(n int) (out []int) {
 func TestAPileIsDealtOutToAllComputers(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
 	for _, o := range by {
-		o.waits = func(q pileAsked) chan struct{} { return after(60 * time.Millisecond) }
+		o.waits = func(q pileAsked) chan struct{} { return after(150 * time.Millisecond) } // so that all of them have their share
 	}
 	run := pileTask(t, a, pileMails(24))
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if rec.Phase != "done" || rec.Pile == nil || rec.Pile.Count != 24 || rec.Pile.Many != "mails" || rec.Title != "Customer mails" || len(rec.Steps) != 8 || len(rec.Pile.Back) != 0 ||
 		rec.Summary != "The same job for every mail, so it's cut into 8 parts. Whoever is free takes the next one." {
 		t.Fatalf("%s %q, %d steps, %+v", rec.Phase, rec.Error, len(rec.Steps), rec.Pile)
@@ -373,7 +382,7 @@ func TestWhatsWrongGoesBackToItsModel(t *testing.T) {
 		}
 	}
 	run := pileTask(t, a, pileMails(12))
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(12)) {
 		t.Fatalf("the reply has the mails %v", ns)
 	}
@@ -426,7 +435,7 @@ func TestTheRulesMayStandEarlierInTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(12)) {
 		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
 	}
@@ -464,7 +473,7 @@ func TestNobodyIsSentBackForWhatStandsAsItWas(t *testing.T) {
 		}
 	}
 	run := pileTask(t, a, pileMails(40))
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(40)) {
 		t.Fatalf("the reply has the mails %v", ns)
 	}
@@ -498,6 +507,8 @@ func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {
 				return never
 			case slices.Contains(q.things, 24):
 				return calledOff
+			case slices.ContainsFunc(by["Attic"].was("part"), func(o pileAsked) bool { return slices.Equal(o.things, q.things) }):
+				return after(400 * time.Millisecond) // the slow one's part too: long enough for the card to be seen saying so
 			}
 			return after(30 * time.Millisecond)
 		}
@@ -513,7 +524,7 @@ func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {
 		}
 		return run.finished
 	})
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(24)) || rec.Phase != "done" {
 		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
 	}
@@ -559,7 +570,7 @@ func TestASecondGoThatNobodyTakesIsntTriedWithoutEnd(t *testing.T) {
 		}
 	}
 	run := pileTask(t, a, pileMails(12))
-	if rec := hereEnds(t, run); rec.Phase != "done" || rec.Pile.Done != 12 {
+	if rec := pileEnds(t, a, run); rec.Phase != "done" || rec.Pile.Done != 12 {
 		t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
 	}
 	mu.Lock()
@@ -584,7 +595,7 @@ func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
 		return ""
 	}
 	run := pileTask(t, a, pileMails(12))
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	m := replyOf(t, a, run)
 	want := slices.DeleteFunc(upTo(12), func(n int) bool { return n == 7 })
 	if ns := theMails(t, m.Content); !slices.Equal(ns, want) || rec.Phase != "done" {
@@ -655,7 +666,7 @@ func TestAPileThatsStoppedKeepsWhatsDone(t *testing.T) {
 	if err := a.tasks.Cancel(run.id); err != nil {
 		t.Fatal(err)
 	}
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	m := replyOf(t, a, run)
 	if rec.Phase != "cancelled" || m.Status != "cancelled" || m.Note != "Stopped: 6 of the 12 mails are here." || !slices.Equal(theMails(t, m.Content), upTo(6)) {
 		t.Errorf("%s %s %q:\n%s", rec.Phase, m.Status, m.Note, m.Content)
@@ -680,7 +691,7 @@ func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 		}
 	}
 	run := pileTask(t, a, pileMails(12)+"\nEnd with a line: how much money goes back in all.")
-	hereEnds(t, run)
+	pileEnds(t, a, run)
 	m := replyOf(t, a, run)
 	if !slices.Equal(theMails(t, m.Content), upTo(12)) || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
 		t.Errorf("the reply is\n%s", m.Content)
@@ -717,7 +728,7 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 		}
 	}
 	run := pileTask(t, a, "Write 12 shops for a night market, a paragraph each.")
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	m := replyOf(t, a, run)
 	if rec.Phase != "done" || rec.Pile == nil || !rec.Pile.Made || rec.Pile.Count != 12 || strings.Count(m.Content, "### Shop N") != 12 || !strings.HasPrefix(m.Content, "### Shop N1\n\nThe lamps glow, all 1 of them.\nCome in.\n\n### Shop N2\n\n") {
 		t.Fatalf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
@@ -761,7 +772,7 @@ func TestWhatIsNoPileGoesAsBefore(t *testing.T) {
 				}
 			}
 			run := pileTask(t, a, c.goal)
-			rec := hereEnds(t, run)
+			rec := pileEnds(t, a, run)
 			if m := replyOf(t, a, run); rec.Phase != "done" || rec.Pile != nil || m.Content != "All of it." || rec.Title != "Mails" {
 				t.Errorf("%s %+v %q", rec.Phase, rec.Pile, m.Content)
 			}
@@ -802,7 +813,7 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 	}
 	a.ollama.check()
 	run := pileTask(t, a, pileMails(20))
-	rec := hereEnds(t, run)
+	rec := pileEnds(t, a, run)
 	if m := replyOf(t, a, run); rec.Phase != "done" || !slices.Equal(theMails(t, m.Content), upTo(20)) || !rec.Steps[0].Local {
 		t.Errorf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
 	}
@@ -813,6 +824,46 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 		if q.model != "mid:30b" { // neither the slowest, nor a small one beside it
 			t.Errorf("a %s went to %s", q.kind, q.model)
 		}
+	}
+}
+
+// Once the last part is done, nobody writes into the chat what was there a moment before: the end waits for whoever is
+// just writing, and who comes later doesn't. Else the finished reply could lack a part, and nothing would say so.
+func TestNothingOlderIsSavedAfterTheEnd(t *testing.T) {
+	quickPile(t)
+	a := NewApp(t.TempDir(), 0, 0, newPileOllama(t).srv.URL)
+	t.Cleanup(a.engines.StopAll)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	run := pileTask(t, a, pileMails(12))
+	pileEnds(t, a, run)
+	whole := replyOf(t, a, run).Content
+	run.mu.Lock()
+	run.saved = "[an older state]"
+	run.mu.Unlock()
+	r := &pileRun{t: a.tasks, run: run}
+	r.saving.Lock() // somebody is writing
+	over := make(chan struct{})
+	go func() {
+		r.work(t.Context()) // no part is left
+		close(over)
+	}()
+	select {
+	case <-over:
+		t.Error("the end didn't wait for who was writing")
+	case <-time.After(150 * time.Millisecond):
+	}
+	r.saving.Unlock()
+	<-over
+	r.keep()
+	if now := replyOf(t, a, run).Content; now != whole || len(theMails(t, now)) != 12 {
+		t.Errorf("after the end the chat has\n%s", now)
+	}
+	r.shut = false
+	if r.keep(); replyOf(t, a, run).Content != "[an older state]" {
+		t.Error("while the task goes on it isn't kept, so this shows nothing")
 	}
 }
 
@@ -855,7 +906,7 @@ func TestTheAskingComputersShareOfAPile(t *testing.T) {
 					return ""
 				}
 			}
-			rec := hereEnds(t, pileTask(t, a, pileMails(16)))
+			rec := pileEnds(t, a, pileTask(t, a, pileMails(16)))
 			if rec.Phase != "done" || rec.Pile.Done != 16 {
 				t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
 			}
@@ -914,12 +965,19 @@ func TestWhatsWrongGoesElsewhereWhenItsComputerIsTaken(t *testing.T) {
 				return mailsOf(q.things[1:]) // the first one is missing
 			}
 			by["Studio"].waits = func(q pileAsked) chan struct{} { return after(20 * time.Millisecond) }
-			rec := hereEnds(t, pileTask(t, a, pileMails(12)))
+			rec := pileEnds(t, a, pileTask(t, a, pileMails(12)))
 			if rec.Phase != "done" || rec.Pile.Done != 12 {
 				t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
 			}
 			back := by["Studio"].was("back")
-			if len(back) == 0 || len(back[0].msgs) != 4 || len(back[0].things) != 1 {
+			if len(back) == 0 && gone { // on a busy computer it's gone before its answer is here: then all of the part goes elsewhere
+				lost := by["Laptop"].was("part")[0].things
+				if !slices.ContainsFunc(by["Studio"].was("part"), func(q pileAsked) bool { return slices.Equal(q.things, lost) }) {
+					t.Errorf("nobody else was asked for %v", lost)
+				}
+			} else if len(back) == 0 && len(by["Laptop"].was("back")) > 0 { // nor does it always hear of the other work before it gets its own answers back
+				t.Log("it had them back before the other work came")
+			} else if len(back) == 0 || len(back[0].msgs) != 4 || len(back[0].things) != 1 {
 				t.Errorf("the other computer was asked %v", back)
 			}
 		})

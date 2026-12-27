@@ -292,6 +292,9 @@ func pileFormAsk(p *pile, things []int) string {
 		if p.form != pileObjects {
 			ask += " The program writes the table from it, so each value is just what stands in that column."
 		}
+		if p.told != "" {
+			ask += "\n\nWhat the request says of them:\n" + p.told
+		}
 	}
 	if p.answer != "" && !p.shown {
 		ask += "\n\nSo that all parts come out alike, this is what one answer holds: " + p.answer
