@@ -4,14 +4,14 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.4.7** | not yet | Every chat has a folder of its own, also when several begin with the same words at the same moment |
-| **1.4.6** | not yet | Your own programs go first between many short jobs too, and on Windows |
-| **1.4.5** | not yet | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
-| **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
-| **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
-| **1.4.2** | not yet | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
-| **1.4.1** | not yet | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
-| **1.4.0** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps, `/fx` gives any game or picture a look and `/pixel-art` draws whole pictures that move, a 3D scene can be full of real models made by all your computers, Romulus & Remus find why a game can't be won, and a model hears far more of what's wrong with its page |
+| **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
+| **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
+| **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
+| **1.4.4** | with 1.4.7 | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
+| **1.4.3** | with 1.4.7 | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
+| **1.4.2** | with 1.4.7 | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
+| **1.4.1** | with 1.4.7 | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
+| **1.4.0** | with 1.4.7 | Explanations come with a diagram, a plan can be changed by dragging its steps, `/fx` gives any game or picture a look and `/pixel-art` draws whole pictures that move, a 3D scene can be full of real models made by all your computers, Romulus & Remus find why a game can't be won, and a model hears far more of what's wrong with its page |
 | **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
 | **1.3.6** | with 1.3.7 | Models hear why a 3D scene is black, those in Ollama look at their own pages, small ones mend theirs more often, and big pages can be changed where a model holds little |
 | **1.3.5** | with 1.3.7 | Models that came without their vision file get it with one press, on every computer, and shared big models see pictures |
@@ -34,28 +34,32 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-**Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+**Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
-### 1.4.7: a folder for every chat (not released yet)
+**Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.7: a folder for every chat (Dec 27, 2026)
+
+The release that brings everything since 1.3.7. What it adds itself is small.
 
 - **Each chat its own folder.** A new chat could be given a folder that another one had just got and hadn't put anything into yet. So the same words sent in two chats at once, to compare two models for instance, could land in one folder, and one chat's pictures took the place of the other's. A folder is its chat's from the start now.
 - **Two files of one name.** When two chats work in the same folder and each brings a different `logo.png` at the same moment, both are kept.
 
-### 1.4.6: your own programs go first, there too (not released yet)
+### 1.4.6: your own programs go first, there too
 
 - **Between many short jobs.** With AMD's graphics cards Chimera can't tell who uses them. There a model stands still for a moment once a minute, to see who else wants the card. That minute began anew with every job, so with short ones in a row nobody ever looked. What one job has found out holds for the next now.
 - **On Windows.** A model can't be stopped in the middle there, nor on Linux in an Ollama that runs as a system service. It finishes its reply, and then nothing new begins while your programs need the card. Until now that took half a minute without any work first.
 
-### 1.4.5: and drawing it costs less (not released yet)
+### 1.4.5: and drawing it costs less
 
 - **What draws the desktop never holds a model up.** On a Linux laptop the desktop had about a quarter of the card for as long as a step ran, so with 1.4.3 and 1.4.4 the model there kept making room for nobody and worked half of the time. It's left out of what other programs use, on Macs and Windows too.
 - **Chimera's window on Linux is calmer.** The ring around the logo breathes while a step runs. On Linux that has the whole desktop drawn again at the screen's full rate, so there it breathes in small steps now.
 
-### 1.4.4: a desktop isn't work (not released yet)
+### 1.4.4: a desktop isn't work
 
 - **On a PC with a graphics card, a model gives way only to what needs the card.** A card with little to do runs slowly, and then even a little takes a big share of its time. What a card does counts by how fast it runs now, and an alarm that comes to nothing isn't followed by the next one at once.
 
-### 1.4.3: your own programs go first (not released yet)
+### 1.4.3: your own programs go first
 
 A computer that lends its models is somebody's computer. Until now a reply it wrote for another one took the whole graphics chip, whatever its own person was doing.
 
@@ -65,7 +69,7 @@ A computer that lends its models is somebody's computer. Until now a reply it wr
 - **Settings → Lending → My own programs go first** switches it off.
 - **Where it does less.** On a PC with Windows, and on Linux with an Ollama that runs as a system service, a model can't be stopped in the middle. New work waits there only once nothing of the network's has run for half a minute.
 
-### 1.4.2: two tabs over a page (not released yet)
+### 1.4.2: two tabs over a page
 
 Until now a model had to be asked for every change to a scene. Two tabs over the picture do the most wanted ones without it, at once and by hand.
 
@@ -77,7 +81,7 @@ Until now a model had to be asked for every change to a scene. Two tabs over the
 - **Skills are indigo where they were pink,** in the context display, the `/` menu and beside a message. The pink was hard to tell from what tools take up.
 - **No torn characters in a scene.** One on the shelf whose skin tears as it moves isn't offered to a new scene any more.
 
-### 1.4.1: what the first scene tripped over (not released yet)
+### 1.4.1: what the first scene tripped over
 
 A small one, a few hours after 1.4.0 reached our own computers.
 
@@ -88,7 +92,7 @@ A small one, a few hours after 1.4.0 reached our own computers.
 - **How long it thought** is right in a window that opens a chat while its answer is still being written. It had counted on until then.
 - **The orchestrator stays switched off.** The 35 points of its review are mended, each with a test, and what's left is to try it.
 
-### 1.4.0: diagrams, looks and scenes full of things (not released yet)
+### 1.4.0: diagrams, looks and scenes full of things
 
 Answers come with drawings, `/fx` and `/pixel-art` give a game a look of its own, and all your computers together can fill a 3D scene with real models. Romulus & Remus find out why a game can't be won. And Chimera tells a model much more of what's wrong with its page. This is everything since 1.3.7.
 
