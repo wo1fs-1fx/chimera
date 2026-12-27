@@ -189,6 +189,19 @@ func ladderName(vers []EngineSpec) string {
 	return name
 }
 
+// topWindow is the biggest window a reply of a model here may have, in tokens (0: it isn't known).
+func (m *EngineManager) topWindow(id string) int {
+	spec, ok := m.Spec(id)
+	if !ok {
+		return 0
+	}
+	top := spec.context()
+	if lad := m.ladder(id, false); len(lad) > 0 {
+		top = max(top, lad[len(lad)-1].Window)
+	}
+	return top
+}
+
 // ladder is ladderLocked, taking the lock.
 func (m *EngineManager) ladder(id string, lent bool) []rung {
 	m.mu.Lock()

@@ -157,7 +157,7 @@ func TestWhatARunTeaches(t *testing.T) {
 	r.checkBuild(t.Context(), "", "done")
 	r.rec.Built.Ended = "done"
 	r.rec.keep(r.app.dataDir)
-	file := filepath.Join(orchRunsDir(r.app.dataDir), r.rec.ID+".json")
+	file := filepath.Join(orchRunsOf(r.app.dataDir, r.rec.Chat), r.rec.ID+".json")
 	var got struct {
 		Examples []orchLesson
 		Why      string

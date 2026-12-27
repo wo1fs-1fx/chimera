@@ -72,6 +72,7 @@ func compactedMessages(sess *Session) []SessionMessage {
 	for i := range out {
 		out[i] = briefAfter(c, out[i])
 	}
+	out[0].OrchLine = "" // what pieces gave for its answer is in the summary, with the answer (compactTranscript)
 	return out
 }
 
@@ -161,6 +162,10 @@ func compactTranscript(sess *Session, from, upto, budget int) string {
 		}
 		if len(used) > 0 {
 			body = "[It used its tools: " + strings.Join(used, "; ") + "]\n\n" + body
+		}
+		if m.Role == "assistant" && i > 0 && sess.Messages[i-1].OrchLine != "" { // the same goes for the pieces an orchestrator had made
+			_, back, _ := strings.Cut(sess.Messages[i-1].OrchLine, "\n")
+			body = "[It split this into pieces, which other models and tools made before it built. " + shortenForSummary(strings.TrimSpace(back), compactJobsMax) + "]\n\n" + body
 		}
 		if m.Status == "error" && m.Error != "" {
 			body += "\n\n[This reply failed: " + m.Error + "]"
@@ -325,6 +330,9 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 		}
 	}
 	before := 0
+	if first := sess.Messages[0].OrchLine; first != "" && sess.Compact == nil {
+		before = estimateTokens(first)
+	}
 	for i, msg := range sess.Messages[1:upto] {
 		msg = compacted(msg)
 		if i+1 != newest {

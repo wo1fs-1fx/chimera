@@ -163,7 +163,7 @@ def one_whole(run, app, a, q, folder, files_at, title):
                 f.write(text)
     row.update(chat=chat, ended=ended, secs=round(time.time() - began, 1), tokens=last.get("tokens") or 0, note=last.get("note") or last.get("error") or "")
     if id := (last.get("orchestra") or {}).get("run"):
-        row["file"] = os.path.join(run("GET", "/api/state")["data_dir"], "orchestra", "runs", id + ".json")
+        row["file"] = os.path.join(run("GET", "/api/state")["data_dir"], "orchestra", "runs", chat, id + ".json")
         told = app("run", file=row["file"], expect=q["plan"])
         row.update({k: told.get(k) for k in ("worked", "why", "plans", "plan", "judged", "pieces", "done", "rounds", "lead_secs", "words")})
         row["lead_tokens"] = told["tokens"]

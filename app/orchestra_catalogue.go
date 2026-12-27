@@ -62,7 +62,7 @@ func (a *App) orchCatalogueNow(scope pluginScope) *orchCatalogue {
 		all = a.node.devices()
 		taken := map[string]bool{cfg.DeviceID: true}
 		for _, d := range jobLenders(a) {
-			if scope.Target != "" && d.ID != scope.Target || scope.Private && !sameOwner(d.Owner, cfg.Owner) {
+			if !scope.takes(d, cfg.Owner) {
 				continue
 			}
 			if d = orchComputer(d); len(d.Models) > 0 {
@@ -97,11 +97,8 @@ func (a *App) orchCatalogueNow(scope pluginScope) *orchCatalogue {
 		}
 	}
 	for _, d := range all {
-		may, mine := mayRunHeads(d, cfg.Owner, scope)
-		for _, p := range d.Profile.Plugins {
-			if d.ID != cfg.DeviceID && may && (mine || !p.NotLent) {
-				c.addHead(p, d.Name)
-			}
+		for _, p := range headsThere(d, cfg, scope) {
+			c.addHead(p, d.Name)
 		}
 	}
 	slices.SortFunc(c.Heads, func(x, y orchHead) int { return strings.Compare(x.ID, y.ID) })
@@ -135,6 +132,15 @@ func orchComputer(d DeviceView) DeviceView {
 		Models: slices.DeleteFunc(slices.Clone(d.Models), func(m ModelInfo) bool {
 			return !m.ForChat() || m.Remote != "" || m.Fits == "too_big" || !d.OllamaOK && !m.Engine
 		})}
+}
+
+// headsThere are the Heads of another computer that may make something for a request that may go where scope says.
+func headsThere(d DeviceView, cfg Config, scope pluginScope) (out []PluginInfo) {
+	may, mine := mayRunHeads(d, cfg.Owner, scope)
+	if !may || d.ID == cfg.DeviceID {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(d.Profile.Plugins), func(p PluginInfo) bool { return !mine && p.NotLent })
 }
 
 // addHead notes that a computer has a Head that can run now, or once its graphics card is free.

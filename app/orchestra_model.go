@@ -7,7 +7,8 @@ package main
 //	orchestrator:w1-q4        in Ollama
 //	orchestrator-w1-q8        an engine's id in engines.json
 //
-// w1 is the version of the words it was trained on (orchPromptVersion): a model that has seen thousands of plans asked
+// w1 is the version of the words it was trained on (orchPromptVersion), and a model with no such mark in its name is no model
+// of these, whoever called it an orchestrator: a model that has seen thousands of plans asked
 // for in one way does worse when it's asked in another, so a reply says when the two aren't the same. Such a model is
 // asked without thinking, as it was trained, and Chimera never picks it by itself for other work (ModelInfo.ByNameOnly).
 
@@ -25,15 +26,17 @@ var (
 	orchWordsRe   = regexp.MustCompile(`(?i)[-:._ ]w(\d+)(?:$|[-:._ ])`)
 )
 
-// orchTrained says whether a model was trained to lead, by its name, and on which version of the words (0: it doesn't say).
+// orchTrained says whether a model was trained to lead, by its name, and on which version of the words.
 func orchTrained(name string) (words int, ok bool) {
 	name = strings.TrimPrefix(name, ollamaEngine)
 	if !orchTrainedRe.MatchString(name) {
 		return 0, false
 	}
-	if m := orchWordsRe.FindStringSubmatch(name); m != nil {
-		words, _ = strconv.Atoi(m[1])
+	m := orchWordsRe.FindStringSubmatch(name)
+	if m == nil {
+		return 0, false
 	}
+	words, _ = strconv.Atoi(m[1])
 	return words, true
 }
 

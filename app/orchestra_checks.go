@@ -158,6 +158,9 @@ func (t *orchTester) one(ctx context.Context, k orchCheck) (state, why string) {
 			return checkWrong, err.Error()
 		}
 	}
+	if (k.Kind == "json" || k.Kind == "rows") && size > orchReadMax {
+		return checkUnknown, fmt.Sprintf("it's %s, too big to read", humanBytes(size))
+	}
 	switch k.Kind {
 	case "page":
 		return t.page(ctx, rel, k)
@@ -215,10 +218,12 @@ func (t *orchTester) page(ctx context.Context, rel string, k orchCheck) (state, 
 		steps = append(steps, "read document.body.innerText")
 	}
 	args, _ := json.Marshal(map[string]any{"path": rel, "steps": steps, "read_code": false})
-	said, shown, bad := t.ts.run(ctx, "check_page", args)
+	said, shown, bad, whole := t.run(ctx, "check_page", args)
 	if bad {
 		return checkUnknown, shortLine(said, 300)
 	}
+	// Something it loads never came: a library from the internet, say. What it would do with it isn't known.
+	late := orchLateRe.FindString(said)
 	_, short, _ := strings.Cut(shown, "`: ")
 	if at := strings.LastIndex(shown, ": "); short == "" && at >= 0 { // the name of the page has steps after it
 		short = shown[at+2:]
@@ -231,18 +236,61 @@ func (t *orchTester) page(ctx context.Context, rel string, k orchCheck) (state, 
 	case threw >= 0:
 		return checkWrong, fmt.Sprintf("step %d, %s", threw+1, shortLine(did[threw], 300))
 	case len(k.Words) > 0:
-		if miss := lacking(strings.Join(did, "\n"), k.Words); len(miss) > 0 {
-			gave := "nothing"
-			if len(did) > 0 {
-				gave = shortLine(did[len(did)-1], 300)
-			}
+		// Only what its read steps gave counts: a step's own words have what was typed into the page in them.
+		miss := lacking(orchPlain(whole.reads), k.Words)
+		if len(miss) == 0 {
+			return checkRight, ""
+		}
+		gave := "nothing"
+		if len(did) > 0 {
+			gave = shortLine(did[len(did)-1], 300)
+		}
+		if late == "" {
 			return checkWrong, fmt.Sprintf("after its steps it doesn't show %s; the last of them: %s", quoteList(miss), gave)
 		}
+	}
+	if late != "" {
+		return checkUnknown, late
 	}
 	return checkRight, ""
 }
 
-var orchStepRe = regexp.MustCompile(`^\d+\. `)
+// gaveWhole is what a call of a check gave, before it was cut to what a model is shown.
+type gaveWhole struct {
+	reads   []string // of check_page: what each read step gave, as JSON
+	printed string   // of run_script
+	more    bool     // it printed more than is kept
+	traced  bool     // it printed a Python error, and ended well all the same
+}
+
+const wholePrintMax = 1 << 20
+
+// run is a call of a check: what a model would hear of it, and all of what it gave.
+func (t *orchTester) run(ctx context.Context, tool string, args []byte) (said, shown string, bad bool, whole gaveWhole) {
+	t.ts.whole = &gaveWhole{}
+	defer func() { t.ts.whole = nil }()
+	said, shown, bad = t.ts.run(ctx, tool, args)
+	return said, shown, bad, *t.ts.whole
+}
+
+// orchPlain is the words in what read steps gave, without JSON's quotes and escapes.
+func orchPlain(reads []string) string {
+	var out []string
+	for _, r := range reads {
+		var v any
+		if json.Unmarshal([]byte(r), &v) != nil {
+			out = append(out, r)
+			continue
+		}
+		out = append(append(out, r), stringsIn(v)...)
+	}
+	return strings.Join(out, "\n")
+}
+
+var (
+	orchLateRe = regexp.MustCompile(`it (?:still hadn't finished loading after [^\n]*?\([^\n]*?\)|didn't finish loading in time)`)
+	orchStepRe = regexp.MustCompile(`^\d+\. `)
+)
 
 // orchDid is what came of each step of a check_page, from its result.
 func orchDid(said string) (did []string) {
@@ -276,7 +324,7 @@ func orchPageErrors(said string) string {
 			}
 		default:
 			in = false
-			if strings.HasPrefix(l, "The page stopped answering") || strings.HasPrefix(l, "The screenshot ") && !strings.Contains(l, " is kept ") {
+			if strings.HasPrefix(l, "The page stopped answering") || strings.HasPrefix(l, "The screenshot looks ") {
 				out = append(out, "- "+shortLine(l, 300))
 			}
 		}
@@ -290,36 +338,23 @@ func orchPageErrors(said string) string {
 // runs runs a script to its end.
 func (t *orchTester) runs(ctx context.Context, rel string, k orchCheck) (state, why string) {
 	args, _ := json.Marshal(map[string]any{"path": rel, "args": k.Args})
-	said, shown, bad := t.ts.run(ctx, "run_script", args)
-	printed := orchPrinted(said)
+	said, shown, bad, whole := t.run(ctx, "run_script", args)
+	printed := whole.printed
 	switch {
 	case bad && (strings.HasPrefix(shown, "Couldn't run") || strings.HasPrefix(shown, "Didn't run") || strings.HasPrefix(said, "Nothing was run")):
 		return checkUnknown, shortLine(said, 300)
 	case bad:
 		return checkWrong, shortLine(said, 200) + "\nThe end of what it printed:\n" + capTail(printed, 700)
 	}
-	if miss := lacking(printed, k.Words); len(miss) > 0 {
+	switch miss := lacking(printed, k.Words); {
+	case len(miss) > 0 && whole.more:
+		return checkUnknown, fmt.Sprintf("it printed more than %s, and the end of that doesn't have %s", humanBytes(wholePrintMax), quoteList(miss))
+	case len(miss) > 0:
 		return checkWrong, fmt.Sprintf("it ran, and didn't print %s. The end of what it printed:\n%s", quoteList(miss), capTail(printed, 500))
+	case len(k.Words) == 0 && whole.traced:
+		return checkWrong, "it ran to its end, and printed an error on the way:\n" + capTail(printed, 700)
 	}
 	return checkRight, ""
-}
-
-// orchPrinted is what a script printed, from run_script's result.
-func orchPrinted(said string) string {
-	at := strings.Index(said, "What it printed")
-	if at < 0 {
-		return ""
-	}
-	_, after, _ := strings.Cut(said[at:], "\n")
-	fence := after[:len(after)-len(strings.TrimLeft(after, "`"))]
-	if len(fence) < 3 {
-		return ""
-	}
-	_, after, _ = strings.Cut(after, "\n")
-	if end := strings.LastIndex(after, "\n"+fence); end >= 0 {
-		return after[:end]
-	}
-	return strings.TrimSuffix(after, fence)
 }
 
 // ---------- words ----------
@@ -332,7 +367,10 @@ func (t *orchTester) text(ctx context.Context, full, rel string, size int64) (st
 	case size > orchReadMax:
 		return "", fmt.Errorf("it's %s, too big to read", humanBytes(size))
 	case fileExt(rel) == ".docx":
-		return docxWords(full), nil
+		if words := docxWords(full); strings.TrimSpace(words) != "" {
+			return words, nil
+		}
+		return "", errors.New("it has no words that can be read here")
 	case fileExt(rel) == ".pdf":
 		var b strings.Builder
 		err := readPDFPages(ctx, t.data, full, 1, orchPDFPages, func(p pdfPage) bool {
@@ -585,10 +623,11 @@ func yesOrNo(said string) (yes, sure bool) {
 	return m != nil && strings.EqualFold(m[1], "yes"), m != nil
 }
 
-// lookHere asks this computer's own model that sees, through look_at and check_page.
+// lookHere asks this computer's own model that sees, through look_at and check_page. It goes by the tool set as it is now.
 func (ts *toolSet) lookHere() orchLook {
+	folder, held := ts.folder, ts.holdsPages()
 	return func(ctx context.Context, file, ask string) (string, string) {
-		here := &toolSet{app: ts.app, engine: ts.engine, folder: ts.folder, set: toolSetVersion, webBefore: ts.holdsPages(), noWeb: ts.noWeb, status: ts.status}
+		here := &toolSet{app: ts.app, engine: ts.engine, folder: folder, set: toolSetVersion, webBefore: held, noWeb: ts.noWeb, status: ts.status}
 		defer here.finish()
 		name, args := "look_at", map[string]any{"path": file, "question": ask}
 		if isPageFile(file) {

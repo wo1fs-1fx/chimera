@@ -527,8 +527,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 			run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), undos...)
 			run.Runs = runsOf(sess.Messages)
-			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
-			run.ReadPast = readPast(sess.Messages)        // and here too
+			run.ReadWeb = readTheWeb(sess.Messages) // check_page keeps pages off the internet (web_guard.go)
+			run.ReadPast = readPast(sess.Messages)  // and here too
+			run.WebLinks = piecesLinks(sess.Messages)
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
 			run.Permits = &permits{app: g.app, gen: gen, chat: sess.ID}
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
@@ -1742,7 +1743,10 @@ func (g *GenManager) playReply(ctx context.Context, gen *generation) *PageCheck 
 	if !ok || !runsCode(page) && !fenceInPage(content, page) {
 		return nil
 	}
-	folder, read := "", []SessionMessage{{Rounds: gen.Rounds()}} // what this reply read with its tools, and the chat before it
+	gen.mu.Lock()
+	pieces := gen.orchestra
+	gen.mu.Unlock()
+	folder, read := "", []SessionMessage{{Rounds: gen.Rounds(), Orchestra: pieces}} // what this reply read with its tools, and the chat before it
 	asked, game := "", false
 	if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
 		folder, read = s.Folder, append(read, s.Messages...)

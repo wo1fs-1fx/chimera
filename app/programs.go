@@ -57,6 +57,7 @@ type outsideProgram struct {
 	First    []string // the tools that are offered first
 	Looks    []string // those that only look, and take no path of the person's
 	Never    []string // those that aren't used
+	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
 }
 
 // ownPrograms are the programs Chimera knows. Blender's tools as of its server 1.0.1 (Dec 26 2026).
@@ -73,6 +74,7 @@ var ownPrograms = []outsideProgram{{
 		"get_blendfile_summary_of_linked_libraries", "get_blendfile_summary_path_info", "get_blendfile_summary_usage_guess",
 		"get_screenshot_of_area_as_image", "get_screenshot_of_window_as_image", "get_screenshot_of_window_as_json",
 		"get_python_api_docs", "search_api_docs", "search_manual_docs"},
+	Leaves: "blender_mcp",
 	// These open a file in a second Blender, away from the one the person sees.
 	Never: []string{"execute_blender_code_for_cli", "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli",
 		"get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli", "get_blendfile_summary_usage_guess_for_cli"},
@@ -460,7 +462,8 @@ func (p *outsideProgram) looks(t mcpTool) bool {
 // ---------- a call ----------
 
 // Call has a program's tool do something for the person's own reply, and asks them first unless it only looks. why is
-// what the model says it's for. The error is what the model reads.
+// what the model says it's for. The error is what the model reads. Noes add up as for whatever else reaches past the chat's
+// folder, and what was done after a yes stands in actions.jsonl.
 func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args orchArgs, why string) (said mcpSaid, err error) {
 	if ask == nil || ask.gen == nil {
 		return said, errNobodyHere
@@ -494,9 +497,19 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 		return said, err
 	}
 	if !looks {
-		if _, err := ask.permit(ctx, Grant{}, programAsk(p, tool, args, why)); err != nil {
+		b, _ := json.Marshal(args)
+		what := p.Name + ", " + name + ": " + truncate(string(b), 2000)
+		if asked, err := ask.eachTime(ctx, id+" "+string(b), programAsk(p, tool, args, why)); err != nil {
+			switch {
+			case !asked:
+			case errors.Is(err, errSaidNo):
+				ask.did(id, what, "no", false)
+			case errors.Is(err, errNoAnswer):
+				ask.did(id, what, "no answer", false)
+			}
 			return said, err
 		}
+		defer func() { ask.did(id, what, "yes, once", err != nil || said.Failed) }()
 		now := tool
 		if l, leave, now, err = find(); err != nil {
 			return said, err
@@ -532,8 +545,42 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 		}
 		return said, err
 	}
+	if len(said.Pictures) == 0 && !said.Failed {
+		said.Pictures = p.picturesLeft(said.Words, start)
+	}
 	said.Words, _ = guardWebText(said.Words)
 	return said, nil
+}
+
+// picturesLeft are the pictures a call made that its answer only names: Blender's renders into a folder of its own for such
+// things, and says where. Only a picture made since then is taken, from that folder or the system's own for things in
+// passing: what a server says can't have any other file of the person's brought into a chat.
+func (p *outsideProgram) picturesLeft(words string, since time.Time) (out []mcpPicture) {
+	var said any
+	if json.Unmarshal([]byte(words), &said) != nil {
+		said = words
+	}
+	temp, _ := filepath.EvalSymlinks(os.TempDir())
+	for _, s := range stringsIn(said) {
+		s = strings.TrimSpace(s)
+		if len(out) == mcpPicsMost || !filepath.IsAbs(s) || !slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp"}, fileExt(s)) {
+			continue
+		}
+		full, err := filepath.EvalSymlinks(s)
+		if err != nil || !(inDir(temp, full) || p.Leaves != "" && filepath.Base(filepath.Dir(full)) == p.Leaves) {
+			continue
+		}
+		st, err := os.Lstat(full)
+		if err != nil || !st.Mode().IsRegular() || st.Size() > mcpLineMax || st.ModTime().Before(since.Add(-2*time.Second)) {
+			continue
+		}
+		if b, err := readFile(full); err == nil {
+			if kind := sniffMIME(full, b); strings.HasPrefix(kind, "image/") {
+				out = append(out, mcpPicture{kind, b})
+			}
+		}
+	}
+	return out
 }
 
 // programArgs checks a call's arguments against the tool's own words for them. The caller's stay as they are.

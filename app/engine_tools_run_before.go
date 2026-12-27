@@ -38,6 +38,11 @@ var backInRun = regexp.MustCompile(regexp.QuoteMeta(backInFolder) + `runs/(\d+)/
 func runsOf(msgs []SessionMessage) map[int]bool {
 	out := map[int]bool{}
 	for _, m := range msgs {
+		if m.Orchestra != nil {
+			for _, n := range m.Orchestra.Runs {
+				out[n] = true
+			}
+		}
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
 				if c.Name != "run_script" {

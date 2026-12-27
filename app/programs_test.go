@@ -124,7 +124,8 @@ func TestStandInProgram(t *testing.T) {
 					answer(words(`{"status": "error", "message": "no such object"}`))
 					continue
 				}
-				answer(words(fmt.Sprintf(`{"status": "ok", "result": {"changes": %d}}`, changes)))
+				at, _ := json.Marshal(m.Params.Arguments["file"]) // where it rendered to, as Blender's server says it
+				answer(words(fmt.Sprintf(`{"status": "ok", "filepath": %s, "result": {"changes": %d}}`, at, changes)))
 			case "sleep":
 				note("asleep")
 			case "fall_over":

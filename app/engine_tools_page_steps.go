@@ -1690,6 +1690,9 @@ func (h *pageHands) read(ctx context.Context, s pageStep) (string, bool, error) 
 	default: // NaN, Infinity, -0, a bigint
 		v = r.Result.Description
 	}
+	if h.ts != nil && h.ts.whole != nil {
+		h.ts.whole.reads = append(h.ts.whole.reads, v)
+	}
 	return inlineCode(capRunes(v, stepReadMax)), true, nil
 }
 

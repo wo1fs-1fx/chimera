@@ -52,6 +52,7 @@ type mcpServer struct {
 	cmd    *exec.Cmd
 	watch  *childWatch
 	out    chan []byte   // messages to it
+	back   chan []byte   // and answers to what it asks, a few at most: a server that asks without end gets no more
 	over   chan struct{} // closed when it has ended
 	errs   mcpTail
 	modern atomic.Bool // it speaks 2026-07-28; else it was greeted
@@ -135,7 +136,7 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	if err != nil {
 		return nil, err
 	}
-	m := &mcpServer{cmd: cmd, out: make(chan []byte), over: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
+	m := &mcpServer{cmd: cmd, out: make(chan []byte), back: make(chan []byte, 8), over: make(chan struct{}), waiting: map[string]chan mcpMessage{}}
 	cmd.Stderr = &m.errs
 	cmd.WaitDelay = mcpEndWait
 	if err := cmd.Start(); err != nil {
@@ -153,6 +154,10 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 				if _, err := in.Write(b); err != nil {
 					return
 				}
+			case b := <-m.back:
+				if _, err := in.Write(b); err != nil {
+					return
+				}
 			case <-m.over:
 				return
 			}
@@ -161,6 +166,7 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	go func() {
 		m.read(from)
 		_ = cmd.Wait()
+		killGroup(cmd) // what it started ends with it: now, while its number can't be another's yet
 		m.watch.stop()
 		close(m.over)
 	}()
@@ -360,15 +366,16 @@ func (m *mcpServer) heard(line []byte) {
 		m.stale = true
 		m.mu.Unlock()
 	case msg.Method != "" && asks && !m.modern.Load(): // earlier servers may ask too: whether anybody is there, or for more than Chimera does
-		reply := map[string]any{"id": msg.ID, "error": map[string]any{"code": -32601, "message": "Chimera doesn't do that"}}
+		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "Chimera doesn't do that"}}
 		if msg.Method == "ping" {
-			reply = map[string]any{"id": msg.ID, "result": map[string]any{}}
+			reply = map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}}
 		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = m.send(ctx, reply)
-		}()
+		if b, err := json.Marshal(reply); err == nil {
+			select {
+			case m.back <- append(b, '\n'):
+			default:
+			}
+		}
 	case msg.Method == "" && asks:
 		m.mu.Lock()
 		got := m.waiting[id]
@@ -527,7 +534,6 @@ func (m *mcpServer) stop() {
 				wait()
 			}
 		}
-		killGroup(m.cmd) // what it started ends with it
 	})
 }
 

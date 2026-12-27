@@ -1003,7 +1003,7 @@ func orchChecksOK(where string, checks []orchCheck, makes []string, wrong *orchW
 		case kind.needs == "min" && k.Min <= 0, kind.needs == "size" && k.Min <= 0 && k.Max <= 0:
 			wrong.add(where, "the check %s needs min%s", k.Kind, map[bool]string{true: " or max"}[kind.needs == "size"])
 		}
-		if k.Min < 0 || k.Max < 0 || k.Max > 0 && k.Max < k.Min {
+		if lo, hi := float64(k.Min), float64(k.Max); !(lo >= 0 && hi >= 0 && lo+hi < math.MaxInt32) || hi > 0 && hi < lo { // ("inf" and "nan" read as numbers)
 			wrong.add(where, "the check %s has a min and a max that nothing can be between", k.Kind)
 		}
 		if len(k.Steps) > 0 && k.Kind != "page" {
