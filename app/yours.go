@@ -347,7 +347,8 @@ func (y *yoursFirst) see(ctx context.Context, d time.Duration, still bool) int {
 	return y.users.nvidiaOthers(1, time.Now())
 }
 
-// stoodStill is how long the models here have stood still so far, in all: a speed measured over a time in which that grew is none.
+// stoodStill is how long the models here have stood still so far, in all: a speed measured over a time in which that grew much is
+// none (hardlyHeld).
 func (y *yoursFirst) stoodStill() time.Duration {
 	if y == nil {
 		return 0
@@ -356,6 +357,10 @@ func (y *yoursFirst) stoodStill() time.Duration {
 	defer y.mu.Unlock()
 	return y.heldLocked()
 }
+
+// hardlyHeld says whether a model stood still for so little of its time that its speed counts all the same. Where a desktop is drawn
+// beside it, it's asked about every two minutes (yoursRestMost): no reply there would ever tell how fast the model is.
+func hardlyHeld(held, took time.Duration) bool { return held <= took/20 }
 
 // modelPrograms is the programs of the models that work for the network here now: an engine's as its group (below zero), and
 // Ollama's runners.

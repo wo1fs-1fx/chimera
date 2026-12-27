@@ -335,3 +335,15 @@ func TestAChangeIsToldOnce(t *testing.T) {
 		t.Errorf("told %q", told)
 	}
 }
+
+// A model that's asked about now and then says how fast it is, one that waited doesn't.
+func TestASpeedCountsWhenItHardlyStoodStill(t *testing.T) {
+	for _, c := range []struct {
+		held, took time.Duration
+		counts     bool
+	}{{0, 0, true}, {0, time.Second, true}, {yoursListen, time.Minute, true}, {2 * yoursListen, 2 * time.Minute, true}, {yoursListen, 10 * time.Second, false}, {30 * time.Second, time.Minute, false}} {
+		if hardlyHeld(c.held, c.took) != c.counts {
+			t.Errorf("%v of %v: counts %v", c.held, c.took, !c.counts)
+		}
+	}
+}
