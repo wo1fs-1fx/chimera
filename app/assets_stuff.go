@@ -345,8 +345,9 @@ func severalIn(words string) bool {
 	})
 }
 
-// covers says whether something of the stuff that of names is what was asked for: the same, however it's said, or, for one
-// asked for by its name alone, one that looks as it usually does ("marble" is had with white marble, not with black).
+// covers says whether something of the stuff that of names is what was asked for: the same, however it's said. One that's
+// said by its name alone looks as it usually does: "marble" is had with white marble, and white marble with one that was
+// made as "marble", but neither with black.
 func (m itsStuff) covers(of string) bool {
 	if of == "" {
 		return false
@@ -355,11 +356,21 @@ func (m itsStuff) covers(of string) bool {
 	if m.key() == o.key() {
 		return true
 	}
-	if m.name == "" || m.name != o.name || m.key() != strings.ToLower(m.name) {
+	if m.name == "" || m.name != o.name {
 		return false
 	}
-	usual := strings.Fields(itsStuff{aStuff: m.aStuff, words: m.usual}.key())
-	return !slices.ContainsFunc(strings.Fields(o.key()), func(w string) bool { return !slices.Contains(usual, w) })
+	within := func(said itsStuff, usual string) bool {
+		all := strings.Fields(itsStuff{aStuff: m.aStuff, words: usual}.key())
+		return !slices.ContainsFunc(strings.Fields(said.key()), func(w string) bool { return !slices.Contains(all, w) })
+	}
+	switch strings.ToLower(m.name) {
+	case m.key():
+		return within(o, m.usual)
+	case o.key(): // without what's on it: "white marble with soft grey veins" is no grey marble
+		short, _, _ := strings.Cut(m.usual, " with ")
+		return within(m, short)
+	}
+	return false
 }
 
 // key is what a stuff is known by, however it's said: "marble, white" is "white marble".

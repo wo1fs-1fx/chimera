@@ -454,7 +454,7 @@ func TestOnlyARealMaterialCoversAThing(t *testing.T) {
 	for _, c := range []struct {
 		asked, of string
 		yes       bool
-	}{{"marble", "white marble", true}, {"white marble", "marble, white", true}, {"marble", "black marble", false}, {"black marble", "white marble", false}, {"iron", "rusty iron", false}, {"marble", "", false}, {"marble", "white alabaster", false}} {
+	}{{"marble", "white marble", true}, {"white marble", "marble, white", true}, {"marble", "black marble", false}, {"black marble", "white marble", false}, {"iron", "rusty iron", false}, {"marble", "", false}, {"marble", "white alabaster", false}, {"white marble", "marble", true}, {"grey marble", "marble", false}, {"dark iron", "iron", true}, {"rusty iron", "iron", false}, {"marble", "marble", true}} {
 		if got := stuffNamed(c.asked).covers(c.of); got != c.yes {
 			t.Errorf("%q asked for, %q there: %v", c.asked, c.of, got)
 		}
