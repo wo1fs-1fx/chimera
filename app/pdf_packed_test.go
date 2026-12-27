@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // packedReader compiles the PDF reader as build.sh does, into an app of its own in a folder with a space in its
@@ -213,5 +214,25 @@ func TestWithoutAPDFReaderTheWordsSayWhatWorks(t *testing.T) {
 	}
 	if _, err := readDocFile(context.Background(), filepath.Join(folder, "spec.pdf"), t.TempDir()); err == nil || strings.Contains(err.Error(), "xcode-select") || !strings.Contains(err.Error(), "Preview") {
 		t.Errorf("Docs: %v", err)
+	}
+}
+
+// Compiling the reader goes on when whoever asked for it has stopped waiting: a folder's list waits for 4 seconds, and each
+// one would have begun it anew.
+func TestThePDFReaderIsCompiledToItsEnd(t *testing.T) {
+	if !readsPDFs() {
+		t.Skip("PDFs are read on a Mac only")
+	}
+	defer func(b, c func() string) { pdfReaderPacked, pdfCompiler = b, c }(pdfReaderPacked, pdfCompiler)
+	dir := t.TempDir()
+	slow := filepath.Join(dir, "swiftc")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 0.5\nwhile [ $# -gt 1 ]; do [ \"$1\" = -o ] && echo reader > \"$2\"; shift; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pdfReaderPacked, pdfCompiler = func() string { return "" }, func() string { return slow }
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if bin, err := pdfReaderFor(ctx, dir); err != nil || !fileExists(bin) {
+		t.Errorf("a compiler that takes longer than it was waited for: %q %v", bin, err)
 	}
 }
