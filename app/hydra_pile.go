@@ -35,6 +35,9 @@ const (
 	pileAskLists  = 8               // lists it's shown with a letter
 	pileAskFirst  = 3               // things it sees of a long one, beside the last
 	pileAskWhole  = 1500            // characters of a list it sees whole
+	pileEarlier   = 16_000          // characters of what was said in the chat before
+	pileMineMost  = 8000            // of them in one of the person's messages: the rules may stand there
+	pileReplyMost = 2500            // and in a reply
 	pileMadeLeast = 1500            // tokens the answers of a made-up list have to come to: fewer are written in one go
 )
 
@@ -80,6 +83,7 @@ type pile struct {
 	things           []pileThing
 	made             bool   // a model wrote the list
 	common           string // the request without its things: what every part gets
+	rest             string // what follows the last of them and may still be a piece of it
 	head             string // what it takes to read a thing: a table's first lines
 	inJSON           bool   // the things are objects in JSON themselves
 
@@ -161,6 +165,28 @@ func pileOutline(goal string, lists []textList) string {
 	return b.String()
 }
 
+// earlierWords is what was said in the chat before the request, up to six messages of it. Every part gets it too, not only
+// the question: nobody else tells the one who does it what "by the rules above" are. So there's more room for what the
+// person wrote than a plan's model has (contextBlock).
+func earlierWords(history []ChatMessage) string {
+	var said []string
+	for i, left := len(history)-1, pileEarlier; i >= 0 && len(said) < 6 && left > 0; i-- {
+		m, most := history[i], pileReplyMost
+		if m.Role == "user" {
+			most = pileMineMost
+		}
+		most = min(most, left)
+		text := middleOut(m.Content, most*2/3, most/3)
+		left -= utf8.RuneCountInString(text)
+		said = append(said, fmt.Sprintf("\n[%s]\n%s\n", m.Role, text))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	slices.Reverse(said)
+	return "Earlier in this chat (for context only):\n" + strings.Join(said, "") + "\n---\nThe task:\n"
+}
+
 // pileQuestion asks whether a request is a pile. It asks for a window as big as the parts will need, so that a model of
 // Ollama's isn't loaded twice.
 func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
@@ -173,9 +199,10 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 	if asked != "" {
 		counted = append(counted, "The request asks for "+asked+".")
 	}
+	earlier := earlierWords(req.history)
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
-		{Role: "user", Content: contextBlock(req.history) + pileOutline(req.Goal, lists) + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
-	need := max(historyTokens(msgs)+pileAskRoom, (len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
+		{Role: "user", Content: earlier + pileOutline(req.Goal, lists) + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
+	need := max(historyTokens(msgs)+pileAskRoom, (len(earlier)+len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
 	return submitReq{Private: req.Private, Messages: msgs, Prefer: "part", Think: "off", TaskWork: true, NeedCtx: need,
 		Options: map[string]any{"num_predict": pileAskRoom, "temperature": 0}, Purpose: "Hydra: is it a pile?"} // the same request gets the same answer
 }
@@ -267,7 +294,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 	if !ok {
 		return nil, "the model's answer couldn't be read"
 	}
-	p, why := newPile(req.Goal, lists, n, says)
+	p, why := newPile(earlierWords(req.history), req.Goal, lists, n, says)
 	if p == nil || !p.made {
 		return p, why
 	}
@@ -276,7 +303,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 	}
 	list := q
 	list.Purpose = "Hydra: the list of a pile"
-	list.Messages = []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileListPrompt, n, p.many, n, n)}, {Role: "user", Content: contextBlock(req.history) + req.Goal}}
+	list.Messages = []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileListPrompt, n, p.many, n, n)}, {Role: "user", Content: p.common}}
 	list.Options = map[string]any{"num_predict": max(pileAskRoom, 80*n)}
 	list.NeedCtx = max(q.NeedCtx, historyTokens(list.Messages)+max(pileAskRoom, 80*n))
 	for try := 0; try < 2 && ctx.Err() == nil; try++ {
@@ -309,9 +336,9 @@ func (t *TaskManager) bySize(q submitReq) submitReq {
 
 // ---------- what comes of the answer ----------
 
-// newPile makes a pile of what the model said, as far as the request bears it out; else it says why not. asked is the
-// number of things the request asks to be made up.
-func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, string) {
+// newPile makes a pile of what the model said, as far as the request bears it out, and what was said in the chat before it
+// (earlier); else it says why not. asked is the number of things the request asks to be made up.
+func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (*pile, string) {
 	if !says.Pile {
 		return nil, firstOf(says.Why, "the model says so")
 	}
@@ -339,12 +366,12 @@ func newPile(goal string, lists []textList, asked int, says pileSays) (*pile, st
 	case made && asked < pileLeast:
 		return nil, "the request names no number of things to make up"
 	case made:
-		p.made, p.common, numbered = true, goal, true // its things come with the list (takeList)
+		p.made, p.common, numbered = true, earlier+goal, true // its things come with the list (takeList)
 	case at < 0:
 		return nil, "it named no list of the request"
 	default:
 		numbered = lists[at].Numbered
-		p.takeThings(goal, lists[at], says.First, says.After)
+		p.takeThings(earlier, goal, lists[at], says.First, says.After)
 	}
 	if why := p.takeForm(says, numbered); why != "" {
 		return nil, why
@@ -388,16 +415,20 @@ func pileWord(s, other string) string {
 
 // takeThings cuts a list's things out of the request. first is where they begin, for a list whose first line belongs to
 // the instructions, and after the first words of what's meant for all at the end of its last thing.
-func (p *pile) takeThings(goal string, l textList, first int, after string) {
+func (p *pile) takeThings(earlier, goal string, l textList, first int, after string) {
 	items := slices.Clone(l.Items)
-	if first < 2 && strings.TrimSpace(goal[:l.from()]+goal[l.to():]) == "" {
+	if first < 2 && earlier == "" && strings.TrimSpace(goal[:l.from()]+goal[l.to():]) == "" {
 		first = 2 // the list is all there is, so what's to be done with it stands at its beginning
 	}
 	if (first == 2 || first == 3) && !l.Numbered { // one that has a number is a thing
 		items = items[first-1:]
 	}
 	last := &items[len(items)-1]
-	last.To = endBefore(goal, *last, after)
+	if to := endBefore(goal, *last, after); to < last.To {
+		last.To = to
+	} else if last.More > to {
+		p.rest = middleOut(strings.TrimSpace(goal[to:last.More]), 1000, 500)
+	}
 	p.head, p.tagged, p.inJSON = l.Head, !l.Numbered, l.Kind == "objects"
 	for k, it := range items {
 		th := pileThing{n: it.N, name: it.Name, text: strings.TrimSpace(goal[it.From:it.To])}
@@ -416,18 +447,19 @@ func (p *pile) takeThings(goal string, l textList, first int, after string) {
 	b.WriteString(goal[:items[0].From])
 	fmt.Fprintf(&b, "[Here stand the %d %s. Yours are below.]", len(items), p.many)
 	for k, it := range items {
-		next := len(goal)
-		if k+1 < len(items) {
-			next = items[k+1].From
+		if k+1 == len(items) {
+			b.WriteString(goal[it.To:])
+			break
 		}
-		between := goal[it.To:next]
-		if k+1 < len(items) && strings.ContainsFunc(between, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
-			fmt.Fprintf(&b, "\n%s\n[… and more of them]", strings.TrimSpace(between)) // a heading halfway, say
-		} else if k+1 == len(items) {
-			b.WriteString(between)
+		between := goal[it.To:items[k+1].From]
+		if it.Next > 0 { // a heading halfway, and what stands under it: it's in the thing before it, and may be meant for those after it
+			between = goal[it.Next:items[k+1].From]
+		}
+		if strings.ContainsFunc(between, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+			fmt.Fprintf(&b, "\n%s\n[… and more of them]", strings.TrimSpace(between))
 		}
 	}
-	p.common = middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
+	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
 }
 
 // ownKey is what an object goes by, as it stands in it: {"id": 107}.

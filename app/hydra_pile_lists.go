@@ -8,7 +8,8 @@ package main
 //
 // It rather finds one list too many than too few: what a list is, the model says. But what it cuts has to be right, since
 // nobody looks at that again. So a thing's text goes with it whole, whatever stands between two of them stays with the
-// rest of the request, and a number that's missing or there twice doesn't end the list.
+// rest of the request, a number that's missing or there twice doesn't end the list, and where the numbers can be read in
+// two ways there's no list at all.
 
 import (
 	"encoding/json"
@@ -36,6 +37,7 @@ type textList struct {
 	Items []textItem // in order, none within another
 
 	Numbered bool // the things have their numbers in the text, and N is that
+	unsure   bool // lists within a list, numbered alike, from here to there: which number is whose can't be told
 }
 
 // textItem is one of them, where it stands.
@@ -43,6 +45,8 @@ type textItem struct {
 	From, To int
 	Name     string // what its text calls it, "Mail 17"; "" without a name
 	N        int    // its number there, else its place in the list
+	Next     int    // where a heading in it begins that may be meant for those after it; 0 for none
+	More     int    // of the last one: as far as this, what follows may still be a piece of it; 0 for nothing
 }
 
 func (l textList) from() int { return l.Items[0].From }
@@ -108,9 +112,16 @@ func linesOfText(s string) []textLine {
 func listsIn(s string) []textList {
 	lines := linesOfText(s)
 	held := make([]bool, len(lines)) // the lines that a list has already
-	var found []textList
+	var found, unsure []textList
 	add := func(lists []textList) {
 		for _, l := range lists {
+			if l.unsure {
+				unsure = append(unsure, l)
+				for i, line := range lines {
+					held[i] = held[i] || l.from() <= line.from && line.from < l.to() && !pileHeadingRe.MatchString(line.s)
+				}
+				continue
+			}
 			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 				continue
 			}
@@ -126,14 +137,26 @@ func listsIn(s string) []textList {
 	add(headingLists(lines, held, pileLeast))
 	add(pointLists(lines, held))
 	add(plainLists(lines, held))
+	found = slices.DeleteFunc(slices.Clone(found), func(f textList) bool {
+		return slices.ContainsFunc(found, func(l textList) bool { return f.isFrameOf(l) })
+	})
 	var out []textList
 	for i, l := range found {
-		if !slices.ContainsFunc(found, func(f textList) bool { return len(f.Items) > 0 && f.holds(l) && !sameList(f, found[i]) }) {
+		if !slices.ContainsFunc(found, func(f textList) bool { return f.holds(l) && !sameList(f, found[i]) }) &&
+			!slices.ContainsFunc(unsure, func(u textList) bool { return u.from() <= l.from() && l.to() <= u.to() }) {
 			out = append(out, l)
 		}
 	}
 	slices.SortFunc(out, func(a, b textList) int { return a.from() - b.from() })
 	return out
+}
+
+// isFrameOf says whether l is only how the request is built, around another list in one of its things that has more of
+// them and most of the text: nine sections of which one is "The texts" with all forty, or nine orders with numbers of
+// which the last one says it.
+func (l textList) isFrameOf(other textList) bool {
+	return len(other.Items) > len(l.Items) && 2*(other.to()-other.from()) > l.to()-l.from() && l.holds(other) &&
+		(l.Kind == "headings" || l.Items[len(l.Items)-1].From <= other.from())
 }
 
 func sameList(a, b textList) bool {
@@ -163,6 +186,27 @@ func equalThings(s string, l textList) bool {
 type numberRun struct {
 	lines, ns []int
 	next      int
+	around    bool     // it went on after others like it, which stand within one of its things
+	both      []twoWay // numbers it has that would have been another one's next as well
+}
+
+// twoWay is a number that two runs could have had: a "4." after the third step of the third recipe.
+type twoWay struct {
+	other *numberRun
+	n     int
+}
+
+// unsure says whether one of its numbers may well be another run's, and in which line that one begins: it still waits
+// for the number at the end, and there are lists within lists, or it has only got to its first. Else it had just ended
+// before this one began.
+func (r *numberRun) unsure() (from int, is bool) {
+	from = r.lines[0]
+	for _, b := range r.both {
+		if b.other.next == b.n && (b.other.around || r.around || len(b.other.ns) == 1) {
+			from, is = min(from, b.other.lines[0]), true
+		}
+	}
+	return from, is
 }
 
 // numberLists finds the lines that begin with a number which goes up from one to the next. What's like them within a
@@ -196,7 +240,12 @@ func numberLists(lines []textLine, least int) []textList {
 		switch {
 		case at >= 0:
 			r := st[at]
-			r.lines, r.ns, r.next = append(r.lines, i), append(r.ns, n), n+1
+			for _, o := range st[max(0, at-20):at] {
+				if o.next == n {
+					r.both = append(r.both, twoWay{o, n})
+				}
+			}
+			r.lines, r.ns, r.next, r.around = append(r.lines, i), append(r.ns, n), n+1, r.around || at < len(st)-1
 			open[key] = st[:at+1]
 		case n <= 1 || len(st) == 0 && !bare:
 			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1}
@@ -209,6 +258,10 @@ func numberLists(lines []textLine, least int) []textList {
 			continue
 		}
 		l := textList{Kind: "numbers", Items: thingsAt(lines, r.lines, kind[r])}
+		if from, is := r.unsure(); is { // all that counts of it is where it stands
+			out = append(out, textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true})
+			continue
+		}
 		up := slices.IsSortedFunc(r.ns, func(a, b int) int { return a - b }) && len(slices.Compact(slices.Clone(r.ns))) == len(r.ns)
 		for k := range l.Items {
 			m := pileNumberRe.FindStringSubmatch(lines[r.lines[k]].s)
@@ -229,19 +282,21 @@ func startsWithMark(s string) bool {
 }
 
 // headingLists finds headings of one level with nothing above them in between: sections that have names and no numbers.
+// When most of that level stand in twos and threes, what's above them is a piece of theirs, and they are none. Neither
+// are those above others that were there before them and are more: titles in the texts under those.
 func headingLists(lines []textLine, held []bool, least int) []textList {
 	var out []textList
 	for level := 1; level <= 6; level++ {
 		var at []int
+		var runs [][]int
+		short, before, under := 0, 0, 0 // of a lower level, before the first of these and under them
 		end := func() {
-			if len(at) >= least {
-				l := textList{Kind: "headings", Items: thingsAt(lines, at, level)}
-				for k, i := range at {
-					l.Items[k].Name = strings.TrimSpace(strings.TrimRight(pileHeadingRe.FindStringSubmatch(lines[i].s)[2], "# "))
-				}
-				out = append(out, l)
+			if len(at) >= least && (before == 0 || under <= len(at)) {
+				runs = append(runs, at)
+			} else {
+				short += len(at)
 			}
-			at = nil
+			at, before, under = nil, 0, 0
 		}
 		for i, l := range lines {
 			m := pileHeadingRe.FindStringSubmatch(l.s)
@@ -251,33 +306,53 @@ func headingLists(lines []textLine, held []bool, least int) []textList {
 				end()
 			case len(m[1]) == level && !held[i]:
 				at = append(at, i)
+			case len(m[1]) > level && len(at) == 0:
+				before++
+			case len(m[1]) > level:
+				under++
 			}
 		}
 		end()
+		for _, at := range runs {
+			if len(at) <= short {
+				continue
+			}
+			l := textList{Kind: "headings", Items: thingsAt(lines, at, level)}
+			for k, i := range at {
+				l.Items[k].Name = strings.TrimSpace(strings.TrimRight(pileHeadingRe.FindStringSubmatch(lines[i].s)[2], "# "))
+			}
+			out = append(out, l)
+		}
 	}
 	return out
 }
 
-// thingsAt cuts out the things that begin at those lines, of which each goes to the next one, a heading (of its own
-// level or above, for headings), or the end of the block it's in. The last one has nothing after it that shows where it
-// ends, so it gets no more paragraphs than the longest of the others: a line like "Answer all of them in German" at the
-// end of a request is meant for every one of them.
+// thingsAt cuts out the things that begin at those lines, of which each goes to the next one or the end of the block it's
+// in. A heading in one (of its own level or above, for headings) is a piece of it when many of them have such: articles
+// with their titles. A rare one may begin what's meant for those after it, "# The ones from abroad", so it's noted (Next).
+// The last one has nothing after it that shows where it ends, so such a heading does it, and it gets no more paragraphs
+// than the longest of the others: a line like "Answer all of them in German" at the end of a request is meant for every
+// one of them. When the others aren't all as long, it may be the longest itself, so what follows is noted (More).
 func thingsAt(lines []textLine, at []int, level int) []textItem {
 	out := make([]textItem, len(at))
-	most := 1
+	few, most, with, last := 0, 1, 0, len(at)-1
 	for k, i := range at {
 		next := len(lines)
-		if k+1 < len(at) {
+		if k < last {
 			next = at[k+1]
 		}
-		end, paragraphs := i, 1
+		it := textItem{From: lines[i].from, To: lines[i].to, N: k + 1}
+		own := 3*with > last // headings are pieces of these things
+		paragraphs := 1
 		for j := i + 1; j < next; j++ {
 			l := lines[j]
 			if lines[i].fence > 0 && l.fence != lines[i].fence {
 				break // the block of data it stands in is over
 			}
-			if m := pileHeadingRe.FindStringSubmatch(l.s); m != nil && l.fence == lines[i].fence && (level == 0 || len(m[1]) <= level) {
-				break
+			if m := pileHeadingRe.FindStringSubmatch(l.s); m != nil && it.Next == 0 && l.fence == lines[i].fence && (level == 0 || len(m[1]) <= level) {
+				if it.Next = l.from; k == last && !own {
+					break
+				}
 			}
 			if l.blank() {
 				continue
@@ -285,15 +360,26 @@ func thingsAt(lines []textLine, at []int, level int) []textItem {
 			if lines[j-1].blank() && l.fence == lines[i].fence {
 				paragraphs++
 			}
-			if k == len(at)-1 && paragraphs > most {
-				break
+			if k < last || paragraphs <= most {
+				it.To = l.to
+			} else if few < most {
+				it.More = l.to
 			}
-			end = j
 		}
-		if k < len(at)-1 {
-			most = max(most, paragraphs)
+		if k < last {
+			if most = max(most, paragraphs); few == 0 || paragraphs < few {
+				few = paragraphs
+			}
+			if it.Next > 0 {
+				with++
+			}
 		}
-		out[k] = textItem{From: lines[i].from, To: lines[end].to, N: k + 1}
+		out[k] = it
+	}
+	for k := range out {
+		if 3*with > last || k == last {
+			out[k].Next = 0
+		}
 	}
 	return out
 }

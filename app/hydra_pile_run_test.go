@@ -399,6 +399,56 @@ func TestWhatsWrongGoesBackToItsModel(t *testing.T) {
 	}
 }
 
+// The rules may stand in an earlier message of the chat ("now answer these by them"). Whoever does a part sees it to its
+// end, as the one who found it a pile did, and what it says is tested on the answers like what the request says.
+func TestTheRulesMayStandEarlierInTheChat(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	signed := []string{`: yes."`, `: yes. Tern & Fell"`}
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(30 * time.Millisecond) }
+		o.says = func(q pileAsked) string {
+			switch q.kind {
+			case "part", "back":
+				return strings.Replace(mailsOf(q.things, signed...), "About A-006: yes. Tern & Fell", map[string]string{"part": "About A-006: yes.", "back": "About A-006: yes. Tern & Fell"}[q.kind], 1)
+			}
+			return ""
+		}
+	}
+	s := a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "Long ago."}, {Role: "assistant", Content: "Yes?"},
+		{Role: "user", Content: "Our rules. " + strings.Repeat("We are kind to everyone who writes to us. ", 150) + "Every reply ends with “Tern & Fell”."},
+		{Role: "assistant", Content: "I'll keep to them. " + strings.Repeat("Promised. ", 900) + "The end."}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	run, err := a.tasks.Start(taskReq{SessionID: s.ID, Goal: pileMails(12)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := hereEnds(t, run)
+	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(12)) {
+		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
+	}
+	parts := 0
+	for _, o := range by {
+		for _, q := range o.was("question", "part") {
+			said := q.msgs[1].Content
+			if i, j := strings.Index(said, "[user]\nLong ago.\n\n[assistant]\nYes?\n\n[user]\nOur rules. We"), strings.Index(said, "Every reply ends with “Tern & Fell”.\n\n[assistant]\nI'll keep to them."); i < 0 || j < i || strings.Index(said, "\nThe task:\nAnswer these") < j {
+				t.Errorf("a %s doesn't have what was said before:\n%s", q.kind, middleOut(said, 600, 600))
+			}
+			if n := strings.Count(said, "Promised. "); n < 200 || n > 260 || !strings.Contains(said, "The end.") {
+				t.Errorf("a %s has %d of 900 promises", q.kind, n)
+			}
+			if q.kind == "part" {
+				parts++
+			}
+		}
+	}
+	if b := rec.Pile.Back; parts < 2 || len(b) != 1 || !b[0].Mended || !strings.Contains(b[0].What, "Mail 6: \"reply\"") || !strings.Contains(b[0].What, "Tern & Fell") {
+		t.Errorf("%d parts, and went back: %+v", parts, b)
+	}
+}
+
 // Once no part waits, a computer with nothing to do also does the one that another takes much longer over, and the
 // first whole answer counts. The slow one is called off, and nobody waits for it.
 func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {

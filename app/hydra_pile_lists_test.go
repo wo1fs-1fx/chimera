@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,16 @@ numbers 96 [1 "Mail 1" "## Mail 1\n\nHello, my order A-001 isn't what I hoped fo
 		{"from 17 on, one missing, one there twice", lots(17, 20, "[@] a\n") + lots(22, 25, "[@] b\n") + "[25] c\n", `numbers 9 [1 "17" "[17] a"] [9 "25" "[25] c"]`},
 		{"one missing keeps the others' numbers", lots(17, 20, "[@] a\n") + lots(22, 25, "[@] b\n"), `numbers 8 [17 "17" "[17] a"] [25 "25" "[25] b"]`},
 		{"a numbered list within each", lots(1, 9, "## Case @\n\n1. one\n2. two\n3. three\n\n"), `numbers 9 [1 "Case 1" "## Case 1\n\n1. one\n2. two\n3. three"] [9 "Case 9" "## Case 9\n\n1. one\n2. two\n3. three"]`},
+		{"a list within one of them, and later a number missing", lots(1, 5, "@. text\n") + "1. one\n2. two\n" + lots(6, 7, "@. text\n") + lots(9, 12, "@. more\n"), `numbers 11 [1 "1" "1. text"] [12 "12" "12. more"]`},
+		{"a table and lists within one of them", lots(1, 5, "## Mail @\n\nHello @.\n\n") + "## Mail 6\n\nMy orders:\n\n| A | B |\n|---|---|\n" + lots(1, 9, "| r@ | x |\n") + "\n" + lots(1, 9, "@. point\n") + "\n" + lots(7, 12, "## Mail @\n\nHello @.\n\n"), `numbers 12 [1 "Mail 1" "## Mail 1\n\nHello 1."] [12 "Mail 12" "## Mail 12\n\nHello 12."]`},
+		{"a heading after the last of them", lots(1, 8, "[@] A.\n\nB.\n\nC.\n\n") + "[9] A.\n\n# The form\n\nIn French.", `numbers 9 [1 "1" "[1] A.\n\nB.\n\nC."] [9 "9" "[9] A."]`},
+		{"a heading above after the last section", lots(1, 9, "## Shop N@\n\nA.\n\n### Its door\n\nBlue.\n\n") + "# The form\n\nIn French.", `headings 9 [1 "Shop N1" "## Shop N1\n\nA.\n\n### Its door\n\nBlue."] [9 "Shop N9" "## Shop N9\n\nA.\n\n### Its door\n\nBlue."]`},
+		{"texts with a title each", lots(1, 9, "=== Text @ ===\n# Title @\n\nWords @.\n\n"), `numbers 9 [1 "Text 1" "=== Text 1 ===\n# Title 1\n\nWords 1."] [9 "Text 9" "=== Text 9 ===\n# Title 9\n\nWords 9."]`},
+		{"nine sections, and forty texts in the last", lots(1, 8, "# Rule R@\n\nKeep to it.\n\n") + "# The texts\n\n" + lots(1, 40, "@. The cat has @ lives.\n"), `numbers 40 [1 "1" "1. The cat has 1 lives."] [40 "40" "40. The cat has 40 lives."]`},
+		{"nine orders, and forty texts in the last", lots(1, 8, "@. Keep to rule @.\n") + "9. Here they are:\n" + lots(1, 40, "(@) The cat has @ lives.\n"), `numbers 40 [1 "1" "(1) The cat has 1 lives."] [40 "40" "(40) The cat has 40 lives."]`},
+		{"a longer list within one of them", lots(1, 4, "Question @\nWhy?\n") + "Question 5\n" + lots(1, 20, "(@) this\n") + lots(6, 9, "Question @\nWhy?\n"), `numbers 9 [1 "Question 1" "Question 1\nWhy?"] [9 "Question 9" "Question 9\nWhy?"]`},
+		{"titles in the shops, above the shops' own", "## How\n\nBriefly.\n\n" + lots(1, 6, "### Shop N@\n\n### Shop M@\n\n# Its story @\n\nLong.\n\n") + lots(1, 9, "(@) a door\n"), `numbers 9 [1 "1" "(1) a door"] [9 "9" "(9) a door"]`},
+		{"a list within a list numbered alike, beside one that isn't", "Rules:\n" + lots(1, 9, "(@) rule\n") + "\n" + lots(1, 12, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n"), `numbers 9 [1 "1" "(1) rule"] [9 "9" "(9) rule"]`},
 		{"two lists one after the other", "Rules:\n" + lots(1, 10, "@. rule\n") + "\nTexts:\n" + lots(1, 12, "@. text\n"), `numbers 10 [1 "1" "1. rule"] [10 "10" "10. rule"]
 numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 		{"sections with names", "Write a text for each shop.\n\n" + lots(1, 9, "### The Shop of N@\nIt sells @ things.\n\n"), `headings 9 [1 "The Shop of N1" "### The Shop of N1\nIt sells 1 things."] [9 "The Shop of N9" "### The Shop of N9\nIt sells 9 things."]`},
@@ -90,13 +101,16 @@ numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 // What only looks like a list of equal things isn't one, so that nobody is asked about it.
 func TestARequestWithoutAListHasNone(t *testing.T) {
 	for name, text := range map[string]string{
-		"an order":            "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours.",
-		"seven points":        "Build it with:\n" + lots(1, 7, "- feature @\n"),
-		"a program":           "Mend this:\n```python\n" + lots(1, 30, "x@ = @\n") + "```",
-		"a text with breaks":  "Shorten this.\n\nIt was a bright cold day in April, and the clocks were striking\nthirteen, and a man went up the stairs with his chin on his chest\nin an effort to get out of the wind, which had been blowing since\nthe early morning over the roofs and the empty yards of the town,\nand nobody in the street had seen him come in or would have been\nable to say what he looked like, had anybody asked them about it\nlater on, when it was all over and the doors were shut again, and\nthe lamps were lit.",
-		"dates and amounts":   "On these days we met:\n2026-03-01 at noon, all of us\n12:30 lunch\n3 eggs and 2 cups\n1.4.7 came out\n$12 million went out",
-		"the same over again": "Answer them." + strings.Repeat("\nRule: money goes back within 45 days of delivery.", 20) + "\nMail ALPHA: too big\nMail BRAVO: it leaks",
-		"sections of a paper": "Shorten this paper.\n\n" + lots(1, 8, "## Part @\n\nShort.\n\n") + "## Part 9\n\n" + strings.Repeat("Most of it is in here. ", 200),
+		"an order":                          "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours.",
+		"seven points":                      "Build it with:\n" + lots(1, 7, "- feature @\n"),
+		"a program":                         "Mend this:\n```python\n" + lots(1, 30, "x@ = @\n") + "```",
+		"a text with breaks":                "Shorten this.\n\nIt was a bright cold day in April, and the clocks were striking\nthirteen, and a man went up the stairs with his chin on his chest\nin an effort to get out of the wind, which had been blowing since\nthe early morning over the roofs and the empty yards of the town,\nand nobody in the street had seen him come in or would have been\nable to say what he looked like, had anybody asked them about it\nlater on, when it was all over and the doors were shut again, and\nthe lamps were lit.",
+		"dates and amounts":                 "On these days we met:\n2026-03-01 at noon, all of us\n12:30 lunch\n3 eggs and 2 cups\n1.4.7 came out\n$12 million went out",
+		"the same over again":               "Answer them." + strings.Repeat("\nRule: money goes back within 45 days of delivery.", 20) + "\nMail ALPHA: too big\nMail BRAVO: it leaks",
+		"steps numbered like their recipes": "Translate them.\n\n" + lots(1, 12, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n\n"),
+		"recipes with a step each":          "Translate them.\n\n" + lots(1, 12, "@. Recipe @\n1. Mix it all @\n\n"),
+		"recipes with a list of nine in the last one": lots(1, 7, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n") + "8. Recipe 8\n" + lots(1, 9, "@. do @\n"),
+		"sections of a paper":                         "Shorten this paper.\n\n" + lots(1, 8, "## Part @\n\nShort.\n\n") + "## Part 9\n\n" + strings.Repeat("Most of it is in here. ", 200),
 	} {
 		if got := listsSaid(text); got != "" {
 			t.Errorf("%s: %s", name, got)
@@ -168,23 +182,31 @@ func TestNoWordOfARequestGetsLost(t *testing.T) {
 					t.Fatalf("thing %d stands at %d to %d in\n%s", i+1, it.From, it.To, goal)
 				}
 			}
-			p, why := newPile(goal, lists, 0, pileSays{Pile: true, List: string(rune('A' + at)), One: "zebra", Many: "zebras", Form: "text", First: 1 + r.IntN(3)})
+			p, why := newPile("", goal, lists, 0, pileSays{Pile: true, List: string(rune('A' + at)), One: "zebra", Many: "zebras", Form: "text", First: 1 + r.IntN(3)})
 			if p == nil {
 				t.Fatalf("%s:\n%s", why, goal)
 			}
 			cuts++
-			there := map[string]int{}
+			there, all := map[string]int{}, map[string]int{}
 			for _, w := range word.FindAllString(p.common, -1) {
-				there[w]++
+				all[w]++
 			}
+			under := map[string]bool{} // a heading in a thing, and what's under it, may be meant for those after it as well
 			for _, th := range p.things {
+				after := false
+				for _, line := range strings.Split(th.text, "\n")[1:] {
+					after = after || strings.HasPrefix(line, "#")
+					for _, w := range word.FindAllString(line, -1) {
+						under[w] = after
+					}
+				}
 				for _, w := range word.FindAllString(th.text, -1) {
 					there[w]++
 				}
 			}
 			for _, w := range word.FindAllString(goal, -1) {
-				if there[w] != 1 {
-					t.Fatalf("%s is there %d times; list %d, %s, of\n%s\nevery part gets\n%s", w, there[w], at+1, l.Kind, goal, p.common)
+				if there[w]+all[w] != 1 && (there[w] != 1 || all[w] != 1 || !under[w]) {
+					t.Fatalf("%s is in %d things, and %d times in what every part gets; list %d, %s, of\n%s\nevery part gets\n%s", w, there[w], all[w], at+1, l.Kind, goal, p.common)
 				}
 			}
 			for _, part := range p.cut(1 + r.IntN(6)) {
@@ -194,5 +216,111 @@ func TestNoWordOfARequestGetsLost(t *testing.T) {
 	}
 	if cuts < 1000 {
 		t.Errorf("only %d lists were cut out, so this shows little", cuts)
+	}
+}
+
+// A list is cut right or isn't found at all, whatever its things hold: lists of their own, numbered alike or not, tables,
+// titles, several paragraphs. Six thousand requests put together by chance, whose things are known; in one of a thousand
+// chance makes something nobody could tell, like nine shops of which only the first says anything, a list of eleven. Of
+// the last thing, where nothing shows its end, what isn't in it is noted as what may belong to it.
+func TestAListIsCutRightOrNotAtAll(t *testing.T) {
+	r := rand.New(rand.NewPCG(12, 27))
+	heads := []string{"@. Thing w", "@) w", "[@] w", "Mail @: w", "## Mail @", "## @. Shop w", "**Text @**", "=== Text @ ===", "#@ w", "Question @", "- @. w", "### Shop w"}
+	inner := []string{"@. step w", "@) step w", "- point w", "  @. step w", "(@) w", "| w | @ |", "@ w", "* w", "Mail @: w", "# w", "**@.** w"}
+	made := 0
+	word := func() string { made++; return fmt.Sprintf("w%dx", made) }
+	fill := func(s string, n int) string {
+		return strings.ReplaceAll(strings.ReplaceAll(s, "@", fmt.Sprint(n)), "w", word())
+	}
+	right, none, noted := 0, 0, 0
+	var wrong []string
+	for range 6000 {
+		var b strings.Builder
+		b.WriteString("Do this for each of them, please.\n\n")
+		head, in := heads[r.IntN(len(heads))], inner[r.IntN(len(inner))]
+		if head == "### Shop w" && in == "# w" {
+			continue // sections with names under titles above them: nobody could tell
+		}
+		if r.IntN(3) == 0 { // rules before them
+			kind := inner[r.IntN(len(inner))]
+			for k := range 1 + r.IntN(12) {
+				b.WriteString(fill(kind, k+1) + "\n")
+			}
+			b.WriteString("\nHere they are:\n\n")
+		}
+		n, gap, often, parts := 8+r.IntN(20), r.IntN(3) > 0, r.IntN(4), r.IntN(3)
+		var from, to []int
+		long := map[int]bool{} // how many paragraphs the things before the last have
+		for k := range n {
+			from = append(from, b.Len())
+			b.WriteString(fill(head, k+1))
+			has, more := 1, r.IntN(parts+1)
+			if k == n-1 && r.IntN(5) == 0 {
+				more += 3 // the last one is the longest
+			}
+			for range more {
+				if gap {
+					b.WriteString("\n")
+					has++
+				}
+				b.WriteString("\nSome more, " + word())
+			}
+			if r.IntN(4) < often {
+				if in == "# w" { // a title, and what's under it
+					b.WriteString("\n" + fill(in, 1) + "\n\nSo it is, " + word())
+					has++
+				} else {
+					for j := range 1 + r.IntN(11) {
+						b.WriteString("\n" + fill(in, j+1))
+					}
+				}
+			}
+			if to = append(to, b.Len()); k < n-1 {
+				long[has] = true
+			}
+			b.WriteString("\n")
+			if gap {
+				b.WriteString("\n")
+			}
+		}
+		if gap && r.IntN(2) == 0 {
+			b.WriteString("Answer in French, please.")
+		}
+		goal := b.String()
+		var after []textList
+		for _, l := range listsIn(goal) {
+			if l.to() > from[0] { // the others are the rules
+				after = append(after, l)
+			}
+		}
+		if len(after) == 0 {
+			none++
+			continue
+		}
+		if !slices.ContainsFunc(after, func(l textList) bool {
+			if len(l.Items) != n {
+				return false
+			}
+			for k, it := range l.Items[:n-1] {
+				if it.From != from[k] || it.To != to[k] {
+					return false
+				}
+			}
+			end := l.Items[n-1]
+			if end.To < to[n-1] && end.More > 0 {
+				noted++
+			}
+			return end.From == from[n-1] && (end.To >= to[n-1] || end.More >= to[n-1] || len(long) == 1 || in == "# w")
+		}) {
+			wrong = append(wrong, fmt.Sprintf("%q with %q within:\n%s\n%s", head, in, goal, listsSaid(goal)))
+			continue
+		}
+		right++
+	}
+	if len(wrong) > 6 {
+		t.Errorf("%d are cut wrong, like\n%s", len(wrong), strings.Join(wrong[:3], "\n\n"))
+	}
+	if right < 5700 || noted < 100 {
+		t.Errorf("%d are right, %d have none, %d are wrong, and in %d the last one's end was noted", right, none, len(wrong), noted)
 	}
 }

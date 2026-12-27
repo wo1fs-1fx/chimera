@@ -259,6 +259,9 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 		if strings.Contains(p.things[i].text, "\n") {
 			b.WriteString("\n")
 		}
+		if i == len(p.things)-1 && p.rest != "" {
+			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %d, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.things[i].n)
+		}
 	}
 	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
 }

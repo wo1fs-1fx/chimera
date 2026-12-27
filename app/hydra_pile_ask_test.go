@@ -87,7 +87,7 @@ func TestThePileQuestionForReal(t *testing.T) {
 		says, read := readPileSays(text.String())
 		p, why := (*pile)(nil), "it couldn't be read"
 		if read {
-			p, why = newPile(k.Goal, lists, n, says)
+			p, why = newPile("", k.Goal, lists, n, says)
 		}
 		got := map[string]any{"name": k.Name, "says": text.String(), "secs": time.Since(start).Seconds(), "tokens": stats.EvalCount, "read": stats.PromptEvalCount, "why": why}
 		ok := (p != nil) == k.Pile

@@ -21,7 +21,7 @@ func madePile(t *testing.T, goal, says string) *pile {
 		t.Fatalf("not read: %s", says)
 	}
 	n, _ := countAsked(goal)
-	p, why := newPile(goal, listsIn(goal), n, s)
+	p, why := newPile("", goal, listsIn(goal), n, s)
 	if p == nil {
 		t.Fatalf("no pile: %s", why)
 	}
@@ -88,7 +88,7 @@ func TestOnlyAClearYesMakesAPile(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: not read", name)
 		}
-		p, why := newPile(c.goal, listsIn(c.goal), 0, s)
+		p, why := newPile("", c.goal, listsIn(c.goal), 0, s)
 		if p != nil || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %v %q, want %q", name, p != nil, why, c.why)
 		}
@@ -136,7 +136,34 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	if last := p.things[9].text; !strings.HasSuffix(last, "in French.") {
 		t.Errorf("a quote that isn't there cut the last one: %q", last)
 	}
-	// A first line that belongs to the instructions is none of the things.
+	// When the others are longer and shorter, the last one may be the longest: whoever does it is shown what comes after
+	// it, and nobody else is. Not so when the model has said where the words for all begin, or when all are alike.
+	mails := lots(1, 5, "## Mail @\n\nHello.\n\n") + lots(6, 9, "## Mail @\n\nHello.\n\nIt broke.\n\n") + "## Mail 10\n\nHello.\n\nIt broke.\n\nMy number is 555-0123.\n\nMia"
+	of := `{"pile": true, "list": "A", "one": "mail", "many": "mails", "form": "text", "words": 20, "after": "%s"}`
+	shown := func(p *pile, things ...int) string { return pileMessages(p, things)[1].Content }
+	const told = "It broke.\n\n(After it the request goes on: “My number is 555-0123.\n\nMia” If that's still a piece of number 10, it belongs to it. If it's said about all of them, it doesn't.)"
+	p = madePile(t, "Answer them.\n\n"+mails, fmt.Sprintf(of, ""))
+	if len(p.things) != 10 || !strings.Contains(shown(p, 8, 9), told) || strings.Contains(shown(p, 7, 8), "goes on") {
+		t.Errorf("the last one's part is asked\n%s", shown(p, 8, 9))
+	}
+	if p = madePile(t, "Answer them.\n\n"+mails, fmt.Sprintf(of, "It broke.")); strings.Contains(shown(p, 9), "goes on") || strings.HasSuffix(p.things[9].text, "It broke.") {
+		t.Errorf("with words for all in it, it's asked\n%s", shown(p, 9))
+	}
+	if p = madePile(t, "Answer them.\n\n"+lots(1, 9, "## Mail @\n\nHello.\n\n")+"In French, please.", fmt.Sprintf(of, "")); strings.Contains(shown(p, 8), "goes on") || !strings.HasSuffix(p.common, "\n\nIn French, please.") {
+		t.Errorf("all alike, and it's asked\n%s", shown(p, 8))
+	}
+	// A heading halfway is in the thing before it, whose end nobody else could know, and every part has it as well: it may
+	// be meant for those after it. When most things have one, it's only theirs.
+	halfway := lots(1, 6, "## Mail @\n\nHello.\n\n") + "# From companies\n\nBe formal with these.\n\n" + lots(7, 12, "## Mail @\n\nHello.\n\n")
+	p = madePile(t, "Answer them.\n\n"+halfway, fmt.Sprintf(of, ""))
+	if p.things[5].text != "## Mail 6\n\nHello.\n\n# From companies\n\nBe formal with these." || p.common != "Answer them.\n\n[Here stand the 12 mails. Yours are below.]\n# From companies\n\nBe formal with these.\n[… and more of them]\n\n" {
+		t.Errorf("the sixth is %q, and every part gets\n%s", p.things[5].text, p.common)
+	}
+	p = madePile(t, "Shorten them.\n\n"+lots(1, 9, "## Text @\n\n# Its title @\n\nWords.\n\n"), fmt.Sprintf(of, ""))
+	if p.things[4].text != "## Text 5\n\n# Its title 5\n\nWords." || p.things[8].text != "## Text 9\n\n# Its title 9\n\nWords." || strings.Contains(p.common, "title") {
+		t.Errorf("the fifth is %q, and every part gets\n%s", p.things[4].text, p.common)
+	}
+	// A first line that belongs to the instructions is none of the things, unless what's to be done was said before.
 	p = madePile(t, "Say how each of these sounds\n\n"+lots(1, 9, "The blue one, bought in @.\nI liked it.\n\n"), `{"pile": true, "list": "A", "first": 2, "one": "review", "many": "reviews", "form": "text", "words": 1}`)
 	if len(p.things) != 9 || p.things[0].n != 1 || !strings.HasPrefix(p.things[0].text, "The blue one, bought in 1.") || !strings.HasPrefix(p.common, "Say how each of these sounds\n\n[Here stand the 9 reviews.") {
 		t.Errorf("%d things, the first is %+v, every part gets\n%s", len(p.things), p.things[0], p.common)
@@ -144,6 +171,11 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	same := madePile(t, "Say how each of these sounds\n\n"+lots(1, 9, "The blue one, bought in @.\nI liked it.\n\n"), `{"pile": true, "list": "A", "first": 1, "one": "review", "many": "reviews", "form": "text", "words": 1}`)
 	if len(same.things) != 9 || same.common != p.common {
 		t.Errorf("a model that missed it has %d things, and every part gets\n%s", len(same.things), same.common)
+	}
+	only, _ := newPile(earlierWords([]ChatMessage{{Role: "user", Content: "I'll send you some reviews. Say how each sounds."}}), lots(1, 9, "The blue one, bought in @.\n\n"), listsIn(lots(1, 9, "The blue one, bought in @.\n\n")), 0,
+		pileSays{Pile: true, List: "A", First: 1, One: "review", Many: "reviews", Form: "text"})
+	if only == nil || len(only.things) != 9 || !strings.HasPrefix(only.common, "Earlier in this chat (for context only):\n\n[user]\nI'll send you some reviews.") {
+		t.Errorf("after an instruction in the chat it's %+v", only)
 	}
 	if ask := pileMessages(p, []int{3, 4})[1].Content; !strings.Contains(ask, "[4] The blue one, bought in 4.") || !strings.Contains(ask, "like [[4]]") {
 		t.Errorf("things without a number of their own aren't told apart:\n%s", ask)
