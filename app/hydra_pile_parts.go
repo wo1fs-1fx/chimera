@@ -156,8 +156,9 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 	if req.Loop {
 		r.mends = pileMendsLoop
 	}
-	cut := p.cut(clampInt(t.app.places(req.Private), 1, pilePlacesMost))
-	plan := hydraPlan{Title: p.title, Kind: "general", Summary: p.summary(len(cut))}
+	places := clampInt(t.app.places(req.Private), 1, pilePlacesMost)
+	cut := p.cut(places)
+	plan := hydraPlan{Title: p.title, Kind: "general", Summary: p.summary(len(cut), places)}
 	if p.form == pileCode {
 		plan.Kind = "code"
 	}
@@ -238,12 +239,15 @@ func (r *pileRun) ends(phase, text, note string) {
 }
 
 // summary is the line under the card's title.
-func (p *pile) summary(parts int) string {
+func (p *pile) summary(parts, places int) string {
 	switch {
 	case p.made:
-		return fmt.Sprintf("%s %s by one description. A list of what each one is came first, so that no two are alike. Now whoever is free takes the next part.", fmtNum(len(p.things)), p.many)
+		return fmt.Sprintf("%s %s by one description. A list of what each one is came first, so that no two are alike. Now %s.", fmtNum(len(p.things)), p.many,
+			map[bool]string{true: "whoever is free takes the next part", false: "they're written part by part"}[places > 1])
 	case parts == 1:
 		return fmt.Sprintf("The same job for every %s, and little enough for one computer.", p.one)
+	case places == 1:
+		return fmt.Sprintf("The same job for every %s, so it's done in %d parts, one after the other.", p.one, parts)
 	}
 	return fmt.Sprintf("The same job for every %s, so it's cut into %d parts. Whoever is free takes the next one.", p.one, parts)
 }

@@ -324,7 +324,8 @@ func TestAPileIsDealtOutToAllComputers(t *testing.T) {
 	}
 	run := pileTask(t, a, pileMails(24))
 	rec := hereEnds(t, run)
-	if rec.Phase != "done" || rec.Pile == nil || rec.Pile.Count != 24 || rec.Pile.Many != "mails" || rec.Title != "Customer mails" || len(rec.Steps) != 8 || len(rec.Pile.Back) != 0 {
+	if rec.Phase != "done" || rec.Pile == nil || rec.Pile.Count != 24 || rec.Pile.Many != "mails" || rec.Title != "Customer mails" || len(rec.Steps) != 8 || len(rec.Pile.Back) != 0 ||
+		rec.Summary != "The same job for every mail, so it's cut into 8 parts. Whoever is free takes the next one." {
 		t.Fatalf("%s %q, %d steps, %+v", rec.Phase, rec.Error, len(rec.Steps), rec.Pile)
 	}
 	m := replyOf(t, a, run)
@@ -800,8 +801,8 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 	if m := replyOf(t, a, run); rec.Phase != "done" || !slices.Equal(theMails(t, m.Content), upTo(20)) || !rec.Steps[0].Local {
 		t.Errorf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
 	}
-	if n := len(o.was("part")); n != len(rec.Steps) || n < 2 {
-		t.Errorf("%d parts were asked for, of %d", n, len(rec.Steps))
+	if n := len(o.was("part")); n != len(rec.Steps) || n < 2 || rec.Summary != fmt.Sprintf("The same job for every mail, so it's done in %d parts, one after the other.", n) {
+		t.Errorf("%d parts were asked for, of %d: %q", n, len(rec.Steps), rec.Summary)
 	}
 	for _, q := range o.was() {
 		if q.model != "mid:30b" { // neither the slowest, nor a small one beside it
