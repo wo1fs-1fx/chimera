@@ -823,6 +823,9 @@ func (n *Node) lendLoop() {
 			n.waitWake(2 * time.Second)
 			continue
 		}
+		if n.app.yours.look(running) { // where a model can't stand still: what its person's programs want, between two steps (yours.go)
+			continue
+		}
 		c, err := n.client()
 		if err != nil {
 			n.waitChange()
