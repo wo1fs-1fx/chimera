@@ -63,9 +63,10 @@ type Load struct {
 	Timing bool `json:"timing,omitempty"`
 }
 
-// strength is how much of a card a share n of its time is worth. A card with little to do runs slowly, so that little takes much
-// of its time: a laptop's desktop being drawn beside a model took 20% of it, and once the model stood still, 40 (Dec 27 2026).
-// A game that needs the card brings its clock up; half the top speed counts as all of it, since many never reach that.
+// strength is how much of a card a share n of its time is worth. A card with little to do runs slowly, so that little takes more
+// of its time than it would at full speed. A game that needs the card brings its clock up; half the top speed counts as all of it,
+// since many never reach that. (It was made for a laptop whose model gave way to nobody, Dec 27 2026. That card ran at 71%, so it
+// was something else: desktops, below.)
 func (l Load) strength(n int) int {
 	if n <= 0 || l.Clock <= 0 {
 		return n
@@ -451,8 +452,8 @@ func chimerasAmong(pids []int, self int, of func(pid int) (ppid int, name string
 }
 
 // desktops are the programs that draw a computer's desktop, by their names (Linux cuts them at 15 letters). They draw most while
-// something moves on it, Chimera's own lights as well: on a laptop they had a quarter of the card beside a model, and once it stood
-// still a third (Dec 27 2026).
+// something moves on it, Chimera's own lights as well. Beside a model on a laptop they had mostly 17 to 24% of the card, and the
+// model kept giving way to them, half of the time; left out, the others' share there was 0 to 2% (Dec 27 2026).
 var desktops = []string{"gnome-shell", "xorg", "xwayland", "mutter-x11-fram", "kwin_wayland", "kwin_x11", "plasmashell", "cinnamon", "muffin", "cosmic-comp",
 	"sway", "hyprland", "weston", "labwc", "wayfire", "niri", "river", "xfwm4", "marco", "compiz", "picom", "dwm", "windowserver"}
 

@@ -36,12 +36,12 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.4.5: and drawing it costs less (not released yet)
 
-- **What draws the desktop never holds a model up.** On a Linux laptop it still had a quarter of the card for as long as a step ran, and the model there went on making room for it. It's left out of what other programs use, on Macs and Windows too.
-- **Chimera's window on Linux is calmer.** The ring around the logo breathes while a step runs, and there that had the whole desktop drawn again at the screen's full rate. It breathes in small steps now.
+- **What draws the desktop never holds a model up.** On a Linux laptop the desktop had about a quarter of the card for as long as a step ran, so with 1.4.3 and 1.4.4 the model there kept making room for nobody and worked half of the time. It's left out of what other programs use, on Macs and Windows too.
+- **Chimera's window on Linux is calmer.** The ring around the logo breathes while a step runs. On Linux that has the whole desktop drawn again at the screen's full rate, so there it breathes in small steps now.
 
 ### 1.4.4: a desktop isn't work (not released yet)
 
-- **On a PC with a graphics card, a model gives way only to what needs the card.** A card with little to do runs slowly, and then drawing the desktop takes a big share of its time. With 1.4.3 a model on such a computer kept making room for nobody and worked half of the time. What a card does counts by how fast it runs now, and an alarm that comes to nothing isn't followed by the next one at once.
+- **On a PC with a graphics card, a model gives way only to what needs the card.** A card with little to do runs slowly, and then even a little takes a big share of its time. What a card does counts by how fast it runs now, and an alarm that comes to nothing isn't followed by the next one at once.
 
 ### 1.4.3: your own programs go first (not released yet)
 
