@@ -654,7 +654,7 @@ const effects = (target, options) => {
   else if (typeof target === 'string' && ['none', ...Object.keys(window.fxLooks || {})].some((k) => plainName(k) === target.toLowerCase().replace(/[ -]/g, ''))) { options = { look: target, ...options }; target = undefined; } // fx("Film")
   const { target: _, canvas: __, ...rest } = plain(options) ? options : typeof options === 'string' ? { look: options } : {}, all = [...live], el = () => (target ? meant(target) : biggest(document, 'canvas'));
   let p = without || all.find((q) => q.asked == target); if (!p && all.length) { const e = el(); p = e && all.find((q) => q.el === e); } if (p) return p.set(rest);
-  p = new Picture(target); p.set({ panel: true, ...rest }); p.first = { v: p.values(), name: p.name }; return p; // what Reset goes back to
+  p = new Picture(target); p.set({ panel: !window.__chimeraTools, ...rest }); p.first = { v: p.values(), name: p.name }; return p; // what Reset goes back to. (In Chimera's chat the panel is a tab over the page)
 };
 window.fx = Object.assign(effects, { NUMBERS, PALETTES, SIGNS, readCube });
 })();

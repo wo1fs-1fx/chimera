@@ -710,7 +710,7 @@ With **Detail** (beside Thinking) at Medium or more, a scene is filled with real
 
 What `pixel-art` brings is in `pixel.js`, beside the page as well: shapes that shade themselves, real dithering, dark outlines, and tiles that join without a seam. So a model only says what goes where, and small ones draw well with it: `/pixel-art a set for a game in a swamp at night: a frog on a lily pad, a crooked hut on stilts, a bat that flaps its wings, tiles for mud and moss`. Every picture has a **PNG** button (a moving one gives all its frames side by side), and **Save all** puts the whole set in a ZIP file. Together with a game's skill, it draws that game: `/platformer /pixel-art a fox collects lanterns in a snowy forest`. And asked for a picture, it draws one that moves and fills the window: `/pixel-art a lighthouse in a storm at night, its beam going round, waves against the rocks`. Qwen 4 35B is the smallest model that did this well in our tests.
 
-What `fx` brings is in `fx.js` and `looks.js`, beside the page. It takes what a page's canvas shows, in 2D or 3D, a picture or a video, and draws it once more with a look, so the game under it stays as it is. Ask in the chat your game is in: `/fx make it look like an old film`. The looks are Film, Noir, Warm evening, Cold night, Dream, VHS, Old TV, Game Boy, PICO-8, Blueprint, Print, Comic ink, and three made of letters: ASCII, Terminal and Typewriter. A small button in the page's upper right corner opens a panel with all of them and a slider for everything they're made of: light, contrast, colour, glow, grain, dark corners, pixels, dither, printed dots, ink outlines, scan lines, letters (their size, which signs, and their colour). **Hold: before** shows the picture without it, and **Copy** gives you what you've set as a few lines.
+What `fx` brings is in `fx.js` and `looks.js`, beside the page. It takes what a page's canvas shows, in 2D or 3D, a picture or a video, and draws it once more with a look, so the game under it stays as it is. Ask in the chat your game is in: `/fx make it look like an old film`. The looks are Film, Noir, Warm evening, Cold night, Dream, VHS, Old TV, Game Boy, PICO-8, Blueprint, Print, 1-bit, Lines, Amber, Red, Heat, Comic ink, and five made of letters: ASCII, Terminal, Typewriter, Zeros and ones, and Stars. The tab [**Effects**](#effects-and-c3d-assets-over-a-page) over the page does the same without a model. Where the page is opened by itself, a small button in its upper right corner opens a panel with all looks and a slider for everything they're made of: light, contrast, colour, glow, grain, dark corners, pixels, dither, printed dots, ink outlines, scan lines, letters (their size, which signs, and their colour). **Hold: before** shows the picture without it, and **Copy** gives you what you've set as a few lines.
 
 ![A train on a viaduct at sunset, as it is and in the fifteen looks of /fx](screenshots/fx.jpg)
 
@@ -767,6 +767,17 @@ Both work through [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and you never
 - **Which 3D tool gets the job.** With Hunyuan3D here too, *"a 3D model of this"* goes to the one with the better ratings, so a thumbs up on what you like settles it. Say *"with TRELLIS"* to pick this one. Hunyuan3D is quicker for bare shapes, and game models keep using it.
 - **Licences.** Each row says what installing it accepts. The one to know: MoGe-2, which measures the picture for a scene, is for non-commercial use only.
 - **Needs** macOS 14 or newer on a Mac.
+
+### Effects and C3D assets, over a page
+
+Over a game or a 3D scene in a chat stand two tabs. What you set there shows at once and is kept in the page, and no model has a hand in it.
+
+- **Effects** gives the picture a look: film, noir, an old video tape, a Game Boy, ASCII letters and more. Below them are the sliders a look is made of, and **All settings** has every one there is. **As it is** takes the look off again. A 3D model in a chat has the same tab beside **Edit**, for looking at it only.
+- **C3D assets** lists every 3D model in the scene, the biggest first, with its picture and how often it stands there. Drag a slider and it gets larger or smaller, from a quarter to four times: the church, or all fourteen gravestones at once. A thing grows from its foot, so nothing sinks into the ground, and what hangs in it goes along: the light stays in its lantern. Press a thing's picture and it swells for a moment, so you see which one it is. **Edit** opens it in Chimera3D Studio, and what you save there is in the scene at once.
+
+Both are kept as a few lines of the page itself, in the reply or in the page's file, and what they need lies beside it. So **Reload** and **Open in a window** show them, and the model sees them with your next message: *"make the church a little larger still"* goes on from there. The reply then says **edited by you**, and **Put back** brings back what the model wrote.
+
+For this, a page shown in a chat gets a small script of Chimera's first. All it tells Chimera is whether the page draws, which 3D models it has loaded, with a small picture of each, and what's set. Opened by itself, the page runs as it was written.
 
 ### Editing a model by hand
 
@@ -1027,7 +1038,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.4.1 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.4.2 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
@@ -1041,7 +1052,7 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
 
    On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
 
-2. **Press Update all.** The host's **Network** page now says that it's ready, by its number, such as **Chimera 1.4.1 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+2. **Press Update all.** The host's **Network** page now says that it's ready, by its number, such as **Chimera 1.4.2 is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Meanwhile it goes on lending; it stops only just before it restarts, and what waits for it is answered once it's back. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
 4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. Pictures and pages you had opened in windows of their own on a Mac are opened again too, each in its place. Open Chimera yourself in that moment, and it shows the new one as soon as that's up. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 

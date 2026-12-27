@@ -511,6 +511,7 @@ func (a *App) handleSavePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	_ = a.putPageFiles(sess.Folder, req.HTML) // a look or sizes set by hand need theirs beside it (page_tools.go)
 	writeJSON(w, 200, map[string]string{"path": target, "name": name})
 }
 
@@ -649,19 +650,24 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	if (rel == "" || rel == "index.html") && pg.file == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		page := pg.html
-		if onPhonePreview(r) {
-			page = withPhoneScript(page) // thumb controls for a game played with keys (phone_preview.go)
-		}
-		_, _ = w.Write([]byte(page))
+		_, _ = w.Write([]byte(shownPage(r, pg.html)))
 		return
 	}
-	if pg.folder == "" {
-		http.Error(w, "This chat has no folder, so the page's files can't be found.", http.StatusNotFound)
-		return
+	full, err := "", errors.New("no folder")
+	if pg.folder != "" {
+		full, err = insideFolder(pg.folder, rel)
 	}
-	full, err := insideFolder(pg.folder, rel)
 	if err != nil {
+		if b, ok := a.besideFile(rel); ok { // it belongs beside the page and isn't there (page_tools.go)
+			w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(rel)))
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(b)
+			return
+		}
+		if pg.folder == "" {
+			http.Error(w, "This chat has no folder, so the page's files can't be found.", http.StatusNotFound)
+			return
+		}
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -697,10 +703,10 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Cache-Control", "private, max-age=300")
 	}
-	if onPhonePreview(r) && isPageFile(full) && st.Size() <= previewMax {
+	if (onPhonePreview(r) || inChat(r)) && isPageFile(full) && st.Size() <= previewMax {
 		if b, err := io.ReadAll(io.LimitReader(f, previewMax+1)); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(withPhoneScript(string(b))))
+			_, _ = w.Write([]byte(shownPage(r, string(b))))
 			return
 		}
 	}

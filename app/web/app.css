@@ -23,6 +23,7 @@
   --ice-dim: rgba(147, 212, 238, .16);
   --amber: #e2b062;      /* finishing up / paused */
   --brick: #dc7462;      /* offline / problems */
+  --skill: #7572ee;      /* skills, in the context grid too (CTX_PARTS): no pink, the user's word, and far from all its other colors */
   --h: 93, 157, 181;     /* this computer's own color in a chat; a helper's own takes its place (app.js's helperHue) */
   --ht: 147, 212, 238;   /* the same, lighter, for words */
   --r-panel: 18px;
@@ -693,7 +694,7 @@ details.tool-call.err > summary { color: var(--amber); }
 .sl-item { display: grid; grid-template-columns: 40px max-content minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--silver); text-align: left; cursor: pointer; font-size: 13px; }
 .sl-item:hover { background: rgba(255,255,255,.05); }
 .sl-item[aria-selected="true"] { background: var(--ice-dim); }
-.sl-ico { display: grid; justify-content: center; color: #f2a1c0; }
+.sl-ico { display: grid; justify-content: center; color: var(--skill); }
 .sl-name { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
 .sl-about { min-width: 0; color: var(--pewter); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sl-off { color: var(--amber); font-size: 11px; }
@@ -703,7 +704,7 @@ details.tool-call.err > summary { color: var(--amber); }
 .cmd-chips { display: contents; }
 .cmd-chip { border-color: var(--edge); background: var(--panel-2); color: var(--silver); }
 .cmd-chip .cmd-sw { width: 24px; height: 10px; border-radius: 3px; }
-.cmd-chip .skill-ico { color: #f2a1c0; margin: -2px 0; }
+.cmd-chip .skill-ico { color: var(--skill); margin: -2px 0; }
 .cmd-chip .x { color: var(--lead); display: flex; margin: -2px -3px -2px 0; }
 .cmd-chip:hover .x { color: var(--silver); }
 .cmd-chip.over { border-style: dashed; color: var(--lead); text-decoration: line-through; }
@@ -1711,7 +1712,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .skill-new textarea { resize: vertical; line-height: 1.45; }
 .skill-new .err { color: var(--brick); margin: 0; }
 .skill-told { display: flex; align-items: center; gap: 7px; justify-content: flex-end; margin-top: 6px; color: var(--lead); font-size: 12.5px; text-align: right; }
-.skill-told .skill-ico { color: #f2a1c0; }
+.skill-told .skill-ico { color: var(--skill); }
 .by-chimera { display: flex; align-items: center; gap: 8px; color: var(--pewter); font-size: 13px; } /* Chimera's own message (characters.go) */
 .chimera-ico { color: var(--ice); }
 .char-ask { display: flex; gap: 10px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--edge-soft); border-radius: 10px; background: #1b1e21; font-size: 13px; }
@@ -1719,7 +1720,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .char-ask ul { margin: 4px 0 0; padding-left: 16px; color: var(--pewter); }
 .linkish { border: 0; background: none; padding: 0; color: var(--ice); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: rgba(147,212,238,.35); text-underline-offset: 2px; }
 .linkish:hover { text-decoration-color: currentColor; }
-.rail-list .kind .skill-ico { color: #f2a1c0; }
+.rail-list .kind .skill-ico { color: var(--skill); }
 /* the play of a page written from a skill (page_play.go), under the reply */
 .page-told { display: flex; gap: 9px; align-items: flex-start; margin: 10px 0 2px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; color: var(--pewter); background: var(--well); border: 1px solid var(--edge-soft); max-width: var(--read); }
 .page-told .led { margin-top: 5px; flex: none; }

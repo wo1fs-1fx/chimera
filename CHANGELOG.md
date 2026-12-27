@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.2** | not yet | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
 | **1.4.1** | not yet | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
 | **1.4.0** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps, `/fx` gives any game or picture a look and `/pixel-art` draws whole pictures that move, a 3D scene can be full of real models made by all your computers, Romulus & Remus find why a game can't be won, and a model hears far more of what's wrong with its page |
 | **1.3.7** | Dec 26, 2026 | Right repairs of a page go in, where a word in a comment had them turned down, models hear which line of a page broke a 3D scene's numbers or its shader and why a loop never ends, a small question no longer stops a big model on another computer, game objects and characters keep good textures of their own, and `/atmosphere` gives a 3D scene its sky, sea and weather ready-made |
@@ -29,6 +30,18 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.2: two tabs over a page (not released yet)
+
+Until now a model had to be asked for every change to a scene. Two tabs over the picture do the most wanted ones without it, at once and by hand.
+
+- **Effects.** The looks of `/fx` with their sliders, over every game and 3D scene in a chat: pick one, move what it's made of, and see it change. It's kept in the page, and **As it is** takes it off. Asking for a look in words works as before.
+- **C3D assets.** Every 3D model in the scene, with its picture, how often it stands there and a slider for its size: the church larger, all the gravestones smaller. It grows from its foot, what stands on it stays on it, and the light stays in its lantern. **Edit** opens the thing in Chimera3D Studio. Sizes are kept in the page, too, and a model asked for more goes on from them.
+- **A 3D model by itself** has the looks as well, under its preview.
+- **Seven more looks,** first tried on 58 models in a gallery: 1-bit, Lines, Amber, Red, Heat, Zeros and ones, and Stars. The letters of ASCII, Terminal and Typewriter are finer, so one still sees what a scene is.
+- **Download takes a page's look along.** The saved page used to look for the effects beside it and showed none.
+- **Skills are indigo where they were pink,** in the context display, the `/` menu and beside a message. The pink was hard to tell from what tools take up.
+- **No torn characters in a scene.** One on the shelf whose skin tears as it moves isn't offered to a new scene any more.
 
 ### 1.4.1: what the first scene tripped over (not released yet)
 

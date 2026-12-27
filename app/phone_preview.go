@@ -72,14 +72,7 @@ var (
 
 // withPhoneScript puts phonePageScript first in a page: right after <head>, else after
 // <html>, else after the doctype, else at the very start. The page is otherwise as written.
-func withPhoneScript(page string) string {
-	for _, re := range []*regexp.Regexp{headOpenRe, htmlOpenRe, doctypeRe} {
-		if loc := re.FindStringIndex(page); loc != nil {
-			return page[:loc[1]] + phonePageScript + page[loc[1]:]
-		}
-	}
-	return phonePageScript + page
-}
+func withPhoneScript(page string) string { return firstInHead(page, phonePageScript) }
 
 // isPageFile: a file of a chat's folder that a phone's preview gets the script in.
 func isPageFile(name string) bool {

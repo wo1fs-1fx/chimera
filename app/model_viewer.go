@@ -23,5 +23,9 @@ func serveViewer3D(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
+	if inChat(r) { // with what the Effects over it need (page_tools.go)
+		_, _ = w.Write([]byte(firstInHead(string(viewer3dHTML), "<script>"+pageToolsJS+"</script>")))
+		return
+	}
 	_, _ = w.Write(viewer3dHTML)
 }

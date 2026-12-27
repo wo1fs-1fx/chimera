@@ -230,6 +230,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.assetToolRoutes(mux)
 	a.bigModelRoutes(mux) // models bigger than the memory, run from the drive (bigmodels_api.go)
 	a.edit3dRoutes(mux)
+	a.pageToolRoutes(mux) // the tabs over a page's preview: Effects and C3D assets (page_tools.go)
 	a.windowRoutes(mux)
 	a.vmcRoutes(mux) // a chat's visual memory (vmc_chat.go)
 	a.permitRoutes(mux)
