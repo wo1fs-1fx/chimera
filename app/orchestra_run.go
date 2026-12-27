@@ -155,21 +155,11 @@ func (r *orchRun) makePlan(ctx context.Context) error {
 		} else if err != nil {
 			return err
 		}
-		p, err := readOrchPlan(said.Text)
-		var wrong orchWrong
-		if err != nil {
-			why := err.Error()
-			if said.Cut {
-				why = "the plan was cut off, for it was longer than it may be: write a shorter one"
-			}
-			wrong = orchWrong{why}
-		} else {
-			wrong = r.cat.check(&p, orchPaths(r.req.Files), slices.Concat(orchPaths(r.req.Made), r.again)...)
-		}
+		p, wrong := readOrchTry(said.Text, said.Cut, r.cat, orchPaths(r.req.Files), slices.Concat(orchPaths(r.req.Made), r.again))
 		r.rec.Tries = append(r.rec.Tries, orchTry{Said: said, Wrong: wrong})
 		if len(wrong) == 0 {
-			r.plan, r.wrote = &p, orchOnlyJSON(said.Text)
-			r.rec.Plan = &p
+			r.plan, r.wrote = p, orchOnlyJSON(said.Text)
+			r.rec.Plan = p
 			return nil
 		}
 		if try == orchPlanTries {
@@ -177,6 +167,18 @@ func (r *orchRun) makePlan(ctx context.Context) error {
 		}
 		talk = orchAskAgain(talk, orchOnlyJSON(said.Text), wrong.words())
 	}
+}
+
+// readOrchTry reads a model's plan and checks it. There's none to read in some answers (nil), and then that's what's wrong.
+func readOrchTry(said string, cut bool, c *orchCatalogue, given, own []string) (*orchPlan, orchWrong) {
+	p, err := readOrchPlan(said)
+	switch {
+	case err != nil && cut:
+		return nil, orchWrong{"the plan was cut off, for it was longer than it may be: write a shorter one"}
+	case err != nil:
+		return nil, orchWrong{err.Error()}
+	}
+	return &p, c.check(&p, given, own...)
 }
 
 var errNoPlan = errors.New("no plan came of it that could work")
