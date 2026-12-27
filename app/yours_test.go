@@ -89,14 +89,32 @@ func TestAPersonsOwnProgramsGoFirst(t *testing.T) {
 	}{
 		{what: "nobody else", secs: 10 * minute, theirs: between(0, 0, 0, 0), least: 100, most: 100, told: ""},
 		{what: "a window opens", secs: minute, theirs: between(10, 10.9, 40, 90), least: 100, most: 100, told: ""},
+		{what: "two windows open, a while apart", secs: minute, theirs: func(sec float64) (int, int) {
+			if sec >= 10 && sec < 10.9 || sec >= 30 && sec < 30.9 {
+				return 40, 90
+			}
+			return 3, 3
+		}, least: 100, most: 100, told: ""},
+		{what: "a game that pauses to load", secs: 2 * minute, theirs: func(sec float64) (int, int) {
+			if sec > 60 || int(sec)%8 >= 6 { // two seconds in eight, until it's closed
+				return 3, 3
+			}
+			return 25, 95
+		}, least: 50, most: 62, told: "waits,", stops: -1, begins: "wwww...", endsWith: strings.Repeat("w", 100)},
 		{what: "a desktop that shows beside the model and wants little", secs: 10 * minute, theirs: between(0, 1e9, 15, 20), least: 98, most: 99, told: "", stops: 7},
-		{what: "a game that wants all of it", secs: 2 * minute, theirs: between(20, 80, 25, 95), least: 40, most: 60, told: "waits,turns,", stops: -1, endsWith: "wwwwwwwwww"},
+		{what: "a game that wants all of it", secs: 2 * minute, theirs: between(20, 80, 25, 95), least: 40, most: 60, told: "waits,", stops: -1, endsWith: "wwwwwwwwww"},
 		{what: "a render that never ends", secs: 20 * minute, theirs: between(0, 1e9, 20, 100), least: 7, most: 12, told: "waits,", stops: -1, begins: "wwww..."},
+		{what: "a render that ends in lighter work", secs: 2 * minute, theirs: func(sec float64) (int, int) {
+			if sec < 30 {
+				return 20, 100
+			}
+			return 20, 45
+		}, least: 30, most: 45, told: "waits,turns,", stops: -1},
 		{what: "a film cut beside it", secs: 10 * minute, theirs: between(0, 1e9, 20, 45), least: 45, most: 55, told: "turns,", stops: -1},
 		{what: "a program that can't be made room for", secs: 10 * minute, theirs: between(0, 1e9, 30, 100), cantFrom: 0.1, least: 100, most: 100, told: ""},
 		{what: "a chat here that begins meanwhile", secs: minute, theirs: between(0, 1e9, 30, 100), cantFrom: 12, least: 80, most: 90, told: "waits,", stops: 1, begins: "wwww...", endsWith: strings.Repeat("w", 90)},
 		{what: "a card that doesn't say who uses it, free", secs: 10 * minute, theirs: between(0, 1e9, -1, 5), least: 96, most: 99, told: "", stops: 9},
-		{what: "a card that doesn't say, and a game", secs: 10 * minute, theirs: between(90, 400, -1, 90), least: 40, most: 60, told: "waits,turns,", stops: -1, endsWith: "wwwwwwwwww"},
+		{what: "a card that doesn't say, and a game", secs: 10 * minute, theirs: between(90, 400, -1, 90), least: 40, most: 60, told: "waits,", stops: -1, endsWith: "wwwwwwwwww"},
 	} {
 		did, told, stops := yoursPlay(c.secs, c.theirs, c.cantFrom)
 		if n := share(did); n < c.least || n > c.most || strings.Join(told, ",") != c.told || strings.Contains(did, "?") || strings.Contains(did, "never") ||
@@ -190,6 +208,12 @@ func TestNothingNewBeginsWhileAPersonWorks(t *testing.T) {
 	a.node.ranAt = time.Now()
 	if a.yours.heard(load(99, 99)); a.yours.waits() != "" {
 		t.Error("the end of a step counts as its person's work")
+	}
+	// Nor is it what a Head does there for the network, however long.
+	a.node.ranAt = time.Now().Add(-time.Hour)
+	a.node.running["head"] = &runningStep{ID: "head"}
+	if a.yours.heard(load(99, 99)); a.yours.waits() != "" {
+		t.Error("a Head's work for the network counts as its person's")
 	}
 }
 

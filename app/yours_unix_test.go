@@ -183,7 +183,7 @@ func TestOnlyTheNetworksModelStandsStill(t *testing.T) {
 		{"a Head", func() { step("0", "", false) }, nil},
 		{"a model that isn't one of these", func() { step("1", "moth:9b", true) }, nil},
 		{"one by its file", func() { step("1", "bee:1b", true) }, pids[:1]},
-		{"one by the folder that Ollama made for it", func() { step("1", "wasp:2b", true) }, pids[1:2]},
+		{"one by the folder that Ollama made for it", func() { step("1", "Wasp:2b", true) }, pids[1:2]},
 		{"both", func() { step("2", "Bee:1b", true) }, pids[:2]},
 	} {
 		c.do()
@@ -208,12 +208,17 @@ func TestOnlyTheNetworksModelStandsStill(t *testing.T) {
 
 // A program that's asked to end while it stands still does so at once.
 func TestAProgramThatStandsStillEnds(t *testing.T) {
-	cmd := exec.Command("/bin/sh", "-c", "sleep 60")
+	cmd := exec.Command("/bin/sh", "-c", `trap "exit 0" TERM; echo; while :; do sleep 0.05; done`) // puts its things away first, as a model's server does
 	newProcessGroup(cmd)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer killGroup(cmd)
+	_, _ = bufio.NewReader(out).ReadString('\n') // it's ready to hear it
 	ended := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(ended) }()
 	if len(standStill([]int{-cmd.Process.Pid})) != 1 {
@@ -268,6 +273,42 @@ func TestTheNetworksWorkGivesWayHere(t *testing.T) {
 	if a.yours.waits() != "" || !counts(count, 5*time.Second) {
 		t.Fatal("it waits for nobody")
 	}
+	// A second model works here for a while. When its step ends, the first one's still gives way.
+	other, countOther := aCounter(t)
+	a.engines.mu.Lock()
+	a.engines.engines["reader"] = &engine{spec: EngineSpec{ID: "reader", Name: "Reader"}, status: "ready", cmd: &exec.Cmd{Process: &os.Process{Pid: other}}}
+	a.engines.mu.Unlock()
+	rs2 := &runningStep{ID: "s2", engine: "reader"}
+	second := a.yours.begin(rs2, (&relay{}).waits)
+	theirs(30, 90)
+	until("waiting", func() bool { return a.yours.waits() != "" })
+	theirs(3, 4)
+	until("going on", func() bool { return a.yours.waits() == "" && counts(count, time.Second) })
+	a.node.mu.Lock()
+	a.node.running["s2"] = rs2 // from here on both programs are the network's
+	a.node.mu.Unlock()
+	theirs(30, 90)
+	if got := a.node.modelPrograms(); len(got) != 2 || !slices.Contains(got, -pid) || !slices.Contains(got, -other) {
+		t.Errorf("%v would stand still, want both engines with all that they started, -%d and -%d", got, pid, other)
+	}
+	until("both standing still", func() bool {
+		return a.yours.waits() != "" && !counts(count, 200*time.Millisecond) && !counts(countOther, 200*time.Millisecond)
+	})
+	a.yours.mu.Lock()
+	if !a.yours.guard.covers(a.yours.still) || len(a.yours.still) != 2 {
+		t.Errorf("%v stand still, and the guard would only have others go on", a.yours.still)
+	}
+	a.yours.mu.Unlock()
+	theirs(3, 4)
+	until("both going on", func() bool {
+		return a.yours.waits() == "" && counts(count, time.Second) && counts(countOther, time.Second)
+	})
+	a.node.mu.Lock()
+	delete(a.node.running, "s2")
+	a.node.mu.Unlock()
+	if took := second(); took < time.Second {
+		t.Errorf("the second one stood still for %v", took)
+	}
 	theirs(30, 90)
 	name := a.config().DeviceName
 	until("waiting", func() bool { return said() == "Waits: other programs on "+name+" need its graphics chip true" })
@@ -320,6 +361,17 @@ func TestTheNetworksWorkGivesWayHere(t *testing.T) {
 	a.yours.heard(&Load{GPU: 10, Others: 10})
 	if a.yours.waits() != "" {
 		t.Error("they're done, and nothing new begins")
+	}
+	// Switched off, it works on whatever they do.
+	a.updateConfig(func(c *Config) { c.YoursLast = true })
+	a.node.mu.Lock()
+	a.node.running["s1"] = rs
+	a.node.mu.Unlock()
+	stood = a.yours.begin(rs, out.waits)
+	theirs(30, 90)
+	time.Sleep(5 * time.Second)
+	if took := stood(); took != 0 || !counts(count, time.Second) || a.yours.waits() != "" {
+		t.Errorf("it gives way though it isn't to (%v)", took)
 	}
 }
 
@@ -388,6 +440,16 @@ func (n *yoursNet) still() (since time.Time) {
 	return since
 }
 
+// held is the longest that a step stood still in all, as the host was told at its end.
+func (n *yoursNet) held() (ms int64) {
+	n.hub.mu.Lock()
+	defer n.hub.mu.Unlock()
+	for _, st := range n.hub.steps {
+		ms = max(ms, st.Stats.HeldMS)
+	}
+	return ms
+}
+
 func (n *yoursNet) until(what string, ok func() bool) {
 	n.t.Helper()
 	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
@@ -454,6 +516,12 @@ func TestAReplyWaitsForAnotherComputersPerson(t *testing.T) {
 	n.until("told of it", func() bool {
 		return n.host(func(d *hubDevice) bool { return d.givesWay && !d.lending && d.lendsSoon })
 	})
+	n.hub.mu.Lock()
+	view := n.hub.snapshotLocked(n.hub.st.Devices["a"])
+	n.hub.mu.Unlock()
+	if !slices.ContainsFunc(view.Devices, func(d DeviceView) bool { return d.ID == "w" && d.GivesWay }) {
+		t.Error("the Network page isn't told of it")
+	}
 	second, _, _ := n.ask("hello there"+counted, "fake") // for that computer alone: it waits, and isn't refused
 	time.Sleep(1200 * time.Millisecond)
 	if l := length(); l != at || !n.host(func(d *hubDevice) bool { return n.hub.activeLocked(d.ID) == 1 }) {
@@ -476,9 +544,20 @@ func TestAReplyWaitsForAnotherComputersPerson(t *testing.T) {
 	if runs != 1 { // the second reply's alone: the first was slower than its model is
 		t.Errorf("speeds were noted from %d replies, want 1", runs)
 	}
+	if held := n.held(); held < 2000 || held > 20000 {
+		t.Errorf("the host hears that it stood still for %d ms", held)
+	}
 	if rest := n.lent.node.idleFor(); rest <= 0 || rest > time.Minute {
 		t.Errorf("nothing of the network's has run there for %v", rest)
 	}
+	// With nothing of the network's there, its person's programs keep new work away all the same.
+	n.lent.node.mu.Lock()
+	n.lent.node.ranAt = time.Now().Add(-time.Hour)
+	n.lent.node.mu.Unlock()
+	n.theirs(90)
+	n.until("kept for its person", func() bool { return n.host(func(d *hubDevice) bool { return d.givesWay && !d.lending }) })
+	n.theirs(0)
+	n.until("lending again", func() bool { return n.host(func(d *hubDevice) bool { return !d.givesWay && d.lending }) })
 }
 
 // The same with a model in Ollama: it's Ollama's program for that model that stands still, and only a reply that was never held up
@@ -526,15 +605,9 @@ func TestAReplyFromOllamaWaitsToo(t *testing.T) {
 	if l := length(); l != at {
 		t.Errorf("it writes on: %d, then %d", at, l)
 	}
-	var held int64
 	n.theirs(0)
 	waitSaved(t, n.me, gen)
-	n.hub.mu.Lock()
-	for _, st := range n.hub.steps {
-		held = max(held, st.Stats.HeldMS)
-	}
-	n.hub.mu.Unlock()
-	if held < 2000 || held > 20000 {
+	if held := n.held(); held < 2000 || held > 20000 {
 		t.Errorf("the host hears that it stood still for %d ms", held)
 	}
 	if got := noted(); got != before {

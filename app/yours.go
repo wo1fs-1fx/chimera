@@ -100,16 +100,22 @@ func (w yoursWatch) run(ctx context.Context) {
 // give lets them have the chip until they're done with it: n is what they took at the last look.
 func (w yoursWatch) give(ctx context.Context, n int) {
 	defer func() { w.hold(false); w.tell("") }()
-	calm, breath := 0, w.now()
+	calm, some, breath := 0, 0, w.now()
 	for ctx.Err() == nil && calm < yoursCalm {
 		ours := yoursTurn
-		if n >= yoursMuch {
+		switch {
+		case n >= yoursMuch:
+			some = 3
 			w.tell(yoursWaits)
 			if ours = yoursBreathes; w.now().Sub(breath) < yoursBreath {
 				ours = 0
 			}
-		} else {
-			w.tell(yoursTurns)
+		case n >= yoursSome: // a look or two of it, on the way from much to nothing or back, say nothing new
+			if some--; some <= 0 {
+				w.tell(yoursTurns)
+			}
+		default:
+			some = 3
 		}
 		if ours > 0 {
 			w.hold(false)
@@ -382,7 +388,7 @@ func (n *Node) modelPrograms() (pids []int) {
 func (m *EngineManager) program(id string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e := m.engines[id]; e != nil && e.cmd != nil && e.cmd.Process != nil && !e.external {
+	if e := m.engines[id]; e != nil && e.cmd != nil && e.cmd.Process != nil {
 		return e.cmd.Process.Pid
 	}
 	return 0
