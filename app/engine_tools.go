@@ -456,6 +456,7 @@ type toolSet struct {
 	calls   int
 	writes  int             // write_file and edit_file calls in this reply
 	looker  string          // a vision model this reply loaded into Ollama, to let go of after
+	eyes    string          // the model in Ollama that looks, when it's to be another than describeModel's ("")
 	skills  map[string]bool // skill files read in this reply (read_skill)
 	// status says what a long call is doing now, on the reply's status line (nil: nowhere).
 	status func(string)
@@ -2141,7 +2142,7 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 	if t.part != nil {
 		shownQ = fmt.Sprintf("Looked closer at %s: %s", t.was, shortLine(q, 90))
 	}
-	m, ok := ts.app.describeModel()
+	m, ok := ts.looks()
 	if !ok {
 		return "There's no vision model on this computer to look with (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama), so nothing looked at it.",
 			"Couldn't look at " + t.name + ": no vision model here", true
@@ -2172,7 +2173,7 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 	prompt += "\nAnswer in plain words, in at most 200 words."
 	lctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
-	ans, err := client.ChatImageN(lctx, m.Name, lookAtSystem, prompt, data, nil, 700)
+	ans, err := ts.askEyes(lctx, client, m.Name, prompt, data, 700)
 	if !loaded && ts.looker == "" {
 		ts.looker = m.Name // it's loaded now: let go of after the reply (finish)
 	}
@@ -2359,6 +2360,22 @@ func ollamaHas(ctx context.Context, client *OllamaClient, name string) (loaded, 
 		}
 	}
 	return false, true
+}
+
+// looks is the model that looks at things for this reply.
+func (ts *toolSet) looks() (ModelInfo, bool) {
+	if ts.eyes != "" {
+		return ts.app.visionModel(ts.eyes)
+	}
+	return ts.app.describeModel()
+}
+
+// askEyes has the model that looks answer about a picture.
+func (ts *toolSet) askEyes(ctx context.Context, client *OllamaClient, model, prompt string, picture []byte, most int) (string, error) {
+	if ts.eyes != "" {
+		return client.ChatImageIn(ctx, model, lookAtSystem, prompt, picture, most)
+	}
+	return client.ChatImageN(ctx, model, lookAtSystem, prompt, picture, nil, most)
 }
 
 // visionLoaded says whether a look can skip the room check: the vision model is in memory now,

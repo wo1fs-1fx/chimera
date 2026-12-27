@@ -224,6 +224,9 @@ func (c *HubClient) Fail(ctx context.Context, id string, f failReq) error {
 }
 
 func (c *HubClient) Submit(ctx context.Context, req submitReq) (string, error) {
+	if err := trialMay(req.Target); err != nil {
+		return "", err
+	}
 	var out struct {
 		ID string `json:"id"`
 	}

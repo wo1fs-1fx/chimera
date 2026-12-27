@@ -219,6 +219,9 @@ func (c *orchCLI) plan(q orchCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cat.asked = ""; len(q.Talk) > 1 { // (orchAskPlan's)
+		_, cat.asked, _ = strings.Cut(q.Talk[1].Content, "\n\n# The request\n")
+	}
 	told := orchPlanTold{Wrong: []string{}, Judged: []string{}}
 	p, wrong := readOrchTry(q.Said, q.Cut, cat, q.Files, nil)
 	if p != nil {
@@ -227,7 +230,7 @@ func (c *orchCLI) plan(q orchCall) (any, error) {
 	if len(wrong) > 0 {
 		told.Wrong = wrong
 		if q.Talk != nil {
-			told.Again = orchAskAgain(q.Talk, orchOnlyJSON(q.Said), wrong.words())
+			told.Again = orchAskAgain(q.Talk, p.shown(q.Said), wrong.words())
 		}
 	} else if q.Expect != nil {
 		told.Judged = append(told.Judged, q.Expect.judge(p, cat)...)
@@ -292,7 +295,7 @@ func (c *orchCLI) check(ctx context.Context, q orchCall) (any, error) {
 	ts := &toolSet{app: a, folder: q.Folder, set: toolSetVersion, status: func(string) {}}
 	var look orchLook
 	if c.ollama != "" {
-		look = ts.lookHere()
+		look = ts.lookHere("")
 	}
 	t := ts.tester(look)
 	t.answer = q.Answer

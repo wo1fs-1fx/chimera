@@ -539,10 +539,41 @@ func (c *OllamaClient) ChatImage(ctx context.Context, model, system, user string
 	return c.ChatImageN(ctx, model, system, user, image, format, 400)
 }
 
+// lookWindow is as much as a picture, a question about it and its answer need.
+const lookWindow = 8192
+
+// windowNow is the window a model is loaded with (0: it isn't loaded, or Ollama doesn't say).
+func (c *OllamaClient) windowNow(ctx context.Context, model string) int {
+	ps, err := c.PS(ctx)
+	if err != nil {
+		return 0
+	}
+	for _, m := range ps {
+		if strings.EqualFold(m.Name, model) || strings.EqualFold(m.Model, model) {
+			return m.Context
+		}
+	}
+	return 0
+}
+
 // ChatImageN is ChatImage with room for an answer of up to numPredict tokens.
 func (c *OllamaClient) ChatImageN(ctx context.Context, model, system, user string, image []byte, format json.RawMessage, numPredict int) (string, error) {
+	return c.chatImage(ctx, model, system, user, image, format, map[string]any{"temperature": 0, "num_predict": numPredict})
+}
+
+// ChatImageIn is ChatImageN for a model that's at work here: it keeps the window it's loaded with, for with another one Ollama
+// would load it anew, and once more for whoever it works for.
+func (c *OllamaClient) ChatImageIn(ctx context.Context, model, system, user string, image []byte, numPredict int) (string, error) {
+	options := map[string]any{"temperature": 0, "num_predict": numPredict}
+	if n := c.windowNow(ctx, model); n >= lookWindow {
+		options["num_ctx"] = n
+	}
+	return c.chatImage(ctx, model, system, user, image, nil, options)
+}
+
+func (c *OllamaClient) chatImage(ctx context.Context, model, system, user string, image []byte, format json.RawMessage, options map[string]any) (string, error) {
 	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m",
-		"options": map[string]any{"temperature": 0, "num_predict": numPredict},
+		"options": options,
 		"messages": []map[string]any{{"role": "system", "content": system},
 			{"role": "user", "content": user, "images": []string{base64.StdEncoding.EncodeToString(image)}}}}
 	if format != nil {

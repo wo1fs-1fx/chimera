@@ -40,7 +40,7 @@ class Plans(Case):
         def say(talk, body):
             if talk[-1]["content"].endswith("Write a haiku about a lighthouse in fog.") or len(talk) > 2:
                 return ALONE
-            return '{"pieces": [{"id": "a", "by": "job", "prompt": "x"}]}'
+            return '{"pieces": [{"id": "a", "by": "job", "prompt": "x", "makes": "a.md"}]}'
         requests = {"requests": [
             {"id": "a-1", "group": "simple", "request": "Write a haiku about a lighthouse in fog.", "plan": {"alone": True}, "result": [{"kind": "length", "min": 5}]},
             {"id": "a-2", "group": "page", "request": "Make a page.", "plan": {"alone": False}, "result": [{"kind": "length", "min": 5}]}]}
@@ -115,7 +115,8 @@ class Whole(Case):
             row = measure.rows_of("three", "whole").rows[0]
             self.assertTrue(row["right"], (row, [b["messages"][-1]["content"][:300] for b in m.asked]))
             self.assertIn("| three | 1 | 1 | 100%", said)
-            self.assertEqual([row[k] for k in ("worked", "judged", "pieces", "done", "rounds", "ended", "plans", "words")], [True, [], 1, 1, 1, "done", 1, 1])
+            self.assertEqual([row[k] for k in ("worked", "judged", "pieces", "done", "rounds", "ended", "plans")], [True, [], 1, 1, 1, "done", 1])
+            self.assertGreaterEqual(row["words"], 2)
             session, _ = app.last(row["chat"])
             self.assertEqual((session["title"], session["group"]), ("three: t-1, 1", app.group("Tests")))
             with open(row["file"]) as f:
@@ -129,6 +130,12 @@ class Whole(Case):
             self.assertIn("0 requests to do, 1 done already", run("whole", "--as", "four", "--lead", "alone", *args))
             self.assertEqual(len(m.asked), asked)
             self.assertIn("| three | 1 | 1 | 100% (21% to 100%) | 100%", run("report", "four", "three"))
+
+
+class Sets(unittest.TestCase):
+    def test_what_judges_a_result_is_there(self):
+        named = [measure.script_of(q) for s in ("requests", "held-out") for q in chimera.Requests(s).list if q.get("script")]
+        self.assertTrue(len(named) > 3 and all(map(os.path.isfile, named)), named)
 
 
 class Numbers(unittest.TestCase):
