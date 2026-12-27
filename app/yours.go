@@ -114,8 +114,6 @@ func (w yoursWatch) give(ctx context.Context, n int) {
 			if some--; some <= 0 {
 				w.tell(yoursTurns)
 			}
-		default:
-			some = 3
 		}
 		if ours > 0 {
 			w.hold(false)

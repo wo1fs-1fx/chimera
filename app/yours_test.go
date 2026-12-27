@@ -96,11 +96,11 @@ func TestAPersonsOwnProgramsGoFirst(t *testing.T) {
 			return 3, 3
 		}, least: 100, most: 100, told: ""},
 		{what: "a game that pauses to load", secs: 2 * minute, theirs: func(sec float64) (int, int) {
-			if sec > 60 || int(sec)%8 >= 6 { // two seconds in eight, until it's closed
+			if sec > 80 || int(sec)%10 >= 7 { // three seconds in ten, until it's closed
 				return 3, 3
 			}
 			return 25, 95
-		}, least: 50, most: 62, told: "waits,", stops: -1, begins: "wwww...", endsWith: strings.Repeat("w", 100)},
+		}, least: 38, most: 56, told: "waits,", stops: -1, begins: "wwww...", endsWith: strings.Repeat("w", 50)},
 		{what: "a desktop that shows beside the model and wants little", secs: 10 * minute, theirs: between(0, 1e9, 15, 20), least: 98, most: 99, told: "", stops: 7},
 		{what: "a game that wants all of it", secs: 2 * minute, theirs: between(20, 80, 25, 95), least: 40, most: 60, told: "waits,", stops: -1, endsWith: "wwwwwwwwww"},
 		{what: "a render that never ends", secs: 20 * minute, theirs: between(0, 1e9, 20, 100), least: 7, most: 12, told: "waits,", stops: -1, begins: "wwww..."},
@@ -320,5 +320,18 @@ func TestStandingStillDoesntMakeAComputerSlow(t *testing.T) {
 	}
 	if all, less := secs(0), secs(60_000); all < 99 || all > 101 || less < 39 || less > 41 {
 		t.Errorf("a step of 100 s counts as %.0f, and as %.0f when it stood still for 60 of them", all, less)
+	}
+}
+
+// Whoever asked reads each change once, however often it's looked at.
+func TestAChangeIsToldOnce(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	var told []string
+	a.yours.works = map[*runningStep]func(how, words string){{ID: "1"}: func(how, words string) { told = append(told, how+": "+words) }}
+	for _, how := range []string{"", yoursWaits, yoursWaits, yoursWaits, "", ""} {
+		a.yours.tell(how)
+	}
+	if len(told) != 2 || !strings.HasPrefix(told[0], "waits: Waits: ") || told[1] != ": Goes on" {
+		t.Errorf("told %q", told)
 	}
 }
