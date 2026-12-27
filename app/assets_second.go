@@ -36,7 +36,7 @@ func (r *assetRun) secondLocked(m assetMaker) *assetStep {
 		if d, ok := r.took[m.lane()+" "+s.kind]; ok {
 			wait = 2*d + secondMore
 		}
-		if s.own && !m.Paints {
+		if s.own && !(s.kind == "mesh" && m.Paints || s.kind == "surface" && m.Surface != "") {
 			wait = max(wait, secondPainted)
 		}
 		if left := wait - time.Since(s.began); left > 0 {
@@ -53,7 +53,7 @@ func (r *assetRun) secondLocked(m assetMaker) *assetStep {
 		}
 		return nil
 	}
-	slow.twin = &assetStep{job: slow.job, kind: slow.kind, avoid: slow.avoid, twin: slow}
+	slow.twin = &assetStep{job: slow.job, kind: slow.kind, avoid: slow.avoid, plain: slow.plain, twin: slow}
 	return slow.twin
 }
 

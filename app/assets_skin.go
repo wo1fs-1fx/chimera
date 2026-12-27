@@ -7,7 +7,6 @@ package main
 // round nobody ever sees the inside, so it's marked to be drawn from outside, and both are gone.
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"math"
@@ -98,16 +97,7 @@ func oneSided(glb []byte) []byte {
 	if err != nil {
 		return glb
 	}
-	for len(js)%4 != 0 {
-		js = append(js, ' ')
-	}
-	var out bytes.Buffer
-	out.Write(glb[:8])
-	binary.Write(&out, binary.LittleEndian, []uint32{uint32(20 + len(js) + len(glb) - 20 - n), uint32(len(js))})
-	out.Write(glb[16:20])
-	out.Write(js)
-	out.Write(glb[20+n:])
-	return out.Bytes()
+	return withDoc(glb, js)
 }
 
 // closed says whether a mesh is a skin without an edge, its outside out: each side of each triangle belongs to one other

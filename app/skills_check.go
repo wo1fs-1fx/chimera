@@ -181,6 +181,9 @@ func (r *pageRig) before(ctx context.Context, js string) (drop func()) {
 	r.scripts = append(r.scripts, x)
 	return func() {
 		r.scripts = slices.DeleteFunc(r.scripts, func(y *rigScript) bool { return y == x })
+		if r.cc == nil || r.quiet {
+			return
+		}
 		_, _ = r.cc.call(ctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": x.id})
 	}
 }
@@ -373,7 +376,11 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 	if r.play.Load() { // the page's documents are asked about from here on (keep)
 		pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
 		if _, err := r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}}); err == nil {
-			defer func() { _, _ = r.cc.call(ctx, "Fetch.disable", nil) }()
+			defer func() {
+				if !log.silent.Load() {
+					_, _ = r.cc.call(ctx, "Fetch.disable", nil)
+				}
+			}()
 		}
 	}
 	navRes, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base})
@@ -448,6 +455,13 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 			problems = append(problems, why)
 		}
 		time.Sleep(map[bool]time.Duration{true: 50, false: 300}[r.brief] * time.Millisecond)
+	}
+	if !stuck { // from here on it's asked for more, and what's asked of a page that doesn't answer waits for good
+		if where, is := log.unstick(ctx, r.cc); log.silent.Load() {
+			return out
+		} else if is {
+			froze(where)
+		}
 	}
 	if r.brief {
 		log.mu.Lock()

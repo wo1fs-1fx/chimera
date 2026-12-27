@@ -433,7 +433,7 @@ func TestMakeAssetsSaysWhatItCantDo(t *testing.T) {
 		t.Error("the shooter is listed for set 5 only")
 	}
 	res, _, _ = toolCall(t, ts, "read_skill", `{"name": "shooter"}`)
-	for _, want := range []string{"You don't: call make_assets with that list", "This chat's Detail is medium, so it may make up to 2 characters, 3 3D props and 3 of plants, ground and sky",
+	for _, want := range []string{"You don't: call make_assets with that list", "This chat's Detail is medium, so it may make up to 2 characters, 3 3D props and 3 of plants, ground, walls and sky",
 		"No 3D tool is online", "This chat has no models yet, so ask for every one the game will use, in one call.", "call asset_status with wait_seconds before you check the page",
 		"Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them."} {
 		if !strings.Contains(res, want) {
@@ -519,7 +519,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	}
 	plan, wait := reply.Rounds[0].Calls[0], reply.Rounds[2].Calls[0]
 	for _, want := range []string{"Chimera is making 4 assets on this computer.", "assets/crate.glb (object \"crate\": a wooden crate): 1.10 m on its longest side",
-		"assets/ground.png (ground \"ground\": mud)", "Left out cart: more than this chat's Detail allows", "They aren't in the folder yet"} {
+		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than this chat's Detail allows", "They aren't in the folder yet"} {
 		if !strings.Contains(plan.Result, want) {
 			t.Errorf("make_assets' answer lacks %q:\n%s", want, plan.Result)
 		}
@@ -532,7 +532,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 			t.Errorf("asset_status lacks %q:\n%s", want, wait.Result)
 		}
 	}
-	for _, f := range []string{"assets/crate.glb", "assets/barrel.glb", "assets/pump.glb", "assets/ground.png", "game.html"} {
+	for _, f := range []string{"assets/crate.glb", "assets/barrel.glb", "assets/pump.glb", "assets/ground.jpg", "game.html"} {
 		if _, err := os.Stat(filepath.Join(folder, f)); err != nil {
 			t.Error(err)
 		}
@@ -544,7 +544,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	for _, f := range reply.Files {
 		files = append(files, f.Name)
 	}
-	for _, want := range []string{"crate.glb", "crate-drawing.png", "ground.png"} {
+	for _, want := range []string{"crate.glb", "crate-drawing.png", "ground.jpg"} {
 		if !slices.Contains(files, want) {
 			t.Errorf("the reply lacks %s: %v", want, files)
 		}

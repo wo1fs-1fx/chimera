@@ -75,7 +75,7 @@ type makerNow struct {
 }
 
 // What a maker's steps are, in words: a character's drawing, a prop's picture, and the 3D shape made from one.
-var makerWords = map[string]string{"draw": "Drawing of ", "picture": "Picture of ", "mesh": "3D shape of "}
+var makerWords = map[string]string{"draw": "Drawing of ", "picture": "Picture of ", "surface": "Texture of ", "mesh": "3D shape of "}
 
 // makerStartsLocked and makerEndsLocked keep what another computer does, and tell whoever shows it. This
 // computer's own steps aren't a helper's: the line under the reply says those.

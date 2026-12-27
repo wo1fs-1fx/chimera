@@ -16,8 +16,9 @@ import (
 // picture to give, and whatever it's asked waits until the time is up, with nothing said to be wrong. Such a script is
 // stopped where it is, and that place is told: a model that hears only "it froze" can't find the loop.
 
-// stuckAgain is how long a page that didn't answer in stepCallTime has besides: a script that only takes long ends.
-const stuckAgain = 8 * time.Second
+// stepCallTime is how long one call to Chrome may take: a page that doesn't answer in that runs without end, or its
+// Chrome has gone silent. stuckAgain is what it has besides, since a script that only takes long ends. (vars for tests)
+var stepCallTime, stuckAgain = 8 * time.Second, 8 * time.Second
 
 // watchScripts has Chrome's debugger on for the tab: it stops a script that's running only when it was on before that
 // began. A page's own `debugger` line doesn't hold it (debugEvent).

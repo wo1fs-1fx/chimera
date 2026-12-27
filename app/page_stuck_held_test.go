@@ -5,10 +5,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -109,6 +114,110 @@ func TestAPageWhoseChromeGoesSilentIsRunInAnother(t *testing.T) {
 	if run = r.run(ctx, "<!doctype html><title>y</title><p>words", "", "", `return typeof mine;`, "its test"); run.Said != "undefined" {
 		t.Errorf("a script that's to be left out still runs: %+v", run)
 	}
+}
+
+// silentMill is a page on whose load the processes that draw a hidden Chrome's pages are held for good, as many times as
+// left says; and the folder it's in.
+func silentMill(t *testing.T) (page, folder string, left *atomic.Int32) {
+	t.Helper()
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, b := stepCallTime, stuckAgain
+	stepCallTime, stuckAgain = time.Second, time.Second
+	left = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if left.Add(-1) >= 0 {
+			chromes.Lock()
+			for h := range chromes.on {
+				for _, pid := range renderersOf(h) {
+					syscall.Kill(pid, syscall.SIGSTOP)
+				}
+			}
+			chromes.Unlock()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(func() { srv.Close(); stepCallTime, stuckAgain = a, b; silentUntil.Store(0) })
+	page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>The mill</title><meta name="viewport" content="width=device-width"></head>
+<body style="font:18px/1.5 sans-serif;margin:40px;background:#fff;color:#222"><h1>The mill</h1><p>It stands by the river, and it has ground flour since 1804.</p><canvas id="c" width="300" height="120"></canvas>
+<script>const g = document.getElementById("c").getContext("2d"); let n = 0; (function f() { g.fillStyle = "hsl(" + n++ + ",80%,50%)"; g.fillRect(0, 0, 300, 120); requestAnimationFrame(f); })();
+addEventListener("load", () => setTimeout(() => fetch("` + srv.URL + `/here", { mode: "no-cors" }), 60));</script></body></html>`
+	folder = t.TempDir()
+	os.WriteFile(filepath.Join(folder, "mill.html"), []byte(page), 0o644)
+	return page, folder, left
+}
+
+// One that goes silent twice says nothing of the page either, whoever was looking at it.
+func TestAChromeThatStaysSilentIsntThePagesFault(t *testing.T) {
+	page, folder, left := silentMill(t)
+	ctx := context.Background()
+	t.Run("check_page", func(t *testing.T) {
+		ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "Fake Flash", folder: folder, set: toolSetSite}
+		for n, want := range map[int32]string{1: "Opened `mill.html` in a hidden Chrome", 2: "Nothing was checked: the hidden browser gave no sign of life, which isn't the page's doing. Go on, and check it again later."} {
+			left.Store(n)
+			silentUntil.Store(0)
+			got, shown, bad := ts.checkPage(ctx, toolArgs{Path: "mill.html"})
+			if !strings.HasPrefix(got, want) || strings.Contains(got, "without end") || bad != (n == 2) || n == 2 && shown != "Couldn't check `mill.html`" {
+				t.Errorf("silent %d times (%q, %v):\n%s", n, shown, bad, got)
+			}
+		}
+	})
+	t.Run("check_page as it's used", func(t *testing.T) {
+		left.Store(0)
+		ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "Fake Flash", folder: folder, set: toolSetSite}
+		late := strings.Replace(page, `addEventListener("load"`, `addEventListener("keydown"`, 1)
+		os.WriteFile(filepath.Join(folder, "late.html"), []byte(late), 0o644)
+		left.Store(1)
+		got, _, bad := ts.checkPage(ctx, toolArgs{Path: "late.html", Steps: json.RawMessage(`[{"do": "press", "key": "a"}, {"do": "wait", "seconds": 0.5}, {"do": "press", "key": "b"}]`)})
+		if bad || !strings.HasPrefix(got, "Opened `late.html`") || strings.Contains(got, "without end") || strings.Contains(got, "stopped answering") {
+			t.Errorf("silent in a step (%v):\n%s", bad, got)
+		}
+	})
+	t.Run("the play", func(t *testing.T) {
+		left.Store(2)
+		if pc := playPage(ctx, page, "", false); pc.OK || len(pc.Problems) > 0 || pc.Why != "the hidden browser gave no sign of life, which isn't the page's doing, so it couldn't be played now" {
+			t.Errorf("%+v", pc)
+		}
+	})
+}
+
+// Nor the fault of what runs more of them: his checks, a skill's test, the walk through a site.
+func TestASilentChromeSpoilsNoVerdict(t *testing.T) {
+	page, folder, left := silentMill(t)
+	ctx := context.Background()
+	t.Run("Remus's checks", func(t *testing.T) {
+		left.Store(2)
+		if list, why := pageChecks(ctx, `check("it draws", async (T) => { T.assert(n > 0); });`, page, "", false); list != nil || why != silentWords {
+			t.Errorf("%q, %s", why, mustJSON(list))
+		}
+	})
+	t.Run("a skill's test", func(t *testing.T) {
+		dir := t.TempDir()
+		os.MkdirAll(filepath.Join(dir, "templates"), 0o755)
+		os.WriteFile(filepath.Join(dir, "templates", "mill.html"), []byte(page), 0o644)
+		left.Store(2)
+		if c := checkSkillDir(nil, dir); c.Status != "untested" || !strings.HasPrefix(c.Why, "templates/mill.html couldn't be tested now: the hidden browser gave no sign of life") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("the walk", func(t *testing.T) {
+		left.Store(1)
+		s := walkSite(ctx, folder, []string{"mill.html"}, false, nil)
+		if len(s.Faults) > 0 || len(s.Short) > 0 {
+			t.Errorf("silent once: %+v", s)
+		}
+		rig, why := startPageRig(ctx, false, playSwitches...)
+		if rig == nil {
+			t.Fatal(why)
+		}
+		defer rig.stop()
+		rig.asPlay(ctx)
+		left.Store(1)
+		if w := rig.walkPage(ctx, folder, "mill.html"); w.Why != "it couldn't be walked through now: "+silentWords || len(w.Faults) > 0 || !rig.quiet {
+			t.Errorf("left silent: %+v", w)
+		}
+	})
 }
 
 // renderersOf are the processes that draw a hidden Chrome's pages.

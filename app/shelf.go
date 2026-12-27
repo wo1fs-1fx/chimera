@@ -36,6 +36,7 @@ type shelfItem struct {
 	Warning string    `json:"warning,omitempty"`
 	File    string    `json:"file"`            // in the shelf folder
 	Thumb   string    `json:"thumb,omitempty"` // the picture it was made from
+	Also    []string  `json:"also,omitempty"`  // the ends of the files that go with it, which lie beside it (a surface's relief and roughness)
 	Bytes   int       `json:"bytes"`
 	Made    time.Time `json:"made"`
 	Used    time.Time `json:"used"`
@@ -110,7 +111,13 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 	if err := os.WriteFile(filepath.Join(s.dir, it.File), m.Data, 0o600); err != nil {
 		return it, err
 	}
-	if len(m.Picture) > 0 && m.MIME != "image/png" {
+	for _, f := range m.Also {
+		if err := os.WriteFile(filepath.Join(s.dir, it.ID+f.End), f.Data, 0o600); err != nil {
+			return it, err
+		}
+		it.Also = append(it.Also, f.End)
+	}
+	if len(m.Picture) > 0 && m.MIME != "image/png" && !isSurface(m.Kind) {
 		it.Thumb = it.ID + "-from.png"
 		if err := os.WriteFile(filepath.Join(s.dir, it.Thumb), m.Picture, 0o600); err != nil {
 			it.Thumb = ""
@@ -138,7 +145,11 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 }
 
 func (s *Shelf) removeFiles(it shelfItem) {
-	for _, f := range []string{it.File, it.Thumb} {
+	files := []string{it.File, it.Thumb}
+	for _, end := range it.Also {
+		files = append(files, it.ID+end)
+	}
+	for _, f := range files {
 		if f != "" && filepath.Base(f) == f {
 			_ = os.Remove(filepath.Join(s.dir, f))
 		}
@@ -211,7 +222,7 @@ func shelfMIME(file string) string {
 
 // offShelf is what a chat gets of an item: as it is, but a sky from before Dec 26 2026 is a strip, and is made into one of
 // all directions first (assets_sky.go), and a model from before is marked to be drawn from outside (assets_skin.go).
-func offShelf(a assetAsk, it shelfItem, data, thumb []byte) (m assetMade, err error) {
+func offShelf(a assetAsk, it shelfItem, data, thumb []byte, also ...assetFile) (m assetMade, err error) {
 	m = assetMade{assetAsk: a, Data: data, MIME: shelfMIME(it.File), Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
 	m.Kind, m.Size = it.Kind, it.Size
 	if m.Look == "" {
@@ -221,10 +232,27 @@ func offShelf(a assetAsk, it shelfItem, data, thumb []byte) (m assetMade, err er
 	case m.Kind == kindSky && m.MIME == "image/png":
 		m.Picture, m.MIME = data, "image/jpeg"
 		m.Data, err = skyAround(data)
+	case isSurface(m.Kind) && m.MIME == "image/png": // from before Dec 26 2026: a picture alone, whose edges don't meet
+		m.MIME = "image/jpeg"
+		m.Data, m.Also, m.Facts.Every, err = surfaceDrawn(data)
+	case isSurface(m.Kind):
+		m.Also = also
 	case m.MIME == "model/gltf-binary":
 		m.Data = oneSided(data)
 	}
 	return m, err
+}
+
+// With reads the files that go with an item's own.
+func (s *Shelf) With(it shelfItem) (also []assetFile, err error) {
+	for _, end := range it.Also {
+		b, err := readPlainFile(filepath.Join(s.dir, filepath.Base(it.ID+end)), shelfFileMax)
+		if err != nil {
+			return nil, err
+		}
+		also = append(also, assetFile{end, b})
+	}
+	return also, nil
 }
 
 func (s *Shelf) Remove(id string) error {
@@ -314,7 +342,7 @@ func shelfLines(items []shelfItem) string {
 	var lines []string
 	for _, it := range items {
 		size := ""
-		if it.Size > 0 && it.Kind != kindCharacter && it.Kind != kindSky && it.Kind != kindGround {
+		if it.Size > 0 && it.Kind != kindCharacter && it.Kind != kindSky && !isSurface(it.Kind) {
 			size = fmt.Sprintf(", %.2g m", it.Size)
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s%s): %s", it.ID, it.Kind, size, capRunes(it.Look, 70)))

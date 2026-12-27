@@ -6,7 +6,7 @@ metadata:
   beside: fx.js, looks.js
   yours: looks.js
   with_games: "true"
-  keywords: old film, old movie, noir look, comic book look, visual fx, screen fx, camera fx, colour grade, color grade, colour grading, color grading, colour grader, color grader, colour correction, color correction, colour filter, color filter, filter slider, picture filter, photo filter, video filter, image filter, retro filter, vintage filter, screen filter, noir filter, comic filter, film look, cinematic look, movie look, film grain, lut, cube lut, vhs, vhs look, crt, crt effect, crt filter, crt shader, scanline, old tv look, dither, dithering, dithered, game boy look, game boy style, gameboy look, pico-8 look, halftone, comic ink, post processing, post-processing, postprocessing, post effect, screen effect, picture effect, chromatic aberration, vignette
+  keywords: old film, old movie, noir look, comic book look, visual fx, screen fx, camera fx, colour grade, color grade, colour grading, color grading, colour grader, color grader, colour correction, color correction, colour filter, color filter, filter slider, picture filter, photo filter, video filter, image filter, retro filter, vintage filter, screen filter, noir filter, comic filter, film look, cinematic look, movie look, film grain, lut, cube lut, vhs, vhs look, crt, crt effect, crt filter, crt shader, scanline, old tv look, dither, dithering, dithered, game boy look, game boy style, gameboy look, pico-8 look, halftone, ascii art filter, ascii filter, ascii effect, ascii look, ascii style, ascii shader, letters effect, terminal look, comic ink, post processing, post-processing, postprocessing, post effect, screen effect, picture effect, chromatic aberration, vignette
 ---
 
 # Effects over a page's picture
@@ -28,7 +28,7 @@ Right before `</body>`, after the page's own scripts, these three lines and noth
 - The person gets a panel with the looks, sliders, before and after, and Copy. It waits behind a small button in the upper right corner, and opens by itself only where it covers nothing of the picture: **tell the person about that button** in your reply. `panel: "open"` shows it at once, `panel: "bottom left"` puts it elsewhere, `panel: false` leaves it out.
 
 ## Looks
-`Film`, `Noir`, `Warm evening`, `Cold night`, `Dream`, `VHS`, `Old TV`, `Game Boy`, `PICO-8`, `Blueprint`, `Print`, `Comic ink`. Pick the one that was asked for, then change a number or two: `fx({ look: "VHS", grain: 0.4 })`.
+`Film`, `Noir`, `Warm evening`, `Cold night`, `Dream`, `VHS`, `Old TV`, `Game Boy`, `PICO-8`, `Blueprint`, `Print`, `ASCII`, `Terminal`, `Typewriter`, `Comic ink`. Pick the one that was asked for, then change a number or two: `fx({ look: "VHS", grain: 0.4 })`.
 
 A look of your own, which the panel then lists too:
 `fx({ looks: { "Desert noon": { exposure: 0.2, warmth: 0.5, fade: 0.2, shadows: "#40243a", highlights: "#ffd08a", tone: 0.3 } }, look: "Desert noon" })`
@@ -42,6 +42,7 @@ All do nothing at 0. Leave out what isn't needed; two to six make a look.
 - `pixels` 0 to 24: size of the squares. `bands` 0 to 12: that many flat steps of brightness.
 - `dither` 0 to 1 with `palette`: "1bit", "gameboy", "pocket", "amber", "green-crt", "blueprint", "sepia", "noir", "noir-red", "paper", "thermal", "sunset", "vapor", "cga", "pico8", or a list of colours; `pattern`: "bayer", "fine", "noise", "lines".
 - `halftone` 0 to 1 (black dots), `print` 0 to 1 (four inks), both with `dotSize` 3 to 20.
+- `letters` 0 to 1 (ASCII art: the picture written in signs), with `letterSize` 5 to 32 px, `letterEdges` 0 to 1 (strokes along edges), `signs`: "classic", "blocks", "binary", "hex", "dots", "lines", "stars", "maths" or your own such as " .:-=+*#%@"; `letterColor`: "own" (the picture's colours) or one colour; `ground`: the colour behind them, dark or like paper.
 - `outline` 0 to 1 (ink lines on edges) with `outlineColor`.
 - `lut: "my-look.cube"`: a colour table beside the page, with `lutStrength` 0 to 1. For every page, the person loads it in the panel, presses Copy and pastes that into looks.js.
 

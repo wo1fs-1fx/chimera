@@ -8440,7 +8440,7 @@ function refreshPickers() {
 }
 
 // Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
-const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground or sky · high 3, 6 and 5 · max 4, 12 and 8";
+const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground, walls or sky · high 3, 6 and 5 · max 4, 12 and 8";
 const DETAIL_PICTURES = "low 6 · medium 12 · high 20 · max 30";
 function syncDetail(eng) {
   const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
@@ -8493,7 +8493,7 @@ function renderShelf() {
   setHTML(grid, shelf.items.map((it) => {
     const img = `/api/shelf/${encodeURIComponent(it.id)}/file${it.thumb ? "?thumb=1" : ""}`;
     const drawn = it.thumb || !/\.glb$/i.test(it.file || ""); // a model without a picture of it has nothing to show here
-    const size = it.size && !["character", "ground", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
+    const size = it.size && !["character", "ground", "wall", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
     return `<figure class="shelf-card">${drawn ? `<img src="${img}" alt="" loading="lazy">` : `<div class="no-pic">No picture of it</div>`}
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>

@@ -26,7 +26,8 @@ import (
 const (
 	doubtRoom   = 6_144 // tokens he may write over them
 	doubtShows  = 2_200 // characters of a check he's shown
-	doubtTells  = 900   // characters of what he says of a check that go on to Romulus
+	doubtTells  = 900   // characters of what he says of a check that go on to Romulus,
+	doubtTold   = 1_500 // and that go along to him when he had asked to see something
 	doubtRounds = 2     // times he may put the same one right,
 	doubtLooks  = 2     // and ask to see what things held in it
 	doubtValues = 8     // that many of them at once
@@ -44,7 +45,7 @@ VERDICT 1: WORK ` + "`the one line of the WORK that does it wrong, copied exactl
 
 VERDICT 1: CHECK
 
-when the check is wrong. Right under that goes the check anew, whole, written as it stands above, in a ` + "```%s" + ` block: it tests the same thing, set up so that the WORK's own code gets to it, and what it pressed or clicked it still does. It runs in place of the old one. Leave the block out when nobody asked for what the check wants.%s`
+when the check is wrong. Right under that goes the check anew, whole, written as it stands above, in a ` + "```%s" + ` block: it tests the same thing, by the numbers its line names, set up so that the WORK's own code gets to it, and what it pressed or clicked it still does. It runs in place of the old one. Leave the block out when nobody asked for what the check wants.%s`
 
 // doubtSee is the third way out, on a page: he's shown what things held. A check had stopped a train right at a station,
 // and nobody got on. He went through the code, found that it had to work, wrote "I cannot find a page bug", and guessed
@@ -85,6 +86,9 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 		b.WriteString(fmt.Sprintf("\n\n%d. %s", i+1, c.Name) + codeShown(c.Code, lang) + "\nIt came out wrong: " + sentence(c.Said))
 		if len(c.Saw) == 3 {
 			b.WriteString(sawWords(c.Saw, p))
+			if c.told != "" {
+				b.WriteString("\nAnd this is what you wrote as you asked for that:" + codeShown(c.told, "text"))
+			}
 		} else if c.Was != "" {
 			b.WriteString("\nJust then: " + c.Was)
 		}
@@ -95,7 +99,9 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 		for _, like := range c.like {
 			b.WriteString("\nThis one came out right, and it goes by the same thing. On a page that works both are so: " + like.Name + codeShown(like.Code, lang))
 		}
-		if c.note != "" {
+		if c.fair != nil {
+			b.WriteString("\nYou have put it right like this, and so it comes out right:" + codeShown(c.fair.Code, lang) + "\n" + c.note)
+		} else if c.note != "" {
 			b.WriteString("\n(" + c.note + ")")
 		} else if c.anew > 0 {
 			b.WriteString("\n(That's the check as you put it right, and it came out wrong all the same.)")
@@ -138,7 +144,7 @@ var verdictRe = regexp.MustCompile(`(?m)^[^\w\n]*VERDICT\s*(\d+)[^\w\n]*(CHECK|P
 // check as he'd have it ("": he'd leave it out). Or he wants to see what things held in it first (see).
 type verdict struct {
 	work      bool
-	why, anew string
+	why, anew string // (why he wants to see something: all he wrote before it)
 	see       []string
 }
 
@@ -299,8 +305,8 @@ func verdictsIn(answer string, checks []twinCheck, page bool) map[int]verdict {
 			till = found[i+1][0]
 		}
 		// Why: the words of its line, else the paragraph before it.
-		why := strings.Trim(answer[m[1]:end], " \t*_:;,.–—-")
-		if before := strings.TrimSpace(answer[from:m[0]]); len(why) < 40 {
+		why, told := strings.Trim(answer[m[1]:end], " \t*_:;,.–—-"), strings.TrimSpace(answer[from:m[0]])
+		if before := told; len(why) < 40 {
 			if j := strings.LastIndex(before, "\n\n"); j >= 0 {
 				before = before[j+2:]
 			}
@@ -314,6 +320,9 @@ func verdictsIn(answer string, checks []twinCheck, page bool) map[int]verdict {
 			v.see = valuesIn(answer[m[1]:end])
 			if v.see == nil {
 				continue
+			}
+			if v.why = told; len(told) > doubtTold {
+				v.why = "…" + strings.ToValidUTF8(told[len(told)-doubtTold:], "")
 			}
 		}
 		if !v.work && v.see == nil && end < till {
@@ -478,6 +487,55 @@ func (t *twins) knows() {
 	}
 }
 
+// droppedPart says of a check that he has put right that it no longer looks at what had come out wrong, and what that was ("":
+// it still does, or that can't be told). One had asked whether wood feeds the fire. It didn't, he took that for a mistake
+// of the check, and as he put it right it asked whether the score goes up, which it did (Dec 26 2026). And where the third
+// ship on the rocks should have ended the night, it was the fourth one that did, so he made it four.
+func droppedPart(was, is twinCheck) string {
+	had, now := numbersIn(blankScript(assertsIn(was.Code))), numbersIn(blankScript(assertsIn(is.Code)))
+	for _, n := range numbersIn(was.Name) {
+		if slices.Contains(had, n) && !slices.Contains(now, n) && (slices.Contains(now, n+1) || slices.Contains(now, n-1)) {
+			return fmt.Sprintf("the %d its line names", n)
+		}
+	}
+	of := wantedRe.ReplaceAllString(strings.TrimSpace(was.of), "$1$2")
+	last := func(code string) (names []string) {
+		for _, n := range whyNames(blankScript(code)) {
+			names = append(names, n[strings.LastIndexByte(n, '.')+1:])
+		}
+		return names
+	}
+	want, have := last(inIts(of, was.Code)), last(inIts(assertsIn(is.Code), is.Code))
+	if len(want) == 0 || slices.ContainsFunc(want, func(n string) bool { return slices.Contains(have, n) }) {
+		return ""
+	}
+	return inlineCode(shortLine(of, 160))
+}
+
+// numbersIn are the numbers in a line or in code, from two on, in digits or in words.
+func numbersIn(s string) (all []int) {
+	for _, m := range numberInRe.FindAllStringSubmatch(strings.ToLower(s), -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			n = slices.Index(numberNames, m[1])%11 + 2
+		}
+		if n > 1 && !slices.Contains(all, n) {
+			all = append(all, n)
+		}
+	}
+	return all
+}
+
+var (
+	numberNames = strings.Fields("two three four five six seven eight nine ten eleven twelve - third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth")
+	numberInRe  = regexp.MustCompile(`(?:^|[^\w$.:#])(\d{1,6}|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\b(?:[^:.\d]|[:.](?:\D|$)|$)`)
+)
+
+// wantedRe is the function around a condition that a check waits for.
+var wantedRe = regexp.MustCompile(`^(?:async\s*)?\(\s*\)\s*=>\s*(?:\(([\s\S]*)\n\)|([\s\S]*))$`)
+
+const twinDropped = "But that no longer goes by %s, which is what had come out wrong, so nobody knows yet whether the page does it. Follow that in the code. Where the line asks for it and the person would never get it, it's the page's fault. Where they would, write the check anew with it in it. And where nobody asked for it, say CHECK and leave the block out: the one you wrote counts then."
+
 // doubts has him look again at the checks that came out wrong. wrong are the ones where it's the work, with what he saw in
 // them (Why). right are the ones that come out right after all, mostly once he had put right a mistake of his own (anew),
 // and took those he takes back: neither says anything against the work.
@@ -550,7 +608,11 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 				continue
 			}
 			switch {
+			case c.fair != nil && (!had || v.see != nil && c.looks >= doubtLooks || !v.work && v.see == nil && (v.anew == "" || c.anew >= doubtRounds)):
+				right = append(right, t.stays(c)) // he keeps to the one he had put right
+				continue
 			case had && v.see != nil && c.looks < doubtLooks:
+				c.told = v.why
 				c.looks++
 				pieces, again[c.Name] = append(pieces, piece{c.Name, "\n\n" + seeing(c, v.see), false}), c
 				log.Printf("twins: to see in a check: %s: %s", c.Name, shortLine(strings.Join(v.see, ", "), 300))
@@ -621,7 +683,7 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 			if strings.Contains(c.Code, "T.look(see)") {
 				c.Code = old.Code
 			}
-			c.anew, c.looks = old.anew, old.looks
+			c.anew, c.looks, c.fair, c.told = old.anew, old.looks, old.fair, old.told
 			if by := byItself(p, old.Code, c.Code); by != "" && c.OK && page { // the one it was counts
 				if old.note = by; old.InWay != "" {
 					old.looks++ // (what happened he's told already)
@@ -634,9 +696,26 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 				ask = append(ask, old)
 				continue
 			}
+			if c.OK && page && old.fair == nil {
+				if part := droppedPart(old, c); part != "" { // the one it was counts, until he has answered that
+					log.Printf("twins: as he put it right, a check no longer looks at what was wrong: %s: %s", c.Name, part)
+					is := c
+					old.fair, old.note, old.looks = &is, fmt.Sprintf(twinDropped, part), max(old.looks, 1)
+					t.checks += "\n\n" + old.written()
+					if c.Name != old.Name {
+						t.off[c.Name] = true
+						delete(t.off, old.Name)
+					}
+					ask = append(ask, old)
+					continue
+				}
+			}
 			switch {
 			case c.OK:
+				c.fair = nil
 				right = append(right, c)
+			case c.Cant && c.fair != nil:
+				right = append(right, t.stays(c))
 			case c.Cant:
 				t.off[c.Name] = true
 				took = append(took, c)
@@ -645,11 +724,24 @@ func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twin
 			}
 		}
 		for _, p := range pieces { // what he gave for it can't be run
-			if c, left := again[p.name]; left {
+			if c, left := again[p.name]; left && c.fair != nil {
+				right = append(right, t.stays(c))
+			} else if left {
 				t.off[p.name] = true
 				took = append(took, c)
 			}
 		}
 	}
 	return wrong, right, took
+}
+
+// stays has the check that he had put right count again in the place of the one it had been (droppedPart).
+func (t *twins) stays(c twinCheck) twinCheck {
+	is := *c.fair
+	t.checks += "\n\n" + is.written()
+	if is.Name != c.Name {
+		t.off[c.Name] = true
+	}
+	delete(t.off, is.Name)
+	return is
 }

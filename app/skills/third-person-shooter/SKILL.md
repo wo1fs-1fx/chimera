@@ -26,8 +26,9 @@ If this chat has no model files yet, reply with one or two sentences and one blo
  {"name": "sky", "kind": "sky", "look": "an overcast evening sky over a ruined town"}]
 ```
 
-- Kinds: character (human shapes, standing, no weapons or backpacks in the look), weapon, vehicle, object, plant, ground, sky.
+- Kinds: character (human shapes, standing, no weapons or backpacks in the look), weapon, vehicle, object, plant, ground, wall, sky.
 - `size` is the longest side in metres (plants: the height). Pick looks that differ clearly.
+- A ground or a wall is a material that repeats: its colours (.jpg), its relief (-normal.png) and its roughness (-rough.jpg) lie side by side. `GROUND` is their name without an ending, and `surface("assets/bricks", across, up, every)` makes such a material for walls of your own.
 - Chimera then answers with each file's path, size and facing. Only then write the game.
 
 ## Procedure (after the files arrive)

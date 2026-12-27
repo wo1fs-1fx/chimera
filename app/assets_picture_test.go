@@ -71,7 +71,7 @@ func TestPicturesForAPageAreAskedFor(t *testing.T) {
 		t.Errorf("low: %d kept, %q", len(kept), note)
 	}
 	kept, note = withinBudget(append(slices.Clone(many), assetAsk{Name: "oak", Kind: kindPlant, Look: "x"}), detailBudgets["low"], nil)
-	if len(kept) != 6 || !strings.Contains(note, "no plants, ground or sky, and 6 pictures for a page)") {
+	if len(kept) != 6 || !strings.Contains(note, "no plants, ground, walls or sky, and 6 pictures for a page)") {
 		t.Errorf("low, with a plant: %d kept, %q", len(kept), note)
 	}
 	if kept, note = withinBudget([]assetAsk{{Name: "sky", Kind: kindSky}, {Name: "ground", Kind: kindGround}, {Name: "a", Kind: kindPicture}}, assetBudget{Flats: 1, Pictures: 1}, nil); len(kept) != 2 || strings.Contains(note, " a:") {
