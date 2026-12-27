@@ -19,6 +19,7 @@ import (
 
 // pileOllama stands in for the Ollama of a computer that does its share of a pile of pileMails.
 type pileOllama struct {
+	app    *App // the computer it's on
 	mu     sync.Mutex
 	srv    *httptest.Server
 	asked  []pileAsked
@@ -31,6 +32,7 @@ type pileOllama struct {
 // pileAsked is what one was asked.
 type pileAsked struct {
 	kind   string // question, list, part, back, more, plan, work or combine
+	model  string
 	think  string
 	window int
 	room   int
@@ -98,6 +100,7 @@ func newPileOllama(t *testing.T, models ...string) *pileOllama {
 func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var req struct {
+		Model    string        `json:"model"`
 		Messages []ChatMessage `json:"messages"`
 		Think    any           `json:"think"`
 		Options  struct {
@@ -106,7 +109,7 @@ func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
 		} `json:"options"`
 	}
 	json.Unmarshal(body, &req)
-	a := pileAsked{kind: "work", think: strings.TrimPrefix(fmt.Sprint(req.Think), "<nil>"), window: req.Options.NumCtx, room: req.Options.NumPredict, msgs: req.Messages}
+	a := pileAsked{kind: "work", model: req.Model, think: strings.TrimPrefix(fmt.Sprint(req.Think), "<nil>"), window: req.Options.NumCtx, room: req.Options.NumPredict, msgs: req.Messages}
 	reply, last := "A piece.", req.Messages[len(req.Messages)-1].Content
 	switch system := req.Messages[0].Content; {
 	case system == pilePrompt:
@@ -217,7 +220,7 @@ func pileNet(t *testing.T, names ...string) (h *Hub, asker *App, by map[string]*
 	for _, name := range names {
 		by[name] = newPileOllama(t)
 		a := hereJoin(t, h, hub.URL, strings.ToLower(name), name, &hereOllama{srv: by[name].srv}, 0)
-		if asker == nil {
+		if by[name].app = a; asker == nil {
 			asker = a
 		}
 	}
@@ -638,6 +641,161 @@ func TestAPileOnOneComputerAlone(t *testing.T) {
 	}
 	if n := len(o.was("part")); n != len(rec.Steps) || n < 2 {
 		t.Errorf("%d parts were asked for, of %d", n, len(rec.Steps))
+	}
+}
+
+// A computer whose own model the network doesn't get takes parts too, with that one, and what's wrong with its answers
+// goes back to it here. When it lends one that's about as quick and as big, the parts go to that: no second big model is
+// loaded for them.
+func TestTheAskingComputersShareOfAPile(t *testing.T) {
+	for _, lent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lends one as good: %v", lent), func(t *testing.T) {
+			quiet := filepath.Join(t.TempDir(), "sys.json")
+			if err := os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CHIMERA_SYSINFO", quiet)
+			quickPile(t)
+			h := helperTestHub(t)
+			hub := httptest.NewServer(h.routes())
+			t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+			models := []string{hereModel("big:40b", "40B", 40), hereModel("hydra:1.0", "4B", 3)}
+			if lent {
+				models = append(models, hereModel("same:38b", "38B", 18))
+			}
+			own, others := newPileOllama(t, models...), newPileOllama(t)
+			a := hereJoin(t, h, hub.URL, "s", "Studio", &hereOllama{srv: own.srv}, 20)
+			a.perf.Record("same:38b", ChatStats{EvalCount: 600, EvalDuration: 10e9})
+			a.ollama.check()
+			hereJoin(t, h, hub.URL, "w", "Worker", &hereOllama{srv: others.srv}, 0)
+			hereUntil(t, "both ask for work, and it's known what they lend", func() bool {
+				signal1(a.node.beatNow)
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				return len(h.waiters) == 2 && len(a.node.othersModels()) == 1 && len(h.st.Devices["s"].models) == len(models)-1
+			})
+			for _, o := range []*pileOllama{own, others} {
+				o.waits = func(q pileAsked) chan struct{} { return after(40 * time.Millisecond) }
+				o.says = func(q pileAsked) string {
+					if o == own && q.kind == "part" { // it forgets the last one, each time
+						return mailsOf(q.things[:len(q.things)-1])
+					}
+					return ""
+				}
+			}
+			rec := hereEnds(t, pileTask(t, a, pileMails(16)))
+			if rec.Phase != "done" || rec.Pile.Done != 16 {
+				t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
+			}
+			want := map[bool]string{false: "big:40b", true: "same:38b"}[lent]
+			parts, backs := own.was("part"), own.was("back")
+			if len(parts) == 0 || len(backs) != len(parts) || len(others.was("part")) == 0 {
+				t.Errorf("here %d parts and %d of them sent back, there %d", len(parts), len(backs), len(others.was("part")))
+			}
+			for _, q := range append(parts, backs...) {
+				if q.model != want {
+					t.Errorf("a %s ran on %s, not %s", q.kind, q.model, want)
+				}
+			}
+			for _, s := range rec.Steps {
+				if s.Device == "Studio" && (s.Model != want || s.Local == lent) {
+					t.Errorf("%s was done with %s, here: %v", s.Title, s.Model, s.Local)
+				}
+			}
+		})
+	}
+}
+
+// Answers that are to go back to a computer that somebody else has by then don't wait for it: whoever is free gets the
+// whole conversation, and so it is with one that has stopped lending.
+func TestWhatsWrongGoesElsewhereWhenItsComputerIsTaken(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("it stopped lending: %v", gone), func(t *testing.T) {
+			_, a, by := pileNet(t, "Studio", "Laptop")
+			pileSecond = time.Hour // or the other one does the whole part too, meanwhile
+			never := make(chan struct{})
+			t.Cleanup(func() { close(never) })
+			var once sync.Once
+			by["Laptop"].waits = func(q pileAsked) chan struct{} {
+				if q.kind == "work" {
+					return never
+				}
+				return after(20 * time.Millisecond)
+			}
+			by["Laptop"].says = func(q pileAsked) string {
+				if q.kind != "part" {
+					return ""
+				}
+				once.Do(func() { // before its answer is there, somebody else wants that computer, or its person has it back
+					if gone {
+						by["Laptop"].app.node.Disconnect("finish")
+						return
+					}
+					c, err := a.node.client()
+					if err == nil {
+						_, err = c.Submit(t.Context(), submitReq{Target: "laptop", Messages: []ChatMessage{{Role: "user", Content: "something else"}}})
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				})
+				return mailsOf(q.things[1:]) // the first one is missing
+			}
+			by["Studio"].waits = func(q pileAsked) chan struct{} { return after(20 * time.Millisecond) }
+			rec := hereEnds(t, pileTask(t, a, pileMails(12)))
+			if rec.Phase != "done" || rec.Pile.Done != 12 {
+				t.Fatalf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
+			}
+			back := by["Studio"].was("back")
+			if len(back) == 0 || len(back[0].msgs) != 4 || len(back[0].things) != 1 {
+				t.Errorf("the other computer was asked %v", back)
+			}
+		})
+	}
+}
+
+// The hub gives a part to whoever would be done with it soonest, also to the one that has done the last three. A computer
+// does it with its small model only when it has no bigger one, one that's left out gets it from nobody, and how long it
+// took isn't taken for the time of a whole step.
+func TestTheHubsChoiceForAPart(t *testing.T) {
+	h, asker := fleetHub(t)
+	h.st.Devices["fx2"].models = append(h.st.Devices["fx2"].models, ModelInfo{Name: "quick:9b", ParamsB: 9, Fits: "comfortable", TokS: 400})
+	h.st.WorkerSecs = map[string]float64{workerKey("fx3", hereticM.Name): 40, workerKey("fx2", gptossM.Name): 60, workerKey("fx4", qwen359M.Name): 131}
+	was := fmt.Sprint(h.st.WorkerSecs)
+	body := func(more string) string {
+		return `{"messages":[{"role":"user","content":"a part"}],"prefer":"part","need_ctx":3000,"task_id":"t1"` + more + `}`
+	}
+	give := func(more string) *hubStep {
+		for _, id := range []string{"fx2", "fx3", "fx4"} {
+			if h.waiters[id] == nil {
+				h.waiters[id] = &waiter{deviceID: id, ch: make(chan *hubStep, 1)}
+			}
+		}
+		st, rr := submitStep(t, h, asker, body(more))
+		if rr.Code != 200 || st.Assigned == "" {
+			t.Fatalf("submit: %d %s", rr.Code, rr.Body)
+		}
+		return st
+	}
+	for range 4 {
+		st := give("")
+		if st.Assigned != "fx3" || st.RunModel != hereticM.Name {
+			t.Fatalf("a part went to %s on %s", st.RunModel, st.Assigned)
+		}
+		h.mu.Lock()
+		st.Text.WriteString("ten answers")
+		st.AssignedAt = time.Now().Add(-20 * time.Second)
+		h.finishLocked(st, h.st.Devices["fx3"], "done", "")
+		h.mu.Unlock()
+	}
+	if got := fmt.Sprint(h.st.WorkerSecs); got != was {
+		t.Errorf("the hub learned from parts: %s, was %s", got, was)
+	}
+	if st := give(`,"except":["fx3","fx4"]`); st.Assigned != "fx2" || st.RunModel != qwen30M.Name && st.RunModel != gptossM.Name {
+		t.Errorf("with FX3 and FX4 left out it went to %s on %s", st.RunModel, st.Assigned)
+	}
+	if _, rr := submitStep(t, h, asker, body(`,"except":["fx2","fx3","fx4"]`)); rr.Code != 409 {
+		t.Errorf("a part nobody may have was taken: %d %s", rr.Code, rr.Body)
 	}
 }
 
