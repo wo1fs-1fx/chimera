@@ -300,13 +300,27 @@ func TestASceneTakesFromTheShelf(t *testing.T) {
 		return it
 	}
 	barrel, knight := add("barrel", kindObject, "an oak barrel with iron hoops"), add("knight", kindCharacter, "a knight in rusty armour")
-	oak := add("oak", kindPlant, "an oak card")
+	oak, ghoul := add("oak", kindPlant, "an oak card"), add("ghoul", kindCharacter, "a ghoul whose skin tears")
+	a.shelf.mu.Lock()
+	off, fine := "Its rig is off: as it moves, the skin is pulled apart at its left hand.", ""
+	for i := range a.shelf.items {
+		switch a.shelf.items[i].ID {
+		case ghoul.ID:
+			a.shelf.items[i].Rig = &off
+		case knight.ID:
+			a.shelf.items[i].Rig = &fine
+		}
+	}
+	a.shelf.mu.Unlock()
 	w := a.sceneWords("high", pluginScope{}, "", false)
 	for _, want := range []string{"No 3D tool is online now, so take what fits from the shelf and build the rest in code.", "No computer can make characters now", "a ground or a wall that isn't on the shelf",
 		"- " + barrel.ID + " (object): an oak barrel with iron hoops", "- " + knight.ID + " (character): a knight in rusty armour", `give its id as "shelf" in its entry, with a name of your own.`, "take every one that fits"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("it isn't told %q:\n%s", want, w)
 		}
+	}
+	if strings.Contains(w, ghoul.ID) {
+		t.Errorf("it's offered somebody whose skin tears:\n%s", w)
 	}
 	if strings.Contains(w, oak.ID) || strings.Contains(w, "Chimera makes them on") || !strings.HasSuffix(w, "]") {
 		t.Errorf("a card among the things of a scene, or who makes what nobody can:\n%s", w)

@@ -76,6 +76,7 @@ type SettingsView struct {
 	RunTests               bool     `json:"run_tests"`
 	CheckResults           bool     `json:"check_results"`
 	AutoHelp               bool     `json:"auto_help"`
+	YoursFirst             bool     `json:"yours_first"`
 	AutoJoin               bool     `json:"auto_join"`
 	PoolAddr               string   `json:"pool_addr"`
 	LendPlugins            bool     `json:"lend_plugins"`
@@ -188,7 +189,7 @@ func (a *App) buildState() UIState {
 			MaxSlots: cfg.MaxSlots, MaxModelGB: cfg.MaxModelGB, Unshared: cfg.Unshared,
 			AutoStartOllama: cfg.AutoStartOllama, FreeMemoryOnDisconnect: cfg.FreeMemoryOnDisconnect,
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
-			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
+			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, YoursFirst: !cfg.YoursLast, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
 			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, NoSandbox: noSandboxHere(), ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto, Orchestrator: cfg.Orchestrator && orchestratorTried,
 			WebSearch: a.webView(), HeadLending: a.headLending(cfg),
 		},

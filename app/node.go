@@ -60,6 +60,7 @@ type Node struct {
 	own          bool      // a piece of this computer's own long task is on a model here the network doesn't get (hydra_here.go)
 	ownFail      time.Time // when one last failed here
 	handled      int       // how often lending was switched by hand (byHand)
+	ranAt        time.Time // when a step of the network's last ended here
 
 	wake    chan struct{}
 	beatNow chan struct{}
@@ -381,7 +382,8 @@ func (n *Node) says(cfg Config) heartbeatReq {
 		hb.Load.Timing = n.app.timing.lately()
 	}
 	hb.updateBeat, hb.eyesBeat = n.app.updates.beat(), n.app.eyes.beat()
-	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter() || lending && ost.Status == "starting" // Ollama is on its way back
+	hb.GivesWay = lending && n.app.yours.waits() != ""                                                                       // its person's programs come first just now (yours.go)
+	hb.LendsSoon = hb.GivesWay || n.app.lendSoon.Load() || n.app.updates.lendsAfter() || lending && ost.Status == "starting" // Ollama is on its way back
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -811,6 +813,11 @@ func (n *Node) lendLoop() {
 			n.waitChange()
 			continue
 		}
+		if why := n.app.yours.waits(); why != "" {
+			n.setPaused(why)
+			n.waitChange()
+			continue
+		}
 		n.setPaused("")
 		if free <= 0 {
 			n.waitWake(2 * time.Second)
@@ -934,6 +941,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			cancel()
 			n.mu.Lock()
 			delete(n.running, a.StepID)
+			n.ranAt = time.Now()
 			n.mu.Unlock()
 			n.app.notify()
 			signal1(n.beatNow)
@@ -982,6 +990,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			n.runEngineStep(ctx, cancel, c, a, rs, out)
 			return
 		}
+		stood := n.app.yours.begin(rs, out.waits) // the person's own programs go first (yours.go)
 
 		notOffered := func() string {
 			if n.offersOllama(a.Model) {
@@ -993,6 +1002,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			return a.Model + " isn't shared on " + n.app.config().DeviceName
 		}
 		if why := notOffered(); why != "" && (n.app.ollama.Running() || len(n.modelKeepers()) > 0) {
+			stood()
 			handBack(why)
 			return
 		}
@@ -1010,6 +1020,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			if off != nil {
 				why = n.app.config().DeviceName + ": " + offWords(off, "Ollama isn't running")
 			}
+			stood()
 			close(stopRelay)
 			<-relayDone
 			handBack(why)
@@ -1023,6 +1034,8 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			rs.Tokens++
 			n.mu.Unlock()
 		})
+		held := stood()
+		stats.HeldMS = held.Milliseconds()
 		close(stopRelay)
 		<-relayDone
 
@@ -1032,7 +1045,9 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			n.app.perf.Record(a.Model, stats)
+			if held == 0 { // else it was slower than the model is
+				n.app.perf.Record(a.Model, stats)
+			}
 			if cerr := c.handIn(a.StepID, stats, nil, out); cerr != nil {
 				log.Printf("step %s: reporting completion: %v", a.StepID, cerr)
 			}
@@ -1066,6 +1081,7 @@ type relay struct {
 	status, sent      string    // the line now, and the last one the hub got
 	said              saidSoFar // the words it got
 	over              bool      // it wants no more of them: the step ended there
+	still             bool      // the model waits for this computer's own person (yours.go)
 }
 
 func (r *relay) add(content, thinking string) {
@@ -1078,6 +1094,13 @@ func (r *relay) add(content, thinking string) {
 func (r *relay) say(status string) {
 	r.mu.Lock()
 	r.status = status
+	r.mu.Unlock()
+}
+
+// waits is how the step tells that it gives way to the person's own programs here, and that it goes on.
+func (r *relay) waits(how, words string) {
+	r.mu.Lock()
+	r.status, r.still = words, how == yoursWaits
 	r.mu.Unlock()
 }
 
@@ -1096,6 +1119,7 @@ func (r *relay) post() bool {
 	if r.status != r.sent {
 		p.Status = r.status
 	}
+	p.Waits = r.still
 	r.content.Reset()
 	r.thinking.Reset()
 	r.mu.Unlock()
@@ -1169,6 +1193,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 		}
 	}
 	stopRelay, relayDone := n.relayUntil(out, rs, cancel)
+	stood := n.app.yours.begin(rs, out.waits)
 	start := time.Now()
 	var firstAt time.Time
 	final := genEvent{Type: "error", Error: why}
@@ -1190,6 +1215,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 			}
 		})
 	}
+	held := stood()
 	close(stopRelay)
 	<-relayDone
 
@@ -1200,7 +1226,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	defer fc()
 	switch {
 	case final.Type == "done":
-		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, Circles: final.Circles, TotalDuration: int64(time.Since(start))}
+		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, Circles: final.Circles, TotalDuration: int64(time.Since(start)), HeldMS: held.Milliseconds()}
 		switch {
 		case final.TokPerSec > 0:
 			stats.EvalDuration = int64(float64(final.Tokens) / final.TokPerSec * 1e9)

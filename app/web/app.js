@@ -445,6 +445,7 @@ function loadHTML(d) {
 // What a lending computer is busy with that isn't the network's work, as the hub reads its load (load.go's
 // elsewhereLocked): other programs, or a chat of its own person's.
 function awayWords(d) {
+  if (d.online && d.gives_way) return "Its own work first"; // what runs there waits for its person's programs (yours.go)
   if (!d.online || !d.lending || d.draining || !(d.elsewhere > 0) || (d.pairs || []).some((p) => p.role === "helper" && p.state === "holding")) return "";
   return d.load && d.load.others >= LOAD_MINDS ? "Busy with other work" : "Busy with own work"; // each fits its column
 }
@@ -1659,7 +1660,7 @@ function mountModel(box) {
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "3D preview";
-  f.src = "model-viewer";
+  f.src = "model-viewer?in=chat";
   stage.appendChild(f);
   box._frame = f;
   box._late = setTimeout(() => modelFailed(box, "The 3D preview needs the internet: it loads three.js from jsDelivr."), 30000);
@@ -1826,7 +1827,7 @@ function edit3dRefresh(r) {
     }
   }
   if (edit3d && edit3d.chat && edit3d.chat === chat.current) {
-    for (const f of $$("#messages .preview iframe")) f.src = f.src; // the game, with the model as it is now
+    for (const f of $$("#messages .preview iframe")) showAgain(f); // the game, with the model as it is now
   }
   if (view === "library") loadShelf();
 }
@@ -2919,6 +2920,13 @@ function pagesHTML(m, held = "") {
 // Safari and Chimera's window on a Mac give a feature named without one only to the frame's address, so a game's
 // own full-screen button did nothing there.)
 const PAGE_MAY = "clipboard-write *; web-share *; fullscreen *";
+const inChat = (url) => url + (url.includes("?") ? "&" : "?") + "in=chat"; // with the script the tabs over it need (page-tabs.js)
+async function showAgain(f) { // as it was changed since (_next), with what was set just now
+  await toolsKept(f.closest(".preview"));
+  const to = f._next || f.src;
+  f._next = "";
+  f.src = to;
+}
 // A page from the chat's folder: the server reads it, and what it loads, from there each
 // time it's asked for, so Reload shows the newest version.
 async function showPageFile(block, box) {
@@ -2930,7 +2938,7 @@ async function showPageFile(block, box) {
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
     <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a ${inApp ? "window" : "tab"}</a></div>
-    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="${esc(block.dataset.pagePath)}"></iframe>`;
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(inChat(r.url))}" title="${esc(block.dataset.pagePath)}"></iframe>`;
 }
 
 // Shows a finished page from a chat in a sandboxed frame. The page and the
@@ -2952,14 +2960,14 @@ async function showPreview(block) {
   try { r = await api("POST", "/api/preview", { session_id: chat.current || "", html: page.html }); }
   catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   const joinedNote = page.joined.length ? `<span class="fine">Put together with ${esc(listWords(page.joined))} from this reply.</span>` : "";
-  const needsFiles = /\b(?:src|href)=["'](?![a-z][a-z0-9+.-]*:|\/\/|#|["'])/i.test(page.html); // still loads files of its own
+  const needsFiles = /\b(?:src|href)=["'](?![a-z][a-z0-9+.-]*:|\/\/|#|["']|(?:\.\/)?(?:looks|fx)\.js["'])/i.test(page.html); // still loads files of its own (those two Chimera brings: page_tools.go)
   const folderNote = r.folder || !needsFiles ? "" : `<span class="fine">This chat has no folder, so pictures and files the page links to won't show. <button type="button" class="link small" data-chat-act="folder">Pick a folder</button></span>`;
   box.innerHTML = `<div class="preview-bar">${joinedNote}${folderNote}<span class="grow"></span>
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
     <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a ${inApp ? "window" : "tab"}</a>
     ${chat.current ? `<button type="button" class="btn small quiet" data-code-act="save">Save to folder</button>` : ""}</div>
-    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(inChat(r.url))}" title="Preview of the page"></iframe>`;
 }
 function showCode(block) {
   block.classList.remove("previewing");
@@ -3033,11 +3041,11 @@ async function codeAction(t) {
   if (!block) return;
   switch (t.dataset.codeAct) {
     case "copy": copyText(codeText(block), "Copied the code"); break;
-    case "download": downloadText(codeText(block), codeFileName(block), /html/.test(block.dataset.lang) ? "text/html" : "text/plain"); break;
+    case "download": downloadText(await withEffects(codeText(block)), codeFileName(block), /html/.test(block.dataset.lang) ? "text/html" : "text/plain"); break;
     case "more": block.classList.toggle("open"); t.textContent = block.classList.contains("open") ? "Show less" : `Show all ${fmtNum(codeText(block).split("\n").length)} lines`; break;
     case "code": showCode(block); break;
     case "preview": block.dataset.shown = "1"; showPreview(block); break;
-    case "reload": { const f = $("iframe", block); if (f) f.src = f.src; break; }
+    case "reload": { const f = $("iframe", block); if (f) showAgain(f); break; }
     case "full": toggleFullscreen($(".preview", block)); break;
     case "save": savePage(block); break;
     case "edit": editCode(block); break;
@@ -3489,7 +3497,7 @@ const readerTask = (name) => /^proofread( \d+)?$/.test(name) ? "Reading the page
 
 // Who's who by color (the user's ask, the same day, when all of it was green): each computer that
 // helps in a chat has a color of its own there, and a second model on it another, from the
-// context grid's (CTX_PARTS) but its two pinks. What this computer thinks and does is the grid's
+// context grid's (CTX_PARTS) but the skills' and the tool calls'. What this computer thinks and does is the grid's
 // blue, the one "Its thinking" has there.
 const HERE_HUE = "#5d9db5";
 const HELPER_HUES = ["#e2b062", "#b39ddb", "#c8d65f", "#5fc4b4", "#9fcf9f", "#dadde0"];
@@ -7536,7 +7544,7 @@ function chatParts(tools, sees, engine) {
 const CTX_PARTS = [
   ["system", "Chimera's note", "#7d848b"], ["tools", "Tool definitions", "#5a6168"], ["notes", "Your notes", "#e2b062"],
   ["summary", "Summary of earlier messages", "#b39ddb"], ["mine", "Your messages", "#93d4ee"], ["files", "Notes on your files", "#9fcf9f"],
-  ["pictures", "Pictures it's shown", "#c8d65f"], ["skills", "Skills it was given", "#f2a1c0"], ["vmc", "Visual memory", "#5fc4b4"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
+  ["pictures", "Pictures it's shown", "#c8d65f"], ["skills", "Skills it was given", "#7572ee"], ["vmc", "Visual memory", "#5fc4b4"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
   ["draft", "What you're typing", "#f2f4f5"],
 ];
 function ctxBreakHTML(vals, window) {

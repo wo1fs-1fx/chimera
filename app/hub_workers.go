@@ -159,7 +159,7 @@ func (h *Hub) noteWorkerStepLocked(st *hubStep, worker *hubDevice, status string
 	if st.Prefer != "worker" || st.AssignedAt.IsZero() || st.RunModel == "" {
 		return
 	}
-	secs := st.Finished.Sub(st.AssignedAt).Seconds()
+	secs := st.Finished.Sub(st.AssignedAt).Seconds() - float64(st.Stats.HeldMS)/1000 // not the time it stood still for its person (yours.go)
 	switch {
 	case status == "cancelled":
 		if !slices.ContainsFunc(worker.models, func(m ModelInfo) bool {

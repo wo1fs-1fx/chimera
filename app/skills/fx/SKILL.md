@@ -25,10 +25,11 @@ Right before `</body>`, after the page's own scripts, these three lines and noth
 - **On a page that's there already** add only these lines, as a small change right before `</body>`. Don't write the page out again, and don't touch its drawing.
 - For a new page, build that first, with its own canvas, then add the lines. If a game's or a scene's skill came with this one, start from its template; `templates/fx.html` only shows the lines on a small scene.
 - It finds the page's biggest canvas by itself, also one that a module makes later. Another one: `fx("#game", { look: "Noir" })`, `fx("img", { look: "Print" })`.
-- The person gets a panel with the looks, sliders, before and after, and Copy. It waits behind a small button in the upper right corner, and opens by itself only where it covers nothing of the picture: **tell the person about that button** in your reply. `panel: "open"` shows it at once, `panel: "bottom left"` puts it elsewhere, `panel: false` leaves it out.
+- In the chat the person has all looks and sliders in the tab **Effects** right over the page: **tell them about it** in your reply. Opened by itself, the page has them in a panel, behind a small button in its upper right corner. `panel: "open"` shows that at once, `panel: "bottom left"` puts it elsewhere, `panel: false` leaves it out.
+- `<script id="page-look">` in a page is the look the person set there by hand. It counts last: change that line if they ask for another look, and leave it otherwise.
 
 ## Looks
-`Film`, `Noir`, `Warm evening`, `Cold night`, `Dream`, `VHS`, `Old TV`, `Game Boy`, `PICO-8`, `Blueprint`, `Print`, `ASCII`, `Terminal`, `Typewriter`, `Comic ink`. Pick the one that was asked for, then change a number or two: `fx({ look: "VHS", grain: 0.4 })`.
+`Film`, `Noir`, `Warm evening`, `Cold night`, `Dream`, `VHS`, `Old TV`, `Game Boy`, `PICO-8`, `Blueprint`, `Print`, `1-bit`, `Lines`, `Amber`, `Red`, `Heat`, `ASCII`, `Terminal`, `Typewriter`, `Zeros and ones`, `Stars`, `Comic ink`. Pick the one that was asked for, then change a number or two: `fx({ look: "VHS", grain: 0.4 })`.
 
 A look of your own, which the panel then lists too:
 `fx({ looks: { "Desert noon": { exposure: 0.2, warmth: 0.5, fade: 0.2, shadows: "#40243a", highlights: "#ffd08a", tone: 0.3 } }, look: "Desert noon" })`

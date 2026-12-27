@@ -199,6 +199,7 @@ func (a *App) loadLoop() {
 			if m.lookNow(a.sysInfo(), closely, asked, time.Now()) || asked {
 				signal1(a.node.beatNow)
 			}
+			a.yours.heard(m.Now()) // with nothing of the network's running here, its person's programs show (yours.go)
 			if closely = closely || m.near(); closely {
 				clock = time.After(max(loadEvery-time.Since(m.readAt), 100*time.Millisecond))
 			}

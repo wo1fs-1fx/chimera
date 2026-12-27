@@ -74,7 +74,8 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 	var shelf []shelfItem
 	if a.shelf != nil {
 		for _, it := range a.shelf.List() {
-			if it.Kind != kindSky && it.Kind != kindPicture && it.Kind != kindPlant {
+			torn := it.Rig != nil && *it.Rig != "" // whoever's skin is pulled apart as he moves isn't offered: every scene would take him
+			if it.Kind != kindSky && it.Kind != kindPicture && it.Kind != kindPlant && !torn {
 				shelf = append(shelf, it)
 			}
 		}

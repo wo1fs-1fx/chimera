@@ -1,0 +1,64 @@
+/* The tabs over a page's preview and over a 3D model (page-tabs.js): Effects in the page's own ice, C3D assets in green (the
+   user's pick). Each opens a panel at the picture's edge, so what a slider does is seen while it moves. */
+.pt-tabs { display: inline-flex; flex: none; gap: 6px; margin-right: 6px; --pt: 147, 212, 238; }
+.pt-tab { display: inline-flex; flex: none; align-items: center; gap: 7px; white-space: nowrap; min-height: 28px; padding: 4px 10px; border: 1px solid rgba(var(--pt), .34); border-radius: 7px; background: rgba(var(--pt), .07); color: rgb(var(--pt)); font-size: 12.5px; cursor: pointer; }
+.pt-tab:hover { background: rgba(var(--pt), .15); }
+.pt-tab[aria-expanded="true"] { background: rgba(var(--pt), .2); border-color: rgba(var(--pt), .6); }
+.pt-tab.set > span::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; background: rgb(var(--pt)); vertical-align: 1px; } /* something is set */
+.pt-tab .fold { opacity: .8; }
+.pt-tab.c3d, .pt-panel.c3d { --pt: 95, 208, 138; }
+.pt-panel { --pt: 147, 212, 238; flex: none; max-height: min(46%, 340px); overflow-y: auto; padding: 10px 12px 8px; border-bottom: 1px solid var(--edge-soft); background: #191c1f; font-size: 12.5px; box-shadow: inset 2px 0 0 rgba(var(--pt), .55); }
+.model3d .pt-panel { max-height: 300px; margin-top: 6px; border: 1px solid var(--edge-soft); border-radius: 10px; }
+.model3d:fullscreen .pt-panel, .model3d.pseudo-full .pt-panel { margin: 0; border-width: 1px 0 0; border-radius: 0; }
+.pt-panel .fine { margin: 0; }
+.pt-panel input[type="range"] { accent-color: rgb(var(--pt)); }
+html.webkit .pt-panel.c3d input[type="range"], html.webkit .pt-panel.c3d input[type="range"]:is(:hover, :active) { --on: #5fd08a; --knob: #5fd08a; } /* (webkit.css draws them there) */
+.pt-foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; min-height: 20px; }
+.pt-note.bad { color: var(--amber); }
+
+.pt-looks { display: flex; flex-wrap: wrap; gap: 5px; }
+.pt-look { padding: 4px 9px; border: 1px solid var(--edge); border-radius: 7px; background: none; color: var(--pewter); font-size: 12.5px; cursor: pointer; }
+.pt-look:hover { color: var(--silver); border-color: #454c53; }
+.pt-look[aria-pressed="true"] { background: rgb(var(--pt)); border-color: rgb(var(--pt)); color: #10161a; font-weight: 540; }
+.pt-nums, .pt-groups > div { display: grid; gap: 4px 22px; }
+.pt-nums { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); margin-top: 10px; }
+.pt-num { display: grid; grid-template-columns: 92px 1fr 44px; align-items: center; gap: 8px; min-height: 24px; color: var(--pewter); }
+.pt-num input[type="range"] { width: 100%; min-width: 0; margin: 0; }
+.pt-num output { color: var(--silver); text-align: right; font-size: 12px; }
+.pt-num select { grid-column: 2 / -1; min-width: 0; padding: 3px 6px; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); color: var(--silver); }
+.pt-num input[type="color"] { width: 44px; height: 22px; padding: 1px; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); cursor: pointer; }
+.pt-colour .link { grid-column: 3; justify-self: end; white-space: nowrap; }
+.pt-colour { grid-template-columns: 92px 1fr auto; }
+.pt-more { display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: var(--pewter); cursor: pointer; }
+.pt-more:hover { color: var(--silver); }
+.pt-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px 22px; margin-top: 8px; align-items: start; }
+.pt-groups b { color: var(--silver); font-weight: 540; }
+
+.pt-panel.c3d { max-height: min(46%, 262px); display: flex; flex-direction: column; padding-right: 4px; overflow: hidden; }
+.pt-things { display: grid; grid-template-columns: repeat(auto-fill, minmax(218px, 1fr)); gap: 6px; min-height: 0; overflow-y: auto; padding-right: 8px; }
+.pt-thing { display: grid; grid-template-columns: 46px 1fr; gap: 0 10px; align-items: center; padding: 5px 8px 5px 5px; border: 1px solid var(--edge-soft); border-radius: 9px; background: var(--well); }
+.pt-thing.set { border-color: rgba(var(--pt), .55); }
+.pt-pic { grid-row: 1 / 3; position: relative; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 7px; background: radial-gradient(circle at 50% 35%, #4a525a, #22262a); cursor: pointer; overflow: hidden; }
+.pt-pic img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pt-pic img:not([src]) { display: none; }
+.pt-pic img[src] + * { display: none; }
+.pt-pic:hover { box-shadow: 0 0 0 1px rgba(var(--pt), .7); }
+.pt-what { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.pt-what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--silver); font-weight: 540; }
+.pt-n { color: var(--lead); font-size: 12px; white-space: nowrap; }
+.pt-what .link { margin-left: auto; }
+.pt-size { display: grid; grid-template-columns: 1fr 40px; gap: 8px; align-items: center; min-width: 0; }
+.pt-size input { width: 100%; min-width: 0; margin: 0; }
+.pt-size button { border: 0; padding: 0; background: none; color: var(--silver); font-size: 12px; text-align: right; cursor: pointer; }
+.pt-thing.set .pt-size button { color: rgb(var(--pt)); }
+.pt-panel.c3d .pt-foot { flex: none; padding-right: 8px; }
+
+.preview.immersive > .pt-panel { position: absolute; z-index: 2; left: 0; right: 0; top: calc(52px + env(safe-area-inset-top)); max-height: 46%; transition: transform .25s, opacity .25s; } /* on a phone's whole screen: under the bar, and away with it */
+.preview.immersive.bar-away > .pt-panel { transform: translateY(-140%); opacity: 0; pointer-events: none; }
+
+@media (max-width: 640px) {
+  .pt-looks { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .pt-look { flex: none; }
+  .pt-panel { max-height: 52%; }
+}
+html.touch .pt-tab, html.touch .pt-look { min-height: 36px; }

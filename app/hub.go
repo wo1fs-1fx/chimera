@@ -65,6 +65,7 @@ type hubDevice struct {
 	lending     bool
 	draining    bool
 	lendsSoon   bool // it lends again in a moment (heartbeatReq.LendsSoon)
+	givesWay    bool // its person's own programs come first just now (heartbeatReq.GivesWay)
 	slots       int
 	ollamaOK    bool
 	ollamaVer   string
@@ -248,7 +249,8 @@ type hubStep struct {
 	LastProgress time.Time
 	Finished     time.Time
 	unrunnable   time.Time
-	gaveUp       string // why the computer that had it last hasn't any more (requeueLocked)
+	stillAt      time.Time // since when it stands still for its computer's own person (movesOnLocked), zero while it works
+	gaveUp       string    // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
 	Stats        ChatStats
@@ -741,6 +743,7 @@ type heartbeatReq struct {
 	// It doesn't lend just now, for an update of its Chimera or because it has only started, and does again
 	// by itself: steps wait for it (backSoonLocked).
 	LendsSoon bool `json:"lends_soon,omitempty"`
+	GivesWay  bool `json:"gives_way,omitempty"` // for its person's own programs (yours.go), which may take a while
 
 	updateBeat // how an update of its Chimera goes (update_hub.go)
 	eyesBeat   // and its models' vision files (eyes_net.go)
@@ -761,7 +764,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 		d.lastWork = time.Now()
 	}
 	d.lending = hb.Lending
-	d.draining, d.lendsSoon = hb.Draining, hb.LendsSoon
+	d.draining, d.lendsSoon, d.givesWay = hb.Draining, hb.LendsSoon, hb.GivesWay
 	d.slots = clampInt(hb.Slots, 1, 8)
 	d.ollamaOK = hb.OllamaOK
 	d.ollamaVer = hb.OllamaVersion
@@ -854,6 +857,8 @@ type DeviceView struct {
 	// Elsewhere is how much of it something other than the network's work uses, 0 when it's free
 	// or nobody knows (elsewhereLocked): steps go to free computers first.
 	Elsewhere int `json:"elsewhere,omitempty"`
+	// GivesWay: its person's own programs need it now, so what runs there waits and nothing new begins (yours.go).
+	GivesWay bool `json:"gives_way,omitempty"`
 	updateDeviceView
 	eyesDeviceView
 }
@@ -937,7 +942,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 			v.Profile, v.LendPlugins = d.profile, d.lendPlugins
 			v.Can = d.can
 			v.Cable, v.Pairs = d.cable, d.pairs
-			v.Load, v.Elsewhere = d.load, h.elsewhereLocked(d)
+			v.Load, v.Elsewhere, v.GivesWay = d.load, h.elsewhereLocked(d), d.givesWay
 			v.Eyes = d.eyesViewLocked()
 		}
 		if d.lastSeen.IsZero() {
@@ -1580,6 +1585,7 @@ type progressReq struct {
 	Status   string  `json:"status,omitempty"`   // a plugin step: what it's doing now
 	Fraction float64 `json:"fraction,omitempty"` // and how far along, 0..1
 	Note     string  `json:"note,omitempty"`     // a plugin step: a line for the asker (the options it read)
+	Waits    bool    `json:"waits,omitempty"`    // it stands still: its computer's own person comes first (yours.go)
 
 	At *saidSoFar `json:"at,omitempty"` // what of the words came before these (hand_in.go)
 }
@@ -1603,6 +1609,11 @@ func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevic
 	}
 	st.LastProgress = time.Now()
 	d.lastWork = time.Now()
+	if !req.Waits {
+		st.stillAt = time.Time{}
+	} else if st.stillAt.IsZero() {
+		st.stillAt = time.Now()
+	}
 	if req.At != nil {
 		req.Content = passOver(req.Content, st.Text.Len(), req.At.Content)
 		req.Thinking = passOver(req.Thinking, st.Thinking.Len(), req.At.Thinking)
@@ -2125,10 +2136,27 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	st.Text.Reset()
 	st.Thinking.Reset()
 	st.StatusMsg, st.Fraction, st.Files, st.Note = "", 0, nil, ""
-	st.unrunnable = time.Time{}
+	st.unrunnable, st.stillAt = time.Time{}, time.Time{}
 	h.queue = append(h.queue, st)
 	st.emit(hubEvent{Type: "requeued", Reason: reason})
 	h.dispatchLocked()
+}
+
+// movesOnLocked says whether a step has stood still long enough for its computer's own person, with another computer free that
+// can do it as well: that one begins anew what the first may be hours from ending. One that's for that computer alone waits.
+func (h *Hub) movesOnLocked(st *hubStep, now time.Time) bool {
+	if st.stillAt.IsZero() || now.Sub(st.stillAt) < yoursMovesOn || st.Target != "" || st.Attempts >= maxAttempts {
+		return false
+	}
+	for id, d := range h.st.Devices {
+		if id == st.Assigned || !h.readyLocked(d) || h.elsewhereLocked(d) > 0 {
+			continue
+		}
+		if _, _, ok := h.fits(d, st); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // notPickedUpLocked is for a step that was handed to a computer and never taken up. That happens when the computer
@@ -2320,6 +2348,8 @@ func (h *Hub) monitor() {
 					h.notPickedUpLocked(st, d)
 				case st.Status == "running" && now.Sub(st.LastProgress) > stallAfter:
 					h.requeueLocked(st, d.Name+" stopped responding", true)
+				case st.Status == "running" && h.movesOnLocked(st, now):
+					h.requeueLocked(st, d.Name+"'s own programs need it", true)
 				}
 			case "queued":
 				if h.possibleLocked(st) || h.backSoonLocked(st) {

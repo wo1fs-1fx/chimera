@@ -261,11 +261,12 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   same([shows(over, "maker:FX1"), says(over, "maker:FX1"), rowOf(over, "maker:FX1").top.includes('<span class="hl-does">Picture of key and 3D shape of key</span>'), /class="helper st-failed" data-helper="maker:FX1"/.test(over)], ["a light", "not done · 1 min 35 s", true, true], "one that made nothing at all wasn't done: " + rowOf(over, "maker:FX1").top);
 }
 
-// Colors (the user's ask, Dec 21 2026): the context grid's but its pinks, one a computer, another
+// Colors (the user's ask, Dec 21 2026): the context grid's but the skills' and the tool calls', one a computer, another
 // for a second model on it, and the grid's blue for what this computer does.
 const grid = [...app.slice(app.indexOf("const CTX_PARTS = ["), app.indexOf("];", app.indexOf("const CTX_PARTS = ["))).matchAll(/\["(\w+)", "[^"]*", "(#[0-9a-f]{6})"\]/g)].map((x) => [x[1], x[2]]);
-const part = Object.fromEntries(grid), pinks = [part.skills, part.calls];
-check(grid.length > 10 && [HERE_HUE, ...HELPER_HUES].every((x) => grid.some((g) => g[1] === x)) && !HELPER_HUES.some((x) => pinks.includes(x)), "the grid's colors, without its pinks: " + HELPER_HUES);
+const part = Object.fromEntries(grid), theirs = [part.skills, part.calls];
+check(grid.length > 10 && [HERE_HUE, ...HELPER_HUES].every((x) => grid.some((g) => g[1] === x)) && !HELPER_HUES.some((x) => theirs.includes(x)), "the grid's colors, without the skills' and the tool calls': " + HELPER_HUES);
+check(fs.readFileSync(path.join(__dirname, "..", "web", "app.css"), "utf8").includes(`--skill: ${part.skills};`), "a skill's sign has the color of its squares: " + part.skills);
 check(HERE_HUE === part.thinking && !HELPER_HUES.includes(HERE_HUE) && !HELPER_HUES.includes(part.mine) && new Set(HELPER_HUES).size === HELPER_HUES.length, "this computer's blue is its own");
 const [fx1, fx2, fx4] = HELPER_HUES;
 {
