@@ -811,7 +811,7 @@ func TestAMirroredPartIsNotDark(t *testing.T) {
 		}
 	}
 	part.mirrored = true
-	light := newCoatMesh([]coatPart{part}).folds(0.3, 0.1)
+	light := newCoatMesh([]coatPart{part}).folds(3, 0.1)
 	for i, v := range light {
 		if v < 200 {
 			t.Fatalf("a mirrored ball is dark: %d at %d", v, i)

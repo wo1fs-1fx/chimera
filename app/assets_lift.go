@@ -108,21 +108,9 @@ func liftThing(ctx context.Context, data []byte) (l aLift, err error) {
 	if err != nil {
 		return l, err
 	}
-	said, rest, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-	switch said {
-	case "ok":
-	case "nothing":
-		return l, errNoThing
-	default:
-		return l, fmt.Errorf("macOS couldn't: %s", shortLine(string(out), 200))
-	}
-	many, how, _ := strings.Cut(rest, " ")
-	n, _ := strconv.Atoi(many)
-	if l.sure, err = strconv.ParseFloat(how, 64); err != nil || n < 1 {
-		return l, errNoThing
-	}
-	if l.sure < liftSure {
-		return l, errUnsure
+	n := 0
+	if n, l.sure, err = liftSaid(string(out)); err != nil {
+		return l, err
 	}
 	picture, err := pngFile(filepath.Join(dir, "picture.png"))
 	if err != nil {
@@ -138,6 +126,27 @@ func liftThing(ctx context.Context, data []byte) (l aLift, err error) {
 	}
 	l.plain, l.clear, err = lifted(picture, masks)
 	return l, err
+}
+
+// liftSaid reads what the script says of a picture: how many things stand out in it, and how sure macOS is of them.
+func liftSaid(out string) (n int, sure float64, err error) {
+	said, rest, _ := strings.Cut(strings.TrimSpace(out), " ")
+	switch said {
+	case "ok":
+	case "nothing":
+		return 0, 0, errNoThing
+	default:
+		return 0, 0, fmt.Errorf("macOS couldn't: %s", shortLine(out, 200))
+	}
+	many, how, _ := strings.Cut(rest, " ")
+	n, _ = strconv.Atoi(many)
+	if sure, err = strconv.ParseFloat(how, 64); err != nil || n < 1 {
+		return 0, 0, errNoThing
+	}
+	if sure < liftSure {
+		return n, sure, errUnsure
+	}
+	return n, sure, nil
 }
 
 func pngFile(path string) (image.Image, error) {

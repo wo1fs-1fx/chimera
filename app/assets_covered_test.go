@@ -298,6 +298,40 @@ func TestADrawingIsLiftedOffAnUnevenBackdrop(t *testing.T) {
 	}
 }
 
+// A shape that's there before its material waits for that, and says so.
+func TestAShapeWaitsForItsMaterial(t *testing.T) {
+	r := newRound(t)
+	r.slow["materials"] = 700 * time.Millisecond
+	run := r.start()
+	waited := make(chan bool)
+	over := make(chan struct{})
+	go func() {
+		seen := false
+		for {
+			select {
+			case <-over:
+				waited <- seen
+				return
+			case <-time.After(5 * time.Millisecond):
+				for _, s := range run.States() {
+					seen = seen || s.Step == "coat"
+				}
+			}
+		}
+	}()
+	j := r.make(run, assetAsk{Name: "statue", Kind: kindObject, Look: "a statue of white marble", Size: 2})["statue"]
+	close(over)
+	if j.err != nil || j.made.Of != "white marble" || coveredWith(j.made.Data) != "white marble" || j.made.Warning != "" {
+		t.Errorf("%v, of %q, %q", j.err, j.made.Of, j.made.Warning)
+	}
+	if done := r.jobs["object 2"]; len(done) != 1 || !done[0].Bare {
+		t.Errorf("it was finished with %+v", done)
+	}
+	if !<-waited {
+		t.Error("nobody was told that it waits for its material")
+	}
+}
+
 // The shelf knows a material again however it's asked for, and gives a thing back with the material it has.
 func TestTheShelfKeepsMaterials(t *testing.T) {
 	a := &App{shelf: newShelf(t.TempDir())}

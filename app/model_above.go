@@ -598,6 +598,11 @@ func (g *GenManager) uncover(gen *generation, sess *Session, s *SurfaceChange) (
 	if err != nil {
 		return "", errors.New("the one before isn't there any more")
 	}
+	f, err := a.sessions.SaveFile(sess.ID, s.Name+".glb", "model/gltf-binary", was)
+	if err != nil {
+		return "", err
+	}
+	f.Path = s.Path
 	where := ""
 	if s.Path != "" {
 		now, err := readPlainFile(a.sessions.FilePath(sess.ID, s.File), edit3dMax)
@@ -608,11 +613,6 @@ func (g *GenManager) uncover(gen *generation, sess *Session, s *SurfaceChange) (
 			return "", err
 		}
 	}
-	f, err := a.sessions.SaveFile(sess.ID, s.Name+".glb", "model/gltf-binary", was)
-	if err != nil {
-		return "", err
-	}
-	f.Path = s.Path
 	gen.emit(genEvent{Type: "file", File: &f})
 	gen.mu.Lock()
 	gen.surface = &SurfaceChange{File: f.ID, Old: s.File, Name: s.Name, Path: s.Path, First: s.First, Was: s.Of}

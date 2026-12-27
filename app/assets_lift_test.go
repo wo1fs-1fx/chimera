@@ -181,3 +181,22 @@ func TestAnAttachedPictureIsCutOut(t *testing.T) {
 		}
 	}
 }
+
+// What macOS isn't sure of isn't cut out: of twelve pieces of real pictures the only bad cut had 0.56.
+func TestACutThatMacOSIsntSureOfIsLeft(t *testing.T) {
+	for _, c := range []struct {
+		said string
+		n    int
+		sure float64
+		err  error
+	}{{"ok 2 0.91\n", 2, 0.91, nil}, {"ok 1 0.65", 1, 0.65, nil}, {"ok 1 0.557", 1, 0.557, errUnsure}, {"nothing", 0, 0, errNoThing}, {"ok 0 0.9", 0, 0, errNoThing}, {"ok", 0, 0, errNoThing}} {
+		if n, sure, err := liftSaid(c.said); n != c.n || sure != c.sure || !errors.Is(err, c.err) || (err == nil) != (c.err == nil) {
+			t.Errorf("%q: %d things, %.2f, %v", c.said, n, sure, err)
+		}
+	}
+	for _, said := range []string{"", "failed The request was cancelled", "unread"} {
+		if _, _, err := liftSaid(said); err == nil || !strings.Contains(err.Error(), "macOS couldn't") {
+			t.Errorf("%q: %v", said, err)
+		}
+	}
+}
