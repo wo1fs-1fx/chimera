@@ -799,3 +799,44 @@ func TestATablesGrainRunsAlongItsBoards(t *testing.T) {
 		}
 	}
 }
+
+// A part that stands mirrored in the scene is as light as it is by itself.
+func TestAMirroredPartIsNotDark(t *testing.T) {
+	part := coatPart{at: nil}
+	for _, tri := range ball(vec3{}, 1, 12) {
+		for _, p := range tri {
+			part.order = append(part.order, uint32(len(part.at)))
+			part.at = append(part.at, vec3{-p[0], p[1], p[2]})
+			part.points = append(part.points, [3]float32{float32(p[0]), float32(p[1]), float32(p[2])})
+		}
+	}
+	part.mirrored = true
+	light := newCoatMesh([]coatPart{part}).folds(0.3, 0.1)
+	for i, v := range light {
+		if v < 200 {
+			t.Fatalf("a mirrored ball is dark: %d at %d", v, i)
+		}
+	}
+	js := func(scale string) []byte {
+		glb := testMesh(t, []testPart{{tris: ball(vec3{}, 1, 6)}}, false)
+		j, bin, _ := glbParts(glb)
+		var doc map[string]any
+		json.Unmarshal(j, &doc)
+		var s any
+		json.Unmarshal([]byte(scale), &s)
+		doc["nodes"].([]any)[0].(map[string]any)["scale"] = s
+		out, _ := writeGLB(doc, bin)
+		return out
+	}
+	for scale, want := range map[string]bool{`[-1,1,1]`: true, `[1,1,1]`: false, `[-1,-1,1]`: false} {
+		j, bin, _ := glbParts(js(scale))
+		var doc coatDoc
+		var d skinDoc
+		json.Unmarshal(j, &doc)
+		json.Unmarshal(j, &d)
+		parts, _, err := doc.toCover(&d, bin)
+		if err != nil || parts[0].mirrored != want {
+			t.Errorf("%s: mirrored %v, %v", scale, parts[0].mirrored, err)
+		}
+	}
+}

@@ -107,6 +107,7 @@ type coatPart struct {
 	at         []vec3       // and where they stand in the scene
 	order      []uint32
 	normals    [][3]float32 // nil: the file has none
+	mirrored   bool         // it stands in the scene the other way round, so its faces look the other way too
 	first      int          // where its triangles begin among all
 	from       uint32       // and its corners
 }
@@ -290,6 +291,10 @@ func (doc *coatDoc) toCover(d *skinDoc, bin []byte) (parts []coatPart, kept int,
 			if part.at = doc.standing(d, p, part.points, n.Skin, world, i, bin); part.at == nil {
 				return nil, 0, errCoatPacked
 			}
+			if n.Skin == nil {
+				w := world[i]
+				part.mirrored = dot3(cross3(vec3{w[0], w[1], w[2]}, vec3{w[4], w[5], w[6]}), vec3{w[8], w[9], w[10]}) < 0
+			}
 			if tris += len(part.order) / 3; tris > coatMost {
 				return nil, 0, errCoatBig
 			}
@@ -440,6 +445,12 @@ func newCoatMesh(parts []coatPart) *coatMesh {
 	if m.tris == 0 {
 		return m
 	}
+	mirrored := make([]bool, m.tris)
+	for i := range parts {
+		for t := range len(parts[i].order) / 3 {
+			mirrored[parts[i].first+t] = parts[i].mirrored
+		}
+	}
 	fine := max(m.hi[0]-m.lo[0], m.hi[1]-m.lo[1], m.hi[2]-m.lo[2]) * 2e-6
 	if !(fine > 0) || math.IsInf(fine, 0) {
 		m.tris = 0
@@ -464,6 +475,9 @@ func newCoatMesh(parts []coatPart) *coatMesh {
 		n := cross3(sub3(b, a), sub3(c, a))
 		l := math.Sqrt(dot3(n, n))
 		if m.area[t] = l / 2; l > 0 {
+			if mirrored[t] {
+				l = -l
+			}
 			m.normal[t] = vec3{n[0] / l, n[1] / l, n[2] / l}
 		}
 		for k := range 3 {

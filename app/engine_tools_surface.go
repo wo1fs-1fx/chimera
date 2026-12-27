@@ -67,7 +67,7 @@ func (ts *toolSet) changeSurface(ctx context.Context, a toolArgs) (string, strin
 	if slices.Contains(asBefore, strings.ToLower(strings.Trim(material, ". "))) {
 		return ts.surfaceBefore(to, data)
 	}
-	if have := coveredWith(data); have != "" && ts.surfaceFile(material) == "" && strings.EqualFold(stuffNamed(material).words, have) {
+	if have := coveredWith(data); have != "" && ts.surfaceFile(material) == "" && stuffNamed(material).covers(have) {
 		return fmt.Sprintf("`%s` is %s already, so it stays as it is.", to.rel, have), shownP + " was " + have + " already", false
 	}
 	stuff, c, made, err := ts.coatNamed(ctx, material)

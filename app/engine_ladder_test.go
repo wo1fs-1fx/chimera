@@ -578,7 +578,7 @@ func TestAModelsVersionsShareOneName(t *testing.T) {
 // 2026: chats compacted by themselves once they reach the most the model holds.
 func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
 	// Chimera's note and its tools take about 13,000 tokens of it.
-	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 37888 })
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 38400 })
 	long := func(n int) string { // about 7,000 tokens, its mark at the end
 		return fmt.Sprintf("Message %d. ", n) + strings.Repeat("All work and no play makes a long chat. ", 520) + fmt.Sprintf("END-OF-MESSAGE-%d", n)
 	}

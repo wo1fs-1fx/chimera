@@ -287,3 +287,70 @@ func TestAPartOfAModelIsntChanged(t *testing.T) {
 		t.Errorf("with no model in the chat: %+v", job)
 	}
 }
+
+// What puts the old one back counts the changes, so it never goes round between two that gave the same file, and "the
+// original" is the first, with nothing before it.
+func TestPuttingBackGoesBackToTheFirst(t *testing.T) {
+	made := func(file, old, of string) SessionMessage {
+		return SessionMessage{Role: "assistant", Plugin: surfacePlugin, Surface: &SurfaceChange{File: file, Old: old, Name: "statue", Of: of}}
+	}
+	sess := &Session{Messages: []SessionMessage{made("m", "painted", "marble"), made("o", "m", "oak"), made("m2", "o", "marble")}}
+	for i, want := range []string{"o", "m", "painted", ""} {
+		job := coverToUndo(sess, surfaceAsk{back: true})
+		if job == nil || (job.undo == nil) != (want == "") || job.undo != nil && job.undo.Old != want {
+			t.Fatalf("%d: %+v, and should go to %q", i, job, want)
+		}
+		if want != "" {
+			sess.Messages = append(sess.Messages, made(want+"-again", job.undo.File, ""))
+		}
+	}
+	sess.Messages = sess.Messages[:3]
+	job := coverToUndo(sess, surfaceAsk{back: true, first: true})
+	if job == nil || job.undo == nil || job.undo.Old != "painted" || job.undo.File != "m2" || !job.undo.First {
+		t.Fatalf("the original: %+v", job)
+	}
+	back := made("p", "m2", "")
+	back.Surface.First = true
+	sess.Messages = append(sess.Messages, back)
+	if job = coverToUndo(sess, surfaceAsk{back: true}); job == nil || job.undo != nil || !strings.Contains(job.why, "as it was at first") {
+		t.Errorf("before the first: %+v", job)
+	}
+	sess.Messages = append(sess.Messages, made("i", "p", "iron"))
+	if job = coverToUndo(sess, surfaceAsk{back: true, first: true}); job == nil || job.undo == nil || job.undo.Old != "p" {
+		t.Errorf("a new beginning: %+v", job)
+	}
+}
+
+// Nothing is written over before the old model is kept, and a Stop until then leaves it as it was.
+func TestAModelIsKeptBeforeItsWrittenOver(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	folder := t.TempDir()
+	statue := testMesh(t, []testPart{{tris: ball(vec3{0, 1, 0}, 1, 10)}}, false)
+	at := filepath.Join(folder, "statue.glb")
+	os.WriteFile(at, statue, 0o644)
+	sess := a.sessions.New()
+	sess.Folder = folder
+	a.sessions.Save(sess)
+	c := testCoat(t, color.NRGBA{120, 70, 40, 255}, false)
+	s := stuffNamed("oak")
+	a.keepCoat(s, assetMade{assetAsk: assetAsk{Name: "oak", Kind: kindWall, Look: s.surfaceAsked(), Size: 1.2}, Data: c.Colour, MIME: "image/jpeg", Also: []assetFile{{reliefEnd, c.Relief}, {roughEnd, c.Rough}}})
+	job := &aCoverJob{ask: surfaceAsk{of: "oak"}, model: chatModel{name: "statue", rel: "statue.glb"}}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := a.gens.cover(ctx, &generation{sessionID: sess.ID}, chatReq{}, job); err == nil {
+		t.Error("stopped, and it went on")
+	}
+	if b, _ := os.ReadFile(at); string(b) != string(statue) {
+		t.Error("stopped, and the statue is changed")
+	}
+	kept := filepath.Dir(a.sessions.FilePath(sess.ID, "x"))
+	os.RemoveAll(kept)
+	os.MkdirAll(filepath.Dir(kept), 0o755)
+	os.WriteFile(kept, nil, 0o644) // nothing can be kept there
+	if _, err := a.gens.cover(context.Background(), &generation{sessionID: sess.ID}, chatReq{}, job); err == nil {
+		t.Error("the old one couldn't be kept, and nobody said so")
+	}
+	if b, _ := os.ReadFile(at); string(b) != string(statue) {
+		t.Error("the old one couldn't be kept, and was written over")
+	}
+}

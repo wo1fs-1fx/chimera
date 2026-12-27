@@ -359,7 +359,7 @@ func TestBothWaysOfAskingShowWhoMakesAGame(t *testing.T) {
 	ea.ctx = context.Background()
 	ts := &toolSet{app: a, engine: "Fake Flash", folder: t.TempDir(), set: toolSetVersion, assets: ea}
 	for _, name := range []string{"lamp", "bench"} {
-		if res, _, bad := toolCall(t, ts, "make_assets", strings.Replace(`{"assets":[{"name":"NAME","kind":"object","look":"an iron NAME","size":1}]}`, "NAME", name, 2)); bad {
+		if res, _, bad := toolCall(t, ts, "make_assets", strings.Replace(`{"assets":[{"name":"NAME","kind":"object","look":"a wooden NAME","size":1}]}`, "NAME", name, 2)); bad {
 			t.Fatal(res)
 		}
 		ea.mu.Lock()
@@ -382,7 +382,7 @@ func TestBothWaysOfAskingShowWhoMakesAGame(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &generation{id: "g9", sessionID: s.ID, status: "running", subs: map[chan genEvent]struct{}{}, skillNames: []string{"shooter"}}
-	g.content.WriteString("```chimera-assets\n" + strings.Replace(ask, "wooden", "steel", 1) + "\n```")
+	g.content.WriteString("```chimera-assets\n" + strings.Replace(ask, "wooden", "painted", 1) + "\n```")
 	_, block := g.Subscribe()
 	if next, asked := a.gens.assetsFor(context.Background(), g, chatReq{SessionID: s.ID, Detail: "medium"}); !asked || next == nil {
 		t.Fatalf("nothing was made for the block: %q", g.note)

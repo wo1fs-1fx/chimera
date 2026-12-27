@@ -34,9 +34,10 @@ type SurfaceChange struct {
 	Old  string `json:"old"`            // and as it was: a file kept with the chat
 	Name string `json:"name"`           // its name, without the ending
 	Path string `json:"path,omitempty"` // where it lies in the chat's folder
-	Sum  string `json:"sum,omitempty"`  // which model that is, byte for byte
 	Of   string `json:"of,omitempty"`   // what it's covered with now ("": the old one was put back)
 	Was  string `json:"was,omitempty"`  // and what with before
+	// First: it was put back as it was at first, past every change before.
+	First bool `json:"first,omitempty"`
 }
 
 // surfaceAsk is what a message asks of a model's surface.
@@ -405,39 +406,55 @@ func whichAnswered(sess *Session, models []chatModel, text string) (ask surfaceA
 // coverToUndo is the change of a model's surface to undo, when the message comes right after it or names the model. Asked
 // again, it goes back one more: what's there by then was made by an earlier change, and that one is undone.
 func coverToUndo(sess *Session, ask surfaceAsk) *aCoverJob {
+	job := &aCoverJob{ask: ask}
 	var now *SurfaceChange // the last change of that model, or its undoing: what's there now
-	var before []*SurfaceChange
+	undone := 0            // how many of the changes before it were undone since
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		m := sess.Messages[i]
 		s := m.Surface
-		switch {
-		case m.Role != "assistant" || m.Status == "pending":
-		case s == nil || m.Status != "":
+		if m.Role != "assistant" || m.Status == "pending" {
+			continue
+		}
+		if s == nil || m.Status != "" {
 			if now == nil && ask.thing == "" && m.Plugin != surfacePlugin { // one that changed nothing may come between
 				return nil
 			}
-		case now == nil:
-			if ask.thing == "" || strings.Contains(strings.ToLower(s.Name), strings.ToLower(ask.thing)) {
-				now = s
-			}
+			continue
 		}
-		if s != nil && m.Status == "" && s.Of != "" && now != nil && s.Name == now.Name && s.Path == now.Path {
-			before = append(before, s)
+		if now == nil && (ask.thing == "" || strings.Contains(strings.ToLower(s.Name), strings.ToLower(ask.thing))) {
+			now = s
+		}
+		if now == nil || s.Name != now.Name || s.Path != now.Path {
+			continue
+		}
+		switch {
+		case s.First: // back to its beginning: nothing before that counts
+			undone = -1
+		case s.Of == "":
+			undone++
+		case undone > 0:
+			undone--
+		default:
+			if job.undo == nil {
+				back := *s
+				back.File, back.First = now.File, false
+				job.undo = &back
+			}
+			if job.undo.Old = s.Old; !ask.first {
+				job.model = chatModel{name: now.Name, rel: now.Path}
+				return job
+			}
+			job.undo.First = true
+		}
+		if undone < 0 {
+			break // out of the messages
 		}
 	}
 	if now == nil {
 		return nil
 	}
-	job := &aCoverJob{ask: ask, model: chatModel{name: now.Name, rel: now.Path}}
-	for _, s := range before {
-		if s.Sum == now.Sum { // the change that made what's there now
-			back := *s
-			if back.File = now.File; ask.first {
-				back.Old = before[len(before)-1].Old
-			}
-			job.undo = &back
-			return job
-		}
+	if job.model = (chatModel{name: now.Name, rel: now.Path}); job.undo != nil {
+		return job
 	}
 	job.why = fmt.Sprintf("The %s is as it was at first: there's none before it.", spoken(now.Name))
 	return job
@@ -493,7 +510,7 @@ func (g *GenManager) runCover(gen *generation, req chatReq, job *aCoverJob) {
 	gen.emit(genEvent{Type: "assigned", Device: cfg.DeviceID, DeviceName: cfg.DeviceName, Owner: cfg.Owner, Model: "Chimera", Local: true})
 	said, err := g.cover(ctx, gen, req, job)
 	switch {
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil: // (stopped when it was done already, it says what it did, so that it can be undone)
 		gen.emit(genEvent{Type: "cancelled", Local: true})
 	case err != nil:
 		gen.emit(genEvent{Type: "error", Error: upperFirst(strings.TrimSuffix(err.Error(), ".")) + "."})
@@ -525,8 +542,8 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 		return "", err
 	}
 	stuff := stuffNamed(newStuff(job.ask.of, coveredWith(was)))
-	if strings.EqualFold(stuff.words, coveredWith(was)) {
-		return fmt.Sprintf("The %s is %s already, so it stays as it is.", spoken(job.model.name), stuff.words), nil
+	if stuff.covers(coveredWith(was)) {
+		return fmt.Sprintf("The %s is %s already, so it stays as it is.", spoken(job.model.name), coveredWith(was)), nil
 	}
 	c, made, err := a.coatFor(ctx, req.pluginScope(), stuff, func(s string, f float64) { gen.emit(genEvent{Type: "status", Reason: s, Fraction: f}) })
 	if err != nil {
@@ -538,14 +555,8 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 		return "", fmt.Errorf("%s keeps the surface it has: %w", job.model.name, err)
 	}
 	now = oneSided(now)
-	change := &SurfaceChange{Name: job.model.name, Path: job.model.rel, Sum: sumOf(now), Of: stuff.words, Was: coveredWith(was)}
-	where := ""
-	if job.model.rel != "" {
-		if where, err = putInPlace(sess.Folder, job.model.rel, was, now); err != nil {
-			return "", err
-		}
-	}
-	if old == "" { // it was only in the folder: what's there now is written over
+	change := &SurfaceChange{Name: job.model.name, Path: job.model.rel, Of: stuff.words, Was: coveredWith(was)}
+	if old == "" { // it's only in the folder: kept before anything is written over it
 		kept, err := a.sessions.SaveFile(sess.ID, job.model.name+".glb", "model/gltf-binary", was)
 		if err != nil {
 			return "", err
@@ -558,6 +569,15 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 		return "", err
 	}
 	f.Path, change.File = job.model.rel, f.ID
+	if ctx.Err() != nil { // the last moment at which Stop leaves it as it was
+		return "", ctx.Err()
+	}
+	where := ""
+	if job.model.rel != "" {
+		if where, err = putInPlace(sess.Folder, job.model.rel, was, now); err != nil {
+			return "", err
+		}
+	}
 	gen.emit(genEvent{Type: "file", File: &f})
 	gen.mu.Lock()
 	gen.surface = change
@@ -595,7 +615,7 @@ func (g *GenManager) uncover(gen *generation, sess *Session, s *SurfaceChange) (
 	f.Path = s.Path
 	gen.emit(genEvent{Type: "file", File: &f})
 	gen.mu.Lock()
-	gen.surface = &SurfaceChange{File: f.ID, Old: s.File, Name: s.Name, Path: s.Path, Sum: sumOf(was), Was: s.Of}
+	gen.surface = &SurfaceChange{File: f.ID, Old: s.File, Name: s.Name, Path: s.Path, First: s.First, Was: s.Of}
 	gen.mu.Unlock()
 	return fmt.Sprintf("The %s is as it was before.%s", spoken(s.Name), where), nil
 }

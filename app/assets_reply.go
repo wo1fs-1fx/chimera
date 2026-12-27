@@ -195,6 +195,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			also, err := g.app.shelf.With(it)
 			if err == nil {
 				m, err = offShelf(a, it, data, thumb, also...)
+				m = g.app.inMaterial(m, a.Material)
 			}
 			if err != nil {
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))

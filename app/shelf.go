@@ -136,7 +136,7 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 		}
 	}
 	s.items = slices.DeleteFunc(s.items, func(o shelfItem) bool {
-		same := o.Kind == it.Kind && lookKey(o.Look) == lookKey(it.Look)
+		same := o.Kind == it.Kind && lookKey(o.Look) == lookKey(it.Look) && strings.EqualFold(o.Of, it.Of)
 		if same {
 			s.removeFiles(o)
 		}
@@ -230,6 +230,15 @@ func shelfMIME(file string) string {
 		return "image/jpeg"
 	}
 	return "model/gltf-binary"
+}
+
+// told is how an item looks, for a list: with its material, where its words don't name that.
+func (it shelfItem) told(most int) string {
+	s := capRunes(it.Look, most)
+	if it.Of != "" && !strings.Contains(strings.ToLower(s), strings.ToLower(it.Of)) {
+		s += " (all of " + it.Of + ")"
+	}
+	return s
 }
 
 // offShelf is what a chat gets of an item: as it is, but a sky from before Dec 26 2026 is a strip, and is made into one of
@@ -408,7 +417,7 @@ func shelfLines(items []shelfItem) string {
 		if it.Rig != nil && *it.Rig != "" {
 			off = ", its rig is off"
 		}
-		lines = append(lines, fmt.Sprintf("- %s (%s%s%s): %s", it.ID, it.Kind, size, off, capRunes(it.Look, 70)))
+		lines = append(lines, fmt.Sprintf("- %s (%s%s%s): %s", it.ID, it.Kind, size, off, it.told(70)))
 	}
 	return strings.Join(lines, "\n")
 }

@@ -38,11 +38,11 @@ func coverFor(a assetAsk) (s itsStuff, sure, ok bool) {
 		return s, false, false
 	}
 	own, named := stuffOfThing(a.Look)
-	if a.Material != "" {
+	if a.Material != "" && !noStuffRe.MatchString(a.Material) && !severalIn(a.Material) {
 		if s = stuffNamed(a.Material); s.kin == kinClear {
 			return s, false, false
 		}
-		mixed := patternRe.MatchString(a.Look) || moreRe.MatchString(a.Look) || shinesRe.MatchString(a.Look)
+		mixed := patternRe.MatchString(a.Material) || moreRe.MatchString(a.Material) || patternRe.MatchString(a.Look) || moreRe.MatchString(a.Look) || shinesRe.MatchString(a.Look)
 		for _, f := range stuffsIn(a.Look) {
 			mixed = mixed || f.kin != s.kin
 		}
@@ -119,6 +119,7 @@ func (r *assetRun) coatsNobodyWantsLocked() {
 		}
 		c.err = context.Canceled
 		c.job.done, c.job.err = true, context.Canceled
+		delete(r.covers, c.stuff.key()) // another thing may still come to need it
 		r.open--
 		r.ready = slices.DeleteFunc(r.ready, func(s *assetStep) bool { return s.job == c.job })
 		for _, s := range r.going {
@@ -159,14 +160,31 @@ func (r *assetRun) quiltLocked(j *assetJob, seen itsStuff, ok bool) (waits bool)
 
 // ---------- the materials that are kept ----------
 
+// inMaterial lays a thing from the shelf in the material it's asked for in, where that's kept; else its note says that it
+// came as it was.
+func (a *App) inMaterial(m assetMade, asked string) assetMade {
+	s, sure, ok := coverFor(assetAsk{Kind: m.Kind, Look: m.Look, Material: asked})
+	if asked == "" || !ok || !sure || s.covers(m.Of) || !strings.EqualFold(s.words, stuffNamed(asked).words) {
+		return m
+	}
+	c, kept := a.shelfCoat(s)
+	if kept {
+		if on, facts, err := covered(m.Data, c, false); err == nil {
+			m.Data, m.Of, m.Facts.Triangles = oneSided(on), s.words, facts.Triangles
+			return m
+		}
+	}
+	m.Warning = strings.TrimSpace(m.Warning + " it came from the shelf as it was: it couldn't be laid in " + s.words + " here. Ordered without its shelf id it's made anew, in that.")
+	return m
+}
+
 // shelfCoat is a material on the shelf that was made to cover things of this stuff.
 func (a *App) shelfCoat(s itsStuff) (coat, bool) {
 	if a.shelf == nil {
 		return coat{}, false
 	}
-	key := s.key()
 	for _, it := range a.shelf.List() {
-		if !isSurface(it.Kind) || it.Of == "" || stuffNamed(it.Of).key() != key {
+		if !isSurface(it.Kind) || it.Of == "" || !s.covers(it.Of) {
 			continue
 		}
 		data, _, err := a.shelf.Use(it)

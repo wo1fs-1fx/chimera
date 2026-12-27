@@ -127,16 +127,23 @@ var (
 	aColourOnlyRe = regexp.MustCompile(`(?i)^[ -](?:gr[ea]y|blue|green|red|white|black|brown|yellow|colou?r(?:ed)?|tinted|toned|like|look(?:ing)?|stained|covered|grown|speckled)\b`)
 	// notOfItRe is what a stuff's name can be the beginning of, with nothing made of it.
 	notOfItRe = map[string]*regexp.Regexp{
-		"water": regexp.MustCompile(`(?i)^(?:[ -]?(?:tower|melon|fall|mill|wheel|proof|line|butt|trough|tank|pump|well|skin|colou?rs?))`),
-		"snow":  regexp.MustCompile(`(?i)^[ -]?(?:globe|man|flakes?|storm|shoes?|board|plou?gh|mobile)`),
-		"sand":  regexp.MustCompile(`(?i)^[ -]?(?:box|bags?|storm|paper|timer|glass)`),
-		"gold":  regexp.MustCompile(`(?i)^ (?:coins?|nuggets?|fish|retriever|eagle|hour|age|hair|fur|light|lea(?:f|ves)|brown|yellow)`),
-		"ice":   regexp.MustCompile(`(?i)^[ -]?(?:cream|age|box|axe|skates?|lolly)`),
-		"iron":  regexp.MustCompile(`(?i)^[ -](?:age|man|curtain)`),
-		"stone": regexp.MustCompile(`(?i)^[ -](?:age|fruit)`),
-		"paper": regexp.MustCompile(`(?i)^[ -](?:weight|clip)`),
-		"tin":   regexp.MustCompile(`(?i)^[ -](?:opener|whistle)`),
+		"water":     regexp.MustCompile(`(?i)^(?:[ -]?(?:tower|melon|fall|mill|wheel|proof|line|butt|trough|tank|pump|well|skin|colou?rs?))`),
+		"snow":      regexp.MustCompile(`(?i)^[ -]?(?:globe|man|flakes?|storm|shoes?|board|plou?gh|mobile)`),
+		"sand":      regexp.MustCompile(`(?i)^[ -]?(?:box|bags?|storm|paper|timer|glass)`),
+		"gold":      regexp.MustCompile(`(?i)^ (?:coins?|nuggets?|fish|retriever|eagle|hour|age|hair|fur|light|lea(?:f|ves)|brown|yellow)`),
+		"ice":       regexp.MustCompile(`(?i)^[ -]?(?:cream|age|box|axe|skates?|lolly)`),
+		"iron":      regexp.MustCompile(`(?i)^[ -](?:age|man|curtain)`),
+		"stone":     regexp.MustCompile(`(?i)^[ -](?:age|fruit)`),
+		"paper":     regexp.MustCompile(`(?i)^[ -](?:weight|clip)`),
+		"tin":       regexp.MustCompile(`(?i)^[ -](?:opener|whistle|soldiers?|toys?|robots?|man)`),
+		"porcelain": regexp.MustCompile(`(?i)^ (?:cabinet|cupboard|hutch|closet|shop|dolls?)`),
 	}
+	// noStuffRe is a word in the place of a material that names none.
+	noStuffRe = regexp.MustCompile(`(?i)^\W*(?:|-+|n/?a|none|null|nil|no|any|default|unknown|unspecified|other|various|varied|mixed?|multiple|several|different|assorted|realistic|standard|normal)(?: (?:materials?|stuffs?|surfaces?|textures?))?\W*$`)
+	// partly are stuffs that a thing is often named by with other parts to it: a rubber duck has eyes, a leather sofa feet. All
+	// of it is of them only when the words say it's made of them.
+	partly   = []string{"rubber", "plastic", "paper", "cloth", "leather", "velvet"}
+	madeOfRe = regexp.MustCompile(`(?i)\b(?:made|carved|cast|cut|sculpted|moulded|molded|all|entirely|solid)\b`)
 	// elsewhereRe begins what isn't the thing itself any more, but what's on it, under it or with it.
 	elsewhereRe = regexp.MustCompile(`(?i)(?:^|[ ,;])(?:with|on|atop|upon|in|inside|under|beside|against|over|around|above|near|between|holding|carrying|containing|full of|filled|covered|draped|wrapped|bound|tied|standing|sitting|resting|lying|hanging|surrounded|and|plus)\b`)
 	// ofItRe goes right before a stuff that a thing is of.
@@ -269,6 +276,9 @@ func stuffOfThing(look string) (m itsStuff, ok bool) {
 	if main.kind && main.kin != kinStone && !carvedRe.MatchString(look) && !strings.Contains(strings.ToLower(look), "carved") {
 		m.all = false // a wooden table, a metal door: put together of planks and plates, which its paint shows
 	}
+	if slices.Contains(partly, main.name) && !carvedRe.MatchString(look) && !madeOfRe.MatchString(look[:main.from]) {
+		m.all = false
+	}
 	m.words = stuffWords(look, main)
 	return m, true
 }
@@ -327,7 +337,32 @@ func stuffNamed(words string) itsStuff {
 	return m
 }
 
-// key is what a stuff is known by, however it's said: "marble, white" is "white marble", and "marble" alone is any.
+// severalIn says whether a material's words name stuffs of more than one sort: "wood and iron".
+func severalIn(words string) bool {
+	found := stuffsIn(words)
+	return slices.ContainsFunc(found, func(f stuffAt) bool {
+		return f.kin != found[0].kin || f.kin == kinOther && f.name != found[0].name
+	})
+}
+
+// covers says whether something of the stuff that of names is what was asked for: the same, however it's said, or, for one
+// asked for by its name alone, one that looks as it usually does ("marble" is had with white marble, not with black).
+func (m itsStuff) covers(of string) bool {
+	if of == "" {
+		return false
+	}
+	o := stuffNamed(of)
+	if m.key() == o.key() {
+		return true
+	}
+	if m.name == "" || m.name != o.name || m.key() != strings.ToLower(m.name) {
+		return false
+	}
+	usual := strings.Fields(itsStuff{aStuff: m.aStuff, words: m.usual}.key())
+	return !slices.ContainsFunc(strings.Fields(o.key()), func(w string) bool { return !slices.Contains(usual, w) })
+}
+
+// key is what a stuff is known by, however it's said: "marble, white" is "white marble".
 func (m itsStuff) key() string {
 	words := strings.FieldsFunc(strings.ToLower(m.words), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r > 127) })
 	words = slices.DeleteFunc(words, func(w string) bool {

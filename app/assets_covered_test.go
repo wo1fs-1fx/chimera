@@ -399,3 +399,71 @@ func withoutPaintOf(t *testing.T, glb []byte) []byte {
 	}
 	return b
 }
+
+// A word in the material's place that names no stuff, two of them, or a thing's everyday name covers nothing.
+func TestOnlyARealMaterialCoversAThing(t *testing.T) {
+	for _, c := range []struct {
+		look, material string
+		sure           bool
+	}{
+		{"a sedan", "various", false}, {"a fridge", "mixed materials", false}, {"a street lamp", "none", false}, {"a bed", "wood, fabric", false}, {"a chest", "wood and iron", false}, {"a phone box", "painted metal", false},
+		{"a rubber duck", "", false}, {"a china cabinet", "", false}, {"a tin soldier", "", false}, {"a leather sofa", "", false},
+		{"a statue", "marble", true}, {"a gate", "rusty iron", true}, {"a statue of marble", "none", true}, {"a ball made of rubber", "", true}, {"a porcelain vase", "", true}, {"a clay pot", "", true},
+	} {
+		if s, sure, _ := coverFor(assetAsk{Name: "x", Kind: kindObject, Look: c.look, Material: c.material}); sure != c.sure {
+			t.Errorf("%q of %q: certain %v, with %q", c.look, c.material, sure, s.words)
+		}
+	}
+	for _, c := range []struct {
+		asked, of string
+		yes       bool
+	}{{"marble", "white marble", true}, {"white marble", "marble, white", true}, {"marble", "black marble", false}, {"black marble", "white marble", false}, {"iron", "rusty iron", false}, {"marble", "", false}, {"marble", "white alabaster", false}} {
+		if got := stuffNamed(c.asked).covers(c.of); got != c.yes {
+			t.Errorf("%q asked for, %q there: %v", c.asked, c.of, got)
+		}
+	}
+}
+
+// The same thing in another material is another thing on the shelf, and lists say which is which; one from there is laid in
+// the material it's asked for in, or its note says that it wasn't.
+func TestTheShelfKnowsAThingsMaterial(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	mesh := testMesh(t, []testPart{{tris: ball(vec3{0, 1, 0}, 1, 10)}}, false)
+	for _, of := range []string{"white marble", "bronze", "bronze"} {
+		a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "monk", Kind: kindObject, Look: "a statue of a monk", Size: 2}, Data: mesh, MIME: "model/gltf-binary", Of: of})
+	}
+	items := a.shelf.List()
+	if len(items) != 2 || items[0].told(70) != "a statue of a monk (all of bronze)" {
+		t.Fatalf("%+v", items)
+	}
+	c := testCoat(t, color.NRGBA{120, 70, 40, 255}, false)
+	s := stuffNamed("rusty iron")
+	m := assetMade{assetAsk: assetAsk{Name: "gate", Kind: kindObject, Look: "a gate"}, Data: mesh}
+	if got := a.inMaterial(m, "rusty iron"); got.Of != "" || !strings.Contains(got.Warning, "couldn't be laid in rusty iron") {
+		t.Errorf("with none kept: %q %q", got.Of, got.Warning)
+	}
+	a.keepCoat(s, assetMade{assetAsk: assetAsk{Name: "iron", Kind: kindWall, Look: s.surfaceAsked(), Size: 1.6}, Data: c.Colour, MIME: "image/jpeg", Also: []assetFile{{reliefEnd, c.Relief}, {roughEnd, c.Rough}}})
+	if got := a.inMaterial(m, "rusty iron"); got.Of != "rusty iron" || coveredWith(got.Data) != "rusty iron" || got.Warning != "" {
+		t.Errorf("with it kept: %q %q", got.Of, got.Warning)
+	}
+	if got := a.inMaterial(m, ""); got.Of != "" || got.Warning != "" {
+		t.Errorf("not asked for: %q %q", got.Of, got.Warning)
+	}
+}
+
+// A material that was called off is made after all when something else comes to need it.
+func TestAMaterialThatWasCalledOffCanBeAskedForAgain(t *testing.T) {
+	r := &assetRun{makers: []assetMaker{{Name: "Studio", Image: "pictures", Surface: "materials"}}}
+	r.setup()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := stuffNamed("sandstone")
+	one, two := &assetJob{}, &assetJob{}
+	r.open = 2
+	r.coverLocked(one, s)
+	r.failLocked(one, context.DeadlineExceeded)
+	r.coverLocked(two, s)
+	if !two.waitsForCoatLocked() || len(r.ready) != 1 || r.open != 2 {
+		t.Errorf("waits %v, %d steps, %d open", two.waitsForCoatLocked(), len(r.ready), r.open)
+	}
+}

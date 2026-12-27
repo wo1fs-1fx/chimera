@@ -118,7 +118,7 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 		s.WriteString(" And there's a shelf of things made before. They cost no time and don't count, so take every one that fits: give its id as \"shelf\" in its entry, with a name of your own.")
 		more := len(shelf) - sceneShelfListed
 		for _, it := range shelf[:min(len(shelf), sceneShelfListed)] {
-			fmt.Fprintf(&s, "\n- %s (%s): %s", it.ID, it.Kind, capRunes(it.Look, 60))
+			fmt.Fprintf(&s, "\n- %s (%s): %s", it.ID, it.Kind, it.told(60))
 		}
 		if more > 0 {
 			fmt.Fprintf(&s, "\n- and %d more", more)

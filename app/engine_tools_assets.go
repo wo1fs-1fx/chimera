@@ -601,6 +601,7 @@ func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetM
 	if err != nil {
 		return assetMade{}, err
 	}
+	m = ea.g.app.inMaterial(m, a.Material)
 	rel, err := saveAsset(root, ea.place(m.assetAsk), m.Data, m.Also...)
 	if err != nil {
 		return assetMade{}, fmt.Errorf("it couldn't be saved: %w", err)
