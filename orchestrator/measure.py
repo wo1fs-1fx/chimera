@@ -2,7 +2,7 @@
 """How well a model leads: the same requests for every model, asked, read and judged by Chimera's own code.
 
     python3 measure.py plans  --as qwen4-q8 --url http://127.0.0.1:11434 --model qwen4:q8 --runs 3
-    python3 measure.py whole  --as qwen4-q8 --model qwen4:q8 --group Claude_Tests
+    python3 measure.py whole  --as qwen4-q8 --model qwen4:q8 --group Tests
     python3 measure.py report qwen4-q8 kimi-k3.1
 
 plans has a model write plans and nothing else: minutes, not hours, and no other computer is asked for anything. Every

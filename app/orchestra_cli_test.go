@@ -227,8 +227,8 @@ func TestWhatARunTeaches(t *testing.T) {
 	if orchTells(t, map[string]any{"do": "run", "file": file, "expect": map[string]any{"uses": []string{"gives:picture"}}}, &told); !told.Worked || told.Plans != 2 || told.Pieces != 1 || told.Done != 1 || told.Rounds != 1 || len(told.Judged) != 1 || told.Model != "Fake Flash" || told.Tokens == 0 {
 		t.Errorf("how it went: %+v", told)
 	}
-	for s, want := range map[string]string{"FX4's card, on FX4, not FX42 or aFX4 or _FX4": "Den's card, on Den, not FX42 or aFX4 or _FX4", "FX4": "Den", "": ""} {
-		if got := replaceWord(s, "FX4", "Den"); got != want {
+	for s, want := range map[string]string{"PC4's card, on PC4, not PC42 or aPC4 or _PC4": "Den's card, on Den, not PC42 or aPC4 or _PC4", "PC4": "Den", "": ""} {
+		if got := replaceWord(s, "PC4", "Den"); got != want {
 			t.Errorf("%q", got)
 		}
 	}
