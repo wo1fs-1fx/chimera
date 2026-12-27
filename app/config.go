@@ -49,7 +49,8 @@ type Config struct {
 	RunTests               bool     `json:"run_tests"` // test-run library scripts here (host's devices only)
 	AutoHelp               bool     `json:"auto_help"` // let my devices auto-connect to help my long tasks
 	AutoHelpInit           bool     `json:"auto_help_init"`
-	CheckResults           bool     `json:"check_results"` // run a looping long task's Blender/Python result here, sandboxed, to check it
+	YoursLast              bool     `json:"yours_last,omitempty"` // the network's work here doesn't give way to this computer's own programs (yours.go)
+	CheckResults           bool     `json:"check_results"`        // run a looping long task's Blender/Python result here, sandboxed, to check it
 	CheckResultsInit       bool     `json:"check_results_init"`
 	AutoJoin               bool     `json:"auto_join"`         // when hosting, let devices on this Wi-Fi join without a code
 	LendPlugins            bool     `json:"lend_plugins"`      // let the network run the plugins installed here

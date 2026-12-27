@@ -127,6 +127,8 @@ type ChatStats struct {
 	DoneReason         string `json:"done_reason,omitempty"`
 	// It was stopped since it went round in circles (job_circles.go); done_reason is "length" then.
 	Circles bool `json:"circles,omitempty"`
+	// How long the model stood still meanwhile for its computer's own person (yours.go), in the times above.
+	HeldMS int64 `json:"held_ms,omitempty"`
 }
 
 func (s ChatStats) TokPerSec() float64 {

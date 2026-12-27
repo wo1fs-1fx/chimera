@@ -407,6 +407,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		RunTests               *bool     `json:"run_tests"`
 		CheckResults           *bool     `json:"check_results"`
 		AutoHelp               *bool     `json:"auto_help"`
+		YoursFirst             *bool     `json:"yours_first"` // yours.go
 		AutoJoin               *bool     `json:"auto_join"`
 		PoolAddr               *string   `json:"pool_addr"`
 		LendPlugins            *bool     `json:"lend_plugins"`
@@ -487,6 +488,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AutoHelp != nil {
 			c.AutoHelp = *req.AutoHelp
+		}
+		if req.YoursFirst != nil {
+			c.YoursLast = !*req.YoursFirst
 		}
 		if req.AutoJoin != nil {
 			c.AutoJoin = *req.AutoJoin

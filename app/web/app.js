@@ -445,6 +445,7 @@ function loadHTML(d) {
 // What a lending computer is busy with that isn't the network's work, as the hub reads its load (load.go's
 // elsewhereLocked): other programs, or a chat of its own person's.
 function awayWords(d) {
+  if (d.online && d.gives_way) return "Its own work first"; // what runs there waits for its person's programs (yours.go)
   if (!d.online || !d.lending || d.draining || !(d.elsewhere > 0) || (d.pairs || []).some((p) => p.role === "helper" && p.state === "holding")) return "";
   return d.load && d.load.others >= LOAD_MINDS ? "Busy with other work" : "Busy with own work"; // each fits its column
 }

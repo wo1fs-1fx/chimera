@@ -380,10 +380,10 @@ func (h *Hub) backSoonLocked(st *hubStep) bool {
 
 // awayLocked says whether the computer that a new step is for restarts just now, or this one did: st waits for it
 // then, as one that came before does. It's refused as ever while that computer finishes another step first, which
-// can take long, and once it's shown as offline.
+// can take long, and once it's shown as offline. One that gives way to its person's own programs is waited for all the same.
 func (h *Hub) awayLocked(st *hubStep) bool {
 	d := h.st.Devices[st.Target]
-	return d != nil && (h.onlineLocked(d) || d.lastSeen.IsZero()) && h.activeLocked(d.ID) == 0 && h.backSoonLocked(st)
+	return d != nil && (h.onlineLocked(d) || d.lastSeen.IsZero()) && (h.activeLocked(d.ID) == 0 || d.givesWay) && h.backSoonLocked(st)
 }
 
 // ---------- the files ----------

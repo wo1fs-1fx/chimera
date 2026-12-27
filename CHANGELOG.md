@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
 | **1.4.2** | not yet | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
 | **1.4.1** | not yet | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
 | **1.4.0** | not yet | Explanations come with a diagram, a plan can be changed by dragging its steps, `/fx` gives any game or picture a look and `/pixel-art` draws whole pictures that move, a 3D scene can be full of real models made by all your computers, Romulus & Remus find why a game can't be won, and a model hears far more of what's wrong with its page |
@@ -30,6 +31,15 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.3: your own programs go first (not released yet)
+
+A computer that lends its models is somebody's computer. Until now a reply it wrote for another one took the whole graphics chip, whatever its own person was doing.
+
+- **A model gives way.** While one writes for the network, Chimera notices when another program there takes a share of the graphics chip. It has the model stand still for a moment and sees how much the others take when they may. A game or a render gets the chip alone until it's done, a film cut or a video takes turns with the model, and for a desktop that's only being drawn nothing changes. The model goes on where it was, and no word is lost.
+- **Nothing new begins there meanwhile.** Work goes to a computer that's free, or waits. Lending stays switched on and goes on by itself. A piece of a long task that has waited for two minutes goes to another computer, if one is free that can do it.
+- **Everyone sees why.** Whoever asked reads *Waits: other programs on Laptop need its graphics chip*, and the Network page says *Its own work first*.
+- **Settings → Lending → My own programs go first** switches it off. On a PC with Windows a model that's already writing can't be stopped, so only new work waits there.
 
 ### 1.4.2: two tabs over a page (not released yet)
 
