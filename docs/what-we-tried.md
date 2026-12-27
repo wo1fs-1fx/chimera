@@ -9,7 +9,7 @@ Most nights Chimera gets something to do on five computers that one person owns.
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
 - The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
 - **Yes** means we use it. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 26, 2026, with Chimera 1.3.9. Where a mistake has a fix, that version has it, unless it says otherwise.
+- Last updated on December 26, 2026, with Chimera 1.4.0. By then it was 3,216 test chats with 4,181 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -53,7 +53,7 @@ Speeds are tokens a second, as measured on that computer. A token is about three
 
 | Model | Where, and how fast | What it did here | Works? |
 |---|---|---|---|
-| **Qwen 4 35B** | Mac Studio 68 to 70 at 8 bits, 91 at 4. Big MacBook 82, gaming laptop 22, iMac Pro 18 | Our everyday model: piles of small jobs, websites, checking facts. It makes slips in big 3D games. (Ours is a community finetune of it.) | **Yes** |
+| **Qwen 4 35B** | Mac Studio 68 to 70 at 8 bits, 91 at 4. Big MacBook 82, gaming laptop 22, iMac Pro 18 | Our everyday model: piles of small jobs, websites, checking facts. A person who didn't know who had made what gave its 3D scenes the most stars of seven models. It makes slips in big 3D games. (Ours is a community finetune of it.) | **Yes** |
 | **Qwen 3.8 Flash Next**, 125B | Mac Studio 32 to 38 from the SSD, 48 whole in memory. Gaming laptop 8 to 17, iMac Pro 8 | Leads long jobs and reads chats of 500,000 tokens. Without thinking it got lost repairing 3D scenes. | **Yes** |
 | **Hy4.1 Flash**, 220B at 3 bits | Mac Studio 19 | Better than Flash Next in all six 3D scenes, in half the time. It looks at its page three or four times, mends two or three things and stops. | **Yes** |
 | **Qwen 3.8 27B** | Mac Studio 85 | Pages from templates, where 68 of 73 ran the first time, and judging pictures. | **Yes** |
@@ -85,14 +85,18 @@ The questions had one right answer each, and the code checks came with five smal
 | Starting from a template that already works | **Yes** | In one night two models made 151 games and pages from templates that pass their own tests. 68 of 73 ran clean on a 27B model and 55 of 78 on a 9B one. |
 | Pictures painted for a website, all in one style | **Yes** | Nine versions of one game's website, judged together: 8.0 points of 10 on average with painted pictures, 5.3 without. It was the pictures that made the difference, not the computers that painted them. |
 | 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That took two to four minutes each. With a newer tool (TRELLIS.2, since December 25) it's under two, bones and twenty movements included. |
-| A look over a finished game | **Yes** | `/fx`: film, video tape, Game Boy and nine more. Qwen 4 35B on the big MacBook adds it to a game or a 3D scene in 11 or 12 seconds. "Everything should turn grey for two seconds when I lose a life" was right at once. |
+| A look over a finished game | **Yes** | `/fx` has fifteen looks, such as film, video tape, Game Boy and moving letters. Qwen 4 35B on the big MacBook adds it to a game or a 3D scene in 11 or 12 seconds. "Everything should turn grey for two seconds when I lose a life" was right at once. |
 | Explanations with a diagram | **Yes** | Qwen 4 35B got a short note on when a drawing helps, and 14 questions. Five of the six about how something works came with one, none of the other eight. |
 | Surfaces for a game, with their depth | **Yes** | One tool draws a surface without a seam, another (Comfy Tatami) works out from the drawing how deep, how rough and how shaded each spot is. 1½ to 3 minutes each on the Mac Studio. Moss and the stones of a crypt catch the light as they should. Small round things are a guess: the rivets on the same metal plates stood out once and sank in once. |
+| Surfaces from any picture tool, mended | **Yes** | The gaming laptop drew ten in 20 to 35 seconds each, all asked to be seamless, and none was. Chimera finds where the pattern repeats and joins the edges there. After that nine of the ten could be used. |
 | Short films with sound, from words | **Yes** | LTX-2.5 makes the picture and the sound together: five seconds at 1280 × 704 in five minutes on the Mac Studio. Four of four came out well. In one an old fisherman says his line into the camera. |
-| Pictures turned into drawings made of shapes (SVG) | **Sort of** | Unlimited-SVG. A logo came back as 10 clean shapes in 9 seconds. A knight became a flat illustration, a painted sign lost some of its red. For a game's surfaces it's no use: a stone floor turns into a flat pattern. |
+| Pictures turned into drawings made of shapes (SVG) | **Sort of** | Unlimited-SVG. A logo came back as 10 clean shapes in 9 seconds. A knight became a flat illustration, a painted sign lost some of its red. For a game's surfaces it's no use: a stone floor turns into a flat pattern. Still, a picture drawn first and traced after is clearly better than an SVG that a model writes by hand, and quicker: 10 to 50 seconds, against 4½ to 11½ minutes. |
 | A game from one sentence | **Yes**, with help | From a tested shooter template. The big MacBook wrote it, the gaming laptop drew and modeled eight new characters and props, and the Mac Studio gave the characters their bones. Playable after 12 minutes. |
 | 3D scenes in three.js | **Yes**, for big models | Six scenes, such as a drowned cathedral and a brass orrery. Hy4.1 Flash got 37 of 50 points on average in 15 minutes each, Flash Next 12 in 32. A second judge agreed 12 of 12 times. |
-| Ready 3D models in such a scene | **Sort of** | Two sizes of Qwen 4 made six night scenes twice, with 3D models from the gaming laptop and all in code. The things in them got better and the work quicker: 71 minutes for the six on the Mac Studio, not 104. The whole pictures didn't. The bigger one got 206 points of 300 with models and 212 without, the smaller one 173 and 161. |
+| 3D scenes, with stars from a person | **Yes** | 81 of them, without names. Qwen 4 35B got the most, 3.8 to 4.1 of 5 on three computers. Two models several times its size came after it: Hy4.1 Flash with 3.8, Flash Next with 3.4. The four other models got 1.2 to 2.3. |
+| A day's pictures, scenes and small games, with stars from a person | **Yes** | 173 of them, without names: 3.4 of 5 on average. Twelve got all five, every one by Qwen 4. On the same 22 themes it got 3.5 on each of three computers, at 4 bits as at 8, in 1.8, 2.4 and 5.4 minutes a piece. A coding version of it got 2.9. Moving pixel pictures and small games did best (3.8 and 3.7), scenes after dark worst (3.1). |
+| A few ready 3D models in such a scene | **No** | Two sizes of Qwen 4 made six night scenes twice, with 3D models from the gaming laptop and all in code. The things in them got better and the work quicker: 71 minutes for the six on the Mac Studio, not 104. The whole pictures didn't. The bigger one got 206 points of 300 with models and 212 without, the smaller one 173 and 161. A person's stars said it more plainly a day later: 2.6 of 5 with a few models among shapes built in code, 3.4 without. |
+| A scene full of ready 3D models | **Yes**, so far | What it takes is many. Three computers drew and modeled 57 in one evening, at one and a half to four minutes each. Given 28 of them, a model dressed a workshop with 41 pieces in its first reply, in three minutes, and the scene ran at 61 pictures a second. Another took eleven minutes and three replies. No person has given these scenes stars yet. |
 | Pixel art, point by point | **No** | Eight small models set every point themselves. A person called 0 of 43 sprites good. |
 | Pixel art from a kit of shapes | **Yes** | Balls, boxes and roofs that shade themselves. With them the person called 20 of 66 sprites good. The kit has grown since. A set of six pictures, three tiles and a scene with all of them takes the big MacBook about two minutes, and the iMac Pro eight to ten. |
 | Small pixel games, from a template and that kit | **Yes** | Qwen 4 35B wrote fourteen on the big MacBook, a fox in a winter forest and a battle in a library among them, in 3 to 7 minutes each. Four broke at first and a fifth had no fish in its sea, all over gaps in our kit. With those closed, thirteen run from their first reply. The fourteenth, a block world, needed one repair of its own. |
@@ -123,9 +127,12 @@ The questions had one right answer each, and the code checks came with five smal
 | Measuring a document | **Yes** | Chimera reads a finished PDF itself and names titles alone at the foot of a page and lines cut in two. One book had eight such titles. Its maker had looked at every page, two helpers had too, and none of them noticed. |
 | Counting arms | **Yes** | A model that sees counted the arms of 38 drawn characters before they got their bones. It caught all 4 with extra ones, and nobody else. |
 | Telling a model in words what changed | **Yes** | Given one measured line ("Cab moved 0.30 m back"), three models named the part and the change 81 of 81 times. From pictures, the best of them managed 48%. |
+| Saying what isn't in the picture, and from where it would be | **Yes** | A cat was asked for and built, but the camera didn't see it. Told only that, two models did nothing right in four tries. Told a place from which it shows, which Chimera had tried out first, both had it in the picture, one after one try and one after two. |
+| Measuring which way up a model's paint lies | **Yes** | Along the seams of 3D models: 41 of 41 that lay upside down were noticed, and none of 41 good ones was accused. |
 | Measuring what hangs in the air | **Yes** | "Best one, but the lighthouse is floating," a person wrote about a scene. Its model had looked at two pictures of it and seen nothing. Told how far it floats, it mended the scene 3 of 3 times. |
 | A model that looks at the finished picture | **Sort of** | Of 40 Blender scenes it caught 15 of the 27 broken ones, and none of the 13 good ones by mistake. It says whether things are there, not whether they look good. |
 | A memory of every round | **Sort of** | An excavator built over 12 rounds. Without a memory a model sent the same build back in 19 of 45 rounds, with one in 8 of 71. But the machine at the end wasn't reliably better. |
+| Finding why a game doesn't do what it should | **Sort of** | Twelve small games with one planted fault each, for one model in two roles. It found ten of the twelve at least once, and got 33 of 63 tries right. |
 | Saying why a loop never ends | **Sort of** | With the reason and what would end it, two models mended a loop in 6 of 8 tries. With the reason alone it was 3 of 6, as often as without. |
 | Fixed rules, to spot a broken 3D scene | **No** | They compare what the scene holds with what was asked for. Of the same 27 broken scenes they caught 4. |
 | Judging motion from still pictures | **No** | Shown one picture or nine moments of a scene, two models named a fault in 15 of 16 answers, also for the scenes that had none. |
@@ -180,7 +187,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (39)</summary>
+<summary><b>Games, pages and pictures</b> (50)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -223,6 +230,17 @@ The questions had one right answer each, and the code checks came with five smal
 | A helper that wasn't to blame | A castle's page called one small helper forty times, once with the shape and the stone the wrong way round. We told the model the helper's own line. Five times of five it changed something else. | Name the line that called, too, and what it handed over. On six such pages 16 of 18 repairs were right that way, and 7 of 18 without. |
 | A start button nobody pressed | We play each page before the reply is done: Space, Enter and a tap in the middle. A balloon game waited for its "Launch" further down, so nobody would have heard what breaks behind it. | Press the button on a start screen, whatever word it has, but never "Reset". |
 | Pages that weren't broken | Our Wi-Fi stood still for half a minute, three.js didn't come, and two models were asked to mend pages that were fine. | See who is late. When it's the internet, wait longer, and else say that the page couldn't be played now. |
+| A browser that fell silent | About one hidden Chrome in 200 waits for good when it starts beside others, since on a Mac they share one store of shaders. Its page was said to have a script that never ends. | Open the page in another one before you blame it. |
+| A game nobody could win | Its end wanted a door that is open and not "opening", and that word never went away. The checker read past it three times. | Run the check once more, and note of every condition on the way whether it was ever true and which line had set it. |
+| Checks that couldn't fail | "A block is placed" came out right before anybody had placed one, since the ground is always near. 12 of 64 checks were still right with the keys dead. | Run each once more that way, and write those anew. |
+| Checks that were wrong themselves | Too early, the wrong key, a meter short of the door. The mender bent the game to them: a balloon that rose on for a moment became three times as heavy. | Look at the check first. One that was only in a hurry gets three times the time. |
+| A color with a word in it | Qwen 4 writes `#2b3category` where it means a color, on 11 of its 676 pages. A browser passes over that, so one stone stood there in plain white. Written as a number it stops the page. | What the word begins with is right. Work the rest out from it. |
+| A clock that was asked twice | three.js's clock gives the step since it was last asked. Models ask it for the time first, so the step is nothing, and all that moves stands still. No error came. | Put it right before the page is played. |
+| Paint that lay upside down | 3D models made on a Mac had the right colors in all the wrong places. We took it for poor paint and painted them from one picture instead, which smeared every side it didn't show. | Look at the seams: the paint only had to be turned over. |
+| A wall before the camera | A scene with 53 things in it showed one of them. Its camera stood behind a wall of its own, and the page counted as fine. | Draw the scene small, and see which of the things asked for are in the picture. |
+| A lamp that burnt the picture out | The lamp of our kit was a point. In a cauldron it burnt out a third of the picture in green. | Make it as wide as a lantern. |
+| A tool left in the box | 4 of 148 pages used a piece of our kit they hadn't taken out of it, and didn't start. | Put the pieces on `window` as well. |
+| A bookshelf that wasn't there | For a second bookshelf a model made up a file, `bookshelf2.glb`, in 2 of 3 tries. | Show in the example how one file serves twice, and name the files there are when one is missing. |
 
 </details>
 
@@ -283,12 +301,17 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 26 | 173 pictures, scenes and small games, with stars from a person who saw no names | 3.4 of 5. All twelve with five stars are by Qwen 4 35B. A few 3D models among shapes make a scene worse. |
+| Dec 26 | Scenes full of 3D models, made by three computers | 57 things in one evening. The first scene had 41 pieces in it after three minutes. |
+| Dec 26 | Twelve small games with a planted fault, for one model in two roles | Ten found at least once, 33 of 63 tries right. |
+| Dec 26 | Ten surfaces from a picture tool, mended | None joined by itself, nine did after it. |
 | Dec 26 | Six broken pages, mended with and without the line that called | 16 of 18 repairs right with it, 7 of 18 without. |
 | Dec 26 | Small 3D games from one message, with the same weather, on three computers | 19 of 20 run, 16 of them from the first reply: two to four minutes on the big MacBook, five to eight on the iMac Pro, five to seventeen on the gaming laptop. One can't be won, since it counts every station as passed. |
 | Dec 26 | Eight 3D scenes with ready-made sky, water and weather, on four computers | 27 of 32 with the first reply, in one to seven minutes. |
 | Dec 26 | Six pixel pictures that move, by Qwen 4 on four computers and by five smaller models | 22 of 24 with the first reply. None of the smaller models drew a picture. |
 | Dec 26 | Pixel art and small pixel games, on three computers | With a kit of shapes, a set takes two to ten minutes and a game three to seven on the big MacBook. |
-| Dec 26 | Five new tools in one night: films, surfaces, drawings, diagrams and plans | Films and surfaces are in use, drawings from pictures only for logos and signs. Diagrams and plans are in 1.3.9. |
+| Dec 26 | Five new tools in one night: films, surfaces, drawings, diagrams and plans | Films and surfaces are in use, drawings from pictures only for logos and signs. Diagrams and plans are in 1.4.0. |
+| Dec 25 | 81 3D scenes by seven models, with stars from a person who saw no names | Qwen 4 35B ahead of two models several times its size. |
 | Dec 25 | Six night scenes, with ready 3D models and all in code | Quicker with them, 71 minutes instead of 104, but no better as a whole. |
 | Dec 25 | Sprites by eight small models | 0 of 43 good point by point, 20 of 66 with a kit of shapes. |
 | Dec 25 | A lighthouse keeper's last night, a 3D game from one sentence | 22 minutes on two computers. Then six wishes in a player's words, 45 to 85 seconds each. |
