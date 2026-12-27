@@ -234,6 +234,11 @@ func (c *orchCatalogue) settleBy(x *orchPiece) {
 				if s != "" && !hasFold(x.Uses, s) {
 					x.Uses = append(x.Uses, s)
 				}
+			case "computer":
+				if x.Computer == "" {
+					x.Computer = s
+				}
+			case "name", "title", "id": // what the plan calls it, which no Head has a use for
 			default:
 				continue
 			}

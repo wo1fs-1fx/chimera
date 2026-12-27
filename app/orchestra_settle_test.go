@@ -34,9 +34,12 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		"a Head's own ending": {piece(`"by": "head", "head": "zimage-mac", "prompt": "a fox", "makes": ["fox.jpg"], "checks": [{"kind": "picture", "file": "fox.jpg"}]`), func(p *orchPlan) bool {
 			return p.Pieces[0].Makes[0] == "fox.png" && p.Pieces[0].Checks[0].File == "fox.png"
 		}},
-		"a Head called like a tool": {piece(`"by": "tool", "tool": "zimage-mac", "computer": "Laptop", "args": {"prompt": "a fox", "count": 2}, "makes": ["fox.png"]`), func(p *orchPlan) bool {
+		"a Head called like a tool": {piece(`"by": "tool", "tool": "zimage-mac", "computer": "Laptop", "args": {"prompt": "a fox", "count": 2, "name": "fox"}, "makes": ["fox.png"]`), func(p *orchPlan) bool {
 			a := p.Pieces[0]
 			return a.By == byHead && a.Head == "zimage-mac" && a.Tool == "" && a.Prompt == "a fox" && len(a.Options) == 1 && a.Options["count"] != nil && a.Computer == "Laptop" && a.Checks[0].Kind == "picture"
+		}},
+		"a Head's computer among its args": {piece(`"by": "tool", "tool": "zimage-mac", "args": {"prompt": "a fox", "computer": "Laptop"}, "makes": ["fox.png"]`), func(p *orchPlan) bool {
+			return p.Pieces[0].Computer == "Laptop" && len(p.Pieces[0].Options) == 0
 		}},
 		"a Head's file among its options": {piece(`"by": "head", "head": "hunyuan3d-mac", "options": {"image": "pier.png"}, "makes": ["pier.glb"]`), func(p *orchPlan) bool {
 			return slices.Equal(p.Pieces[0].Uses, []string{"pier.png"}) && len(p.Pieces[0].Options) == 0 && p.Pieces[0].Checks[0].Kind == "model"
