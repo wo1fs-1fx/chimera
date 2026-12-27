@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.6** | not yet | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | not yet | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
 | **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
 | **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
@@ -33,6 +34,11 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.6: your own programs go first, there too (not released yet)
+
+- **Between many short jobs.** With AMD's graphics cards Chimera can't tell who uses them. There a model stands still for a moment once a minute, to see who else wants the card. That minute began anew with every job, so with short ones in a row nobody ever looked. What one job has found out holds for the next now.
+- **On Windows.** A model can't be stopped in the middle there, nor on Linux in an Ollama that runs as a system service. It finishes its reply, and then nothing new begins while your programs need the card. Until now that took half a minute without any work first.
 
 ### 1.4.5: and drawing it costs less (not released yet)
 

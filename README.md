@@ -48,7 +48,7 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
 - **3D scenes full of things.** All your computers make the models, floors and walls, and a model dresses the scene with them. The **C3D assets** tab makes each model in it larger or smaller.
 - **Games that can be won.** Romulus & Remus find the condition that never comes true, and the line behind it.
 - **Pages that get mended more often.** A model hears what broke, what hangs in the air and what isn't in the picture, and its small slips are put right for it.
-- **Your own programs go first.** When your game or your render needs the graphics chip, a model that works there for another computer waits. (Not on Windows yet.)
+- **Your own programs go first.** When your game or your render needs the graphics chip, a model that works there for another computer waits. On Windows it finishes its reply first.
 
 <p align="center">
   <img src="docs/screenshots/fx.jpg" width="860" alt="A train on a viaduct at sunset, as it is and in fifteen of the looks of /fx, from film and noir to a Game Boy, printed dots and letters">
