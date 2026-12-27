@@ -502,12 +502,13 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		if w.Why == "" {
 			w.Why = "it wasn't walked through to its end (" + what + ")"
 			if err == errPageStuck {
-				w.Why = err.Error()
-				in := ""
-				if where := log.stopScript(ctx, r.cc); where != "" {
-					in = " (it was stopped in " + where + ")"
+				if where, stuck := log.halt(ctx, r.cc); stuck {
+					w.Why = err.Error()
+					if where != "" {
+						where = " (it was stopped in " + where + ")"
+					}
+					add("stuck", 1, "", "stops answering as it's %s: a script on it runs without end%s", what, where)
 				}
-				add("stuck", 1, "", "stops answering as it's %s: a script on it runs without end%s", what, in)
 			}
 		}
 		return true

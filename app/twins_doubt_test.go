@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -493,5 +494,114 @@ check("P stops it", async (T) => { await T.key("p"); T.assert(paused); });` + "\
 		if got := tw.inVain(x.wrong); got != x.want {
 			t.Errorf("%d: %q", i, got)
 		}
+	}
+}
+
+// forksWave is a game with a long way to its end: three waves, and what comes after the last. wins: the door lets one out.
+func forksWave(wins string) string {
+	return `<!doctype html>
+<html><body><canvas width="300" height="200"></canvas><script>
+const ctx = document.querySelector("canvas").getContext("2d");
+let wave = 1, left = 40, hp = 2, open = false, won = false, z = 10;
+function hit() { if (hp > 0 && --hp === 0) fallen(); }
+function fallen() {
+  left--;
+  if (left > 0) { setTimeout(() => { hp = 2; }, 400); return; }
+  if (wave < 3) { wave++; left = 40; hp = 2; return; }
+  open = true;
+}
+addEventListener("keydown", (e) => {
+  if (e.code === "Space") hit();
+  if (e.code === "ArrowUp") { z -= 1; if (` + wins + `) won = true; }
+});
+(function draw() { ctx.fillStyle = "#345"; ctx.fillRect(0, 0, 300, 200); ctx.fillStyle = "#fc8"; ctx.fillRect(20 + wave * 9, 20, 60 + left, 90); requestAnimationFrame(draw); })();
+` + strings.Repeat("function nothing() { return 1; }\n", 30) + `</script></body></html>`
+}
+
+// A line whose check he had to give up isn't left untried: he's asked for a smaller one, that begins right before the end.
+func TestALineIsntLeftWithoutACheck(t *testing.T) {
+	_, _, ask, o, send := forksGame(t)
+	ask.Message = "make a game with three waves of skeletons; when the third wave is down the door opens, and who walks out has won"
+	page, whole := forksWave("open && z < 9 && left > 0"), forksWave("open && z < 9")
+	checks := "```js\n" + `check("three waves, and then out through the door", async (T) => {
+  while (wave < 3 || left > 0) { await T.key("Space"); await T.wait(60); }
+  await T.key("ArrowUp"); await T.key("ArrowUp");
+  T.assert(won, "nobody has won");
+});
+check("the third wave opens the door", async (T) => { await T.until(() => open === "wide", 50, "it's " + open); });
+check("Space hits it", async (T) => { const was = hp; await T.key("Space"); T.assert(hp === was - 1, "it has " + hp); });
+check("up walks", async (T) => { const was = z; await T.key("ArrowUp"); T.assert(z < was, "it's at " + z); });
+check("it begins with wave one", async (T) => { T.assert(wave === 1); });` + "\n```"
+	o.less = "```js\n" + `check("when the last one falls the door opens", async (T) => { wave = 3; left = 1; hp = 1; await T.key("Space"); T.assert(open, "it stays shut"); });
+check("whoever walks through the open door has won", async (T) => { wave = 3; left = 0; open = true; z = 9; await T.key("ArrowUp"); T.assert(won, "nobody has won"); });
+check("a door is there", async (T) => { T.assert(!won); await T.key("Space"); });
+check("one that breaks", async (T) => { T.assert(gate === 1); });
+check("Space hits it", async (T) => { T.assert(false, "never run"); });` + "\n```"
+	o.next(toolsSay(inHTML(page)), toolsSay(checks), toolsSay("Nobody said how wide.\n\nVERDICT 1: CHECK"), toolsSay("The door is open and z is under 9, but left is none.\n\nVERDICT 1: PAGE `if (open && z < 9 && left > 0) won = true;` nobody can win"),
+		editing("Whoever is out has won now.", "z < 9 && left > 0", "z < 9"), toolsSay("never asked"))
+	_, m := send(ask)
+	reqs, _, left := o.got()
+	w := m.Twins
+	if left != 1 || len(reqs) != 5 || len(o.small) != 1 || w == nil || w.Over != "clean" || m.Content != inHTML(whole) || len(w.Turns) != 3 {
+		t.Fatalf("%d requests, %d left, %d for smaller ones: %s", len(reqs), left, len(o.small), mustJSON(w))
+	}
+	x := w.Turns[1]
+	if len(x.Finds) != 1 || x.Finds[0].Wrong != "whoever walks through the open door has won: nobody has won" || !slices.Equal(x.Right, []string{"Space hits it", "up walks", "it begins with wave one", "when the last one falls the door opens"}) || !slices.Equal(x.Took, []string{"the third wave opens the door"}) || x.Out != 1 {
+		t.Errorf("what came of it: %s", mustJSON(x))
+	}
+	if q := o.small[0]; !strings.Contains(q, "1. three waves, and then out through the door\n```js\nasync (T) => {\n  while (wave < 3") || !strings.Contains(q, "What became of it: it wasn't done after 10 seconds.\n\n2. the third wave opens the door\n```js\n") || !strings.Contains(q, "What became of it: it's false.\n\nWrite a smaller check for each") || !strings.Contains(q, "who walks out has won") {
+		t.Errorf("how he's asked:\n%s", q)
+	}
+	// From then on those run, and the old ones no more.
+	if x := w.Turns[2]; len(x.Finds) != 0 || !slices.Equal(x.Right, []string{"Space hits it", "up walks", "it begins with wave one", "when the last one falls the door opens", "whoever walks through the open door has won"}) || x.Out != 0 || x.Secs > 9 {
+		t.Errorf("the next time: %s", mustJSON(x))
+	}
+}
+
+func TestWhatHeAsksToSee(t *testing.T) {
+	for said, want := range map[string][]string{
+		"`speed`, `doors[0].open`, `speed`":           {"speed", "doors[0].open"},
+		"speed, at(1, 2).x; .":                        {"speed", "at(1, 2).x"},
+		"`souls[i].x`, `player.x`":                    {"souls[0].x", "player.x", "souls[1].x", "souls[2].x"},
+		"`grid[i][j]`, `a`, `b`, `c`, `d`, `e`, `f`":  {"grid[0][0]", "a", "b", "c", "d", "e", "f", "grid[1][1]"},
+		"`a`, `b`, `c`, `d`, `e`, `f`, `g`, `h`, `k`": {"a", "b", "c", "d", "e", "f", "g", "h"},
+		"": nil,
+	} {
+		if got := valuesIn(said); !slices.Equal(got, want) {
+			t.Errorf("%s: %q", said, got)
+		}
+	}
+}
+
+// A boat that turns left with both arrows: the check of the left one came out right, and he sees it beside the wrong one.
+func TestWhatGoesByTheSameThingIsShown(t *testing.T) {
+	arrow := func(key, op string) string {
+		return "async (T) => {\n  const h0 = heading;\n  T.down(\"" + key + "\"); await T.wait(300); T.up(\"" + key + "\");\n  T.assert(heading " + op + " h0, \"heading went from \" + h0 + \" to \" + heading);\n}"
+	}
+	left := twinCheck{Name: "left turns it left", Code: arrow("ArrowLeft", ">"), OK: true}
+	right := twinCheck{Name: "right turns it right", Code: arrow("ArrowRight", "<"), Said: "heading went from 0 to 0.4"}
+	other := func(name, code string) twinCheck {
+		return twinCheck{Name: name, Code: "async (T) => { " + code + " }", OK: true}
+	}
+	some := []twinCheck{
+		other("its own of that name", "const heading = 3; T.assert(heading === 3);"),
+		other("another thing", "T.assert(boat.x > 0, \"heading\");"),
+		other("only read", "const was = heading; T.assert(speed > was);"),
+		left,
+		other("a long one", "T.assert(heading > 0); "+strings.Repeat("await T.wait(1); ", 90)),
+		other("waited for", "await T.until(() => heading !== 0);"),
+		other("a third", "T.assert(heading < 9);"),
+	}
+	var got []string
+	for _, c := range right.alike(some) {
+		got = append(got, c.Name)
+	}
+	if !slices.Equal(got, []string{"left turns it left", "waited for"}) {
+		t.Errorf("which go by the same thing: %q", got)
+	}
+	right.like = []twinCheck{left}
+	p := twinPiece{page: true, files: []codeFile{{Text: "<script>let heading = 0;</script>"}}}
+	if q := doubtAsk(p, "a boat", []twinCheck{right}, true, false); !strings.Contains(q, "It came out wrong: heading went from 0 to 0.4.\nThis one came out right, and it goes by the same thing. On a page that works both are so: left turns it left\n```js\n"+left.Code+"\n```\n\nWho is wrong") {
+		t.Errorf("how it's told:\n%s", q)
 	}
 }

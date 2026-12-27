@@ -279,7 +279,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	defer func() {
 		r.cur.Store(nil)
 		_, _ = r.cc.call(ctx, "Page.navigate", map[string]any{"url": "about:blank"})
-		if stuck { // its scripts are off (stopScript): the next page's run again
+		if stuck { // its scripts are off (halt): the next page's run again
 			_, _ = r.cc.call(ctx, "Emulation.setScriptExecutionDisabled", map[string]any{"value": false})
 		}
 	}()

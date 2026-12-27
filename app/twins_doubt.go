@@ -92,6 +92,9 @@ func doubtAsk(p twinPiece, asked string, wrong []twinCheck, page, look bool) str
 			b.WriteString(itsSaid + c.Its)
 		}
 		b.WriteString(inWaySaid(c))
+		for _, like := range c.like {
+			b.WriteString("\nThis one came out right, and it goes by the same thing. On a page that works both are so: " + like.Name + codeShown(like.Code, lang))
+		}
 		if c.note != "" {
 			b.WriteString("\n(" + c.note + ")")
 		} else if c.anew > 0 {
@@ -160,8 +163,21 @@ func valuesIn(s string) (see []string) {
 			see = append(see, v)
 		}
 	}
+	all := see
+	see = nil
+	for _, n := range []string{"[0]", "[1]", "[2]"} {
+		for _, v := range all {
+			if w := loopsRe.ReplaceAllString(v, n); len(see) < doubtValues && !slices.Contains(see, w) {
+				see = append(see, w)
+			}
+		}
+	}
 	return see
 }
+
+// loopsRe is one of many as a loop has it: souls[i]. Outside that loop there's no i. He was told that it can't be read, took
+// that for what had been wrong with his check, and never found out why (Dec 26 2026). So he's shown the first ones.
+var loopsRe = regexp.MustCompile(`\[[a-z]\]`)
 
 var inlineTicksRe = regexp.MustCompile("`([^`\n]+)`")
 
@@ -389,6 +405,29 @@ func (s script) heard(fn string) bool {
 
 var hearsRe = regexp.MustCompile(`\b(?:key|code|button)\s*===?\s*["'0-9]|\bcase\s+["']|\b(?:[Kk]eys?|held|pressed|isDown|input|down|buttons?)\s*[.\[(]|\baddEventListener\(|\.on\w+\s*=|["']?\b(?:Key[A-Z]|Arrow\w+|Space|Enter)["']?\s*:`)
 
+// alike are those of some checks that came out right that go by the same thing as this one, two at most. A boat turned left
+// with both arrows. The check of the right one wanted its heading to go down, and it went up; seen by itself that looked
+// like a mistake about which way is which, so he turned the check around, while the left one's wanted the very same
+// (Dec 26 2026).
+func (c twinCheck) alike(some []twinCheck) (all []twinCheck) {
+	goesBy := func(c twinCheck) (names []string) {
+		blank := blankScript(c.Code)
+		for _, name := range whyNames(assertsIn(blank)) {
+			if !regexp.MustCompile(`\b(?:const|let|var)\b[^;=]*\b` + regexp.QuoteMeta(strings.Split(name, ".")[0]) + `\b`).MatchString(blank) {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	mine := goesBy(c)
+	for _, o := range some {
+		if len(all) < 2 && len(o.Code) < 1200 && slices.ContainsFunc(goesBy(o), func(name string) bool { return slices.Contains(mine, name) }) {
+			all = append(all, o)
+		}
+	}
+	return all
+}
+
 // gotOn says whether the very checks that were wrong the time before are wrong now, and one of them gets further through
 // what it wants, none less far: then the last change did something. One went through all four arrow keys of a boat. Once
 // the down arrow was mended it stopped at the right one, which turned left, and that was what was really wrong; but the
@@ -429,16 +468,21 @@ func (c twinCheck) key() string { return c.Name + "\x00" + c.Code }
 // wanted says whether a check is still one to run: not one of those he took back.
 func (t *twins) wanted(name string) bool { return !t.off[name] }
 
-// doubts has him look again at the checks that came out wrong. wrong are the ones where it's the work, with what he saw in
-// them (Why). right are the ones that come out right after all, mostly once he had put right a mistake of his own (anew),
-// and took those he takes back: neither says anything against the work.
-func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twinTries, all []twinCheck, page bool) (wrong, right, took []twinCheck) {
+// knows keeps the names of all the checks there have been.
+func (t *twins) knows() {
 	if t.sure == nil {
 		t.sure, t.off, t.known = map[string]string{}, map[string]bool{}, map[string]bool{}
 	}
 	for name := range t.went {
 		t.known[name] = true
 	}
+}
+
+// doubts has him look again at the checks that came out wrong. wrong are the ones where it's the work, with what he saw in
+// them (Why). right are the ones that come out right after all, mostly once he had put right a mistake of his own (anew),
+// and took those he takes back: neither says anything against the work.
+func (t *twins) doubts(ctx context.Context, p twinPiece, once twinOnce, run twinTries, all []twinCheck, page bool) (wrong, right, took []twinCheck) {
+	t.knows()
 	var ask []twinCheck
 	for _, c := range all { // one he has looked at before, or that came out right before Romulus changed something, needs no second look
 		if why, had := t.sure[c.key()]; had || c.Broke {

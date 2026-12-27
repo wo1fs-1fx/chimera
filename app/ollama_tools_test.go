@@ -33,6 +33,9 @@ type toolsOllama struct {
 	// And the checks of his that couldn't be run: the questions, and what he gives for them ("": none).
 	stuck []string
 	again string
+	// And smaller ones for the lines whose checks came to nothing.
+	small []string
+	less  string
 	left  int // replies whose reader went before their end
 }
 
@@ -131,6 +134,15 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			} else if strings.Contains(said, "You wrote checks for it, and ") && strings.Contains(said, " couldn't be run:\n\n1. ") {
 				o.stuck = append(o.stuck, said)
 				next := toolsSay(firstOf(o.again, "They're fine as they are."))
+				o.mu.Unlock()
+				for _, l := range next.lines {
+					json.NewEncoder(w).Encode(l)
+				}
+				return
+			}
+			if said := lastOf(req); strings.Contains(said, "You wrote checks for it, and these came to nothing: ") { // smaller ones for them
+				o.small = append(o.small, said)
+				next := toolsSay(firstOf(o.less, "There's nothing smaller."))
 				o.mu.Unlock()
 				for _, l := range next.lines {
 					json.NewEncoder(w).Encode(l)

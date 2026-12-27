@@ -59,9 +59,10 @@ type twinCheck struct {
 	Why         string     `json:"-"`
 	Saw         [][]string `json:"saw,omitempty"`
 	anew, looks int
-	note        string // what he's told of it besides
-	hollow      bool   // it comes out right when nothing is pressed in it, too
-	got         int    // of the things it wants, one after the other, that many were so
+	note        string      // what he's told of it besides
+	hollow      bool        // it comes out right when nothing is pressed in it, too
+	like        []twinCheck // of those that came out right, the ones that go by the same thing (alike)
+	got         int         // of the things it wants, one after the other, that many were so
 	// InWay is what kept from happening what it wanted to see (twins_why.go), and of the condition that wasn't so.
 	InWay string `json:"-"`
 	of    string
@@ -279,13 +280,13 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 		return nil, false
 	}
 	t.turn = time.Now()
+	begin := func(ctx context.Context, code string, want func(name string) bool) ([]twinCheck, string) {
+		return run(context.WithValue(ctx, deadToo{}, true), code, want)
+	}
 	var list []twinCheck
 	why := ""
 	if t.checks == "" {
 		t.doing("writes", "Remus is writing checks of what you asked for…")
-		begin := func(ctx context.Context, code string, want func(name string) bool) ([]twinCheck, string) {
-			return run(context.WithValue(ctx, deadToo{}, true), code, want)
-		}
 		promises := t.promises(ctx, p, once)
 		ask := twinChecksAsk(p, t.asked, t.near, promises)
 		for try := range 2 { // one more go when what he wrote holds no checks, or they don't run
@@ -315,18 +316,19 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 	}
 	var right []string
 	var late, took []twinCheck // right after all, mostly once he had put a mistake of his own right, and taken back (twins_doubt.go)
-	cant := 0
+	var fine, gone []twinCheck // right at once, and never run to their end
 	was := t.went
 	t.went = map[string]bool{}
 	for _, c := range list {
 		switch {
 		case c.Cant:
-			cant++
+			gone = append(gone, c)
 			t.went[c.Name] = false
 		default:
 			t.went[c.Name] = c.OK
 			if c.OK {
 				right = append(right, c.Name)
+				fine = append(fine, c)
 				continue
 			}
 			c.Broke = was[c.Name]
@@ -340,7 +342,33 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 				wrong[i].note = "You had looked at this one, and it was the " + map[bool]string{true: "page", false: "code"}[p.page] + ". That has been changed since, by whoever wrote it, who says: “" + sentence(shortLine(fixed, 400)) + "” What you see here is how it is now, and it comes out wrong all the same. So the check may be wrong as well"
 			}
 		}
+		for i := range wrong {
+			wrong[i].like = wrong[i].alike(fine)
+		}
 		wrong, late, took = t.doubts(ctx, p, once, run, wrong, p.page)
+	}
+	if less := t.lesser(ctx, p, once, begin, append(slices.Clone(gone), took...), slices.Concat(fine, late, wrong)); len(less) > 0 {
+		var ill []twinCheck
+		for _, c := range less {
+			switch {
+			case c.Cant || c.hollow && !stillRe.MatchString(c.Name): // that says nothing either: enough of it
+				t.off[c.Name] = true
+			case c.OK:
+				late = append(late, c)
+			default:
+				c.like = c.alike(fine)
+				ill = append(ill, c)
+			}
+		}
+		if len(ill) > 0 && ctx.Err() == nil {
+			w, l, k := t.doubts(ctx, p, once, run, ill, p.page)
+			wrong, late, took = append(wrong, w...), append(late, l...), append(took, k...)
+		}
+		tried := func(c twinCheck) bool {
+			is := func(x twinCheck) bool { return x.Name == c.Name }
+			return slices.ContainsFunc(wrong, is) || slices.ContainsFunc(late, is)
+		}
+		took, gone = slices.DeleteFunc(took, tried), slices.DeleteFunc(gone, tried) // (their lines are tried out after all)
 	}
 	own := 0
 	for _, c := range late {
@@ -353,7 +381,7 @@ func (t *twins) tries(ctx context.Context, p twinPiece, once twinOnce, run twinT
 		t.noTry = true
 		return nil, false
 	}
-	x := t.add("tries", checkFinds(wrong), cant)
+	x := t.add("tries", checkFinds(wrong), len(gone))
 	x.Right, x.Own = right, own
 	for _, c := range took {
 		x.Took = append(x.Took, c.Name)
@@ -425,6 +453,46 @@ func (t *twins) emptied(ctx context.Context, p twinPiece, once twinOnce, run twi
 // stillRe is a check of something that doesn't happen: with nothing pressed it doesn't, and that's no news.
 var stillRe = regexp.MustCompile(`(?i)\b(?:stop|pause|keep|stay|remain|prevent|ignore)(?:s|d|ed|ped|ping|ing)?\b|\bblocked\b|\bblocks (?:me|you|it|the)\b|\b(?:no|not|never|nothing|none|without|only|cannot)\b|n't\b`)
 
+// lesser has him write smaller checks for the lines that are left without one: he had taken theirs back, or what he put in
+// its place couldn't be run, or it never came to its end. 30 of 70 games had passed for good with such a line in them, and
+// mostly it was what the game is about. In a crypt his check had fought its way through two of the three waves when its
+// ten seconds were over, and so nobody heard that the door behind the third lets no one out (Dec 26 2026).
+func (t *twins) lesser(ctx context.Context, p twinPiece, once twinOnce, run twinTries, gone, stay []twinCheck) (list []twinCheck) {
+	if t.less == nil {
+		t.less = map[string]bool{}
+	}
+	var b strings.Builder
+	names := map[string]bool{}
+	for _, c := range gone {
+		if !t.less[c.Name] {
+			t.less[c.Name], names[c.Name] = true, true
+			b.WriteString(fmt.Sprintf("\n\n%d. %s", len(names), c.Name) + codeShown(c.Code, "js") + "\nWhat became of it: " + sentence(c.Said))
+		}
+	}
+	if len(names) == 0 || !p.page || ctx.Err() != nil || time.Since(t.began) > twinTime/2 {
+		return nil
+	}
+	t.knows()
+	t.doing("writes", "Remus is writing smaller checks for what's still untried…")
+	had := t.checks
+	list = t.added(ctx, p, once, run, stay, twinHead(p, t.asked)+fmt.Sprintf(twinLesser, b.String()), func(name string) bool { return names[name] || !t.known[name] })
+	list = slices.DeleteFunc(slices.Clone(list), func(c twinCheck) bool { return t.known[c.Name] && !names[c.Name] })
+	if t.checks != had { // those take the place of the ones that came to nothing
+		for name := range names {
+			t.off[name] = true
+		}
+		for _, c := range list {
+			delete(t.off, c.Name)
+			t.known[c.Name] = true
+		}
+	}
+	return list
+}
+
+const twinLesser = `You wrote checks for it, and these came to nothing: they were wrong themselves, or never got to their end. So nobody knows yet whether the page does what their lines say:%s
+
+Write a smaller check for each, by the shortest way to the one thing in it that counts most. A check has 10 seconds in all, so it doesn't play its way there: it begins right before the end of it, with everything the way the page itself has it by then. The last skeleton of the last wave stands before the player with one hit left. Nine of ten crates are counted, and the boat lies beside the tenth. The door is open, and the player two steps from it. Then it does the one thing that's left, as the person would, gives the page a second or two, and looks at what came of it. Where a line holds two such things (when the last one falls the door opens, and whoever walks through it has won), that's two checks, each with a name of its own. Read in the page's code what it goes by at that very place, all of it, and set up just that. Leave a line out when they never asked for it. One ` + "```js" + ` block, each check whole as check("its name", async (T) => { … }), and not a word besides.`
+
 const twinEmpty = `You wrote checks for it, and these came out right. But they come out right just the same when nobody does anything: Chimera ran them once more with every key, click and touch in them left out. So they don't show that it works:%s
 
 Where the line is about something that a person brings about, write that check anew under the same name, whole. It has to come out wrong when nothing is pressed, so look at the very thing that should change, before it and after it, and leave out what would let anything through ("or some other one nearby"). Leave out those where it really goes by itself, a clock that runs. One ` + "```js" + ` block, and not a word besides.`
@@ -452,7 +520,9 @@ func (t *twins) added(ctx context.Context, p twinPiece, once twinOnce, run twinT
 		return list
 	}
 	t.doing("tries", "Trying those out…")
-	more, why := run(ctx, t.checks+"\n\n"+code, takes)
+	more, why := run(ctx, t.checks+"\n\n"+code, func(name string) bool { // (not the ones he had been asked for and left out)
+		return takes(name) && (strings.Contains(code, name) || !strings.Contains(t.checks, name))
+	})
 	if why != "" {
 		return list
 	}

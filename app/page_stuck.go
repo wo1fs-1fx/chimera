@@ -60,26 +60,43 @@ func (l *pageLog) debugEvent(cc *cdpConn, m cdpMsg) bool {
 	return true
 }
 
-// unstick asks a page for a sign of life. One that gives none, a script that only takes long having had its time, is
-// stopped: where says where it was ("" when that can't be told).
-func (l *pageLog) unstick(ctx context.Context, cc *cdpConn) (where string, stuck bool) {
-	answers := func(d time.Duration) bool {
-		c, cancel := context.WithTimeout(ctx, d)
-		defer cancel()
-		_, err := cc.call(c, "Runtime.evaluate", map[string]any{"expression": "1", "returnByValue": true})
-		return err == nil || c.Err() == nil || ctx.Err() != nil // what isn't silence isn't this
-	}
-	if answers(stepCallTime) || answers(stuckAgain) || ctx.Err() != nil {
-		return "", false
-	}
-	return l.stopScript(ctx, cc), true
+// answers says whether a page gives a sign of life in that time.
+func answers(ctx context.Context, cc *cdpConn, d time.Duration) bool {
+	c, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	_, err := cc.call(c, "Runtime.evaluate", map[string]any{"expression": "1", "returnByValue": true})
+	return err == nil || c.Err() == nil || ctx.Err() != nil // what isn't silence isn't this
 }
 
-// stopScript stops the script that keeps the page from answering, and says where it was. Its scripts are off after
-// that, or a timer would start the same loop again.
-func (l *pageLog) stopScript(ctx context.Context, cc *cdpConn) (where string) {
-	c, cancel := context.WithTimeout(ctx, 5*time.Second+roundsTime)
+// unstick asks a page for a sign of life. One that gives none, a script that only takes long having had its time, is
+// stopped (halt).
+func (l *pageLog) unstick(ctx context.Context, cc *cdpConn) (where string, stuck bool) {
+	if answers(ctx, cc, stepCallTime) || answers(ctx, cc, stuckAgain) || ctx.Err() != nil {
+		return "", false
+	}
+	return l.halt(ctx, cc)
+}
+
+// halt stops the script that keeps a page from answering: where says where it was ("" when that can't be told). With no
+// script at work there the page is asked once more, and one that answers now was never stuck: twice a page with one small
+// drawing on it was called frozen, since Chrome itself had been busy for sixteen seconds (Dec 26 2026).
+func (l *pageLog) halt(ctx context.Context, cc *cdpConn) (where string, stuck bool) {
+	c, cancel := context.WithTimeout(ctx, 5*time.Second+roundsTime+stuckAgain)
 	defer cancel()
+	where, none := l.whatRuns(c, cc)
+	if none && answers(c, cc, stuckAgain) {
+		return "", false
+	}
+	// Its scripts are off from now on, or a timer would start the same loop again.
+	_, _ = cc.call(c, "Emulation.setScriptExecutionDisabled", map[string]any{"value": true})
+	if _, err := cc.call(c, "Debugger.resume", map[string]any{"terminateOnResume": true}); err != nil {
+		_, _ = cc.call(c, "Runtime.terminateExecution", nil)
+	}
+	return where, true
+}
+
+// whatRuns halts the script that keeps the page from answering, and says where it is. none: no script is at work there.
+func (l *pageLog) whatRuns(c context.Context, cc *cdpConn) (where string, none bool) {
 	at := make(chan json.RawMessage, 1)
 	l.mu.Lock()
 	l.pause = at
@@ -92,18 +109,15 @@ func (l *pageLog) stopScript(ctx context.Context, cc *cdpConn) (where string) {
 					where += "; " + why
 				}
 			}
-		case <-time.After(3 * time.Second): // it isn't in a script (Chrome itself is busy)
+		case <-time.After(3 * time.Second): // (Chrome itself is busy)
+			none = true
 		case <-c.Done():
 		}
 	}
 	l.mu.Lock()
-	l.pause = nil
+	l.pause = nil // (one that comes yet is let go on: debugEvent)
 	l.mu.Unlock()
-	_, _ = cc.call(c, "Emulation.setScriptExecutionDisabled", map[string]any{"value": true})
-	if _, err := cc.call(c, "Debugger.resume", map[string]any{"terminateOnResume": true}); err != nil {
-		_, _ = cc.call(c, "Runtime.terminateExecution", nil)
-	}
-	return where
+	return where, none
 }
 
 // stackWords is a stopped script's place: the function it was in, and those that called it, three at most.

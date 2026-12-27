@@ -978,12 +978,16 @@ func (h *pageHands) run(ctx context.Context, steps []pageStep, page string) (tol
 			return told, done
 		}
 		if errors.Is(err, errPageStuck) { // let go of, so the rest of the check can look at it
-			at := "that script"
-			if where := h.log.stopScript(ctx, h.cc); where != "" {
-				at += " in " + where
+			where, stuck := h.log.halt(ctx, h.cc)
+			if stuck {
+				at := "that script"
+				if where != "" {
+					at += " in " + where
+				}
+				told = append(told, s.words()+": "+err.Error()+" (Chimera stopped "+at+")")
+				return told, done
 			}
-			told = append(told, s.words()+": "+err.Error()+" (Chimera stopped "+at+")")
-			return told, done
+			err = errors.New("it took over " + durWords(stepCallTime) + ", and then went on")
 		}
 		if err != nil {
 			told = append(told, s.words()+": Chrome couldn't do it ("+err.Error()+")")

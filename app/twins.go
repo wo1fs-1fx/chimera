@@ -403,10 +403,11 @@ type twins struct {
 	turn  time.Time // when this turn began
 	reads int
 	mends int
-	vain  int            // times he has looked again at checks that a change hadn't helped (inVain)
-	got   map[string]int // how far each check got that came out wrong the last time (gotOn)
-	past  int            // of those, the ones that got it past what broke before
-	given []twinFind     // what Remus gave before
+	less  map[string]bool // the lines he was asked a smaller check for (lesser)
+	vain  int             // times he has looked again at checks that a change hadn't helped (inVain)
+	got   map[string]int  // how far each check got that came out wrong the last time (gotOn)
+	past  int             // of those, the ones that got it past what broke before
+	given []twinFind      // what Remus gave before
 
 	checks string            // what he wrote to try it out with (twins_try.go),
 	noTry  bool              // or he wrote none that can be run
