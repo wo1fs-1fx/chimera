@@ -114,8 +114,8 @@ func readSurfaceAsk(text string) (a surfaceAsk, ok bool) {
 		words := strings.Fields(m[1])
 		for i := 1; i < len(words); i++ {
 			thing, of := strings.Join(words[:i], " "), strings.Join(words[i:], " ")
-			if !aThingRe.MatchString(thing) || strings.HasPrefix(of, "of ") {
-				continue
+			if !aThingRe.MatchString(thing) || strings.HasPrefix(of, "of ") || slices.Contains([]string{"of", "in", "with", "on", "from", "to", "and"}, words[i-1]) {
+				continue // "hold a sword of iron"
 			}
 			if s := stuffPhrase(of); s != "" {
 				return surfaceAsk{thing: thingNamed(thing), of: s, sure: true}, true
@@ -385,6 +385,9 @@ func coverToUndo(sess *Session, ask surfaceAsk) *aCoverJob {
 			if first && ask.thing == "" || ask.thing != "" && strings.Contains(strings.ToLower(s.Name), strings.ToLower(ask.thing)) {
 				return &aCoverJob{ask: ask, undo: s, model: chatModel{name: s.Name, rel: s.Path}}
 			}
+		}
+		if m.Plugin == surfacePlugin && (m.Surface == nil || m.Status != "") { // one that changed nothing, right after it
+			continue
 		}
 		if first = false; ask.thing == "" {
 			return nil

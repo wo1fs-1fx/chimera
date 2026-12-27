@@ -420,6 +420,9 @@ func (a *App) assetsWords(detail string, scope pluginScope, folder string) strin
 	if !picture {
 		s.WriteString(" No picture tool is online, so don't ask for plants, ground, walls or sky.")
 	}
+	if mesh {
+		s.WriteString(" An object that's all of one stuff can have a \"material\" in its entry, like \"weathered white marble\" or \"rusty iron\": it gets a real one, with its own relief and gloss.")
+	}
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
 	}

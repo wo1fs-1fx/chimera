@@ -1,7 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,5 +72,118 @@ func TestToolSetSixteen(t *testing.T) {
 		if err := json.Unmarshal(b, &st); err != nil || st.Tools != toolSetSurface || st.Short {
 			t.Errorf("saved by 1.2.0: set %d, short %v, %v", st.Tools, st.Short, err)
 		}
+	}
+}
+
+// A model with tools changes a model in the chat's folder in its place: the page that loads it needs no change, the version
+// before is kept, and "as before" has it back. A material can be a surface or a picture in the folder, too.
+func TestChangeSurface(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	folder := t.TempDir()
+	os.MkdirAll(filepath.Join(folder, "assets"), 0o755)
+	statue := testMesh(t, []testPart{{tris: ball(vec3{0, 1, 0}, 1, 10)}}, true)
+	put := func(rel string, b []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, rel), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lies := func() []byte { b, _ := os.ReadFile(filepath.Join(folder, "assets/statue.glb")); return b }
+	put("assets/statue.glb", statue)
+	put("garden.html", []byte(`load("assets/statue.glb")`))
+	c := testCoat(t, color.NRGBA{220, 218, 214, 255}, false)
+	s := stuffNamed("rusty iron")
+	a.keepCoat(s, assetMade{assetAsk: assetAsk{Name: "iron", Kind: kindWall, Look: s.surfaceAsked(), Size: 1.6}, Data: c.Colour, MIME: "image/jpeg", Also: []assetFile{{reliefEnd, c.Relief}, {roughEnd, c.Rough}}})
+	ts := &toolSet{app: a, engine: "Fake Flash", folder: folder, set: toolSetVersion}
+
+	res, shown, bad := toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "Rusty iron"}`)
+	if bad || !strings.Contains(res, "`assets/statue.glb` is rusty iron now. Its shape, size and place are as they were, and so are its bones and movements.") || !strings.Contains(res, "Garden.html loads it by that path and needs no change.") ||
+		!strings.Contains(res, "Its old version is kept at ") || shown != "Made `assets/statue.glb` of rusty iron" {
+		t.Fatalf("%q, %q", res, shown)
+	}
+	iron := lies()
+	if bones, _ := glbRig(iron); coveredWith(iron) != "rusty iron" || bones != 2 || ts.lastFile != "assets/statue.glb" || ts.lastSum != bytesSum(iron) || len(ts.made) != 1 {
+		t.Errorf("of %q, %d bones; %q, shown %v", coveredWith(iron), bones, ts.lastFile, ts.made)
+	}
+	// by its name, in a model's own words for the arguments
+	put("assets/slabs.jpg", c.Colour)
+	put("assets/slabs"+reliefEnd, c.Relief)
+	put("assets/slabs"+roughEnd, c.Rough)
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"model": "statue", "texture": "assets/slabs.jpg"}`); bad || coveredWith(lies()) != "slabs" {
+		t.Errorf("a surface of the folder's: %q, of %q", res, coveredWith(lies()))
+	}
+	var pic bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 128, 128))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(120 + i*7%60)
+	}
+	png.Encode(&pic, img)
+	put("wall-photo.png", pic.Bytes())
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "wall-photo.png"}`); bad || coveredWith(lies()) != "wall photo" {
+		t.Errorf("a picture: %q, of %q", res, coveredWith(lies()))
+	}
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "as before"}`); bad || coveredWith(lies()) != "slabs" || !strings.Contains(res, "is as it was before, with slabs") {
+		t.Errorf("as before: %q, of %q", res, coveredWith(lies()))
+	}
+	before := lies()
+	for args, want := range map[string]string{
+		`{"path": "assets/statue.glb", "material": "glass"}`:      "light goes through glass",
+		`{"path": "assets/statue.glb", "material": "green lava"}`: "there's no green lava kept here yet, and no tool that could make it is online",
+		`{"path": "assets/statue.glb"}`:                           "what it's to be made of",
+		`{"path": "assets/dragon.glb", "material": "rusty iron"}`: "Its models are `assets/statue.glb`.",
+		`{"path": "../elsewhere.glb", "material": "rusty iron"}`:  "There's no `../elsewhere.glb` in this chat's folder", `{"path": "/Users/alex/statue.glb", "material": "rusty iron"}`: "bring it in with organize_files first",
+		`{"path": "garden.html", "material": "rusty iron"}`:        "isn't a 3D model in one file",
+		`{"path": "assets/statue.glb", "material": "nothing.jpg"}`: "there's no `nothing.jpg` in this chat's folder",
+	} {
+		if res, _, bad := toolCall(t, ts, "change_surface", args); !bad || !strings.Contains(res, want) {
+			t.Errorf("%s: %q, and should say %q", args, res, want)
+		}
+	}
+	if !bytes.Equal(lies(), before) {
+		t.Error("a call that did nothing changed the statue")
+	}
+	if got := toolStatus("change_surface", json.RawMessage(`{"path": "assets/statue.glb"}`), ""); got != "Changing what assets/statue.glb is made of…" {
+		t.Errorf("its status: %q", got)
+	}
+	// A chat of set 15 has no such tool, and is told that newer ones do.
+	old := &toolSet{app: a, folder: folder, set: toolSetHands}
+	if res, _, bad := toolCall(t, old, "change_surface", `{"path": "assets/statue.glb", "material": "rusty iron"}`); !bad || !strings.Contains(res, "There's no change_surface in this chat") {
+		t.Errorf("set 15: %q", res)
+	}
+}
+
+// A new material is made by whichever computer has a tool for it, and kept; the next thing of it has it at once.
+func TestChangeSurfaceHasTheMaterialMade(t *testing.T) {
+	if runtime.GOOS != "darwin" || findPython() == "" || !canSandbox() {
+		t.Skip("runs a stand-in Head in macOS's sandbox")
+	}
+	a, _ := engineApp(t, nil)
+	standInHead(t, a.dataDir, "surfaces", `{"chimera_plugin":1,"id":"surfaces","name":"Surfaces","version":"1","summary":"x","task_kinds":["texture-generation"],"accepts":["image/png"],"optional_input":true,"produces":["image/png"],"entry":"run.py","interpreter":"python3"}`, "x.png", nil)
+	a.tools.scan()
+	var asked []string
+	c := testCoat(t, color.NRGBA{120, 70, 40, 255}, false)
+	img, _, _ := image.Decode(bytes.NewReader(c.Colour))
+	colour, _ := encodePNG(img)
+	a.assetSteps = func(_ context.Context, m assetMaker, head string, input []byte, _ func(string, float64)) ([]StepFile, string, error) {
+		var in struct{ Request string }
+		json.Unmarshal(input, &in)
+		asked = append(asked, head+": "+in.Request)
+		return []StepFile{{Name: "a-basecolor.png", Data: colour}, {Name: "a-normal.png", Data: c.Relief}, {Name: "a-roughness.png", Data: colour}}, "", nil
+	}
+	folder := t.TempDir()
+	for _, n := range []string{"gate.glb", "key.glb"} {
+		os.WriteFile(filepath.Join(folder, n), testMesh(t, []testPart{{tris: slab(vec3{}, vec3{1, 2, .2})}}, false), 0o644)
+	}
+	ts := &toolSet{app: a, engine: "Fake Flash", folder: folder, set: toolSetVersion}
+	res, _, bad := toolCall(t, ts, "change_surface", `{"path": "gate.glb", "material": "old oak"}`)
+	if bad || !strings.Contains(res, "The material is new, made on this computer, and kept for the next thing of it.") || len(asked) != 1 || asked[0] != "surfaces: old oak, one solid piece of oak wood, straight open grain running from top to bottom" {
+		t.Fatalf("%q; asked %q", res, asked)
+	}
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"path": "key.glb", "material": "oak, old"}`); bad || strings.Contains(res, "is new") || len(asked) != 1 {
+		t.Errorf("%q; asked %q", res, asked)
+	}
+	ts.coats = coatsMost
+	if res, _, bad = toolCall(t, ts, "change_surface", `{"path": "key.glb", "material": "copper"}`); !bad || !strings.Contains(res, "new materials made, the most one can") {
+		t.Errorf("one more: %q", res)
 	}
 }

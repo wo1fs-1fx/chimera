@@ -3942,7 +3942,7 @@ function roundHTML(r, sid) {
 // The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
 const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window", check_site: "window",
   read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow",
-  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image" };
+  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image", change_surface: "model" };
 function callIcon(c) {
   if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
   let a = c.args;
@@ -5407,11 +5407,11 @@ function railFiles() {
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
-      if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
+      if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page" || c.name === "change_surface") {
         // What it changed and tried: a file it wrote, a script it ran, a page it opened, with how it went.
-        const p = String(a.path || (a.code && c.file) || "").replace(/^\.\/+/, "");
-        const into = c.name === "write_file" || c.name === "edit_file" ? wrote : tried;
-        const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" ? "changed" : c.name === "run_script" ? "ran" : "checked";
+        const p = String((c.name === "change_surface" && c.file) || a.path || (a.code && c.file) || "").replace(/^\.\/+/, "");
+        const into = c.name === "write_file" || c.name === "edit_file" || c.name === "change_surface" ? wrote : tried;
+        const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" || c.name === "change_surface" ? "changed" : c.name === "run_script" ? "ran" : "checked";
         const said = String(c.shown || "").replace(/^[^`]*`[^`]*`:?\s*/, "").replace(/^\(|\)$/g, "");
         const was = into.get(`${verb}:${p}`), kept = into === wrote && was && !was.err;
         if (kept && c.error) continue; // an edit that missed, after others that worked
@@ -5654,6 +5654,7 @@ function railConnectors(eng, task) {
       start_jobs: [offline() ? "off while Offline" : others ? `gives jobs to your ${plural(others, "other computer")} while it goes on` : "no other computer is lending", others > 0],
       job_results: ["gets what they made", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
+      change_surface: ["gives a 3D model another material, such as marble or iron", true],
       web_search: webTool("searches the web itself"), read_url: webTool("reads pages it finds, or you link to"),
       read_skill: ["", true],
       organize_files: ["moves, renames, zips and bins files", true],

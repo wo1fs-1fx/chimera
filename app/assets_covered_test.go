@@ -146,7 +146,7 @@ func TestAStatueOfMarbleGetsRealMarble(t *testing.T) {
 		t.Errorf("kept %d materials, %q", len(kept), stuff.words)
 	}
 	r.mu.Unlock()
-	if s := assetLine(made["statue"].made); !strings.Contains(s, "Its surface is a real material, white marble, with its own relief and gloss.") {
+	if s := assetLine(made["statue"].made); !strings.Contains(s, "Its surface is real white marble, with relief and gloss.") {
 		t.Errorf("a game is told: %s", s)
 	}
 
@@ -320,4 +320,75 @@ func TestTheShelfKeepsMaterials(t *testing.T) {
 	if m, err := offShelf(assetAsk{Name: "s", Kind: kindObject}, it, data, thumb); err != nil || m.Of != "white marble" {
 		t.Errorf("off the shelf it's of %q: %v", m.Of, err)
 	}
+}
+
+// Real Blender: of a thing that's to be covered it leaves the shape alone, sized and set on the ground, with its face to the
+// front as the tool gave it, though its outline is the same from behind; whatever paint it came with is off. A material goes
+// on that, and the curves are round though Blender writes each face by itself.
+func TestRealBlenderLeavesAShapeBare(t *testing.T) {
+	blender := testBlender(t)
+	shape := append(ball(vec3{0, 1, 0}, 1, 40), finer(slab(vec3{-.1, .9, .9}, vec3{.1, 1.1, 1.4}), 2)...) // a head with a nose
+	outline := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	for y := range 200 {
+		for x := range 200 {
+			if dx, dy := x-100, y-100; dx*dx+dy*dy < 100*100 {
+				outline.SetNRGBA(x, y, color.NRGBA{180, 180, 180, 255})
+			}
+		}
+	}
+	photo, _ := encodePNG(outline)
+	for name, mesh := range map[string][]byte{"bare": withoutPaintOf(t, testMesh(t, []testPart{{tris: shape}}, false)), "painted": testMesh(t, []testPart{{tris: shape}}, false)} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		glb, facts, err := finishProp(ctx, blender, mesh, photo, finishJob{Kind: kindObject, Size: 3, Facing: "right", Triangles: 2000, Bare: true, Front: true}, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		js, _, _ := glbParts(glb)
+		if s := string(js); strings.Contains(s, "TEXCOORD") || strings.Contains(s, "baseColorTexture") || facts.Own || facts.Triangles > 2000 || facts.Triangles < 1500 || facts.Size[2] != 3 {
+			t.Errorf("%s: %d triangles, %v, own %v: %s", name, facts.Triangles, facts.Size, facts.Own, s[:min(len(s), 600)])
+		}
+		now, _, err := covered(glb, testCoat(t, color.NRGBA{220, 218, 214, 255}, false), true)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		parts, _ := cornersOf(t, now)
+		var lo, hi float32
+		foot := float32(9)
+		soft := map[[3]float32]map[[3]float32]bool{}
+		for _, c := range parts[0] {
+			lo, hi, foot = min(lo, c.at[2]), max(hi, c.at[2]), min(foot, c.at[1])
+			if soft[c.at] == nil {
+				soft[c.at] = map[[3]float32]bool{}
+			}
+			soft[c.at][c.normal] = true
+		}
+		one := 0
+		for _, n := range soft {
+			if len(n) == 1 {
+				one++
+			}
+		}
+		if hi < -lo || foot < -0.001 || foot > 0.001 || one < len(soft)*3/4 {
+			t.Errorf("%s: from %.2f to %.2f in depth, its foot at %.3f, %d of %d corners round", name, lo, hi, foot, one, len(soft))
+		}
+	}
+}
+
+func withoutPaintOf(t *testing.T, glb []byte) []byte {
+	t.Helper()
+	js, bin, _ := glbParts(glb)
+	var doc map[string]any
+	json.Unmarshal(js, &doc)
+	for _, k := range []string{"materials", "textures", "images"} {
+		delete(doc, k)
+	}
+	prim := doc["meshes"].([]any)[0].(map[string]any)["primitives"].([]any)[0].(map[string]any)
+	delete(prim, "material")
+	delete(prim["attributes"].(map[string]any), "TEXCOORD_0")
+	b, err := writeGLB(doc, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

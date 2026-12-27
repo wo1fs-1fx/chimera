@@ -6,6 +6,9 @@ package main
 // colours on the two sides of every seam are held against each other, and that's held against any two places of the same
 // paint: in a patchwork two sides of a seam are as unlike as any two places are. That takes a few hundredths of a second
 // and no model.
+//
+// That gate turned out to have its texture upside down, and so had a bench in blotches: these seams now tell that, too
+// (assets_upright.go), and it's put right first. What's still a patchwork then can only be covered (assets_covered.go).
 
 import (
 	"math"
@@ -104,8 +107,9 @@ func (m *drawnModel) paintSeams() (seam, any float64, seams int, ok bool) {
 const (
 	quiltSeams = 200 // seams it takes to tell
 	// Two sides of a seam are at least this much as unlike as any two places, and that's a difference one sees. Of the 567
-	// painted models on the user's Studio on Dec 27 2026 three things were: the gate, a bench in blotches, and an oak that had
-	// come as two blue boards, at 0.97 to 1.00 of any two places. The most uneven one that's sound, a ship, had 0.76.
+	// painted models on the user's Studio on Dec 27 2026 three things were: the gate and a mossy bench, whose textures lay
+	// upside down, and an oak that had come as two blue boards, at 0.97 to 1.00 of any two places. The most uneven one that's
+	// sound, a ship, had 0.76.
 	quiltBy    = 0.87
 	quiltLeast = 25
 )

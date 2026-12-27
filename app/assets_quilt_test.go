@@ -114,3 +114,120 @@ func withoutPaint(t *testing.T) []byte {
 	b, _ := writeGLB(doc, bin)
 	return b
 }
+
+// wrappedBall is a ball whose skin lies in six large pieces on one picture, painted by where each place is: lively all over,
+// so that two faces side by side are no more alike one way up than the other, but going on from piece to piece.
+func wrappedBall(t *testing.T, mac bool) []byte {
+	t.Helper()
+	const cell = 170
+	tris := ball(vec3{0, 0, 0}, 1, 48)
+	glb := testMesh(t, []testPart{{tris: tris}}, false)
+	js, bin, _ := glbParts(glb)
+	bin = bytes.Clone(bin)
+	var d skinDoc
+	var doc map[string]any
+	json.Unmarshal(js, &d)
+	json.Unmarshal(js, &doc)
+	at, _, _, _ := d.stored(d.Meshes[0].Primitives[0].Attributes["TEXCOORD_0"], "VEC2", 5126, 8, bin)
+	across := func(s uint8) (u, v, w int) { // the axes of a side: its picture's, and the one it looks along
+		w = sideAxis[s].axis
+		return (w + 1) % 3, (w + 2) % 3, w
+	}
+	for i, f := range tris {
+		s := sideOf(vec3{(f[0][0] + f[1][0] + f[2][0]) / 3, (f[0][1] + f[1][1] + f[2][1]) / 3, (f[0][2] + f[1][2] + f[2][2]) / 3})
+		u, v, _ := across(s)
+		for k := range 3 {
+			x, y := (0.5+0.48*f[k][u]+float64(s%3))/3, (0.5+0.48*f[k][v]+float64(s/3))/2
+			binary.LittleEndian.PutUint32(at[8*(3*i+k):], math.Float32bits(float32(x)))
+			binary.LittleEndian.PutUint32(at[8*(3*i+k)+4:], math.Float32bits(float32(y)))
+		}
+	}
+	pic := image.NewNRGBA(image.Rect(0, 0, 3*cell, 2*cell))
+	for s := range uint8(6) {
+		u, v, w := across(s)
+		for y := range cell {
+			for x := range cell {
+				var p vec3
+				p[u], p[v] = ((float64(x)+.5)/cell-.5)/.48, ((float64(y)+.5)/cell-.5)/.48
+				p[w] = math.Sqrt(max(0, 1-p[u]*p[u]-p[v]*p[v])) * sideAxis[s].way
+				stripe := 90 * math.Sin(40*p[1]) * math.Sin(34*p[0]+3) // signs all over it
+				c := color.NRGBA{A: 255}
+				c.R, c.G, c.B = unit8((128+60*p[0]+stripe)/255), unit8((120+50*p[1]+stripe)/255), unit8((110+60*p[2]+stripe)/255)
+				pic.SetNRGBA(int(s%3)*cell+x, int(s/3)*cell+y, c)
+			}
+		}
+	}
+	var j bytes.Buffer
+	jpeg.Encode(&j, pic, &jpeg.Options{Quality: 92})
+	doc["bufferViews"] = append(doc["bufferViews"].([]any), map[string]any{"buffer": 0, "byteOffset": len(bin), "byteLength": j.Len()})
+	doc["images"] = []any{map[string]any{"bufferView": len(doc["bufferViews"].([]any)) - 1, "mimeType": "image/jpeg"}}
+	doc["buffers"] = []any{map[string]any{"byteLength": len(bin) + j.Len()}}
+	if mac {
+		doc["asset"].(map[string]any)["generator"] = "https://github.com/mikedh/trimesh"
+		doc["materials"].([]any)[0].(map[string]any)["name"] = "PBR_Material"
+	}
+	out, err := writeGLB(doc, append(bin, j.Bytes()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// onItsHead turns a model's texture over.
+func onItsHead(t *testing.T, glb []byte) []byte {
+	t.Helper()
+	out := bytes.Clone(glb)
+	js, bin, _ := glbParts(out)
+	var d skinDoc
+	json.Unmarshal(js, &d)
+	b, stride, count, ok := d.stored(d.Meshes[0].Primitives[0].Attributes["TEXCOORD_0"], "VEC2", 5126, 8, bin)
+	if !ok {
+		t.Fatal("no places")
+	}
+	for i := range count {
+		at := b[i*stride+4:]
+		binary.LittleEndian.PutUint32(at, math.Float32bits(1-math.Float32frombits(binary.LittleEndian.Uint32(at))))
+	}
+	return out
+}
+
+// A texture with signs all over it lay upside down on a stone gate, and nobody noticed: over all its faces it was as patchy
+// one way up as the other. Its seams tell.
+func TestALivelyTextureOnItsHeadIsToldByItsSeams(t *testing.T) {
+	for _, mac := range []bool{true, false} {
+		right := wrappedBall(t, mac)
+		wrong := onItsHead(t, right)
+		var all [2]float64 // the old way: over all faces, as it lies and turned over
+		js, bin, _ := glbParts(wrong)
+		var d skinDoc
+		json.Unmarshal(js, &d)
+		p := d.Meshes[0].Primitives[0]
+		points, _ := d.points(p.Attributes["POSITION"], bin)
+		order, _ := d.indices(*p.Indices, bin)
+		places, _ := d.places(p.Attributes["TEXCOORD_0"], bin)
+		m, _ := readDrawn(wrong)
+		all[0], all[1], _ = patchy(points, order, places, m.stuff[1].img)
+		if by := all[1] / all[0]; by < uprightBy {
+			t.Errorf("all faces tell as well (%.2f): this test shows nothing", by)
+		}
+		as, over, ok := seamsBothWays(wrong)
+		if !ok || over > 0.7*as {
+			t.Errorf("its seams: %.0f as it lies, %.0f turned over", as, over)
+		}
+		got := paintUpright(wrong)
+		js, bin, _ = glbParts(got)
+		json.Unmarshal(js, &d)
+		now, _ := d.places(p.Attributes["TEXCOORD_0"], bin)
+		for i, uv := range now {
+			if math.Abs(float64(uv[1]-(1-places[i][1]))) > 1e-5 || uv[0] != places[i][0] {
+				t.Fatalf("mac %v: it stays on its head", mac)
+			}
+		}
+		if got := paintUpright(right); !bytes.Equal(got, right) {
+			t.Errorf("mac %v: one that lies right was turned", mac)
+		}
+		if quilted(right) || !quilted(wrong) {
+			t.Errorf("mac %v: a patchwork: right %v, on its head %v", mac, quilted(right), quilted(wrong))
+		}
+	}
+}

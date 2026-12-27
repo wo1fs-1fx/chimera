@@ -14,7 +14,8 @@ import (
 	"sync"
 )
 
-// aStuff is something a thing can be made of.
+// aStuff is something a thing can be made of. How its surface is asked for matters: "one plate of forged iron" came as a
+// ridged tread plate (Dec 27 2026), so there's no word in it that's the name of a thing with a pattern of its own.
 type aStuff struct {
 	name  string // "marble"
 	said  string // how it's said, as a pattern
@@ -53,20 +54,20 @@ var stuffs = []aStuff{
 	{name: "concrete", said: `concrete|cement`, kin: kinStone, usual: "grey concrete", ask: "bare cast concrete, small air holes, faint stains", every: 3, dark: 0.12},
 	{name: "stone", said: `stone|stonework|stony|rock|rocky`, kin: kinStone, kind: true, usual: "weathered grey stone", ask: "solid natural stone, rough hewn, small pits and hairline cracks", every: 2.8, dark: 0.12},
 
-	{name: "cast iron", said: `cast[ -]iron`, kin: kinMetal, usual: "dark grey cast iron", ask: "one plate of cast iron, fine grainy casting skin", metal: 0.5, rusts: true, matt: 0.7, every: 1.6, dark: 0.1},
-	{name: "iron", said: `(?:wrought[ -])?iron`, kin: kinMetal, usual: "dark forged iron", ask: "one plate of forged iron, bare metal, faint hammer marks", metal: 0.5, rusts: true, matt: 0.62, every: 1.6, dark: 0.1},
-	{name: "steel", said: `(?:stainless )?steel`, kin: kinMetal, usual: "brushed steel", ask: "one plate of steel, bare metal, fine scratches", metal: 0.55, rusts: true, matt: 0.5, every: 1.6, dark: 0.12},
-	{name: "bronze", said: `bronze`, kin: kinMetal, usual: "warm brown bronze with golden highlights", ask: "cast bronze, bare metal, soft uneven patina", metal: 0.5, matt: 0.5, every: 1.6, dark: 0.12},
-	{name: "brass", said: `brass`, kin: kinMetal, usual: "old brass", ask: "brass, bare metal, fine scratches, slightly tarnished", metal: 0.55, matt: 0.45, every: 1.4, dark: 0.14},
-	{name: "copper", said: `copper`, kin: kinMetal, usual: "reddish copper", ask: "beaten copper, bare metal, soft dents", metal: 0.55, matt: 0.48, every: 1.4, dark: 0.14},
-	{name: "gold", said: `(?:solid |pure )?gold|golden`, kin: kinMetal, usual: "worn gold", ask: "solid gold, bare metal, softly brushed, tiny dents", metal: 0.6, matt: 0.42, every: 1.2, dark: 0.18},
-	{name: "silver", said: `silver`, kin: kinMetal, usual: "old silver", ask: "solid silver, bare metal, fine scratches, a little tarnished", metal: 0.6, matt: 0.42, every: 1.2, dark: 0.14},
-	{name: "pewter", said: `pewter`, kin: kinMetal, usual: "grey pewter", ask: "pewter, bare dull metal, small dents", metal: 0.45, matt: 0.6, every: 1.2, dark: 0.12},
-	{name: "tin", said: `tin|tinplate`, kin: kinMetal, usual: "dented tin", ask: "tin sheet, bare dull metal, small dents and scratches", metal: 0.45, rusts: true, matt: 0.55, every: 1.2, dark: 0.12},
-	{name: "aluminium", said: `alumini?um`, kin: kinMetal, usual: "brushed aluminium", ask: "one plate of aluminium, bare metal, finely brushed", metal: 0.55, matt: 0.5, every: 1.4, dark: 0.14},
-	{name: "chrome", said: `chrome|chromium`, kin: kinMetal, usual: "polished chrome", ask: "polished chrome metal, very smooth, faint scratches", metal: 0.65, matt: 0.25, every: 1.4, dark: 0.18},
-	{name: "titanium", said: `titanium`, kin: kinMetal, usual: "grey titanium", ask: "one plate of titanium, bare metal, finely brushed", metal: 0.55, matt: 0.5, every: 1.4, dark: 0.14},
-	{name: "metal", said: `metal(?:lic)?`, kin: kinMetal, kind: true, usual: "worn dark metal", ask: "one plate of bare metal, scratches and small dents", metal: 0.5, rusts: true, matt: 0.6, every: 1.6, dark: 0.12},
+	{name: "cast iron", said: `cast[ -]iron`, kin: kinMetal, usual: "dark grey cast iron", ask: "an unbroken surface of cast iron, smooth, with a fine grainy skin", metal: 0.5, rusts: true, matt: 0.7, every: 1.6, dark: 0.1},
+	{name: "iron", said: `(?:wrought[ -])?iron`, kin: kinMetal, usual: "dark forged iron", ask: "an unbroken surface of forged iron, smooth, with fine pits and faint dents", metal: 0.5, rusts: true, matt: 0.62, every: 1.6, dark: 0.1},
+	{name: "steel", said: `(?:stainless )?steel`, kin: kinMetal, usual: "brushed steel", ask: "an unbroken surface of bare steel, smooth, with fine scratches", metal: 0.55, rusts: true, matt: 0.5, every: 1.6, dark: 0.12},
+	{name: "bronze", said: `bronze`, kin: kinMetal, usual: "warm brown bronze with golden highlights", ask: "an unbroken surface of cast bronze, smooth, with a soft uneven patina", metal: 0.5, matt: 0.5, every: 1.6, dark: 0.12},
+	{name: "brass", said: `brass`, kin: kinMetal, usual: "old brass", ask: "an unbroken surface of brass, smooth, with fine scratches, slightly tarnished", metal: 0.55, matt: 0.45, every: 1.4, dark: 0.14},
+	{name: "copper", said: `copper`, kin: kinMetal, usual: "reddish copper", ask: "an unbroken surface of beaten copper, with soft shallow dents", metal: 0.55, matt: 0.48, every: 1.4, dark: 0.14},
+	{name: "gold", said: `(?:solid |pure )?gold|golden`, kin: kinMetal, usual: "worn gold", ask: "an unbroken surface of solid gold, softly brushed, with tiny dents", metal: 0.6, matt: 0.42, every: 1.2, dark: 0.18},
+	{name: "silver", said: `silver`, kin: kinMetal, usual: "old silver", ask: "an unbroken surface of solid silver, with fine scratches, a little tarnished", metal: 0.6, matt: 0.42, every: 1.2, dark: 0.14},
+	{name: "pewter", said: `pewter`, kin: kinMetal, usual: "grey pewter", ask: "an unbroken surface of dull pewter, with small shallow dents", metal: 0.45, matt: 0.6, every: 1.2, dark: 0.12},
+	{name: "tin", said: `tin|tinplate`, kin: kinMetal, usual: "dented tin", ask: "an unbroken surface of dull tin, with small shallow dents and scratches", metal: 0.45, rusts: true, matt: 0.55, every: 1.2, dark: 0.12},
+	{name: "aluminium", said: `alumini?um`, kin: kinMetal, usual: "brushed aluminium", ask: "an unbroken surface of aluminium, finely brushed", metal: 0.55, matt: 0.5, every: 1.4, dark: 0.14},
+	{name: "chrome", said: `chrome|chromium`, kin: kinMetal, usual: "polished chrome", ask: "an unbroken surface of polished chrome, very smooth, with faint scratches", metal: 0.65, matt: 0.25, every: 1.4, dark: 0.18},
+	{name: "titanium", said: `titanium`, kin: kinMetal, usual: "grey titanium", ask: "an unbroken surface of titanium, finely brushed", metal: 0.55, matt: 0.5, every: 1.4, dark: 0.14},
+	{name: "metal", said: `metal(?:lic)?`, kin: kinMetal, kind: true, usual: "worn dark metal", ask: "an unbroken surface of bare metal, with scratches and small shallow dents", metal: 0.5, rusts: true, matt: 0.6, every: 1.6, dark: 0.12},
 
 	{name: "oak", said: `oak(?:en|wood)?`, kin: kinWood, usual: "old brown oak", ask: "one solid piece of oak wood, straight open grain running from top to bottom", every: 1.2, dark: 0.12, grain: true},
 	{name: "walnut", said: `walnut`, kin: kinWood, usual: "dark walnut", ask: "one solid piece of walnut wood, flowing dark grain running from top to bottom", every: 1.2, dark: 0.12, grain: true},

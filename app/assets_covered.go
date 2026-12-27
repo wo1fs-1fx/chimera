@@ -235,7 +235,7 @@ func (m assetMade) coveredWords() string {
 	if m.Of == "" || isSurface(m.Kind) {
 		return ""
 	}
-	return " Its surface is a real material, " + m.Of + ", with its own relief and gloss."
+	return " Its surface is real " + m.Of + ", with relief and gloss."
 }
 
 // everyFor is how many metres one picture of a surface covers, given to a tenth.

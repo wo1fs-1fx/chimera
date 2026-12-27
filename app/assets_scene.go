@@ -100,7 +100,7 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
  {"name": "slabs", "kind": "ground", "look": "worn grey stone slabs", "size": 3},
  {"name": "blocks", "kind": "wall", "look": "a wall of old rough stone blocks", "size": 3}]`)
 	s.WriteString("\n```\n\n")
-	fmt.Fprintf(&s, "Up to %s, %s and %d grounds and walls can be made. Ask for that many where the scene has room for them (an open sea needs two or three good ones): the big things that close the picture off at the back, what the scene is about, and small ones with character. What comes in numbers (shelves, barrels, gravestones, crates) you ask for once and place often. A `character` is somebody on two legs who stands and walks; an animal, or whoever sits, lies or sleeps, is an `object`. `look` is one thing alone in plain words, with what it's made of and how old it is; `size` is its longest side in metres, and of a ground or a wall how many metres one picture of it shows. No sky, water, mist, light or fire: the kit has those.",
+	fmt.Fprintf(&s, "Up to %s, %s and %d grounds and walls can be made. Ask for that many where the scene has room for them (an open sea needs two or three good ones): the big things that close the picture off at the back, what the scene is about, and small ones with character. What comes in numbers (shelves, barrels, gravestones, crates) you ask for once and place often. A `character` is somebody on two legs who stands and walks; an animal, or whoever sits, lies or sleeps, is an `object`. `look` is one thing alone in plain words, with what it's made of and how old it is; `size` is its longest side in metres, and of a ground or a wall how many metres one picture of it shows. A thing that's all of one stuff, such as a statue, a column or a gate, can have a `material` too, like \"weathered white marble\" or \"rusty iron\": then it gets a real one, with its own relief and gloss. No sky, water, mist, light or fire: the kit has those.",
 		plural(b.Characters, "character"), plural(b.Props, "thing"), b.Flats)
 	if !mesh {
 		s.WriteString(" No 3D tool is online now, so take what fits from the shelf and build the rest in code.")
@@ -354,7 +354,6 @@ func sceneLine(m assetMade) string {
 	if m.Kind == kindWeapon {
 		s += " It lies level, its tip toward the front."
 	}
-	s += m.coveredWords()
 	if m.Kind == kindObject && !noTableRe.MatchString(itself(m.assetAsk)) {
 		if t, ok := topOf(m.Data); ok {
 			s += fmt.Sprintf(" Things can stand on it, %.2f m up, from %.1f to %.1f across and %.1f to %.1f in depth.", t.y, t.x0, t.x1, t.z0, t.z1)

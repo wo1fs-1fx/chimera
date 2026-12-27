@@ -1,0 +1,255 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/color"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// What a message asks of a model's surface. Only one that says that and nothing else is taken at its word (sure).
+func TestWhatAMessageAsksOfASurface(t *testing.T) {
+	for text, want := range map[string]string{ // thing | stuff | how sure, "": it's about something else
+		"make the statue marble":                                        "statue|marble|sure",
+		"Make the gate rusty iron!":                                     "gate|rusty iron|sure",
+		"Can you make the statue out of white marble please?":           "statue|white marble|sure",
+		"turn it into bronze":                                           "|bronze|sure",
+		"ok now make the statue black granite":                          "statue|black granite|sure",
+		"change the material of the gate to old oak":                    "gate|old oak|sure",
+		"change the statue's material to green marble with white veins": "statue|green marble with white veins|sure",
+		"cover the chest in leather":                                    "chest|leather|sure",
+		"the statue should be bronze":                                   "statue|bronze|sure",
+		"I'd like the gate in dark rusty iron":                          "gate|dark rusty iron|sure",
+		"how about the statue in jade?":                                 "statue|jade|sure",
+		"give the statue a polished marble finish":                      "statue|polished marble|sure",
+		"make it look like it's made of ice":                            "|ice|sure",
+		"make the whole statue solid gold":                              "whole statue|gold|sure",
+		"make the old oak door iron":                                    "old oak door|iron|sure",
+		"make the vase glass":                                           "vase|glass|sure",
+		"make it black":                                                 "|black|sure, only how it looks",
+		"paint the statue dark blue":                                    "statue|dark blue|sure, only how it looks",
+		"put the old one back":                                          "back|",
+		"undo that":                                                     "back|",
+		"put the statue back how it was":                                "back|statue",
+		"I liked the old one better":                                    "back|",
+		"I think that one would look great in old bronze":               "|old bronze|perhaps",
+		"make the marble statue taller":                                 "|marble|perhaps",
+		"make the statue hold a sword of iron":                          "|iron|perhaps",
+		"make the statue marble and add a fountain":                     "",
+		"make the title of the page gold":                               "title of the page|gold|sure", // no model is called that (whichModel)
+		"what is marble made of?":                                       "",
+		"make the gate open when I press E":                             "",
+		"turn the statue into a dragon":                                 "",
+		"make the statue bigger":                                        "",
+		"make the sword glow":                                           "",
+		"write me a story about an iron gate":                           "",
+		"make it darker":                                                "",
+		"":                                                              "",
+	} {
+		a, ok := readSurfaceAsk(text)
+		got := ""
+		switch {
+		case !ok:
+		case a.back:
+			got = "back|" + a.thing
+		default:
+			got = a.thing + "|" + a.of + "|" + map[bool]string{true: "sure", false: "perhaps"}[a.sure] + map[bool]string{true: ", only how it looks"}[a.tint]
+		}
+		if got != want {
+			t.Errorf("%q is read as %q, and should be %q", text, got, want)
+		}
+	}
+}
+
+// Which of a chat's models a message means.
+func TestWhichModelIsMeant(t *testing.T) {
+	models := []chatModel{{name: "statue-goddess", words: "a goddess in marble"}, {name: "statue-prophet"}, {name: "iron-gate_textured", words: "make a gate for the garden"}, {name: "crate", last: true}}
+	one := func(ms []chatModel, thing string) string {
+		m, several, part := whichModel(ms, thing)
+		switch {
+		case m != nil:
+			return m.name
+		case part != nil:
+			return "part of " + part.name
+		}
+		return strings.Join(several, "/")
+	}
+	for thing, want := range map[string]string{"": "crate", "model": "crate", "goddess": "statue-goddess", "prophet statue": "statue-prophet", "marble statue of the goddess": "statue-goddess", "statue": "statue-goddess/statue-prophet",
+		"garden gate": "iron-gate_textured", "gates": "iron-gate_textured", "old rusty gate": "iron-gate_textured", "dragon": "", "statue's sword": ""} {
+		if got := one(models, thing); got != want {
+			t.Errorf("%q is %q, and should be %q", thing, got, want)
+		}
+	}
+	alone := func(name string) []chatModel { return []chatModel{{name: name, last: true}} }
+	for _, c := range [][3]string{{"IMG_2041_textured", "statue", "IMG_2041_textured"}, {"knight", "sword", "part of knight"}, {"knight", "title of the page", ""}, {"a1b2c3d4", "gate", "a1b2c3d4"}} {
+		if got := one(alone(c[0]), c[1]); got != c[2] {
+			t.Errorf("with %s alone, %q is %q, and should be %q", c[0], c[1], got, c[2])
+		}
+	}
+	two := []chatModel{{name: "cup", last: true}, {name: "jug", last: true}}
+	if got := one(two, ""); got != "cup/jug" {
+		t.Errorf("of two on the last reply: %q", got)
+	}
+}
+
+// A whole chat: "make the statue white marble" changes the very model that's there, in the chat's folder too, without asking
+// the chat's model, and "put the old one back" gives the old one back, byte for byte.
+func TestMakeTheStatueMarble(t *testing.T) {
+	var asked atomic.Int32
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.40.1"}`)
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"digest":"q","details":{"parameter_size":"14.8B"}}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["completion"],"model_info":{"qwen3.context_length":40960,"general.parameter_count":14800000000}}`)
+		case "/api/ps":
+			io.WriteString(w, `{"models":[]}`)
+		case "/api/chat":
+			var req struct{ Stream bool }
+			json.NewDecoder(r.Body).Decode(&req)
+			if req.Stream {
+				asked.Add(1)
+			}
+			io.WriteString(w, `{"message":{"role":"assistant","content":"{\"use\": false}"},"done":true,"eval_count":3}`+"\n")
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}))
+	defer ollama.Close()
+	t.Setenv("HOME", t.TempDir())
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, ollama.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+
+	statue := testMesh(t, []testPart{{tris: ball(vec3{0, 1, 0}, 1, 10)}}, false)
+	folder := t.TempDir()
+	os.MkdirAll(filepath.Join(folder, "assets"), 0o755)
+	inFolder := filepath.Join(folder, "assets", "statue.glb")
+	os.WriteFile(inFolder, statue, 0o644)
+	os.WriteFile(filepath.Join(folder, "garden.html"), []byte(`<script>load("assets/statue.glb")</script>`), 0o644)
+	now := time.Now()
+	sess := a.sessions.New()
+	sess.Title, sess.Folder = "Garden", folder
+	sess.Messages = []SessionMessage{{Role: "user", Content: "a garden with a statue", At: now}, {Role: "assistant", Content: "Here it is.", At: now}}
+	if err := a.sessions.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := a.sessions.SaveFile(sess.ID, "statue.glb", "model/gltf-binary", statue)
+	f.Path = "assets/statue.glb"
+	a.sessions.Update(sess.ID, func(s *Session) { s.Messages[1].Files, s.Messages[1].Plugin = []SessionFile{f}, "makes-things" })
+	c := testCoat(t, color.NRGBA{220, 218, 214, 255}, false)
+	white := stuffNamed("white marble")
+	keep := func(words string) {
+		s := stuffNamed(words)
+		a.keepCoat(s, assetMade{assetAsk: assetAsk{Name: "coat", Kind: kindWall, Look: s.surfaceAsked(), Size: 2.2}, Data: c.Colour, MIME: "image/jpeg", Also: []assetFile{{reliefEnd, c.Relief}, {roughEnd, c.Rough}}})
+	}
+	keep("white marble")
+	a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "statue", Kind: kindObject, Look: "a statue", Size: 2}, Data: statue, MIME: "model/gltf-binary"})
+
+	say := func(model, text string) SessionMessage {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{SessionID: sess.ID, Message: text, Model: model, Here: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, ch := gen.Subscribe()
+		for range events {
+		}
+		if ch != nil {
+			for range ch {
+			}
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(sess.ID)
+		return s.Messages[len(s.Messages)-1]
+	}
+	lies := func() []byte { b, _ := os.ReadFile(inFolder); return b }
+	file := func(m SessionMessage) []byte {
+		if len(m.Files) != 1 {
+			t.Fatalf("%d files on the reply: %+v", len(m.Files), m)
+		}
+		b, _ := os.ReadFile(a.sessions.FilePath(sess.ID, m.Files[0].ID))
+		return b
+	}
+
+	m := say("qwen3:14b", "Make the statue white marble")
+	if m.Status != "" || m.Plugin != surfacePlugin || !strings.Contains(m.Content, "The statue is white marble now.") || !strings.Contains(m.Content, "“put the old one back”") || !strings.Contains(m.Content, "garden.html shows it the next time it's opened") {
+		t.Fatalf("%q %q %q", m.Status, m.Error, m.Content)
+	}
+	marble := lies()
+	if coveredWith(marble) != white.words || string(file(m)) != string(marble) || m.Files[0].Path != "assets/statue.glb" || m.Files[0].Name != "statue.glb" || asked.Load() != 0 {
+		t.Errorf("the folder has one of %q, the reply another: %v; the chat's model was asked %d times", coveredWith(marble), string(file(m)) != string(marble), asked.Load())
+	}
+	if s := m.Surface; s == nil || s.Of != "white marble" || s.Old != f.ID || s.Path != "assets/statue.glb" {
+		t.Errorf("kept of it: %+v", m.Surface)
+	}
+	if items := a.shelf.List(); len(items) != 3 || items[0].Of != "white marble" || items[0].Look != "a statue, all of white marble" {
+		t.Errorf("on the shelf: %+v", items)
+	}
+
+	// "black" alone, of a statue that's marble, is black marble; which isn't there, nor a tool that could make it
+	if m = say("", "make it black"); m.Status != "error" || !strings.Contains(m.Error, "There's no black marble kept here yet, and no tool that could make it is online") || string(lies()) != string(marble) {
+		t.Errorf("%q %q", m.Status, m.Error)
+	}
+	keep("black marble")
+	if m = say("", "make it black"); m.Status != "error" { // the reply before has no model on it
+		if m.Plugin == surfacePlugin {
+			t.Errorf("it took %q", m.Content)
+		}
+	}
+	if m = say("qwen3:14b", "make the statue black"); m.Status != "" || coveredWith(lies()) != "black marble" || m.Surface.Was != "white marble" {
+		t.Errorf("%q %q, of %q", m.Error, m.Content, coveredWith(lies()))
+	}
+	if m = say("qwen3:14b", "Put the old one back please"); m.Status != "" || string(lies()) != string(marble) || !strings.Contains(m.Content, "The statue is as it was before.") {
+		t.Errorf("back: %q %q, of %q", m.Error, m.Content, coveredWith(lies()))
+	}
+	if m = say("qwen3:14b", "make the statue glass"); m.Status != "" || !strings.Contains(m.Content, "Light goes through glass") || string(lies()) != string(marble) || m.Surface != nil {
+		t.Errorf("glass: %q %q", m.Error, m.Content)
+	}
+
+	// What isn't about it goes to the chat's model as ever.
+	for i, text := range []string{"make the statue marble and add a fountain", "what is marble made of?", "make the title gold"} {
+		before := asked.Load()
+		if m = say("qwen3:14b", text); asked.Load() != before+1 || m.Plugin != "" {
+			t.Errorf("%d: %q was taken for it: %q", i, text, m.Content)
+		}
+	}
+	if string(lies()) != string(marble) {
+		t.Error("the statue changed")
+	}
+}
+
+// Somebody who names a part is told that the model is one piece; of two that could be meant, which one is asked.
+func TestAPartOfAModelIsntChanged(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	knight := SessionMessage{Role: "assistant", Files: []SessionFile{{ID: "x", Name: "knight.glb"}}}
+	job := a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{knight}}, chatReq{}, "make the sword gold")
+	if job == nil || !strings.Contains(job.why, "The model here is the knight, and it's one piece, so only all of it can be gold. If that's what you'd like, say “make it gold”.") {
+		t.Errorf("a part: %+v", job)
+	}
+	two := SessionMessage{Role: "assistant", Files: []SessionFile{{ID: "x", Name: "cup.glb"}, {ID: "y", Name: "jug.glb"}}}
+	job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{two}}, chatReq{}, "make it gold")
+	if job == nil || fmt.Sprint(job.several) != "[cup jug]" {
+		t.Errorf("two: %+v", job)
+	}
+	if said, err := a.gens.cover(context.Background(), nil, chatReq{}, job); err != nil || said != "Which one do you mean: cup or jug?" {
+		t.Errorf("%q %v", said, err)
+	}
+	if job = a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{{Role: "assistant", Content: "Hello."}}}, chatReq{}, "make it gold"); job != nil {
+		t.Errorf("with no model in the chat: %+v", job)
+	}
+}
