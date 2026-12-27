@@ -226,7 +226,7 @@ func (d *skinDoc) stored(accessor int, kind string, component, size int, bin []b
 		stride = size
 	}
 	from := v.ByteOffset + a.ByteOffset
-	if v.Buffer != 0 || len(v.Extensions) > 0 || from < 0 || stride < size || a.Count > len(bin) || from+(a.Count-1)*stride+size > len(bin) {
+	if v.Buffer != 0 || len(v.Extensions) > 0 || from < 0 || stride < size || stride > 252 || a.Count > len(bin) || from+(a.Count-1)*stride+size > len(bin) {
 		return nil, 0, 0, false
 	}
 	return bin[from:], stride, a.Count, true
