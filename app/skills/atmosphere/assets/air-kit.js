@@ -22,7 +22,7 @@ const LAMPS = 8, BEAMS = 2, lamps = [], beams = [], seas = [], here = new THREE.
 const V = (x, y, z) => new THREE.Vector3(x, y, z), num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
 const vec = (v, d) => (typeof v === 'number' ? V(v, d[1], v) : Array.isArray(v) ? V(num(v[0], d[0]), num(v[1], d[1]), num(v[2], num(v[1], d[2]))) : v && typeof v === 'object' ? V(num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])) : V(...d));
 const pair = (v, d) => (Array.isArray(v) ? [num(v[0], d), num(v[v.length - 1], d)] : [num(v, d), num(v, d)]); // how wide and how long, from one number or two
-const col = (c, d) => new THREE.Color(c ?? d), mix = (a, b, t) => col(a).lerp(col(b), t);
+const col = (c, d) => new THREE.Color(typeof c === 'string' && /^0x[0-9a-f]{6}$/i.test(c) ? '#' + c.slice(2) : c ?? d), mix = (a, b, t) => col(a).lerp(col(b), t);
 // other words for the same things
 const said = (o) => { const r = { ...(o || {}) }; for (const [a, b] of [['color', 'colour'], ['cloudColor', 'cloudColour'], ['position', 'at'], ['pos', 'at'], ['intensity', 'strength'], ['opacity', 'strength'], ['amplitude', 'waves'], ['bottom', 'horizon']]) if (r[a] !== undefined && r[b] === undefined) r[b] = r[a]; return r; };
 const own = (n, f) => Array.from({ length: n }, f);
