@@ -37,7 +37,8 @@ clients, go in `.work/private.txt`, a line each.
 The copy goes into the network of the Chimera that's running here as one more computer, "Orchestrator trial". It lends nothing,
 and it sees and asks only the computers that `--on` names (`app/orchestra_trial.go`); without `--on` it isn't in the network at
 all. Its chats and settings are its own, in `.work/trials/<name>/`, and can be watched at the address it says. When it's over it
-leaves the network and ends, also when it's stopped or killed. `--by-hand` leaves it on to be tried, until Ctrl-C.
+leaves the network and ends, also when it's stopped or killed. `--by-hand` leaves it on to be tried, until Ctrl-C. With
+`--lead alone` the same model does the requests by itself, to see whether splitting them is any better.
 
 Ask whoever works on those computers first. `measure.py whole --port …` does the same with a Chimera that's running already, if
 that one was built with `go build -tags orchestra` and has it on (`POST /api/settings {"orchestrator": true}`).

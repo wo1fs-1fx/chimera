@@ -178,6 +178,7 @@ def main(argv=None):
     p.add_argument("--only", help="groups or ids of requests, with commas")
     p.add_argument("--set", default="requests", help="requests, held-out, or a file of requests")
     p.add_argument("--by-hand", action="store_true", help="do no requests: leave it on until Ctrl-C")
+    p.add_argument("--lead", choices=("orchestra", "alone"), default="orchestra", help="alone: the same model with its tools and without a plan, to compare with (give it another --as)")
     p.add_argument("--thinking", default="off", help='off, on, a level, or "" to leave it to the model')
     p.add_argument("--minutes", type=float, default=45, help="a reply that takes longer is stopped")
     p.add_argument("--ollama", default="http://127.0.0.1:11434")
@@ -197,7 +198,7 @@ def main(argv=None):
                 print("Ctrl-C ends it", flush=True)
                 while True:
                     time.sleep(1)
-            measure.main(["whole", "--as", a.name, "--model", a.model, "--set", a.set, "--thinking", a.thinking, "--minutes", str(a.minutes), "--port", run.url.rsplit(":", 1)[1], "--app", app,
+            measure.main(["whole", "--as", a.name, "--model", a.model, "--lead", a.lead, "--set", a.set, "--thinking", a.thinking, "--minutes", str(a.minutes), "--port", run.url.rsplit(":", 1)[1], "--app", app,
                           "--nobody", "--eyes", a.ollama, "--work", os.path.join(folder, "made")] + (["--only", a.only] if a.only else []))
     except Wrong as e:
         sys.exit(str(e))

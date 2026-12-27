@@ -114,6 +114,12 @@ class Net(unittest.TestCase):
         self.assertEqual((len(jobs(self.attic)), len(jobs(self.laptop))), (2, 0))
         self.assertTrue(self.gone())
 
+        # The same model by itself, to compare with: nobody else is asked.
+        self.do("--as", "alone", "--lead", "alone", "--set", path)
+        row = measure.rows_of("alone", "whole").rows[0]
+        self.assertEqual((row["how"]["lead"], row["right"], row.get("pieces")), ("alone", True, None), row)
+        self.assertEqual(len(jobs(self.attic)), 2)
+
     def test_what_cant_be_done_is_said(self):
         for args, why in ((("--on", "Attic,Cellar"), "Cellar isn't in the network"), (("--on", "Studio"), "Studio doesn't lend right now"), (("--app", release()), "has the orchestrator locked")):
             with self.assertRaises(SystemExit) as e:
