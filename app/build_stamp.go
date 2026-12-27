@@ -34,6 +34,22 @@ func builtAt() time.Time {
 	return builtTime
 }
 
+// trialBuild is what a copy that's no release says of itself after its version ("" in a release): it can do something that
+// isn't ready (orchestra_try.go). With a word there it isn't taken for a release, by a person or by the tool that packs one.
+var trialBuild = ""
+
+// versionWords is the version as --version and the log give it.
+func versionWords() string {
+	s := Version
+	if b := builtWords(); b != "" {
+		s += " built " + b
+	}
+	if trialBuild != "" {
+		s += " (" + trialBuild + ")"
+	}
+	return s
+}
+
 // builtWords is builtAt for the state: RFC 3339, or "".
 func builtWords() string {
 	if t := builtAt(); !t.IsZero() {

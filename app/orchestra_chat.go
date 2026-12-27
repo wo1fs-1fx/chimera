@@ -202,10 +202,13 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	case line == "":
 		return history // it chose to
 	}
+	now := r.shows()
 	keep := func(s *Session) {
 		for i := range s.Messages {
 			if s.Messages[i].GenID == gen.id && i > 0 && s.Messages[i-1].Role == "user" {
-				s.Messages[i-1].OrchLine = line
+				// Both at once: were Chimera ended before the reply is next saved, what the pieces read on the web would go
+				// along with the chat, and nobody would know that it had read any.
+				s.Messages[i-1].OrchLine, s.Messages[i].Orchestra = line, now
 			}
 		}
 	}

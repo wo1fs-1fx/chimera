@@ -189,6 +189,44 @@ func TestLaterRepliesKnowWhatThePiecesRead(t *testing.T) {
 	}
 }
 
+// What the pieces gave and that it came from the web are kept together, before the build is written: a crash or a power cut
+// in the middle of it leaves both or neither.
+func TestACrashForgetsNothingThePiecesRead(t *testing.T) {
+	newWebStandIns(t)
+	a, o, send := orchChatBench(t, nil)
+	slow := toolsSay("Mars has two moons.")
+	slow.wait = 700 * time.Millisecond
+	o.next(toolsSay(`{"title": "Moons", "pieces": [{"id": "look", "by": "tool", "tool": "web_search", "args": {"query": "moons of mars"}, "checks": [{"kind": "length", "min": 1}]}], "build": {"checks": [{"kind": "length", "min": 1}]}}`),
+		toolsSay("Say it in two lines."), slow)
+	seen, over := make(chan bool, 1), make(chan struct{})
+	go func() { // what's on the drive as soon as the pieces' words are
+		defer close(seen)
+		for {
+			files, _ := filepath.Glob(filepath.Join(a.dataDir, "sessions", "*.json"))
+			for _, f := range files {
+				b, _ := os.ReadFile(f)
+				var s Session
+				if json.Unmarshal(b, &s) == nil && len(s.Messages) == 2 && s.Messages[0].OrchLine != "" {
+					if s.Messages[1].Status == "pending" {
+						seen <- readTheWeb(s.Messages) && len(piecesLinks(s.Messages)) > 0
+					}
+					return
+				}
+			}
+			select {
+			case <-over:
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}()
+	send(chatReq{Message: "What moons has Mars?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: chatFolderWith(t, nil), Orchestra: true})
+	close(over)
+	if knows, looked := <-seen; !looked || !knows {
+		t.Errorf("while the build is written: seen %v, the drive has it that the chat read the web: %v", looked, knows)
+	}
+}
+
 // The check of what was built knows what the build itself read, and a tool of the plan what a job read.
 func TestChecksAndToolsKnowWhatWasRead(t *testing.T) {
 	newWebStandIns(t)

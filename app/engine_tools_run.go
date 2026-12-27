@@ -711,7 +711,6 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	return b.String()
 }
 
-// nextRun is the next free number in the folder's runs/.
 // takeRun makes the folder of the next run, so another script that ends at the same moment gets one of its own.
 func takeRun(root string) int {
 	n, runs := nextRun(root), filepath.Join(root, "runs")
@@ -730,6 +729,7 @@ func takeRun(root string) int {
 	return n
 }
 
+// nextRun is the next free number in the folder's runs/.
 func nextRun(root string) int {
 	n := 0
 	entries, _ := readDir(filepath.Join(root, "runs"))

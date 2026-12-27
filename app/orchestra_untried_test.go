@@ -45,6 +45,25 @@ func TestTheOrchestratorCantBeSwitchedOnYet(t *testing.T) {
 	}
 }
 
+// A copy whose orchestrator can be switched on says that it's no release, and a release says what it always did, which the
+// tool that packs one reads (make_kit.py).
+func TestATrialBuildSaysSo(t *testing.T) {
+	was := trialBuild
+	t.Cleanup(func() { trialBuild = was })
+	trialBuild = ""
+	want := Version
+	if b := builtWords(); b != "" {
+		want += " built " + b
+	}
+	if got := versionWords(); got != want {
+		t.Errorf("a release: %q, not %q", got, want)
+	}
+	trialBuild = "a trial build, not a release"
+	if got := versionWords(); got != want+" (a trial build, not a release)" {
+		t.Errorf("a trial build: %q", got)
+	}
+}
+
 // A program that takes code from whoever knocks is out of a command's reach, though it's a server of the person's and the
 // command names it. The listener stands for Blender's add-on.
 func TestACommandDoesntReachAProgramThatTakesCode(t *testing.T) {
