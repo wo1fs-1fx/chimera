@@ -108,6 +108,15 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		}
 	}
 
+	// A build that's checked makes the file the request names.
+	for asked, want := range map[string]string{"Write a to-do list, todo.html, that looks like notes.txt.": "todo.html", "Make old.html darker.": "old.html", "Make a to-do list.": ""} {
+		c.asked = asked
+		p, wrong := readOrchTry(`{"alone": true, "build": {"checks": [{"kind": "page"}]}}`, false, c, []string{"old.html"}, nil)
+		if want == "" && !strings.Contains(wrong.words(), "the check page is for .html") || want != "" && (len(wrong) > 0 || !slices.Equal(p.Build.Makes, []string{want}) || p.Build.Checks[0].File != want) {
+			t.Errorf("%s: %q %+v", asked, wrong, p.Build)
+		}
+	}
+
 	// What the person asked for by its name isn't called something else.
 	fox := piece(`"by": "head", "head": "zimage-mac", "prompt": "a fox", "makes": ["fox.jpg"]`)
 	c.asked = "Paint me a fox, as Fox.jpg."

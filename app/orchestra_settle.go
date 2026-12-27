@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // settle puts all of it right, piece by piece, before the plan is checked.
-func (c *orchCatalogue) settle(p *orchPlan) {
+func (c *orchCatalogue) settle(p *orchPlan, given []string) {
 	for i := range p.Pieces {
 		x := &p.Pieces[i]
 		if x.ID = strings.TrimSpace(x.ID); x.ID == "" {
@@ -26,6 +27,38 @@ func (c *orchCatalogue) settle(p *orchPlan) {
 	c.settleWords(p)
 	for i := range p.Pieces {
 		settleChecks(&p.Pieces[i])
+	}
+	c.settleBuild(p, given)
+}
+
+// orchNamed are the names of files in a request.
+var orchNamed = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_./-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b`)
+
+// settleBuild has a build that's checked and doesn't say what it makes make the files that the request names, of the kinds the
+// checks are for: those that nobody else makes and that aren't there yet, or, with none of those, the person's own.
+func (c *orchCatalogue) settleBuild(p *orchPlan, given []string) {
+	if p.Build == nil || len(p.Build.Makes) > 0 {
+		return
+	}
+	var fits []string // the endings of what's checked
+	for _, k := range p.Build.Checks {
+		if i := slices.IndexFunc(orchCheckKinds, func(o orchCheckKind) bool { return strings.EqualFold(o.kind, k.Kind) }); i >= 0 && k.File == "" && k.Kind != "look" {
+			fits = append(fits, orchCheckKinds[i].files...)
+		}
+	}
+	var fresh, theirs orchList
+	for _, f := range orchNamed.FindAllString(c.asked, -1) {
+		made := slices.ContainsFunc(p.Pieces, func(x orchPiece) bool { return hasFold(x.Makes, f) })
+		switch {
+		case !slices.Contains(fits, fileExt(f)) || made || hasFold(fresh, f) || hasFold(theirs, f):
+		case hasFold(given, f):
+			theirs = append(theirs, f)
+		default:
+			fresh = append(fresh, f)
+		}
+	}
+	if p.Build.Makes = fresh; len(fresh) == 0 {
+		p.Build.Makes = theirs
 	}
 }
 

@@ -346,7 +346,7 @@ func (w orchWrong) words() string {
 // fills in what can mean only one thing.
 func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong orchWrong) {
 	was := p.text()
-	c.settle(p)
+	c.settle(p, given)
 	p.settled = p.settled || p.text() != was
 	switch {
 	case bool(p.Alone) && len(p.Pieces) > 0:
