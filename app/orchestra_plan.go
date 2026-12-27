@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -41,6 +43,9 @@ type orchPlan struct {
 	Why    string      `json:"why,omitempty"`
 	Pieces []orchPiece `json:"pieces,omitempty"`
 	Build  *orchBuild  `json:"build,omitempty"` // what's made of the pieces here (nil: they are the result)
+
+	as      string // the object it was read from, in the model's own words
+	settled bool   // Chimera put something right in it (orchestra_settle.go), so it isn't quite that any more
 }
 
 // orchPiece is one part of the work. Its fields stand in the order a plan has them (orchPlan.text): who does it, what it
@@ -62,6 +67,7 @@ type orchPiece struct {
 	Prompt    string     `json:"prompt,omitempty"`  // a job's or a Head's, whole: it's all they know
 	Makes     orchList   `json:"makes,omitempty"`   // the files it gives, by their paths in the chat's folder (none: it answers in words)
 	Checks    orchChecks `json:"checks,omitempty"`
+	Action    string     `json:"action,omitempty"` // an app's, which belongs among args: settleBy puts it there
 }
 
 // orchBuild is what the orchestrator makes itself at the end.
@@ -157,24 +163,98 @@ func (a *orchArgs) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// readOrchPlan reads the plan in a model's reply.
-func readOrchPlan(reply string) (orchPlan, error) {
+// readOrchPlan reads the plan in a model's reply: the last whole one, for models think better of a first one.
+func readOrchPlan(reply string) (orchPlan, error) { return orchPlanIn(reply, false) }
+
+// orchPlanIn is readOrchPlan, of a reply that may have been cut off: then nothing is read that doesn't end by itself.
+func orchPlanIn(reply string, cut bool) (orchPlan, error) {
 	if _, after, ok := strings.Cut(reply, thinkEnd); ok {
 		reply = after
 	}
-	var p orchPlan
-	if extractJSON(reply, &p) && (bool(p.Alone) || p.Pieces != nil || p.Build != nil) {
-		return p, nil
+	why := errors.New("there's no plan in that: answer with one JSON object, whole")
+	for _, o := range slices.Backward(orchObjects(reply, cut)) {
+		var p orchPlan
+		var has map[string]json.RawMessage
+		if json.Unmarshal([]byte(o), &has) != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(o), &p); err != nil && (has["pieces"] != nil || has["alone"] != nil || has["build"] != nil) {
+			return orchPlan{}, fmt.Errorf("the plan can't be read: %v", err)
+		} else if err == nil && (bool(p.Alone) || p.Pieces != nil || p.Build != nil) {
+			p.as = o
+			return p, nil
+		}
+		why = errors.New(`the plan has neither pieces nor "alone": true`)
 	}
-	var any map[string]json.RawMessage
-	if !extractJSON(reply, &any) {
-		return orchPlan{}, errors.New("there's no plan in that: answer with one JSON object, whole")
+	return orchPlan{}, why
+}
+
+// orchObjects are the JSON objects in a model's words, one after another, with the slips mended that models make in long
+// ones (Dec 27 2026, the first 50 real plans). cut: the words were cut off, so one that doesn't end is none.
+func orchObjects(s string, cut bool) (out []string) {
+	for {
+		i := strings.IndexByte(s, '{')
+		if i < 0 {
+			return out
+		}
+		o, n := orchObject(s[i:], cut)
+		if o != "" {
+			out = append(out, o)
+		}
+		s = s[i+n:]
 	}
-	start, end := strings.Index(reply, "{"), strings.LastIndex(reply, "}")
-	if err := json.Unmarshal([]byte(reply[start:end+1]), &p); err != nil {
-		return orchPlan{}, fmt.Errorf("the plan can't be read: %v", err)
+}
+
+// orchGoesOn is what follows an object that was closed too early: a comma, and one more of its keys.
+var orchGoesOn = regexp.MustCompile(`^\s*,\s*"(?:[^"\\]|\\.)*"\s*:`)
+
+// orchObject reads the object that s begins with ("" when it isn't one), and how much of s it takes. Mended are: a bracket too
+// many, one too few, a comma before a bracket, and line breaks and odd escapes in what's quoted.
+func orchObject(s string, cut bool) (string, int) {
+	var out, open []byte
+	quoted := false
+	shut := func(from int) { // the brackets that are open from there on
+		if t := bytes.TrimRight(out, " \t\r\n"); bytes.HasSuffix(t, []byte(",")) {
+			out = t[:len(t)-1]
+		}
+		for ; len(open) > from; open = open[:len(open)-1] {
+			out = append(out, map[byte]byte{'{': '}', '[': ']'}[open[len(open)-1]])
+		}
 	}
-	return orchPlan{}, errors.New(`the plan has neither pieces nor "alone": true`)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quoted && c == '\\' && i+1 < len(s):
+			if i++; strings.IndexByte(`"\/bfnrtu`, s[i]) < 0 {
+				out = append(out, '\\')
+			}
+			out = append(out, '\\', s[i])
+			continue
+		case quoted && c < ' ':
+			out = append(out, map[byte]string{'\n': `\n`, '\t': `\t`}[c]...)
+			continue
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '{' || c == '[':
+			open = append(open, c)
+		case c == '}' || c == ']':
+			at := bytes.LastIndexByte(open, map[byte]byte{'}': '{', ']': '['}[c])
+			if at < 0 || c == '}' && (at == 0 || open[at-1] == '[') && orchGoesOn.MatchString(s[i+1:]) {
+				continue // one too many
+			}
+			if shut(at); at == 0 {
+				return string(out), i + 1
+			}
+			continue
+		}
+		out = append(out, c)
+	}
+	if cut || quoted {
+		return "", len(s)
+	}
+	shut(0)
+	return string(out), len(s)
 }
 
 // text is a plan as the rules' example has it (orchExample), a piece to a line: the one way it's written in what a model
@@ -265,6 +345,9 @@ func (w orchWrong) words() string {
 // files, by their paths in the chat's folder, and own those this chat's replies made before, which may be made anew. It
 // fills in what can mean only one thing.
 func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong orchWrong) {
+	was := p.text()
+	c.settle(p, given)
+	p.settled = p.settled || p.text() != was
 	switch {
 	case bool(p.Alone) && len(p.Pieces) > 0:
 		wrong.add("alone", "it's true, and there are pieces too: leave one of them out")
@@ -289,20 +372,28 @@ func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong
 			continue
 		}
 		ids[strings.ToLower(x.ID)] = x.ID
-		c.settle(x)
 		f.madeBy(x.ID, x.Makes, &wrong)
 	}
 	if p.Build != nil {
 		f.madeBy("build", p.Build.Makes, &wrong)
-		orchChecksOK("build", p.Build.Checks, p.Build.Makes, &wrong)
+		var there []string // it may check what the pieces made, too, by name
+		for _, k := range p.Build.Checks {
+			for _, x := range p.Pieces {
+				if hasFold(x.Makes, k.File) && !hasFold(p.Build.Makes, k.File) && !hasFold(there, k.File) {
+					there = append(there, k.File)
+				}
+			}
+		}
+		orchChecksOK("build", p.Build.Checks, slices.Concat(p.Build.Makes, there), &wrong)
+		c.buildOK(p, &wrong)
 	}
 	for i := range p.Pieces {
 		x := &p.Pieces[i]
 		x.DependsOn = f.waitsFor(x, ids, &wrong)
 		c.pieceOK(x, &wrong)
 		orchChecksOK(x.ID, x.Checks, x.Makes, &wrong)
-		if len(x.Checks) == 0 {
-			wrong.add(x.ID, "it has no checks: say how a program can tell that it's right (%s)", orchCheckNames(x.Makes))
+		if can := orchCheckNames(x.Makes); len(x.Checks) == 0 && can != "" { // (of a .blend it's only seen that it's there)
+			wrong.add(x.ID, "it has no checks: say how a program can tell that it's right (%s)", can)
 		}
 	}
 	if circle := orchCircle(p.Pieces); len(circle) > 0 {
@@ -311,8 +402,8 @@ func (c *orchCatalogue) check(p *orchPlan, given []string, own ...string) (wrong
 	return wrong
 }
 
-// settle fills in what of a piece can mean only one thing: who does it, and the files its call makes and takes.
-func (c *orchCatalogue) settle(x *orchPiece) {
+// settlePiece fills in what of a piece can mean only one thing: who does it, and the files its call makes and takes.
+func (c *orchCatalogue) settlePiece(x *orchPiece) {
 	x.By = strings.ToLower(strings.TrimSpace(x.By))
 	if x.By == "" {
 		switch {
@@ -324,6 +415,7 @@ func (c *orchCatalogue) settle(x *orchPiece) {
 			x.By = byJob
 		}
 	}
+	c.settleBy(x)
 	for _, s := range x.Show { // what's shown goes along
 		if !hasFold(x.Uses, s) {
 			x.Uses = append(x.Uses, s)
@@ -457,7 +549,9 @@ func (f orchFiles) madeBy(id string, makes orchList, wrong *orchWrong) {
 		}
 		makes[i] = rel
 		low := strings.ToLower(rel)
-		if by, had := f.from[low]; !had || by == "" && f.own[low] {
+		if by, had := f.from[low]; had && id == "build" {
+			continue // it goes on from that one: a piece's draft, or the person's file they asked to have changed, as in any chat
+		} else if !had || by == "" && f.own[low] {
 			f.from[low], f.paths[low] = id, rel
 		} else if by == "" {
 			wrong.add(id, "makes `%s`, which is the person's own file: use another name", rel)
@@ -480,6 +574,12 @@ func (f orchFiles) waitsFor(x *orchPiece, ids map[string]string, wrong *orchWron
 		} else {
 			wrong.add(x.ID, "it depends on %q, and no piece has that id", d)
 		}
+	}
+	if x.By == byTool { // a tool takes what its call names: a file that's nobody's and isn't in there is of no use to it
+		x.Uses = slices.DeleteFunc(x.Uses, func(u string) bool {
+			_, there := f.from[strings.ToLower(u)]
+			return !there && !slices.ContainsFunc(slices.Collect(maps.Values(x.Args)), func(v any) bool { return hasFold(orchWordsIn(v), u) })
+		})
 	}
 	for _, u := range x.Uses {
 		by, ok := f.from[strings.ToLower(u)]
@@ -632,10 +732,6 @@ func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ..
 			bad("`%s` isn't words, and only words and pictures go with a job", u)
 		}
 		if shown {
-			if !isShownPicture(ext) && ext != ".pdf" && !isPageFile(u) {
-				bad("`%s` can't be shown: only pictures, PDFs and pages can", u)
-				continue
-			}
 			j.sights = append(j.sights, jobSight{rel: u})
 		}
 	}
@@ -647,6 +743,17 @@ func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ..
 		j.need += jobRoomLeast
 	}
 	gets := j.handsFor(web, page, script, reads)
+	x.Tools = slices.DeleteFunc(x.Tools, func(t string) bool {
+		switch t {
+		case "write_file", "edit_file": // its answer is the file
+			return j.SaveAs != ""
+		case "read_file", "search_files": // what goes with a job stands in its prompt
+			return !slices.Contains(gets, t) && (j.SaveAs != "" || len(x.Uses) > 0)
+		case "check_page", "run_script": // what it writes has the plan's checks
+			return !slices.Contains(gets, t) && j.SaveAs != ""
+		}
+		return false
+	})
 	for _, t := range x.Tools {
 		switch {
 		case strings.Contains(t, "/"):
@@ -656,8 +763,6 @@ func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ..
 		case !slices.Contains(c.JobTools, t):
 			bad("%s can't be used right now", t)
 		case slices.Contains(gets, t):
-		case j.SaveAs != "" && t != "look_at":
-			bad("a job that writes a file can't use %s: leave the tool out, or check the file in a piece of its own", t)
 		default:
 			bad("%s is only for a job that %s", t, map[string]string{"look_at": "is shown something: name it in show", "check_page": "has a page in uses",
 				"run_script": "has a .py file in uses", "read_file": "has a page, a script or a document in uses", "search_files": "has a page, a script or a document in uses"}[t])

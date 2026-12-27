@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -472,5 +474,62 @@ func TestPiecesOfChimeraAndOfOtherPrograms(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("the build isn't told %q:\n%s", want, line)
 		}
+	}
+}
+
+// A model in Ollama that leads and sees looks at things itself: it's loaded, and nobody waits for another computer's card. It
+// keeps the window it has, else Ollama would load it anew. When it can't, another computer's model looks as before.
+func TestTheOneThatLeadsLooksItself(t *testing.T) {
+	o := newToolsOllama(t)
+	window, busy := 32768, false
+	h := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch {
+		case q.URL.Path == "/api/ps":
+			fmt.Fprintf(w, `{"models":[{"name":"eyes:12b","model":"eyes:12b","size":8000000000,"context_length":%d}]}`, window)
+		case q.URL.Path == "/api/chat" && busy:
+			http.Error(w, `{"error":"it's busy"}`, 500)
+		default:
+			h.ServeHTTP(w, q)
+		}
+	})
+	r, b, _ := orchRunBench(t)
+	r.app, _ = toolsApp(t, o)
+	r.app.updateConfig(func(c *Config) { c.HubAddress, c.Token = "http://127.0.0.1:1", "tok" })
+	r.ts.app = r.app
+	r.ts.folder = chatFolderWith(t, map[string]string{"lamp.png": orchPNG(t, 80, 60)})
+	b.say = func(submitReq, int) genEvent {
+		return genEvent{Type: "done", Content: "Yes, says the laptop.", Tokens: 5}
+	}
+	o.summary = "Yes, a lamp."
+	look := func() (string, []map[string]any) {
+		o.mu.Lock()
+		o.quick = nil
+		o.mu.Unlock()
+		said, why := r.look(t.Context(), "lamp.png", "Is it a lamp?")
+		if why != "" {
+			t.Errorf("nobody looked: %s", why)
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return said, o.quick
+	}
+
+	r.eyes = "eyes:12b"
+	said, asked := look()
+	if said != "Yes, a lamp." || len(asked) != 1 || asked[0]["model"] != "eyes:12b" || asked[0]["options"].(map[string]any)["num_ctx"] != 32768.0 {
+		t.Errorf("%q, asked with %v", said, asked)
+	}
+	window = 4096 // too small for a picture: Ollama may choose
+	if _, asked = look(); len(asked) != 1 || asked[0]["options"].(map[string]any)["num_ctx"] != nil {
+		t.Errorf("a small window: %v", asked)
+	}
+	busy = true
+	if said, _ = look(); said != "Yes, says the laptop." {
+		t.Errorf("when it can't: %q", said)
+	}
+	busy, r.eyes = false, ""
+	if said, asked = look(); said != "Yes, says the laptop." || len(asked) > 0 {
+		t.Errorf("one that doesn't see: %q %v", said, asked)
 	}
 }

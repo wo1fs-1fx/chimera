@@ -92,6 +92,7 @@ type orchReply struct {
 	again map[string]string // the files of replies this one is written in place of, with their sums: it may make them anew
 	run   *orchRun          // nil until it begins
 	began time.Time
+	built time.Time // its pieces were over, and it began to build
 
 	ownJobs, ownAssets bool // made for the run alone, and ended with it: the reply has none (a model in Ollama has neither)
 }
@@ -163,6 +164,11 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	asked := orchRequestOf(sess, gen.id, run.Folder)
 	r := &orchRun{app: g.app, ts: ts, permits: run.Permits, scope: req.pluginScope(), req: asked, again: slices.Collect(maps.Keys(o.again)), offWeb: sess.NoWeb, say: say, rec: newOrchRecord(name, gen.sessionID, asked),
 		mind: g.app.orchMindOf(engine, thinks, historyTokens(history), gen.emit)}
+	if model, in := strings.CutPrefix(engine, ollamaEngine); in {
+		if m, sees := g.app.visionModel(model); sees && m.Name == model {
+			r.eyes = model
+		}
+	}
 	if top := g.app.engines.topWindow(engine); top > 0 {
 		// What came back stays with the person's message, beside the chat, the tools and the prompt it writes. It has a third of
 		// what those leave, and the build two: with 16K of window three long answers once left no room to build at all.
@@ -182,6 +188,7 @@ func (g *GenManager) orchestrate(ctx context.Context, gen *generation, engine st
 	o.run, o.began = r, time.Now()
 
 	line, err := r.before(ctx)
+	o.built = time.Now()
 	r.takeOver()
 	if line != "" {
 		ts.keepRead(line) // what the pieces gave was read for this reply, not remembered (job_memory.go)
@@ -272,7 +279,10 @@ func (g *GenManager) orchestrated(ctx context.Context, gen *generation, final ge
 	}
 	b := &r.rec.Built
 	b.Answer, b.Ended, b.Tokens = content, final.Type, final.Tokens
-	b.Secs, r.rec.Secs = 0, time.Since(o.began).Seconds()
+	r.rec.Secs = time.Since(o.began).Seconds()
+	if !o.built.IsZero() {
+		b.Secs = time.Since(o.built).Seconds()
+	}
 	if final.Type == "done" && final.DoneReason == "length" {
 		b.Ended = "length"
 	}

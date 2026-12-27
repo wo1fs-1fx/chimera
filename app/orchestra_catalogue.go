@@ -29,6 +29,8 @@ type orchCatalogue struct {
 	Outside []orchOutside `json:"outside,omitempty"` // tools of other programs (orchestra_outside.go), which addPrograms adds
 
 	pace *JobPaceStore // how jobs went there before (nil: not known)
+
+	asked string // the request, for the files it names: they keep their names (settleNames)
 }
 
 // orchHead is a Head and the computers that run it.

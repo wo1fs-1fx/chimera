@@ -68,6 +68,20 @@ for (const [name, make] of Object.entries(ways)) {
   air.tick(2);
   T.assert(apart(blank, look()) < 0.01, `${name} leaves nothing behind when it's taken out`);
 }
+// A surface point that faces nowhere (a lathe whose outline folds back on itself has them) gives a light that isn't a number. The glow must not carry it over the whole picture.
+const nowhere = new THREE.BufferGeometry();
+nowhere.setAttribute("position", new THREE.Float32BufferAttribute([1, 1, 3, 1.4, 1, 3, 1, 1.4, 3], 3));
+nowhere.setAttribute("normal", new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+const odd = new THREE.Mesh(nowhere, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }));
+scene.add(odd);
+air.tick(2);
+const spoilt = look();
+T.assert(bright(spoilt) > bright(blank) * 0.8, `one odd point stays one odd point (${bright(blank).toFixed(1)} before, ${bright(spoilt).toFixed(1)} with it)`);
+scene.remove(odd);
+// A colour meant as a number but written as a word, "0x30ff30", is that colour and not white.
+const shine = (colour) => { const o = air.glow({ at: [1, 1, 3], size: 3, strength: 1, colour }); scene.add(o); air.tick(2); const p = look(); scene.remove(o); return p; };
+const green = shine("#30ff30");
+T.assert(apart(green, shine("0x30ff30")) < 0.01 && apart(green, shine("#ffffff")) > 0.1, "0x30ff30 in quotes is green");
 const wet = sea.material.uniforms.uRain;
 wet.value = 1;
 T.assert(apart(blank, look()) > 0.05, "drops make rings in the water");

@@ -23,14 +23,18 @@ func TestTheOrchestratorCantBeSwitchedOnYet(t *testing.T) {
 	if _, err := a.gens.Start(chatReq{Message: "A site for a bakery", Orchestra: true}); err == nil || !strings.Contains(err.Error(), "still in the making") {
 		t.Errorf("a message: %v", err)
 	}
-	a.updateConfig(func(c *Config) { c.Orchestrator = false })
-	post := func(path, body string) (int, string) {
-		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	call := func(method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("X-Chimera", "1")
 		w := httptest.NewRecorder()
 		a.buildRoutes().ServeHTTP(w, r)
 		return w.Code, w.Body.String()
 	}
+	if code, says := call("GET", "/api/state", ""); code != 200 || !strings.Contains(says, `"orchestrator":false`) {
+		t.Errorf("the state says that it's on: %d", code)
+	}
+	a.updateConfig(func(c *Config) { c.Orchestrator = false })
+	post := func(path, body string) (int, string) { return call("POST", path, body) }
 	if code, says := post("/api/settings", `{"orchestrator":true,"reply_max":4096}`); code != 409 || !strings.Contains(says, "still in the making") || a.config().Orchestrator || a.config().ReplyMax != 0 {
 		t.Errorf("the settings: %d %s %v", code, says, a.config().Orchestrator)
 	}
