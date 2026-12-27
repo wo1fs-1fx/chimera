@@ -127,7 +127,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Measuring a document | **Yes** | Chimera reads a finished PDF itself and names titles alone at the foot of a page and lines cut in two. One book had eight such titles. Its maker had looked at every page, two helpers had too, and none of them noticed. |
 | Counting arms | **Yes** | A model that sees counted the arms of 38 drawn characters before they got their bones. It caught all 4 with extra ones, and nobody else. |
 | Telling a model in words what changed | **Yes** | Given one measured line ("Cab moved 0.30 m back"), three models named the part and the change 81 of 81 times. From pictures, the best of them managed 48%. |
-| Saying what isn't in the picture, and from where it would be | **Yes** | A cat was asked for and built, but the camera didn't see it. Told only that, two models did nothing right in four tries. Told a place from which it shows, which Chimera had tried out first, both had it in the picture, one after one try and one after two. |
+| Saying what isn't in the picture, and from where it would be | **Yes** | A cat was asked for and built, but the camera didn't see it. Told only that, two models did nothing right in four tries. Told a place from which it shows, tried out by drawing the scene small from up to forty, both had it in the picture, one after one try and one after two. |
 | Measuring which way up a model's paint lies | **Yes** | Along the seams of 3D models: 41 of 41 that lay upside down were noticed, and none of 41 good ones was accused. |
 | Measuring what hangs in the air | **Yes** | "Best one, but the lighthouse is floating," a person wrote about a scene. Its model had looked at two pictures of it and seen nothing. Told how far it floats, it mended the scene 3 of 3 times. |
 | A model that looks at the finished picture | **Sort of** | Of 40 Blender scenes it caught 15 of the 27 broken ones, and none of the 13 good ones by mistake. It says whether things are there, not whether they look good. |
@@ -239,7 +239,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Paint that lay upside down | 3D models made on a Mac had the right colors in all the wrong places. We took it for poor paint and painted them from one picture instead, which smeared every side it didn't show. | Look at the seams: the paint only had to be turned over. |
 | A wall before the camera | A scene with 53 things in it showed one of them. Its camera stood behind a wall of its own, and the page counted as fine. | Draw the scene small, and see which of the things asked for are in the picture. |
 | A lamp that burnt the picture out | The lamp of our kit was a point. In a cauldron it burnt out a third of the picture in green. | Make it as wide as a lantern. |
-| A tool left in the box | 4 of 148 pages used a piece of our kit they hadn't taken out of it, and didn't start. | Put the pieces on `window` as well. |
+| A tool left in the box | 4 of 148 pages used a piece of our kit they hadn't taken out of it, and didn't start. One whole room full of things stayed black for want of the word `fire`. | Put the pieces on `window` as well. That page shows now. |
 | A bookshelf that wasn't there | For a second bookshelf a model made up a file, `bookshelf2.glb`, in 2 of 3 tries. | Show in the example how one file serves twice, and name the files there are when one is missing. |
 
 </details>
