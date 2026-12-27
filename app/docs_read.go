@@ -96,7 +96,7 @@ func docReading(path string) int {
 	case "word":
 		return 1 // with its clause numbers and tables (1.3.0)
 	case "pdf":
-		return 1 // a table row by row, its cells apart (1.3.0)
+		return 1 // a table row by row, its cells apart (1.4.0)
 	}
 	return 0
 }
