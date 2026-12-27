@@ -247,7 +247,8 @@ check(Object.values(page.chatParts(true, true)).every((v) => typeof v === "numbe
 // The grid: a row for the pictures only when there are some.
 const vals = { system: 1200, tools: 900, notes: 40, summary: 300, mine: 3000, files: 700, skills: 100, replies: 5000, thinking: 800, calls: 2000, draft: 30 };
 h = page.ctxBreakHTML(vals, 32768);
-check(sha(bare(h)) === "55589c2807d9cfe81e8d3c31ed8f1230da8ef6cfc8dc77995b80d9f831ad962b" && page.ctxBreakHTML({ ...vals, pictures: 0 }, 32768) === h, `no pictures: the grid as before: ${h}`);
+check(sha(bare(h).replaceAll("#7572ee", "#f2a1c0")) === "55589c2807d9cfe81e8d3c31ed8f1230da8ef6cfc8dc77995b80d9f831ad962b" && h.includes("#7572ee") && // (but for the skills' color, the user's wish of Dec 27 2026)
+   page.ctxBreakHTML({ ...vals, pictures: 0 }, 32768) === h, `no pictures: the grid as before: ${h}`);
 h = page.ctxBreakHTML({ ...vals, pictures: 2098 }, 32768);
 has(h, ["<span>Pictures it's shown</span><b>2.0K</b>", 'title="Pictures it&#39;s shown"'], "a row and squares for the pictures");
 check(h.indexOf("Notes on your files") < h.indexOf("Pictures it") && h.indexOf("Pictures it") < h.indexOf("Skills it was given"), "after the notes on your files");
