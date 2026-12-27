@@ -27,7 +27,7 @@ tool handle it?" check and the options run on B. Ports 7591, 7592, 7595, 7596, 1
 Safe to run beside a real Chimera: its own ports, data folders and a closed pool, and the worker is
 stopped before the hub.
 
-`hydra_test.py` (66 checks, same arguments) does Hydra 1.0, the helper model, with its own fake Ollamas
+`hydra_test.py` (139 checks, same arguments) does Hydra 1.0, the helper model, with its own fake Ollamas
 (`fake_ollama_hydra.py`, which says which model got which job): A hosts and lends big:70b and hydra:1.0, B lends
 mid:14b and the demo-poster Head. A looping long task plans and reviews on hydra:1.0 and works and combines on the
 other models; a chat never lands on it; B gets hydra:1.0 from the host (a 3 MB stand-in file, with the host's
@@ -45,6 +45,9 @@ context, twice stops, and in single-pass mode it's a note on the saved reply. Th
 by goal markers: BLENDERCRASH, BLENDERSAME, BLENDERSAVE, BLENDERSCENE, BLENDERRENDER, BLENDERSLOW, CUTOFF, CUTALWAYS,
 CUTONCE (a "blender" plan), PYCRASH, PYINPUT (a "code" plan); a later round's plan is "Studio v2" and its combine
 writes that round's script. Its log also records each call's `num_ctx`, `num_predict` and the planner's critique.
+Section 12 is a long task that's a pile (`app/hydra_pile.go`): 24 questions, whose parts go to both computers and which a
+program joins, so nobody plans or combines; with PILEHOLE an answer that's missing is asked for in the same conversation,
+with PILELOST nobody has it and the reply names it, and with NOTAPILE the task is planned as ever.
 
 `fake_blender/` is the Blender for section 10: `blender.py` (enough of `blender -b --factory-startup
 --python-exit-code N --python-expr … --python script.py --`, reporting a failed script the way Blender 5 does), a
