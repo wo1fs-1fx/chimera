@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.4.4** | not yet | On a PC, a desktop that's only being drawn no longer slows the model that works there for another computer |
 | **1.4.3** | not yet | Your own programs go first: a model that works for another computer waits while a program of yours needs the graphics chip |
 | **1.4.2** | not yet | Two tabs over every game and 3D scene in a chat: **Effects** gives it a look, with sliders, and **C3D assets** makes each 3D model in it larger or smaller |
 | **1.4.1** | not yet | Two slips that left a scene full of things black are harmless now, "turn it into an SVG" works right after a drawn picture, and what draws a diagram or converts a file ends with Chimera |
@@ -31,6 +32,10 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
 **Coming from 1.2.0?** All of 1.3 and 1.4 is new to you. The numbers from 1.3.0 to 1.3.6 ran only on our own computers, and everything in them came out with 1.3.7. The biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.4: a desktop isn't work (not released yet)
+
+- **On a PC with a graphics card, a model gives way only to what needs the card.** A card with little to do runs slowly, and then drawing the desktop takes a big share of its time. With 1.4.3 a model on such a computer kept making room for nobody and worked half of the time. What a card does counts by how fast it runs now, and an alarm that comes to nothing isn't followed by the next one at once.
 
 ### 1.4.3: your own programs go first (not released yet)
 
