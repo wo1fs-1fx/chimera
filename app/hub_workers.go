@@ -112,6 +112,21 @@ func (h *Hub) workerScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 
 	return -slowedBy(h.workerCostLocked(st, d, m), h.elsewhereLocked(d)) - workerSpreadCost*float64(min(h.taskStepsOnLocked(st, d.ID), workerSpreadMax))
 }
 
+// partScoreLocked is what fits ranks a part of a pile by (hydra_pile_parts.go): how soon it would be done, as for a worker
+// step, but whoever has done one takes the next as readily, since there are many and they're small. All of a pile should
+// come out alike, so a computer does it with its small model only when it has no bigger one. What a part took isn't
+// learned: a whole step takes many times as long, and the one would be taken for the other.
+func (h *Hub) partScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 {
+	secs := h.workerCostLocked(st, d, m)
+	if m.ParamsB < partSmall*h.largestLocked(st) {
+		secs += workerUnproven
+	}
+	return -slowedBy(secs, h.elsewhereLocked(d))
+}
+
+// partSmall is the share of the network's largest model that one for a pile's part should have.
+const partSmall = 0.4
+
 // workerAboutToAskLocked says whether a computer that's free but not asking for
 // work this moment would do st much better than d, with score. In a chain that's
 // the usual case: the next step arrives as the computer that did the last one

@@ -1,0 +1,642 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// pileOllama stands in for the Ollama of a computer that does its share of a pile of pileMails.
+type pileOllama struct {
+	mu     sync.Mutex
+	srv    *httptest.Server
+	asked  []pileAsked
+	says   func(a pileAsked) string        // what it answers; "" for what a good model would
+	begins func(a pileAsked) string        // what it writes before it waits
+	waits  func(a pileAsked) chan struct{} // before it answers (nil: at once)
+	off    int                             // answers that were called off while it waited
+}
+
+// pileAsked is what one was asked.
+type pileAsked struct {
+	kind   string // question, list, part, back, more, plan, work or combine
+	think  string
+	window int
+	room   int
+	msgs   []ChatMessage
+	things []int // a part's things by their numbers, or those that are wanted again
+}
+
+func (a pileAsked) String() string { return strings.TrimSpace(fmt.Sprintf("%s %v", a.kind, a.things)) }
+
+var (
+	partNamesRe = regexp.MustCompile(`Your part is \d+ of the \d+ [\p{L} ]+: ([\d, a-z]+?)\. Do`)
+	backNamesRe = regexp.MustCompile(`again: ([\d, a-z]+?), whole`)
+)
+
+// thingsNamed reads "17 to 24" and "3, 5 and 9".
+func thingsNamed(s string) (out []int) {
+	if from, to, ok := strings.Cut(s, " to "); ok {
+		a, _ := strconv.Atoi(from)
+		b, _ := strconv.Atoi(to)
+		for ; a <= b; a++ {
+			out = append(out, a)
+		}
+		return out
+	}
+	for _, w := range regexp.MustCompile(`\d+`).FindAllString(s, -1) {
+		n, _ := strconv.Atoi(w)
+		out = append(out, n)
+	}
+	return out
+}
+
+func mailsOf(ns []int, more ...string) string {
+	var all []string
+	for _, n := range ns {
+		all = append(all, mail(n, more...))
+	}
+	return "```json\n[" + strings.Join(all, ",\n") + "]\n```"
+}
+
+func newPileOllama(t *testing.T, models ...string) *pileOllama {
+	o := &pileOllama{}
+	if len(models) == 0 {
+		models = []string{hereModel("mid:14b", "14B", 9)}
+	}
+	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			w.Write([]byte(`{"version":"0.40.21"}`))
+		case "/api/tags":
+			w.Write([]byte(`{"models":[` + strings.Join(models, ",") + `]}`))
+		case "/api/show":
+			w.Write([]byte(`{"capabilities":["completion","thinking"],"model_info":{"qwen3.context_length":131072}}`))
+		case "/api/ps":
+			w.Write([]byte(`{"models":[]}`))
+		case "/api/chat":
+			o.answer(w, r)
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(o.srv.Close)
+	return o
+}
+
+func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var req struct {
+		Messages []ChatMessage `json:"messages"`
+		Think    any           `json:"think"`
+		Options  struct {
+			NumCtx     int `json:"num_ctx"`
+			NumPredict int `json:"num_predict"`
+		} `json:"options"`
+	}
+	json.Unmarshal(body, &req)
+	a := pileAsked{kind: "work", think: strings.TrimPrefix(fmt.Sprint(req.Think), "<nil>"), window: req.Options.NumCtx, room: req.Options.NumPredict, msgs: req.Messages}
+	reply, last := "A piece.", req.Messages[len(req.Messages)-1].Content
+	switch system := req.Messages[0].Content; {
+	case system == pilePrompt:
+		a.kind, reply = "question", pileYes
+	case strings.HasPrefix(system, "You write the list that several writers"):
+		a.kind = "list"
+	case system == pilePartPrompt && len(req.Messages) == 2:
+		a.kind = "part"
+		if m := partNamesRe.FindStringSubmatch(last); m != nil {
+			a.things = thingsNamed(m[1])
+		}
+		reply = mailsOf(a.things)
+	case system == pilePartPrompt:
+		a.kind = "back"
+		if m := backNamesRe.FindStringSubmatch(last); m != nil {
+			a.things = thingsNamed(m[1])
+		}
+		reply = mailsOf(a.things)
+	case strings.HasPrefix(system, "Several computers have answered"):
+		a.kind, reply = "more", "All in all: fine."
+	case strings.HasPrefix(system, hydraPlannerPrompt):
+		a.kind, reply = "plan", `{"title":"Mails","kind":"writing","summary":"Answers.","steps":[{"id":"s1","title":"One","kind":"writing","instructions":"Answer mail one."},{"id":"s2","title":"Two","kind":"writing","instructions":"Answer mail two."}]}`
+	case strings.HasPrefix(system, "You are Hydra's final editor"):
+		a.kind, reply = "combine", "All of it."
+	}
+	o.mu.Lock()
+	o.asked = append(o.asked, a)
+	says, waits, begins := o.says, o.waits, o.begins
+	o.mu.Unlock()
+	if says != nil {
+		if s := says(a); s != "" {
+			reply = s
+		}
+	}
+	say := func(s string, done bool) {
+		m := map[string]any{"model": "mid:14b", "message": map[string]string{"role": "assistant", "content": s}}
+		if done {
+			m["done"], m["done_reason"], m["eval_count"], m["eval_duration"], m["prompt_eval_count"] = true, "stop", 9, 1e8, 50
+			if cut, ok := strings.CutSuffix(s, "<cut>"); ok {
+				m["message"], m["done_reason"] = map[string]string{"role": "assistant", "content": cut}, "length"
+			}
+		}
+		b, _ := json.Marshal(m)
+		w.Write(append(b, '\n'))
+		w.(http.Flusher).Flush()
+	}
+	if begins != nil {
+		if s := begins(a); s != "" {
+			say(s, false)
+			reply = strings.TrimPrefix(reply, s)
+		}
+	}
+	if waits != nil {
+		if c := waits(a); c != nil {
+			select {
+			case <-c:
+			case <-r.Context().Done():
+				o.mu.Lock()
+				o.off++
+				o.mu.Unlock()
+				return
+			case <-time.After(20 * time.Second):
+			}
+		}
+	}
+	if reply == "<nothing>" {
+		reply = ""
+	}
+	if reply == "<broken>" {
+		w.Write([]byte(`{"error":"the model runner stopped"}` + "\n"))
+		return
+	}
+	say(reply, true)
+}
+
+// was is what it was asked, in short; kinds picks some of it.
+func (o *pileOllama) was(kinds ...string) (out []pileAsked) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, a := range o.asked {
+		if len(kinds) == 0 || slices.Contains(kinds, a.kind) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// after is a wait of so long.
+func after(d time.Duration) chan struct{} {
+	c := make(chan struct{})
+	time.AfterFunc(d, func() { close(c) })
+	return c
+}
+
+// pileNet is a network whose computers are called so, all with the same model, which they lend. The first one asks.
+func pileNet(t *testing.T, names ...string) (h *Hub, asker *App, by map[string]*pileOllama) {
+	t.Helper()
+	quiet := filepath.Join(t.TempDir(), "sys.json")
+	if err := os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHIMERA_SYSINFO", quiet)
+	quickPile(t)
+	h = helperTestHub(t)
+	hub := httptest.NewServer(h.routes())
+	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+	by = map[string]*pileOllama{}
+	for _, name := range names {
+		by[name] = newPileOllama(t)
+		a := hereJoin(t, h, hub.URL, strings.ToLower(name), name, &hereOllama{srv: by[name].srv}, 0)
+		if asker == nil {
+			asker = a
+		}
+	}
+	hereUntil(t, "all of them lend, and the one that asks knows", func() bool {
+		signal1(asker.node.beatNow)
+		h.mu.Lock()
+		waiting := len(h.waiters) // each asks for work, which it does a second after it has joined at the latest
+		h.mu.Unlock()
+		return waiting == len(names) && len(asker.node.othersModels()) == len(names)-1 && asker.places(false) == len(names)
+	})
+	return h, asker, by
+}
+
+// quickPile has a pile look and wait as a test can wait for.
+func quickPile(t *testing.T) {
+	look, second, worth, again, back := pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn
+	pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn = 20*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond, 10*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn = look, second, worth, again, back })
+}
+
+// pileTask starts a long task on a.
+func pileTask(t *testing.T, a *App, goal string) *taskRun {
+	t.Helper()
+	s := a.sessions.New()
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	run, err := a.tasks.Start(taskReq{SessionID: s.ID, Goal: goal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// replyOf is the reply as it stands in its chat.
+func replyOf(t *testing.T, a *App, run *taskRun) (m SessionMessage) {
+	t.Helper()
+	hereUntil(t, "the reply is in its chat", func() bool {
+		s, err := a.sessions.Get(run.sessionID)
+		if err != nil || len(s.Messages) == 0 {
+			return false
+		}
+		m = s.Messages[len(s.Messages)-1]
+		return m.Status != "pending"
+	})
+	return m
+}
+
+// theMails is the numbers of the mails a result answers, as they stand in it.
+func theMails(t *testing.T, text string) (ns []int) {
+	t.Helper()
+	var list []struct {
+		Mail  int
+		Order string
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(text[max(0, strings.Index(text, "```json")):], "```json\n"), "\n```")
+	if i := strings.Index(body, "\n```"); i >= 0 {
+		body = body[:i]
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatalf("%v:\n%s", err, text)
+	}
+	for _, m := range list {
+		if m.Order != fmt.Sprintf("A-%03d", m.Mail) {
+			t.Errorf("mail %d has %q", m.Mail, m.Order)
+		}
+		ns = append(ns, m.Mail)
+	}
+	return ns
+}
+
+func upTo(n int) (out []int) {
+	for i := 1; i <= n; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+// A pile's parts go to whoever is free, all three computers have some, and a program puts the answers in a row: nobody
+// plans, and nobody writes all of it out again.
+func TestAPileIsDealtOutToAllComputers(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(60 * time.Millisecond) }
+	}
+	run := pileTask(t, a, pileMails(24))
+	rec := hereEnds(t, run)
+	if rec.Phase != "done" || rec.Pile == nil || rec.Pile.Count != 24 || rec.Pile.Many != "mails" || rec.Title != "Customer mails" || len(rec.Steps) != 8 || len(rec.Pile.Back) != 0 {
+		t.Fatalf("%s %q, %d steps, %+v", rec.Phase, rec.Error, len(rec.Steps), rec.Pile)
+	}
+	m := replyOf(t, a, run)
+	if ns := theMails(t, m.Content); !slices.Equal(ns, upTo(24)) || m.Status != "" || m.Note != "" || m.Model != "mid:14b" {
+		t.Errorf("the reply has the mails %v, its status is %q, its note %q, its model %q", ns, m.Status, m.Note, m.Model)
+	}
+	did, all := map[string]int{}, []pileAsked{}
+	for k, s := range rec.Steps {
+		did[s.Device]++
+		if s.Status != "done" || s.Things != 3 || s.Title != fmt.Sprintf("Mails %d to %d", 3*k+1, 3*k+3) || len(theMails(t, s.Output)) != 3 || s.Tokens == 0 {
+			t.Errorf("part %d: %+v", k+1, s)
+		}
+	}
+	for name, o := range by {
+		if did[name] == 0 || did[name] != len(o.was("part")) {
+			t.Errorf("%s was asked for %d parts, and the card has %v", name, len(o.was("part")), did)
+		}
+		all = append(all, o.was()...)
+	}
+	for _, q := range all {
+		if q.kind != "question" && q.kind != "part" {
+			t.Errorf("somebody was asked for a %s", q.kind)
+		}
+		if q.kind == "part" && q.think != "low" || q.kind == "question" && q.think != "false" || q.window != 32768 {
+			t.Errorf("a %s with thinking %q in a window of %d", q.kind, q.think, q.window)
+		}
+	}
+	if rec.Tokens != 9*9 {
+		t.Errorf("%d tokens, for a question and 8 parts of 9 each", rec.Tokens)
+	}
+}
+
+// What a program finds wrong goes back to its model: the same computer, the same conversation, and only the answers
+// that are wrong. The card says so, and what came right isn't written again.
+func TestWhatsWrongGoesBackToItsModel(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(30 * time.Millisecond) }
+		o.says = func(q pileAsked) string {
+			if q.kind == "part" && slices.Contains(q.things, 5) { // it leaves one out, and one goes wrong
+				rest := slices.DeleteFunc(slices.Clone(q.things), func(n int) bool { return n == 5 })
+				return mailsOf(rest, `"mail": 6, "order": "A-006", "case": "return"`, `"mail": 6, "order": "A-006", "case": "refund"`)
+			}
+			return ""
+		}
+	}
+	run := pileTask(t, a, pileMails(12))
+	rec := hereEnds(t, run)
+	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(12)) {
+		t.Fatalf("the reply has the mails %v", ns)
+	}
+	var back []pileAsked
+	who := ""
+	for name, o := range by {
+		if b := o.was("back"); len(b) > 0 {
+			back, who = append(back, b...), name
+		}
+	}
+	if len(back) != 1 || !slices.Equal(back[0].things, []int{5, 6}) || len(back[0].msgs) != 4 || back[0].think != "false" {
+		t.Fatalf("went back: %v", back)
+	}
+	part := back[0].msgs[1].Content
+	if back[0].msgs[2].Role != "assistant" || !strings.Contains(back[0].msgs[2].Content, `"case": "refund"`) || !strings.Contains(part, "Your part is") {
+		t.Errorf("it isn't the same conversation: %+v", back[0].msgs[2])
+	}
+	step := rec.Steps[slices.IndexFunc(rec.Steps, func(s hydraStep) bool { return s.Back > 0 })]
+	if step.Device != who || step.Back != 1 {
+		t.Errorf("the part was %s's, and it went back to %s", step.Device, who)
+	}
+	if b := rec.Pile.Back; len(b) != 1 || !b[0].Mended || b[0].Open || b[0].Device != who || b[0].Step != step.ID || !strings.HasPrefix(b[0].What, `Mail 5 is missing. Mail 6: "case" is "refund"`) {
+		t.Errorf("the card says %+v", b)
+	}
+}
+
+// Once no part waits, a computer with nothing to do also does the one that another takes much longer over, and the
+// first whole answer counts. The slow one is called off, and nobody waits for it.
+func TestAQuickComputerDoesASlowOnesPartToo(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for name, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if name == "Attic" && q.kind == "part" {
+				return never
+			}
+			return after(30 * time.Millisecond)
+		}
+	}
+	by["Attic"].says = func(q pileAsked) string { return "" }
+	began := time.Now()
+	run := pileTask(t, a, pileMails(24))
+	also := false
+	hereUntil(t, "the task is over", func() bool {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		for _, s := range run.rec.Steps {
+			also = also || s.Device == "Attic" && s.Also != "" && s.Also != "Attic"
+		}
+		return run.finished
+	})
+	rec := hereEnds(t, run)
+	if ns := theMails(t, replyOf(t, a, run).Content); !slices.Equal(ns, upTo(24)) || rec.Phase != "done" {
+		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
+	}
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("it waited %s for the slow one", took)
+	}
+	if !also {
+		t.Error("the card never said that another computer was at the slow one's part too")
+	}
+	for _, s := range rec.Steps {
+		if s.Device == "Attic" || s.Status != "done" || s.Also != "" {
+			t.Errorf("%s was done by %s (%s), too: %q", s.Title, s.Device, s.Status, s.Also)
+		}
+	}
+	hereUntil(t, "the slow one was called off", func() bool {
+		by["Attic"].mu.Lock()
+		defer by["Attic"].mu.Unlock()
+		return by["Attic"].off == 1
+	})
+}
+
+// A computer whose answers are no use doesn't get the same part again: another one does it. What nobody gets done is
+// left out, and the reply says which it is.
+func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	by["Laptop"].says = func(q pileAsked) string {
+		return map[string]string{"part": "I'd rather not.", "back": "Still no."}[q.kind]
+	}
+	by["Studio"].waits = func(q pileAsked) chan struct{} { return after(40 * time.Millisecond) } // so that the other has its share
+	by["Studio"].says = func(q pileAsked) string {
+		if slices.Contains(q.things, 7) {
+			return mailsOf(slices.DeleteFunc(slices.Clone(q.things), func(n int) bool { return n == 7 })) + "\n" // never the 7th
+		}
+		return ""
+	}
+	run := pileTask(t, a, pileMails(12))
+	rec := hereEnds(t, run)
+	m := replyOf(t, a, run)
+	want := slices.DeleteFunc(upTo(12), func(n int) bool { return n == 7 })
+	if ns := theMails(t, m.Content); !slices.Equal(ns, want) || rec.Phase != "done" {
+		t.Fatalf("%s: the reply has the mails %v", rec.Phase, ns)
+	}
+	if m.Note != "1 of the 12 mails has no answer: 7. The tries at them came to nothing." {
+		t.Errorf("the note is %q", m.Note)
+	}
+	if len(by["Laptop"].was("part")) == 0 {
+		t.Error("the one with no use was never asked, so this shows nothing")
+	}
+	seen := map[int]int{}
+	for _, q := range by["Laptop"].was("part") {
+		for _, n := range q.things {
+			if seen[n]++; seen[n] > 1 {
+				t.Errorf("mail %d went to the same computer again", n)
+			}
+		}
+	}
+	for _, s := range rec.Steps {
+		if (s.Status == "failed") != strings.Contains(s.Error, "Mail 7 came back without an answer") {
+			t.Errorf("%s: %s %q", s.Title, s.Status, s.Error)
+		}
+	}
+}
+
+// Stop keeps what's done: the answers that are there, and a line that says how many.
+func TestAPileThatsStoppedKeepsWhatsDone(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if q.kind == "part" && q.things[0] > 6 {
+				return never
+			}
+			return nil
+		}
+	}
+	run := pileTask(t, a, pileMails(12))
+	hereUntil(t, "two parts are done, and two are under way", func() bool {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		done, at := 0, 0
+		for _, s := range run.rec.Steps {
+			if s.Status == "done" {
+				done += s.Things
+			} else if s.Status == "running" {
+				at++
+			}
+		}
+		return done == 6 && at == 2
+	})
+	if s, err := a.sessions.Get(run.sessionID); err != nil || !slices.Equal(theMails(t, s.Messages[1].Content), upTo(6)) {
+		t.Errorf("the chat doesn't have what's done so far (%v)", err)
+	}
+	if err := a.tasks.Cancel(run.id); err != nil {
+		t.Fatal(err)
+	}
+	rec := hereEnds(t, run)
+	m := replyOf(t, a, run)
+	if rec.Phase != "cancelled" || m.Status != "cancelled" || m.Note != "Stopped: 6 of the 12 mails are here." || !slices.Equal(theMails(t, m.Content), upTo(6)) {
+		t.Errorf("%s %s %q:\n%s", rec.Phase, m.Status, m.Note, m.Content)
+	}
+	for _, s := range rec.Steps {
+		if s.Status != "done" && (s.Status != "failed" || s.Error != "cancelled") {
+			t.Errorf("%s is %s %q", s.Title, s.Status, s.Error)
+		}
+	}
+}
+
+// What a request wants about all of them together is written after them by one model, which gets what the program has
+// counted and writes none of them again.
+func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			if q.kind == "question" {
+				return strings.Replace(pileYes, `"also": ""`, `"also": "a line with how much money goes back in all"`, 1)
+			}
+			return ""
+		}
+	}
+	run := pileTask(t, a, pileMails(12)+"\nEnd with a line: how much money goes back in all.")
+	hereEnds(t, run)
+	m := replyOf(t, a, run)
+	if !slices.Equal(theMails(t, m.Content), upTo(12)) || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
+		t.Errorf("the reply is\n%s", m.Content)
+	}
+	more := append(by["Studio"].was("more"), by["Laptop"].was("more")...)
+	if len(more) != 1 || !strings.Contains(more[0].msgs[0].Content, "a line with how much money goes back in all") || !strings.Contains(more[0].msgs[1].Content, "- refund: 12 of them above 0, 1,164 all together, the most 97 (Mail 1).") {
+		t.Errorf("its model was asked %+v", more)
+	}
+}
+
+// Things that a request gives only a number for get a list first, and every part has all of it, so that no two are alike.
+func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			switch q.kind {
+			case "question":
+				return `{"pile": true, "list": "new", "title": "Night market", "one": "shop", "many": "shops", "answer": "a paragraph about the shop", "form": "text", "words": 120}`
+			case "list":
+				return "Here you are:\n" + lots(1, 12, "@. **Shop N@**: sells @ kinds of lamps\n")
+			}
+			var b strings.Builder
+			for _, n := range q.things {
+				fmt.Fprintf(&b, "[[%d]]\nThe lamps glow, all %d of them.\nCome in.\n\n", n, n)
+			}
+			return b.String()
+		}
+	}
+	run := pileTask(t, a, "Write 12 shops for a night market, a paragraph each.")
+	rec := hereEnds(t, run)
+	m := replyOf(t, a, run)
+	if rec.Phase != "done" || rec.Pile == nil || !rec.Pile.Made || rec.Pile.Count != 12 || strings.Count(m.Content, "### Shop N") != 12 || !strings.HasPrefix(m.Content, "### Shop N1\n\nThe lamps glow, all 1 of them.\nCome in.\n\n### Shop N2\n\n") {
+		t.Fatalf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
+	}
+	for _, o := range by {
+		for _, q := range o.was("part") {
+			if ask := q.msgs[1].Content; !strings.Contains(ask, "All 12 shops, so that no two come out alike:\n1. **Shop N1**: sells 1 kinds of lamps\n") || !strings.Contains(ask, "12. **Shop N12**") || !strings.HasSuffix(ask, "a paragraph about the shop") {
+				t.Errorf("a part is asked\n%s", ask)
+			}
+		}
+	}
+}
+
+// A request that a model finds no pile, or answers with something nobody can read, goes the way of every long task, and
+// so does one without a list, which nobody is asked about: with the same words as ever.
+func TestWhatIsNoPileGoesAsBefore(t *testing.T) {
+	for name, c := range map[string]struct {
+		goal, says string
+		questions  int
+	}{
+		"no list":            {"Answer these mails." + strings.Repeat(" The rules are the rules.", 60), "", 0},
+		"the model says no":  {pileMails(12), `{"why": "they belong together", "pile": false}`, 1},
+		"nobody can read it": {pileMails(12), "Dear customer, about mail 1", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, a, by := pileNet(t, "Studio", "Laptop")
+			for _, o := range by {
+				o.says = func(q pileAsked) string {
+					if q.kind == "question" {
+						return c.says
+					}
+					return ""
+				}
+			}
+			run := pileTask(t, a, c.goal)
+			rec := hereEnds(t, run)
+			if m := replyOf(t, a, run); rec.Phase != "done" || rec.Pile != nil || m.Content != "All of it." || rec.Title != "Mails" {
+				t.Errorf("%s %+v %q", rec.Phase, rec.Pile, m.Content)
+			}
+			var questions, plans, work int
+			for _, o := range by {
+				questions += len(o.was("question"))
+				work += len(o.was("work"))
+				for _, q := range o.was("plan") {
+					plans++
+					goal := strings.TrimSpace(c.goal)
+					want := planRequest(taskReq{Goal: goal}, 1, "", "", nil)
+					if want.PreferModel == "" {
+						want = planByAnother(want, goal)
+					}
+					if !slices.EqualFunc(q.msgs, want.Messages, func(a, b ChatMessage) bool { return a.Role == b.Role && a.Content == b.Content }) {
+						t.Errorf("the planner was asked with other words than ever:\n%s", q.msgs[1].Content)
+					}
+				}
+			}
+			if questions != c.questions || plans != 1 || work != 2 {
+				t.Errorf("%d questions, %d plans, %d steps", questions, plans, work)
+			}
+		})
+	}
+}
+
+// One computer in no network does a pile too, part by part.
+func TestAPileOnOneComputerAlone(t *testing.T) {
+	quickPile(t)
+	o := newPileOllama(t)
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	t.Cleanup(a.engines.StopAll)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	run := pileTask(t, a, pileMails(20))
+	rec := hereEnds(t, run)
+	if m := replyOf(t, a, run); rec.Phase != "done" || !slices.Equal(theMails(t, m.Content), upTo(20)) || !rec.Steps[0].Local {
+		t.Errorf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
+	}
+	if n := len(o.was("part")); n != len(rec.Steps) || n < 2 {
+		t.Errorf("%d parts were asked for, of %d", n, len(rec.Steps))
+	}
+}

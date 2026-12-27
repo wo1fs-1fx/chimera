@@ -147,6 +147,9 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 		}
 		return genEvent{Type: "error", Error: "No other computer could take this."}
 	}
+	if req.alone && a.config().Joined() {
+		return genEvent{Type: "error", Error: "Nobody else could take this."}
+	}
 	return a.runLocalPrompt(ctx, req, note, emit)
 }
 
