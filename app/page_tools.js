@@ -40,11 +40,11 @@
     if (asked) return; asked = true; const r = renderer, n = () => (r && r.info && r.info.render ? r.info.render.frame : -1), was = n(); if (r && r.shadowMap) r.shadowMap.needsUpdate = true;
     requestAnimationFrame(() => requestAnimationFrame(() => { asked = false; if (n() === was) dispatchEvent(new Event("resize")); }));
   }
-  let beat = 0, end = null; // which one it is: it swells for a moment, twice
+  let beat = 0, end = null, rest = {}; // which one it is: it swells for a moment, twice; and what its size is all the while
   function point(name) {
-    if (end) end(); if (!api || !api.models.has(name)) return; const k = api.now.get(name) || 1, t0 = performance.now();
-    end = () => { cancelAnimationFrame(beat); end = null; size({ [name]: k }); };
-    const step = () => { const t = (performance.now() - t0) / 900; if (t >= 1) { end(); return; } size({ [name]: k * (1 + .12 * Math.sin(t * Math.PI * 2) ** 2) }); beat = requestAnimationFrame(step); }; step();
+    if (end) end(); if (!api || !api.models.has(name)) return; const k = api.now.get(name) || 1, t0 = performance.now(); rest = { [name]: k };
+    end = () => { cancelAnimationFrame(beat); end = null; rest = {}; size({ [name]: k }); };
+    const step = () => { const t = (performance.now() - t0) / 880; if (t >= 1) { end(); return; } size({ [name]: k * (1 + .12 * Math.sin(t * Math.PI * 2) ** 2) }); beat = requestAnimationFrame(step); }; step();
   }
 
   // ---- a small picture of a model, drawn by the page's own renderer beside its scene
@@ -100,7 +100,7 @@
   const canvas = () => [...document.querySelectorAll("canvas, video")].some((c) => { const r = c.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * .15; });
   function tell() {
     const all = placed(); if (!fx && calls() && bring()) { T.want = true; effects({}); } // a page with a look of its own says which
-    say({ canvas: canvas(), fx: T.want ? fxNow() : null, sizes: api ? Object.fromEntries(api.now) : {}, things: api ? [...api.models].map(([name, m]) => {
+    say({ canvas: canvas(), fx: T.want ? fxNow() : null, sizes: api ? Object.fromEntries(Object.entries({ ...Object.fromEntries(api.now), ...rest }).filter(([, k]) => k !== 1)) : {}, things: api ? [...api.models].map(([name, m]) => {
       const here = all.get(name).filter(seen), b = new THREE.Box3().setFromObject(here[0] || m.root).getSize(new THREE.Vector3()), k = here[0] && api.now.get(name) || 1;
       return { name, file: m.file, n: here.length, big: +(b.length() / k).toFixed(3) };
     }) : [] });

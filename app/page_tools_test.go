@@ -361,12 +361,14 @@ func TestAPersonTweaksAScene(t *testing.T) {
 		os.WriteFile(filepath.Join(folder, to), b, 0o644)
 	}
 	os.WriteFile(filepath.Join(folder, "assets", "chapel.glb"), []byte("4 10 6"), 0o644)
+	os.WriteFile(filepath.Join(folder, "wait.js"), nil, 0o644)
 	os.WriteFile(filepath.Join(folder, "assets", "grave stone.glb"), []byte("1 1 1 .5"), 0o644)
 	// The chapel is measured first, to make it 8 high; there are five stones. It tells how high they are, and draws them.
 	const page = `<!doctype html>
 <html><head><title>A churchyard</title><style>body { margin: 0; background: #204060 }</style>
 <script type="importmap">{ "imports": { "three": "./lib/three.js", "three/addons/": "./lib/addons/" } }</script></head>
 <body><canvas id="c" width="900" height="500"></canvas>
+<script src="wait.js"></script>
 <script type="module">
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -395,7 +397,13 @@ const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pict
 	p.press(`.modes [data-view="chat"]`)
 	p.eval(`openSession("` + sess.ID + `").then(() => 1)`)
 	p.untilTrue(`document.querySelector(".pt-tab.c3d:not([hidden])") && high.stone4 === 1 && high.chapel === 8`, "showing the scene and its tabs")
-	frame := `document.querySelector(".preview iframe")`
+	const frame, state = `document.querySelector(".preview iframe")`, `pageTools.get(document.querySelector(".preview"))`
+	reload := func() { // until the new page has said its first word: the old one still talks for a moment
+		t.Helper()
+		p.eval(`window.was = ` + state + `.page; 1`)
+		p.press(`.preview-bar [data-code-act="reload"]`)
+		p.untilTrue(state+`.page !== was`, "loaded again")
+	}
 	p.eval(`window.first = ` + frame + `; window.address = first.src; 1`)
 
 	// The things of the scene, the biggest first, each with a way into Chimera3D (stood in for: it says what it's asked to open).
@@ -434,14 +442,30 @@ const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pict
 	if p.eval(`String(window.first === `+frame+` && !!document.querySelector(".code-edited"))`) != "true" {
 		t.Error("the picture was loaded anew, or the reply isn't marked as edited")
 	}
+	if got := p.eval(`fetch(document.querySelector(".preview-bar a.btn").href).then((r) => r.text()).then((t) => String(t.includes('"chapel": 0.25') && !t.includes("__chimeraTools")))`); got != "true" {
+		t.Error("opened in a window of its own, the page isn't as it was changed")
+	}
 	// Its picture pressed, a thing swells for a moment, and is as large as before after it.
 	p.eval(`window.most = window.same = 0; window.watch = setInterval(() => { most = Math.max(most, high.stone1 || 0); same = high.stone1 === 4 ? same + 1 : 0; }, 10); 1`)
 	p.press(`[data-thing="grave stone"] .pt-pic`)
 	p.untilTrue(`most > 4.3 && same > 60`, "showing which one it is")
 	p.eval(`clearInterval(watch); 1`)
+	// Asked while it swells, the page tells the size that was set, not the one of that moment; and nothing where none was set.
+	swells := func(thing, sizes string) {
+		t.Helper()
+		p.eval(`window.heard = []; window.hear = (e) => { if (e.data && e.data.type === "chimera-tools" && e.data.things) heard.push(JSON.stringify(Object.fromEntries(Object.entries(e.data.sizes).sort()))); }; addEventListener("message", hear); toolSay(document.querySelector(".preview"), { point: ` + jsText(thing) + ` }); 1`)
+		p.untilTrue(`(toolSay(document.querySelector(".preview"), { ask: true }), heard.length > 12)`, "answering")
+		if got := p.eval(`removeEventListener("message", hear); [...new Set(heard)].join()`); got != sizes {
+			t.Errorf("while the %s swells its size is told as %s", thing, got)
+		}
+	}
+	swells("grave stone", `{"chapel":0.25,"grave stone":4}`)
+	swells("chapel", `{"chapel":0.25,"grave stone":4}`)
+	if got := p.eval(`[thingPath("game/index.html", "../assets/a%20b.glb?x=1"), thingPath("", "./assets/a.glb"), thingPath("game/index.html", "a.glb"), thingPath("", "https://a.example/a.glb"), thingPath("", "/a.glb")].join("|")`); got != "assets/a b.glb|assets/a.glb|game/a.glb||" {
+		t.Errorf("where a model's file lies: %q", got)
+	}
 	// Loaded again, from the page itself.
-	p.eval(`high = {}; 1`)
-	p.press(`.preview-bar [data-code-act="reload"]`)
+	reload()
 	p.untilTrue(`high.chapel === 2 && high.stone4 === 4 && asked === "chapel,grave stone"`, "as large after a reload, and asked once for a picture of each")
 	if p.eval(`String(`+frame+`.src === address && document.querySelector(".preview-bar a.btn").href === address.replace("?in=chat", ""))`) != "true" {
 		t.Error("the changed page has another address: each change would push an older preview out")
@@ -465,17 +489,18 @@ const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pict
 	if got := p.eval(`withEffects(document.querySelector(".code pre code").textContent).then((h) => [!/src="(looks|fx)\.js"/.test(h), h.includes("window.fxLooks = {"), h.includes("window.fx = "), h.includes('fx({ look: "Noir"')].join())`); got != "true,true,true,true" {
 		t.Errorf("the downloaded page: %s", got)
 	}
-	const state = `pageTools.get(document.querySelector(".preview"))`
 	slide(`.pt-nums [data-fx="vignette"]`, "0.3", true) // and Reload at once, before it's kept by itself; the panel is closed meanwhile
 	p.press(".pt-tab")
-	p.eval(`window.was = ` + state + `.page; 1`)
-	p.press(`.preview-bar [data-code-act="reload"]`)
-	p.untilTrue(state+`.page !== was && document.querySelector(".pt-tab").classList.contains("set") && !document.querySelector(".pt-panel")`, "saying by itself that it has a look")
+	reload()
+	p.untilTrue(`document.querySelector(".pt-tab").classList.contains("set") && !document.querySelector(".pt-panel")`, "saying by itself that it has a look")
 	p.press(".pt-tab")
 	p.untilTrue(`((s) => s.fx && s.look === "Noir" && s.set.grain === .8 && s.set.vignette === .3)(`+state+`)`, "in that look after a reload")
 
 	// What's pressed while it's being loaded again counts, not what the page had.
 	for _, look := range []string{"VHS", "none", "Film"} {
+		if look == "Film" { // by then it's kept, and the page that comes is the one from before
+			os.WriteFile(filepath.Join(folder, "wait.js"), []byte("for (const t = Date.now(); Date.now() - t < 1100;);"), 0o644)
+		}
 		p.eval(`window.was = ` + state + `.page; document.querySelector('.preview-bar [data-code-act="reload"]').click(); document.querySelector('.pt-look[data-look="` + look + `"]').click(); 1`)
 		kept, on := `/look: "`+look+`", panel/`, look
 		if look == "none" {
@@ -484,12 +509,13 @@ const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pict
 		p.untilTrue(state+`.page !== was && `+state+`.fx && `+state+`.look === "`+on+`" && (`+state+`.fx.look || "") === "`+on+`" && `+kept+`.test(document.querySelector(".code pre code").textContent)`, "in the look that was pressed last, "+look)
 	}
 
+	os.WriteFile(filepath.Join(folder, "wait.js"), nil, 0o644)
+
 	// All as it was: the very words the model wrote, with no mark on them.
 	p.press(`.pt-look[data-look="none"]`)
 	p.untilTrue(`!/page-look/.test(document.querySelector(".code pre code").textContent)`, "without the look")
-	p.eval(`window.was = ` + state + `.page; 1`)
-	p.press(`.preview-bar [data-code-act="reload"]`)
-	p.untilTrue(state+`.page !== was && `+state+`.fx`, "loaded without it")
+	reload()
+	p.untilTrue(state+`.fx`, "loaded without it")
 	p.press(`.pt-look[data-look="Stars"]`)
 	p.untilTrue(`parts === "fx-picture"`, "in another look")
 	p.press(`.pt-look[data-look="none"]`)
@@ -497,6 +523,14 @@ const asked = []; addEventListener("message", (e) => { if (e.data && e.data.pict
 	p.press(".pt-tab.c3d")
 	p.press(`[data-pt="made"]`)
 	p.untilTrue(`high.chapel === 8 && high.stone4 === 1 && !document.querySelector(".code-edited")`, "as it was")
+	swells("chapel", `{}`)
+	for _, c := range []struct{ size, told string }{{"2", `{"chapel":2}`}, {"1", `{}`}} { // set while it swells, the new size counts at once
+		p.eval(`window.heard = []; addEventListener("message", hear); ((h) => { toolSay(h, { point: "chapel" }); toolSay(h, { sizes: { chapel: ` + c.size + ` } }); toolSay(h, { ask: true }); })(document.querySelector(".preview")); 1`)
+		p.untilTrue(`heard.length > 0`, "answering")
+		if got := p.eval(`removeEventListener("message", hear); heard.pop()`); got != c.told {
+			t.Errorf("set to %s while it swells, its size is told as %s", c.size, got)
+		}
+	}
 	if got := kept(); got != reply {
 		t.Errorf("the reply isn't as it was:\n%s", got)
 	}
