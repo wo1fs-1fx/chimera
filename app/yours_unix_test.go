@@ -19,11 +19,14 @@ import (
 	"time"
 )
 
+// counting is a shell's script that counts in a file.
+const counting = `i=0; ` + whileItsTest + ` i=$((i+1)); echo $i > "$0"; sleep 0.02; done`
+
 // aCounter is a program that counts in a file as long as it isn't stopped, and its number.
 func aCounter(t *testing.T) (pid int, count func() int) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "count")
-	cmd := exec.Command("/bin/sh", "-c", `i=0; while :; do i=$((i+1)); echo $i > "$0"; sleep 0.02; done`, file)
+	cmd := exec.Command("/bin/sh", "-c", counting, file)
 	newProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -208,7 +211,7 @@ func TestOnlyTheNetworksModelStandsStill(t *testing.T) {
 
 // A program that's asked to end while it stands still does so at once.
 func TestAProgramThatStandsStillEnds(t *testing.T) {
-	cmd := exec.Command("/bin/sh", "-c", `trap "exit 0" TERM; echo; while :; do sleep 0.05; done`) // puts its things away first, as a model's server does
+	cmd := exec.Command("/bin/sh", "-c", `trap "exit 0" TERM; echo; `+whileItsTest+` sleep 0.05; done`) // puts its things away first, as a model's server does
 	newProcessGroup(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
