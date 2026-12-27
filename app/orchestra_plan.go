@@ -7,7 +7,8 @@ package main
 // A piece is done in one of three ways, by what Chimera has already:
 //   - job:  a model on another computer (start_jobs' jobs, engine_tools_jobs.go), with a few tools (job_hands.go)
 //   - head: a Head, on a computer that has it
-//   - tool: one call to a tool of this computer, make_assets and the person's apps among them
+//   - tool: one call to a tool of this computer, make_assets and the person's apps among them, or to one of another
+//     program's, where that's open ("blender/list_objects", orchestra_outside.go)
 //
 // The orchestrator then builds the result here from what came back, or does all of it itself ("alone").
 //
@@ -477,7 +478,7 @@ func (c *orchCatalogue) pieceOK(x *orchPiece, wrong *orchWrong) {
 			bad("only a job names a model")
 		}
 	}
-	if x.By == byTool && x.Computer != "" && !strings.EqualFold(x.Computer, c.Here) {
+	if x.By == byTool && !strings.Contains(x.Tool, "/") && x.Computer != "" && !strings.EqualFold(x.Computer, c.Here) {
 		bad("a tool runs on %s: leave computer out", c.Here)
 	}
 }
@@ -565,6 +566,8 @@ func (c *orchCatalogue) jobTools(x *orchPiece, j *remoteJob, bad func(string, ..
 	gets := j.handsFor(web, page, script, reads)
 	for _, t := range x.Tools {
 		switch {
+		case strings.Contains(t, "/"):
+			bad(`%s isn't for a job's model: call it in a piece of its own, with "by": "tool"`, t)
 		case !slices.ContainsFunc(handWords, func(h struct{ name, words string }) bool { return h.name == t }):
 			bad("a job's model has no tool %s: it can have %s", t, andList(c.JobTools))
 		case !slices.Contains(c.JobTools, t):
@@ -649,6 +652,10 @@ func orchType(p string) string {
 
 // toolOK checks a call to one of this computer's tools, or of the person's apps, by its own definition.
 func (c *orchCatalogue) toolOK(x *orchPiece, bad func(string, ...any)) {
+	if strings.Contains(x.Tool, "/") {
+		c.outsideOK(x, bad)
+		return
+	}
 	card, ok := c.tool(x.Tool)
 	app := c.app(x.Tool)
 	if app != nil {

@@ -54,6 +54,9 @@ func (x *orchPiece) marks(c *orchCatalogue) (out []string) {
 	case byTool:
 		if c.app(x.Tool) == nil {
 			out = append(out, "tool:"+x.Tool)
+			if from, _, ok := strings.Cut(x.Tool, "/"); ok {
+				out = append(out, "from:"+from)
+			}
 			break
 		}
 		do, _ := x.Args["action"].(string)

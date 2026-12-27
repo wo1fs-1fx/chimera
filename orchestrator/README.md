@@ -26,7 +26,7 @@ Neither file of requests is training data. Each begins with a canary, a line to 
 - `script`: a program from `checks/`, for some.
 
 What a piece can be: `job`, `job:web_search` (any tool of a job), `job:sees`, `head:songs`, `tool:make_assets`,
-`app:chimerafx.apply`, `asset:vehicle`, and by what it makes `gives:picture`, `gives:3d`, `gives:sound`, `gives:video`,
+`app:chimerafx.apply`, `asset:vehicle`, `from:blender` (a tool of another program), and by what it makes `gives:picture`, `gives:3d`, `gives:sound`, `gives:video`,
 `gives:page` or `gives:words`.
 
 ## The checks

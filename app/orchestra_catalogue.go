@@ -26,6 +26,8 @@ type orchCatalogue struct {
 	Assets   []string     `json:"assets,omitempty"` // the kinds make_assets can make now
 	Apps     []orchApp    `json:"apps,omitempty"`
 
+	Outside []orchOutside `json:"outside,omitempty"` // tools of other programs (orchestra_outside.go); none is connected yet
+
 	pace *JobPaceStore // how jobs went there before (nil: not known)
 }
 
@@ -253,6 +255,7 @@ func (c *orchCatalogue) words() string {
 			b.WriteString(a.words())
 		}
 	}
+	b.WriteString(c.outsideWords())
 	return strings.TrimSpace(strings.ReplaceAll(b.String(), "\n\n\n", "\n\n"))
 }
 
