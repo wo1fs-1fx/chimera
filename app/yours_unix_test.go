@@ -575,9 +575,9 @@ func TestAReplyFromOllamaWaitsToo(t *testing.T) {
 	n.ollama.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/chat" {
 			for from, at := count(), 0; at < 200; time.Sleep(5 * time.Millisecond) {
-				if now := count() - from; now > at && r.Context().Err() == nil {
+				if now := min(count()-from, 200); now > at && r.Context().Err() == nil { // several at once on a busy computer
+					fmt.Fprintf(w, "%s\n", mustJSON(map[string]any{"message": map[string]string{"role": "assistant", "content": strings.Repeat("w ", now-at)}, "done": false}))
 					at = now
-					fmt.Fprintf(w, "%s\n", mustJSON(map[string]any{"message": map[string]string{"role": "assistant", "content": "w "}, "done": false}))
 					w.(http.Flusher).Flush()
 				} else if r.Context().Err() != nil {
 					return
