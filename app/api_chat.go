@@ -447,7 +447,9 @@ func (a *App) deleteChat(id string) error {
 	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
 	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
 	err = a.sessions.Delete(id)
-	go a.forgetOrchestra(id) // what's kept of its orchestrator's runs, once it's gone (orchestra_record.go)
+	if err == nil { // a chat that has to stay keeps them
+		go a.forgetOrchestra(id) // what's kept of its orchestrator's runs (orchestra_record.go)
+	}
 	return err
 }
 
