@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -133,4 +135,64 @@ func TestTheRealRequestsLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("\n" + listsSaid(string(b)))
+}
+
+// Whatever a request is made of, every word of it goes to all parts or stands in one thing, and never in two: nothing is
+// lost when the lists are cut out. Three thousand requests put together by chance, each line with a word of its own.
+func TestNoWordOfARequestGetsLost(t *testing.T) {
+	r := rand.New(rand.NewPCG(27, 12))
+	makes := []string{"# head @", "## head @", "### Mail % @", "%. thing @", "%) thing @", "Mail %: @", "[%] @", "**%.** @", "- point @", "  - deeper @", "* star @", "| cell @ | b |", "|---|---|",
+		"---", "", "", "", "plain @", "Text @ goes on, and", "@ has % legs", "a line @:", "{\"id\": %, \"k\": \"@\"}", "[{\"id\": 1, \"k\": \"@\"},", "```", "```json", "```python", "@,b,c", "    code @", "%", "Übung % – @", "1. @"}
+	word := regexp.MustCompile(`w\d+x`)
+	cuts := 0
+	for range 3000 {
+		var b strings.Builder
+		k, n := 0, 0
+		for range 2 + r.IntN(5) { // a few runs of lines alike, with others between
+			kind, alone := makes[r.IntN(len(makes))], makes[r.IntN(len(makes))]
+			for i := range r.IntN(16) {
+				for _, m := range []string{kind, alone}[:1+r.IntN(5)/4] {
+					k++
+					if n = i + 1; r.IntN(40) == 0 {
+						n += 2
+					}
+					b.WriteString(strings.NewReplacer("%", fmt.Sprint(n), "@", fmt.Sprintf("w%dx", k)).Replace(m) + "\n")
+				}
+			}
+		}
+		goal := b.String()
+		lists := listsIn(goal)
+		for at, l := range lists {
+			for i, it := range l.Items {
+				if it.From < 0 || it.To > len(goal) || it.From >= it.To || i > 0 && it.From < l.Items[i-1].To {
+					t.Fatalf("thing %d stands at %d to %d in\n%s", i+1, it.From, it.To, goal)
+				}
+			}
+			p, why := newPile(goal, lists, 0, pileSays{Pile: true, List: string(rune('A' + at)), One: "zebra", Many: "zebras", Form: "text", First: 1 + r.IntN(3)})
+			if p == nil {
+				t.Fatalf("%s:\n%s", why, goal)
+			}
+			cuts++
+			there := map[string]int{}
+			for _, w := range word.FindAllString(p.common, -1) {
+				there[w]++
+			}
+			for _, th := range p.things {
+				for _, w := range word.FindAllString(th.text, -1) {
+					there[w]++
+				}
+			}
+			for _, w := range word.FindAllString(goal, -1) {
+				if there[w] != 1 {
+					t.Fatalf("%s is there %d times; list %d, %s, of\n%s\nevery part gets\n%s", w, there[w], at+1, l.Kind, goal, p.common)
+				}
+			}
+			for _, part := range p.cut(1 + r.IntN(6)) {
+				p.read(goal, part, r.IntN(2) == 0) // whatever comes back, it's read
+			}
+		}
+	}
+	if cuts < 1000 {
+		t.Errorf("only %d lists were cut out, so this shows little", cuts)
+	}
 }
