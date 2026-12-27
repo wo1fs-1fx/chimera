@@ -66,6 +66,9 @@ type Config struct {
 	// until Dec 2 (skills_pick.go). Off, the default since then: a skill goes only when the
 	// message calls it with /name, and the page suggests one whose words fit.
 	SkillsAuto bool `json:"skills_auto,omitempty"`
+	// Orchestrator lets a message ask for an orchestrator: the model that answers has pieces made by the other
+	// computers, Heads and tools first, then builds from them (orchestra_chat.go). Off until it's switched on.
+	Orchestrator bool `json:"orchestrator,omitempty"`
 
 	// WebOff switches web search off (websearch.go): engines' web_search and read_url, and
 	// chats' Web switch. On by default: Chimera searches DuckDuckGo itself, with no key. (The

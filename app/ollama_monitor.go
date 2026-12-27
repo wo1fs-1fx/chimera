@@ -619,7 +619,8 @@ func (m *OllamaMonitor) check() {
 					Quant:     t.Details.QuantizationLevel,
 					Remote:    remoteOf(t),
 				}
-				mi.ByNameOnly = mi.Remote != ""
+				_, leads := orchTrained(t.Name) // one trained to lead is for that (orchestra_model.go)
+				mi.ByNameOnly = mi.Remote != "" || leads
 				if mi.ParamsB == 0 && t.Size > 0 {
 					mi.ParamsB = round1(float64(t.Size) / 0.6e9) // rough guess for 4-bit models
 				}

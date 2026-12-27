@@ -336,6 +336,9 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 			continue
 		}
 		before += picturesTokens(sentPictures(msg), sees)
+		if msg.OrchLine != "" {
+			before += estimateTokens(msg.OrchLine)
+		}
 		if !tools {
 			continue
 		}

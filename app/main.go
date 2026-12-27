@@ -76,6 +76,7 @@ func main() {
 	assemble := flags.Bool("hydra-assemble", false, "read a plan and its pieces as JSON on stdin, print what joining them under the sub-agent contract gives, and exit")
 	planReq := flags.Bool("hydra-plan-request", false, "read a task as JSON on stdin, print the request a long task's planner gets, and exit")
 	reviewReq := flags.Bool("hydra-review-request", false, "read a task and its result as JSON on stdin, print the request the looping reviewer gets, and exit")
+	orchestrator := flags.Bool("orchestrator", false, "for the programs in orchestrator/: read JSON objects on stdin, a line each (ask, plan, check, run, example, requests), answer each with a line, and exit; with --ollama, a model there that sees looks at what was made")
 	readReply := flags.Bool("hydra-read-reply", false, "read a planner's or reviewer's reply as JSON on stdin, print what a long task makes of it, and exit")
 	checkGoal := flags.String("check-goal", "", "with --check-result: the task's goal (a Blender version named there is taken into account)")
 	drivesList := flags.Bool("drives", false, "print the drives and stripes the Models page shows, as JSON, and quit (it changes nothing)")
@@ -129,6 +130,13 @@ func main() {
 
 	if *readReply {
 		os.Exit(runReadReply(os.Stdin, os.Stdout))
+	}
+
+	if *orchestrator {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runOrchestratorCLI(ctx, os.Stdin, os.Stdout, *ollamaURL)
+		stop()
+		os.Exit(code)
 	}
 
 	dir := *dataDir

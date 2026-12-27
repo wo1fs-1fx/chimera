@@ -41,25 +41,9 @@ func networkWords(here, me string, lend, all []DeviceView, web, assets bool, pac
 			taken[d.ID] = true
 		}
 	}
-	var on, off []string
-	for _, d := range all {
-		switch {
-		case taken[d.ID]:
-		case d.Online:
-			on = append(on, d.Name)
-		case d.LastSeenSec < 7*86400: // one that's gone for good says nothing
-			off = append(off, d.Name)
-		}
-	}
-	if len(can)+len(on)+len(off) == 0 {
+	not := netNotNow(all, taken)
+	if len(can)+len(not) == 0 {
 		return ""
-	}
-	var not []string
-	if len(on) > 0 {
-		not = append(not, andList(on)+" (on, but not lending)")
-	}
-	if len(off) > 0 {
-		not = append(not, andList(off)+" (off)")
 	}
 	s := fmt.Sprintf(netOnFX, here)
 	if len(can) == 0 {
@@ -82,6 +66,27 @@ func networkWords(here, me string, lend, all []DeviceView, web, assets bool, pac
 		s += " Pictures and 3D models aren't for jobs: make_assets shares those out by itself."
 	}
 	return s + "]"
+}
+
+// netNotNow says which of the computers take no jobs now, but for those that are taken already.
+func netNotNow(all []DeviceView, taken map[string]bool) (not []string) {
+	var on, off []string
+	for _, d := range all {
+		switch {
+		case taken[d.ID]:
+		case d.Online:
+			on = append(on, d.Name)
+		case d.LastSeenSec < 7*86400: // one that's gone for good says nothing
+			off = append(off, d.Name)
+		}
+	}
+	if len(on) > 0 {
+		not = append(not, andList(on)+" (on, but not lending)")
+	}
+	if len(off) > 0 {
+		not = append(not, andList(off)+" (off)")
+	}
+	return not
 }
 
 // eyeRoom is what a model has to hold at a time to look over a few pages: with less it isn't named for that while the

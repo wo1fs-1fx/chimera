@@ -235,6 +235,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.permitRoutes(mux)
 	a.commandRoutes(mux)
 	a.appsRoutes(mux)
+	a.programRoutes(mux)
 	a.filesRoutes(mux)
 	a.reminderRoutes(mux)
 	a.askPictureRoutes(mux)
@@ -411,7 +412,8 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		UnsandboxedHeads       *bool     `json:"unsandboxed_heads"`
 		ReplyMax               *int      `json:"reply_max"`
 		SkillsAuto             *bool     `json:"skills_auto"`
-		WebOff                 *bool     `json:"web_off"` // web search switched off (websearch.go)
+		Orchestrator           *bool     `json:"orchestrator"` // orchestra_chat.go
+		WebOff                 *bool     `json:"web_off"`      // web search switched off (websearch.go)
 
 		HeadLending map[string]bool `json:"head_lending"` // single Heads lent or kept back, by ID
 	}
@@ -495,6 +497,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.SkillsAuto != nil {
 			c.SkillsAuto = *req.SkillsAuto
+		}
+		if req.Orchestrator != nil {
+			c.Orchestrator = *req.Orchestrator
 		}
 		if req.WebOff != nil {
 			c.WebOff = *req.WebOff

@@ -370,7 +370,7 @@ func phoneRefused(r *http.Request) string {
 		return "That's for Chimera's own window on the Mac."
 	case strings.HasPrefix(p, "/api/edit3d/"):
 		return "Models are edited in Chimera's window on the Mac: Chimera3D Studio runs there."
-	case strings.HasPrefix(p, "/api/apps/"):
+	case strings.HasPrefix(p, "/api/apps/"), strings.HasPrefix(p, "/api/programs/"):
 		return "Which apps models may use is set on the Mac itself: Chimera → Settings."
 	}
 	return ""

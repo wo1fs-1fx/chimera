@@ -132,6 +132,12 @@ type SessionMessage struct {
 	PageCheck *PageCheck `json:"page_check,omitempty"`
 	Twins     *TwinWork  `json:"twins,omitempty"` // what Romulus and Remus did with it (twins.go)
 
+	// An orchestrator's reply (orchestra_chat.go): the pieces that were made for it first, with the files they left. On
+	// the message it answers: what came back of them and the prompt it was built from, sent after everything else on every
+	// later turn of a model with tools.
+	Orchestra *OrchWork `json:"orchestra,omitempty"`
+	OrchLine  string    `json:"orch_line,omitempty"`
+
 	// On a reply that asked for pictures with ![what it shows](picture) (web_pictures.go): what
 	// Chimera found for each, the copies kept with the chat.
 	Pictures []ReplyPicture `json:"pictures,omitempty"`
