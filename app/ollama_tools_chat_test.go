@@ -394,6 +394,8 @@ func TestWhichMessagesGoWithTools(t *testing.T) {
 		"a change written again": {on, chatReq{Model: "tiny:4b", Here: true, Regenerate: true}, "make it blue", SessionMessage{EditLine: pageEditAsk}, nil, ""},
 		"Chimera's own message":  {on, chatReq{Model: "tiny:4b", Here: true, Regenerate: true}, "Here are the models", SessionMessage{By: byChimera}, nil, ""},
 		"a skill with models":    {on, chatReq{Model: "tiny:4b", Here: true}, "/third-person-shooter x", SessionMessage{}, []Skill{{Name: "x", Assets: true}}, ""},
+		"a scene full of things": {on, chatReq{Model: "tiny:4b", Here: true, Detail: "medium"}, "/atmosphere x", SessionMessage{}, []Skill{{Name: "x", Scene: true}}, ""},
+		"a scene built in code":  {on, chatReq{Model: "tiny:4b", Here: true, Detail: "low"}, "/atmosphere x", SessionMessage{}, []Skill{{Name: "x", Scene: true}}, "tiny:4b"},
 		"a picture for a Head":   {on, chatReq{Model: "tiny:4b", Here: true, Images: []chatImage{{}}}, "hi", SessionMessage{}, nil, ""},
 	} {
 		m, ok := a.toolsFor(c.sess, c.req, c.text, c.kept, c.call)

@@ -412,6 +412,7 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 		{"a chest a little from the side", kindObject, chest, 20, -20, 8, "right", 0},
 		{"a chest seen well from its side, by a tool that squares it up itself", kindObject, chest, 0, -60, 8, "right", 0},
 		{"a chest that looks more like it does from behind", kindObject, chest, 0, 155, 8, "right", 0},
+		{"a chest drawn from its side", kindObject, chest, 0, -90, 0, "right", 0},
 		{"a wagon from its front corner", kindVehicle, wagon, 45, -45, 22, "right", 0},
 		{"the same from its other front corner", kindVehicle, wagon, -40, 40, 22, "left", 0},
 		{"a wagon from behind", kindVehicle, wagon, -130, 130, 22, "left", 0},
@@ -424,12 +425,48 @@ func TestRealBlenderFindsTheFrontOfOneDrawnFromItsCorner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.what, err)
 		}
+		if c.kind == kindObject && max(facts.Turned, -facts.Turned) > 84 {
+			t.Errorf("%s: its colours are held to what the drawing shows of another side (%d)", c.what, facts.Turned)
+		}
 		if got := facesFront(t, glb); got != c.front {
 			t.Errorf("%s: side %d is in front, want %d (turned %d, outline %v)", c.what, got, c.front, facts.Turned, facts.Outline)
 		}
 		if w := facts.Size; c.kind == kindVehicle && (w[2] != 3 || math.Abs(w[0]-1.25) > .02) {
 			t.Errorf("%s: %v, want 1.25 wide and 3 long", c.what, w)
 		}
+	}
+}
+
+// Real Blender: a samurai helmet's outline fitted better from behind, so it was finished with its back to the front
+// (Dec 26 2026). A tool that brings its own textures gives a thing with its front where the picture has it, and only from
+// there are its colours held to the drawing's.
+func TestRealBlenderKeepsTheFrontAThingCameWith(t *testing.T) {
+	blender := testBlender(t)
+	glb := anyBox(t, [3]float32{1, 1, .4}, 0, 64, false, sidePaint)
+	n := int(binary.LittleEndian.Uint32(glb[12:]))
+	for i := range 24 { // it leans over to one side, which its outline shows
+		if at := glb[28+n+12*i:]; math.Float32frombits(binary.LittleEndian.Uint32(at[4:])) > .5 {
+			binary.LittleEndian.PutUint32(at, math.Float32bits(math.Float32frombits(binary.LittleEndian.Uint32(at))+.8))
+		}
+	}
+	im := image.NewNRGBA(image.Rect(0, 0, 360, 200)) // and here to the other, as it would from behind
+	for y := range 200 {
+		for x := range 200 {
+			im.SetNRGBA(x+y*160/200, y, color.NRGBA{150, 150, 150, 255})
+		}
+	}
+	photo, err := encodePNG(im)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, facts, err := finishProp(ctx, blender, glb, photo, finishJob{Kind: kindObject, Size: 1, Facing: "right", Triangles: 8000, Own: 20000, Texture: 256}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facesFront(t, out); got != 0 || max(facts.Turned, -facts.Turned) > 90 {
+		t.Errorf("side %d is in front, seen from %d degrees", got, facts.Turned)
 	}
 }
 

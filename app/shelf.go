@@ -20,7 +20,7 @@ import (
 // shelf id.
 
 const (
-	shelfMax     = 200      // items; the least used, oldest go first
+	shelfMax     = 500      // items (one scene brings twenty: assets_scene.go); the least used, oldest go first
 	shelfListed  = 30       // items a model is told about
 	shelfFileMax = 64 << 20 // a file kept
 )

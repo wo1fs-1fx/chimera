@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // seams is how much a picture jumps where it meets itself, left to right and top to bottom, against how much
@@ -91,7 +92,7 @@ func TestASurfacesEdgesMeet(t *testing.T) {
 	for _, c := range []struct {
 		what string
 		img  *image.NRGBA
-	}{{"bricks", bricks(512, 512, 74, 31)}, {"wide bricks", bricks(640, 480, 150, 60)}, {"stone", speckled(512, 512)}} {
+	}{{"bricks", bricks(512, 512, 74, 31)}, {"wide bricks", bricks(640, 480, 150, 60)}, {"stone", speckled(512, 512)}, {"bricks that climb a little", climbing(bricks(512, 600, 74, 31), 512, 512, 0.04)}} {
 		before, _ := seams(c.img)
 		out, every := meetItself(c.img)
 		if b := out.Bounds(); b.Dx() != b.Dy() || b.Dx() < 200 || b.Dx() > surfaceMost {
@@ -117,12 +118,40 @@ func TestASurfacesEdgesMeet(t *testing.T) {
 			t.Errorf("%s: the left is %.2f times as light as the right", c.what, k)
 		}
 	}
+	// What's kept of a pattern is a whole number of its steps, to the point, and it isn't pulled out of shape.
+	for _, c := range [][4]int{{512, 512, 75, 33}, {640, 480, 150, 60}, {900, 300, 75, 33}} {
+		out, every := meetItself(bricks(c[0], c[1], c[2], c[3]))
+		cells := every * every * float64(c[0]*c[1]) / float64(c[2]*c[3]*2) // two rows are one step
+		if math.Abs(cells-math.Round(cells)) > 0.02 {
+			t.Errorf("%v: %.3f steps are kept", c, cells)
+		}
+		if out.Rect.Dx() != out.Rect.Dy() {
+			t.Errorf("%v: it isn't square: %v", c, out.Rect)
+		}
+	}
+	for _, c := range [][3]int{{450, 396, 512}, {825, 264, 900}, {264, 825, 900}, {600, 480, 640}, {900, 330, 1024}, {700, 700, 1024}} {
+		nx, ny := laidOut(c[0], c[1], c[2])
+		if k := float64(nx*c[0]) / float64(ny*c[1]); k < 0.79 || k > 1.27 || nx*ny > 6 {
+			t.Errorf("%v is laid out %d by %d, which is %.2f times as wide as high", c, nx, ny, k)
+		}
+	}
 	if _, _, _, err := surfaceDrawn([]byte("no picture")); err == nil {
 		t.Error("what's no picture made a surface")
 	}
 	if _, _, _, err := surfaceDrawn(encodedPNG(t, speckled(40, 40))); err == nil {
 		t.Error("a tiny one did")
 	}
+}
+
+// climbing is a part of img whose rows go down by so much a point.
+func climbing(img *image.NRGBA, w, h int, by float64) *image.NRGBA {
+	out := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			out.SetNRGBA(x, y, img.NRGBAAt(x, y+int(by*float64(x)+0.5)))
+		}
+	}
+	return out
 }
 
 func encodedPNG(t *testing.T, img image.Image) []byte {
@@ -186,8 +215,34 @@ func TestATextureToolsFilesBecomeAMaterial(t *testing.T) {
 	if _, err := jpeg.Decode(bytes.NewReader(colour)); err != nil {
 		t.Error("its colours are no JPEG:", err)
 	}
-	if _, _, err := surfaceMade(materialFiles(t)[:2]); err == nil {
-		t.Error("a picture alone was taken for a material")
+	for n, what := range map[int]string{2: "a picture alone", 3: "colours without a relief"} {
+		if _, _, err := surfaceMade(materialFiles(t)[:n]); err == nil {
+			t.Error(what + " passed for a material")
+		}
+	}
+}
+
+// Which Head is one for materials: it says so, and it works from words.
+func TestAHeadForMaterialsSaysSo(t *testing.T) {
+	tool := PluginInfo{ID: "game-textures", Have: true, TaskKinds: []string{"texture-generation"}, OptionalInput: true, Accepts: []string{"image/png"}, Produces: []string{"image/png", "model/gltf-binary"}}
+	for what, c := range map[string]struct {
+		mod func(*PluginInfo)
+		yes bool
+	}{
+		"as it is": {func(p *PluginInfo) {}, true},
+		"it says so among its caps": {func(p *PluginInfo) {
+			p.TaskKinds, p.Caps = []string{"image-generation"}, []string{"texture-generation"}
+		}, true},
+		"it takes no picture at all":      {func(p *PluginInfo) { p.OptionalInput, p.Accepts = false, nil }, true},
+		"it needs a picture to work from": {func(p *PluginInfo) { p.OptionalInput = false }, false},
+		"it can't run here":               {func(p *PluginInfo) { p.Have = false }, false},
+		"it draws pictures":               {func(p *PluginInfo) { p.TaskKinds = []string{"image-generation"} }, false},
+		"it gives a 3D model and no maps": {func(p *PluginInfo) { p.Produces = []string{"model/gltf-binary"} }, false},
+	} {
+		p := tool
+		if c.mod(&p); surfaceHead(p) != c.yes {
+			t.Errorf("%s: %v", what, !c.yes)
+		}
 	}
 }
 
@@ -242,6 +297,20 @@ func TestSurfacesGoToTheToolForMaterials(t *testing.T) {
 	if len(calls) != 2 || calls[1].head != "zimage" || !strings.Contains(calls[1].words, "seen exactly from the front") || jobs[0].made.Facts.Every == 0 {
 		t.Errorf("after a failure: %+v, every %v", calls, jobs[0].made.Facts.Every)
 	}
+	// it gives a picture and no maps: that one is worked on here
+	jobs, calls = make([]assetMaker{studio}, []assetAsk{wall}, func(r *assetRun) {
+		run := r.run
+		r.run = func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
+			files, said, err := run(ctx, m, head, input, progress)
+			if head == "materials" {
+				files = []StepFile{{Name: "wall.png", Data: encodedPNG(t, bricks(256, 256, 50, 24))}}
+			}
+			return files, said, err
+		}
+	}, nil)
+	if len(calls) != 1 || calls[0].head != "materials" || jobs[0].made.Facts.Every == 0 {
+		t.Errorf("a picture without its maps: %+v, every %v", calls, jobs[0].made.Facts.Every)
+	}
 	// no such tool anywhere
 	if _, calls = make([]assetMaker{fx4}, []assetAsk{floor}, nil, nil); len(calls) != 1 || calls[0].head != "comfy" || !strings.Contains(calls[0].words, "Top-down photo of Worn grey slabs") {
 		t.Errorf("with picture tools only: %+v", calls)
@@ -262,6 +331,32 @@ func TestSurfacesGoToTheToolForMaterials(t *testing.T) {
 			t.Errorf("with %d waiting, FX4 may take one: %v", len(r.ready), can)
 		}
 		r.ready = append(r.ready, s)
+	}
+	// one the tool for materials has failed at is anybody's at once, also when a second computer is to help with it
+	r.ready = nil
+	for _, s := range []*assetStep{{plain: true, avoid: map[string]bool{}}, {avoid: map[string]bool{"": true}}} {
+		if s.job, s.kind = (&assetJob{made: assetMade{assetAsk: wall}}), "surface"; !s.canRun(fx4, r) {
+			t.Errorf("it waits for a tool that couldn't (%+v)", s)
+		}
+	}
+	// taking too long there: one that can only draw it waits ten minutes with that, another tool for materials four
+	other := assetMaker{Device: "d1", Name: "FX1", Image: "zimage", Surface: "materials"}
+	for _, c := range []struct {
+		m     assetMaker
+		ago   time.Duration
+		plain bool
+		takes bool
+	}{{fx4, 5 * time.Minute, false, false}, {fx4, 11 * time.Minute, false, true}, {other, 5 * time.Minute, false, true}, {fx4, 5 * time.Minute, true, true}} {
+		r := &assetRun{makers: []assetMaker{studio, fx4, other}}
+		r.setup()
+		s := &assetStep{job: &assetJob{made: assetMade{assetAsk: wall}}, kind: "surface", avoid: map[string]bool{}, began: time.Now().Add(-c.ago), own: !c.plain, plain: c.plain}
+		r.going = []*assetStep{s}
+		r.mu.Lock()
+		got := r.secondLocked(c.m)
+		r.mu.Unlock()
+		if (got != nil) != c.takes || got != nil && got.plain != c.plain {
+			t.Errorf("%s after %s (plain %v): %+v", c.m.Name, c.ago, c.plain, got)
+		}
 	}
 }
 
@@ -324,6 +419,11 @@ func TestWhatAModelIsToldOfSurfaces(t *testing.T) {
 	for word, want := range map[string]string{"floor": kindGround, "ground": kindGround, "wall": kindWall, "Material": kindWall, "texture": kindWall, "roof": kindWall, "sky": kindSky, "crate": kindObject} {
 		if got := assetKindOf(word); got != want {
 			t.Errorf("%s is read as %s", word, got)
+		}
+	}
+	for kind, want := range map[string]bool{kindGround: true, kindWall: true, kindObject: false, kindSky: false} {
+		if said := surfacesSaid(map[string]bool{kind: true}); strings.Contains(said, "function surface(") != want {
+			t.Errorf("for a %s a game is told %q", kind, said)
 		}
 	}
 	wall := assetAsk{Name: "bricks", Kind: kindWall, Look: "old red bricks", Size: 3}

@@ -695,6 +695,10 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 	// engine reading that skill is told (read_skill).
 	if slices.ContainsFunc(picked, func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) {
 		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
+	} else if g.app.sceneChat(names, req.Detail) { // a scene full of things (assets_scene.go)
+		if words := g.app.sceneWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false); words != "" {
+			line += "\n\n" + words
+		}
 	}
 	// The answer rewrites one template of each skill, so its room is the biggest one sent.
 	room := 512

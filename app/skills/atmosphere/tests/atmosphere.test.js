@@ -182,6 +182,93 @@ T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named fir
   scene.remove(late, small);
 }
 
+// 3D models from beside the page: as high as asked for, on the ground or on another thing, and there at once.
+{
+  const size = (g) => { g.updateWorldMatrix(true, true); return new THREE.Box3().setFromObject(g); };
+  const crate = await air.glb("assets/crate.glb", { at: [30, 0, 30], turn: 0.4, height: 1.2 });
+  scene.add(crate);
+  const b = size(crate);
+  T.assert(crate.isGroup && Math.abs(b.min.y) < 0.01 && Math.abs(b.max.y - 1.2) < 0.01 && crate.position.x === 30 && crate.rotation.y === 0.4, `a model stands on its own foot, 1.2 m high: ${b.min.y.toFixed(2)} to ${b.max.y.toFixed(2)}`);
+  let shadows = 0; crate.traverse((m) => { if (m.isMesh && m.castShadow && m.receiveShadow) shadows++; }); T.assert(shadows > 0, "it takes and throws shadows");
+  const small = air.glb("assets/crate.glb", { on: crate, at: [0.1, 0.05], height: 0.3 }), top = await air.glb("assets/crate.glb", { on: small, height: 0.1 });
+  T.assert(small.parent === crate && small.position.x === 0.1 && small.position.z === 0.05 && Math.abs(size(small).min.y - 1.2) < 0.02 && Math.abs(size(top).min.y - 1.5) < 0.03, `one on it, and one on that: ${size(small).min.y.toFixed(2)}, ${size(top).min.y.toFixed(2)}`);
+  const lit = (g) => { let n = 0; g.traverse((m) => { if (m.isMesh && m.material.emissiveMap && m.material.emissiveIntensity === 2) n++; }); return n; };
+  const [dark, bright] = [await air.glb("assets/oak.glb", { height: 2 }), await air.glb("assets/oak.glb", { height: 2, shine: 2 })];
+  T.assert(lit(bright) > 0 && lit(dark) === 0, "one that shines does, and the others of its file don't");
+  T.assert(performance.getEntriesByType("resource").filter((e) => e.name.includes("crate.glb")).length === 1, "a file is loaded once, however often it stands there");
+  // on something of the page's own, with a rim round it: on the board, not on the rim; and it goes where that goes
+  const table = new THREE.Group(), part = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.position.set(x, y, z); table.add(m); };
+  part(2, 0.1, 1, 0, 0.75, 0); part(2, 0.4, 0.05, 0, 0.9, 0.5); table.position.set(40, 1, 20); table.rotation.y = 0.7; scene.add(table);
+  const cup = await air.glb("assets/crate.glb", { on: table, at: [0.6, 9, 0.35], height: 0.2 }); // three numbers are x, y, z: how high it stands there is found
+  T.assert(Math.abs(size(cup).min.y - 1.8) < 0.01 && Math.abs(cup.position.x - 0.6) + Math.abs(cup.position.z - 0.35) < 1e-6, `on the board: ${size(cup).min.y.toFixed(2)}`);
+  const warn = console.warn, told = []; console.warn = (x) => told.push(String(x));
+  const lost = await air.glb("assets/crate.glb", { on: table, at: [5, 0.3], height: 0.2 });
+  console.warn = warn;
+  T.assert(lost.position.y === 0 && told.length === 1 && told[0].includes("beside"), `one beside it is told so: ${told}`);
+  // the material of a floor
+  const m = air.surface("assets/ground", 12, 6, 3);
+  T.assert(m.map.repeat.x === 4 && m.map.repeat.y === 2 && m.normalMap.wrapS === THREE.RepeatWrapping && m.map.colorSpace === THREE.SRGBColorSpace && m.normalMap.colorSpace === THREE.NoColorSpace && m.roughnessMap === m.aoMap, "a surface repeats, its colours are colours and its bumps aren't");
+  const named = air.surface("assets/ground.jpg", 4, 4, 2);
+  await T.until(() => m.map.image && m.normalMap.image && m.roughnessMap.image && named.map.image, 8000, "its three files are found, with the ending or without");
+  scene.remove(crate, table);
+  // Files of our own: boxes [wide, high, deep, x, y, z, colour, whether the colour comes from a picture].
+  const file = async (boxes) => {
+    const bin = [], views = [], accessors = [], materials = [], images = [], primitives = []; let at = 0;
+    const put = (a) => { const b = new Uint8Array(a.buffer ? a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength) : a); views.push({ buffer: 0, byteOffset: at, byteLength: b.length }); bin.push(b, new Uint8Array(-b.length & 3)); at += b.length + (-b.length & 3); return views.length - 1; };
+    const list = (a, type, more) => accessors.push({ bufferView: put(a), componentType: type === "SCALAR" ? 5123 : 5126, count: a.length / { SCALAR: 1, VEC2: 2, VEC3: 3 }[type], type, ...more }) - 1;
+    for (const [w, h, d, x, y, z, colour, pictured] of boxes) {
+      const g = new THREE.BoxGeometry(w, h, d).translate(x, y, z), c = new THREE.Color(colour), pbr = { metallicFactor: 0 };
+      if (pictured) {
+        const p = document.createElement("canvas"); p.width = p.height = 4; const pen = p.getContext("2d"); pen.fillStyle = colour; pen.fillRect(0, 0, 4, 4);
+        images.push({ mimeType: "image/png", bufferView: put(await (await new Promise((ok) => p.toBlob(ok))).arrayBuffer()) }); pbr.baseColorTexture = { index: images.length - 1 };
+      } else pbr.baseColorFactor = [c.r, c.g, c.b, 1];
+      materials.push({ pbrMetallicRoughness: pbr }); g.computeBoundingBox(); const b = g.boundingBox, a = g.attributes;
+      primitives.push({ attributes: { POSITION: list(a.position.array, "VEC3", { min: b.min.toArray(), max: b.max.toArray() }), NORMAL: list(a.normal.array, "VEC3"), TEXCOORD_0: list(a.uv.array, "VEC2") }, indices: list(new Uint16Array(g.index.array), "SCALAR"), material: materials.length - 1 });
+    }
+    const doc = new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives }], materials, images, textures: images.map((_, source) => ({ source })), accessors, bufferViews: views, buffers: [{ byteLength: at }] })), gap = new Uint8Array(-doc.length & 3).fill(32);
+    const words = (...a) => new Uint32Array(a);
+    return URL.createObjectURL(new Blob([words(0x46546c67, 2, 28 + doc.length + gap.length + at, doc.length + gap.length, 0x4e4f534a), doc, gap, words(at, 0x4e4942), ...bin]));
+  };
+  // one that was modelled away from its origin stands on it, as high as asked for or so many times as high as it is
+  const away = await file([[1, 0.5, 1, 5, 3, -2, "#a0a0a0"]]), mid = (g) => size(g).getCenter(new THREE.Vector3());
+  const tall = await air.glb(away, { height: 2 }), thrice = await air.glb(away, { scale: 3 }), plain = await air.glb(away);
+  T.assert([[tall, 2], [thrice, 1.5], [plain, 0.5]].every(([g, h]) => Math.abs(size(g).min.y) < 1e-4 && Math.abs(size(g).max.y - h) < 1e-4 && Math.hypot(mid(g).x, mid(g).z) < 1e-4), `on its own foot, and in the middle: ${[tall, thrice, plain].map((g) => JSON.stringify(size(g)))}`);
+  // where a thing stands is as high as most of what's under it, whichever way it's turned, however its ground leans, and
+  // though that one's file comes later than its own
+  const posts = await file([[2, 0.1, 2, 0, 0.05, 0, "#808080"], [0.2, 0.5, 0.2, 0, 0.25, 0, "#808080"], [0.2, 0.5, 0.7, 0, 0.25, 0.65, "#808080"], [0.2, 0.5, 0.7, 0, 0.25, -0.65, "#808080"]]), beam = await file([[1.5, 0.1, 0.6, 0, 0, 0, "#808080"]]);
+  await air.glb(beam); const under = air.glb(posts); under.rotation.set(0.3, 0.4, 1.1); under.position.set(3, 2, 1);
+  const lying = [await air.glb(beam, { on: under }), await air.glb(beam, { on: under, turn: Math.PI / 2 })].map((g) => g.position.y.toFixed(3)).join();
+  T.assert(lying === "0.100,0.500", `on the board, and along the posts: ${lying}`);
+  const table5 = await file([[2, 0.1, 2, 0, 0.05, 0, "#808080"], ...[[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]].map(([x, z]) => [0.2, 0.5, 0.2, x, 0.25, z, "#808080"])]);
+  const between = await air.glb(beam, { on: air.glb(table5), turn: Math.PI / 2 });
+  T.assert(Math.abs(between.position.y - 0.1) < 1e-4, `between posts at the corners: ${between.position.y.toFixed(3)}`);
+  // only what's both bright and coloured gives light, whether its colour is a picture's or not
+  const five = await file([[0.8, 0.8, 0.2, -2, 0, 0, "#ffffff", 1], [0.8, 0.8, 0.2, -1, 0, 0, "#950000", 1], [0.8, 0.8, 0.2, 0, 0, 0, "#ff8a20", 1], [0.8, 0.8, 0.2, 1, 0, 0, "#ffffff"], [0.8, 0.8, 0.2, 2, 0, 0, "#ff8a20"]]);
+  const [glows, twin] = [await air.glb(five, { shine: 2 }), await air.glb(five, { shine: 2 })], mats = (g) => { const a = []; g.traverse((m) => m.isMesh && a.push(m.material)); return a; };
+  T.assert(mats(glows).length === 5 && mats(glows).every((m, i) => m === mats(twin)[i]), "two of a file share what they're made of");
+  const night5 = new THREE.Scene(), eye = new THREE.OrthographicCamera(-2.5, 2.5, 0.9, -0.1, 0.1, 10), sheet = new THREE.WebGLRenderTarget(50, 10, { type: THREE.FloatType }), dots = new Float32Array(50 * 10 * 4);
+  eye.position.z = 5; night5.add(glows); renderer.setRenderTarget(sheet); renderer.render(night5, eye); renderer.readRenderTargetPixels(sheet, 0, 0, 50, 10, dots); renderer.setRenderTarget(null);
+  const reds = [5, 15, 25, 35, 45].map((x) => dots[(5 * 50 + x) * 4]);
+  T.assert(reds[2] > 1 && reds[4] > 1 && reds[0] + reds[1] + reds[3] < 0.05, `what shines by itself: ${reds.map((v) => v.toFixed(2))}`);
+  // a lamp in a closed thing shines out of it; what stands beside still throws its shadow, and so does what that thing stands on
+  const yard = new THREE.Scene(), ground = new THREE.Mesh(new THREE.PlaneGeometry(12, 12).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial()), post = await file([[0.2, 2, 2, 0, 1, 0, "#808080"]]), pot = await file([[1, 1, 1, 0, 0.5, 0, "#808080"]]), slab = await file([[1.4, 0.2, 1.4, 0, 2.1, 0, "#808080"], [0.1, 2, 0.1, 0, 1, 0, "#808080"]]);
+  const pots = [await air.glb(pot, { at: [-3, 0, 0] }), await air.glb(pot, { on: await air.glb(slab, { at: [3, 0, 0] }) })], wall = await air.glb(post, { at: [-1.4, 0, 0] }), over = new THREE.OrthographicCamera(-6, 6, 6, -6, 0.1, 20), above = new THREE.WebGLRenderTarget(60, 60, { type: THREE.FloatType }), seen2 = new Float32Array(60 * 60 * 4);
+  ground.receiveShadow = true; over.position.y = 10; over.rotation.x = -Math.PI / 2; yard.add(ground, pots[0], pots[1].parent, wall); const inIt = pots.map((g) => { const l = air.lamp({ at: [0, 0.5, 0], strength: 4, bulb: false, halo: 0, shadow: true, light: true }); g.add(l); return l; });
+  const lights = (n) => { inIt.forEach((l, i) => { l.userData.light.visible = i === n; l.userData.light.castShadow = true; }); renderer.setRenderTarget(above); renderer.render(yard, over); renderer.readRenderTargetPixels(above, 0, 0, 60, 60, seen2); renderer.setRenderTarget(null); return (x, z) => seen2[(Math.round(29.5 - z * 5) * 60 + Math.round(29.5 + x * 5)) * 4]; };
+  const shadowed = renderer.shadowMap.enabled; renderer.shadowMap.enabled = true;
+  const by0 = lights(0), alone = [by0(-3, 2), by0(-5, 0), by0(-1.2, 0)], by1 = lights(1), high2 = [by1(3, 1.2), by1(3, 4)]; renderer.shadowMap.enabled = shadowed;
+  T.assert(alone[0] > 0.1 && alone[1] > 0.1 && alone[2] < 0.02, `a lamp in a pot shines out of it, and right behind the wall beside it's dark: ${alone.map((v) => v.toFixed(2))}`);
+  T.assert(high2[0] < 0.02 && high2[1] > 0.02, `and the table under it has its shadow: ${high2.map((v) => v.toFixed(2))}`);
+  // what can't be loaded is said
+  const say = console.error, bad = []; console.error = (x) => bad.push(String(x));
+  const none = await air.glb(URL.createObjectURL(new Blob(["no model"]))); air.surface("data:image/png;base64,AAAA#x", 1, 1, 1);
+  await T.until(() => bad.length > 3, 8000, "it says so of each file"); console.error = say;
+  T.assert(none.isGroup && bad.every((x) => x.includes("couldn't be loaded")), `what can't be loaded: ${bad}`);
+  // dust is as thick in a room as in a hall, and never larger than dust
+  const dust = (o) => air.particles("dust", o), many = (p) => p.geometry.instanceCount ?? p.geometry.attributes.aR.count, room = dust({ area: [7, 3, 6], count: 900, size: 0.05 }), hall = dust({ area: [20, 10, 20] });
+  T.assert(many(room) < 200 && many(hall) === 700 && room.material.uniforms.uSize.value < 0.014, `dust: ${many(room)} in a room, ${many(hall)} in a hall`);
+}
+
 // A lamp's strength reaches its light; another size is followed.
 const l = air.lamp({ strength: 1 });
 scene.add(l);
@@ -212,11 +299,30 @@ T.assert(Math.abs(camera.aspect - innerWidth / innerHeight) < 1e-6, "it fills th
 T.assert(scene.environment, "metal has something to mirror");
 
 // However a page asks for the kit, it's the same one; and who takes a piece of it before it's there is told how.
-T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 15 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
+T.assert((await Air()) === air && (await Air(THREE)) === air && Air.sky === air.sky && Object.keys(air).length === 17 && Object.keys(air).every((k) => Air[k] === air[k]), "await Air, await Air(THREE), Air.sky");
+// One that's used without having been taken out of it is there all the same, unless the page has something of that name; and
+// a name it doesn't have is told with those it has.
+T.assert(window.surface === air.surface && window.fire === air.fire && air.flame === air.fire, "its pieces are on window, and a flame is a fire");
+const pond = document.createElement("i");
+pond.id = "water";
+document.body.append(pond);
+T.assert(window.water === pond, "the page's own element goes first");
+pond.remove();
+window.sky = 5;
+T.assert(window.sky === 5 && air.sky !== 5, "and so does what it puts there");
+let has = "";
+try { air.candles({}); } catch (e) { has = e.message; }
+T.assert(has.startsWith("air-kit.js has no candles. It has tick, sky, glow, ") && !("then" in air), has);
+T.assert(THREE.ShaderChunk.lights_pars_begin.includes("+ .3 * min( decayExponent"), "a lamp is as wide as a lantern");
+delete window.mist;
+window.beam = 7; // the page's own, there before the kit is
 const loaded = Air, tag = document.createElement("script");
 await new Promise((done) => { tag.src = "air-kit.js"; tag.onload = done; document.head.append(tag); });
 let said = "";
 try { const { mist } = Air; mist(); } catch (e) { said = e.message; }
 window.Air = loaded;
+let early = "";
+try { window.mist({}); } catch (e) { early = e.message; }
+T.assert(early === said && window.beam === 7, `${early} ${window.beam}`);
 T.assert(said === "Air.mist isn't there yet. Write this first: const { mist } = await Air;", said);
 return "boat afloat, water mirrors, " + Object.keys(ways).length + " pieces drawn, " + renderer.info.programs.length + " shaders";

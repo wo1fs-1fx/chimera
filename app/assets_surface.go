@@ -372,6 +372,21 @@ func (l *layer) cheapest(round bool) []int {
 	return way
 }
 
+// laidOut is how often a piece of w by h points is laid side by side, across and down, for a picture of about side points
+// each way that's square: one that's much longer one way than the other would come out stretched.
+func laidOut(w, h, side int) (nx, ny int) {
+	least := math.Inf(1)
+	for i := 1; i <= 3; i++ {
+		for j := 1; j <= 3; j++ {
+			a, b := float64(i*w), float64(j*h)
+			if cost := 3*math.Abs(math.Log(a/b)) + 0.5*math.Abs(math.Log(math.Sqrt(a*b)/float64(side))) + 0.05*float64(i*j-1); cost < least-1e-9 {
+				nx, ny, least = i, j, cost
+			}
+		}
+	}
+	return nx, ny
+}
+
 // meetItself is a picture of a surface whose edges meet, square, and how much of the picture its side is.
 func meetItself(img *image.NRGBA) (*image.NRGBA, float64) {
 	b := img.Bounds()
@@ -394,17 +409,7 @@ func meetItself(img *image.NRGBA) (*image.NRGBA, float64) {
 	}
 	a := l.joined(false, 0)
 	a = a.turned().joined(true, a.w*l.h/l.w).turned()
-	// one that's much longer one way than the other is laid out more than once, so that the picture is square and nothing in it stretched
-	side := float64(max(l.w, l.h))
-	nx, ny, least := 1, 1, math.Inf(1)
-	for i := 1; i <= 3; i++ {
-		for j := 1; j <= 3; j++ {
-			w, h := float64(i*a.w), float64(j*a.h)
-			if cost := 3*math.Abs(math.Log(w/h)) + 0.5*math.Abs(math.Log(math.Sqrt(w*h)/side)) + 0.05*float64(i*j-1); cost < least-1e-9 {
-				nx, ny, least = i, j, cost
-			}
-		}
-	}
+	nx, ny := laidOut(a.w, a.h, max(l.w, l.h))
 	w, h := float64(nx*a.w), float64(ny*a.h)
 	s := min(int(max(w, h)+0.5), surfaceMost)
 	out := image.NewNRGBA(image.Rect(0, 0, s, s))

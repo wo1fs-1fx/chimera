@@ -41,6 +41,8 @@ type PageCheck struct {
 	Kept []string `json:"kept,omitempty"`
 	// HeldFor is "files" when it was only for files from outside the chat's folder.
 	HeldFor string `json:"held_for,omitempty"`
+
+	view cameraView // what its camera sees of its things, for whoever knows what was asked for (page_unseen.go)
 }
 
 var pagePlayTime = 75 * time.Second // what it does itself has a minute of that (runSkillTest); shorter in a test
@@ -351,6 +353,7 @@ func runPlayPageCLI(file string) int {
 		return 2
 	}
 	pc := playPage(context.Background(), html, dir, false)
+	pc.missed("")
 	if cut && pc.Why == "" {
 		pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(html)}, pc.Problems...)
 	}
@@ -409,7 +412,7 @@ func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck
 		}
 		pc.Problems = append(pc.Problems, playWords(p))
 	}
-	pc.OK, pc.Hints = len(pc.Problems) == 0, run.Hints
+	pc.OK, pc.Hints, pc.view = len(pc.Problems) == 0, run.Hints, run.View
 	return pc
 }
 

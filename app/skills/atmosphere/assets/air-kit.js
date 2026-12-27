@@ -5,10 +5,15 @@
 // Reflector (both MIT licence).
 window.Air = ((make) => {
   // It needs three.js, which comes from the page's import map: const { sky, water, tick } = await Air;
-  const names = 'tick sky glow lamp beam water puddles waterHeight float cloudSea grass mist particles fire finish'.split(' '); let kit, coming;
-  const load = () => coming ??= Promise.all(['three', ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass'].map((n) => `three/addons/postprocessing/${n}.js`)].map((s) => import(s))).then(([THREE, ...of]) => kit = make(THREE, Object.assign({}, ...of)));
+  const names = 'tick sky glow lamp beam water puddles waterHeight float cloudSea grass mist particles fire glb surface finish'.split(' '); let kit, coming;
+  const load = () => coming ??= Promise.all(['three', ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass'].map((n) => `three/addons/postprocessing/${n}.js`)].map((s) => import(s))).then(([THREE, ...of]) => {
+    // A name it doesn't have is told as such where it's called, with those it has; a flame is a fire.
+    return kit = new Proxy(make(THREE, Object.assign({}, ...of)), { get: (all, n) => n in all || typeof n !== 'string' || n === 'then' ? all[n] : n === 'flame' ? all.fire : () => { throw new Error(`air-kit.js has no ${n}. It has ${names.join(', ')}.`); } });
+  });
   const Air = () => load(); Air.then = (ok, no) => load().then(ok, no);
   for (const n of names) Object.defineProperty(Air, n, { enumerable: true, get() { if (!kit) throw new Error(`Air.${n} isn't there yet. Write this first: const { ${n} } = await Air;`); return kit[n]; } });
+  // A page that uses one without having taken it out of the kit finds it on window, unless something else has that name there.
+  for (const n of names) if (!(n in window)) Object.defineProperty(window, n, { configurable: true, get: () => document.getElementById(n) || (kit ? kit[n] : () => Air[n]()), set: (value) => Object.defineProperty(window, n, { value, configurable: true, writable: true, enumerable: true }) });
   return Air;
 })((THREE, { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass }) => {
 
@@ -50,6 +55,7 @@ const END = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n
 
 /** Once a frame, with the seconds since the start. */
 function tick(seconds) {
+  for (const m of moving) m.update(Math.min(.1, Math.max(0, seconds - m.at0))), m.at0 = seconds;
   shared.uTime.value = seconds;
   const lit = (l) => { let p = l; while (p.visible && p.parent) p = p.parent; return p.visible && !!p.isScene; }; // what was taken out of the scene gives no light
   const sea = seas.find(lit); shared.uSea.value = sea ? sea.getWorldPosition(here).y + .35 * sea.material.uniforms.uHigh.value : -1e4;
@@ -106,6 +112,8 @@ function sky(o) {
 
 // ---- light -----------------------------------------------------------------------------------------------------------
 let soft;
+// A lamp is as wide as a lantern, not a point: what stands right beside it is lit well, not burnt out.
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('max( pow( lightDistance, decayExponent ), 0.01 )', '( pow( lightDistance, decayExponent ) + .3 * min( decayExponent, 1. ) )');
 /** A soft round glow that always looks at the camera. */
 function glow(o) {
   o = said(o); if (!soft) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 16; i++) g.addColorStop(i / 16, `rgba(255,255,255,${((1 - i / 16) ** 2.6).toFixed(3)})`); x.fillStyle = g; x.fillRect(0, 0, 128, 128); soft = new THREE.CanvasTexture(c); }
@@ -116,7 +124,7 @@ function glow(o) {
 function lamp(o) {
   o = said(o); const c = col(o.colour, '#ffb765'), k = num(o.strength, 1), size = num(o.size, .08), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
   if (o.bulb !== false) { const b = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 14), new THREE.MeshBasicMaterial({ color: mix(c, '#ffffff', .35).multiplyScalar(2.6), fog: false })); g.add(b); g.userData.bulb = b; }
-  const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.003; l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } g.add(l);
+  const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.04 / l.shadow.camera.far; /* 4 cm: it's a share of how far the light sees */ l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } l.shadow.camera.userData.of = g; g.add(l);
   Object.assign(g.userData, { colour: c, strength: k, light: l, flicker: num(o.flicker, 0), seed: lamps.length * 5.3 }); if (o.halo !== 0 && o.halo !== false) { const h = glow({ colour: c, size: num(o.halo, .35 + size * 12), strength: .5 }); g.add(h); g.userData.halo = h; }
   for (const k of ['strength', 'intensity']) Object.defineProperty(g, k, { get: () => g.userData.strength, set: (v) => { g.userData.strength = v; } });
   lamps.push(g); return g;
@@ -225,6 +233,55 @@ function keepDry(boat, level) {
 /** Lets a boat ride on the water, which stays out of its hull: call it once a frame. draught is how deep it sits, length how long it is. */
 function float(boat, w, o) { if (boat?.userData?.waves) [boat, w] = [w, boat]; o = said(o); keepDry(boat, num(o.draught, 0) / (boat.scale.y || 1)); const L = num(o.length, 2) / 2, d = num(o.draught, 0), x = boat.position.x, z = boat.position.z, a = boat.rotation.y, c = Math.cos(a) * L, s = Math.sin(a) * L; boat.position.y = waterHeight(w, x, z) - d; boat.rotation.order = 'YXZ'; boat.rotation.z = Math.atan2(waterHeight(w, x + c, z - s) - waterHeight(w, x - c, z + s), 2 * L); boat.rotation.x = -Math.atan2(waterHeight(w, x + s, z + c) - waterHeight(w, x - s, z - c), 2 * L); }
 
+// ---- models and materials --------------------------------------------------------------------------------------------
+const files = new Map(), moving = new Set(), down = V(0, -1, 0); let tools;
+/** A 3D model from a file beside the page: a group that's there at once and is filled when the file has come. It stands on
+ *  its own y = 0. With on, it stands on another thing, as high as that one is at this place, and moves along with it. */
+function glb(file, o) {
+  o = said(o); const g = new THREE.Group(), base = o.on?.isObject3D ? o.on : null, a = Array.isArray(o.at) ? o.at : null; g.name = String(file).split('/').pop().replace(/\.\w+$/, '');
+  g.position.copy(base && a ? V(num(a[0], 0), 0, num(a[a.length - 1], 0)) : vec(o.at, [0, 0, 0])); g.rotation.y = num(o.turn, 0); if (base) { base.add(g); g.userData.stands = base; }
+  tools ??= Promise.all(['loaders/GLTFLoader', 'utils/SkeletonUtils'].map((n) => import(`three/addons/${n}.js`))).then(([a, b]) => ({ loader: new a.GLTFLoader(), clone: b.clone }));
+  if (!files.has(file)) files.set(file, tools.then((t) => t.loader.loadAsync(file)));
+  g.userData.here = Promise.all([tools, files.get(file)]).then(async ([t, f]) => {
+    const m = t.clone(f.scene), hold = new THREE.Group(); hold.add(m); hold.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(hold), c = b.getCenter(V(0, 0, 0)), s = num(o.height, 0) > 0 ? o.height / Math.max(1e-6, b.max.y - b.min.y) : num(o.scale, 1);
+    hold.scale.setScalar(s); hold.position.set(-c.x * s, -b.min.y * s, -c.z * s); m.traverse((x) => { if (x.isMesh) { x.castShadow = x.receiveShadow = true; x.onBeforeShadow = (r, y, c, from, geo) => { if (within(from.userData.of) === g) { x.userData.whole = geo.drawRange.count; geo.drawRange.count = 0; } }; x.onAfterShadow = (r, y, c, from, geo) => { if (within(from.userData.of) === g) geo.drawRange.count = x.userData.whole; }; if (num(o.shine, 0) > 0) x.material = shining(x.material, o.shine); } }); g.add(hold);
+    if (f.animations.length) { const want = String(o.play || 'idle').toLowerCase(), clip = f.animations.find((a) => a.name.toLowerCase() === want) || f.animations.find((a) => a.name.toLowerCase().includes(want)) || f.animations[0], mix = new THREE.AnimationMixer(m); mix.clipAction(clip).play(); mix.at0 = shared.uTime.value; moving.add(mix); }
+    if (base) { await base.userData.here; stand(g, base, (b.max.x - b.min.x) * s, (b.max.z - b.min.z) * s); }
+    for (let p = g; p; p = p.parent) if (lids.has(p)) { lids.get(p).lid?.removeFromParent(); lids.delete(p); } // a boat's hold is known only now
+  }).catch((e) => console.error(`${file} couldn't be loaded: ${e.message}`));
+  g.then = (ok, no) => { delete g.then; return g.userData.here.then(() => ok(g), no); }; // so that `await glb(…)` waits until it's there and stands
+  return g;
+}
+// the thing a lamp hangs in. A thing throws no shadow of its own lamp: a light in a pot or a lantern has to get out of it
+const within = (l) => { let p = l?.parent; while (p && !p.userData.here) p = p.parent; return p; };
+// puts a thing down on what it stands on: rays from above, in the middle of it and round it, and the height most of them say
+function stand(g, base, wide, long) {
+  base.updateWorldMatrix(true, true); const mine = []; base.traverse((x) => { if (x.isMesh && x.visible) { let p = x; while (p && p !== base && !p.userData.stands) p = p.parent; if (p === base) mine.push(x); } });
+  const high = 1e3, dir = down.clone().transformDirection(base.matrixWorld), ray = new THREE.Raycaster(V(0, 0, 0), dir), c = Math.cos(g.rotation.y), s = Math.sin(g.rotation.y), hits = [];
+  for (const [x, z] of [[0, 0], [.33, 0], [-.33, 0], [0, .33], [0, -.33]]) {
+    const at = V(g.position.x + x * wide * c + z * long * s, high, g.position.z - x * wide * s + z * long * c); ray.set(base.localToWorld(at), dir); const hit = ray.intersectObjects(mine, false)[0];
+    if (hit) hits.push(base.worldToLocal(hit.point.clone()).y);
+  }
+  if (hits.length) g.position.y = hits.sort((a, b) => a - b)[hits.length >> 1];
+  else console.warn(`${g.name} stands beside ${base.name || 'the thing it should stand on'}, not on it: at is [to the right, to the front] from that one's middle, in metres`);
+}
+// a material whose bright, coloured parts give light by themselves: lamp glass, flames, lit windows
+const shiny = new Map();
+function shining(m, k) {
+  if (Array.isArray(m)) return m.map((x) => shining(x, k)); if (!m.isMeshStandardMaterial) return m; const key = m.uuid + k; if (shiny.has(key)) return shiny.get(key); const c = m.clone();
+  if (!m.map) { const hi = Math.max(m.color.r, m.color.g, m.color.b), lo = Math.min(m.color.r, m.color.g, m.color.b); if (hi > .6 && hi - lo > .3) { c.emissive.copy(m.color); c.emissiveIntensity = k; } shiny.set(key, c); return c; }
+  c.emissive.set('#ffffff'); c.emissiveMap = m.map; c.emissiveIntensity = k;
+  c.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ vec3 e = emissiveColor.rgb; float hi = max(e.r, max(e.g, e.b)), lo = min(e.r, min(e.g, e.b)); totalEmissiveRadiance *= smoothstep(.35, .9, hi) * smoothstep(.12, .45, hi - lo); }'); };
+  shiny.set(key, c); return c;
+}
+/** The material of a ground or a wall that repeats, from its three files (assets/bricks.jpg, -normal.png, -rough.jpg): for
+ *  a face so many metres wide and high; every is how many metres one picture covers. */
+function surface(file, across, up, every) {
+  file = String(file).replace(/\.(jpg|jpeg|png)$/i, ''); const e = num(every, 2), load = (end, colour) => { const t = new THREE.TextureLoader().load(file + end, undefined, undefined, () => console.error(`${file + end} couldn't be loaded`)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(num(across, 4) / e, num(up, 4) / e); t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const map = load('.jpg', true), rough = load('-rough.jpg'); return new THREE.MeshStandardMaterial({ map, normalMap: load('-normal.png'), roughnessMap: rough, aoMap: rough });
+}
+
 // ---- clouds from above -----------------------------------------------------------------------------------------------
 /** A sea of clouds, seen from above: things can stand in it. at.y is its middle. */
 function cloudSea(o) {
@@ -292,7 +349,7 @@ const KINDS = { // n how many, size in metres, fall in metres a second, sway, ad
 /** Small things in the air: 'dust', 'snow', 'rain', 'embers', 'fireflies', 'petals', 'leaves', 'bubbles' or 'stars'. */
 function particles(kind, o) {
   if (kind && typeof kind === 'object') { o = kind; kind = o.kind || o.type; } o = said(o); const K = KINDS[String(kind).toLowerCase()] || KINDS.dust, A = vec(o.area, [20, 10, 20]), w = Array.isArray(o.wind) ? [num(o.wind[0], 0), num(o.wind[o.wind.length - 1], 0)] : [num(o.wind, 0), 0];
-  let big = num(o.size, K.size) / K.size; if (K.long) big = Math.min(1.5, Math.max(.6, Math.pow(big, .4))); // rain is asked for by the drop, .02 or .05, and that drawn as a streak is a curtain
+  let big = num(o.size, K.size) / K.size, few = 1; if (K.add && !K.long) { few = Math.min(1, Math.max(.1, (A.x * A.y * A.z / 4000) ** .6)); if (K === KINDS.dust) big = Math.min(big, 1.1); } if (K.long) big = Math.min(1.5, Math.max(.6, Math.pow(big, .4))); // rain is asked for by the drop, .02 or .05, and that drawn as a streak is a curtain
   const mat = material({ transparent: true, depthWrite: false, blending: K.add ? THREE.AdditiveBlending : THREE.NormalBlending, side: THREE.DoubleSide }, { uA: u(A), uSize: u(K.size * big), uLit: u(K.long ? 1.2 : 2.2), uLong: u(K.long || 1), uFall: u(K.fall * num(o.speed, 1)), uSway: u(K.sway), uWind: u(new THREE.Vector2(...w)), uCol: u(col(o.colour, K.colour)), uK: u(num(o.strength, 1) * (K.a || 1) / (K.long ? big : 1)), uSoft: u(K.soft || 0), uBlink: u(K.blink || 0), uTurn: u(K.turn || 0), uRing: u(K.ring || 0), uAdd: u(K.add || 0) }, /* glsl */`
     attribute vec4 aR; varying vec2 vUv; varying float vA, vR; varying vec3 vAt; uniform float uSize, uLong, uFall, uSway, uBlink, uTurn; uniform vec2 uWind; uniform vec3 uA;
     void main() {
@@ -306,7 +363,7 @@ function particles(kind, o) {
     void main() {
       float d = length(vUv), a = uTurn > .5 ? 1. - smoothstep(.86, 1., length(vUv * vec2(1., 1. + .5 * vUv.x))) : uSoft > .5 ? pow(max(0., 1. - d), 1.6) * 1.6 : 1. - smoothstep(.5, 1., abs(vUv.x)); if (uRing > .5) a = smoothstep(.7, .9, d) * (1. - smoothstep(.92, 1., d)) + .5 * (1. - smoothstep(0., .25, length(vUv - vec2(-.4, .4)))); a = min(1., a) * vA * uK; if (a < .004) discard;
       vec3 around = (uHorizon + uTop) * 1.1 + uSunCol * .45 + .03 + lampsAt(vAt, .45) * uLit + beamsAt(vAt) * 2.4; gl_FragColor = vec4(uCol * (uAdd > 0. ? vec3(uAdd) + (uAdd < 1. ? around : vec3(0.)) : around * (.8 + .4 * vR)), a);${END}`);
-  const m = new THREE.Mesh(cards(Math.min(80000, Math.round(num(o.count, K.n)))), mat); m.frustumCulled = false; m.renderOrder = 7; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
+  const m = new THREE.Mesh(cards(Math.min(80000, Math.round(Math.min(num(o.count, K.n * few), K === KINDS.dust ? K.n * few * 1.6 : 1e9)))), mat); m.frustumCulled = false; m.renderOrder = 7; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
 }
 
 /** A fire with its embers and its flickering light. size is how high it burns; its foot stands at its place. */
@@ -334,5 +391,5 @@ function finish(...given) {
     void main() { vec3 c = texture2D(tDiffuse, vUv).rgb * uTint; vec2 d = vUv - .5; c *= 1. - uV * smoothstep(.1, .8, dot(d, d) * 2.); c += (h(gl_FragCoord.xy + fract(uTime) * 91.7) - .5) * (uG + .006); gl_FragColor = vec4(c, 1.); }` }));
   const fit = () => { const w = innerWidth, h = innerHeight; if (camera.isPerspectiveCamera) { camera.aspect = w / h; camera.updateProjectionMatrix(); } renderer.setSize(w, h); c.setPixelRatio(renderer.getPixelRatio()); c.setSize(w, h); }; addEventListener('resize', fit); fit(); return { render: () => c.render(), composer: c, bloom, resize: fit };
 }
-return { tick, sky, glow, lamp, beam, water, puddles, waterHeight, float, cloudSea, grass, mist, particles, fire, finish };
+return { tick, sky, glow, lamp, beam, water, puddles, waterHeight, float, cloudSea, grass, mist, particles, fire, glb, surface, finish };
 });

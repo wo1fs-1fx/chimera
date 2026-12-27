@@ -85,7 +85,7 @@ func (a *App) toolsFor(sess *Session, req chatReq, text string, kept SessionMess
 		return ModelInfo{}, false
 	case req.Edits, asksForFix(text), (req.Regenerate || req.EditAt != nil) && changeLine(kept.EditLine):
 		return ModelInfo{}, false // a change to the page the chat has (page_edit.go)
-	case kept.By == byChimera, slices.ContainsFunc(called, func(sk Skill) bool { return sk.Assets || sk.Characters }):
+	case kept.By == byChimera, slices.ContainsFunc(called, func(sk Skill) bool { return sk.Assets || sk.Characters || ofScene(sk, req.Detail) }):
 		return ModelInfo{}, false // models Chimera makes for a page, asked for in the reply (assets_reply.go)
 	}
 	return a.toolsModel(req)

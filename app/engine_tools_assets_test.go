@@ -519,7 +519,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	}
 	plan, wait := reply.Rounds[0].Calls[0], reply.Rounds[2].Calls[0]
 	for _, want := range []string{"Chimera is making 4 assets on this computer.", "assets/crate.glb (object \"crate\": a wooden crate): 1.10 m on its longest side",
-		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than this chat's Detail allows", "They aren't in the folder yet"} {
+		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than this chat's Detail allows", "They aren't in the folder yet", "function surface(file, across, up, every)"} {
 		if !strings.Contains(plan.Result, want) {
 			t.Errorf("make_assets' answer lacks %q:\n%s", want, plan.Result)
 		}
@@ -532,7 +532,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 			t.Errorf("asset_status lacks %q:\n%s", want, wait.Result)
 		}
 	}
-	for _, f := range []string{"assets/crate.glb", "assets/barrel.glb", "assets/pump.glb", "assets/ground.jpg", "game.html"} {
+	for _, f := range []string{"assets/crate.glb", "assets/barrel.glb", "assets/pump.glb", "assets/ground.jpg", "assets/ground-normal.png", "assets/ground-rough.jpg", "game.html"} {
 		if _, err := os.Stat(filepath.Join(folder, f)); err != nil {
 			t.Error(err)
 		}

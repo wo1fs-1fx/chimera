@@ -63,6 +63,9 @@ type Skill struct {
 	Characters bool `json:"characters,omitempty"`
 	// It asks Chimera for game assets (assets.go): props, plants, the ground and sky.
 	Assets bool `json:"assets,omitempty"`
+	// Scene is a skill whose scenes are filled with things Chimera makes, when Detail is medium or more ("assets: scene",
+	// assets_scene.go).
+	Scene bool `json:"scene,omitempty"`
 	// A starting point for a game (metadata.game): a chat that started from one gets no
 	// other picked by its words later (skills_pick.go).
 	Game bool `json:"game,omitempty"`
@@ -325,7 +328,7 @@ func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill
 	sk.Game, sk.WithGames = head["metadata.game"] == "true", head["metadata.with_games"] == "true"
 	sk.Adds = head["metadata.adds"] == "true"
 	sk.Characters = head["metadata.characters"] == "true"
-	sk.Assets = head["metadata.assets"] == "true"
+	sk.Assets, sk.Scene = head["metadata.assets"] == "true", head["metadata.assets"] == "scene"
 	sk.Style, sk.Look = head["metadata.style"] == "true", head["metadata.look"] == "true"
 	for _, n := range strings.Split(head["metadata.beside"], ",") {
 		if n = strings.TrimSpace(n); n != "" {

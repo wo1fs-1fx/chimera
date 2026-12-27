@@ -8441,6 +8441,7 @@ function refreshPickers() {
 
 // Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
 const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground, walls or sky · high 3, 6 and 5 · max 4, 12 and 8";
+const DETAIL_SCENES = "medium 1 character, 6 things and 3 grounds or walls · high 2, 12 and 4 · max 3, 24 and 6, and with low or off it's built in code"; // assets_scene.go
 const DETAIL_PICTURES = "low 6 · medium 12 · high 20 · max 30";
 function syncDetail(eng) {
   const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
@@ -8456,7 +8457,7 @@ function syncDetail(eng) {
   const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
   // A page's pictures are an engine's to ask for (tool set 12, assets_picture.go).
   const s = railSess(), set = !eng ? 0 : s && s.note_for === eng.id ? s.tool_set || 0 : eng.tool_set || 0;
-  setProp(wrap, "title", `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. Each 3D item takes about 3 minutes on one computer`
+  setProp(wrap, "title", `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. For a 3D scene with /atmosphere: ${DETAIL_SCENES}. Each 3D item takes about 3 minutes on one computer`
     + `${set >= 12 && a.picture ? `. And the pictures it may have made for a page, about half a minute each: ${DETAIL_PICTURES}` : ""}; now made on ${where}.`);
   fitSelect(sel);
 }

@@ -1,0 +1,228 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What's missing in a picture is said of what was asked for by name, wherever that is, and when hardly anything is in it.
+func TestWhatACameraDoesntSeeIsSaid(t *testing.T) {
+	view := func(things ...string) (v cameraView) { // "desk" is seen, "cat behind the camera" isn't
+		v.Eye, v.Way = [3]float64{4.6, 1.7, 2.6}, [3]float64{0, -0.03, -1}
+		for _, s := range things {
+			name, where, _ := strings.Cut(s, " ")
+			v.Things = append(v.Things, viewThing{Name: name, Seen: map[bool]int{true: 40}[where == ""], Where: where, At: [3]float64{1, 0.5, -2}})
+		}
+		return v
+	}
+	const camera, now = " The camera stands at 4.6, 1.7, 2.6 and looks along 0, -0.03, -1.", " at 1, 0.5, -2"
+	put := func(what ...string) string { // no other place was tried
+		if len(what) == 0 {
+			return camera + " Move it, or what's in its way, so that they show."
+		}
+		for i := range what {
+			what[i] = "`" + what[i] + "`" + now
+		}
+		return camera + " Put them where it sees them: " + andList(what) + " now. Or move it, or what's in its way."
+	}
+	asked := "A wizard's workshop: his desk, bookshelves up to the ceiling, his cat, a street lamp and wolves. The wizard stands at his work."
+	hidden := []string{"desk hidden behind `wall`", "wizard hidden behind `wall`", "chair hidden behind `wall`", "globe hidden behind `wall`", "orrery hidden behind `wall`", "chest left of the picture", "skull behind the camera"}
+	for _, c := range []struct {
+		what   string
+		view   cameraView
+		asked  string
+		expect string
+	}{
+		{"all is seen", view("desk", "wizard", "cat"), asked, ""},
+		{"nobody asked for what isn't", view("desk", "globe behind the camera", "chair"), asked, ""},
+		{"the cat", view("desk", "cat behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `cat` (behind the camera)." + put("cat")},
+		{"another cat is", view("desk", "cat behind the camera", "cat"), asked, ""},
+		{"whatever its file is called", view("desk", "old-black_cat2 behind the camera", "chair"), asked, "Asked for and placed, but not in its picture: `old-black_cat2` (behind the camera)." + put("old-black_cat2")},
+		{"it's only like one", view("desk", "cat-basket behind the camera", "chair"), asked, ""},
+		{"one of many", view("bookshelf left of the picture", "wolf below the picture", "streetlamp left of the picture"), asked,
+			"Asked for and placed, but not in its picture: `bookshelf` and `streetlamp` (left of the picture); `wolf` (below the picture)." + put("bookshelf", "wolf", "streetlamp")},
+		{"hardly anything", view(append(hidden, "books", "lamp")...), asked,
+			"Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`. Asked for and placed, but not in its picture: `desk` and `wizard` (hidden behind `wall`)." + put("desk", "wizard")},
+		{"and nobody asked for it", view(append(hidden, "books", "lamp")...), "", "Of the 9 different 3D models it places its camera sees 2. Most of the others are behind `wall`." + put()},
+		{"a third is enough", view(append(hidden, "books", "lamp", "vase", "rug")...), "", ""},
+		{"a few things alone", view(hidden[:6]...), "", ""},
+		{"with no names", view(" behind the camera", " behind the camera"), asked, ""},
+		{"nothing is known", cameraView{}, asked, ""},
+	} {
+		if got := c.view.words(c.asked); got != c.expect {
+			t.Errorf("%s:\n got %s\nwant %s", c.what, got, c.expect)
+		}
+	}
+	pc := PageCheck{Hints: []string{"one"}, view: view("cat behind the camera")}
+	if pc.missed("a dog"); len(pc.Hints) != 1 {
+		t.Errorf("a hint about nothing: %q", pc.Hints)
+	}
+	if pc.missed("a cat"); len(pc.Hints) != 2 {
+		t.Errorf("no hint: %q", pc.Hints)
+	}
+}
+
+// From another place more would show: the best of those that were tried is told, with what doesn't show from there either.
+func TestFromWhereACameraWouldSeeIt(t *testing.T) {
+	const wall = "hidden behind `wall`"
+	shows := func(near int, seen map[string]int) otherView {
+		return otherView{At: [3]float64{float64(len(seen)), 2, float64(near)}, To: [3]float64{0, 1, 0}, Seen: seen, Near: near}
+	}
+	from := func(at string, n int) string {
+		return fmt.Sprintf(" From %s one sees %d of the 4 kinds, tried out: camera.position.set(%s); camera.lookAt(0, 1, 0); (with OrbitControls, controls.target.set(0, 1, 0) too).", at, n, at)
+	}
+	const begins = " The camera stands at 0, 1, 5 and looks along 0, 0, -1."
+	for _, c := range []struct {
+		what   string
+		views  []otherView
+		expect string
+	}{
+		{"the one that shows most of what was asked for", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60}), shows(0, map[string]int{"desk": 90, "cat": 60, "skull": 30}), shows(0, map[string]int{"desk": 90, "vase": 60, "skull": 30})}, from("3, 2, 0", 3)},
+		{"what doesn't show from there either", []otherView{shows(0, map[string]int{"desk": 90, "cat": 60})}, from("2, 2, 0", 2) + " Still not to be seen from there: `skull` at 1, 1, 1. Put it where nothing hides it."},
+		{"seen, but hardly", []otherView{shows(0, map[string]int{"desk": 90, "cat": 24, "skull": 24})}, ""},
+		{"it loses one that was asked for", []otherView{shows(0, map[string]int{"cat": 90, "vase": 90})}, ""},
+		{"nearly all of it is one thing", []otherView{shows(0, map[string]int{"desk": 30000, "cat": 60})}, ""},
+		{"something stands right before it", []otherView{shows(2, map[string]int{"desk": 90, "cat": 60})}, ""},
+		{"none was tried", nil, ""},
+	} {
+		v := cameraView{Eye: [3]float64{0, 1, 5}, Way: [3]float64{0, 0, -1}, All: 64000, Views: c.views, Things: []viewThing{{Name: "desk", Seen: 80}, {Name: "vase", Where: wall}, {Name: "cat", Where: wall, At: [3]float64{2, 1, 1}}, {Name: "skull", Where: wall, At: [3]float64{1, 1, 1}}}}
+		if c.expect == "" {
+			c.expect = " Put them where it sees them: `cat` at 2, 1, 1 and `skull` at 1, 1, 1 now. Or move it, or what's in its way."
+		}
+		if got, want := v.words("a desk, a cat and a skull"), "Asked for and placed, but not in its picture: `cat` and `skull` ("+wall+")."+begins+c.expect; got != want {
+			t.Errorf("%s:\n got %s\nwant %s", c.what, got, want)
+		}
+	}
+}
+
+// kitPage is a page whose things come from the kit of /atmosphere, in a folder with stand-ins for them. inPage goes before
+// its first frame, camera is where that stands and where it looks.
+func kitPage(t *testing.T, camera, inPage string, things ...string) (page, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	put := func(from, to string) {
+		b, err := os.ReadFile(filepath.Join("skills", "atmosphere", "assets", from))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, to), b, 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("air-kit.js", "air-kit.js")
+	var list []string
+	for _, s := range things { // "desk 0 0 -3", and how high if it isn't 0.8
+		f := strings.Fields(s)
+		put(map[bool]string{true: "assets/oak.glb", false: "assets/crate.glb"}[f[0] == "tree"], "assets/"+f[0]+".glb")
+		list = append(list, fmt.Sprintf(`["%s", %s, %s, %s, %s]`, f[0], f[1], f[2], f[3], append(f, "0.8")[4]))
+	}
+	return `<!doctype html><html><body style="margin:0"><script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script src="air-kit.js"></script><script type="module">
+import * as THREE from "three";
+const { glb, sky, tick, mist } = await Air;
+const renderer = new THREE.WebGLRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement); scene.background = new THREE.Color("#557799");
+scene.add(new THREE.HemisphereLight("#fff", "#888", 3), mist({ at: [0, 1, 0], area: [4, 1, 4], count: 6 }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#998877" })); floor.name = "floor"; scene.add(floor);
+for (const [name, x, y, z, height] of [` + strings.Join(list, ", ") + `]) scene.add(glb("assets/" + name + ".glb", { at: [x, y, z], height }));
+const cam = [` + camera + `]; camera.position.set(cam[0], cam[1], cam[2]); camera.lookAt(cam[3], cam[4], cam[5]);
+` + inPage + `
+let before = null; renderer.setAnimationLoop((t) => { tick(t / 1000); move?.(t / 1000); renderer.render(scene, camera); });
+window.state = () => { const s = []; scene.traverse((o) => s.push(o.name + o.layers.mask + (o.material ? o.material.uuid : "") + o.visible)); return s.join() + (scene.background && scene.background.getHexString()) + renderer.getRenderTarget() + renderer.autoClear + renderer.shadowMap.autoUpdate + renderer.getClearAlpha(); };
+</script></body></html>`, dir
+}
+
+// In a real Chrome: which of a page's things its camera sees, and where the others are. The page is left as it was.
+func TestWhichThingsACameraSees(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	things := []string{"desk 0 0 -3 1.6", "cat 0 0 7", "lamp -9 0 -3", "shelf 9 0 -3", "skull 2 0 -6", "barrel -1.5 0 -4", "kite 0 9 -3", "cellar 0 -9 -3", "far 0 0 -4.2", "tree -2 0 -3"}
+	const wall = `const move = null; const wall = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 0.1), new THREE.MeshStandardMaterial()); wall.name = "wall"; wall.position.set(2, 1.5, -5); scene.add(wall);`
+	page, dir := kitPage(t, "0, 1.6, 3, 0, 0.6, -3", wall, things...)
+	pc := playPage(t.Context(), page, dir, false)
+	got := map[string]string{}
+	for _, x := range pc.view.Things {
+		got[x.Name] = x.Where
+		if x.Seen > 0 {
+			got[x.Name] = "seen"
+		}
+	}
+	for name, want := range map[string]string{"desk": "seen", "barrel": "seen", "tree": "seen", "cat": "behind the camera", "lamp": "left of the picture", "shelf": "right of the picture", "kite": "above the picture",
+		"cellar": "below the picture", "far": "hidden behind `desk`", "skull": "hidden behind `wall`, 2 × 3 × 0.1 units"} {
+		if got[name] != want {
+			t.Errorf("%s: %q, want %q", name, got[name], want)
+		}
+	}
+	if !pc.OK || pc.view.Eye != [3]float64{0, 1.6, 3} || pc.view.Way[2] > -0.98 {
+		t.Errorf("the play: %+v", pc)
+	}
+	// Asked for: the cat. The hint comes to check_page as well, unless its steps have moved the camera.
+	pc.missed("a desk with a lamp and a cat")
+	if n := len(pc.Hints); n != 1 || !strings.HasPrefix(pc.Hints[0], "Of the 10 different 3D models it places its camera sees 3. Asked for and placed, but not in its picture: `cat` (behind the camera); `lamp` (left of the picture). The camera stands at 0, 1.6, 3 and looks along 0, -0.16, -0.99.") {
+		t.Errorf("the hints: %q", pc.Hints)
+	}
+	// From where it says that more is seen, more is seen.
+	place := regexp.MustCompile("one sees (\\d+) of the 10 kinds, tried out: camera.position.set\\(([^)]*)\\); camera.lookAt\\(([^)]*)\\);").FindStringSubmatch(strings.Join(pc.Hints, " "))
+	if place == nil {
+		t.Fatalf("no other place: %q", pc.Hints)
+	}
+	from, _ := kitPage(t, place[2]+", "+place[3], wall, things...)
+	there, names := playPage(t.Context(), from, dir, false), map[string]bool{}
+	for _, x := range there.view.Things {
+		if x.Seen > 0 {
+			names[x.Name] = true
+		}
+	}
+	if n := len(names); fmt.Sprint(n) != place[1] || n <= 3 || !names["desk"] || !names["cat"] && !names["lamp"] {
+		t.Errorf("from %s, %s: %v, said were %s", place[2], place[3], names, place[1])
+	}
+	if err := os.WriteFile(filepath.Join(dir, "room.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "x", folder: dir, set: toolSetSite, asked: "a desk and a cat"}
+	if res, _, bad := toolCall(t, ts, "check_page", `{"path":"room.html"}`); bad || !strings.Contains(res, "\n- Of the 10 different 3D models it places its camera sees 3. Asked for and placed, but not in its picture: `cat` (behind the camera).") {
+		t.Errorf("check_page: %s", res)
+	}
+	if res, _, bad := toolCall(t, ts, "check_page", `{"path":"room.html","steps":[{"wait":0.1}]}`); bad || strings.Contains(res, "Asked for and placed") {
+		t.Errorf("with steps: %s", res)
+	}
+	// A camera that goes round says nothing of what isn't in the picture now; nor does a page with two things in it.
+	page, dir = kitPage(t, "0, 1.6, 3, 0, 0.6, -3", `const move = (t) => { camera.position.set(Math.sin(t / 3) * 6, 1.6, Math.cos(t / 3) * 6); camera.lookAt(0, 0.6, 0); };`, things...)
+	if pc := playPage(t.Context(), page, dir, false); !pc.OK || len(pc.view.Things) != 0 {
+		t.Errorf("a camera that moves: %+v", pc)
+	}
+	page, dir = kitPage(t, "0, 1.6, 3, 0, 0.6, -3", "const move = null;", "desk 0 0 -3", "cat 0 0 7")
+	if pc := playPage(t.Context(), page, dir, false); !pc.OK || len(pc.view.Things) != 0 {
+		t.Errorf("two things: %+v", pc)
+	}
+}
+
+// Looking at it changes nothing in the page.
+func TestAPageStaysAsItWasWhenItsThingsAreLookedFor(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page, dir := kitPage(t, "0, 1.6, 3, 0, 0.6, -3", "const move = null;", "desk 0 0 -3", "cat 0 0 7", "lamp -9 0 -3", "tree -2 0 -3")
+	rig, why := startPageRig(t.Context(), false)
+	if rig == nil {
+		t.Fatal(why)
+	}
+	defer rig.stop()
+	rig.asPlay(t.Context())
+	run := rig.run(t.Context(), page, dir, dir, `await T.until(() => window.state && window.__chimeraThree?.seen.size, 20000, "it draws"); await T.wait(1500);
+const was = state(), saw = JSON.parse(await (`+unseenJS+`)); const now = state();
+return was === now && saw.things.length === 4 && !window.__chimeraThree.quiet ? "as it was" : "changed: " + was + " / " + now + " / " + JSON.stringify(saw);`, "the test")
+	if len(run.Problems) != 0 || run.Said != "as it was" {
+		t.Errorf("%q %q", run.Said, run.Problems)
+	}
+	if slices.Contains(run.Hints, "") {
+		t.Error("an empty hint")
+	}
+}

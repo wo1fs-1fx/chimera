@@ -318,12 +318,13 @@ func (r *pageRig) stop() {
 // pageRun is how one page went: what its script gave back, and what went wrong.
 type pageRun struct {
 	Said     string
-	Problems []string // with "not in the chat's folder" for a file that isn't there
-	Hints    []string // what looks off in a page that's played, and may be meant so
-	Slow     string   // how slowly it draws, should its play not have come to its end (page_loops.go)
-	Offline  bool     // something it loads from the internet couldn't be reached
-	Silent   bool     // its Chrome gave no sign of life, and neither did another (silentWords)
-	Kept     []string // held: the sites it was kept from (web_guard.go)
+	Problems []string   // with "not in the chat's folder" for a file that isn't there
+	Hints    []string   // what looks off in a page that's played, and may be meant so
+	View     cameraView // which of its things the camera of a page that's played sees (page_unseen.go)
+	Slow     string     // how slowly it draws, should its play not have come to its end (page_loops.go)
+	Offline  bool       // something it loads from the internet couldn't be reached
+	Silent   bool       // its Chrome gave no sign of life, and neither did another (silentWords)
+	Kept     []string   // held: the sites it was kept from (web_guard.go)
 	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
 	// was given that a hidden Chrome can't give (playStandIns)
 	Dialogs []string
@@ -527,6 +528,9 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 			}
 		}
 	}
+	if r.play.Load() && !stuck && !r.brief {
+		out.View = whatItSees(ctx, r.cc)
+	}
 	if r.play.Load() && !stuck { // page_loops.go
 		frames := watchedFrames(ctx, r.cc)
 		out.Slow = frames.slowly()
@@ -563,10 +567,12 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 	for _, s := range log.exceptions {
 		problems = append(problems, "script error: "+s)
 	}
-	for _, s := range log.errors {
-		problems = append(problems, "console error: "+s)
-	}
 	failed := append([]string(nil), log.failed...)
+	for _, s := range log.errors {
+		if !onlyOfFiles(s, failed) {
+			problems = append(problems, "console error: "+s)
+		}
+	}
 	log.mu.Unlock()
 	for _, s := range whereLibrariesAre(ctx, failed) {
 		problems = append(problems, "didn't load: "+s)
@@ -591,6 +597,20 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 	out.Problems = problems
 	return out
 }
+
+// onlyOfFiles says whether an error the page wrote says no more than that a file didn't load, which is said of that file
+// too, and better: with the names of those that are there.
+func onlyOfFiles(said string, failed []string) bool {
+	if !didntLoadRe.MatchString(said) {
+		return false
+	}
+	return slices.ContainsFunc(failed, func(f string) bool {
+		file, _, ok := strings.Cut(strings.TrimPrefix(f, "`"), "`: ")
+		return ok && strings.HasPrefix(f, "`") && strings.Contains(said, file)
+	})
+}
+
+var didntLoadRe = regexp.MustCompile(`(?i)\b(?:404|not found|(?:couldn't|could not|failed to|can't|cannot|error) (?:be )?(?:load\w*|fetch\w*|open\w*|find))\b`)
 
 // inScene begins what's wrong with a page's 3D scene.
 const inScene = "in its 3D scene: "
