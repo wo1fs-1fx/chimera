@@ -278,6 +278,7 @@ func (m *drawnModel) heldEach(drawing *image.NRGBA) (best, shape [6]float64) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
+			defer unharmed("a model couldn't be held against its drawing")
 			turned := make([]speck, len(s))
 			for i := range s {
 				turned[i] = speck{turn3(ups[u], s[i].at), s[i].colour}
@@ -361,6 +362,7 @@ func (m *drawnModel) waysSheet(order []int) ([]byte, error) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
+			defer unharmed("a model couldn't be drawn")
 			tile := m.turned(ups[u]).draw(drawnView{30, 14}, wayTile-6, wayTile-6, 0.8, 2, true)
 			letter(tile, i, 8, 8, 5)
 			at := image.Pt(i%3*wayTile+3, i/3*wayTile+3)
@@ -491,6 +493,8 @@ func turnedGLB(glb []byte, way int) []byte {
 // done, or seen. Such a model is one thing of one piece; one with a skeleton stands as its bones do, and one of many parts was
 // put together by a program that knows which way is up.
 func standsRight(ctx context.Context, glb, drawing []byte, ask func(ctx context.Context, sheet []byte) (int, bool)) (out []byte, note string) {
+	out = glb
+	defer unharmed("which way up a model stands couldn't be seen")
 	m, ok := readDrawn(glb)
 	if !ok || m.skinned || m.things != 1 {
 		return glb, ""

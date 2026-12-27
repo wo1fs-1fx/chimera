@@ -39,7 +39,8 @@ var rigMoments = []struct {
 
 // rigTrouble says what's off with how a rigged model moves, in words for whoever uses it: "" when nothing is, or when it
 // can't be told (no skin, another skeleton than the rig tool's, a file that isn't stored plainly).
-func rigTrouble(glb []byte) string {
+func rigTrouble(glb []byte) (off string) {
+	defer unharmed("a rig couldn't be measured")
 	r, ok := readRig(glb)
 	if !ok {
 		return ""
@@ -97,6 +98,7 @@ func rigTrouble(glb []byte) string {
 			}
 			a, b := part[lead[e[0]]], part[lead[e[1]]]
 			switch {
+			case a == "" || b == "": // it follows the root, or a bone that's no part of the body: nothing to go by
 			case !leg(a) || !leg(b):
 				above++
 				torn[a]++
@@ -158,6 +160,9 @@ func worstParts(torn map[string]int) string {
 	}
 	add("its chest", torn["chest"])
 	add("its head", torn["head"])
+	if len(all) == 0 {
+		return "some of its parts"
+	}
 	slices.SortStableFunc(all, func(a, b place) int { return b.many - a.many })
 	names := []string{all[0].name}
 	if len(all) > 1 && 3*all[1].many >= all[0].many {

@@ -571,7 +571,7 @@ func TestAToolsModelInAChatIsLookedOver(t *testing.T) {
 	}
 	right := chair(t)
 	standInHead(t, a.dataDir, "chairs", `{"chimera_plugin":1,"id":"chairs","name":"Chairs","version":"1","summary":"a 3D model of a chair","task_kinds":["mesh-generation"],`+
-		`"produces":["model/gltf-binary"],"accepts":["image/png"],"optional_input":true,"entry":"run.py","interpreter":"python3"}`, "chair.glb", turnedGLB(right, 1))
+		`"produces":["model/gltf-binary"],"accepts":["image/png","model/gltf-binary"],"optional_input":true,"entry":"run.py","interpreter":"python3"}`, "chair.glb", turnedGLB(right, 1))
 	a.tools.scan()
 	gen := &generation{id: "g1", sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -620,6 +620,21 @@ func TestAToolsModelInAChatIsLookedOver(t *testing.T) {
 	}
 	contents, images := sentImages(t, o.asked[0])
 	format, _ := json.Marshal(o.asked[0]["format"])
+	was := len(o.asked)
+	o.mu.Unlock()
+	// A model that somebody handed in lies as they want it.
+	gen = &generation{id: "g3", sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+	a.runPluginChat(ctx, gen, chatReq{}, "thin it out", &SessionFile{Name: "chair.glb", MIME: "model/gltf-binary"}, right,
+		&pluginChoice{PluginCandidate: PluginCandidate{ID: "chairs", Name: "Chairs", Produces: []string{"model/gltf-binary"}}})
+	replay, _ = gen.Subscribe()
+	i := slices.IndexFunc(replay, func(e genEvent) bool { return e.Type == "file" })
+	if i < 0 || replay[i].File.Note != "" {
+		t.Errorf("a model that was handed in: %+v", replay)
+	}
+	o.mu.Lock()
+	if len(o.asked) != was {
+		t.Error("a model that was handed in was looked at")
+	}
 	if contents[1] != wayQuestion.ask || len(images[1]) != 1 || !strings.Contains(string(format), `"right"`) || o.asked[0]["think"] != false {
 		t.Errorf("asked %q with %d pictures, by %s", contents, len(images[1]), format)
 	}

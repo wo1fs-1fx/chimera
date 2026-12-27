@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"log"
 	"math"
 	"slices"
 )
@@ -30,6 +31,14 @@ type drawnModel struct {
 type drawnStuff struct {
 	colour [3]float64
 	img    *image.NRGBA // nil: the colour alone
+}
+
+// unharmed, deferred, is for whatever looks over a 3D model. Every file of a chat comes that way, from other computers and
+// their tools too, and none of them may end Chimera: what went wrong is logged, and the model stays as it is.
+func unharmed(what string) {
+	if e := recover(); e != nil {
+		log.Printf("assets: %s: %v", what, e)
+	}
 }
 
 const (
