@@ -37,7 +37,33 @@ var orchNamed = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_./-]*\.[A-Za-z][A-Z
 // settleBuild has a build that's checked and doesn't say what it makes make the files that the request names, of the kinds the
 // checks are for: those that nobody else makes and that aren't there yet, or, with none of those, the person's own.
 func (c *orchCatalogue) settleBuild(p *orchPlan, given []string) {
-	if p.Build == nil || len(p.Build.Makes) > 0 {
+	if p.Build == nil {
+		return
+	}
+	// A check that names no file, and is for none that the build makes, is of what the pieces made.
+	var checks orchChecks
+	for _, k := range p.Build.Checks {
+		i := slices.IndexFunc(orchCheckKinds, func(o orchCheckKind) bool { return strings.EqualFold(o.kind, k.Kind) })
+		if i < 0 || orchCheckKinds[i].files == nil || k.File != "" || orchCheckFile(orchCheckKinds[i].files, p.Build.Makes) != "" {
+			checks = append(checks, k)
+			continue
+		}
+		n := len(checks)
+		for _, x := range p.Pieces {
+			for _, m := range x.Makes {
+				if slices.Contains(orchCheckKinds[i].files, fileExt(m)) {
+					one := k
+					one.File = m
+					checks = append(checks, one)
+				}
+			}
+		}
+		if len(checks) == n {
+			checks = append(checks, k)
+		}
+	}
+	p.Build.Checks = checks
+	if len(p.Build.Makes) > 0 {
 		return
 	}
 	var fits []string // the endings of what's checked

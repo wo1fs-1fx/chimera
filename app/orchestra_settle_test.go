@@ -70,6 +70,11 @@ func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
 		"a new file with no ending": {piece(`"by": "tool", "tool": "chimeradaw", "args": {"action": "make", "style": "roll", "save_as": "night"}, "makes": ["night.wav"]`), func(p *orchPlan) bool {
 			return p.Pieces[0].Args["save_as"] == "night.wav" && p.Pieces[0].Checks[0].Kind == "sound"
 		}},
+		"all that the pieces made, checked at the end": {`{"pieces": [{"id": "a", "by": "job", "prompt": "Write.", "makes": ["one.py"], ` + ok + `}, {"id": "b", "by": "job", "prompt": "Write.", "makes": ["two.py"], ` + ok + `}],
+			"build": {"makes": ["which.md"], "checks": [{"kind": "runs", "words": ["level"]}, {"kind": "length", "min": 20}]}}`, func(p *orchPlan) bool {
+			k := p.Build.Checks
+			return len(k) == 3 && k[0].File == "one.py" && k[1].File == "two.py" && k[1].Words[0] == "level" && k[2].File == "which.md"
+		}},
 		"what a piece made, checked at the end": {`{"pieces": [{"id": "lamp", "by": "job", "prompt": "Write.", "makes": ["lamp.py"], ` + ok + `}], "build": {"checks": [{"kind": "runs", "file": "lamp.py"}]}}`, func(p *orchPlan) bool {
 			return p.Build.Checks[0].File == "lamp.py"
 		}},

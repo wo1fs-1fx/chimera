@@ -187,6 +187,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda *_: sys.exit("stopped: the same command goes on from here"))
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell has what it starts in the background ignore Ctrl-C
     folder = os.path.join(chimera.WORK, "trials", a.name)
     try:
         app = chimera.binary(a.app)

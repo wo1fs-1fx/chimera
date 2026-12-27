@@ -502,8 +502,8 @@ func TestTheKeptCatalogueWorks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.check(&p, nil); len(got) != 1 {
-		t.Errorf("the plan that works, but for one check: %q", got)
+	if got := c.check(&p, nil); len(got) > 0 {
+		t.Errorf("the plan that works: %q", got)
 	}
 	if w := c.words(); !strings.Contains(w, "- make_assets(assets = a list of {kind") {
 		t.Error("it doesn't say what goes into make_assets' list")
