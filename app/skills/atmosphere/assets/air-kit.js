@@ -264,7 +264,7 @@ function shining(m, k) {
   if (!m.map) { const hi = Math.max(m.color.r, m.color.g, m.color.b), lo = Math.min(m.color.r, m.color.g, m.color.b); if (hi > .6 && hi - lo > .3) { c.emissive.copy(m.color); c.emissiveIntensity = k; } shiny.set(key, c); return c; }
   c.emissive.set('#ffffff'); c.emissiveMap = m.map; c.emissiveIntensity = k;
   c.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ vec3 e = emissiveColor.rgb; float hi = max(e.r, max(e.g, e.b)), lo = min(e.r, min(e.g, e.b)); totalEmissiveRadiance *= smoothstep(.35, .9, hi) * smoothstep(.12, .45, hi - lo); }'); };
-  c.customProgramCacheKey = () => 'shining'; shiny.set(key, c); return c;
+  shiny.set(key, c); return c;
 }
 /** The material of a ground or a wall that repeats, from its three files (assets/bricks.jpg, -normal.png, -rough.jpg): for
  *  a face so many metres wide and high; every is how many metres one picture covers. */

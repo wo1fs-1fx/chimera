@@ -176,6 +176,11 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 	if !strings.Contains(line, "/assets/") && !strings.Contains(line, "already has assets/") || !strings.Contains(line, "ask only for what's still lacking") || !strings.Contains(line, "Up to 2 characters, 12 things and 4 grounds and walls") {
 		t.Errorf("a second scene in the chat:\n%s", line)
 	}
+	// The same where skills are picked by a message's words.
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true })
+	if picked := run(chatReq{Message: "make a moody picture of a crypt", Model: "qwen3:14b", Here: true, Detail: "medium"}); len(picked.Messages) != 4 || !strings.Contains(picked.Messages[0].SkillLine, "this scene can be full of real 3D models") {
+		t.Errorf("picked by its words: %d messages, %s", len(picked.Messages), picked.Messages[0].SkillLine)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(asked) < 2 || !strings.Contains(asked[1], "the things for this scene are ready") {
@@ -188,12 +193,13 @@ func TestWhatASceneMayAskFor(t *testing.T) {
 	a, _ := engineApp(t, nil)
 	sceneSkill(t, a, "mood", "scene")
 	sceneSkill(t, a, "yard", `"true"`)
+	sceneSkill(t, a, "plain", "")
 	for _, c := range []struct {
 		skills []string
 		detail string
 		want   bool
 	}{{[]string{"mood"}, "medium", true}, {[]string{"mood"}, "High", true}, {[]string{"mood"}, "max", true}, {[]string{"mood"}, "low", false}, {[]string{"mood"}, "", false}, {[]string{"mood"}, "off", false},
-		{[]string{"yard"}, "max", false}, {[]string{"mood", "yard"}, "max", false}, {[]string{"yard", "mood"}, "max", false}, {[]string{"nothing"}, "max", false}, {nil, "max", false}, {[]string{"nothing", "mood"}, "medium", true}} {
+		{[]string{"yard"}, "max", false}, {[]string{"mood", "yard"}, "max", false}, {[]string{"yard", "mood"}, "max", false}, {[]string{"nothing"}, "max", false}, {[]string{"plain"}, "max", false}, {[]string{"plain", "mood"}, "max", true}, {nil, "max", false}, {[]string{"nothing", "mood"}, "medium", true}} {
 		if got := a.sceneChat(c.skills, c.detail); got != c.want {
 			t.Errorf("%v with Detail %q: %v", c.skills, c.detail, got)
 		}
@@ -236,6 +242,9 @@ func builtinSkill(t *testing.T, name string) (Skill, bool) {
 // What's on the shelf costs a scene no time: its writer hears of all that can stand in one. With nothing to make things
 // with and nothing on the shelf it hears nothing, and builds in code.
 func TestASceneTakesFromTheShelf(t *testing.T) {
+	if runtime.GOOS != "darwin" || findPython() == "" || !canSandbox() {
+		t.Skip("runs stand-in Heads in macOS's sandbox")
+	}
 	a, _ := engineApp(t, nil)
 	if w := a.sceneWords("medium", pluginScope{}, "", false); w != "" {
 		t.Errorf("nothing can be made, and yet: %s", w)
@@ -263,6 +272,11 @@ func TestASceneTakesFromTheShelf(t *testing.T) {
 	if tools := a.sceneWords("high", pluginScope{}, "", true); !strings.Contains(tools, "Ask for all of them in one call of make_assets") || strings.Contains(tools, "then stop") ||
 		!strings.Contains(tools, "call asset_status with wait_seconds before you check it") {
 		t.Errorf("a model with tools:\n%s", tools)
+	}
+	// A picture tool alone makes its floors and walls.
+	sceneStandIns(t, a, false)
+	if w := a.sceneWords("high", pluginScope{}, "", false); !strings.Contains(w, "No 3D tool is online now") || !strings.Contains(w, "Chimera makes them on this computer.") || strings.Contains(w, "No picture tool") {
+		t.Errorf("with a picture tool alone:\n%s", w)
 	}
 	for i := range sceneShelfListed + 5 {
 		add(fmt.Sprintf("thing%d", i), kindObject, fmt.Sprintf("a thing of kind %d", i))
@@ -300,21 +314,32 @@ func TestWhereThingsCanStand(t *testing.T) {
 		"twice as large by its file":   {node(map[string]any{"scale": []float64{2, 2, 2}}), flatTop{1.5, -1.6, 1.6, -.8, .8}},
 		"drawn lying, and stood up":    {node(map[string]any{"rotation": []float64{math.Sqrt(.5), 0, 0, math.Sqrt(.5)}}), flatTop{.8, -.8, .8, -.375, .375}},
 		"standing somewhere else":      {node(map[string]any{"translation": []float64{4, 3, -2}}), flatTop{.75, -.8, .8, -.4, .4}},
-		"with a rod out of its side":   {node(map[string]any{}, map[string]any{"translation": []float64{1.6, .1, 0}, "scale": []float64{1, .02, .01}}), flatTop{.75, -1.6, 0, -.4, .4}},
+		"with a rod out of its side":   {node(map[string]any{}, map[string]any{"translation": []float64{1.6, .735, 0}, "scale": []float64{1, .02, .01}}), flatTop{.75, -1.6, 0, -.4, .4}},
+		"and out of the other":         {node(map[string]any{}, map[string]any{"translation": []float64{-1.6, .735, 0}, "scale": []float64{1, .02, .01}}), flatTop{.75, 0, 1.6, -.4, .4}},
 	} {
 		if top, ok := topOf(c.glb); !ok || !near(top, c.want) {
 			t.Errorf("%s: %+v %v, want %+v", name, top, ok, c.want)
 		}
 	}
 	for name, glb := range map[string][]byte{
-		"a ball":                  roundGLB(t, 0),
-		"a wardrobe":              anyBox(t, [3]float32{1.2, 2.2, .6}, 0, 0, false, nil), // its top is out of reach
-		"a post":                  anyBox(t, [3]float32{.12, 1, .12}, 0, 0, false, nil),  // no room on it
-		"no model":                []byte("glTF"),
-		"cut off":                 table[:len(table)-40],
-		"a node that isn't there": changedGLB(t, table, func(d map[string]any) { d["scenes"] = []any{map[string]any{"nodes": []int{7}}} }, nil),
+		"a ball": roundGLB(t, 0),
+		"a smaller ball": changedGLB(t, roundGLB(t, 0), func(d map[string]any) {
+			d["scenes"], d["nodes"] = []any{map[string]any{"nodes": []int{0}}}, []any{map[string]any{"mesh": 0, "scale": []float64{.9, .9, .9}}}
+		}, nil),
+		"a wardrobe":                         anyBox(t, [3]float32{1.2, 2.2, .6}, 0, 0, false, nil), // its top is out of reach
+		"a post":                             anyBox(t, [3]float32{.12, 1, .12}, 0, 0, false, nil),  // no room on it
+		"somebody's arms":                    anyBox(t, [3]float32{1.8, 1.5, .2}, 0, 0, false, nil),
+		"the back of a chair, from the side": anyBox(t, [3]float32{.2, 1.5, 1.8}, 0, 0, false, nil),
+		"a pole on a wide foot":              node(map[string]any{"scale": []float64{.02, 2, .04}}, map[string]any{"scale": []float64{1, .1, 1}}),
+		"no model":                           []byte("glTF"),
+		"cut off":                            table[:len(table)-40],
+		"a node that isn't there":            changedGLB(t, table, func(d map[string]any) { d["scenes"] = []any{map[string]any{"nodes": []int{7}}} }, nil),
+		"a scene that isn't there":           changedGLB(t, table, func(d map[string]any) { d["scene"] = 3 }, nil),
+		"a mesh that isn't there":            changedGLB(t, table, func(d map[string]any) { d["nodes"] = []any{map[string]any{"mesh": 5}} }, nil),
+		"a corner that isn't there":          changedGLB(t, table, nil, func(b []byte) { b[len(b)-4], b[len(b)-3] = 0xff, 0xff }),
+		"flat":                               node(map[string]any{"scale": []float64{1, 0, 1}}),
 		"nodes in a ring": changedGLB(t, table, func(d map[string]any) {
-			d["nodes"] = []any{map[string]any{"mesh": 0, "children": []int{0}}}
+			d["nodes"] = []any{map[string]any{"children": []int{0}}}
 		}, nil),
 		"no scene": changedGLB(t, table, func(d map[string]any) { delete(d, "scenes") }, nil),
 	} {
@@ -331,10 +356,15 @@ func TestWhatASceneIsToldOfAThing(t *testing.T) {
 		return assetMade{assetAsk: assetAsk{Name: "x", Kind: kind, Look: look, Size: 2}, Path: "assets/x.glb", Data: table, Facts: assetFacts{Size: [3]float64{1.6, .75, .8}}}
 	}
 	const stands = "Things can stand on it, 0.75 m up"
-	for look, table := range map[string]bool{"an oak desk": true, "a stone fireplace with a mantelpiece": true, "a cauldron": false, "a kettle": false, "a wooden rowing boat": false, "three glass bottles": false, "a hay cart": false, "a black cat": false} {
+	for look, table := range map[string]bool{"an oak desk": true, "an oak desk with a lamp on it": true, "a stone fireplace, a wood fire burning in it": true, "a chest full of candles": true,
+		"a black iron cauldron on three legs": false, "a kettle": false, "a wooden rowing boat": false, "three glass bottles": false, "a hay cart": false, "a black cat": false} {
 		if got := strings.Contains(sceneLine(thing(kindObject, look)), stands); got != table {
 			t.Errorf("%s: something can stand on it: %v", look, got)
 		}
+	}
+	rack := thing(kindObject, "a small wooden rack with nine bottles")
+	if rack.Name = "potion_bottles"; strings.Contains(sceneLine(rack), stands) {
+		t.Error("its name says what it is")
 	}
 	if s := sceneLine(thing(kindWeapon, "a sword")); !strings.Contains(s, "It lies level, its tip toward the front.") || strings.Contains(s, stands) {
 		t.Errorf("a sword: %s", s)
@@ -351,10 +381,15 @@ func TestWhatASceneIsToldOfAThing(t *testing.T) {
 	if s := sceneLine(assetMade{assetAsk: assetAsk{Name: "p", Kind: kindPicture, Look: "a painting"}, Path: "assets/p.jpg"}); s != "`assets/p.jpg`: a painting." {
 		t.Errorf("one with no size: %s", s)
 	}
-	for look, shines := range map[string]bool{"an iron lantern": true, "a lit window": true, "glowing mushrooms": true, "a campfire": true, "a stone fireplace": true, "a fire engine": true, "a fireman": false, "a lampoon": false, "a slit": false, "an oak desk": false} {
+	for look, shines := range map[string]bool{"an iron lantern": true, "a lit window": true, "glowing mushrooms": true, "a campfire": true, "a white lighthouse": true, "a stone fireplace": true, "a fire engine": true, "a fireman": false, "a lampoon": false, "a slit": false, "an oak desk": false} {
 		if got := shinesSaid([]assetMade{thing(kindObject, look)}) != ""; got != shines {
 			t.Errorf("%s gives light: %v", look, got)
 		}
+	}
+	odd := thing(kindObject, "a statue")
+	odd.Warning = "its outline didn't fit its picture"
+	if s := sceneSheet([]assetMade{odd}, nil); !strings.Contains(s, "deep. Note: its outline didn't fit its picture") && !strings.Contains(s, "in depth. Note: its outline didn't fit its picture") {
+		t.Errorf("a warning: %s", s)
 	}
 	if s := shinesSaid([]assetMade{thing(kindCharacter, "a man with a lantern"), thing(kindWall, "lit windows")}); s != "" {
 		t.Errorf("a character's or a wall's: %s", s)
@@ -442,7 +477,7 @@ func TestAnEngineFillsAScene(t *testing.T) {
 		t.Errorf("with Detail at low: %s", said)
 	}
 	short := &toolSet{app: a, engine: "x", folder: sess.Folder, set: toolSetVersion, short: true, assets: a.gens.newEngineAssets(gen, sess.ID, chatReq{Detail: "max"})}
-	if said, _, _ := short.readSkill(toolArgs{Name: "mood"}); strings.Contains(said, "make_assets") {
+	if said, _, _ := short.readSkill(toolArgs{Name: "mood"}); strings.Contains(said, "make_assets") || strings.Contains(said, noModelsLine) {
 		t.Errorf("with the short wording: %s", said)
 	}
 	none := &toolSet{app: a, engine: "x", folder: sess.Folder, set: toolSetVersion}

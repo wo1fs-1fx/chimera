@@ -110,7 +110,7 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 	if !picture {
 		s.WriteString(" No picture tool is online, so don't ask for a ground or a wall that isn't on the shelf.")
 	}
-	if len(names) > 0 && mesh {
+	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
 	}
 	if len(shelf) > 0 {
@@ -132,10 +132,19 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 
 var (
 	// shinesRe is a look that says something in it gives light.
-	shinesRe = regexp.MustCompile(`(?i)\b(?:lamps?|lanterns?|candles?|candelabra|chandelier|torch(?:es)?|(?:camp)?fires?|fireplace|flames?|burning|glow(?:s|ing)?|lit|embers?|brazier|neon|illuminated)\b`)
-	// noTableRe is one that's level somewhere, and yet nothing is put down there.
+	shinesRe = regexp.MustCompile(`(?i)\b(?:lamps?|lanterns?|candles?|candelabra|chandelier|torch(?:es)?|(?:camp)?fires?|fireplace|flames?|burning|glow(?:s|ing)?|lit|lighthouse|embers?|brazier|neon|illuminated)\b`)
+	// noTableRe is one that's level somewhere, and yet nothing is put down there. It goes by what the thing is, not by what
+	// is on it: "a stone fireplace, a wood fire in it" has a mantelpiece.
 	noTableRe = regexp.MustCompile(`(?i)\b(?:cauldron|kettle|bowls?|basin|vases?|jars?|bottles?|potions?|fire|campfire|fountain|baskets?|pond|globe|lamps?|lanterns?|candle\w*|candelabra|chandelier|boat|ship|cart|wagon|bird|raven|crow|owl|cat|dog|horse|helmet|skulls?)\b`)
 )
+
+// itself is what a thing is called, without what's in it, on it or round it.
+func itself(a assetAsk) string {
+	look := partsOfItRe.Split(a.Look, 2)[0]
+	return strings.ReplaceAll(a.Name, "_", " ") + " " + look
+}
+
+var partsOfItRe = regexp.MustCompile(`(?i)[,;:.]| (?:with|holding|carrying|full of|filled|covered|in|on|under) `)
 
 // flatTop is where things can stand on a model: how high, and from where to where across and in depth.
 type flatTop struct{ y, x0, x1, z0, z1 float64 }
@@ -187,7 +196,7 @@ func topOf(glb []byte) (top flatTop, ok bool) {
 		}
 	}
 	step := max(0.015, size[1]*0.015)
-	for y := 0.08 * size[1]; y <= size[1]+step; y += step / 2 {
+	for y := 0.25 * size[1]; y <= size[1]+step; y += step / 2 { // not on its foot
 		k := 0
 		for _, h := range high {
 			if math.Abs(h-y) <= step {
@@ -224,7 +233,7 @@ func topOf(glb []byte) (top flatTop, ok bool) {
 	top.y = there[len(there)/2]
 	top.x0, top.x1 = span(across, size[0])
 	top.z0, top.z1 = span(deep, size[2])
-	return top, top.x1-top.x0 > 0.25 && top.z1-top.z0 > 0.15
+	return top, top.x1-top.x0 >= 0.3 && top.z1-top.z0 >= 0.3 // more than somebody's arms, or the back of a chair
 }
 
 // solidOf is a GLB's triangles as its scene has them: every corner's place, and which three make one.
@@ -319,7 +328,7 @@ func sceneLine(m assetMade) string {
 	if m.Kind == kindWeapon {
 		s += " It lies level, its tip toward the front."
 	}
-	if m.Kind == kindObject && !noTableRe.MatchString(m.Look) {
+	if m.Kind == kindObject && !noTableRe.MatchString(itself(m.assetAsk)) {
 		if t, ok := topOf(m.Data); ok {
 			s += fmt.Sprintf(" Things can stand on it, %.2f m up, from %.1f to %.1f across and %.1f to %.1f in depth.", t.y, t.x0, t.x1, t.z0, t.z1)
 		}
