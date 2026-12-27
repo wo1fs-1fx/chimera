@@ -631,7 +631,7 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				if lists++; lists == 1 {
-					return lots(1, 11, "@. **Shop N@**: sells @ kinds of lamps\n") // one short
+					return lots(1, 13, "@. **Shop N@**: sells @ kinds of lamps\n") // one too many
 				}
 				return "Here you are:\n" + lots(1, 12, "@. **Shop N@**: sells @ kinds of lamps\n")
 			}
@@ -649,7 +649,7 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 		t.Fatalf("%s %q\n%s", rec.Phase, rec.Error, m.Content)
 	}
 	if lists != 2 {
-		t.Errorf("a list that was one short was taken: %d were asked for", lists)
+		t.Errorf("a list with one too many was taken: %d were asked for", lists)
 	}
 	for _, o := range by {
 		for _, q := range o.was("part") {
