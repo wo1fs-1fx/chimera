@@ -95,19 +95,30 @@ func (p *pile) join(got map[int]pileAnswer) string {
 }
 
 // joinTexts puts texts one after the other, each after what its thing is called unless it says so itself: short ones as
-// a list, longer ones under a heading each.
+// a list, longer ones under a heading each. In a list with numbers a gap has a line of its own, which says what's
+// missing; the page counts on from there, where it would have closed the gap.
 func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer) {
-	short, inOrder := true, true
-	for k, i := range there {
+	short := true
+	for _, i := range there {
 		text := got[i].text
 		short = short && !strings.Contains(text, "\n") && utf8.RuneCountInString(text) <= pileOwnLine
-		inOrder = inOrder && (k == 0 || p.things[i].n == p.things[there[k-1]].n+1)
 	}
 	for k, i := range there {
 		th, text := p.things[i], got[i].text
 		n := strconv.Itoa(th.n)
+		if short && k > 0 && th.n != p.things[there[k-1]].n+1 {
+			said := "…"
+			if gap := i - there[k-1] - 1; gap > 0 {
+				var gone []int
+				for j := there[k-1] + 1; j < i; j++ {
+					gone = append(gone, j)
+				}
+				said = "*" + p.names(gone) + map[bool]string{true: " has", false: " have"}[gap == 1] + " no answer.*"
+			}
+			b.WriteString("\n" + said + "\n\n")
+		}
 		switch named := p.saysItself(i, text); {
-		case short && inOrder && (th.name == "" || !p.tagged) && !named: // a list with the numbers it had
+		case short && (th.name == "" || !p.tagged) && !named: // a list with the numbers it had
 			b.WriteString(n + ". " + text + "\n")
 			continue
 		case short && !named && th.name != "":

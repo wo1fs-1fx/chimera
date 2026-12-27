@@ -487,6 +487,15 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 			t.Errorf("%s:\n%s\nwant it to begin\n%s", c.name, text, c.want)
 		}
 	}
+	// A gap in a list says what's missing there, and one that was in the request before stays one.
+	p = madePile(t, "Translate:\n"+lots(1, 6, "@. One @.\n")+lots(9, 14, "@. One @.\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 3}`)
+	some := all(p, lots(1, 14, "[[@]]\nEins @.\n"))
+	delete(some, 2)
+	delete(some, 9)
+	delete(some, 10)
+	if text := p.join(some); text != "1. Eins 1.\n2. Eins 2.\n\n*3 has no answer.*\n\n4. Eins 4.\n5. Eins 5.\n6. Eins 6.\n\n…\n\n9. Eins 9.\n10. Eins 10.\n11. Eins 11.\n\n*12 and 13 have no answer.*\n\n14. Eins 14." {
+		t.Errorf("with gaps it's\n%s", text)
+	}
 	// A list that the request wants in an object of its own is put into it.
 	goal := strings.Replace(strings.Replace(pileMails(9), `{"mail": 1,`, `{"replies": [{"mail": 1,`, 1), `"…"}`, `"…"}]}`, 1)
 	p = madePile(t, goal, pileYes)
