@@ -103,8 +103,9 @@ More than 4,000 test chats on five computers at home, and plenty that went wrong
 |---|---|---|
 | One strong model alone, looking at its own screenshots | **Yes** | It beat every team on the first night: 7.0 to 7.5 points of 10, against 3.0 to 6.0. |
 | Other computers making pictures and 3D models meanwhile | **Yes** | Eight 3D models in 4½ minutes, while the lead goes on writing. |
-| A pile of equal pieces, shared by five computers | **Yes** | Two to three times as fast: 96 customer mails in 3.3 minutes instead of 9.8, and just as good. A script of ours did it, Chimera can't yet. |
-| Several tries of the same thing, then a pick | **Yes** | Sixteen small programs: 14 right, against 8.8 on average with one try. Tests that the other computers wrote did the picking. Our script, too. |
+| A pile of equal pieces, shared by five computers | **Yes** | Two to three times as fast: 96 customer mails in 3.3 minutes instead of 9.8, and just as good. |
+| Two answers that have to agree, after a program's check | **Yes** | 95 of those 96 mails right, in 6.8 minutes. One answer each got 85 to 93. |
+| Several tries of the same thing, then a pick | **Yes** | Sixteen small programs: 14 right, against 8.8 on average with one try. Tests that the other computers wrote did the picking. |
 | A second reader for finished work | **Yes** | It found 16 slips on four websites and 16 faults in two games. All were real. |
 | Helpers that can look and try things out | **Yes** | One found all 4 faults planted in a PDF in 8 seconds. Another played a game 20 times and found all 5. |
 | One model in two roles, writing and testing | **Yes** | Four scripts went from 19 failed tests to 3. |
@@ -113,6 +114,8 @@ More than 4,000 test chats on five computers at home, and plenty that went wrong
 | Critics that only get words | **No** | They judged a page's looks from its code. Every team with them lost to the model alone. |
 | Helpers writing whole pages | **No** | 4.5 and 5.5 points, below the model alone each time. |
 | Waiting for helpers | **No** | More than a third of the teams' time went on it. |
+
+The pile, the two answers and the several tries ran from a script of ours. Chimera can't do them by itself yet.
 
 </details>
 
