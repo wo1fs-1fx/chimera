@@ -26,7 +26,7 @@ type orchCatalogue struct {
 	Assets   []string     `json:"assets,omitempty"` // the kinds make_assets can make now
 	Apps     []orchApp    `json:"apps,omitempty"`
 
-	Outside []orchOutside `json:"outside,omitempty"` // tools of other programs (orchestra_outside.go); none is connected yet
+	Outside []orchOutside `json:"outside,omitempty"` // tools of other programs (orchestra_outside.go), which addPrograms adds
 
 	pace *JobPaceStore // how jobs went there before (nil: not known)
 }

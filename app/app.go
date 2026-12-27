@@ -80,6 +80,7 @@ type App struct {
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
 	toolsNow      toolsKept      // and what a model in Ollama would get of them (ollama_tools_chat.go)
 	apps          *AppStore      // the person's other apps a model may use as tools (apps.go)
+	programs      *ProgramStore  // open programs reached through a server of their own: Blender (programs.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -165,6 +166,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.grants = NewGrantStore(dataDir)
 	a.updates = NewUpdater(a)
 	a.apps = NewAppStore(a, dataDir)
+	a.programs = NewProgramStore(dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -473,6 +475,7 @@ func (a *App) Shutdown() {
 		a.ollama.builtin.stop,
 		// An install puts away what it was in the middle of (asset_tools.go).
 		a.assetTools.waitStopped,
+		a.programs.Stop,   // the servers beside other programs
 		a.stopChromes,     // the hidden ones that check pages
 		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
 		a.stopAllCommands, // servers models left running

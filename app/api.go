@@ -235,6 +235,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.permitRoutes(mux)
 	a.commandRoutes(mux)
 	a.appsRoutes(mux)
+	a.programRoutes(mux)
 	a.filesRoutes(mux)
 	a.reminderRoutes(mux)
 	a.askPictureRoutes(mux)

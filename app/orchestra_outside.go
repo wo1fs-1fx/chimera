@@ -2,7 +2,7 @@ package main
 
 // Tools of other programs in an orchestrator's catalogue and plan (Dec 26 2026, the user's "Yes, add MCP"): Blender's
 // and Photoshop's own, say, which a server beside the program offers. Here is only how the catalogue and a plan hold
-// them. Nothing connects to a server yet, so orchCatalogueNow lists none.
+// them; programs.go speaks with the servers and puts the tools of open programs in a catalogue (addPrograms).
 //
 // What a server says of its tools is somebody else's words: it's shown as that, a line for each tool, and a tool with
 // a name that isn't one is left out. One that doesn't say it only reads counts as one that changes things. They're for
