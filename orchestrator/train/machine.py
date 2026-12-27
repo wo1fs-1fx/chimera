@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 
+DRIVER = 580  # what the PyTorch in requirements.txt needs, which comes with CUDA 13
 MODEL, REVISION = "Qwen/Qwen4-35B-A3B", "c93e56b88723044caa5fb44d752795e41f7a0cc8"  # Apache 2.0, as published on December 8, 2026
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON = os.path.join(".venv", "bin", "python")
@@ -39,12 +40,13 @@ def memory():
 
 
 def cards():
-    """The memory of each NVIDIA card, in GB."""
+    """The memory of all NVIDIA cards together, in GB, and the version of their driver."""
     try:
-        said = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
-        return [int(line) >> 10 for line in said.split()]
+        said = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,driver_version", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
+        each = [line.split(",") for line in said.splitlines() if line.strip()]
+        return sum(int(size) >> 10 for size, _ in each), min(int(version.split(".")[0]) for _, version in each)
     except (OSError, ValueError):
-        return []
+        return 0, 0
 
 
 def hold():
@@ -67,14 +69,17 @@ def training():
 
 def ready(a):
     here = os.path.isfile(os.path.join("model", "FROM"))
-    needs = [("in the cards", sum(cards()), 90), ("of ordinary memory", memory(), 60), ("free on the drive", shutil.disk_usage(".").free // 10**9, 20 if here else 140)]
+    room, driver = cards()
+    needs = [("{} GB in the cards", room, 90), ("driver {} for them", driver, DRIVER), ("{} GB of ordinary memory", memory(), 60), ("{} GB free on the drive", shutil.disk_usage(".").free // 10**9, 20 if here else 140)]
     for what, has, need in needs:
-        print(f"{has} GB {what}" + ("" if has >= need else f": it needs {need}"))
+        print(what.format(has) + ("" if has >= need else f": it needs {need}"))
     if any(has < need for _, has, need in needs):
         sys.exit("This machine won't do. Nothing was downloaded.")
     if not os.path.isfile(PYTHON):
         run(sys.executable, "-m", "venv", ".venv")
     run(PYTHON, "-m", "pip", "install", "-q", "-r", "requirements.txt")
+    if subprocess.run([PYTHON, "-c", "import torch; n = torch.cuda.device_count(); assert n and all(torch.ones(9, device=i).sum() == 9 for i in range(n))"], env=ENV).returncode:
+        sys.exit("PyTorch can't use the cards here; what it says stands above." + ("" if here else " The model wasn't downloaded."))
     if not here:
         run(os.path.join(".venv", "bin", "hf"), "download", MODEL, "--revision", REVISION, "--local-dir", "model")
         with open(os.path.join("model", "FROM"), "w") as f:  # (written last: with it there, all of the model is)

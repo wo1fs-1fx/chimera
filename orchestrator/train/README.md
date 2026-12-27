@@ -23,7 +23,7 @@ hours training would take and what they'd cost.
 | Cards | one from NVIDIA with 96 GB, or two with 72 GB each; more is only more room |
 | Ordinary memory | 64 GB |
 | Drive | 150 GB free |
-| System | Linux with the card's driver and Python 3.11 or newer; most ready-made PyTorch images have both |
+| System | Linux with Python 3.11 or newer and the cards' driver, version 580 or newer (rental pages call that CUDA 13). The driver is the machine's own: another image doesn't change it |
 
 71 GB of the model go on the card, and a long example takes about 15 GB beside it. The other 41 GB of the model are a table
 that's only looked things up in: it stays in ordinary memory.
