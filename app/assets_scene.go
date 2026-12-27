@@ -395,15 +395,20 @@ func shinesSaid(made []assetMade) string {
 	return fmt.Sprintf("\nWith `shine: 2` the flames, lamp glass and lit windows of %s glow. For the light they give hang a `lamp()` into each, where its flame is.", andList(lights))
 }
 
-// sceneHow is how a film set is dressed. Without it models put their things in a row, or in a ring round the middle.
+// sceneHow is how a film set is dressed. Without it models put their things in a row, or in a ring round the middle. The
+// example keeps all things of a file under its name: when it kept the last alone, two models of three gave their second
+// bookshelf a name of its own ("bookshelf2"), and loaded a file of that name (Dec 26 2026).
 const sceneHow = "Build it like a film set, not like a shop:\n" +
 	"- Fill it. Use every one of them, and what comes in numbers several times, each a little larger or smaller (`scale`) and turned another way: 30 to 70 pieces in all, written as a list, so that it stays short:\n" +
 	"```js\n" +
-	"const set = {}; // the last one of a name, to put things on\n" +
-	"for (const [name, x, z, turn, scale, shine] of [[\"desk\", -0.4, -1.5, 0.1], [\"chair\", -0.3, -2.5, 0], [\"lantern\", 2.1, -1.2, 0.4, 1.1, 2], [\"barrel\", 2.6, -2.1, 1.9, 0.9]])\n" +
-	"  scene.add(set[name] = glb(`assets/${name}.glb`, { at: [x, 0, z], turn, scale, shine }));\n" +
-	"glb(\"assets/skull.glb\", { on: set.desk, at: [0.4, 0.05], turn: 0.5 }); // 0.4 m right of the desk's middle, on its top\n" +
-	"set.lantern.add(lamp({ at: [0, 0.2, 0], strength: 0.9, bulb: false, flicker: 0.2 }));\n" +
+	"const set = {}; // set.desk[0] is the first desk, set.barrel[1] the second barrel\n" +
+	"for (const [file, x, z, turn, scale, shine] of [[\"desk\", -0.4, -1.5, 0.1], [\"chair\", -0.3, -2.5, 0], [\"lantern\", 2.1, -1.2, 0.4, 1.1, 2], [\"barrel\", 2.6, -2.1, 1.9, 0.9], [\"barrel\", 3.1, -1.6, 0.3]]) {\n" +
+	"  const thing = glb(`assets/${file}.glb`, { at: [x, 0, z], turn, scale, shine });\n" +
+	"  scene.add(thing);\n" +
+	"  (set[file] ||= []).push(thing);\n" +
+	"}\n" +
+	"glb(\"assets/skull.glb\", { on: set.desk[0], at: [0.4, 0.05], turn: 0.5 }); // 0.4 m right of the desk's middle, on its top\n" +
+	"set.lantern[0].add(lamp({ at: [0, 0.2, 0], strength: 0.9, bulb: false, flicker: 0.2 }));\n" +
 	"```\n" +
 	"- The big ones close the picture off at the back and at the sides. The middle ones stand where the story is. The small ones lie on them (`on`), lean against them or stand right before the camera.\n" +
 	"- Things stand together the way somebody left them, in groups with some way between them to walk, never in a row, in a ring or in one another. You know how wide and how deep each is.\n" +

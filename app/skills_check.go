@@ -563,10 +563,12 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 	for _, s := range log.exceptions {
 		problems = append(problems, "script error: "+s)
 	}
-	for _, s := range log.errors {
-		problems = append(problems, "console error: "+s)
-	}
 	failed := append([]string(nil), log.failed...)
+	for _, s := range log.errors {
+		if !onlyOfFiles(s, failed) {
+			problems = append(problems, "console error: "+s)
+		}
+	}
 	log.mu.Unlock()
 	for _, s := range whereLibrariesAre(ctx, failed) {
 		problems = append(problems, "didn't load: "+s)
@@ -591,6 +593,20 @@ func (r *pageRig) runOnce(ctx context.Context, html, folder, logFolder, script, 
 	out.Problems = problems
 	return out
 }
+
+// onlyOfFiles says whether an error the page wrote says no more than that a file didn't load, which is said of that file
+// too, and better: with the names of those that are there.
+func onlyOfFiles(said string, failed []string) bool {
+	if !didntLoadRe.MatchString(said) {
+		return false
+	}
+	return slices.ContainsFunc(failed, func(f string) bool {
+		file, _, ok := strings.Cut(strings.TrimPrefix(f, "`"), "`: ")
+		return ok && strings.HasPrefix(f, "`") && strings.Contains(said, file)
+	})
+}
+
+var didntLoadRe = regexp.MustCompile(`(?i)\b(?:404|not found|(?:couldn't|could not|failed to|can't|cannot|error) (?:be )?(?:load\w*|fetch\w*|open\w*|find))\b`)
 
 // inScene begins what's wrong with a page's 3D scene.
 const inScene = "in its 3D scene: "

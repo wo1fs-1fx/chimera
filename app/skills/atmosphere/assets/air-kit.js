@@ -117,7 +117,7 @@ function glow(o) {
 function lamp(o) {
   o = said(o); const c = col(o.colour, '#ffb765'), k = num(o.strength, 1), size = num(o.size, .08), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
   if (o.bulb !== false) { const b = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 14), new THREE.MeshBasicMaterial({ color: mix(c, '#ffffff', .35).multiplyScalar(2.6), fog: false })); g.add(b); g.userData.bulb = b; }
-  const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.003; l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } g.add(l);
+  const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.04 / l.shadow.camera.far; /* 4 cm: it's a share of how far the light sees */ l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } l.shadow.camera.userData.of = g; g.add(l);
   Object.assign(g.userData, { colour: c, strength: k, light: l, flicker: num(o.flicker, 0), seed: lamps.length * 5.3 }); if (o.halo !== 0 && o.halo !== false) { const h = glow({ colour: c, size: num(o.halo, .35 + size * 12), strength: .5 }); g.add(h); g.userData.halo = h; }
   for (const k of ['strength', 'intensity']) Object.defineProperty(g, k, { get: () => g.userData.strength, set: (v) => { g.userData.strength = v; } });
   lamps.push(g); return g;
@@ -238,7 +238,7 @@ function glb(file, o) {
   g.userData.here = Promise.all([tools, files.get(file)]).then(async ([t, f]) => {
     const m = t.clone(f.scene), hold = new THREE.Group(); hold.add(m); hold.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(hold), c = b.getCenter(V(0, 0, 0)), s = num(o.height, 0) > 0 ? o.height / Math.max(1e-6, b.max.y - b.min.y) : num(o.scale, 1);
-    hold.scale.setScalar(s); hold.position.set(-c.x * s, -b.min.y * s, -c.z * s); m.traverse((x) => { if (x.isMesh) { x.castShadow = x.receiveShadow = true; if (num(o.shine, 0) > 0) x.material = shining(x.material, o.shine); } }); g.add(hold);
+    hold.scale.setScalar(s); hold.position.set(-c.x * s, -b.min.y * s, -c.z * s); m.traverse((x) => { if (x.isMesh) { x.castShadow = x.receiveShadow = true; x.onBeforeShadow = (r, y, c, from, geo) => { if (within(from.userData.of) === g) { x.userData.whole = geo.drawRange.count; geo.drawRange.count = 0; } }; x.onAfterShadow = (r, y, c, from, geo) => { if (within(from.userData.of) === g) geo.drawRange.count = x.userData.whole; }; if (num(o.shine, 0) > 0) x.material = shining(x.material, o.shine); } }); g.add(hold);
     if (f.animations.length) { const want = String(o.play || 'idle').toLowerCase(), clip = f.animations.find((a) => a.name.toLowerCase() === want) || f.animations.find((a) => a.name.toLowerCase().includes(want)) || f.animations[0], mix = new THREE.AnimationMixer(m); mix.clipAction(clip).play(); mix.at0 = shared.uTime.value; moving.add(mix); }
     if (base) { await base.userData.here; stand(g, base, (b.max.x - b.min.x) * s, (b.max.z - b.min.z) * s); }
     for (let p = g; p; p = p.parent) if (lids.has(p)) { lids.get(p).lid?.removeFromParent(); lids.delete(p); } // a boat's hold is known only now
@@ -246,6 +246,8 @@ function glb(file, o) {
   g.then = (ok, no) => { delete g.then; return g.userData.here.then(() => ok(g), no); }; // so that `await glb(…)` waits until it's there and stands
   return g;
 }
+// the thing a lamp hangs in. A thing throws no shadow of its own lamp: a light in a pot or a lantern has to get out of it
+const within = (l) => { let p = l?.parent; while (p && !p.userData.here) p = p.parent; return p; };
 // puts a thing down on what it stands on: rays from above, in the middle of it and round it, and the height most of them say
 function stand(g, base, wide, long) {
   base.updateWorldMatrix(true, true); const mine = []; base.traverse((x) => { if (x.isMesh && x.visible) { let p = x; while (p && p !== base && !p.userData.stands) p = p.parent; if (p === base) mine.push(x); } });

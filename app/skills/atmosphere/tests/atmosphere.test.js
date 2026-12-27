@@ -250,6 +250,15 @@ T.assert(Math.abs(boat.position.y) < 1, "the boat floats, whichever is named fir
   eye.position.z = 5; night5.add(glows); renderer.setRenderTarget(sheet); renderer.render(night5, eye); renderer.readRenderTargetPixels(sheet, 0, 0, 50, 10, dots); renderer.setRenderTarget(null);
   const reds = [5, 15, 25, 35, 45].map((x) => dots[(5 * 50 + x) * 4]);
   T.assert(reds[2] > 1 && reds[4] > 1 && reds[0] + reds[1] + reds[3] < 0.05, `what shines by itself: ${reds.map((v) => v.toFixed(2))}`);
+  // a lamp in a closed thing shines out of it; what stands beside still throws its shadow, and so does what that thing stands on
+  const yard = new THREE.Scene(), ground = new THREE.Mesh(new THREE.PlaneGeometry(12, 12).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial()), post = await file([[0.2, 2, 2, 0, 1, 0, "#808080"]]), pot = await file([[1, 1, 1, 0, 0.5, 0, "#808080"]]), slab = await file([[1.4, 0.2, 1.4, 0, 2.1, 0, "#808080"], [0.1, 2, 0.1, 0, 1, 0, "#808080"]]);
+  const pots = [await air.glb(pot, { at: [-3, 0, 0] }), await air.glb(pot, { on: await air.glb(slab, { at: [3, 0, 0] }) })], wall = await air.glb(post, { at: [-1.4, 0, 0] }), over = new THREE.OrthographicCamera(-6, 6, 6, -6, 0.1, 20), above = new THREE.WebGLRenderTarget(60, 60, { type: THREE.FloatType }), seen2 = new Float32Array(60 * 60 * 4);
+  ground.receiveShadow = true; over.position.y = 10; over.rotation.x = -Math.PI / 2; yard.add(ground, pots[0], pots[1].parent, wall); const inIt = pots.map((g) => { const l = air.lamp({ at: [0, 0.5, 0], strength: 4, bulb: false, halo: 0, shadow: true, light: true }); g.add(l); return l; });
+  const lights = (n) => { inIt.forEach((l, i) => { l.userData.light.visible = i === n; l.userData.light.castShadow = true; }); renderer.setRenderTarget(above); renderer.render(yard, over); renderer.readRenderTargetPixels(above, 0, 0, 60, 60, seen2); renderer.setRenderTarget(null); return (x, z) => seen2[(Math.round(29.5 - z * 5) * 60 + Math.round(29.5 + x * 5)) * 4]; };
+  const shadowed = renderer.shadowMap.enabled; renderer.shadowMap.enabled = true;
+  const by0 = lights(0), alone = [by0(-3, 2), by0(-5, 0), by0(-1.2, 0)], by1 = lights(1), high2 = [by1(3, 1.2), by1(3, 4)]; renderer.shadowMap.enabled = shadowed;
+  T.assert(alone[0] > 0.1 && alone[1] > 0.1 && alone[2] < 0.02, `a lamp in a pot shines out of it, and right behind the wall beside it's dark: ${alone.map((v) => v.toFixed(2))}`);
+  T.assert(high2[0] < 0.02 && high2[1] > 0.02, `and the table under it has its shadow: ${high2.map((v) => v.toFixed(2))}`);
   // what can't be loaded is said
   const say = console.error, bad = []; console.error = (x) => bad.push(String(x));
   const none = await air.glb(URL.createObjectURL(new Blob(["no model"]))); air.surface("data:image/png;base64,AAAA#x", 1, 1, 1);

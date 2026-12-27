@@ -198,6 +198,32 @@ func (l *pageLog) missing(u string) bool {
 	return err != nil || st.IsDir()
 }
 
+// notThere is why a file the page asks for doesn't come, with those there whose names are like it: a model that had been told
+// of assets/crocodile.glb loaded assets/croc.glb (Dec 26 2026).
+func (l *pageLog) notThere(u string) string {
+	why := "not in the chat's folder (404)"
+	rel, _, _ := strings.Cut(strings.TrimPrefix(u, l.base), "?")
+	if p, err := url.PathUnescape(rel); err == nil {
+		rel = p
+	}
+	if l.folder == "" || l.base == "" {
+		return why
+	}
+	near := nearNames(l.folder, rel)
+	for _, have := range assetsInFolder(l.folder) { // asked for without its folder, or in another one
+		if strings.EqualFold(path.Base(have), path.Base(rel)) && !slices.Contains(near, have) {
+			near = append(near, have)
+		}
+	}
+	if len(near) == 0 {
+		return why
+	}
+	for i, n := range near {
+		near[i] = "`" + n + "`"
+	}
+	return why + ", which has " + andList(near)
+}
+
 func (l *pageLog) short(u string) string {
 	if rest, ok := strings.CutPrefix(u, l.base); ok {
 		if rest == "" {
@@ -341,7 +367,7 @@ func (l *pageLog) take(m cdpMsg) {
 				parts = append(parts, string(b))
 			}
 		}
-		text := strings.Join(parts, " ")
+		text := strings.ReplaceAll(strings.Join(parts, " "), l.base, "")
 		if s := webgpuWords(text, l.page); s != "" { // page_webgpu.js's
 			l.add(&l.errors, s)
 			return
@@ -423,7 +449,7 @@ func (l *pageLog) take(m cdpMsg) {
 		l.seenFail[p.RequestID] = true
 		why := fmt.Sprintf("%d %s", p.Response.Status, p.Response.StatusText)
 		if p.Response.Status == 404 && strings.HasPrefix(p.Response.URL, l.base) {
-			why = "not in the chat's folder (404)"
+			why = l.notThere(p.Response.URL)
 		}
 		l.add(&l.failed, l.short(p.Response.URL)+": "+strings.TrimSpace(why))
 	case "Network.loadingFailed":
@@ -451,7 +477,7 @@ func (l *pageLog) take(m cdpMsg) {
 		why := p.ErrorText
 		switch {
 		case l.missing(u):
-			why = "not in the chat's folder (404)"
+			why = l.notThere(u)
 		case p.BlockedReason != "":
 			why += " (blocked: " + p.BlockedReason + ")"
 		}

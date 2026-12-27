@@ -485,3 +485,46 @@ func TestAnEngineFillsAScene(t *testing.T) {
 		t.Errorf("with nothing to ask with: %s", said)
 	}
 }
+
+// The example a scene's writer gets runs as it stands: small models take it over word for word.
+func TestTheExampleForASceneRuns(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	_, code, ok := strings.Cut(sceneHow, "```js\n")
+	code, _, ok2 := strings.Cut(code, "```\n")
+	if !ok || !ok2 {
+		t.Fatal("no example in it")
+	}
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	put := func(from, to string) {
+		b, err := os.ReadFile(filepath.Join("skills", "atmosphere", "assets", from))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, to), b, 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("air-kit.js", "air-kit.js")
+	for _, f := range []string{"desk", "chair", "lantern", "barrel", "skull"} {
+		put("assets/crate.glb", "assets/"+f+".glb")
+	}
+	page := `<!doctype html><html><body><script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script src="air-kit.js"></script><script type="module">
+import * as THREE from "three";
+const { glb, lamp, sky, tick } = await Air;
+const renderer = new THREE.WebGLRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1.6, 0.1, 100);
+renderer.setSize(640, 400); document.body.append(renderer.domElement); camera.position.set(0, 2, 5);
+scene.add(sky({ top: "#334", horizon: "#667" }));
+` + code + `
+await Promise.all([...Object.values(set).flat()]);
+for (const c of [...set.desk[0].children]) if (c.userData.here) await c;
+if (set.barrel.length !== 2 || !set.barrel[1].parent || set.desk[0].children.length !== 2 || !set.desk[0].children.some((c) => c.position.y > 0.1)) throw new Error("the things aren't where they should be: " + set.desk[0].children.map((c) => c.position.y));
+renderer.setAnimationLoop((t) => { tick(t / 1000); camera.lookAt(Math.sin(t / 900), 0.5, -2); renderer.render(scene, camera); });
+</script></body></html>`
+	if pc := playPage(t.Context(), page, dir, false); !pc.OK || len(pc.Problems) != 0 {
+		t.Errorf("the example: %s", strings.Join(pc.Problems, "\n"))
+	}
+}
