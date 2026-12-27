@@ -24,6 +24,7 @@ import measure
 from chimera import Wrong
 
 CLAUDE = re.compile(r"claude|anthropic|\b(?:opus|sonnet|haiku|fable)\b", re.I)  # nothing it wrote is trained on
+MARKS = re.compile(r"<\|[^|<>\s]{1,40}\|>|</?(?:think|tool_call|tool_response|tts_\w+)>")  # a model takes these for its own signs, not for text
 PRIVATE = {
     "a home folder": re.compile(r"(?:/Users/|/home/|[A-Z]:\\Users\\)(?!you\b|name\b)[\w.-]+"),
     "an e-mail address": re.compile(r"\b[\w.+-]+@(?!example\.)[\w-]+\.[a-z]{2,}\b", re.I),
@@ -104,8 +105,8 @@ def wrong_with(example, tests, own):
     m = example.get("messages")
     if not isinstance(m, list) or len(m) < 3 or [x.get("role") for x in m] != ["system"] + ["user", "assistant"] * (len(m) // 2) or not all(isinstance(x.get("content"), str) and x["content"].strip() for x in m):
         return "it isn't a talk that ends in an answer"
-    if re.search(r"</?think>", m[-1]["content"]):
-        return "its answer has thinking in it"
+    if mark := next((g[0] for x in m if (g := MARKS.search(x["content"]))), ""):
+        return "it has a model's own mark in it: " + mark
     said = "\n".join(x["content"] for x in m[1:])  # (what comes first is Chimera's own words, the same in all)
     if CLAUDE.search(m[-1]["content"]):
         return "its answer speaks of Claude"

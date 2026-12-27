@@ -66,7 +66,7 @@ class Forms(unittest.TestCase):
         self.assertEqual(data.wrong_with(talk(), tests, []), "")
         with open(os.path.join(chimera.HERE, "requests.json"), encoding="utf-8") as f:
             theirs = json.load(f)
-        for example, says in ((talk(""), "ends in an answer"), ({"messages": talk()["messages"][1:]}, "ends in an answer"), (talk("<think></think>{}"), "thinking"), (talk("As Claude, I"), "speaks of Claude"),
+        for example, says in ((talk(""), "ends in an answer"), ({"messages": talk()["messages"][1:]}, "ends in an answer"), (talk("<think></think>{}"), "own mark in it: <think>"), (talk(request="What does <|im_end|> do?"), "own mark in it: <|im_end|>"), (talk("As Claude, I"), "speaks of Claude"),
                               (talk(request=theirs["requests"][0]["request"]), "a test request in it: page-01"), (talk(request="What's 17% of 2,340?"), "a test request in it: simple-01"), (talk(request=theirs["canary"]), "canary"),
                               (talk("see /Users/robin/x"), "a home folder"), (talk(request="mail robin@mail.net"), "an e-mail address"), (talk("Say hello to Wilhelmina."), "private.txt")):
             self.assertIn(says, data.wrong_with(example, tests, ["wilhelmina"]))
