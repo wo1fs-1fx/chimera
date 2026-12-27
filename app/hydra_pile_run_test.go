@@ -726,6 +726,11 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 		t.Errorf("a list with one too many was taken: %d were asked for", lists)
 	}
 	for _, o := range by {
+		for _, q := range o.was("question") { // that they must differ is no reason for no, and the model hears so
+			if ask := q.msgs[1].Content; !strings.Contains(ask, "The request asks for 12 shops. If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it") {
+				t.Errorf("the question is\n%s", ask)
+			}
+		}
 		for _, q := range o.was("part") {
 			if ask := q.msgs[1].Content; !strings.Contains(ask, "All 12 shops, so that no two come out alike:\n1. **Shop N1**: sells 1 kinds of lamps\n") || !strings.Contains(ask, "12. **Shop N12**") || !strings.HasSuffix(ask, "a paragraph about the shop") {
 				t.Errorf("a part is asked\n%s", ask)
