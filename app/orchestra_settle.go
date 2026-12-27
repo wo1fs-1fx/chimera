@@ -1,0 +1,294 @@
+package main
+
+// What Chimera puts right in an orchestrator's plan by itself, because only one thing can be meant. The first plans that a real
+// model wrote (Dec 27 2026, the 50 test requests) were good ones, and most were sent back all the same: for a file's name that
+// only the tool decides, for a Head called the way a tool is, for a tool that a job can't have and doesn't need. Each new try
+// takes up to a minute, and has slips of its own. What needs a thought goes back as before (orchestra_plan.go).
+
+import (
+	"encoding/json"
+	"path"
+	"slices"
+	"strings"
+)
+
+// settle puts all of it right, piece by piece, before the plan is checked.
+func (c *orchCatalogue) settle(p *orchPlan) {
+	for i := range p.Pieces {
+		c.settlePiece(&p.Pieces[i])
+	}
+	c.settleNames(p)
+	for i := range p.Pieces {
+		settleChecks(&p.Pieces[i])
+	}
+}
+
+// orchOnlyLook are the tools that make nothing.
+var orchOnlyLook = []string{"list_files", "read_file", "search_files", "look_at", "check_page", "check_site", "web_search", "read_url", "look_up"}
+
+// settleBy has a piece done by what it names: a Head that's called like a tool is a Head, with its prompt and its options where
+// those go.
+func (c *orchCatalogue) settleBy(x *orchPiece) {
+	if _, tool := c.tool(x.Tool); x.By == byTool && !tool && c.head(x.Tool) != nil {
+		x.By, x.Head, x.Tool = byHead, x.Tool, ""
+		if x.Options == nil {
+			x.Options = orchArgs{}
+		}
+		for k, v := range x.Args {
+			x.Options[k] = v
+		}
+		x.Args = nil
+	}
+	if x.By != byJob { // only a job has them
+		x.Tools, x.Model = nil, ""
+	}
+	switch x.By {
+	case byJob:
+		// What's no picture isn't shown: its words go along with the job.
+		x.Show = slices.DeleteFunc(x.Show, func(f string) bool {
+			if ext := fileExt(f); isShownPicture(ext) || ext == ".pdf" || isPageFile(f) {
+				return false
+			}
+			if !hasFold(x.Uses, f) {
+				x.Uses = append(x.Uses, f)
+			}
+			return true
+		})
+		// A model that isn't on the computer it's asked of goes where it is.
+		if at, has := c.lends(x.Computer, x.Model); at && !has {
+			if _, has = c.lends("", x.Model); has {
+				x.Computer = ""
+			}
+		}
+	case byTool:
+		if !strings.Contains(x.Tool, "/") {
+			x.Computer = "" // its tools are this computer's
+		}
+		if slices.Contains(orchOnlyLook, x.Tool) { // it makes no file, and the one it looks at least of all
+			for _, v := range x.Args {
+				for _, w := range orchWordsIn(v) {
+					x.Makes = slices.DeleteFunc(x.Makes, func(m string) bool { return strings.EqualFold(m, w) })
+					for i := range x.Checks {
+						if strings.EqualFold(x.Checks[i].File, w) {
+							x.Checks[i].File = ""
+						}
+					}
+				}
+			}
+		}
+	case byHead:
+		h := c.head(x.Head)
+		for k, v := range x.Options {
+			s, words := v.(string)
+			if h == nil || !words || h.option(k) {
+				continue
+			}
+			switch strings.ToLower(k) {
+			case "prompt", "text", "description":
+				if x.Prompt == "" {
+					x.Prompt = s
+				}
+			case "file", "image", "picture", "input":
+				if s != "" && !hasFold(x.Uses, s) {
+					x.Uses = append(x.Uses, s)
+				}
+			default:
+				continue
+			}
+			delete(x.Options, k)
+		}
+	}
+}
+
+// lends says whether a computer of that name ("": any) takes jobs, and whether one of those has the model.
+func (c *orchCatalogue) lends(name, model string) (at, has bool) {
+	if model = strings.TrimSpace(model); model == "" {
+		return false, false
+	}
+	name = strings.TrimSpace(name)
+	for _, d := range c.Lending {
+		if name == "" || strings.EqualFold(d.Name, name) || d.ID == name {
+			at = true
+			has = has || slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return strings.EqualFold(m.Name, model) })
+		}
+	}
+	return at, has
+}
+
+// buildOK says what a build can't make by itself: a model, a song or a film comes from a tool made for it.
+func (c *orchCatalogue) buildOK(p *orchPlan, wrong *orchWrong) {
+	for _, m := range p.Build.Makes {
+		kind := orchGives(m)
+		if kind != "3d" && kind != "video" && fileExt(m) != ".mp3" {
+			continue
+		}
+		if slices.ContainsFunc(p.Pieces, func(x orchPiece) bool {
+			return slices.ContainsFunc(x.Makes, func(f string) bool { return orchGives(f) == kind })
+		}) {
+			continue // it may go on from that one
+		}
+		var who []string
+		for _, h := range c.Heads {
+			if slices.ContainsFunc(h.Produces, func(t string) bool { return mimeBase(t) == orchType(m) }) {
+				who = append(who, h.ID)
+			}
+		}
+		if kind == "3d" && slices.Contains(c.Assets, kindObject) {
+			who = append(who, "make_assets")
+		}
+		if len(who) > 0 {
+			wrong.add("build", "makes `%s`, and a build only writes words, pages and scripts: have a piece make it, by %s", m, strings.Join(who, " or "))
+		}
+	}
+}
+
+// option says whether a Head has an option of that name.
+func (h *orchHead) option(name string) bool {
+	var o optionSchema
+	if json.Unmarshal(h.Options, &o) != nil {
+		return false
+	}
+	_, ok := o.Properties[name]
+	return ok
+}
+
+// settleChecks gives a piece the one check that goes without saying, where it has none: that a picture is one, that a model
+// loads. How words have to be is for the plan to say.
+func settleChecks(x *orchPiece) {
+	if len(x.Checks) > 0 {
+		return
+	}
+	if len(x.Makes) == 0 && (x.By == byTool || x.By == byJob) { // it answers in words, which the one that leads reads itself
+		x.Checks = orchChecks{{Kind: "length", Min: 1}}
+		return
+	}
+	var checks orchChecks
+	for _, m := range x.Makes {
+		i := slices.IndexFunc(orchCheckKinds, func(k orchCheckKind) bool {
+			return k.needs == "" && k.kind != "runs" && slices.Contains(k.files, fileExt(m))
+		})
+		if i < 0 {
+			return
+		}
+		checks = append(checks, orchCheck{Kind: orchCheckKinds[i].kind, File: m})
+	}
+	x.Checks = checks
+}
+
+// settleNames gives files the names their makers give them, everywhere in the plan: nobody but make_assets knows that it saves
+// a picture as a .jpg, and a character in characters/.
+func (c *orchCatalogue) settleNames(p *orchPlan) {
+	for i := range p.Pieces {
+		for _, n := range c.namesFor(&p.Pieces[i]) {
+			p.rename(n[0], n[1])
+		}
+	}
+}
+
+// namesFor are the files of a piece that will be called something else, each with what it will be called.
+func (c *orchCatalogue) namesFor(x *orchPiece) (out [][2]string) {
+	switch {
+	case x.By == byTool && x.Tool == "make_assets":
+		asks, err := x.assets()
+		if err != nil {
+			return nil
+		}
+		var free, left []string // what it makes and the plan doesn't name, and the other way round
+		for _, a := range asks {
+			if at := assetPath(a); !hasFold(x.Makes, at) {
+				free = append(free, at)
+			}
+		}
+		for _, m := range x.Makes {
+			if !slices.ContainsFunc(asks, func(a assetAsk) bool { return strings.EqualFold(assetPath(a), m) }) {
+				left = append(left, m)
+			}
+		}
+		for _, m := range left {
+			same := func(at string) bool { return strings.EqualFold(orchStem(at), orchStem(m)) }
+			if i := slices.IndexFunc(free, same); i >= 0 {
+				out = append(out, [2]string{m, free[i]})
+				free = slices.Delete(free, i, i+1)
+			}
+		}
+		if len(left) == len(out)+1 && len(free) == 1 { // the one that's left can only be the one that's left
+			i := slices.IndexFunc(left, func(m string) bool {
+				return !slices.ContainsFunc(out, func(n [2]string) bool { return n[0] == m })
+			})
+			out = append(out, [2]string{left[i], free[0]})
+		}
+	case x.By == byHead && len(x.Makes) == 1:
+		h, m := c.head(x.Head), x.Makes[0]
+		if h == nil || acceptsType(h.Produces, orchType(m)) {
+			return nil
+		}
+		kind, _, _ := strings.Cut(orchType(m), "/")
+		for _, t := range h.Produces {
+			if ext := orchEnding(t); ext != "" && strings.HasPrefix(t, kind+"/") {
+				return [][2]string{{m, strings.TrimSuffix(m, path.Ext(m)) + ext}}
+			}
+		}
+	}
+	return out
+}
+
+// orchStem is a file's name without its folder and its ending.
+func orchStem(p string) string { return strings.TrimSuffix(path.Base(p), path.Ext(p)) }
+
+// orchEnding is what the files of a type end in, for the types that Heads give ("": they may be anything).
+func orchEnding(mime string) string {
+	return map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "model/gltf-binary": ".glb", "audio/mpeg": ".mp3", "audio/wav": ".wav",
+		"video/mp4": ".mp4"}[mimeBase(mime)]
+}
+
+// rename has the plan call a file something else, wherever it's spoken of.
+func (p *orchPlan) rename(was, is string) {
+	if was == is {
+		return
+	}
+	p.settled = true
+	names := func(l orchList) {
+		for i := range l {
+			if strings.EqualFold(l[i], was) {
+				l[i] = is
+			}
+		}
+	}
+	words := func(s string) string {
+		s = replaceWord(s, was, is)
+		if a, b := path.Base(was), path.Base(is); a != b {
+			s = replaceWord(s, a, b)
+		}
+		return s
+	}
+	checks := func(l orchChecks) {
+		for i := range l {
+			if strings.EqualFold(l[i].File, was) {
+				l[i].File = is
+			}
+			for _, w := range []orchList{l[i].Words, l[i].Steps, l[i].Args} {
+				for j := range w {
+					w[j] = words(w[j])
+				}
+			}
+			l[i].Ask = words(l[i].Ask)
+		}
+	}
+	for i := range p.Pieces {
+		x := &p.Pieces[i]
+		names(x.Makes)
+		names(x.Uses)
+		names(x.Show)
+		checks(x.Checks)
+		x.Prompt = words(x.Prompt)
+		for k, v := range x.Args {
+			if s, ok := v.(string); ok && x.Tool != "make_assets" {
+				x.Args[k] = words(s)
+			}
+		}
+	}
+	if p.Build != nil {
+		names(p.Build.Makes)
+		checks(p.Build.Checks)
+	}
+}

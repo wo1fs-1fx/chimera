@@ -227,7 +227,7 @@ func (c *orchCLI) plan(q orchCall) (any, error) {
 	if len(wrong) > 0 {
 		told.Wrong = wrong
 		if q.Talk != nil {
-			told.Again = orchAskAgain(q.Talk, orchOnlyJSON(q.Said), wrong.words())
+			told.Again = orchAskAgain(q.Talk, p.shown(q.Said), wrong.words())
 		}
 	} else if q.Expect != nil {
 		told.Judged = append(told.Judged, q.Expect.judge(p, cat)...)

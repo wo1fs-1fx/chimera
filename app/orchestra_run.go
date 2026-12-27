@@ -185,22 +185,23 @@ func (r *orchRun) makePlan(ctx context.Context) error {
 		if len(wrong) == 0 {
 			wrong = r.taken(p)
 		}
-		r.rec.Tries = append(r.rec.Tries, orchTry{Said: said, Wrong: wrong})
+		shown := p.shown(said.Text)
+		r.rec.Tries = append(r.rec.Tries, orchTry{Said: said, Wrong: wrong, Shown: shown})
 		if len(wrong) == 0 {
-			r.plan, r.wrote = p, orchOnlyJSON(said.Text)
+			r.plan, r.wrote = p, shown
 			r.rec.Plan = p
 			return nil
 		}
 		if try == orchPlanTries {
 			return fmt.Errorf("%w: %s", errNoPlan, shortLine(strings.Join(wrong, "; "), 300))
 		}
-		talk = orchAskAgain(talk, orchOnlyJSON(said.Text), wrong.words())
+		talk = orchAskAgain(talk, shown, wrong.words())
 	}
 }
 
 // readOrchTry reads a model's plan and checks it. There's none to read in some answers (nil), and then that's what's wrong.
 func readOrchTry(said string, cut bool, c *orchCatalogue, given, own []string) (*orchPlan, orchWrong) {
-	p, err := readOrchPlan(said)
+	p, err := orchPlanIn(said, cut)
 	switch {
 	case err != nil && cut:
 		return nil, orchWrong{"the plan was cut off, for it was longer than it may be: write a shorter one"}
@@ -228,8 +229,15 @@ func (r *orchRun) taken(p *orchPlan) (wrong orchWrong) {
 
 var errNoPlan = errors.New("no plan came of it that could work")
 
-// orchOnlyJSON is a reply's plan alone, as the model wrote it: without what it thought before, or said around it.
-func orchOnlyJSON(said string) string {
+// shown is a plan as its model is reminded of it: as it is now where Chimera put something right in it, else in its own words,
+// without what it thought before or said around it. (p may be nil: none could be read.)
+func (p *orchPlan) shown(said string) string {
+	switch {
+	case p != nil && p.settled:
+		return p.text()
+	case p != nil && p.as != "":
+		return p.as
+	}
 	if _, after, ok := strings.Cut(said, thinkEnd); ok {
 		said = after
 	}
@@ -1488,10 +1496,16 @@ func (r *orchRun) builtBy(rounds []ToolRound) {
 	r.built = modelWrote(read)
 }
 
-// asItWas are the build's files that nothing was done to: they're from before, and would pass its checks (main held).
+// asItWas are the build's files that nothing was done to: they're from before, and would pass its checks (main held). One
+// that a piece has made just now may stay as it is.
 func (r *orchRun) asItWas() (old []orchVerdict) {
 	now := r.sums(r.plan.Build.Makes)
 	for _, m := range r.plan.Build.Makes {
+		if slices.ContainsFunc(r.done, func(d *orchDone) bool {
+			return slices.ContainsFunc(d.Files, func(f orchFile) bool { return strings.EqualFold(f.Path, m) })
+		}) {
+			continue
+		}
 		if low := strings.ToLower(m); now[low] != "" && now[low] == r.atFirst[low] && r.built[low] == "" {
 			old = append(old, orchVerdict{Check: orchCheck{Kind: "there", File: m}, State: checkWrong, Why: "it's as it was before you began"})
 		}

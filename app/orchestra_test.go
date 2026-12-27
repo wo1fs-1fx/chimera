@@ -96,7 +96,9 @@ func TestAPlanIsReadAndFilledIn(t *testing.T) {
 	// written down as the rules have it, it reads the same again
 	if again, err := readOrchPlan(p.text()); err != nil || strings.Contains(p.text(), `"depends_on"`) {
 		t.Errorf("written down: %v\n%s", err, p.text())
-	} else if c.check(&again, nil); !reflect.DeepEqual(again, p) {
+	} else if c.check(&again, nil); again.settled {
+		t.Errorf("something in it has to be put right once more:\n%s", p.text())
+	} else if again.as, again.settled = p.as, p.settled; !reflect.DeepEqual(again, p) {
 		t.Errorf("it comes back otherwise:\n%+v\n%+v", again, p)
 	}
 	x := p.Pieces
@@ -125,8 +127,8 @@ func TestAPlanIsReadAndFilledIn(t *testing.T) {
 		t.Errorf("made anew: %q %v %+v", got, err, p.Pieces)
 	}
 	p, _ = readOrchPlan(again)
-	if got := c.check(&p, []string{"game.html", "style.css"}); len(got) != 2 || !strings.Contains(got[0], "the person's own file") {
-		t.Errorf("the person's made anew: %q", got)
+	if got := c.check(&p, []string{"game.html", "style.css"}); len(got) != 1 || !strings.Contains(got[0], "makes `style.css`, which is the person's own file") {
+		t.Errorf("the person's made anew by a piece (what they asked to have changed, the build changes): %q", got)
 	}
 	if p, err := readOrchPlan(`{"alone": "yes", "why": "it's one sum"}`); err != nil || !bool(p.Alone) || len(c.check(&p, nil)) > 0 {
 		t.Errorf("alone: %+v %v", p, err)
@@ -147,28 +149,26 @@ func TestAPlanThatCantWorkIsToldWhy(t *testing.T) {
 		return `{"pieces": [{"id": "a", "by": "tool", ` + more + `, ` + ok + `}]}`
 	}
 	for name, x := range map[string]struct{ plan, want string }{
-		"alone with pieces":        {`{"alone": true, "pieces": [{"id": "a", "by": "job", "prompt": "x", ` + ok + `}]}`, "leave one of them out"},
-		"no pieces":                {`{"pieces": []}`, "there are none"},
-		"no such computer":         {job(`"computer": "Cellar"`), "Cellar takes no jobs now: Attic, Laptop and Desk do"},
-		"a model that isn't there": {job(`"computer": "Desk", "model": "grand:35b"`), "Desk doesn't have grand:35b"},
-		"a model nobody has":       {job(`"model": "tiny:1b"`), "no computer that takes jobs now has tiny:1b"},
-		"shown to a blind one":     {job(`"computer": "Attic", "uses": ["pier.png"]`), "needs a model that sees"},
-		"a made-up tool":           {job(`"tools": ["browse"]`), "a job's model has no tool browse: it can have web_search"},
-		"a tool with nothing":      {job(`"tools": ["check_page"]`), "check_page is only for a job that has a page in uses"},
-		"a writer that checks":     {job(`"makes": ["b.md"], "uses": ["old.html"], "tools": ["check_page"]`), "a job that writes a file can't use check_page"},
-		"a picture from a job":     {job(`"makes": ["b.png"]`), "a job gives back words"},
-		"two files from a job":     {job(`"makes": ["b.md", "c.md"]`), "a job writes one file"},
-		"a model as words":         {job(`"uses": ["boat.glb"]`), "`boat.glb` isn't words"},
-		"a file nobody makes":      {job(`"uses": ["x/pier.png"]`), "no piece makes (did you mean `pier.png`?)"},
-		"the person's own file":    {job(`"makes": ["old.html"]`), "the person's own file"},
-		"outside the folder":       {job(`"makes": ["../b.md"]`), "can't leave the chat's folder"},
-		"an id nobody has":         {job(`"depends_on": ["z"]`), `it depends on "z"`},
-		"no prompt":                {`{"pieces": [{"id": "a", "by": "job", ` + ok + `}]}`, "it has no prompt"},
-		"nobody named":             {`{"pieces": [{"id": "a", ` + ok + `}]}`, `"by" has to be`},
-		"a check there isn't":      {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "beauty"}]}]}`, `there's no check "beauty"`},
-		"a step there isn't":       {`{"alone": true, "build": {"makes": ["a.html"], "checks": [{"kind": "page", "steps": ["admire it"]}]}}`, "a step can click"},
-		"a check of nothing":       {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "has"}]}]}`, "the check has needs words"},
-		"a size that can't be":     {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "length", "min": 9, "max": 3}]}]}`, "nothing can be between"},
+		"alone with pieces":     {`{"alone": true, "pieces": [{"id": "a", "by": "job", "prompt": "x", ` + ok + `}]}`, "leave one of them out"},
+		"no pieces":             {`{"pieces": []}`, "there are none"},
+		"no such computer":      {job(`"computer": "Cellar"`), "Cellar takes no jobs now: Attic, Laptop and Desk do"},
+		"a model nobody has":    {job(`"model": "tiny:1b"`), "no computer that takes jobs now has tiny:1b"},
+		"shown to a blind one":  {job(`"computer": "Attic", "uses": ["pier.png"]`), "needs a model that sees"},
+		"a made-up tool":        {job(`"tools": ["browse"]`), "a job's model has no tool browse: it can have web_search"},
+		"a tool with nothing":   {job(`"tools": ["check_page"]`), "check_page is only for a job that has a page in uses"},
+		"a picture from a job":  {job(`"makes": ["b.png"]`), "a job gives back words"},
+		"two files from a job":  {job(`"makes": ["b.md", "c.md"]`), "a job writes one file"},
+		"a model as words":      {job(`"uses": ["boat.glb"]`), "`boat.glb` isn't words"},
+		"a file nobody makes":   {job(`"uses": ["x/pier.png"]`), "no piece makes (did you mean `pier.png`?)"},
+		"the person's own file": {job(`"makes": ["old.html"]`), "the person's own file"},
+		"outside the folder":    {job(`"makes": ["../b.md"]`), "can't leave the chat's folder"},
+		"an id nobody has":      {job(`"depends_on": ["z"]`), `it depends on "z"`},
+		"no prompt":             {`{"pieces": [{"id": "a", "by": "job", ` + ok + `}]}`, "it has no prompt"},
+		"nobody named":          {`{"pieces": [{"id": "a", ` + ok + `}]}`, `"by" has to be`},
+		"a check there isn't":   {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "beauty"}]}]}`, `there's no check "beauty"`},
+		"a step there isn't":    {`{"alone": true, "build": {"makes": ["a.html"], "checks": [{"kind": "page", "steps": ["admire it"]}]}}`, "a step can click"},
+		"a check of nothing":    {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "has"}]}]}`, "the check has needs words"},
+		"a size that can't be":  {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "checks": [{"kind": "length", "min": 9, "max": 3}]}]}`, "nothing can be between"},
 
 		"a Head there isn't":         {head(`"head": "paintbox", "makes": ["b.png"], "prompt": "x"`), `there's no Head "paintbox" now: there are dust-3d`},
 		"a Head that isn't there":    {head(`"head": "zimage-win", "computer": "Laptop", "makes": ["b.png"], "prompt": "x"`), "Laptop doesn't run zimage-win: Desk does"},
@@ -183,13 +183,13 @@ func TestAPlanThatCantWorkIsToldWhy(t *testing.T) {
 		"a tool's odd argument":     {tool(`"tool": "read_file", "args": {"path": "a.md", "colour": "red"}`), "takes nothing called colour"},
 		"a tool's wrong kind":       {tool(`"tool": "read_file", "args": {"path": 7}`), "path has to be text"},
 		"handing on by a tool":      {tool(`"tool": "start_jobs", "args": {}`), `"by": "job"`},
-		"a Head as a tool":          {tool(`"tool": "songs"`), `"head": "songs"`},
+		"a Head as a tool":          {tool(`"tool": "songs"`), "it has no prompt"},
 		"an app's odd action":       {tool(`"tool": "chimeradaw", "args": {"action": "sing"}`), "it's one of make, export"},
 		"an app's missing value":    {tool(`"tool": "chimeramx", "args": {"action": "facts"}`), "facts needs song"},
 		"an app's one of two":       {tool(`"tool": "chimeralink", "args": {"action": "send", "to": "Laptop"}`), "takes one of files and text"},
 		"an app's wrong file":       {tool(`"tool": "chimeramx", "args": {"action": "facts", "song": "pier.png"}`), "has to be a file that ends in .wav"},
 		"an app's file's name":      {tool(`"tool": "chimeranode", "args": {"action": "picture", "board": "Trip"}, "makes": ["trip-board.png"]`), "calls its file `Trip.png`"},
-		"assets elsewhere":          {tool(`"tool": "make_assets", "args": {"assets": [{"name": "oar", "kind": "object", "look": "an oar"}]}, "makes": ["oar.glb"]`), "saves these as assets/oar.glb"},
+		"assets elsewhere":          {tool(`"tool": "make_assets", "args": {"assets": [{"name": "oar", "kind": "object", "look": "an oar"}]}, "makes": ["oar.glb", "net.glb"]`), "won't make `net.glb`: it saves these as assets/oar.glb"},
 		"assets without a list":     {tool(`"tool": "make_assets", "args": {}`), "make_assets needs a list"},
 		"a circle": {`{"pieces": [{"id": "a", "by": "job", "prompt": "x", "makes": "a.md", "uses": "c.md", ` + ok + `}, {"id": "b", "by": "job", "prompt": "x", "makes": "b.md", "uses": "a.md", ` + ok + `},
 			{"id": "c", "by": "job", "prompt": "x", "makes": "c.md", "uses": "b.md", ` + ok + `}]}`, "it waits for itself: a needs c needs b needs a"},
@@ -417,7 +417,7 @@ func TestTheRequestsCanBeMet(t *testing.T) {
 		for n, u := range r.Plan.Uses {
 			mark, _, _ := strings.Cut(u, "|")
 			x := orchMade(mark, r.Files, n)
-			c.settle(&x)
+			c.settlePiece(&x)
 			x.Checks = []orchCheck{{Kind: "length", Min: 1}}
 			for _, k := range []string{"picture", "model", "sound"} {
 				for _, y := range orchCheckKinds {
@@ -457,7 +457,7 @@ func TestTheRequestsCanBeMet(t *testing.T) {
 		}
 		if len(r.Plan.Never) > 0 {
 			other := orchPlan{Pieces: append(slices.Clone(p.Pieces), orchMade(map[bool]string{true: "head:songs", false: r.Plan.Never[0]}[r.Plan.Never[0] == "head"], nil, 9))}
-			c.settle(&other.Pieces[len(other.Pieces)-1])
+			c.settlePiece(&other.Pieces[len(other.Pieces)-1])
 			if wrong := r.Plan.judge(&other, c); !strings.Contains(strings.Join(wrong, " "), "a piece is ") && r.Plan.Never[0] != "tool:make_assets" {
 				t.Errorf("%s: %s is let through: %q", r.ID, r.Plan.Never[0], wrong)
 			}

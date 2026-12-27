@@ -40,7 +40,7 @@ class Plans(Case):
         def say(talk, body):
             if talk[-1]["content"].endswith("Write a haiku about a lighthouse in fog.") or len(talk) > 2:
                 return ALONE
-            return '{"pieces": [{"id": "a", "by": "job", "prompt": "x"}]}'
+            return '{"pieces": [{"id": "a", "by": "job", "prompt": "x", "makes": "a.md"}]}'
         requests = {"requests": [
             {"id": "a-1", "group": "simple", "request": "Write a haiku about a lighthouse in fog.", "plan": {"alone": True}, "result": [{"kind": "length", "min": 5}]},
             {"id": "a-2", "group": "page", "request": "Make a page.", "plan": {"alone": False}, "result": [{"kind": "length", "min": 5}]}]}

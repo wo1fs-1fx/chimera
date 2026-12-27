@@ -1,0 +1,132 @@
+package main
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What models write in a plan without a slip of thought is put right and not sent back. Every slip here is one that a real
+// model made in the first 50 plans (Dec 27 2026).
+func TestSmallSlipsInAPlanArePutRight(t *testing.T) {
+	c := orchBench(t)
+	const ok = `"checks": [{"kind": "length", "min": 1}]`
+	piece := func(more string) string { return `{"pieces": [{"id": "a", ` + more + `}]}` }
+	for name, x := range map[string]struct {
+		plan string
+		is   func(p *orchPlan) bool
+	}{
+		"make_assets' own names, everywhere": {`{"pieces": [{"id": "art", "by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "boat", "kind": "character", "look": "a boat with a face"}, {"name": "hero", "kind": "picture", "look": "a harbor"}]},
+			"makes": ["assets/boat.glb", "assets/hero.png"], "checks": [{"kind": "look", "file": "assets/hero.png", "ask": "Is hero.png a harbor?"}]},
+			{"id": "eyes", "by": "job", "uses": ["assets/hero.png"], "prompt": "Say what assets/hero.png shows.", ` + ok + `}],
+			"build": {"makes": ["index.html"], "checks": [{"kind": "has", "words": ["hero.png", "assets/boat.glb"]}]}}`, func(p *orchPlan) bool {
+			art, eyes := p.Pieces[0], p.Pieces[1]
+			return slices.Equal(art.Makes, []string{"characters/boat.glb", "assets/hero.jpg"}) && art.Checks[0].File == "assets/hero.jpg" && art.Checks[0].Ask == "Is hero.jpg a harbor?" &&
+				slices.Equal(eyes.Uses, []string{"assets/hero.jpg"}) && slices.Equal(eyes.DependsOn, []string{"art"}) && eyes.Prompt == "Say what assets/hero.jpg shows." &&
+				slices.Equal(p.Build.Checks[0].Words, []string{"hero.jpg", "characters/boat.glb"})
+		}},
+		"the one file it can only be": {piece(`"by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "oar", "kind": "object", "look": "an oar"}]}, "makes": ["wooden-paddle.glb"]`), func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[0].Makes, []string{"assets/oar.glb"}) && p.Pieces[0].Checks[0].Kind == "model"
+		}},
+		"a Head's own ending": {piece(`"by": "head", "head": "zimage-mac", "prompt": "a fox", "makes": ["fox.jpg"], "checks": [{"kind": "picture", "file": "fox.jpg"}]`), func(p *orchPlan) bool {
+			return p.Pieces[0].Makes[0] == "fox.png" && p.Pieces[0].Checks[0].File == "fox.png"
+		}},
+		"a Head called like a tool": {piece(`"by": "tool", "tool": "zimage-mac", "computer": "Laptop", "args": {"prompt": "a fox", "count": 2}, "makes": ["fox.png"]`), func(p *orchPlan) bool {
+			a := p.Pieces[0]
+			return a.By == byHead && a.Head == "zimage-mac" && a.Tool == "" && a.Prompt == "a fox" && len(a.Options) == 1 && a.Options["count"] != nil && a.Computer == "Laptop" && a.Checks[0].Kind == "picture"
+		}},
+		"a Head's file among its options": {piece(`"by": "head", "head": "hunyuan3d-mac", "options": {"image": "pier.png"}, "makes": ["pier.glb"]`), func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[0].Uses, []string{"pier.png"}) && len(p.Pieces[0].Options) == 0 && p.Pieces[0].Checks[0].Kind == "model"
+		}},
+		"a writer that would check itself": {piece(`"by": "job", "prompt": "Write.", "uses": ["old.html"], "makes": ["b.md"], "tools": ["read_file", "check_page", "web_search"], ` + ok), func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[0].Tools, []string{"web_search"})
+		}},
+		"a reader of what's before it": {piece(`"by": "job", "prompt": "Judge it.", "uses": ["story.txt"], "tools": ["read_file", "search_files"]`), func(p *orchPlan) bool {
+			return len(p.Pieces[0].Tools) == 0 && p.Pieces[0].Checks[0].Kind == "length"
+		}},
+		"words that are shown": {piece(`"by": "job", "prompt": "Judge it.", "show": ["story.txt", "pier.png"], "computer": "Laptop"`), func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[0].Show, []string{"pier.png"}) && slices.Contains(p.Pieces[0].Uses, "story.txt")
+		}},
+		"a model that's elsewhere": {piece(`"by": "job", "prompt": "Write.", "computer": "Desk", "model": "grand:35b"`), func(p *orchPlan) bool {
+			return p.Pieces[0].Computer == "" && p.Pieces[0].Model == "grand:35b"
+		}},
+		"what only a job has": {piece(`"by": "tool", "tool": "read_file", "computer": "Attic", "model": "grand:35b", "tools": ["read_file"], "args": {"path": "story.txt"}, "makes": ["story.txt"], "checks": [{"kind": "has", "file": "story.txt", "words": ["sea"]}]`), func(p *orchPlan) bool {
+			a := p.Pieces[0]
+			return a.Computer == "" && a.Model == "" && a.Tools == nil && len(a.Makes) == 0 && a.Checks[0].File == ""
+		}},
+		"the person's file, put right": {`{"pieces": [{"id": "why", "by": "job", "uses": ["old.html"], "prompt": "Find what's wrong."}], "build": {"makes": ["old.html"], "checks": [{"kind": "page"}]}}`, func(p *orchPlan) bool {
+			return len(p.Pieces[0].DependsOn) == 0 && slices.Equal(p.Build.Makes, []string{"old.html"})
+		}},
+		"a draft the build goes on from": {`{"pieces": [{"id": "draft", "by": "job", "prompt": "Write the page.", "makes": ["new.html"]}, {"id": "eyes", "by": "job", "uses": ["new.html"], "prompt": "Judge it."}], "build": {"makes": ["new.html"]}}`, func(p *orchPlan) bool {
+			return slices.Equal(p.Pieces[1].DependsOn, []string{"draft"})
+		}},
+	} {
+		p, wrong := readOrchTry(x.plan, false, c, []string{"old.html", "pier.png", "story.txt"}, nil)
+		if p == nil || len(wrong) > 0 || !x.is(p) {
+			t.Errorf("%s: %q\n%s", name, wrong, p.text())
+			continue
+		}
+		// It's told to the model as it is now, and stays like that when it's read again.
+		again, wrong := readOrchTry(p.shown(x.plan), false, c, []string{"old.html", "pier.png", "story.txt"}, nil)
+		if again == nil || len(wrong) > 0 || again.settled || again.text() != p.text() {
+			t.Errorf("%s, once more: %q\n%s\n%s", name, wrong, p.text(), again.text())
+		}
+	}
+
+	// What takes a thought goes back to the model.
+	for plan, want := range map[string]string{
+		piece(`"by": "job", "prompt": "Write.", "makes": ["b.md"]`):                                                                                                                                                  "it has no checks",
+		piece(`"by": "job", "prompt": "Judge the page.", "tools": ["check_page"]`):                                                                                                                                   "check_page is only for a job that has a page in uses",
+		piece(`"by": "job", "prompt": "Read it.", "tools": ["read_file"]`):                                                                                                                                           "read_file is only for a job",
+		piece(`"by": "job", "prompt": "Write.", "computer": "Desk", "model": "tiny:1b"`):                                                                                                                             "Desk doesn't have tiny:1b",
+		`{"pieces": [{"id": "p", "by": "head", "head": "zimage-mac", "prompt": "a barrel", "makes": ["barrel.png"]}], "build": {"makes": ["barrel.glb"]}}`:                                                           "a build only writes words, pages and scripts: have a piece make it, by dust-3d",
+		piece(`"by": "tool", "tool": "make_assets", "args": {"assets": [{"name": "oar", "kind": "object", "look": "an oar"}, {"name": "net", "kind": "object", "look": "a net"}]}, "makes": ["one.glb", "two.glb"]`): "saves these as assets/oar.glb and assets/net.glb",
+	} {
+		if _, wrong := readOrchTry(plan, false, c, []string{"old.html"}, nil); !strings.Contains(wrong.words(), want) {
+			t.Errorf("%s\n%q, want %q", plan, wrong, want)
+		}
+	}
+}
+
+// The brackets of a long plan, and what's said around it, are no reason to ask for it again.
+func TestAPlanIsReadInSpiteOfItsBrackets(t *testing.T) {
+	const a, b = `{"id": "a", "by": "job", "prompt": "Write."}`, `"build": {"makes": ["b.md"]}`
+	for name, x := range map[string]struct {
+		said   string
+		pieces int
+		build  bool
+	}{
+		"one too many before the rest":    {`{"pieces": [` + a + `]}, ` + b + `, "note": "All in one."}`, 1, true},
+		"one too many at the end":         {`{"pieces": [` + a + `], ` + b + `}}}`, 1, true},
+		"one too many in a piece":         {`{"pieces": [{"id": "a", "by": "job"}, "prompt": "Write.", "makes": ["a.md"]}, ` + a + `], ` + b + `}`, 2, true},
+		"one too few":                     {`{"pieces": [` + a + `, {"id": "b", "by": "job", "prompt": "Write.", "checks": [{"kind": "length", "min": 3}, ` + a[:0] + `], ` + b + `}`, 2, false},
+		"the end forgotten":               {`{"pieces": [` + a + `], "build": {"makes": ["b.md"]`, 1, true},
+		"a comma too many":                {`{"pieces": [` + a + `,], ` + b + `,}`, 1, true},
+		"line breaks in what's quoted":    {"{\"pieces\": [{\"id\": \"a\", \"by\": \"job\", \"prompt\": \"Write\n\tit isn\\'t long.\"}]}", 1, false},
+		"a remark before it":              {`Let me see {the file} first. ` + `{"pieces": [` + a + `], ` + b + `}`, 1, true},
+		"the second one after a doubt":    {`{"alone": true, "why": "It's small."}` + "\n\nWait — it needs a piece.\n\n" + `{"pieces": [` + a + `], ` + b + `}` + "\n\nThat's better.", 1, true},
+		"an example after it":             {`{"pieces": [` + a + `], ` + b + `}` + "\n\nA check looks like this: " + `{"kind": "page"}`, 1, true},
+		"in a fence, with a thought":      {"<think>{\"pieces\": 1}</think>```json\n{\"pieces\": [" + a + "]}\n```", 1, false},
+		"quoted brackets are no brackets": {`{"pieces": [{"id": "a", "by": "job", "prompt": "Write }]} and \"{[\"."}]}`, 1, false},
+	} {
+		p, err := readOrchPlan(x.said)
+		if err != nil || len(p.Pieces) != x.pieces || (p.Build != nil) != x.build || p.Pieces[0].Prompt == "" && name != "one too many in a piece" {
+			t.Errorf("%s: %v %+v", name, err, p)
+		}
+		if !json.Valid([]byte(p.as)) {
+			t.Errorf("%s: it's reminded of what isn't JSON: %s", name, p.as)
+		}
+	}
+	// One without a slip is its own words, to the letter.
+	whole := "{\n  \"pieces\": [ " + a + " ],\n  " + b + "\n}"
+	if p, err := readOrchPlan("Here:\n" + whole + "\nGood luck!"); err != nil || p.as != whole || p.shown("") != whole {
+		t.Errorf("%v %q", err, p.as)
+	}
+	// Of one that was cut off nothing is guessed.
+	for _, cut := range []string{`{"pieces": [` + a + `, {"id": "b"`, `{"pieces": [` + a + `]`} {
+		if _, wrong := readOrchTry(cut, true, orchBench(t), nil, nil); len(wrong) != 1 || !strings.Contains(wrong[0], "cut off") {
+			t.Errorf("%s: %q", cut, wrong)
+		}
+	}
+}

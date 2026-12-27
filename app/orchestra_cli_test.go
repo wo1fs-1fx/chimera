@@ -47,7 +47,7 @@ func TestTheOrchestratorCommand(t *testing.T) {
 		again  int    // messages to go on with
 	}{
 		{said: "<think>so</think>" + orchExample, pieces: 2, plan: true, judged: "2 pieces, where 1 do at most"},
-		{said: `Sure: {"pieces": [{"id": "a", "by": "job", "prompt": "x"}]}`, pieces: 1, plan: true, wrong: "it has no checks", again: 4},
+		{said: `Sure: {"pieces": [{"id": "a", "by": "job", "prompt": "x", "makes": "a.md"}]}`, pieces: 1, plan: true, wrong: "it has no checks", again: 4},
 		{said: `{"pieces": [`, cut: true, wrong: "cut off", again: 4},
 		{said: "I'd rather not.", wrong: "there's no plan in that", again: 4},
 	} {
