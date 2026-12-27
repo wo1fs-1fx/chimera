@@ -1164,14 +1164,22 @@ func (ts *toolSet) jobFiles(ctx context.Context, list []string) (string, error) 
 	return b.String(), nil
 }
 
+// jobWritesWords says why a job can't write a file of p's kind (nil: it can).
+func jobWritesWords(p string) error {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".glb", ".gltf", ".blend", ".fbx", ".obj", ".stl", ".ply", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mp3", ".wav", ".pdf", ".zip", ".docx":
+		return errors.New("a job gives back words, so it can only write a text file, such as a Blender script (.py) that makes the model when you run it")
+	}
+	return nil
+}
+
 // jobTarget checks where a job's file is to go, by write_file's rules, and what's there now.
 func (ts *toolSet) jobTarget(j *remoteJob, p string) error {
 	if ts.notesFileRefused(p) != "" {
 		return errors.New("that's a notes file, written only when the person asks for it by name")
 	}
-	switch strings.ToLower(path.Ext(p)) {
-	case ".glb", ".gltf", ".blend", ".fbx", ".obj", ".stl", ".ply", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mp3", ".wav", ".pdf", ".zip", ".docx":
-		return errors.New("a job gives back words, so it can only write a text file, such as a Blender script (.py) that makes the model when you run it")
+	if err := jobWritesWords(p); err != nil {
+		return err
 	}
 	if ts.folder == "" {
 		if ts.makeFolder == nil {
