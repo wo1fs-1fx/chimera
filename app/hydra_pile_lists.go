@@ -553,7 +553,9 @@ func labelList(lines []textLine) (l textList, ok bool) {
 		}
 		label := strconv.Itoa(l.fence) + " " + strings.ToLower(m[1])
 		if at[label] == nil {
-			labels = append(labels, label)
+			if labels = append(labels, label); len(labels) > 200 {
+				return textList{}, false // no labels, then
+			}
 		}
 		at[label], order[label] = append(at[label], i), append(order[label], "")
 		for _, o := range labels {
