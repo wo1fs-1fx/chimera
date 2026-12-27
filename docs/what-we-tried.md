@@ -186,7 +186,7 @@ The questions had one right answer each, and the code checks came with five smal
 | An idle model that blocked its computer | A graphics card holds one big model. With one loaded and idle, the laptop sat out all the 3D work of a night. | An idle model stops as soon as other work needs the card. |
 | No room left to draw | A chat model stayed in a MacBook's memory after its job, and the picture tool crawled beside it. | It steps aside now. The same round took 9.1 minutes, not 27.7. |
 | A small question that stopped a big model | A 4B model was loaded beside a big one for a yes or no. The big one found no room to compute, and every answer after that was an error. | The small one leaves right after its answer, and a stuck server is started anew. |
-| A desktop that looked like a game | A model that works for another computer makes room for its own person's programs. On a laptop nobody was using, it stood still half of the time. A card with little to do runs slowly, so just drawing the desktop took 40% of its time. | Count what a card does by how fast it runs, and leave out what draws the desktop. |
+| A desktop that looked like a game | A model that works for another computer makes room for its own person's programs. A laptop's desktop took about a quarter of its card while a step ran, so the model there stood still half of the time for nobody. | Leave out what draws the desktop. After that the model never stood still for it again. |
 
 </details>
 
