@@ -56,6 +56,7 @@ type mcpServer struct {
 	over   chan struct{} // closed when it has ended
 	errs   mcpTail
 	modern atomic.Bool // it speaks 2026-07-28; else it was greeted
+	big    atomic.Bool // it was ended for the memory it took (runaway.go)
 
 	mu      sync.Mutex
 	last    int64
@@ -98,6 +99,14 @@ func (e *mcpError) UnmarshalJSON(b []byte) error {
 func (e *mcpError) Error() string { return shortLine(e.Message, 600) }
 
 var errMCPEnded = errors.New("its server ended")
+
+// whyOver is that, with why when Chimera knows it.
+func (m *mcpServer) whyOver() error {
+	if m.big.Load() {
+		return fmt.Errorf("%w: %w", errMCPEnded, errTooBig)
+	}
+	return errMCPEnded
+}
 
 // mcpTool is a tool as its server describes it.
 type mcpTool struct {
@@ -142,6 +151,7 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	if err := cmd.Start(); err != nil {
 		return nil, errors.New("its server couldn't be started: " + osWords(err))
 	}
+	mem := watchMemory(cmd)
 	m.watch = startWatchdog(cmd, "")
 	go func() {
 		defer in.Close()
@@ -166,6 +176,7 @@ func startMCP(ctx context.Context, argv, env []string, dir string) (*mcpServer, 
 	go func() {
 		m.read(from)
 		_ = cmd.Wait()
+		m.big.Store(mem.stop())
 		killGroup(cmd) // what it started ends with it: now, while its number can't be another's yet
 		m.watch.stop()
 		close(m.over)
@@ -238,7 +249,7 @@ func (m *mcpServer) send(ctx context.Context, msg map[string]any) error {
 	case m.out <- append(b, '\n'):
 		return nil
 	case <-m.over:
-		return errMCPEnded
+		return m.whyOver()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -300,7 +311,7 @@ func (m *mcpServer) ask(ctx context.Context, method string, params map[string]an
 		case a := <-got:
 			return answer(a)
 		default:
-			return nil, errMCPEnded
+			return nil, m.whyOver()
 		}
 	case <-ctx.Done():
 		if method != "server/discover" && method != "initialize" { // those can't be called off
