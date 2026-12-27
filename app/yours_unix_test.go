@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -41,13 +43,22 @@ func counts(count func() int, within time.Duration) bool {
 	return false
 }
 
+// Never a signal to a number that stands for more than one program. (Only asked: sent, it would stop everything there is.)
+func TestNeverMoreThanOneProgramStandsStill(t *testing.T) {
+	for pid, want := range map[int]bool{-1: false, 0: false, 1: false, 2: true, -2: true, 40000: true, -40000: true} {
+		if mayStop(pid) != want {
+			t.Errorf("%d: %v", pid, !want)
+		}
+	}
+}
+
 // A program stands still and goes on where it was; and when Chimera ends meanwhile, something else has it go on.
 func TestAProgramStandsStillAndGoesOn(t *testing.T) {
 	pid, count := aCounter(t)
 	if !counts(count, 5*time.Second) {
 		t.Fatal("it doesn't count at all")
 	}
-	still := standStill([]int{-pid, 1, 0, -1})
+	still := standStill([]int{-pid})
 	time.Sleep(60 * time.Millisecond) // what it had begun
 	if !slices.Equal(still, []int{-pid}) || counts(count, 400*time.Millisecond) {
 		t.Fatalf("it goes on counting (%v)", still)
@@ -61,6 +72,9 @@ func TestAProgramStandsStillAndGoesOn(t *testing.T) {
 	g := guardStill([]int{-pid})
 	if g == nil || !g.covers([]int{-pid}) || g.covers([]int{pid}) || (*stillGuard)(nil).covers(nil) {
 		t.Fatal("no guard")
+	}
+	if own, err := syscall.Getpgid(g.sh.Process.Pid); err != nil || own != g.sh.Process.Pid {
+		t.Error("what ends Chimera's programs all at once would end its guard too")
 	}
 	standStill([]int{-pid})
 	time.Sleep(60 * time.Millisecond)
@@ -83,6 +97,135 @@ func TestAProgramStandsStillAndGoesOn(t *testing.T) {
 	(*stillGuard)(nil).stop()
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Error(err)
+	}
+}
+
+// anOllama is a program that listens at a port as Ollama's server does, tells which models are loaded, and has one more of itself
+// running for each model file.
+const anOllama = `use IO::Socket::INET; $| = 1;
+if ($ARGV[0] eq "serve") {
+  my ($serve, $says, @files) = @ARGV;
+  my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5, ReuseAddr => 1) or die "no socket: $!";
+  for my $f (@files) { if (!fork) { close $s; exec "/usr/bin/perl", $0, "runner", "--model", $f, "--port", "1"; } }
+  print $s->sockport, "\n";
+  while (my $c = $s->accept) { my $l = <$c>; my $b = $l =~ m{/api/ps} ? $says : "{}"; print $c "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n$b"; close $c }
+} else { sleep 100 }
+`
+
+// Of all that runs in an Ollama here, only the network's model stands still: not another program's model, nor another Ollama's.
+func TestOnlyTheNetworksModelStandsStill(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "ollama")
+	if err := os.WriteFile(program, []byte(anOllama), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := t.TempDir()
+	t.Setenv("OLLAMA_MODELS", store)
+	at := filepath.Join(store, "manifests", "registry.ollama.ai", "library", "bee")
+	first, whole, else1 := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32)
+	config := strings.Repeat("e5", 32)
+	for file, says := range map[string]string{
+		filepath.Join(store, "blobs", "sha256-"+config): `{"model_format":"gguf"}`,
+		filepath.Join(at, "1b"):                         `{"config":{"digest":"sha256:` + config + `"},"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:` + first + `"}]}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(says), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded := `{"models":[{"name":"bee:1b","digest":"` + strings.Repeat("d4", 32) + `"},{"name":"wasp:2b","digest":"` + whole + `"}]}`
+	serve := func(files ...string) (port string, runs func(file string) int) {
+		t.Helper()
+		cmd := exec.Command("/usr/bin/perl", append([]string{program, "serve", loaded}, files...)...)
+		newProcessGroup(cmd)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Skip("no perl here:", err)
+		}
+		t.Cleanup(func() { killGroup(cmd); _ = cmd.Wait() })
+		if port, err = bufio.NewReader(out).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		runs = func(file string) int {
+			t.Helper()
+			for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+				for _, r := range runnersNow()[cmd.Process.Pid] {
+					if strings.Contains(r.command, file) {
+						return r.pid
+					}
+				}
+			}
+			t.Fatalf("%s doesn't run", file)
+			return 0
+		}
+		return strings.TrimSpace(port), runs
+	}
+	bee, wasp, other := "/models/blobs/sha256-"+first, "/models/blobs/.ollama-split-"+whole[:12]+"-97/model-00001-of-00002.gguf", "/models/blobs/sha256-"+else1
+	port, runs := serve(bee, wasp, other)
+	alonePort, alone := serve(bee)
+	pids := []int{runs(bee), runs(wasp), runs(other)}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:"+port)
+	step := func(id, model string, ollama bool) {
+		a.node.mu.Lock()
+		a.node.running[id] = &runningStep{ID: id, Model: model, ollama: ollama}
+		a.node.mu.Unlock()
+	}
+	for _, c := range []struct {
+		what string
+		do   func()
+		want []int
+	}{
+		{"nothing runs", func() {}, nil},
+		{"a Head", func() { step("0", "", false) }, nil},
+		{"a model that isn't one of these", func() { step("1", "moth:9b", true) }, nil},
+		{"one by its file", func() { step("1", "bee:1b", true) }, pids[:1]},
+		{"one by the folder that Ollama made for it", func() { step("1", "wasp:2b", true) }, pids[1:2]},
+		{"both", func() { step("2", "Bee:1b", true) }, pids[:2]},
+	} {
+		c.do()
+		got := a.node.modelPrograms()
+		if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(c.want))) {
+			t.Errorf("%s: %v stand still, want %v", c.what, got, c.want)
+		}
+	}
+	// Alone in its Ollama it's the one, whatever its command line says.
+	b := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:"+alonePort)
+	b.node.running["1"] = &runningStep{ID: "1", Model: "moth:9b", ollama: true}
+	if got := b.node.modelPrograms(); !slices.Equal(got, []int{alone(bee)}) {
+		t.Errorf("alone: %v", got)
+	}
+	// And one on another computer has none here.
+	c := NewApp(t.TempDir(), 0, 0, "http://192.0.2.7:"+alonePort)
+	c.node.running["1"] = &runningStep{ID: "1", Model: "bee:1b", ollama: true}
+	if got := c.node.modelPrograms(); len(got) != 0 {
+		t.Errorf("another computer's Ollama: %v", got)
+	}
+}
+
+// A program that's asked to end while it stands still does so at once.
+func TestAProgramThatStandsStillEnds(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "sleep 60")
+	newProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer killGroup(cmd)
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	if len(standStill([]int{-cmd.Process.Pid})) != 1 {
+		t.Fatal("it doesn't stand still")
+	}
+	if err := terminateGroup(cmd); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("it stands there still")
 	}
 }
 
@@ -132,6 +275,23 @@ func TestTheNetworksWorkGivesWayHere(t *testing.T) {
 	if !strings.HasPrefix(a.yours.waits(), "Your own programs are using this computer's graphics chip.") || a.yours.stoodStill() <= 0 {
 		t.Errorf("new work may begin: %q", a.yours.waits())
 	}
+	// A chat here begins: its person waits for that, so the model goes on at once, not at its next breath.
+	chat := &generation{id: "own", status: "running", meta: genEvent{Type: "assigned", Local: true}}
+	a.gens.mu.Lock()
+	a.gens.gens["own"] = chat
+	a.gens.mu.Unlock()
+	from := time.Now()
+	until("going on for a chat here", func() bool { return said() == "Goes on false" && counts(count, time.Second) })
+	if took := time.Since(from); took > 5*time.Second {
+		t.Errorf("a chat here waits %v for the model", took)
+	}
+	time.Sleep(4 * time.Second) // they still want the chip: a look at that comes after two seconds
+	if !counts(count, 400*time.Millisecond) || a.yours.waits() != "" {
+		t.Error("it stands still while a chat here is being answered")
+	}
+	a.gens.mu.Lock()
+	delete(a.gens.gens, "own")
+	a.gens.mu.Unlock()
 	theirs(3, 4)
 	until("going on", func() bool { return said() == "Goes on false" && counts(count, time.Second) })
 	if a.yours.waits() != "" {
@@ -163,112 +323,228 @@ func TestTheNetworksWorkGivesWayHere(t *testing.T) {
 	}
 }
 
+// yoursNet is a network of two: this person's computer, and one that lends (w, "FX4"), whose other programs take what theirs says.
+type yoursNet struct {
+	t        *testing.T
+	hub      *Hub
+	me, lent *App
+	ollama   *thinkOllama
+	load     string
+}
+
+func newYoursNet(t *testing.T) *yoursNet {
+	t.Helper()
+	n := &yoursNet{t: t, load: filepath.Join(t.TempDir(), "sys.json")}
+	n.theirs(0)
+	t.Setenv("CHIMERA_SYSINFO", n.load)
+	n.hub = helperTestHub(t)
+	hubSrv := httptest.NewServer(n.hub.routes())
+	t.Cleanup(hubSrv.Close)
+	n.me = NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	n.me.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-a", "Studio", "Sam" })
+	n.lent, _, n.ollama = lendingApp(t, func(s *EngineSpec) { s.Lend, s.ParamsB = true, 125 })
+	n.lent.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-w", "FX4", "Sam" })
+	n.hub.mu.Lock()
+	n.hub.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Sam", Token: "tok-a", online: true, lastSeen: time.Now()}
+	n.hub.st.Devices["w"] = &hubDevice{ID: "w", Name: "FX4", Owner: "Sam", Token: "tok-w", lastSeen: time.Now()}
+	n.hub.tokens["tok-a"], n.hub.tokens["tok-w"] = "a", "w"
+	n.hub.mu.Unlock()
+	go n.lent.node.membershipLoop()
+	go n.lent.loadLoop()
+	t.Cleanup(func() { n.lent.quitOnce.Do(func() { close(n.lent.quit) }) })
+	if err := n.lent.node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.lent.node.Disconnect("now") })
+	return n
+}
+
+func (n *yoursNet) theirs(share int) {
+	n.t.Helper()
+	if err := os.WriteFile(n.load+".new", []byte(fmt.Sprintf(`{"load":{"gpu":%d,"cpu":5,"mem":40,"others":%d}}`, share, share)), 0o644); err != nil {
+		n.t.Fatal(err)
+	}
+	if err := os.Rename(n.load+".new", n.load); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+// host says whether something is so of the lending computer, as the host has it.
+func (n *yoursNet) host(ok func(d *hubDevice) bool) bool {
+	n.hub.mu.Lock()
+	defer n.hub.mu.Unlock()
+	return ok(n.hub.st.Devices["w"])
+}
+
+// still is since when the step that runs there has stood still, as the host has it.
+func (n *yoursNet) still() (since time.Time) {
+	n.hub.mu.Lock()
+	defer n.hub.mu.Unlock()
+	for _, st := range n.hub.steps {
+		if st.Status == "running" && st.Assigned == "w" {
+			since = st.stillAt
+		}
+	}
+	return since
+}
+
+func (n *yoursNet) until(what string, ok func() bool) {
+	n.t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			n.t.Fatalf("not %s", what)
+		}
+	}
+}
+
+// ask has the lending computer write a reply, and says what its asker reads of how it goes, and how long the reply is so far.
+func (n *yoursNet) ask(words, model string) (gen *generation, told func() string, length func() int) {
+	n.t.Helper()
+	gen, err := n.me.gens.Start(chatReq{Message: words, Model: model, Target: "w", Thinking: "off"})
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	_, ch := gen.Subscribe()
+	var mu sync.Mutex
+	var said []string
+	letters := 0
+	go func() {
+		for ev := range ch {
+			mu.Lock()
+			if ev.Type == "status" {
+				said = append(said, ev.Reason)
+			}
+			letters += len(ev.Content)
+			mu.Unlock()
+		}
+	}()
+	return gen, func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(said, " | ") }, func() int { mu.Lock(); defer mu.Unlock(); return letters }
+}
+
+// came checks a reply that has ended.
+func (n *yoursNet) came(gen *generation, want string) {
+	n.t.Helper()
+	s, _ := n.me.sessions.Get(gen.sessionID)
+	if m := s.Messages[len(s.Messages)-1]; m.Status != "" || m.Error != "" || m.Content != want || m.Device != "FX4" {
+		n.t.Errorf("the reply has %d letters, want %d: %q %q on %s", len(m.Content), len(want), m.Status, m.Error, m.Device)
+	}
+}
+
 // From end to end: a reply that another computer writes stands still while that computer's person needs it, its asker reads why,
 // and it goes on without a word lost. A new step for that computer waits meanwhile, and goes there once it's free.
 func TestAReplyWaitsForAnotherComputersPerson(t *testing.T) {
-	load := filepath.Join(t.TempDir(), "sys.json")
-	theirs := func(n int) {
-		t.Helper()
-		if err := os.WriteFile(load+".new", []byte(fmt.Sprintf(`{"load":{"gpu":%d,"cpu":5,"mem":40,"others":%d}}`, n, n)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(load+".new", load); err != nil {
-			t.Fatal(err)
-		}
-	}
-	theirs(0)
-	t.Setenv("CHIMERA_SYSINFO", load)
-	hub := helperTestHub(t)
-	hubSrv := httptest.NewServer(hub.routes())
-	defer hubSrv.Close()
-	me := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
-	me.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-a", "Studio", "Sam" })
-	lendApp, _, _ := lendingApp(t, func(s *EngineSpec) { s.Lend, s.ParamsB = true, 125 })
-	lendApp.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = hubSrv.URL, "tok-w", "FX4", "Ana" })
-	hub.mu.Lock()
-	hub.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Sam", Token: "tok-a", online: true, lastSeen: time.Now()}
-	hub.st.Devices["w"] = &hubDevice{ID: "w", Name: "FX4", Owner: "Ana", Token: "tok-w", lastSeen: time.Now()}
-	hub.tokens["tok-a"], hub.tokens["tok-w"] = "a", "w"
-	hub.mu.Unlock()
-	go lendApp.node.membershipLoop()
-	go lendApp.loadLoop()
-	t.Cleanup(func() { lendApp.quitOnce.Do(func() { close(lendApp.quit) }) })
-	if err := lendApp.node.Connect(); err != nil {
-		t.Fatal(err)
-	}
-	defer lendApp.node.Disconnect("now")
-	device := func(ok func(d *hubDevice) bool) bool {
-		hub.mu.Lock()
-		defer hub.mu.Unlock()
-		return ok(hub.st.Devices["w"])
-	}
-	until := func(what string, ok func() bool) {
-		t.Helper()
-		for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("not %s", what)
-			}
-		}
-	}
-	until("offering its engine", func() bool {
-		return device(func(d *hubDevice) bool { return d.lending && hasModel(d.models, "fake") })
+	n := newYoursNet(t)
+	n.until("offering its engine", func() bool {
+		return n.host(func(d *hubDevice) bool { return d.lending && hasModel(d.models, "fake") })
 	})
-	ask := func(words string) (gen *generation, told func() string, length func() int) {
-		t.Helper()
-		gen, err := me.gens.Start(chatReq{Message: words, Model: "fake", Target: "w", Thinking: "off"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, ch := gen.Subscribe()
-		var mu sync.Mutex
-		var said []string
-		n := 0
-		go func() {
-			for ev := range ch {
-				mu.Lock()
-				if ev.Type == "status" {
-					said = append(said, ev.Reason)
-				}
-				n += len(ev.Content)
-				mu.Unlock()
-			}
-		}()
-		return gen, func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(said, " | ") }, func() int { mu.Lock(); defer mu.Unlock(); return n }
+	const counted = ", it stands in a warehouse" // the stand-in then counts enough words for a speed to be noted
+	gen, told, length := n.ask("slow please"+counted, "fake")
+	n.until("writing", func() bool { return length() > 20 })
+	if !n.still().IsZero() {
+		t.Error("the host has it standing still while it writes")
 	}
-	gen, told, length := ask("slow please")
-	until("writing", func() bool { return length() > 20 })
-	theirs(90)
-	until("waiting", func() bool { return strings.Contains(told(), "Waits: other programs on FX4 need its graphics chip") })
+	n.theirs(90)
+	n.until("waiting", func() bool { return strings.Contains(told(), "Waits: other programs on FX4 need its graphics chip") })
 	time.Sleep(400 * time.Millisecond) // what was on its way
-	at := length()
+	at, since := length(), n.still()
 	time.Sleep(1200 * time.Millisecond)
 	if n := length(); n != at || at > 1000 {
 		t.Errorf("it writes on: %d, then %d", at, n)
 	}
-	until("told of it", func() bool {
-		return device(func(d *hubDevice) bool { return d.givesWay && !d.lending && d.lendsSoon })
+	n.until("told of it", func() bool {
+		return n.host(func(d *hubDevice) bool { return d.givesWay && !d.lending && d.lendsSoon })
 	})
-	second, _, _ := ask("hello there") // for that computer alone: it waits, and isn't refused
+	second, _, _ := n.ask("hello there"+counted, "fake") // for that computer alone: it waits, and isn't refused
 	time.Sleep(1200 * time.Millisecond)
-	if n := length(); n != at || !device(func(d *hubDevice) bool { return hub.activeLocked(d.ID) == 1 }) {
-		t.Errorf("a new step begins there: %d", n)
+	if l := length(); l != at || !n.host(func(d *hubDevice) bool { return n.hub.activeLocked(d.ID) == 1 }) {
+		t.Errorf("a new step begins there: %d", l)
 	}
-	theirs(0)
-	waitSaved(t, me, gen)
-	waitSaved(t, me, second)
-	for g, want := range map[*generation]string{gen: strings.Repeat("w ", 600) + "Hello there.", second: "Hello there."} {
-		s, _ := me.sessions.Get(g.sessionID)
-		if m := s.Messages[len(s.Messages)-1]; m.Status != "" || m.Error != "" || m.Content != want || m.Device != "FX4" {
-			t.Errorf("the reply has %d letters, want %d: %q %q on %s", len(m.Content), len(want), m.Status, m.Error, m.Device)
-		}
+	if now := n.still(); since.IsZero() || !now.Equal(since) {
+		t.Errorf("it has stood still since %v, and then since %v: it would never go to another computer", since, now)
 	}
+	n.theirs(0)
+	waitSaved(t, n.me, gen)
+	waitSaved(t, n.me, second)
+	n.came(gen, strings.Repeat("w ", 600)+"Hello there.")
+	n.came(second, "Hello there.")
 	if s := told(); !strings.HasSuffix(s, "Goes on") {
 		t.Errorf("its asker reads %q", s)
 	}
-	lendApp.perf.mu.Lock()
-	runs := lendApp.perf.m[normModel("engine:fake")].Runs
-	lendApp.perf.mu.Unlock()
+	n.lent.perf.mu.Lock()
+	runs := n.lent.perf.m[normModel("engine:fake")].Runs
+	n.lent.perf.mu.Unlock()
 	if runs != 1 { // the second reply's alone: the first was slower than its model is
 		t.Errorf("speeds were noted from %d replies, want 1", runs)
+	}
+	if rest := n.lent.node.idleFor(); rest <= 0 || rest > time.Minute {
+		t.Errorf("nothing of the network's has run there for %v", rest)
+	}
+}
+
+// The same with a model in Ollama: it's Ollama's program for that model that stands still, and only a reply that was never held up
+// says how fast the model is.
+func TestAReplyFromOllamaWaitsToo(t *testing.T) {
+	n := newYoursNet(t)
+	pid, count := aCounter(t) // plays the program that runs the model: a word for each time it has counted on
+	was := runnersNow
+	runnersNow = func() map[int][]ollamaRunner {
+		return map[int][]ollamaRunner{os.Getpid(): {{pid, "ollama runner --model x"}}}
+	}
+	t.Cleanup(func() { runnersNow = was })
+	answers := n.ollama.srv.Config.Handler
+	n.ollama.next("", "", "", 200)
+	n.ollama.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/chat" {
+			for from, at := count(), 0; at < 200; time.Sleep(5 * time.Millisecond) {
+				if now := count() - from; now > at && r.Context().Err() == nil {
+					at = now
+					fmt.Fprintf(w, "%s\n", mustJSON(map[string]any{"message": map[string]string{"role": "assistant", "content": "w "}, "done": false}))
+					w.(http.Flusher).Flush()
+				} else if r.Context().Err() != nil {
+					return
+				}
+			}
+		}
+		answers.ServeHTTP(w, r)
+	})
+	n.until("offering its models", func() bool {
+		return n.host(func(d *hubDevice) bool { return d.lending && hasModel(d.models, "qwen3:14b") })
+	})
+	noted := func() int {
+		n.lent.perf.mu.Lock()
+		defer n.lent.perf.mu.Unlock()
+		return n.lent.perf.m["qwen3:14b"].Runs
+	}
+	before := noted()
+	gen, told, length := n.ask("hello", "qwen3:14b")
+	n.until("writing", func() bool { return length() > 10 })
+	n.theirs(90)
+	n.until("waiting", func() bool { return strings.Contains(told(), "Waits: other programs on FX4 need its graphics chip") })
+	time.Sleep(400 * time.Millisecond)
+	at := length()
+	time.Sleep(1200 * time.Millisecond)
+	if l := length(); l != at {
+		t.Errorf("it writes on: %d, then %d", at, l)
+	}
+	var held int64
+	n.theirs(0)
+	waitSaved(t, n.me, gen)
+	n.hub.mu.Lock()
+	for _, st := range n.hub.steps {
+		held = max(held, st.Stats.HeldMS)
+	}
+	n.hub.mu.Unlock()
+	if held < 2000 || held > 20000 {
+		t.Errorf("the host hears that it stood still for %d ms", held)
+	}
+	if got := noted(); got != before {
+		t.Errorf("its speed was noted from a reply that was held up")
+	}
+	n.came(gen, strings.Repeat("w ", 200))
+	gen, _, _ = n.ask("hello again", "qwen3:14b")
+	waitSaved(t, n.me, gen)
+	n.came(gen, strings.Repeat("w ", 200))
+	if got := noted(); got != before+1 {
+		t.Errorf("speeds were noted from %d replies, want 1", got-before)
 	}
 }

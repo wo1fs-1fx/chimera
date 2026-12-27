@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/url"
 	"os"
 	"regexp"
 	"runtime"
@@ -41,6 +42,7 @@ const (
 	yoursCalm     = 4                // that many looks in a row with next to nothing, and they're done
 	yoursRest     = 20 * time.Second // after a look that found nothing, none for this long; twice as long each time,
 	yoursRestMost = 2 * time.Minute  // up to this
+	yoursAgain    = 5 * time.Second  // it couldn't be stopped, since a chat here uses it, say: asked again after this
 	yoursBlind    = time.Minute      // where nobody can say who uses the chip while a model does: one such look every so often
 	yoursBreath   = 30 * time.Second // waiting, the model goes on for a moment every so often: some programs never end
 	yoursBreathes = 3 * time.Second
@@ -81,7 +83,7 @@ func (w yoursWatch) run(ctx context.Context) {
 		}
 		noticed, asked = 0, w.now()
 		if !w.hold(true) {
-			next = w.now().Add(yoursRestMost)
+			next = w.now().Add(yoursAgain)
 			continue
 		}
 		n := w.see(ctx, yoursListen, true)
@@ -97,7 +99,7 @@ func (w yoursWatch) run(ctx context.Context) {
 
 // give lets them have the chip until they're done with it: n is what they took at the last look.
 func (w yoursWatch) give(ctx context.Context, n int) {
-	defer w.tell("")
+	defer func() { w.hold(false); w.tell("") }()
 	calm, breath := 0, w.now()
 	for ctx.Err() == nil && calm < yoursCalm {
 		ours := yoursTurn
@@ -112,8 +114,10 @@ func (w yoursWatch) give(ctx context.Context, n int) {
 		if ours > 0 {
 			w.hold(false)
 			w.see(ctx, ours, false)
-			w.hold(true)
 			breath = w.now()
+		}
+		if !w.hold(true) { // a chat here has begun, say, and its person waits for that
+			return
 		}
 		if n = w.see(ctx, yoursTurn, true); n < yoursSome {
 			calm++
@@ -121,7 +125,6 @@ func (w yoursWatch) give(ctx context.Context, n int) {
 			calm = 0
 		}
 	}
-	w.hold(false)
 }
 
 // yoursFirst is this computer's side of it.
@@ -194,14 +197,16 @@ func (y *yoursFirst) heldLocked() time.Duration {
 
 // hold has the models at work here stand still, or go on.
 func (y *yoursFirst) hold(still bool) bool {
-	var programs []int
-	if still {
-		if y.app.gens != nil && y.app.gens.anyLocal() { // a chat here is being answered: its person waits for that
-			still = false
-		} else if programs = y.app.node.modelPrograms(); len(programs) == 0 {
-			still = false
-		}
+	y.mu.Lock()
+	programs, already := y.still, y.still != nil
+	y.mu.Unlock()
+	if still && y.app.gens != nil && y.app.gens.anyLocal() { // a chat here is being answered: its person waits for that
+		still = false
 	}
+	if still && !already {
+		programs = y.app.node.modelPrograms()
+	}
+	still = still && len(programs) > 0
 	y.mu.Lock()
 	defer y.mu.Unlock()
 	if y.still != nil && (!still || len(y.works) == 0) {
@@ -352,13 +357,14 @@ func (y *yoursFirst) stoodStill() time.Duration {
 // Ollama's runners.
 func (n *Node) modelPrograms() (pids []int) {
 	n.mu.Lock()
-	var engines []string
-	ollama := false
+	var engines, models []string
 	for _, rs := range n.running {
 		if rs.engine != "" {
 			engines = append(engines, rs.engine)
 		}
-		ollama = ollama || rs.ollama
+		if rs.ollama {
+			models = append(models, rs.Model)
+		}
 	}
 	n.mu.Unlock()
 	for _, id := range engines {
@@ -366,8 +372,8 @@ func (n *Node) modelPrograms() (pids []int) {
 			pids = append(pids, -pid)
 		}
 	}
-	if ollama {
-		pids = append(pids, runnersNow()...)
+	if len(models) > 0 {
+		pids = append(pids, n.runnersOf(models)...)
 	}
 	return pids
 }
@@ -385,12 +391,18 @@ func (m *EngineManager) program(id string) int {
 // ollamaRe finds Ollama in a command line, whatever folder it's in ("Application Support" has a space).
 var ollamaRe = regexp.MustCompile(`(?i)(?:^|/)ollama(?:_[\w-]+)?(?: |$)`)
 
-// ollamaRunners is the programs that Ollama has running a model, from programTable's lines: what an Ollama started with a model's
+// ollamaRunner is a program with which an Ollama runs a model.
+type ollamaRunner struct {
+	pid     int
+	command string
+}
+
+// ollamaRunners is all of them by the number of their Ollama, from programTable's lines: what an Ollama started with a model's
 // file. (Its server is one's child too where its app started it, and must never stand still.)
-func ollamaRunners(table string) (pids []int) {
+func ollamaRunners(table string) map[int][]ollamaRunner {
 	type one struct {
-		ppid          int
-		ollama, model bool
+		ppid    int
+		command string
 	}
 	all := map[int]one{}
 	for _, line := range strings.Split(table, "\n") {
@@ -400,19 +412,66 @@ func ollamaRunners(table string) (pids []int) {
 		}
 		pid, err := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err != nil || err2 != nil {
+		if err == nil && err2 == nil {
+			all[pid] = one{ppid, strings.Join(f[3:], " ")}
+		}
+	}
+	by := map[int][]ollamaRunner{}
+	for pid, p := range all {
+		if pid > 1 && strings.Contains(p.command, " --model ") && ollamaRe.MatchString(all[p.ppid].command) {
+			by[p.ppid] = append(by[p.ppid], ollamaRunner{pid, p.command})
+		}
+	}
+	for _, r := range by {
+		slices.SortFunc(r, func(a, b ollamaRunner) int { return a.pid - b.pid })
+	}
+	return by
+}
+
+// runnersOf is the programs with which the Ollama that Chimera uses here runs these models. A computer can have a second Ollama,
+// and Chimera's own can run a model for another program at the same time: neither is the network's work.
+func (n *Node) runnersOf(models []string) (pids []int) {
+	oc := n.app.ollama.Client()
+	u, err := url.Parse(oc.Base)
+	if err != nil || !loopbackURL(oc.Base) {
+		return nil
+	}
+	port, _ := strconv.Atoi(u.Port())
+	for server, runners := range runnersNow() {
+		if !listensOn(server, port) {
 			continue
 		}
-		command := strings.Join(f[3:], " ")
-		all[pid] = one{ppid, ollamaRe.MatchString(command), strings.Contains(command, " --model ")}
-	}
-	for pid, p := range all {
-		if p.model && pid > 1 && all[p.ppid].ollama {
-			pids = append(pids, pid)
+		if len(runners) == 1 { // whatever its command line says
+			return []int{runners[0].pid}
+		}
+		marks := modelMarks(oc, models)
+		for _, r := range runners {
+			if slices.ContainsFunc(marks, func(m string) bool { return strings.Contains(r.command, m) }) {
+				pids = append(pids, r.pid)
+			}
 		}
 	}
-	slices.Sort(pids)
 	return pids
+}
+
+// modelMarks is what the command line of a program that runs one of these models has in it: the digest of one of the model's
+// files, or the start of the whole model's, after which Ollama names the folder where it puts a model of several files together.
+func modelMarks(oc *OllamaClient, models []string) (marks []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, name := range models {
+		m, _ := ollamaMadeOf(ctx, oc, name)
+		for _, f := range m.Files {
+			marks = append(marks, strings.TrimPrefix(f.Digest, "sha256:"))
+		}
+	}
+	loaded, _ := oc.PS(ctx)
+	for _, p := range loaded {
+		if len(p.Digest) >= 12 && slices.ContainsFunc(models, func(m string) bool { return normModel(m) == normModel(p.Name) }) {
+			marks = append(marks, p.Digest[:12])
+		}
+	}
+	return slices.DeleteFunc(marks, func(m string) bool { return len(m) < 12 })
 }
 
 // idleFor is how long nothing of the network's has run here, 0 while something does.

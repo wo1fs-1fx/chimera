@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"runtime"
 	"slices"
@@ -12,9 +13,9 @@ import (
 )
 
 // yoursPlay plays a computer whose other programs take what theirs says, second by second: working says what they get beside the
-// model, wanted what they take while it stands still. What comes of it is a line of what the model did in each second (w works,
-// . stands still) and of what whoever asked was told.
-func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), can bool) (did string, told []string, stops int) {
+// model, wanted what they take while it stands still. From cantFrom on, if it isn't 0, the model can't be stopped. What comes of
+// it is a line of what the model did in each second (w works, . stands still) and of what whoever asked was told.
+func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), cantFrom float64) (did string, told []string, stops int) {
 	at, still := time.Unix(1_000_000, 0), false
 	start := at
 	ctx, cancel := context.WithCancel(context.Background())
@@ -44,10 +45,11 @@ func yoursPlay(secs int, theirs func(sec float64) (working, wanted int), can boo
 			return sum / n
 		},
 		hold: func(s bool) bool {
-			if s && can && !still {
+			s = s && (cantFrom == 0 || at.Sub(start).Seconds() < cantFrom)
+			if s && !still {
 				stops++
 			}
-			still = s && can
+			still = s
 			return still
 		},
 		tell: func(how string) { told = append(told, how) },
@@ -77,7 +79,7 @@ func TestAPersonsOwnProgramsGoFirst(t *testing.T) {
 		what     string
 		secs     int
 		theirs   func(float64) (int, int)
-		cant     bool
+		cantFrom float64
 		most     int // of the time the model works
 		least    int
 		told     string
@@ -91,11 +93,12 @@ func TestAPersonsOwnProgramsGoFirst(t *testing.T) {
 		{what: "a game that wants all of it", secs: 2 * minute, theirs: between(20, 80, 25, 95), least: 40, most: 60, told: "waits,turns,", stops: -1, endsWith: "wwwwwwwwww"},
 		{what: "a render that never ends", secs: 20 * minute, theirs: between(0, 1e9, 20, 100), least: 7, most: 12, told: "waits,", stops: -1, begins: "wwww..."},
 		{what: "a film cut beside it", secs: 10 * minute, theirs: between(0, 1e9, 20, 45), least: 45, most: 55, told: "turns,", stops: -1},
-		{what: "a program that can't be made room for", secs: 10 * minute, theirs: between(0, 1e9, 30, 100), cant: true, least: 100, most: 100, told: ""},
+		{what: "a program that can't be made room for", secs: 10 * minute, theirs: between(0, 1e9, 30, 100), cantFrom: 0.1, least: 100, most: 100, told: ""},
+		{what: "a chat here that begins meanwhile", secs: minute, theirs: between(0, 1e9, 30, 100), cantFrom: 12, least: 80, most: 90, told: "waits,", stops: 1, begins: "wwww...", endsWith: strings.Repeat("w", 90)},
 		{what: "a card that doesn't say who uses it, free", secs: 10 * minute, theirs: between(0, 1e9, -1, 5), least: 96, most: 99, told: "", stops: 9},
 		{what: "a card that doesn't say, and a game", secs: 10 * minute, theirs: between(90, 400, -1, 90), least: 40, most: 60, told: "waits,turns,", stops: -1, endsWith: "wwwwwwwwww"},
 	} {
-		did, told, stops := yoursPlay(c.secs, c.theirs, !c.cant)
+		did, told, stops := yoursPlay(c.secs, c.theirs, c.cantFrom)
 		if n := share(did); n < c.least || n > c.most || strings.Join(told, ",") != c.told || strings.Contains(did, "?") || strings.Contains(did, "never") ||
 			(c.stops >= 0 && stops != c.stops) || !strings.HasPrefix(did, c.begins) || !strings.HasSuffix(did, c.endsWith) {
 			t.Errorf("%s: the model worked %d%% of the time (%d to %d), told %q (%q), stood still %d times (%d):\n%.400s", c.what, n, c.least, c.most, strings.Join(told, ","), c.told, stops, c.stops, did)
@@ -119,7 +122,15 @@ func TestOllamasRunnersAreFound(t *testing.T) {
 950   930   930 /usr/local/bin/ollama show --modelfile x
 bad line
 `
-	if got := ollamaRunners(table); !slices.Equal(got, []int{911, 912, 921, 931}) {
+	got := map[int][]int{}
+	for server, runners := range ollamaRunners(table) {
+		for _, r := range runners {
+			if got[server] = append(got[server], r.pid); !strings.Contains(r.command, " --model /") {
+				t.Errorf("%d is %q", r.pid, r.command)
+			}
+		}
+	}
+	if want := map[int][]int{910: {911, 912}, 920: {921}, 930: {931}}; !maps.EqualFunc(got, want, slices.Equal[[]int]) {
 		t.Errorf("the runners: %v", got)
 	}
 }
@@ -228,5 +239,62 @@ func TestTheHostWaitsForAComputerThatGivesWay(t *testing.T) {
 	}
 	if busy.givesWay = true; !h.awayLocked(alone) || !h.backSoonLocked(alone) {
 		t.Error("one that gives way isn't waited for")
+	}
+}
+
+// What has stood still for long goes to another computer, by the host's own look-round, and begins there as any other.
+func TestWhatStandsStillGoesToAnotherComputer(t *testing.T) {
+	h := helperTestHub(t)
+	h.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Sam", online: true, lastSeen: time.Now()}
+	h.st.Devices["x"], h.st.Devices["y"] = lender("x", "Laptop", "Sam", midM), lender("y", "Mini", "Sam", midM)
+	step := func(id string, still time.Duration) *hubStep {
+		st := &hubStep{ID: id, Model: midM.Name, RequesterID: "a", RequesterOwner: "Sam", Status: "running", Assigned: "x", Attempts: 1,
+			Created: time.Now(), LastProgress: time.Now(), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}, stillAt: time.Now().Add(-still)}
+		h.steps[id] = st
+		return st
+	}
+	long, short := step("long", 3*time.Minute), step("short", time.Minute)
+	ch := make(chan hubEvent, 8)
+	long.subs[ch] = struct{}{}
+	h.stop = make(chan struct{})
+	over := make(chan struct{})
+	go func() { defer close(over); h.monitor() }()
+	waitFor(t, "the step to leave", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return long.Exclude["x"] })
+	close(h.stop)
+	<-over
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if long.Status == "failed" || long.Assigned == "x" || !long.stillAt.IsZero() {
+		t.Errorf("it's %s on %q, still since %v (%s)", long.Status, long.Assigned, long.stillAt, long.Err)
+	}
+	if ev := <-ch; ev.Type != "requeued" || ev.Reason != "Laptop's own programs need it" {
+		t.Errorf("its asker hears %s, %q", ev.Type, ev.Reason)
+	}
+	if short.Status != "running" || short.Assigned != "x" {
+		t.Errorf("one that has only just stopped goes too: %s on %q", short.Status, short.Assigned)
+	}
+}
+
+// How long a computer takes for a step, which later ones are given out by, leaves out what it stood still for.
+func TestStandingStillDoesntMakeAComputerSlow(t *testing.T) {
+	secs := func(held int64) float64 {
+		h, asker := fleetHub(t)
+		for _, id := range []string{"fx2", "fx3", "fx4"} {
+			h.waiters[id] = &waiter{deviceID: id, ch: make(chan *hubStep, 1)}
+		}
+		st, rr := submitStep(t, h, asker, workerBody("t"))
+		if rr.Code != 200 || st == nil || st.Assigned == "" {
+			t.Fatalf("submit: %d %s", rr.Code, rr.Body)
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		st.Text.WriteString("a piece of the work")
+		st.Stats.HeldMS = held
+		st.AssignedAt = time.Now().Add(-100 * time.Second)
+		h.finishLocked(st, h.st.Devices[st.Assigned], "done", "")
+		return h.st.WorkerSecs[workerKey(st.Assigned, st.RunModel)]
+	}
+	if all, less := secs(0), secs(60_000); all < 99 || all > 101 || less < 39 || less > 41 {
+		t.Errorf("a step of 100 s counts as %.0f, and as %.0f when it stood still for 60 of them", all, less)
 	}
 }

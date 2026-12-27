@@ -76,6 +76,8 @@ const load = (others, gpu = 90) => ({ gpu, cpu: 1, mem: 1, others });
 check(awayWords(pc(load(64), { elsewhere: 64 })) === "Busy with other work", "other programs");
 check(awayWords(pc(load(2), { elsewhere: 90 })) === "Busy with own work", "a chat of its own person's");
 check(awayWords(pc(load(2), { elsewhere: 0 })) === "" && awayWords(pc(load(2))) === "", "free");
+check(awayWords(pc(load(90), { elsewhere: 90, lending: false, gives_way: true })) === "Its own work first", "a computer whose person's programs go first");
+check(awayWords(pc(load(90), { online: false, gives_way: true })) === "", "nothing of the kind beside one that's gone");
 for (const [what, more] of [["off", { online: false }], ["not lending", { lending: false }], ["finishing up", { draining: true }], ["holding a pair's layers", { pairs: [{ role: "helper", state: "holding" }] }]]) {
   check(awayWords(pc(load(64), { elsewhere: 64, ...more })) === "", `nothing beside its status when it's ${what}`);
 }
