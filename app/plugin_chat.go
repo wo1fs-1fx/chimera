@@ -407,13 +407,14 @@ func modelOrVideo(f SessionFile) bool {
 }
 
 // pictureUse is one thing a message after a picture may ask for, with the
-// words a gate judges it by: change the picture, or make a 3D model or a video
-// from it.
+// words a gate judges it by: change the picture, make a 3D model or a video from
+// it, or draw it again as an SVG.
 type pictureUse struct {
-	kind  string // "edit", "3d" or "video"
+	kind  string // "edit", "3d", "video" or "svg"
 	frame string // the question for the gate, with %q for the person's words
 	why   string // the note shown with the reply
 	hints []string
+	named bool // asked about only when one of the hints is in the message: nobody asks for an SVG without a word for it
 	fits  func(PluginCandidate) bool
 }
 
@@ -435,6 +436,11 @@ var pictureUses = []pictureUse{
 			"picture (bring it to life, make it move), not if they ask a question about it or want a still picture changed.",
 		hints: []string{"video", "animat", "clip", "moving", "motion", "alive", "gif", "mp4", "film", "movie"},
 		fits:  func(p PluginCandidate) bool { return producesKind(p, "video/") }},
+	{kind: "svg", why: "Drawing the picture above as an SVG.", named: true,
+		frame: pictureBefore + "Answer yes only if they are asking to have that picture as an SVG or another vector file " +
+			"(vectorized or traced), not if they ask a question about it, want it changed, or want something else drawn.",
+		hints: []string{"svg", "vector", "vectoris", "vectoriz", "trac"},
+		fits:  drawsSVG},
 }
 
 // pictureUseOrder puts the uses whose words appear in the message first, so
@@ -498,7 +504,7 @@ func pictureCandidates(cands []PluginCandidate, use pictureUse) []PluginCandidat
 
 // headForEdit decides whether a message of words alone, sent right after a picture
 // a Head made, asks for something done with that picture: changed ("add a goblin
-// driving"), turned into a 3D model, or made into a video. If so it returns a
+// driving"), turned into a 3D model, made into a video, or drawn as an SVG. If so it returns a
 // Head that takes the picture (mime) and makes that. For each kind of thing the
 // best Head is asked (by the gate) in the order pictureUseOrder gives; the first
 // yes wins. nil when the words are about something else, or no Head takes
@@ -527,7 +533,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 	}
 	for _, use := range pictureUseOrder(text) {
 		group := pictureCandidates(cands, use)
-		if len(group) == 0 {
+		if len(group) == 0 || use.named && !mentions(strings.ToLower(text), use.hints) {
 			continue
 		}
 		best := group[0]
@@ -568,9 +574,15 @@ func producesPictures(p PluginCandidate) bool { return producesKind(p, "image/")
 
 // editsPictures says whether a Head gives back pictures and nothing it makes from them: a 3D
 // Head's preview (hunyuan3d-mac) and a rig's poses sheet (rig-transfer) are pictures too, but
-// those Heads aren't ones to change a picture with.
+// those Heads aren't ones to change a picture with. Nor is one that draws it again as an SVG and
+// gives a picture of that too (unlimited-svg).
 func editsPictures(p PluginCandidate) bool {
-	return producesPictures(p) && !producesKind(p, "model/") && !producesKind(p, "video/")
+	return producesPictures(p) && !producesKind(p, "model/") && !producesKind(p, "video/") && !drawsSVG(p)
+}
+
+// drawsSVG says whether a Head makes an SVG of a picture, and isn't one that changes pictures.
+func drawsSVG(p PluginCandidate) bool {
+	return producesKind(p, "image/svg") && !slices.Contains(p.Caps, "image-edit")
 }
 
 // producesKind says whether a Head gives back files of a kind ("image/", "model/", "video/").

@@ -1955,7 +1955,7 @@ func (g *GenManager) StopAll(wait time.Duration) {
 // right tool for it (see headForText), otherwise with a model as usual. When the
 // reply before was a picture a Head made (lastPic), the words may ask to change it
 // ("add a goblin driving") or to make something from it ("turn it into a 3D model",
-// "make it a video"): then that picture goes to a Head that does that
+// "make it a video", "as an SVG please"): then that picture goes to a Head that does that
 // (headForEdit), the same as if it had been attached. A song a Head made (lastSong)
 // goes the same way to a Head that changes songs ("add a rap vocal", song_above.go).
 func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile, lastWords string, lastSong *SessionFile) {
