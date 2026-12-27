@@ -1,0 +1,90 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// The orchestrator's own tests try it as it will be once it's ready.
+func init() { orchestratorTried = true }
+
+// Until it is, nobody gets at it: not by a message, whatever the settings say, not by the settings, and no program is
+// switched on for it, nor used if it was on already.
+func TestTheOrchestratorCantBeSwitchedOnYet(t *testing.T) {
+	orchestratorTried = false
+	defer func() { orchestratorTried = true }()
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) { c.Orchestrator = true }) // it was tried here once
+	if _, err := a.gens.Start(chatReq{Message: "A site for a bakery", Orchestra: true}); err == nil || !strings.Contains(err.Error(), "still in the making") {
+		t.Errorf("a message: %v", err)
+	}
+	a.updateConfig(func(c *Config) { c.Orchestrator = false })
+	post := func(path, body string) (int, string) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("X-Chimera", "1")
+		w := httptest.NewRecorder()
+		a.buildRoutes().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if code, says := post("/api/settings", `{"orchestrator":true,"reply_max":4096}`); code != 409 || !strings.Contains(says, "still in the making") || a.config().Orchestrator || a.config().ReplyMax != 0 {
+		t.Errorf("the settings: %d %s %v", code, says, a.config().Orchestrator)
+	}
+	if code, says := post("/api/settings", `{"orchestrator":false}`); code != 200 {
+		t.Errorf("switched off: %d %s", code, says)
+	}
+	if code, says := post("/api/programs/blender", `{"on":true}`); code != 409 || !strings.Contains(says, "still in the making") {
+		t.Errorf("a program: %d %s", code, says)
+	}
+	if code, _ := post("/api/programs/blender", `{"on":false}`); code == 409 {
+		t.Error("a program can't be switched off")
+	}
+}
+
+// A program that takes code from whoever knocks is out of a command's reach, though it's a server of the person's and the
+// command names it. The listener stands for Blender's add-on.
+func TestACommandDoesntReachAProgramThatTakesCode(t *testing.T) {
+	needsFence(t)
+	b := newDeskBench(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var mu sync.Mutex
+	got := 0
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			d, _ := io.ReadAll(io.LimitReader(c, 1<<16))
+			c.Close()
+			mu.Lock()
+			got += len(d)
+			mu.Unlock()
+		}
+	}()
+	b.answer = "chat"
+	b.put("Documents/Chimera/My chat/tell.pl", `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => $ARGV[0]) or die "no way there: $!"; print $s "code"; print "sent\n";`)
+	line := fmt.Sprintf("perl tell.pl localhost:%d", l.Addr().(*net.TCPAddr).Port)
+	b.a.programs.knows = nil
+	if res, _, _, _ := b.runIt(line); !strings.Contains(res, "sent") {
+		t.Errorf("a server of the person's: %s", res)
+	}
+	mu.Lock()
+	got = 0
+	mu.Unlock()
+	b.a.programs.knows = []outsideProgram{{ID: "modeler", Name: "Modeler", Port: l.Addr().(*net.TCPAddr).Port}}
+	res, _, _, _ := b.runIt(line)
+	mu.Lock()
+	defer mu.Unlock()
+	if got != 0 || !strings.Contains(res, "no way there") {
+		t.Errorf("it was given %d bytes: %s", got, res)
+	}
+}

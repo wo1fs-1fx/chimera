@@ -141,7 +141,7 @@ func (s *ProgramStore) use(p *outsideProgram) string {
 	at := p.at()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if at == "" || s.stopped || s.on[p.ID] != at {
+	if at == "" || s.stopped || s.on[p.ID] != at || !orchestratorTried {
 		return ""
 	}
 	return at
@@ -656,6 +656,10 @@ func (a *App) programRoutes(mux *http.ServeMux) {
 		}
 		if req.On == nil {
 			writeErr(w, 400, "say whether it's on")
+			return
+		}
+		if *req.On && !orchestratorTried { // nothing else works in them
+			writeErr(w, 409, errOrchestratorUntried.Error())
 			return
 		}
 		if err := a.programs.Switch(r.PathValue("id"), *req.On); err != nil {

@@ -786,12 +786,21 @@ func (ts *toolSet) commandFence(c commandAsk) cmdFence {
 	return f
 }
 
-// portsOfItsOwn are the ports Chimera itself answers on: never a command's, whatever it names.
+// portsOfItsOwn are the ports Chimera itself answers on, and those of open programs that take code from whoever knocks:
+// never a command's, whatever it names. (Blender's MCP add-on runs what it's sent, outside of every fence, while the
+// question for a command says that it can change files only here or there.)
 func (a *App) portsOfItsOwn() []int {
 	out := a.ownPorts()
 	for _, p := range []int{7476, 7477, 7479, a.config().PhonePort} {
 		if p > 0 && !slices.Contains(out, p) {
 			out = append(out, p)
+		}
+	}
+	if a.programs != nil {
+		for _, x := range a.programs.knows {
+			if x.Port > 0 && !slices.Contains(out, x.Port) {
+				out = append(out, x.Port)
+			}
 		}
 	}
 	return out

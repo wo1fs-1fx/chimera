@@ -149,7 +149,9 @@ func pdfReaderFor(ctx context.Context, dataDir string) (string, error) {
 	if err := os.WriteFile(src, []byte(pdfReadSwift), 0o644); err != nil {
 		return "", err
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	// It goes on when whoever asked has stopped waiting: a folder's list waits for 4 seconds, less than this takes, and
+	// would begin it anew each time.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 	defer cancel()
 	var last []byte
 	for _, flags := range [][]string{{"-D", "CHIMERA_DOCUMENTS"}, nil} {
