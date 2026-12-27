@@ -115,7 +115,7 @@ More than 4,000 test chats on five computers at home, and plenty that went wrong
 | Helpers writing whole pages | **No** | 4.5 and 5.5 points, below the model alone each time. |
 | Waiting for helpers | **No** | More than a third of the teams' time went on it. |
 
-The pile, the two answers and the several tries ran from a script of ours. Chimera can't do them by itself yet.
+The pile, the two answers and the several tries ran from a script of ours. Since 1.4.8 a long task that's a pile is shared out like this by Chimera itself. The other two it can't do yet.
 
 </details>
 
