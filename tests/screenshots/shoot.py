@@ -14,6 +14,7 @@ W, SCALE = 1100, 1.5  # css pixels wide, and the pixel density of the saved PNGs
 READY = "document.readyState === 'complete' && document.querySelector('#state-word') && document.querySelector('#state-word').textContent.length > 0"
 GOAL = "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours."
 FUNCTION = "Write a JavaScript function that reports the average of a list of numbers."
+IDEA = "Make me a plan for opening a small neighbourhood bakery."
 QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please."
 
 SCRUB = r"""(() => {
@@ -57,8 +58,34 @@ def type_and_send(c, text, long_task=False, device=None):
     c.eval("document.querySelector('#btn-send').click()")
 
 
+def inside(c, end):
+    """Asks things of a page in a frame of its own, found by how its address ends. This Chrome keeps such a frame with the page round it."""
+    frame = next(f["frame"]["id"] for f in c.call("Page.getFrameTree")["frameTree"].get("childFrames", []) if f["frame"]["url"].endswith(end))
+    c.call("Runtime.disable")
+    c.id += 1
+    c.ws.send(json.dumps({"id": c.id, "method": "Runtime.enable"}))
+    at = None
+    while True:  # Chrome names each page's world again before it answers
+        m = json.loads(c.ws.recv())
+        world = m.get("params", {}).get("context", {})
+        if world.get("auxData", {}).get("frameId") == frame and world["auxData"].get("isDefault"):
+            at = world["id"]
+        if m.get("id") == c.id:
+            return lambda js: c.call("Runtime.evaluate", {"expression": js, "contextId": at, "returnByValue": True})["result"].get("value")
+
+
+def drag(c, a, b):
+    """The mouse takes what's at a to b, both in the window, as a hand would."""
+    c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": a[0], "y": a[1]})
+    c.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": a[0], "y": a[1], "button": "left", "clickCount": 1})
+    for i in range(1, 13):
+        c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": a[0] + (b[0] - a[0]) * i / 12, "y": a[1] + (b[1] - a[1]) * i / 12, "button": "left", "buttons": 1})
+        time.sleep(0.03)
+    c.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": b[0], "y": b[1], "button": "left", "clickCount": 1})
+
+
 def run(out):
-    """Take the seven screenshots into the folder `out`."""
+    """Take the eight screenshots into the folder `out`."""
     global OUT
     OUT = os.path.abspath(out)
     os.makedirs(OUT, exist_ok=True)
@@ -121,7 +148,31 @@ def run(out):
         c.eval(twins % "false")
         print("twins ok")
 
-        # 5. a long task, as a person would start it
+        # 5. a plan, changed as a drawing: its last step is dragged to before the one it belongs before
+        c.resize(W, 900)
+        type_and_send(c, IDEA, device="MacBook Pro")
+        c.until("[...document.querySelectorAll('#messages [data-msg-act=plan]')].some((x) => x.getClientRects().length)", 60, "the way to change the plan")
+        c.eval("[...document.querySelectorAll('#messages [data-msg-act=plan]')].find((x) => x.getClientRects().length).click()")
+        c.until("!!document.querySelector('.plan-board iframe')", 10, "the board")
+        time.sleep(2.5)
+        board = inside(c, "/plan-board")
+        assert board("board.plan().rows.length") == 6, "the board doesn't show the plan"
+
+        def where(name):  # the middle of a step's box, in the window
+            x, y = board("""(() => { const s = board.plan().rows.flat().find((x) => x.name === %s), p = board.laid().get(s.id), a = board.api.getAppState(), z = a.zoom.value, d = document.querySelector("#draw").getBoundingClientRect();
+              return [d.left + (p.x + p.w / 2 + a.scrollX) * z, d.top + (p.y + p.h / 2 + a.scrollY) * z]; })()""" % json.dumps(name))
+            fx, fy = c.eval("(() => { const r = document.querySelector('.plan-board iframe').getBoundingClientRect(); return [r.x, r.y]; })()")
+            return x + fx, y + fy
+        (ax, ay), (bx, by) = where("Bake for the neighbours"), where("Open the door")
+        drag(c, where("Tell people"), ((ax + bx) / 2, by - (by - ay) * 0.42))
+        c.until("/“Tell people” was moved/.test(document.querySelector('.plan-said').innerText)", 5, "what the model will be told")
+        time.sleep(1.2)
+        print("the plan:", c.eval("document.querySelector('.plan-said').innerText").replace("\n", " | ")[:300])
+        c.shot(os.path.join(OUT, "plan.png"))
+        c.eval("document.querySelector('[data-plan=close]').click()")
+        print("plan ok")
+
+        # 6. a long task, as a person would start it
         c.resize(W, 820)
         type_and_send(c, GOAL, long_task=True)
         mid = ("(() => { const t = document.querySelector('#messages').innerText; return t.includes('Working') && (t.match(/\\bOn \\S/g) || []).length >= 3 && t.includes('tokens'); })()")
@@ -146,7 +197,7 @@ def run(out):
         c.shot(os.path.join(OUT, "long-task-done.png"))
         print("long task (done) ok")
 
-        # 6. the first-run card, on a fresh computer (its prefilled computer name is replaced)
+        # 7. the first-run card, on a fresh computer (its prefilled computer name is replaced)
         c.resize(W, 800)
         c.goto(D, ready=READY)
         c.until("!document.querySelector('#setup').hidden", 20, "the setup card")
