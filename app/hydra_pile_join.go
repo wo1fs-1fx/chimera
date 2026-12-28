@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,24 +118,30 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 			}
 			b.WriteString("\n" + said + "\n\n")
 		}
-		switch named := p.saysItself(i, text); {
-		case short && (th.name == "" || !p.tagged) && !named: // a list with the numbers it had
+		counts := th.name == "" || !p.tagged // the list has numbers, not only names
+		switch number, itself := p.saysNumber(i, text), titled(text, p.call(i)) || th.name != "" && titled(text, th.name); {
+		case short && counts && number:
+			b.WriteString(text + "\n")
+			continue
+		case short && counts && !titled(text, p.call(i)): // a list with the numbers it had
 			b.WriteString(n + ". " + text + "\n")
 			continue
-		case short && !named && th.name != "":
+		case short && !counts && itself:
+			b.WriteString("- " + text + "\n")
+			continue
+		case short && !counts:
 			colon := ":"
 			if strings.HasSuffix(th.name, "?") {
 				colon = "" // the question it answers
 			}
 			b.WriteString("- **" + th.name + colon + "** " + text + "\n")
 			continue
-		case short && named && k > 0 && strings.HasPrefix(text, n):
-			b.WriteString(text + "\n")
-			continue
-		case !named:
+		case !number && !itself:
 			title := p.call(i)
 			if th.name != "" {
-				title = th.name
+				if title = th.name; counts && !p.made {
+					title = n + ". " + title
+				}
 			}
 			b.WriteString("### " + title + "\n\n")
 		}
@@ -142,18 +149,25 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 	}
 }
 
-// saysItself says whether an answer begins with what its thing is called: "## Mail 17", "17.", "**The Clock Mender**".
-func (p *pile) saysItself(i int, text string) bool {
-	line, _, _ := strings.Cut(text, "\n")
-	line = strings.TrimLeft(alikeText(line), `#>_-"' `)
-	th := p.things[i]
-	n := strconv.Itoa(th.n)
-	for _, begins := range []string{p.call(i), n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")", th.name} {
-		if begins = alikeText(begins); begins != "" && strings.HasPrefix(line, begins) && containsWord(line[:min(len(line), len(begins)+1)], strings.TrimRight(begins, ".):")) {
-			return true
-		}
+// saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]".
+func (p *pile) saysNumber(i int, text string) bool {
+	line, n := strings.TrimLeft(text, "#>*_-\"' "), strconv.Itoa(p.things[i].n)
+	return slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool { return strings.HasPrefix(line, s) })
+}
+
+// titled says whether a text begins with a name as its title: "## Mail 17", "**The Clock Mender** at the gate", "Bergen: …".
+// One whose first sentence happens to begin with it, "Bergen swallows you in colours", isn't.
+func titled(text, name string) bool {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	rest, is := strings.CutPrefix(strings.TrimLeft(alikeText(line), `#>_-"' `), alikeText(name))
+	if !is {
+		return false
 	}
-	return false
+	bare := strings.TrimLeft(rest, " _\"'")
+	if bare == "" || strings.ContainsRune(":.)|-", rune(bare[0])) {
+		return true
+	}
+	return rest != bare && slices.ContainsFunc([]string{"#", "**", "__"}, func(mark string) bool { return strings.HasPrefix(line, mark) })
 }
 
 // counted is what a program can say about all the answers: a sum for each field with numbers, how many there are of each
@@ -213,3 +227,61 @@ func amount(x float64) string {
 	}
 	return withThousands(strconv.FormatFloat(x, 'f', 2, 64))
 }
+
+// ---------- the text about all of them ----------
+
+// pileQuotes is how many of the longest answers in a row may be quoted: the three best.
+const pileQuotes = 3
+
+// onlyNew is what's new in a text about all the answers. A model that has just read them may write them again before it
+// comes to the point, for all it's told: ten replies and a line about them came back with the replies twice more
+// (Dec 27 2026). So where more of them stand in a row, word for word, than anybody quotes, that goes, and what stays is
+// what follows it, or what comes before it where the text goes on top. "" when there's nothing else.
+func (p *pile) onlyNew(more, answers string, got map[int]pileAnswer) string {
+	all, longest := " "+plainWords(answers)+" ", 0
+	for _, a := range got {
+		longest = max(longest, len(strings.Fields(plainWords(a.text)))+4) // with its number or its heading
+	}
+	need := min(pileQuotes*longest, 2*len(strings.Fields(all))/3) + 1
+	at := plainWordRe.FindAllStringIndex(more, -1)
+	words := make([]string, len(at))
+	for i, w := range at {
+		words[i] = strings.ToLower(more[w[0]:w[1]])
+	}
+	from, to := -1, -1 // the words from the first such stretch to the end of the last
+	for i := 0; i+need <= len(words); i++ {
+		if strings.Contains(all, " "+strings.Join(words[i:i+need], " ")+" ") {
+			if to = i + need - 1; from < 0 {
+				from = i
+			}
+		}
+	}
+	if from < 0 {
+		return more
+	}
+	above := strings.TrimSpace(more[:strings.LastIndexByte(more[:at[from][0]], '\n')+1])
+	for above != "" { // what led to them goes too: "The answers:", or the fence they stood in
+		line := above[strings.LastIndexByte(above, '\n')+1:]
+		if fence := strings.HasPrefix(line, "```"); fence && fenceLines(above)%2 == 0 || !fence && plainWords(line) != "" && !strings.HasSuffix(strings.TrimRight(line, "*_ "), ":") {
+			break
+		}
+		above = strings.TrimSpace(strings.TrimSuffix(above, line))
+	}
+	_, below, _ := strings.Cut(more[at[to][1]:], "\n")
+	for below = strings.TrimSpace(below); below != ""; { // and so does what closed them, and the wish as a heading: "*At the end tell me …*"
+		line, rest, _ := strings.Cut(below, "\n")
+		words := plainWords(line)
+		wish := strings.Count(words, " ") > 2 && strings.ContainsRune("*_#>", rune(line[0])) && strings.Contains(" "+plainWords(p.common)+" ", " "+words+" ")
+		if fence := strings.HasPrefix(line, "```"); fence && fenceLines(below)%2 == 0 || !fence && words != "" && !wish {
+			break
+		}
+		below = strings.TrimSpace(rest)
+	}
+	if p.first {
+		return firstOf(above, below)
+	}
+	return firstOf(below, above)
+}
+
+// plainWordRe is one of the words of plainWords, where it stands.
+var plainWordRe = regexp.MustCompile(`[\p{L}\p{Nd}]+`)

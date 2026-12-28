@@ -772,13 +772,24 @@ func TestAPileThatsStoppedKeepsWhatsDone(t *testing.T) {
 }
 
 // What a request wants about all of them together is written after them by one model, which gets what the program has
-// counted and writes none of them again.
+// counted and writes none of them again. What it's to write stands last, or it goes on with the answers it has just read;
+// one that has written nothing else is asked once more.
 func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
+	var mu sync.Mutex
+	tries := 0
 	for _, o := range by {
 		o.says = func(q pileAsked) string {
-			if q.kind == "question" {
+			switch q.kind {
+			case "question":
 				return strings.Replace(pileYes, `"also": ""`, `"also": "a line with how much money goes back in all"`, 1)
+			case "more":
+				mu.Lock()
+				defer mu.Unlock()
+				if tries++; tries == 1 {
+					return "Here they are:\n\n" + mailsOf(upTo(12))
+				}
+				return mailsOf(upTo(12)) + "\n\nAll in all: fine."
 			}
 			return ""
 		}
@@ -786,12 +797,23 @@ func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 	run := pileTask(t, a, pileMails(12)+"\nEnd with a line: how much money goes back in all.")
 	pileEnds(t, a, run)
 	m := replyOf(t, a, run)
-	if !slices.Equal(theMails(t, m.Content), upTo(12)) || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
+	if !slices.Equal(theMails(t, m.Content), upTo(12)) || strings.Count(m.Content, `"mail": 7,`) != 1 || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
 		t.Errorf("the reply is\n%s", m.Content)
 	}
 	more := append(by["Studio"].was("more"), by["Laptop"].was("more")...)
-	if len(more) != 1 || !strings.Contains(more[0].msgs[0].Content, "a line with how much money goes back in all") || !strings.Contains(more[0].msgs[1].Content, "- refund: 12 of them above 0, 1,164 all together, the most 97 (Mail 1).") {
-		t.Errorf("its model was asked %+v", more)
+	if len(more) != 2 {
+		t.Fatalf("its model was asked %d times", len(more))
+	}
+	for _, q := range more {
+		if !strings.Contains(q.msgs[0].Content, "a line with how much money goes back in all") || !strings.Contains(q.msgs[1].Content, "- refund: 12 of them above 0, 1,164 all together, the most 97 (Mail 1).") {
+			t.Errorf("its model was asked %+v", q.msgs)
+		}
+	}
+	const wish = "Write only what's still missing, to stand after them: a line with how much money goes back in all"
+	if ends := func(s string) bool {
+		return strings.HasSuffix(more[0].msgs[1].Content, s) || strings.HasSuffix(more[1].msgs[1].Content, s)
+	}; !ends(wish) || !ends(wish+pileMoreAgain) {
+		t.Errorf("the wish doesn't stand last, or nobody says what was wrong:\n%s", more[1].msgs[1].Content)
 	}
 }
 
@@ -830,6 +852,11 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 		t.Errorf("a list with one too many was taken: %d were asked for", lists)
 	}
 	for _, o := range by {
+		for _, q := range o.was("list") { // what's to be written now stands last: the request's own words are an order for the shops
+			if !strings.HasPrefix(q.msgs[1].Content, "Write 12 shops") || !strings.HasSuffix(q.msgs[1].Content, "Write only the list they work from, 12 lines in all, numbered from 1 to 12. Each is a line of 10 to 25 words: a short name, a colon, and what makes this one different.") {
+				t.Errorf("the list is asked for with\n%s", q.msgs[1].Content)
+			}
+		}
 		for _, q := range o.was("question") { // that they must differ is no reason for no, and the model hears so
 			if ask := q.msgs[1].Content; !strings.Contains(ask, "The request asks for 12 shops. If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it") {
 				t.Errorf("the question is\n%s", ask)

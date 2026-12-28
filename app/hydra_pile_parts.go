@@ -902,7 +902,7 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		where = "before"
 	}
 	msgs := []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where)},
-		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, p.counted(r.got), middleOut(answers, pileMoreText*2/3, pileMoreText/3))}}
+		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
 	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: max(r.need, historyTokens(msgs)+pileMoreRoom),
 		Options: map[string]any{"num_predict": pileMoreRoom}, Purpose: "Hydra: about all of the " + p.many})
 	r.run.mu.Lock()
@@ -929,9 +929,14 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		r.run.rec.Tokens += ev.Tokens
 		r.run.rec.Credits += ev.Credits
 		r.run.mu.Unlock()
-		if s := strings.TrimSpace(text.String()); ev.Type == "done" && s != "" {
+		s := strings.TrimSpace(text.String())
+		if ev.Type != "done" || s == "" {
+			continue
+		}
+		if s = p.onlyNew(s, answers, r.got); s != "" {
 			return s, true
 		}
+		req.Messages = []ChatMessage{msgs[0], {Role: "user", Content: msgs[1].Content + pileMoreAgain}}
 	}
 	return "", false
 }
