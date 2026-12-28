@@ -143,6 +143,82 @@ func TestASurfacesEdgesMeet(t *testing.T) {
 	}
 }
 
+// A picture tool that draws one sheet of a stuff on white doesn't give what's covered with it white stripes; a pattern
+// whose ground is one tone, joints between tiles and a thing on a ground stay as they are.
+func TestAMarginRoundASurfaceIsCutOff(t *testing.T) {
+	white := image.NewUniform(color.NRGBA{253, 254, 252, 255})
+	on := func(w, h int, put func(img *image.NRGBA)) *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(img, img.Rect, white, image.Point{}, draw.Src)
+		put(img)
+		return img
+	}
+	sheet := on(512, 512, func(img *image.NRGBA) {
+		draw.Draw(img, image.Rect(56, 60, 456, 452), image.NewUniform(color.NRGBA{40, 30, 20, 255}), image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(60, 64, 452, 448), speckled(400, 400), image.Point{}, draw.Src)
+	})
+	colour, _, every, err := surfaceDrawn(encodedPNG(t, sheet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(colour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA); min(c.R, c.G, c.B) > 215 || max(c.R, c.G, c.B) < 60 {
+				t.Fatalf("there's still some of the white round it, or of the sheet's own edge, at %d, %d: %v", x, y, c)
+			}
+		}
+	}
+	if every < 0.35 || every > 0.76 {
+		t.Errorf("a repeat of it is %.2f of the picture: the sheet was three quarters of it", every)
+	}
+	// a thin white rim, as gold had one; a joint as thin, of another tone, is a slab's
+	rim := func(c color.NRGBA) *image.NRGBA {
+		return on(512, 512, func(img *image.NRGBA) {
+			draw.Draw(img, img.Rect, image.NewUniform(c), image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(12, 12, 500, 500), speckled(496, 496), image.Point{}, draw.Src)
+		})
+	}
+	if cut, part := withoutMargin(rim(color.NRGBA{254, 252, 253, 255})); part > 0.94 || part < 0.85 || cut.Bounds().Min.X < 12 || cut.Bounds().Max.X > 500 {
+		t.Errorf("a thin white rim is left: %v, %.2f", cut.Bounds(), part)
+	}
+	if cut, part := withoutMargin(rim(color.NRGBA{60, 58, 52, 255})); part != 1 {
+		t.Errorf("a slab lost its joint: %v, %.2f", cut.Bounds(), part)
+	}
+	made := materialFiles(t)
+	made[2].Data = encodedPNG(t, sheet)
+	if c, also, err := surfaceMade(made); c != nil || also != nil || err != nil {
+		t.Error("a texture tool's sheet on white is taken with its white:", len(c), len(also), err)
+	}
+	for what, img := range map[string]image.Image{
+		"dots on white": on(512, 512, func(img *image.NRGBA) {
+			for y := 24; y < 480; y += 40 {
+				for x := 24; x < 480; x += 40 {
+					draw.Draw(img, image.Rect(x, y, x+20, y+20), image.NewUniform(color.NRGBA{200, 20, 30, 255}), image.Point{}, draw.Src)
+				}
+			}
+		}),
+		"tiles with a joint": on(512, 512, func(img *image.NRGBA) {
+			for y := 4; y < 508; y += 126 {
+				for x := 4; x < 508; x += 126 {
+					draw.Draw(img, image.Rect(x, y, x+122, y+122), image.NewUniform(color.NRGBA{60, 90, 140, 255}), image.Point{}, draw.Src)
+				}
+			}
+		}),
+		"a ball on white": on(512, 512, func(img *image.NRGBA) {
+			draw.Draw(img, image.Rect(190, 190, 320, 320), image.NewUniform(color.NRGBA{60, 90, 140, 255}), image.Point{}, draw.Src)
+		}),
+		"plain white": on(300, 200, func(*image.NRGBA) {}), "bricks": bricks(512, 512, 75, 33), "speckles": speckled(400, 300),
+	} {
+		if cut, part := withoutMargin(img); part != 1 || cut.Bounds() != img.Bounds() {
+			t.Errorf("%s lost what's no margin: %v of %v is left", what, cut.Bounds(), img.Bounds())
+		}
+	}
+}
+
 // climbing is a part of img whose rows go down by so much a point.
 func climbing(img *image.NRGBA, w, h int, by float64) *image.NRGBA {
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))

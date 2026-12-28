@@ -92,6 +92,8 @@ type genEvent struct {
 
 type generation struct {
 	id, sessionID string
+	run           string         // the long run its chat is a step of (long_run.go)
+	onStep        func(genEvent) // tells it which computer has the step
 
 	mu        sync.Mutex
 	content   strings.Builder
@@ -132,16 +134,17 @@ type generation struct {
 		jobs, asking genEvent
 		makers       []makerNow
 	}
-	pics       *attachPrep  // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
-	tools      *toolJob     // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
-	drawn      string       // the words a Head that can only draw got for the picture above (picture_above.go)
-	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
-	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
-	pageAfter  int          // tokens of the page sent after its message, which it may write again
-	kept       bool         // finished, and in its chat (saveResult)
-	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
-	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
-	undos      []fileChange // SessionMessage.Undos
+	pics       *attachPrep    // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
+	tools      *toolJob       // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
+	drawn      string         // the words a Head that can only draw got for the picture above (picture_above.go)
+	surface    *SurfaceChange // what the reply did to a 3D model's surface (model_above.go)
+	edit       *pageEditJob   // its message asked for edits to the page (page_edit.go)
+	editAnyway *pageEditJob   // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
+	pageAfter  int            // tokens of the page sent after its message, which it may write again
+	kept       bool           // finished, and in its chat (saveResult)
+	unsaved    error          // finished, but why its chat couldn't be written: tried again until it can (saveResult)
+	jobs       bool           // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	undos      []fileChange   // SessionMessage.Undos
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -228,6 +231,9 @@ type chatReq struct {
 	// Orchestra: the model that answers plans first and has pieces made by the other computers, Heads and tools, then
 	// builds from them (orchestra_chat.go). Only while the settings have the orchestrator on.
 	Orchestra bool `json:"orchestra,omitempty"`
+	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
+	// goes on with it.
+	Step *runStepReq `json:"step,omitempty"`
 }
 
 type chatImage struct {
@@ -334,7 +340,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			return nil, errors.New("can't find that chat")
 		}
 		sess = store.New()
-		if req.Group != "" && store.HasGroup(req.Group) {
+		if req.Step != nil {
+			if err := g.app.stepOK(req.Step); err != nil {
+				return nil, err
+			}
+			sess.StepOf, sess.Title, sess.Named = req.Step.Run, shortLine(firstOf(strings.TrimSpace(req.Step.Title), titleFrom(text)), 160), true
+		} else if req.Group != "" && store.HasGroup(req.Group) {
 			sess.Group = req.Group
 		}
 		if f, err := cleanChatFolder(req.Folder); err == nil {
@@ -345,6 +356,16 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.NoWeb = req.NoWeb
 		sess.CompactEvery = compactEveryOK(req.CompactEvery)
 		sess.ToolsOn = req.ToolsOn
+	} else if req.Step != nil { // a chat that's there already goes on for the run
+		if err := g.app.stepOK(req.Step); err != nil {
+			return nil, err
+		}
+		if longRunOf(sess) != nil {
+			return nil, errors.New("a run's own chat can't be a step of one")
+		}
+		if sess.StepOf == "" { // another run's step stays that one's, and shows in both
+			sess.StepOf, sess.Group = req.Step.Run, ""
+		}
 	}
 	for _, m := range sess.Messages {
 		if gen := g.Get(m.GenID); m.Status == "pending" && gen != nil {
@@ -393,6 +414,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		kept = sess.Messages[k]
 		cut = k
+	}
+	if slices.ContainsFunc(sess.Messages[cut:], func(m SessionMessage) bool { return m.LongRun != nil }) {
+		return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
 	}
 	var undos []fileChange      // what they changed in files, while it can still be put back
 	var again map[string]string // and the files they made, which an orchestrator may make anew
@@ -729,6 +753,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
+	if gen.run = sess.StepOf; req.Step != nil {
+		gen.run = req.Step.Run
+	}
+	if gen.run != "" {
+		gen.onStep = func(ev genEvent) { go g.app.stepOn(gen.run, sess.ID, ev) }
+	}
 	if gen.orch != nil && gen.tools == nil && (!toEngine || run.NoTools) {
 		gen.orch = nil
 		gen.addNote("The orchestrator needs a model with Chimera's tools, so this was answered without it.")
@@ -750,6 +780,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		delete(g.gens, gen.id)
 		g.mu.Unlock()
 		return nil, err
+	}
+	if gen.run != "" {
+		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title)
 	}
 	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
 	// note says so), in place of a vision model's lines: the same switch (describe).
@@ -806,6 +839,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			history = g.compactFirst(gen, req, history, pageChange, sent, auto)
 		}
 	}
+	// Words that ask for a model of the chat to be of another material, where the reply would come from a model without
+	// tools (model_above.go).
+	covers := gen.tools == nil && user.By == "" && len(called) == 0 && len(req.Attachments) == 0 && !req.Edits && !pageChange
 	switch {
 	case img != nil:
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
@@ -820,11 +856,21 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
 		go func() {
 			giveWay()
+			if covers && g.coverFirst(gen, req, text) {
+				return
+			}
 			compactFirst()
 			g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong)
 		}()
 	default:
-		go func() { giveWay(); compactFirst(); g.run(gen, req, history) }()
+		go func() {
+			giveWay()
+			if covers && g.coverFirst(gen, req, text) {
+				return
+			}
+			compactFirst()
+			g.run(gen, req, history)
+		}()
 	}
 	return gen, nil
 }
@@ -1348,6 +1394,9 @@ func (gen *generation) emit(ev genEvent) {
 	switch ev.Type {
 	case "assigned":
 		gen.meta = ev
+		if gen.run != "" && gen.onStep != nil {
+			gen.onStep(ev)
+		}
 	case "note":
 		gen.note = ev.Reason
 	case "delta":
@@ -1826,6 +1875,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
+	surface := gen.surface
 	pair, orchestra := gen.twins, gen.orchestra
 	if pair != nil && pair.Over == "" { // it ended while they were at it
 		cut := *pair
@@ -1841,7 +1891,8 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 		final = *gen.final
 	}
 	gen.mu.Unlock()
-	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
+	ended := time.Now()
+	saved, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			m := &s.Messages[i]
 			if m.GenID != gen.id {
@@ -1871,7 +1922,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
 			}
-			m.Files, m.Plugin, m.Drawn = files, plugin, drawn
+			m.Files, m.Plugin, m.Drawn, m.Surface = files, plugin, drawn, surface
 			if plugin != "" {
 				m.StepID = stepID
 			}
@@ -1885,7 +1936,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 				m.PromptTokens = final.PromptTokens
 			}
 			m.LeftOut, m.Compacted = final.LeftOut, final.Compacted
-			m.At = time.Now()
+			m.At = ended
 			switch final.Type {
 			case "done":
 				m.Status = ""
@@ -1915,6 +1966,11 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	}
 	gen.kept = gen.unsaved == nil
 	gen.mu.Unlock()
+	if gen.run != "" && err == nil {
+		if i := slices.IndexFunc(saved.Messages, func(m SessionMessage) bool { return m.Role == "assistant" && m.At.Equal(ended) }); i >= 0 {
+			g.app.stepEnds(gen.run, gen.sessionID, saved.Messages[i])
+		}
+	}
 	g.app.notify()
 }
 

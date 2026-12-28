@@ -75,6 +75,7 @@ var argNames = map[string]map[string]string{
 	"web_search":     {"q": "query", "text": "query", "search": "query"},
 	"read_url":       {"link": "url", "href": "url"},
 	"read_skill":     {"skill": "name", "skill_name": "name"},
+	"change_surface": {"file": "path", "model": "path", "name": "path", "object": "path", "surface": "material", "texture": "material", "to": "material", "stuff": "material"},
 	"look_up":        {"titles": "names", "things": "names", "articles": "names", "topics": "names", "title": "names", "name": "names", "query": "names"},
 	"find_pictures":  {"images": "pictures", "items": "pictures", "things": "pictures", "names": "pictures", "queries": "pictures", "query": "pictures", "of": "pictures"},
 }

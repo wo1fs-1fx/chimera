@@ -42,6 +42,7 @@ type shelfItem struct {
 	File  string    `json:"file"`            // in the shelf folder
 	Thumb string    `json:"thumb,omitempty"` // the picture it was made from
 	Also  []string  `json:"also,omitempty"`  // the ends of the files that go with it, which lie beside it (a surface's relief and roughness)
+	Of    string    `json:"of,omitempty"`    // the material a thing is covered with, or that a surface was made to cover things with (assets_covered.go)
 	Bytes int       `json:"bytes"`
 	Made  time.Time `json:"made"`
 	Used  time.Time `json:"used"`
@@ -110,7 +111,7 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 		ext = ".jpg"
 	}
 	it := shelfItem{ID: m.Name + "-" + randomID(3), Name: m.Name, Kind: m.Kind, Look: m.Look, Size: m.Size, Facts: m.Facts,
-		Warning: m.Warning, Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
+		Warning: m.Warning, Of: m.Of, Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
 	if m.Kind == kindCharacter {
 		off := rigTrouble(m.Data)
 		it.Rig = &off
@@ -135,7 +136,7 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 		}
 	}
 	s.items = slices.DeleteFunc(s.items, func(o shelfItem) bool {
-		same := o.Kind == it.Kind && lookKey(o.Look) == lookKey(it.Look)
+		same := o.Kind == it.Kind && lookKey(o.Look) == lookKey(it.Look) && strings.EqualFold(o.Of, it.Of)
 		if same {
 			s.removeFiles(o)
 		}
@@ -231,10 +232,19 @@ func shelfMIME(file string) string {
 	return "model/gltf-binary"
 }
 
+// told is how an item looks, for a list: with its material, where its words don't name that.
+func (it shelfItem) told(most int) string {
+	s := capRunes(it.Look, most)
+	if it.Of != "" && !strings.Contains(strings.ToLower(s), strings.ToLower(it.Of)) {
+		s += " (all of " + it.Of + ")"
+	}
+	return s
+}
+
 // offShelf is what a chat gets of an item: as it is, but a sky from before Dec 26 2026 is a strip, and is made into one of
 // all directions first (assets_sky.go), and a model from before is marked to be drawn from outside (assets_skin.go).
 func offShelf(a assetAsk, it shelfItem, data, thumb []byte, also ...assetFile) (m assetMade, err error) {
-	m = assetMade{assetAsk: a, Data: data, MIME: shelfMIME(it.File), Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
+	m = assetMade{assetAsk: a, Data: data, MIME: shelfMIME(it.File), Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning, Of: it.Of}
 	m.Kind, m.Size = it.Kind, it.Size
 	if m.Look == "" {
 		m.Look = it.Look
@@ -407,7 +417,7 @@ func shelfLines(items []shelfItem) string {
 		if it.Rig != nil && *it.Rig != "" {
 			off = ", its rig is off"
 		}
-		lines = append(lines, fmt.Sprintf("- %s (%s%s%s): %s", it.ID, it.Kind, size, off, capRunes(it.Look, 70)))
+		lines = append(lines, fmt.Sprintf("- %s (%s%s%s): %s", it.ID, it.Kind, size, off, it.told(70)))
 	}
 	return strings.Join(lines, "\n")
 }

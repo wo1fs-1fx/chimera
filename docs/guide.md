@@ -314,6 +314,34 @@ Ninety-six mails to answer by the same rules, forty texts to translate, a short 
 
 **Stop** keeps what's done. When something didn't come out on any computer, the reply says which things are missing. With **Keep going until done**, answers go back more often before they're given up, and programs in Python are run here in the sandbox, as in every long task that keeps going: one that stops, or whose own test doesn't hold, goes back with the line. There's no review, since the check takes its place. What it won't do: build one page or one program out of the pieces when they need each other. If you want a pile done in one go by one model, say so in your message.
 
+### A long run in one chat
+
+A script can have models on all your computers work on one thing in many steps: plan it, make the 3D models, build the parts, look at them, mend them. Such a run is **one chat**, however many steps it takes.
+
+<p align="center">
+  <img src="screenshots/long-run.png" width="860" alt="A long run in progress: five phases under each other with a light for each step, the time that's left, and a small screen for each of three computers">
+  <br>
+  <sub>A run while it goes on. Each light is a step, in the colour of the computer that has it.</sub>
+</p>
+
+- **The phases** stand under each other: which are done, which one it's at, how many steps are through and about how long is left. After the first run of its kind Chimera knows how long each phase usually takes.
+- **A row for each computer** shows what it's doing now, with a small screen.
+- **A click on a light, or on a computer, opens the step:** what it was asked, its thinking, and what it wrote. **Open as a chat** goes there, to look around or to go on with it.
+- **Stop** ends the run. Its script hears that with the next step it begins.
+
+Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.
+
+For a script, three requests to this computer are all there is to it (each with the header `X-Chimera: 1`):
+
+```
+POST  /api/runs        {"title": "A harbour at dawn", "goal": "what it's for", "kind": "scene",
+                        "phases": [{"id": "plan", "name": "Plan", "of": 4}, {"id": "parts", "name": "Parts"}]}   → {"id": "…"}
+POST  /api/chat        as for any message, with  "step": {"run": "…", "phase": "parts", "title": "The boat", "doing": "writing"}
+PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"}
+```
+
+`of` is how many steps a phase has, once you know, and `"over": true` ends one whose number you didn't. `doing` is what the computer's screen shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a step's chat goes on with the same light, and with a `step` any chat you have goes on for the run.
+
 ### Keep going until done
 
 Switch on **Keep going until done** and one pass isn't the end. Chimera checks the facts before anyone gives an opinion:
@@ -770,6 +798,7 @@ Ask for a third-person shooter (`third-person-shooter`), a sword duel (`third-pe
 
 - **What it makes.** Rigged, animated characters (with gun poses), weapons held at the right grip, vehicles and objects as 3D models with the textures they came with, where a computer's 3D Head says that it paints well (`textured-3d` or `pbr-texture` among its `caps`: such computers make them all then, and the others help when more than four are waiting; they make the characters' models too, from their drawings, and this computer only gives them their bones and animations), else painted from their own picture, trees and bushes as crossed picture cards, materials for the ground and for walls, and a sky that goes all the way round and overhead, so there's no edge to see wherever a player looks.
 - **The ground and the walls are materials.** Each is three files side by side: `bricks.jpg` with its colours, `bricks-normal.png` with its bumps and `bricks-rough.jpg` with how rough and how shaded each spot is, and all three can be laid side by side without a seam. A Head whose `task_kinds` say `texture-generation` makes them, if a computer has one. While that one is busy, or when there's none, a picture tool draws the surface, and Chimera finds where its pattern repeats, joins the edges there and works out the other two. The model is told how to lay them on something.
+- **What's all of one stuff gets the real one.** A statue of white marble, an iron gate, a sandstone column: the 3D tool makes only its shape, and its surface is a real material with its own relief and gloss, made once for everything of that stuff and kept on the shelf. Chimera reads it from the words a thing is asked for with. People, animals, and whatever has parts of something else or a pattern on it keep the paint of the 3D tool, and so do plain wooden and metal things, whose planks and rivets are in it, and what is only named after a stuff, like a leather sofa or a rubber duck. When the paint came out as a patchwork, a thing that's of one stuff gets the material after all.
 - **Detail**, beside Thinking, says how much: **off**, **low** (2 characters and 1 prop), **medium** (2, 3 props and 3 trees, ground, walls or sky), **high** (3, 6 and 5) or **max** (4, 12 and 8). The first ground, wall and sky are kept before extra trees. Each 3D item takes about three minutes on one computer.
 - **Shared among your computers.** Any computer in the network that's lending and has an image Head or a 3D Head takes part of the work; the rest happens on yours. When one takes far too long over something, another with nothing to do makes it too, and the first one done counts. An **Offline** chat uses only this computer. The computer that writes the game finishes the models in Blender, so it needs Blender.
 - **Characters are checked for extra arms.** A drawing tool sometimes keeps the pose's arms out to the sides and adds a second pair hanging down. So before a character is rigged, a vision model (qwen3.8, or a Qwen 4 that sees pictures) counts the arms and hands on its drawing, and one with more than two is drawn again, by another computer when one can draw, up to twice more. A description that asks for more arms ("a four-armed demon") isn't checked. The check uses this computer's when there's room for it, else one another computer in the network lends (never a cloud model). That computer lets the model go straight after, so it isn't left beside its next 3D job; computers on an older Chimera keep it loaded for the usual 15 minutes. A character still drawn with extra arms after its redraws is rigged anyway, and the model is told so.
@@ -788,6 +817,8 @@ Two more rows in **Models → Browse → Picture and 3D tools** turn a picture i
 
 Both work through [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and you never see it: Chimera sets up a copy of its own, starts it for a job, and stops it three minutes after the last one, or sooner when something else needs the memory. On a Mac with little memory free it stops with the job, so the next one finds all of it. A ComfyUI you use yourself is left alone. Model files it has already are shared instead of downloaded again.
 
+- **A thing in a busy picture.** A 3D tool wants one thing by itself. On a Mac, Chimera first has macOS (14 or newer) cut the thing out, as Photos does when you hold a finger on it, so a statue between rocks comes back as the statue. That takes less than a second, and the reply says so. Where macOS isn't sure what belongs to it, the tool gets the picture as it is and the reply says that, too: a closer crop of the thing helps then. On Windows and Linux the tool takes away the background itself, as before.
+- **Thin twigs.** Hunyuan3D can't hold on to them and sometimes puts a flat board through a bare tree instead. Chimera sees that. In a game or a scene another of your computers makes the shape then, and under a model you asked for yourself it says so.
 - **Which 3D tool gets the job.** With Hunyuan3D here too, *"a 3D model of this"* goes to the one with the better ratings, so a thumbs up on what you like settles it. Say *"with TRELLIS"* to pick this one. Hunyuan3D is quicker for bare shapes, and game models keep using it.
 - **Licences.** Each row says what installing it accepts. The one to know: MoGe-2, which measures the picture for a scene, is for non-commercial use only.
 - **Needs** macOS 14 or newer on a Mac.
@@ -802,6 +833,16 @@ Over a game or a 3D scene in a chat stand two tabs. What you set there shows at 
 Both are kept as a few lines of the page itself, in the reply or in the page's file, and what they need lies beside it. So **Reload** and **Open in a window** show them, and the model sees them with your next message: *"make the church a little larger still"* goes on from there. The reply then says **edited by you**, and **Put back** brings back what the model wrote.
 
 For this, a page shown in a chat gets a small script of Chimera's first. All it tells Chimera is whether the page draws, which 3D models it has loaded, with a small picture of each, and what's set. Opened by itself, the page runs as it was written.
+
+### Another material for a model
+
+Say *"make the statue marble"* or *"make the gate rusty iron"* in a chat that has the model in it. Chimera lays a real material on the very model that's there, with its own relief and gloss, and changes nothing else: the shape, the size and the place stay, and so do a character's bones and movements. The file in the chat's folder changes with it, so a game that loads it shows it the next time it's opened. The old one is kept: *"put the old one back"*, said again for the one before that, or *"put the original back"* for the first.
+
+- **In your own words.** A material, with its colour and its age if you like: *"weathered white marble"*, *"dark oak"*, *"old bronze"*. Of one that has a material by now, a colour is enough: *"make it black"* turns the marble black. With several models in the chat, name the one you mean, or Chimera asks.
+- **All of it changes.** A model from a 3D tool is one piece, so a knight's sword can't be gold by itself. Glass panes and cut-out leaves in a model stay as they are. What light goes through, like glass or water, can't be laid on anything.
+- **Where the material comes from.** One that was made before is laid on in a second. A new one takes a few minutes, on whichever of your computers has a tool for materials (a Head whose `task_kinds` say `texture-generation`) or a picture tool, and stays in **Library → Shelf** for the next time.
+- **Models with tools** have `change_surface` for it. It also takes a surface or a picture of one from the chat's folder, so *"make the bench of the same stone as the floor"* works.
+- **Needs** no Blender and no 3D tool, on any system. A colour over the whole is all a very simple model can show in its folds: the finer its shape, the better it looks.
 
 ### Editing a model by hand
 
@@ -1062,7 +1103,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.4.8 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.4.10 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 

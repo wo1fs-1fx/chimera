@@ -6,6 +6,12 @@ package main
 // has to, so every piece of the skin takes its colours from some other piece's place. Turned back, those models are as good
 // as the best here. A texture is told from one that's upside down by the model itself: two faces that share an edge have
 // much the same colour when it lies right, and any two colours when it doesn't.
+//
+// Since Dec 27 2026 only the seams are asked, where two pieces of the skin meet that lie apart on the picture (paintSeams):
+// within a piece two faces side by side are as alike one way up as the other. Over all faces a stone gate covered in signs
+// came out at 21.5 either way, was left on its head, and looked like a quilt of green crates and window panes. At its seams
+// it's 60 against 27. On the 567 painted models on the user's Studio both ways say the same but for two, the gate and a mossy
+// bench, and those two the old way had wrong.
 
 import (
 	"bytes"
@@ -23,6 +29,10 @@ import (
 // the 500 models in the user's chats and on their shelf, this turned over all that one had made, and no other. A thin black
 // street lamp of its was just under it (1.17 times): so from a file that this tool wrote, any difference is enough.
 const uprightBy = 0.85
+
+// uprightMac is the same for a file that the Mac's Hunyuan3D wrote, going by its seams: of 134 such the 54 that lay upside
+// down had 0.15 to 0.84 as much of a jump there once they were turned, and one, an oak that had come as two boards, 0.97.
+const uprightMac = 0.93
 
 // macPainted says whether a file is one the Mac's Hunyuan3D wrote with its paint on.
 func macPainted(generator string, materials []string) bool {
@@ -123,14 +133,17 @@ func paintUpright(glb []byte) []byte {
 			}
 		}
 	}
-	by := uprightBy
-	if names := make([]string, len(t.Materials)); true {
-		for i, m := range t.Materials {
-			names[i] = m.Name
+	names := make([]string, len(t.Materials))
+	for i, m := range t.Materials {
+		names[i] = m.Name
+	}
+	by, mac := uprightBy, macPainted(t.Asset.Generator, names)
+	if s, o, ok := seamsBothWays(glb); ok { // where it has seams enough, they alone tell
+		if as, over = s, o; mac {
+			by = uprightMac
 		}
-		if macPainted(t.Asset.Generator, names) {
-			by = 1
-		}
+	} else if mac {
+		by = 1
 	}
 	if pairs < uprightPairs || over >= as*by {
 		return glb
@@ -151,6 +164,23 @@ func paintUpright(glb []byte) []byte {
 	}
 	log.Printf("assets: a model's texture lay upside down (%.1f as patchy as turned over), so it's turned", as/max(over, 1e-9))
 	return out
+}
+
+// seamsBothWays is how unlike the two sides of a model's seams are, with its texture as it lies and turned over; ok is
+// false for one with too few to tell.
+func seamsBothWays(glb []byte) (as, over float64, ok bool) {
+	m, ok := readDrawn(glb)
+	if !ok {
+		return 0, 0, false
+	}
+	if as, _, _, ok = m.paintSeams(); !ok {
+		return 0, 0, false
+	}
+	for i := range m.places {
+		m.places[i][1] = 1 - m.places[i][1]
+	}
+	over, _, _, ok = m.paintSeams()
+	return as, over, ok
 }
 
 // places reads where on its texture each corner lies.

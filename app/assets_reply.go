@@ -167,6 +167,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) },
 			tell:     func(now []makerNow) { gen.emit(genEvent{Type: "makers", Makers: now}) }}
 		g.app.looksFor(run, scope)
+		g.app.coversFor(run, scope)
 		jobs = run.Make(ctx, toMake)
 		run.makersOver()
 	}
@@ -194,6 +195,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			also, err := g.app.shelf.With(it)
 			if err == nil {
 				m, err = offShelf(a, it, data, thumb, also...)
+				m = g.app.inMaterial(m, a.Material)
 			}
 			if err != nil {
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
@@ -418,6 +420,9 @@ func (a *App) assetsWords(detail string, scope pluginScope, folder string) strin
 	}
 	if !picture {
 		s.WriteString(" No picture tool is online, so don't ask for plants, ground, walls or sky.")
+	}
+	if mesh {
+		s.WriteString(" An object that's all of one stuff can have a \"material\" in its entry, like \"weathered white marble\" or \"rusty iron\": it gets a real one, with its own relief and gloss.")
 	}
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))

@@ -7,7 +7,9 @@ wants it and saves a GLB. Run by Chimera (assets_finish.go) in its sandbox:
 job.json: {"mesh": "...glb", "photo": "...png" (the cut-out, cropped to the object, RGBA),
 "kind": "weapon"|"vehicle"|"object", "size": metres (longest side), "facing": "right"|"left"|"up",
 "grip": [u, v] or null (fractions of the cut-out from its top left), "triangles": max,
-"texture": pixels, "own": the most triangles it keeps with the textures it came with, or 0 to paint it, "out": "...glb", "facts": "...json"}
+"texture": pixels, "own": the most triangles it keeps with the textures it came with, or 0 to paint it, "bare": true to leave
+its surface to Chimera, which lays a material on it (assets_coat.go), "front": true when it came as its picture shows it,
+"out": "...glb", "facts": "...json"}
 
 The painting is the rig Head's (heads/rig-transfer/rig.py): the faces the picture saw take
 its pixels, the rest the picture's colours spread from patch to patch."""
@@ -169,6 +171,25 @@ def align(ob, kind, alpha, facing, own=False):
         return find_view(points, alpha, list(range(-180, 180, 10)), [0, 6, 12, 18, 24, 30, 36], side=0.0 if own else 0.001, home=home)
     around = [t for t in range(-180, 180, 15) if home is None or abs((t - home + 180) % 360 - 180) <= 80]
     return find_view(points, alpha, around, [0, 8, 16, 24], home=home)
+
+
+def bared(ob):
+    """Takes off whatever it came with: its paint, its texture's places and the seams these were cut along."""
+    me = ob.data
+    me.materials.clear()
+    while me.uv_layers:
+        me.uv_layers.remove(me.uv_layers[0])
+    for c in list(me.color_attributes):
+        me.color_attributes.remove(c)
+    select_only(ob)
+    if me.has_custom_normals:
+        bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    m = bmesh.new()
+    m.from_mesh(me)
+    bmesh.ops.remove_doubles(m, verts=m.verts, dist=1e-5 * max(float(np.ptp(coords(me), axis=0).max()), 1e-6))
+    m.to_mesh(me)
+    m.free()
+    me.update()
 
 
 def thin(ob, most):
@@ -626,11 +647,15 @@ def main():
     alpha = px.reshape(h, w, 4)[:, :, 3]
     say("Finding the view it was drawn from")
     facing = job.get("facing") or "right"
-    own = bool(job.get("own")) and own_textures(ob, int(job.get("texture", 1024)))
-    theta, phi, iou = align(ob, job["kind"], alpha, facing, own)
+    bare = bool(job.get("bare"))
+    own = not bare and bool(job.get("own")) and own_textures(ob, int(job.get("texture", 1024)))
+    front = own or bool(job.get("front"))
+    if bare:
+        bared(ob)
+    theta, phi, iou = align(ob, job["kind"], alpha, facing, front)
     say("Thinning it")
     tris = thin(ob, int(job["own"] if own else job["triangles"]))
-    if not own:
+    if not own and not bare:
         unwrap(ob)
         say("Painting it from its picture")
     mirror = None
@@ -640,14 +665,16 @@ def main():
         mirror = "round"
     views = projections(ob, (theta, phi), mirror)
     hues = 0.0
-    if own:
+    if bare:
+        share = 0.0
+    elif own:
         say("Holding its colours to the drawing's")
         share, hues = 1.0, as_drawn(ob, px.reshape(h, w, 4), views[0])
     else:
         share = paint(ob, image, views, int(job.get("texture", 1024)))
     say("Sizing it")
     grip_at = grip_point(ob, views, job.get("grip")) if job["kind"] == "weapon" else None
-    gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at, own)
+    gripped = place(ob, job["kind"], float(job["size"]), facing, job.get("grip"), (theta, phi), grip_at, front)
     say("Saving it")
     export(ob, job["out"])
     co = coords(ob.data)

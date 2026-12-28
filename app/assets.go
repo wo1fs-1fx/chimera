@@ -39,6 +39,8 @@ type assetAsk struct {
 	Shelf string  `json:"shelf,omitempty"` // one made before, to use again
 	Shape string  `json:"shape,omitempty"` // a page's picture: one of pictureShapes (assets_picture.go)
 	Style string  `json:"style,omitempty"` // and how it's painted, the same for all of a page's
+	// Material is what a thing is made of all over, when whoever asked says so in a word of its own (assets_covered.go).
+	Material string `json:"material,omitempty"`
 }
 
 // kindWords are other words a model may use for a kind.
@@ -284,6 +286,9 @@ func assetsFrom(raw []map[string]any) (asks []assetAsk) {
 		}
 		seen[name] = true
 		ask := assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf}
+		if budgetClass(kind) == 1 {
+			ask.Material = capRunes(str(m, "material", "made_of"), materialMax)
+		}
 		if kind == kindPicture {
 			size := str(m, "size") // "16:9", or what kind of picture it is
 			ask.Style = capRunes(str(m, "style"), pictureStyleMax)
@@ -477,6 +482,9 @@ type assetFacts struct {
 	Every     float64         `json:"every,omitempty"`  // a surface: one repeat of it, as a share of what was drawn (0: all of it; assets_surface.go)
 }
 
+// materialMax is how many characters a thing's material takes.
+const materialMax = 80
+
 type assetMade struct {
 	assetAsk
 	Path    string // in the chat's folder
@@ -489,6 +497,7 @@ type assetMade struct {
 	Warning string
 	ShelfID string
 	Reused  bool
+	Of      string // the material it's covered with, or, of a surface, the stuff it was made to cover things with (assets_covered.go)
 }
 
 // assetPath is where an asset goes in the chat's folder.
@@ -542,6 +551,7 @@ func assetLine(m assetMade) string {
 	case kindSky:
 		fmt.Fprintf(&b, "%s (sky %q: %s): %s", m.Path, m.Name, m.Look, skyWords)
 	}
+	b.WriteString(m.coveredWords())
 	return b.String()
 }
 

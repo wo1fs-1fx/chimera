@@ -282,47 +282,51 @@ func seeingSet(set int) bool {
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
 // new chats get toolSetVersion, the newest (chat_notes.go).
 const (
-	toolSetRead   = 1  // list_files, read_file, search_files, look_at (Nov 12): they only read
-	toolSetMake   = 2  // and write_file, run_script, check_page, ask_computer (Nov 27)
-	toolSetSkills = 3  // and read_skill (Nov 27, later)
-	toolSetEdit   = 4  // and edit_file (Nov 29)
-	toolSetAssets = 5  // and make_assets, asset_status (Nov 30)
-	toolSetWeb    = 6  // and web_search, read_url (Dec 2)
-	toolSetScroll = 7  // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
-	toolSetPDF    = 8  // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
-	toolSetJobs   = 9  // and start_jobs, job_results (Dec 20)
-	toolSetThink  = 10 // the same, with a start_jobs that takes a thinking level per job and a check_page that takes a query (Dec 21)
-	toolSetSteps  = 11 // the same, with a check_page that uses the page, at any size, and a job_results that gives each answer as it lands (Dec 21, later)
-	toolSetSite   = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
-	toolSetDesk   = 13 // past the chat's folder, once the person allows it, and organize_files, convert_file, run_command, computer, download_file (Dec 22, night: engine_tools_desk.go)
-	toolSetPart   = 14 // the same, with a look_at that shows a part of a picture or page larger (Dec 24: engine_tools_look_part.go)
-	toolSetHands  = 15 // and look_up, find_pictures, with jobs that see, look things up and try things out, and a look_at of several pages at once (Dec 24, later: engine_tools_hands.go)
+	toolSetRead    = 1  // list_files, read_file, search_files, look_at (Nov 12): they only read
+	toolSetMake    = 2  // and write_file, run_script, check_page, ask_computer (Nov 27)
+	toolSetSkills  = 3  // and read_skill (Nov 27, later)
+	toolSetEdit    = 4  // and edit_file (Nov 29)
+	toolSetAssets  = 5  // and make_assets, asset_status (Nov 30)
+	toolSetWeb     = 6  // and web_search, read_url (Dec 2)
+	toolSetScroll  = 7  // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
+	toolSetPDF     = 8  // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
+	toolSetJobs    = 9  // and start_jobs, job_results (Dec 20)
+	toolSetThink   = 10 // the same, with a start_jobs that takes a thinking level per job and a check_page that takes a query (Dec 21)
+	toolSetSteps   = 11 // the same, with a check_page that uses the page, at any size, and a job_results that gives each answer as it lands (Dec 21, later)
+	toolSetSite    = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
+	toolSetDesk    = 13 // past the chat's folder, once the person allows it, and organize_files, convert_file, run_command, computer, download_file (Dec 22, night: engine_tools_desk.go)
+	toolSetPart    = 14 // the same, with a look_at that shows a part of a picture or page larger (Dec 24: engine_tools_look_part.go)
+	toolSetHands   = 15 // and look_up, find_pictures, with jobs that see, look things up and try things out, and a look_at of several pages at once (Dec 24, later: engine_tools_hands.go)
+	toolSetSurface = 16 // and change_surface, with a make_assets that takes a thing's material (Dec 27: engine_tools_surface.go)
 )
 
 // deskToolNames are the tools of set 13 and of those after it.
 var deskToolNames = []string{"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site", "organize_files", "convert_file", "run_command", "computer", "download_file"}
 
 var toolSetNames = map[int][]string{
-	toolSetRead:   {"list_files", "read_file", "search_files", "look_at"},
-	toolSetMake:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer"},
-	toolSetSkills: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill"},
-	toolSetEdit:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file"},
-	toolSetAssets: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status"},
-	toolSetWeb:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
-	toolSetScroll: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
-	toolSetPDF:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
-	toolSetJobs:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
-	toolSetThink:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
-	toolSetSteps:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
-	toolSetSite:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
-	toolSetDesk:   deskToolNames,
-	toolSetPart:   deskToolNames,
-	toolSetHands:  handsToolNames,
+	toolSetRead:    {"list_files", "read_file", "search_files", "look_at"},
+	toolSetMake:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer"},
+	toolSetSkills:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill"},
+	toolSetEdit:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file"},
+	toolSetAssets:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status"},
+	toolSetWeb:     {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetScroll:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetPDF:     {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetJobs:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
+	toolSetThink:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
+	toolSetSteps:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
+	toolSetSite:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
+	toolSetDesk:    deskToolNames,
+	toolSetPart:    deskToolNames,
+	toolSetHands:   handsToolNames,
+	toolSetSurface: surfaceToolNames,
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetSurface:
+		return engineToolDefsSurface
 	case toolSetHands:
 		return engineToolDefsHands
 	case toolSetPart:
@@ -369,6 +373,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetSurface:
+			return engineToolDefsSeesSurface
 		case toolSetHands:
 			return engineToolDefsSeesHands
 		case toolSetPart:
@@ -539,6 +545,7 @@ type toolSet struct {
 	asking                        string
 	downloads, messages, reminded int
 	openings                      int // things computer opened in this reply
+	coats                         int // new materials it had made in this reply (change_surface)
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go);
 	// newest is the person's newest message then (ollama_meant.go). readNow and anew are the call just run's read and
 	// anew (ToolCall).
@@ -652,6 +659,8 @@ type toolArgs struct {
 	// make_assets (asset_status takes wait_seconds)
 	Assets json.RawMessage `json:"assets"`
 	Style  string          `json:"style"` // how all of a page's pictures are painted (assets_picture.go)
+	// change_surface
+	Material string `json:"material"`
 	// start_jobs; job_results takes wait_seconds too
 	Jobs    json.RawMessage `json:"jobs"`
 	Names   json.RawMessage `json:"names"` // look_up's things too
@@ -894,6 +903,8 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 		return ts.lookUp(ctx, a)
 	case "find_pictures":
 		return ts.findPictures(ctx, a)
+	case "change_surface":
+		return ts.changeSurface(ctx, a)
 	}
 	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, ts.toolWords()), "Asked for a tool there isn't: " + name, true
 }
@@ -981,6 +992,8 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 		return "Looking things up in Wikipedia…"
 	case "find_pictures":
 		return "Finding pictures on the web…"
+	case "change_surface":
+		return "Changing what " + firstNonEmpty(p, "a model") + " is made of…"
 	}
 	return "Running " + name + "…"
 }

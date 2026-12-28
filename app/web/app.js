@@ -3942,7 +3942,7 @@ function roundHTML(r, sid) {
 // The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
 const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window", check_site: "window",
   read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow",
-  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image" };
+  organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image", change_surface: "model" };
 function callIcon(c) {
   if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
   let a = c.args;
@@ -3960,6 +3960,7 @@ function toolCalls(m) {
 }
 
 function fillAssistant(el, m) {
+  if (m.long_run) { fillLongRun(el, m); return; } // a long run's card (long-run.js)
   const body = $(".body", el), meta = $(".meta", el), tools = $(".msg-tools", el);
   fillRun(el, m); // what it thought and did on its way, first: it looks at where you are in the chat
   setNote(el, m.note);
@@ -4990,9 +4991,10 @@ const FOLDER_ICON = chi("folder");
 
 function chatRow(s) {
   const on = s.id === chat.current, picked = chat.selected.has(s.id);
+  const many = s.run ? ` title="${esc(s.title)}: a run${s.steps ? ` of ${plural(s.steps, "step")}` : ""}"` : ` title="${esc(s.title)}"`; // a long run (long-run.js)
   return `<div class="chat-row${on ? " on" : ""}${picked ? " picked" : ""}" data-chat="${esc(s.id)}" draggable="${chat.selecting ? "false" : "true"}">
     ${chat.selecting ? `<input type="checkbox" class="pick" data-pick="${esc(s.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(s.title)}">` : ""}
-    <button type="button" class="chat-open" data-session="${esc(s.id)}" title="${esc(s.title)}"><span class="chat-name">${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
+    <button type="button" class="chat-open" data-session="${esc(s.id)}"${many}><span class="chat-name">${s.run ? chi("pool", "run-ico") : ""}${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
     ${askedIn(s.id) ? `<span class="led amber pulse" title="It's waiting for your answer"></span>` : s.pending ? `<span class="led ice pulse" title="A reply is being written"></span>` : ""}
     ${chat.selecting ? "" : `<button type="button" class="more" data-chat-menu="${esc(s.id)}" aria-label="More for ${esc(s.title)}">${DOTS}</button>`}
   </div>`;
@@ -5040,7 +5042,7 @@ function renderSelectBar() {
   const n = chat.selected.size;
   setHTML(bar, `<div class="sel-count">${n ? plural(n, "chat") + " selected" : "Pick chats"}</div>
     <div class="sel-row"><button type="button" class="link small" data-sel-act="all">All</button><button type="button" class="link small" data-sel-act="old">Older than 30 days</button><button type="button" class="link small" data-sel-act="none">None</button></div>
-    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
+    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small" data-sel-act="fold" ${n > 1 ? "" : "disabled"} title="One chat shows them all, each as a light you can open">Put into one</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
 }
 
 function setSelecting(on) {
@@ -5052,7 +5054,8 @@ function setSelecting(on) {
 async function deleteChats(ids) {
   if (!ids.length) return;
   const one = ids.length === 1 && chat.sessions.find((s) => s.id === ids[0]);
-  const what = one ? `“${one.title}”` : plural(ids.length, "chat");
+  const steps = chat.sessions.reduce((n, s) => n + (ids.includes(s.id) ? s.steps || 0 : 0), 0); // a long run takes its steps with it
+  const what = (one ? `“${one.title}”` : plural(ids.length, "chat")) + (steps ? ` with ${plural(steps, "step")}` : "");
   if (!confirm(`Delete ${what}? This can't be undone.`)) return;
   try {
     const r = await api("POST", "/api/sessions/delete", { ids });
@@ -5060,6 +5063,31 @@ async function deleteChats(ids) {
   } catch (e) { toast(e.message, true); return; }
   ids.forEach((id) => chat.selected.delete(id));
   if (ids.includes(chat.current)) { detachStream(); chat.current = null; chat.sess = null; renderMessages(null); }
+  await loadSessions();
+}
+
+// foldChats puts chats into one, which shows each as a light (long_run.go): nothing in them changes.
+async function foldChats(ids) {
+  const some = chat.sessions.filter((s) => ids.includes(s.id) && !s.run);
+  if (some.length < 2) { toast("Pick two chats or more; one that's a run already stays as it is."); return; }
+  const name = prompt(`Name the chat that shows these ${some.length}:`, some[some.length - 1].title);
+  if (!name || !name.trim()) return;
+  try {
+    const r = await api("POST", "/api/runs/fold", { title: name.trim(), group: some[0].group || "", steps: some.map((s) => ({ chat: s.id, phase: "steps", title: s.title })), phases: [{ id: "steps", name: "Chats" }] });
+    setSelecting(false);
+    await loadSessions();
+    openSession(r.id);
+  } catch (e) { toast(e.message, true); }
+}
+
+// takeApart gives a run's steps back to the list, as the chats they are.
+async function takeApart(s) {
+  if (!confirm(`Put the ${plural(s.steps, "chat")} of “${s.title}” back into the list? The card that shows them together goes, and nothing else.`)) return;
+  try {
+    const r = await api("POST", `/api/runs/${s.id}/unfold`);
+    toast(`${plural(r.chats, "chat")} back in the list`);
+  } catch (e) { toast(e.message, true); return; }
+  if (chat.current === s.id) { detachStream(); chat.current = null; chat.sess = null; renderMessages(null); }
   await loadSessions();
 }
 
@@ -5164,6 +5192,7 @@ function chatMenu(anchor, id) {
   items.push(mi("Export as Markdown", async () => { try { exportChat(await api("GET", `/api/sessions/${id}`)); } catch (e) { toast(e.message, true); } }));
   items.push(mi("Update this chat…", () => updateChatStart(id)));
   items.push(mi("Select several…", () => { chat.selected.add(id); setSelecting(true); }));
+  if (s.steps && !s.pending) items.push(mi(`Take apart into ${plural(s.steps, "chat")}…`, () => takeApart(s)));
   items.push({ sep: true }, mi("Delete", () => deleteChats([id]), { danger: true }));
   openMenu(anchor, items);
 }
@@ -5221,6 +5250,10 @@ function renderChatHead() {
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
   $("#chat-group").hidden = !g;
+  const run = s && s.step_of; // a step of a long run: back to it (long-run.js)
+  $("#chat-run").hidden = !run;
+  $("#chat-run").dataset.lrRun = run || "";
+  setText($("#chat-run"), run ? `Back to “${s.run_title || "the run"}”` : "");
   syncAttachButton(); // whether this chat's engine is shown the pictures
   if (chat.files.length) renderAttachments();
   railSoon(); // its folder and notes are in Session
@@ -5408,11 +5441,11 @@ function railFiles() {
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
-      if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
+      if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page" || c.name === "change_surface") {
         // What it changed and tried: a file it wrote, a script it ran, a page it opened, with how it went.
-        const p = String(a.path || (a.code && c.file) || "").replace(/^\.\/+/, "");
-        const into = c.name === "write_file" || c.name === "edit_file" ? wrote : tried;
-        const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" ? "changed" : c.name === "run_script" ? "ran" : "checked";
+        const p = String((c.name === "change_surface" && c.file) || a.path || (a.code && c.file) || "").replace(/^\.\/+/, "");
+        const into = c.name === "write_file" || c.name === "edit_file" || c.name === "change_surface" ? wrote : tried;
+        const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" || c.name === "change_surface" ? "changed" : c.name === "run_script" ? "ran" : "checked";
         const said = String(c.shown || "").replace(/^[^`]*`[^`]*`:?\s*/, "").replace(/^\(|\)$/g, "");
         const was = into.get(`${verb}:${p}`), kept = into === wrote && was && !was.err;
         if (kept && c.error) continue; // an edit that missed, after others that worked
@@ -5655,6 +5688,7 @@ function railConnectors(eng, task) {
       start_jobs: [offline() ? "off while Offline" : others ? `gives jobs to your ${plural(others, "other computer")} while it goes on` : "no other computer is lending", others > 0],
       job_results: ["gets what they made", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
+      change_surface: ["gives a 3D model another material, such as marble or iron", true],
       web_search: webTool("searches the web itself"), read_url: webTool("reads pages it finds, or you link to"),
       read_skill: ["", true],
       organize_files: ["moves, renames, zips and bins files", true],
@@ -5732,6 +5766,7 @@ function sessFields(sess) {
     docs: sess.docs || [], no_web: !!sess.no_web, note_family: sess.note_family || "", // its Docs, whether it's kept off the web, and its engine's model
     notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null,
     vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
+    step_of: sess.step_of || "", run_title: sess.run_title || "", // the long run it's a step of (long_run.go)
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
     allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
@@ -10320,6 +10355,7 @@ function selAction(t) {
       break;
     }
     case "move": moveMenu(t); return;
+    case "fold": foldChats([...chat.selected]); return;
     case "delete": deleteChats([...chat.selected]).then(() => { if (!chat.selected.size) setSelecting(false); }); return;
     case "done": setSelecting(false); return;
   }
