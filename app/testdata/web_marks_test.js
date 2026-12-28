@@ -5,7 +5,7 @@
 const fs = require("fs"), path = require("path"), read = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8").replace(/^"use strict";/, "");
 let fails = 0, checks = 0;
 const same = (got, want, what) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
-const names = ["mkSet", "mkLook", "mkWho", "MK_MOVES", "MK_ICONS", "MK_STILL", "MK_REST", "MK_W", "MK_H", "mkIconStill", "markHTML", "drawMarks", "playMarks", "mkInks", "MK_APART", "MK_PX"];
+const names = ["mkSet", "mkLook", "mkWho", "MK_MOVES", "MK_ICONS", "MK_STILL", "MK_REST", "MK_W", "MK_H", "mkIconStill", "markHTML", "drawMarks", "playMarks", "mkInks", "MK_APART", "MK_PX", "mkComputer"];
 // load is marks.js on a page of its own: its clock, what's on it, and whether it wants less motion.
 function load({ still = false } = {}) {
   const page = { now: 0, all: [], hidden: false, drawn: 0, every: null };
@@ -65,6 +65,20 @@ function load({ still = false } = {}) {
   const w = M.mkSet("y", { doing: "", at: "", hues }, 0); M.mkLook(w, 0);
   M.mkSet("y", { doing: "", at: "done", hues }, 100); let g = M.mkLook(w, 150); const grows = g !== M.MK_STILL.done && g !== M.MK_REST; for (let t = 150; t < 2000; t += 50) g = M.mkLook(w, t);
   same([grows, g === M.MK_STILL.done], [true, true], "one that waited and was done elsewhere gets its tick too, out of a dot");
+}
+
+// ---------- minimized to a line ----------
+{
+  const M = load(), hues = ["#5fc4b4"], seen = [], look = (doing, from, to) => { for (let t = from; t < to; t += 50) { const w = M.mkSet("line:a", { doing, hues, kind: "laptop" }, t); w.seen = t; w.grid = M.mkLook(w, t); if (seen[seen.length - 1] !== w.stage) seen.push(w.stage); } return M.mkWho.get("line:a"); };
+  let w = look("writing", 1000, 5000);
+  same([w.stage, [...Array(24).keys()].some((k) => M.mkComputer("laptop", "writing", k) === w.grid)], ["icon", true], "the computer itself, with what it's doing on its screen");
+  w = look("thinking", 5000, 5400);
+  same([w.stage, [...Array(24).keys()].some((k) => M.mkComputer("laptop", "thinking", k) === w.grid)], ["icon", true], "at something else, only its screen changes");
+  look("thinking", 5400, 40000);
+  same([seen.includes("move"), seen.filter((s) => s === "icon").length > 1], [true, true], "and it takes turns with the mark: " + seen.slice(0, 9).join(", "));
+  for (let t = 40000; t < 46000; t += 50) { w = M.mkSet("line:a", { doing: "", hues, kind: "laptop" }, t); w.grid = M.mkLook(w, t); }
+  same([w.stage, w.grid === M.mkComputer("laptop", "")], ["still", true], "free: it stands still, its screen off");
+  same(M.mkComputer("laptop", "").join() === M.mkComputer("computer", "").join(), false, "a laptop isn't a desktop");
 }
 
 // ---------- what a panel writes ----------

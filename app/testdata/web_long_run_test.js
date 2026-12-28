@@ -18,7 +18,7 @@ const env = {
   document: { addEventListener() {} }, window: {}, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
   helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "computer", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 }, highlightCode: (s) => env.esc(s),
 };
-const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan"];
+const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine"];
 const lib = new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
   read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
 const words = (h) => h.replace(/<details/g, " | <details").replace(/<[^>]*>/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
@@ -84,6 +84,10 @@ same(words(h), "Computers 1 of 2 at work | Studio gemma4:12b free Waits for the 
 same(h.match(/data-doing="(\w*)" data-at="(\w*)" data-hue="([^"]+)"/g), ['data-doing="" data-at="" data-hue="#5d9db5"', 'data-doing="thinking" data-at="" data-hue="#b39ddb"'], "their marks, each in its computer's one colour");
 same(/<b>lamp/.test(h), false, "a title with marks in it stays words");
 same(/data-doing="modeling"/.test(lib.lrComputers({ ...r, steps: r.steps.map((s) => ({ ...s, doing: "modeling" })) }, { b3: { what: "Making it" } })), true, "a Head's stays what its prompt began with");
+
+// Minimized: each computer itself, with what it does.
+h = lib.lrLine(r, { b3: { doing: "thinking" } });
+same(h.match(/title="[^"]*"( class="free")?|data-doing="\w*"|data-kind="\w+"/g), ['title="Studio: free" class="free"', 'data-doing=""', 'data-kind="computer"', 'title="Attic: The &lt;b&gt;lamp&lt;/b&gt;"', 'data-doing="thinking"', 'data-kind="computer"'], "the computers in one line");
 
 // ---------- once it's over ----------
 const over = copy(r); over.state = "done"; over.ended = new Date(now).toISOString(); over.phases.forEach((p) => { if (p.began) p.ended = p.ended || over.ended; });

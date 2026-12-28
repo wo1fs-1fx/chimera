@@ -44,7 +44,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.5.1: a long run in one block, and a mark for each computer
 
-- **All computers in one block.** A long run looks like a long task now: numbered steps, each with who had it, its prompts and tokens, and how long it took. **Show** opens a step's prompts, a click on one its whole log: what it was asked, thought and wrote, what it was sent back for, and of what was written again only the lines that changed. **Minimize** makes all of it one line.
+- **All computers in one block.** A long run looks like a long task now: numbered steps, each with who had it, its prompts and tokens, and how long it took. **Show** opens a step's prompts, a click on one its whole log: what it was asked, thought and wrote, what it was sent back for, and of what was written again only the lines that changed. **Minimize** makes all of it one line, where each computer is a little laptop or desktop with what it's doing on its screen, in turns with its mark.
 - **Each computer has its mark.** In place of the small screens and lights in the **Helpers** and **Computers** panels stands Chimera's logo in 8-bit, in the computer's colour. It moves, shrinks to a dot, and grows back as what the computer is doing: a brain, lines of text, an eye, a picture, a cube, a wrench, a magnifying glass. No two move the same way at once. A reply you're waiting for has the mark of the computer that writes it.
 - **The same question to several computers is one row,** with every answer under it and what most of them said.
 - **Lists in a long task's results** no longer took over the numbers of its steps.

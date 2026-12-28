@@ -328,7 +328,7 @@ A script can have models on all your computers work on one thing in many steps: 
 - **Show opens a step's prompts,** a row each: which computer, what came of it, how long it took. When several computers were asked the same question, that's one row (*"Plan A, 4 of 6"*).
 - **A click on a prompt opens its whole log:** what it was asked, thought and wrote, what it was sent back for, and what came then. What was written a second time shows only the lines that changed. **More** shows all of a long one, **Open as a chat** goes there, to look around or to go on with it.
 - **The computers** stand at the foot of the block. Each has a mark, Chimera's logo in 8-bit and in the computer's colour. It moves, and turns into what the computer is doing: a brain while it thinks, lines of text, an eye that reads, a picture, a cube. A click on a computer opens the prompt it's at.
-- **Minimize** makes the whole block one line. A run that's done is one line by itself, with what came of it below.
+- **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, with what came of it below.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
 Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.

@@ -238,6 +238,12 @@ function lrKids(box, list, make) {
 }
 const lrDiv = (cls = "") => () => { const d = document.createElement("div"); if (cls) d.className = cls; return d; };
 
+// lrLine is the computers in the block's one line when it's minimized, where their names don't stand: each takes turns
+// between itself, a laptop or a desktop with what it's doing on its screen, and the mark (the user's ask, Dec 28 2026).
+function lrLine(r, now = {}) {
+  return `<span class="lr-few">${lrWho(r).map((w) => `<span title="${esc(`${w.name}: ${w.at ? w.at.title : "free"}`)}"${w.at ? "" : ' class="free"'}>${markHTML("line:" + w.name, w.at ? "running" : "waiting", lrHue(w), w.at ? lrDoing(w.at, now[w.at.chat]) : "", true, { pool: "line", kind: helperWho(w.name, "").icon })}</span>`).join("")}</span>`;
+}
+
 // lrDraw draws a run's block into its message. What's open in it stays open, and a log only changes where something came.
 function lrDraw(el, m) {
   const r = m.long_run, run = lrRunOf(el), plan = $(".plan", el), live = r.state === "working", now = Date.now(), ui = lrUi(run), at = (lrNow.get(run) || {}).steps || {};
@@ -247,7 +253,7 @@ function lrDraw(el, m) {
   plan.hidden = false;
   el.classList.add("long-run");
   syncMark($(".lr-logo", plan), live);
-  const title = (chat.sess && chat.sess.id === run && chat.sess.title) || "Long run", few = !folded || !live ? "" : `<span class="lr-few">${lrWho(r).map((w) => `<span title="${esc(`${w.name}: ${w.at ? w.at.title : "free"}`)}"${w.at ? "" : ' class="free"'}>${markHTML("line:" + w.name, w.at ? "running" : "waiting", lrHue(w), w.at ? lrDoing(w.at, at[w.at.chat]) : "", true, { pool: "line" })}</span>`).join("")}</span>`;
+  const title = (chat.sess && chat.sess.id === run && chat.sess.title) || "Long run", few = folded && live ? lrLine(r, at) : "";
   lrPut($(".lr-head", plan), `${live ? "" : `<i class="fold${folded ? "" : " down"}" aria-hidden="true"></i>`}<span class="plan-title">${esc(title)}</span><span class="plan-phase">${esc(lrFar(r, bs, folded, now))}</span>${few}
     <span class="lr-acts">${live ? '<button type="button" class="lr-stop" data-lr-stop>Stop</button>' : ""}<button type="button" class="lr-do" data-lr-fold aria-expanded="${!folded}">${folded ? "Show" : "Minimize"}</button></span>`);
   $(".lr-in", plan).hidden = folded;
