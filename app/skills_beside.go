@@ -154,7 +154,7 @@ func (g *GenManager) putSkillsBeside(gen *generation, names []string) string {
 	}
 	folder := sess.Folder
 	if folder == "" {
-		folder, err = g.folderMaker(gen, sess.ID, sess.Title)()
+		folder, err = g.folderMaker(gen, sess)()
 	} else {
 		err = os.MkdirAll(folder, 0o755)
 	}

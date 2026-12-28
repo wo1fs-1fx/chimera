@@ -396,6 +396,61 @@ func TestDeletingARunTakesItsSteps(t *testing.T) {
 	}
 }
 
+// What the steps of runs are shown and make has one place in Documents/Chimera: each beside your chats' folders, one night
+// of runs left 4,300 there (Dec 28 2026). And no step's model reads in its folder's path what the run is about.
+func TestTheStepsOfRunsHaveOnePlaceForTheirFolders(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	chimera := filepath.Join(os.Getenv("HOME"), "Documents", "Chimera")
+	if err := os.MkdirAll(filepath.Dir(chimera), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := aRun(t, a, "", RunPhase{Name: "Look"})
+	look := func(step *runStepReq, side int) *Session {
+		t.Helper()
+		pic := pngOf(t, cutout(side, side))
+		o.next(toolsSay("The left one."))
+		s, _ := send(chatReq{Message: "Which light", Model: "eyes:12b", Here: true, Thinking: "off", Step: step, Attachments: []chatAttachment{{Upload: stage(t, a.uploadDir(), pic), Path: "A.png"}}})
+		if got := words(t, s.Folder, "A.png"); got != string(pic) || s.Messages[0].AttachedIn != s.Folder {
+			t.Errorf("the picture of %d isn't the one in %s, or its message says %s", side, s.Folder, s.Messages[0].AttachedIn)
+		}
+		return s
+	}
+	light := &runStepReq{Run: run, Phase: "Look", Title: "Which light"}
+	steps := filepath.Join(chimera, runsFolder, run)
+	for i, want := range []string{"Which light", "Which light 2"} {
+		if s := look(light, 8+i); s.Folder != filepath.Join(steps, want) {
+			t.Errorf("step %d has %s, want %s in %s", i+1, s.Folder, want, steps)
+		}
+	}
+	_, bodies, _ := o.got()
+	for _, b := range bodies {
+		if strings.Contains(strings.ToLower(b), "harbour") {
+			t.Errorf("the model was told the run's title: %s", shortened1500(b))
+		}
+	}
+	// One whose model writes a file has its folder there too.
+	o.next(callsTool("write_file", `{"path":"notes.txt","content":"Five notes."}`), toolsSay("I wrote them down."))
+	if s, _ := send(chatReq{Message: "Write five notes into notes.txt", Model: "eyes:12b", Here: true, ToolsOn: true, Step: &runStepReq{Run: run, Phase: "Look", Title: "Notes"}}); s.Folder != filepath.Join(steps, "Notes") || words(t, s.Folder, "notes.txt") != "Five notes." {
+		t.Errorf("the notes are in %s: %s", s.Folder, words(t, s.Folder, "notes.txt"))
+	}
+	// A chat of your own, and what the run made, have theirs where they always were.
+	if s := look(nil, 12); s.Folder != filepath.Join(chimera, "Which light") {
+		t.Errorf("a chat that's no step has %s", s.Folder)
+	}
+	if err := a.runBrings(t.Context(), run, runBrought{Folder: madeFolder(t, "a harbour")}); err != nil || words(t, chimera, "A harbour at dawn", "index.html") != "a harbour" {
+		t.Errorf("what the run made: %v", err)
+	}
+	var got []string
+	in, _ := os.ReadDir(chimera)
+	for _, e := range in {
+		got = append(got, e.Name())
+	}
+	if want := []string{"A harbour at dawn", runsFolder, "Which light"}; !slices.Equal(got, want) {
+		t.Errorf("Documents/Chimera holds %q, want %q", got, want)
+	}
+}
+
 func TestAPhaseTakesAboutAsLongAsLastTime(t *testing.T) {
 	a := &App{sessions: NewSessionStore(t.TempDir()), dataDir: t.TempDir()}
 	a.gens = NewGenManager(a)

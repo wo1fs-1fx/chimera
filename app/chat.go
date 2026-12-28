@@ -551,7 +551,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		run.AddNote = gen.addNote
 		if tools {
-			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
+			run.MakeFolder = g.folderMaker(gen, sess)
 			run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), undos...)
 			run.Runs = runsOf(sess.Messages)
 			run.ReadWeb = readTheWeb(sess.Messages) // check_page keeps pages off the internet (web_guard.go)
@@ -1119,9 +1119,10 @@ func (g *GenManager) compactNow(ctx context.Context, id string, keep int) (*Comp
 // in Documents/Chimera, named after the chat, as Save files and attachments make
 // one, kept with the chat, and told to a window following the reply (a "folder"
 // event). A folder picked meanwhile is used instead.
-func (g *GenManager) folderMaker(gen *generation, id, title string) func() (string, error) {
+func (g *GenManager) folderMaker(gen *generation, sess *Session) func() (string, error) {
+	id, chat := sess.ID, &Session{Title: sess.Title, StepOf: sess.StepOf} // as it is now: the reply goes on while sess is changed
 	return func() (string, error) {
-		made, err := g.app.sessions.NewFolder(title)
+		made, err := g.app.sessions.NewFolder(chat)
 		if err != nil {
 			return "", err
 		}
@@ -1261,7 +1262,7 @@ func (g *GenManager) usingLocal(model string, except ...string) bool {
 // chat has none) and writes what the model is told about them.
 func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAttachment, engine string) error {
 	if sess.Folder == "" {
-		f, err := g.app.sessions.NewFolder(sess.Title)
+		f, err := g.app.sessions.NewFolder(sess)
 		if err != nil {
 			return fmt.Errorf("couldn't make a folder for this chat's files: %v", err)
 		}

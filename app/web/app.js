@@ -5284,6 +5284,8 @@ async function setFolder(path) {
     toast(path ? `Pages in this chat now load files from ${folderName(path)}` : "This chat has no folder now");
     // Pages already showing were opened with the old folder: show them again.
     $$("#messages .code.previewing").forEach((b) => { const p = $(".preview", b); if (p) p.remove(); showPreview(b); });
+    // The messages' pictures that weren't found, when this is their folder at its new place (setFolder in attach.go).
+    $$("#messages .att-pics img").forEach((i) => { if (i.complete && !i.naturalWidth) i.src = i.src; });
   } catch (e) { toast(e.message, true); }
   loadSessions();
 }

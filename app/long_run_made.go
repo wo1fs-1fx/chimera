@@ -166,7 +166,7 @@ func (a *App) runFolder(s *Session, run *LongRun) (folder, to string, err error)
 		}
 	}
 	if s.Folder == "" || err != nil { // none yet, or it's gone from the disk
-		made, err := a.sessions.NewFolder(s.Title)
+		made, err := a.sessions.NewFolder(s)
 		if err != nil {
 			return "", "", err
 		}

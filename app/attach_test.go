@@ -79,7 +79,7 @@ func TestEachNewChatGetsAFolderOfItsOwn(t *testing.T) {
 		go func() {
 			defer all.Done()
 			var err error
-			if got[i], err = s.NewFolder("A bridge at night"); err != nil {
+			if got[i], err = s.NewFolder(&Session{Title: "A bridge at night"}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -103,9 +103,60 @@ func TestEachNewChatGetsAFolderOfItsOwn(t *testing.T) {
 	}
 	next := NewSessionStore(filepath.Dir(s.dir))
 	for _, want := range []string{"A bridge at night", "A bridge at night 2", "A bridge at night 4"} {
-		if p, err := next.NewFolder("A bridge at night"); err != nil || filepath.Base(p) != want {
+		if p, err := next.NewFolder(&Session{Title: "A bridge at night"}); err != nil || filepath.Base(p) != want {
 			t.Errorf("got %s %v, want %s", p, err, want)
 		}
+	}
+}
+
+// A chat's folder that was moved shows its messages' pictures again once it's picked at its new place. Another one picked while
+// it's still there leaves them where they are.
+func TestAFolderThatMovedStillHasTheChatsPictures(t *testing.T) {
+	a, srv, sess, folder := chatServer(t)
+	pic := pngOf(t, cutout(9, 7))
+	if err := os.WriteFile(filepath.Join(folder, "beach.png"), pic, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.sessions.Edit(sess.ID, func(s *Session) {
+		s.Messages[0].Attached, s.Messages[0].AttachedIn = []AttachedFile{{Path: "beach.png", Kind: "picture"}}, folder
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shows := func() bool {
+		code, _, b := call(t, srv, "GET", "/api/sessions/"+sess.ID+"/attached/beach.png", nil, false)
+		return code == 200 && bytes.Equal(b, pic)
+	}
+	pick := func(p string) string {
+		t.Helper()
+		if code, _, b := call(t, srv, "PATCH", "/api/sessions/"+sess.ID, map[string]string{"folder": p}, true); code != 200 {
+			t.Fatalf("%s wasn't taken: %d %s", p, code, b)
+		}
+		s, err := a.sessions.Get(sess.ID)
+		if err != nil || s.Folder != p {
+			t.Fatalf("the chat's folder: %+v %v", s, err)
+		}
+		return s.Messages[0].AttachedIn
+	}
+	if at := pick(t.TempDir()); at != folder || !shows() {
+		t.Errorf("another folder picked: the picture is looked for in %s", at)
+	}
+	pick(folder)
+	moved := filepath.Join(t.TempDir(), "Beach")
+	if err := os.Rename(folder, moved); err != nil {
+		t.Fatal(err)
+	}
+	if shows() {
+		t.Fatal("the folder is still there")
+	}
+	if at := pick(moved); at != moved || !shows() {
+		t.Errorf("the moved folder picked: the picture is looked for in %s", at)
+	}
+	// Gone, and one picked that doesn't have the picture: nothing is said of where it is now.
+	if err := os.RemoveAll(moved); err != nil {
+		t.Fatal(err)
+	}
+	if at := pick(t.TempDir()); at != moved {
+		t.Errorf("a folder without the picture picked: it's looked for in %s", at)
 	}
 }
 

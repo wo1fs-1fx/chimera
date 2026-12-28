@@ -201,12 +201,21 @@ func safeAttachName(seg string) string {
 	return out
 }
 
+// runsFolder holds the folders of long runs' steps, in Documents/Chimera.
+const runsFolder = "Steps of long runs"
+
 // NewFolder makes a folder for a chat's files and pages, named after the chat, in
 // Documents/Chimera (or ~/Chimera where there's no Documents). It's that chat's from
 // the start, before anything is in it: chats that began with the same words at the same
 // moment got one folder between them until 1.4.7, and one's pictures took the place of
 // another's (Dec 27 2026). An empty one that's nobody's is used again.
-func (s *SessionStore) NewFolder(title string) (string, error) {
+//
+// A step of a long run gets its own with the others of its run, in one place for all of them.
+// Until 1.5.4 each lay beside your chats': one night of runs left 4,300 there, and the 285
+// that were yours couldn't be found among them (Dec 28 2026). The run goes by its number
+// there, not by its title: a model is told its folder's path, and one that's asked what it
+// sees in a picture would read there what it's of.
+func (s *SessionStore) NewFolder(c *Session) (string, error) {
 	s.giving.Lock()
 	defer s.giving.Unlock()
 	home, err := os.UserHomeDir()
@@ -218,11 +227,14 @@ func (s *SessionStore) NewFolder(title string) (string, error) {
 		base = home
 	}
 	root := filepath.Join(base, "Chimera")
+	if validID(c.StepOf) {
+		root = filepath.Join(root, runsFolder, c.StepOf)
+	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
-	name := folderNameFrom(title)
-	for n := 1; n < 1000; n++ {
+	name := folderNameFrom(c.Title)
+	for n := 1; n <= 2*runStepsMax; n++ { // a run may have all its steps by one name
 		cand := name
 		if n > 1 {
 			cand = fmt.Sprintf("%s %d", name, n)
@@ -252,6 +264,29 @@ func (s *SessionStore) folderIsSomebodys(p string) bool {
 	return s.given[strings.ToLower(p)] || slices.ContainsFunc(s.ListAll(), func(c SessionSummary) bool {
 		return c.Folder != "" && strings.EqualFold(filepath.Clean(c.Folder), p)
 	})
+}
+
+// setFolder gives a chat the folder you picked for it. When that's the one it had, moved or renamed, what was attached to its
+// messages is there now as well, and shows again (until 1.5.4 it was looked for where it had been). A folder that's still where
+// it was keeps what's in it.
+func (s *Session) setFolder(folder string) {
+	was := s.Folder
+	s.Folder = folder
+	if was == "" || folder == "" {
+		return
+	}
+	if _, err := os.Lstat(was); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	for i := range s.Messages {
+		m := &s.Messages[i]
+		if m.AttachedIn == was && slices.ContainsFunc(m.Attached, func(f AttachedFile) bool {
+			_, err := insideFolder(folder, f.Path)
+			return err == nil
+		}) {
+			m.AttachedIn = folder
+		}
+	}
 }
 
 func folderNameFrom(title string) string {

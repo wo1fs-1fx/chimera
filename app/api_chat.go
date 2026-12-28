@@ -206,7 +206,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				s.Group = *req.Group
 			}
 			if req.Folder != nil {
-				s.Folder = folder
+				s.setFolder(folder)
 			}
 			if req.Docs != nil {
 				s.Docs = a.docs.validIDs(*req.Docs)

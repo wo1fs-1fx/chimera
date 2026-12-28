@@ -234,7 +234,7 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	st := a.ollamaStart(sess, spec, req, now)
 	run.Note, run.ToolSet, run.Short, run.ToolNames, run.Cards = &st.Note, st.Tools, st.Short, st.ToolNames, st.Cards
 	run.AddNote = gen.addNote
-	run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
+	run.MakeFolder = g.folderMaker(gen, sess)
 	run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), gen.undos...)
 	run.Runs = runsOf(sess.Messages)
 	run.ReadWeb, run.ReadPast, run.WebLinks = readTheWeb(sess.Messages), readPast(sess.Messages), piecesLinks(sess.Messages)

@@ -328,7 +328,7 @@ A script can have models on all your computers work on one thing in many steps: 
 - **A click on a prompt opens its whole log:** what it was asked, thought and wrote, what it was sent back for, and what came then. What was written a second time shows only the lines that changed. **More** shows all of a long one, **Open as a chat** goes there, to look around or to go on with it.
 - **The computers** stand at the foot of the block. Each has a mark, Chimera's logo in 8-bit and in the computer's colour. It moves, and turns into what the computer is doing: a brain while it thinks, lines of text, an eye that reads, a picture, a cube. A click on a computer opens the prompt it's at.
 - **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, with what came of it below.
-- **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer.
+- **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer. The files of its steps are together in another folder there, **Steps of long runs**.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
 Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.
@@ -1067,7 +1067,7 @@ Nearly everything is in Chimera's data folder (**Settings → App → Data folde
 | `command-cache`, `pdf`, `page-checks` | Caches. With Chimera closed you can delete them; they come back when they're needed. |
 | `chimera.log` | The log. |
 
-Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another. The picture and 3D tools have no Remove button; to have their room back, delete these folders:
+Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another. You can move that folder: pick it at its new place, in **Session**, and the chat finds its files again. The picture and 3D tools have no Remove button; to have their room back, delete these folders:
 
 | Tool | Where it is |
 |---|---|
@@ -1110,7 +1110,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.5.3 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.5.4 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
