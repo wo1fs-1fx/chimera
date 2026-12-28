@@ -103,6 +103,7 @@ type pile struct {
 	also   string      // what's wanted about all of them together
 	first  bool        // and it stands before them
 	tagged bool        // the things' texts don't say their numbers, so a part's are written before them
+	called bool        // their numbers come with what they are: "Mail 17", not "17."
 }
 
 // pileField is a field of an answer.
@@ -472,6 +473,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, first int, after str
 			th.n = k + 1
 		}
 		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
+			p.called = p.called || strings.ContainsFunc(th.name, unicode.IsLetter)
 			th.name = "" // "Mail 17" is its number again
 		}
 		if p.inJSON {
@@ -511,7 +513,7 @@ func (p *pile) nameByText() {
 		if m == nil || more && m[2] == "" {
 			return
 		}
-		if names[k] = strings.TrimSpace(strings.ReplaceAll(m[7], "*", "")); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
+		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
 			return
 		}
 	}

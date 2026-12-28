@@ -143,10 +143,10 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 // name in bold on a line of its own, one the bare name, one none. All of them get the same heading then; only when every
 // text has a line like that, marked the same way, it stays, since that's perhaps how the request wants it.
 func (p *pile) joinSections(b *strings.Builder, there []int, got map[int]pileAnswer) {
-	looks := map[string]bool{}
+	looks, numbers := map[string]bool{}, true // a recipe of numbered steps begins with "1.", too, and that's no title
 	for _, i := range there {
 		_, marks, _ := p.ownTitle(i, got[i].text)
-		looks[marks] = true
+		looks[marks], numbers = true, numbers && p.saysNumber(i, got[i].text)
 	}
 	for _, i := range there {
 		th, text := p.things[i], got[i].text
@@ -156,11 +156,15 @@ func (p *pile) joinSections(b *strings.Builder, there []int, got map[int]pileAns
 			title = ""
 		case title != "":
 			text = rest
-		case !p.saysNumber(i, text) && !titled(text, p.call(i)) && (th.name == "" || !titled(text, th.name)):
+		case !numbers && !titled(text, p.call(i)) && (th.name == "" || !titled(text, th.name)):
 			title = firstOf(th.name, p.call(i))
 		}
 		if title != "" {
-			if th.name != "" && !p.tagged && !p.made {
+			switch {
+			case th.name == "" || p.tagged || p.made:
+			case p.called: // "Story 3: A guest wants to cancel"
+				title = p.call(i) + ": " + title
+			default:
 				title = strconv.Itoa(th.n) + ". " + title
 			}
 			b.WriteString("### " + title + "\n\n")
@@ -204,7 +208,7 @@ func titled(text, name string) bool {
 		return false
 	}
 	bare := strings.TrimLeft(rest, " _\"'")
-	if bare == "" || strings.ContainsRune(":.)|-", rune(bare[0])) {
+	if bare == "" || strings.ContainsRune(":.)|-", rune(bare[0])) && (len(bare) == 1 || bare[1] == ' ') { // not "Tent-like" nor "Node.js"
 		return true
 	}
 	return rest != bare && slices.ContainsFunc([]string{"#", "**", "__"}, func(mark string) bool { return strings.HasPrefix(line, mark) })

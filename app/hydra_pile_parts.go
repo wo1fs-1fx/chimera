@@ -133,12 +133,17 @@ func (p *pile) room(things int, thinks bool) int {
 
 // roomLocked is the room for so many answers after what's been said, and the window it takes. Once some answers are there,
 // the longest says how much one needs: else what's cut off in the middle would be so every time (Dec 27 2026: of four small
-// shops in JavaScript the first try had two, the next one more). It doesn't ask for a window that few computers have.
-func (r *pileRun) roomLocked(msgs []ChatMessage, things int, thinks bool) (room, need int) {
-	said := historyTokens(msgs)
+// shops in JavaScript the first try had two, the next one more). It keeps to a window that every computer has, if it can
+// (fits), and never goes back to a smaller one, for which Ollama would load the model anew.
+func (r *pileRun) roomLocked(msgs []ChatMessage, things int, thinks bool) (room, need int, fits bool) {
+	said, most := historyTokens(msgs), max(pileWindow, r.need)
 	room = max(r.p.room(things, thinks), things*r.long*3/2+1000)
-	room = min(room, max(pilePartRoom, max(pileWindow, r.need)-said))
-	return room, max(r.need, said+room)
+	room = min(room, max(pilePartRoom, most-said))
+	need = max(r.need, said+room)
+	if fits = need <= most; fits {
+		r.need = need
+	}
+	return room, need, fits
 }
 
 // lasted learns from an answer how many tokens one thing takes. One that was cut off in its first was too long for its room.
@@ -555,7 +560,7 @@ func (r *pileRun) do(g *pileGo) {
 	msgs := pileMessages(r.p, g.things)
 	r.mu.Lock()
 	thinks := r.p.hard && !g.part.still
-	room, need := r.roomLocked(msgs, len(g.things), thinks)
+	room, need, _ := r.roomLocked(msgs, len(g.things), thinks)
 	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, TaskID: r.run.id, NeedCtx: need, Think: "off",
 		Options: map[string]any{"num_predict": room}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
 	ask.Except = slices.Clone(g.part.not)
@@ -682,10 +687,9 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		}
 		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said)})
 		r.mu.Lock()
-		room, need := r.roomLocked(ask.Messages, len(bad), false)
-		usual := max(pileWindow, r.need)
+		room, need, fits := r.roomLocked(ask.Messages, len(bad), false)
 		r.mu.Unlock()
-		if need > usual && slices.ContainsFunc(bad, func(i int) bool { return !got[i].whole() }) { // too much has been written here: what's missing is begun anew (endGo)
+		if !fits && slices.ContainsFunc(bad, func(i int) bool { return !got[i].whole() }) { // too much has been written here: what's missing is begun anew (endGo)
 			return got
 		}
 		at := r.goesBack(g, said)
@@ -949,7 +953,10 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 	}
 	msgs := []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where)},
 		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
-	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: max(r.need, historyTokens(msgs)+pileMoreRoom),
+	r.mu.Lock()
+	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
+	r.mu.Unlock()
+	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: need,
 		Options: map[string]any{"num_predict": pileMoreRoom}, Purpose: "Hydra: about all of the " + p.many})
 	r.run.mu.Lock()
 	r.run.rec.Phase = "combining"

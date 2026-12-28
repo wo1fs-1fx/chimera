@@ -946,13 +946,21 @@ func TestTheRoomForAnswers(t *testing.T) {
 		if c.got != nil {
 			r.lasted(c.ev, c.got)
 		}
-		if room, need := r.roomLocked(ask, c.things, false); room < c.from || room > c.to || need > pileWindow || need < 9000 {
+		room, need, fits := r.roomLocked(ask, c.things, false)
+		if room < c.from || room > c.to || need > pileWindow || need < 9000 || !fits {
 			t.Errorf("%s: room for %d, want %d to %d, in a window for %d", c.name, room, c.from, c.to, need)
+		}
+		if _, after, _ := r.roomLocked(ask[:0], 1, false); after != need { // or the model is loaded anew for each part
+			t.Errorf("%s: after a window for %d the next asks for one for %d", c.name, need, after)
 		}
 	}
 	r := &pileRun{p: words, need: 50_000, long: 20_000} // the request itself needs more than usual
-	if room, need := r.roomLocked(ask, 4, false); room < 40_000 || need != 50_000 {
+	if room, need, fits := r.roomLocked(ask, 4, false); room < 40_000 || need != 50_000 || !fits {
 		t.Errorf("in a window that's big already there's room for %d, and it asks for %d", room, need)
+	}
+	r = &pileRun{p: words, need: 9000} // so much has been said that nothing more fits into the usual one
+	if _, need, fits := r.roomLocked([]ChatMessage{{Role: "user", Content: strings.Repeat("word ", 20_000)}}, 1, false); fits || need < 32_000 || r.need != 9000 {
+		t.Errorf("after a long conversation it fits: %v, in a window for %d, and the others ask for %d", fits, need, r.need)
 	}
 }
 
