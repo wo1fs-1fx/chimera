@@ -880,6 +880,9 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		}
 		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", picture), progress)
 		for i := range files {
+			if err == nil && isGLB(files[i]) && boarded(files[i].Data) {
+				err = errBoard // another computer's tool gets the picture
+			}
 			if s.own && isGLB(files[i]) {
 				files[i].Data = paintUpright(files[i].Data)
 			}

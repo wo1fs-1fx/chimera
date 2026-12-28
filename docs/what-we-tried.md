@@ -210,7 +210,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Games, pages and pictures</b> (52)</summary>
+<summary><b>Games, pages and pictures</b> (53)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -262,6 +262,7 @@ The questions had one right answer each, and the code checks came with five smal
 | A clock that was asked twice | three.js's clock gives the step since it was last asked. Models ask it for the time first, so the step is nothing, and all that moves stands still. No error came. | Put it right before the page is played. |
 | Paint that lay upside down | 3D models made on a Mac had the right colors in all the wrong places. We took it for poor paint and painted them from one picture instead, which smeared every side it didn't show. | Look at the seams: the paint only had to be turned over. |
 | A gate like a quilt | One stone gate came back in crates, window panes and leopard skin. We called it poor paint again. This time it was us: Chimera compares all the faces of a model to see which way up its paint lies, and the gate came out the same both ways. | Compare only the seams, where two pieces of paint have to go on from one to the other. Of 567 painted models that changes two, the gate and a bench, and both are right now. |
+| A tree that came as a board | One 3D tool (Hunyuan3D) can't hold on to thin twigs. A bare tree became a stump with a huge flat board through it, an oak nothing but two boards crossed. In a scene such "trees" are the first thing you see. | Look for what no real thing has: a sheet flat to the last digit, in the very middle, edge on. That finds all three among 745 models and no other, while "a large flat side" also accused crates, gravestones and a bookshelf. The picture then goes to another tool: TRELLIS.2 made the same tree well. |
 | A wall before the camera | A scene with 53 things in it showed one of them. Its camera stood behind a wall of its own, and the page counted as fine. | Draw the scene small, and see which of the things asked for are in the picture. |
 | A lamp that burnt the picture out | The lamp of our kit was a point. In a cauldron it burnt out a third of the picture in green. | Make it as wide as a lantern. |
 | A tool left in the box | 4 of 148 pages used a piece of our kit they hadn't taken out of it, and didn't start. One whole room full of things stayed black for want of the word `fire`. | Put the pieces on `window` as well. That page shows now. |

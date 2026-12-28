@@ -182,6 +182,34 @@ func TestAnAttachedPictureIsCutOut(t *testing.T) {
 	}
 }
 
+// Under a model that's asked for in a chat stands what's wrong with it: a board through it, or paint in patches.
+func TestAChatIsToldOfABoardOrAPatchwork(t *testing.T) {
+	if runtime.GOOS != "darwin" || findPython() == "" || !canSandbox() {
+		t.Skip("runs a stand-in Head in macOS's sandbox")
+	}
+	board := testMesh(t, []testPart{{tris: ball(vec3{0.02, -0.7, 0}, 0.3, 20)}, {tris: fineSheet(0, 0, 0.012, [2]float64{-1, 1}, [2]float64{-0.9, 0.9})}}, false)
+	for _, c := range []struct {
+		glb  []byte
+		says string
+	}{{board, boardSaid}, {testMesh(t, []testPart{{tris: ball(vec3{}, 1, 20)}}, false), ""}} {
+		a, _ := engineApp(t, nil)
+		standInHead(t, a.dataDir, "shapes", `{"chimera_plugin":1,"id":"shapes","name":"Shapes","version":"1","summary":"x","task_kinds":["mesh-generation"],"accepts":["image/png","image/jpeg"],"produces":["model/gltf-binary"],"entry":"run.py","interpreter":"python3"}`, "model.glb", c.glb)
+		a.tools.scan()
+		sess := a.sessions.New()
+		sess.Messages = []SessionMessage{{Role: "user", Content: "make a 3D model of the tree"}, {Role: "assistant", GenID: "g1", Status: "pending"}}
+		a.sessions.Save(sess)
+		gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+		cands := a.localPluginCandidates("", "image/png")
+		if len(cands) != 1 {
+			t.Fatalf("%d tools", len(cands))
+		}
+		a.runPluginChat(context.Background(), gen, chatReq{SessionID: sess.ID, Offline: true}, "make a 3D model of the tree", &SessionFile{Name: "tree.png", MIME: "image/png"}, propPicture(t), &pluginChoice{PluginCandidate: cands[0], local: true})
+		if len(gen.files) != 1 || gen.files[0].Note != c.says {
+			t.Errorf("%d files, %+v", len(gen.files), gen.files)
+		}
+	}
+}
+
 // What macOS isn't sure of isn't cut out: of twelve pieces of real pictures the only bad cut had 0.56.
 func TestACutThatMacOSIsntSureOfIsLeft(t *testing.T) {
 	for _, c := range []struct {

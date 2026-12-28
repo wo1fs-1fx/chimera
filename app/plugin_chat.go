@@ -153,7 +153,9 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 					return a.askWay(ctx, req.pluginScope(), sheet)
 				})
 			}
-			if quilted(glb) {
+			if boarded(f.Data) { // (then its paint is no patchwork's fault)
+				said = strings.TrimSpace(said + " " + boardSaid)
+			} else if quilted(glb) {
 				said = strings.TrimSpace(said + " " + quiltSaid)
 			}
 			keep(f.StepFile, f.mime, glb, said)
