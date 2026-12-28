@@ -45,7 +45,8 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.5.2: what a run made, right under it
 
-- **A long run shows what came of it.** The finished scene, game or website plays under the block, with **Effects** and **C3D assets** over it, and pictures, 3D models, films and songs show there as well. Before, a run of three hours ended in a sentence. All of it is kept in the chat's folder, so you can write on in the same chat.
+- **A long run shows what came of it.** The finished scene, game or website plays under the block, with **Effects** and **C3D assets** over it, and pictures, 3D models, films and songs show there as well. Before, a run of three hours ended in a sentence. While it goes on, its page so far is a click away.
+- **You can write on in a run's chat.** *"Make the rain heavier"*: what the run made is in the chat's folder, and with one click (**Let it use this computer?**) a model goes on with it there.
 - **Nothing to set for 3D models and pictures.** How many a model may have made was a menu under the message box, Detail. It's gone, and at Off it had kept models from having anything made at all. Now it goes by the computers that can make them at that moment: about as much as they get done in a quarter of an hour. *"All in code"* or *"no 3D models"* in a message still means none.
 - **A 3D scene with `/atmosphere` is full of real 3D models by itself** once two of your computers can make them.
 
