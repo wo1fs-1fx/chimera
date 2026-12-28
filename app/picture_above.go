@@ -192,16 +192,25 @@ func pictureShape(data []byte) string {
 }
 
 // pictureAbove readies the picture above for the Head headForEdit chose (choice.use): the words and
-// the picture it gets, with a line added to choice.why when either changed. A 3D Head that cuts
-// out its object itself gets the picture cut out of a plain backdrop here first; a Head that can
+// the picture it gets, with a line added to choice.why when either changed. A 3D Head gets the thing
+// cut out of a busy picture by macOS, where that's sure of it, and one that cuts out its object itself
+// gets the picture cut out of a plain backdrop here first; a Head that can
 // only draw gets new words (kept on the reply, gen.drawn, for a change after it) and no picture.
 func (g *GenManager) pictureAbove(ctx context.Context, gen *generation, choice *pluginChoice, text string, pic *SessionFile, data []byte, earlier string) (string, *SessionFile, []byte) {
 	switch {
-	case choice.use == "3d" && cutsItsOwn(choice.PluginCandidate):
-		if cut, ok := meshCut(data); ok {
+	case choice.use == "3d" && shapesOneThing(choice.PluginCandidate):
+		cut, note := thingAlone(ctx, data) // assets_lift.go
+		if cut == nil && cutsItsOwn(choice.PluginCandidate) {
+			if by, ok := meshCut(data); ok {
+				cut, note = by, meshCutNote
+			}
+		}
+		if note != "" {
+			choice.why += " " + note
+		}
+		if cut != nil {
 			f := *pic
 			f.Name, f.MIME = strings.TrimSuffix(f.Name, filepath.Ext(f.Name))+".png", "image/png"
-			choice.why += " " + meshCutNote
 			return text, &f, cut
 		}
 	case choice.use == "edit" && drawsAnew(choice.PluginCandidate) && earlier != "":

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -101,6 +102,16 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 	note(why)
 	// No options: the computer that runs the plugin reads them from the request
 	// with its own model (withPluginOptions).
+	if img != nil && choice.use == "" && shapesOneThing(choice.PluginCandidate) { // (the picture above was readied before: pictureAbove)
+		gen.emit(genEvent{Type: "status", Reason: "Looking at what's in the picture…"})
+		cut, said := thingAlone(ctx, data)
+		if cut != nil {
+			f := *img
+			f.Name, f.MIME = strings.TrimSuffix(f.Name, path.Ext(f.Name))+".png", "image/png"
+			img, data = &f, cut
+		}
+		note(said)
+	}
 	in := map[string]any{
 		"request": text,
 		"return":  "files", // Chimera reads the files from the output folder
@@ -141,6 +152,11 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 					gen.emit(genEvent{Type: "status", Reason: "Looking at which way up it stands…"})
 					return a.askWay(ctx, req.pluginScope(), sheet)
 				})
+			}
+			if boarded(f.Data) { // (then its paint is no patchwork's fault)
+				said = strings.TrimSpace(said + " " + boardSaid)
+			} else if quilted(glb) {
+				said = strings.TrimSpace(said + " " + quiltSaid)
 			}
 			keep(f.StepFile, f.mime, glb, said)
 		}

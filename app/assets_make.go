@@ -336,9 +336,17 @@ type assetJob struct {
 	stepNow string // the step being done to it now ("" while it waits), and where
 	onNow   string
 	cut     []byte // the cut-out the mesh is painted from
+	alone   []byte // its picture as the 3D tool gets it, where what's round the thing was cut away (nil: as it was drawn)
 	mesh    []byte
 	maps    []StepFile // a surface's files from a tool that makes materials
 	own     bool       // the mesh came with textures of its own, which it keeps
+	front   bool       // it was made by a tool that gives things as their picture shows them, facing the camera
+	shell   bool       // its shape alone was asked for: it's covered with a material (assets_covered.go)
+	stuff   itsStuff   // what it's drawn as being made of, when only its shape was asked for
+	covered *aCover    // the material it gets
+	quilt   bool       // the tool's paint came as a patchwork
+	judged  bool       // and that has been looked at
+	cover   *aCover    // the material this one makes, for things that are covered with it
 	corner  bool       // a vehicle drawn from its front corner, for a 3D tool that paints well (cornerPicture)
 	facing  string
 	grip    *[2]float64
@@ -371,6 +379,7 @@ type assetStep struct {
 	twin   *assetStep
 	beaten bool
 	own    bool // the mesh is asked for with its own textures there (assetMaker.Paints), or a surface as a material (assetMaker.Surface)
+	front  bool // the mesh is made by a tool that gives things as their picture shows them (assetMaker.Paints)
 	plain  bool // a surface no tool for materials could make: a picture tool draws it
 }
 
@@ -406,6 +415,14 @@ type assetRun struct {
 	taken func(m assetMaker) bool
 	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
 	onDone func(j *assetJob)
+	// lift cuts a thing out of a picture whose backdrop isn't even (nil: nothing here can; assets_lift.go).
+	lift func(ctx context.Context, picture []byte) (aLift, error)
+	// Materials to cover things with (assets_covered.go): those that are kept, what keeps a new one, and what looks at a
+	// thing's picture to say what it's made of (nil: none, nobody, nothing can look).
+	coatKept  func(itsStuff) (coat, bool)
+	keepCoat  func(itsStuff, assetMade)
+	stuffSeen func(ctx context.Context, cut []byte) (itsStuff, bool)
+	covers    map[string]*aCover
 	// tell is told what the other computers do and have made, each time that changes (helper_now.go; nil: nobody).
 	tell   func([]makerNow)
 	others []*makerNow
@@ -554,6 +571,11 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 				r.failLocked(j, errors.New("the rigging tool isn't ready on this computer"))
 				continue
 			}
+		}
+		if s, sure, _ := coverFor(a); sure {
+			j.shell, j.stuff = true, s
+			r.coverLocked(j, s)
+			j.shell = j.covered.err == nil // with nothing that could make it, the 3D tool paints it
 		}
 		r.pushLocked(&assetStep{job: j, kind: first, avoid: map[string]bool{}})
 	}
@@ -712,7 +734,8 @@ func (r *assetRun) work(m assetMaker) {
 			where = "this computer"
 		}
 		ctx, stop := context.WithCancel(r.ctx)
-		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints || s.kind == "surface" && m.Surface != "" && !s.plain && r.roomForSurface(m)
+		s.lane, s.place, s.began, s.stop, s.own = m.lane(), where, time.Now(), stop, s.kind == "mesh" && m.Paints && !s.job.bareLocked() || s.kind == "surface" && m.Surface != "" && !s.plain && r.roomForSurface(m)
+		s.front = s.kind == "mesh" && m.Paints
 		r.going = append(r.going, s)
 		doing := stepWords[s.kind] + " " + s.job.made.Name
 		r.doing[m.lane()] = doing + " on " + where
@@ -826,6 +849,13 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		if j.corner {
 			words = cornerPicture(j.made.assetAsk)
 		}
+		if j.shell {
+			a := j.made.assetAsk
+			a.Look = j.stuff.pictured(a.Look)
+			if words, opts = assetPicture(a); j.corner {
+				words = cornerPicture(a)
+			}
+		}
 		files, summary, err = r.run(ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
 	case "surface":
 		if s.own {
@@ -838,12 +868,21 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		opts := map[string]any{"texture": false}
 		if s.own {
 			opts = map[string]any{"texture": true, "faces": ownTriangles[j.made.Kind]}
+		} else if j.shell {
+			opts["faces"] = 2 * coveredTriangles[j.made.Kind]
 		}
 		if j.made.Kind == kindCharacter { // as drawn: with its arms held out, a tool that stands things up straight tilted a knight by 10 degrees
 			opts["upright"] = false
 		}
-		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", j.made.Picture), progress)
+		picture := j.made.Picture
+		if j.alone != nil {
+			picture = j.alone
+		}
+		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", opts, j.made.Name+".png", picture), progress)
 		for i := range files {
+			if err == nil && isGLB(files[i]) && boarded(files[i].Data) {
+				err = errBoard // another computer's tool gets the picture
+			}
 			if s.own && isGLB(files[i]) {
 				files[i].Data = paintUpright(files[i].Data)
 			}
@@ -945,7 +984,7 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			r.failLocked(j, errors.New("the 3D tool made no mesh"))
 			return
 		}
-		j.part, j.own = 0.9, s.own
+		j.part, j.own, j.front = 0.9, s.own, s.front
 		r.maybeFinishLocked(j)
 	}
 }
@@ -1035,7 +1074,13 @@ func (r *assetRun) checkedLocked(j *assetJob, seen assetSeen, ok bool) {
 // prepare cuts a prop's picture out and queues a look at it, or its mesh.
 func (r *assetRun) prepare(j *assetJob) {
 	defer r.local.Done()
+	var alone []byte
 	img, _, err := cutOut(j.made.Picture, true)
+	if r.lift != nil && !evenBackdrop(j.made.Picture) {
+		if l, lerr := r.lift(r.ctx, j.made.Picture); lerr == nil {
+			img, alone, err = l.clear, l.plain, nil
+		}
+	}
 	var cut []byte
 	if err == nil {
 		cut, err = encodePNG(img)
@@ -1046,7 +1091,7 @@ func (r *assetRun) prepare(j *assetJob) {
 		r.failLocked(j, err)
 		return
 	}
-	j.cut = cut
+	j.cut, j.alone = cut, alone
 	j.looking = (j.made.Kind == kindWeapon || j.made.Kind == kindVehicle) && r.look != nil
 	// Its shape needn't wait for the look, unless that may have it drawn once more: another computer that's busy may
 	// take minutes over a look, and the one that makes the shapes had nothing to do meanwhile (Dec 25 2026).
@@ -1112,7 +1157,7 @@ func (r *assetRun) flat(j *assetJob) {
 }
 
 func (r *assetRun) maybeFinishLocked(j *assetJob) {
-	if j.done || j.sizing || j.looking || j.mesh == nil {
+	if j.done || j.sizing || j.looking || j.mesh == nil || j.waitsForCoatLocked() {
 		return
 	}
 	j.sizing = true
@@ -1120,12 +1165,15 @@ func (r *assetRun) maybeFinishLocked(j *assetJob) {
 	go r.size(j)
 }
 
-// size runs the Blender finisher on a prop's mesh.
+// size runs the Blender finisher on a prop's mesh, and lays a material on it when it's to have one.
 func (r *assetRun) size(j *assetJob) {
 	defer r.local.Done()
 	r.mu.Lock()
 	mesh, cut := j.mesh, j.cut
 	r.mu.Unlock()
+	if j.own && !j.judged && r.quiltWaits(j, mesh, cut) {
+		return // it's finished once the material it gets instead is there
+	}
 	mesh, turned := standsRight(r.ctx, mesh, cut, r.wayUp) // assets_stands.go
 	select {
 	case r.blenders <- struct{}{}:
@@ -1137,12 +1185,29 @@ func (r *assetRun) size(j *assetJob) {
 	r.doing["blender"] = "finishing " + j.made.Name
 	j.stepNow, j.onNow = "finish", "this computer"
 	r.reportLocked(true)
-	job := finishJob{Kind: j.made.Kind, Size: j.made.Size, Facing: j.facing, Grip: j.grip, Triangles: assetTriangles[j.made.Kind]}
+	job := finishJob{Kind: j.made.Kind, Size: j.made.Size, Facing: j.facing, Grip: j.grip, Triangles: assetTriangles[j.made.Kind], Front: j.front}
 	if j.own {
 		job.Own = ownTriangles[j.made.Kind]
 	}
+	c := j.covered
+	if c != nil && c.ready {
+		job.Own, job.Bare, job.Triangles = 0, true, coveredTriangles[j.made.Kind]
+	}
 	r.mu.Unlock()
 	glb, facts, err := r.finish(r.ctx, mesh, cut, job, nil)
+	of := ""
+	if err == nil && job.Bare {
+		var on []byte
+		if on, _, err = covered(glb, c.coat, true); err == nil {
+			glb, of = on, c.stuff.words
+		} else if r.ctx.Err() == nil { // it's painted, as it would have been
+			log.Printf("assets: %s couldn't be covered with %s: %v", j.made.Name, c.stuff.words, err)
+			if job.Bare, job.Triangles = false, assetTriangles[j.made.Kind]; j.own {
+				job.Own = ownTriangles[j.made.Kind]
+			}
+			glb, facts, err = r.finish(r.ctx, mesh, cut, job, nil)
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.doing, "blender")
@@ -1155,13 +1220,18 @@ func (r *assetRun) size(j *assetJob) {
 		r.failLocked(j, fmt.Errorf("it couldn't be finished: %w", err))
 		return
 	}
-	j.made.Data, j.made.MIME = oneSided(glb), "model/gltf-binary"
+	j.made.Data, j.made.MIME, j.made.Of = oneSided(glb), "model/gltf-binary", of
 	j.made.Facts = assetFacts{Size: facts.Size, Triangles: facts.Triangles, Grip: facts.Grip}
 	if facts.Outline < 0.45 {
 		j.made.Warning = "the 3D shape doesn't match its picture well."
 	}
 	if turned != "" {
 		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + turned)
+	}
+	if of == "" && j.shell && !j.own {
+		j.made.Warning = strings.TrimSpace(j.made.Warning + " no " + j.stuff.words + " could be made for it, so it's painted from its picture, and what that doesn't show is only roughly right.")
+	} else if of == "" && j.quilt {
+		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + quiltNote)
 	}
 	if j.unseen {
 		// Said, so whoever uses it knows (a running engine's memory isn't the vision model's).
@@ -1178,6 +1248,32 @@ func (r *assetRun) size(j *assetJob) {
 	r.doneLocked(j)
 }
 
+// quiltWaits looks whether the paint a thing came with is a patchwork, and has a material made for one that is and whose
+// stuff is known. true when its finishing waits for that.
+func (r *assetRun) quiltWaits(j *assetJob, mesh, cut []byte) (waits bool) {
+	j.judged = true
+	if !quilted(mesh) {
+		return false
+	}
+	var seen itsStuff
+	ok := false
+	if _, _, named := coverFor(j.made.assetAsk); !named && r.stuffSeen != nil && !livingThing(j.made.assetAsk) {
+		seen, ok = r.stuffSeen(r.ctx, cut)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctx.Err() != nil {
+		return true
+	}
+	if waits = r.quiltLocked(j, seen, ok); waits {
+		j.sizing = false
+	}
+	return waits
+}
+
+// quiltNote is what's said of a model that keeps such a paint.
+const quiltNote = "its paint came out as a patchwork, and nothing says what it's made of: with a material named for it, it gets a real surface."
+
 func (r *assetRun) doneLocked(j *assetJob) {
 	if j.done {
 		return
@@ -1185,7 +1281,12 @@ func (r *assetRun) doneLocked(j *assetJob) {
 	j.done, j.part = true, 1
 	r.open--
 	r.overLocked()
-	if r.onDone != nil {
+	if j.cover != nil { // a material for things that wait for it
+		if r.keepCoat != nil {
+			go r.keepCoat(j.cover.stuff, j.made)
+		}
+		r.coverMadeLocked(j)
+	} else if r.onDone != nil {
 		r.local.Add(1)
 		go func() {
 			defer r.local.Done()
@@ -1202,6 +1303,11 @@ func (r *assetRun) failLocked(j *assetJob, err error) {
 	}
 	j.done, j.err, j.part = true, err, 1
 	r.open--
+	if j.cover != nil {
+		r.coverMadeLocked(j)
+	} else {
+		r.coatsNobodyWantsLocked()
+	}
 	r.overLocked()
 	r.reportLocked(true)
 	r.cond.Broadcast()
@@ -1224,8 +1330,12 @@ func (r *assetRun) States() []assetState {
 	defer r.mu.Unlock()
 	out := make([]assetState, 0, len(r.jobs))
 	for _, j := range r.jobs {
-		out = append(out, assetState{Name: j.made.Name, Kind: j.made.Kind, Done: j.done, Err: j.err, Part: j.part,
-			Step: j.stepNow, On: j.onNow, Where: append([]string(nil), j.where...)})
+		s := assetState{Name: j.made.Name, Kind: j.made.Kind, Done: j.done, Err: j.err, Part: j.part,
+			Step: j.stepNow, On: j.onNow, Where: append([]string(nil), j.where...)}
+		if !j.done && s.Step == "" && j.mesh != nil && j.waitsForCoatLocked() {
+			s.Step, s.On = "coat", firstNonEmpty(j.covered.job.onNow, "the first computer that's free")
+		}
+		out = append(out, s)
 	}
 	return out
 }

@@ -57,7 +57,7 @@ func staysWhole(c ToolCall, earlier bool) bool {
 // it again (tool set 13; one of the person's apps, whose name no set has, counts too).
 func didSomething(name string) bool {
 	switch name {
-	case "run_command", "organize_files", "convert_file", "computer", "download_file":
+	case "run_command", "organize_files", "convert_file", "computer", "download_file", "change_surface":
 		return true
 	}
 	return !inToolSet(toolSetVersion, name)

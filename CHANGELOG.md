@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.4.8** | not yet | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.4.8** | not yet | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one; and a 3D model can be of real marble, bronze or oak instead of painted |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -59,6 +59,15 @@ Newest first. Dates are given where the project's history records them. Every re
 - **It works out by itself whether something is one.** A program counts the lists in your message. Only when it finds eight equal things or more, or a number of them you want made up, a model is asked whether each can be done without the others. Everything else goes as before. Your rules can stand in the same message or earlier in the chat.
 - **A program reads every part first.** A missing answer, a field that isn't there or a rule that's broken goes back to the model that wrote it, in the same conversation. What no computer gets done is named under the reply. With **Keep going until done** programs in Python are run as well, sandboxed, and what stops goes back.
 - **A card of its own.** A small light for each part, in the colour of the computer that has it, and a line for each computer. A click on a light opens what came back. **Stop** keeps what's done.
+
+**A 3D model in real stone, metal or wood.** A 3D tool paints what it makes, softly and now and then badly. What's all of one stuff gets a real material instead, with its own relief and gloss.
+
+- **Order it so.** "A statue of white marble" or "a rusty iron anchor" comes as a bare shape with the material laid on. People, animals and whatever is made of several things keep their paint.
+- **Or say it of one that's there.** *"Make the statue marble"* changes its surface and nothing else, in about a second when Chimera has that material, in a few minutes when it has to make it. *"Put the old one back"* undoes it, and a game that loads the model shows the new one. Models with tools can do it, too.
+- **Materials are kept** on the shelf and used again.
+- **On a Mac, a thing is cut out of a busy picture first.** macOS does that itself, with nothing to install, and the reply says when it wasn't sure.
+- **Two old faults are gone.** A gate that came back like a quilt had its texture turned over by Chimera itself. And a bare tree no longer stands there with a huge flat board through it: another computer makes its shape then.
+- More in [the guide](docs/guide.md#another-material-for-a-model).
 
 ### 1.4.7: a folder for every chat (Dec 27, 2026)
 

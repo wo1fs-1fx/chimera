@@ -482,6 +482,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			progress: ea.progress, spare: ea.spare, roomy: app.roomForMaterials, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
 		app.looksFor(run, ea.scope)
+		app.coversFor(run, ea.scope)
 		run.setup()
 		job.run = run
 		go ea.make(ctx, job, toMake)
@@ -600,6 +601,7 @@ func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetM
 	if err != nil {
 		return assetMade{}, err
 	}
+	m = ea.g.app.inMaterial(m, a.Material)
 	rel, err := saveAsset(root, ea.place(m.assetAsk), m.Data, m.Also...)
 	if err != nil {
 		return assetMade{}, fmt.Errorf("it couldn't be saved: %w", err)
@@ -920,7 +922,7 @@ func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 }
 
 var stepWordsNow = map[string]string{"draw": "drawing it", "check": "checking its drawing for extra arms", "rig": "rigging it", "picture": "its picture", "surface": "its texture", "mesh": "its 3D shape",
-	"look": "a look at its picture", "finish": "finishing it in Blender"}
+	"look": "a look at its picture", "finish": "finishing it in Blender", "coat": "the material it's covered with"}
 
 func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string, bool) {
 	ea := ts.assets

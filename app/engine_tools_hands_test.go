@@ -540,8 +540,8 @@ func TestLookAtSeveralPagesOfAPDF(t *testing.T) {
 
 // Set 15 is set 14 with six definitions reworded and two tools more. Chats begin with these very bytes from 1.3.4 on.
 func TestToolSetFifteen(t *testing.T) {
-	if toolSetVersion != toolSetHands || newChatSet != toolSetHands {
-		t.Fatal("new chats don't get set 15")
+	if toolSetVersion < toolSetHands || newChatSet < toolSetHands {
+		t.Fatal("new chats get less than set 15")
 	}
 	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
 	for which, k := range map[string]toolKit{"full": {}, "seeing": {sees: true}, "short": {short: true}} {
