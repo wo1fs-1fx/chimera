@@ -101,8 +101,17 @@ func (a *App) runBrings(ctx context.Context, id string, q runBrought) error {
 		f.Path = at
 		files = append(files, f)
 	}
-	if _, err := a.sessions.Edit(id, func(s *Session) { a.startOlder(s, time.Now()) }); err != nil { // a run from before 1.5.2 had none
-		return err
+	if s.Start == nil { // a run from before 1.5.2 has none
+		// Outside Edit: it reads the groups, which takes the chats' lock. Inside it, 1.5.2 waited for itself for good, and with it
+		// whoever opened a chat (Dec 28 2026, on the user's Mac).
+		a.startOlder(s, time.Now())
+		if _, err := a.sessions.Edit(id, func(now *Session) {
+			if now.Start == nil {
+				now.Start = s.Start
+			}
+		}); err != nil {
+			return err
+		}
 	}
 	if err := a.tellRun(id, func(r *LongRun, m *SessionMessage) error {
 		was = m.Files
@@ -161,10 +170,16 @@ func (a *App) runFolder(s *Session, run *LongRun) (folder, to string, err error)
 		if err != nil {
 			return "", "", err
 		}
-		if _, err := a.sessions.Edit(s.ID, func(s *Session) { s.Folder = made }); err != nil {
+		if folder, err = filepath.EvalSymlinks(made); err != nil {
 			return "", "", err
 		}
-		folder, err = filepath.EvalSymlinks(made)
+		// The run knows it as its own from now on: when what follows breaks off, the next try goes there and not into one within it.
+		_, err = a.sessions.Edit(s.ID, func(s *Session) {
+			s.Folder = made
+			if r := longRunOf(s); r != nil {
+				r.Folder = folder
+			}
+		})
 		return folder, folder, err
 	}
 	if run.Folder != "" && (run.Folder == folder || insideRoot(folder, run.Folder)) {

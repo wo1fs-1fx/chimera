@@ -316,16 +316,22 @@ function mkDraw(cv, g, inks) {
 // A computer has one mark in each message: a panel that's drawn again goes on where it was.
 let mkBoxes = 0, mkTimer = 0;
 const mkBoxOf = (cv) => { const box = cv.closest(".msg") || document.body; if (!box._mk) box._mk = ++mkBoxes; return box._mk; };
+// drawStills draws those that stand still, each once: out of sight too, since nothing comes by later to do it.
+function drawStills() {
+  const dpr = window.devicePixelRatio || 1;
+  for (const cv of document.querySelectorAll("canvas.mk")) {
+    const d = cv.dataset, id = d.icon && `${d.icon} ${d.hue} ${dpr}`;
+    if (id && cv._mark !== id) { cv._mark = id; mkDraw(cv, mkIconStill(d.icon), d.hue.split(",").map(mkInks)); }
+  }
+}
 // drawMarks draws every mark on the page whose picture has changed, and says how many are moving.
 function drawMarks(now = performance.now()) {
   const dpr = window.devicePixelRatio || 1, shown = [];
   let moving = 0;
+  drawStills();
   for (const cv of document.querySelectorAll("canvas.mk")) {
     const d = cv.dataset;
-    if (d.icon) { // a still one: drawn once
-      const id = `${d.icon} ${d.hue} ${dpr}`;
-      if (cv._mark !== id) { cv._mark = id; mkDraw(cv, mkIconStill(d.icon), d.hue.split(",").map(mkInks)); }
-    } else if (d.mk && cv.offsetParent) { // only what's in sight goes on, and has a motion to itself
+    if (d.mk && !d.icon && cv.offsetParent) { // only what's in sight goes on, and has a motion to itself
       const box = mkBoxOf(cv), w = mkSet(`${box}/${d.mk}`, { doing: d.doing, at: d.at, hues: [d.hue], kind: d.kind, pool: `${box}/${d.pool || ""}` }, now);
       shown.push([cv, w]);
     }
@@ -348,9 +354,13 @@ function drawMarks(now = performance.now()) {
 
 // playMarks draws the marks at once and keeps the page's going while any of them moves and the chat can be seen. The page
 // calls it as a panel is drawn, and as the chat is seen again. With reduced motion each stands still as its task's icon.
+// again: the page was out of sight. WebKit may let go of what a canvas held then, so each is drawn anew (on Dec 28 2026 the
+// marks of a finished run were missing in the user's Mac window, with everything around them there).
 const mkInSight = () => !document.hidden && (typeof view === "undefined" || view === "chat");
-function playMarks() {
-  if (!mkInSight() || !drawMarks() || mkTimer || mkStillness()) return;
+function playMarks(again = false) {
+  if (again) for (const cv of document.querySelectorAll("canvas.mk")) cv._mark = cv._grid = undefined;
+  if (!mkInSight()) { drawStills(); return; }
+  if (!drawMarks() || mkTimer || mkStillness()) return;
   mkTimer = setInterval(() => {
     if (!mkInSight() || !drawMarks()) { clearInterval(mkTimer); mkTimer = 0; }
   }, 50);

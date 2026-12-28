@@ -107,6 +107,14 @@ function load({ still = false } = {}) {
   same([M.page.every, w.grid === M.MK_STILL.done], [null, true], "and when nothing moves any more, nothing runs");
   M.page.canvas(row("writing").replace("job:a", "job:b"), msg); M.page.hidden = true; M.playMarks();
   same(M.page.every, null, "nor while the page is out of sight");
+  // A panel drawn out of sight: its still marks are there when it's seen. And whatever WebKit let go of meanwhile comes back.
+  const rest = M.page.canvas(M.markHTML("", "done", "#e2b062", "", false, { still: "rest" }), msg); M.playMarks();
+  same([rest.blocks > 20, M.page.every], [true, null], "a still one is drawn out of sight as well");
+  for (const cv of M.page.all) cv.blocks = 0; // the canvas is empty, and nothing says so
+  M.page.hidden = false; M.playMarks();
+  same(rest.blocks, 0, "drawn once, as long as nobody says that it was away");
+  M.playMarks(true);
+  same(M.page.all.map((cv) => cv.blocks > 5), M.page.all.map(() => true), "seen again, all are drawn anew");
   M.page.hidden = false; M.page.now += 70000; M.playMarks();
   same([...M.mkWho.keys()].length, 2, "a mark whose panel is there is kept"); M.page.all = []; M.page.now += 70000; M.drawMarks();
   same(M.mkWho.size, 0, "and forgotten a minute after its message has gone");

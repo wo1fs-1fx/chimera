@@ -167,7 +167,7 @@ function render() {
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
   paintDownloads();
 }
-onAwake((on) => { if (on && drawLate) render(); if (on) { playMarks(); playHelperClocks(); } });
+onAwake((on) => { if (on && drawLate) render(); if (on) { playMarks(true); playHelperClocks(); } });
 
 // What each view draws from the state. The library's lists come by themselves (loadLibrary and the rest).
 function renderView() {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a run made shows under its block (long_run_made.go).
@@ -196,6 +197,55 @@ func TestWhatARunMadeLeavesYourFolderAlone(t *testing.T) {
 	}
 	if s, _ := a.sessions.Get(run); s.Start == nil || !slices.Equal(s.Messages[1].Pages, []string{"A harbour at dawn/index.html"}) || words(t, own, "index.html") != "two" {
 		t.Errorf("from its own folder: %v", s.Messages[1].Pages)
+	}
+}
+
+// A run from before 1.5.2 in a chat group: with its notes read inside the chats' lock, bringing it something waited for
+// itself for good, and no chat of the user's could be opened any more (Dec 28 2026).
+func TestAnOlderRunInAGroupIsBroughtWhatItMade(t *testing.T) {
+	a, _, _, _ := chatServer(t)
+	t.Setenv("HOME", t.TempDir())
+	g, err := a.sessions.AddGroup("Scenes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := aRun(t, a, g.ID, RunPhase{Name: "Plan"})
+	if _, err := a.sessions.Edit(run, func(s *Session) { s.Start = nil }); err != nil {
+		t.Fatal(err)
+	}
+	dir, done := madeFolder(t, "one"), make(chan error, 1)
+	go func() { done <- a.runBrings(t.Context(), run, runBrought{Folder: dir}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits for itself, and every chat with it")
+	}
+	s, err := a.sessions.Get(run)
+	if err != nil || s.Start == nil || s.Group != g.ID || !slices.Equal(s.Messages[1].Pages, []string{"index.html"}) {
+		t.Fatalf("%v: %+v", err, s)
+	}
+	// One that broke off after its folder was made goes on there, and not in a folder within it.
+	if _, err := a.sessions.Edit(run, func(s *Session) { s.Messages[1].Pages, longRunOf(s).Made = nil, 0 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runBrings(t.Context(), run, runBrought{Folder: dir}); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := a.sessions.Get(run)
+	if again.Folder != s.Folder || !slices.Equal(again.Messages[1].Pages, []string{"index.html"}) {
+		t.Errorf("the second try: %v in %s", again.Messages[1].Pages, again.Folder)
+	}
+	if folder, to, err := a.runFolder(&Session{ID: aRun(t, a, "", RunPhase{Name: "Plan"}), Title: "Another harbour"}, &LongRun{}); err != nil || folder != to {
+		t.Errorf("a new one's folder: %s, %s, %v", folder, to, err)
+	} else if l := a.sessions.List(); !slices.ContainsFunc(l, func(x SessionSummary) bool {
+		s, _ := a.sessions.Get(x.ID)
+		r := longRunOf(s)
+		return r != nil && r.Folder == to && r.Made == 0
+	}) {
+		t.Error("the run doesn't know its folder before all is there")
 	}
 }
 
