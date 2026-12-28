@@ -47,7 +47,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Things to make up are shared out every time.** "Write 30 customers I can test with, as a table" needs a list first of who they are, so that no two are alike. The model often wrote the whole table instead, and the task went the slow way. Now it writes the list, in 20 of 20 tries.
 - **A closing line comes alone.** Ten replies and "at the end tell me in one line which was hardest" came back with all ten replies written out twice more before that line. Now a program cuts out what's there already.
 - **Headings say what a thing is.** The portrait of a town stands under "7. Valencia" and not "Town 7". And texts that several models have written, each with a title in its own way, get the same kind of heading.
-- **Long programs come whole at the first try.** Sixteen small shops in JavaScript were thought to be six times shorter than they got, so every part was cut off in the middle and sent back for the rest. Now the first answers say how much room the next ones get.
+- **Long programs come whole at the first try.** Sixteen small shops in JavaScript were thought to be five times shorter than they got, so every part was cut off in the middle and sent back for the rest. Now the first answers say how much room the next ones get.
 - **"At most 8 words" means eight.** Three of fifteen headlines had nine, and passed.
 
 ### 1.4.9: real stone, metal and wood on 3D models
