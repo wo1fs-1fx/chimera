@@ -65,7 +65,7 @@ scene.add(new THREE.Mesh(new THREE.PlaneGeometry())); (function loop() { step(++
 			"1 of the 16 corners of a PlaneGeometry isn't anywhere (no number for y, the first is corner 1). They're like that when they're marked as changed, on line 6: `at.needsUpdate = true; } };` (called from line 7: `scene.add(new THREE.Mesh(new THREE.PlaneGeometry())); (function loop() { step(++n); renderer.render(scene, camera); requestAnimationFrame(loop); })();`)." + why},
 		{"given", "const g = new THREE.BufferGeometry(), a = new Float32Array(9).fill(NaN);\ng.setAttribute(\"position\", new THREE.BufferAttribute(a, 3)); scene.add(new THREE.Mesh(g));",
 			"None of the 3 corners of a BufferGeometry is anywhere (no number for x, y and z, the first is corner 0). It got them as the scene is built, on line 5: `g.setAttribute(\"position\", new THREE.BufferAttribute(a, 3)); scene.add(new THREE.Mesh(g));`." + why},
-		{"gone", "const fish = new THREE.PlaneGeometry(), p = fish.attributes.position; scene.add(new THREE.Mesh(fish));\np.setY(3, 0 / 0);\nstep = (n) => { if (n > 2) p.setY(3, 1); };",
+		{"gone", "const fish = new THREE.PlaneGeometry(), p = fish.attributes.position; scene.add(new THREE.Mesh(fish));\np.setY(3, 0 / 0);\nstep = (n) => { if (n > 1) p.setY(3, 1); };", // right from its second picture on: a Chrome that has just started may draw only two before it's looked at
 			"The \"position\" attribute is likely to have NaN values. (`three.module.js`, line 9). The first of them (corner 3 of 16) is written as the scene is built, on line 5: `p.setY(3, 0 / 0);`." + why},
 	}
 	data := t.TempDir()
