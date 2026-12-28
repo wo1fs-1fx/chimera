@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"net/http"
@@ -251,6 +252,63 @@ func TestWhatIsntMadeIsSaid(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(folder, "assets", "late.jpg")); err != nil || !slices.ContainsFunc(reply.Files, func(f SessionFile) bool { return f.Path == "assets/late.jpg" }) {
 		t.Errorf("the reply was over before it was there: %v, %+v", err, reply.Files)
+	}
+}
+
+// Where this computer has a picture tool as well, one picture is left to another computer: its model would have to give
+// way for it. With more than the others can begin at once it helps, and by itself it makes them all.
+func TestAPictureIsLeftToAnotherComputer(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := reachApp(t, o, nil)
+	was := othersFirst
+	defer func() { othersFirst = was }()
+	othersFirst = 250 * time.Millisecond
+	a.tools.mu.Lock()
+	a.tools.plugins = map[string]*installedPlugin{"here": {Manifest: PluginManifest{ID: "here", TaskKinds: []string{"image-generation"}, Produces: []string{"image/png"}}, Probe: pluginProbe{Have: true}}}
+	a.tools.mu.Unlock()
+	var mu sync.Mutex
+	made := map[string]int{}
+	takes := 5 * time.Millisecond
+	a.assetSteps = func(_ context.Context, m assetMaker, _ string, _ []byte, _ func(string, float64)) ([]StepFile, string, error) {
+		mu.Lock()
+		made[m.Name]++
+		mu.Unlock()
+		time.Sleep(takes)
+		return []StepFile{{Name: "p.png", Data: aPicture(64, 64)}}, "", nil
+	}
+	ask := func(calls ...string) string {
+		t.Helper()
+		var turns []toolsReply
+		for _, c := range calls {
+			turns = append(turns, callsTool("make_assets", c))
+		}
+		made = map[string]int{}
+		o.next(append(turns, toolsSay("There."))...)
+		send(chatReq{Message: "Paint.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Detail: "max"})
+		mu.Lock()
+		defer mu.Unlock()
+		return mustJSON(made)
+	}
+	var one, six []string
+	for i := range 12 {
+		one = append(one, fmt.Sprintf(`{"assets":[{"name":"p%d","kind":"picture","look":"Ink: %d"}]}`, i, i))
+	}
+	if got := ask(one...); got != `{"Attic":12}` {
+		t.Errorf("one at a time: %s", got)
+	}
+	takes = 200 * time.Millisecond
+	for i := range 6 {
+		six = append(six, fmt.Sprintf(`{"name":"s%d","kind":"picture","look":"Ink: %d"}`, i, i))
+	}
+	if got := ask(`{"assets":[` + strings.Join(six, ",") + `]}`); !strings.Contains(got, `"Studio"`) || !strings.Contains(got, `"Attic"`) {
+		t.Errorf("six at once: %s", got)
+	}
+	a.node.mu.Lock()
+	a.node.snap = &NetSnapshot{}
+	a.node.mu.Unlock()
+	takes = 5 * time.Millisecond
+	if got := ask(one[0]); got != `{"Studio":1}` {
+		t.Errorf("by itself: %s", got)
 	}
 }
 

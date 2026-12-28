@@ -112,6 +112,10 @@ func assetsMeant(list, args json.RawMessage) json.RawMessage {
 // itself, and the reply isn't over before it has (settle).
 var makeNowMost = engineAssetsWaitMax * time.Second
 
+// othersFirst is how long the other computers have to take what they can make before this one helps (a variable, for
+// tests). Its model would have to give way for that, and be read in again after.
+var othersFirst = 2 * time.Second
+
 // makeNow is make_assets in the short wording. args are the call's as they came.
 func (ts *toolSet) makeNow(ctx context.Context, a toolArgs, args json.RawMessage) (string, string, bool) {
 	if a.Assets = assetsMeant(a.Assets, args); a.Assets == nil {
@@ -128,6 +132,11 @@ func (ts *toolSet) makeNow(ctx context.Context, a toolArgs, args json.RawMessage
 	what := assetCount(job.asks)
 	ts.say("Having " + what + " made…")
 	ea.gen.standBy(true) // its model has nothing to do meanwhile, and a tool here may need the memory
+	select {
+	case <-job.over:
+	case <-ctx.Done():
+	case <-time.After(othersFirst):
+	}
 	ea.waitFor(ctx, []*engineAssetJob{job}, makeNowMost)
 	ea.gen.standBy(false)
 	if ctx.Err() != nil {
