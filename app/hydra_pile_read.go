@@ -434,10 +434,16 @@ func (r pileRule) breaks(p *pile, a pileAnswer) string {
 		}
 		return fmt.Sprintf("%s is %q, and it has to be one of %s", what, truncate(said, 60), strings.Join(r.OneOf, ", "))
 	case r.Most > 0:
-		switch n := len(strings.Fields(said)); {
-		case n == 0:
+		n := 0 // counted sparingly: "half-hour" is one, and a dash is none
+		for _, w := range strings.Fields(said) {
+			if plainWords(w) != "" {
+				n++
+			}
+		}
+		switch {
+		case strings.TrimSpace(said) == "":
 			return what + " is empty"
-		case n > r.Most+max(1, r.Most/20): // where a word ends is a matter of taste
+		case n > r.Most+r.Most/20: // nobody counts a longer text to the word, but nine of eight are seen at once
 			return fmt.Sprintf("%s has %d words, and %d are the most", what, n, r.Most)
 		}
 	case r.Has != "":

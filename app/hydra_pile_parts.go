@@ -30,6 +30,8 @@ const (
 	pilePartMost   = 30      // things in a part: a model loses count in a longer list
 	pilePartText   = 24_000  // characters of its things
 	pilePartRoom   = 4096    // tokens its answers have room for, at least
+	pileCodeRoom   = 16_000  // and for programs, whose length nobody knows before
+	pileWindow     = 30_000  // tokens of a question and its answers that the usual window of 32K holds (ctxBucket)
 	pileGoes       = 3       // times a part is begun before it's given up
 	pileMends      = 2       // times its answers go back to their model
 	pileMendsLoop  = 4       // and in looping mode
@@ -92,6 +94,7 @@ type pileRun struct {
 	parts []*pilePart
 	got   map[int]pileAnswer // the answers there are, by thing
 	pace  map[string]float64 // seconds a thing took, by computer
+	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
 	shut  bool // the task goes on without whoever is still at something
 
@@ -115,13 +118,50 @@ func (p *pile) perAnswer() int {
 	return 10 + p.words*7/5 + 7*len(p.fields)
 }
 
-// room is the tokens the answers for so many things have.
+// room is the tokens the answers for so many things have: twice what they're thought to take. A program is taken for 80
+// words and has 3000 tokens, so it gets three times that.
 func (p *pile) room(things int, thinks bool) int {
 	n := max(pilePartRoom, 2*things*p.perAnswer()+1000)
+	if p.form == pileCode {
+		n = max(n, min(3*n, pileCodeRoom))
+	}
 	if thinks {
 		n += taskThinkRoom
 	}
 	return n
+}
+
+// roomLocked is the room for so many answers after what's been said, and the window it takes. Once some answers are there,
+// the longest says how much one needs: else what's cut off in the middle would be so every time (Dec 27 2026: of four small
+// shops in JavaScript the first try had two, the next one more). It keeps to a window that every computer has, if it can
+// (fits), and never goes back to a smaller one, for which Ollama would load the model anew.
+func (r *pileRun) roomLocked(msgs []ChatMessage, things int, thinks bool) (room, need int, fits bool) {
+	said, most := historyTokens(msgs), max(pileWindow, r.need)
+	room = max(r.p.room(things, thinks), things*r.long*3/2+1000)
+	room = min(room, max(pilePartRoom, most-said))
+	need = max(r.need, said+room)
+	if fits = need <= most; fits {
+		r.need = need
+	}
+	return room, need, fits
+}
+
+// lasted learns from an answer how many tokens one thing takes. One that was cut off in its first was too long for its room.
+func (r *pileRun) lasted(ev genEvent, got map[int]pileAnswer) {
+	whole := 0
+	for _, a := range got {
+		if a.whole() {
+			whole++
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case whole > 0:
+		r.long = max(r.long, ev.Tokens/whole)
+	case ev.DoneReason == "length":
+		r.long = max(r.long, 2*ev.Tokens)
+	}
 }
 
 // cut shares a pile's things out over parts of about the same size, for so many computers.
@@ -520,8 +560,9 @@ func (r *pileRun) do(g *pileGo) {
 	msgs := pileMessages(r.p, g.things)
 	r.mu.Lock()
 	thinks := r.p.hard && !g.part.still
-	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, TaskID: r.run.id, NeedCtx: r.need, Think: "off",
-		Options: map[string]any{"num_predict": r.p.room(len(g.things), thinks)}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
+	room, need, _ := r.roomLocked(msgs, len(g.things), thinks)
+	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, TaskID: r.run.id, NeedCtx: need, Think: "off",
+		Options: map[string]any{"num_predict": room}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
 	ask.Except = slices.Clone(g.part.not)
 	for _, o := range g.part.goes {
 		if o != g && o.device != "" {
@@ -538,6 +579,7 @@ func (r *pileRun) do(g *pileGo) {
 		r.pacedBy(g)
 		r.took(g, ev)
 		got = r.p.read(text, g.things, ev.DoneReason == "length")
+		r.lasted(ev, got)
 		if len(got) > 0 || strings.TrimSpace(text) != "" && ev.DoneReason != "length" {
 			got = r.mend(g, ask, text, got)
 		}
@@ -643,16 +685,21 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		if len(bad) == 0 || over || g.ctx.Err() != nil {
 			return got
 		}
+		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said)})
+		r.mu.Lock()
+		room, need, fits := r.roomLocked(ask.Messages, len(bad), false)
+		r.mu.Unlock()
+		if !fits && slices.ContainsFunc(bad, func(i int) bool { return !got[i].whole() }) { // too much has been written here: what's missing is begun anew (endGo)
+			return got
+		}
 		at := r.goesBack(g, said)
 		if at < 0 {
 			return got
 		}
-		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said)})
 		r.mu.Lock()
 		g.again, g.since = len(bad), time.Now()
 		r.mu.Unlock()
-		room := r.p.room(len(bad), false)
-		ask.Think, ask.alone, ask.Options, ask.NeedCtx = "off", false, map[string]any{"num_predict": room}, max(r.need, historyTokens(ask.Messages)+room)
+		ask.Think, ask.alone, ask.Options, ask.NeedCtx = "off", false, map[string]any{"num_predict": room}, need
 		again, ev := r.say(g, ask, true)
 		if ev.Type != "done" {
 			r.cameBack(at, false)
@@ -660,6 +707,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		}
 		r.took(g, ev)
 		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
+		r.lasted(ev, fresh)
 		r.tryOut(g.ctx, fresh)
 		for i, a := range fresh {
 			if was, had := got[i]; had {
@@ -765,9 +813,11 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		r.mu.Unlock()
 		return
 	}
+	came := 0
 	for i, a := range got {
 		if _, had := r.got[i]; !had && a.whole() {
 			r.got[i] = a
+			came++
 		}
 	}
 	part.left = slices.DeleteFunc(part.left, func(i int) bool { _, ok := r.got[i]; return ok })
@@ -788,7 +838,7 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		part.after = time.Now().Add(pileSecond) // and it isn't tried a third time at once
 	default:
 		part.began++
-		part.over, part.after = part.began >= pileGoes, time.Now().Add(pileAgainIn)
+		part.over, part.after = part.began >= pileGoes && came == 0, time.Now().Add(pileAgainIn) // with some of them each time it gets there
 		part.still = part.still || len(got) == 0 && ev.Type == "done"
 		if g.device != "" && !slices.Contains(part.not, g.device) {
 			part.not = append(part.not, g.device)
@@ -902,8 +952,11 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		where = "before"
 	}
 	msgs := []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where)},
-		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, p.counted(r.got), middleOut(answers, pileMoreText*2/3, pileMoreText/3))}}
-	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: max(r.need, historyTokens(msgs)+pileMoreRoom),
+		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
+	r.mu.Lock()
+	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
+	r.mu.Unlock()
+	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: need,
 		Options: map[string]any{"num_predict": pileMoreRoom}, Purpose: "Hydra: about all of the " + p.many})
 	r.run.mu.Lock()
 	r.run.rec.Phase = "combining"
@@ -929,9 +982,14 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		r.run.rec.Tokens += ev.Tokens
 		r.run.rec.Credits += ev.Credits
 		r.run.mu.Unlock()
-		if s := strings.TrimSpace(text.String()); ev.Type == "done" && s != "" {
+		s := strings.TrimSpace(text.String())
+		if ev.Type != "done" || s == "" {
+			continue
+		}
+		if s = p.onlyNew(s, answers, r.got); s != "" {
 			return s, true
 		}
+		req.Messages = []ChatMessage{msgs[0], {Role: "user", Content: msgs[1].Content + pileMoreAgain}}
 	}
 	return "", false
 }
