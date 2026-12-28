@@ -200,7 +200,7 @@ func (t *runTimes) usual(kind string, phases []RunPhase) {
 func (t *runTimes) keep(r *LongRun) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if r.Kind == "" || r.Folded || t.path == "" {
+	if r.Kind == "" || t.path == "" {
 		return
 	}
 	all := t.read()
@@ -513,14 +513,16 @@ func lastWordsOf(s string) string {
 
 // ---------- chats that are there already ----------
 
+type foldStep struct {
+	Chat  string `json:"chat"`
+	Phase string `json:"phase"`
+	Title string `json:"title"`
+	Doing string `json:"doing"`
+}
+
 type foldReq struct {
 	runReq
-	Steps []struct {
-		Chat  string `json:"chat"`
-		Phase string `json:"phase"`
-		Title string `json:"title"`
-		Doing string `json:"doing"`
-	} `json:"steps"`
+	Steps []foldStep `json:"steps"`
 }
 
 // foldRun puts chats that are there already into one, as the steps of a run that's over: nothing in them changes but

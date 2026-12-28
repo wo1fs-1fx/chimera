@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -236,15 +237,7 @@ func TestChatsPutIntoOneAndTakenApartAgain(t *testing.T) {
 	}
 	whole, _ := os.ReadFile(a.sessions.path(ids[0]))
 	req := foldReq{runReq: runReq{Title: "Three myths", Group: g.ID, Phases: []RunPhase{{ID: "parts", Name: "Parts"}, {ID: "never", Name: "Never"}, {ID: "critics", Name: "Critics"}}}}
-	for i, p := range []string{"parts", "parts", "critics"} {
-		req.Steps = append(req.Steps, struct {
-			Chat  string `json:"chat"`
-			Phase string `json:"phase"`
-			Title string `json:"title"`
-			Doing string `json:"doing"`
-		}{Chat: ids[2-i], Phase: map[int]string{0: "critics", 1: "parts", 2: "parts"}[i], Title: strings.TrimPrefix(titlesOf(a.sessions.List())[i+1], "Myths: ")})
-		_ = p
-	}
+	req.Steps = []foldStep{{Chat: ids[2], Phase: "critics", Title: "a critic"}, {Chat: ids[1], Phase: "parts", Title: "the boat"}, {Chat: ids[0], Phase: "parts", Title: "the hall"}, {Chat: ids[0], Phase: "critics", Title: "named twice"}}
 	run, n, err := a.foldRun(req)
 	if err != nil || n != 3 {
 		t.Fatalf("%d, %v", n, err)
@@ -310,7 +303,7 @@ func TestDeletingARunTakesItsSteps(t *testing.T) {
 func TestAPhaseTakesAboutAsLongAsLastTime(t *testing.T) {
 	a := &App{sessions: NewSessionStore(t.TempDir()), dataDir: t.TempDir()}
 	a.gens = NewGenManager(a)
-	for _, mins := range []int{4, 30, 5, 6, 7, 8} { // the first of six is forgotten, and one odd one changes little
+	for _, mins := range []int{20, 30, 5, 6, 7, 8} { // the first of six is forgotten, and one odd one changes little
 		id := aRun(t, a, "", RunPhase{ID: "plan", Name: "Plan"})
 		if err := a.changeRun(id, func(r *LongRun, _ *SessionMessage) error {
 			began := time.Now().Add(-time.Duration(mins) * time.Minute)
@@ -332,14 +325,39 @@ func TestAPhaseTakesAboutAsLongAsLastTime(t *testing.T) {
 	}
 	stopped := aRun(t, a, "", RunPhase{ID: "plan", Name: "Plan"})
 	_ = a.changeRun(stopped, func(r *LongRun, _ *SessionMessage) error {
-		r.begin("plan", "", time.Now().Add(-9*time.Hour))
+		r.begin("plan", "", time.Now())
 		return nil
 	})
 	if err := a.stopRun(stopped); err != nil {
 		t.Fatal(err)
 	}
-	if got := runNowIs(t, a, aRun(t, a, "", RunPhase{ID: "plan", Name: "Plan"})).Phases[0].Usual; got > 7.1*60 {
+	if got := runNowIs(t, a, aRun(t, a, "", RunPhase{ID: "plan", Name: "Plan"})).Phases[0].Usual; got < 6.9*60 {
 		t.Errorf("a run that was stopped says how long one takes: %.0f s", got)
+	}
+}
+
+func TestWhatARunsStepsAreAtNow(t *testing.T) {
+	a := &App{}
+	a.gens = NewGenManager(a)
+	at := func(chat, run string, fn func(gen *generation)) {
+		gen := &generation{id: chat, sessionID: chat, run: run, status: "running"}
+		fn(gen)
+		a.gens.gens[chat] = gen
+	}
+	at("reads", "r", func(*generation) {})
+	at("thinks", "r", func(gen *generation) { gen.thinking.WriteString("The lamp\n first.") })
+	at("writes", "r", func(gen *generation) {
+		gen.thinking.WriteString("Done with that.")
+		gen.content.WriteString(strings.Repeat("a", 200) + " and the boat")
+	})
+	at("draws", "r", func(gen *generation) { gen.plugin, gen.statusMsg = "paints", "Loading the model" })
+	at("over", "r", func(gen *generation) { gen.final = &genEvent{} })
+	at("another's", "s", func(*generation) {})
+	got := a.runNow("r")
+	want := map[string]stepNow{"reads": {Doing: "reading"}, "thinks": {Doing: "thinking", Tokens: 4, Says: "The lamp first."}, "draws": {What: "Loading the model"},
+		"writes": {Doing: "writing", Tokens: 57, Says: strings.Repeat("a", 147) + " and the boat"}}
+	if !maps.Equal(got, want) {
+		t.Errorf("%+v\nwant %+v", got, want)
 	}
 }
 
@@ -368,6 +386,9 @@ func TestTheRunsDoors(t *testing.T) {
 	}
 	if code, _, b = call(t, srv, "GET", "/api/runs/"+made.ID+"/now", nil, true); code != 200 || !strings.Contains(string(b), `"steps":{}`) {
 		t.Errorf("now: %d %s", code, b)
+	}
+	if code, _, b = call(t, srv, "POST", "/api/runs/"+made.ID+"/unfold", nil, true); code != 409 || !strings.Contains(string(b), "still going") {
+		t.Errorf("taken apart while it goes on: %d %s", code, b)
 	}
 	if code, _, b = call(t, srv, "PATCH", "/api/runs/"+made.ID, map[string]any{"state": "done"}, true); code != 200 || runNowIs(t, a, made.ID).State != "done" {
 		t.Errorf("done: %d %s", code, b)
