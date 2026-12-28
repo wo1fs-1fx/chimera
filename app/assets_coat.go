@@ -835,7 +835,7 @@ func (w *coatFile) accessor(b []byte, size int, about map[string]any, target int
 
 // keep takes an accessor over as it is.
 func (w *coatFile) keep(accessor any, target int) (int, error) {
-	i, ok := wholeNumber(accessor)
+	i, ok := coatNumber(accessor)
 	if !ok {
 		return 0, errCoatPacked
 	}
@@ -850,7 +850,7 @@ func (w *coatFile) keep(accessor any, target int) (int, error) {
 	return w.moved[i], nil
 }
 
-func wholeNumber(v any) (int, bool) {
+func coatNumber(v any) (int, bool) {
 	n, ok := v.(json.Number)
 	if !ok {
 		return 0, false
@@ -954,7 +954,7 @@ func (w *coatFile) part(p *coatPart, m *coatMesh, sides []uint8, places [][2]flo
 				delete(of, name)
 				continue
 			}
-			i, ok := wholeNumber(of[name])
+			i, ok := coatNumber(of[name])
 			if !ok {
 				return errCoatPacked
 			}
@@ -1276,7 +1276,7 @@ func (w *coatFile) finish() ([]byte, error) {
 
 // keepMaterial takes over the material of a part that keeps its own, with its pictures.
 func (w *coatFile) keepMaterial(v any) (int, error) {
-	i, ok := wholeNumber(v)
+	i, ok := coatNumber(v)
 	list, _ := w.raw["materials"].([]any)
 	if !ok || i < 0 || i >= len(list) {
 		return 0, errCoatPacked
@@ -1297,7 +1297,7 @@ func (w *coatFile) keepMaterial(v any) (int, error) {
 			t, isMap := v.(map[string]any)
 			at, isAt := -1, false
 			if isMap {
-				at, isAt = wholeNumber(t["index"])
+				at, isAt = coatNumber(t["index"])
 			}
 			if !strings.HasSuffix(k, "Texture") || !isAt {
 				look(v)
@@ -1308,13 +1308,13 @@ func (w *coatFile) keepMaterial(v any) (int, error) {
 				return
 			}
 			old, _ := textures[at].(map[string]any)
-			from, has := wholeNumber(old["source"])
+			from, has := coatNumber(old["source"])
 			if !has || from < 0 || from >= len(pictures) {
 				bad = errCoatPacked // one that only an extension names
 				return
 			}
 			pic, _ := pictures[from].(map[string]any)
-			view, has := wholeNumber(pic["bufferView"])
+			view, has := coatNumber(pic["bufferView"])
 			if !has || view < 0 || view >= len(w.d.BufferViews) {
 				bad = errCoatPacked
 				return
@@ -1326,7 +1326,7 @@ func (w *coatFile) keepMaterial(v any) (int, error) {
 			}
 			mime, _ := pic["mimeType"].(string)
 			to := w.picture(w.old[b.ByteOffset:b.ByteOffset+b.ByteLength], mime)
-			if s, has := wholeNumber(old["sampler"]); has {
+			if s, has := coatNumber(old["sampler"]); has {
 				w.textures[to].(map[string]any)["sampler"] = s + 1 // after the coat's own
 			} else {
 				delete(w.textures[to].(map[string]any), "sampler")
