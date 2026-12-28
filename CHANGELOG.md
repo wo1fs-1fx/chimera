@@ -4,8 +4,9 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.4.9** | not yet | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
-| **1.4.8** | with 1.4.9 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.4.10** | not yet | Under a model that a 3D tool painted, Chimera says how it gets the real material |
+| **1.4.9** | with 1.4.10 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
+| **1.4.8** | with 1.4.10 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -39,6 +40,10 @@ Newest first. Dates are given where the project's history records them. Every re
 **Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.4.10: the real material is a sentence away
+
+- **"A statue of white marble" from a 3D tool that paints by itself** now says under the model that the marble is paint, and that *"make it white marble"* gives it the real one. In an order of several things it's real from the start, as before.
 
 ### 1.4.9: real stone, metal and wood on 3D models
 

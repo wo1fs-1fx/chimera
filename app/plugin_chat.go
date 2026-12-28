@@ -157,6 +157,8 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 				said = strings.TrimSpace(said + " " + boardSaid)
 			} else if quilted(glb) {
 				said = strings.TrimSpace(said + " " + quiltSaid)
+			} else if data == nil {
+				said = strings.TrimSpace(said + " " + realSaid(text))
 			}
 			keep(f.StepFile, f.mime, glb, said)
 		}

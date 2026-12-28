@@ -117,6 +117,16 @@ const (
 // quiltSaid is what stands under a model that came with such a paint, in the chat it was asked for in.
 const quiltSaid = "Its paint came out as a patchwork. Say what it's made of, like “make it sandstone”, and it gets a real surface."
 
+// realSaid is what stands under a model that a 3D tool made from words which name what all of it is: the tool has painted
+// that, and the material itself is a sentence away. It's "" when the words don't say so for certain.
+func realSaid(asked string) string {
+	s, sure, ok := coverFor(assetAsk{Kind: kindObject, Look: asked})
+	if !ok || !sure || s.words == "" {
+		return ""
+	}
+	return "Its surface is the 3D tool's paint. Say “make it " + s.words + "” and it gets the real material."
+}
+
 // quilted says whether a model's paint is a patchwork.
 func quilted(glb []byte) bool {
 	defer unharmed("a model's paint couldn't be looked over")
