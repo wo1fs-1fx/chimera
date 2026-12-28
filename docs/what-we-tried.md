@@ -95,7 +95,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Pictures painted for a website, all in one style | **Yes** | Nine versions of one game's website, judged together: 8.0 points of 10 on average with painted pictures, 5.3 without. It was the pictures that made the difference, not the computers that painted them. |
 | 3D models for a game, from words | **Yes** | A tool draws the thing, another turns the drawing into a 3D model with its textures, and characters get their bones. That took two to four minutes each. With a newer tool (TRELLIS.2, since December 25) it's under two, bones and twenty movements included. |
 | 3D models of things cut out of a picture | **Yes** | Marble statues, a gate with a stone face, a black shrine: ten figures out of six moody pictures. Cut out first, each came back as itself. Not cut out, a column became a patchwork of the whole hall it stood in. About a minute each on the gaming laptop, two and a half to six and a half on the MacBooks. |
-| Real stone on them instead of paint | **Yes** | The gate came back in the right shape, but painted like a quilt. We kept the shape, laid one of our own stone surfaces over it and darkened the folds. Nine figures got marble or sandstone that way, by hand, and look like it. Since 1.4.8 Chimera does it itself: for a thing that's ordered "of white marble", and when you say "make the statue oak". It takes about a second and no graphics chip. A material it doesn't have yet takes three to four and a half minutes on the Mac Studio. |
+| Real stone on them instead of paint | **Yes** | The gate came back in the right shape, but painted like a quilt. We kept the shape, laid one of our own stone surfaces over it and darkened the folds. Nine figures got marble or sandstone that way, by hand, and look like it. Since 1.4.9 Chimera does it itself: for a thing that's ordered "of white marble", and when you say "make the statue oak". It takes about a second and no graphics chip. A material it doesn't have yet takes three to four and a half minutes on the Mac Studio. |
 | The same for things made of several stuffs | **No** | A stool and a desk look better in one real oak than with their own paint. A chest with iron bands and a wagon look worse: everything on them turns to wood. Those keep their paint, and so do people and animals. |
 | Cutting a thing out of its picture on a Mac | **Yes** | macOS can lift the subject out of a photo by itself, in under a second and with nothing to install. It cut 11 of 12 things cleanly out of busy pictures, and told us itself that it wasn't sure of the twelfth. Our old way, which takes off an even backdrop, ate half a marble torso. |
 | A look over a finished game | **Yes** | `/fx` has 22 looks, such as film, video tape, Game Boy and moving letters. Qwen 4 35B on the big MacBook adds it to a game or a 3D scene in 11 or 12 seconds. "Everything should turn grey for two seconds when I lose a life" was right at once. |
@@ -308,7 +308,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Testing itself</b> (5)</summary>
+<summary><b>Testing itself</b> (7)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
