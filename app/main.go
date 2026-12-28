@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const Version = "1.4.8"
+const Version = "1.4.9"
 
 const (
 	defaultUIPort  = 7470
