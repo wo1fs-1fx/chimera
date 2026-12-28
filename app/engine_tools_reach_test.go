@@ -242,9 +242,9 @@ func TestWhatIsntMadeIsSaid(t *testing.T) {
 	if res, reply, _ = ask(`{"assets":[{"name":"cart","kind":"object","look":"a wooden cart"}]}`); !reply.Rounds[0].Calls[0].Error || !strings.HasPrefix(res, `Nothing was made; "cart": `) {
 		t.Errorf("a 3D model nobody can make:\n%s", res)
 	}
-	was := makeNowMost
-	defer func() { makeNowMost = was }()
-	makeNowMost = 50 * time.Millisecond
+	most, first := makeNowMost, othersFirst
+	defer func() { makeNowMost, othersFirst = most, first }()
+	makeNowMost, othersFirst = 50*time.Millisecond, 20*time.Millisecond
 	time.AfterFunc(600*time.Millisecond, func() { close(slow) })
 	res, reply, folder := ask(`{"assets":[` + one("late", "a slow river") + `]}`)
 	if c := reply.Rounds[0].Calls[0]; c.Error || c.Shown != "Had 0 of 1 picture made" || !strings.Contains(res, "being made") || !strings.HasSuffix(res, "The rest comes into the folder by itself: don't ask for it again.") {
