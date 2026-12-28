@@ -79,7 +79,7 @@ var (
 	aThingRe  = regexp.MustCompile(`^` + whichThing + `$`)
 	theOldRe  = regexp.MustCompile(`^(?:old|original|first|previous|earlier)\b`)
 	theFirst  = regexp.MustCompile(`\b(?:original|first)\b`)
-	noNameRe  = regexp.MustCompile(`^(?:img|image|photo|picture|pic|screenshot|screen|shot|pasted|untitled|file|input|download|dsc|pxl|unnamed|at|am|pm|textured|mesh|preview|png|jpe?g|webp|[a-z]?[0-9]+|[0-9a-f]+)$`)
+	noNameRe  = regexp.MustCompile(`^(?:img|image|photo|picture|pic|screenshot|screen|shot|pasted|untitled|file|input|download|dsc|pxl|unnamed|at|am|pm|textured|mesh|rigged|model|template|preview|png|jpe?g|webp|[a-z]|[a-z]?[0-9]+|[0-9a-f]*[0-9][0-9a-f]*)$`) // (a bed's no number)
 	askBack   = regexp.MustCompile(`^(?:undo (?:that|it|this|the last one)|(?:put|bring|change|turn|switch|set|take) ` + whichThing + ` back(?: (?:to )?(?:how|the way|as|what) (?:it|he|she) was(?: before)?| to (?:the (?:old|original|first)(?: one| surface| material| paint)?|before))?|(?:put|bring|give|get|take)(?: me| it)?(?: back)? the (?:old|original|first|previous|earlier)(?: one| surface| material| paint| look| version)?(?: back)?|i (?:liked|like|prefer(?:red)?|want) the (?:old|original|first|previous|earlier) one(?: better| more| back)?)$`)
 	// notAboutRe is a message that's about something else than what a model is made of, whatever else it names.
 	notAboutRe = regexp.MustCompile(`(?i)\b(?:what|why|how (?:do|does|did|is|are|can|much|many|long)|when|who|where|which|did you|is (?:it|this|that|there)|are (?:they|there)|tell me|explain|write|code|button|title|heading|text|font|page|website|background|sky|floor|ground|wall|level|enem(?:y|ies)|player|score|and (?:add|make|put|change|remove|give|build|create|turn|move|place|also|let|have))\b`)
@@ -359,7 +359,11 @@ func (g *GenManager) coverAsked(ctx context.Context, sess *Session, req chatReq,
 		job.model = *one
 	case part != nil && !ask.tint:
 		job.model = *part
-		job.why = fmt.Sprintf("The model here is the %s. It's one piece, so it can only be %s all over. If that's what you'd like, say “make it %s”.", spoken(part.name), ask.of, ask.of)
+		here := "The model here is"
+		if name := spoken(part.name); name != "model" {
+			here += " the " + name + ". It's"
+		}
+		job.why = fmt.Sprintf("%s one piece, so it can only be %s all over. If that's what you'd like, say “make it %s”.", here, ask.of, ask.of)
 		return job
 	case len(several) == 0:
 		return nil // of something else than a model
@@ -528,7 +532,7 @@ func (g *GenManager) cover(ctx context.Context, gen *generation, req chatReq, jo
 	case job.why != "":
 		return job.why, nil
 	case len(job.several) > 0 && job.model.name == "":
-		return "Which one do you mean: " + orList(job.several) + "?", nil
+		return "Which one do you mean: " + orList(spokenOf(job.several)) + "?", nil
 	}
 	sess, err := a.sessions.Get(gen.sessionID)
 	if err != nil {
@@ -620,9 +624,28 @@ func (g *GenManager) uncover(gen *generation, sess *Session, s *SurfaceChange) (
 	return fmt.Sprintf("The %s is as it was before.%s", spoken(s.Name), where), nil
 }
 
-// spoken is a file's name as one says it.
+// spoken is a model's name as one says it: its file's, without what a tool has put to that. "model" is for one that's no name
+// ("IMG_2041", "Screenshot 2026-11-30 at 3 53 53 AM") or half a sentence.
 func spoken(name string) string {
-	return strings.Join(strings.FieldsFunc(strings.TrimSuffix(strings.TrimSuffix(name, "_textured"), "_mesh"), func(r rune) bool { return r == '_' || r == '-' }), " ")
+	words := slices.DeleteFunc(strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("_- .", r) }), func(w string) bool { return noNameRe.MatchString(strings.ToLower(w)) })
+	if len(words) > 1 && slices.Contains([]string{"an", "the", "my"}, strings.ToLower(words[0])) {
+		words = words[1:]
+	}
+	if len(words) == 0 || len(words) > 4 {
+		return "model"
+	}
+	return strings.Join(words, " ")
+}
+
+// spokenOf are several models' names as one says them, or as their files have them where two would be called the same.
+func spokenOf(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		if out[i] = spoken(n); slices.Contains(out[:i], out[i]) {
+			return names
+		}
+	}
+	return out
 }
 
 // newStuff is what's asked for with what the model is of by now: "make it black" of a white marble statue is black marble.

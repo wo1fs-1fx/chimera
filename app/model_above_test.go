@@ -247,6 +247,26 @@ func TestMakeTheStatueMarble(t *testing.T) {
 	}
 }
 
+// A model is called what it is, not what its file is called.
+func TestAModelIsCalledWhatItIs(t *testing.T) {
+	for file, want := range map[string]string{"statue": "statue", "statue-headless_mesh": "statue headless", "churchyard-oak_textured": "churchyard oak", "a_small_orange_toy_robot_514848371_textured": "small orange toy robot", "an-iron-gate": "iron gate",
+		"IMG_2041": "model", "Screenshot_2026-11-30_at_3_53_53_AM_textured": "model", "an_old_wooden_lighthouse_on_a_cliff_by_night_1234567_textured": "model", "3f9a2c11_textured": "model", "bed": "bed", "face": "face", "": "model"} {
+		if got := spoken(file); got != want {
+			t.Errorf("%s is called %q, and should be %q", file, got, want)
+		}
+	}
+	if got := fmt.Sprint(spokenOf([]string{"cup_textured", "jug_textured"}), spokenOf([]string{"IMG_1", "IMG_2"})); got != "[cup jug] [IMG_1 IMG_2]" {
+		t.Error(got)
+	}
+	// "bed" is a name: a lamp isn't it
+	if one, _, part := whichModel([]chatModel{{name: "bed", last: true}}, "lamp"); one != nil || part == nil {
+		t.Errorf("a lamp is taken for the bed: %+v %+v", one, part)
+	}
+	if one, _, _ := whichModel([]chatModel{{name: "IMG_2041_textured", last: true}}, "statue"); one == nil {
+		t.Error("a statue in a file with no name isn't found")
+	}
+}
+
 // Somebody who names a part is told that the model is one piece; of two that could be meant, which one is asked.
 func TestAPartOfAModelIsntChanged(t *testing.T) {
 	a, _ := engineApp(t, nil)
@@ -254,6 +274,10 @@ func TestAPartOfAModelIsntChanged(t *testing.T) {
 	job := a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{knight}}, chatReq{}, "make the sword gold")
 	if job == nil || !strings.Contains(job.why, "The model here is the knight. It's one piece, so it can only be gold all over. If that's what you'd like, say “make it gold”.") {
 		t.Errorf("a part: %+v", job)
+	}
+	lamp := SessionMessage{Role: "assistant", Files: []SessionFile{{ID: "x", Name: "an_old_brass_lamp_with_a_green_glass_shade_12345_textured.glb"}}}
+	if job := a.gens.coverAsked(context.Background(), &Session{Messages: []SessionMessage{lamp}}, chatReq{}, "make the cord gold"); job == nil || !strings.HasPrefix(job.why, "The model here is one piece, so it can only be gold all over.") {
+		t.Errorf("a part of one with half a sentence for a name: %+v", job)
 	}
 	// and then says what was suggested
 	user, ours := func(s string) SessionMessage { return SessionMessage{Role: "user", Content: s} }, func(s string) SessionMessage {

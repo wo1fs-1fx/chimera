@@ -247,7 +247,8 @@ func (ts *toolSet) coatFromFile(given string) (s itsStuff, c coat, made string, 
 		return s, c, "", fmt.Errorf("there's no `%s` in this chat's folder to make a material of", rel)
 	}
 	name := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
-	s = stuffNamed(spoken(name))
+	said := strings.Join(strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' }), " ")
+	s = stuffNamed(said)
 	var also []assetFile
 	for _, end := range []string{reliefEnd, roughEnd} {
 		if b, err := read(fileBeside(rel, end)); err == nil {
@@ -265,7 +266,7 @@ func (ts *toolSet) coatFromFile(given string) (s itsStuff, c coat, made string, 
 		}
 		every = everyFor(s.every, share)
 	}
-	s.words = spoken(name)
+	s.words = said
 	c, ok := s.coat(pic, also, every)
 	if !ok {
 		return s, c, "", fmt.Errorf("`%s` can't be made a material of", rel)
