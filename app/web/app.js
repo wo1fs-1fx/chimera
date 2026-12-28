@@ -5059,7 +5059,7 @@ function renderSelectBar() {
   const n = chat.selected.size;
   setHTML(bar, `<div class="sel-count">${n ? plural(n, "chat") + " selected" : "Pick chats"}</div>
     <div class="sel-row"><button type="button" class="link small" data-sel-act="all">All</button><button type="button" class="link small" data-sel-act="old">Older than 30 days</button><button type="button" class="link small" data-sel-act="none">None</button></div>
-    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small" data-sel-act="fold" ${n > 1 ? "" : "disabled"} title="One chat shows them all, each as a light you can open">Put into one</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
+    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small" data-sel-act="fold" ${n > 1 ? "" : "disabled"} title="One chat shows them all, each in a row you can open">Put into one</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
 }
 
 function setSelecting(on) {
