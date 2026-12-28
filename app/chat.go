@@ -784,7 +784,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		return nil, err
 	}
 	if gen.run != "" {
-		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title)
+		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title, lastAsked(sess.Messages))
 	}
 	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
 	// note says so), in place of a vision model's lines: the same switch (describe).

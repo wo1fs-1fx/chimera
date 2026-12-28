@@ -1513,7 +1513,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .rl-said.cut { max-height: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
 .rl-said > :first-child, .rl-made > :first-child { margin-top: 0; }
 .rl-said > :last-child, .rl-made > :last-child { margin-bottom: 0; }
-.rl-made { margin-top: 6px; }
+.rl-made, .rl .attached { margin-top: 8px; }
 .lr-more { padding: 12px 0 0 30px; }
 .lr-dim { margin: .4em 0; color: var(--lead); }
 @container lr (max-width: 520px) {

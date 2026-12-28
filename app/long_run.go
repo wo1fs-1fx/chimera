@@ -56,6 +56,7 @@ type RunPhase struct {
 // RunStep is one step: a chat of its own.
 type RunStep struct {
 	Chat   string     `json:"chat"`
+	From   int        `json:"from,omitempty"` // how many messages its chat had before it: whoever built something mends it later in the same one
 	Phase  string     `json:"phase"`
 	Title  string     `json:"title"`
 	Doing  string     `json:"doing,omitempty"` // what its screen shows: writing, reading, thinking, drawing, modeling
@@ -108,13 +109,25 @@ func (r *LongRun) phase(id string) *RunPhase {
 	return nil
 }
 
+// step is the step a chat is at: the last one, when it went on for something else.
 func (r *LongRun) step(chat string) *RunStep {
-	for i := range r.Steps {
+	for i := len(r.Steps) - 1; i >= 0; i-- {
 		if r.Steps[i].Chat == chat {
 			return &r.Steps[i]
 		}
 	}
 	return nil
+}
+
+// another is whether a message that goes on in a step's chat is for something else than that step was: in another phase,
+// or by another name. Until Dec 28 2026 it took the step along: "Flowers mended" had been at it for 69 minutes, since the
+// flowers were first built, and their first try was gone from the parts.
+func (q *runStepReq) another(st *RunStep) bool {
+	if q == nil || st.Status == "running" {
+		return false
+	}
+	title := shortLine(strings.TrimSpace(q.Title), 160)
+	return strings.TrimSpace(q.Phase) != "" && phaseID(q.Phase) != st.Phase || title != "" && title != st.Title
 }
 
 // begin has a phase begun, one nobody has named yet put after the others.
@@ -307,17 +320,20 @@ func (a *App) stepOK(req *runStepReq) error {
 	return nil
 }
 
-// stepBegins lights a step's light: a new one, or the one it has, when its chat goes on.
-func (a *App) stepBegins(run, chat string, req *runStepReq, title string) {
+// stepBegins has a step begun: a new one, or the one its chat has already, when that goes on. from is how many messages
+// the chat had before.
+func (a *App) stepBegins(run, chat string, req *runStepReq, title string, from int) {
 	err := a.changeRun(run, func(r *LongRun, _ *SessionMessage) error {
 		now := time.Now()
 		st := r.step(chat)
-		if st == nil {
-			r.Steps = append(r.Steps, RunStep{Chat: chat, Began: now, Title: title, Turns: 0})
+		if st == nil || req.another(st) {
+			r.Steps = append(r.Steps, RunStep{Chat: chat, From: from, Began: now, Title: title, Turns: 0})
 			st = &r.Steps[len(r.Steps)-1]
 		}
 		if req != nil {
-			st.Phase = r.begin(phaseID(req.Phase), "", now).ID
+			if st.Phase == "" || strings.TrimSpace(req.Phase) != "" {
+				st.Phase = r.begin(phaseID(req.Phase), "", now).ID
+			}
 			if t := strings.TrimSpace(req.Title); t != "" {
 				st.Title = shortLine(t, 160)
 			}
@@ -337,6 +353,16 @@ func (a *App) stepBegins(run, chat string, req *runStepReq, title string) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.logRun(run, err)
 	}
+}
+
+// lastAsked is how many messages stand before the last one of the person's (or of whoever leads a run).
+func lastAsked(msgs []SessionMessage) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			return i
+		}
+	}
+	return 0
 }
 
 // stepOn says which computer has a step, as soon as one does.
@@ -642,7 +668,7 @@ func (a *App) unfoldRun(id string) (int, error) {
 // stepsOf is the chats that are this run's own. One that went on for it and was another run's before stays that one's.
 func (a *App) stepsOf(id string, r *LongRun) (chats []string) {
 	for _, st := range r.Steps {
-		if s, err := a.sessions.Get(st.Chat); err == nil && s.StepOf == id {
+		if s, err := a.sessions.Get(st.Chat); err == nil && s.StepOf == id && !slices.Contains(chats, st.Chat) {
 			chats = append(chats, st.Chat)
 		}
 	}

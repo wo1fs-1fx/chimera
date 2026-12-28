@@ -137,6 +137,54 @@ func TestALongRunIsOneChatInTheList(t *testing.T) {
 	}
 }
 
+// A chat that goes on for something else is a step of its own there: what it did before stays where it was, with the time
+// it took, and what comes now has its own.
+func TestAChatThatGoesOnForSomethingElseIsAStepOfItsOwn(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	run := aRun(t, a, "")
+	say := func(chat, message, phase, title string) *Session {
+		o.next(toolsSay("Written."))
+		s, _ := send(chatReq{SessionID: chat, Message: message, Model: "eyes:12b", Here: true, Step: &runStepReq{Run: run, Phase: phase, Title: title}})
+		return s
+	}
+	boat := say("", "Build the boat.", "parts", "The boat, try 1")
+	say(boat.ID, "It has no bow. Mend that.", "parts", "The boat, try 1") // sent back: the same step goes on
+	was := runNowIs(t, a, run)
+	if len(was.Steps) != 1 || was.Steps[0].Turns != 2 || was.Steps[0].From != 0 {
+		t.Fatalf("sent back, it's the same step: %+v", was.Steps)
+	}
+	time.Sleep(20 * time.Millisecond)
+	say(boat.ID, "Critics miss its lamp.", "critics", "The boat mended")
+	r := runNowIs(t, a, run)
+	if len(r.Steps) != 2 {
+		t.Fatalf("the steps: %+v", r.Steps)
+	}
+	if b, _ := json.Marshal(r.Steps[0]); true {
+		if w, _ := json.Marshal(was.Steps[0]); string(b) != string(w) {
+			t.Errorf("what it did before has changed: %s, was %s", b, w)
+		}
+	}
+	if s := r.Steps[1]; s.Chat != boat.ID || s.From != 4 || s.Phase != "critics" || s.Title != "The boat mended" || s.Turns != 1 || s.Status != "done" || !s.Began.After(*r.Steps[0].Ended) || s.Tokens == 0 || s.Tokens >= r.Steps[0].Tokens+s.Tokens {
+		t.Errorf("and what came then: %+v", s)
+	}
+	// Another name in the same phase is another one too; a message that names neither, or no step at all, goes on with the last.
+	say(boat.ID, "Once more.", "critics", "The boat mended again")
+	say(boat.ID, "And the oars.", "", "")
+	o.next(toolsSay("Written."))
+	send(chatReq{SessionID: boat.ID, Message: "Thanks.", Model: "eyes:12b", Here: true})
+	if r = runNowIs(t, a, run); len(r.Steps) != 3 || r.Steps[2].From != 6 || r.Steps[2].Turns != 3 || r.Steps[2].Phase != "critics" || r.Steps[1].Turns != 1 || len(r.Phases) != len(was.Phases)+1 {
+		t.Errorf("after three more: %+v, phases %+v", r.Steps, r.Phases)
+	}
+	// It's one chat all the same: put back into the list, it's there once.
+	if err := a.endRun(run, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.unfoldRun(run); n != 1 || err != nil {
+		t.Errorf("taken apart: %d chats, %v", n, err)
+	}
+}
+
 // Whoever built something mends it later in the same chat: for the run it was built in, or for another one.
 func TestAChatThatIsThereGoesOnForARun(t *testing.T) {
 	o := newToolsOllama(t)

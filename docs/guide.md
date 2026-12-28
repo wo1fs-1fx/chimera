@@ -342,7 +342,7 @@ POST  /api/chat        as for any message, with  "step": {"run": "…", "phase":
 PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"}
 ```
 
-`of` is how many steps a phase has, once you know, and `"over": true` ends one whose number you didn't. `doing` is what the computer's mark shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a prompt's chat goes on in the same row, and with a `step` any chat you have goes on for the run.
+`of` is how many steps a phase has, once you know, and `"over": true` ends one whose number you didn't. `doing` is what the computer's mark shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a prompt's chat goes on in the same row. With a `step` that names another phase or another title it's a row of its own there, with its own time, so whoever built something can mend it in the same chat. With a `step` any chat you have goes on for a run.
 
 ### Keep going until done
 

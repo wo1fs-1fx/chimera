@@ -38,11 +38,14 @@ function rlDiff(was, is) {
   return { lines, changed: more || less, of: b.length };
 }
 
-// rlEntries is what happened in a prompt's chat, one after the other. did: what its step began with, for a Head's.
-function rlEntries(sess, did) {
-  const out = [], told = [];
+// rlEntries is what happened in a prompt's chat, one after the other. did: what its step began with, for a Head's. from, to:
+// the stretch of the chat that's this prompt's, where the same one went on for another. What was written before it counts for
+// what changed.
+function rlEntries(sess, did, from = 0, to = Infinity) {
+  const out = [], told = [], all = sess.messages || [];
   let code = "";
-  (sess.messages || []).forEach((m) => {
+  for (const m of all.slice(0, from)) { const c = m.role !== "user" && rlCode((m.content || "").trim()); if (c) code = c.text; }
+  all.slice(from, to).forEach((m) => {
     const text = (m.content || "").trim(), live = m.status === "pending";
     if (m.role === "user") {
       const files = attachedHTML(m);

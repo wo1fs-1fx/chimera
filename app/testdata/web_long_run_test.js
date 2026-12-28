@@ -18,7 +18,7 @@ const env = {
   document: { addEventListener() {} }, window: {}, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
   helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "computer", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 }, highlightCode: (s) => env.esc(s),
 };
-const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine"];
+const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine", "lrId"];
 const lib = new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
   read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
 const words = (h) => h.replace(/<details/g, " | <details").replace(/<[^>]*>/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
@@ -52,6 +52,17 @@ same(steps(rounds)[1], "Critics On Attic and Studio, round 2 of 3, 2 of 6 prompt
 same(far(rounds).startsWith("Step 2 of 2"), true, "two steps in all");
 rb = lib.lrBlocks({ state: "working", began: iso(0), phases: [{ id: "round 1", name: "Round 1" }, { id: "round 2", name: "Round 2" }], steps: [] });
 same(rb.map((b) => b.name), ["Round 1", "Round 2"], "a run of nothing but rounds keeps them apart");
+
+// ---------- a chat that went on for something else ----------
+const builder = { state: "working", began: iso(-30), phases: [{ id: "parts", name: "The parts", began: iso(-30), ended: iso(-20) }, round(1, -20)], steps: [step("w", "parts", "The whale, try 1", "Attic", -30, -28), step("x", "parts", "The bones, try 1", "Studio", -30, -25), step("w", "round 1", "The whale mended", "Attic", -8, -5, { from: 4 })] };
+rb = lib.lrBlocks(builder);
+same(rb.map((b) => b.prompts.map((s) => [lib.lrId(s), s.from || 0, s.to || 0])), [[["w", 0, 4], ["x", 0, 0]], [["w@4", 4, 0]]], "it's a prompt of its own there, and what it did before ends where that begins");
+same([lib.lrRows(rb[0]), lib.lrRows(rb[1])].map((l) => l.map((g) => words(lib.lrRowHTML(g, false, {})))), [["Attic The whale, try 1 2 min", "Studio The bones, try 1 5 min"], ["Attic The whale mended 3 min"]], "each with the time it took itself");
+const program = (n) => "```js\n" + Array.from({ length: 6 }, (_, i) => `line(${i === 3 ? n : i});`).join("\n") + "\n```";
+lib.lrRead.set("w", { at: now, sess: { messages: [{ role: "user", content: "Build the whale." }, { role: "assistant", content: program(3) }, { role: "user", content: "No bow." }, { role: "assistant", content: program(30) }, { role: "user", content: "Its tail is stiff." }, { role: "assistant", content: program(31) }] } });
+const logOf = (g) => lib.lrLog(g, new Set()).map(([key, html]) => [key, words(html).replace(/ ([;()])/g, "$1").replace(/\( /g, "(")]);
+same(logOf(lib.lrRows(rb[1])[0]), [["w@4:0", "Asked 18 letters Its tail is stiff."], ["w@4:1", "Wrote it again 1 of 6 lines changed -line(30); +line(31);"], ["more", "Open as a chat"]], "its log is its own stretch, held against what was there before");
+same(logOf(lib.lrRows(rb[0])[0]).map((x) => x[0]), ["w:0", "w:1", "w:2", "w:3", "more"], "and the one before ends there");
 
 // ---------- a step's prompts ----------
 const vote = (chat, device, says, more = {}) => step(chat, "plan", "Which plan is best", device, -10, -9, { says, ...more });

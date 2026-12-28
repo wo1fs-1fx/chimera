@@ -9,6 +9,7 @@
 // whole can be minimized to one line. Loaded before app.js, whose fillAssistant draws the block with it.
 
 const lrRunOf = (el) => (el._m && el._m._session) || chat.current || "";
+const lrId = (s) => (s.from ? `${s.chat}@${s.from}` : s.chat); // a prompt's name: a chat that went on for something else holds several
 const lrUis = new Map();  // what's open in a run's block, by the run
 const lrRead = new Map(); // the prompts read, by their chat: { sess, at }, null for one that's gone
 const lrNow = new Map();  // what each run's prompts are at now, by the run (GET /api/runs/{id}/now)
@@ -78,9 +79,14 @@ function lrBlocks(r) {
     b.phases.push(p);
     of.set(p.id, { b, round: m && m[1] ? +m[2] : 0 });
   }
-  for (const s of r.steps || []) {
-    const began = lrMs(s.began), p = of.has(s.phase) ? s.phase : (phases.filter((p) => !loose(p) && p.began && lrMs(p.began) <= began).pop() || phases[0] || {}).id, at = of.get(p);
-    if (at) at.b.prompts.push(at.round ? { ...s, round: at.round } : s);
+  const last = new Map(); // by its chat, the prompt that was in it last: the next one begins where it ends
+  for (const x of r.steps || []) {
+    const s = { ...x }, was = last.get(s.chat), began = lrMs(s.began), p = of.has(s.phase) ? s.phase : (phases.filter((p) => !loose(p) && p.began && lrMs(p.began) <= began).pop() || phases[0] || {}).id, at = of.get(p);
+    if (was && s.from) was.to = s.from;
+    last.set(s.chat, s);
+    if (!at) continue;
+    if (at.round) s.round = at.round;
+    at.b.prompts.push(s);
   }
   for (const b of out) {
     const at = b.phases.map((p) => lrStands(r, p)), times = (k) => b.phases.map((p) => lrMs(p[k])).filter(Boolean);
@@ -154,7 +160,7 @@ function lrRowHTML(g, open, now) {
     says = best ? `${best[0]}, ${best[1]} of ${g.length}` : plural(g.length, "answer");
   }
   const took = g.reduce((n, x) => n + (lrMs(x.ended) - lrMs(x.began)) / 1000, 0);
-  return `<button type="button" class="lr-row" data-lr-prompt="${esc(s.chat)}" aria-expanded="${open}">${pic}<span class="who">${who.map(lrName).join(" ")}</span><span class="t">${esc(s.title)}</span>`
+  return `<button type="button" class="lr-row" data-lr-prompt="${esc(lrId(s))}" aria-expanded="${open}">${pic}<span class="who">${who.map(lrName).join(" ")}</span><span class="t">${esc(s.title)}</span>`
     + `<span class="says${s.status === "failed" ? " bad" : ""}">${esc(live ? LR_DOES[doing] || "working" : s.status === "failed" ? says || "didn't come through" : says)}</span>`
     + (live ? `<span class="long" data-lr-began="${lrMs(s.began)}"></span>` : `<span class="long">${lrSpan(took)}</span>`) + (open ? "<i></i>" : '<i class="fold" aria-hidden="true"></i>') + "</button>";
 }
@@ -164,7 +170,7 @@ function lrLog(g, whole) {
   const wait = (words) => [["wait", `<p class="lr-dim">${words}</p>`]], first = g[0], read = g.map((s) => lrRead.get(s.chat));
   if (read.every((x) => x === undefined)) return wait("Opening…");
   if (read.every((x) => x === null)) return wait("That prompt's chat is no longer there.");
-  const out = [], put = (e, s, i, who) => out.push([`${s.chat}:${i}`, rlHTML(e, `${s.chat}:${i}`, lrHue(s), whole.has(`${s.chat}:${i}`), who), lrHue(s)]), of = (i) => (read[i] ? rlEntries(read[i].sess, g[i].doing) : []);
+  const out = [], put = (e, s, i, who) => out.push([`${lrId(s)}:${i}`, rlHTML(e, `${lrId(s)}:${i}`, lrHue(s), whole.has(`${lrId(s)}:${i}`), who), lrHue(s)]), of = (i) => (read[i] ? rlEntries(read[i].sess, g[i].doing, g[i].from, g[i].to) : []);
   if (g.length === 1) of(0).forEach((e, i) => put(e, first, i));
   else {
     let asked = "";
@@ -200,7 +206,7 @@ function lrWho(r) {
   return [...who.values()];
 }
 function lrComputers(r, now = {}, bs = lrBlocks(r)) {
-  const live = r.state === "working", who = lrWho(r), name = (s) => (bs.find((b) => b.prompts.some((x) => x.chat === s.chat)) || {}).name || "";
+  const live = r.state === "working", who = lrWho(r), name = (s) => (bs.find((b) => b.prompts.some((x) => lrId(x) === lrId(s))) || {}).name || "";
   if (!who.length) return "";
   const at = who.filter((w) => w.at).length;
   let h = `<div class="helpers-head">${chi("pool")}<b>Computers</b><span class="helpers-sum">${esc(live ? `${at} of ${who.length} at work` : plural(who.length, "computer"))}</span></div>`;
@@ -286,8 +292,8 @@ function lrPrompts(box, b, ui, at) {
   let round = 0;
   for (const g of all.slice(Math.max(0, hidden))) {
     if (g[0].round && g[0].round !== round) { round = g[0].round; const n = round; list.push([`round ${n}`, (x) => lrPut(x, `<div class="lr-round">Round ${n}</div>`)]); }
-    const open = g.some((s) => ui.prompts.has(s.chat));
-    list.push([g[0].chat, (x) => {
+    const open = g.some((s) => ui.prompts.has(lrId(s)));
+    list.push([lrId(g[0]), (x) => {
       if (!x.firstChild) x.append(lrDiv()());
       lrPut(x.firstChild, lrRowHTML(g, open, at));
       let log = x.children[1];
@@ -306,7 +312,7 @@ function lrClocks(root) { for (const t of $$("[data-lr-began]", root)) setText(t
 // lrOpened is the prompts of a run whose logs are open.
 function lrOpened(r, run) {
   const ui = lrUi(run);
-  return ui.prompts.size ? lrBlocks(r).filter((b) => ui.steps.has(b.id)).flatMap(lrRows).filter((g) => g.some((s) => ui.prompts.has(s.chat))).flat() : [];
+  return ui.prompts.size ? lrBlocks(r).filter((b) => ui.steps.has(b.id)).flatMap(lrRows).filter((g) => g.some((s) => ui.prompts.has(lrId(s)))).flat() : [];
 }
 async function lrReadOpen(el) {
   const todo = lrOpened(el._m.long_run, lrRunOf(el)).filter((s) => !lrFresh(s)).slice(0, 24);
@@ -356,19 +362,19 @@ document.addEventListener("click", async (ev) => {
   let to = null;
   if (t.matches("summary")) { // a computer: the prompt it's at, or the last one it had
     ev.preventDefault();
-    const name = t.parentElement.dataset.helper.slice(3), of = (r.steps || []).filter((s) => s.device === name), s = of.filter((x) => x.status === "running").pop() || of.pop(), b = s && lrBlocks(r).find((x) => x.prompts.some((y) => y.chat === s.chat));
+    const name = t.parentElement.dataset.helper.slice(3), of = (r.steps || []).filter((s) => s.device === name), s = of.filter((x) => x.status === "running").pop() || of.pop(), b = s && lrBlocks(r).find((x) => x.prompts.some((y) => lrId(y) === lrId(s)));
     if (!b) return;
     ui.steps.add(b.id);
-    ui.prompts.add(s.chat);
-    to = s.chat;
+    ui.prompts.add(lrId(s));
+    to = lrId(s);
   } else if (d.lrFold !== undefined) ui.folded = !(ui.folded === null ? r.state === "done" : ui.folded);
   else if (d.lrStep) lrFlip(ui.steps, d.lrStep);
   else if (d.lrAll) ui.all.add(d.lrAll);
   else if (d.lrWhole) ui.whole.add(d.lrWhole);
   else if (d.lrChat) { openSession(d.lrChat); return; }
   else if (d.lrPrompt) {
-    const g = lrBlocks(r).flatMap(lrRows).find((x) => x.some((s) => s.chat === d.lrPrompt)) || [], open = g.some((s) => ui.prompts.has(s.chat));
-    for (const s of g) if (open) ui.prompts.delete(s.chat);
+    const g = lrBlocks(r).flatMap(lrRows).find((x) => x.some((s) => lrId(s) === d.lrPrompt)) || [], open = g.some((s) => ui.prompts.has(lrId(s)));
+    for (const s of g) if (open) ui.prompts.delete(lrId(s));
     if (!open) ui.prompts.add(d.lrPrompt);
   } else if (d.lrStop !== undefined) {
     if (!confirm("Stop this run? What its computers are writing now ends, and nothing more is begun. What's done stays here.")) return;
@@ -378,7 +384,7 @@ document.addEventListener("click", async (ev) => {
   lrDraw(el, el._m);
   lrReadOpen(el);
   if (to) {
-    const row = $$("[data-lr-prompt]", el).find((x) => lrBlocks(r).flatMap(lrRows).some((g) => g[0].chat === x.dataset.lrPrompt && g.some((s) => s.chat === to)));
+    const row = $$("[data-lr-prompt]", el).find((x) => lrBlocks(r).flatMap(lrRows).some((g) => lrId(g[0]) === x.dataset.lrPrompt && g.some((s) => lrId(s) === to)));
     if (row) { row.scrollIntoView({ block: "nearest" }); if (keys) row.focus({ preventScroll: true }); }
   }
 });
