@@ -236,7 +236,7 @@ func TestWhatIsntMadeIsSaid(t *testing.T) {
 	for _, n := range strings.Split("abcdefgh", "") {
 		many = append(many, one(n, "a jug, number "+n))
 	}
-	if res, _, _ = ask(`{"style":"Oils","assets":[` + strings.Join(many, ",") + `]}`); !strings.Contains(res, "6 of 6 assets ready:") || !strings.Contains(res, "Left out g and h: more than this chat's Detail allows (6 pictures).") {
+	if res, _, _ = ask(`{"style":"Oils","assets":[` + strings.Join(many, ",") + `]}`); !strings.Contains(res, "6 of 6 assets ready:") || !strings.Contains(res, "Left out g and h: more than a message may have made here (6 pictures).") {
 		t.Errorf("more than the Detail allows:\n%s", res)
 	}
 	if res, reply, _ = ask(`{"assets":[{"name":"cart","kind":"object","look":"a wooden cart"}]}`); !reply.Rounds[0].Calls[0].Error || !strings.HasPrefix(res, `Nothing was made; "cart": `) {

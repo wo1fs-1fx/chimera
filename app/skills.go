@@ -63,7 +63,7 @@ type Skill struct {
 	Characters bool `json:"characters,omitempty"`
 	// It asks Chimera for game assets (assets.go): props, plants, the ground and sky.
 	Assets bool `json:"assets,omitempty"`
-	// Scene is a skill whose scenes are filled with things Chimera makes, when Detail is medium or more ("assets: scene",
+	// Scene is a skill whose scenes are filled with things Chimera makes, when two computers can or more ("assets: scene",
 	// assets_scene.go).
 	Scene bool `json:"scene,omitempty"`
 	// A starting point for a game (metadata.game): a chat that started from one gets no

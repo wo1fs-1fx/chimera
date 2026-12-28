@@ -146,12 +146,12 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 		t.Errorf("told of a shelf, or a tool, it hasn't got:\n%s", sess.Messages[0].SkillLine)
 	}
 	first, by, last := sess.Messages[1], sess.Messages[2], sess.Messages[3]
-	if !strings.Contains(first.Note, "Left out broom: more than this chat's Detail allows") || !strings.Contains(first.Note, "Chimera made desk, lantern, shelf, chair, skull, chest, slabs and blocks here") {
+	if !strings.Contains(first.Note, "Left out broom: more than a message may have made here") || !strings.Contains(first.Note, "Chimera made desk, lantern, shelf, chair, skull, chest, slabs and blocks here") {
 		t.Errorf("note: %q", first.Note)
 	}
 	for _, want := range []string{"`assets/desk.glb`: a heavy oak desk. 0.75 m high, 1.60 m wide, 0.80 m deep. Things can stand on it, 0.75 m up, from -0.8 to 0.8 across and -0.4 to 0.4 in depth.",
 		"`assets/skull.glb`: a skull. 0.75 m high, 1.60 m wide, 0.80 m deep.\n", "And these materials, for `surface()`:\n- `assets/slabs`: stone slabs. One picture of it covers ", "\n- `assets/blocks`: rough blocks. One picture of it covers ",
-		`- "broom" wasn't made: more than this chat's Detail allows (1 character, 6 3D props and 3 of plants, ground, walls and sky).`, "Load only the files listed above",
+		`- "broom" wasn't made: more than a message may have made here (1 character, 6 3D props and 3 of plants, ground, walls and sky).`, "Load only the files listed above",
 		"With `shine: 2` the flames, lamp glass and lit windows of `lantern` glow.", sceneHow, "Now write the whole page, as one complete HTML file"} {
 		if !strings.Contains(by.Content, want) {
 			t.Errorf("Chimera's message lacks %q:\n%s", want, by.Content)
@@ -168,7 +168,7 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// With Detail as it usually is the page is built in code, as ever, and a list nobody asked for is only text.
+	// With one computer that can make things, as here, the page is built in code, and a list nobody asked for is only text.
 	for _, detail := range []string{"", "low", "off"} {
 		plain := run(chatReq{Message: "/mood a wizard's workshop", Model: "qwen3:14b", Here: true, Detail: detail})
 		if len(plain.Messages) != 2 || strings.Contains(plain.Messages[0].SkillLine, "chimera-assets") {
@@ -190,6 +190,11 @@ func TestASceneIsFilledWithThings(t *testing.T) {
 	line := more.Messages[4].SkillLine
 	if !strings.Contains(line, "/assets/") && !strings.Contains(line, "already has assets/") || !strings.Contains(line, "ask only for what's still lacking") || !strings.Contains(line, "Up to 2 characters, 12 things and 4 grounds and walls") {
 		t.Errorf("a second scene in the chat:\n%s", line)
+	}
+	// With more of them it's filled as a matter of course (what detailNow finds, given here), and in words that name no setting.
+	full := run(chatReq{Message: "/mood a wizard's workshop", Model: "qwen3:14b", Here: true, Detail: "auto 3 2"})
+	if line := full.Messages[0].SkillLine; len(full.Messages) != 4 || !strings.Contains(line, "[Chimera: with the computers that are here now this scene can be full of real 3D models") || !strings.Contains(line, "Up to 2 characters, 14 things and 5 grounds and walls") || strings.Contains(line, "Detail") {
+		t.Errorf("with three computers: %d messages, %s", len(full.Messages), line)
 	}
 	// The same where skills are picked by a message's words.
 	a.updateConfig(func(c *Config) { c.SkillsAuto = true })
@@ -213,7 +218,7 @@ func TestWhatASceneMayAskFor(t *testing.T) {
 		skills []string
 		detail string
 		want   bool
-	}{{[]string{"mood"}, "medium", true}, {[]string{"mood"}, "High", true}, {[]string{"mood"}, "max", true}, {[]string{"mood"}, "low", false}, {[]string{"mood"}, "", false}, {[]string{"mood"}, "off", false},
+	}{{[]string{"mood"}, "medium", true}, {[]string{"mood"}, "High", true}, {[]string{"mood"}, "max", true}, {[]string{"mood"}, "low", false}, {[]string{"mood"}, "", false}, {[]string{"mood"}, "auto 1 4", false}, {[]string{"mood"}, "auto 2 0", true}, {[]string{"mood"}, "off", false},
 		{[]string{"yard"}, "max", false}, {[]string{"mood", "yard"}, "max", false}, {[]string{"yard", "mood"}, "max", false}, {[]string{"nothing"}, "max", false}, {[]string{"plain"}, "max", false}, {[]string{"plain", "mood"}, "max", true}, {nil, "max", false}, {[]string{"nothing", "mood"}, "medium", true}} {
 		if got := a.sceneChat(c.skills, c.detail); got != c.want {
 			t.Errorf("%v with Detail %q: %v", c.skills, c.detail, got)

@@ -67,7 +67,7 @@ func TestPicturesForAPageAreAskedFor(t *testing.T) {
 		many = append(many, assetAsk{Name: n, Kind: kindPicture, Look: "x"})
 	}
 	kept, note := withinBudget(many, detailBudgets["low"], nil)
-	if len(kept) != 6 || note != "Left out g and h: more than this chat's Detail allows (6 pictures)." {
+	if len(kept) != 6 || note != "Left out g and h: more than a message may have made here (6 pictures)." {
 		t.Errorf("low: %d kept, %q", len(kept), note)
 	}
 	kept, note = withinBudget(append(slices.Clone(many), assetAsk{Name: "oak", Kind: kindPlant, Look: "x"}), detailBudgets["low"], nil)
@@ -226,7 +226,7 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 	}
 	res, _, _ = toolCall(t, ts, "make_assets", `{"assets": [{"name": "blue", "kind": "picture", "look": "a red gate"}, {"name": "c", "kind": "picture", "look": "c"}, {"name": "d", "kind": "picture", "look": "d"}, {"name": "e", "kind": "picture", "look": "e"}, {"name": "f", "kind": "picture", "look": "f"}, {"name": "g", "kind": "picture", "look": "g"}]}`)
 	if !strings.Contains(res, `- assets/blue.jpg (picture "blue"): about 1344 × 768 pixels. It takes the place of the one there.`) ||
-		!strings.Contains(res, "Left out g: more than this chat's Detail allows (4 pictures), after what this reply's earlier make_assets took.") {
+		!strings.Contains(res, "Left out g: more than a message may have made here (4 pictures), after what this reply's earlier make_assets took.") {
 		t.Errorf("a second call: %s", res)
 	}
 	if res, _, _ = toolCall(t, ts, "asset_status", `{"wait_seconds": 30}`); ts.lastPic == nil || !strings.Contains(res, "1 `assets/blue.jpg`, 2 `assets/c.jpg`, 3 `assets/d.jpg`") || !strings.Contains(res, "6 of 6 assets ready:") {
@@ -292,7 +292,7 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 	}
 	// Over the Detail alone, a page's pictures aren't models to build in code.
 	blind.assets.used.Pictures = 30
-	if res, _, bad = toolCall(t, blind, "make_assets", `{"assets": [{"name": "z", "kind": "picture", "look": "z"}]}`); !bad || !strings.HasPrefix(res, "Nothing was made. Go on without them. Left out z: more than this chat's Detail allows") {
+	if res, _, bad = toolCall(t, blind, "make_assets", `{"assets": [{"name": "z", "kind": "picture", "look": "z"}]}`); !bad || !strings.HasPrefix(res, "Nothing was made. Go on without them. Left out z: more than a message may have made here") {
 		t.Errorf("one over the Detail: %v %q", bad, res)
 	}
 	// One that names a child isn't painted when nothing could look at it: the page's writer hears so at once.

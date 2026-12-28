@@ -51,7 +51,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	}
 	detail := detailOf(req.Detail)
 	if detail == "off" {
-		gen.addNote("Detail is Off, so nothing was made. Turn Detail up (by Thinking) and ask again.")
+		gen.addNote("Nothing was made: this one was to be all in code. Ask again if you'd like 3D models and pictures.")
 		return nil, true
 	}
 	if scene {
@@ -75,12 +75,12 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 
 	var toMake []assetAsk
 	var failed []string
-	// What Detail left out is said in Chimera's message too, not only on the reply: told
+	// What was left out as too many is said in Chimera's message too, not only on the reply: told
 	// nothing, a model loads the file it asked for (Duo test 2, Dec 2: assets/dune.glb, a 404).
 	var unmade []string
 	for _, a := range wanted {
 		if !slices.ContainsFunc(asks, func(k assetAsk) bool { return k.Name == a.Name }) {
-			unmade = append(unmade, fmt.Sprintf("%q wasn't made: more than this chat's Detail allows (%s).", a.Name, budgetWords(budget)))
+			unmade = append(unmade, fmt.Sprintf("%q wasn't made: more than a message may have made here (%s).", a.Name, budgetWords(budget)))
 		}
 	}
 	blender, blenderWhy := g.app.turntableBlender()
@@ -394,24 +394,24 @@ func (a *App) finishAsset(ctx context.Context, blender string, mesh, photo []byt
 	return finishProp(ctx, blender, mesh, photo, job, line)
 }
 
-// assetsWords is what a model is told, after a skill that asks for assets, about this
-// chat's Detail, who can make them, what the chat's folder has already and what's on the
+// assetsWords is what a model is told, after a skill that asks for assets: how many it may
+// have made (budgetFor), who can make them, what the chat's folder has already and what's on the
 // shelf. Told only "made before" about the shelf, qwen3.8 took its models for files the
 // chat had, asked for nothing and wrote a game against files that weren't there (Nov 29).
 func (a *App) assetsWords(detail string, scope pluginScope, folder string) string {
 	detail = detailOf(detail)
 	if detail == "off" {
-		return "[Chimera: this chat's Detail is off, so Chimera won't make any models. If the person wants them, tell them to set Detail (by Thinking) to low or higher and ask again.]"
+		return "[Chimera: this one is to be all in code, so nothing is made for it: don't ask for models, build everything yourself.]"
 	}
 	makers := a.assetMakers(scope)
 	picture, mesh, character, names := assetAbilities(makers)
 	if _, why := a.turntableBlender(); why != "" {
 		mesh = false
 	}
-	b := detailBudgets[detail]
+	b := budgetFor(false, detail)
 	var s strings.Builder
-	fmt.Fprintf(&s, "[Chimera: this chat's Detail is %s, so a ```%s block may ask for up to %s. Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that.",
-		detail, assetsFence, budgetWords(b))
+	fmt.Fprintf(&s, "[Chimera: %s a ```%s block may ask for up to %s. Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that.",
+		allowedBy(detail), assetsFence, budgetWords(b))
 	if !character {
 		s.WriteString(" No computer can make characters now, so don't ask for any.")
 	}

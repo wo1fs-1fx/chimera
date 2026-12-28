@@ -198,8 +198,8 @@ type chatReq struct {
 	Describe   *bool  `json:"describe,omitempty"`
 	WebGLB     *bool  `json:"web_glb,omitempty"`  // and a GLB of each OBJ, FBX, STL or PLY for web pages
 	Thinking   string `json:"thinking,omitempty"` // an engine's thinking level (off, low, medium, high, max), or an Ollama model's (off, on; gpt-oss low, medium, high)
-	// Detail is how much a skill may ask Chimera to make for a game (assets.go): off,
-	// low, medium, high or max.
+	// Detail is how much a model may have Chimera make for this message (assets.go). Nobody has to say: it goes by the
+	// computers that are here. A script may send off, low, medium, high or max.
 	Detail string `json:"detail,omitempty"`
 	// Regenerate writes the chat's last reply again (Message is ignored); EditAt
 	// replaces the message at that index, and everything after it, with Message.
@@ -419,8 +419,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if slices.ContainsFunc(sess.Messages[cut:], func(m SessionMessage) bool { return m.LongRun != nil }) {
 		return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
 	}
-	var undos []fileChange      // what they changed in files, while it can still be put back
-	var again map[string]string // and the files they made, which an orchestrator may make anew
+	req.Detail = g.app.detailNow(req, text) // the same from here to what it has made
+	var undos []fileChange                  // what they changed in files, while it can still be put back
+	var again map[string]string             // and the files they made, which an orchestrator may make anew
 	if cut < len(sess.Messages) {
 		g.dropJobs(sess.ID, replyIDs(sess.Messages[cut:])) // engine_tools_jobs.go
 		undos = g.app.leftToUndo(sess.Messages[cut:])

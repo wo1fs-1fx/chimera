@@ -34,7 +34,7 @@ eq(ollamaThinkLevels(null), [], "no model");
 // What a message is sent with: the level picked for an engine, and none for one that has no levels, whose picker is hidden
 // with the last model's level still in it.
 let twins = false; // Romulus & Remus
-const els = { "#chk-private": {}, "#sel-think": { value: "low" }, "#think-wrap": { hidden: false }, "#detail-wrap": { hidden: true } };
+const els = { "#chk-private": {}, "#sel-think": { value: "low" }, "#think-wrap": { hidden: false } };
 const chatBody = new Function("$", "pickedModel", "engineFor", "offline", "chat", "twinsOn", fn("chatBody") + "\nreturn chatBody;")(
   (q) => els[q], () => ({ model: "engine:big" }), (m) => m.startsWith("engine:"), () => false, { current: "c1" }, () => twins);
 eq(chatBody({}).thinking, "low", "an engine's level");

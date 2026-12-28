@@ -94,7 +94,7 @@ func TestAssetsAreAskedForByTheirBlock(t *testing.T) {
 }
 
 func TestDetailDecidesHowMuchIsMade(t *testing.T) {
-	if detailOf("") != "low" || detailOf("MAX") != "max" || detailOf("silly") != "low" {
+	if detailOf("") != "auto" || detailOf("MAX") != "max" || detailOf("silly") != "auto" || detailOf("auto 4 3") != "auto 4 3" {
 		t.Fatal("detailOf")
 	}
 	asks := []assetAsk{
@@ -550,6 +550,16 @@ func TestAssetsAreMadeOnAnotherComputerToo(t *testing.T) {
 	if makers[0].Device != "" || makers[0].Image != "draws" || makers[0].Mesh != "" || makers[1].Name != "FX2" || makers[1].Mesh != "meshes" {
 		t.Fatalf("makers: %+v", makers)
 	}
+	// How much a message may have made goes by them: one paints here, the other makes 3D models (detailNow).
+	for _, c := range []struct {
+		req  chatReq
+		text string
+		want string
+	}{{chatReq{}, "a shooter", "auto 1 1"}, {chatReq{Offline: true}, "a shooter", "auto 0 1"}, {chatReq{Detail: "High"}, "a shooter", "high"}, {chatReq{}, "a shooter, all in code", "off"}, {chatReq{Detail: "max"}, "all in code", "max"}} {
+		if got := asker.detailNow(c.req, c.text); got != c.want {
+			t.Errorf("%+v %q: %q, want %q", c.req.Detail, c.text, got, c.want)
+		}
+	}
 	if m := asker.assetMakers(pluginScope{Offline: true}); len(m) != 1 || m[0].Device != "" {
 		t.Fatalf("an offline chat counted others: %+v", m)
 	}
@@ -679,13 +689,13 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	if !slices.Equal(names, []string{"rifle.glb", "rifle-drawing.png", "oak.glb", "oak-drawing.png", "ground.jpg", "sky.jpg", "sky-drawing.png"}) {
 		t.Fatalf("files on the reply: %v", names)
 	}
-	if !strings.Contains(first.Note, "Left out moon: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground, walls and sky).") ||
+	if !strings.Contains(first.Note, "Left out moon: more than a message may have made here (2 characters, 3 3D props and 3 of plants, ground, walls and sky).") ||
 		!strings.Contains(first.Note, "Chimera made rifle, oak, ground and sky here") {
 		t.Fatalf("note: %q", first.Note)
 	}
 	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.jpg (ground", "assets/sky.jpg (sky", "function surface(file, across, up, every)", "scene.background = sky", "Now write the whole game",
 		// what Detail left out is said to the model too, or it loads a file that isn't there
-		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground, walls and sky).`,
+		`- "moon" wasn't made: more than a message may have made here (2 characters, 3 3D props and 3 of plants, ground, walls and sky).`,
 		"Load only the files listed above: what wasn't made has no file, so leave it out of the game."} {
 		if !strings.Contains(by.Content, want) {
 			t.Errorf("Chimera's message lacks %q:\n%s", want, by.Content)
@@ -762,7 +772,7 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 		t.Fatalf("a tool that failed: %d %q", len(s4.Messages), s4.Messages[len(s4.Messages)-1].Note)
 	}
 
-	// Detail Off: the skill isn't given, and a request does nothing.
+	// A message that wants it all in code: the skill isn't given, and a request does nothing.
 	a.assetSteps = nil
 	mu.Lock()
 	again = ""
@@ -770,5 +780,49 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 	g3 := run(chatReq{Message: "make a shooter game", Model: "qwen3:14b", Here: true, Detail: "off"})
 	if s3, _ := a.sessions.Get(g3.sessionID); len(s3.Messages) != 2 || s3.Messages[0].SkillLine != "" || len(s3.Messages[1].Files) != 0 {
 		t.Fatalf("Off: %+v", s3.Messages)
+	}
+	g4 := run(chatReq{Message: "make a shooter game, without any 3D models", Model: "qwen3:14b", Here: true})
+	if s4, _ := a.sessions.Get(g4.sessionID); len(s4.Messages) != 2 || s4.Messages[0].SkillLine != "" || len(s4.Messages[1].Files) != 0 {
+		t.Fatalf("in its own words: %+v", s4.Messages)
+	}
+	// With nothing said, it goes by the computers that can make things: here this one alone.
+	g5 := run(chatReq{Message: "make a shooter game", Model: "qwen3:14b", Here: true})
+	if s5, _ := a.sessions.Get(g5.sessionID); !strings.Contains(s5.Messages[0].SkillLine, "[Chimera: with the computers that are here now a ```chimera-assets block may ask for up to 2 characters, 3 3D props and 3 of plants, ground, walls and sky.") || strings.Contains(s5.Messages[0].SkillLine, "Detail") {
+		t.Fatalf("with nothing said: %s", s5.Messages[0].SkillLine)
+	}
+}
+
+// How much a message may have made goes by the computers that can make it (detailNow): one has as much as Medium, two as
+// High, four as Max. Nobody has to set anything.
+func TestHowMuchIsMadeGoesByTheComputers(t *testing.T) {
+	for _, c := range []struct {
+		detail      string
+		game, scene assetBudget
+	}{
+		{"auto", assetBudget{2, 3, 3, 12}, assetBudget{1, 6, 3, 0}},
+		{"auto 0 0", assetBudget{2, 3, 3, 12}, assetBudget{1, 6, 3, 0}},
+		{"auto 1 1", detailBudgets["medium"], sceneBudgets["medium"]},
+		{"auto 2 2", detailBudgets["high"], assetBudget{2, 10, 4, 0}},
+		{"auto 3 1", assetBudget{4, 9, 7, 12}, assetBudget{2, 14, 5, 0}},
+		{"auto 4 4", detailBudgets["max"], assetBudget{3, 18, 6, 0}},
+		{"auto 40 40", detailBudgets["max"], sceneBudgets["max"]},
+		{"high", detailBudgets["high"], sceneBudgets["high"]},
+		{"off", assetBudget{}, assetBudget{}},
+	} {
+		if game, scene := budgetFor(false, c.detail), budgetFor(true, c.detail); game != c.game || scene != c.scene {
+			t.Errorf("%q: a game %v, a scene %v", c.detail, game, scene)
+		}
+	}
+	for _, s := range []string{"make a game all in code", "A castle, built entirely in code please", "code only: a clock", "just code, no libraries", "A forest without 3D models.", "a shooter, no 3D models!", "a shooter with no assets",
+		"Don’t make any 3D models", "do not use generated assets for this", "no need for extra 3d models"} {
+		if !wantsNoneMade(s) {
+			t.Errorf("%q wants nothing made", s)
+		}
+	}
+	for _, s := range []string{"make a shooter game", "a castle full of 3D models", "There are no 3D models in it yet: make some", "write clean code", "fix the bug in the code", "use only the assets I attached", "no more than three models are too big",
+		"a site about fashion models", "The page shows no assets I made", ""} {
+		if wantsNoneMade(s) {
+			t.Errorf("%q was taken to want nothing made", s)
+		}
 	}
 }

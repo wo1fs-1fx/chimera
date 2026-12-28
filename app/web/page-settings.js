@@ -23,7 +23,7 @@
   // What means the same as nothing kept. It isn't handed over, nor told as a window starts: a new window's first
   // look would stand in the way of what you had picked in another one.
   const FIRST = { "chimera.view": "network", "chimera.models.tab": "mine", "chimera.mode": "hydra", "chimera.catalog.order": "kind", "chimera.rail": "1",
-    "chimera.rail.closed": "[]", "chimera.list": "1", "chimera.panes": "{}", "chimera.detail": "low", "chimera.compactEvery": "0" };
+    "chimera.rail.closed": "[]", "chimera.list": "1", "chimera.panes": "{}", "chimera.compactEvery": "0" };
   const plain = (k, v) => v === null || v === "" || FIRST[k] === v;
 
   let late = {}, timer = 0, telling = false; // what Chimera hasn't been told yet

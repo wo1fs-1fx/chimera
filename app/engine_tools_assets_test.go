@@ -402,7 +402,7 @@ func TestMakeAssetsSaysWhatItCantDo(t *testing.T) {
 	folder := t.TempDir()
 	ea := a.gens.newEngineAssets(nil, "", chatReq{Detail: "off"})
 	ts := &toolSet{app: a, folder: folder, set: toolSetAssets, assets: ea}
-	if res, _, bad := toolCall(t, ts, "make_assets", `{"assets": [{"name": "crate", "kind": "object", "look": "a crate"}]}`); !bad || !strings.Contains(res, "Detail is off") {
+	if res, _, bad := toolCall(t, ts, "make_assets", `{"assets": [{"name": "crate", "kind": "object", "look": "a crate"}]}`); !bad || !strings.Contains(res, "to be all in code") {
 		t.Fatalf("Detail off: %q", res)
 	}
 	for _, args := range []string{`{}`, `{"assets": "nothing"}`, `{"assets": []}`} {
@@ -519,7 +519,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	}
 	plan, wait := reply.Rounds[0].Calls[0], reply.Rounds[2].Calls[0]
 	for _, want := range []string{"Chimera is making 4 assets on this computer.", "assets/crate.glb (object \"crate\": a wooden crate): 1.10 m on its longest side",
-		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than this chat's Detail allows", "They aren't in the folder yet", "function surface(file, across, up, every)"} {
+		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than a message may have made here", "They aren't in the folder yet", "function surface(file, across, up, every)"} {
 		if !strings.Contains(plan.Result, want) {
 			t.Errorf("make_assets' answer lacks %q:\n%s", want, plan.Result)
 		}

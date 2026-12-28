@@ -43,6 +43,12 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
+### 1.5.2: what a run made, right under it
+
+- **A long run shows what came of it.** The finished scene, game or website plays under the block, with **Effects** and **C3D assets** over it, and pictures, 3D models, films and songs show there as well. Before, a run of three hours ended in a sentence. All of it is kept in the chat's folder, so you can write on in the same chat.
+- **Nothing to set for 3D models and pictures.** How many a model may have made was a menu under the message box, Detail. It's gone, and at Off it had kept models from having anything made at all. Now it goes by the computers that can make them at that moment: about as much as they get done in a quarter of an hour. *"All in code"* or *"no 3D models"* in a message still means none.
+- **A 3D scene with `/atmosphere` is full of real 3D models by itself** once two of your computers can make them.
+
 ### 1.5.1: a long run in one block, and a mark for each computer
 
 - **All computers in one block.** A long run looks like a long task now: numbered steps, each with who had it, its prompts and tokens, and how long it took. **Show** opens a step's prompts, a click on one its whole log: what it was asked, thought and wrote, what it was sent back for, and of what was written again only the lines that changed. **Minimize** makes all of it one line, where each computer is a little laptop or desktop with what it's doing on its screen, in turns with its mark.

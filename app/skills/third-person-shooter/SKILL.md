@@ -13,7 +13,7 @@ metadata:
 A tested one-file shooter, Dead Road: a marine against waves of zombies on a road with wrecked cars and crates to hide behind. `templates/third-person-shooter.html` loads three.js 0.170.0 from jsDelivr and the game's models and pictures from this chat's folder.
 
 ## The models: ask Chimera for them first
-If this chat has no model files yet, reply with one or two sentences and one block like this, then STOP (no game code yet). Use the counts in Chimera's note below (its Detail setting) as fully as the game can: after the characters and the main weapon, ask for cover (vehicles, objects such as crates, barrels or pumps), scenery (plants), and the ground and sky. A place made of real models looks far better than boxes. Leave out only what the counts don't allow.
+If this chat has no model files yet, reply with one or two sentences and one block like this, then STOP (no game code yet). Use the counts in Chimera's note below as fully as the game can: after the characters and the main weapon, ask for cover (vehicles, objects such as crates, barrels or pumps), scenery (plants), and the ground and sky. A place made of real models looks far better than boxes. Leave out only what the counts don't allow.
 
 ```chimera-assets
 [{"name": "marine", "kind": "character", "look": "a marine in a green ghillie suit, combat boots, face paint"},

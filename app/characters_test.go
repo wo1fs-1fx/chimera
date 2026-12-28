@@ -195,7 +195,7 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	}
 	// A skill that asks only for characters is told what else Chimera can make too (its
 	// sky, ground and props), as an engine reading it is.
-	if line := sess.Messages[0].SkillLine; !strings.Contains(line, "[Chimera: this chat's Detail is") {
+	if line := sess.Messages[0].SkillLine; !strings.Contains(line, "[Chimera: with the computers that are here now a ") {
 		t.Fatalf("a characters skill's chat wasn't told what Chimera can make: %q", line[max(0, len(line)-300):])
 	}
 	first, by, last := sess.Messages[1], sess.Messages[2], sess.Messages[3]
@@ -264,7 +264,7 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSaved(t, a, g5)
-	if s, _ := a.sessions.Get(g5.sessionID); !slices.Contains(s.Messages[0].Skills, "duel") || !strings.Contains(s.Messages[0].SkillLine, "[Chimera: this chat's Detail is") {
+	if s, _ := a.sessions.Get(g5.sessionID); !slices.Contains(s.Messages[0].Skills, "duel") || !strings.Contains(s.Messages[0].SkillLine, "[Chimera: with the computers that are here now a ") {
 		t.Fatalf("/duel's line: %v %q", s.Messages[0].Skills, s.Messages[0].SkillLine[max(0, len(s.Messages[0].SkillLine)-300):])
 	}
 }

@@ -13,7 +13,7 @@ import (
 // assets.go: things a model asks Chimera to make for a game, beyond the characters of
 // characters.go: props (3D meshes), plants (picture cards), the ground and the sky. A
 // skill that uses them tells the model to ask with a ```chimera-assets block and stop.
-// How much it may ask for is the chat's Detail. Chimera makes each one (assets_make.go),
+// How much it may ask for goes by the computers that can make it. Chimera makes each one (assets_make.go),
 // on this computer and on any other lending one with an image or a 3D Head, saves it
 // into the chat's folder, keeps it on the shelf (shelf.go) to use again, and writes the
 // next message saying what each file holds.
@@ -69,7 +69,11 @@ func (b assetBudget) byClass() [4]int { return [4]int{b.Characters, b.Props, b.F
 
 func budgetOf(c [4]int) assetBudget { return assetBudget{c[0], c[1], c[2], c[3]} }
 
-const detailDefault = "low"
+// How much a message may have made goes by the computers that can make it now: about as much as they get done in a quarter
+// of an hour. Until Dec 28 2026 a menu beside Thinking said it, from off to max. In the user's own window it stood at off,
+// so no model there could have anything made ("do we still need the detail option now that we are kinda always running the
+// 3d model generators when we can?"). What's left of it is for scripts, which may still send one of its levels.
+const detailDefault = "auto"
 
 var detailLevels = []string{"off", "low", "medium", "high", "max"}
 
@@ -84,10 +88,67 @@ var detailBudgets = map[string]assetBudget{
 // detailOf is a Detail value as sent, or the default.
 func detailOf(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if slices.Contains(detailLevels, s) {
+	if _, _, auto := autoOf(s); auto || slices.Contains(detailLevels, s) {
 		return s
 	}
 	return detailDefault
+}
+
+// detailNow is the Detail a message goes on with: what a script said, off when its words want nothing made, and else how
+// many computers can make 3D models and paint at this moment ("auto 4 3").
+func (a *App) detailNow(req chatReq, text string) string {
+	if d := detailOf(req.Detail); d != detailDefault {
+		return d
+	}
+	if wantsNoneMade(text) {
+		return "off"
+	}
+	shapes, paints := 0, 0
+	for _, m := range a.assetMakers(req.pluginScope()) {
+		if m.Mesh != "" {
+			shapes++
+		}
+		if m.Image != "" {
+			paints++
+		}
+	}
+	return fmt.Sprintf("%s %d %d", detailDefault, shapes, paints)
+}
+
+// autoOf reads what detailNow says: how many computers can make 3D models, and how many can paint.
+func autoOf(detail string) (shapes, paints int, ok bool) {
+	if detail == detailDefault {
+		return 1, 1, true
+	}
+	n, err := fmt.Sscanf(detail, detailDefault+" %d %d", &shapes, &paints)
+	return shapes, paints, err == nil && n == 2
+}
+
+// autoBudget is what that many computers get done in about a quarter of an hour. A 3D model takes one of them three minutes
+// or so, somebody who walks five, a picture half a minute.
+func autoBudget(scene bool, shapes, paints int) assetBudget {
+	n, p := max(1, shapes), max(1, paints)
+	if scene {
+		return assetBudget{min(3, 1+n/2), min(24, 2+4*n), min(6, 2+n), 0}
+	}
+	return assetBudget{min(4, 1+n), min(12, 3*n), min(8, 1+2*n), min(30, 4+8*p)}
+}
+
+// noneMade is a message that wants nothing made for it: "all in code", "without 3D models", "don't make any assets".
+var noneMade = regexp.MustCompile(`(?i)\b(?:all|only|entirely|purely|completely|everything|just)\s+(?:\w+\s+)?in\s+(?:pure\s+|plain\s+)?code\b|\b(?:pure|plain|only|just)\s+code\b|\bcode\s+(?:only|alone)\b|` +
+	`\b(?:without|don'?t\s+(?:use|make|generate|add|want)|do\s+not\s+(?:use|make|generate|add)|no\s+need\s+for)\s+(?:any\s+|ready[- ]made\s+|generated\s+|extra\s+|real\s+)*(?:3d\s+)?(?:models|assets|meshes)\b|` +
+	`\bno\s+(?:ready[- ]made\s+|generated\s+|extra\s+)*(?:3d\s+)?(?:models|assets|meshes)\s*(?:[,.;:!)]|please\b|$)`)
+
+func wantsNoneMade(text string) bool {
+	return noneMade.MatchString(strings.ReplaceAll(text, "’", "'"))
+}
+
+// allowedBy begins the sentence that says how much may be made, for a model.
+func allowedBy(detail string) string {
+	if _, _, auto := autoOf(detail); auto {
+		return "with the computers that are here now"
+	}
+	return "this chat's Detail is " + detail + ", so"
 }
 
 // budgetClass is which part of a budget a kind counts against.
@@ -379,7 +440,7 @@ func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kep
 		} else if slices.ContainsFunc(asks, isPicture) {
 			allows += ", and " + plural(b.Pictures, "picture") + " for a page"
 		}
-		note = fmt.Sprintf("Left out %s: more than this chat's Detail allows (%s).", andList(left), allows)
+		note = fmt.Sprintf("Left out %s: more than a message may have made here (%s).", andList(left), allows)
 	}
 	if len(refused) > 0 {
 		note = strings.TrimSpace(fmt.Sprintf("Left out %s: %s %s", andList(refused), childRefusal, note))

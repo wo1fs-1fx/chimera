@@ -146,7 +146,7 @@ func (ea *engineAssets) tellMakers(now []makerNow) {
 }
 
 // assetsWords is what an engine is told with a skill that asks for models: its block
-// is make_assets here, what the chat's Detail allows, who makes them, what the folder
+// is make_assets here, how many it may have made, who makes them, what the folder
 // has and what's on the shelf (assetsWords' facts for an Ollama chat).
 func (ts *toolSet) assetsWords() string {
 	if ts.short && !ts.has("make_assets") {
@@ -165,7 +165,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) stri
 		return "[Chimera: this chat's tools can't ask Chimera for models (it started before make_assets), so build the models in code; the person can update the chat from its menu to have them made.]"
 	}
 	if ea.detail == "off" {
-		return "[Chimera: this chat's Detail is off, so make_assets makes nothing: build the models in code, and tell the person they can set Detail (beside Thinking, under the message box) and ask again.]"
+		return "[Chimera: this one is to be all in code, so make_assets makes nothing for it: build the models yourself.]"
 	}
 	if ea.scene {
 		return a.sceneWords(ea.detail, ea.scope, folder, true)
@@ -180,9 +180,9 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) stri
 	b := budgetFor(ea.scene, ea.detail)
 	var s strings.Builder
 	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
-		"and it %s. This chat's Detail is %s, so it may make up to %s. "+
+		"and it %s. %s it may make up to %s. "+
 		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that.",
-		assetsFence, charactersFence, map[bool]string{true: "comes back with each file's path once they're made", false: "answers at once with each file's path while they're made"}[waits], ea.detail, budgetWords(b))
+		assetsFence, charactersFence, map[bool]string{true: "comes back with each file's path once they're made", false: "answers at once with each file's path while they're made"}[waits], capFirst(allowedBy(ea.detail)), budgetWords(b))
 	if !waits {
 		s.WriteString(" Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them.")
 	}
@@ -257,8 +257,7 @@ func (ts *toolSet) makeAssets(a toolArgs) (string, string, bool) {
 	}
 	ea.styled(asks, capRunes(strings.Join(strings.Fields(cleanNoteText(a.Style, false)), " "), pictureStyleMax))
 	if ea.detail == "off" {
-		return "This chat's Detail is off, so Chimera makes nothing: build the game's models in code (shapes and boxes), " +
-			"and tell the person they can set Detail (beside Thinking, under the message box) and ask again.", "Asked for assets with Detail off", true
+		return "This one is to be all in code, so Chimera makes nothing for it: build its models yourself (shapes and boxes).", "Asked for assets for something that's to be all in code", true
 	}
 	if ts.folder == "" && ts.makeFolder != nil {
 		folder, err := ts.makeFolder()

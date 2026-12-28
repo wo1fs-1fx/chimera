@@ -4883,8 +4883,7 @@ function suggestSkillSoon() {
   const my = ++skillHint.seq;
   skillHint.timer = setTimeout(async () => {
     try {
-      const r = await api("POST", "/api/skills/suggest", { text, session_id: chat.current || "", offline: offline(),
-        detail: $("#detail-wrap").hidden ? "" : $("#sel-detail").value });
+      const r = await api("POST", "/api/skills/suggest", { text, session_id: chat.current || "", offline: offline() });
       if (my !== skillHint.seq || $("#prompt").value.trim() !== text) return; // typed on meanwhile
       skillHint.names = (r.skills || []).filter((n) => !skillHint.dismissed.has(n));
       skillHint.for = text;
@@ -5915,7 +5914,6 @@ function chatBody(extra) {
   if (offline()) { b.offline = true; b.target = ""; b.private = false; }
   if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
-  if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
   if (twinsOn()) b.twins = true; // Romulus & Remus (twins.js)
 
   if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; }
@@ -8497,46 +8495,11 @@ function refreshPickers() {
   }
   fitSelect(selM);
   if (levels.length) fitSelect(selT);
-  syncDetail(eng);
   renderEngineLine(eng);
   renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
   if (rail.chat) railSoon(true); else renderRail(false); // the first time at once: Session's bare headings would jump as they fill
-}
-
-// Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
-const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground, walls or sky · high 3, 6 and 5 · max 4, 12 and 8";
-const DETAIL_SCENES = "medium 1 character, 6 things and 3 grounds or walls · high 2, 12 and 4 · max 3, 24 and 6, and with low or off it's built in code"; // assets_scene.go
-const DETAIL_PICTURES = "low 6 · medium 12 · high 20 · max 30";
-function syncDetail(eng) {
-  const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
-  setProp(wrap, "hidden", !!((eng && !engineMakesAssets(eng)) || $("#chk-task").checked || !(a.character || a.mesh || a.picture)));
-  if (wrap.hidden) return;
-  if (!sel._set) {
-    let want = "low";
-    try { want = localStorage.getItem("chimera.detail") || want; } catch { /* private mode */ }
-    sel.value = want;
-    if (!sel.value) sel.value = "low";
-    sel._set = true;
-  }
-  const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
-  // A page's pictures are an engine's to ask for (tool set 12, assets_picture.go).
-  const s = railSess(), set = !eng ? 0 : s && s.note_for === eng.id ? s.tool_set || 0 : eng.tool_set || 0;
-  setProp(wrap, "title", `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. For a 3D scene with /atmosphere: ${DETAIL_SCENES}. Each 3D item takes about 3 minutes on one computer`
-    + `${set >= 12 && a.picture ? `. And the pictures it may have made for a page, about half a minute each: ${DETAIL_PICTURES}` : ""}; now made on ${where}.`);
-  fitSelect(sel);
-}
-
-// Whether an engine's reply in this chat can ask Chimera for assets (make_assets, tool
-// set 5): a chat keeps the tools it started with; a new one, or one this engine hasn't
-// answered yet, gets the engine's newest.
-function engineMakesAssets(eng) {
-  const s = railSess();
-  let names = eng.tool_names || [];
-  if (s && s.legacy) names = [];
-  else if (s && s.note_for === eng.id) names = s.tools ? s.tool_names || [] : [];
-  return names.includes("make_assets");
 }
 
 // The shelf: assets made before (shelf.go), in the Library.
@@ -10045,7 +10008,6 @@ document.addEventListener("change", async (e) => {
   if (el.dataset.engineByname !== undefined) { setEngineShared(el, el.dataset.engineByname, { by_name_only: el.checked }); return; }
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
   if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
-  if (el.id === "sel-detail") { fitSelect(el); try { localStorage.setItem("chimera.detail", el.value); } catch { /* private mode */ } return; }
   if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } keepChatModel(); }
   if (el.id === "sel-model" || el.id === "chk-private") refreshPickers();
   if (el.id === "chk-task") setTaskMode(el.checked);

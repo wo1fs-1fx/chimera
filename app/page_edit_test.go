@@ -1958,7 +1958,7 @@ func TestAModelIsAskedWithOnlyThePage(t *testing.T) {
 }
 
 // Edits in a reply that also asks for things to be made go into the page, whether or not anything
-// is made. With Detail off they were kept as written, and nothing said so (the review, Dec 3).
+// is made. With nothing made they were kept as written, and nothing said so (the review, Dec 3).
 // When something is made, Chimera's next message asks for the whole game with it, from that page;
 // so edits that don't fit don't ask for the whole page in this reply as well. A reply that asks
 // for things isn't played, as before: its page needs them.
@@ -1986,7 +1986,7 @@ func TestEditsGoInBesideARequestForAssets(t *testing.T) {
 	user, reply := c.ask(chatReq{Message: "Add a dragon to fight", Edits: true, Detail: "off"})
 	if p, _ := pageInReply(reply.Content); p != changed || reply.Content != "Added a dragon.\n\n```html\n"+changed+"\n```\n\n"+dragon || c.o.count() != before+1 ||
 		reply.Edits == "" || user.EditLine != pageEditAsk || reply.PageCheck != nil ||
-		!strings.Contains(reply.Note, "Detail is Off, so nothing was made.") || !strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
+		!strings.Contains(reply.Note, "Nothing was made: this one was to be all in code.") || !strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
 		t.Fatalf("with nothing made: %d requests, played %v, %q\n%s", c.o.count()-before, reply.PageCheck != nil, reply.Note, reply.Content)
 	}
 

@@ -5,10 +5,10 @@ package main
 // simple threejs scenes maybe? I think if it had way more objects/assets it could be a lot better". It is: with seventeen
 // models between walls and on a floor of real materials a MacBook's small model built a wizard's workshop in two minutes.
 //
-// So a skill whose header says "assets: scene" (/atmosphere) has its chats ask for the scene's things first, when Detail is
-// medium or more: many things and hardly any characters, where a game asks for a few of each. With Detail at low, the usual
-// one, or off, it writes its page at once and builds everything in code, as before. What the writer gets of each thing is
-// what it can't see: how wide, how high and how deep it is, and where something can stand on it.
+// So a skill whose header says "assets: scene" (/atmosphere) has its chats ask for the scene's things first, when two
+// computers or more can make them: many things and hardly any characters, where a game asks for a few of each. With one
+// alone, or when the message wants it all in code, it writes its page at once and builds everything itself. What the writer
+// gets of each thing is what it can't see: how wide, how high and how deep it is, and where something can stand on it.
 
 import (
 	"encoding/binary"
@@ -21,8 +21,8 @@ import (
 	"strings"
 )
 
-// sceneBudgets is what a scene may ask for with each Detail. One thing takes a computer three to five minutes, so with one
-// Mac alone medium is half an hour; what's on the shelf counts for nothing.
+// sceneBudgets is what a scene may ask for with each Detail that a script may send; without one autoBudget says. One thing
+// takes a computer three to five minutes, so with one Mac alone medium is half an hour. What's on the shelf counts for nothing.
 var sceneBudgets = map[string]assetBudget{
 	"medium": {1, 6, 3, 0},
 	"high":   {2, 12, 4, 0},
@@ -32,9 +32,14 @@ var sceneBudgets = map[string]assetBudget{
 // sceneShelfListed is how many of the shelf's things a scene's writer is told of.
 const sceneShelfListed = 150
 
-// ofScene says whether a skill's scenes are filled with things Chimera makes, with this Detail.
+// ofScene says whether a skill's scenes are filled with things Chimera makes. One computer alone would be at it for half
+// an hour, and a few things among shapes in code look worse than none: then everything is built in code.
 func ofScene(sk Skill, detail string) bool {
-	_, ok := sceneBudgets[detailOf(detail)]
+	detail = detailOf(detail)
+	_, ok := sceneBudgets[detail]
+	if shapes, _, auto := autoOf(detail); auto {
+		ok = shapes > 1
+	}
 	return sk.Scene && ok
 }
 
@@ -57,6 +62,9 @@ func (a *App) sceneChat(names []string, detail string) bool {
 
 // budgetFor is what a request may ask for.
 func budgetFor(scene bool, detail string) assetBudget {
+	if shapes, paints, auto := autoOf(detail); auto {
+		return autoBudget(scene, shapes, paints)
+	}
 	if scene {
 		return sceneBudgets[detail]
 	}
@@ -83,9 +91,9 @@ func (a *App) sceneWords(detail string, scope pluginScope, folder string, tools 
 	if !mesh && len(shelf) == 0 {
 		return ""
 	}
-	b := sceneBudgets[detail]
+	b := budgetFor(true, detail)
 	var s strings.Builder
-	fmt.Fprintf(&s, "[Chimera: this chat's Detail is %s, so this scene can be full of real 3D models with their own textures, on floors and between walls of real materials. Chimera has them made before you write the page.", detail)
+	fmt.Fprintf(&s, "[Chimera: %s this scene can be full of real 3D models with their own textures, on floors and between walls of real materials. Chimera has them made before you write the page.", allowedBy(detail))
 	if have := assetsInFolder(folder); len(have) > 0 {
 		fmt.Fprintf(&s, " This chat's folder already has %s: use those by their paths, and ask only for what's still lacking.", andList(have))
 	} else if tools {
