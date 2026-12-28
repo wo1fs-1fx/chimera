@@ -76,7 +76,7 @@ class Chrome:
         self.profile = os.path.join(workdir, "chrome-profile")
         shutil.rmtree(self.profile, ignore_errors=True)
         self.proc = subprocess.Popen([CHROME, "--headless=new", "--remote-debugging-port=%d" % port, "--user-data-dir=" + self.profile,
-                                      "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
+                                      "--no-first-run", "--no-default-browser-check", "--disable-updater-scheduler", "--hide-scrollbars", "--mute-audio",
                                       "--use-mock-keychain", "--password-store=basic",  # no keychain question on the person's screen
                                       "--disable-background-networking", "--disable-component-update",  # it fetches nothing for itself
                                       "--disable-features=Translate,MacAppCodeSignClone,WebUsbDeviceDetection" + ("," + features_off if features_off else ""), *more, "about:blank"],

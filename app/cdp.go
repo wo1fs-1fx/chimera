@@ -343,6 +343,9 @@ func tryHeadless(ctx context.Context, chrome string, width, height int, extra ..
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
 		"--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
 		"--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
+		// Half a minute after its start a Chrome wakes Google's updater, a dozen programs, to look for a newer one. That's for
+		// the person's own Chrome to do.
+		"--disable-updater-scheduler",
 		// The last two are for Macs. Chrome copies its whole app (1,945 files) to a folder macOS hides at each start, where
 		// the copy stays until the Mac is started again; without that it's there in half the time. And it opens every USB
 		// device, to say when a page could use one, and macOS keeps half of those connections after Chrome has ended, also

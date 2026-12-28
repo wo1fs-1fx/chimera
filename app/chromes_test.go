@@ -369,6 +369,9 @@ func TestAHiddenChromeLeavesNothingBehind(t *testing.T) {
 			t.Errorf("on a Mac %s: %q is off", does, off)
 		}
 	}
+	if !slices.Contains(h.cmd.Args, "--disable-updater-scheduler") {
+		t.Error("half a minute after its start it wakes Google's updater")
+	}
 	if runtime.GOOS == "darwin" { // and it looks for them only once it has been up for a second or two
 		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 			if n := usbOpenedBy(t, h.cmd.Process.Pid); n > 0 {

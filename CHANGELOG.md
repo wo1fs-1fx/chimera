@@ -48,6 +48,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 - **An older run in a chat group can be brought its result.** In 1.5.2 that waited for itself for good, and no chat could be opened until Chimera was started again.
 - **The computers' small marks don't go missing.** They're drawn even while the window is behind others, and drawn again when it comes back.
+- **The hidden Chrome that tries out pages** no longer wakes Google's updater.
 
 ### 1.5.2: what a run made, right under it
 
