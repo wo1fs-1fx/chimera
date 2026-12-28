@@ -594,6 +594,39 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 			t.Errorf("%s:\n%s\nwant it to begin\n%s", c.name, text, c.want)
 		}
 	}
+	// Several models have written these, each in its own way, and all get the same heading.
+	ports := func(replies ...string) string {
+		t.Helper()
+		p := madePile(t, "A postcard from each:\n"+lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`)
+		var all strings.Builder
+		for k, r := range replies {
+			all.WriteString(lots(k+1, k+1, "[[@]]\n"+r+"\n"))
+		}
+		return p.join(p.read(all.String(), []int{0, 1, 2, 3, 4, 5, 6, 7}, false))
+	}
+	want := func(titles ...string) string {
+		var all []string
+		for _, title := range titles {
+			all = append(all, "### "+title+"\n\nIt rains.\n\nCome soon.")
+		}
+		return strings.Join(all, "\n\n")
+	}
+	const rain = "It rains.\n\nCome soon."
+	if text := ports(rain, "Port N@\n\n"+rain, "**Port N@**\n"+rain, "## Place @\n\n"+rain, "### @. Port N@\n"+rain, "Place @: Port N@\n"+rain, "@.\n"+rain, "PORT N@:\n"+rain); text != want("1. Port N1", "2. Port N2", "3. Port N3", "4. Port N4", "5. Port N5", "6. Port N6", "7. Port N7", "8. PORT N8") {
+		t.Errorf("written in eight ways they're\n%s", text)
+	}
+	if text := ports("Port N@\n\n"+rain, "Port N@\n\n"+rain); text != want("1. Port N1", "2. Port N2") {
+		t.Errorf("bare names on a line of their own are\n%s", text)
+	}
+	if text := ports("**Port N@**\n\n"+rain, "**Port N@**\n\n"+rain); strings.Contains(text, "#") || strings.Count(text, "**Port N") != 2 {
+		t.Errorf("all of them marked the same way are\n%s", text)
+	}
+	if text := ports("**Port N@** in the rain.\n\nCome soon.", rain); text != "**Port N1** in the rain.\n\nCome soon.\n\n"+want("2. Port N2") {
+		t.Errorf("one with its name in the first sentence and one without are\n%s", text)
+	}
+	if text := ports(rain, "Port N@"); text != want("1. Port N1")+"\n\nPort N2" {
+		t.Errorf("one that's nothing but its name is\n%s", text)
+	}
 	// A gap in a list says what's missing there, and one that was in the request before stays one.
 	p = madePile(t, "Translate:\n"+lots(1, 6, "@. One @.\n")+lots(9, 14, "@. One @.\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 3}`)
 	some := all(p, lots(1, 14, "[[@]]\nEins @.\n"))

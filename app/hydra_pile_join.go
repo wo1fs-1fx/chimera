@@ -96,18 +96,20 @@ func (p *pile) join(got map[int]pileAnswer) string {
 }
 
 // joinTexts puts texts one after the other, each after what its thing is called unless it says so itself: short ones as
-// a list, longer ones under a heading each. In a list with numbers a gap has a line of its own, which says what's
-// missing; the page counts on from there, where it would have closed the gap.
+// a list, longer ones under a heading each.
 func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer) {
-	short := true
 	for _, i := range there {
-		text := got[i].text
-		short = short && !strings.Contains(text, "\n") && utf8.RuneCountInString(text) <= pileOwnLine
+		if text := got[i].text; strings.Contains(text, "\n") || utf8.RuneCountInString(text) > pileOwnLine {
+			p.joinSections(b, there, got)
+			return
+		}
 	}
+	// In a list with numbers a gap has a line of its own, which says what's missing; the page counts on from there, where
+	// it would have closed the gap.
 	for k, i := range there {
 		th, text := p.things[i], got[i].text
 		n := strconv.Itoa(th.n)
-		if short && k > 0 && th.n != p.things[there[k-1]].n+1 {
+		if k > 0 && th.n != p.things[there[k-1]].n+1 {
 			said := "…"
 			if gap := i - there[k-1] - 1; gap > 0 {
 				var gone []int
@@ -118,35 +120,73 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 			}
 			b.WriteString("\n" + said + "\n\n")
 		}
-		counts := th.name == "" || !p.tagged // the list has numbers, not only names
-		switch number, itself := p.saysNumber(i, text), titled(text, p.call(i)) || th.name != "" && titled(text, th.name); {
-		case short && counts && number:
+		colon := ":"
+		if strings.HasSuffix(th.name, "?") {
+			colon = "" // the question it answers
+		}
+		switch counts := th.name == "" || !p.tagged; { // the list has numbers, not only names
+		case counts && titled(text, p.call(i)):
+			b.WriteString(text + "\n\n")
+		case counts && p.saysNumber(i, text):
 			b.WriteString(text + "\n")
-			continue
-		case short && counts && !titled(text, p.call(i)): // a list with the numbers it had
+		case counts:
 			b.WriteString(n + ". " + text + "\n")
-			continue
-		case short && !counts && itself:
+		case titled(text, th.name):
 			b.WriteString("- " + text + "\n")
-			continue
-		case short && !counts:
-			colon := ":"
-			if strings.HasSuffix(th.name, "?") {
-				colon = "" // the question it answers
-			}
+		default:
 			b.WriteString("- **" + th.name + colon + "** " + text + "\n")
-			continue
-		case !number && !itself:
-			title := p.call(i)
-			if th.name != "" {
-				if title = th.name; counts && !p.made {
-					title = n + ". " + title
-				}
+		}
+	}
+}
+
+// joinSections puts longer texts under headings. Parts written by several models don't look alike: one gives each text its
+// name in bold on a line of its own, one the bare name, one none. All of them get the same heading then; only when every
+// text has a line like that, marked the same way, it stays, since that's perhaps how the request wants it.
+func (p *pile) joinSections(b *strings.Builder, there []int, got map[int]pileAnswer) {
+	looks := map[string]bool{}
+	for _, i := range there {
+		_, marks, _ := p.ownTitle(i, got[i].text)
+		looks[marks] = true
+	}
+	for _, i := range there {
+		th, text := p.things[i], got[i].text
+		title, marks, rest := p.ownTitle(i, text)
+		switch {
+		case marks != "" && len(looks) == 1:
+			title = ""
+		case title != "":
+			text = rest
+		case !p.saysNumber(i, text) && !titled(text, p.call(i)) && (th.name == "" || !titled(text, th.name)):
+			title = firstOf(th.name, p.call(i))
+		}
+		if title != "" {
+			if th.name != "" && !p.tagged && !p.made {
+				title = strconv.Itoa(th.n) + ". " + title
 			}
 			b.WriteString("### " + title + "\n\n")
 		}
 		b.WriteString(text + "\n\n")
 	}
+}
+
+// ownTitle is what an answer calls its thing on a first line that says nothing more, the marks before it there, like ###
+// or **, and what stands below it.
+func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
+	line, rest, _ := strings.Cut(text, "\n")
+	line, rest = strings.TrimSpace(line), strings.TrimSpace(rest)
+	bare := func(s string) string { return strings.Trim(alikeText(s), `#_:.[]()"' `) }
+	name, call, n := p.things[i].name, p.call(i), strconv.Itoa(p.things[i].n)
+	switch is := bare(line); {
+	case rest == "" || is == "":
+		return "", "", text
+	case is == bare(name):
+		title = strings.Trim(line, "#*_: ")
+	case is == n || is == bare(call) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
+		title = firstOf(name, call)
+	default:
+		return "", "", text
+	}
+	return title, line[:len(line)-len(strings.TrimLeft(line, "#*_ "))], rest
 }
 
 // saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]".
