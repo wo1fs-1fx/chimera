@@ -364,7 +364,7 @@ document.addEventListener("click", async (ev) => {
   } else if (d.lrFold !== undefined) ui.folded = !(ui.folded === null ? r.state === "done" : ui.folded);
   else if (d.lrStep) lrFlip(ui.steps, d.lrStep);
   else if (d.lrAll) ui.all.add(d.lrAll);
-  else if (d.lrWhole) lrFlip(ui.whole, d.lrWhole);
+  else if (d.lrWhole) ui.whole.add(d.lrWhole);
   else if (d.lrChat) { openSession(d.lrChat); return; }
   else if (d.lrPrompt) {
     const g = lrBlocks(r).flatMap(lrRows).find((x) => x.some((s) => s.chat === d.lrPrompt)) || [], open = g.some((s) => ui.prompts.has(s.chat));

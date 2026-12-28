@@ -36,7 +36,7 @@ same([es[4].lines, es[4].changed, es[4].of], [["-  add(box(4));", "+  add(box(40
 const html = (e, whole = false, who = "") => rlHTML(e, "c1:0", "#e2b062", whole, who), line = (e, whole, who) => words(html(e, whole, who)).replace(/\s+/g, " ");
 same(line(es[0]), "Asked 15 letters Build the boat. its picture", "asked, with what came with it");
 same(line(es[1]), "Thought 41 s, about 4 tokens From the left.", "thought");
-same([/^Wrote 30 lines More/.test(line(es[2])), html(es[2], true).replace(/<[^>]*>/g, "").match(/add\(/g).length, /Less/.test(html(es[2], true))], [true, 30, true], "a program: its first lines, and all of them on More");
+same([/^Wrote 30 lines More/.test(line(es[2])), html(es[2], true).replace(/<[^>]*>/g, "").match(/add\(/g).length, /<button/.test(html(es[2], true))], [true, 30, false], "a program: its first lines, and all of them on More, which is gone then");
 same(words(html(es[2])).split("\n").filter((l) => /add/.test(l)).length, 12, "twelve lines at first");
 same(line(es[4]), "Wrote it again 1 of 30 lines changed - add(box(4)); + add(box(40));", "only what changed");
 same([line(es[5]), line(es[6])], ["Sent back for the same again", "Wrote the same again"], "the same fault and the same answer are a line each");

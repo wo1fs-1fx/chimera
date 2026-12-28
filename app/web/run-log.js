@@ -3,7 +3,9 @@
 // run-log.js: the log of a prompt in a long run (long-run.js opens it under the prompt's row): what it was asked, thought
 // and wrote, what it was sent back for, and what came then, in the order it happened, each with a small icon (marks.js) on a
 // thread in its computer's colour (the user's ask, Dec 27 2026: "to see the full log of each prompt from each computer").
-// What was written again shows only the lines that changed. A long one is cut short, and More shows all of it.
+// What was written again shows only the lines that changed. A long one is cut short, and More shows all of it. There's no
+// Less: a click on the prompt's row closes the whole log, and nothing else does ("maybe no minimize tab needed on the final
+// level?").
 // Loaded before app.js.
 
 const RL_HEADS = { asked: ["asked", "Asked"], thought: ["thinking", "Thought"], wrote: ["writing", "Wrote"], again: ["writing", "Wrote it again"], same: ["writing", "Wrote the same again"], said: ["writing", "Answered"],
@@ -95,5 +97,5 @@ function rlHTML(e, key, hue, whole, who = "") {
       body = `<pre>${e.kind === "wrote" ? highlightCode(shown.join("\n"), e.lang || "js", false) : shown.map((l) => `<span class="${l[0] === "+" ? "add" : "del"}">${esc(l)}</span>`).join("")}${caret}${long && !whole ? `${e.kind === "wrote" ? "\n" : ""}…` : ""}</pre>`;
     }
   }
-  return `${markHTML("", ink || "ended", hue, "", false, { still: e.kind === "made" && e.did === "drawing" ? "drawing" : pic })}<div><div class="hd"><b>${who || (e.kind === "wrote" && e.again ? RL_HEADS.again[1] : word)}</b><span>${esc(facts)}</span>${long ? `<button type="button" class="link small" data-lr-whole="${esc(key)}">${whole ? "Less" : "More"}</button>` : ""}</div>${body}</div>`;
+  return `${markHTML("", ink || "ended", hue, "", false, { still: e.kind === "made" && e.did === "drawing" ? "drawing" : pic })}<div><div class="hd"><b>${who || (e.kind === "wrote" && e.again ? RL_HEADS.again[1] : word)}</b><span>${esc(facts)}</span>${long && !whole ? `<button type="button" class="link small" data-lr-whole="${esc(key)}">More</button>` : ""}</div>${body}</div>`;
 }
