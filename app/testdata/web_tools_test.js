@@ -6,7 +6,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const kept = new Map(), sent = [], said = [], on = {};
-let answer = () => ({}), fits = true, off = false, sess = null, drawn = 0, web = true;
+let answer = () => ({}), fits = true, off = false, sess = null, drawn = 0, web = true, runs = [];
 const node = (o) => ({ addEventListener(what, f) { (on[o.id + ":" + what] = on[o.id + ":" + what] || []).push(f); }, focus() {}, hidden: false, checked: false, value: "", ...o });
 const els = { "#sel-model": node({ id: "model" }), "#chk-task": node({ id: "task" }), "#task-wrap": node({ id: "wrap" }), "#prompt": node({ id: "prompt" }), "#cmd-chips": node({ id: "chips" }) };
 const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
@@ -18,7 +18,7 @@ const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   engineFor: (v) => (v === "engine:big" ? { id: "big" } : undefined), shortModel: (s) => s.replace(/^hf\.co\/[^/]+\//, ""),
   pickedModel: (v = els["#sel-model"].value) => { const d = /^dev:([^:]+):(.+)$/.exec(v); if (d) return { model: d[2], device: d[1], target: d[1] }; const h = /^here:(.+)$/.exec(v); return h ? { model: h[1], here: true } : { model: v }; },
   ollamaThinkLevels: (m) => (m.caps.includes("thinking") ? ["off", "low"] : []), sessFields: (s) => s, loadSessFields: async (id) => { sent.push(["LOAD", id]); },
-  renderCalls: () => { drawn++; }, refreshPickers: () => {}, ollamaModels: () => (ctx.S.ollama.status === "starting" ? ctx.S.ollama.known : ctx.S.ollama.models) || [],
+  lrCards: () => runs, renderCalls: () => { drawn++; }, refreshPickers: () => {}, ollamaModels: () => (ctx.S.ollama.status === "starting" ? ctx.S.ollama.known : ctx.S.ollama.models) || [],
   S: { settings: { web_search: { on: true } }, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "hf.co/x/eyes:12b", caps: ["tools", "vision", "thinking"], think_default: "low" }, { name: "plain<b>:30b", caps: [] }] },
     ollama_tools: { set: 13, names: ["list_files", "read_file", "run_script", "web_search"], tokens: 900, note_tokens: 1500, see_names: ["list_files", "look_at", "run_script", "web_search"], see_tokens: 1000, see_note_tokens: 1700, best: "hf.co/x/eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "hf.co/x/eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
@@ -130,6 +130,17 @@ const box = () => ctx.toolsSwitchHTML();
   await fire("prompt:input");
   await settle(700);
   check("in another it is", sent.length === 1 && ctx.toolsHintHTML() !== "");
+  // In a long run's chat what it made is in the folder: whoever writes on there is offered it at once.
+  runs = [{ _m: { long_run: {}, pages: ["index.html"] } }]; sent.length = 0; ctx.toolsHint.offer = false;
+  els["#prompt"].value = "make the rain heavier";
+  await fire("prompt:input");
+  check("offered to go on with what a run made", !sent.length && ctx.toolsHintHTML().includes("What this run made is in the chat&#39;s folder. tiny:4b can go on with it there once it may use this computer."), ctx.toolsHintHTML());
+  runs = [{ _m: { long_run: {} } }]; ctx.toolsHint.offer = false; answer = () => ({});
+  els["#prompt"].value = "how did it go?";
+  await fire("prompt:input");
+  await settle(700);
+  check("a run that made nothing asks like any chat", sent.length === 1 && ctx.toolsHintHTML() === "");
+  runs = []; ctx.toolsHint.offer = true;
   els["#prompt"].value = "";
   check("nothing under an empty box", ctx.toolsHintHTML() === "");
   pick("here:plain<b>:30b");

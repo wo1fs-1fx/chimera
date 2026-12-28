@@ -273,6 +273,7 @@ func (a *App) newRun(req runReq) (*Session, error) {
 		s.Group = req.Group
 	}
 	s.Messages = []SessionMessage{{Role: "user", Content: firstOf(strings.TrimSpace(req.Goal), title), At: now}, {Role: "assistant", At: now, LongRun: run}}
+	a.startOlder(s, now) // whoever writes on in it has a model with its tools, not one from before them
 	return s, a.sessions.Save(s)
 }
 
@@ -285,9 +286,23 @@ func phaseIDOr(kind string) string {
 
 // changeRun changes a run in its chat. fn says whether anything did.
 func (a *App) changeRun(id string, fn func(r *LongRun, m *SessionMessage) error) error {
+	return changeRunBy(a.sessions.Update, id, fn)
+}
+
+// tellRun is changeRun for whoever leads it: what's said of one that's over leaves its chat where it is in the list.
+func (a *App) tellRun(id string, fn func(r *LongRun, m *SessionMessage) error) error {
+	if s, err := a.sessions.Get(id); err == nil {
+		if r := longRunOf(s); r != nil && r.State != "working" {
+			return changeRunBy(a.sessions.Edit, id, fn)
+		}
+	}
+	return a.changeRun(id, fn)
+}
+
+func changeRunBy(save func(string, func(*Session)) (*Session, error), id string, fn func(r *LongRun, m *SessionMessage) error) error {
 	var why error
 	found := false
-	_, err := a.sessions.Update(id, func(s *Session) {
+	_, err := save(id, func(s *Session) {
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.LongRun != nil {
 				found, why = true, fn(m.LongRun, m)
@@ -624,6 +639,7 @@ func (a *App) foldRun(req foldReq) (*Session, int, error) {
 		s.Group = req.Group
 	}
 	s.Messages = []SessionMessage{{Role: "user", Content: firstOf(strings.TrimSpace(req.Goal), s.Title), At: run.Began}, {Role: "assistant", At: last, LongRun: run}}
+	a.startOlder(s, time.Now())
 	if err := a.sessions.SaveAt(s, last); err != nil {
 		return nil, 0, err
 	}
@@ -733,7 +749,7 @@ func (a *App) longRunRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		err := a.changeRun(id, func(run *LongRun, m *SessionMessage) error {
+		err := a.tellRun(id, func(run *LongRun, m *SessionMessage) error {
 			now := time.Now()
 			if req.Phase != "" {
 				p := run.begin(phaseID(req.Phase), strings.TrimSpace(req.Name), now)

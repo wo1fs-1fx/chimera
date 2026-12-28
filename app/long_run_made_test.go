@@ -75,6 +75,9 @@ func TestWhatARunMadeShowsUnderIt(t *testing.T) {
 	if got, _ := filepath.EvalSymlinks(filepath.Join(home, "Documents", "Chimera", "A harbour at dawn")); s.Folder == "" || got == "" || r.Folder != got {
 		t.Fatalf("the chat's folder is %q, the run's %q", s.Folder, r.Folder)
 	}
+	if s.Start == nil {
+		t.Error("its chat is one from before notes: an engine that goes on there gets no tools")
+	}
 	if !slices.Equal(m.Pages, []string{"index.html"}) || len(m.Files) != 1 || m.Files[0].Path != "film/dawn.png" || m.Files[0].MIME != "image/png" || m.Files[0].Width != 4 || r.Made != 1 || r.State != "done" || m.Content != "A harbour at dawn." {
 		t.Errorf("%+v, pages %v, files %+v", r, m.Pages, m.Files)
 	}
@@ -106,7 +109,7 @@ func TestWhatARunMadeShowsUnderIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>Two</title>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bring(200, map[string]any{"made": map[string]any{"folder": dir}})
+	bring(200, map[string]any{"made": map[string]any{"folder": dir}, "text": "A harbour at dawn."})
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +119,9 @@ func TestWhatARunMadeShowsUnderIt(t *testing.T) {
 	}
 	if _, err := os.Stat(picture); err == nil {
 		t.Error("the first version's picture is still kept")
+	}
+	if !next.Updated.Equal(s.Updated) {
+		t.Error("the run was over, and its chat moved to the top of the list")
 	}
 
 	// Whoever writes on in that chat has a model that knows where the scene is.
@@ -167,6 +173,9 @@ func TestWhatARunMadeLeavesYourFolderAlone(t *testing.T) {
 	if _, err := a.sessions.Edit(run, func(s *Session) { s.Folder = mine }); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := a.sessions.Edit(run, func(s *Session) { s.Start = nil }); err != nil { // as one from before 1.5.2
+		t.Fatal(err)
+	}
 	dir := madeFolder(t, "one")
 	for _, page := range []string{"one", "two"} {
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(page), 0o644); err != nil {
@@ -185,7 +194,7 @@ func TestWhatARunMadeLeavesYourFolderAlone(t *testing.T) {
 	if err := a.runBrings(t.Context(), run, runBrought{Folder: own}); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := a.sessions.Get(run); !slices.Equal(s.Messages[1].Pages, []string{"A harbour at dawn/index.html"}) || words(t, own, "index.html") != "two" {
+	if s, _ := a.sessions.Get(run); s.Start == nil || !slices.Equal(s.Messages[1].Pages, []string{"A harbour at dawn/index.html"}) || words(t, own, "index.html") != "two" {
 		t.Errorf("from its own folder: %v", s.Messages[1].Pages)
 	}
 }

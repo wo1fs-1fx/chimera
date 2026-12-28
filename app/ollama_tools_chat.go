@@ -117,7 +117,8 @@ func (st *ChatStart) dropTools() {
 	}
 }
 
-// startOlder starts a chat from before notes that's now to go with tools, as Update this chat does.
+// startOlder starts a chat that has no start and is now to go with tools, as Update this chat does: one from before
+// notes, or a long run's (long_run.go).
 func (a *App) startOlder(sess *Session, now time.Time) {
 	if sess.Start != nil || len(sess.Messages) == 0 {
 		return

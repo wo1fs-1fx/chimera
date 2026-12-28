@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // What a run made stands under its block: its pages play there, and its pictures, 3D models, films and songs show as they
@@ -100,7 +101,10 @@ func (a *App) runBrings(ctx context.Context, id string, q runBrought) error {
 		f.Path = at
 		files = append(files, f)
 	}
-	if err := a.changeRun(id, func(r *LongRun, m *SessionMessage) error {
+	if _, err := a.sessions.Edit(id, func(s *Session) { a.startOlder(s, time.Now()) }); err != nil { // a run from before 1.5.2 had none
+		return err
+	}
+	if err := a.tellRun(id, func(r *LongRun, m *SessionMessage) error {
 		was = m.Files
 		r.Made, r.Folder = r.Made+1, to
 		m.Pages, m.Files = pages, files

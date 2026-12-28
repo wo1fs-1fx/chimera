@@ -112,6 +112,12 @@ function suggestToolsSoon() {
   }
   if (text === toolsHint.for) return;
   const my = ++toolsHint.seq;
+  if (lrCards().some((el) => (el._m.pages || []).length)) { // what a long run made is in its chat's folder (long-run.js): whoever writes on there wants it changed
+    const was = toolsHint.offer;
+    Object.assign(toolsHint, { offer: true, what: "run", for: text });
+    if (!was) renderCalls();
+    return;
+  }
   toolsHint.timer = setTimeout(async () => {
     try {
       const t = toolsModel(), r = await api("POST", "/api/tools/suggest", { text, sees: !!t && (t.m.caps || []).includes("vision"), named: !!pickedModel().model });
@@ -131,6 +137,7 @@ function toolsHintHTML() {
   const name = shortModel(toolsModel().name);
   const why = files ? `${name} can take these files once it may use this computer.`
     : toolsHint.what === "make_assets" ? `${name} can't paint. Once it may use this computer, it has pictures and 3D models made by the tools for that, here or on another of your computers.`
+    : toolsHint.what === "run" ? `What this run made is in the chat's folder. ${name} can go on with it there once it may use this computer.`
     : toolsHint.what === "ask_computer" ? `${name} can ask the models on your other computers once it may use this one.`
     : `This seems to need your files or something else on this computer, which ${name} can't reach from here.`;
   return `<button type="button" class="task-badge cmd-chip cmd-hint" data-tools-hint title="${esc(`${why} Click to let it, in this chat: it works in the chat's folder, and asks you before anything else on this computer.`)}">${chi("wrench")}<span>Let it use this computer?</span><span class="x" data-tools-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
