@@ -375,10 +375,19 @@ func (t *TaskManager) takeHere(req submitReq, waits bool) (ModelInfo, bool) {
 		return ModelInfo{}, false
 	}
 	m, ok := a.ownModel(req.NeedCtx+taskThinkRoom, req.NeedCaps)
-	if !ok || !ownIsWorthIt(m, a.node.othersModels(), req, waits) || a.usedHere(m) || !a.node.beginOwn() {
+	if !ok || !ownIsWorthIt(m, a.node.othersModels(), req, waits) || req.Prefer == "part" && a.lendsAsGood(m, req) || a.usedHere(m) || !a.node.beginOwn() {
 		return ModelInfo{}, false
 	}
 	return m, true
+}
+
+// lendsAsGood says whether a model this computer lends does a pile's part about as quickly as m, its own that the
+// network doesn't get: then the parts come to it as to any computer, and no second big model is loaded for them. On
+// Dec 27 2026 the bigger of two such models did 96 mails no better than the one that was lent, in 14 minutes instead of 10.
+func (a *App) lendsAsGood(m ModelInfo, req submitReq) bool {
+	return slices.ContainsFunc(a.node.lentModels(), func(l ModelInfo) bool {
+		return l.ForChat() && autoPick(l) && l.CtxMax >= req.NeedCtx && l.ParamsB >= workerMinParams && 2*l.ParamsB >= m.ParamsB && l.Speed()*ownWorth >= m.Speed()
+	})
 }
 
 // ownModel is the best chat model of this computer that the network doesn't get, with a window of need tokens.
@@ -407,7 +416,7 @@ func ownIsWorthIt(m ModelInfo, others []ModelInfo, req submitReq, waits bool) bo
 			quickest = max(quickest, o.Speed())
 		}
 	}
-	if req.Prefer != "worker" {
+	if req.Prefer != "worker" && req.Prefer != "part" {
 		return m.ParamsB >= biggest
 	}
 	worth := ownWorth

@@ -21,7 +21,7 @@ crash, or for BLENDERMISS a FIND that's nowhere. BLENDERGONE's later plan is unr
 BLENDERGONE3's third. BLENDERSTOP's repair takes 4 s, for cancelling it, as does BLENDERSTOPCUT's, whose first result was cut
 off. BLENDERUNCH crashes and its edits never land. BLENDERBADLATER goes from a crash to a script that doesn't start. BLENDERPROSE's first combine has no script. BLENDERLONG has six steps, the first with a long output.
 BLENDERUNSEEN passes the measuring but its render shows nothing asked for until a repair; BLENDERSTAYSDARK never does; BLENDERBADLOOK gets a look that can't be read. BLENDERNAMES crashes on a misspelt attribute of one of bpy's objects. BLENDERUNSHOWN prints a scene with what the task named out of shot, and a repair brings it in. BLENDEROFFSHOT prints a scene its camera can't see, as the check's measuring would, and a repair moves the camera; BLENDERSTAYSOFF's repairs change nothing. BLENDERUNSURE is sent back with a script the check is unsure of. BLENDERCHAIN's plan is a chain of three steps. PYKIND's later plan is labelled general. TEALOOP is a guide, with no script, that the reviewer sends back once."""
-import base64, hashlib, json, os, sys, threading, time
+import base64, hashlib, json, os, re, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 PORT, LOG, CONF = int(sys.argv[1]), sys.argv[2], json.load(open(sys.argv[3]))
@@ -325,6 +325,7 @@ def job_of(body):
                         ("You are one worker in Chimera", "worker"), ("You are Hydra's final editor", "combine"),
                         ("You repair one script in Chimera", "mend"),
                         ("You check a rendered picture", "look"),
+                        ("You look at a request before the computers", "pile"), ("You do one part of a pile", "part"),
                         ("You decide whether a request should be handled by a tool", "gate"),
                         ("You maintain the shared library", "library"), ("You check entries before", "library")):
         if sys_msg.startswith(prefix):
@@ -332,7 +333,25 @@ def job_of(body):
     return "options" if "format" in body else "chat"
 
 
+def part(body):
+    """A part of a pile (section 12): a line for each of its things, after its number. PILEHOLE leaves the 7th out until it's
+    asked for by itself, PILELOST never has it. Slow enough that both computers have some."""
+    msgs = body["messages"]
+    time.sleep(0.4)
+    m = re.search(r"(?:Your part is \d+ of the \d+ questions: |again: )([\d, a-z]+?)(?:\. Do|, whole)", msgs[-1]["content"])
+    ns = [int(x) for x in re.findall(r"\d+", m[1])]
+    if " to " in m[1]:
+        ns = list(range(ns[0], ns[1] + 1))
+    gone = "PILELOST" in msgs[1]["content"] or "PILEHOLE" in msgs[1]["content"] and len(msgs) == 2
+    return "\n".join("[[%d]]\nAnswer %d." % (n, n) for n in ns if not (gone and n == 7))
+
+
 def reply(model, job, body):
+    if job == "pile":
+        return json.dumps({"why": "each question by itself", "pile": "NOTAPILE" not in body["messages"][-1]["content"], "list": "A", "title": "Twenty-four answers",
+                           "one": "question", "many": "questions", "answer": "one sentence", "form": "text", "words": 60, "hard": False, "also": "", "checks": []})
+    if job == "part":
+        return part(body)
     user = "\n".join(m["content"] for m in body.get("messages", []) if m["role"] == "user")
     helper = model.startswith("hydra:")
     if job == "planner":
@@ -497,7 +516,7 @@ class H(BaseHTTPRequestHandler):
             with open(LOG, "a") as f:
                 f.write(json.dumps({"t": time.time(), "model": model, "job": job, "format": "format" in body,
                                     "num_ctx": opts.get("num_ctx"), "num_predict": opts.get("num_predict"),
-                                    "critique": critique, "user": user[:300], "user_all": user if job in ("worker", "combine", "mend", "planner") else "",
+                                    "critique": critique, "msgs": len(body.get("messages", [])), "user": user[:300], "user_all": user if job in ("worker", "combine", "mend", "planner") else "",
                                     "edits": "<<<<<<< FIND" in sysmsg, "sheet": "ShaderNodeEmission inputs: Color, Strength" in sysmsg}) + "\n")
             if job == "look":  # what a look says goes by the "picture", which the script wrote
                 if "BLENDERBADLOOK" in user:

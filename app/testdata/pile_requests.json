@@ -1,0 +1,574 @@
+[
+ {
+  "name": "sentences into German",
+  "goal": "Translate these 40 sentences into German. Keep the numbers.\n\n1. The ferry leaves at six.\n2. My sister grows tomatoes on her balcony.\n3. We ran out of paper again.\n4. The old clock in the hall has stopped.\n5. Could you hold the door for me?\n6. It smells like rain.\n7. He forgot his umbrella on the train.\n8. The museum is closed on Mondays.\n9. Nobody told her about the party.\n10. The soup needs more salt.\n11. They moved here last winter.\n12. Please don't feed the ducks.\n13. The lift is out of order.\n14. I'll call you after lunch.\n15. The dog sleeps under the table.\n16. We should have turned left.\n17. Her handwriting is hard to read.\n18. The keys are in the blue bowl.\n19. He sings when he thinks nobody hears.\n20. The bakery sells out by nine.\n21. There's a hole in my sock.\n22. The children built a raft.\n23. She paints with coffee.\n24. Our neighbour plays the cello.\n25. The bridge was finished in 1932.\n26. I can't find my glasses.\n27. The wind took his hat.\n28. We met at a bus stop.\n29. The library has a cat.\n30. Turn the music down, please.\n31. The river is higher than usual.\n32. He never answers letters.\n33. The stairs creak at night.\n34. She keeps bees on the roof.\n35. The shop smells of leather.\n36. We'll need a bigger pot.\n37. The letter arrived a week late.\n38. He counts sheep in Latin.\n39. The garden is full of snails.\n40. They sold the boat.",
+  "pile": true,
+  "things": 40,
+  "many": "sentences",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "product lines",
+  "goal": "Write a product description of about 50 words for each of these, friendly and without superlatives:\n\n- Trail runners with a grippy sole\n- Rain poncho that packs into its own pocket\n- Two-person tent, 1.9 kg\n- Titanium mug, 450 ml\n- Headlamp with a red light\n- Merino hoodie\n- Folding saw\n- Water filter for lakes and rivers\n- Wool blanket from recycled yarn\n- Trekking poles made of cork and carbon\n- Camp stool, 600 g\n- Dry bag, 20 litres",
+  "pile": true,
+  "things": 12,
+  "many": "products",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "towns, two more columns",
+  "goal": "Here are 20 towns. Make me a table with the columns Town, Country, River or sea, Known for (max. 8 words).\n\nBergen\nGhent\nPorto\nKraków\nLjubljana\nAarhus\nValencia\nTrieste\nTartu\nGalway\nGraz\nTurku\nBilbao\nUtrecht\nSplit\nKošice\nLyon\nIoannina\nFunchal\nGdańsk",
+  "pile": true,
+  "things": 20,
+  "many": "towns",
+  "form": "table",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "tickets into kinds",
+  "goal": "Sort each support ticket into bug, billing, question, wish or praise and give it an urgency from 1 to 3. As CSV: number, kind, urgency.\n\n1. The app closes when I open the camera\n2. I was charged twice in May\n3. How do I change my e-mail address?\n4. Your new icons are lovely\n5. Password reset mail never arrives\n6. Can I pay by invoice?\n7. The map shows my old address\n8. Please delete my account\n9. The export has no headers\n10. Dark mode, please!\n11. My discount code says it's expired\n12. The app is slow since Tuesday\n13. Is there a family plan?\n14. I can't upload photos over 5 MB\n15. The invoice has the wrong company name\n16. Search finds nothing in Polish\n17. Two of my files are gone\n18. Where's my parcel?\n19. The PDF is cut off at the right\n20. I love the new calendar\n21. Notifications come twice\n22. I need a refund for the training\n23. Login loops back to the start page\n24. Can you add a Spanish menu?\n25. The timer stops when the screen locks",
+  "pile": true,
+  "things": 25,
+  "many": "tickets",
+  "form": "csv",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "quiz to make up",
+  "goal": "Write 24 quiz questions about space for a pub evening. Each with four possible answers, the right one marked, and a fun fact in one sentence.",
+  "pile": true,
+  "things": 24,
+  "many": "questions",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "small programs",
+  "goal": "Write each of these in Python, with a docstring and two asserts below it:\n\n1. a function that says whether a word is a palindrome, without spaces and case\n2. a function that turns seconds into h:mm:ss\n3. a function that gives the second largest number of a list\n4. a function that counts the vowels in a text\n5. a function that turns a Roman number into an ordinary one\n6. a function that merges two sorted lists\n7. a function that finds the first letter that comes only once\n8. a function that says which day of the week a date is\n9. a function that turns a text into kebab-case\n10. a function that removes duplicates and keeps the order\n11. a function that checks whether brackets are balanced\n12. a function that rotates a matrix by 90 degrees",
+  "pile": true,
+  "things": 12,
+  "many": "functions",
+  "form": null,
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "JSON to translate",
+  "goal": "Add \"fr\" and \"es\" with the French and Spanish name to each of these. Give me the same JSON back.\n\n```json\n[\n {\n  \"id\": 100,\n  \"name\": \"Trail runners with a grippy sole\"\n },\n {\n  \"id\": 107,\n  \"name\": \"Rain poncho that packs into its own pocket\"\n },\n {\n  \"id\": 114,\n  \"name\": \"Two-person tent, 1.9 kg\"\n },\n {\n  \"id\": 121,\n  \"name\": \"Titanium mug, 450 ml\"\n },\n {\n  \"id\": 128,\n  \"name\": \"Headlamp with a red light\"\n },\n {\n  \"id\": 135,\n  \"name\": \"Merino hoodie\"\n },\n {\n  \"id\": 142,\n  \"name\": \"Folding saw\"\n },\n {\n  \"id\": 149,\n  \"name\": \"Water filter for lakes and rivers\"\n },\n {\n  \"id\": 156,\n  \"name\": \"Wool blanket from recycled yarn\"\n },\n {\n  \"id\": 163,\n  \"name\": \"Trekking poles made of cork and carbon\"\n },\n {\n  \"id\": 170,\n  \"name\": \"Camp stool, 600 g\"\n },\n {\n  \"id\": 177,\n  \"name\": \"Dry bag, 20 litres\"\n }\n]\n```",
+  "pile": true,
+  "things": 12,
+  "many": "products",
+  "form": "objects",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "reviews in a sentence",
+  "goal": "For every review below: good, mixed or bad, and why in one sentence.\n\nCame in two days, but one leg of the table is shorter than the others. I folded a beer mat under it. Fine for the price.\n---\nBought it for my mother, who now calls me to say how quiet it is. Wonderful.\n---\nThe colour isn't what the photo shows. It's nearly green. Sent it back, and nobody has answered for a week.\n---\nDoes what it should. Nothing more to say.\n---\nThe second one I've bought. The first lasted eight years.\n---\nIt arrived broken. The replacement arrived broken. I gave up.\n---\nGood sound, terrible app. You need an account to change the volume!\n---\nMy cat loves the box. The lamp is nice too.\n---\nToo small for my kitchen, which is my own fault: measure first.\n---\nAfter a month the handle came off. The shop mended it for nothing, so four stars.",
+  "pile": true,
+  "things": 10,
+  "many": "reviews",
+  "form": null,
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "mails and a count",
+  "goal": "Answer each of these questions from customers in two or three sentences. Use only these facts:\nWe ship to all of the EU and Norway (9 euros, 4 to 6 days). Returns: 45 days, free within the EU. You can collect an order at the shop in Harbour Street 4, Tuesday to Saturday from 10 to 6. Damaged parcels: send a photo within 10 days, and we send a new one. We take Visa, Mastercard and PayPal. An order can be changed until it's packed, usually the same evening. We repair tents and packs ourselves, from 15 euros. Nothing we sell has PFAS in it since 2024. There's a size table on every page.\n\n1. Do you ship to Norway?\n2. How long do I have to send something back?\n3. Can I collect my order myself?\n4. What if my parcel is damaged?\n5. Which cards do you take?\n6. Do you have a shop I can visit?\n7. Can I change my order after I've placed it?\n8. Do you repair tents?\n9. Are your jackets free of PFAS?\n10. How do I find my size?\n\nAt the end tell me in one line which question the facts don't answer well.",
+  "pile": true,
+  "things": 10,
+  "many": "questions",
+  "form": "text",
+  "also": true,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "shops by one description",
+  "goal": "I need 16 small shops for a street in my browser game, one each for: clocks and watches, noodles, paper lanterns, fish on ice, umbrellas, pottery, masks, bonsai, records, bread, second-hand books, sweets, rope and anchors, tea, tin toys, honey.\nEach shop is a JavaScript function shop_<name>(ctx) that draws its window on a 160 x 120 canvas, uses only ctx, and has something that moves with Date.now(). They are drawn side by side by my own code.\n\n1. clocks and watches\n2. noodles\n3. paper lanterns\n4. fish on ice\n5. umbrellas\n6. pottery\n7. masks\n8. bonsai\n9. records\n10. bread\n11. second-hand books\n12. sweets\n13. rope and anchors\n14. tea\n15. tin toys\n16. honey",
+  "pile": true,
+  "things": 16,
+  "many": "shops",
+  "form": null,
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "biographies",
+  "goal": "Write a biography of about 120 words for each of these scientists, for schoolchildren of 12:\n* Ada Lovelace\n* Emmy Noether\n* Srinivasa Ramanujan\n* Rosalind Franklin\n* Tycho Brahe\n* Lise Meitner\n* Chien-Shiung Wu\n* Alexander von Humboldt\n* Mary Anning\n* Ibn al-Haytham\n* Barbara McClintock\n* Alan Turing",
+  "pile": true,
+  "things": 12,
+  "many": "scientists",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "acceptance criteria",
+  "goal": "Turn each user story into three acceptance criteria (Given / When / Then).\n\nStory 1: A guest wants to book a table on the phone.\nStory 2: A waiter wants to see which tables are free.\nStory 3: The cook wants to mark a dish as sold out.\nStory 4: The owner wants to see what sold best this month.\nStory 5: A guest wants to cancel without calling.\nStory 6: A waiter wants to split a bill.\nStory 7: The cook wants to see allergies in red.\nStory 8: The owner wants to change prices for the weekend.\nStory 9: A guest wants to leave a tip by card.\nStory 10: A waiter wants to move an order to another table.\nStory 11: The owner wants to export the day as a file.\nStory 12: A guest wants the menu in English.",
+  "pile": true,
+  "things": 12,
+  "many": "stories",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "headlines",
+  "goal": "Shorten each of these headlines to at most 8 words. Same order, numbered.\n\n1. Council votes to keep the old swimming pool open for another two years after long debate\n2. Local baker wins national prize with a loaf made from yesterday's bread\n3. Trains between the two coasts to run every half hour from spring\n4. Researchers find that office plants do not clean the air as much as hoped\n5. School swaps homework for reading and sees better marks\n6. Museum returns forty carvings to the islands they came from\n7. Heat pump sales double as gas prices climb again\n8. Tiny frog thought lost for sixty years turns up in a garden pond\n9. City to paint its flat roofs white against the summer heat\n10. Night trains are back, and they are fully booked\n11. Bridge repair will take until autumn, says the mayor\n12. Teenagers build a wheelchair ramp for the whole street in a weekend\n13. Farmers test robots that pull weeds one by one\n14. Library lends out tools, tents and a telescope\n15. Storm leaves the harbour without power for a night",
+  "pile": true,
+  "things": 15,
+  "many": "headlines",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "alt texts",
+  "goal": "These are descriptions of 12 pictures on our site. Write an alt text for each, 125 characters at most, no \"picture of\".\n\n[1] A red bicycle leaning on a white wall, its basket full of lemons\n[2] Two old men play chess in a park, a pigeon watches\n[3] A harbour at dawn, with cranes in the fog\n[4] A girl jumps into a lake, her plaits in the air\n[5] A desk with three screens and a sleeping cat\n[6] Rows of lavender up to a stone house\n[7] A tram climbs a steep street in the rain\n[8] A baker holds a tray of pretzels up to the camera\n[9] An empty cinema with green seats\n[10] A lighthouse, and waves as high as its door\n[11] A market stall with forty kinds of olives\n[12] A man repairs a clock with tweezers",
+  "pile": true,
+  "things": 12,
+  "many": "pictures",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "limericks",
+  "goal": "A limerick for each of these animals, please.\n\notter\nflamingo\nhedgehog\noctopus\ncamel\npenguin\nsloth\nmagpie\nwalrus\ngecko\nmoose\nsnail",
+  "pile": true,
+  "things": 12,
+  "many": "animals",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "German reviews",
+  "goal": "Fasse jede dieser Rezensionen in einem deutschen Satz zusammen.\n\nRezension 1:\nCame in two days, but one leg of the table is shorter than the others. I folded a beer mat under it. Fine for the price.\n\nRezension 2:\nBought it for my mother, who now calls me to say how quiet it is. Wonderful.\n\nRezension 3:\nThe colour isn't what the photo shows. It's nearly green. Sent it back, and nobody has answered for a week.\n\nRezension 4:\nDoes what it should. Nothing more to say.\n\nRezension 5:\nThe second one I've bought. The first lasted eight years.\n\nRezension 6:\nIt arrived broken. The replacement arrived broken. I gave up.\n\nRezension 7:\nGood sound, terrible app. You need an account to change the volume!\n\nRezension 8:\nMy cat loves the box. The lamp is nice too.\n\nRezension 9:\nToo small for my kitchen, which is my own fault: measure first.\n\nRezension 10:\nAfter a month the handle came off. The shop mended it for nothing, so four stars.\n",
+  "pile": true,
+  "things": 10,
+  "many": "Rezensionen",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "receipts",
+  "goal": "Take date, place and amount out of each receipt and give me a table (dates as YYYY-MM-DD, the year is 2026).\n\n- Café Lindt, 3 March, two coffees and a cake, 14.20 paid in cash\n- Taxi 81, March 4th, airport to hotel: 38 euros\n- Hotel Anker / 04.03. to 06.03. / 2 nights / 212,00\n- Bookshop Meyer 5/3 city map 9.90\n- Pharmacy, 5 March, plasters and tea, total 11.35\n- Bakery Korn 06.03. 4.80\n- Train ticket 6 March second class 59.00\n- Museum, 5 March, 2 adults 24.-\n- Parking garage 7.3. 18:20-21:05 7.50\n- Supermarket 7 March EUR 23.17\n- Dinner at Rosso, 5 March, 3 people, 96.40 plus 9.60 tip\n- Bike rental 6 March half day 15.00\n- Post office 7.3. three parcels 27.60\n- Print shop, March 7, 200 flyers, 44.00",
+  "pile": true,
+  "things": 14,
+  "many": "receipts",
+  "form": "table",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "what does it do",
+  "goal": "Say in one plain sentence what each of these lines of Python does:\n\n```\n1) x = sorted(d, key=d.get)[-3:]\n2) lines = [l for l in open(p) if l.strip()]\n3) total = sum(o.price * o.n for o in orders)\n4) os.makedirs(path, exist_ok=True)\n5) names = {u.id: u.name for u in users}\n6) text = text.encode('ascii', 'ignore').decode()\n7) a, b = b, a % b\n8) return next((r for r in rows if r.ok), None)\n9) n = len(set(words)) / len(words)\n10) time.sleep(min(60, 2 ** tries))\n```",
+  "pile": true,
+  "things": 10,
+  "many": "lines",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "names and slogans",
+  "goal": "Invent 30 fictional companies for a training data set. JSON list, each with name, industry, founded (year), slogan (max. 10 words), and a history of about 60 words.",
+  "pile": true,
+  "things": 30,
+  "many": "companies",
+  "form": "objects",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "mails by rules",
+  "goal": "You answer mails for the Harbour Shop. Facts:\nWe ship to all of the EU and Norway (9 euros, 4 to 6 days). Returns: 45 days, free within the EU. You can collect an order at the shop in Harbour Street 4, Tuesday to Saturday from 10 to 6. Damaged parcels: send a photo within 10 days, and we send a new one. We take Visa, Mastercard and PayPal. An order can be changed until it's packed, usually the same evening. We repair tents and packs ourselves, from 15 euros. Nothing we sell has PFAS in it since 2024. There's a size table on every page.\n\nAnswer every mail below, at most 60 words, signed \"Harbour Shop\". JSON list: {\"mail\": 1, \"answer\": \"…\", \"human\": false}. \"human\" is true when somebody has to look at it.\n\n### Mail 1\nHello! Do you ship to Norway? Thanks, Alex\n\n### Mail 2\nHello! How long do I have to send something back? Thanks, Nora\n\n### Mail 3\nHello! Can I collect my order myself? Thanks, Sam\n\n### Mail 4\nHello! What if my parcel is damaged? Thanks, Ines\n\n### Mail 5\nHello! Which cards do you take? Thanks, Tom\n\n### Mail 6\nHello! Do you have a shop I can visit? Thanks, Mina\n\n### Mail 7\nHello! Can I change my order after I've placed it? Thanks, Leo\n\n### Mail 8\nHello! Do you repair tents? Thanks, Ruth\n\n### Mail 9\nHello! Are your jackets free of PFAS? Thanks, Finn\n\n### Mail 10\nHello! How do I find my size? Thanks, Gina",
+  "pile": true,
+  "things": 10,
+  "many": "mails",
+  "form": "objects",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "tickets answered",
+  "goal": "Write a first answer to each ticket, two sentences, warm, no promises.\n\n| No. | Ticket |\n|---|---|\n| 1 | The app closes when I open the camera |\n| 2 | I was charged twice in May |\n| 3 | How do I change my e-mail address? |\n| 4 | Your new icons are lovely |\n| 5 | Password reset mail never arrives |\n| 6 | Can I pay by invoice? |\n| 7 | The map shows my old address |\n| 8 | Please delete my account |\n| 9 | The export has no headers |\n| 10 | Dark mode, please! |\n| 11 | My discount code says it's expired |\n| 12 | The app is slow since Tuesday |\n| 13 | Is there a family plan? |\n| 14 | I can't upload photos over 5 MB |\n| 15 | The invoice has the wrong company name |\n| 16 | Search finds nothing in Polish |\n| 17 | Two of my files are gone |\n| 18 | Where's my parcel? |\n| 19 | The PDF is cut off at the right |\n| 20 | I love the new calendar |\n| 21 | Notifications come twice |\n| 22 | I need a refund for the training |\n| 23 | Login loops back to the start page |\n| 24 | Can you add a Spanish menu? |\n| 25 | The timer stops when the screen locks |",
+  "pile": true,
+  "things": 25,
+  "many": "tickets",
+  "form": null,
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "icons to describe",
+  "goal": "For my icon designer: describe an icon for each of these features in 20 words, flat, two colours.\n\n- Drag cards between columns\n- A due date on every card\n- Labels with colours\n- Search over all cards\n- A dark theme\n- Undo with Ctrl+Z\n- Save in the browser\n- Export as JSON\n- Keyboard shortcuts\n- A counter on each column\n- Archive for finished cards\n- Works on a phone",
+  "pile": true,
+  "things": 12,
+  "many": "features",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "recipes to make up",
+  "goal": "Give me 20 soup recipes for four people. Each with ingredients, steps and time. No two with the same main vegetable.",
+  "pile": true,
+  "things": 20,
+  "many": "recipes",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "town portraits",
+  "goal": "For every town in this list I need a postcard text (60 words, written as if by a traveller):\n\n1. Bergen\n2. Ghent\n3. Porto\n4. Kraków\n5. Ljubljana\n6. Aarhus\n7. Valencia\n8. Trieste\n9. Tartu\n10. Galway\n11. Graz\n12. Turku\n13. Bilbao\n14. Utrecht\n15. Split\n16. Košice\n17. Lyon\n18. Ioannina\n19. Funchal\n20. Gdańsk\n\nAnd put a short introduction of three sentences on top that invites people to the series.",
+  "pile": true,
+  "things": 20,
+  "many": "towns",
+  "form": "text",
+  "also": true,
+  "made": false,
+  "held": true
+ },
+ {
+  "name": "mails from a mail program",
+  "goal": "Answer each of these mails in at most 70 words. Sign with \"The Lantern Shop\". Our rules: we open Tuesday to Saturday from 10 to 6, we send within two days, things can come back for 30 days and the customer pays for that unless it was our mistake, and there is no discount.\n\nFrom: mia.hart@example.com\nSubject: Lamp arrived broken\n\nHello,\n\nthe lamp came yesterday, and the glass is in two pieces. I have photos if you need them.\n\nCan I have a new one?\n\nBest,\nMia\n\nFrom: leo.b@example.com\nSubject: Where is it?\n\nHi, I ordered a wall clock nine days ago and nothing has come. Is it on its way?\n\nLeo\n\nFrom: anna.berg@example.com\nSubject: Sending a chair back\n\nGood morning,\n\nthe blue chair is too low for our table. It has never been used.\n\nHow do I send it back, and who pays for that?\n\nKind regards\nAnna Berg\n\nFrom: tomasz@example.com\nSubject: Rug\n\nDo you have the green rug in 2 by 3 metres?\n\nThanks, Tomasz\n\nFrom: office@example.com\nSubject: Invoice\n\nDear team,\n\nplease send the invoice for our order of last week once more, with our company name on it: Acme Tea.\n\nOffice of Acme Tea\n\nFrom: ruth@example.com\nSubject: Opening hours\n\nAre you open on Sunday mornings? I would like to come by with my mother.\n\nRuth\n\nFrom: sam.k@example.com\nSubject: Two instead of one\n\nHello, I got two vases and only paid for one. What shall I do with the other?\n\nSam\n\nFrom: ines@example.com\nSubject: A gift\n\nHi!\n\nCould you wrap the teapot as a present and put a card in it? It should say: For Oma, from all of us.\n\nInes\n\nFrom: paul.w@example.com\nSubject: Wrong colour\n\nI ordered the cushion in grey and got a yellow one. I need it on Friday.\n\nPaul\n\nFrom: noor@example.com\nSubject: Lost key\n\nGood evening,\n\nthe key of the small cupboard is lost. Can I buy a new one from you?\n\nThank you\nNoor\n\nFrom: greta@example.com\nSubject: Discount?\n\nIf I take six of the lanterns, is there a discount?\n\nGreta\n\nFrom: emil@example.com\nSubject: Card not accepted\n\nYour page does not take my card, though it works everywhere else. Can I pay some other way?\n\nEmil",
+  "pile": true,
+  "things": 12,
+  "many": "mails",
+  "form": "text",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "questions with answers",
+  "goal": "My son wrote these for his quiz. Is each answer right? Say yes or no, and when it is no, the right one in half a sentence.\n\nQ: What is the longest river in Africa?\nA: The Nile\nQ: How many legs has a spider?\nA: Six\nQ: What colour do you get from blue and yellow?\nA: Green\nQ: Who painted the Mona Lisa?\nA: Michelangelo\nQ: What is the capital of Australia?\nA: Sydney\nQ: How many minutes has a day?\nA: 1440\nQ: Which planet is closest to the sun?\nA: Mercury\nQ: What gas do plants take in?\nA: Oxygen\nQ: How many strings has a violin?\nA: Four",
+  "pile": true,
+  "things": 9,
+  "many": "questions",
+  "form": "",
+  "also": false,
+  "made": false,
+  "held": false
+ },
+ {
+  "name": "features of an app",
+  "goal": "Build a task board as one HTML file. It should have:\n\n- Drag cards between columns\n- A due date on every card\n- Labels with colours\n- Search over all cards\n- A dark theme\n- Undo with Ctrl+Z\n- Save in the browser\n- Export as JSON\n- Keyboard shortcuts\n- A counter on each column\n- Archive for finished cards\n- Works on a phone",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "chapters of a story",
+  "goal": "Write a short novel for young readers in 12 chapters, about 300 words each:\n\n1. Mira finds a map in a tin of tea\n2. She asks her uncle, who goes pale\n3. A stranger follows her to the harbour\n4. The map is half of a pair\n5. A night in the lighthouse\n6. The uncle disappears\n7. Mira learns what the tea was for\n8. The second half turns up\n9. A chase over the salt flats\n10. The island that isn't on any chart\n11. What was buried there, and by whom\n12. Home, and a new tin of tea",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "minutes of a meeting",
+  "goal": "Write the minutes: who does what until when?\n\nNora: So, the launch. Are we still fine with the 12th?\nTom: If the payment page works by Friday, yes.\nNora: Does it?\nTom: Not on Safari.\nInes: I can take that. I'm done with the help pages.\nNora: Good. What about the newsletter?\nSam: Draft's there. I need two pictures.\nInes: From the shoot in May?\nSam: Those are too dark.\nNora: Ask Leo. He has the ones from the garden.\nSam: Will do.\nTom: One thing: the domain runs out on the 14th.\nNora: What?\nTom: I'll renew it today.\nNora: Please send me the receipt.\nInes: And who tells the partners?\nNora: I do, on Monday.\nSam: Then we're through?\nNora: Friday, same time. Tom shows the payment page.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "totals of a table",
+  "goal": "What did each region sell in February, and which product is best in the best region?\n\n| Date | Region | Product | Amount |\n|---|---|---|---|\n| 2026-02-01 | North | Lamp | 120 |\n| 2026-02-02 | South | Chair | 340 |\n| 2026-02-03 | East | Lamp | 95 |\n| 2026-02-04 | West | Desk | 610 |\n| 2026-02-05 | North | Desk | 580 |\n| 2026-02-06 | East | Shelf | 210 |\n| 2026-02-07 | South | Lamp | 130 |\n| 2026-02-08 | West | Chair | 360 |\n| 2026-02-09 | North | Chair | 310 |\n| 2026-02-10 | South | Desk | 640 |\n| 2026-02-11 | East | Lamp | 99 |\n| 2026-02-12 | West | Shelf | 230 |\n| 2026-02-13 | North | Shelf | 205 |\n| 2026-02-14 | North | Lamp | 140 |\n| 2026-02-15 | South | Desk | 600 |\n| 2026-02-16 | East | Chair | 330 |\n| 2026-02-17 | West | Lamp | 110 |\n| 2026-02-18 | South | Lamp | 125 |\n| 2026-02-19 | East | Desk | 590 |\n| 2026-02-20 | North | Chair | 345 |",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "ranking",
+  "goal": "Rank these ideas for my café by effect and effort, best first, and say why for the first three.\n\n1. A bench outside the shop\n2. A loyalty card\n3. Opening on Sundays\n4. A newsletter\n5. Selling online\n6. A tasting evening\n7. New lamps\n8. A play corner\n9. Coffee to go\n10. Local honey on the shelf\n11. A window display each month\n12. Flyers at the station\n13. A second till\n14. Gift boxes\n15. Music",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "duplicates",
+  "goal": "Which of these customers are probably the same person? Give me a clean list.\n\nAnna Weber, Lindenstr. 4\nBob Stone, 12 Mill Lane\nA. Weber, Lindenstraße 4\nCarla Diaz, Calle Mayor 3\nDan Fox, 9 High St\nCarla Díaz, C/ Mayor 3\nEve Moor, 2 Park Rd\nDaniel Fox, 9 High Street\nFinn Berg, Strandvej 7\nGina Rossi, Via Roma 21\nEva Moore, 2 Park Road\nHal Reed, 5 Oak Ave",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "one article",
+  "goal": "Translate this article into Spanish. It should read like one piece.\n\nThe first lighthouse keepers slept in shifts of four hours, and the light had to be wound up like a clock.\n\nIt hung on a chain with a weight, and the weight sank through the whole tower while the lens turned.\n\nWhoever fell asleep let the light stand still, and a light that stands still is another light: on the chart every tower has its own rhythm.\n\nThat's how sailors knew where they were.\n\nSo the keepers invented tricks. One tied the chain to his toe.\n\nAnother taught a parrot to shout when it was quiet for too long.\n\nIn the winter of 1911 the parrot is said to have saved a grain ship.\n\nThe company didn't pay for parrots, though, and noted the seed as lamp oil.\n\nElectric motors ended the winding in the thirties, and radio ended the need to stay awake.\n\nThe last keeper on this coast left his tower in 1987.\n\nHe took the chain with him, and it hangs in a pub today.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "one contract",
+  "goal": "Is this contract fair to the tenant? What should they talk about with the landlord first?\n\n§ 1 The tenant pays 900 euros on the first of the month.\n§ 2 The landlord may raise the rent once a year by up to 10 per cent.\n§ 3 Pets are allowed after asking.\n§ 4 The tenant paints all rooms every two years.\n§ 5 The deposit is three months' rent and is given back within a year.\n§ 6 Either side can end the contract with three months' notice, the landlord with one.\n§ 7 Repairs up to 200 euros are the tenant's.\n§ 8 The cellar may be used by the landlord.\n§ 9 Subletting is forbidden.\n§ 10 The tenant insures the house.\n§ 11 Visitors may stay for ten days.\n§ 12 The court in the landlord's town decides.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "which to buy",
+  "goal": "I travel a lot and write. Which of these laptops should I buy?\n\n- Alba 13: 1.1 kg, 16 GB, 14 h, 1,190\n- Brio 14: 1.4 kg, 16 GB, 9 h, 890\n- Corvo 16: 2.1 kg, 32 GB, 7 h, 1,650\n- Delta 13: 1.0 kg, 8 GB, 12 h, 990\n- Eno 15: 1.7 kg, 16 GB, 8 h, 740\n- Faro 14: 1.3 kg, 32 GB, 11 h, 1,480\n- Gala 15: 1.8 kg, 16 GB, 6 h, 690\n- Hema 14: 1.2 kg, 24 GB, 13 h, 1,390",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "one script",
+  "goal": "Write a Blender script that builds a street with 24 houses, all a little different, lamps between them, and a camera that flies through at night.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "functions that call each other",
+  "goal": "Write orders.py with these functions:\n\n- load(path): reads the orders from a file\n- clean(orders): drops the ones without a price\n- totals(orders): sums per customer, uses clean\n- top(orders, n): the n best customers, uses totals\n- report(orders): a text with top 5 and the totals\n- save(report, path): writes it\n- main(): calls load, report and save\n- parse_args(): the paths from the command line\n- money(x): an amount with two decimals, used by report",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a game with levels",
+  "goal": "Make a browser game with 12 levels that get harder, a boss at the end and a high score list.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "mails that nothing parts",
+  "goal": "Answer each of these mails in a friendly tone, two or three sentences each.\n\nHello,\n\nthe lamp came yesterday, and the glass is in two pieces. I have photos if you need them.\n\nCan I have a new one?\n\nBest,\nMia\n\nHi, I ordered a wall clock nine days ago and nothing has come. Is it on its way?\n\nLeo\n\nGood morning,\n\nthe blue chair is too low for our table. It has never been used.\n\nHow do I send it back, and who pays for that?\n\nKind regards\nAnna Berg\n\nDo you have the green rug in 2 by 3 metres?\n\nThanks, Tomasz\n\nDear team,\n\nplease send the invoice for our order of last week once more, with our company name on it: Acme Tea.\n\nOffice of Acme Tea\n\nAre you open on Sunday mornings? I would like to come by with my mother.\n\nRuth\n\nHello, I got two vases and only paid for one. What shall I do with the other?\n\nSam\n\nHi!\n\nCould you wrap the teapot as a present and put a card in it? It should say: For Oma, from all of us.\n\nInes\n\nI ordered the cushion in grey and got a yellow one. I need it on Friday.\n\nPaul\n\nGood evening,\n\nthe key of the small cupboard is lost. Can I buy a new one from you?\n\nThank you\nNoor",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "shops, no two alike",
+  "goal": "Write 24 shops for a night market in an old harbour town, a paragraph of about 80 words each. No two may sell the same thing, and each has a name and a keeper.",
+  "pile": true,
+  "things": 24,
+  "many": "shops",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "customers to test with",
+  "goal": "Make up 30 customers for testing our shop software, all of them different: name, town, what they bought, and a complaint in two or three sentences. As a table.",
+  "pile": true,
+  "things": 30,
+  "many": "customers",
+  "form": "table",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "bedtime stories",
+  "goal": "Write 12 bedtime stories for a four-year-old, about 200 words each, every one about a different animal.",
+  "pile": true,
+  "things": 12,
+  "many": "stories",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "teas that don't exist",
+  "goal": "I need 20 product descriptions for an invented tea shop, 60 words each. Don't repeat yourself, every tea should sound like its own.",
+  "pile": true,
+  "things": 20,
+  "many": "",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "one night, twelve voices",
+  "goal": "Write a story in 12 chapters, each told by a different person, about the same night in a hotel.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "levels with their own enemies",
+  "goal": "Make a browser game with 10 levels, every one with a different enemy and its own colours.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a street of houses",
+  "goal": "Make a street of 16 houses in three.js, no two alike, that one can walk along.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a song without a rhyme twice",
+  "goal": "Write a song with 8 verses about the last ferry, in which no rhyme comes twice.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a log",
+  "goal": "Why did the worker stop? What should I change?\n\n```\n12:00:00 worker started\n12:00:07 reading queue.json\n12:00:14 queue has 41 entries\n12:00:21 entry 1 ok\n12:00:28 entry 2 ok\n12:00:35 entry 3 ok\n12:01:42 entry 4: retry 1\n12:01:49 entry 4: retry 2\n12:01:56 entry 4: retry 3\n12:01:03 entry 4: gave up (timeout after 30 s)\n12:01:10 entry 5 ok\n12:01:17 memory 412 MB\n12:02:24 entry 6: retry 1\n12:02:31 entry 6 ok\n12:02:38 entry 7: connection refused\n12:02:45 entry 7: retry 1\n12:02:52 entry 7: connection refused\n12:02:59 worker stops: pool is empty\n```",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a week of meals",
+  "goal": "Make a plan for two weeks out of these dishes, never two with the same base in a row, and a shopping list for each week.\n\n- Lentil soup\n- Pumpkin risotto\n- Fish pie\n- Shakshuka\n- Pasta al limone\n- Chickpea curry\n- Potato salad\n- Stuffed peppers\n- Miso noodles\n- Mushroom toast\n- Beetroot tart\n- Omelette\n- Bean chili\n- Tomato bread salad",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "groups",
+  "goal": "Group these tickets into themes and tell me what to mend first.\n\n1. The app closes when I open the camera\n2. I was charged twice in May\n3. How do I change my e-mail address?\n4. Your new icons are lovely\n5. Password reset mail never arrives\n6. Can I pay by invoice?\n7. The map shows my old address\n8. Please delete my account\n9. The export has no headers\n10. Dark mode, please!\n11. My discount code says it's expired\n12. The app is slow since Tuesday\n13. Is there a family plan?\n14. I can't upload photos over 5 MB\n15. The invoice has the wrong company name\n16. Search finds nothing in Polish\n17. Two of my files are gone\n18. Where's my parcel?\n19. The PDF is cut off at the right\n20. I love the new calendar\n21. Notifications come twice\n22. I need a refund for the training\n23. Login loops back to the start page\n24. Can you add a Spanish menu?\n25. The timer stops when the screen locks",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "choose five",
+  "goal": "Which five of these pictures belong on the front page of a travel site, and in which order?\n\n1. A red bicycle leaning on a white wall, its basket full of lemons\n2. Two old men play chess in a park, a pigeon watches\n3. A harbour at dawn, with cranes in the fog\n4. A girl jumps into a lake, her plaits in the air\n5. A desk with three screens and a sleeping cat\n6. Rows of lavender up to a stone house\n7. A tram climbs a steep street in the rain\n8. A baker holds a tray of pretzels up to the camera\n9. An empty cinema with green seats\n10. A lighthouse, and waves as high as its door\n11. A market stall with forty kinds of olives\n12. A man repairs a clock with tweezers",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a blog post",
+  "goal": "Write a blog post of 900 words that works these points in:\n\n- A bench outside the shop\n- A loyalty card\n- Opening on Sundays\n- A newsletter\n- Selling online\n- A tasting evening\n- New lamps\n- A play corner\n- Coffee to go\n- Local honey on the shelf\n- A window display each month\n- Flyers at the station\n- A second till\n- Gift boxes\n- Music",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a poem",
+  "goal": "Write a ballad with 12 stanzas about the lighthouse keeper and his parrot. The last stanza answers the first.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "in one go",
+  "goal": "Shorten these headlines. Do it yourself in one go, please, don't split it up: they should sound like one voice, and no word may come up twice in the whole list.\n\n1. Council votes to keep the old swimming pool open for another two years after long debate\n2. Local baker wins national prize with a loaf made from yesterday's bread\n3. Trains between the two coasts to run every half hour from spring\n4. Researchers find that office plants do not clean the air as much as hoped\n5. School swaps homework for reading and sees better marks\n6. Museum returns forty carvings to the islands they came from\n7. Heat pump sales double as gas prices climb again\n8. Tiny frog thought lost for sixty years turns up in a garden pond\n9. City to paint its flat roofs white against the summer heat\n10. Night trains are back, and they are fully booked\n11. Bridge repair will take until autumn, says the mayor\n12. Teenagers build a wheelchair ramp for the whole street in a weekend\n13. Farmers test robots that pull weeds one by one\n14. Library lends out tools, tents and a telescope\n15. Storm leaves the harbour without power for a night",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "alphabet",
+  "goal": "Put these towns in alphabetical order, and leave out the ones on an island.\n\n- Bergen\n- Ghent\n- Porto\n- Kraków\n- Ljubljana\n- Aarhus\n- Valencia\n- Trieste\n- Tartu\n- Galway\n- Graz\n- Turku\n- Bilbao\n- Utrecht\n- Split\n- Košice\n- Lyon\n- Ioannina\n- Funchal\n- Gdańsk",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "one presentation",
+  "goal": "Make a presentation with 12 slides about our bakery for the bank: who we are, numbers, plans, what we need. One thread through all of it.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a CV",
+  "goal": "Here is my CV. Make it stronger, one page, for a job as head of a museum shop.\n\n- Sold tickets at the city museum, 2014 to 2016\n- Ran the shop of the maritime museum, 2016 to 2020\n- Raised its sales by a third\n- Trained six people\n- Built the online shop with a student\n- Organised three book fairs\n- Speaks German, English and some Dutch\n- Loves old maps\n- First aider\n- Degree in history",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a test plan",
+  "goal": "Write a test plan for the booking page as one document: aims, what is tested in which order, risks, who signs. These stories are in it:\n\n1. A guest wants to book a table on the phone\n2. A waiter wants to see which tables are free\n3. The cook wants to mark a dish as sold out\n4. The owner wants to see what sold best this month\n5. A guest wants to cancel without calling\n6. A waiter wants to split a bill\n7. The cook wants to see allergies in red\n8. The owner wants to change prices for the weekend\n9. A guest wants to leave a tip by card\n10. A waiter wants to move an order to another table\n11. The owner wants to export the day as a file\n12. A guest wants the menu in English",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "compare reviews",
+  "goal": "What do these reviews have in common, and what should the maker change?\n\n1. Came in two days, but one leg of the table is shorter than the others. I folded a beer mat under it. Fine for the price.\n2. Bought it for my mother, who now calls me to say how quiet it is. Wonderful.\n3. The colour isn't what the photo shows. It's nearly green. Sent it back, and nobody has answered for a week.\n4. Does what it should. Nothing more to say.\n5. The second one I've bought. The first lasted eight years.\n6. It arrived broken. The replacement arrived broken. I gave up.\n7. Good sound, terrible app. You need an account to change the volume!\n8. My cat loves the box. The lamp is nice too.\n9. Too small for my kitchen, which is my own fault: measure first.\n10. After a month the handle came off. The shop mended it for nothing, so four stars.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "case studies",
+  "goal": "Create 16 case studies for a training in customer service, about 120 words each. They must not resemble each other.",
+  "pile": true,
+  "things": 16,
+  "many": "case studies",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "exam questions",
+  "goal": "Give me 25 exam questions on photosynthesis, each with a model answer of about 50 words, and don't ask the same thing twice.",
+  "pile": true,
+  "things": 25,
+  "many": "questions",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "characters for a game",
+  "goal": "Invent 18 characters for a role-playing game, each with a name, a trade, a secret and a fear, about 70 words. No two with the same trade.",
+  "pile": true,
+  "things": 18,
+  "many": "characters",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "lives in lighthouses",
+  "goal": "Make up 20 short biographies of people who lived in a lighthouse, 90 words each, no two from the same country.",
+  "pile": true,
+  "things": 20,
+  "many": "biographies",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "sections of one page",
+  "goal": "Make a one-page website for a jazz club with 9 sections, each of them looking different.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a seating plan",
+  "goal": "Make a seating plan for 12 guests who all have different trades, so that nobody sits next to someone who does something alike.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "eight friends and a dinner",
+  "goal": "Write a conversation between 8 friends who all want something different for dinner, until they agree.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "slides, no two alike",
+  "goal": "Create a talk of 14 slides about our year at the museum, no two slides with the same layout.",
+  "pile": false,
+  "held": true
+ }
+]

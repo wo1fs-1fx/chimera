@@ -4040,7 +4040,8 @@ const editable = (el, m) => (el.dataset.index === undefined || m.status === "pen
 const openSteps = new Set();
 
 function phaseText(t, pending) {
-  const steps = t.steps || [];
+  const steps = t.steps || [], pile = t.pile && pilePhase(t); // pile.js
+  if (pile) return pile;
   const done = steps.filter((s) => s.status === "done" || s.status === "library").length;
   // Round prefix only in iterate-until-done mode (rounds > 1).
   const rp = t.rounds > 1 && t.round && t.phase !== "done" ? `Round ${t.round}/${t.rounds} · ` : "";
@@ -4148,7 +4149,7 @@ function fillTask(el, m) {
   const steps = t.steps || [];
   const led = { waiting: "off", running: "ice pulse", done: "ice", library: "ice", failed: "brick" };
   const key = (s) => `${m.task_id || t.started}:${s.id}`;
-  const stepsHTML = steps.map((s) => {
+  const stepsHTML = t.pile ? "" : steps.map((s) => {
     const open = openSteps.has(key(s)) && s.output;
     const l = s.status === "failed" && s.error === "cancelled" ? "off" : led[s.status] || "off";
     return `<li><span class="led ${l}"></span><div><b>${esc(s.title)}</b>${stepSub(s, t)}</div>
@@ -4156,7 +4157,7 @@ function fillTask(el, m) {
       ${open ? `<div class="sout">${md(s.output)}</div>` : ""}</li>`;
   }).join("");
   const phase = planPhase(m), bad = t.phase === "error";
-  const foot = t.phase === "planning" ? [] : [t.planner_model ? `Planned on ${deviceLabel(t.planner_device, t.planner_owner)} with ${t.planner_model}` : "",
+  const foot = t.phase === "planning" || t.pile ? [] : [t.planner_model ? `Planned on ${deviceLabel(t.planner_device, t.planner_owner)} with ${t.planner_model}` : "",
     t.synth_model ? `combined on ${deviceLabel(t.synth_device, t.synth_owner)} with ${t.synth_model}` : "",
     t.mend_model && t.phase !== "mending" ? `repaired on ${deviceLabel(t.mend_device, t.mend_owner)} with ${t.mend_model}` : "",
     t.reviewer_model && t.phase !== "reviewing" ? `reviewed on ${deviceLabel(t.reviewer_device, t.reviewer_owner)} with ${t.reviewer_model}` : "",
@@ -4167,13 +4168,13 @@ function fillTask(el, m) {
   if (folded) setHTML(plan, `<button type="button" class="plan-head" data-run aria-expanded="false"><i class="fold" aria-hidden="true"></i>${head}${FOLD_DO}</button>`);
   else setHTML(plan, `${pending ? `<div class="plan-head"><span class="led ice pulse"></span>${head}</div>` : `<button type="button" class="plan-head" data-run aria-expanded="true"><i class="fold" aria-hidden="true"></i>${head}${FOLD_DO}</button>`}
     ${t.summary ? `<p class="plan-summary">${esc(t.summary)}</p>` : ""}
-    ${steps.length ? `<ol class="steps">${stepsHTML}</ol>` : ""}
+    ${t.pile ? pileCard(t, key, pending) : steps.length ? `<ol class="steps">${stepsHTML}</ol>` : ""}
     ${checkLines(t)}
     ${vmcTaskLines(t)}
     ${t.note && !(m.note || "").includes(t.note) ? `<p class="plan-foot">${esc(t.note)}</p>` : ""}
     ${foot.length ? `<p class="plan-foot">${esc(foot.join(", ").replace(/^./, (c) => c.toUpperCase()))}.</p>` : ""}`);
   let html = md(m.content, pending ? {} : editable(el, m));
-  if (pending && t.phase === "combining") {
+  if (pending && t.phase === "combining" && !t.pile) {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
   }

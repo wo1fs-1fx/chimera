@@ -18,6 +18,9 @@ two tries that get nowhere end it, and the repairs a round gets are limited; a l
 result so far, the combine's edits go into it, even with a one-step plan or a plan of another kind; edits that never land
 stop the loop; and the person gets the best round, with the note and the card describing that one, whether the loop ran
 out, stopped, was cancelled, or a later round couldn't finish. Long worker output reaches the combine whole.
+Section 12 is a long task that's a pile, 24 questions to answer: its parts go to both computers and a program joins them,
+with no planner and no combine; an answer that's missing is asked for in the same conversation; one that nobody gives is
+named; and a request that a model finds no pile goes to the planner.
 Usage: python3 hydra_test.py <chimera binary> <workdir>"""
 import hashlib, http.client, json, os, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -397,6 +400,48 @@ def section10():
           [c.get("outcome") for c in cs] == ["cut_off"] and not jobs(since(n0), "reviewer"), brief(rec, last))
     m = saved(evs)
     check("10.12 the saved reply's note says it was cut off", "cut off" in (m.get("note") or ""), str(m.get("note")))
+
+
+def section12():
+    """A long task that is a pile of equal things (app/hydra_pile.go)."""
+    set_models(OLLAMA_A, [BIG])
+    set_models(OLLAMA_B, [MID])
+    wait_for(lambda: sorted(m["name"] for d in state(A_UI)["network"]["devices"] if d.get("lending") for m in d.get("models") or []) == ["big:70b", "mid:14b"], "both lending their own model", 40)
+
+    def pile(word):
+        return "Answer each of these questions in a sentence. %s\n\n%s" % (word, "\n".join("%d. What is %d times %d?" % (n, n, n) for n in range(1, 25)))
+
+    def numbers(sid):
+        m = api(A_UI, "GET", "/api/sessions/" + sid)[1]["messages"][-1]
+        return [int(l.split(".", 1)[0]) for l in m["content"].splitlines() if l[:1].isdigit()], m
+
+    m0 = mark()
+    evs = sse(A_UI, "/api/task", {"goal": pile("")})
+    rec, sid = evs[-1].get("task") or {}, evs[0]["session_id"]
+    ns, m = numbers(sid)
+    jobs = [c["job"] for c in since(m0)]
+    check("12.1 a pile of 24 comes out whole, in order, with nothing twice", evs[-1]["type"] == "done" and ns == list(range(1, 25)) and "24. Answer 24." in m["content"], "%s %s" % (evs[-1]["type"], ns))
+    check("12.1 its parts went to both computers, and nobody planned or combined",
+          set(jobs) == {"pile", "part"} and jobs.count("pile") == 1 and {c["at"] for c in since(m0) if c["job"] == "part"} == {"A", "B"}, " ".join(jobs))
+    check("12.1 its card has a part for each step", (rec.get("pile") or {}).get("done") == 24 and sum(s.get("things", 0) for s in rec["steps"]) == 24 and all(s["status"] == "done" for s in rec["steps"]), json.dumps(rec.get("pile")))
+
+    m0 = mark()
+    evs = sse(A_UI, "/api/task", {"goal": pile("PILEHOLE")})
+    rec, sid = evs[-1].get("task") or {}, evs[0]["session_id"]
+    ns, m = numbers(sid)
+    again = [c for c in since(m0) if c["job"] == "part" and c["msgs"] == 4]
+    back = (rec.get("pile") or {}).get("back") or []
+    check("12.2 a missing answer goes back into its conversation, once, and is put right",
+          ns == list(range(1, 25)) and len(again) == 1 and len(back) == 1 and back[0]["what"] == "Question 7 is missing." and back[0].get("mended"), "%d again, %s" % (len(again), back))
+
+    evs = sse(A_UI, "/api/task", {"goal": pile("PILELOST")})
+    ns, m = numbers(evs[0]["session_id"])
+    check("12.3 one that nobody answers is named, and the rest is there", ns == [n for n in range(1, 25) if n != 7] and "1 of the 24 questions has no answer: 7." in (m.get("note") or ""), m.get("note"))
+
+    m0 = mark()
+    evs = sse(A_UI, "/api/task", {"goal": pile("NOTAPILE")})
+    jobs = [c["job"] for c in since(m0)]
+    check("12.4 what a model finds no pile is planned and combined as ever", evs[-1]["type"] == "done" and not (evs[-1].get("task") or {}).get("pile") and jobs[:2] == ["pile", "planner"] and jobs[-1] == "combine", " ".join(jobs))
 
 
 def section11():
@@ -834,6 +879,8 @@ def main():
     # ---- 10: checking a long task's result (A runs its script, sandboxed; facts before the review) ----
     section10()
     section11()
+
+    section12()
 
     ok = all(r["ok"] for r in it.results)
     print("\n%d of %d checks passed" % (sum(r["ok"] for r in it.results), len(it.results)))

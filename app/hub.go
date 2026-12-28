@@ -215,7 +215,7 @@ type hubStep struct {
 	Private        bool
 	Messages       []ChatMessage
 	Options        map[string]any
-	Prefer         string   // "", "largest", "fastest", "worker" (a long task's step: see hub_workers.go)
+	Prefer         string   // "", "largest", "fastest", "worker" (a long task's step: see hub_workers.go), "part" (a pile's: partScoreLocked)
 	PreferModel    string   // a computer with this model gets the step first (the helper); else Prefer decides
 	NeedCaps       []string // e.g. vision
 	NeedCtx        int      // tokens of context the step needs
@@ -1248,6 +1248,8 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 			s = 10000 - slowedBy(etaFor(m, st), away)
 		case "worker":
 			s = h.workerScoreLocked(st, d, m)
+		case "part":
+			s = h.partScoreLocked(st, d, m)
 		default:
 			size := m.ParamsB
 			if m.Fits == "tight" {
@@ -1734,6 +1736,7 @@ type submitReq struct {
 	Plugin   string          `json:"plugin,omitempty"`    // run_plugin: which plugin
 	Input    json.RawMessage `json:"input,omitempty"`     // run_plugin: its input
 	NotHere  bool            `json:"not_here,omitempty"`  // never on the asking device (work for someone else's Head)
+	Except   []string        `json:"except,omitempty"`    // nor on these: they're at it already, or it came to nothing there (hydra_pile_parts.go)
 
 	// PreferModel: run on a computer that has this model when there is one (the
 	// helper, for its three jobs); otherwise route as Prefer says. Older hubs
@@ -1753,6 +1756,7 @@ type submitReq struct {
 
 	again   bool // a long task's that was lost with its host once already (runPrompt)
 	offline bool // a chat's sent Offline (runLocalPrompt)
+	alone   bool // in the network or not at all: another computer is at it anyway (hydra_pile_parts.go)
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
@@ -1845,6 +1849,9 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 	}
 	if req.NotHere {
 		st.Exclude[d.ID] = true
+	}
+	for _, id := range req.Except {
+		st.Exclude[id] = true
 	}
 	if st.Kind == "run_plugin" {
 		_, _, st.optionsLeft = optionsWanted(req.Input)
