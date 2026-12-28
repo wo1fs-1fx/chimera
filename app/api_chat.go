@@ -440,8 +440,8 @@ func (a *App) deleteChat(id string) error {
 		return err
 	}
 	if r := longRunOf(sess); r != nil { // its steps' chats show nowhere else
-		for _, st := range r.Steps {
-			_ = a.deleteChat(st.Chat)
+		for _, c := range a.stepsOf(id, r) {
+			_ = a.deleteChat(c)
 		}
 	}
 	for _, m := range sess.Messages {

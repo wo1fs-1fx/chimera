@@ -356,6 +356,16 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.NoWeb = req.NoWeb
 		sess.CompactEvery = compactEveryOK(req.CompactEvery)
 		sess.ToolsOn = req.ToolsOn
+	} else if req.Step != nil { // a chat that's there already goes on for the run
+		if err := g.app.stepOK(req.Step); err != nil {
+			return nil, err
+		}
+		if longRunOf(sess) != nil {
+			return nil, errors.New("a run's own chat can't be a step of one")
+		}
+		if sess.StepOf == "" { // another run's step stays that one's, and shows in both
+			sess.StepOf, sess.Group = req.Step.Run, ""
+		}
 	}
 	for _, m := range sess.Messages {
 		if gen := g.Get(m.GenID); m.Status == "pending" && gen != nil {
@@ -743,7 +753,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
-	if gen.run = sess.StepOf; gen.run != "" {
+	if gen.run = sess.StepOf; req.Step != nil {
+		gen.run = req.Step.Run
+	}
+	if gen.run != "" {
 		gen.onStep = func(ev genEvent) { go g.app.stepOn(gen.run, sess.ID, ev) }
 	}
 	if gen.orch != nil && gen.tools == nil && (!toEngine || run.NoTools) {

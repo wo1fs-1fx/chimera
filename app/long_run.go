@@ -631,12 +631,22 @@ func (a *App) unfoldRun(id string) (int, error) {
 		return 0, errors.New("the run is still going")
 	}
 	n := 0
-	for _, st := range r.Steps {
-		if _, err := a.sessions.Edit(st.Chat, func(c *Session) { c.StepOf, c.Group = "", s.Group }); err == nil {
+	for _, c := range a.stepsOf(id, r) {
+		if _, err := a.sessions.Edit(c, func(c *Session) { c.StepOf, c.Group = "", s.Group }); err == nil {
 			n++
 		}
 	}
 	return n, a.sessions.Delete(id)
+}
+
+// stepsOf is the chats that are this run's own. One that went on for it and was another run's before stays that one's.
+func (a *App) stepsOf(id string, r *LongRun) (chats []string) {
+	for _, st := range r.Steps {
+		if s, err := a.sessions.Get(st.Chat); err == nil && s.StepOf == id {
+			chats = append(chats, st.Chat)
+		}
+	}
+	return chats
 }
 
 func (a *App) logRun(id string, err error) {

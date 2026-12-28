@@ -134,6 +134,51 @@ func TestALongRunIsOneChatInTheList(t *testing.T) {
 	}
 }
 
+// Whoever built something mends it later in the same chat: for the run it was built in, or for another one.
+func TestAChatThatIsThereGoesOnForARun(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	g, _ := a.sessions.AddGroup("Scenes")
+	o.next(toolsSay("A boat."))
+	boat, _ := send(chatReq{Message: "Build a boat.", Model: "eyes:12b", Here: true, Group: g.ID})
+	first, second := aRun(t, a, g.ID), aRun(t, a, g.ID)
+	goOn := func(run, title string) *Session {
+		o.next(toolsSay("Mended."))
+		s, _ := send(chatReq{SessionID: boat.ID, Message: "Mend it.", Model: "eyes:12b", Here: true, Step: &runStepReq{Run: run, Phase: "mending", Title: title}})
+		return s
+	}
+	if s := goOn(first, "The boat mended"); s.StepOf != first || s.Group != "" || s.Title != boat.Title {
+		t.Errorf("the chat went on for a run: of %q, group %q, %q", s.StepOf, s.Group, s.Title)
+	}
+	if s := goOn(second, "The boat once more"); s.StepOf != first {
+		t.Errorf("a step of one run became another's: %q", s.StepOf)
+	}
+	for id, title := range map[string]string{first: "The boat mended", second: "The boat once more"} {
+		if r := runNowIs(t, a, id); len(r.Steps) != 1 || r.Steps[0].Chat != boat.ID || r.Steps[0].Title != title || r.Steps[0].Status != "done" || r.Steps[0].Turns != 1 {
+			t.Errorf("%s: %+v", title, r.Steps)
+		}
+	}
+	if l := a.sessions.List(); len(l) != 2 {
+		t.Errorf("the list: %v", titlesOf(l))
+	}
+	if _, err := a.gens.Start(chatReq{SessionID: first, Message: "Go on.", Model: "eyes:12b", Here: true, Step: &runStepReq{Run: second}}); err == nil {
+		t.Error("a run became a step of another one")
+	}
+	// It goes with the run it's a step of, and with no other.
+	if err := a.deleteChat(second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.sessions.Get(boat.ID); err != nil {
+		t.Error("deleting a run took another one's step")
+	}
+	if err := a.deleteChat(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.sessions.Get(boat.ID); err == nil {
+		t.Error("the run is deleted, and its step is still there")
+	}
+}
+
 func TestARunThatEndedTakesNoMoreSteps(t *testing.T) {
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
