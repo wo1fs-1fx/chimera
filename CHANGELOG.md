@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.0** | not yet | Under a model that a 3D tool painted, Chimera says how it gets the real material; and a pile of things to make up, like 30 customers as a table, is shared out every time, with tidier headings and room for long programs; and a model in Ollama has pictures made and asks the models on your other computers |
+| **1.5.0** | not yet | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
 | **1.4.9** | with 1.5.0 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
 | **1.4.8** | with 1.5.0 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
@@ -41,15 +41,18 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
-### 1.5.0: things to make up, and the real material a sentence away
+### 1.5.0: a model here reaches your other computers
 
+- **A model in Ollama can have things made.** In a chat with **Let it use this computer** on (Session → Connectors) it has pictures painted and 3D models made by whichever of your computers has a tool for that, as the big models outside Ollama could already. Before, Qwen 4 wrote eight painting programs for one fox and wasn't done after twenty minutes. It waits for them, looks at them if it sees pictures, and can have one made again. A page it writes gets pictures of its own the same way.
+- **And it can ask another model.** *"Ask two other models what they think"* now goes to models on your other computers, by their names, and the reply says which one wrote what. They get only the words they're given: no files, no pictures, nothing of the chat.
+- **You don't have to know the switch.** Ask a model you've picked for a picture, or for another model's work, and the small **Let it use this computer?** under the message box offers it. A chat from before gets both with **Update this chat**.
+- **A model that runs on another computer still gets no tools,** as before.
 - **"A statue of white marble" from a 3D tool that paints by itself** now says under the model that the marble is paint, and that *"make it white marble"* gives it the real one. In an order of several things it's real from the start, as before.
 - **Things to make up are shared out every time.** "Write 30 customers I can test with, as a table" needs a list first of who they are, so that no two are alike. The model often wrote the whole table instead, and the task went the slow way. Now it writes the list, in 20 of 20 tries.
 - **A closing line comes alone.** Ten replies and "at the end tell me in one line which was hardest" came back with all ten replies written out twice more before that line. Now a program cuts out what's there already.
 - **Headings say what a thing is.** The portrait of a town stands under "7. Valencia" and not "Town 7". And texts that several models have written, each with a title in its own way, get the same kind of heading.
 - **Long programs come whole at the first try.** Sixteen small shops in JavaScript were thought to be five times shorter than they got, so every part was cut off in the middle and sent back for the rest. Now the first answers say how much room the next ones get.
 - **"At most 8 words" means eight.** Three of fifteen headlines had nine, and passed.
-- **A model in Ollama has pictures made, and asks your other computers.** With **Let it use this computer** on, *"paint me a watercolour of a fox"* goes to the computer with the picture tool. The model waits for it, looks at it if it sees pictures, and goes on. Before, one wrote eight painting programs for a fox and wasn't done after twenty minutes. A page it writes gets pictures of its own the same way, and *"have another model write it too"* asks one, by its name if you say which. When a message needs either, the small **Let it use this computer?** under the message box offers it. A chat from before gets both with **Update this chat**.
 
 ### 1.4.9: real stone, metal and wood on 3D models
 
