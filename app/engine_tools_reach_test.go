@@ -186,7 +186,7 @@ func TestAModelThatSeesIsShownWhatWasMade(t *testing.T) {
 	msgs := msgsOf(reqs[1])
 	last, res := msgs[len(msgs)-1], msgs[len(msgs)-2]
 	pics, _ := last["images"].([]any)
-	if last["role"] != "user" || len(pics) != 1 || !strings.Contains(res["content"].(string), "Above is the new picture: 1 `assets/fox.jpg`. Look closely") {
+	if last["role"] != "user" || len(pics) != 1 || !strings.Contains(res["content"].(string), "Above is the new picture: `assets/fox.jpg`. Look closely") {
 		t.Errorf("it's shown %d pictures: %v\n%v", len(pics), last["content"], res["content"])
 	}
 	names, _ := os.ReadDir(filepath.Join(folder, "assets"))

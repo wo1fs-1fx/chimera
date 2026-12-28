@@ -403,8 +403,28 @@ func TestAPagesPicturesAreMadeElsewhere(t *testing.T) {
 	one, _ := encodePNG(img)
 	for n := 1; n <= sheetMost; n++ {
 		data, w, h, err := contactSheet(slices.Repeat([][]byte{one}, n))
-		if err != nil || w != 1024 || h%32 != 0 || h > 1024 || len(data) == 0 {
+		if err != nil || w != 1024 && n > 1 || h%32 != 0 || h > 1024 || len(data) == 0 {
 			t.Errorf("%d pictures: %d × %d %v", n, w, h, err)
+		}
+	}
+	// One alone is shown as it is: nothing on it, and nothing round it.
+	for _, wh := range [][4]int{{1344, 768, 1024, 576}, {832, 1216, 704, 1024}, {64, 48, 64, 64}} {
+		pic := image.NewRGBA(image.Rect(0, 0, wh[0], wh[1]))
+		vmcFill(pic, pic.Rect, color.RGBA{200, 30, 30, 255})
+		b, _ := encodePNG(pic)
+		data, w, h, err := contactSheet([][]byte{b})
+		if err != nil || w != wh[2] || h != wh[3] {
+			t.Errorf("%v: %d × %d %v", wh, w, h, err)
+			continue
+		}
+		shown, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range []image.Point{{2, 2}, {12, 12}, {w - 3, 2}, {2, h - 3}, {w - 3, h - 3}, {w / 2, h / 2}} {
+			if r, g, _, _ := shown.At(at.X, at.Y).RGBA(); r>>8 < 170 || g>>8 > 70 {
+				t.Errorf("%v: something else is at %v", wh, at)
+			}
 		}
 	}
 }

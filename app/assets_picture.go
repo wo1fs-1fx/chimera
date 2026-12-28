@@ -149,9 +149,13 @@ func allPictures(asks []assetAsk) bool {
 }
 
 // contactSheet is pictures side by side on one, each whole in its place and with its number in the corner: a model that
-// sees looks at all of them for what one costs. Its sides are multiples of 32 (engineCopy says why).
+// sees looks at all of them for what one costs. Its sides are multiples of 32 (engineCopy says why). One picture is shown
+// as it is: Qwen 4 took the number on it for a fault in the picture, and looked again to be sure (Dec 28 2026).
 func contactSheet(pics [][]byte) (data []byte, w, h int, err error) {
 	n := len(pics)
+	if n == 1 {
+		return onePicture(pics[0])
+	}
 	cols := int(math.Ceil(math.Sqrt(float64(n))))
 	rows := (n + cols - 1) / cols
 	const side, gap = 1024, 8
@@ -175,6 +179,23 @@ func contactSheet(pics [][]byte) (data []byte, w, h int, err error) {
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, sheet, &jpeg.Options{Quality: 88}); err != nil {
+		return nil, 0, 0, err
+	}
+	return out.Bytes(), w, h, nil
+}
+
+// onePicture is a picture for a model that sees, at most as large as a sheet.
+func onePicture(pic []byte) (data []byte, w, h int, err error) {
+	src, _, err := image.Decode(bytes.NewReader(pic))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	b := src.Bounds()
+	f := min(1024/float64(b.Dx()), 1024/float64(b.Dy()), 1)
+	to32 := func(n int) int { return max(32, int(math.Round(float64(n)*f/32))*32) }
+	w, h = to32(b.Dx()), to32(b.Dy())
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, resample(src, w, h), &jpeg.Options{Quality: 88}); err != nil {
 		return nil, 0, 0, err
 	}
 	return out.Bytes(), w, h, nil
@@ -223,6 +244,9 @@ func (ts *toolSet) showNewPictures(jobs []*engineAssetJob) string {
 	}
 	ts.lastPic = &p
 	one, rest := len(pics) == 1, ""
+	if one {
+		names[0] = strings.TrimPrefix(names[0], "1 ")
+	}
 	if more > 0 {
 		if rest = fmt.Sprintf(" %d more are new: the next asset_status shows them.", more); !ts.has("asset_status") {
 			rest = fmt.Sprintf(" %d more are new: look_at shows you each.", more)
