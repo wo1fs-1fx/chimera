@@ -122,7 +122,7 @@ function setView(v) {
   try { localStorage.setItem("chimera.view", v); } catch { /* private mode */ }
   if (!started) { owed = true; return; } // it shows, and has what's in it once they are
   if (S) renderView(); // what changed while another one showed
-  if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); playHelperClocks(); enterChat(); }
+  if (v === "chat") { for (const draw of [...paintLate]) draw(true); playMarks(); playHelperClocks(); enterChat(); }
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
   if (v === "settings" && typeof loadApps === "function") loadApps(); // apps.js
@@ -167,7 +167,7 @@ function render() {
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
   paintDownloads();
 }
-onAwake((on) => { if (on && drawLate) render(); if (on) { playScreens(); playHelperClocks(); } });
+onAwake((on) => { if (on && drawLate) render(); if (on) { playMarks(); playHelperClocks(); } });
 
 // What each view draws from the state. The library's lists come by themselves (loadLibrary and the rest).
 function renderView() {
@@ -3380,7 +3380,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3716,7 +3716,7 @@ const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "
 const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on }))].map(rowHue).filter(Boolean))];
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
-// What one at work does at this moment (helper_now.go), as its row says it; its screen draws it (screens.js).
+// What one at work does at this moment (helper_now.go), as its row says it; its mark turns into an icon for it (marks.js).
 const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing", searching: "looking things up", trying: "trying it out" };
 
 // What a job is, in a line: its task's first sentence, said of the helper ("You are writing the lore page"
@@ -3738,19 +3738,15 @@ function helperWho(device, model) {
     : { icon: deviceIcon(d), who: device || "", model: shortModel(model) };
 }
 
-// What a row's screen shows: what its helper does now, else how it stands (screens.js draws each).
-const helperScreen = (st, doing) => (st === "running" ? ({ checking: "reading", fixing: "writing", searching: "reading", trying: "reading" }[doing] || (HELPER_DOING[doing] ? doing : "reading")) : { waiting: "waiting", failed: "failed" }[st] || "done");
-
 // A row: who does it and what, and on the right how it's going and the one fact that says most (x.fact); all
-// else about it shows when it's opened. While the reply is being written (x.live) each has a small screen of
-// what its helper does; after, its light.
+// else about it shows when it's opened. While the reply is being written (x.live) each has its computer's mark,
+// which moves and turns into an icon for what it's doing (marks.js); after, that stands still, as it ended.
 function helperRowHTML(key, st, hue, w, x, answer) {
   const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0 } = x;
-  const shows = helperScreen(st, doing);
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
     + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
     + `<span class="hl-state"${began ? ` data-began="${+began}" data-say="${esc(words)}"` : ""}>${esc(began ? helperClock(words, began) : words)}</span>`
-    + (live ? `<canvas class="hl-screen" data-row="${esc(key)}" data-doing="${shows}" aria-hidden="true"></canvas>` : '<span class="hl-dot"></span>')
+    + markHTML(key, st, hue, doing, live, x.mark)
     + `<span class="hl-does">${esc(does || jobDoes(task, name || "A question"))}</span>`
     + (name || fact ? `<span class="hl-fact">${name ? `<span class="hl-name">${esc(name)}</span>` : ""}${name && fact ? " · " : ""}${toolLineHTML(fact)}</span>` : "") + "</summary>";
   if (facts) h += `<div class="hl-facts">${toolLineHTML(facts)}</div>`;
@@ -3838,7 +3834,7 @@ function fillHelpers(el, m) {
   const open = new Set($$("details.helper[open]", box).map((d) => d.dataset.helper));
   box.innerHTML = helpersHTML(m, rows);
   for (const d of $$("details.helper", box)) if (open.has(d.dataset.helper)) d.open = true;
-  playScreens();
+  playMarks();
   playHelperClocks();
 }
 
@@ -3978,7 +3974,7 @@ function fillAssistant(el, m) {
   // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
   // press together while the chat is compacted, or move apart while its window grows.
   const phase = live ? m._phase || "" : "";
-  syncLive3d(el, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
+  syncWriter(el, m, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   syncRoomAnim(el, phase);
   $(".meta", el).classList.toggle("room-phase", !!phase);
   const regen = $('[data-msg-act="regen"]', tools);
@@ -4249,7 +4245,7 @@ function syncRegen() {
   const all = $$(".msg.assistant", $("#messages"));
   all.forEach((el, i) => {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
-    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (chat.current || liveUnsaved(el)));
+    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && !m.long_run && (chat.current || liveUnsaved(el)));
   });
   syncChange();
 }
@@ -4464,8 +4460,28 @@ function syncMark(s, on) {
   }
   s.hidden = !on;
 }
-// Beside the status line while it waits or writes; the thinking box has its own while it thinks.
+// Beside a long task's status line, while it goes on.
 function syncLive3d(el, on) { syncMark($(".live3d", el), on); }
+// Beside an ordinary reply's: the mark of the computer that writes it, in its colour in this chat, which turns into an icon
+// for what it's doing (marks.js; the user's pick, Dec 28 2026). While it thinks, the thinking box has the metal one.
+function syncWriter(el, m, on) {
+  const s = $(".writer", el), cv = s && s.firstElementChild;
+  if (!s) return;
+  s.hidden = !on;
+  if (!on) return;
+  setAttr(cv, "data-doing", writerDoes(m));
+  setAttr(cv, "data-hue", (m.device && !m.local && helperHue(m.device, m.plugin ? "" : m.model)) || HERE_HUE);
+  playMarks();
+}
+// writerDoes is what the computer that writes a reply does at this moment, going by its status line. "": it waits for you.
+const WRITER_DOES = [[/^(searching|finding|looking (up|for)|fetching|holding it to|seeing whether this needs)/i, "searching"], [/^(running|playing|opening|scrolling|letting|starting a hidden|step \d)/i, "trying"],
+  [/^(having|drawing|making|laying)/i, "drawing"], [/^checking/i, "checking"], [/^thinking/i, "thinking"]];
+function writerDoes(m) {
+  if (m._ask) return "";
+  if (m.plugin) return /3d|mesh|model|rig/i.test(m.plugin) ? "modeling" : "drawing";
+  const says = String(m._runner || ""), at = WRITER_DOES.find(([re]) => re.test(says));
+  return at ? at[1] : (m.content || "").trim() ? "writing" : "reading";
+}
 // ---------- compaction, in 8-bit (the user's ask, Dec 17 2026) ----------
 // ChimeraLink's language in the compaction's purple: 16-px pixel icons (.chi, crisp edges on a 16 × 16
 // grid) and lights of 2-px blocks a pixel apart that step a whole block at a time (its .chi-led and mark).

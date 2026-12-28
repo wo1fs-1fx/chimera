@@ -39,7 +39,7 @@
    state's drawing at each size, --m the one that shows, --lc its colour. One that moves is a window its frames slide past, a whole one at
    a time, in a strip of their own (::before): sliding is all the graphics card's work, where a mask or a
    background that moves is drawn again, and Chrome looks at it 60 times a second. */
-.led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
+.led, .chi-led, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
   --n: 11px; --m: var(--l, var(--l-off)); display: inline-block; flex: none; width: var(--n); height: var(--n); background: var(--lc, var(--pewter));
   -webkit-mask: var(--m) 0 0 / auto 100% no-repeat; mask: var(--m) 0 0 / auto 100% no-repeat;
 }
@@ -53,7 +53,7 @@
 .chi-led[data-state="loading"] { --lc: var(--ice); }
 .chi-led[data-state="waiting"] { --l: var(--l-wait); --s: var(--s-wait); --beat: 1.2s steps(4); }
 .chat-row .led, .msg .meta .led, .engine-line .led, .rail .led, .checks li .led, .steps li .led, .plan-checks li .led, .vmc-back .led,
-.vmc-dlg .vd-back .led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
+.vmc-dlg .vd-back .led, .chi-led, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
   --n: 8px; --m: var(--s, var(--s-off));
 }
 .cab-head .chi-led, .drv-head .chi-led { --n: 11px; --m: var(--l, var(--l-off)); }
@@ -61,16 +61,11 @@
 .task-badge:not(.cmd-chip)::before { content: ""; --s: var(--s-on); --lc: currentColor; }
 .mode-badge::before { --lc: var(--pewter); }
 /* A helper's, in its own colour (app.js's helperHue) */
-.hl-dot, .helpers-dot { --s: var(--s-on); --lc: rgb(var(--h)); }
-.hl-dot { --l: var(--l-on); --n: 11px; --m: var(--l); } /* as big as a screen's (screens.js) */
-.helper.st-running .hl-dot { --l: var(--l-busy); --beat: 1s steps(4); }
-.helper.st-waiting .hl-dot { --l: var(--l-wait); --beat: 1.2s steps(4); }
-.helper.st-failed .hl-dot { --l: var(--l-err); --lc: var(--brick); }
-.helper.st-ended .hl-dot { --l: var(--l-off); }
-.led.pulse, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"]), .helper:is(.st-running, .st-waiting) .hl-dot {
+.helpers-dot { --s: var(--s-on); --lc: rgb(var(--h)); }
+.led.pulse, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"]) {
   position: relative; overflow: hidden; background: none; -webkit-mask: none; mask: none;
 }
-.led.pulse::before, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"])::before, .helper:is(.st-running, .st-waiting) .hl-dot::before {
+.led.pulse::before, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"])::before {
   content: ""; position: absolute; left: 0; top: 0; width: calc(var(--n) * var(--frames, 4)); height: 100%; background: var(--lc, var(--pewter));
   -webkit-mask: var(--m) 0 0 / auto 100% no-repeat; mask: var(--m) 0 0 / auto 100% no-repeat; animation: slide var(--beat, 1s steps(4)) infinite;
 }

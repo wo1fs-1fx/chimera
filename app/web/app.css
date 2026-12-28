@@ -860,6 +860,8 @@ details.tool-call.err > summary { color: var(--amber); }
 .empty3d { position: relative; width: 150px; height: 150px; margin: -20px auto -8px; pointer-events: none; }
 .meta-row { display: flex; align-items: center; gap: 2px; margin-top: 8px; min-height: 20px; }
 .msg .meta-row .meta { margin-top: 0; }
+.writer { flex: none; display: grid; place-items: center; width: 16px; margin-right: 8px; } /* the mark of the computer that writes a reply (marks.js) */
+.writer[hidden] { display: none; }
 .live3d { position: relative; flex: none; width: 42px; height: 42px; margin: -12px 0 -12px -12px; pointer-events: none; display: inline-grid; place-items: center; }
 .think-anim { position: relative; flex: none; width: 40px; height: 40px; margin: -12px -4px -12px -11px; pointer-events: none; display: inline-grid; place-items: center; align-self: center; }
 details.think > summary:has(.think-anim:not([hidden]))::before { display: none; } /* the moving mark stands in for the fold arrow while it thinks */
@@ -1418,16 +1420,16 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .plan-phase.bad { color: var(--brick); }
 .plan-summary { margin: 6px 0 0; color: var(--pewter); font-size: 13px; }
 .steps { margin: 12px 0 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 4px; }
-.steps li { counter-increment: step; display: grid; grid-template-columns: 20px 9px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 7px 0; border-top: 1px solid var(--edge-soft); }
-.steps li:first-child { border-top: 0; }
-.steps li::before { content: counter(step); color: var(--lead); font-size: 12px; text-align: right; padding-top: 1px; }
-.steps li .led { margin-top: 6px; }
-.steps li b { font-weight: 540; font-size: 13.5px; }
-.steps li .ssub { display: block; color: var(--lead); font-size: 12px; }
-.steps li .ssub.lib { color: var(--ice); }
-.steps li .ssub.bad { color: var(--brick); }
-.steps li .sout { grid-column: 3 / -1; margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: #1a1d20; border: 1px solid var(--edge-soft); font-size: 13px; max-height: 360px; overflow: auto; }
-.steps li .sout pre { margin: .4em 0; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 20px 9px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 7px 0; border-top: 1px solid var(--edge-soft); }
+.steps > li:first-child { border-top: 0; }
+.steps > li::before { content: counter(step); color: var(--lead); font-size: 12px; text-align: right; padding-top: 1px; }
+.steps > li > .led { margin-top: 6px; }
+.steps > li > div > b { font-weight: 540; font-size: 13.5px; }
+.steps > li .ssub { display: block; color: var(--lead); font-size: 12px; }
+.steps > li .ssub.lib { color: var(--ice); }
+.steps > li .ssub.bad { color: var(--brick); }
+.steps > li .sout { grid-column: 3 / -1; margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: #1a1d20; border: 1px solid var(--edge-soft); font-size: 13px; max-height: 360px; overflow: auto; }
+.steps > li .sout pre { margin: .4em 0; }
 .plan-foot { margin: 10px 0 0; color: var(--lead); font-size: 12px; }
 /* A pile's card (pile.js): a light for each part, a line for each computer */
 .pile-lights { display: flex; flex-wrap: wrap; margin: 10px 0 0 -5px; }
@@ -1447,32 +1449,87 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .pile-who .n { color: var(--lead); }
 @media (max-width: 520px) { .pile-who .tok { display: none; } }
 @media (pointer: coarse) { .pile-light { padding: 9px; } }
-/* A long run's card (long-run.js): a row for each phase with a light for each step, and the step that's open */
-.lr-stop { margin-left: auto; padding: 0; }
-.lr-bar { height: 4px; margin: 10px 0 2px; border-radius: 2px; background: var(--edge-soft); overflow: hidden; }
-.lr-bar[hidden] { display: none; }
-.lr-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--ice); transition: width .6s; }
-.lr-phases { list-style: none; margin: 10px 0 0; padding: 0; }
-.lr-phases li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 0 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--edge-soft); }
-.lr-phases li:first-child { border-top: 0; }
-.lr-phases b { font-weight: 540; font-size: 13.5px; }
-.lr-phases .next b { color: var(--pewter); font-weight: 480; }
-.lr-n { color: var(--pewter); font-size: 12.5px; text-align: right; }
-.lr-mark::before { content: "○"; color: var(--lead); font-size: 12px; }
-.lr-phases .now .lr-mark::before { content: "●"; color: var(--ice); }
-.lr-phases .done .lr-mark::before { content: "✓"; color: var(--ice); }
-.lr-phases .pile-lights { grid-column: 2 / -1; margin: 3px 0 0 -5px; max-height: 260px; overflow: auto; }
-.lr-step { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--edge-soft); border-radius: 9px; background: #1a1d20; font-size: 13px; }
-.lr-step[hidden] { display: none; }
-.lr-step-head { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; }
-.lr-step-head b { font-weight: 540; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
-.lr-step-head .link { padding: 0; }
-.lr-step-head .ssub { flex-basis: 100%; color: var(--lead); font-size: 12px; }
-.lr-turns { margin-top: 8px; max-height: min(56vh, 560px); overflow: auto; }
-.lr-turns details.think, .lr-turns .att-told { margin: 0 0 8px; }
-.lr-said.before { opacity: .72; }
+/* A long run's block (long-run.js): a long task's card, with each step's prompts under it, a prompt's log under that, and
+   the computers at its foot. The whole of its head minimizes it. */
+.long-run .plan { container: lr / inline-size; }
+.long-run .plan-head { position: relative; }
+.lr-logo { position: relative; flex: none; width: 40px; height: 40px; margin: -12px -7px -12px -11px; pointer-events: none; display: inline-grid; place-items: center; align-self: center; } /* the metal logo while it's at work, as a thinking box's */
+.lr-logo[hidden], .lr-in[hidden] { display: none; }
+.lr-head { display: contents; }
+.lr-head .fold, .lr-few { align-self: center; }
+.lr-head .fold { background: var(--pewter); }
+.lr-head .fold.down { -webkit-mask-image: var(--fold-down); mask-image: var(--fold-down); }
+.long-run .plan-title { min-width: 0; overflow-wrap: anywhere; }
+.long-run .plan-phase { flex: 1 1 14em; }
+.lr-acts { display: flex; gap: 16px; margin-left: auto; }
+.lr-acts button { padding: 0; border: 0; background: none; color: var(--pewter); font: inherit; font-size: 12.5px; cursor: pointer; }
+.lr-do::after { content: ""; position: absolute; inset: -14px -16px; }
+.lr-stop { position: relative; z-index: 1; text-decoration: underline; text-underline-offset: 3px; }
+.long-run .plan-head:hover .lr-do, .lr-stop:hover { color: var(--silver); }
+.lr-few { display: flex; align-items: center; gap: 14px; margin-right: 10px; }
+.lr-few .free canvas { opacity: .34; }
+/* The steps: the box is grey until the step is done, and moves while it's at work */
+.led.wait { --l: var(--l-on); --s: var(--s-on); --lc: #596067; }
+.led.wait.pulse { --l: var(--l-busy); --s: var(--s-busy); --lc: #8f969d; --beat: 1s steps(4); }
+.long-run .steps > li { position: relative; }
+.long-run .steps > li .ssub { color: #838a91; }
+.long-run .steps > .next > div > b { color: var(--pewter); font-weight: 480; }
+.long-run .steps > li > .link::after { content: ""; position: absolute; inset: 0; } /* a click anywhere on it */
+.long-run .steps > li:hover > .link { color: var(--silver); }
+.long-run .bad { color: var(--brick); }
+.long-run .plan .helpers { margin: 14px 0 0; }
+/* A step that's open: its prompts */
+.lr-prompts { position: relative; z-index: 1; grid-column: 3 / -1; min-width: 0; margin: 4px 0; border: 1px solid var(--edge-soft); border-radius: 9px; background: #1a1d20; font-size: 13px; overflow: hidden; }
+.lr-prompts > * + * { border-top: 1px solid var(--edge-soft); }
+.lr-prompts > div > .link { display: block; width: 100%; padding: 8px 12px; text-align: left; }
+.lr-round { padding: 7px 12px 5px; color: var(--pewter); font-size: 12px; }
+.lr-row { display: grid; grid-template-columns: 16px auto minmax(0, 1fr) auto 56px 8px; gap: 0 12px; align-items: center; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.lr-row > canvas, .rl > canvas { justify-self: center; }
+.lr-row:hover { background: rgba(255, 255, 255, .025); }
+.lr-row .hl-who { font-size: 12.5px; font-weight: 520; }
+.lr-row .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-row .says, .lr-row .long { color: var(--pewter); font-size: 12.5px; }
+.lr-row .says { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-row .long { text-align: right; white-space: nowrap; }
+.lr-row .says.bad { color: var(--brick); }
+.lr-row .fold { color: var(--pewter); }
+/* A prompt that's open: its log, on a thread in its computer's colour. A click on its row closes it */
+.lr-log { padding: 2px 16px 14px 12px; border-top: 1px solid var(--edge-soft); background: #16191c; }
+.rl { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 14px; padding-top: 14px; }
+.rl:has(+ .rl)::after { content: ""; position: absolute; left: 7px; top: 34px; bottom: -11px; width: 2px; background: repeating-linear-gradient(rgb(var(--h)) 0 2px, transparent 2px 6px); opacity: .5; }
+.rl > canvas { position: relative; top: 4px; }
+.rl .hd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 12.5px; }
+.rl .hd b { font-size: 12.5px; font-weight: 540; }
+.rl .hd > span { color: var(--pewter); }
+.rl .hd .link { margin-left: auto; padding: 1px 0; }
+.rl p { margin: 2px 0 0; max-width: 96ch; color: #b9bec3; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rl p.cut { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rl p.cut.more { -webkit-line-clamp: 8; }
+.rl pre { margin: 7px 0 0; padding: 10px 12px; max-height: 60vh; border: 1px solid var(--edge-soft); border-radius: 8px; background: var(--well); color: var(--silver); font: 12px/1.55 var(--mono); overflow: auto; }
+.rl pre .add, .rl pre .del { display: block; }
+.rl pre .add { color: #a8d982; }
+.rl pre .del { color: #f2808a; opacity: .75; }
+.rl-said { margin-top: 2px; max-width: 96ch; }
+.rl-said.cut { max-height: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
+.rl-said > :first-child, .rl-made > :first-child { margin-top: 0; }
+.rl-said > :last-child, .rl-made > :last-child { margin-bottom: 0; }
+.rl-made { margin-top: 6px; }
+.lr-more { padding: 12px 0 0 30px; }
 .lr-dim { margin: .4em 0; color: var(--lead); }
-.helpers.lr-who summary { cursor: pointer; }
+@container lr (max-width: 520px) {
+  .long-run .plan-head { gap: 2px 12px; }
+  .long-run .plan-title { flex: 1; }
+  .lr-acts { order: 1; }
+  .long-run .plan-phase { order: 2; flex-basis: 100%; }
+  .lr-few { order: 3; flex: 1; justify-content: space-between; margin: 0; padding: 8px 4px 0; }
+  .long-run .steps > li { grid-template-columns: 9px 9px minmax(0, 1fr) auto; }
+  .lr-prompts { grid-column: 1 / -1; }
+  .lr-row { grid-template-columns: 16px auto minmax(0, 1fr) auto 8px; min-height: 44px; }
+  .lr-row .says { grid-column: 3 / -1; grid-row: 2; max-width: none; }
+  .lr-row .says:empty { display: none; }
+  .lr-log { padding: 2px 12px 14px 10px; }
+  .rl { gap: 0 10px; }
+}
 .chi.run-ico { margin-right: 6px; color: var(--pewter); vertical-align: -2px; }
 #chat-run { flex: none; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12px; color: var(--lead); }
@@ -1970,9 +2027,12 @@ details.helper > summary:hover { background: rgba(255, 255, 255, .025); }
 .hl-top .hl-who { font-weight: 520; }
 .hl-model { color: var(--pewter); min-width: 0; overflow-wrap: anywhere; }
 .hl-state, .hl-fact { color: var(--pewter); text-align: right; white-space: nowrap; }
-.hl-screen, summary > .hl-dot { grid-column: 4; grid-row: 1 / span 2; } /* what it's doing (screens.js), its light once the reply is done */
-.hl-screen { width: 74px; height: 32px; margin-left: 4px; color: rgb(var(--h)); }
-.st-failed .hl-screen { color: var(--brick); }
+/* Its computer's mark (marks.js), which gives itself its size: 14 px, in whole blocks */
+canvas.mk { display: block; flex: none; width: 16px; height: 14px; image-rendering: pixelated; }
+canvas.mk[hidden] { display: none; }
+.helper canvas.mk { grid-column: 4; grid-row: 1 / span 2; justify-self: center; }
+.helper:is(.st-waiting, .st-ended) canvas.mk { opacity: .34; }
+.helper > summary { min-height: 54px; }
 .hl-does { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-name { color: rgb(var(--ht)); }
 .hl-facts { margin: 0 12px 8px 38px; font-size: 12.5px; color: var(--pewter); }
@@ -1980,7 +2040,7 @@ details.helper > summary:hover { background: rgba(255, 255, 255, .025); }
 .helpers { container-type: inline-size; } /* a narrow chat, a phone: what it does over two lines, its fact under it */
 @container (max-width: 520px) {
   details.helper > summary { grid-template-columns: 16px minmax(0, 1fr) auto; }
-  .hl-screen, summary > .hl-dot { grid-column: 3; align-self: start; }
+  .helper canvas.mk { grid-column: 3; align-self: start; top: 2px; position: relative; }
   .hl-state { grid-column: 2; text-align: left; }
   .hl-does { grid-column: 2 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
   .hl-fact { grid-column: 2 / -1; text-align: left; white-space: normal; overflow-wrap: anywhere; }

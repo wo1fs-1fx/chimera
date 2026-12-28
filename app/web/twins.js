@@ -71,10 +71,10 @@ function twinsHTML(t, live) {
   const he = live && t.doing === "fixes", at = live && { writes: "writing checks", tries: "trying it out", doubts: "looking again", reads: "reading it" }[t.doing], unread = !live && t.over === "unread" && !tried;
   let h = `<div class="helpers-head">${chi("users")}<b>Romulus &amp; Remus</b><span class="helpers-sum">${esc(sum)}</span></div>`;
   h += row("Romulus", t.romulus || {}, twinHue(t.romulus || {}, HERE_HUE), he ? "running" : live ? "waiting" : "done", {
-    words: he ? "putting it right" : live ? (t.doing === "runs" ? "Chimera is running it" : "waiting") : "done", doing: "writing",
+    words: he ? "putting it right" : live ? (t.doing === "runs" ? "Chimera is running it" : "waiting") : "done", doing: "fixing",
     does: he ? "Goes through what was found" : last.fixed || last.not || (did ? turns.filter((x) => x.fixed && !x.undone).pop().fixed : "Wrote it"), fact: did ? plural(did, "change") : "" });
   h += row("Remus", t.remus || {}, twinHue(t.remus || {}, REMUS_HUE), at ? "running" : live ? "waiting" : unread ? "failed" : "done", {
-    words: at || (live ? "waiting" : unread ? "not read" : tried ? (read ? "tried and read it" : "tried it out") : read > 1 ? "read it twice" : read ? "read it" : "not needed"), doing: t.doing === "writes" ? "writing" : "reading",
+    words: at || (live ? "waiting" : unread ? "not read" : tried ? (read ? "tried and read it" : "tried it out") : read > 1 ? "read it twice" : read ? "read it" : "not needed"), doing: { writes: "writing", tries: "trying" }[t.doing] || "reading",
     does: (saw.finds || []).length ? saw.finds.map((f) => f.wrong).join(" ") : !his.length ? "Goes over it with fresh eyes" : saw.by === "tries" ? twinTried(saw, "").replace("Remus tried it out: ", "").replace(/^./, (c) => c.toUpperCase())
       : his.length > 1 ? "Nothing more to find" : "Nothing wrong with it", fact: twinFound(his) ? `${twinFound(his)} found` : "" });
   const steps = found || tried ? twinSteps(t) : "", end = live ? "" : twinEnds(t);
@@ -105,7 +105,7 @@ function fillTwins(el, m) {
   const open = $$("details[open]", box).map((d) => d.dataset.helper || "more");
   box.innerHTML = twinsHTML(m.as_written ? { ...m.twins, first: "" } : m.twins, live); // changed by you since: it's yours
   for (const d of $$("details", box)) if (open.includes(d.dataset.helper || "more")) d.open = true;
-  if (live) playScreens();
+  playMarks();
 }
 
 $("#chk-twins").addEventListener("change", (e) => {

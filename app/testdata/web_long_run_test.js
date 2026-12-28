@@ -1,76 +1,105 @@
-// Run by long_run_test.go with Node, given a run's record as Chimera writes it. The card of a long run (web/long-run.js):
-// a row for each phase with a light for each step, how far it is and about how long is left, and a row for each computer.
+// Run by long_run_test.go with Node, given a run's record as Chimera writes it. The block of a long run (web/long-run.js):
+// its phases as numbered steps, how far it is and about how long is left, each step's prompts, and a row for each computer.
+// Then the block on a page of its own: what's open in it stays as it was while the run goes on.
 "use strict";
 const fs = require("fs"), path = require("path");
-const web = path.join(__dirname, "..", "web"), read = (f) => fs.readFileSync(path.join(web, f), "utf8"), app = read("app.js");
+const web = path.join(__dirname, "..", "web"), read = (f) => fs.readFileSync(path.join(web, f), "utf8").replace(/^"use strict";/, ""), app = read("app.js");
 const given = JSON.parse(fs.readFileSync(process.argv[2], "utf8")), r = given.run, now = given.now;
 const fn = (name) => { const at = app.search(new RegExp(`^function ${name}\\(`, "m")); if (at < 0) throw new Error(`app.js has moved: no ${name}`); return app.slice(at, app.indexOf("\n}\n", at) + 2); };
 const line = (re) => { const m = app.match(re); if (!m) throw new Error(`app.js has moved: ${re}`); return m[0]; };
 let fails = 0, checks = 0;
 const same = (got, want, what) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
 
-const S = { device: { name: "Studio" }, network: { devices: [] } };
+const S = { device: { name: "Studio" }, network: { devices: [] } }, HUE = { Laptop: "#e2b062", Attic: "#b39ddb" };
 const env = {
-  S, HERE_HUE: "#5d9db5", helperHue: (d) => ({ Laptop: "#e2b062", Attic: "#b39ddb" }[d] || "#dadde0"), md: (s) => `<p>${s.replace(/</g, "&lt;")}</p>`,
+  S, HERE_HUE: "#5d9db5", helperHue: (d, model) => (model ? "#000000" : HUE[d] || "#dadde0"), md: (s) => `<p>${s.replace(/</g, "&lt;")}</p>`, $: () => null, $$: () => [], setHTML() {}, setText() {}, api: async () => ({}), roundHTML: () => "", toast() {},
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
-  fmtNum: (n) => Number(n).toLocaleString("en-US"), plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, chi: (n) => `<i class="chi-${n}"></i>`, FOLD_DO: "",
-  document: { addEventListener() {} }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
-  helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "imac", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 },
+  fmtNum: (n) => Number(n).toLocaleString("en-US"), plural: (n, w) => `${Number(n).toLocaleString("en-US")} ${w}${n === 1 ? "" : "s"}`, chi: (n) => `<i class="chi-${n}"></i>`, FOLD_DO: "",
+  document: { addEventListener() {} }, window: {}, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
+  helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "computer", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 }, highlightCode: (s) => env.esc(s),
 };
-const names = ["lrHead", "lrSums", "lrLeft", "lrPhases", "lrComputers", "lrStepHTML", "lrRead", "lrStands"];
-const lib = new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), line(/^const helperScreen = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
-  read("pile.js").replace(/^"use strict";/, ""), read("long-run.js").replace(/^"use strict";/, "")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
-const words = (h) => h.replace(/<li/g, " | <li").replace(/<details/g, " | <details").replace(/<[^>]*>/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-const lights = (h) => [...h.matchAll(/<button type="button" class="pile-light([^"]*)" data-lr-step="([^"]*)" title="([^"]*)"[^>]*><span class="led ([\w ]+)"([^>]*)>/g)].map((m) => ({ on: m[1].trim(), chat: m[2], says: m[3], led: m[4], hue: (m[5].match(/--h:([\d, ]+)/) || [])[1] || "" }));
-const copy = (x) => JSON.parse(JSON.stringify(x));
+const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan"];
+const lib = new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
+  read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
+const words = (h) => h.replace(/<details/g, " | <details").replace(/<[^>]*>/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
+const copy = (x) => JSON.parse(JSON.stringify(x)), far = (x, folded = false, at = now) => lib.lrFar(x, lib.lrBlocks(x), folded, at), steps = (x, at = now) => lib.lrBlocks(x).map((b, i) => words(lib.lrStepHTML(x, b, i, false, at)));
 
 // ---------- while it goes on ----------
-same(r.phases.map((p) => lib.lrStands(r, p)), ["done", "now", "next", "next"], "where each phase stands");
-same(r.phases.map((p) => (lib.lrLeft(r, p, now) === null ? null : Math.round(lib.lrLeft(r, p, now)))), [0, 360, 540, null], "what's left of each: by its own steps, by earlier runs, and nobody can say");
-same(lib.lrHead(r, now), { title: "Phase 2 of 4: Parts & <more>", words: "5 of 6 steps done · 10 min so far · at least 15 min left" }, "the head, with one phase nobody knows");
+const bs = lib.lrBlocks(r);
+same(bs.map((b) => [b.id, b.stands, b.prompts.length, b.over, b.of]), [["plan", "done", 2, 2, 2], ["parts", "now", 4, 3, 6], ["light", "next", 0, 0, 0], ["new", "next", 0, 0, 0]].map((x, i) => (i > 1 ? [x[0], x[1], 0, 0, bs[i].of] : x)), "its steps, and how far each is");
+same(r.phases.map((p) => (lib.lrLeft(r, p, now) === null ? null : Math.round(lib.lrLeft(r, p, now)))), [0, 360, 540, null], "what's left of each: by its own prompts, by earlier runs, and nobody can say");
+same(far(r), "Step 2 of 4 · 10 min so far · at least 15 min left", "beside the title, with one step nobody knows");
 const known = copy(r); known.phases.pop();
-same(lib.lrHead(known, now).words, "5 of 6 steps done · 10 min so far · about 15 min left", "and when all are known");
-same(Math.round(100 * lib.lrSums(known, now).share), 40, "how far the bar is");
-let h = lib.lrPhases(r, "b1", now), l = lights(h);
-same(words(h), "| Plan 2 · 4 min | Parts & &lt;more&gt; 3 of 6 · about 6 min left | Light usually 9 min | New", "a row for each phase");
-same(l.map((x) => x.led), ["ice", "brick", "ice", "ice", "ice pulse", "off"], "a light for each step, as it stands");
-same(l.map((x) => x.hue), ["93, 157, 181", "", "179, 157, 219", "93, 157, 181", "179, 157, 219", ""], "in its computer's colour, and none for one that broke or was called off");
-same(l.map((x) => x.on), ["", "", "on", "", "", ""], "the open one is marked");
-same([l[2].says, l[4].says, l[5].says], ["The boat: done on Attic, 2 min", "The &lt;b&gt;lamp&lt;/b&gt;: going on on Attic", "The gull: called off on Studio, 1 min"].map((s) => s.replace("going on on", "going on on")), "a light says what it is");
-same(/<b>lamp|<more>/.test(h), false, "a title with marks in it stays words");
+same([far(known), far(known, true)], ["Step 2 of 3 · 10 min so far · about 15 min left", "Step 2 of 3: parts & <more> · about 15 min left"], "when all are known, and minimized to one line");
+same(steps(r), ["Plan On Studio and Attic, 2 prompts, 200 tokens, 4 min, 1 failed Show", "Parts & <more> On Attic and Studio, 3 of 6 prompts done, about 6 min left Show", "Light After step 2, usually 9 min", "New After step 3"], "a line for each step");
+const led = (i) => lib.lrStepHTML(r, bs[i], i, false, now).match(/class="led ([\w ]+)" role="img" aria-label="([\w ]+)"/).slice(1).join(": ");
+same([led(0), led(1), led(2)], ["ice: done", "wait pulse: at work", "wait: not begun"], "a box is grey until its step is done, and moves while it's at work");
+same(/<more>/.test(lib.lrStepHTML(r, bs[1], 1, false, now)), false, "a name with marks in it stays words");
+same([/data-lr-step="plan" aria-expanded="false"/.test(lib.lrStepHTML(r, bs[0], 0, false, now)), words(lib.lrStepHTML(r, bs[0], 0, true, now)).endsWith("Hide")], [true, true], "Show opens it, Hide closes it");
 const first = copy(r); first.steps = first.steps.filter((s) => s.phase !== "parts" || s.chat === "b3");
-same(Math.round(lib.lrLeft(first, first.phases[1], now)), 540, "with no step done yet it goes by the last runs: 15 minutes, 6 of them gone");
+same(Math.round(lib.lrLeft(first, first.phases[1], now)), 540, "with nothing done yet it goes by the last runs: 15 minutes, 6 of them gone");
 const slow = copy(first); slow.phases[1].usual_s = 60;
 same(Math.round(lib.lrLeft(slow, slow.phases[1], now)), 20, "and never below nothing");
 
-// ---------- the computers ----------
-h = lib.lrComputers(r, { b3: { doing: "thinking" } });
-same(words(h), "Computers 1 of 2 at work | Studio gemma4:12b free Waits for the next step 2 done | Attic gemma4:12b thinking The &lt;b&gt;lamp&lt;/b&gt; Parts & &lt;more&gt; · 1 done", "who's at what, and what it does now");
-same((h.match(/data-doing="(\w+)"/g) || []).join(), 'data-doing="waiting",data-doing="thinking"', "their screens");
-same(/data-doing="modeling"/.test(lib.lrComputers({ ...r, steps: r.steps.map((s) => ({ ...s, doing: "modeling" })) }, { b3: { what: "Making it" } })), true, "a Head's screen stays the one its step began with");
+// ---------- rounds, and what came without a phase ----------
+const iso = (min) => new Date(now + min * 60000).toISOString(), round = (n, from, to) => ({ id: `round ${n}`, name: `Critics, round ${n}`, of: 2, ...(from === undefined ? {} : { began: iso(from) }), ...(to === undefined ? {} : { ended: iso(to) }) });
+const step = (chat, phase, title, device, from, to, more = {}) => ({ chat, phase, title, device, model: "m", status: to === undefined ? "running" : "done", began: iso(from), ...(to === undefined ? {} : { ended: iso(to) }), tokens: 10, ...more });
+const rounds = { state: "working", began: iso(-30), phases: [{ id: "plan", name: "Plan", began: iso(-30), ended: iso(-20) }, round(1, -20, -10), round(2, -10), round(3), { id: "more", name: "more", began: iso(-29) }],
+  steps: [step("p", "plan", "A plan", "Attic", -30, -20), step("l1", "more", "Looked at it", "Studio", -25, -24), step("a", "round 1", "Critic 1", "Attic", -20, -15), step("l2", "more", "Looked again", "Studio", -8, -7), step("b", "round 2", "Critic 1", "Attic", -9)] };
+let rb = lib.lrBlocks(rounds);
+same(rb.map((b) => [b.name, b.stands, b.rounds, b.prompts.map((s) => s.chat + (s.round ? `:${s.round}` : ""))]), [["Plan", "done", 0, ["p", "l1"]], ["Critics", "now", 3, ["a:1", "l2:2", "b:2"]]], "the rounds are one step, and what came without a phase went to the one at work then");
+same(steps(rounds)[1], "Critics On Attic and Studio, round 2 of 3, 2 of 6 prompts done Show", "and its line says which round it is");
+same(far(rounds).startsWith("Step 2 of 2"), true, "two steps in all");
+rb = lib.lrBlocks({ state: "working", began: iso(0), phases: [{ id: "round 1", name: "Round 1" }, { id: "round 2", name: "Round 2" }], steps: [] });
+same(rb.map((b) => b.name), ["Round 1", "Round 2"], "a run of nothing but rounds keeps them apart");
 
-// ---------- a step that's opened ----------
-lib.lrRead.set("b1", { at: now, sess: { messages: [{ role: "user", content: "Build the boat." }, { role: "assistant", thinking: "From the left.", think_s: 7, content: "Here <it> is.", device: "Attic" }, { role: "user", content: "Smaller." }, { role: "assistant", status: "error", error: "FX2 isn't lending right now." }] } });
-const two = copy(r); two.steps[2].turns = 2; two.steps[2].says = "kept by 5 of 6";
-same(words(lib.lrStepHTML(two, "b1")), "The boat Open as a chat Hide Attic with gemma4:12b, 2 min, 100 tokens, 2 replies · kept by 5 of 6 | What it was asked (15 letters) Build the boat. | Thought for 7 s about 4 tokens From the left. Here &lt;it> is. | What it was told then (8 letters) Smaller. FX2 isn't lending right now.", "what it was asked, thought and wrote, turn by turn");
-same(words(lib.lrStepHTML(r, "b2")).endsWith("Opening…"), true, "before it's read");
-lib.lrRead.set("b2", null);
-same(words(lib.lrStepHTML(r, "b2")).endsWith("That step is no longer there."), true, "and when it's gone");
-same(lib.lrStepHTML(r, "nope"), "", "a step it doesn't have");
+// ---------- a step's prompts ----------
+const vote = (chat, device, says, more = {}) => step(chat, "plan", "Which plan is best", device, -10, -9, { says, ...more });
+const votes = { state: "working", began: iso(-30), phases: [{ id: "plan", name: "Plan", began: iso(-30) }], steps: [step("p1", "plan", "A plan", "Attic", -30, -20, { doing: "writing" }), vote("v1", "Attic", "Plan A"), vote("v2", "Laptop", "Plan B"), vote("v3", "Studio", "Plan A", { local: true }), vote("v4", "Attic", ""), step("v5", "plan", "Which plan is best", "Laptop", -1), vote("v6", "Laptop", "", { status: "failed", error: "x" })] };
+const rows = lib.lrRows(lib.lrBlocks(votes)[0]);
+same(rows.map((g) => g.map((s) => s.chat).join("+")), ["p1", "v1+v2+v3+v4", "v5", "v6"], "the same question to several computers is one row; one that's still going, or failed, has its own");
+const row = (g, open = false, at = {}) => lib.lrRowHTML(g, open, at), icon = (h) => h.match(/data-(?:icon|mk="[^"]*" data-doing)="(\w+)"[^>]*data-hue="([^"]+)"/).slice(1).join(" ");
+same([words(row(rows[0])), words(row(rows[1])), words(row(rows[2], false, { v5: { doing: "thinking" } })), words(row(rows[3]))], ["Attic A plan 10 min", "Attic Laptop Studio Which plan is best Plan A, 2 of 4 4 min", "Laptop Which plan is best thinking", "Laptop Which plan is best didn't come through 1 min"], "who, what, what came of it and how long it took");
+same([icon(row(rows[0])), icon(row(rows[1])), icon(row(rows[2], false, { v5: { doing: "thinking" } })), icon(row(rows[3]))], ["writing #b39ddb", "writing #b39ddb,#e2b062,#5d9db5", "thinking #e2b062", "failed #dc7462"], "its picture: what was done, in the colours of all who did it");
+same([/class="fold"/.test(row(rows[0])), /class="fold"/.test(row(rows[0], true)), /aria-expanded="true"/.test(row(rows[0], true))], [true, false, true], "an open one has no arrow: a click on its row closes it");
+same(/data-lr-began="\d+"><\/span>/.test(row(rows[2])), true, "the clock of one at work goes on by itself");
+
+// ---------- a prompt's log ----------
+const log = (g, whole = new Set()) => lib.lrLog(g, whole).map(([key, html]) => [key, words(html)]);
+same(log(rows[0]), [["wait", "Opening…"]], "before it's read");
+lib.lrRead.set("p1", { at: now, sess: { messages: [{ role: "user", content: "Build the boat." }, { role: "assistant", content: "Here <it> is." }] } });
+same(log(rows[0]), [["p1:0", "Asked 15 letters Build the boat."], ["p1:1", "Answered Here <it> is."], ["more", "Open as a chat"]], "what it was asked and what it wrote, and the way to its chat");
+for (const [id, says] of [["v1", "A, for its light."], ["v2", "B."], ["v3", "A."]]) lib.lrRead.set(id, { at: now, sess: { messages: [{ role: "user", content: "Which is better?" }, { role: "assistant", content: says }] } });
+lib.lrRead.set("v4", null);
+same(log(rows[1]), [["v1:0", "Asked 16 letters Which is better?"], ["v1:1", "Attic A, for its light."], ["v2:1", "Laptop B."], ["v3:1", "Studio A."]], "the question once, and each computer's answer under it");
+same(lib.lrLog(rows[1], new Set()).map((x) => x[2]), ["#b39ddb", "#b39ddb", "#e2b062", "#5d9db5"], "each in its own colour");
+lib.lrRead.set("v6", null);
+same(log(rows[3]), [["wait", "That prompt's chat is no longer there."]], "and when it's gone");
+const over_ = rows[0][0];
+same([lib.lrFresh(over_), lib.lrFresh({ ...over_, ended: iso(0) }), lib.lrFresh(rows[2][0]), lib.lrFresh(rows[3][0])], [true, false, false, true], "read again while it's at work, and once after");
+
+// ---------- the computers ----------
+let h = lib.lrComputers(r, { b3: { doing: "thinking" } });
+same(words(h), "Computers 1 of 2 at work | Studio gemma4:12b free Waits for the next step 2 done | Attic gemma4:12b thinking The <b>lamp</b> Parts & <more> · 1 done", "who's at what, and what it does now");
+same(h.match(/data-doing="(\w*)" data-at="(\w*)" data-hue="([^"]+)"/g), ['data-doing="" data-at="" data-hue="#5d9db5"', 'data-doing="thinking" data-at="" data-hue="#b39ddb"'], "their marks, each in its computer's one colour");
+same(/<b>lamp/.test(h), false, "a title with marks in it stays words");
+same(/data-doing="modeling"/.test(lib.lrComputers({ ...r, steps: r.steps.map((s) => ({ ...s, doing: "modeling" })) }, { b3: { what: "Making it" } })), true, "a Head's stays what its prompt began with");
 
 // ---------- once it's over ----------
 const over = copy(r); over.state = "done"; over.ended = new Date(now).toISOString(); over.phases.forEach((p) => { if (p.began) p.ended = p.ended || over.ended; });
-same(lib.lrHead(over), { title: "Done", words: "in 10 min: 6 steps on 2 computers" }, "what it took");
-same(words(lib.lrPhases(over, "")), "| Plan 2 · 4 min | Parts & &lt;more&gt; 4 · 6 min | Light not reached | New not reached", "its phases then");
-same(words(lib.lrComputers(over)), "Computers 2 computers | Studio gemma4:12b 2 steps 200 tokens | Attic gemma4:12b 1 step 100 tokens", "who did how much");
-same(lib.lrHead({ ...over, state: "stopped" }).words, "after 10 min: 6 steps on 2 computers", "stopped");
-same(lib.lrHead({ ...over, folded: true }).words, "6 steps on 2 computers", "chats put into one weren't one stretch of time");
-same(lib.lrHead({ state: "working", began: r.began, phases: [], steps: [] }, now).title, "Not begun yet", "before its first step");
+same(far(over), "Done: 4 steps on 2 computers · 10 min · 600 tokens in total", "what it took");
+same(steps(over), ["Plan On Studio and Attic, 2 prompts, 200 tokens, 4 min, 1 failed Show", "Parts & <more> On Attic and Studio, 4 prompts, 400 tokens, 6 min Show", "Light Not reached", "New Not reached"], "its steps then");
+h = lib.lrComputers(over);
+same([words(h), h.match(/data-icon="(\w+)"/g)], ["Computers 2 computers | Studio gemma4:12b 2 prompts 200 tokens | Attic gemma4:12b 1 prompt 100 tokens", ['data-icon="rest"', 'data-icon="rest"']], "who did how much, and their marks at rest");
+same(far({ ...over, state: "stopped" }), "Stopped after 10 min: 6 prompts on 2 computers", "stopped");
+same(far({ ...over, folded: true, phases: [over.phases[0]] }), "Done: 6 prompts on 2 computers · 600 tokens in total", "chats put into one weren't one stretch of time");
+same(far({ state: "working", began: r.began, phases: [], steps: [] }), "Not begun yet", "before its first prompt");
 const late = copy(r); late.steps.forEach((s) => { if (s.status === "running") s.status = "done"; }); late.phases[1].of = 4;
-same(lib.lrHead(late, now).title, "Next: Light", "between two phases");
+same(far(late).split(" · ")[0], "Next: light", "between two steps");
 const ends = Math.max(...late.steps.map((s) => Date.parse(s.ended) || 0)); late.steps.forEach((s) => { s.ended = s.ended || new Date(ends).toISOString(); });
-same([9, 25].map((m) => lib.lrHead(late, ends + m * 60000).words.split(" · ").pop()), ["at least 9 min left", "nothing for 25 min"], "when nothing happens any more, it says for how long");
-same(lib.lrHead(r, now + 40 * 60000).words.includes("nothing for"), false, "a step that takes long isn't nothing");
+same([9, 25].map((m) => far(late, false, ends + m * 60000).split(" · ").pop()), ["at least 9 min left", "nothing for 25 min"], "when nothing happens any more, it says for how long");
+same(far(r, false, now + 40 * 60000).includes("nothing for"), false, "a prompt that takes long isn't nothing");
+same([8, 59.6, 600, 5399, 7200, 7805].map(lib.lrSpan), ["8 s", "1 min", "10 min", "90 min", "2 h", "2 h 10 min"], "how long, in words");
 
-console.log(`${checks} checks, ${fails} failed`);
+console.log(`${checks - fails} of ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

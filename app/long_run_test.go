@@ -456,7 +456,18 @@ func TestTheRunsDoors(t *testing.T) {
 	}
 }
 
-// The card draws a run's record as Chimera writes it (testdata/web_long_run_test.js, web/long-run.js).
+// The log of a prompt, and of what was written again only what changed (testdata/web_run_log_test.js, web/run-log.js).
+func TestTheLogOfAPrompt(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_run_log_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The block draws a run's record as Chimera writes it (testdata/web_long_run_test.js, web/long-run.js).
 func TestTheCardOfALongRun(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

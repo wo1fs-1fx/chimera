@@ -4,7 +4,7 @@
 "use strict";
 const fs = require("fs"), path = require("path");
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8");
-const app = read("app.js"), icons = read("icons.js"), twins = read("twins.js");
+const app = read("app.js"), icons = ["icons.js", "marks-frames.js", "marks.js"].map(read).join("\n"), twins = read("twins.js");
 const line = (start) => app.split("\n").find((l) => l.startsWith(start));
 const cut = (start) => { const i = app.indexOf(start), j = app.indexOf("\n}\n", i) + 3; if (i < 0) throw new Error(`app.js has moved: ${start}`); return app.slice(i, j); };
 const from = app.indexOf("// The Helpers panel (Dec 21 2026"), to = app.indexOf("// End of the Helpers panel.");
@@ -25,18 +25,20 @@ const hasnt = (h, ...ws) => { const w = words(h); for (const x of ws) check(!w.i
 
 const here = { model: "qwen3.8:27b" }, there = { model: "good:14b", device: "FX2" };
 const find = { quote: "return sum / list.length;", where: "line 7", wrong: "An empty list gives NaN.", fix: "give 0" };
-const base = { romulus: here, remus: here, secs: 3 };
+const base = { romulus: here, remus: here, secs: 3 }, fixedNow = { by: "remus", finds: [find], secs: 12 };
 
-// While they're at it: whose turn it is, on the small screens.
+// While they're at it: whose turn it is, in the marks.
+const marks = (h) => [...h.matchAll(/<canvas class="mk" data-(?:mk="[^"]*" data-doing|icon)="([a-z]*)"/g)].map((m) => m[1] || "at rest").join();
 let h = twinsHTML({ ...base, doing: "reads" }, true);
 has(h, "Romulus & Remus", "qwen3.8:27b", "reading it", "Goes over it with fresh eyes", "Wrote it");
 hasnt(h, "What they found", "first version");
-check((h.match(/hl-screen/g) || []).length === 2 && /data-helper="twin:Remus"/.test(h) && /st-running[^>]*data-helper="twin:Remus"|data-helper="twin:Remus"[^>]*/.test(h), "two rows, each with its screen");
+check(marks(h) === "at rest,reading" && /st-running" data-helper="twin:Remus"/.test(h), "two rows, each with its mark: " + marks(h));
 h = twinsHTML({ ...base, doing: "fixes", turns: [{ by: "remus", finds: [find], out: 1, secs: 12 }] }, true);
 has(h, "1 thing found", "putting it right", "Remus read it through (12 s) and found 1 thing (1 more left out: it quotes what isn't there):", "Goes through what was found", "Line 7", "return sum / list.length;", "An empty list gives NaN.", "He'd change: give 0");
 hasnt(h, "first version");
 h = twinsHTML({ ...base, doing: "runs", turns: [] }, true);
 has(h, "Chimera is running it");
+check(marks(twinsHTML({ ...base, doing: "fixes", turns: [fixedNow] }, true)) === "fixing,at rest" && marks(twinsHTML({ ...base, doing: "tries", turns: [{ by: "run" }] }, true)) === "at rest,trying" && marks(twinsHTML({ ...base, doing: "writes", turns: [{ by: "run" }] }, true)) === "at rest,writing", "what each of them does");
 has(twinsHTML({ ...base, doing: "writes", turns: [{ by: "run" }] }, true), "writing checks");
 const miss = { wrong: "a caught crate lands on the forks: the forks hold 0" }, tried = { by: "tries", right: ["P stops it", "a missed one costs a <b>life</b>"], finds: [miss], out: 1, secs: 16 };
 h = twinsHTML({ ...base, doing: "tries", turns: [{ by: "run" }, tried] }, true);
@@ -53,7 +55,7 @@ has(twinsHTML({ ...base, over: "clean", turns: [{ by: "tries", right: ["a"], own
 const fixed = { by: "remus", finds: [find, { wrong: "It says <b>nothing</b>" }], fixed: "An empty list gives 0 now.", secs: 40 };
 h = twinsHTML({ ...base, over: "clean", secs: 95, tokens: 12400, first: "was", turns: [{ by: "run" }, fixed, { by: "remus", secs: 20 }] }, false);
 has(h, "2 things found · 1 change · 1 min 35 s · 12,400 tokens", "Nothing more to find", "Chimera ran it: no errors.", "Romulus: An empty list gives 0 now.", "found nothing wrong", "Go back to the first version", "read it twice", "1 change", "2 found");
-check(!h.includes("hl-screen") && !h.includes("<b>nothing"), "no screens once it's done, and no tags of theirs");
+check(marks(h) === "done,done" && !h.includes("data-mk=") && !h.includes("<b>nothing"), "still ones once it's done, and no tags of theirs: " + marks(h));
 has(twinsHTML({ ...base, over: "clean", first: "was", old: true, turns: [fixed] }, false), "You went back to the first version.", "Take the changed version again");
 h = twinsHTML({ ...base, over: "clean", turns: [{ by: "remus", secs: 8 }] }, false);
 has(h, "nothing wrong", "Nothing wrong with it", "read it");
