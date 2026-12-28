@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.0** | not yet | Under a model that a 3D tool painted, Chimera says how it gets the real material; and a pile of things to make up, like 30 customers as a table, is shared out every time, with tidier headings and room for long programs |
+| **1.5.0** | not yet | Under a model that a 3D tool painted, Chimera says how it gets the real material; and a pile of things to make up, like 30 customers as a table, is shared out every time, with tidier headings and room for long programs; and a model in Ollama has pictures made and asks the models on your other computers |
 | **1.4.9** | with 1.5.0 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
 | **1.4.8** | with 1.5.0 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
@@ -49,6 +49,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Headings say what a thing is.** The portrait of a town stands under "7. Valencia" and not "Town 7". And texts that several models have written, each with a title in its own way, get the same kind of heading.
 - **Long programs come whole at the first try.** Sixteen small shops in JavaScript were thought to be five times shorter than they got, so every part was cut off in the middle and sent back for the rest. Now the first answers say how much room the next ones get.
 - **"At most 8 words" means eight.** Three of fifteen headlines had nine, and passed.
+- **A model in Ollama has pictures made, and asks your other computers.** With **Let it use this computer** on, *"paint me a watercolour of a fox"* goes to the computer with the picture tool. The model waits for it, looks at it if it sees pictures, and goes on. Before, one wrote eight painting programs for a fox and wasn't done after twenty minutes. A page it writes gets pictures of its own the same way, and *"have another model write it too"* asks one, by its name if you say which. When a message needs either, the small **Let it use this computer?** under the message box offers it. A chat from before gets both with **Update this chat**.
 
 ### 1.4.9: real stone, metal and wood on 3D models
 

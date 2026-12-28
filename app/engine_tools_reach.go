@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -52,12 +53,70 @@ func reachNote(k toolKit) string {
 	return strings.Join(s, " ")
 }
 
+// assetsMeant is what a call asks for as small models mean it (nil: nothing): one thing with no list round it, only its
+// words, what it shows under another name, and a picture where it doesn't say what it is.
+func assetsMeant(list, args json.RawMessage) json.RawMessage {
+	var entries []map[string]any
+	var words string
+	if json.Unmarshal(list, &words) == nil { // the list, or only what it shows, written as words
+		list = json.RawMessage(words)
+	}
+	var several []string
+	var one, all map[string]any
+	given, _ := assetEntries(list)
+	switch {
+	case len(given) > 0:
+		entries = given
+	case json.Unmarshal(list, &several) == nil:
+		for _, s := range several {
+			entries = append(entries, map[string]any{"look": s})
+		}
+	case json.Unmarshal(list, &one) == nil && len(one) > 0:
+		entries = []map[string]any{one}
+	case strings.TrimSpace(words) != "":
+		entries = []map[string]any{{"look": words}}
+	case json.Unmarshal(args, &all) == nil:
+		entries = []map[string]any{all}
+	}
+	var out []map[string]any
+	for _, m := range entries {
+		text := func(keys ...string) string {
+			for _, k := range keys {
+				if s, _ := m[k].(string); strings.TrimSpace(s) != "" {
+					return s
+				}
+			}
+			return ""
+		}
+		look := text("look", "description", "prompt", "shows", "subject", "text")
+		if look == "" && text("shelf") == "" {
+			continue
+		}
+		m["look"] = look
+		if text("kind", "type") == "" {
+			m["kind"] = kindPicture
+		}
+		if text("name") == "" { // after its first words
+			m["name"] = strings.Join(strings.Fields(look)[:min(4, len(strings.Fields(look)))], " ")
+		}
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
 // makeNowMost is how long one call waits (a variable, for tests). What isn't there by then comes into the folder by
 // itself, and the reply isn't over before it has (settle).
 var makeNowMost = engineAssetsWaitMax * time.Second
 
-// makeNow is make_assets in the short wording.
-func (ts *toolSet) makeNow(ctx context.Context, a toolArgs) (string, string, bool) {
+// makeNow is make_assets in the short wording. args are the call's as they came.
+func (ts *toolSet) makeNow(ctx context.Context, a toolArgs, args json.RawMessage) (string, string, bool) {
+	if a.Assets = assetsMeant(a.Assets, args); a.Assets == nil {
+		return `make_assets needs what to make, like {"assets": [{"name": "fox", "kind": "picture", "look": "A red fox on a snowy hill at dusk."}]}.`, "Asked for something to be made without saying what", true
+	}
 	said, shown, bad := ts.makeAssets(a)
 	ea := ts.assets
 	if bad || ea == nil {

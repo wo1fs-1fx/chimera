@@ -38,11 +38,10 @@ The copy goes into the network of the Chimera that's running here as one more co
 and it sees and asks only the computers that `--on` names (`app/orchestra_trial.go`); without `--on` it isn't in the network at
 all. Its chats and settings are its own, in `.work/trials/<name>/`, and can be watched at the address it says. When it's over it
 leaves the network and ends, also when it's stopped or killed. `--by-hand` leaves it on to be tried, until Ctrl-C. With
-`--lead alone` the same model does the requests by itself, to see whether splitting them is any better. By itself it has the
-tools of its own computer only (`handsShortNames` in `app/engine_tools_hands.go`): it can't have a picture made or ask another
-model. The exception is a chat with a skill that has things made, `/atmosphere` with Detail at medium or more and the 3D games:
-there its reply asks for them, and Chimera has them made and goes on (`app/assets_reply.go`). Where a request needs what the
-model hasn't got, the comparison says what those tools are worth, not what the splitting is.
+`--lead alone` the same model does the requests by itself, to see whether splitting them is any better. By itself it has what any
+chat with a model in Ollama has that may use its computer. Since 1.5.0 two of those tools reach the other computers, for pictures
+and for another model's answer (`app/engine_tools_reach.go`). On Dec 27 2026 it had neither, so where a request needed one, that
+day's comparison says what the tools are worth and not what the splitting is.
 
 Ask whoever works on those computers first. `measure.py whole --port …` does the same with a Chimera that's running already, if
 that one was built with `go build -tags orchestra` and has it on (`POST /api/settings {"orchestrator": true}`).

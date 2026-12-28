@@ -880,7 +880,7 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 		return ts.edit(ctx, a)
 	case "make_assets":
 		if ts.short {
-			return ts.makeNow(ctx, a) // engine_tools_reach.go
+			return ts.makeNow(ctx, a, args) // engine_tools_reach.go
 		}
 		return ts.makeAssets(a)
 	case "asset_status":

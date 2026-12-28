@@ -254,6 +254,49 @@ func TestWhatIsntMadeIsSaid(t *testing.T) {
 	}
 }
 
+// What small models leave out of a call is put right: the list round one thing, what it shows under another name, its
+// kind and its name.
+func TestACallAsASmallModelMeansIt(t *testing.T) {
+	o := newToolsOllama(t)
+	var mu sync.Mutex
+	var asked []string
+	_, send := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, look)
+		return aPicture(64, 64), nil
+	})
+	for call, want := range map[string][2]string{
+		`{"assets":[{"name":"fox","look":"Ink: a fox"}]}`:                                {"assets/fox.jpg", "Ink: a fox. A horizontal picture."},
+		`{"name":"fox","kind":"picture","look":"Ink: a fox"}`:                            {"assets/fox.jpg", "Ink: a fox. A horizontal picture."},
+		`{"prompt":"Ink: a red fox in deep snow"}`:                                       {"assets/ink-a-red-fox.jpg", "Ink: a red fox in deep snow. A horizontal picture."},
+		`{"assets":{"name":"fox","description":"Ink: a fox","shape":"portrait"}}`:        {"assets/fox.jpg", "Ink: a fox. A vertical picture."},
+		`{"assets":"Ink: a fox"}`:                                                        {"assets/ink-a-fox.jpg", "Ink: a fox. A horizontal picture."},
+		`{"assets":["Ink: a fox"]}`:                                                      {"assets/ink-a-fox.jpg", "Ink: a fox. A horizontal picture."},
+		`{"assets":"[{\"name\":\"fox\",\"type\":\"image\",\"prompt\":\"Ink: a fox\"}]"}`: {"assets/fox.jpg", "Ink: a fox. A horizontal picture."},
+	} {
+		mu.Lock()
+		asked = nil
+		mu.Unlock()
+		folder := chatFolderWith(t, nil)
+		o.next(callsTool("make_assets", call), toolsSay("There."))
+		_, reply := send(chatReq{Message: "Paint me a fox.", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+		_, err := os.Stat(filepath.Join(folder, filepath.FromSlash(want[0])))
+		mu.Lock()
+		if err != nil || !slices.Equal(asked, []string{want[1]}) {
+			t.Errorf("%s: %v, asked %q\n%s", call, err, asked, reply.Rounds[0].Calls[0].Result)
+		}
+		mu.Unlock()
+	}
+	for _, call := range []string{`{}`, `{"assets":[]}`, `{"assets":[{"name":"fox"}]}`, `{"style":"Ink"}`} {
+		o.next(callsTool("make_assets", call), toolsSay("Hm."))
+		_, reply := send(chatReq{Message: "Paint me a fox.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true})
+		if c := reply.Rounds[0].Calls[0]; !c.Error || !strings.HasPrefix(c.Result, "make_assets needs what to make, like ") {
+			t.Errorf("%s: %s", call, c.Result)
+		}
+	}
+}
+
 // Stop while it waits stops the making, and the reply.
 func TestStopWhileAModelInOllamaWaits(t *testing.T) {
 	o := newToolsOllama(t)
@@ -374,6 +417,16 @@ func TestASkillWithModelsInTheShortWording(t *testing.T) {
 	}
 	if slices.ContainsFunc(sess.Start.Skills, func(l string) bool { return strings.Contains(l, "third-person-shooter") }) {
 		t.Error("it's offered by itself")
+	}
+	// On a computer by itself, whose own tools may make them, there's nobody to ask.
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = "", "" })
+	a.tools.mu.Lock()
+	a.tools.last = time.Time{}
+	a.tools.mu.Unlock()
+	o.next(callsTool("read_skill", `{"name":"third-person-shooter"}`), toolsSay("Read."))
+	sess, reply = send(chatReq{Message: "Read the skill third-person-shooter.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true})
+	if kit := kitOf(sess.Start); !kit.has("make_assets") || kit.has("ask_computer") || strings.Contains(reply.Rounds[0].Calls[0].Result, "ask_computer") {
+		t.Errorf("alone it has %v and is told: %s", kit.list(), reply.Rounds[0].Calls[0].Result[max(len(reply.Rounds[0].Calls[0].Result)-900, 0):])
 	}
 }
 
@@ -526,6 +579,21 @@ func TestReachForASmallEngineAndAnOlderChat(t *testing.T) {
 	names := toolNamesIn(lastRequest(t, logPath))
 	if !s.Start.Short || !slices.Contains(names, "make_assets") || !slices.Contains(names, "ask_computer") || s.Messages[0].NetLine != whomToAsk+"Attic has "+j8.Name+".]" {
 		t.Errorf("a small window: %v, %q", names, s.Messages[0].NetLine)
+	}
+
+	a.tools.mu.Lock()
+	a.tools.last = time.Now()
+	a.tools.mu.Unlock()
+	a.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		return []StepFile{{Name: "p.png", Data: aPicture(64, 64)}}, "", nil
+	}
+	if gen, err = a.gens.Start(chatReq{SessionID: s.ID, Message: `use make_game [{"name":"fox","kind":"picture","look":"Ink: a fox"}]`, Model: "engine:fake", Thinking: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ = a.sessions.Get(gen.sessionID)
+	if r := s.Messages[len(s.Messages)-1]; len(r.Rounds) == 0 || r.Rounds[0].Calls[0].Shown != "Had 1 picture made" || !slices.ContainsFunc(r.Files, func(f SessionFile) bool { return f.Path == "assets/fox.jpg" }) {
+		t.Errorf("it has a picture made: %s", mustJSON(r.Rounds))
 	}
 
 	old := &ChatStart{Tools: toolSetSurface, Short: true, Note: "You can work on this computer with your tools: its files", ToolNames: []string{"list_files", "read_file", "change_surface"}}

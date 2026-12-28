@@ -3773,7 +3773,7 @@ function helpersHTML(m, rows = helperRows(m)) {
   const parts = [];
   if (jobs.length) parts.push(plural(jobs.length, "job"));
   if (asks.length) parts.push(plural(asks.length, "question"));
-  if (makers.length) parts.push("a game's pictures and models");
+  if (makers.length) parts.push("pictures and models");
   // Each computer's name in its color (the first of them, where it has two models at work).
   const hueOf = new Map();
   for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on }))]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));

@@ -245,7 +245,7 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   const t = helpersHTML({ role: "assistant", status: "pending", makers });
   same(["maker:FX4", "maker:FX2", "maker:FX1"].map((k) => [shows(t, k), says(t, k)]), [["maker:FX4 modeling", "making 3D"], ["maker:FX2 waiting", "waiting"], ["maker:FX1 done", "done · 3 min 20 s"]], "at work, waiting for its next one, and done");
   check(rowOf(t, "maker:FX4").top.includes('<span class="hl-does">3D shape of lantern</span>') && rowOf(t, "maker:FX4").top.includes("2 made") && rowOf(t, "maker:FX4").more.includes("Picture of lantern and Picture of boat"), "what it makes, how many it has made and which: " + rowOf(t, "maker:FX4").top);
-  check(t.includes("a game's pictures and models on ".replace("'", "&#39;")) || t.includes("a game's pictures and models on "), "what the panel's about: " + t.slice(0, 400));
+  check(t.includes("pictures and models on ") && !t.includes("game"), "what the panel's about: " + t.slice(0, 400));
   check(t.includes("4 made, 1 working"), "counted: " + t.slice(0, 700));
   check(t.slice(t.indexOf('data-helper="maker:FX4"')).split(">")[0].includes(`--h:${mixHue(helperHue("FX4", ""), 0)};`), "in its computer's color");
   check(!t.includes("<b>\"") && rowOf(t, "maker:FX1").top.includes("3D shape of &lt;b&gt;"), "names escaped: " + rowOf(t, "maker:FX1").top);
