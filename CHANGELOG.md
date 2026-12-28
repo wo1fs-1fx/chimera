@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.0** | not yet | Under a model that a 3D tool painted, Chimera says how it gets the real material; and a pile of things to make up, like 30 customers as a table, is shared out every time, with tidier headings and room for long programs |
+| **1.5.0** | not yet | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
 | **1.4.9** | with 1.5.0 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
 | **1.4.8** | with 1.5.0 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
@@ -41,8 +41,11 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
-### 1.5.0: things to make up, and the real material a sentence away
+### 1.5.0: a model here reaches your other computers
 
+- **A model in Ollama can have things made.** In a chat with **Let it use this computer** on (Session → Connectors) it has pictures painted and 3D models made by whichever of your computers has a tool for that, as the big models outside Ollama could already. Before, Qwen 4 wrote eight painting programs for one fox and wasn't done after twenty minutes.
+- **And it can ask another model.** *"Ask two other models what they think"* now goes to models on your other computers, by their names, and the reply says which one wrote what. They get only the words they're given: no files, no pictures, nothing of the chat.
+- **A model that runs on another computer still gets no tools,** as before.
 - **"A statue of white marble" from a 3D tool that paints by itself** now says under the model that the marble is paint, and that *"make it white marble"* gives it the real one. In an order of several things it's real from the start, as before.
 - **Things to make up are shared out every time.** "Write 30 customers I can test with, as a table" needs a list first of who they are, so that no two are alike. The model often wrote the whole table instead, and the task went the slow way. Now it writes the list, in 20 of 20 tries.
 - **A closing line comes alone.** Ten replies and "at the end tell me in one line which was hardest" came back with all ten replies written out twice more before that line. Now a program cuts out what's there already.
