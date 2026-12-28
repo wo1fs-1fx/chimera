@@ -329,7 +329,7 @@ A script can have models on all your computers work on one thing in many steps: 
 - **A click on a light, or on a computer, opens the step:** what it was asked, its thinking, and what it wrote. **Open as a chat** goes there, to look around or to go on with it.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
-Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes. Deleting that chat deletes its steps with it.
+Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.
 
 For a script, three requests to this computer are all there is to it (each with the header `X-Chimera: 1`):
 

@@ -5080,6 +5080,17 @@ async function foldChats(ids) {
   } catch (e) { toast(e.message, true); }
 }
 
+// takeApart gives a run's steps back to the list, as the chats they are.
+async function takeApart(s) {
+  if (!confirm(`Put the ${plural(s.steps, "chat")} of “${s.title}” back into the list? The card that shows them together goes, and nothing else.`)) return;
+  try {
+    const r = await api("POST", `/api/runs/${s.id}/unfold`);
+    toast(`${plural(r.chats, "chat")} back in the list`);
+  } catch (e) { toast(e.message, true); return; }
+  if (chat.current === s.id) { detachStream(); chat.current = null; chat.sess = null; renderMessages(null); }
+  await loadSessions();
+}
+
 async function moveChats(ids, group) {
   for (const id of ids) {
     try { await api("PATCH", `/api/sessions/${id}`, { group }); } catch (e) { toast(e.message, true); break; }
@@ -5181,6 +5192,7 @@ function chatMenu(anchor, id) {
   items.push(mi("Export as Markdown", async () => { try { exportChat(await api("GET", `/api/sessions/${id}`)); } catch (e) { toast(e.message, true); } }));
   items.push(mi("Update this chat…", () => updateChatStart(id)));
   items.push(mi("Select several…", () => { chat.selected.add(id); setSelecting(true); }));
+  if (s.steps && !s.pending) items.push(mi(`Take apart into ${plural(s.steps, "chat")}…`, () => takeApart(s)));
   items.push({ sep: true }, mi("Delete", () => deleteChats([id]), { danger: true }));
   openMenu(anchor, items);
 }

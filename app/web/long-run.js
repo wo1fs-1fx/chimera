@@ -13,6 +13,7 @@ const lrOpen = new Map(); // the step that's open, by its run
 const lrRead = new Map(); // the steps read, by their chat: { sess, at }
 const lrNow = new Map();  // what each run's steps are at now, by the run (GET /api/runs/{id}/now)
 const LR_EVERY = 2000;    // how often that's asked while a run that's going on is in sight
+const LR_QUIET = 600;     // seconds without a step at work before the card says so
 let lrTimer = 0;
 
 // ---------- the numbers ----------
@@ -59,8 +60,10 @@ function lrHead(r, now = Date.now()) {
   if (r.state === "done") return { title: "Done", words: r.folded ? `${steps}${on}` : `in ${lrTime(n.past)}: ${steps}${on}` };
   const now_ = n.at.filter((x) => x.stands === "now"), i = n.at.findIndex((x) => x.stands === "now");
   const next = n.at.find((x) => x.stands === "next"), which = now_.length ? now_.map((x) => x.p.name).join(" and ") : next ? `Next: ${next.p.name}` : n.steps ? "Every step is done" : "Not begun yet";
+  // Whatever leads it may be gone, or may be at something of its own: how long nothing has happened says so.
+  const idle = n.steps && n.done === n.steps ? (now - Math.max(...r.steps.map((s) => lrMs(s.ended)))) / 1000 : 0;
   return { title: now_.length === 1 ? `Phase ${i + 1} of ${n.at.length}: ${which}` : which,
-    words: [`${fmtNum(n.done)} of ${fmtNum(n.steps)} steps done`, `${lrTime(n.past)} so far`, n.says && n.left ? lrLeftWords(n.left, n.sure) : ""].filter(Boolean).join(" · ") };
+    words: [`${fmtNum(n.done)} of ${fmtNum(n.steps)} steps done`, `${lrTime(n.past)} so far`, idle >= LR_QUIET ? `nothing for ${lrTime(idle)}` : n.says && n.left ? lrLeftWords(n.left, n.sure) : ""].filter(Boolean).join(" · ") };
 }
 
 // ---------- the phases and their lights ----------

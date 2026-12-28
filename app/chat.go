@@ -404,6 +404,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
+	if slices.ContainsFunc(sess.Messages[cut:], func(m SessionMessage) bool { return m.LongRun != nil }) {
+		return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
+	}
 	var undos []fileChange      // what they changed in files, while it can still be put back
 	var again map[string]string // and the files they made, which an orchestrator may make anew
 	if cut < len(sess.Messages) {

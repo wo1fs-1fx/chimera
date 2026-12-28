@@ -56,6 +56,14 @@ func TestALongRunIsOneChatInTheList(t *testing.T) {
 	reply.then = func(map[string]any) {
 		r := runNowIs(t, a, run)
 		during = r.Steps[0].Status + " " + r.Steps[0].Doing
+		for end := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if st := runNowIs(t, a, run).Steps[0]; st.Model == "eyes:12b" && st.Local {
+				break
+			} else if time.Now().After(end) {
+				t.Errorf("the light has no computer while its step is written: %+v", st)
+				break
+			}
+		}
 		if l := a.beingWritten(a.sessions.List()); len(l) != 1 || !l[0].Pending {
 			t.Errorf("the run's light in the list is off while a step is written: %+v", l)
 		}
@@ -99,6 +107,23 @@ func TestALongRunIsOneChatInTheList(t *testing.T) {
 	}
 	if r.phase("plan").Ended == nil {
 		t.Error("both steps are over, and the phase isn't")
+	}
+	// One more than was said: the phase goes on while it's written, and ends with it.
+	third := toolsSay("A third plan.")
+	third.then = func(map[string]any) {
+		if p := runNowIs(t, a, run).phase("plan"); p.Ended != nil {
+			t.Errorf("a step is at work in a phase that's over: %+v", p)
+		}
+	}
+	o.next(third)
+	send(chatReq{Message: "Once more.", Model: "eyes:12b", Here: true, Step: &runStepReq{Run: run, Phase: "plan"}})
+	if p := runNowIs(t, a, run).phase("plan"); p.Ended == nil {
+		t.Errorf("all three steps are over, and the phase isn't: %+v", p)
+	}
+	now := time.Now()
+	two := &LongRun{Phases: []RunPhase{{ID: "parts", Of: 2, Began: &now}}, Steps: []RunStep{{Phase: "parts", Status: "done"}, {Phase: "parts", Status: "failed"}, {Phase: "parts", Status: "running"}}}
+	if two.over("parts", now); two.Phases[0].Ended != nil {
+		t.Error("a step more than was said is still at work, and the phase is over")
 	}
 	// A phase nobody named yet is put after the others.
 	o.next(toolsSay("Five notes."))
@@ -152,9 +177,7 @@ func TestARunThatEndedTakesNoMoreSteps(t *testing.T) {
 }
 
 func TestAStepThatWasCutOffSaysSo(t *testing.T) {
-	a := &App{sessions: NewSessionStore(t.TempDir())}
-	a.gens = NewGenManager(a)
-	a.dataDir = t.TempDir()
+	a, srv, _, _ := chatServer(t)
 	run := aRun(t, a, "")
 	cut := saveChat(t, a.sessions, "cut", "build")
 	cut.StepOf = run
@@ -176,10 +199,16 @@ func TestAStepThatWasCutOffSaysSo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := runNowIs(t, a, run)
-	a.settleRun(r)
+	var got Session
+	if code, _, b := call(t, srv, "GET", "/api/sessions/"+run, nil, true); code != 200 || json.Unmarshal(b, &got) != nil || longRunOf(&got) == nil {
+		t.Fatalf("%d %s", code, b)
+	}
+	r := longRunOf(&got)
 	if r.Steps[0].Status != "failed" || !strings.Contains(r.Steps[0].Error, "closed") {
 		t.Errorf("cut off: %+v", r.Steps[0])
+	}
+	if _, _, b := call(t, srv, "GET", "/api/sessions/"+done.ID, nil, true); !strings.Contains(string(b), `"run_title":"A harbour at dawn"`) {
+		t.Errorf("a step's chat doesn't say what it's a step of: %s", b)
 	}
 	if r.Steps[1].Status != "done" || r.Steps[1].Tokens != 9 {
 		t.Errorf("finished just before Chimera ended: %+v", r.Steps[1])
@@ -342,6 +371,11 @@ func TestTheRunsDoors(t *testing.T) {
 	}
 	if code, _, b = call(t, srv, "PATCH", "/api/runs/"+made.ID, map[string]any{"state": "done"}, true); code != 200 || runNowIs(t, a, made.ID).State != "done" {
 		t.Errorf("done: %d %s", code, b)
+	}
+	for _, body := range []map[string]any{{"session_id": made.ID, "regenerate": true}, {"session_id": made.ID, "edit_at": 0, "message": "Three scenes"}} { // either would take the run out of its chat
+		if code, _, b = call(t, srv, "POST", "/api/chat", body, true); code == 200 || !strings.Contains(string(b), "holds a run") || runNowIs(t, a, made.ID) == nil {
+			t.Errorf("%v: %d %s", body, code, b)
+		}
 	}
 	for path, body := range map[string]any{"/api/runs": map[string]any{"title": " "}, "/api/runs/fold": map[string]any{"title": "x"}} {
 		if code, _, b = call(t, srv, "POST", path, body, true); code != 409 {

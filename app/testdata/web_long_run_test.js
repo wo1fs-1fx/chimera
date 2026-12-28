@@ -68,6 +68,9 @@ same(lib.lrHead({ ...over, folded: true }).words, "6 steps on 2 computers", "cha
 same(lib.lrHead({ state: "working", began: r.began, phases: [], steps: [] }, now).title, "Not begun yet", "before its first step");
 const late = copy(r); late.steps.forEach((s) => { if (s.status === "running") s.status = "done"; }); late.phases[1].of = 4;
 same(lib.lrHead(late, now).title, "Next: Light", "between two phases");
+const ends = Math.max(...late.steps.map((s) => Date.parse(s.ended) || 0)); late.steps.forEach((s) => { s.ended = s.ended || new Date(ends).toISOString(); });
+same([9, 25].map((m) => lib.lrHead(late, ends + m * 60000).words.split(" · ").pop()), ["at least 9 min left", "nothing for 25 min"], "when nothing happens any more, it says for how long");
+same(lib.lrHead(r, now + 40 * 60000).words.includes("nothing for"), false, "a step that takes long isn't nothing");
 
 console.log(`${checks} checks, ${fails} failed`);
 process.exit(fails ? 1 : 0);
