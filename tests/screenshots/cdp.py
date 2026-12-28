@@ -63,6 +63,13 @@ class WS:
                 return data.decode()
 
 
+def end_with_its_maker(chrome):
+    """Ends a hidden Chrome (the group of this process id) once the program that started it is gone, however it went. One left behind
+    does more than take up room: as long as any runs, macOS takes Chrome for open, and a person's click on theirs opens nothing."""
+    subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$0" 2>/dev/null; do kill -0 "$1" 2>/dev/null || exit 0; sleep 2; done; kill -s TERM -- "-$1" 2>/dev/null',
+                      str(os.getpid()), str(chrome)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 class Chrome:
     def __init__(self, workdir, port=19222, size=(1340, 860), scale=1.2, features_off="", more=()):
         self.size, self.scale, self.id = size, scale, 0
@@ -74,6 +81,7 @@ class Chrome:
                                       "--disable-background-networking", "--disable-component-update",  # it fetches nothing for itself
                                       "--disable-features=Translate,MacAppCodeSignClone,WebUsbDeviceDetection" + ("," + features_off if features_off else ""), *more, "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        end_with_its_maker(self.proc.pid)
         url = None
         for _ in range(60):
             try:
