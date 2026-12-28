@@ -77,8 +77,17 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 	}
 	var best ModelInfo
 	bestScore := -1e18
+	takes := func(m ModelInfo) bool {
+		return m.ForChat() && autoPick(m) && m.Fits != "too_big" && m.Fault == "" && hasCaps(m)
+	}
+	top := 0.0 // the biggest, for a pile's parts: they aren't for a small model beside it
 	for _, m := range models {
-		if !m.ForChat() || !autoPick(m) || m.Fits == "too_big" || m.Fault != "" || !hasCaps(m) {
+		if takes(m) {
+			top = max(top, m.ParamsB)
+		}
+	}
+	for _, m := range models {
+		if !takes(m) {
 			continue
 		}
 		s := m.ParamsB
@@ -90,6 +99,10 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 			s = m.Speed()
 		case "worker":
 			s = -workerGuess(m, workerStepTokens)
+		case "part": // as the hub does (partScoreLocked)
+			if s = -workerGuess(m, workerStepTokens); m.ParamsB < partSmall*top {
+				s -= workerUnproven
+			}
 		}
 		if s > bestScore {
 			best, bestScore = m, s
@@ -146,6 +159,9 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 			return genEvent{Type: "error", Error: friendlyNetErr(serr, "the hub")}
 		}
 		return genEvent{Type: "error", Error: "No other computer could take this."}
+	}
+	if req.alone && a.config().Joined() {
+		return genEvent{Type: "error", Error: "Nobody else could take this."}
 	}
 	return a.runLocalPrompt(ctx, req, note, emit)
 }

@@ -35,6 +35,7 @@ Chimera is an app for macOS, Windows and Linux that runs AI models on your own c
 | **Credits** | What lending earns and asking spends. They aren't money. Your own computers are free to use. |
 | **Long task** | A big job split into steps that run on several computers at once. |
 | **Step** | One piece of a long task, run whole on one computer. |
+| **Pile** | A long task that is the same job for many things, like 96 mails: done in small parts by every free computer, and put together by a program. |
 | **Hydra** | The name of the long-task system: the planner, the workers and the checks. |
 | **Hydra 1.0** | A small helper model (2.9 GB) that belongs to Hydra. It plans long tasks, reviews their results and decides when a Head should answer. |
 | **Head** | A tool on one computer that the whole pool can call: an image generator, a 3D-model maker, a Blender render. |
@@ -295,6 +296,51 @@ Steps that match a checked entry in the [library](#the-library) reuse it instead
   <br>
   <sub>The same task when it's done, with its steps opened: which computer and model did each one, then the page they made together.</sub>
 </p>
+
+### A pile of equal things
+
+Ninety-six mails to answer by the same rules, forty texts to translate, a short text for each of thirty products: when a long task is the same job for many things, Chimera does it another way, by itself. You send it as you send every long task.
+
+- **It knows a pile.** A program counts the lists in your message: numbered mails or texts, mails that each begin with `From:`, a table's rows, points, lines, JSON. With eight equal things or more, or when you ask for a number of them ("24 quiz questions"), a model gets one short question: is it the same job for each, and can each be done without seeing the others? Only a clear yes makes it a pile. A story in twelve chapters, a total over a table or a page with ten features goes the usual way. When you ask for things that aren't in your message, a list of what each one will be comes first, so that no two are alike. Things are surest to be found when each has a heading or a number of its own, like `## Mail 1` or `Text 1:`. When Chimera can't tell where one ends and the next begins, as with mails pasted one after the other without anything between them, it doesn't guess: the task goes the usual way. Your rules can stand in the same message or earlier in the chat.
+- **Whoever is free takes the next part.** The things are cut into small parts, each with your rules in it. All your computers that lend work at once, however different they are. Once no part waits, a quick computer also does what a slow one is still at, and the first answer counts.
+- **A program checks every part.** Is there an answer for each thing, does it have every field you asked for, does it keep to the rules that can be tested, like "at most 80 words" or "one of these four kinds"? What's wrong goes back to the model that wrote it, and only that. What still has no answer goes to another computer. The check can't see whether a decision is right.
+- **No model writes it all out again.** A program puts the answers in a row: as one JSON list, a table, comma-separated lines, or a text for each. If you also want something about all of them together, like a total or a short summary, one model writes only that, and what can be counted is counted for it.
+
+<p align="center">
+  <img src="screenshots/pile.png" width="860" alt="A pile in progress: forty mails in eight parts, a small light for each part in the colour of the computer that has it, and a line for each of three computers">
+  <br>
+  <sub>Forty mails in eight parts. Each light has the colour of the computer that has the part, and a click on one opens what came back.</sub>
+</p>
+
+**Stop** keeps what's done. When something didn't come out on any computer, the reply says which things are missing. With **Keep going until done**, answers go back more often before they're given up, and programs in Python are run here in the sandbox, as in every long task that keeps going: one that stops, or whose own test doesn't hold, goes back with the line. There's no review, since the check takes its place. What it won't do: build one page or one program out of the pieces when they need each other. If you want a pile done in one go by one model, say so in your message.
+
+### A long run in one chat
+
+A script can have models on all your computers work on one thing in many steps: plan it, make the 3D models, build the parts, look at them, mend them. Such a run is **one chat**, however many steps it takes.
+
+<p align="center">
+  <img src="screenshots/long-run.png" width="860" alt="A long run in progress: five phases under each other with a light for each step, the time that's left, and a small screen for each of three computers">
+  <br>
+  <sub>A run while it goes on. Each light is a step, in the colour of the computer that has it.</sub>
+</p>
+
+- **The phases** stand under each other: which are done, which one it's at, how many steps are through and about how long is left. After the first run of its kind Chimera knows how long each phase usually takes.
+- **A row for each computer** shows what it's doing now, with a small screen.
+- **A click on a light, or on a computer, opens the step:** what it was asked, its thinking, and what it wrote. **Open as a chat** goes there, to look around or to go on with it.
+- **Stop** ends the run. Its script hears that with the next step it begins.
+
+Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes. Deleting that chat deletes its steps with it.
+
+For a script, three requests to this computer are all there is to it (each with the header `X-Chimera: 1`):
+
+```
+POST  /api/runs        {"title": "A harbour at dawn", "goal": "what it's for", "kind": "scene",
+                        "phases": [{"id": "plan", "name": "Plan", "of": 4}, {"id": "parts", "name": "Parts"}]}   → {"id": "…"}
+POST  /api/chat        as for any message, with  "step": {"run": "…", "phase": "parts", "title": "The boat", "doing": "writing"}
+PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"}
+```
+
+`of` is how many steps a phase has, once you know. `doing` is what the computer's screen shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a step's chat goes on with the same light.
 
 ### Keep going until done
 
@@ -1057,7 +1103,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.4.7 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.4.8 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 

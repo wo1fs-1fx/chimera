@@ -37,7 +37,11 @@ type hydraStep struct {
 	Credits      float64   `json:"credits,omitempty"`
 	Free         bool      `json:"free,omitempty"`
 	Local        bool      `json:"local,omitempty"`
-	Too          bool      `json:"too,omitempty"` // this computer is at it as well, since that one takes so long (hydra_here.go)
+	Too          bool      `json:"too,omitempty"`    // this computer is at it as well, since that one takes so long (hydra_here.go)
+	Things       int       `json:"things,omitempty"` // a pile's part: how many things are in it (hydra_pile.go)
+	Back         int       `json:"back,omitempty"`   // how often its answers went back to their model
+	Also         string    `json:"also,omitempty"`   // another computer that's at it too, and its model
+	AlsoModel    string    `json:"also_model,omitempty"`
 	Note         string    `json:"note,omitempty"`
 	Error        string    `json:"error,omitempty"`
 	FromLibrary  string    `json:"from_library,omitempty"`
@@ -86,6 +90,9 @@ type TaskRecord struct {
 	CutSteps []string `json:"cut_steps,omitempty"`
 	// The round whose result the person got, when it isn't the last one.
 	Kept int `json:"kept,omitempty"`
+
+	// A pile of equal things: its steps are parts of it (hydra_pile.go).
+	Pile *TaskPile `json:"pile,omitempty"`
 
 	// Who repaired the script last (looping mode).
 	MendDevice string `json:"mend_device,omitempty"`
@@ -244,6 +251,11 @@ func (r *taskRun) snapshot() TaskRecord {
 	rec.Checks = append([]resultCheck(nil), r.rec.Checks...)
 	rec.CutSteps = append([]string(nil), r.rec.CutSteps...)
 	rec.VMC = append([]TaskVMC(nil), r.rec.VMC...)
+	if r.rec.Pile != nil {
+		p := *r.rec.Pile
+		p.Back = append([]TaskPileBack(nil), p.Back...)
+		rec.Pile = &p
+	}
 	return rec
 }
 
@@ -394,6 +406,9 @@ const hydraMaxRounds = 6 // cap on iterate-until-done rounds
 
 func (t *TaskManager) execute(ctx context.Context, run *taskRun, req taskReq) {
 	defer t.finish(run)
+	if t.pile(ctx, run, req) { // the same job for many things: that goes another way (hydra_pile.go)
+		return
+	}
 
 	rounds := 1
 	if req.Loop {
@@ -927,6 +942,16 @@ func readPlan(reply string) (hydraPlan, bool) {
 // askPlanner sends one planning request and reads the plan. The returned
 // event's Model is the model that was assigned the step ("" if none was).
 func (t *TaskManager) askPlanner(ctx context.Context, run *taskRun, req submitReq) (hydraPlan, genEvent, bool) {
+	text, ev := t.planText(ctx, run, req)
+	if ev.Type != "done" {
+		return hydraPlan{}, ev, false
+	}
+	plan, ok := readPlan(text)
+	return plan, ev, ok
+}
+
+// planText sends one planning request, which the card shows as who plans, and gives what came back.
+func (t *TaskManager) planText(ctx context.Context, run *taskRun, req submitReq) (string, genEvent) {
 	var planText strings.Builder
 	model := ""
 	run.mu.Lock() // a second ask starts unassigned, not still showing the first one's model
@@ -954,11 +979,7 @@ func (t *TaskManager) askPlanner(ctx context.Context, run *taskRun, req submitRe
 	run.rec.Tokens += ev.Tokens
 	run.rec.Credits += ev.Credits
 	run.mu.Unlock()
-	if ev.Type != "done" {
-		return hydraPlan{}, ev, false
-	}
-	plan, ok := readPlan(planText.String())
-	return plan, ev, ok
+	return planText.String(), ev
 }
 
 type reviewVerdict struct {
@@ -1092,18 +1113,7 @@ func firstFailure(steps []hydraStep) string {
 }
 
 // parallelism is how many steps to run at once: one per lending device, up to 4.
-func (a *App) parallelism(private bool) int {
-	_, _, _, snap := a.node.view(true)
-	n := 0
-	if snap != nil && a.config().Joined() {
-		for _, d := range snap.Devices {
-			if d.Lending && !d.Draining && d.runsModels() && (!private || sameOwner(d.Owner, a.config().Owner)) {
-				n += max(1, d.Slots)
-			}
-		}
-	}
-	return clampInt(n, 1, 4)
-}
+func (a *App) parallelism(private bool) int { return clampInt(a.places(private), 1, 4) }
 
 func cleanPlan(p hydraPlan) hydraPlan {
 	if len(p.Steps) > 8 {
@@ -1402,6 +1412,9 @@ func (t *TaskManager) save(run *taskRun, final bool) error {
 				// One step: its worker wrote the answer (the planner, maybe the
 				// helper model, only planned it).
 				m.Model, m.Device, m.Owner = rec.Steps[0].Model, rec.Steps[0].Device, rec.Steps[0].Owner
+			}
+			if m.Model == "" && rec.Pile != nil {
+				m.Model, m.Device, m.Owner = mostOfAll(rec.Steps)
 			}
 			if m.Model == "" {
 				m.Model = rec.PlannerModel

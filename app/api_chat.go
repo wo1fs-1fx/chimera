@@ -439,6 +439,11 @@ func (a *App) deleteChat(id string) error {
 	if err != nil {
 		return err
 	}
+	if r := longRunOf(sess); r != nil { // its steps' chats show nowhere else
+		for _, st := range r.Steps {
+			_ = a.deleteChat(st.Chat)
+		}
+	}
 	for _, m := range sess.Messages {
 		if m.Status != "pending" {
 			continue

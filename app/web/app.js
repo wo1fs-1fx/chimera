@@ -3960,6 +3960,7 @@ function toolCalls(m) {
 }
 
 function fillAssistant(el, m) {
+  if (m.long_run) { fillLongRun(el, m); return; } // a long run's card (long-run.js)
   const body = $(".body", el), meta = $(".meta", el), tools = $(".msg-tools", el);
   fillRun(el, m); // what it thought and did on its way, first: it looks at where you are in the chat
   setNote(el, m.note);
@@ -4040,7 +4041,8 @@ const editable = (el, m) => (el.dataset.index === undefined || m.status === "pen
 const openSteps = new Set();
 
 function phaseText(t, pending) {
-  const steps = t.steps || [];
+  const steps = t.steps || [], pile = t.pile && pilePhase(t); // pile.js
+  if (pile) return pile;
   const done = steps.filter((s) => s.status === "done" || s.status === "library").length;
   // Round prefix only in iterate-until-done mode (rounds > 1).
   const rp = t.rounds > 1 && t.round && t.phase !== "done" ? `Round ${t.round}/${t.rounds} · ` : "";
@@ -4148,7 +4150,7 @@ function fillTask(el, m) {
   const steps = t.steps || [];
   const led = { waiting: "off", running: "ice pulse", done: "ice", library: "ice", failed: "brick" };
   const key = (s) => `${m.task_id || t.started}:${s.id}`;
-  const stepsHTML = steps.map((s) => {
+  const stepsHTML = t.pile ? "" : steps.map((s) => {
     const open = openSteps.has(key(s)) && s.output;
     const l = s.status === "failed" && s.error === "cancelled" ? "off" : led[s.status] || "off";
     return `<li><span class="led ${l}"></span><div><b>${esc(s.title)}</b>${stepSub(s, t)}</div>
@@ -4156,7 +4158,7 @@ function fillTask(el, m) {
       ${open ? `<div class="sout">${md(s.output)}</div>` : ""}</li>`;
   }).join("");
   const phase = planPhase(m), bad = t.phase === "error";
-  const foot = t.phase === "planning" ? [] : [t.planner_model ? `Planned on ${deviceLabel(t.planner_device, t.planner_owner)} with ${t.planner_model}` : "",
+  const foot = t.phase === "planning" || t.pile ? [] : [t.planner_model ? `Planned on ${deviceLabel(t.planner_device, t.planner_owner)} with ${t.planner_model}` : "",
     t.synth_model ? `combined on ${deviceLabel(t.synth_device, t.synth_owner)} with ${t.synth_model}` : "",
     t.mend_model && t.phase !== "mending" ? `repaired on ${deviceLabel(t.mend_device, t.mend_owner)} with ${t.mend_model}` : "",
     t.reviewer_model && t.phase !== "reviewing" ? `reviewed on ${deviceLabel(t.reviewer_device, t.reviewer_owner)} with ${t.reviewer_model}` : "",
@@ -4167,13 +4169,13 @@ function fillTask(el, m) {
   if (folded) setHTML(plan, `<button type="button" class="plan-head" data-run aria-expanded="false"><i class="fold" aria-hidden="true"></i>${head}${FOLD_DO}</button>`);
   else setHTML(plan, `${pending ? `<div class="plan-head"><span class="led ice pulse"></span>${head}</div>` : `<button type="button" class="plan-head" data-run aria-expanded="true"><i class="fold" aria-hidden="true"></i>${head}${FOLD_DO}</button>`}
     ${t.summary ? `<p class="plan-summary">${esc(t.summary)}</p>` : ""}
-    ${steps.length ? `<ol class="steps">${stepsHTML}</ol>` : ""}
+    ${t.pile ? pileCard(t, key, pending) : steps.length ? `<ol class="steps">${stepsHTML}</ol>` : ""}
     ${checkLines(t)}
     ${vmcTaskLines(t)}
     ${t.note && !(m.note || "").includes(t.note) ? `<p class="plan-foot">${esc(t.note)}</p>` : ""}
     ${foot.length ? `<p class="plan-foot">${esc(foot.join(", ").replace(/^./, (c) => c.toUpperCase()))}.</p>` : ""}`);
   let html = md(m.content, pending ? {} : editable(el, m));
-  if (pending && t.phase === "combining") {
+  if (pending && t.phase === "combining" && !t.pile) {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
   }
@@ -4989,9 +4991,10 @@ const FOLDER_ICON = chi("folder");
 
 function chatRow(s) {
   const on = s.id === chat.current, picked = chat.selected.has(s.id);
+  const many = s.steps ? ` title="${esc(s.title)}: a run of ${plural(s.steps, "step")}"` : ` title="${esc(s.title)}"`; // a long run (long-run.js)
   return `<div class="chat-row${on ? " on" : ""}${picked ? " picked" : ""}" data-chat="${esc(s.id)}" draggable="${chat.selecting ? "false" : "true"}">
     ${chat.selecting ? `<input type="checkbox" class="pick" data-pick="${esc(s.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(s.title)}">` : ""}
-    <button type="button" class="chat-open" data-session="${esc(s.id)}" title="${esc(s.title)}"><span class="chat-name">${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
+    <button type="button" class="chat-open" data-session="${esc(s.id)}"${many}><span class="chat-name">${s.steps ? chi("pool", "run-ico") : ""}${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
     ${askedIn(s.id) ? `<span class="led amber pulse" title="It's waiting for your answer"></span>` : s.pending ? `<span class="led ice pulse" title="A reply is being written"></span>` : ""}
     ${chat.selecting ? "" : `<button type="button" class="more" data-chat-menu="${esc(s.id)}" aria-label="More for ${esc(s.title)}">${DOTS}</button>`}
   </div>`;
@@ -5039,7 +5042,7 @@ function renderSelectBar() {
   const n = chat.selected.size;
   setHTML(bar, `<div class="sel-count">${n ? plural(n, "chat") + " selected" : "Pick chats"}</div>
     <div class="sel-row"><button type="button" class="link small" data-sel-act="all">All</button><button type="button" class="link small" data-sel-act="old">Older than 30 days</button><button type="button" class="link small" data-sel-act="none">None</button></div>
-    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
+    <div class="sel-row"><button type="button" class="btn small" data-sel-act="move" ${n ? "" : "disabled"}>Move to…</button><button type="button" class="btn small" data-sel-act="fold" ${n > 1 ? "" : "disabled"} title="One chat shows them all, each as a light you can open">Put into one</button><button type="button" class="btn small danger" data-sel-act="delete" ${n ? "" : "disabled"}>Delete</button><button type="button" class="btn small quiet" data-sel-act="done">Done</button></div>`);
 }
 
 function setSelecting(on) {
@@ -5051,7 +5054,8 @@ function setSelecting(on) {
 async function deleteChats(ids) {
   if (!ids.length) return;
   const one = ids.length === 1 && chat.sessions.find((s) => s.id === ids[0]);
-  const what = one ? `“${one.title}”` : plural(ids.length, "chat");
+  const steps = chat.sessions.reduce((n, s) => n + (ids.includes(s.id) ? s.steps || 0 : 0), 0); // a long run takes its steps with it
+  const what = (one ? `“${one.title}”` : plural(ids.length, "chat")) + (steps ? ` with ${plural(steps, "step")}` : "");
   if (!confirm(`Delete ${what}? This can't be undone.`)) return;
   try {
     const r = await api("POST", "/api/sessions/delete", { ids });
@@ -5060,6 +5064,20 @@ async function deleteChats(ids) {
   ids.forEach((id) => chat.selected.delete(id));
   if (ids.includes(chat.current)) { detachStream(); chat.current = null; chat.sess = null; renderMessages(null); }
   await loadSessions();
+}
+
+// foldChats puts chats into one, which shows each as a light (long_run.go): nothing in them changes.
+async function foldChats(ids) {
+  const some = chat.sessions.filter((s) => ids.includes(s.id) && !s.steps);
+  if (some.length < 2) { toast("Pick two chats or more; one that's a run already stays as it is."); return; }
+  const name = prompt(`Name the chat that shows these ${some.length}:`, some[some.length - 1].title);
+  if (!name || !name.trim()) return;
+  try {
+    const r = await api("POST", "/api/runs/fold", { title: name.trim(), group: some[0].group || "", steps: some.map((s) => ({ chat: s.id, phase: "steps", title: s.title })), phases: [{ id: "steps", name: "Chats" }] });
+    setSelecting(false);
+    await loadSessions();
+    openSession(r.id);
+  } catch (e) { toast(e.message, true); }
 }
 
 async function moveChats(ids, group) {
@@ -5220,6 +5238,10 @@ function renderChatHead() {
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
   $("#chat-group").hidden = !g;
+  const run = s && s.step_of; // a step of a long run: back to it (long-run.js)
+  $("#chat-run").hidden = !run;
+  $("#chat-run").dataset.lrRun = run || "";
+  setText($("#chat-run"), run ? `Back to “${s.run_title || "the run"}”` : "");
   syncAttachButton(); // whether this chat's engine is shown the pictures
   if (chat.files.length) renderAttachments();
   railSoon(); // its folder and notes are in Session
@@ -5732,6 +5754,7 @@ function sessFields(sess) {
     docs: sess.docs || [], no_web: !!sess.no_web, note_family: sess.note_family || "", // its Docs, whether it's kept off the web, and its engine's model
     notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null,
     vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
+    step_of: sess.step_of || "", run_title: sess.run_title || "", // the long run it's a step of (long_run.go)
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
     allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
@@ -10320,6 +10343,7 @@ function selAction(t) {
       break;
     }
     case "move": moveMenu(t); return;
+    case "fold": foldChats([...chat.selected]); return;
     case "delete": deleteChats([...chat.selected]).then(() => { if (!chat.selected.size) setSelecting(false); }); return;
     case "done": setSelecting(false); return;
   }

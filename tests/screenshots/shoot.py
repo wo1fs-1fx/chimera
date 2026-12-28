@@ -3,8 +3,9 @@ Usage: python3 shoot.py <outdir>
 All names, hardware and text on screen are made up. Two things the real app would show are replaced before each
 capture: this computer's LAN and Tailscale addresses and the invite code (with the examples the app's own join form
 uses, and a made-up Tailscale address), and the real computer name that the first-run card prefills."""
-import http.client, json, os, re, shutil, sys, tempfile, time
+import http.client, json, os, re, shutil, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stack
 from cdp import Chrome
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,6 +16,10 @@ READY = "document.readyState === 'complete' && document.querySelector('#state-wo
 GOAL = "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours."
 FUNCTION = "Write a JavaScript function that reports the average of a list of numbers."
 IDEA = "Make me a plan for opening a small neighbourhood bakery."
+WISHES = ["Could you keep two sourdough loaves for Saturday?", "Is the pumpkin loaf still there this month?", "Do you have anything without nuts?", "Can I order twelve cinnamon rolls for Friday?", "The rye was so good. When do you bake it again?"]
+NAMES = ["Alex", "Nora", "Sam", "Ines", "Tom", "Mina", "Leo", "Ruth"]
+PILE = ("Answer these 40 mails to our bakery, each in one to three friendly sentences, by these rules: we open at 7, we keep an order for a day, and we never promise a discount.\n\n"
+        + "\n".join("## Mail %d\n\n%s %s\n" % (n, WISHES[n % 5], NAMES[n * 3 % 8]) for n in range(1, 41)))
 QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please."
 
 SCRUB = r"""(() => {
@@ -91,8 +96,69 @@ def press(c, js):
         c.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1})})
 
 
+def pile(c, done=False):
+    """A long task that is a pile: its card while three computers are at it, and with done once it's over, opened."""
+    c.resize(W, 900)
+    type_and_send(c, PILE, long_task=True)
+    c.until("(() => { const p = document.querySelector('#messages .plan'); return !!p && /put right/.test(p.innerText) && p.querySelectorAll('.pile-who li').length === 3 && p.querySelectorAll('.pile-light .led.pulse').length === 3; })()", 60, "a pile with three computers at it")
+    c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = m.scrollHeight; })()")
+    time.sleep(0.3)
+    c.shot(os.path.join(OUT, "pile.png"))
+    print("pile:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:600])
+    c.until("!!document.querySelector('#messages .thumb')", 120, "the finished pile")
+    if done:
+        c.eval("document.querySelector('#messages button.plan-head[aria-expanded=false]').click()")
+        c.eval("document.querySelectorAll('#messages .pile-light')[4].click()")
+        time.sleep(0.5)
+        c.eval("(() => { const m = document.querySelector('#messages'), p = m.querySelector('.plan'); m.scrollTop += p.getBoundingClientRect().top - m.getBoundingClientRect().top - 14; })()")
+        time.sleep(0.5)
+        c.shot(os.path.join(OUT, "pile-done.png"))
+        print("done:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:900])
+
+
+def long_run(c):
+    """A long run while it goes on (app/long_run.go): three computers take its steps, one after another, as a script would hand them out."""
+    phases = [("plan", "Plan", 4, "A plan by the %s", "writing"), ("things", "3D models", 6, "The model of a %s", "modeling"), ("parts", "Parts", 9, "The part %s", "writing"),
+              ("light", "Light", 5, "Light and camera for the %s", "writing"), ("critics", "Critics", 20, "Critic of the %s", "reading")]
+    names = ["harbour", "lighthouse", "boat", "pier", "net shed", "gull", "rocks", "waves", "crates", "lamp"]
+    ids = {d["name"]: d["id"] for d in stack.api(18470, "GET", "/api/state")[1]["network"]["devices"]}
+    json.dump({"scene": {"plan": [240], "things": [900], "parts": [720], "light": [540], "critics": [1500]}}, open(os.path.join(stack.WORK, "A", "runs.json"), "w"))  # as after a run or two
+    run = stack.api(18470, "POST", "/api/runs", {"title": "A harbour at dawn", "goal": "A harbour at dawn: the last boat comes home, and the lighthouse goes out behind it.", "kind": "scene",
+                                                 "phases": [{"id": i, "name": n, "of": of} for i, n, of, _, _ in phases]})[1]["id"]
+    jobs = [(i, t % names[k % 10], doing, 3 + (k * 5 + len(i)) % 9) for i, _, of, t, doing in phases for k in range(of)]
+    lock, over = threading.Lock(), []
+
+    def lane(device):
+        while not over:
+            with lock:
+                phase, title, doing, takes = jobs.pop(0)
+            conn = http.client.HTTPConnection("127.0.0.1", 18470, timeout=120)
+            conn.request("POST", "/api/chat", json.dumps({"message": "%s. Write a short text about it (takes %d seconds)." % (title, takes), "model": "", "no_web": True, "target": device,
+                                                          "step": {"run": run, "phase": phase, "title": title, "doing": doing}}).encode(), {"X-Chimera": "1", "Content-Type": "application/json"})
+            r = conn.getresponse()
+            if r.status != 200:
+                return  # the run has ended
+            r.read()
+
+    lanes = [threading.Thread(target=lane, args=(i,), daemon=True) for i in ids.values()]
+    for t in lanes:
+        t.start()
+    c.resize(W, 1010)
+    c.eval("openSession(%s)" % json.dumps(run))
+    c.until("[...document.querySelectorAll('.lr-phases li')].filter((l) => l.className === 'done').length === 2 && document.querySelectorAll('.lr-phases .now .led.pulse').length === 3", 90, "two phases done, and three steps of the third")
+    time.sleep(3.2)  # each of the three at something else
+    c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = 0; })()")
+    time.sleep(0.4)
+    c.shot(os.path.join(OUT, "long-run.png"))
+    print("long run:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:600])
+    over.append(True)
+    stack.api(18470, "POST", "/api/runs/%s/stop" % run)
+    for t in lanes:
+        t.join(15)
+
+
 def run(out):
-    """Take the eight screenshots into the folder `out`."""
+    """Take the ten screenshots into the folder `out`."""
     global OUT
     OUT = os.path.abspath(out)
     os.makedirs(OUT, exist_ok=True)
@@ -204,6 +270,8 @@ def run(out):
         time.sleep(1.2)
         c.shot(os.path.join(OUT, "long-task-done.png"))
         print("long task (done) ok")
+        pile(c)
+        long_run(c)
 
         # 7. the first-run card, on a fresh computer (its prefilled computer name is replaced)
         c.resize(W, 800)

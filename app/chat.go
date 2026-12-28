@@ -92,6 +92,8 @@ type genEvent struct {
 
 type generation struct {
 	id, sessionID string
+	run           string         // the long run its chat is a step of (long_run.go)
+	onStep        func(genEvent) // tells it which computer has the step
 
 	mu        sync.Mutex
 	content   strings.Builder
@@ -229,6 +231,9 @@ type chatReq struct {
 	// Orchestra: the model that answers plans first and has pieces made by the other computers, Heads and tools, then
 	// builds from them (orchestra_chat.go). Only while the settings have the orchestrator on.
 	Orchestra bool `json:"orchestra,omitempty"`
+	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
+	// goes on with it.
+	Step *runStepReq `json:"step,omitempty"`
 }
 
 type chatImage struct {
@@ -335,7 +340,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			return nil, errors.New("can't find that chat")
 		}
 		sess = store.New()
-		if req.Group != "" && store.HasGroup(req.Group) {
+		if req.Step != nil {
+			if err := g.app.stepOK(req.Step); err != nil {
+				return nil, err
+			}
+			sess.StepOf, sess.Title, sess.Named = req.Step.Run, shortLine(firstOf(strings.TrimSpace(req.Step.Title), titleFrom(text)), 160), true
+		} else if req.Group != "" && store.HasGroup(req.Group) {
 			sess.Group = req.Group
 		}
 		if f, err := cleanChatFolder(req.Folder); err == nil {
@@ -730,6 +740,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
+	if gen.run = sess.StepOf; gen.run != "" {
+		gen.onStep = func(ev genEvent) { go g.app.stepOn(gen.run, sess.ID, ev) }
+	}
 	if gen.orch != nil && gen.tools == nil && (!toEngine || run.NoTools) {
 		gen.orch = nil
 		gen.addNote("The orchestrator needs a model with Chimera's tools, so this was answered without it.")
@@ -751,6 +764,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		delete(g.gens, gen.id)
 		g.mu.Unlock()
 		return nil, err
+	}
+	if gen.run != "" {
+		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title)
 	}
 	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
 	// note says so), in place of a vision model's lines: the same switch (describe).
@@ -1362,6 +1378,9 @@ func (gen *generation) emit(ev genEvent) {
 	switch ev.Type {
 	case "assigned":
 		gen.meta = ev
+		if gen.run != "" && gen.onStep != nil {
+			gen.onStep(ev)
+		}
 	case "note":
 		gen.note = ev.Reason
 	case "delta":
@@ -1856,7 +1875,8 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 		final = *gen.final
 	}
 	gen.mu.Unlock()
-	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
+	ended := time.Now()
+	saved, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			m := &s.Messages[i]
 			if m.GenID != gen.id {
@@ -1900,7 +1920,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 				m.PromptTokens = final.PromptTokens
 			}
 			m.LeftOut, m.Compacted = final.LeftOut, final.Compacted
-			m.At = time.Now()
+			m.At = ended
 			switch final.Type {
 			case "done":
 				m.Status = ""
@@ -1930,6 +1950,11 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	}
 	gen.kept = gen.unsaved == nil
 	gen.mu.Unlock()
+	if gen.run != "" && err == nil {
+		if i := slices.IndexFunc(saved.Messages, func(m SessionMessage) bool { return m.Role == "assistant" && m.At.Equal(ended) }); i >= 0 {
+			g.app.stepEnds(gen.run, gen.sessionID, saved.Messages[i])
+		}
+	}
 	g.app.notify()
 }
 

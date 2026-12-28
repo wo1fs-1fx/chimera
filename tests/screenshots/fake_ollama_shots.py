@@ -5,7 +5,7 @@ the reviewer) with made-up text, so the screenshots show a believable pool witho
 Usage: python3 fake_ollama_shots.py <port> <config json>
 Config: {"models": [{"name", "size_gb", "params", "arch", "layers", "heads", "kv", "emb", "ctx", "tps",
 "caps", "think", "think_first", "loaded"}], "step_seconds": 4}. tps is the speed the reply claims; the text itself streams faster."""
-import hashlib, json, sys, time
+import hashlib, json, re, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 PORT, CONF = int(sys.argv[1]), json.load(open(sys.argv[2]))
@@ -140,6 +140,20 @@ BAKERY = """Here's a plan for the first three months.
 
 Shall we start with the six things?"""
 
+# A pile (app/hydra_pile.go): forty mails to the bakery, which shoot.py sends as one long task.
+PILE = {"why": "each mail gets an answer by the bakery's rules, and none needs the others", "pile": True, "list": "A", "first": 1, "after": "", "title": "Mails to the bakery", "one": "mail", "many": "mails",
+        "answer": "a friendly answer of one to three sentences that names the customer", "form": "text", "fields": [], "words": 60, "hard": True, "also": "", "where": "after", "checks": []}
+
+
+def pile_part(messages):
+    """A part's answers, each after its number. One leaves a mail out, which goes back to it."""
+    last = messages[-1]["content"]
+    m = re.search(r"(?:Your part is \d+ of the \d+ mails: |again: )(\d+)(?: to (\d+)| and (\d+))?", last)
+    a, b = int(m[1]), int(m[2] or m[3] or m[1])
+    names = dict(re.findall(r"## Mail (\d+)\n\n[^\n]*?(\w+)\n", "\n".join(x["content"] for x in messages if x["role"] == "user") + "\n"))
+    return "\n\n".join(f"[[{n}]]\nDear {names.get(str(n), 'neighbour')}, thank you for writing to us. We'll put it aside for you, and you can pick it up from 7 in the morning. See you on Maple Street!"
+                       for n in range(a, b + 1) if not (n == 19 and len(messages) == 2))
+
 CHATS = [
     (("a plan", "bakery"), BAKERY),
     (("these were found before",), "[]"),
@@ -156,6 +170,7 @@ def job_of(body):
     sys_msg = next((m["content"] for m in body.get("messages", []) if m["role"] == "system"), "")
     for prefix, job in (("You are Hydra, the planner", "planner"), ("You are Hydra's reviewer", "reviewer"),
                         ("You are one worker in Chimera", "worker"), ("You are Hydra's final editor", "combine"),
+                        ("You look at a request before", "pile"), ("You do one part of a pile", "part"),
                         ("You repair one script in Chimera", "mend"), ("You check a rendered picture", "look"),
                         ("You decide whether a request should be handled by a tool", "gate"),
                         ("You maintain the shared library", "library"), ("You check entries before", "library")):
@@ -183,6 +198,10 @@ def reply(job, body, helper):
         return json.dumps({"done": True, "score": 90, "critique": ""})
     if job == "worker":
         return piece_for(user)
+    if job == "pile":
+        return json.dumps(PILE)
+    if job == "part":
+        return pile_part(body["messages"])
     if job == "combine":
         return ("Here is the finished page. Save it as `index.html` and open it in a browser.\n\n```html\n" + PAGE +
                 "\n```\n\nThe menu comes from step 3 and the hours and contact details from step 4. The styling from step 2 sits in one `<style>` block, so the whole site is a single file.")
@@ -249,6 +268,21 @@ class H(BaseHTTPRequestHandler):
             return self.chat(body)
         self.send({"error": "not found"}, 404)
 
+    def slowly(self, m, seconds):
+        """A step of a long run (shoot.py's long_run): it reads, thinks and writes for as long as its words say."""
+        think = "The harbour lies still. What does one see first? The lamp, then its light on the water, then the boat. The boat has to come from the left, or it hides the pier. " * 3
+        words = ("```js\npart(\"boat\", (K) => {\n  const { thing, go, lamp } = K;\n  const boat = thing(\"boat\", { at: [2, 0, 4], turn: 3.1, height: 5 }, g);\n"
+                 "  lamp({ at: [0, 1.6, 2], colour: \"#ffb765\" }, boat);\n" + "  // the wake behind it: a row of small waves that fade\n" * 6 + "});\n```\nThe boat comes in from the left, its lamp swings, and the wake fades behind it.")
+        time.sleep(seconds * .15)
+        for kind, text, share in (("thinking", think, .35), ("content", words, .5)):
+            for i in range(0, len(text), 12):
+                self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": "", **{kind: text[i:i + 12]}}, "done": False}) + "\n").encode())
+                self.wfile.flush()
+                time.sleep(seconds * share * 12 / len(text))
+        n = (len(think) + len(words)) // 4
+        self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": n, "eval_duration": int(n / m["tps"] * 1e9),
+                                      "prompt_eval_count": 900, "prompt_eval_duration": 90000000, "total_duration": seconds * 10**9, "load_duration": 40000000}) + "\n").encode())
+
     def chat(self, body):
         m = next((x for x in MODELS if x["name"] == body.get("model")), MODELS[0])
         self.send_response(200)
@@ -257,8 +291,11 @@ class H(BaseHTTPRequestHandler):
         if not body.get("messages"):  # a load or unload request
             self.wfile.write((json.dumps({"model": m["name"], "done": True, "done_reason": "unload"}) + "\n").encode())
             return
+        slow = re.search(r"\(takes (\d+) seconds\)", str(body["messages"][-1].get("content") or ""))
+        if slow:
+            return self.slowly(m, int(slow[1]))
         job = job_of(body)
-        if job == "worker":
+        if job in ("worker", "part"):
             time.sleep(STEP_SECONDS)
         text = reply(job, body, m["name"].startswith("hydra:"))
         step = 6
