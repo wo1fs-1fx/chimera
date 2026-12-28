@@ -32,7 +32,7 @@ type pileAnswer struct {
 	lang   string                     // of code: the language its block says
 	fields map[string]json.RawMessage // of an object, by the names the request gives them
 	broken []string                   // what it breaks and can't be left out for: a field that's missing, say
-	rules  []string                   // the rules of the request it breaks
+	fails  string                     // what it stops with when it's run (tryOut)
 }
 
 // whole says whether it can go into the result.
@@ -569,13 +569,16 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 					why = append(why, b)
 				}
 			}
+			if a.fails != "" {
+				why = append(why, a.fails)
+			}
 		}
 		if len(why) == 0 {
 			continue
 		}
 		bad = append(bad, i)
 		for _, s := range why {
-			if s != "is missing" && !strings.HasPrefix(s, "has no ") {
+			if s != "is missing" && !strings.HasPrefix(s, "has no ") && !strings.HasPrefix(s, "stops ") {
 				s = ": " + s
 			} else {
 				s = " " + s
@@ -614,6 +617,9 @@ func better(now, was pileAnswer, had bool, p *pile) bool {
 			if r.breaks(p, a) != "" {
 				n++
 			}
+		}
+		if a.fails != "" {
+			n++
 		}
 		return n
 	}

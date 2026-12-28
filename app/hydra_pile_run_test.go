@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -839,6 +840,83 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 				t.Errorf("a part is asked\n%s", ask)
 			}
 		}
+	}
+}
+
+// In looping mode a pile's programs are run, as the usual way runs its result there. One that stops, or has a test that
+// doesn't hold, goes back to its model with the line. What still stops at the end is named under the reply.
+func TestAPilesProgramsAreRunInLoopingMode(t *testing.T) {
+	py := findPython()
+	if runtime.GOOS != "darwin" || !checkSandboxOK() || py == "" {
+		t.Skip("needs macOS's sandbox and a Python")
+	}
+	for _, loop := range []bool{true, false} {
+		t.Run(fmt.Sprintf("until it's done: %v", loop), func(t *testing.T) {
+			quickPile(t)
+			o := newPileOllama(t)
+			a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+			t.Cleanup(a.engines.StopAll)
+			a.updateConfig(func(c *Config) { c.CheckResults = true })
+			a.tools.mu.Lock()
+			a.tools.ext["python"] = ToolInfo{ID: "python", Have: true, Path: py, Version: "Python 3.13"}
+			a.tools.mu.Unlock()
+			a.sysMu.Lock()
+			a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+			a.sysMu.Unlock()
+			a.ollama.check()
+			o.says = func(q pileAsked) string {
+				if q.kind == "question" {
+					return `{"why": "each is a function of its own", "pile": true, "list": "A", "title": "Nine functions", "one": "function", "many": "functions", "answer": "a function and its tests", "form": "code", "words": 40}`
+				}
+				var b strings.Builder
+				for _, n := range q.things {
+					sum := n + 1
+					switch {
+					case n == 4 && q.kind == "part": // it's mended when its model hears of it
+						sum = 99
+					case n == 7: // never, though it writes another one each time
+						sum = 99 - len(slices.DeleteFunc(o.was("back"), func(b pileAsked) bool { return !slices.Contains(b.things, 7) }))
+					}
+					fmt.Fprintf(&b, "[[%d]]\n```python\ndef add_%d(x):\n    \"\"\"Adds %d.\"\"\"\n    y = %d\n    z = x + y\n    return z\n\nassert add_%d(0) == %d\nassert add_%d(1) == %d\n```\n", n, n, n, n, n, n, n, sum)
+				}
+				return b.String()
+			}
+			s := a.sessions.New()
+			if err := a.sessions.Save(s); err != nil {
+				t.Fatal(err)
+			}
+			run, err := a.tasks.Start(taskReq{SessionID: s.ID, Loop: loop, Goal: "Write each of these in Python with two asserts:\n" + lots(1, 9, "@. a function that adds @\n")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := pileEnds(t, a, run)
+			m := replyOf(t, a, run)
+			var said []string
+			for _, b := range rec.Pile.Back {
+				said = append(said, b.What)
+			}
+			all := strings.Join(said, "\n")
+			if rec.Phase != "done" || rec.Pile.Done != 9 || strings.Count(m.Content, "def add_") != 9 {
+				t.Fatalf("%s %q, %d done\n%s", rec.Phase, rec.Error, rec.Pile.Done, m.Content)
+			}
+			if !loop {
+				if all != "" || m.Note != "" || !strings.Contains(m.Content, "assert add_4(1) == 99") {
+					t.Errorf("without it something was run: %s %s", all, m.Note)
+				}
+				return
+			}
+			if !strings.Contains(all, `Function 4 stops at line 8 of its code when it's run in Python 3.13, "assert add_4(1) == 99": AssertionError.`) || strings.Contains(m.Content, "assert add_4(1) == 99") || !strings.Contains(m.Content, "assert add_4(1) == 5") {
+				t.Errorf("the fourth: %s\n%s", all, m.Content)
+			}
+			if m.Note != `Function 7 still stops at line 8 of its code when it's run in Python 3.13, "assert add_7(1) == 95": AssertionError.` || len(rec.Pile.Back) != 1+pileMendsLoop || rec.Pile.Back[pileMendsLoop].Mended {
+				t.Errorf("the note is %q, and went back: %+v", m.Note, rec.Pile.Back)
+			}
+			for _, n := range []int{1, 2, 3, 5, 6, 8, 9} {
+				if strings.Contains(all, fmt.Sprintf("Function %d ", n)) {
+					t.Errorf("function %d was sent back though it runs: %s", n, all)
+				}
+			}
+		})
 	}
 }
 

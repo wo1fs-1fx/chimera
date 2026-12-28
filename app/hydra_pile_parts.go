@@ -96,6 +96,7 @@ type pileRun struct {
 	shut  bool // the task goes on without whoever is still at something
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
+	trying sync.Mutex // held while a program that came back is run (tryOut)
 }
 
 // perThing is about how many tokens an answer takes, with the thinking that goes with it.
@@ -208,6 +209,7 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 		}
 		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, which, them)
 	}
+	note = strings.TrimSpace(note + " " + r.stillStops())
 	if p.also != "" {
 		more, ok := r.more(ctx, text)
 		switch {
@@ -223,6 +225,23 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 		}
 	}
 	r.ends("done", text, note)
+}
+
+// stillStops says which of a pile's programs still stop when they're run, the first three with where.
+func (r *pileRun) stillStops() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var said []string
+	for i := range r.p.things {
+		if a := r.got[i]; a.fails != "" {
+			said = append(said, r.p.call(i)+" still "+sentence(a.fails))
+		}
+	}
+	more := ""
+	if n := len(said) - 3; n > 0 {
+		more, said = fmt.Sprintf(" And %d more like this.", n), said[:3]
+	}
+	return strings.Join(said, " ") + more
 }
 
 // ends puts the result in the reply.
@@ -615,6 +634,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 	r.mu.Lock()
 	r.watch.saw(r.p, got)
 	r.mu.Unlock()
+	r.tryOut(g.ctx, got)
 	for round := 0; round < r.mends; round++ {
 		r.mu.Lock()
 		bad, said := r.p.faults(g.things, got, &r.watch)
@@ -639,8 +659,9 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 			return got
 		}
 		r.took(g, ev)
-		taken := false
-		for i, a := range r.p.read(again, bad, ev.DoneReason == "length") {
+		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
+		r.tryOut(g.ctx, fresh)
+		for i, a := range fresh {
 			if was, had := got[i]; had {
 				r.mu.Lock()
 				r.watch.cameBack(r.p, was, a)
@@ -659,6 +680,32 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		text = again
 	}
 	return got
+}
+
+// tryOut runs the programs that came back, in looping mode, as the usual way does with its result there (checkResult):
+// here, sandboxed, with nothing typed. What one stops with goes back to its model, and so does a test of its own that
+// doesn't hold: one of twelve small programs took Christmas 2023 for a Sunday. What this computer can't judge, a window, a
+// server, a file that isn't there, says nothing against it.
+func (r *pileRun) tryOut(ctx context.Context, got map[int]pileAnswer) {
+	if r.p.form != pileCode || !r.req.Loop {
+		return
+	}
+	for i, a := range got {
+		if ctx.Err() != nil {
+			return
+		}
+		if kind, script, why := pickScript(map[string]bool{"code": true}, "````"+a.lang+"\n"+a.text+"\n````"); kind != "" && why == "" {
+			if runner, blocked := r.t.app.scriptBlocker(kind, script); blocked == "" {
+				r.trying.Lock()
+				c := judgeRun(kind, runner, r.req.Goal, script, r.t.app.checkScript(ctx, kind, r.req.Goal, script))
+				r.trying.Unlock()
+				if c.Outcome == "failed" || c.Outcome == "unsure" && strings.HasPrefix(c.Error, "AssertionError") {
+					a.fails = fmt.Sprintf("stops at line %d of its code when it's run in %s, %q: %s", c.Line, runner, c.Source, c.Error)
+				}
+			}
+		}
+		got[i] = a
+	}
 }
 
 // pacedBy learns from a go that has just been answered how long a thing takes on its computer.

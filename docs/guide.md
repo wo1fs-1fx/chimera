@@ -312,7 +312,7 @@ Ninety-six mails to answer by the same rules, forty texts to translate, a short 
   <sub>Forty mails in eight parts. Each light has the colour of the computer that has the part, and a click on one opens what came back.</sub>
 </p>
 
-**Stop** keeps what's done. When something didn't come out on any computer, the reply says which things are missing. With **Keep going until done**, answers go back more often before they're given up; there's no review, since the check takes its place. What it won't do: build one page or one program out of the pieces when they need each other. If you want a pile done in one go by one model, say so in your message.
+**Stop** keeps what's done. When something didn't come out on any computer, the reply says which things are missing. With **Keep going until done**, answers go back more often before they're given up, and programs in Python are run here in the sandbox, as in every long task that keeps going: one that stops, or whose own test doesn't hold, goes back with the line. There's no review, since the check takes its place. What it won't do: build one page or one program out of the pieces when they need each other. If you want a pile done in one go by one model, say so in your message.
 
 ### Keep going until done
 
