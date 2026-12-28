@@ -52,6 +52,9 @@ func TestALongRunIsOneChatInTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := aRun(t, a, g.ID, RunPhase{Name: "Plan", Of: 2}, RunPhase{ID: "parts", Name: "Parts"})
+	if l := a.sessions.List(); len(l) != 1 || !l[0].Run || l[0].Steps != 0 {
+		t.Errorf("a run without a step isn't one in the list: %+v", l)
+	}
 	during := ""
 	reply := thinksThenSays("The lamp first.", "A plan in three acts.")
 	reply.then = func(map[string]any) {

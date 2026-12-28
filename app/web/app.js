@@ -4991,10 +4991,10 @@ const FOLDER_ICON = chi("folder");
 
 function chatRow(s) {
   const on = s.id === chat.current, picked = chat.selected.has(s.id);
-  const many = s.steps ? ` title="${esc(s.title)}: a run of ${plural(s.steps, "step")}"` : ` title="${esc(s.title)}"`; // a long run (long-run.js)
+  const many = s.run ? ` title="${esc(s.title)}: a run${s.steps ? ` of ${plural(s.steps, "step")}` : ""}"` : ` title="${esc(s.title)}"`; // a long run (long-run.js)
   return `<div class="chat-row${on ? " on" : ""}${picked ? " picked" : ""}" data-chat="${esc(s.id)}" draggable="${chat.selecting ? "false" : "true"}">
     ${chat.selecting ? `<input type="checkbox" class="pick" data-pick="${esc(s.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(s.title)}">` : ""}
-    <button type="button" class="chat-open" data-session="${esc(s.id)}"${many}><span class="chat-name">${s.steps ? chi("pool", "run-ico") : ""}${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
+    <button type="button" class="chat-open" data-session="${esc(s.id)}"${many}><span class="chat-name">${s.run ? chi("pool", "run-ico") : ""}${esc(s.title)}</span>${s.snippet ? `<span class="chat-snip">${esc(s.snippet)}</span>` : ""}</button>
     ${askedIn(s.id) ? `<span class="led amber pulse" title="It's waiting for your answer"></span>` : s.pending ? `<span class="led ice pulse" title="A reply is being written"></span>` : ""}
     ${chat.selecting ? "" : `<button type="button" class="more" data-chat-menu="${esc(s.id)}" aria-label="More for ${esc(s.title)}">${DOTS}</button>`}
   </div>`;
@@ -5068,7 +5068,7 @@ async function deleteChats(ids) {
 
 // foldChats puts chats into one, which shows each as a light (long_run.go): nothing in them changes.
 async function foldChats(ids) {
-  const some = chat.sessions.filter((s) => ids.includes(s.id) && !s.steps);
+  const some = chat.sessions.filter((s) => ids.includes(s.id) && !s.run);
   if (some.length < 2) { toast("Pick two chats or more; one that's a run already stays as it is."); return; }
   const name = prompt(`Name the chat that shows these ${some.length}:`, some[some.length - 1].title);
   if (!name || !name.trim()) return;

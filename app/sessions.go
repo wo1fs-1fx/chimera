@@ -240,7 +240,8 @@ type SessionSummary struct {
 	Snippet string    `json:"snippet,omitempty"`  // for a search: the text around the first match
 	NoNotes bool      `json:"no_notes,omitempty"` // your notes are switched off for it (chat_notes.go)
 	StepOf  string    `json:"step_of,omitempty"`  // the long run it's a step of (long_run.go)
-	Steps   int       `json:"steps,omitempty"`    // or the steps of the run it is
+	Run     bool      `json:"run,omitempty"`      // or it's a run itself
+	Steps   int       `json:"steps,omitempty"`    // with so many steps so far
 }
 
 // ChatGroup is a group of chats in the sidebar.
@@ -469,7 +470,7 @@ func summaryOf(sess *Session) SessionSummary {
 	sum := SessionSummary{ID: sess.ID, Title: sess.Title, Created: sess.Created, Updated: sess.Updated,
 		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder, NoNotes: sess.NoNotes, StepOf: sess.StepOf}
 	if r := longRunOf(sess); r != nil {
-		sum.Steps = len(r.Steps)
+		sum.Run, sum.Steps = true, len(r.Steps)
 	}
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		if m := sess.Messages[i]; m.Role == "assistant" {
