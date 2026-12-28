@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ func pileCases(t *testing.T) (out []pileCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(b, &out); err != nil || len(out) != 51 {
+	if err := json.Unmarshal(b, &out); err != nil || len(out) != 67 {
 		t.Fatalf("%d requests, %v", len(out), err)
 	}
 	return out
@@ -53,8 +54,8 @@ func TestEveryPileIsAskedAbout(t *testing.T) {
 			t.Errorf("%s: %d things, and found were %q and %d (%q)", c.Name, c.Things, found, n, said)
 		}
 	}
-	if asked != 50 { // all but the mails that nothing parts
-		t.Errorf("%d of the 51 are asked about", asked)
+	if asked != 66 { // all but the mails that nothing parts
+		t.Errorf("%d of the 67 are asked about", asked)
 	}
 }
 
@@ -79,20 +80,26 @@ func TestThePileQuestionForReal(t *testing.T) {
 			right++
 			continue // it goes the old way, and nobody is asked
 		}
-		q := pileQuestion(taskReq{Goal: k.Goal}, lists, asked)
-		q.Options["num_ctx"] = ctxBucket(q.NeedCtx, 0)
-		var text strings.Builder
+		q, room := pileQuestion(taskReq{Goal: k.Goal}, lists, asked), 0
+		var text []string
+		var stats ChatStats
 		start := time.Now()
-		stats, err := c.ChatStreamTurn(context.Background(), at[1], q.Messages, chatTurn{Think: q.Think, KeepAlive: "5m", Options: q.Options}, func(s, _ string) { text.WriteString(s) })
+		p, why, err := pileOf(taskReq{Goal: k.Goal}, lists, n, asked, q, func(q submitReq) (string, error) {
+			var b strings.Builder
+			room = max(room, ctxBucket(q.NeedCtx, 0)) // the same window for both, or the model is loaded anew
+			options := map[string]any{"num_ctx": room}
+			maps.Copy(options, q.Options)
+			one, err := c.ChatStreamTurn(context.Background(), at[1], q.Messages, chatTurn{Think: q.Think, KeepAlive: "5m", Options: options}, func(s, _ string) { b.WriteString(s) })
+			stats.EvalCount += one.EvalCount
+			stats.PromptEvalCount = one.PromptEvalCount
+			text = append(text, b.String())
+			return b.String(), err
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		says, read := readPileSays(text.String())
-		p, why := (*pile)(nil), "it couldn't be read"
-		if read {
-			p, why = newPile("", k.Goal, lists, n, says)
-		}
-		got := map[string]any{"name": k.Name, "says": text.String(), "secs": time.Since(start).Seconds(), "tokens": stats.EvalCount, "read": stats.PromptEvalCount, "why": why}
+		says, _ := readPileSays(text[len(text)-1])
+		got := map[string]any{"name": k.Name, "says": strings.Join(text, "\n---- once more ----\n"), "secs": time.Since(start).Seconds(), "tokens": stats.EvalCount, "read": stats.PromptEvalCount, "why": why}
 		ok := (p != nil) == k.Pile
 		if ok && p != nil {
 			got["pile"] = map[string]any{"things": len(p.things), "many": p.many, "form": p.form, "also": p.also, "rules": fmt.Sprintf("%+v", p.rules), "fields": fmt.Sprintf("%+v", p.fields), "words": p.words, "hard": p.hard, "title": p.title, "answer": p.answer, "first": says.First, "after": says.After}
@@ -111,7 +118,7 @@ func TestThePileQuestionForReal(t *testing.T) {
 			wrong = append(wrong, fmt.Sprintf("%s (a pile: %v): %s", k.Name, k.Pile, why))
 		}
 		all = append(all, got)
-		t.Logf("%-28s %-5v %4.1f s %4d tokens  %s", k.Name, ok, got["secs"], stats.EvalCount, firstOf(why, fmt.Sprint(got["pile"])))
+		t.Logf("%-28s %-5v %d %4.1f s %4d tokens  %s", k.Name, ok, len(text), got["secs"], stats.EvalCount, firstOf(why, fmt.Sprint(got["pile"])))
 	}
 	t.Logf("%d right, %d wrong, %.0f s\n%s", right, len(wrong), time.Since(began).Seconds(), strings.Join(wrong, "\n"))
 	if out := os.Getenv("CHIMERA_TEST_PILE_OUT"); out != "" {

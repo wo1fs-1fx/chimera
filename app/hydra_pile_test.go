@@ -208,6 +208,20 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	}
 }
 
+// What a request wants about all of its things together is no part's to write, and each is told so: the model of the last
+// one wrote it below its answers otherwise, and it stood there twice.
+func TestNoPartWritesWhatsWantedAboutAll(t *testing.T) {
+	says := `{"pile": true, "list": "A", "one": "question", "many": "questions", "form": "text", "words": 20, "also": %q}`
+	goal := "Answer these.\n\n" + lots(1, 9, "@. What is @?\n") + "\nAt the end say in a line which was hardest."
+	with, without := madePile(t, goal, fmt.Sprintf(says, "a line that says which was hardest")), madePile(t, goal, fmt.Sprintf(says, ""))
+	if ask := pileMessages(with, []int{0, 1})[1].Content; !strings.HasSuffix(ask, "\n\nLeave out what's wanted about all of them together. It's written when all parts are there: a line that says which was hardest") {
+		t.Errorf("a part is asked\n%s", ask)
+	}
+	if ask := pileMessages(without, []int{0, 1})[1].Content; strings.Contains(ask, "Leave out") {
+		t.Errorf("nothing is wanted about all, and a part is asked\n%s", ask)
+	}
+}
+
 // Of the chat before a request come the last six messages, the person's own with more room than the replies, and not more
 // than a part can read beside its things.
 func TestWhatWasSaidBeforeIsKeptShort(t *testing.T) {

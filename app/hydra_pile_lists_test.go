@@ -147,6 +147,8 @@ func TestANumberOfThingsAskedFor(t *testing.T) {
 		"Write a 500-word essay about the 12 labours of Hercules":        "",
 		"Make a game with 5 levels and 3 lives":                          "",
 		"Write 200 words about cats":                                     "",
+		"Invent 18 characters for a role-playing game":                   "18 characters",
+		"Write 140 characters about our summer party":                    "",
 		"Make a clock that runs for 24 hours":                            "",
 		"Draw 12 frames of a walk":                                       "",
 		"```\nwrite 20 things\n```":                                      "",

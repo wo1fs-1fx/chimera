@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -283,20 +284,16 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 		})
 	}
 	q := t.bySize(pileQuestion(req, lists, asked))
-	var says pileSays
-	ok := false
-	for try := 0; try < 2 && !ok && ctx.Err() == nil; try++ {
+	p, why, err := pileOf(req, lists, n, asked, q, func(q submitReq) (string, error) {
 		text, ev := t.planText(ctx, run, q)
 		if ev.Type != "done" {
-			return nil, firstOf(ev.Error, "the question was called off")
+			return "", errors.New(firstOf(ev.Error, "the question was called off"))
 		}
-		says, ok = readPileSays(text)
-		q.Options = map[string]any{"num_predict": pileAskRoom} // asked the same way, it would say the same again
+		return text, nil
+	})
+	if err != nil {
+		return nil, err.Error()
 	}
-	if !ok {
-		return nil, "the model's answer couldn't be read"
-	}
-	p, why := newPile(earlierWords(req.history), req.Goal, lists, n, says)
 	if p == nil || !p.made {
 		return p, why
 	}
@@ -319,6 +316,42 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 	}
 	return nil, fmt.Sprintf("the list of %d %s didn't come out", n, p.many)
 }
+
+// pileOf puts the question q with ask, and gives the pile that comes of the answer, or why it's none. An answer nobody can
+// read is asked for once more. So is a no to things that are to be made up when all that's against them is that they have
+// to differ: the list that's written first sees to that (Dec 27 2026: "24 shops, no two may sell the same thing" was a no
+// for it, and took a quarter of an hour the usual way, to come out cut off).
+func pileOf(req taskReq, lists []textList, n int, asked string, q submitReq, ask func(q submitReq) (string, error)) (p *pile, why string, err error) {
+	earlier := earlierWords(req.history)
+	var text string
+	var says pileSays
+	ok, steady := false, q.Options
+	for try := 0; try < 2 && !ok; try++ {
+		if text, err = ask(q); err != nil {
+			return nil, "", err
+		}
+		says, ok = readPileSays(text)
+		q.Options = map[string]any{"num_predict": pileAskRoom} // asked the same way, it would say the same again
+	}
+	if !ok {
+		return nil, "the model's answer couldn't be read", nil
+	}
+	if p, why = newPile(earlier, req.Goal, lists, n, says); says.Pile || asked == "" || len(lists) > 0 || !mustDifferRe.MatchString(says.Why) {
+		return p, why, nil
+	}
+	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: fmt.Sprintf(pileAskAgain, asked)})
+	q.Options, q.NeedCtx = steady, max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
+	if text, err = ask(q); err != nil {
+		return nil, "", err
+	}
+	if says, ok = readPileSays(text); ok {
+		p, why = newPile(earlier, req.Goal, lists, n, says)
+	}
+	return p, why, nil
+}
+
+// mustDifferRe finds in a model's reason that things have to differ from each other.
+var mustDifferRe = regexp.MustCompile(`(?i)\bdiffer|\buniqu|\bno two\b|\balike\b|\brepeat|\brepetiti|\bduplicat|\boverlap|\bdistinct|\bvar(?:y|ied|iety|ies)\b|\bdivers|\bverschieden|\bunterscheid|\bwiederhol|\bdoppelt`)
 
 // bySize has the question go to this computer's own model when the network has only much smaller ones (Prefer
 // "largest"): the parts are another matter, but on this one answer the whole task hangs.

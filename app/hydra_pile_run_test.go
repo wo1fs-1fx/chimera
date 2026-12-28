@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -838,6 +839,46 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 				t.Errorf("a part is asked\n%s", ask)
 			}
 		}
+	}
+}
+
+// Things to make up that only have to differ from each other are a pile, though a model says no to them at first: the list
+// sees to that, and told so it looks once more. Any other reason stands, and so does a second no.
+func TestThatTheyHaveToDifferIsNoReason(t *testing.T) {
+	const goal = "Write 12 shops for a night market, a paragraph each. No two may sell the same."
+	no := func(why string) string { return fmt.Sprintf(`{"why": %q, "pile": false}`, why) }
+	const yes = `{"why": "each is a shop of its own", "pile": true, "list": "new", "title": "Night market", "one": "shop", "many": "shops", "answer": "a paragraph", "form": "text", "words": 120}`
+	for name, c := range map[string]struct {
+		goal, first, again string
+		asks               int
+		pile               bool
+	}{
+		"they have to differ":            {goal, no("no two may sell the same, so uniqueness needs all of them"), yes, 2, true},
+		"and they are one thing as well": {goal, no("the stalls have to differ"), no("they are parts of one street"), 2, false},
+		"they are parts of one thing":    {goal, no("the shops are parts of one page"), yes, 1, false},
+		"they stand in the request":      {"Write 12 slogans for these, no word twice in all of them:\n" + lots(1, 12, "@. shop S@\n"), no("no word may be repeated"), yes, 1, false},
+		"nobody can read the second":     {goal, no("they must not repeat"), "Hm.", 2, false},
+	} {
+		asked := []submitReq{}
+		lists := listsIn(c.goal)
+		n, said := countAsked(c.goal)
+		req := taskReq{Goal: c.goal}
+		p, why, err := pileOf(req, lists, n, said, pileQuestion(req, lists, said), func(q submitReq) (string, error) {
+			asked = append(asked, q)
+			return []string{c.first, c.again}[len(asked)-1], nil
+		})
+		if err != nil || (p != nil) != c.pile || len(asked) != c.asks || p == nil && why == "" {
+			t.Errorf("%s: a pile: %v (%s), asked %d times, %v", name, p != nil, why, len(asked), err)
+		}
+		if len(asked) == 2 {
+			again := asked[1]
+			if len(again.Messages) != 4 || again.Messages[2].Content != c.first || !strings.Contains(again.Messages[3].Content, "what each of the 12 shops is, no two alike") || again.Options["temperature"] != 0 || len(asked[0].Messages) != 2 {
+				t.Errorf("%s: the second time it's asked %+v", name, again.Messages[2:])
+			}
+		}
+	}
+	if _, _, err := pileOf(taskReq{Goal: goal}, nil, 12, "12 shops", submitReq{}, func(submitReq) (string, error) { return "", errors.New("the computer is gone") }); err == nil {
+		t.Error("nobody hears that the question came to nothing")
 	}
 }
 

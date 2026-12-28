@@ -855,11 +855,12 @@ func countAsked(s string) (n int, said string) {
 			continue
 		}
 		words := strings.FieldsFunc(m[2], func(r rune) bool { return r == ' ' || r == '-' })
-		if countUnits[strings.ToLower(words[0])] {
+		unit := func(w string) bool { return countUnits[w] && (w != "characters" || k > 40) } // 18 characters are people in a game, 140 are how long a text is
+		if unit(strings.ToLower(words[0])) {
 			continue
 		}
 		for i, w := range words {
-			if w = strings.ToLower(w); len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us") && !countUnits[w] {
+			if w = strings.ToLower(w); len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us") && !unit(w) {
 				n, said = k, strings.TrimSpace(m[1]+" "+strings.Join(words[:i+1], " "))
 				break
 			}

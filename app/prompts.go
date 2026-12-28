@@ -222,6 +222,9 @@ When it is one, all of this:
 // pileAskEnd stands after the request: its last words are often an order, and a model that reads one begins with it.
 const pileAskEnd = "\n\n---\nDon't do the job. Say only whether this request is a pile, as the JSON described."
 
+// pileAskAgain follows a no whose only reason was that things to be made up have to differ. It names them: "24 shops".
+const pileAskAgain = `That they have to differ is settled before anybody writes one: a list that says what each of the %s is, no two alike, is written first, and everybody gets all of it. So leave that aside and look once more. Is each of them a thing of its own, or are they parts of one thing, like the chapters of a story, the verses of a song, the levels of a game, the slides of a talk, or what stands in one picture, page, plan or program? Reply with the JSON again, with all of its fields when it's a pile.`
+
 // pileListPrompt has a model write the list of a pile that the request only gives a number for: "24 shops".
 const pileListPrompt = `You write the list that several writers work from. A person wants %d %s, and each of them is made by somebody who doesn't see the others. Write down what each one is, one line each, numbered from 1 to %d: its name, a colon, and what makes it different from all the others, in 10 to 25 words. Cover what the request asks for, keep to it, make no two alike, and write nothing but these %d lines.`
 
@@ -298,6 +301,9 @@ func pileFormAsk(p *pile, things []int) string {
 	}
 	if p.answer != "" && !p.shown {
 		ask += "\n\nSo that all parts come out alike, this is what one answer holds: " + p.answer
+	}
+	if p.also != "" {
+		ask += "\n\nLeave out what's wanted about all of them together. It's written when all parts are there: " + p.also
 	}
 	return ask
 }

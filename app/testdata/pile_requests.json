@@ -364,6 +364,74 @@
   "held": false
  },
  {
+  "name": "shops, no two alike",
+  "goal": "Write 24 shops for a night market in an old harbour town, a paragraph of about 80 words each. No two may sell the same thing, and each has a name and a keeper.",
+  "pile": true,
+  "things": 24,
+  "many": "shops",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "customers to test with",
+  "goal": "Make up 30 customers for testing our shop software, all of them different: name, town, what they bought, and a complaint in two or three sentences. As a table.",
+  "pile": true,
+  "things": 30,
+  "many": "customers",
+  "form": "table",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "bedtime stories",
+  "goal": "Write 12 bedtime stories for a four-year-old, about 200 words each, every one about a different animal.",
+  "pile": true,
+  "things": 12,
+  "many": "stories",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "teas that don't exist",
+  "goal": "I need 20 product descriptions for an invented tea shop, 60 words each. Don't repeat yourself, every tea should sound like its own.",
+  "pile": true,
+  "things": 20,
+  "many": "",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": false
+ },
+ {
+  "name": "one night, twelve voices",
+  "goal": "Write a story in 12 chapters, each told by a different person, about the same night in a hotel.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "levels with their own enemies",
+  "goal": "Make a browser game with 10 levels, every one with a different enemy and its own colours.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a street of houses",
+  "goal": "Make a street of 16 houses in three.js, no two alike, that one can walk along.",
+  "pile": false,
+  "held": false
+ },
+ {
+  "name": "a song without a rhyme twice",
+  "goal": "Write a song with 8 verses about the last ferry, in which no rhyme comes twice.",
+  "pile": false,
+  "held": false
+ },
+ {
   "name": "a log",
   "goal": "Why did the worker stop? What should I change?\n\n```\n12:00:00 worker started\n12:00:07 reading queue.json\n12:00:14 queue has 41 entries\n12:00:21 entry 1 ok\n12:00:28 entry 2 ok\n12:00:35 entry 3 ok\n12:01:42 entry 4: retry 1\n12:01:49 entry 4: retry 2\n12:01:56 entry 4: retry 3\n12:01:03 entry 4: gave up (timeout after 30 s)\n12:01:10 entry 5 ok\n12:01:17 memory 412 MB\n12:02:24 entry 6: retry 1\n12:02:31 entry 6 ok\n12:02:38 entry 7: connection refused\n12:02:45 entry 7: retry 1\n12:02:52 entry 7: connection refused\n12:02:59 worker stops: pool is empty\n```",
   "pile": false,
@@ -432,6 +500,74 @@
  {
   "name": "compare reviews",
   "goal": "What do these reviews have in common, and what should the maker change?\n\n1. Came in two days, but one leg of the table is shorter than the others. I folded a beer mat under it. Fine for the price.\n2. Bought it for my mother, who now calls me to say how quiet it is. Wonderful.\n3. The colour isn't what the photo shows. It's nearly green. Sent it back, and nobody has answered for a week.\n4. Does what it should. Nothing more to say.\n5. The second one I've bought. The first lasted eight years.\n6. It arrived broken. The replacement arrived broken. I gave up.\n7. Good sound, terrible app. You need an account to change the volume!\n8. My cat loves the box. The lamp is nice too.\n9. Too small for my kitchen, which is my own fault: measure first.\n10. After a month the handle came off. The shop mended it for nothing, so four stars.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "case studies",
+  "goal": "Create 16 case studies for a training in customer service, about 120 words each. They must not resemble each other.",
+  "pile": true,
+  "things": 16,
+  "many": "case studies",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "exam questions",
+  "goal": "Give me 25 exam questions on photosynthesis, each with a model answer of about 50 words, and don't ask the same thing twice.",
+  "pile": true,
+  "things": 25,
+  "many": "questions",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "characters for a game",
+  "goal": "Invent 18 characters for a role-playing game, each with a name, a trade, a secret and a fear, about 70 words. No two with the same trade.",
+  "pile": true,
+  "things": 18,
+  "many": "characters",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "lives in lighthouses",
+  "goal": "Make up 20 short biographies of people who lived in a lighthouse, 90 words each, no two from the same country.",
+  "pile": true,
+  "things": 20,
+  "many": "biographies",
+  "form": "text",
+  "also": false,
+  "made": true,
+  "held": true
+ },
+ {
+  "name": "sections of one page",
+  "goal": "Make a one-page website for a jazz club with 9 sections, each of them looking different.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "a seating plan",
+  "goal": "Make a seating plan for 12 guests who all have different trades, so that nobody sits next to someone who does something alike.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "eight friends and a dinner",
+  "goal": "Write a conversation between 8 friends who all want something different for dinner, until they agree.",
+  "pile": false,
+  "held": true
+ },
+ {
+  "name": "slides, no two alike",
+  "goal": "Create a talk of 14 slides about our year at the museum, no two slides with the same layout.",
   "pile": false,
   "held": true
  }
