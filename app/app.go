@@ -41,6 +41,7 @@ type App struct {
 	// how long the phases of long runs take (long_run.go)
 	runTimesOnce sync.Once
 	runTimesAll  *runTimes
+	runBringing  sync.Mutex // what a run made is on its way into its chat (long_run_made.go)
 	// one set of characters is made at a time (characters.go)
 	charactersTurn chan struct{}
 	shelf          *Shelf // assets made before, to use again (shelf.go)

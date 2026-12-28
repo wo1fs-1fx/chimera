@@ -168,6 +168,8 @@ type SessionMessage struct {
 	Compacted bool `json:"compacted,omitempty"`
 	// LongRun: a piece of work in many steps over several computers, each a chat of its own (long_run.go).
 	LongRun *LongRun `json:"long_run,omitempty"`
+	// Pages: pages in the chat's folder that show under it, though no tool of its own wrote them: what a run made (long_run_made.go).
+	Pages []string `json:"pages,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).

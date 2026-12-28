@@ -340,12 +340,21 @@ async function lrLook() {
   if (live.length) lrWatch();
 }
 
-// fillLongRun fills a run's message: the block, and under it what it came to.
+// fillLongRun fills a run's message: the block, and under it what it came to, which is drawn once for each version: a page
+// that plays there goes on playing while the block above it changes.
 function fillLongRun(el, m) {
   setNote(el, m.note);
   lrDraw(el, m);
-  const body = $(".body", el), tools = $(".msg-tools", el);
-  setHTML(body, m.content ? md(m.content) : "");
+  const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m);
+  const key = JSON.stringify([m.content || "", r.made || 0, r.state === "working", held, (m.files || []).map((f) => [f.id, f.was || ""])]);
+  if (el._lrMade !== key) {
+    const on = new Set($$(".pagefile", body).filter((x) => x.dataset.shown).map((x) => x.dataset.pagePath)); // one you had it show stays, as it is now
+    el._lrMade = key;
+    body.innerHTML = (m.content ? md(m.content) : "") + pagesHTML(m, held) + filesHTML(m);
+    for (const x of $$(".pagefile", body)) if (on.has(x.dataset.pagePath) && x.dataset.preview === "manual") { x.dataset.shown = "1"; showPreview(x); }
+    watchPreviews(body);
+    watchModels(body);
+  }
   tools.hidden = !m.content;
   $('[data-msg-act="regen"]', tools).hidden = true;
   $(".meta", el).textContent = "";

@@ -1302,6 +1302,7 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
+		m.Content = runSaid(m)
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
 			continue
 		}
@@ -1336,6 +1337,7 @@ func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []C
 func buildHistory(msgs []SessionMessage) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
+		m.Content = runSaid(m)
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
 			continue
 		}

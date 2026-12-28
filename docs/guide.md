@@ -329,6 +329,7 @@ A script can have models on all your computers work on one thing in many steps: 
 - **A click on a prompt opens its whole log:** what it was asked, thought and wrote, what it was sent back for, and what came then. What was written a second time shows only the lines that changed. **More** shows all of a long one, **Open as a chat** goes there, to look around or to go on with it.
 - **The computers** stand at the foot of the block. Each has a mark, Chimera's logo in 8-bit and in the computer's colour. It moves, and turns into what the computer is doing: a brain while it thinks, lines of text, an eye that reads, a picture, a cube. A click on a computer opens the prompt it's at.
 - **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, with what came of it below.
+- **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
 Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.
@@ -339,8 +340,11 @@ For a script, three requests to this computer are all there is to it (each with 
 POST  /api/runs        {"title": "A harbour at dawn", "goal": "what it's for", "kind": "scene",
                         "phases": [{"id": "plan", "name": "Plan", "of": 4}, {"id": "parts", "name": "Parts"}]}   → {"id": "…"}
 POST  /api/chat        as for any message, with  "step": {"run": "…", "phase": "parts", "title": "The boat", "doing": "writing"}
-PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"}
+PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"},
+                       {"made": {"folder": "/…/harbour", "show": ["index.html", "film/dawn.png"]}}
 ```
+
+`made` is what the run made: a folder on this computer, and what in it is to be shown under the block. Chimera copies all of the folder into the chat's own, so a page finds what it loads. Send it again with each better version. The newer files take the older ones' places.
 
 `of` is how many steps a phase has, once you know, and `"over": true` ends one whose number you didn't. `doing` is what the computer's mark shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a prompt's chat goes on in the same row. With a `step` that names another phase or another title it's a row of its own there, with its own time, so whoever built something can mend it in the same chat. With a `step` any chat you have goes on for a run.
 
@@ -1107,7 +1111,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.5.1 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.5.2 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 

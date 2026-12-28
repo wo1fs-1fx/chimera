@@ -47,6 +47,17 @@ check(pagesHTML({ ...m, status: "pending" }) === "", "nothing while it's still b
 check(!pagesHTML(reply([call("write_file", { path: 'a"><img src=x onerror=alert(1)>.html' })])).includes("<img"), "a path can't make a tag");
 check(pagesHTML(reply([call("write_file", { path: "notes.md" })])) === "", "not a page: nothing");
 
+// What a long run made (long_run_made.go): its pages play under it once it's over, the first three by themselves. While it
+// goes on, its page so far is there for a click.
+const run = (state, pages) => ({ role: "assistant", pages, long_run: { state } }), offered = (m) => [...pagesHTML(m).matchAll(/data-preview="(\w+)" data-page-path="([^"]+)"/g)].map((x) => `${x[2]} ${x[1]}`);
+same(pagesWritten(run("done", ["index.html", "Two.html"])).map((p) => p.path), ["index.html", "Two.html"], "a run's pages, by their own names");
+same(offered(run("done", ["a.html", "b.html", "c.html", "d.html"])), ["a.html auto", "b.html auto", "c.html auto", "d.html manual"], "three play by themselves");
+same([offered(run("working", ["a.html"])), /What it has so far, from this chat's folder/.test(pagesHTML(run("working", ["a.html"])))], [["a.html manual"], true], "one that isn't finished waits for a click");
+check(pagesHTML(run("done", ["a.html"])).includes("What it made, from this chat's folder") && pagesHTML(run("done")) === "", "and it says whose it is");
+const went = [run("done", ["a.html"]), { role: "user" }, reply([call("edit_file", { path: "a.html" }, { file: "a.html" })])];
+markLaterPages(went);
+same([offered(went[0]), offered(went[2])], [["a.html manual"], ["a.html auto"]], "a reply that goes on with it shows it from then on");
+
 // A later reply changed fox.html again: the first reply offers it with a button, the
 // later one shows it; a page only the first reply touched is still shown there.
 const first = reply([call("write_file", { path: "fox.html" }, { file: "fox.html" }), call("write_file", { path: "about.html" }, { file: "about.html" })]);

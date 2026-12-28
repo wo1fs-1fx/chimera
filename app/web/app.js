@@ -2861,9 +2861,9 @@ function bundledPage(block) {
 // The pages an engine wrote or changed with its tools in a reply (write_file, edit_file),
 // by their path in the chat's folder, in the order it first touched them. They're shown
 // under the reply from the folder itself (pagesHTML), so the model never writes one out
-// again for the chat to show it (the user's ask, Nov 29).
+// again for the chat to show it (the user's ask, Nov 29). A long run's are those its leader named (long_run_made.go).
 function pagesWritten(m) {
-  const pages = new Map();
+  const pages = new Map((m.pages || []).map((p) => [p.toLowerCase(), { path: p, wrote: true }]));
   for (const r of m.rounds || []) for (const c of r.calls || []) {
     if (c.error || (c.name !== "write_file" && c.name !== "edit_file") || /^(\/|[A-Za-z]:)/.test(c.file || "")) continue; // one past the chat's folder isn't shown from it
     let a = c.args;
@@ -2905,12 +2905,13 @@ function markHeldPages(msgs) {
 const heldTip = (held) => WAITS[held] ? WAITS[held][1] : held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
   : "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
 const heldBy = (held) => WAITS[held] ? WAITS[held][0] : held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
+const RUN_PLAYS = 3; // how many of a run's pages play by themselves: it may have made a dozen games
 function pagesHTML(m, held = "") {
   if (m.status === "pending") return ""; // shown once the reply is done with it
-  const later = m._pagesLater || new Set();
-  return pagesWritten(m).map((p) => {
-    const again = later.has(p.path.toLowerCase()), ask = again || held;
-    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : held ? `: ${heldBy(held)}, so it's shown when you ask` : ""}`;
+  const later = m._pagesLater || new Set(), run = m.long_run, going = !!run && run.state === "working";
+  return pagesWritten(m).map((p, i) => {
+    const again = later.has(p.path.toLowerCase()), ask = again || held || going || (run && i >= RUN_PLAYS);
+    const what = `${run ? (going ? "What it has so far" : "What it made") : p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : held ? `: ${heldBy(held)}, so it's shown when you ask` : ""}`;
     const tip = held ? ` title="${esc(heldTip(held))}"` : "";
     return `<div class="pagefile" data-preview="${ask ? "manual" : "auto"}" data-page-path="${esc(p.path)}">
 <div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;

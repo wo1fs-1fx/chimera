@@ -25,7 +25,7 @@ import (
 // now, says which phases there are and which one a step belongs to; when a step begins and ends, Chimera sees itself:
 //
 //	POST  /api/runs            {title, goal, kind, group, phases: [{id, name, of}]} → {id}
-//	PATCH /api/runs/{id}       {phase, name, of, over, says, text, state, step: {chat, says}}
+//	PATCH /api/runs/{id}       {phase, name, of, over, says, text, state, step: {chat, says}, made: {folder, show}}
 //	GET   /api/runs/{id}/now   what its steps are at this moment
 //	POST  /api/runs/{id}/stop  ends it, and what its steps are at
 //	POST  /api/runs/fold       {title, kind, group, phases, steps: [{chat, phase, title}]}: chats that are there already
@@ -41,6 +41,8 @@ type LongRun struct {
 	Ended  *time.Time `json:"ended,omitempty"`
 	Says   string     `json:"says,omitempty"`   // how it stands, in the words of whoever leads it
 	Folded bool       `json:"folded,omitempty"` // put together afterwards, from chats that were there (foldRun)
+	Made   int        `json:"made,omitempty"`   // how many times it brought what it made (long_run_made.go): the page knows a newer version by it
+	Folder string     `json:"folder,omitempty"` // where in the chat's folder that is
 }
 
 // RunPhase is a stretch of the run: planning, building, checking.
@@ -718,12 +720,19 @@ func (a *App) longRunRoutes(mux *http.ServeMux) {
 				Chat string `json:"chat"`
 				Says string `json:"says"`
 			} `json:"step"`
+			Made *runBrought `json:"made"` // what it made, shown under the block (long_run_made.go)
 		}
 		if err := readJSON(r, &req, 4<<20); err != nil {
 			writeErr(w, 400, "bad request")
 			return
 		}
 		id := r.PathValue("id")
+		if req.Made != nil { // first: when it can't be had, nothing else of this is done
+			if err := a.runBrings(r.Context(), id, *req.Made); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 		err := a.changeRun(id, func(run *LongRun, m *SessionMessage) error {
 			now := time.Now()
 			if req.Phase != "" {

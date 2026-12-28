@@ -1644,6 +1644,9 @@ func newestPage(msgs []SessionMessage) pageNow {
 // wrotePage says whether a reply wrote a page into the chat's folder with its tools (an engine's
 // write_file or edit_file of an HTML file), as app.js's pagesWritten finds them.
 func wrotePage(m SessionMessage) bool {
+	if len(m.Pages) > 0 { // what a run made (long_run_made.go)
+		return true
+	}
 	for _, r := range m.Rounds {
 		for _, c := range r.Calls {
 			if c.Error || c.Name != "write_file" && c.Name != "edit_file" {
@@ -1712,6 +1715,7 @@ func chatHistoryPage(msgs []SessionMessage, st *ChatStart, editing bool) ([]Chat
 	var out []ChatMessage
 	var from []int // the message each of out's came from
 	for i, m := range msgs {
+		m.Content = runSaid(m)
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
 			continue
 		}

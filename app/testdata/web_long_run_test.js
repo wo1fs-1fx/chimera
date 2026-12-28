@@ -18,9 +18,10 @@ const env = {
   document: { addEventListener() {} }, window: {}, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
   helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "computer", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 }, highlightCode: (s) => env.esc(s),
 };
-const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine", "lrId"];
-const lib = new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
+const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine", "lrId", "fillLongRun"];
+const made = (env) => new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
   read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
+const lib = made(env);
 const words = (h) => h.replace(/<details/g, " | <details").replace(/<[^>]*>/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
 const copy = (x) => JSON.parse(JSON.stringify(x)), far = (x, folded = false, at = now) => lib.lrFar(x, lib.lrBlocks(x), folded, at), steps = (x, at = now) => lib.lrBlocks(x).map((b, i) => words(lib.lrStepHTML(x, b, i, false, at)));
 
@@ -116,6 +117,27 @@ const ends = Math.max(...late.steps.map((s) => Date.parse(s.ended) || 0)); late.
 same([9, 25].map((m) => far(late, false, ends + m * 60000).split(" · ").pop()), ["at least 9 min left", "nothing for 25 min"], "when nothing happens any more, it says for how long");
 same(far(r, false, now + 40 * 60000).includes("nothing for"), false, "a prompt that takes long isn't nothing");
 same([8, 59.6, 600, 5399, 7200, 7805].map(lib.lrSpan), ["8 s", "1 min", "10 min", "90 min", "2 h", "2 h 10 min"], "how long, in words");
+
+// ---------- what it made, under the block ----------
+let drawn = 0;
+const shown = [], body = { set innerHTML(h) { drawn++; this.html = h; } }, bits = { ".body": body, ".msg-tools": {}, ".meta": {}, '[data-msg-act="regen"]': {} };
+let there = []; // the pages under it
+const under = made({ ...env, $: (q) => bits[q] || null, $$: (q) => (q === ".pagefile" ? there : []), afterWeb: () => "", setNote() {}, watchPreviews() {}, watchModels() {},
+  pagesHTML: (m) => `[${m.pages || ""}]`, filesHTML: (m) => `[${(m.files || []).map((f) => f.id)}]`, showPreview: (x) => shown.push(x.dataset.pagePath) });
+const msg = { role: "assistant", content: "A harbour.", pages: ["index.html"], long_run: copy(over) }, box = {};
+msg.long_run.made = 1;
+under.fillLongRun(box, msg);
+same([body.html, drawn, bits[".msg-tools"].hidden], ["<p>A harbour.</p>[index.html][]", 1, false], "what came of it, its page and its files");
+msg.long_run = copy(msg.long_run); msg.long_run.says = "Round 3 of 5"; msg.long_run.steps[0].tokens++;
+under.fillLongRun(box, msg);
+same(drawn, 1, "a page that plays there goes on while the block changes");
+there = [{ dataset: { shown: "1", pagePath: "index.html", preview: "manual" } }];
+msg.long_run = { ...msg.long_run, made: 2 };
+under.fillLongRun(box, msg);
+same([drawn, shown], [2, ["index.html"]], "a newer version takes its place, and one you had it show stays there");
+msg.files = [{ id: "f1" }];
+under.fillLongRun(box, msg);
+same([drawn, body.html.endsWith("[f1]")], [3, true], "and so does a model changed by hand");
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 process.exit(fails ? 1 : 0);
