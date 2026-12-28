@@ -152,7 +152,7 @@ func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
 		if done {
 			m["done"], m["done_reason"], m["eval_count"], m["eval_duration"], m["prompt_eval_count"] = true, "stop", 9, 1e8, 50
 			if cut, ok := strings.CutSuffix(s, "<cut>"); ok {
-				m["message"], m["done_reason"] = map[string]string{"role": "assistant", "content": cut}, "length"
+				m["message"], m["done_reason"], m["eval_count"] = map[string]string{"role": "assistant", "content": cut}, "length", a.room
 			}
 		}
 		b, _ := json.Marshal(m)
@@ -772,13 +772,24 @@ func TestAPileThatsStoppedKeepsWhatsDone(t *testing.T) {
 }
 
 // What a request wants about all of them together is written after them by one model, which gets what the program has
-// counted and writes none of them again.
+// counted and writes none of them again. What it's to write stands last, or it goes on with the answers it has just read;
+// one that has written nothing else is asked once more.
 func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
+	var mu sync.Mutex
+	tries := 0
 	for _, o := range by {
 		o.says = func(q pileAsked) string {
-			if q.kind == "question" {
+			switch q.kind {
+			case "question":
 				return strings.Replace(pileYes, `"also": ""`, `"also": "a line with how much money goes back in all"`, 1)
+			case "more":
+				mu.Lock()
+				defer mu.Unlock()
+				if tries++; tries == 1 {
+					return "Here they are:\n\n" + mailsOf(upTo(12))
+				}
+				return mailsOf(upTo(12)) + "\n\nAll in all: fine."
 			}
 			return ""
 		}
@@ -786,12 +797,23 @@ func TestWhatsWantedAboutAllComesAfterThem(t *testing.T) {
 	run := pileTask(t, a, pileMails(12)+"\nEnd with a line: how much money goes back in all.")
 	pileEnds(t, a, run)
 	m := replyOf(t, a, run)
-	if !slices.Equal(theMails(t, m.Content), upTo(12)) || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
+	if !slices.Equal(theMails(t, m.Content), upTo(12)) || strings.Count(m.Content, `"mail": 7,`) != 1 || !strings.HasSuffix(m.Content, "\n```\n\nAll in all: fine.") {
 		t.Errorf("the reply is\n%s", m.Content)
 	}
 	more := append(by["Studio"].was("more"), by["Laptop"].was("more")...)
-	if len(more) != 1 || !strings.Contains(more[0].msgs[0].Content, "a line with how much money goes back in all") || !strings.Contains(more[0].msgs[1].Content, "- refund: 12 of them above 0, 1,164 all together, the most 97 (Mail 1).") {
-		t.Errorf("its model was asked %+v", more)
+	if len(more) != 2 {
+		t.Fatalf("its model was asked %d times", len(more))
+	}
+	for _, q := range more {
+		if !strings.Contains(q.msgs[0].Content, "a line with how much money goes back in all") || !strings.Contains(q.msgs[1].Content, "- refund: 12 of them above 0, 1,164 all together, the most 97 (Mail 1).") {
+			t.Errorf("its model was asked %+v", q.msgs)
+		}
+	}
+	const wish = "Write only what's still missing, to stand after them: a line with how much money goes back in all"
+	if ends := func(s string) bool {
+		return strings.HasSuffix(more[0].msgs[1].Content, s) || strings.HasSuffix(more[1].msgs[1].Content, s)
+	}; !ends(wish) || !ends(wish+pileMoreAgain) {
+		t.Errorf("the wish doesn't stand last, or nobody says what was wrong:\n%s", more[1].msgs[1].Content)
 	}
 }
 
@@ -830,6 +852,11 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 		t.Errorf("a list with one too many was taken: %d were asked for", lists)
 	}
 	for _, o := range by {
+		for _, q := range o.was("list") { // what's to be written now stands last: the request's own words are an order for the shops
+			if !strings.HasPrefix(q.msgs[1].Content, "Write 12 shops") || !strings.HasSuffix(q.msgs[1].Content, "Write only the list they work from, 12 lines in all, numbered from 1 to 12. Each is a line of 10 to 25 words: a short name, a colon, and what makes this one different.") {
+				t.Errorf("the list is asked for with\n%s", q.msgs[1].Content)
+			}
+		}
 		for _, q := range o.was("question") { // that they must differ is no reason for no, and the model hears so
 			if ask := q.msgs[1].Content; !strings.Contains(ask, "The request asks for 12 shops. If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it") {
 				t.Errorf("the question is\n%s", ask)
@@ -840,6 +867,100 @@ func TestAPileOfThingsToMakeUpHasAListFirst(t *testing.T) {
 				t.Errorf("a part is asked\n%s", ask)
 			}
 		}
+	}
+}
+
+// Nobody knows before how long a program gets. When the first ones are cut off, the next get the room these would have
+// taken: with the same room again none of them would ever be whole. Nobody is asked for a bigger window than usual, and
+// where only one of them fits into that at a time, they come one by one.
+func TestWhatIsCutOffGetsMoreRoom(t *testing.T) {
+	for long, most := range map[int]int{14_000: 9, 28_000: 12} { // tokens each, where they're thought to have 510
+		_, a, by := pileNet(t, "Studio")
+		by["Studio"].says = func(q pileAsked) string {
+			if q.kind == "question" {
+				return `{"pile": true, "list": "A", "one": "game", "many": "games", "form": "code", "words": 80}`
+			}
+			var b strings.Builder
+			for k, n := range q.things {
+				fmt.Fprintf(&b, "[[%d]]\n```js\nfunction game%d() {\n%s", n, n, strings.Repeat("  a = 1;\n", long/3))
+				if (k+1)*long > q.room {
+					return b.String() + "<cut>"
+				}
+				b.WriteString("}\n```\n")
+			}
+			return b.String()
+		}
+		run := pileTask(t, a, "Write a small game in JavaScript for each of these, as function game<number>():\n"+lots(1, 8, "@. a game with @ balls\n"))
+		rec := pileEnds(t, a, run)
+		m := replyOf(t, a, run)
+		if rec.Phase != "done" || rec.Pile == nil || rec.Pile.Done != 8 || m.Note != "" {
+			t.Errorf("%d tokens each: %s, %+v, %q", long, rec.Phase, rec.Pile, m.Note)
+		}
+		for n := 1; n <= 8; n++ {
+			if strings.Count(m.Content, fmt.Sprintf("function game%d() {\n", n)) != 1 {
+				t.Errorf("%d tokens each: game %d isn't there once", long, n)
+			}
+		}
+		asked := by["Studio"].was("part", "back")
+		for _, q := range asked {
+			if q.window > 32768 || q.room > 30_000 {
+				t.Errorf("%s had room for %d tokens in a window of %d", q, q.room, q.window)
+			}
+		}
+		if len(asked) > most {
+			t.Errorf("%d tokens each: it took %d tries: %v", long, len(asked), asked)
+		}
+	}
+}
+
+// What answers take is learned from those that came whole, or from one that was cut off in the middle.
+func TestTheRoomForAnswers(t *testing.T) {
+	words := madePile(t, "Shorten each.\n\n"+lots(1, 40, "@. A long line, number @\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 90}`)
+	code := madePile(t, "Write a function for each.\n\n"+lots(1, 40, "@. add @\n"), `{"pile": true, "list": "A", "one": "function", "many": "functions", "form": "code", "words": 90}`)
+	ask := []ChatMessage{{Role: "user", Content: strings.Repeat("word ", 1000)}} // about 1700 tokens
+	whole := func(n int) map[int]pileAnswer {
+		got := map[int]pileAnswer{100: {text: "broken", broken: []string{"off"}}}
+		for i := range n {
+			got[i] = pileAnswer{text: "fine"}
+		}
+		return got
+	}
+	for _, c := range []struct {
+		name     string
+		p        *pile
+		things   int
+		ev       genEvent
+		got      map[int]pileAnswer
+		from, to int
+	}{
+		{"texts, nothing known", words, 30, genEvent{}, nil, 9160, 9160},
+		{"programs, nothing known", code, 4, genEvent{}, nil, 15240, 15240},
+		{"many programs, nothing known", code, 8, genEvent{}, nil, 16000, 16000},
+		{"texts as long as thought", words, 30, genEvent{Tokens: 4000, DoneReason: "stop"}, whole(30), 9160, 9160},
+		{"texts four times as long", words, 10, genEvent{Tokens: 16000, DoneReason: "stop"}, whole(30), 8995, 8995},
+		{"the first of them was too long", words, 4, genEvent{Tokens: 3000, DoneReason: "length"}, whole(0), 28000, 29000},
+		{"nothing came, and not for its length", words, 4, genEvent{Tokens: 3000, DoneReason: "stop"}, whole(0), 4096, 4096},
+		{"more than a window holds", code, 8, genEvent{Tokens: 12000, DoneReason: "length"}, whole(2), 27000, 29000},
+	} {
+		r := &pileRun{p: c.p, need: 9000}
+		if c.got != nil {
+			r.lasted(c.ev, c.got)
+		}
+		room, need, fits := r.roomLocked(ask, c.things, false)
+		if room < c.from || room > c.to || need > pileWindow || need < 9000 || !fits {
+			t.Errorf("%s: room for %d, want %d to %d, in a window for %d", c.name, room, c.from, c.to, need)
+		}
+		if _, after, _ := r.roomLocked(ask[:0], 1, false); after != need { // or the model is loaded anew for each part
+			t.Errorf("%s: after a window for %d the next asks for one for %d", c.name, need, after)
+		}
+	}
+	r := &pileRun{p: words, need: 50_000, long: 20_000} // the request itself needs more than usual
+	if room, need, fits := r.roomLocked(ask, 4, false); room < 40_000 || need != 50_000 || !fits {
+		t.Errorf("in a window that's big already there's room for %d, and it asks for %d", room, need)
+	}
+	r = &pileRun{p: words, need: 9000} // so much has been said that nothing more fits into the usual one
+	if _, need, fits := r.roomLocked([]ChatMessage{{Role: "user", Content: strings.Repeat("word ", 20_000)}}, 1, false); fits || need < 32_000 || r.need != 9000 {
+		t.Errorf("after a long conversation it fits: %v, in a window for %d, and the others ask for %d", fits, need, r.need)
 	}
 }
 

@@ -228,6 +228,10 @@ const pileAskAgain = `That they have to differ is settled before anybody writes 
 // pileListPrompt has a model write the list of a pile that the request only gives a number for: "24 shops".
 const pileListPrompt = `You write the list that several writers work from. A person wants %d %s, and each of them is made by somebody who doesn't see the others. Write down what each one is, one line each, numbered from 1 to %d: its name, a colon, and what makes it different from all the others, in 10 to 25 words. Cover what the request asks for, keep to it, make no two alike, and write nothing but these %d lines.`
 
+// pileListEnd stands after the request, whose last words are the order for the job itself: without it a model wrote the
+// thirty customers of a table instead of a list of them, or eighty words for each shop.
+const pileListEnd = "\n\n---\nDon't do the job: the others do that. Write only the list they work from, %d lines in all, numbered from 1 to %d. Each is a line of 10 to 25 words: a short name, a colon, and what makes this one different."
+
 // pilePartPrompt is what a part's model is told. The request comes after it, the same for every part, so that a
 // computer has read it already when it takes its next one.
 const pilePartPrompt = `You do one part of a pile in Chimera: the same job for many things, dealt out over several computers. Others do the other parts right now, and a program puts all the answers in a row at the end. So keep to this:
@@ -243,8 +247,13 @@ const pileMorePrompt = `Several computers have answered for %d %s, as a person a
 
 Write only that, ready to stand %s the answers, in the person's language and the form they want. Don't write any of the answers again, don't say how they were made, and add nothing else. Where a number is wanted, take it from what the program has counted: it counts better than you do.`
 
-// pileMoreAsk is what its model reads: the request without its list, what the program counted, and all the answers.
-const pileMoreAsk = "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\nWhat the program has counted:\n%s\n\nThe answers:\n\n%s"
+// pileMoreAsk is what its model reads: the request without its list, all the answers, what the program has counted, and what
+// to write. That stands last, for a model that has read ten answers last goes on writing answers: they came back twice more
+// before the line that was wanted about them (Dec 27 2026).
+const pileMoreAsk = "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\n=== THE ANSWERS ===\n%s\n=== END OF THE ANSWERS ===\n\nWhat the program has counted:\n%s\n\n---\nThe person has these answers already. Write only what's still missing, to stand %s them: %s"
+
+// pileMoreAgain is added when a model wrote nothing but the answers once more.
+const pileMoreAgain = "\n\nNo answer comes up again in it. Begin with what's missing at once."
 
 // pileMessages is a part as its model gets it: the request without its list, which is the same for every part, then its
 // own things, and the form of their answers.

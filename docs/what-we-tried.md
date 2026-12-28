@@ -182,7 +182,7 @@ The questions had one right answer each, and the code checks came with five smal
 ## Mistakes, and what fixed them
 
 <details>
-<summary><b>Working with helpers</b> (25)</summary>
+<summary><b>Working with helpers</b> (27)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -210,6 +210,8 @@ The questions had one right answer each, and the code checks came with five smal
 | A desktop that looked like a game | A model that works for another computer makes room for its own person's programs. A laptop's desktop took about a quarter of its card while a step ran, so the model there stood still half of the time for nobody. | Leave out what draws the desktop. After that the model never stood still for it again. |
 | A minute that began anew | With some graphics cards we can't tell who uses them. There a model stands still once a minute, to see who else wants the card. The minute began anew with every job. Played through on a made-up computer, it made room for a game during one long job, and never during 25 short ones. | What one job has found out holds for the next. |
 | Planning every plank | For a small shop in 3D a model that was to think only a little took 11,000 tokens, and its walls hung in the air: it had put each thing where its middle belongs, not its foot. | A kit builds what's always the same, a program measures each piece in a hidden browser and says what's off, and the model doesn't think at all: 3,000 tokens, and it stands. The six hardest of the tiny games were tried with a little thinking, too: 5,000 to 24,000 tokens a reply instead of 2,000, and every first version still had a fault. |
+| A wish before the reading | Ten replies, and "at the end one line about them". The model read the wish first and the ten replies after it, went on writing replies, all ten twice more, and only then came the line. Asked for a list of 30 customers that others would work from, it made the whole table the list was for. | Say what's to be written last, after everything there is to read. Then 20 of 20 lists could be used, where it had been 3 of 6. And a program cuts out answers that are there already. |
+| Programs taken for short | Sixteen small shops in JavaScript, thought to have 500 tokens each, had 2,700. Every part was cut off in the middle and sent back for the rest. | The first answers say how much room the next ones get. |
 | Four chats, one folder | They had begun in the same instant with the same words, and were given the same folder. One was to look at a bridge and wrote about an observatory in the snow: it had got another chat's picture. | A folder is its chat's from the moment it's made, also while it's still empty. |
 
 </details>
@@ -334,9 +336,10 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
-| Dec 27 | Does a model know a pile when it sees one? 51 made-up requests for Qwen 4 35B | Of 24 kept back until the wording was settled, 22 were judged right, and 23 after one more sentence. The others were left to the usual way. None of the 25 that are no pile was ever taken for one. It takes one to three seconds. |
+| Dec 27 | Does a model know a pile when it sees one? 67 made-up requests for Qwen 4 35B | Of 24 kept back until the wording was settled, 22 were judged right, and 23 after one more sentence. With eight more, about things that only have to differ, it was 31 of 32. What's judged wrong goes the usual way, which is slower. None of the 33 that are no pile was ever taken for one. It takes one to three seconds. |
 | Dec 27 | Two made-up myths, planned by a model from one sentence each, and up to five rounds of critics | Thirteen rounds by three to four computers, 282 notes, 63 faults that two critics share, 43 repairs, 13 kept. Before a program named the line behind each fault it was 3 of 15, with it 10 of 28. |
 | Dec 27 | How often one line covers a whole 3D scene | In 1 of 133 finished scenes. So it's a fault of scenes that several build without seeing each other's parts, and no check of its own in Chimera. |
+| Dec 27 | 24 more piles on one computer, each the way somebody would ask for it: tables, receipts, small programs, limericks, things to make up | Every piece was there in all of them, and all but two were done within 100 seconds. 24 shops to make up took 70 seconds, where the usual way had taken 14.7 minutes and was cut off. Sixteen shops in JavaScript took 11.7 minutes, since every part was cut off halfway, and one of them stops with an error. |
 | Dec 27 | 24 and 96 customer mails as a pile, on one computer | 1.7 and 8.7 minutes, nothing missing or there twice, 22 of 24 and 91 of 96 entirely right. |
 | Dec 27 | The same model on five computers at once, 955 chats | Two to three times as fast for piles of small pieces, among them 24 shops and 24 tiny games. Better answers where the same thing is done several times and a program picks. With a program's check and two answers that agree, 95 of 96 mails were right. |
 | Dec 27 | Three scenes from Greek myths, by five computers on one prompt, and by one | Fifteen 3D models, 47 tries at fifteen parts and at light and camera, 82 comparisons. By a person's stars, without names: five computers 4.3 of 5 on average, one model alone 2.7, alone with the finished 3D models 3.0. |

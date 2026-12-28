@@ -40,6 +40,7 @@ const (
 	pileMineMost  = 8000            // of them in one of the person's messages: the rules may stand there
 	pileReplyMost = 2500            // and in a reply
 	pileToldMost  = 3000            // characters of the request's lines on the fields
+	pileNameMost  = 80              // characters of what a thing is called, in a heading
 	pileMadeLeast = 1500            // tokens the answers of a made-up list have to come to: fewer are written in one go
 )
 
@@ -102,6 +103,7 @@ type pile struct {
 	also   string      // what's wanted about all of them together
 	first  bool        // and it stands before them
 	tagged bool        // the things' texts don't say their numbers, so a part's are written before them
+	called bool        // their numbers come with what they are: "Mail 17", not "17."
 }
 
 // pileField is a field of an answer.
@@ -302,7 +304,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 	}
 	list := q
 	list.Purpose = "Hydra: the list of a pile"
-	list.Messages = []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileListPrompt, n, p.many, n, n)}, {Role: "user", Content: p.common}}
+	list.Messages = []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileListPrompt, n, p.many, n, n)}, {Role: "user", Content: p.common + fmt.Sprintf(pileListEnd, n, n)}}
 	list.Options = map[string]any{"num_predict": max(pileAskRoom, 80*n)}
 	list.NeedCtx = max(q.NeedCtx, historyTokens(list.Messages)+max(pileAskRoom, 80*n))
 	for try := 0; try < 2 && ctx.Err() == nil; try++ {
@@ -471,12 +473,16 @@ func (p *pile) takeThings(earlier, goal string, l textList, first int, after str
 			th.n = k + 1
 		}
 		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
+			p.called = p.called || strings.ContainsFunc(th.name, unicode.IsLetter)
 			th.name = "" // "Mail 17" is its number again
 		}
 		if p.inJSON {
 			th.key = ownKey(th.text)
 		}
 		p.things = append(p.things, th)
+	}
+	if l.Numbered {
+		p.nameByText()
 	}
 	var b strings.Builder
 	b.WriteString(goal[:items[0].From])
@@ -495,6 +501,25 @@ func (p *pile) takeThings(earlier, goal string, l textList, first int, after str
 		}
 	}
 	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
+}
+
+// nameByText calls numbered things what they are when each is a few words, "7. Valencia", or has them for its heading. The
+// portrait of that town stands under its name then, not under "Town 7".
+func (p *pile) nameByText() {
+	names := make([]string, len(p.things))
+	for k, th := range p.things {
+		line, _, more := strings.Cut(th.text, "\n")
+		m := pileNumberRe.FindStringSubmatch(line)
+		if m == nil || more && m[2] == "" {
+			return
+		}
+		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
+			return
+		}
+	}
+	for k := range names {
+		p.things[k].name = names[k]
+	}
 }
 
 // ownKey is what an object goes by, as it stands in it: {"id": 107}.
@@ -534,11 +559,11 @@ func endBefore(goal string, it textItem, after string) int {
 	return it.To
 }
 
-// takeList takes the list a model has written of the things to make up: n lines with their numbers. All of it goes to
-// every part, so that whoever makes one knows what the others are.
+// takeList takes the list a model has written of the things to make up: n lines with their numbers. Where it has begun
+// anew, the last one is what it meant. All of it goes to every part, so that whoever makes one knows what the others are.
 func (p *pile) takeList(text string, n int) bool {
-	lines := linesOfText(text)
-	for _, l := range numberLists(lines, n) {
+	text = madeLineRe.ReplaceAllString(text, "$1 $2")
+	for _, l := range slices.Backward(numberLists(linesOfText(text), n)) {
 		if len(l.Items) != n || !l.Numbered || l.Items[0].N != 1 {
 			continue
 		}
@@ -547,18 +572,37 @@ func (p *pile) takeList(text string, n int) bool {
 		for k, it := range l.Items {
 			line := strings.TrimSpace(strings.TrimLeft(strings.Join(strings.Fields(text[it.From:it.To]), " "), "*#"))
 			_, words, _ := strings.Cut(line, " ")
-			name, _, _ := strings.Cut(strings.ReplaceAll(words, "*", ""), ":")
-			if utf8.RuneCountInString(name) > 60 {
-				name = ""
-			}
-			p.things = append(p.things, pileThing{n: k + 1, name: strings.TrimSpace(name), text: line})
+			p.things = append(p.things, pileThing{n: k + 1, name: madeName(words), text: line})
 			all.WriteString(line + "\n")
+		}
+		if slices.ContainsFunc(p.things, func(th pileThing) bool { return th.name == "" }) { // some with a name for a heading and some with a number look like a mistake
+			for k := range p.things {
+				p.things[k].name = ""
+			}
 		}
 		p.common += fmt.Sprintf("\n\nAll %d %s, so that no two come out alike:\n%s", n, p.many, all.String())
 		return true
 	}
 	return false
 }
+
+// madeName is what a line of such a list calls its thing: what stands before the first colon or dash, whichever the model
+// has put there. "" when that's no name any more but half the line.
+func madeName(line string) string {
+	line = strings.ReplaceAll(line, "*", "")
+	at := madeNameRe.FindStringIndex(line)
+	if at == nil || utf8.RuneCountInString(line[:at[0]]) > pileNameMost {
+		return ""
+	}
+	return strings.TrimSpace(line[:at[0]])
+}
+
+var (
+	// madeNameRe is what a name ends at: a colon, or a dash with a space on both sides.
+	madeNameRe = regexp.MustCompile(`: | [-–—] `)
+	// madeLineRe is a line whose number has no space after it, as before a name in Chinese.
+	madeLineRe = regexp.MustCompile(`(?m)^(\s*\d{1,3}[.)])([^\s\d.)])`)
+)
 
 // ---------- the form of an answer ----------
 

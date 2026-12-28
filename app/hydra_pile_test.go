@@ -359,7 +359,7 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 		`Mail 3: "refund" has to be a number, and it's "n/a".`,
 		`Mail 4: "case" is "refund", and it has to be one of return, lost, question.`,
 		`Mail 5: "reply" doesn't name the order, A-005.`,
-		`Mail 5: "reply" has 95 words, and 80 are the most.`,
+		`Mail 5: "reply" has 94 words, and 80 are the most.`, // the & in the signature is none
 		"Mail 6 is missing.",
 	}
 	if !slices.Equal(bad, []int{1, 2, 3, 4, 5}) || !slices.Equal(said, want) {
@@ -376,6 +376,32 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 	fine := p.read("["+mail(1, `"A-001"`, `""`, "About A-001: yes.", "About it: yes. Tern and Fell")+","+mail(2, "yes.", strings.Repeat("w ", 79)+"Tern and Fell")+"]", things[:2], false)
 	if _, said := p.faults(things[:2], fine, &ruleWatch{}); len(said) > 0 {
 		t.Errorf("good ones went back: %q", said)
+	}
+}
+
+// With a few words one more is seen at once: 3 of 15 headlines of "at most 8 words" had nine and passed (Dec 27 2026). A
+// dash is no word, and what a hyphen joins is one. Of a long text one or two more are let go.
+func TestAShortLimitIsHeldToTheWord(t *testing.T) {
+	for _, c := range []struct {
+		most int
+		text string
+		goes bool
+	}{
+		{8, "Trains between two coasts every half hour now", false},
+		{8, "Trains between two coasts every half hour from now", true},
+		{8, "Trains – two coasts, every half-hour – all year now", false},
+		{19, strings.Repeat("word ", 20), true},
+		{40, strings.Repeat("word ", 42), false},
+		{40, strings.Repeat("word ", 43), true},
+	} {
+		p := madePile(t, fmt.Sprintf("Shorten each to at most %d words.\n\n", c.most)+lots(1, 8, "@. A long headline, number @\n"),
+			fmt.Sprintf(`{"pile": true, "list": "A", "one": "headline", "many": "headlines", "form": "text", "words": %d, "checks": [{"field": "", "most_words": %d}]}`, c.most, c.most))
+		if len(p.rules) != 1 {
+			t.Fatalf("the rules are %+v", p.rules)
+		}
+		if _, said := p.faults([]int{0}, map[int]pileAnswer{0: {text: strings.TrimSpace(c.text)}}, &ruleWatch{}); (len(said) > 0) != c.goes {
+			t.Errorf("at most %d, and it's %q: %q", c.most, c.text, said)
+		}
 	}
 }
 
@@ -574,12 +600,63 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 		{"questions", "Short, please.\n\n" + lots(1, 8, "Q: What is @ and @?\nA: @\n"), `{"pile": true, "list": "A", "one": "question", "many": "questions", "form": "text", "words": 9}`, marked("No, that's wrong."), "- **What is 1 and 1?** No, that's wrong.\n- **What is 2 and 2?** No, that's wrong.\n"},
 		{"longer texts", pileMails(8), `{"pile": true, "list": "C", "one": "mail", "many": "mails", "form": "text", "words": 60}`, marked("Dear customer @,\n\nyes."), "### Mail 1\n\nDear customer 1,\n\nyes.\n\n### Mail 2\n\nDear customer 2,"},
 		{"texts that say it themselves", pileMails(8), `{"pile": true, "list": "C", "one": "mail", "many": "mails", "form": "text", "words": 60}`, marked("## Mail @\n\nDear customer @"), "## Mail 1\n\nDear customer 1\n\n## Mail 2\n\nDear customer 2"},
+		{"numbered names, longer texts", "A postcard from each:\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Port N@ swallows you.\n\nCome soon."), "### 1. Port N1\n\nPort N1 swallows you.\n\nCome soon.\n\n### 2. Port N2\n\n"},
+		{"numbered names, and a title of their own", "A postcard from each:\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("**Port N@**\n\nCome soon."), "**Port N1**\n\nCome soon.\n\n**Port N2**\n\n"},
+		{"numbered names, short texts", "The weather in each:\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Port N@: rain"), "1. Port N1: rain\n2. Port N2: rain\n"},
+		{"numbered headings with names", "A line on each:\n\n" + lots(1, 8, "## @. Port N@\nA bar on the quay.\n\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Good beer.\n\nCome soon."), "### 1. Port N1\n\nGood beer."},
+		{"numbered, and one is long", "A postcard from each:\n" + lots(1, 7, "@. Port N@\n") + "8. " + strings.Repeat("Port ", 20), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Good beer.\n\nCome soon."), "### Place 1\n\nGood beer."},
+		{"names at the beginning of a sentence", "A line on each:\n" + lots(1, 8, "- Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Port N@ swallows you."), "- **Port N1:** Port N1 swallows you.\n- **Port N2:** Port N2 swallows you.\n"},
+		{"names as a title of their own", "A line on each:\n" + lots(1, 8, "- Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("**Port N@** – swallows you."), "- **Port N1** – swallows you.\n- **Port N2** – swallows you.\n"},
+		{"names in bold, and words after them", "A line on each:\n" + lots(1, 8, "- Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("**Port N@** Rain and beer."), "- **Port N1** Rain and beer.\n- **Port N2** Rain and beer.\n"},
+		{"words that only begin like the names", "A line on each:\n" + lots(1, 8, "- Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("**Port N@s** are wet."), "- **Port N1:** **Port N1s** are wet.\n"},
+		{"names that go on in a longer word", "A line on each:\n" + lots(1, 8, "- Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Port N@-like places are wet."), "- **Port N1:** Port N1-like places are wet.\n"},
+		{"numbers with a word before them", "Three tests for each.\n\n" + lots(1, 8, "Story @: A guest wants @\n"), `{"pile": true, "list": "A", "one": "story", "many": "stories", "form": "text", "words": 60}`, marked("It works.\n\nIt's quick."), "### Story 1: A guest wants 1\n\nIt works."},
+		{"numbers with a word, and more in the heading", "Answer each.\n\n" + lots(1, 8, "## Story @ – order A-@, Friday\nIt's late.\n\n"), `{"pile": true, "list": "A", "one": "story", "many": "stories", "form": "text", "words": 60}`, marked("It works.\n\nIt's quick."), "### Story 1: order A-1, Friday\n\nIt works."},
+		{"steps with numbers", "Three tests for each.\n\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("1. It works.\n2. It's quick."), "### 1. Port N1\n\n1. It works.\n2. It's quick.\n\n### 2. Port N2\n\n1. It works."},
+		{"numbers of their own, longer texts", "Three tests for each.\n\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("@. It works.\n\nIt's quick."), "1. It works.\n\nIt's quick.\n\n2. It works."},
+		{"numbered headings, and one has no name", "A line on each:\n\n" + lots(1, 7, "## @. Port N@\nA bar on the quay.\n\n") + "## 8.\nA bar.", `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Good beer.\n\nCome soon."), "### Place 1\n\nGood beer."},
+		{"numbered things of several lines", "A line on each:\n\n" + lots(1, 8, "@. Port N@\nA bar on the quay.\n\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Good beer.\n\nCome soon."), "### Place 1\n\nGood beer."},
+		{"numbers in the answers", "The weather in each:\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("@. rain"), "1. rain\n2. rain\n"},
+		{"what they are in the answers", "The weather in each:\n" + lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`, marked("Place @: rain"), "Place 1: rain\n\nPlace 2: rain\n\n"},
 		{"code", "Write a function for each:\n" + lots(1, 8, "- add @\n"), `{"pile": true, "list": "A", "one": "function", "many": "functions", "form": "code", "words": 9}`, marked("```js\nconst f@ = (x) => x + @;\n```"), "```js\nconst f1 = (x) => x + 1;\n\nconst f2 = (x) => x + 2;\n"},
 	} {
 		p := madePile(t, c.goal, c.says)
 		if text := p.join(all(p, c.reply)); !strings.HasPrefix(text, c.want) {
 			t.Errorf("%s:\n%s\nwant it to begin\n%s", c.name, text, c.want)
 		}
+	}
+	// Several models have written these, each in its own way, and all get the same heading.
+	ports := func(replies ...string) string {
+		t.Helper()
+		p := madePile(t, "A postcard from each:\n"+lots(1, 8, "@. Port N@\n"), `{"pile": true, "list": "A", "one": "place", "many": "places", "form": "text", "words": 60}`)
+		var all strings.Builder
+		for k, r := range replies {
+			all.WriteString(lots(k+1, k+1, "[[@]]\n"+r+"\n"))
+		}
+		return p.join(p.read(all.String(), []int{0, 1, 2, 3, 4, 5, 6, 7}, false))
+	}
+	want := func(titles ...string) string {
+		var all []string
+		for _, title := range titles {
+			all = append(all, "### "+title+"\n\nIt rains.\n\nCome soon.")
+		}
+		return strings.Join(all, "\n\n")
+	}
+	const rain = "It rains.\n\nCome soon."
+	if text := ports(rain, "Port N@\n\n"+rain, "**Port N@**\n"+rain, "## Place @\n\n"+rain, "### @. Port N@\n"+rain, "Place @: Port N@\n"+rain, "@.\n"+rain, "PORT N@:\n"+rain); text != want("1. Port N1", "2. Port N2", "3. Port N3", "4. Port N4", "5. Port N5", "6. Port N6", "7. Port N7", "8. PORT N8") {
+		t.Errorf("written in eight ways they're\n%s", text)
+	}
+	if text := ports("Port N@\n\n"+rain, "Port N@\n\n"+rain); text != want("1. Port N1", "2. Port N2") {
+		t.Errorf("bare names on a line of their own are\n%s", text)
+	}
+	if text := ports("**Port N@**\n\n"+rain, "**Port N@**\n\n"+rain); strings.Contains(text, "#") || strings.Count(text, "**Port N") != 2 {
+		t.Errorf("all of them marked the same way are\n%s", text)
+	}
+	if text := ports("**Port N@** in the rain.\n\nCome soon.", rain); text != "**Port N1** in the rain.\n\nCome soon.\n\n"+want("2. Port N2") {
+		t.Errorf("one with its name in the first sentence and one without are\n%s", text)
+	}
+	if text := ports(rain, "Port N@"); text != want("1. Port N1")+"\n\nPort N2" {
+		t.Errorf("one that's nothing but its name is\n%s", text)
 	}
 	// A gap in a list says what's missing there, and one that was in the request before stays one.
 	p = madePile(t, "Translate:\n"+lots(1, 6, "@. One @.\n")+lots(9, 14, "@. One @.\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 3}`)
@@ -595,5 +672,82 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 	p = madePile(t, goal, pileYes)
 	if text := p.join(all(p, "["+strings.Join(mails, ",")+"]")); !strings.HasPrefix(text, "```json\n{\"replies\": [\n{\"mail\": 1,") || !strings.HasSuffix(text, "}\n]}\n```") {
 		t.Errorf("in an object:\n%s", text)
+	}
+}
+
+// The text about all the answers has none of them in it again, whatever its model has written there: it stood three times in
+// a reply, all ten (Dec 27 2026). What somebody quotes stays, and so does what's new, above them or below.
+func TestTheTextAboutAllHasNoAnswerAgain(t *testing.T) {
+	line := `{"pile": true, "list": "A", "one": "question", "many": "questions", "form": "text", "words": 20, "also": "the hardest one", "where": %q}`
+	goal := "Answer these.\n\n" + lots(1, 10, "@. What is @?\n") + "\nAt the end tell me in one line which was hardest."
+	say := func(n int) string {
+		return fmt.Sprintf("That's %d, as everybody knows who has counted to %d once.", n, n)
+	}
+	var got, short, long = map[int]pileAnswer{}, map[int]pileAnswer{}, map[int]pileAnswer{}
+	for i := range 10 {
+		got[i] = pileAnswer{text: say(i + 1)}
+		short[i] = pileAnswer{text: fmt.Sprintf("kind %d", i%3)}
+		long[i] = pileAnswer{text: fmt.Sprintf("No, not %d.", i)}
+	}
+	long[4] = pileAnswer{text: strings.TrimSpace(lots(1, 60, "word@ "))}
+	below, above := madePile(t, goal, fmt.Sprintf(line, "after")), madePile(t, goal, fmt.Sprintf(line, "before"))
+	mails := madePile(t, pileMails(9), strings.Replace(pileYes, `"also": ""`, `"also": "a total"`, 1))
+	replies := mails.read(mailsOf(upTo(9)), []int{0, 1, 2, 3, 4, 5, 6, 7, 8}, false)
+	all := func(p *pile, got map[int]pileAnswer) string { return p.join(got) }
+	ten := all(below, got)
+	for _, c := range []struct {
+		name string
+		p    *pile
+		got  map[int]pileAnswer
+		more string
+		want string
+	}{
+		{"as it came that day", below, got, ten + "\n\n**The program has counted:**\n- 9 of the 10.\n\n**The answers:**\n\n" + ten + "\n\n---\n\n*At the end tell me in one line which was hardest.*\n\n**Number 6** was hardest.", "**Number 6** was hardest."},
+		{"nothing else", below, got, "Here are the answers:\n\n" + ten, ""},
+		{"nothing but the wish", below, got, ten + "\n\n*At the end tell me in one line which was hardest.*", ""},
+		{"written another way", below, got, strings.ReplaceAll(strings.ReplaceAll(ten, "That's", "**That’s**"), ". **", ") **") + "\n\nNumber 6.", "Number 6."},
+		{"broken off", below, got, "Number 6.\n\n" + ten[:len(ten)/2], "Number 6."},
+		{"on top", above, got, "Ten answers for you.\n\n**The answers:**\n\n" + ten + "\n\nThat's all.", "Ten answers for you."},
+		{"meant for the top, and below", above, got, ten + "\n\nTen answers for you.", "Ten answers for you."},
+		{"in JSON", mails, replies, all(mails, replies) + "\n\nIn all: 5 euros.", "In all: 5 euros."},
+		{"in JSON, with something in JSON after it", mails, replies, all(mails, replies) + "\n\n```json\n{\"total\": 5}\n```", "```json\n{\"total\": 5}\n```"},
+		{"in JSON, with a program before it", mails, replies, "```py\nprint(5)\n```\n\n" + all(mails, replies), "```py\nprint(5)\n```"},
+		{"short ones", below, short, all(below, short) + "\n\nThe most are of kind 0.", "The most are of kind 0."},
+		{"the three best", below, got, "The best:\n1. " + say(1) + "\n2. " + say(2) + "\n3. " + say(3), "The best:\n1. " + say(1) + "\n2. " + say(2) + "\n3. " + say(3)},
+		{"all of them, one much longer than the others", below, long, all(below, long) + "\n\nNumber 5.", "Number 5."},
+		{"the longest once more", below, long, "The best is number 5:\n\n5. " + long[4].text, "The best is number 5:\n\n5. " + long[4].text},
+		{"a few words of its own", below, got, "*At the end tell me in one line which was hardest.*\n\nNumber 6.", "*At the end tell me in one line which was hardest.*\n\nNumber 6."},
+	} {
+		if now := c.p.onlyNew(c.more, all(c.p, c.got), c.got); now != c.want {
+			t.Errorf("%s: it's\n%s\nwant\n%s", c.name, now, c.want)
+		}
+	}
+}
+
+// A made-up thing is called what stands before the colon or the dash of its line in the list. When one of them has no such
+// name, none has: some headings with a name and some with a number look like a mistake, as in the 24 shops of Dec 27 2026.
+func TestWhatMadeUpThingsAreCalled(t *testing.T) {
+	says := `{"pile": true, "list": "new", "one": "shop", "many": "shops", "form": "text", "words": 80}`
+	for line, want := range map[string]string{
+		"**The Salt Widow** — Maren Kolvig, keeper of harbour salts: black, pink and smoked": "The Salt Widow",
+		"**Fen's Rope:** an old dockhand - he sells nothing but cordage":                     "Fen's Rope",
+		"Auntie Pim's - seven steamer trays in a window":                                     "Auntie Pim's",
+		"Half-Past: clocks that are wrong, 20:15 all day":                                    "Half-Past",
+		"A stall for nets": "",
+		"A stall that sells nets and ropes and everything else there is on a ship and has no name: nets": "",
+	} {
+		p := madePile(t, "Write 8 shops for a night market, about 80 words each.", says)
+		if !p.takeList(lots(1, 8, "@. "+line+"\n"), 8) || p.things[2].name != want || p.things[2].text != "3. "+line {
+			t.Errorf("%q is called %q, want %q", line, p.things[2].name, want)
+		}
+	}
+	p := madePile(t, "Write 8 shops for a night market, about 80 words each.", says)
+	if !p.takeList(lots(1, 7, "@. Shop N@: nets\n")+"8. A stall for nets\n", 8) || slices.ContainsFunc(p.things, func(th pileThing) bool { return th.name != "" }) {
+		t.Errorf("some have names and one hasn't: %+v", p.things)
+	}
+	// A model that thinks aloud begins its list anew, and one leaves out the space after a number.
+	p = madePile(t, "Write 8 shops for a night market, about 80 words each.", says)
+	if !p.takeList(lots(1, 7, "@. Shop N@: nets\n")+"8. TBA, let me write them properly.\n\n"+lots(1, 8, "@.Stall N@: ropes\n"), 8) || p.things[7].name != "Stall N8" || strings.Contains(p.common, "TBA") {
+		t.Errorf("of a list that was begun anew it takes %+v", p.things)
 	}
 }
