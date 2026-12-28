@@ -4769,6 +4769,7 @@ async function enterChat() {
     if (!live.listGot) await loadSessions();
   }
   await live.given; // what the page before this one left (live.js)
+  await liveNetwork();
   const unsent = !chat.current && $$("#messages > .msg.user").some(liveUnsaved); // a new chat's first message that couldn't be sent stays
   if (!chat.current && !unsent && chat.sessions[0] && !chat.fresh) await openSession(liveChatBefore() || chat.sessions[0].id);
   else if (!chat.current && !unsent) { renderMessages(null); }

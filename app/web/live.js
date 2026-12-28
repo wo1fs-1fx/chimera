@@ -239,8 +239,14 @@ function liveState(st) {
   liveBuild(st.built);
   if (live.resting) return;
   S = st;
+  liveKnows();
   liveDraw();
 }
+// The network is known from the first state on. The page's first chat waits for that a moment (enterChat): each computer has
+// its colour by the network's order, and one drawn before went by the order they were met in, this one among them.
+let liveKnows = () => {};
+const liveKnown = new Promise((known) => { liveKnows = known; });
+const liveNetwork = (most = 1500) => (S ? null : Promise.race([liveKnown, new Promise((r) => setTimeout(r, most))]));
 // A page that waits to be opened again for a newer Chimera goes on with its state, as far as it knows it.
 function liveDraw() {
   clearTimeout(live.late);

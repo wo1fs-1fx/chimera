@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.1** | not yet | A single picture is painted by another of your computers where one can, and small models' orders for pictures are understood as they mean them |
+| **1.5.1** | not yet | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
 | **1.5.0** | with 1.5.1 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
 | **1.4.9** | with 1.5.1 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
 | **1.4.8** | with 1.5.1 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
@@ -42,8 +42,12 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
-### 1.5.1: a picture is left to the other computers
+### 1.5.1: a long run in one block, and a mark for each computer
 
+- **All computers in one block.** A long run looks like a long task now: numbered steps, each with who had it, its prompts and tokens, and how long it took. **Show** opens a step's prompts, a click on one its whole log: what it was asked, thought and wrote, what it was sent back for, and of what was written again only the lines that changed. **Minimize** makes all of it one line.
+- **Each computer has its mark.** In place of the small screens and lights in the **Helpers** and **Computers** panels stands Chimera's logo in 8-bit, in the computer's colour. It moves, shrinks to a dot, and grows back as what the computer is doing: a brain, lines of text, an eye, a picture, a cube, a wrench, a magnifying glass. No two move the same way at once. A reply you're waiting for has the mark of the computer that writes it.
+- **The same question to several computers is one row,** with every answer under it and what most of them said.
+- **Lists in a long task's results** no longer took over the numbers of its steps.
 - **One picture no longer holds this computer up.** Where another of your computers can paint it, that one gets a head start of two seconds. Before, the computer you work at often took it itself, and the model had to give up its memory and be read in again.
 - **Small models' orders are understood.** One picture with no list round it, "prompt" where the tool says "look", no name: that came back with an example to follow.
 - **A single picture is shown to a model as it is.** It had a number on it, as several do, and Qwen 4 took the "1" for a fault in the painting.

@@ -143,9 +143,10 @@ def long_run(c):
     lanes = [threading.Thread(target=lane, args=(i,), daemon=True) for i in ids.values()]
     for t in lanes:
         t.start()
-    c.resize(W, 1010)
+    c.resize(W, 1210)
     c.eval("openSession(%s)" % json.dumps(run))
-    c.until("[...document.querySelectorAll('.lr-phases li')].filter((l) => l.className === 'done').length === 2 && document.querySelectorAll('.lr-phases .now .led.pulse').length === 3", 90, "two phases done, and three steps of the third")
+    c.until("document.querySelectorAll('.long-run .steps > li.done').length === 2 && document.querySelectorAll('.long-run .helper.st-running').length === 3", 90, "two steps done, and three computers at the third")
+    c.eval("document.querySelector('.long-run .steps > li.now [data-lr-step]').click()")
     time.sleep(3.2)  # each of the three at something else
     c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = 0; })()")
     time.sleep(0.4)

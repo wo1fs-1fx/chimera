@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// What each helper is doing at this moment, for its small screen in the chat's Helpers panel (web/screens.js;
-// the user's ask, Dec 21 2026: an animation of what a helper does that turns into its status light and back).
+// What each helper is doing at this moment, for its mark in the chat's Helpers panel (web/marks.js; the user's ask,
+// Dec 21 2026: an animation of what a helper does; since Dec 28 2026 the mark turns into an icon for it, and back).
 // A job another computer has is being read there until its first word, thought about while thinking comes in,
 // and written once its answer does. A computer making pictures and 3D shapes for a game is drawing one or
 // making one in 3D.

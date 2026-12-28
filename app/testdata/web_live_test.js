@@ -500,6 +500,21 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     check(again(p) === 1, "at once in a window nobody can see");
   }
 
+  // ---------- the page's first chat waits for the network ----------
+  // Each computer has its colour by the network's order. A chat drawn before this window knew it gave this computer one too,
+  // and all others the next.
+  {
+    const enter = (p, heard) => { Object.assign(p.box, { heard, loadSkills: async () => {}, loadSessions: async () => { p.run("live.listGot = 1"); }, openSession: async (id) => { heard.push(p.box.S ? "opened, the network known" : "opened, nothing known"); }, liveChatBefore: () => "", renderMessages() {}, $: () => ({ focus() {} }) }); Object.assign(p.box.chat, { sessions: [{ id: "c1" }], current: null }); p.box.view = "chat"; p.run("async " + fn("function enterChat(")); p.run("enterChat()"); };
+    let p = page(), heard = []; p.run("connectStream()"); enter(p, heard); await p.pass(400);
+    check(heard.length === 0, `it waits while the network isn't known: ${heard}`);
+    p.last().say("state", { built: "one", network: {} }); await p.pass(1);
+    check(heard.join() === "opened, the network known", `and opens as soon as it is: ${heard}`);
+    p = page(); heard = []; p.run("connectStream()"); enter(p, heard); await p.pass(1400); check(heard.length === 0, "it goes on waiting"); await p.pass(200);
+    check(heard.join() === "opened, nothing known", `but not for ever: ${heard}`);
+    p = page(); heard = []; p.run("connectStream()"); p.last().say("state", { built: "one", network: {} }); enter(p, heard); await p.pass(1);
+    check(heard.length === 1, "and later not at all");
+  }
+
   console.log(`${checks - fails} of ${checks} checks passed`);
   process.exit(fails ? 1 : 0);
 })();
