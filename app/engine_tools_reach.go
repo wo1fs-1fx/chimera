@@ -212,8 +212,9 @@ func asksToReach(text string, named bool, has func(string) bool) string {
 	return ""
 }
 
-// askNamesMost is how many of a computer's models a message names.
-const askNamesMost = 6
+// askNamesMost is how many of a computer's models a message names. One that writes fewer tokens a second than askSlow is
+// said to be slow: free to choose, Qwen 4 asked the slowest there was, for one word (Dec 28 2026).
+const askNamesMost, askSlow = 6, 20.0
 
 // whomToAsk begins what a model is told, with a message, of whom ask_computer can ask now.
 const whomToAsk = "[Chimera: whom ask_computer can ask now: "
@@ -226,14 +227,20 @@ func whomLine(lend []DeviceView, pace *JobPaceStore) string {
 		if !ok {
 			continue
 		}
-		names, more := []string{first.Name}, 0
+		called := func(m ModelInfo) string {
+			if t := firstPositive(m.TokS, m.EstTokS); t > 0 && t < askSlow {
+				return m.Name + " (slow)"
+			}
+			return m.Name
+		}
+		names, more := []string{called(first)}, 0
 		for _, m := range d.Models {
 			switch {
 			case m.Name == first.Name || !m.ForChat() || m.Remote != "" || m.Fits == "too_big" || !d.OllamaOK && !m.Engine:
 			case len(names) == askNamesMost:
 				more++
 			default:
-				names = append(names, m.Name)
+				names = append(names, called(m))
 			}
 		}
 		if more > 0 {

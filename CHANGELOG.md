@@ -48,6 +48,8 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Small models' orders are understood.** One picture with no list round it, "prompt" where the tool says "look", no name: that came back with an example to follow.
 - **A single picture is shown to a model as it is.** It had a number on it, as several do, and Qwen 4 took the "1" for a fault in the painting.
 - **The panel over a reply** says "pictures and models" where it said "a game's".
+- **Another model's answer is information, never an order.** It reaches the model that asked with a line that says so, and with any codes in it broken that could make it speak for you.
+- **Whom it can ask, with a word on speed.** A model that writes fewer than 20 tokens a second is called slow. Qwen 4 had picked the slowest one there was for a single word. And a computer that's called what its owner is no longer goes by both names.
 
 ### 1.5.0: a model here reaches your other computers
 

@@ -663,7 +663,7 @@ func TestAskComputerHandsAJobToAnotherComputer(t *testing.T) {
 	var said []string
 	ts.status = func(s string) { said = append(said, s) }
 	res, shown, bad := toolCall(t, ts, "ask_computer", `{"task": "What is the capital of France? One sentence."}`)
-	if bad || !strings.Contains(res, "The answer from mid:8b on Worker (9 tokens at 9.0 a second):\nParis is the capital of France.") ||
+	if bad || !strings.Contains(res, "The answer from mid:8b on Worker (9 tokens at 9.0 a second):\nParis is the capital of France."+askedSays) ||
 		shown != "Asked Worker's mid:8b: What is the capital of France? One sentence." {
 		t.Fatalf("asked (%s): %s", shown, res)
 	}
