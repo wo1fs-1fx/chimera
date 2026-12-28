@@ -268,6 +268,21 @@ class H(BaseHTTPRequestHandler):
             return self.chat(body)
         self.send({"error": "not found"}, 404)
 
+    def slowly(self, m, seconds):
+        """A step of a long run (shoot.py's long_run): it reads, thinks and writes for as long as its words say."""
+        think = "The harbour lies still. What does one see first? The lamp, then its light on the water, then the boat. The boat has to come from the left, or it hides the pier. " * 3
+        words = ("```js\npart(\"boat\", (K) => {\n  const { thing, go, lamp } = K;\n  const boat = thing(\"boat\", { at: [2, 0, 4], turn: 3.1, height: 5 }, g);\n"
+                 "  lamp({ at: [0, 1.6, 2], colour: \"#ffb765\" }, boat);\n" + "  // the wake behind it: a row of small waves that fade\n" * 6 + "});\n```\nThe boat comes in from the left, its lamp swings, and the wake fades behind it.")
+        time.sleep(seconds * .15)
+        for kind, text, share in (("thinking", think, .35), ("content", words, .5)):
+            for i in range(0, len(text), 12):
+                self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": "", **{kind: text[i:i + 12]}}, "done": False}) + "\n").encode())
+                self.wfile.flush()
+                time.sleep(seconds * share * 12 / len(text))
+        n = (len(think) + len(words)) // 4
+        self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": n, "eval_duration": int(n / m["tps"] * 1e9),
+                                      "prompt_eval_count": 900, "prompt_eval_duration": 90000000, "total_duration": seconds * 10**9, "load_duration": 40000000}) + "\n").encode())
+
     def chat(self, body):
         m = next((x for x in MODELS if x["name"] == body.get("model")), MODELS[0])
         self.send_response(200)
@@ -276,6 +291,9 @@ class H(BaseHTTPRequestHandler):
         if not body.get("messages"):  # a load or unload request
             self.wfile.write((json.dumps({"model": m["name"], "done": True, "done_reason": "unload"}) + "\n").encode())
             return
+        slow = re.search(r"\(takes (\d+) seconds\)", str(body["messages"][-1].get("content") or ""))
+        if slow:
+            return self.slowly(m, int(slow[1]))
         job = job_of(body)
         if job in ("worker", "part"):
             time.sleep(STEP_SECONDS)

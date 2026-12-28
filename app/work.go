@@ -136,7 +136,7 @@ func (a *App) inTheWay() []workItem {
 // inChat is `in "<the chat's title>"`, or nothing for a chat that can't be read.
 func (a *App) inChat(titles map[string]string, id string) string {
 	if len(titles) == 0 {
-		for _, s := range a.sessions.List() {
+		for _, s := range a.sessions.ListAll() {
 			titles[s.ID] = s.Title
 		}
 	}
@@ -207,8 +207,9 @@ func (g *GenManager) writing() []string {
 // Chimera was killed or the computer lost its power, says so in its file until the chat is opened.
 func (a *App) beingWritten(list []SessionSummary) []SessionSummary {
 	now := append(a.gens.writing(), a.tasks.going()...)
+	runs := a.gens.runsGoing()
 	for i := range list {
-		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID)
+		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID) || list[i].Steps > 0 && runs[list[i].ID]
 	}
 	return list
 }

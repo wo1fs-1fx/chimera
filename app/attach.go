@@ -249,7 +249,7 @@ func (s *SessionStore) NewFolder(title string) (string, error) {
 // folderIsSomebodys says whether a chat has this folder, or was given it a moment ago
 // and hasn't been saved with it yet.
 func (s *SessionStore) folderIsSomebodys(p string) bool {
-	return s.given[strings.ToLower(p)] || slices.ContainsFunc(s.List(), func(c SessionSummary) bool {
+	return s.given[strings.ToLower(p)] || slices.ContainsFunc(s.ListAll(), func(c SessionSummary) bool {
 		return c.Folder != "" && strings.EqualFold(filepath.Clean(c.Folder), p)
 	})
 }

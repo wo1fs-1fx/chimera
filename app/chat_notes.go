@@ -601,10 +601,16 @@ type sessionView struct {
 	ToolTokens  int      `json:"tool_tokens,omitempty"`  // what its tools' definitions take of NoteTokens
 	NotesTokens int      `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
 	Sees        bool     `json:"sees,omitempty"`         // its pictures go to that engine as pictures (ChatStart.Sees)
+	RunTitle    string   `json:"run_title,omitempty"`    // a step's chat: the long run it's a step of (long_run.go)
 }
 
 func (a *App) sessionView(s *Session) sessionView {
 	v := sessionView{Session: s}
+	if s.StepOf != "" {
+		if run, err := a.sessions.Get(s.StepOf); err == nil {
+			v.RunTitle = run.Title
+		}
+	}
 	if s.Start == nil {
 		v.Legacy = true
 		return v

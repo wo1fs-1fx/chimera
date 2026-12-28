@@ -38,6 +38,9 @@ type App struct {
 	node     *Node
 	sessions *SessionStore
 	gens     *GenManager
+	// how long the phases of long runs take (long_run.go)
+	runTimesOnce sync.Once
+	runTimesAll  *runTimes
 	// one set of characters is made at a time (characters.go)
 	charactersTurn chan struct{}
 	shelf          *Shelf // assets made before, to use again (shelf.go)

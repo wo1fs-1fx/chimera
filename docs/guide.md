@@ -314,6 +314,34 @@ Ninety-six mails to answer by the same rules, forty texts to translate, a short 
 
 **Stop** keeps what's done. When something didn't come out on any computer, the reply says which things are missing. With **Keep going until done**, answers go back more often before they're given up, and programs in Python are run here in the sandbox, as in every long task that keeps going: one that stops, or whose own test doesn't hold, goes back with the line. There's no review, since the check takes its place. What it won't do: build one page or one program out of the pieces when they need each other. If you want a pile done in one go by one model, say so in your message.
 
+### A long run in one chat
+
+A script can have models on all your computers work on one thing in many steps: plan it, make the 3D models, build the parts, look at them, mend them. Such a run is **one chat**, however many steps it takes.
+
+<p align="center">
+  <img src="screenshots/long-run.png" width="860" alt="A long run in progress: five phases under each other with a light for each step, the time that's left, and a small screen for each of three computers">
+  <br>
+  <sub>A run while it goes on. Each light is a step, in the colour of the computer that has it.</sub>
+</p>
+
+- **The phases** stand under each other: which are done, which one it's at, how many steps are through and about how long is left. After the first run of its kind Chimera knows how long each phase usually takes.
+- **A row for each computer** shows what it's doing now, with a small screen.
+- **A click on a light, or on a computer, opens the step:** what it was asked, its thinking, and what it wrote. **Open as a chat** goes there, to look around or to go on with it.
+- **Stop** ends the run. Its script hears that with the next step it begins.
+
+Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes. Deleting that chat deletes its steps with it.
+
+For a script, three requests to this computer are all there is to it (each with the header `X-Chimera: 1`):
+
+```
+POST  /api/runs        {"title": "A harbour at dawn", "goal": "what it's for", "kind": "scene",
+                        "phases": [{"id": "plan", "name": "Plan", "of": 4}, {"id": "parts", "name": "Parts"}]}   → {"id": "…"}
+POST  /api/chat        as for any message, with  "step": {"run": "…", "phase": "parts", "title": "The boat", "doing": "writing"}
+PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"}, {"text": "What came of it"}, {"state": "done"}
+```
+
+`of` is how many steps a phase has, once you know. `doing` is what the computer's screen shows until Chimera sees more: `writing`, `reading`, `thinking`, `drawing` or `modeling`. A later message to a step's chat goes on with the same light.
+
 ### Keep going until done
 
 Switch on **Keep going until done** and one pass isn't the end. Chimera checks the facts before anyone gives an opinion:

@@ -588,7 +588,7 @@ function liveDiff(was, m) {
   if ((a && b && a !== b) || (!a && was.at && was.at !== m.at)) return ["new"];
   if (m.status === "pending") return was.status === "pending" ? [] : ["wait"];
   const out = [], said = (x) => (x.content || "").trimEnd();
-  const body = (x) => JSON.stringify([liveSome(x.status), liveSome(x.error), (x.files || []).map((f) => [f.id, f.was || ""]), (x.pictures || []).map((p) => [p.state, p.sum || ""]), x.task || null]);
+  const body = (x) => JSON.stringify([liveSome(x.status), liveSome(x.error), (x.files || []).map((f) => [f.id, f.was || ""]), (x.pictures || []).map((p) => [p.state, p.sum || ""]), x.task || null, x.long_run || null]);
   const same = said(was) === said(m) && (was.as_written || "") === (m.as_written || "");
   if (body(was) !== body(m) || (!same && !liveCodeOnly(was.content || "", m.content || ""))) out.push("words");
   else if (!same) out.push("code");

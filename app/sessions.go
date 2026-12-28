@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -163,6 +164,8 @@ type SessionMessage struct {
 	LeftOut int `json:"left_out,omitempty"`
 	// Compacted: the chat's middle was summed up for this reply (engine_ladder.go).
 	Compacted bool `json:"compacted,omitempty"`
+	// LongRun: a piece of work in many steps over several computers, each a chat of its own (long_run.go).
+	LongRun *LongRun `json:"long_run,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).
@@ -218,6 +221,8 @@ type Session struct {
 	ToolsOn bool `json:"tools_on,omitempty"`
 	// Allowed is what the person said its model may do past its folder without being asked again (permit.go).
 	Allowed []Grant `json:"allowed,omitempty"`
+	// StepOf: this chat is a step of a long run, the chat with this id, which shows it: the list leaves it out (long_run.go).
+	StepOf string `json:"step_of,omitempty"`
 }
 
 type SessionSummary struct {
@@ -232,6 +237,8 @@ type SessionSummary struct {
 	Pending bool      `json:"pending,omitempty"`  // its last reply is still being written (or was cut off by a restart)
 	Snippet string    `json:"snippet,omitempty"`  // for a search: the text around the first match
 	NoNotes bool      `json:"no_notes,omitempty"` // your notes are switched off for it (chat_notes.go)
+	StepOf  string    `json:"step_of,omitempty"`  // the long run it's a step of (long_run.go)
+	Steps   int       `json:"steps,omitempty"`    // or the steps of the run it is
 }
 
 // ChatGroup is a group of chats in the sidebar.
@@ -298,10 +305,13 @@ func (s *SessionStore) Get(id string) (*Session, error) {
 	return &sess, nil
 }
 
-func (s *SessionStore) Save(sess *Session) error {
+func (s *SessionStore) Save(sess *Session) error { return s.SaveAt(sess, time.Now()) }
+
+// SaveAt is Save for a chat whose place in the list is that of an earlier time.
+func (s *SessionStore) SaveAt(sess *Session, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess.Updated = time.Now()
+	sess.Updated = at
 	b, err := marshalChat(sess)
 	if err != nil {
 		return err
@@ -455,7 +465,10 @@ func cleanFileName(name string) string {
 
 func summaryOf(sess *Session) SessionSummary {
 	sum := SessionSummary{ID: sess.ID, Title: sess.Title, Created: sess.Created, Updated: sess.Updated,
-		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder, NoNotes: sess.NoNotes}
+		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder, NoNotes: sess.NoNotes, StepOf: sess.StepOf}
+	if r := longRunOf(sess); r != nil {
+		sum.Steps = len(r.Steps)
+	}
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		if m := sess.Messages[i]; m.Role == "assistant" {
 			sum.Model = m.Model
@@ -473,7 +486,13 @@ func isChatFile(name string) bool {
 	return name != "groups.json" && strings.HasSuffix(name, ".json") && validID(strings.TrimSuffix(name, ".json"))
 }
 
+// List is the chats, newest first, without the steps of long runs: the run's chat shows those (long_run.go).
 func (s *SessionStore) List() []SessionSummary {
+	return slices.DeleteFunc(s.ListAll(), func(c SessionSummary) bool { return c.StepOf != "" })
+}
+
+// ListAll is every chat there is, newest first.
+func (s *SessionStore) ListAll() []SessionSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, _ := os.ReadDir(s.dir)
@@ -518,7 +537,8 @@ func (s *SessionStore) List() []SessionSummary {
 	return out
 }
 
-// Search finds the chats whose title or messages hold q (any case), newest first.
+// Search finds the chats whose title or messages hold q (any case), newest first. A long run is found by what its steps
+// hold: it's in the list, and they aren't.
 func (s *SessionStore) Search(q string) []SessionSummary {
 	q = strings.ToLower(strings.TrimSpace(q))
 	out := []SessionSummary{}
@@ -528,6 +548,7 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 	s.mu.Lock()
 	entries, _ := os.ReadDir(s.dir)
 	s.mu.Unlock()
+	inStep := map[string]string{} // what was found in a run's steps, by the run
 	for _, e := range entries {
 		if e.IsDir() || !isChatFile(e.Name()) {
 			continue
@@ -547,9 +568,25 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 				hit, snippet = true, snippetAround(m.Content, from, beforeLower(m.Content, i+len(q))-from)
 			}
 		}
-		if hit {
-			sum := summaryOf(sess)
-			sum.Snippet = snippet
+		if !hit {
+			continue
+		}
+		if sess.StepOf != "" {
+			if _, ok := inStep[sess.StepOf]; !ok {
+				inStep[sess.StepOf] = "In its step “" + shortLine(sess.Title, 60) + "”: " + firstOf(snippet, sess.Title)
+			}
+			continue
+		}
+		sum := summaryOf(sess)
+		sum.Snippet = snippet
+		out = append(out, sum)
+	}
+	for id, said := range inStep {
+		if i := slices.IndexFunc(out, func(c SessionSummary) bool { return c.ID == id }); i >= 0 {
+			out[i].Snippet = firstOf(out[i].Snippet, said)
+		} else if run, err := s.Get(id); err == nil {
+			sum := summaryOf(run)
+			sum.Snippet = said
 			out = append(out, sum)
 		}
 	}
