@@ -297,6 +297,14 @@ l.strength = 3;
 air.tick(3);
 T.assert(Math.abs(l.userData.light.intensity / one - 3) < 0.01, "a lamp's strength reaches its light");
 scene.remove(l);
+// What was put somewhere with `at` is moved by that word too (four of five pages wrote lamp.at[1] = y and broke in every picture).
+for (const [name, m] of Object.entries({ lamp: air.lamp({ at: [1, 2, 3] }), glow: air.glow({ at: [1, 2, 3] }), mist: air.mist({ at: [1, 2, 3] }), beam: air.beam({ at: [1, 2, 3] }), fire: air.fire({ at: [1, 2, 3] }), particles: air.particles("dust", { at: [1, 2, 3] }) })) {
+  m.at[1] = 7;
+  T.assert(m.position.y === 7 && m.at[1] === 7 && [...m.at].join() === "1,7,3" && m.at.length === 3, name + ": at[1] moves it");
+  m.at = [4, 5, 6];
+  m.at[0] = "nowhere";
+  T.assert(m.position.toArray().join() === "4,5,6", name + ": at moves it");
+}
 const stray = air.lamp({ at: [0, 3, 0] });
 air.finish(renderer, scene, camera, { bloom: 0 });
 T.assert(stray.parent === scene, "a lamp that was added nowhere shines all the same");

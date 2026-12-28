@@ -21,6 +21,13 @@ window.Air = ((make) => {
 const LAMPS = 8, BEAMS = 2, lamps = [], beams = [], seas = [], here = new THREE.Vector3(), turn = new THREE.Quaternion();
 const V = (x, y, z) => new THREE.Vector3(x, y, z), num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
 const vec = (v, d) => (typeof v === 'number' ? V(v, d[1], v) : Array.isArray(v) ? V(num(v[0], d[0]), num(v[1], d[1]), num(v[2], num(v[1], d[2]))) : v && typeof v === 'object' ? V(num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])) : V(...d));
+// What was put somewhere with `at` is moved by that word too: lamp.at[1] = 5, or lamp.at = [x, y, z]. Whoever wrote the one tries the other.
+const put = (m, at, d) => {
+  const p = m.position.copy(vec(at, d)), axis = (k) => (typeof k === 'string' && /^[012]$/.test(k) ? 'xyz'[k] : ''), place = new Proxy([0, 0, 0], {
+    get: (_, k) => { if (axis(k)) return p[axis(k)]; const a = [p.x, p.y, p.z], v = a[k]; return typeof v === 'function' ? v.bind(a) : v; },
+    set: (_, k, v) => { if (axis(k) && Number.isFinite(+v)) p[axis(k)] = +v; return true; } });
+  return Object.defineProperty(m, 'at', { configurable: true, get: () => place, set: (v) => { p.copy(vec(v, p.toArray())); } });
+};
 const pair = (v, d) => (Array.isArray(v) ? [num(v[0], d), num(v[v.length - 1], d)] : [num(v, d), num(v, d)]); // how wide and how long, from one number or two
 const col = (c, d) => new THREE.Color(typeof c === 'string' && /^0x[0-9a-f]{6}$/i.test(c) ? '#' + c.slice(2) : c ?? d), mix = (a, b, t) => col(a).lerp(col(b), t);
 // other words for the same things
@@ -117,12 +124,12 @@ THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replac
 /** A soft round glow that always looks at the camera. */
 function glow(o) {
   o = said(o); if (!soft) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 16; i++) g.addColorStop(i / 16, `rgba(255,255,255,${((1 - i / 16) ** 2.6).toFixed(3)})`); x.fillStyle = g; x.fillRect(0, 0, 128, 128); soft = new THREE.CanvasTexture(c); }
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color: mix(o.colour ?? '#ffb765', '#ffffff', .12), opacity: num(o.strength, .6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.scale.setScalar(num(o.size, 1.5)); s.position.copy(vec(o.at, [0, 0, 0])); s.renderOrder = 4; return s;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color: mix(o.colour ?? '#ffb765', '#ffffff', .12), opacity: num(o.strength, .6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.scale.setScalar(num(o.size, 1.5)); put(s, o.at, [0, 0, 0]); s.renderOrder = 4; return s;
 }
 
 /** A lamp: a bright bulb, the glow around it and its light. Water, grass, mist and rain catch the light of eight of them. */
 function lamp(o) {
-  o = said(o); const c = col(o.colour, '#ffb765'), k = num(o.strength, 1), size = num(o.size, .08), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
+  o = said(o); const c = col(o.colour, '#ffb765'), k = num(o.strength, 1), size = num(o.size, .08), g = new THREE.Group(); put(g, o.at, [0, 0, 0]);
   if (o.bulb !== false) { const b = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 14), new THREE.MeshBasicMaterial({ color: mix(c, '#ffffff', .35).multiplyScalar(2.6), fog: false })); g.add(b); g.userData.bulb = b; }
   const l = new THREE.PointLight(c, 12 * k, num(o.distance, 0), 2); l.visible = o.light ?? lamps.length < 12; if (o.shadow && l.visible && lamps.filter((x) => x.userData.light.castShadow).length < 4) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.04 / l.shadow.camera.far; /* 4 cm: it's a share of how far the light sees */ l.shadow.normalBias = .02; l.shadow.camera.near = Math.max(.02, size * 1.1); } l.shadow.camera.userData.of = g; g.add(l);
   Object.assign(g.userData, { colour: c, strength: k, light: l, flicker: num(o.flicker, 0), seed: lamps.length * 5.3 }); if (o.halo !== 0 && o.halo !== false) { const h = glow({ colour: c, size: num(o.halo, .35 + size * 12), strength: .5 }); g.add(h); g.userData.halo = h; }
@@ -132,7 +139,7 @@ function lamp(o) {
 
 /** A beam of light through the air, as from a lighthouse or a torch. It shines along its +Z: beam.lookAt(x, y, z), or turn the group it's in. */
 function beam(o) {
-  o = said(o); const L = num(o.length, 60), R = num(o.width, L * .16) / 2, r0 = num(o.start, .15), c = col(o.colour, '#ffe9b8'), k = num(o.strength, 1), g = new THREE.Group(), geo = new THREE.CylinderGeometry(R, r0, L, 72, 24, true); geo.translate(0, L / 2, 0); geo.rotateX(Math.PI / 2); g.position.copy(vec(o.at, [0, 0, 0]));
+  o = said(o); const L = num(o.length, 60), R = num(o.width, L * .16) / 2, r0 = num(o.start, .15), c = col(o.colour, '#ffe9b8'), k = num(o.strength, 1), g = new THREE.Group(), geo = new THREE.CylinderGeometry(R, r0, L, 72, 24, true); geo.translate(0, L / 2, 0); geo.rotateX(Math.PI / 2); put(g, o.at, [0, 0, 0]);
   const mat = material({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }, { uLong: u(L), uCol: u(mix(c, '#ffffff', .1)), uK: u(k), uDust: u(num(o.dust, .7)) }, /* glsl */`
     varying vec3 vAt, vN; varying float vT; uniform float uLong;
     void main() { vT = position.z / uLong; vec4 w = modelMatrix * vec4(position, 1.); vAt = w.xyz; vN = normalize(mat3(modelMatrix) * vec3(normal.xy, 0.)); gl_Position = projectionMatrix * viewMatrix * w; }`, /* glsl */`
@@ -179,7 +186,7 @@ function water(o) {
       c += beamsAt(vAt) * (.05 + .25 * F) * (.4 + n0);
       if (uFoam > 0.) { float w = smoothstep(.45, 1.1, vTop * 1.3 + (noise(vec3(q * 1.9, t * .3)) - .45) * 1.5) * smoothstep(.36, .74, .6 * noise(vec3(q * 9., t * .5)) + .4 * noise(vec3(q * 21., t * .7))) * min(1., uHigh * uHigh * 8.); c = mix(c, (uHorizon + uTop + uSunCol * .35 + .04) * 1.2 + .3 * lampsAt(vAt, .3) + beamsAt(vAt), clamp(w * uFoam, 0., .85)); }
       gl_FragColor = vec4(c, uPuddles > 0. ? there * clamp(.45 + 2.5 * F, 0., 1.) : 1. - uClear * clamp(.95 - 2.2 * F - .22 * dot(c, vec3(.4)), 0., 1.));${FOG_END}`);
-  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; w.position.copy(vec(o.at, [0, 0, 0])); w.userData.waves = waves; seas.push(w); if (!mat.transparent) w.renderOrder = 2; // after the lids of the boats in it (keepDry)
+  const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; put(w, o.at, [0, 0, 0]); w.userData.waves = waves; seas.push(w); if (!mat.transparent) w.renderOrder = 2; // after the lids of the boats in it (keepDry)
   if (mirror) {
     const cam2 = new THREE.PerspectiveCamera(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), size2 = new THREE.Vector2(), up = V(0, 1, 0), at = V(0, 0, 0), eye = V(0, 0, 0), aim = V(0, 0, 0), m = new THREE.Matrix4();
     w.onBeforeRender = (r, s, cam) => {
@@ -307,7 +314,7 @@ function cloudSea(o) {
       vec2 s = normalize(uSun.xz + 1e-4); float hs = smoothstep(.26, .74, heap(vAt.xz + s * 1.1 / (uScale * 11.))), lit = clamp(.5 + (h - hs) * 2.4, 0., 1.);
       vec3 c = uCol * ((uHorizon * 1.3 + uTop * 1.6) * (.45 + .9 * vL) + uSunCol * (.10 + .75 * lit) * (.35 + .65 * vL) + lampsAt(vAt, .16) * 1.1 + beamsAt(vAt) * .8); c += uCol * uSunCol * .5 * pow(max(dot(normalize(vAt - cameraPosition), uSun), 0.), 8.) * (1. - h);
       gl_FragColor = vec4(c, a * uK * (.30 + .5 * (1. - vL)) * smoothstep(1., .82, length(vP / uEdge)) * smoothstep(.3, 2.5, far));${FOG_END}`);
-  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 2; m.position.copy(vec(o.at, [0, 0, 0])); return m;
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 2; put(m, o.at, [0, 0, 0]); return m;
 }
 
 // ---- grass -----------------------------------------------------------------------------------------------------------
@@ -334,7 +341,7 @@ function grass(o) {
       vec3 c = k * (uHorizon + uTop + .03) * 1.7 * ao * (.7 + .6 * vG) + k * uSunCol * ao * (.5 * abs(dot(N, uSun)) + 1.3 * pow(max(dot(-V, uSun), 0.), 5.) * vT) + k * beamsAt(vAt) * ao * 2.2;
       for (int i = 0; i < ${LAMPS}; i++) { vec3 L = uLampAt[i] - vAt; float r = length(L); L /= r; c += k * uLampCol[i] * ao * (3.4 * abs(dot(N, L)) + 1.4 * pow(max(dot(-V, L), 0.), 4.)) / (1. + r * r * .35); }
       gl_FragColor = vec4(c, 1.);${FOG_END}`);
-  const g = new THREE.Mesh(geo, mat); g.frustumCulled = false; g.position.copy(vec(o.at, [0, 0, 0])); return g;
+  const g = new THREE.Mesh(geo, mat); g.frustumCulled = false; put(g, o.at, [0, 0, 0]); return g;
 }
 
 // ---- in the air ------------------------------------------------------------------------------------------------------
@@ -347,7 +354,7 @@ function mist(o) {
       float mid = modelMatrix[3].y, low = mid - .5 * uA.y; vLow = uSea > low - 1. && uSea < mid + .5 * uA.y ? uSea : low < 0. && mid > 0. ? 0. : low; gl_Position = projectionMatrix * v; }`, /* glsl */`
     varying vec2 vUv; varying float vA, vS, vLow; varying vec3 vAt; uniform float uK, uSoft; uniform vec3 uCol; // it thins out above the water or the ground, or each bank would end there in a line
     void main() { float d = 1. - smoothstep(.1, 1., length(vUv)), n = .7 * noise(vec3(vUv * vec2(1.7, 1.) + vS, uTime * .04 + vS)) + .3 * noise(vec3(vUv * vec2(4.6, 2.6) + vS, uTime * .07)); vec3 c = uCol * ((uHorizon + uTop * .5) * 1.5 + uSunCol * (.12 + .8 * pow(max(dot(normalize(vAt - cameraPosition), uSun), 0.), 6.)) + .02 + lampsAt(vAt, .10) * 1.1 + beamsAt(vAt) * 1.4); gl_FragColor = vec4(c, d * smoothstep(.2, .8, n) * vA * uK * smoothstep(0., uSoft, vAt.y - vLow));${END}`);
-  const m = new THREE.Mesh(cards(Math.min(200, Math.round(num(o.count, 40)))), mat); m.frustumCulled = false; m.renderOrder = 5; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
+  const m = new THREE.Mesh(cards(Math.min(200, Math.round(num(o.count, 40)))), mat); m.frustumCulled = false; m.renderOrder = 5; put(m, o.at, [0, A.y / 2, 0]); return m;
 }
 
 const KINDS = { // n how many, size in metres, fall in metres a second, sway, add: it glows by itself
@@ -370,12 +377,12 @@ function particles(kind, o) {
     void main() {
       float d = length(vUv), a = uTurn > .5 ? 1. - smoothstep(.86, 1., length(vUv * vec2(1., 1. + .5 * vUv.x))) : uSoft > .5 ? pow(max(0., 1. - d), 1.6) * 1.6 : 1. - smoothstep(.5, 1., abs(vUv.x)); if (uRing > .5) a = smoothstep(.7, .9, d) * (1. - smoothstep(.92, 1., d)) + .5 * (1. - smoothstep(0., .25, length(vUv - vec2(-.4, .4)))); a = min(1., a) * vA * uK; if (a < .004) discard;
       vec3 around = (uHorizon + uTop) * 1.1 + uSunCol * .45 + .03 + lampsAt(vAt, .45) * uLit + beamsAt(vAt) * 2.4; gl_FragColor = vec4(uCol * (uAdd > 0. ? vec3(uAdd) + (uAdd < 1. ? around : vec3(0.)) : around * (.8 + .4 * vR)), a);${END}`);
-  const m = new THREE.Mesh(cards(Math.min(80000, Math.round(Math.min(num(o.count, K.n * few), K === KINDS.dust ? K.n * few * 1.6 : 1e9)))), mat); m.frustumCulled = false; m.renderOrder = 7; m.position.copy(vec(o.at, [0, A.y / 2, 0])); return m;
+  const m = new THREE.Mesh(cards(Math.min(80000, Math.round(Math.min(num(o.count, K.n * few), K === KINDS.dust ? K.n * few * 1.6 : 1e9)))), mat); m.frustumCulled = false; m.renderOrder = 7; put(m, o.at, [0, A.y / 2, 0]); return m;
 }
 
 /** A fire with its embers and its flickering light. size is how high it burns; its foot stands at its place. */
 function fire(o) {
-  o = said(o); const h = num(o.size, 1), g = new THREE.Group(); g.position.copy(vec(o.at, [0, 0, 0]));
+  o = said(o); const h = num(o.size, 1), g = new THREE.Group(); put(g, o.at, [0, 0, 0]);
   const mat = material({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }, { uH: u(h), uCore: u(col(o.core, '#ffe9a8')), uMid: u(col(o.colour, '#ff9226')), uEdge: u(col(o.tip, '#d8330a')), uSeed: u(Math.random() * 50) }, /* glsl */`
     varying vec2 vUv; uniform float uH; void main() { vUv = vec2(position.x * 2., position.y); vec3 w = (modelMatrix * vec4(0., 0., 0., 1.)).xyz, s = normalize(vec3(viewMatrix[0][0], 0., viewMatrix[2][0])); w += s * position.x * uH * .9 + vec3(0., position.y * uH, 0.); gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.); }`, /* glsl */`
     varying vec2 vUv; uniform vec3 uCore, uMid, uEdge; uniform float uSeed;
