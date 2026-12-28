@@ -40,11 +40,13 @@ const (
 
 // Variables, for tests.
 var (
-	pileLook    = time.Second     // how often it looks whether a computer came, or one takes too long
-	pileSecond  = 4 * time.Second // how long a computer has a part before another may do it too
-	pileWorth   = 3 * time.Second // and how much sooner it has to be done there
-	pileAgainIn = 2 * time.Second // before a part that came to nothing is begun anew
-	pileBackIn  = 8 * time.Second // how long answers wait for their own model before any other gets them back
+	pileLook    = time.Second      // how often it looks whether a computer came, or one takes too long
+	pileSecond  = 4 * time.Second  // how long a computer has a part before another may do it too
+	pileWorth   = 3 * time.Second  // and how much sooner it has to be done there
+	pileAgainIn = 2 * time.Second  // before a part that came to nothing is begun anew
+	pileBackIn  = 8 * time.Second  // how long answers wait for their own model before any other gets them back
+	pileWaits   = 30 * time.Second // how long a part waits for a computer where it hasn't been yet
+	pileStale   = time.Minute      // and how long it's there before one where it has been may do it too
 )
 
 // pilePart is a few of a pile's things, which one computer does in one go.
@@ -70,7 +72,8 @@ type pileGo struct {
 
 	device, name, owner, model string
 	local                      bool
-	since                      time.Time // since when a computer has it, zero while it waits for one
+	asked                      time.Time // since when it waits for a computer
+	since                      time.Time // since when one has it, zero while it waits
 	first                      time.Time // when its answers began
 	written                    int       // how many of them have
 	again                      int       // answers that went back to it, 0 for none
@@ -300,6 +303,7 @@ func (r *pileRun) work(ctx context.Context) {
 	look := time.NewTicker(pileLook)
 	defer look.Stop()
 	for under := 0; !r.over() && ctx.Err() == nil; {
+		r.forgive()
 		for places := clampInt(r.t.app.places(r.req.Private), 1, pilePlacesMost); under < places; under++ {
 			g := r.next(ctx)
 			if g == nil {
@@ -329,25 +333,30 @@ func (r *pileRun) over() bool {
 }
 
 // next is what a free computer does: the first part that nobody is at, else one that somebody else is at and that would
-// be done sooner here (nil: nothing).
+// be done sooner here (nil: nothing). Parts that came to nothing somewhere come after all others: they may wait for a
+// computer that isn't free, and hold up what anybody could do.
 func (r *pileRun) next(ctx context.Context) *pileGo {
 	free := r.free()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	begin := func(part *pilePart, too bool) *pileGo {
-		g := &pileGo{part: part, things: slices.Clone(part.left), too: too}
+		g := &pileGo{part: part, things: slices.Clone(part.left), too: too, asked: time.Now()}
 		g.ctx, g.stop = context.WithCancel(ctx)
 		part.goes = append(part.goes, g)
 		return g
 	}
+	var first *pilePart
 	waits := false
 	for _, part := range r.parts {
 		if part.over || len(part.goes) > 0 {
 			continue
 		}
-		if waits = true; time.Now().After(part.after) {
-			return begin(part, false)
+		if waits = true; time.Now().After(part.after) && (first == nil || len(part.not) < len(first.not)) {
+			first = part
 		}
+	}
+	if first != nil {
+		return begin(first, false)
 	}
 	if waits {
 		return nil
@@ -357,6 +366,34 @@ func (r *pileRun) next(ctx context.Context) *pileGo {
 	}
 	signal1(r.t.app.node.beatNow) // so that it's known in a second who is free
 	return nil
+}
+
+// forgive lets a part go back to a computer where it came to nothing when that one has nothing to do and nobody else gets
+// it done: the others may be somebody else's for an hour, or stand still while their person plays. What it wrote that time
+// was of no use, but it may well be now, and after its last go the pile ends without it.
+func (r *pileRun) forgive() {
+	free := r.free()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	soon := func(p *pilePart) bool { // a computer where it hasn't been yet is at another part of this pile
+		return slices.ContainsFunc(r.parts, func(o *pilePart) bool {
+			return slices.ContainsFunc(o.goes, func(g *pileGo) bool {
+				return g.device != "" && !slices.Contains(p.not, g.device) && time.Since(g.since) < pileStale
+			})
+		})
+	}
+	for _, part := range r.parts {
+		if part.over || len(part.goes) != 1 || !slices.ContainsFunc(free, func(d DeviceView) bool { return slices.Contains(part.not, d.ID) }) {
+			continue
+		}
+		switch g := part.goes[0]; {
+		case g.since.IsZero() && time.Since(g.asked) >= pileWaits && !soon(part): // nobody takes it: it's begun anew
+			part.not = nil
+			g.stop()
+		case !g.since.IsZero() && time.Since(g.since) >= pileStale: // whoever has it takes long: they may do it too (lateLocked)
+			part.not = nil
+		}
+	}
 }
 
 // free is the computers that could take a part now. One that was at a part a moment ago counts as busy in what the hub
@@ -507,7 +544,7 @@ func (r *pileRun) say(g *pileGo, req submitReq, again bool) (string, genEvent) {
 			text.Reset()
 			text.WriteString(ev.Content)
 			if r.mu.Lock(); !again {
-				g.since, g.device = time.Time{}, ""
+				g.asked, g.since, g.device = time.Now(), time.Time{}, ""
 			}
 			r.mu.Unlock()
 			r.show(g.part)

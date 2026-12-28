@@ -252,9 +252,11 @@ var pileRefuses func(body string) bool
 
 // quickPile has a pile look and wait as a test can wait for.
 func quickPile(t *testing.T) {
-	look, second, worth, again, back := pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn
+	look, second, worth, again, back, waits, stale := pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn, pileWaits, pileStale
 	pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn = 20*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond, 10*time.Millisecond, 500*time.Millisecond
-	t.Cleanup(func() { pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn = look, second, worth, again, back })
+	t.Cleanup(func() {
+		pileLook, pileSecond, pileWorth, pileAgainIn, pileBackIn, pileWaits, pileStale = look, second, worth, again, back, waits, stale
+	})
 }
 
 // pileTask starts a long task on a.
@@ -633,6 +635,95 @@ func TestAPartThatComesToNothingGoesToAnotherComputer(t *testing.T) {
 	}
 }
 
+// A part that came to nothing on one computer is another one's to do. But when that other one is somebody else's for an
+// hour, or has it and stands still, the first one doesn't sit by: it gets it once more, and the pile ends.
+func TestAPileDoesntHangOnAComputerSomebodyElseHolds(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("somebody else holds it: %v", held), func(t *testing.T) {
+			_, a, by := pileNet(t, "Studio", "Laptop")
+			pileWaits, pileStale = 400*time.Millisecond, 400*time.Millisecond
+			never := make(chan struct{})
+			t.Cleanup(func() { close(never) })
+			by["Laptop"].waits = func(q pileAsked) chan struct{} {
+				if q.kind == "question" {
+					return nil
+				}
+				return never
+			}
+			if held {
+				c, err := a.node.client()
+				if err == nil {
+					_, err = c.Submit(t.Context(), submitReq{Target: "laptop", Messages: []ChatMessage{{Role: "user", Content: "something else"}}})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				hereUntil(t, "it's at the other work", func() bool { return len(by["Laptop"].was("work")) == 1 })
+			}
+			var mu sync.Mutex
+			first := map[int]bool{}
+			by["Studio"].waits = func(q pileAsked) chan struct{} { return after(20 * time.Millisecond) }
+			by["Studio"].says = func(q pileAsked) string { // of no use the first time, and right the second
+				mu.Lock()
+				defer mu.Unlock()
+				if q.kind == "back" || q.kind == "part" && !first[q.things[0]] {
+					first[q.things[0]] = true
+					return "I'd rather not."
+				}
+				return ""
+			}
+			rec := pileEnds(t, a, pileTask(t, a, pileMails(12)))
+			if rec.Phase != "done" || rec.Pile.Done != 12 {
+				t.Errorf("%s %q, %d done", rec.Phase, rec.Error, rec.Pile.Done)
+			}
+			if n := len(by["Laptop"].was("part")); held && n > 0 || !held && n == 0 {
+				t.Errorf("the other one was asked for %d parts", n)
+			}
+		})
+	}
+}
+
+// When exactly a part goes back to where it came to nothing: that computer is free, and nobody else takes it or gets it
+// done. And of the parts that wait, those come after all others.
+func TestWhenAPartGoesBackToWhereItFailed(t *testing.T) {
+	_, a, _ := pileNet(t, "Studio", "Laptop")
+	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
+	at := func(device string, since time.Time) *pileGo {
+		return &pileGo{device: device, asked: since, since: since}
+	}
+	waiting := func(since time.Time) *pileGo { return &pileGo{asked: since} }
+	for name, c := range map[string]struct {
+		part, other   *pileGo
+		back, stopped bool
+	}{
+		"nobody takes it":                              {waiting(ago(time.Hour)), nil, true, true},
+		"it has only just begun to wait":               {waiting(ago(time.Second)), nil, false, false},
+		"the other one is at another part":             {waiting(ago(time.Hour)), at("laptop", ago(time.Second)), false, false},
+		"the other one stands still at another part":   {waiting(ago(time.Hour)), at("laptop", ago(time.Hour)), true, true},
+		"the other one has it":                         {at("laptop", ago(time.Second)), nil, false, false},
+		"the other one has it and stands still":        {at("laptop", ago(time.Hour)), nil, true, false},
+		"nobody takes it, and it failed where work is": {waiting(ago(time.Hour)), at("studio", ago(time.Second)), false, false},
+	} {
+		stopped := false
+		c.part.stop = func() { stopped = true }
+		r := &pileRun{t: a.tasks, parts: []*pilePart{{not: []string{"studio"}, goes: []*pileGo{c.part}}, {step: 1}}}
+		if c.other != nil {
+			r.parts[1].goes = []*pileGo{c.other}
+		}
+		if r.forgive(); (r.parts[0].not == nil) != c.back || stopped != c.stopped {
+			t.Errorf("%s: it may go back: %v, it's called off: %v", name, r.parts[0].not == nil, stopped)
+		}
+	}
+	r := &pileRun{t: a.tasks, parts: []*pilePart{{not: []string{"studio"}}, {step: 1, not: []string{"studio", "laptop"}}, {step: 2}, {step: 3}}}
+	var order []int
+	for g := r.next(t.Context()); g != nil; g = r.next(t.Context()) {
+		order = append(order, g.part.step)
+	}
+	if !slices.Equal(order, []int{2, 3, 0, 1}) {
+		t.Errorf("the parts are begun in the order %v", order)
+	}
+}
+
 // Stop keeps what's done: the answers that are there, and a line that says how many.
 func TestAPileThatsStoppedKeepsWhatsDone(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
@@ -898,7 +989,7 @@ func TestTheAskingComputersShareOfAPile(t *testing.T) {
 				return len(h.waiters) == 2 && len(a.node.othersModels()) == 1 && len(h.st.Devices["s"].models) == len(models)-1
 			})
 			for _, o := range []*pileOllama{own, others} {
-				o.waits = func(q pileAsked) chan struct{} { return after(40 * time.Millisecond) }
+				o.waits = func(q pileAsked) chan struct{} { return after(200 * time.Millisecond) } // so that both have some
 				o.says = func(q pileAsked) string {
 					if o == own && q.kind == "part" { // it forgets the last one, each time
 						return mailsOf(q.things[:len(q.things)-1])
