@@ -513,6 +513,9 @@ func TestAChatWithToolsIsSummedUp(t *testing.T) {
 func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
+	a.tools.mu.Lock()
+	a.tools.last = time.Now() // looked for: nothing here makes models
+	a.tools.mu.Unlock()
 	a.skills.installBuiltins()
 	folder := chatFolderWith(t, map[string]string{"fox.png": string(circlePNG(t, 200, 120)), "sub/a.txt": "x"})
 	pic := callsTool("read_file", `{"path":"fox.png"}`, "list_files", `{"path":"fox.png"}`, "read_skill", `{"name":"third-person-shooter"}`, "read_skill", `{"name":"platformer","file":"templates/platformer.html"}`)

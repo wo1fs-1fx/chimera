@@ -52,7 +52,7 @@ func (a *App) toldFor(sess *Session, engine, ollama string) toldView {
 		v.Note = chatSystemNoteHeads(sess.Start, a.chatPicturesOn(sess, chatReq{}), hasHeadReply(sess.Messages))
 	}
 	if v.Fresh {
-		v.Lines = sentNotes(SessionMessage{TimeLine: timeLine(now), NetLine: a.networkLine(kit, !sess.NoWeb)})
+		v.Lines = sentNotes(SessionMessage{TimeLine: timeLine(now), NetLine: a.networkLine(kit, !sess.NoWeb, false)})
 	}
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		if m := sess.Messages[i]; m.Role == "user" {

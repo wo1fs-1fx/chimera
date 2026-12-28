@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,9 +24,19 @@ const (
 )
 
 // networkLine is that line for a chat with these tools, "" where there are no other computers or no jobs. web: it may
-// use the web.
-func (a *App) networkLine(kit toolKit, web bool) string {
-	if a == nil || a.node == nil || kit.set < toolSetHands || !kit.has("start_jobs") {
+// use the web. A chat that can only ask another model gets their names; mine: only of the person's own computers.
+func (a *App) networkLine(kit toolKit, web, mine bool) string {
+	if a == nil || a.node == nil || kit.set < toolSetHands {
+		return ""
+	}
+	if !kit.has("start_jobs") {
+		if kit.set >= toolSetReach && kit.has("ask_computer") {
+			lend := jobLenders(a)
+			if mine {
+				lend = slices.DeleteFunc(lend, func(d DeviceView) bool { return !sameOwner(d.Owner, a.config().Owner) })
+			}
+			return whomLine(lend, a.jobPaceOf()) // engine_tools_reach.go
+		}
 		return ""
 	}
 	cfg := a.config()
@@ -175,6 +186,17 @@ func firstPositive(ns ...float64) float64 {
 }
 
 var netFactsRe = regexp.MustCompile(`\([^()]*\)`)
+
+// netLineOf is the line on the person's other computers that a message goes with: the one it had, when it's answered again.
+func (g *GenManager) netLineOf(sess *Session, req chatReq, kept SessionMessage) string {
+	switch {
+	case req.Regenerate:
+		return kept.NetLine
+	case req.Offline:
+		return ""
+	}
+	return netLineNow(g.app.networkLine(kitOf(sess.Start), !sess.NoWeb, req.Private), compactedMessages(sess))
+}
 
 // netLineNow is the line for a message: none when the chat still sends one that says the same, but for how long things
 // take, which changes a little all the time.

@@ -74,6 +74,8 @@ type engineAssetJob struct {
 	took   time.Duration
 	seen   map[string]bool // by name: a page's pictures the engine has been shown (showNewPictures)
 
+	told []string // what was left out of the call, and why
+
 	again   map[string]paintedBefore // by name: a page's pictures made again, and the ones they take the place of
 	counted map[string]int           // by name: what the Detail counted, by its class (budgetClass)
 }
@@ -147,17 +149,18 @@ func (ea *engineAssets) tellMakers(now []makerNow) {
 // is make_assets here, what the chat's Detail allows, who makes them, what the folder
 // has and what's on the shelf (assetsWords' facts for an Ollama chat).
 func (ts *toolSet) assetsWords() string {
-	if ts.short {
-		return noModelsLine // the short wording has no make_assets (ollama_tools_chat.go)
+	if ts.short && !ts.has("make_assets") {
+		return noModelsLine // before set 17 the short wording had none (engine_tools_reach.go)
 	}
-	return engineAssetsWords(ts.app, ts.assets, ts.folder)
+	return engineAssetsWords(ts.app, ts.assets, ts.folder, ts.short)
 }
 
 // engineAssetsWords is assetsWords for an engine's chat: with read_skill, and with a skill
 // called by /name, whose own notes say to write a block and stop (Dec 4 2026: Qwen3.8
 // Flash Next did, in the Souls game test, and as Chimera reads that block only from a
-// model with no tools, nothing was made and no game was written).
-func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
+// model with no tools, nothing was made and no game was written). waits: its make_assets
+// comes back once they're made (engine_tools_reach.go).
+func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) string {
 	if ea == nil || a == nil {
 		return "[Chimera: this chat's tools can't ask Chimera for models (it started before make_assets), so build the models in code; the person can update the chat from its menu to have them made.]"
 	}
@@ -177,10 +180,12 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 	b := budgetFor(ea.scene, ea.detail)
 	var s strings.Builder
 	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
-		"and it answers at once with each file's path while they're made. This chat's Detail is %s, so it may make up to %s. "+
-		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that. "+
-		"Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them.",
-		assetsFence, charactersFence, ea.detail, budgetWords(b))
+		"and it %s. This chat's Detail is %s, so it may make up to %s. "+
+		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground, walls and sky make a real place); never more than that.",
+		assetsFence, charactersFence, map[bool]string{true: "comes back with each file's path once they're made", false: "answers at once with each file's path while they're made"}[waits], ea.detail, budgetWords(b))
+	if !waits {
+		s.WriteString(" Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them.")
+	}
 	if used != (assetBudget{}) {
 		fmt.Fprintf(&s, " This reply has asked for %s already.", budgetWords(used))
 	}
@@ -205,6 +210,10 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 		if items := a.shelf.List(); len(items) > 0 {
 			fmt.Fprintf(&s, " Chimera's shelf holds models made in other chats. They aren't in this chat's folder: to use one, give its id as \"shelf\" in its entry, and it's copied in without being made again or counted.\n%s\n", shelfLines(items))
 		}
+	}
+	if waits {
+		s.WriteString(" Then write the game with them.]")
+		return s.String()
 	}
 	s.WriteString(" Then write the game while they're made, and call asset_status with wait_seconds before you check the page.]")
 	return s.String()
@@ -428,7 +437,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	}
 
 	job := &engineAssetJob{t0: time.Now(), paths: map[string]string{}, root: root, over: make(chan struct{}),
-		made: map[string]assetMade{}, failed: failed, again: again, counted: map[string]int{}}
+		made: map[string]assetMade{}, failed: failed, told: told, again: again, counted: map[string]int{}}
 	taken := map[string]bool{}
 	for _, a := range kept {
 		job.asks = append(job.asks, a)
@@ -937,31 +946,37 @@ func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string,
 	}
 	wait := time.Duration(math.Min(math.Max(float64(a.WaitSeconds), 0), engineAssetsWaitMax) * float64(time.Second))
 	t0 := time.Now()
-	if wait > 0 && !jobsOver(jobs) {
-		ea.waiting.Add(1)
-		ea.wakeRuns() // this computer helps too while it waits
-		timer := time.NewTimer(wait)
-	waiting:
-		for _, j := range jobs {
-			select {
-			case <-j.over:
-			case <-timer.C:
-				break waiting
-			case <-ctx.Done():
-				break waiting
-			}
-		}
-		timer.Stop()
-		ea.waiting.Add(-1)
-		ea.wakeRuns()
-	}
-	text, ready, all := ea.report(jobs)
+	ea.waitFor(ctx, jobs, wait)
+	text, ready, all := ea.report(jobs, false)
 	text += ts.showNewPictures(jobs)
 	shown := fmt.Sprintf("Asked how the assets are going: %d of %d ready", ready, all)
 	if waited := time.Since(t0); wait > 0 {
 		shown = fmt.Sprintf("Waited %s for the assets: %d of %d ready", fmtDurShort(waited), ready, all)
 	}
 	return text, shown, false
+}
+
+// waitFor waits until these are made, or for as long as that at most. This computer helps with them meanwhile.
+func (ea *engineAssets) waitFor(ctx context.Context, jobs []*engineAssetJob, most time.Duration) {
+	if most <= 0 || jobsOver(jobs) {
+		return
+	}
+	ea.waiting.Add(1)
+	ea.wakeRuns()
+	timer := time.NewTimer(most)
+waiting:
+	for _, j := range jobs {
+		select {
+		case <-j.over:
+		case <-timer.C:
+			break waiting
+		case <-ctx.Done():
+			break waiting
+		}
+	}
+	timer.Stop()
+	ea.waiting.Add(-1)
+	ea.wakeRuns()
 }
 
 func jobsOver(jobs []*engineAssetJob) bool {
@@ -975,8 +990,9 @@ func jobsOver(jobs []*engineAssetJob) bool {
 	return true
 }
 
-// report says how each asset of this reply is going.
-func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all int) {
+// report says how each asset of this reply is going. waited: make_assets says it itself, having waited for them, in a
+// chat that has no asset_status to ask with (engine_tools_reach.go).
+func (ea *engineAssets) report(jobs []*engineAssetJob, waited bool) (text string, ready, all int) {
 	var lines []string
 	var failed []string
 	being := 0
@@ -1047,6 +1063,15 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 	}
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
+	}
+	if waited {
+		for _, j := range jobs {
+			for _, t := range j.told {
+				b.WriteString("\n" + t)
+			}
+		}
+		b.WriteString(madeHow(kinds, ready, being, len(failed)))
+		return capResult(b.String()), ready, all
 	}
 	switch {
 	case being > 0:

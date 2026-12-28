@@ -298,6 +298,7 @@ const (
 	toolSetPart    = 14 // the same, with a look_at that shows a part of a picture or page larger (Dec 24: engine_tools_look_part.go)
 	toolSetHands   = 15 // and look_up, find_pictures, with jobs that see, look things up and try things out, and a look_at of several pages at once (Dec 24, later: engine_tools_hands.go)
 	toolSetSurface = 16 // and change_surface, with a make_assets that takes a thing's material (Dec 27: engine_tools_surface.go)
+	toolSetReach   = 17 // the same, and the short wording has make_assets and ask_computer too (Dec 28: engine_tools_reach.go)
 )
 
 // deskToolNames are the tools of set 13 and of those after it.
@@ -320,12 +321,13 @@ var toolSetNames = map[int][]string{
 	toolSetPart:    deskToolNames,
 	toolSetHands:   handsToolNames,
 	toolSetSurface: surfaceToolNames,
+	toolSetReach:   surfaceToolNames,
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
-	case toolSetSurface:
+	case toolSetSurface, toolSetReach:
 		return engineToolDefsSurface
 	case toolSetHands:
 		return engineToolDefsHands
@@ -373,7 +375,7 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
-		case toolSetSurface:
+		case toolSetSurface, toolSetReach:
 			return engineToolDefsSeesSurface
 		case toolSetHands:
 			return engineToolDefsSeesHands
@@ -453,6 +455,7 @@ type toolSet struct {
 	folder  string // the chat's folder ("" when it has none)
 	set     int    // the chat's tool set (0: set 1, the four that read)
 	offline bool   // the chat is Offline: this computer only
+	private bool   // only the person's own computers may be asked (engineRun.Private)
 	calls   int
 	writes  int             // write_file and edit_file calls in this reply
 	looker  string          // a vision model this reply loaded into Ollama, to let go of after
@@ -876,6 +879,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	case "edit_file":
 		return ts.edit(ctx, a)
 	case "make_assets":
+		if ts.short {
+			return ts.makeNow(ctx, a) // engine_tools_reach.go
+		}
 		return ts.makeAssets(a)
 	case "asset_status":
 		return ts.assetStatus(ctx, a)

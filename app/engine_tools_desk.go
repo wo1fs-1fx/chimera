@@ -8,8 +8,8 @@ package main
 //
 // It comes in two wordings, each fixed from its first release by its own hash. The full one, for engines, is set
 // 12's with what changed reworded. The short one is fifteen tools in few, plain words, without those that build
-// pages and games or hand work to other computers: for models in Ollama, and for an engine whose window the full
-// one would mostly fill. A 4B model did 10 of 15 small jobs right with such a set, and 6 with all of set 12.
+// pages and games or hand work to other computers (since set 17 it has two that do: engine_tools_reach.go): for models
+// in Ollama, and for an engine whose window the full one would mostly fill. A 4B model did 10 of 15 small jobs right with such a set, and 6 with all of set 12.
 //
 // Until set 12 a chat had every tool of its set, and one that couldn't work said so when it was called. A chat
 // with set 13 starts with those that can work here (deskTools), and keeps that choice, so what it sends never
@@ -117,6 +117,9 @@ func kitOf(st *ChatStart) toolKit {
 
 // all are the names of the wording's tools.
 func (k toolKit) all() []string {
+	if k.set >= toolSetReach && k.short {
+		return reachShortNames
+	}
 	if k.set >= toolSetSurface && k.short {
 		return surfaceShortNames
 	}
@@ -172,6 +175,9 @@ func (k toolKit) defs() json.RawMessage {
 		}
 		if k.set >= toolSetSurface {
 			defs = deskShortDefsSurface
+		}
+		if k.set >= toolSetReach {
+			defs = deskShortDefsReach
 		}
 	}
 	if k.names == nil && len(k.cards) == 0 {

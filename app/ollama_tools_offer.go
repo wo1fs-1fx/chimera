@@ -287,21 +287,29 @@ func callAskedFor(text string, has func(string) bool) string { return whatsAsked
 func (a *App) ollamaToolRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tools/suggest", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Text string `json:"text"`
-			Sees bool   `json:"sees"` // the model picked sees pictures
+			Text  string `json:"text"`
+			Sees  bool   `json:"sees"`  // the model picked sees pictures
+			Named bool   `json:"named"` // it's one the person picked, not Best available
 		}
 		if err := readJSON(r, &req, 256<<10); err != nil {
 			writeErr(w, 400, "That couldn't be read.")
 			return
 		}
-		offer := false
+		var out struct {
+			Offer bool   `json:"offer"`
+			For   string `json:"for,omitempty"` // which of its tools, when it isn't for something on this computer (asksToReach)
+		}
 		if v := a.ollamaToolsView(a.annotate(a.ollama.Offered())); v != nil && v.Best != "" {
 			names := v.Names
 			if req.Sees {
 				names = v.SeeNames
 			}
-			offer = asksForTools(req.Text, func(n string) bool { return slices.Contains(names, n) })
+			has := func(n string) bool { return slices.Contains(names, n) }
+			if out.Offer = asksForTools(req.Text, has); !out.Offer {
+				out.For = asksToReach(req.Text, req.Named, has)
+				out.Offer = out.For != ""
+			}
 		}
-		writeJSON(w, 200, map[string]bool{"offer": offer})
+		writeJSON(w, 200, out)
 	})
 }

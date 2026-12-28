@@ -3504,6 +3504,7 @@ type engineRun struct {
 	ToolNames []string
 	Cards     []ToolCard
 	Offline   bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
+	Private   bool // ask_computer asks only the person's own computers
 	// MakeFolder makes the chat a folder and keeps it with the chat, for write_file in
 	// a chat that has none (nil: write_file refuses there, as before Nov 29).
 	MakeFolder func() (string, error)
@@ -3594,6 +3595,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceReach):
+		return toolSetReach
 	case strings.Contains(note, toolsSentenceSurface):
 		return toolSetSurface
 	case strings.Contains(note, toolsSentenceHands):
@@ -4113,7 +4116,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	pictureNote()
 	var ts *toolSet
 	if tools {
-		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
+		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, private: run.Private, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), runs: maps.Clone(run.Runs), changes: slices.Clone(run.Changes), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
 			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
@@ -5237,7 +5240,7 @@ const (
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetDesk, toolSetPart, toolSetHands, toolSetSurface: // with every tool, and nothing said of the computer: a chat's own is noteFor's
+	case toolSetDesk, toolSetPart, toolSetHands, toolSetSurface, toolSetReach: // with every tool, and nothing said of the computer: a chat's own is noteFor's
 		return s.noteFor(toolKit{set: set}, false, "", skills, notes)
 	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps, toolSetSite:
 		return s.modelNoteSkillsFor(set, skills, notes)

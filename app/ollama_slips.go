@@ -42,6 +42,7 @@ type ollamaLoop struct {
 	cutAt   int      // how many rounds there were when what's sent was last cut
 	asked   string   // the person's newest message
 	web     bool     // it can look things up on the web
+	paints  bool     // it can have pictures and models made (engine_tools_reach.go)
 	does    plainAsk // the call that does what they plainly asked for (whatsAskedFor)
 	moves   bool     // files are to be moved, renamed or thrown away
 	wants   bool     // something is to be changed (asksForChange)
@@ -84,7 +85,7 @@ func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	if spec.Ollama == nil {
 		return nil
 	}
-	l := &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"),
+	l := &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"), paints: slices.Contains(tools, "make_assets"),
 		does:  whatsAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) }),
 		moves: strings.HasSuffix(callAskedFor(asked, func(string) bool { return true }), "organize_files"),
 		wants: asksForChange(asked)}
@@ -387,6 +388,8 @@ const (
 	cantEnd = `(?:$|[.,;:!?)]|\s+(?:on|in|from|or|and|so|but|because|since|unless|without|until|as|to|through|like|including|that|which|right now|directly|here|there|at|for|if|myself|yet)\b)`
 	cantIt  = `(?:it|that|this|them|those|these)(?:$|[.,;:!?)]|\s+(?:from here|directly|right now|so|but|because|since|unless|without|until|myself|yet)\b)`
 	cantAny = `(?:any |the |a |direct |full |real-time |live |physical )*`
+	cantArt = `(?:create|generate|draw|make|produce|paint|render|design|illustrate)(?:,? (?:or|and) (?:create|generate|draw|make|produce|paint|render|design|illustrate|edit))*(?: you| for you)? ` +
+		`(?:(?:an?|any|the|this|that|new|actual|real|such|visual|digital) )*(?:[\w'-]+ ){0,2}?(?:images?|pictures?|photos?|photographs?|illustrations?|drawings?|paintings?|artworks?|portraits?|watercolou?rs?|3d models?)\b`
 	// What's looked up on the web: the weather and the news by their names, the rest when it's today's or says whose.
 	cantNow  = `(?:(?:real-time|live|current|up-to-date|latest|recent|today['’]?s|tomorrow['’]?s) )`
 	cantNews = `(?:(?:[\w'’-]+ )?(?:weather|forecasts?|news|headlines|exchange rates?|opening (?:hours|times)|traffic)|` + cantNow + `+(?:[\w-]+ )?(?:information|data|prices?|rates?|results?|scores?|schedules?|timetables?|times|hours|events)|(?:train|bus|flight|ferry|tv|cinema|stock|share|market|bitcoin|crypto|gas|fuel|ticket) (?:prices?|rates?|schedules?|timetables?|times|departures|quotes))\b`
@@ -404,6 +407,9 @@ var (
 	// cantWeb is that for what's on the web.
 	cantWeb = regexp.MustCompile(cantNot + `(?:(?:have )?` + cantAny + `(?:(?:access to |ability to (?:browse|access|search|use) )?` + cantAny + `(?:internet|web)\b|(?:access to )?` + cantAny + `(?:real-time|live|current|up-to-date|latest) (?:information|data|news|prices?|weather|results?|scores?)|access to ` + cantAny + cantNews + `)|(?:browse|surf|search|access|use) the (?:internet|web)\b|(?:browse|search) online\b|look (?:(?:it|that|this|them|things) up\b|up (?:the |today['’]?s |current )?(?:weather|news|prices?|scores?|results?|exchange rates?)\b)` +
 		`|(?:have (?:the |any )?(?:ability|capability|means|way) to )?(?:check|look up|access|provide|retrieve|fetch|get|give)(?: you)?(?: with)? ` + cantAny + cantNews + `)`)
+	// cantMake is that for a picture or a 3D model, which such a model can have made: "I can't generate images", and
+	// "I don't have the ability to draw pictures" (cantArt is what it's about).
+	cantMake = regexp.MustCompile(cantNot + `(?:(?:have )?` + cantAny + `(?:ability|capability|capabilities|means|tools?|way) to (?:directly |actually )?|directly |actually )?` + cantArt)
 	// cantElse: nothing here holds that. What cantFar names is somewhere else, unless it names something here as well.
 	cantElse = regexp.MustCompile(`(?i)\b(?:conversations?|chats?|history|memor(?:y|ies)|thoughts?|mind|feelings|training)\b`)
 	cantFar  = regexp.MustCompile(`(?i)\b(?:accounts?|subscriptions?|memberships?|orders?|profile|phone|location|camera|microphone|inbox|bank)\b`)
@@ -418,7 +424,7 @@ func (l *ollamaLoop) saidItCant(words string) bool {
 		return false
 	}
 	words = cantBegins(words)
-	return l.web && cantFind(cantWeb, words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
+	return l.paints && cantMake.MatchString(words) || l.web && cantFind(cantWeb, words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
 }
 
 // cantBegins is the part of a reply where it would say so.
@@ -451,6 +457,7 @@ var cantOf = []struct {
 	{regexp.MustCompile(`(?i)\b(?:your|the) screen\b`), "computer", `computer with do "screenshot"`, ""},
 	{regexp.MustCompile(`(?i)\b(?:set|create|make|add|give)(?:ting|ing)? (?:[\w-]+ ){0,2}reminders?\b`), "computer", `computer with do "remind"`, "set a reminder"},
 	{regexp.MustCompile(`(?i)\b(?:open|launch|start)(?:ing)? (?:[\w-]+ ){0,2}(?:apps?|applications?|programs?)\b`), "computer", `computer with do "open"`, "open an app"},
+	{cantMake, "make_assets", "make_assets with what it shows", "have a picture or a 3D model made"},
 }
 
 // cantLine has it look, or do what was asked for. words are what it said, names the chat's tools. It names the call to

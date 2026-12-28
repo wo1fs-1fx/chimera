@@ -56,11 +56,13 @@ function toolsSwitchHTML() {
   return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. New chats start the way you last left it."><input type="checkbox" data-tools-on${on ? " checked" : ""}${off && !on ? " disabled" : ""}><span>Let it use this computer</span></label>${note ? `<p class="rail-note">${note}</p>` : ""}</div>`;
 }
 
-// What a model may do with these tools: in the chat's folder and on the web by itself, the rest once it has asked.
+// What a model may do with these tools: in the chat's folder, on the web and with the person's other computers by itself,
+// the rest once it has asked.
 function toolsMay(names) {
   const has = (n) => (names || []).includes(n), web = chatWeb() && !offline() && ((S.settings || {}).web_search || {}).on !== false;
   const list = (l, word) => { l = l.filter(Boolean); return l.length > 1 ? `${l.slice(0, -1).join(", ")} ${word} ${l[l.length - 1]}` : l[0]; };
-  const does = list([`${has("organize_files") ? "read, write, move and delete files" : "read and write files"} in this chat's folder`, has("run_script") && "run small scripts", web && has("web_search") && "look things up"], "and");
+  const does = list([`${has("organize_files") ? "read, write, move and delete files" : "read and write files"} in this chat's folder`, has("run_script") && "run small scripts", web && has("web_search") && "look things up",
+    has("make_assets") && "have pictures and 3D models made", !offline() && has("ask_computer") && "ask your other computers' models"], "and");
   const asks = [has("run_command") && "runs commands", has("computer") && "opens apps", has("computer") && "reads your screen or clipboard"];
   return `${does}. ${asks.some(Boolean) ? `It asks you before it ${list(["goes to other folders", ...asks], "or")}.` : "Anywhere else on this computer it asks you first."}`;
 }
@@ -98,7 +100,7 @@ document.addEventListener("change", (e) => { if (e.target.closest("[data-tools-o
 // has the chip under the message box, beside the one that suggests a skill, and so do files the model can't take
 // without its tools. The server says which messages (POST /api/tools/suggest, ollama_tools_offer.go). Nothing is
 // switched on unless it's clicked.
-const toolsHint = { offer: false, for: "", no: new Set(), timer: 0, seq: 0 };
+const toolsHint = { offer: false, for: "", what: "", no: new Set(), timer: 0, seq: 0 }; // what: which tool, when it isn't for something on this computer
 const toolsCanOffer = () => { const t = toolsModel(); return !!t && !t.why && !chatTools(); };
 function suggestToolsSoon() {
   clearTimeout(toolsHint.timer);
@@ -112,11 +114,12 @@ function suggestToolsSoon() {
   const my = ++toolsHint.seq;
   toolsHint.timer = setTimeout(async () => {
     try {
-      const t = toolsModel(), r = await api("POST", "/api/tools/suggest", { text, sees: !!t && (t.m.caps || []).includes("vision") });
+      const t = toolsModel(), r = await api("POST", "/api/tools/suggest", { text, sees: !!t && (t.m.caps || []).includes("vision"), named: !!pickedModel().model });
       if (my !== toolsHint.seq || $("#prompt").value.trim() !== text) return; // typed on meanwhile
       toolsHint.for = text;
       const was = toolsHint.offer;
       toolsHint.offer = !!r.offer && toolsCanOffer();
+      toolsHint.what = r.for || "";
       if (was !== toolsHint.offer) renderCalls();
     } catch { /* no suggestion */ }
   }, 600);
@@ -126,8 +129,11 @@ function toolsHintHTML() {
   const files = chat.files.length > 0 && !attachFits(); // attached, and it can't take them as it is
   if (!files && !(toolsHint.offer && $("#prompt").value.trim())) return "";
   const name = shortModel(toolsModel().name);
-  const why = files ? `${name} can take these files once it may use this computer.` : `This seems to need your files or something else on this computer, which ${name} can't reach from here.`;
-  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-tools-hint title="${esc(`${why} Click to let it, in this chat: it works in the chat's folder, and asks you before anything outside it.`)}">${chi("wrench")}<span>Let it use this computer?</span><span class="x" data-tools-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
+  const why = files ? `${name} can take these files once it may use this computer.`
+    : toolsHint.what === "make_assets" ? `${name} can't paint. Once it may use this computer, it has pictures and 3D models made by the tools for that, here or on another of your computers.`
+    : toolsHint.what === "ask_computer" ? `${name} can ask the models on your other computers once it may use this one.`
+    : `This seems to need your files or something else on this computer, which ${name} can't reach from here.`;
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-tools-hint title="${esc(`${why} Click to let it, in this chat: it works in the chat's folder, and asks you before anything else on this computer.`)}">${chi("wrench")}<span>Let it use this computer?</span><span class="x" data-tools-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
 }
 $("#prompt").addEventListener("input", suggestToolsSoon);
 $("#sel-model").addEventListener("change", suggestToolsSoon);

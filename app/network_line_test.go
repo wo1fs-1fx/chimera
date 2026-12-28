@@ -64,7 +64,7 @@ func TestAModelKnowsTheComputers(t *testing.T) {
 	if got := sentNotes(m); got != "time\n\nnet\n\nvmc\n\njobs" {
 		t.Errorf("sent as %q", got)
 	}
-	if (&App{}).networkLine(toolKit{set: toolSetHands}, true) != "" {
+	if (&App{}).networkLine(toolKit{set: toolSetHands}, true, false) != "" {
 		t.Error("told with no network")
 	}
 }

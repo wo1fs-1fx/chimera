@@ -144,6 +144,7 @@ type generation struct {
 	kept       bool           // finished, and in its chat (saveResult)
 	unsaved    error          // finished, but why its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool           // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	waits      bool           // its model has nothing to do until something it asked for is made (engine_tools_reach.go)
 	undos      []fileChange   // SessionMessage.Undos
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
@@ -564,13 +565,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
 					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
-					switch {                                                    // and which computers there are (network_line.go)
-					case req.Regenerate:
-						user.NetLine = kept.NetLine
-					case !req.Offline:
-						user.NetLine = netLineNow(g.app.networkLine(kitOf(sess.Start), !sess.NoWeb), compactedMessages(sess))
-					}
+					user.NetLine = g.netLineOf(sess, req, kept)                 // and which computers there are (network_line.go)
 				}
+			} else if run.Short && set >= toolSetReach { // the two that reach the others (engine_tools_reach.go)
+				if kitOf(sess.Start).has("make_assets") {
+					run.Assets = g.newEngineAssets(gen, sess.ID, req)
+				}
+				user.NetLine = g.netLineOf(sess, req, kept)
 			}
 		}
 		// A chat whose note lists the skills hears once when they've changed since.
@@ -612,7 +613,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
 			if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
 				run.Assets.scene = true
-				if words := engineAssetsWords(g.app, run.Assets, sess.Folder); words != "" {
+				if words := engineAssetsWords(g.app, run.Assets, sess.Folder, false); words != "" {
 					user.SkillLine += "\n\n" + words
 				}
 			} else if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
@@ -620,8 +621,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 					gen.addNote("That skill builds from models Chimera makes on request, which this chat can't ask for: start a new chat for it, or pick an Ollama model.")
 				}
 				words := noModelsLine
-				if !run.Short {
-					words = engineAssetsWords(g.app, run.Assets, sess.Folder)
+				if !run.Short || run.Assets != nil {
+					words = engineAssetsWords(g.app, run.Assets, sess.Folder, run.Short)
 				}
 				user.SkillLine += "\n\n" + words
 			}
@@ -634,6 +635,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		user.EditLine = wholePageLine(text, changeAsked)
 	} else if withTools {
 		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
+		user.NetLine = g.netLineOf(sess, req, kept) // whom it can ask (network_line.go)
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
 			user.keepFound(kept)
@@ -1234,7 +1236,8 @@ func (g *GenManager) anyLocalBut(skip func(gen *generation) bool) bool {
 	return false
 }
 
-// usingLocal says whether one of this computer's chats is writing with this Ollama model now.
+// usingLocal says whether one of this computer's chats is writing with this Ollama model now. One whose model only waits
+// for something to be made isn't: a tool here may need the memory.
 func (g *GenManager) usingLocal(model string, except ...string) bool {
 	g.mu.Lock()
 	gens := make([]*generation, 0, len(g.gens))
@@ -1244,7 +1247,7 @@ func (g *GenManager) usingLocal(model string, except ...string) bool {
 	g.mu.Unlock()
 	for _, gen := range gens {
 		gen.mu.Lock()
-		busy := gen.status == "running" && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) && !slices.Contains(except, gen.id)
+		busy := gen.status == "running" && !gen.waits && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) && !slices.Contains(except, gen.id)
 		gen.mu.Unlock()
 		if busy {
 			return true

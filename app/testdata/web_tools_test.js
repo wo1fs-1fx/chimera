@@ -40,6 +40,8 @@ const box = () => ctx.toolsSwitchHTML();
   const names = ctx.S.ollama_tools.names;
   ctx.S.ollama_tools.names = [...names, "organize_files", "run_command", "computer"];
   check("what it does by itself, and what it asks about", box().includes("tiny:4b can then read, write, move and delete files in this chat's folder, run small scripts and look things up. It asks you before it goes to other folders, runs commands, opens apps or reads your screen or clipboard. Small models"), box());
+  ctx.S.ollama_tools.names = [...names, "make_assets", "ask_computer"];
+  check("what it has others do", box().includes("run small scripts, look things up, have pictures and 3D models made and ask your other computers' models. Anywhere"), box());
   ctx.S.ollama_tools.names = ["read_file", "write_file"];
   check("with little to do it with", box().includes("can then read and write files in this chat's folder. Anywhere else on this computer it asks you first."), box());
   ctx.S.ollama_tools.names = names;
@@ -101,6 +103,14 @@ const box = () => ctx.toolsSwitchHTML();
   h = ctx.toolsHintHTML();
   check("offered once the server says so", sent.length === 1 && sent[0][2].text === "what's in my downloads?" && sent[0][2].sees === false && h.includes("Let it use this computer?") && h.includes("data-tools-nohint")
     && h.includes("which tiny:4b can&#39;t reach from here") && h.includes("cmd-hint"), h);
+  check("it says whether the model was picked", sent[0][2].named === true);
+  for (const [what, words] of [["make_assets", "tiny:4b can&#39;t paint. Once it may use this computer, it has pictures and 3D models made by the tools for that"], ["ask_computer", "tiny:4b can ask the models on your other computers once it may use this one."]]) {
+    answer = () => ({ offer: true, for: what });
+    els["#prompt"].value = `something for ${what}`;
+    await fire("prompt:input");
+    await settle(700);
+    check(`offered for ${what}, it says why`, ctx.toolsHintHTML().includes(words), ctx.toolsHintHTML());
+  }
   sent.length = 0;
   answer = () => ({});
   await fire("chips:click", { target: { closest: (q) => (q === "[data-tools-hint]" ? {} : null) } });

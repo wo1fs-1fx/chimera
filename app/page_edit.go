@@ -1729,6 +1729,9 @@ func chatHistoryPage(msgs []SessionMessage, st *ChatStart, editing bool) ([]Chat
 		content := m.Content
 		switch {
 		case m.Role == "user":
+			if strings.HasPrefix(m.NetLine, whomToAsk) { // from when the chat had its tools: this one has none
+				m.NetLine = ""
+			}
 			content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine), m.EditLine)
 		case sentAsEdits(msgs, i):
 			content = m.Edits

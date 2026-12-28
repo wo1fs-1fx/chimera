@@ -224,7 +224,9 @@ func (ts *toolSet) showNewPictures(jobs []*engineAssetJob) string {
 	ts.lastPic = &p
 	one, rest := len(pics) == 1, ""
 	if more > 0 {
-		rest = fmt.Sprintf(" %d more are new: the next asset_status shows them.", more)
+		if rest = fmt.Sprintf(" %d more are new: the next asset_status shows them.", more); !ts.has("asset_status") {
+			rest = fmt.Sprintf(" %d more are new: look_at shows you each.", more)
+		}
 	}
 	return "\nAbove " + map[bool]string{true: "is the new picture", false: "are the new pictures on one sheet, numbered"}[one] + ": " + strings.Join(names, ", ") +
 		". Look closely before you build on " + map[bool]string{true: "it", false: "them"}[one] + ": one that came out wrong (a face, a hand, writing) or doesn't fit the page's look is asked for again in other words, by the same name (it takes this one's place), or left out. look_at shows you one large." + rest

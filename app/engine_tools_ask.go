@@ -70,7 +70,7 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 	var others []DeviceView
 	if _, _, _, snap := app.node.view(app.ollama != nil && app.ollama.Running()); snap != nil {
 		for _, d := range snap.Devices {
-			if d.ID != cfg.DeviceID && d.Online && d.Lending && d.runsModels() {
+			if d.ID != cfg.DeviceID && d.Online && d.Lending && d.runsModels() && (!ts.private || sameOwner(d.Owner, cfg.Owner)) {
 				others = append(others, d)
 			}
 		}
@@ -130,7 +130,7 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 		note = "It can't see pictures (only words go through the network), so it got your words, not any picture they name.\n"
 	}
 	req := submitReq{
-		Model: model, Target: target, NotHere: true,
+		Model: model, Target: target, NotHere: true, Private: ts.private,
 		Messages: []ChatMessage{{Role: "system", Content: askSystem}, {Role: "user", Content: task}},
 		NeedCtx:  estimateTokens(askSystem+task) + 4096,
 		Purpose:  "A job " + ts.engine + " handed over",

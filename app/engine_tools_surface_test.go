@@ -18,7 +18,7 @@ import (
 // Set 16 is set 15 with a word for a thing's material in make_assets, and change_surface. Chats begin with these very bytes
 // from the version on that has it.
 func TestToolSetSixteen(t *testing.T) {
-	if toolSetVersion != toolSetSurface || newChatSet != toolSetSurface {
+	if toolSetVersion < toolSetSurface || newChatSet < toolSetSurface {
 		t.Fatal("new chats don't get set 16")
 	}
 	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }

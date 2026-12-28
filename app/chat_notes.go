@@ -30,7 +30,8 @@ import (
 const noteVersion = 3
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 16 since Dec 27 (set 15's, and change_surface: engine_tools_surface.go); set 15 was set 14's and look_up,
+// set 17 since Dec 28 (set 16's, with two more in the short wording: engine_tools_reach.go);
+// set 16 was set 15's and change_surface (Dec 27: engine_tools_surface.go); set 15 was set 14's and look_up,
 // find_pictures (Dec 24: engine_tools_hands.go); set 14 set 13's with a look_at that shows a part larger;
 // set 13 since Dec 22, night (set 12's tools, past the chat's folder once the person allows it, and five new
 // ones: engine_tools_desk.go); set 12 was set 11 and check_site (Dec 22: engine_tools_site.go);
@@ -46,7 +47,7 @@ const noteVersion = 3
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetSurface
+const toolSetVersion = toolSetReach
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -109,6 +110,8 @@ func (st *ChatStart) UnmarshalJSON(b []byte) error {
 	switch {
 	case in.Set > 0:
 		st.Tools = in.Set
+	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentenceReach):
+		st.Tools = toolSetReach
 	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentenceSurface):
 		st.Tools = toolSetSurface
 	case st.Tools == toolSetSite && strings.Contains(st.Note, toolsSentenceHands):

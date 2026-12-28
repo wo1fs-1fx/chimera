@@ -275,12 +275,12 @@ func TestAModelInOllamaUsesItsTools(t *testing.T) {
 		t.Error("a model that can't think was told about thinking")
 	}
 	kit := kitOf(sess.Start)
-	if want := mustJSON(kit.defs()); !strings.Contains(bodies[0], want) || !strings.Contains(bodies[1], want) || !kit.short || kit.set != toolSetSurface {
+	if want := mustJSON(kit.defs()); !strings.Contains(bodies[0], want) || !strings.Contains(bodies[1], want) || !kit.short || kit.set != toolSetReach {
 		t.Errorf("its tools aren't the chat's, set %d short %v", kit.set, kit.short)
 	}
-	for _, n := range []string{"ask_computer", "start_jobs", "make_assets", "job_results"} {
+	for _, n := range []string{"ask_computer", "start_jobs", "job_results"} {
 		if kit.has(n) {
-			t.Errorf("it has %s, which sends work to other computers", n)
+			t.Errorf("it has %s, with no other computer there", n)
 		}
 	}
 	m1, m2 := msgsOf(first), msgsOf(second)

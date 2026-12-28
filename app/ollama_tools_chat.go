@@ -128,8 +128,9 @@ func (a *App) startOlder(sess *Session, now time.Time) {
 	}
 }
 
-// ollamaKit is the tools a chat with a model in Ollama gets: those of the short wording that can work here now. None
-// of them hands work or files to another computer (deskShortNames). A chat kept off the web has none for it.
+// ollamaKit is the tools a chat with a model in Ollama gets: those of the short wording that can work here now. Since
+// set 17 two of them have other computers at work (engine_tools_reach.go): they get the words of a call, and no files. A
+// chat kept off the web has none for it.
 func (a *App) ollamaKit(can map[string]bool, sees, web bool) toolKit {
 	if !web {
 		off := map[string]bool{}
@@ -203,8 +204,8 @@ func (a *App) ollamaStart(sess *Session, spec EngineSpec, req chatReq, now time.
 	return st
 }
 
-// kitSkills are the skills a chat's note names. The short wording has no make_assets, so those that need models made
-// aren't among them there.
+// kitSkills are the skills a chat's note names. Those that need many models made aren't among them with the short
+// wording: one called by its name asks for them in its reply (toolsFor).
 func (a *App) kitSkills(k toolKit) []string {
 	if k.short {
 		return a.skillIndexFor(toolSetSkills)
@@ -242,8 +243,11 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	}
 	run.Permits = &permits{app: a, gen: gen, chat: sess.ID}
 	run.Sees, run.Pictures = st.Sees, a.picturesOf(sess.ID)
-	run.NoWeb = sess.NoWeb
+	run.NoWeb, run.Private = sess.NoWeb, req.Private
 	run.MaxTokens = a.config().ReplyMax
+	if kitOf(st).has("make_assets") {
+		run.Assets = g.newEngineAssets(gen, sess.ID, req) // engine_tools_reach.go
+	}
 	names, since := a.engines.ModelNames(spec.ID), st.ToolsSince
 	compact := g.autoCompact(sess.ID, gen.id, spec.ID, since)
 	run.Compact = func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error) {
@@ -305,10 +309,17 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 			}
 		}
 	}()
+	made := gen.tools.run.Assets
+	if made != nil {
+		made.ctx = ctx // Stop stops what it asked for, too
+	}
 	history = g.orchestrate(ctx, gen, gen.tools.engine, history, &gen.tools.run) // its pieces first, when it has any (orchestra_chat.go)
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)
 	g.twinKeep(gen, final)
 	final = g.orchestrated(ctx, gen, final)
+	if made != nil {
+		final = made.settle(ctx, final) // says who made what, once all of it is
+	}
 	if content, _, _ := gen.Snapshot(); final.Type == "done" && final.DoneReason != "length" && strings.TrimSpace(content) == "" {
 		if len(gen.Rounds()) > 0 {
 			gen.addNote(gen.tools.model + " stopped without an answer. What it did with its tools is above.")
