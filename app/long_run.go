@@ -21,7 +21,7 @@ import (
 // one evening.
 //
 // Each step still is a chat, with all it was asked, thought and wrote, but the list leaves it out (Session.StepOf) and
-// the run's chat shows it as a light in its phase (web/long-run.js). Whoever leads the run, a script over the API for
+// the run's chat has a row for it in its phase, which opens (web/long-run.js). Whoever leads the run, a script over the API for
 // now, says which phases there are and which one a step belongs to; when a step begins and ends, Chimera sees itself:
 //
 //	POST  /api/runs            {title, goal, kind, group, phases: [{id, name, of}]} → {id}
@@ -405,7 +405,7 @@ func endStep(st *RunStep, m SessionMessage) {
 }
 
 // settleRun is a run as a window gets it: a step whose reply nobody writes any more (Chimera was closed meanwhile) isn't
-// at work, whatever its light said last.
+// at work, whatever its row said last.
 func (a *App) settleRun(r *LongRun) {
 	for i := range r.Steps {
 		st := &r.Steps[i]

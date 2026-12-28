@@ -157,7 +157,7 @@ function lrRowHTML(g, open, now) {
     const n = new Map();
     for (const x of g) if (x.says) n.set(x.says, (n.get(x.says) || 0) + 1);
     const best = [...n].sort((x, y) => y[1] - x[1])[0];
-    says = best ? `${best[0]}, ${best[1]} of ${g.length}` : plural(g.length, "answer");
+    says = best ? `${best[0]}, ${best[1]} of ${g.length}` : s.status === "stopped" ? `${g.length} called off` : s.status === "failed" ? `${g.length} failed` : plural(g.length, "answer");
   }
   const took = g.reduce((n, x) => n + (lrMs(x.ended) - lrMs(x.began)) / 1000, 0);
   return `<button type="button" class="lr-row" data-lr-prompt="${esc(lrId(s))}" aria-expanded="${open}">${pic}<span class="who">${who.map(lrName).join(" ")}</span><span class="t">${esc(s.title)}</span>`

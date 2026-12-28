@@ -5083,7 +5083,7 @@ async function deleteChats(ids) {
   await loadSessions();
 }
 
-// foldChats puts chats into one, which shows each as a light (long_run.go): nothing in them changes.
+// foldChats puts chats into one, which has a row for each (long_run.go): nothing in them changes.
 async function foldChats(ids) {
   const some = chat.sessions.filter((s) => ids.includes(s.id) && !s.run);
   if (some.length < 2) { toast("Pick two chats or more; one that's a run already stays as it is."); return; }
