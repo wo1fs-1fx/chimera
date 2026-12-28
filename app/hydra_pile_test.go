@@ -359,7 +359,7 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 		`Mail 3: "refund" has to be a number, and it's "n/a".`,
 		`Mail 4: "case" is "refund", and it has to be one of return, lost, question.`,
 		`Mail 5: "reply" doesn't name the order, A-005.`,
-		`Mail 5: "reply" has 95 words, and 80 are the most.`,
+		`Mail 5: "reply" has 94 words, and 80 are the most.`, // the & in the signature is none
 		"Mail 6 is missing.",
 	}
 	if !slices.Equal(bad, []int{1, 2, 3, 4, 5}) || !slices.Equal(said, want) {
@@ -376,6 +376,32 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 	fine := p.read("["+mail(1, `"A-001"`, `""`, "About A-001: yes.", "About it: yes. Tern and Fell")+","+mail(2, "yes.", strings.Repeat("w ", 79)+"Tern and Fell")+"]", things[:2], false)
 	if _, said := p.faults(things[:2], fine, &ruleWatch{}); len(said) > 0 {
 		t.Errorf("good ones went back: %q", said)
+	}
+}
+
+// With a few words one more is seen at once: 3 of 15 headlines of "at most 8 words" had nine and passed (Dec 27 2026). A
+// dash is no word, and what a hyphen joins is one. Of a long text one or two more are let go.
+func TestAShortLimitIsHeldToTheWord(t *testing.T) {
+	for _, c := range []struct {
+		most int
+		text string
+		goes bool
+	}{
+		{8, "Trains between two coasts every half hour now", false},
+		{8, "Trains between two coasts every half hour from now", true},
+		{8, "Trains – two coasts, every half-hour – all year now", false},
+		{19, strings.Repeat("word ", 20), true},
+		{40, strings.Repeat("word ", 42), false},
+		{40, strings.Repeat("word ", 43), true},
+	} {
+		p := madePile(t, fmt.Sprintf("Shorten each to at most %d words.\n\n", c.most)+lots(1, 8, "@. A long headline, number @\n"),
+			fmt.Sprintf(`{"pile": true, "list": "A", "one": "headline", "many": "headlines", "form": "text", "words": %d, "checks": [{"field": "", "most_words": %d}]}`, c.most, c.most))
+		if len(p.rules) != 1 {
+			t.Fatalf("the rules are %+v", p.rules)
+		}
+		if _, said := p.faults([]int{0}, map[int]pileAnswer{0: {text: strings.TrimSpace(c.text)}}, &ruleWatch{}); (len(said) > 0) != c.goes {
+			t.Errorf("at most %d, and it's %q: %q", c.most, c.text, said)
+		}
 	}
 }
 
