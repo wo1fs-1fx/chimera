@@ -36,6 +36,9 @@
     return w;
   }
 
+  // The sky by its name, in whole words: a skyline or a back street is land, and so is whatever has an outline or a top.
+  const SKY = /(^|[/_-])(sky|skies|back|backdrop|background)([_-]?\d+)?(\.\w+)?$/i;
+  const land = (l) => !!l.edge || num(l.top, 0) > 0;
   // The layers as they're meant: from the farthest to the nearest, each with a depth from 0 to 1.
   function layersOf(list) {
     if (list && !Array.isArray(list)) list = Object.entries(list).map(([name, l]) => typeof l === 'string' ? { name, src: l } : { name, ...l });
@@ -43,8 +46,8 @@
       l = typeof l === 'string' ? { src: l } : { ...l };
       l.src = l.src ?? l.image ?? l.url ?? l.file ?? l.path ?? l.picture; l.at = i;
       l.deep = num(l.depth ?? l.z ?? l.distance, NaN);
-      l.sky = /(^|[/_-])(sky|back(drop|ground)?)[^/]*$/i.test(l.src || '') || /^(sky|back)/i.test(l.name || '');
       l.thing = l.thing === true || l.x != null || l.foot != null || !!l.moves && l.top == null;
+      l.sky = !l.thing && !land(l) && (SKY.test(l.src || '') || SKY.test(l.name || ''));
       return l;
     }).filter((l) => typeof l.src === 'string' && l.src);
     const n = all.length, said = all.filter((l) => !Number.isNaN(l.deep));
@@ -56,7 +59,7 @@
       all.sort((a, b) => a.deep - b.deep || a.at - b.at);
     }
     all.sort((a, b) => b.sky - a.sky); // whatever its number says, nothing is behind the sky
-    if (all.length && (all[0].sky || !all[0].thing && all[0].top == null)) { all[0].sky = true; all[0].thing = false; all[0].deep = 0; }
+    if (all.length && (all[0].sky || !all[0].thing && !land(all[0]))) { all[0].sky = true; all[0].thing = false; all[0].deep = 0; }
     return all;
   }
 
@@ -186,7 +189,7 @@
       const n = layers.length, dense = Math.min(2, devicePixelRatio || 1), behind = Math.max(1, (n - 1) * 10 - 5), middle = Math.max(1, Math.floor(n / 2) * 10 - 5), front = n * 10 + 5;
       if (w.rain) [[middle, 220, 0.9, 11, 1500, 0.34], [behind, 300, 1.2, 22, 980, 0.42], [front, 430, 1.8, 46, 720, 0.4]].forEach(([z, size, thick, long, ms, a], k) => {
         const p = pic('rain' + k, () => tile(size, size, dense, (put) => { for (let i = 0; i < Math.round((k === 2 ? 14 : 44) * (0.35 + w.rain)); i++) { const l = long * (0.6 + 0.8 * chance(i + k * 90)); put(chance(i * 3 + k) * size, chance(i * 5 + k + 9) * size, l + 2, (g) => { const s = g.createLinearGradient(0, -l, 0, 0); s.addColorStop(0, 'rgba(214,228,245,0)'); s.addColorStop(1, `rgba(214,228,245,${a})`); g.fillStyle = s; g.fillRect(-thick / 2, -l, thick, l); }); } }));
-        fall(z, p, size, size, ms, wind * 24 + 2);
+        fall(z, p, size, size, ms, -24 * wind); // turned that way it falls to the right
       });
       if (w.snow) [[middle, 260, 1.1, 15000], [behind, 340, 2, 11000], [front, 520, 4.2, 8000]].forEach(([z, size, r, ms], k) => {
         const p = pic('snow' + k, () => tile(size, size, dense, (put) => { for (let i = 0; i < Math.round((k === 2 ? 12 : 46) * (0.3 + w.snow)); i++) { const s = r * (0.6 + 0.9 * chance(i + k * 70)); put(chance(i * 3 + k) * size, chance(i * 7 + k) * size, s * 2, (g) => blob(g, s * 1.8, '#f4f8ff', 0.95)); } }));
@@ -195,8 +198,8 @@
       for (const [kind, hue, count] of [['dust', '#ffe9c0', 26], ['embers', '#ff9a3c', 20], ['fireflies', '#d8ff7a', 9]]) if (w[kind]) [middle, behind, front].forEach((z, k) => {
         const size = 320 + 120 * k, r = (kind === 'fireflies' ? 3.4 : 1.7) * (1 + k * 0.5);
         const p = pic(kind + k, () => tile(size, size, dense, (put) => { for (let i = 0; i < Math.round(count * (0.35 + w[kind])); i++) put(chance(i * 3 + k * 40) * size, chance(i * 7 + k * 40) * size, r * 2, (g) => blob(g, r * (0.7 + chance(i)), hue, 0.85)); }));
-        fall(z, p, size, size, 26000 - 5000 * k, 0, Math.sign(wind) || 1, 26, 0.8);
-        runs[runs.length - 1].effect.updateTiming({ direction: 'reverse' }); // they rise
+        fall(z, p, size, size, 26000 - 5000 * k, 0, -(Math.sign(wind) || 1), 26, 0.8);
+        runs[runs.length - 1].effect.updateTiming({ direction: 'reverse' }); // they rise, and go with the wind all the same
         run(sheets[sheets.length - 1], Array.from({ length: 9 }, (_, i) => ({ opacity: (0.45 + 0.5 * chance(i % 8 + k * 5)).toFixed(2) })), parts(9000 + 2000 * k));
       });
       if (w.mist) for (let i = 1; i < Math.max(2, n); i++) { // a bank before each layer but the last, at the foot of what's behind it
@@ -206,7 +209,7 @@
         const e = make('div', `position:absolute;left:${-wide}px;top:${y.toFixed(1)}px;width:${W + 2.2 * wide}px;height:${high.toFixed(1)}px;z-index:${i * 10 - 3};pointer-events:none;opacity:${(w.mist * (0.95 - 0.35 * l.deep)).toFixed(3)}`, stage), im = new Image();
         im.onload = () => { g.drawImage(im, 0, 0, 275, 65); g.globalCompositeOperation = 'source-in'; g.fillStyle = `rgb(${rgb(air).map((v) => Math.round(v + (255 - v) * 0.35)).join()})`; g.fillRect(0, 0, 275, 65); e.style.background = `url(${c.toDataURL()}) 0 0/${wide}px 100%`; };
         im.src = p; sheets.push(e);
-        const s = i % 2 || Math.abs(wind) > 0.3 ? Math.sign(wind) || 1 : -1; run(e, [{ transform: `translate3d(${s > 0 ? 0 : wide}px,0,0)` }, { transform: `translate3d(${s > 0 ? wide : 0}px,0,0)` }], parts(LOOP * (l.deep > 0.6 ? 0.75 : 1)));
+        const s = i % 2 || Math.abs(wind) > 0.1 ? Math.sign(wind) || 1 : -1; run(e, [{ transform: `translate3d(${s > 0 ? 0 : wide}px,0,0)` }, { transform: `translate3d(${s > 0 ? wide : 0}px,0,0)` }], parts(LOOP * (l.deep > 0.6 ? 0.75 : 1)));
       }
       sheets.push(make('div', `position:absolute;inset:0;z-index:${n * 10 + 8};pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(3,5,9,${clamp(num(o.vignette, 0.5), 0, 1)}))`, stage)); // dark corners
     }

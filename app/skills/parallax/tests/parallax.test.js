@@ -71,6 +71,14 @@ for (const [what, layers, want] of [
   T.assert(boxes(s).every((b) => b.left < 0.5 && b.right > 479.5 && b.bottom > 299.5), what + ": they cover it");
   s.gone();
 }
+// Only the sky's own name is the sky's. A skyline or a back street is land, and lies as the same picture does under any other name.
+const lies = async (as, more = {}) => { const s = await made({ layers: [S, { src: F + "#/" + as, ...more }, P] }), b = boxes(s), l = s.layers[1]; s.gone(); return [name(l), l.sky, ...[b[1].left, b[1].top, b[1].width, b[1].height].map(Math.round)].slice(1).join(); };
+for (const more of [{}, { top: 0.5, edge: "8888aaaa8888aaaa8888aaaa" }]) {
+  const hills = await lies("hills.png", more);
+  for (const as of ["skyline.png", "city-skyline.png", "back-street.png", "background-hills.png", ...more.edge ? ["hills-background.png"] : []]) T.assert(await lies(as, more) === hills, `${as} is taken for the sky: ${await lies(as, more)}, not ${hills}`);
+}
+for (const as of ["night-sky.jpg", "sky-2.jpg", "backdrop.png"]) { const s = await made([F, P, S + "#/" + as]); T.assert(s.layers[0].sky && name(s.layers[0]) === as.split(".")[0], as + " is the sky, though it stands last: " + order(s)); s.gone(); }
+const low = await made({ layers: [{ src: S, depth: 0, top: 0 }, { src: P, depth: 1, top: 0.7 }] }); T.assert(low.layers[0].sky && boxes(low)[0].top < 0.5, "a sky that's said to begin at the top is still the sky"); low.gone();
 const warn = console.error; console.error = () => {};
 const asked0 = performance.now(), lacks = await made([S, "data:image/png;base64,bm90aGluZw==", H]); // a picture that can't be read
 console.error = warn;
@@ -84,6 +92,14 @@ for (const o of [{ rain: 0.5 }, { rain: "heavy" }, { rain: true }, { weather: "r
   const s = await made({ layers: [S, F, P], ...o }); T.assert(sheets(s) === bare + 3, `${JSON.stringify(o)} hangs three sheets between the layers: ${sheets(s) - bare}`); s.gone();
 }
 for (const o of [{ rain: 0 }, { rain: false }, { rain: "none" }, { weather: "clear" }]) { const s = await made({ layers: [S, F, P], ...o }); T.assert(sheets(s) === bare, JSON.stringify(o) + ": none"); s.gone(); }
+
+// The wind takes all of them to one side: 1 is to the right.
+for (const kind of ["rain", "snow", "mist", "dust", "embers", "fireflies"]) for (const wind of [0.6, 0.3, -0.6]) {
+  const s = await made({ layers: [S, F, H, P], [kind]: 0.5, wind }), hangs = [...s.stage.children].filter((e) => !e.className && getComputedStyle(e).transform !== "none");
+  const at = (t) => { s.at(t); return hangs.map((e) => new DOMMatrix(getComputedStyle(e).transform).e); }, on = (t) => { const a = at(t), b = at(t + 0.03); return b.map((x, i) => x - a[i]); };
+  const one = on(10), two = on(10.3), goes = one.map((d, i) => Math.abs(d) < Math.abs(two[i]) ? d : two[i]); // where a sheet begins anew it leaps back
+  T.assert(goes.length > 2 && goes.every((d) => d * wind > 0), `with the wind at ${wind} the ${kind} goes ${goes.map((d) => d.toFixed(1))} to the right`); s.gone();
+}
 
 // A thing: where it's put, and how it moves.
 const put = await made({ layers: [{ src: S, depth: 0 }, { src: B, depth: 0.5, x: 0.25, foot: 0.5, height: 0.2 }, { src: P, depth: 1 }], camera: 0 }), it = boxes(put)[1];
