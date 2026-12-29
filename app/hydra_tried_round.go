@@ -554,7 +554,8 @@ func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRou
 	u, over := newTriedUsing(), t0.Add(triedTime)
 	if was != nil {
 		for _, f := range was.Faults { // the short way to each thing that was wrong: it has to stay away twice
-			if f.Narrow != narrow || ctx.Err() != nil || r.failed() {
+			here := f.Narrow == narrow || slices.ContainsFunc(was.Walks, func(w *triedWalk) bool { return w.Narrow == narrow && slices.Contains(w.Found, f.Key) })
+			if !here || ctx.Err() != nil || r.failed() {
 				continue
 			}
 			w := r.again(ctx, x, &triedWalk{Narrow: narrow, Steps: f.Steps})
