@@ -188,6 +188,33 @@ func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	}
 }
 
+// What only the chat's own computer can do isn't cut up, however many things it is.
+func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
+	a, _ := switchApp(t)
+	for want, change := range map[string]func(s *Session, m *SessionMessage, req *chatReq, gen *generation){
+		"": func(*Session, *SessionMessage, *chatReq, *generation) {},
+		"goes with files": func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) {
+			m.Attached = []AttachedFile{{Path: "a.png"}}
+		},
+		"open program":        func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.WorkIn = []string{"blender"} },
+		"from your documents": func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.Docs = []string{"d"} },
+		"visual memory":       func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.VMC = &ChatVMC{On: true} },
+		"change to the page":  func(_ *Session, _ *SessionMessage, _ *chatReq, gen *generation) { gen.edit = &pageEditJob{} },
+		"step of a run":       func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.StepOf = "r" },
+		"of Chimera's own":    func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) { m.By = byChimera },
+		"/parallax is made in": func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) {
+			m.Skills = []string{"pixel-art", "parallax"}
+		},
+	} {
+		s, req, gen := &Session{Messages: []SessionMessage{{Role: "user", Content: seasons}, {Role: "assistant"}}}, chatReq{Here: true, Model: "eyes:12b"}, &generation{}
+		change(s, &s.Messages[0], &req, gen)
+		l := a.newHydraLead("x", req, seasons)
+		if got := l.fromOneHand(gen, s); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: %q", want, got)
+		}
+	}
+}
+
 // Stop while Hydra still looks at the message: nothing is begun.
 func TestHydraStoppedWhileItLooks(t *testing.T) {
 	a, o := switchApp(t)

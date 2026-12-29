@@ -73,6 +73,10 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "it goes with files"
 	case len(s.WorkIn) > 0:
 		return "it works in an open program"
+	case len(s.Docs) > 0:
+		return "it's answered from your documents"
+	case s.VMC != nil && s.VMC.On:
+		return "this chat has its visual memory on"
 	case len(called) > 0:
 		return "/" + called[0] + " is made in one go"
 	case len(l.lanes()) == 0:

@@ -80,7 +80,7 @@ func (p *hydraPiece) key() string { return fmt.Sprint(p.n) }
 const hydraCutWords = `Several computers are going to work on the request below at the same time. Cut it into pieces for them.
 
 - No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
-- Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while.
+- Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while. They keep the order they have in the request: the first ones go into the first piece.
 - A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
 - The answer is a message in a chat: text with Markdown titles. No HTML and no file, unless the request asks for one.
 - "keep" is what makes them fit together: the language, the tone, the length of each, whether they're numbered, the names and numbers they share.
