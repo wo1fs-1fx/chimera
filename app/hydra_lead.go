@@ -90,6 +90,7 @@ type hydraSaid struct {
 // hydraEnd is what came of a run.
 type hydraEnd struct {
 	Text string // the reply's words; "" when nothing came of it
+	Note string // what stands under the reply, like what's missing in it
 	Says string // the line under the block's title
 	Why  string // why nothing came of it
 }
@@ -157,23 +158,29 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
 }
 
-const hydraLastReply = 40_000 // characters of it that go to everybody who writes
+const (
+	hydraLately = 60_000 // characters of the chat so far that go to everybody who writes,
+	hydraShort  = 2500   // and of a message that's shortened
+)
 
-// lastWhole is the chat's last messages for whoever writes on in it: the earlier ones in short, the last reply whole.
+// lastWhole is the chat's last messages for whoever writes on in it: what you said and the last reply whole, as long as they
+// fit together, the newest first, and the replies before that in short.
 func lastWhole(h []ChatMessage) string {
-	h = h[max(0, len(h)-6):]
-	last := len(h) - 1
-	for last > 0 && h[last].Role != "assistant" {
-		last--
+	h = h[max(0, len(h)-8):]
+	said, left, replied := make([]string, len(h)), hydraLately, false
+	for i := len(h) - 1; i >= 0; i-- {
+		most := hydraShort
+		if h[i].Role != "assistant" || !replied {
+			most = max(left, hydraShort)
+		}
+		replied = replied || h[i].Role == "assistant"
+		said[i] = truncate(h[i].Content, most)
+		left -= len(said[i])
 	}
 	var b strings.Builder
 	b.WriteString("Earlier in this chat:\n")
 	for i, m := range h {
-		most := 2500
-		if i == last {
-			most = hydraLastReply
-		}
-		fmt.Fprintf(&b, "\n[%s]\n%s\n", m.Role, truncate(m.Content, most))
+		fmt.Fprintf(&b, "\n[%s]\n%s\n", m.Role, said[i])
 	}
 	b.WriteString("\n---\n")
 	return b.String()
@@ -640,6 +647,7 @@ func (l *hydraLead) over(end hydraEnd) {
 		if end.Text != "" {
 			m.Content = end.Text
 		}
+		m.Note = end.Note
 		made = m.Content != "" || r.Made > 0
 		switch {
 		case l.quits.Load():
