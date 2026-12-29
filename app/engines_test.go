@@ -178,6 +178,11 @@ func TestFakeEngineServer(t *testing.T) {
 		if ms, _ := req["messages"].([]any); len(ms) > 0 {
 			if first, _ := ms[0].(map[string]any); first["role"] == "system" {
 				if c, _ := first["content"].(string); strings.HasPrefix(c, "You summarize the middle of a chat") {
+					if os.Remove(logPath+".noroom") == nil { // its chip has no room for that, once
+						stuck.Store(true)
+						send(map[string]any{"error": map[string]any{"code": 500, "message": "Compute error.", "type": "server_error"}})
+						return
+					}
 					kw, _ := req["chat_template_kwargs"].(map[string]any)
 					off := kw != nil && kw["enable_thinking"] == false
 					delta("content", fmt.Sprintf("## Goal\nKeep the long chat going (summed up with thinking off: %v).\n\n## Completed actions\n%s", off,

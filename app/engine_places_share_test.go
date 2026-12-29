@@ -523,6 +523,34 @@ func TestASummaryIsWrittenWithNothingBesideIt(t *testing.T) {
 	}
 }
 
+// Its chip has no room to compute as the middle of a chat is summed up: the server is started again, the summary is written, and
+// then the message is answered. It has the server to itself all the while, also one with places for several.
+func TestNoRoomToComputeAsAChatIsSummedUp(t *testing.T) {
+	was := freeBesideWait
+	freeBesideWait = 10 * time.Millisecond
+	defer func() { freeBesideWait = was }()
+	for _, places := range []int{1, 3} {
+		a, log, _, chat := toolChats(t, places, func(s *EngineSpec) { s.Context = 65536 })
+		id := ""
+		for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
+			gen := chat(m+" "+strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60), func(r *chatReq) { r.SessionID = id })
+			savedReply(t, a, gen)
+			id = gen.sessionID
+		}
+		if err := os.WriteFile(log+".noroom", nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		server := a.engines.program("fake")
+		sums := chat("Message four: add a score.", func(r *chatReq) { r.SessionID, r.Compact = id, true })
+		if r := savedReply(t, a, sums); r.Status != "" || r.Content != "Hello there." || !r.Compacted {
+			t.Errorf("%d places: %q %q %q, compacted %v, note %q", places, r.Status, r.Error, r.Content, r.Compacted, r.Note)
+		}
+		if a.engines.program("fake") == server || fileExists(log+".noroom") {
+			t.Errorf("%d places: it wasn't started again", places)
+		}
+	}
+}
+
 // A server started outside Chimera is asked what it is as well: how much a chat gets there, and how many it has places for.
 func TestAServerStartedOutsideWithPlaces(t *testing.T) {
 	a, log := placesApp(t, 1, 4, func(s *EngineSpec) { s.Command = []string{"/nonexistent/should-not-run"} })
