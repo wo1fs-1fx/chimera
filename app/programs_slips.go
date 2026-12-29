@@ -218,6 +218,13 @@ func newProgramLoop(asked string, tools []string) *programLoop {
 	return l
 }
 
+// asksNothing is for a message that may be about something else in its chat: nobody is sent into the program for it then.
+func (l *programLoop) asksNothing() {
+	if l != nil {
+		l.asks, l.call = thereAsk{}, ""
+	}
+}
+
 func (l *programLoop) saidItCant(words string) bool {
 	return l != nil && l.asks.here && !l.shut && cantFind(l.cant, words)
 }

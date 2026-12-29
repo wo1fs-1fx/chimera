@@ -41,6 +41,55 @@ type painting struct {
 	had    map[string]keptLayer // the layers there are, by name
 }
 
+// speaksOf says whether words mean a layer that's there: "the boat", for boat and for fishing-boat. "A boat" is another one.
+func (p painting) speaksOf(words string) bool {
+	for n := range p.had {
+		whole := regexp.QuoteMeta(strings.ReplaceAll(n, "-", " "))
+		last := regexp.QuoteMeta(n[strings.LastIndex(n, "-")+1:])
+		if regexp.MustCompile(`\b(?:the|this|that|these|those|my|our|its|his|her|their) (?:[\w'-]+ ){0,2}?(?:` + whole + `|` + last + `)s?\b`).MatchString(words) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	paintsNow   = regexp.MustCompile(`\b(?:re)?paint(?:ed|ing|s)?\b`)
+	paintsAgain = regexp.MustCompile(`\brepaint(?:ed)?\b|\bpaint(?:ed)?\b[^.!?\n]*\bagain\b|\b(?:of|in|to|into|on|from) (?:the|my|our|this|that) painting\b`)
+)
+
+// inPainting is for a chat that works in a program too, Blender say (programs_chat.go), whose tools paint no layer. its: the message
+// is about one of its painting's layers, "paint the boat again, larger", and goes that way as /parallax does. may: it may be, like
+// "add a lighthouse", so it's no order for that program (programs_slips.go). What names the program, its scene or something in 3D is for
+// that, and so is what follows once a script has run there since the painting.
+func (a *App) inPainting(sess *Session, text string) (its, may bool) {
+	if len(sess.WorkIn) == 0 {
+		return false, false
+	}
+	p, words := a.paintingIn(sess.Messages, nil, text), askText(text)
+	if !p.goesOn || p.solid || inThere.MatchString(words) || slices.ContainsFunc(sess.WorkIn, func(id string) bool {
+		in := a.programs.program(id)
+		return in != nil && strings.Contains(words, strings.ToLower(in.Name))
+	}) {
+		return false, false
+	}
+	there := false // it has been at work there since
+	for _, m := range sess.Messages {
+		if a.layersChat(m.Skills) || slices.ContainsFunc(m.Files, func(f SessionFile) bool { return f.Layer != nil }) {
+			there = false
+		}
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				if in, tool := programToolNamed(c.Name); in != nil && tool == in.Runs && !c.Error {
+					there = true
+				}
+			}
+		}
+	}
+	speaks := p.speaksOf(words)
+	return speaks && (paintsAgain.MatchString(words) || !there && paintsNow.MatchString(words)), speaks || !there
+}
+
 // solidAsked is a message that wants something in 3D, or a game.
 var solidAsked = regexp.MustCompile(`(?i)\b(?:3-?d|three-?dimensional|three\.?js|webgl|games?|shooter|platformer|models?|mesh(?:es)?|glb|gltf|stl|blender|unity|unreal|godot|rigged)\b`)
 

@@ -3534,8 +3534,10 @@ type engineRun struct {
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
-	// Newest is their newest message alone, for what a model in Ollama says it did (ollama_slips.go).
-	Newest string
+	// Newest is their newest message alone, for what a model in Ollama says it did (ollama_slips.go). Painting: it may be about the
+	// chat's painting rather than the program the chat works in (inPainting).
+	Newest   string
+	Painting bool
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -4330,6 +4332,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		lastWord bool // it wrote as much as one reply can, and was asked to finish (lastWordLine)
 	)
 	loop := newOllamaLoop(spec, run.Newest, kit.list()...) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	if run.Painting && loop != nil {
+		loop.program.asksNothing()
+	}
 	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
 		r := *spec.Ollama

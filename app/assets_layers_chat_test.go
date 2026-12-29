@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/color"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,6 +103,104 @@ func TestASceneAfterAPainting(t *testing.T) {
 	sess = afterReplies(t, a, sess.ID, 12)
 	if by := sess.Messages[10].Content; !strings.Contains(by, "depth: 0.6, thing: true, height: 0.4") || !strings.Contains(by, "`boat` takes the place of the one it was made for") {
 		t.Errorf("the painting's boat after that scene: %s", by)
+	}
+}
+
+// A chat with a painting works in the Blender that's open as well, with nothing else on. "Paint the boat again" goes the painting's way,
+// also once something was built there, and what may be about either is no order for Blender: a model that answers in words isn't sent to
+// run a script in the person's scene.
+func TestAPaintingInAChatThatWorksInBlender(t *testing.T) {
+	if runtime.GOOS != "darwin" || findPython() == "" || !canSandbox() {
+		t.Skip("runs stand-in Heads in macOS's sandbox")
+	}
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	a.skills.installBuiltins()
+	sceneStandIns(t, a, true)
+	noted, _ := openBlender(t, a, "window")
+	person(t, a, yesFor("chat"))
+	layer := layerDrawn(t, 480, 270, litOn(480, 270, 230, 20, 225), color.NRGBA{90, 40, 40, 255})
+	a.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		return []StepFile{{Name: "p.png", Data: layer}}, "", nil
+	}
+	o.next(toolsSay("These four.\n\n```chimera-assets\n"+layersAsk+"\n```"), toolsSay(paintedPage))
+	sess, _ := send(chatReq{Message: "/parallax a harbor at night", Model: "eyes:12b", Here: true, Detail: "medium", Folder: chatFolderWith(t, nil)})
+	afterReplies(t, a, sess.ID, 4)
+	r := httptest.NewRequest("PATCH", "/api/sessions/"+sess.ID, strings.NewReader(`{"work_in": ["blender"]}`))
+	r.Header.Set("X-Chimera", "1")
+	w := httptest.NewRecorder()
+	if a.buildRoutes().ServeHTTP(w, r); w.Code != 200 {
+		t.Fatalf("Work in Blender: %d %s", w.Code, w.Body)
+	}
+	says := func(words string, n int, replies ...toolsReply) (*Session, []map[string]any) {
+		t.Helper()
+		o.got() // what came before
+		o.next(replies...)
+		send(chatReq{SessionID: sess.ID, Message: words, Model: "eyes:12b", Here: true, Detail: "medium"})
+		now := afterReplies(t, a, sess.ID, n)
+		reqs, _, _ := o.got()
+		return now, reqs
+	}
+	ran := func() int { return strings.Count(noted(), "execute_blender_code") }
+
+	if _, reqs := says("Add a lighthouse", 6, toolsSay("I've added a lighthouse.")); len(reqs) != 1 || len(toolNamesIn(reqs[0])) == 0 || ran() != 0 {
+		t.Errorf("what may be for the painting: %d requests, %d scripts\n%s", len(reqs), ran(), mustJSON(msgsOf(reqs[len(reqs)-1])))
+	}
+	if _, reqs := says("Add a cube to the scene.", 8, toolsSay("I've added a cube."), callsTool("execute_blender_code", bpyCall("import bpy\nadd('Cube')")), toolsSay("It's there.")); len(reqs) != 3 || ran() != 1 {
+		t.Errorf("what's for Blender: %d requests, %d scripts", len(reqs), ran())
+	}
+	now, reqs := says("Paint the boat again, larger", 12, toolsSay("Larger.\n\n```chimera-assets\n"+`[{"name":"boat","kind":"picture","look":"a fishing boat, larger","size":0.4}]`+"\n```"), toolsSay(paintedPage))
+	if len(reqs) != 2 || len(toolNamesIn(reqs[0])) != 0 || !strings.Contains(now.Messages[10].Content, "`boat` takes the place of the one it was made for") || ran() != 1 {
+		t.Errorf("the boat again: %d requests, tools %v, %d scripts, and then %s", len(reqs), toolNamesIn(reqs[0]), ran(), now.Messages[10].Content)
+	}
+}
+
+// Whether a message in such a chat is about its painting, may be, or isn't.
+func TestWhatsForThePaintingInABlenderChat(t *testing.T) {
+	a, _ := toolsApp(t, newToolsOllama(t))
+	a.skills.installBuiltins()
+	painted := []SessionMessage{{Role: "user", Skills: []string{"parallax"}}, {Role: "assistant", Files: []SessionFile{{Name: "sky.jpg", Layer: &keptLayer{Is: layerBack}}, {Name: "fishing-boat.png", Layer: &keptLayer{Is: layerThing}}}}}
+	ran := func(name string, wrong bool) SessionMessage {
+		return SessionMessage{Role: "assistant", Rounds: []ToolRound{{Calls: []ToolCall{{Name: name, Error: wrong}}}}}
+	}
+	built := append(slices.Clone(painted), SessionMessage{Role: "user"}, ran("execute_blender_code", false))
+	looked := append(slices.Clone(painted), SessionMessage{Role: "user"}, ran("blender_list_objects", false), ran("execute_blender_code", true))
+	model := append(slices.Clone(painted), SessionMessage{Role: "assistant", Files: []SessionFile{{Name: "scene.glb", Path: "scene.glb"}}})
+	for _, c := range []struct {
+		before   []SessionMessage
+		text     string
+		its, may bool
+	}{
+		{painted, "Paint the boat again, larger", true, true},
+		{painted, "Can you paint the fishing boat red?", true, true},
+		{painted, "Add a lighthouse", false, true},
+		{painted, "Make the boat larger", false, true},
+		{painted, "Paint a boat", false, true},
+		{painted, "Paint the boat in Blender", false, false},
+		{painted, "Add a lighthouse to the scene", false, false},
+		{painted, "Make a 3D model of the boat", false, false},
+		{looked, "Add a lighthouse", false, true},
+		{built, "Paint the boat again, larger", true, true},
+		{built, "Repaint the sky of the painting", true, true},
+		{built, "Paint the boat red", false, true},
+		{built, "Add a lighthouse", false, false},
+		{built, "Build a chair", false, false},
+		{append(slices.Clone(built), painted...), "Add a lighthouse", false, true},
+		{model, "Paint the boat again, larger", false, false},
+		{nil, "Paint the boat again, larger", false, false},
+	} {
+		sess := &Session{WorkIn: []string{"blender"}, Messages: c.before}
+		if its, may := a.inPainting(sess, c.text); its != c.its || may != c.may {
+			t.Errorf("%d messages, %q: it's about the painting %v, may be %v", len(c.before), c.text, its, may)
+		}
+		if _, tools := a.toolsFor(sess, chatReq{Model: "tiny:4b", Here: true}, c.text, SessionMessage{}, nil); tools == c.its {
+			t.Errorf("%d messages, %q: with Blender's tools %v", len(c.before), c.text, tools)
+		}
+		if sess.WorkIn = nil; true {
+			if its, may := a.inPainting(sess, c.text); its || may {
+				t.Errorf("%q in a chat that works in no program", c.text)
+			}
+		}
 	}
 }
 

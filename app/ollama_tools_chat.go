@@ -89,6 +89,11 @@ func (a *App) toolsFor(sess *Session, req chatReq, text string, kept SessionMess
 	case kept.By == byChimera, slices.ContainsFunc(called, func(sk Skill) bool { return sk.Assets || sk.Characters || sk.Layers || ofScene(sk, req.Detail) }):
 		return ModelInfo{}, false // models Chimera makes for a page, asked for in the reply (assets_reply.go)
 	}
+	if !sess.ToolsOn { // it works in an open program alone, whose tools paint nothing
+		if its, _ := a.inPainting(sess, text); its {
+			return ModelInfo{}, false
+		}
+	}
 	return a.toolsModel(req)
 }
 
@@ -250,6 +255,7 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	run.Asked = personsWords(sess.Messages, user)
 	if user.By == "" {
 		run.Newest = user.Content
+		_, run.Painting = a.inPainting(sess, user.Content)
 	}
 	run.Permits = &permits{app: a, gen: gen, chat: sess.ID}
 	run.Sees, run.Pictures = st.Sees, a.picturesOf(sess.ID)
