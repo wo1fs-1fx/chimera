@@ -40,7 +40,10 @@ class Vector3 {
   dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
   cross(v) { return this.set(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x); }
   normalize() { return this.multiplyScalar(1 / Math.sqrt(this.dot(this))); }
+  getComponent(i) { return [this.x, this.y, this.z][i]; }
+  setComponent(i, v) { this["xyz"[i]] = v; return this; }
 }
+class Plane { constructor() { this.normal = new Vector3(1, 0, 0); this.constant = 0; } }
 
 // One page in its frame, as the chat loads it; size: its model's, [width, height, depth] in metres, on the ground.
 function page(size) {
@@ -53,7 +56,7 @@ function page(size) {
   const canvas = { listeners: {}, addEventListener(type, fn) { on(this.listeners, type, fn); } };
   const camera = { fov: 30, aspect: 1, moved: false, updateProjectionMatrix() {},
     position: size ? new Vector3() : { copy() { camera.moved = true; return this; }, add() { return this; } } };
-  const sized = size ? { Vector3, MathUtils: { degToRad: (d) => d * Math.PI / 180 },
+  const sized = size ? { Vector3, Plane, MathUtils: { degToRad: (d) => d * Math.PI / 180 },
     Box3: class { setFromObject() { return this; } getSize(v) { return v.set(...size); } getCenter(v) { return v.set(0, size[1] / 2, 0); } get min() { return new Vector3(-size[0] / 2, 0, -size[2] / 2); } } } : {};
   class WebGLRenderer {
     constructor() { p.renderers++; this.domElement = canvas; this.shadowMap = {}; }
@@ -131,8 +134,8 @@ function page(size) {
   p.model = () => p.message({ type: "model", data: new ArrayBuffer(8) });
   p.resize = (w, h) => { globalThis.innerWidth = w; globalThis.innerHeight = h; fire(listeners, "resize", {}); };
   p.canvas = (type) => fire(canvas.listeners, type, { type });
-  p.load = (clips = []) => {
-    const meshes = [{ isMesh: true }, { isMesh: false }, { isMesh: true }];
+  p.load = (clips = [], more = []) => {
+    const meshes = [{ isMesh: true }, { isMesh: false }, { isMesh: true }, ...more];
     p.meshes = meshes;
     p.onLoad({ scene: { traverse: (fn) => meshes.forEach(fn) }, animations: clips });
   };
@@ -290,6 +293,31 @@ p.model();
 p.load([{ name: "Walk", duration: 1 }]);
 const off = p.camera.position.clone().add(new Vector3(0, -1.87 / 2, 0));
 check(Math.abs(Math.sqrt(off.dot(off)) - 1.87 / (2 * Math.tan(Math.PI / 12)) * 1.45) < 1e-9, "a character stands as far off as it did, with room to move");
+
+// ---------- a room built in a chat's own Blender is looked into (programs_own.py) ----------
+const node = (userData, more) => ({ isMesh: true, visible: true, userData, material: { name: "plaster", clone: () => ({ copied: true }) }, traverse(fn) { fn(this); for (const m of more || []) fn(m); } });
+const room = { chimera_room: [-2.5, -1e6, -2, 2.5, 2.6, 2] }; // the space between its walls
+const wall = node(room), door = { isMesh: true, material: { clone: () => ({}) } }, side = node(room, [door]), window_ = node({ chimera_side: [2, 1] }), picture = node({ chimera_side: [2, -1] }), chair = node({}), odd = node({ chimera_room: ["x", 1] });
+p = page([5.2, 2.7, 4.2]);
+p.model();
+p.load([], [wall, side, window_, picture, chair, odd]);
+p.tick();
+const cut = () => wall.material.clippingPlanes.map((c) => c.constant); // right, left, near, far, above: how far the walls are drawn there
+const seen = () => [window_.visible, picture.visible, chair.visible];
+check(p.camera.position.z > 2 && p.camera.position.x > 2.5 && p.camera.position.y > 2.6, "one looks at it from the front, the right and a little above");
+eq(JSON.stringify(cut()), JSON.stringify([2.5, 1e9, 2, 1e9, 2.6]), "the walls on that side and the ceiling aren't drawn");
+eq(JSON.stringify(wall.material.clippingPlanes.map((c) => [c.normal.x, c.normal.y, c.normal.z])), JSON.stringify([[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, -1, 0]]), "what's kept is on the room's side");
+eq(JSON.stringify(seen()), "[false,true,true]", "nor what hangs on them");
+check(door.material.clippingPlanes === undefined || door.material.clippingPlanes === side.material.clippingPlanes || door.material.clippingPlanes.length === 5, "a door in a wall goes with it");
+check(wall.castShadow === false && wall.material.copied && chair.castShadow && chair.material.clippingPlanes === undefined && odd.material.clippingPlanes === undefined, "its walls let the light in, and what stands in it is as in any model");
+p.camera.position.set(-6, 5, -7);
+p.controls.drag();
+p.tick();
+eq(JSON.stringify([cut(), seen()]), JSON.stringify([[1e9, 2.5, 1e9, 2, 2.6], [true, false, true]]), "from behind and the left it's the others");
+p.camera.position.set(0.5, 1.6, 0.5);
+p.controls.drag();
+p.tick();
+eq(JSON.stringify([cut(), seen()]), JSON.stringify([[1e9, 1e9, 1e9, 1e9, 1e9], [true, true, true]]), "and from inside all of it is there");
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 if (fails) process.exit(1);

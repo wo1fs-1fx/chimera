@@ -52,7 +52,7 @@ function programTokens(cs) {
 function programsSwitchHTML(eng, task) {
   if (task) return "";
   watchPrograms();
-  return (programs.list || []).filter((p) => !p.of && (p.server || chatWorkIn().includes(p.id))).map((p) => programRow(p, eng)).join("");
+  return (programs.list || []).filter((p) => !p.of && (p.server || inOwnWay(p.id) || chatWorkIn().includes(p.id))).map((p) => programRow(p, eng)).join("");
 }
 function programRow(p, eng) {
   const own = !!inOwnWay(p.id), on = own || (p.on || !p.server) && chatWorkIn().includes(p.id); // its server gone, it can still be switched off
