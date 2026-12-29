@@ -43,7 +43,7 @@ const (
 // program, whose server would find the person's own Blender where it usually listens.
 var ownBlenderProgram = outsideProgram{
 	ID: ownBlenderID, Of: "blender", Name: "Blender", Port: 1,
-	Server: map[string][]string{"mac": {"$CHIMERA_BLENDER_MCP", "~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"}},
+	Server: map[string][]string{"mac": ownPrograms[0].Server["mac"]},
 	About:  []string{"blender", "blend", "3d", "render", "mesh", "viewport", "sculpt", "bpy"},
 	First:  []string{"get_objects_summary", "get_object_detail_summary", "execute_blender_code", ownLookTool},
 	Then:   []string{"search_api_docs", "get_python_api_docs"},

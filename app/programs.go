@@ -95,9 +95,9 @@ type programWords struct {
 // ownPrograms are the programs Chimera knows. Blender's tools as of its server 1.0.1 (Dec 26 2026).
 var ownPrograms = []outsideProgram{{
 	ID: "blender", Name: "Blender", Port: 9876, PortIn: "BLENDER_MCP_PORT",
-	// Claude's app keeps the Blender project's server among its extensions.
+	// Claude's app keeps the Blender project's server among its extensions. (A test whose home folder is another says where it is.)
 	Server: map[string][]string{
-		"mac":     {"~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"},
+		"mac":     {"$CHIMERA_BLENDER_MCP", "~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"},
 		"windows": {"$APPDATA/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/Scripts/blender-mcp.exe"},
 	},
 	About: []string{"blender", "blend", "3d", "render", "mesh", "viewport", "sculpt", "bpy"},
@@ -252,7 +252,7 @@ func (s *ProgramStore) View() []programRow {
 		p := &s.knows[i]
 		r := programRow{ID: p.ID, Name: p.Name, Server: p.at(), On: s.use(p) != "", Port: s.port(p), Usual: p.Port}
 		r.Open = r.Server != "" && s.open(p)
-		s.own.view(p, &r)
+		s.own.view(s, p, &r)
 		r.Tools, r.Tokens = s.adds(p)
 		for tool, w := range p.Tools {
 			if w.Does != "" {

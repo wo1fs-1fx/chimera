@@ -24,7 +24,7 @@ const ctx = vm.createContext({ esc, console, URLSearchParams, Date: { now: () =>
   S: { settings: {}, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "eyes:12b", caps: ["tools", "vision"] }, { name: "plain<b>:30b", caps: [] }] },
     ollama_tools: { set: 17, names: ["read_file", "write_file"], tokens: 900, note_tokens: 1500, see_names: ["read_file", "look_at"], see_tokens: 1000, see_note_tokens: 1700, best: "eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
-for (const f of ["tools.js", "programs.js"]) vm.runInContext(web(f), ctx);
+for (const f of ["tools.js", "programs.js", "programs-own.js"]) vm.runInContext(web(f), ctx);
 vm.runInContext("Object.assign(this, { programs, loadPrograms, chatWorkIn, chatPrograms, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine })", ctx);
 const box = (eng, task) => ctx.programsSwitchHTML(eng, task);
 const pick = (v) => { els["#sel-model"].value = v; };

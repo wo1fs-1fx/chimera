@@ -351,8 +351,22 @@ def model(most=2_500_000):
         return {"why": "there's nothing in the scene that it could show"}
     if tris > most:
         return {"why": "the scene is too detailed for one (over %d million faces)" % (most // 1_000_000)}
-    undo = []
+    undo, marked = [], []
     try:
+        all_things = things(bpy.context.scene, bpy.context.view_layer)[0]
+        space = space_inside(all_things) if into(all_things) else None
+        if space is not None:  # the page looks into a room by this: what's beyond that space on its side of the walls isn't drawn (viewer3d.html)
+            (x0, y0, z0), (x1, y1, z1) = space
+            all_sides = sides(all_things)
+            for t in all_things:
+                on = hangs(t, all_sides)
+                if t.part in ("wall", "room", "ceiling"):
+                    t.o["chimera_room"] = [float(v) for v in (x0, z0, -y1, x1, z1, -y0)]  # a .glb has y for up and -z for y
+                elif on:
+                    t.o["chimera_side"] = [0, on[1]] if on[0] == 0 else [2, -on[1]]
+                else:
+                    continue
+                marked.append(t.o)
         for m in bpy.data.materials:
             for n in m.node_tree.nodes if m.node_tree else []:
                 if n.type != "BSDF_PRINCIPLED":
@@ -369,7 +383,7 @@ def model(most=2_500_000):
                         m.node_tree.links.remove(link)
                         i.default_value = (*c, 1) if hasattr(v, "__len__") else float(np.mean(c))
         kw = {"export_format": "GLB", "export_apply": True, "use_renderable": True, "export_yup": True, "export_cameras": False, "export_lights": False,
-              "export_animations": bool(bpy.data.actions), "export_extras": False, "export_image_format": "AUTO"}
+              "export_animations": bool(bpy.data.actions), "export_extras": bool(marked), "export_image_format": "AUTO"}
         op = bpy.ops.export_scene.gltf
         known = op.get_rna_type().properties.keys()
         to = os.path.join(bpy.app.tempdir, name)
@@ -380,6 +394,10 @@ def model(most=2_500_000):
         for tree, out, i, v in undo:
             i.default_value = v
             tree.links.new(out, i)
+        for o in marked:
+            for k in ("chimera_room", "chimera_side"):
+                if k in o:
+                    del o[k]
     at = os.path.join(here["folder"], name)
     part = at + ".part"
     shutil.copyfile(to, part)
@@ -615,44 +633,51 @@ def in_the_way(eye, points, all_things, own, most):
     return out
 
 
-def near_sides(all_things, way):
-    """Of a room one looks into, the walls on the camera's side and the ceiling, with what hangs on them: whole things, and
-    rooms in one piece, which lose those sides."""
+def sides(all_things):
+    """The sides of a room one looks into: its walls and its ceiling, each with the direction it lies in from the middle, as an axis and
+    1 or -1. A room in one piece has all of them."""
     shell = [t for t in all_things if t.part in ("wall", "room", "ceiling")]
     walls = [t for t in shell if t.part != "ceiling"] or shell
     low, high = np.min([t.low for t in walls], 0), np.max([t.high for t in walls], 0)
     mid, half = (low + high) / 2, np.maximum((high - low) / 2, 1e-6)
-    out, whole = [], []
+    out = []
     for t in shell:
-        if t.part == "room":
-            whole.append(t)
-        elif t.part == "ceiling":
-            if way[2] > 0.25:
-                out.append((t, 2))
+        if t.part == "ceiling":
+            out.append((t, 2, 1))
+        elif t.part == "room":
+            out += [(Side(t, a, 1), a, 1) for a in range(3)] + [(Side(t, a, -1), a, -1) for a in range(2)]
         else:
             a = int(np.argmin(t.size[:2]))
             aside = (t.mid[a] - mid[a]) / half[a]
-            if abs(aside) > 0.5 and np.sign(aside) * way[a] > 0.25:
-                out.append((t, a))
-    for t in whole:
-        for a in range(3):
-            if way[a] > 0.25:
-                out.append((Side(t.low, t.high, a, t.high[a]), a))
-            elif way[a] < -0.25 and a < 2:
-                out.append((Side(t.low, t.high, a, t.low[a]), a))
-    gone = [t for t, _ in out if isinstance(t, Thing)]
-    for t in all_things:
-        if not t.part and any((t.mid >= w.low - 0.15).all() and (t.mid <= w.high + 0.15).all() and t.size[a] <= 0.35 for w, a in out if a < 2):
-            gone.append(t)
-    return gone, whole
+            if abs(aside) > 0.5:
+                out.append((t, a, 1 if aside > 0 else -1))
+    return out
 
 
 class Side:
-    """A side of a room that's in one piece, as thick as a wall."""
+    """A side of a room that's in one piece."""
 
-    def __init__(self, low, high, a, at):
-        self.low, self.high = low.copy(), high.copy()
-        self.low[a] = self.high[a] = at
+    def __init__(self, t, a, side):
+        self.low, self.high = t.low.copy(), t.high.copy()
+        self.low[a] = self.high[a] = t.high[a] if side > 0 else t.low[a]
+
+
+def hangs(t, all_sides):
+    """Which wall a thing hangs on, as an axis and a direction: a window, a curtain, a picture (None: it doesn't)."""
+    if t.part:
+        return None
+    for w, a, side in all_sides:
+        if a < 2 and (t.mid >= w.low - 0.15).all() and (t.mid <= w.high + 0.15).all() and t.size[a] <= 0.35:
+            return a, side
+    return None
+
+
+def near_sides(all_things, way):
+    """Of a room one looks into, the walls on the camera's side and the ceiling, with what hangs on them, and the rooms in one piece,
+    which lose those sides."""
+    near = [x for x in sides(all_things) if x[2] * way[x[1]] > 0.25]
+    gone = [t for t, _, _ in near if isinstance(t, Thing)] + [t for t in all_things if hangs(t, near)]
+    return gone, [t for t in all_things if t.part == "room"]
 
 
 def without_sides(t, way):
@@ -689,14 +714,14 @@ def even_light(s, way):
         w.use_nodes = True
     for n in w.node_tree.nodes:
         if n.type == "BACKGROUND":
-            n.inputs["Color"].default_value, n.inputs["Strength"].default_value = (0.8, 0.86, 1, 1), 0.2
-    w.light_settings.distance, w.light_settings.ao_factor = 1.2, 0.3
+            n.inputs["Color"].default_value, n.inputs["Strength"].default_value = (0.8, 0.86, 1, 1), 0.12
+    w.light_settings.distance, w.light_settings.ao_factor = 1.0, 0.2
     s.world = w
     s.cycles.use_fast_gi, s.cycles.fast_gi_method = True, "ADD"
     made = [w]
     side = np.cross(way, (0, 0, 1))
     side = side / np.linalg.norm(side) if np.linalg.norm(side) > 1e-6 else np.array((1.0, 0, 0))
-    for d, power in ((way + 0.5 * side + np.array((0, 0, 0.6)), 1.0), (way - 0.8 * side, 0.35), (np.array((0.1, 0.1, 1.0)), 0.3)):
+    for d, power in ((way + 0.7 * side + np.array((0, 0, 0.8)), 1.3), (way - 1.2 * side, 0.25), (np.array((0.1, 0.1, 1.0)), 0.45)):
         l = bpy.data.lights.new("chimera-look", "SUN")
         l.energy, l.angle, l.use_shadow = power, 0.3, False
         o = bpy.data.objects.new("chimera-look", l)
@@ -888,6 +913,31 @@ def into(all_things):
     if within:
         return len(within) * 2 >= len(stand)
     return not any(t.words & {"roof", "house", "building", "facade", "cottage", "hut", "barn", "cabin", "castle", "tower"} for t in all_things)
+
+
+def space_inside(all_things):
+    """The space between the walls of a room, a little less than up to them: from there lines go to every side, and most end at one
+    distance. Where there's no wall or ceiling it's without end."""
+    shell = [t for t in all_things if t.part in ("wall", "room", "ceiling")]
+    walls = [t for t in shell if t.part != "ceiling"]
+    low, high = np.min([t.low for t in walls], 0), np.max([t.high for t in walls], 0)
+    mid, size = (low + high) / 2, high - low
+    out = [np.full(3, -1e6), np.full(3, 1e6)]
+    for a, side in ((0, -1), (0, 1), (1, -1), (1, 1), (2, 1)):
+        way = Vector([side if i == a else 0 for i in range(3)])
+        b, c = [i for i in range(3) if i != a]
+        far = []
+        for u in (-0.3, -0.15, 0, 0.15, 0.3):
+            for v in (-0.3, 0, 0.3):
+                p = mid.copy()
+                p[b] += u * size[b]
+                p[c] += v * size[c]
+                hits = [h[3] for h in (t.bvh.ray_cast(Vector(p), way) for t in shell) if h[0] is not None]
+                if hits:
+                    far.append(min(hits))
+        if len(far) >= 5:
+            out[1 if side > 0 else 0][a] = mid[a] + side * (float(np.median(far)) - 0.004)
+    return out
 
 
 def sample(own, inner, one):

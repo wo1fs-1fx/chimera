@@ -86,6 +86,7 @@ type ownBlenders struct {
 	names   map[string]string // each scene's path without its ending, and the chat that writes there
 	freed   chan struct{}     // closed, and made anew, when one may be to be had
 	stopped bool
+	asks    atomic.Bool // its server is being asked which tools it has (view)
 }
 
 // ownBlender is a chat's. With its turn (live.turn), but for what says otherwise.
@@ -322,10 +323,25 @@ func (sc *OwnScene) sceneIn(folder string, taken func(name string) bool) OwnScen
 
 // ---------- a place ----------
 
-// view is how the page shows the way into a chat's own Blender (programRow).
-func (o *ownBlenders) view(p *outsideProgram, r *programRow) {
-	if p.Of != "" {
-		r.Of, r.Why, r.Open, r.Port, r.Usual = p.Of, o.why(), true, 0, 0
+// view is how the page shows the way into a chat's own Blender (programRow). Which tools there are its server says: it's asked the
+// first time somebody wants to see them.
+func (o *ownBlenders) view(s *ProgramStore, p *outsideProgram, r *programRow) {
+	if p.Of == "" {
+		return
+	}
+	r.Of, r.Why, r.Open, r.Port, r.Usual = p.Of, o.why(), true, 0, 0
+	s.mu.Lock()
+	known := len(s.listed[p.ID].tools) > 0
+	s.mu.Unlock()
+	if r.On && r.Why == "" && !known && o.asks.CompareAndSwap(false, true) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), mcpStartWait)
+			defer cancel()
+			if _, err := s.toolsOf(ctx, p); err == nil {
+				o.app.changed(revPrograms)
+				o.asks.Store(false)
+			} // else it isn't asked again and again by a page that looks every few seconds
+		}()
 	}
 }
 

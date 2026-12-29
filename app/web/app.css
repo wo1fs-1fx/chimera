@@ -742,6 +742,11 @@ details.tool-call.err > summary { color: var(--amber); }
 .rail .sel select { flex: 1; min-width: 0; max-width: 100%; }
 .rail .check { margin-top: 10px; justify-content: space-between; flex-direction: row-reverse; }
 .rail .check span { flex: 1; }
+.own-ways { margin: 4px 0 2px; } /* which Blender (programs-own.js) */
+.rail .own-way { flex-direction: row; justify-content: flex-start; align-items: flex-start; }
+.own-way input { margin: 2px 0 0; accent-color: var(--ice); }
+.own-way small { display: block; margin-top: 2px; color: var(--lead); font-size: 11.5px; line-height: 1.4; }
+.own-way.off { cursor: default; }
 .rail .engine-line { margin-top: 8px; display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 4px 9px; align-items: baseline; }
 .rail .engine-line .led { align-self: center; }
 .rail .engine-line > :not(.led) { grid-column: 2; }

@@ -39,7 +39,7 @@ const chatPrograms = () => (programs.list || []).filter((p) => p.on && chatWorkI
 const programNames = (eng) => (eng && eng.tools ? chatPrograms().flatMap((p) => p.tools || []) : []);
 // What a model does with one, for Session's list; null for another tool.
 function programWords(name) {
-  const p = (programs.list || []).find((x) => (x.does || {})[name] || (x.tools || []).includes(name));
+  const p = [...chatPrograms(), ...(programs.list || [])].find((x) => (x.does || {})[name] || (x.tools || []).includes(name));
   return p ? [(p.does || {})[name] || `works in ${p.name}`, p.open] : null;
 }
 // What those it's still to get will add to each of its requests: a chat that has begun with some has them in its own count.
@@ -52,10 +52,10 @@ function programTokens(cs) {
 function programsSwitchHTML(eng, task) {
   if (task) return "";
   watchPrograms();
-  return (programs.list || []).filter((p) => p.server || chatWorkIn().includes(p.id)).map((p) => programRow(p, eng)).join("");
+  return (programs.list || []).filter((p) => !p.of && (p.server || chatWorkIn().includes(p.id))).map((p) => programRow(p, eng)).join("");
 }
 function programRow(p, eng) {
-  const on = p.on && chatWorkIn().includes(p.id), t = eng ? null : toolsModel(), picked = pickedModel(), name = esc(p.name);
+  const own = !!inOwnWay(p.id), on = own || p.on && chatWorkIn().includes(p.id), t = eng ? null : toolsModel(), picked = pickedModel(), name = esc(p.name);
   const best = ((S && S.ollama_tools) || {}).best;
   const other = best ? ` ${esc(shortModel(best))} can: pick it in Model.` : "";
   let can = true, note = "";
@@ -64,6 +64,7 @@ function programRow(p, eng) {
   else if (eng && !eng.tools) [can, note] = [false, `${esc(eng.name)} can't use tools here.${other}`];
   else if (t && t.why) [can, note] = [false, `${esc(shortModel(t.name))} ${esc(t.why)}.${other}`];
   else if (!eng && !t) [can, note] = [false, `It takes a model on this computer that can use tools.${other}`];
+  else if (own || !on && wayIn(p.id) !== p.id) note = ownNote(p, eng ? esc(eng.name) : picked.model ? esc(shortModel(t.name)) : `Best available, ${esc(shortModel(t.name))} here,`, on, t && t.small);
   else if (!p.open) note = `<span class="warn">${name} isn't open, or its MCP add-on is off.</span> Open it, and switch the add-on on in its Preferences, under Add-ons.`;
   else {
     const who = eng ? esc(eng.name) : picked.model ? esc(shortModel(t.name)) : `Best available, ${esc(shortModel(t.name))} here,`;
@@ -73,13 +74,13 @@ function programRow(p, eng) {
       : `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there.`;
     if (t && t.small) note += " Small models often get this wrong: look at what it made.";
   }
-  return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. A new chat starts with it off."><input type="checkbox" data-work-in="${esc(p.id)}"${on ? " checked" : ""}${!can && !on ? " disabled" : ""}><span>Work in ${name}</span></label><p class="rail-note">${note}</p></div>`;
+  return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. A new chat starts with it off."><input type="checkbox" data-work-in="${esc(p.id)}"${on ? " checked" : ""}${!can && !on ? " disabled" : ""}><span>Work in ${name}</span></label><p class="rail-note">${note}</p>${on ? ownWays(p) : ""}</div>`;
 }
 
 // setWorkIn has the open chat, or the one the next message makes, work in a program or not. Switching it on is your yes to
 // the program for models here, too.
 async function setWorkIn(id, on) {
-  const s = railSess(), was = chatWorkIn(), now = [...was.filter((x) => x !== id), ...(on ? [id] : [])];
+  const s = railSess(), was = chatWorkIn(), now = [...was.filter((x) => wayOf(x) !== wayOf(id)), ...(on ? [id] : [])]; // the one way or the other (programs-own.js)
   try {
     if (s) {
       await api("PATCH", `/api/sessions/${encodeURIComponent(s.id)}`, { work_in: now });
@@ -115,7 +116,7 @@ function renderProgramsSettings() {
 
 document.addEventListener("change", async (e) => {
   const sw = e.target.closest && e.target.closest("[data-work-in]"), port = e.target.closest && e.target.closest("[data-program-port]");
-  if (sw) { setWorkIn(sw.dataset.workIn, sw.checked); return; }
+  if (sw) { setWorkIn(sw.checked ? wayIn(sw.dataset.workIn) : sw.dataset.workIn, sw.checked); return; }
   if (!port) return;
   try {
     programs.list = (await api("POST", `/api/programs/${encodeURIComponent(port.dataset.programPort)}`, { port: Number(port.value) || 0 })).programs || programs.list;
