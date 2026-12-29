@@ -82,6 +82,7 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
 - Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while.
 - A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
+- The answer is a message in a chat: text with Markdown titles. No HTML and no file, unless the request asks for one.
 - "keep" is what makes them fit together: the language, the tone, the length of each, whether they're numbered, the names and numbers they share.
 - "pattern" shows how one of the things looks from its title to its last line, with … for the words. It has everything in it that the request asks of each, and that somebody who uses it needs. For a quiz: "## Question 12\n\n…?\n\nA) …\nB) …\nC) …\nD) …\n\n**Right answer: C.** …"
 
