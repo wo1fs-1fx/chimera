@@ -49,7 +49,8 @@ type hydraLead struct {
 	run    string  // the chat
 	req    chatReq // the message as it was sent; Better: keep improving
 	goal   string  // its words
-	before string  // the chat so far, for whoever plans ("" at its start)
+	before string  // the chat so far, in short, for the question how it's done ("" at its start)
+	lately string  // and with its last reply whole, for whoever plans and writes: "make them funnier" is about all of it
 	title  string  // what the run is called, once somebody has said
 	ctx    context.Context
 	stop   context.CancelFunc
@@ -82,7 +83,10 @@ type hydraEnd struct {
 	Why  string // why nothing came of it
 }
 
-const hydraMost = 8 * time.Minute // for one answer
+const (
+	hydraMost   = 8 * time.Minute  // for one answer
+	hydraLetsGo = 10 * time.Second // and for its end, once it's called off
+)
 
 var errHydraLong = errors.New("it took too long")
 
@@ -108,7 +112,7 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, text string, histo
 	l := a.newHydraLead(gen.sessionID, req, text)
 	if n := len(s.Messages) - 2; n > 0 {
 		if h := buildHistory(s.Messages[:n]); len(h) > 0 {
-			l.before = strings.TrimSuffix(contextBlock(h), "The task:\n")
+			l.before, l.lately = strings.TrimSuffix(contextBlock(h), "The task:\n"), lastWhole(h)
 		}
 	}
 	way, why := l.pick(ctx, gen, s, history)
@@ -119,6 +123,28 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, text string, histo
 	}
 	gen.mu.Unlock()
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
+}
+
+const hydraLastReply = 40_000 // characters of it that go to everybody who writes
+
+// lastWhole is the chat's last messages for whoever writes on in it: the earlier ones in short, the last reply whole.
+func lastWhole(h []ChatMessage) string {
+	h = h[max(0, len(h)-6):]
+	last := len(h) - 1
+	for last > 0 && h[last].Role != "assistant" {
+		last--
+	}
+	var b strings.Builder
+	b.WriteString("Earlier in this chat:\n")
+	for i, m := range h {
+		most := 2500
+		if i == last {
+			most = hydraLastReply
+		}
+		fmt.Fprintf(&b, "\n[%s]\n%s\n", m.Role, truncate(m.Content, most))
+	}
+	b.WriteString("\n---\n")
+	return b.String()
 }
 
 func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {
@@ -196,7 +222,11 @@ func (a *App) hydraLanes(private bool, want string) []hydraLane {
 		return lanes
 	}
 	if m, ok := hydraModel(a.annotate(a.ollama.State().Models), want, noEngine); ok {
-		lanes = append(lanes, hydraSeats(hydraLane{name: cfg.DeviceName, here: true}, m, hydraPlacesHere(m))...)
+		n := m.Places
+		if a.hydraPlaces != nil {
+			n = a.hydraPlaces(m)
+		}
+		lanes = append(lanes, hydraSeats(hydraLane{name: cfg.DeviceName, here: true}, m, n)...)
 	}
 	return lanes
 }
@@ -230,9 +260,6 @@ func hydraLanesOf(devices []DeviceView, cfg Config, engineUp, private bool, want
 func noEngine(m ModelInfo) bool { return !m.Engine }
 
 const hydraSeatsMost = 4 // at one computer
-
-// hydraPlacesHere is how many answers at once a model gives here (a test's own).
-var hydraPlacesHere = func(m ModelInfo) int { return m.Places }
 
 func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
 	l.model, l.params, l.speed, l.sees = m.Name, m.ParamsB, m.Speed(), m.HasCap("vision")
@@ -330,10 +357,11 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 	defer late.Stop()
 	defer look.Stop()
 	var away time.Time
+	var enough <-chan time.Time
 	over := ctx.Done()
 	call := func(off error) { // it's called off, for that reason
 		if err == nil {
-			err, over = off, nil
+			err, over, enough = off, nil, time.After(hydraLetsGo)
 			_ = g.Cancel(gen.id)
 		}
 	}
@@ -345,6 +373,8 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 			call(ctx.Err())
 		case <-late.C:
 			call(errHydraLong)
+		case <-enough: // it doesn't end although it was called off: nobody waits for it
+			return said, err
 		case <-look.C:
 			if l.there(on) {
 				away = time.Time{}
