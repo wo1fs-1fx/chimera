@@ -93,7 +93,7 @@ Answer with this JSON and nothing else:
  "lists": ["what an encyclopedia would call a list of them"],
  "searches": ["a web search that finds lists of them"]}
 
-- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, say how it is with them, so that nobody has to decide it alone: those only partly in a place, closed ones, new versions of an old one.
+- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
 - unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
@@ -722,6 +722,14 @@ func (c *tableColumn) told(n int) string {
 		what = "a number, " + firstOf(c.Unit, "as it stands")
 	}
 	return fmt.Sprintf("%d. %s (%s): %s", n, c.Name, what, firstOf(c.Counts, c.Name))
+}
+
+// withUnit is a value as words have it: 624 feet.
+func (c *tableColumn) withUnit(value string) string {
+	if c.Unit == "" || strings.Trim(value, "0123456789.,") != "" { // "1 kg" has its own
+		return value
+	}
+	return value + " " + c.Unit
 }
 
 // head is a column's heading, with what it's measured in.

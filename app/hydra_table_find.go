@@ -492,9 +492,8 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	mu.Unlock()
 	r.count("names found", len(all))
 	things := p.gather(all)
-	if n := max(4*p.many, 2*tableLookEach); p.many > 0 && len(things) > n { // the most named of them
-		slices.SortStableFunc(things, func(a, b *tableThing) int { return b.weight() - a.weight() })
-		things = things[:n]
+	if n := max(4*p.many, 2*tableLookEach); p.many > 0 && len(things) > n {
+		things = r.nearest(things, n)
 	}
 	things = r.known(things)
 	things = r.lookOver(things, "")
@@ -506,6 +505,65 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	}
 	slices.SortStableFunc(things, func(a, b *tableThing) int { return b.weight() - a.weight() })
 	return r.choose(things), nil
+}
+
+// ahead is the figure that says which come first, as a list has it already.
+func (r *tableRun) ahead(t *tableThing) (x float64, ok bool) {
+	if r.p.rank < 0 {
+		return 0, false
+	}
+	c := r.p.Columns[r.p.rank]
+	for _, f := range t.facts {
+		for _, part := range strings.Split(f.text, " | ") {
+			if !c.about(part) {
+				continue
+			}
+			if c.Kind != tableNumber {
+				if y, err := strconv.ParseFloat(yearRe.FindString(part), 64); err == nil {
+					return y, true
+				}
+				continue
+			}
+			for _, a := range amountsOf(part, c.unit) {
+				if h, bad := c.checkNumber(a.text, part); bad == "" {
+					return h.cell.Num, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+// firstOnes is those whose figure a list has, the first of them first.
+func (r *tableRun) firstOnes(things []*tableThing) (out []*tableThing) {
+	x := map[*tableThing]float64{}
+	for _, t := range things {
+		if n, ok := r.ahead(t); ok {
+			x[t] = n
+			out = append(out, t)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *tableThing) int {
+		if r.p.up {
+			return cmp.Compare(x[a], x[b])
+		}
+		return cmp.Compare(x[b], x[a])
+	})
+	return out
+}
+
+// nearest is n of the things: those that were named most, and where the message wants the largest or the oldest half of them
+// by the figure a list has, however seldom they were named.
+func (r *tableRun) nearest(things []*tableThing, n int) []*tableThing {
+	first := r.firstOnes(things)
+	out := slices.Clone(first[:min(len(first), n/2)])
+	slices.SortStableFunc(things, func(a, b *tableThing) int { return b.weight() - a.weight() })
+	for _, t := range things {
+		if len(out) < n && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // choose has several computers pick those that go into a table of so many, by the message's words: which cameras are
@@ -552,6 +610,10 @@ func (r *tableRun) choose(things []*tableThing) []*tableThing {
 		for i, n := range picks {
 			score[from[n]] += 1 + .2*float64(len(picks)-i)/float64(len(picks))
 		}
+	}
+	first := r.firstOnes(from)
+	for _, t := range first[:min(len(first), p.many)] { // and a list that has the figure counts as one of them
+		score[t]++
 	}
 	things = slices.Clone(things)
 	slices.SortStableFunc(things, func(a, b *tableThing) int { return cmp.Compare(score[b], score[a]) })

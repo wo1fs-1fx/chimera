@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,6 +53,9 @@ func TestTheLimitsOfATable(t *testing.T) {
 		if got := strings.Join(out, " "); got != x.out {
 			t.Errorf("%q with %v leaves out %q instead of %q", x.message, x.most, got, x.out)
 		}
+	}
+	if c := aColumn(tableNumber, "Weight", "grams"); c.withUnit("1,200") != "1,200 grams" || c.withUnit("1 kg") != "1 kg" {
+		t.Error("a value with its unit")
 	}
 	p := &tablePlan{message: "models since October 2026", Columns: []*tableColumn{{Name: "Released", Kind: tableDate}}, Limits: []*tableLimit{{Column: "Released", Least: "2026-10-01"}}}
 	p.tidy()
@@ -111,7 +115,7 @@ func TestAColumnThatSaysTheSameAsAnother(t *testing.T) {
 		t.Errorf("%v, by column %d, %+v", names, r.p.rank, r.things[4].cells)
 	}
 	in, out := r.rows()
-	if in = r.chosen(in, &out); len(in) != 4 || in[0].name != "Lake 0" || len(out) != 1 || out[0].why != "Depth: 500, and 4 others come before it" {
+	if in = r.chosen(in, &out); len(in) != 4 || in[0].name != "Lake 0" || len(out) != 1 || out[0].why != "Depth: 500 feet, and 4 others come before it" {
 		t.Errorf("%d rows, left out %+v", len(in), out)
 	}
 	r = make([]float64{900, 800, 700, 600, 0})
@@ -122,6 +126,51 @@ func TestAColumnThatSaysTheSameAsAnother(t *testing.T) {
 	r = make([]float64{900, 800, 710, 599, 0}) // but half of them don't
 	if r.oneColumn(); len(r.p.Columns) != 4 {
 		t.Error("a column is gone that says something else")
+	}
+}
+
+// "The three deepest lakes": one that hardly anybody named is among them when a list says how deep it is.
+func TestThoseThatComeFirstByAListsFigures(t *testing.T) {
+	p := &tablePlan{message: "the three deepest lakes with their depth", One: "lake", Many: "3", First: tableFirstBy{"Depth", "most"}, Columns: []*tableColumn{{Name: "Depth", Kind: tableNumber, Unit: "feet", Asked: "depth", Look: []string{"deep"}}}}
+	p.tidy()
+	l := &hydraLead{}
+	l.ctx, l.stop = context.WithCancel(context.Background())
+	defer l.stop()
+	r := &tableRun{l: l, p: p}
+	var things []*tableThing
+	put := func(name, fact string, named int) {
+		x := &tableThing{name: name, by: map[string]bool{}}
+		for i := range named {
+			x.by[fmt.Sprint("model ", i)] = true
+		}
+		if fact != "" {
+			x.facts = []tableLine{{fact, "https://lakes.example/list"}}
+		}
+		things = append(things, x)
+	}
+	put("Cedar", "Name: Cedar | Area: 9 acres | Depth: 100 ft", 3)
+	put("Elk", "Name: Elk | Depth (ft): 90 | Area: 900 acres", 3)
+	put("Gull", "", 3)
+	put("Heron", "", 2)
+	put("Pine", "Name: Pine | Maximum depth: 248 m (814 ft)", 1)
+	put("Fern", "Name: Fern | Area: 5,000 acres", 1)
+	var got []string
+	for _, x := range r.nearest(slices.Clone(things), 4) {
+		got = append(got, x.name)
+	}
+	if strings.Join(got, " ") != "Pine Cedar Elk Gull" {
+		t.Errorf("%v", got)
+	}
+	if n, ok := r.ahead(things[4]); !ok || n != 814 {
+		t.Errorf("%v %v", n, ok)
+	}
+	p.up = true // the shallowest
+	if got := r.firstOnes(things); len(got) != 3 || got[0].name != "Elk" {
+		t.Errorf("%d, %s first", len(got), got[0].name)
+	}
+	p.rank = -1
+	if got := r.nearest(things, 2); got[0].name != "Cedar" || len(got) != 2 || len(r.firstOnes(things)) != 0 {
+		t.Error("without a rank it's those that were named most")
 	}
 }
 

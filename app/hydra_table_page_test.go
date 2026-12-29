@@ -155,6 +155,10 @@ func TestATablesPageInABrowser(t *testing.T) {
 				}
 			}
 		}
+		if os.Getenv("CHIMERA_TABLE_SHOTS") != "" { // what stands under the table
+			js("all('details').forEach((d) => { d.open = true; }); one('h2').scrollIntoView(); return 1")
+			shot(fmt.Sprint("below-", wide))
+		}
 		log.mu.Lock()
 		if len(log.exceptions)+len(log.errors)+len(log.failed) > 0 {
 			t.Errorf("at %d: %v %v %v", wide, log.exceptions, log.errors, log.failed)

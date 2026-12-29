@@ -917,10 +917,10 @@ func (r *tableRun) beyond(t *tableThing) string {
 			return strings.Compare(cell.Value[:n], d[0][:n])
 		}
 		if x.least != "" && against(x.least) < 0 {
-			return fmt.Sprintf("%s: %s, and %s is the least", c.Name, cell.Value, x.least)
+			return fmt.Sprintf("%s: %s, and %s is the least", c.Name, c.withUnit(cell.Value), c.withUnit(x.least))
 		}
 		if x.most != "" && against(x.most) > 0 {
-			return fmt.Sprintf("%s: %s, and %s is the most", c.Name, cell.Value, x.most)
+			return fmt.Sprintf("%s: %s, and %s is the most", c.Name, c.withUnit(cell.Value), c.withUnit(x.most))
 		}
 	}
 	return ""

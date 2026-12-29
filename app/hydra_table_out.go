@@ -422,7 +422,7 @@ func (r *tableRun) chosen(in []*tableThing, out *[]tableLeft) []*tableThing {
 		for _, t := range in[r.p.many:] {
 			why := fmt.Sprintf("no page that was read says its %s, and that decides which come first", lowerFirstWord(r.p.Columns[k].Name))
 			if !t.cells[k].empty() {
-				why = fmt.Sprintf("%s: %s, and %d others come before it", r.p.Columns[k].Name, t.cells[k].Value, r.p.many)
+				why = fmt.Sprintf("%s: %s, and %d others come before it", r.p.Columns[k].Name, r.p.Columns[k].withUnit(t.cells[k].Value), r.p.many)
 			}
 			*out = append(*out, tableLeft{t.name, why, t.page()})
 		}
