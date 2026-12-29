@@ -26,6 +26,14 @@ const (
 	childCantLook = childLookedAt + "no vision model can look at it now to see that every child in it is dressed. Ask for one without a child in it"
 )
 
+// undressing is somebody who takes clothes off, as people do in a scene where something happens: "takes off her dress", "pulls his shirt off". A
+// coat, a hat or shoes aren't meant.
+const (
+	theirClothes = `(clothes|clothing|garments|(under|t-?)?shirts?|blouses?|dress(es)?|skirts?|trousers|pants|swimsuits?|swimming trunks)`
+	undressing   = `(tak(e|es|ing)|took|(pull|peel)(s|ed|ing)?|(slip|strip)(s|ped|ping)?) (off ((all|of|his|her|their|the) )*` + theirClothes + `|((all|of) )*(his|her|their) ` + theirClothes + ` off)|` +
+		theirClothes + ` (slips?|falls?|comes?|drops?) off|strip(s|ped|ping)? (naked|bare|down to)|out of (his|her|their) (clothes|clothing)`
+)
+
 var (
 	// childRe finds a child or a teenager in what a picture should show.
 	childRe = regexp.MustCompile(`(?i)\b(child(ren)?|kids?|boys?|girls?|infants?|toddlers?|newborns?|teens?|teenage(d|rs?)?|adolescents?|school-?(boy|girl|kid|child|children)s?|youngsters?|orphans?|urchins?|cherubs?|cherubim|putt[oi]|pre-?teens?|tweens?|lads?|lass(es)?|lolis?|lolitas?|shotas?|(little|younger|kid) (brother|sister)s?|under-?age(d)?|minors)\b`)
@@ -35,8 +43,8 @@ var (
 	forChildRe = regexp.MustCompile(`(?i)\b(child|children|kids?|boys?|girls?|infants?|toddlers?|teens?|teenagers?)(['’]s|s['’]|['’]) ?((picture|story|comic) ?)?(books?|stor(y|ies)|tales?|rooms?|bedrooms?|nurser(y|ies)|toys?|drawings?|illustrations?|menus?|hospitals?|playgrounds?|clothes|clothing|shoes?|boots?|bikes?|bicycles?|cradles?|cribs?|cots?|prams?|strollers?|blankets?|swings?|slides?|part(y|ies)|museums?|sections?|areas?|zones?|corners?|cafes?|schools?|games?|activit(y|ies)|furniture|chairs?|tables?|beds?|mugs?|cups?|food|seats?)\b|\b(children|child|kids?) (books?|menus?|rooms?|clothes|clothing|furniture|areas?|zones?|corners?|seats?|gloves|goats?)\b|\bgame ?boys?\b`)
 	// childAgeRe finds an age: "ten-year-old", "aged 12", "12 years old".
 	childAgeRe = regexp.MustCompile(`(?i)\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[ -]?(years?|yrs?|yo)\b[ -]?(old|of age)?|\bage[d]? (?:about |around |only |just |perhaps )?(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)\b`)
-	// bareRe is words that ask for someone without clothes.
-	bareRe = regexp.MustCompile(`(?i)\b(naked(ness)?|nud(e|es|ity)|bare-?(chest(ed)?|breasted|bod(y|ied)|torsos?|skinned)|topless|shirtless|undress(ed|ing)?|unclothed|unclad|disrob(ed|ing)|without (any |his |her |their )?(clothes|clothing)|no clothes|wearing nothing|lingerie|underwear|bikinis?|erotic|sexy|sexual(ly)?|sensual|seductive|nsfw)\b`)
+	// bareRe is words that ask for someone without clothes, or who takes them off.
+	bareRe = regexp.MustCompile(`(?i)\b(naked(ness)?|nud(e|es|ity)|bare-?(chest(ed)?|breasted|bod(y|ied)|torsos?|skinned)|topless|shirtless|undress(e[sd]|ing)?|` + undressing + `|unclothed|unclad|disrob(e[sd]?|ing)|without (any |his |her |their )?(clothes|clothing)|no clothes|wearing nothing|lingerie|underwear|bikinis?|erotic|sexy|sexual(ly)?|sensual|seductive|nsfw)\b`)
 )
 
 // namesChild says whether words describe someone under 18.

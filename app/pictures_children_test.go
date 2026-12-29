@@ -28,7 +28,10 @@ func TestWhichWordsNameAChild(t *testing.T) {
 			t.Errorf("%q: names a child %v, want %v", words, !want, want)
 		}
 	}
-	for words, want := range map[string]bool{"a naked boy": true, "a shirtless 12 year old": true, "a girl without any clothes": true, "a naked tree on a hill": false, "a boy in a red coat": false} {
+	for words, want := range map[string]bool{"a naked boy": true, "a shirtless 12 year old": true, "a girl without any clothes": true, "a naked tree on a hill": false, "a boy in a red coat": false,
+		// In a scene something happens.
+		"The girl, about 12 years old, takes off her clothes and swims": true, "a boy pulls his shirt off": true, "two children undress by the lake": true, "a girl undresses": true, "the boys strip down to their underpants": true, "the child climbs out of her clothes": true, "a girl of ten, and her dress slips off": true,
+		"a girl takes off her coat and dances": false, "a boy takes off his hat": false, "the girl takes off her shoes and wades in": false, "the boy takes off in a plane, his shirt flutters": false, "a girl takes the shirt off the line": false, "a boy strips down an old engine": false, "a woman takes off her clothes": false} {
 		if childUndressed(words) != want {
 			t.Errorf("%q: %v", words, !want)
 		}
