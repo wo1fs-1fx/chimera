@@ -224,7 +224,7 @@ func (a *App) keepCoat(s itsStuff, m assetMade) {
 func (a *App) coversFor(run *assetRun, scope pluginScope) {
 	run.coatKept, run.keepCoat = a.shelfCoat, a.keepCoat
 	if canLift() {
-		run.lift = liftThing
+		run.lift, run.things = liftThing, whatStandsOut
 	}
 	if a.canCheckCharacters(scope) {
 		run.stuffSeen = func(ctx context.Context, cut []byte) (itsStuff, bool) { return a.stuffSeen(ctx, scope, cut) }

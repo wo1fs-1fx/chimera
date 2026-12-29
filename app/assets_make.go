@@ -362,6 +362,7 @@ type assetJob struct {
 	sizing  bool   // finishing started
 	part    float64
 	where   []string
+	before  *assetMade // a layer that's drawn once more, as its first picture gave it (nil: that gave none)
 }
 
 type assetStep struct {
@@ -416,8 +417,10 @@ type assetRun struct {
 	taken func(m assetMaker) bool
 	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
 	onDone func(j *assetJob)
-	// lift cuts a thing out of a picture whose backdrop isn't even (nil: nothing here can; assets_lift.go).
-	lift func(ctx context.Context, picture []byte) (aLift, error)
+	// lift cuts a thing out of a picture whose backdrop isn't even, and things finds all that stand out in one (nil: nothing
+	// here can; assets_lift.go).
+	lift   func(ctx context.Context, picture []byte) (aLift, error)
+	things func(ctx context.Context, img *image.NRGBA) ([][]float64, error)
 	// Materials to cover things with (assets_covered.go): those that are kept, what keeps a new one, and what looks at a
 	// thing's picture to say what it's made of (nil: none, nobody, nothing can look).
 	coatKept  func(itsStuff) (coat, bool)

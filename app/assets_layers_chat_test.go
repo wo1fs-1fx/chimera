@@ -53,7 +53,6 @@ func TestASceneAfterAPainting(t *testing.T) {
 	a.skills.installBuiltins()
 	sceneStandIns(t, a, true)
 	const w, h = 480, 270
-	layer := layerDrawn(t, w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255})
 	var mu sync.Mutex
 	var heads []string
 	usual := a.assetSteps
@@ -62,7 +61,7 @@ func TestASceneAfterAPainting(t *testing.T) {
 		heads = append(heads, head)
 		mu.Unlock()
 		if strings.Contains(string(input), "flat, solid") {
-			return []StepFile{{Name: "p.png", Data: layer}}, "", nil
+			return []StepFile{{Name: "p.png", Data: layerFor(t, string(input), w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255})}}, "", nil
 		}
 		return usual(ctx, m, head, input, progress)
 	}
@@ -119,9 +118,8 @@ func TestAPaintingInAChatThatWorksInBlender(t *testing.T) {
 	sceneStandIns(t, a, true)
 	noted, _ := openBlender(t, a, "window")
 	person(t, a, yesFor("chat"))
-	layer := layerDrawn(t, 480, 270, litOn(480, 270, 230, 20, 225), color.NRGBA{90, 40, 40, 255})
-	a.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
-		return []StepFile{{Name: "p.png", Data: layer}}, "", nil
+	a.assetSteps = func(_ context.Context, _ assetMaker, _ string, input []byte, _ func(string, float64)) ([]StepFile, string, error) {
+		return []StepFile{{Name: "p.png", Data: layerFor(t, string(input), 480, 270, litOn(480, 270, 230, 20, 225), color.NRGBA{90, 40, 40, 255})}}, "", nil
 	}
 	o.next(toolsSay("These four.\n\n```chimera-assets\n"+layersAsk+"\n```"), toolsSay(paintedPage))
 	sess, _ := send(chatReq{Message: "/parallax a harbor at night", Model: "eyes:12b", Here: true, Detail: "medium", Folder: chatFolderWith(t, nil)})
@@ -209,14 +207,13 @@ func TestWhatsForThePaintingInABlenderChat(t *testing.T) {
 func TestPicturesAfterAPaintingWithTools(t *testing.T) {
 	o := newToolsOllama(t)
 	const w, h = 672, 384
-	pic := layerDrawn(t, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255})
 	var mu sync.Mutex
 	var asked []string
 	a, send := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, look)
-		return pic, nil
+		return layerFor(t, look, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255}), nil
 	})
 	a.skills.installBuiltins()
 	folder := chatFolderWith(t, nil)
@@ -262,11 +259,10 @@ func TestAnEngineAfterAPainting(t *testing.T) {
 	a.skills.installBuiltins()
 	sceneStandIns(t, a, true)
 	const w, h = 480, 270
-	layer := layerDrawn(t, w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255})
 	usual := a.assetSteps
 	a.assetSteps = func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
 		if strings.Contains(string(input), "flat, solid") {
-			return []StepFile{{Name: "p.png", Data: layer}}, "", nil
+			return []StepFile{{Name: "p.png", Data: layerFor(t, string(input), w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255})}}, "", nil
 		}
 		return usual(ctx, m, head, input, progress)
 	}
@@ -558,12 +554,11 @@ func TestMoreLayersThanAPaintingHas(t *testing.T) {
 func TestAPaintingWithoutItsSky(t *testing.T) {
 	o := newToolsOllama(t)
 	const w, h = 480, 270
-	pic := layerDrawn(t, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255})
 	a, send := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
 		if strings.Contains(look, "a night sky") {
 			return nil, errors.New("it broke")
 		}
-		return pic, nil
+		return layerFor(t, look, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255}), nil
 	})
 	a.skills.installBuiltins()
 	o.next(toolsSay("These four.\n\n```chimera-assets\n"+layersAsk+"\n```"), toolsSay(paintedPage))
@@ -574,17 +569,55 @@ func TestAPaintingWithoutItsSky(t *testing.T) {
 	}
 }
 
+// A thing that comes with surroundings of its own twice, and can't be cut out of them, is left out. The reply says so in a line, and
+// the page is written without it.
+func TestAThingThatsLeftOut(t *testing.T) {
+	o := newToolsOllama(t)
+	const w, h = 480, 270
+	var mu sync.Mutex
+	var boats []string
+	a, send := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
+		if !strings.Contains(look, "a fishing boat") {
+			return layerFor(t, look, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255}), nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		boats = append(boats, look)
+		return painted(w, h, func(x, y int) color.NRGBA { // a foggy sea, and nothing in it that anybody could find
+			v := to8(170 - 110*float64(y)/h)
+			return color.NRGBA{v, v, v + 20, 255}
+		}), nil
+	})
+	a.skills.installBuiltins()
+	folder := chatFolderWith(t, nil)
+	o.next(toolsSay("These four.\n\n```chimera-assets\n"+layersAsk+"\n```"), toolsSay(paintedPage))
+	sess, _ := send(chatReq{Message: "/parallax a harbor at night", Model: "eyes:12b", Here: true, Folder: folder})
+	sess = afterReplies(t, a, sess.ID, 4)
+	const why = `"boat" couldn't be made: it was painted with surroundings of its own, and couldn't be cut out of them`
+	if by := sess.Messages[2].Content; !strings.Contains(by, "\n- "+why) || strings.Contains(by, "boat.png") || !strings.Contains(by, "hills.png") || !strings.Contains(by, "Now write the whole page") {
+		t.Errorf("it's told\n%s", by)
+	}
+	if note := sess.Messages[1].Note; !strings.Contains(note, "Chimera made sky, hills and quay") || !strings.Contains(note, why+".") {
+		t.Errorf("the person reads %q", note)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(boats) != 2 || !strings.Contains(boats[0], "On it, by itself, whole") || !strings.Contains(boats[1], "one single thing, cut out") || slices.Contains(inAssets(folder), "boat.png") {
+		t.Errorf("the boat was asked for as %q, and there's %v", boats, inAssets(folder))
+	}
+}
+
 // Within one reply a layer that's painted again stands in the list once, as deep as it stood, and a painting that comes after
 // another has the list to itself.
 func TestLayersPaintedAgainInTheSameReply(t *testing.T) {
 	const w, h = 480, 270
 	n := 0
 	var mu sync.Mutex
-	a, _ := reachApp(t, newToolsOllama(t), func(context.Context, string) ([]byte, error) {
+	a, _ := reachApp(t, newToolsOllama(t), func(_ context.Context, look string) ([]byte, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		n++ // no two of them alike
-		return layerDrawn(t, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, uint8(20 + n), 40, 255}), nil
+		return layerFor(t, look, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, uint8(20 + n), 40, 255}), nil
 	})
 	a.skills.installBuiltins()
 	ts := &toolSet{app: a, engine: "Fake Flash", folder: chatFolderWith(t, nil), set: toolSetVersion, assets: a.gens.newEngineAssets(nil, "", chatReq{})}

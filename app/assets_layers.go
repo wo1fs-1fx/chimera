@@ -5,8 +5,9 @@ package main
 // have one, and Chimera cuts every one but the sky out here, so that its page can move a slow camera through them.
 //
 // No picture tool gives a clear background. So a layer is drawn on one strong colour that its words have nothing of, as
-// plants are (assets_cut_key.go), and taken off it by that colour. Where a tool painted something else there, it's drawn
-// once more. What still has a backdrop of its own then loses it where that's one even colour, else its upper part fades out.
+// plants are (assets_cut_key.go), and taken off it by that colour; assets_layers_words.go has the order for it. Where a tool
+// painted a whole scene there, assets_layers_own.go cuts the thing or the land out of that. What still has a backdrop of its own
+// is drawn once more, and then it loses it where that's one even colour, else its upper part fades out.
 //
 // The writer of the page doesn't see its pictures. So it's given the list of layers ready to put in, with what Chimera
 // measured: where the lights are that can flicker, and the colour of the air. What of a chat's requests is a layer at all, and
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"log"
 	"maps"
 	"math"
 	"regexp"
@@ -238,8 +240,9 @@ func lowerShare(size float64) string {
 
 // cutLayer is a layer without its backdrop, cropped to what's left: a band keeps its whole width, since it goes from edge
 // to edge. how says by what it was cut: "colour", "clouds" (by its colour as well, but that was a sky's), "even" (another even
-// backdrop) or "fade" (it had none, so its top fades out).
-func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error) {
+// backdrop), "lifted" (a thing, by what it is), "outline" (land, under a sky of its own) or "fade" (it had one that couldn't be
+// told from it, so its top fades out). find finds things in a picture (nil: nothing here can).
+func cutLayer(data []byte, a assetAsk, find thingsFinder) (img *image.NRGBA, how string, err error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", fmt.Errorf("the picture can't be read: %w", err)
@@ -251,30 +254,19 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 	}
 	img = image.NewNRGBA(image.Rect(0, 0, b.Dx()-2*in, b.Dy()-2*in))
 	draw.Draw(img, img.Bounds(), src, b.Min.Add(image.Pt(in, in)), draw.Src)
-	w, h, asPainted := img.Rect.Dx(), img.Rect.Dy(), slices.Clone(img.Pix)
-	var solid []float64
-	var behind func(i int) (r, g, b float64) // the backdrop at a point
-	key, _ := layerColour(a)
-	if most := paintedOn(img, key); most > 0 {
-		how = "colour"
-		solid, behind = unkey(img, key, most)
-		tinted(solid, w, h, a.Layer == layerThing)
-		cleanRim(img, asPainted, solid, behind)
-		if veiled(solid, w, h) > layerVeil {
-			how = "clouds"
-			softEdge(solid, w, h, a.Layer == layerThing)
-		}
-	} else if solid, behind = offEven(img, a.Layer == layerThing); solid != nil {
-		how = "even"
-		cleanRim(img, asPainted, solid, behind)
-	} else if a.Layer == layerThing {
-		return nil, "", errors.New("it couldn't be cut out of its picture")
+	solid, how := []float64(nil), ""
+	if a.Layer == layerThing {
+		img, solid, how = cutThing(img, a, find)
 	} else {
-		solid, how = fadeAbove(w, h, 1-a.Size), "fade"
+		img, solid, how = cutLand(img, a)
 	}
+	if solid == nil {
+		return nil, "", errThingStays
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
 	dropSpecks(solid, w, h)
 	least := keySolid
-	if a.Layer == layerBand && (how == "fade" || how == "clouds") { // cropped where it's a third there, it would end in a line
+	if a.Layer == layerThing || how == "fade" || how == "clouds" { // cropped where it's a third there, it would end in a line
 		least = 0.02
 	}
 	box, left := image.Rectangle{Min: image.Point{w, h}}, 0
@@ -296,6 +288,93 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 	out := image.NewNRGBA(image.Rect(0, 0, box.Dx(), box.Dy()))
 	draw.Draw(out, out.Bounds(), img, box.Min, draw.Src)
 	return out, how, nil
+}
+
+var errThingStays = errors.New("it was painted with surroundings of its own, and couldn't be cut out of them")
+
+// cutFlat takes a layer off the colour it was asked for on, or off another even one. solid is how much of each point is left
+// (nil: there was no such backdrop). What it mends of the colours stays in img.
+func cutFlat(img *image.NRGBA, a assetAsk) (solid []float64, how string) {
+	w, h, thing, asPainted := img.Rect.Dx(), img.Rect.Dy(), a.Layer == layerThing, slices.Clone(img.Pix)
+	var behind func(i int) (r, g, b float64) // the backdrop at a point
+	key, _ := layerColour(a)
+	if most := paintedOn(img, key); most > 0 {
+		solid, behind = unkey(img, key, most)
+		tinted(solid, w, h, thing)
+		cleanRim(img, asPainted, solid, behind)
+		if veiled(solid, w, h) > layerVeil {
+			return solid, "clouds"
+		}
+		return solid, "colour"
+	}
+	if solid, behind = offEven(img, thing); solid != nil {
+		cleanRim(img, asPainted, solid, behind)
+		return solid, "even"
+	}
+	return nil, ""
+}
+
+// cutThing takes a thing out of its painting. img is that painting, or the part of it that the thing is cut out of. solid is nil
+// when it can't be done: the thing was painted into a scene, or on a slab of one, and nothing here can tell what's the thing.
+func cutThing(painting *image.NRGBA, a assetAsk, find thingsFinder) (img *image.NRGBA, solid []float64, how string) {
+	w, h := painting.Rect.Dx(), painting.Rect.Dy()
+	img, _ = insideOf(painting, nil, painting.Rect)
+	solid, how = cutFlat(img, a)
+	at, there, more := painting.Rect, []float64(nil), solid == nil // more: there's more in it than the thing
+	if how == "colour" || how == "even" {
+		dropAfloat(solid, w, h)
+		if box, scene := inAScene(painting, solid, boxyThing.MatchString(a.Look)); scene {
+			if at, more = box, true; clearIn(solid, w, box) > 0.01 { // else what's like the flat colour in there is paint
+				there = solid
+			}
+		} else if how == "colour" || plain(painting, solid) {
+			softEnds(solid, w, h)
+			return img, solid, how
+		}
+	}
+	scene, _ := insideOf(painting, nil, at)
+	cut, left := insideOf(img, there, at)
+	if left = liftedOut(scene, left, severalThings.MatchString(a.Look), find); left != nil {
+		unsure := make([]bool, len(left))
+		for i, s := range left {
+			unsure[i] = s < keySure
+		}
+		bleed(cut, unsure, 3) // its rim gets the thing's colour, not that of what was behind it
+		softEnds(left, at.Dx(), at.Dy())
+		return cut, left, "lifted"
+	}
+	if more {
+		return nil, nil, ""
+	}
+	softEdge(solid, w, h, true) // clouds go on to its edges, and so may what's left of a calm sky
+	return img, solid, how
+}
+
+// cutLand takes a stretch of land out of its painting, from its left to its right edge. Where a sky of its own can't be told
+// from it, its top fades out.
+func cutLand(painting *image.NRGBA, a assetAsk) (img *image.NRGBA, solid []float64, how string) {
+	w, h := painting.Rect.Dx(), painting.Rect.Dy()
+	img, _ = insideOf(painting, nil, painting.Rect)
+	at, own := painting.Rect, true // own: it has a sky of its own
+	switch solid, how = cutFlat(img, a); {
+	case how == "colour":
+		dropAfloat(solid, w, h)
+		at, own = ownSky(solid, w, h, a.Size)
+	case how == "even": // a calm sky is as even as paper, but there's a better way for it
+		own = !plain(painting, solid)
+	}
+	if !own {
+		return img, solid, how
+	}
+	scene, _ := insideOf(painting, nil, at)
+	if left, behind := landAlone(scene); left != nil {
+		cleanRim(scene, slices.Clone(scene.Pix), left, behind)
+		return scene, left, "outline"
+	} else if how == "clouds" {
+		softEdge(solid, w, h, false)
+		return img, solid, how
+	}
+	return scene, fadeAbove(at.Dx(), at.Dy(), 1-a.Size), "fade"
 }
 
 // bandBox is the part of a picture that a band takes, of what box says there is in it: all of its width, since it goes from
@@ -629,9 +708,9 @@ func fadeAbove(w, h int, from float64) []float64 {
 	return solid
 }
 
-// layerMade is a finished layer from its picture. again: it should be drawn once more, since it came with a backdrop of its
-// own; if it did a second time (redrawn), it's used as well as it can be.
-func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err error) {
+// layerMade is a finished layer from its picture. again: it should be drawn once more, since what was asked for isn't cut out of
+// it cleanly; it's made as well as it can be all the same, or err says why it can't. find: see cutLayer.
+func layerMade(made assetMade, find thingsFinder) (out assetMade, again bool, err error) {
 	out = made
 	if made.Layer == layerBack {
 		var w, h int
@@ -644,18 +723,15 @@ func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err err
 		}
 		return out, false, nil
 	}
-	img, how, err := cutLayer(made.Picture, made.assetAsk)
-	if how != "colour" && !redrawn {
-		return made, true, nil
-	}
+	img, how, err := cutLayer(made.Picture, made.assetAsk, find)
 	if err != nil {
-		return out, false, err
+		return out, true, err
 	}
 	if out.Data, err = encodePNG(img); err != nil {
 		return out, false, err
 	}
 	out.MIME, out.Facts.Pixels = "image/png", [2]int{img.Rect.Dx(), img.Rect.Dy()}
-	if out.Lamps {
+	if out.Lamps { // looked for in what's left: a lamp's place is a share of that
 		out.Facts.Lights = lightsIn(img)
 	}
 	if out.Layer == layerBand {
@@ -667,7 +743,7 @@ func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err err
 	case "clouds":
 		out.Warning = "It was painted with a sky of its own, and some of its clouds may still be there."
 	}
-	return out, false, nil
+	return out, how == "even" || how == "clouds" || how == "fade", nil
 }
 
 // Lamps are looked for where something in a layer gives light, and in every layer of a painting by night, when windows are lit
@@ -904,25 +980,33 @@ func layersSheet(made []assetMade, failed []string, whole bool) string {
 	return b.String()
 }
 
-// layered makes a layer from its picture; errLayerAgain asks for it to be drawn once more.
+// layered makes a layer from its picture; errLayerAgain asks for it to be drawn once more. If the second picture gives none, or one
+// that something's to be said against and the first one hadn't, that one will do.
 func (r *assetRun) layered(j *assetJob, made assetMade) (assetMade, error) {
 	r.mu.Lock()
-	redrawn := j.redrawn
+	redrawn, before := j.redrawn, j.before
 	r.mu.Unlock()
-	made, again, err := layerMade(made, redrawn)
-	if again {
-		return made, errLayerAgain
-	}
-	if err != nil && made.Layer == layerThing && r.lift != nil { // the Mac's own cut-out
-		ctx := r.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		if l, lerr := r.lift(ctx, made.Picture); lerr == nil {
-			if made.Data, err = encodePNG(l.clear); err == nil {
-				made.MIME, made.Facts.Pixels = "image/png", [2]int{l.clear.Rect.Dx(), l.clear.Rect.Dy()}
+	var find thingsFinder
+	if r.things != nil {
+		find = func(img *image.NRGBA) [][]float64 {
+			things, err := r.things(cmp.Or(r.ctx, context.Background()), img)
+			if err != nil {
+				log.Printf("assets: nothing could be found in the painting of %s: %v", made.Name, err)
 			}
+			return things
 		}
+	}
+	made, again, err := layerMade(made, find)
+	switch {
+	case again && !redrawn:
+		if err == nil {
+			r.mu.Lock()
+			j.before = &made
+			r.mu.Unlock()
+		}
+		return made, errLayerAgain
+	case before != nil && (err != nil || made.Warning != "" && before.Warning == ""):
+		return *before, nil
 	}
 	return made, err
 }
