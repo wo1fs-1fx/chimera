@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -273,6 +275,37 @@ func TestWithoutItsLibraryNothingIsSaid(t *testing.T) {
 	r = triedAlone(triedPage{held: true, html: triedHTML("<p id=o></p><button id=b>Go</button>", "fetch('https://example.com/prices.json').then((r) => r.json()).then((d) => { document.getElementById('o').textContent = d.price; });")})
 	if len(r.Faults) > 0 || r.Why == "" {
 		t.Errorf("held: %q %s", r.Why, faultsSaid(r))
+	}
+}
+
+// Every button is pressed, "Turn it off" too. So nothing goes out that would really do something: no message to a server, and
+// nothing at all to another computer at home or a program on this one. The rest of the page is tried out all the same.
+func TestATrialSendsNothing(t *testing.T) {
+	triedChrome(t)
+	var mu sync.Mutex
+	var came []string
+	lamp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		mu.Lock()
+		came = append(came, q.Method+" "+q.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer lamp.Close()
+	page := triedHTML("<button id=a>Turn it on</button><button id=b>Turn it off</button><button id=c>Tell it</button><button id=d>Send the form</button><button id=e>Listen</button><button id=f>More</button><p id=o></p>",
+		"const $ = (id) => document.getElementById(id), at = '"+lamp.URL+"';\n$('a').onclick = () => { fetch(at + '/on').then((r) => r.json()).then((d) => { $('o').textContent = d.on.state; }); };\n"+
+			"$('b').onclick = () => { const x = new XMLHttpRequest(); x.onload = () => { $('o').textContent = 'Off.'; }; x.open('GET', at + '/off'); x.send(); };\n$('c').onclick = () => { navigator.sendBeacon(at + '/tell', 'x'); };\n"+
+			"$('d').onclick = async () => { const r = await fetch('https://forms.example.com/send', { method: 'POST', body: 'x' }).catch(() => null); $('o').textContent = r.status; };\n$('e').onclick = () => { new WebSocket(at.replace('http', 'ws')); };\n$('f').onclick = () => { more(); };")
+	r := triedAlone(triedPage{html: page})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(came) > 0 || r.Why != "" || len(r.Faults) != 1 || r.Faults[0].Short != "a script error when “More” was pressed" || r.used() != 6 {
+		t.Errorf("the lamp got %q; %d used: %s", came, r.used(), faultsSaid(r))
+	}
+	// One that asks at home as it opens can't be tried out at all.
+	r = triedAlone(triedPage{html: triedHTML("<p id=o></p><button id=b>Go</button>", "fetch('"+lamp.URL+"/state').then((r) => r.json()).then((d) => { document.getElementById('o').textContent = d.on.state; });")})
+	if len(came) > 0 || r.Why != "it sends something as it opens, or asks another computer at home" || len(r.Faults) > 0 {
+		t.Errorf("as it opens: the lamp got %q; %s", came, faultsSaid(r))
 	}
 }
 

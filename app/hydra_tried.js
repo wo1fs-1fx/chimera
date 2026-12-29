@@ -10,7 +10,7 @@
 
   // ---------- what a page does that nobody can see on it
   const hears = new WeakSet(); // what waits for a click
-  let keys = false, ticks = false, stirs = 0, stirred = now(), restless = false, lacks = false, pressed = null, clicked = null;
+  let keys = false, ticks = false, stirs = 0, stirred = now(), restless = false, lacks = false, sends = false, pressed = null, clicked = null;
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, ...more) {
     if (/^(click|dblclick|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend)$/.test(type) && this instanceof Element) hears.add(this);
@@ -42,9 +42,15 @@
   // Something it needs from the internet didn't come: what goes wrong then isn't its doing.
   const far = (u) => { try { const x = new URL(u, location.href); return /^(https?|wss?):$/.test(x.protocol) && x.host !== location.host; } catch { return false; } };
   listen.call(window, "error", (ev) => { const e = ev.target; if (e instanceof Element && e.tagName === "SCRIPT" && (e.type === "module" && !e.src || far(e.src))) lacks = true; }, true);
-  if (window.fetch) { const get = window.fetch; window.fetch = function (what, ...more) { const p = get.call(window, what, ...more); if (far((what && what.url) || what)) p.then((r) => { if (!r.ok) lacks = true; }, () => { lacks = true; }); return p; }; }
+  // What it would send to somebody stays here, and so does all it asks of another computer at home or of a program on this one
+  // (a lamp, a door, a server being built): "Turn it off", pressed to see whether it breaks, would really do that.
+  const home = (u) => { try { const x = new URL(u, location.href), h = x.hostname; return far(u) && (!h.includes(".") || /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.|\.(local|localhost|lan|home|internal|ts\.net)$/.test(h)); } catch { return false; } };
+  const stays = (u, how) => { const s = home(u) || (far(u) && !/^(get|head)$/i.test(how || "get")); if (s) sends = true; return s; }, NOWHERE = "://127.0.0.1:9/"; // no browser goes to that port
+  if (window.fetch) { const get = window.fetch; window.fetch = function (what, ...more) { const u = (what && what.url) || what; if (stays(u, (more[0] && more[0].method) || (what && what.method))) return Promise.reject(new TypeError("Failed to fetch")); const p = get.call(window, what, ...more); if (far(u)) p.then((r) => { if (!r.ok) lacks = true; }, () => { lacks = true; }); return p; }; }
+  if (navigator.sendBeacon) { const send = navigator.sendBeacon.bind(navigator); Navigator.prototype.sendBeacon = (u, d) => stays(u, "post") || send(u, d); }
+  for (const k of ["WebSocket", "EventSource"]) if (window[k]) window[k] = new Proxy(window[k], { construct: (t, [u, ...more], n) => Reflect.construct(t, [home(u) && stays(u) ? (k === "WebSocket" ? "ws" : "http") + NOWHERE : u, ...more], n) });
   const open = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (how, u, ...more) { if (far(u)) listen.call(this, "loadend", () => { if (!(this.status >= 200 && this.status < 400)) lacks = true; }); return open.call(this, how, u, ...more); };
+  XMLHttpRequest.prototype.open = function (how, u, ...more) { if (stays(u, how)) u = "http" + NOWHERE; else if (far(u)) listen.call(this, "loadend", () => { if (!(this.status >= 200 && this.status < 400)) lacks = true; }); return open.call(this, how, u, ...more); };
 
   // ---------- words that are drawn on a canvas
   const drawn = new WeakMap(), C2 = CanvasRenderingContext2D.prototype;
@@ -291,6 +297,6 @@
     } catch { /* one that goes on for ever */ }
     if (on) { await rest(20); await quiet(); }
     await drawnAgain();
-    return JSON.stringify({ marks: marks(first), wrong: wrong(), wide: wide(), lacks, restless: restless || ticks });
+    return JSON.stringify({ marks: marks(first), wrong: wrong(), wide: wide(), lacks, sends, restless: restless || ticks });
   };
 })();

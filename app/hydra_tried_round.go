@@ -103,6 +103,7 @@ type triedAfter struct {
 	Wrong    []triedOdd `json:"wrong"`
 	Wide     *triedOver `json:"wide"`
 	Lacks    bool       `json:"lacks"`    // something it needs from the internet didn't come
+	Sends    bool       `json:"sends"`    // it was kept from sending something, or from another computer at home
 	Restless bool       `json:"restless"` // it changes by itself
 }
 
@@ -697,8 +698,8 @@ func (r *triedRound) opened(ctx context.Context, x *triedRig, w *triedWalk, a tr
 	r.mu.Lock()
 	r.Restless = r.Restless || a.Restless
 	r.mu.Unlock()
-	if a.Lacks {
-		r.fails("something it loads from the internet didn't come")
+	if a.Lacks || a.Sends {
+		r.fails(map[bool]string{true: "something it loads from the internet didn't come", false: "it sends something as it opens, or asks another computer at home"}[a.Lacks])
 		return false
 	}
 	r.reads(ctx, x)
@@ -784,6 +785,10 @@ func (r *triedRound) step(ctx context.Context, x *triedRig, w *triedWalk, s trie
 	if last.Lacks {
 		r.fails("something it loads from the internet didn't come")
 		return "", false, errors.New(r.Why)
+	}
+	if last.Sends { // it was kept from that, so what it does next says nothing: that walk ends here
+		w.Broke = true
+		return "", true, nil
 	}
 	w.Broke = r.look(x, w, *last, m)
 	return "", w.Broke, nil
