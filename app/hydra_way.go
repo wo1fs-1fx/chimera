@@ -90,7 +90,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
-	case l.hasTools(s) && aboutFiles.MatchString(l.goal):
+	case l.filed == "" && l.hasTools(s) && aboutFiles.MatchString(l.goal):
 		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"

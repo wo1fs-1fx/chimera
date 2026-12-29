@@ -930,7 +930,7 @@ func TestAMessageWithAFileBecomesAPile(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := len(o.was())
-		gen := alikeSends(t, a, chatReq{Message: strings.TrimSpace(goal[:cut]), Model: "mid:14b", Here: true, ToolsOn: true, Attachments: []chatAttachment{at}})
+		gen := alikeSends(t, a, chatReq{Message: "Do it for the mails in the file. " + strings.TrimSpace(goal[:cut]), Model: "mid:14b", Here: true, ToolsOn: true, Attachments: []chatAttachment{at}})
 		s, r := hydraDone(t, a, gen.sessionID)
 		if !pile {
 			if r != nil || s.Messages[1].Hydra != "it goes with a file" || len(o.was())-before != 2 {
