@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -80,7 +81,7 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
 - Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while.
 - A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
-- "keep" is what makes them fit together: the language, the tone, the form and length of each, headings or none, the names and numbers they share.
+- "keep" is what makes them fit together: the language, the tone, the form and length of each, how a title is written (like "## Name", or none at all), whether they're numbered, the names and numbers they share.
 
 Answer with this JSON and nothing else:
 {"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
@@ -194,5 +195,82 @@ func joinPieces(pieces []*hydraPiece) (text string, lost []string) {
 		}
 		out = append(out, p.text)
 	}
-	return strings.Join(out, "\n\n"), lost
+	return strings.Join(alikeTitles(out), "\n\n"), lost
+}
+
+var (
+	titleLine = regexp.MustCompile(`^(#{1,6})\s+(\S.*)$`)
+	boldLine  = regexp.MustCompile(`^\*\*([^*]{1,90}?):?\*\*:?$`)
+)
+
+// alikeTitles writes the titles of all pieces as most of them do. What a piece keeps to says how a title is written, and
+// still one computer has "# Seeded rye" and the next "**Soda bread**" (seen on Dec 29 2026).
+func alikeTitles(pieces []string) []string {
+	if len(pieces) < 2 {
+		return pieces
+	}
+	const bold = 7 // as if it were a level below the six of #
+	style := func(text string) int {
+		top, bolds := 0, 0
+		eachLine(text, func(line string) string {
+			if m := titleLine.FindStringSubmatch(line); m != nil && (top == 0 || len(m[1]) < top) {
+				top = len(m[1])
+			} else if boldLine.MatchString(line) {
+				bolds++
+			}
+			return line
+		})
+		if top == 0 && bolds > 0 {
+			return bold
+		}
+		return top
+	}
+	count := map[int]int{}
+	for _, p := range pieces {
+		if s := style(p); s > 0 {
+			count[s]++
+		}
+	}
+	want := 0
+	for s := 1; s <= bold; s++ { // of two as common, the one with #
+		if count[s] > count[want] {
+			want = s
+		}
+	}
+	if len(count) < 2 || want == bold { // bold titles have no levels to put others into
+		return pieces
+	}
+	out := slices.Clone(pieces)
+	for i, p := range out {
+		switch s := style(p); {
+		case s == bold:
+			out[i] = eachLine(p, func(line string) string {
+				if m := boldLine.FindStringSubmatch(line); m != nil {
+					return strings.Repeat("#", want) + " " + strings.TrimSpace(m[1])
+				}
+				return line
+			})
+		case s > 0 && s != want:
+			out[i] = eachLine(p, func(line string) string {
+				if m := titleLine.FindStringSubmatch(line); m != nil {
+					return strings.Repeat("#", clampInt(len(m[1])+want-s, 1, 6)) + " " + m[2]
+				}
+				return line
+			})
+		}
+	}
+	return out
+}
+
+// eachLine is a text with each of its lines gone over that isn't code.
+func eachLine(text string, change func(line string) string) string {
+	lines, code := strings.Split(text, "\n"), false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			code = !code
+		} else if !code {
+			lines[i] = change(line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }

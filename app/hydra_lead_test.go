@@ -407,6 +407,21 @@ func TestWhatAProgramSeesOfAPiece(t *testing.T) {
 	}
 }
 
+// Each piece writes its titles its own way; put together they look alike.
+func TestThePiecesTitlesLookAlike(t *testing.T) {
+	code := "```sh\n# not a title\n```"
+	got := alikeTitles([]string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "**Soda bread**\n\nIt has a **very** quick crumb.\n\n" + code, "# Tart\n\n## With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."})
+	want := []string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "## Soda bread\n\nIt has a **very** quick crumb.\n\n" + code, "## Tart\n\n### With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	for _, same := range [][]string{{"**A**\n\nx", "**B**\n\ny", "# C\n\nz"}, {"# A", "# B"}, {"one", "two"}, {"# A\n\n**b**"}} {
+		if got := alikeTitles(same); !slices.Equal(got, same) {
+			t.Errorf("%q became %q", same, got)
+		}
+	}
+}
+
 func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
 	ms := []ModelInfo{{Name: "small:4b", ParamsB: 4}, {Name: "mid:14b", ParamsB: 14}, {Name: "mid:14b-quick", ParamsB: 14, TokS: 90}, {Name: "huge:200b", ParamsB: 200, Fits: "too_big"}, {Name: helperModel, ParamsB: 400},
 		{Name: "own:90b", ParamsB: 90, Engine: true}, {Name: "asked:120b", ParamsB: 120, Engine: true, ByNameOnly: true}, {Name: "sick:70b", ParamsB: 70, Fault: "broken"}}
