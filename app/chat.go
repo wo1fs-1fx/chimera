@@ -579,7 +579,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 				run.Programs, note = programs, sess.Start.told()
 			}
 		} else if len(programs) > 0 {
-			gen.addNote(programsNeed)
+			gen.addNote(g.app.whyNotThere(engine))
 		}
 		run.AddNote = gen.addNote
 		if tools {

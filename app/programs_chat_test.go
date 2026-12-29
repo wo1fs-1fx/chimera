@@ -466,6 +466,23 @@ func TestAnEngineWorksInBlender(t *testing.T) {
 	if len(s.Allowed) != 0 {
 		t.Errorf("a yes for once is kept: %+v", s.Allowed)
 	}
+	// A chat that began with a model in Ollama that had Blender's tools alone gets the engine's own again, and says so.
+	moved, err := a.sessions.Edit(s.ID, func(s *Session) {
+		s.Start.Engine, s.Start.Note, s.Start.Short, s.Start.ToolNames, s.Start.OnlyPrograms = ollamaEngine+"tiny:4b", "You are tiny:4b.", true, nil, true
+	})
+	if err != nil || !slices.Equal(a.sessionView(moved).ToolNames, blenderChatTools) {
+		t.Fatalf("%v %v", err, a.sessionView(moved).ToolNames)
+	}
+	if moved, _ = ask(chatReq{SessionID: s.ID, Message: "hello", Model: "engine:fake", Thinking: "off"}); moved.Start.OnlyPrograms || !slices.Equal(a.sessionView(moved).ToolNames, toolNamesIn(now)) || !slices.Equal(toolNamesIn(lastRequest(t, logPath)), toolNamesIn(now)) {
+		t.Errorf("moved to an engine: %v\nand sent %v", a.sessionView(moved).ToolNames, toolNamesIn(lastRequest(t, logPath)))
+	}
+	// One from before its engine had tools goes without, and says what gives it them.
+	if _, err := a.sessions.Edit(s.ID, func(s *Session) { s.Start = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, m := ask(chatReq{SessionID: s.ID, Message: "hello", Model: "engine:fake", Thinking: "off"}); !strings.Contains(m.Note, programsOld) || strings.Contains(m.Note, programsNeed) {
+		t.Errorf("a chat from before tools: %q", m.Note)
+	}
 	// With its tools off there's no way in, and the reply says so.
 	off, offLog := engineApp(t, func(s *EngineSpec) { no := false; s.Tools = &no })
 	openBlender(t, off, "window")
@@ -510,6 +527,11 @@ func TestOnlyTheChatsOwnReplyWorksInBlender(t *testing.T) {
 	}
 	if noted() != was {
 		t.Errorf("something reached it:\n%s", noted())
+	}
+	// In a chat with nothing but Blender the other tools aren't missing for want of an update: the other switch is off.
+	only := &toolSet{app: a, set: toolSetVersion, only: true, programs: []ChatProgram{c}}
+	if res, _, bad := only.run(t.Context(), "list_files", nil); !bad || !strings.HasPrefix(res, "There's no list_files in this chat: it works in Blender alone, and its tools are blender_list_objects, ") || !strings.Contains(res, "Let it use this computer") || strings.Contains(res, "Update this chat") {
+		t.Errorf("one of Chimera's own: %s", res)
 	}
 
 	// Switched off while the reply goes on, and while the person is asked.
@@ -1032,6 +1054,10 @@ func TestAProgramsArgumentsAsTheyWereMeant(t *testing.T) {
 		{mustJSON(map[string]string{"code": "```\nimport bpy"}), code, true, `{"code":"import bpy"}`},
 		{mustJSON(map[string]string{"code": `import bpy\nprint(\"hi\")\n`}), code, true, `{"code":"import bpy\nprint(\"hi\")\n"}`},
 		{mustJSON(map[string]string{"code": `print("a\nb")`}), code, true, `{"code":"print(\"a\\nb\")"}`},
+		{mustJSON(map[string]string{"code": `import bpy; bpy.data.texts.new("notes").write("one\ntwo")`}), code, true, `{"code":"import bpy; bpy.data.texts.new(\"notes\").write(\"one\\ntwo\")"}`},
+		{mustJSON(map[string]string{"code": `import bpy; print('it\'s\none', """a "b"\n""")`}), code, true, `{"code":"import bpy; print('it\\'s\\none', \"\"\"a \"b\"\\n\"\"\")"}`},
+		{mustJSON(map[string]string{"code": `import bpy # it's a table\nadd("a\\nb")`}), code, true, `{"code":"import bpy # it's a table\nadd(\"a\\nb\")"}`},
+		{mustJSON(map[string]string{"code": `for x in (1, 2):\n    add(x)`}), code, true, `{"code":"for x in (1, 2):\n    add(x)"}`},
 		{`{"area_ui_type":"3D view","max_results":"3","deep":"True"}`, area, false, `{"area_ui_type":"VIEW_3D","deep":true,"max_results":3}`},
 		{`{"area_ui_type":"view_3d","max_results":null,"deep":""}`, area, false, `{"area_ui_type":"VIEW_3D"}`},
 		{``, area, false, `{}`}, {`null`, area, false, `{}`}, {`{}`, code, true, `{}`},

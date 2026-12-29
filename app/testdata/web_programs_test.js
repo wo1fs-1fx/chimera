@@ -152,7 +152,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const app = web("app.js"), has = (what, re) => check(what, re.test(app));
   has("a new chat begins with it off", /^function newChat\([\s\S]{0,600}chat\.workIn = \[\];/m);
   has("a new chat's first message says so", /if \(!chat\.current\) \{[^\n]*if \(\(chat\.workIn \|\| \[\]\)\.length\) b\.work_in = chat\.workIn;/);
-  has("an open chat's is read with it", /work_in: sess\.work_in \|\| \[\]/);
+  has("a message that waits for them says so", /programsAwaited\(\)\.length\) waitLine\(live, el, `Getting \$\{listWords\(/);
+  has("an open chat's is read with it", /work_in: sess\.work_in \|\| \[\], free_in: sess\.free_in \|\| \[\]/);
+  has("a model with nothing else isn't said to be kept from the files", /only_programs \? "It has no other tools on this computer[^"]*Its scripts can still read, change and delete files here/);
   check("it's loaded after what it uses", /app\.js"[\s\S]*tools\.js"[\s\S]*programs\.js"/.test(web("index.html")));
   check("a yes or a port from another window comes by itself", /programs: \{ on: [^\n]*loadPrograms\(\)/.test(web("live.js")) && /programs: \["programs"\]/.test(web("live.js")));
 

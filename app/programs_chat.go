@@ -49,8 +49,10 @@ type ProgramTool struct {
 const (
 	programSaysMost = 12_000 // characters one call gives back to a chat, about 4,000 tokens
 
-	// programsNeed is a reply's note in a chat that works in an open program, when its model can't.
+	// programsNeed is a reply's note in a chat that works in an open program, when its model can't, and programsOld when it
+	// can, but the chat began without tools.
 	programsNeed = "This chat works in an open program, which takes a model on this computer that can use tools. This one can't, so the reply went without it."
+	programsOld  = "This chat works in an open program, but it's from before its model had tools here, so the reply went without it. Update this chat, under Connectors in Session, gives it the tools."
 )
 
 // programChatWait is how long a chat's message waits for a program's server to say which tools it has.
@@ -88,6 +90,14 @@ func programToolNamed(name string) (*outsideProgram, string) {
 		}
 	}
 	return nil, ""
+}
+
+// programName is what a program is called.
+func programName(id string) string {
+	if i := slices.IndexFunc(ownPrograms, func(p outsideProgram) bool { return p.ID == id }); i >= 0 {
+		return ownPrograms[i].Name
+	}
+	return id
 }
 
 // looksInProgram says whether a chat's tool is one of a program's that only look.
@@ -211,6 +221,14 @@ func (a *App) programsFor(sess *Session, message string) (out []ChatProgram, why
 		out = append(out, c)
 	}
 	return out, why
+}
+
+// whyNotThere is why an engine's reply goes without the open program its chat works in.
+func (a *App) whyNotThere(engine string) string {
+	if spec, ok := a.engines.Spec(engine); ok && spec.toolsOn() {
+		return programsOld
+	}
+	return programsNeed
 }
 
 // forChat is a program as a chat that begins to work in it now gets it.
@@ -435,6 +453,15 @@ const (
 	programLate = " may still be at it"
 )
 
+// onlyThere is what a call to one of Chimera's own tools is told in a chat that has none but a program's.
+func (ts *toolSet) onlyThere(name string) string {
+	var in []string
+	for _, c := range ts.programs {
+		in = append(in, programName(c.ID))
+	}
+	return fmt.Sprintf("There's no %s in this chat: it works in %s alone, and its tools are %s. (The rest of this computer takes the person's switch Let it use this computer, in the chat's Session.)", name, andList(in), ts.toolWords())
+}
+
 // programTool runs a call to one of the tools of a program the chat works in, with its arguments as the model gave them.
 func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool, raw json.RawMessage) (string, string, bool) {
 	var p *outsideProgram
@@ -442,7 +469,7 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 		p = ts.app.programs.program(c.ID)
 	}
 	if p == nil {
-		return "Nothing was done: " + c.ID + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + c.ID, true
+		return "Nothing was done: " + programName(c.ID) + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + programName(c.ID), true
 	}
 	w, ok := p.Tools[t.Name]
 	if !ok {
@@ -817,10 +844,35 @@ func bareScript(s string) string {
 			s = rest
 		}
 	}
-	if !strings.Contains(strings.TrimSpace(s), "\n") && onlyImports.MatchString(strings.TrimSpace(s)) && strings.Contains(s, `\n`) {
+	if !strings.Contains(strings.TrimSpace(s), "\n") && linesWritten(s) {
 		s = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\"`, `"`, `\'`, `'`).Replace(s)
 	}
 	return s
+}
+
+// linesWritten says whether a script on one line has its line breaks written out: a backslash stands outside of its strings
+// then, where Python has no use for one. In "one\ntwo" it's right as it is.
+func linesWritten(s string) bool {
+	open := "" // the quote of the string it's in
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && open == "":
+			return true
+		case c == '\\':
+			i++ // the next one is the string's
+		case open != "":
+			if strings.HasPrefix(s[i:], open) {
+				i, open = i+len(open)-1, ""
+			}
+		case c == '#': // what's left is a remark
+			return strings.Contains(s[i:], `\n`)
+		case c == '"' || c == '\'':
+			if open = string(c); strings.HasPrefix(s[i:], strings.Repeat(open, 3)) {
+				i, open = i+2, strings.Repeat(open, 3)
+			}
+		}
+	}
+	return false
 }
 
 // filled is a call's arguments with what it left out, where Chimera has something for it.
