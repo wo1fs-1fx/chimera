@@ -141,13 +141,22 @@ func TestASceneOfTheirsThatComesLater(t *testing.T) {
 			t.Errorf("%d: theirs is %.20q now; under the reply %+v; %v", i, b, reply.Files, thingsIn(third.Folder))
 		}
 	}
-	// The scene keeps its name when its file is taken away and only its 3D model is left there.
+	// The scene keeps its name when its file is taken away. Put back, it's the chat's scene again, and nobody else's.
 	a.programs.own.endOf(sess.ID)
+	kept, err := os.ReadFile(filepath.Join(folder, "scene-2.blend"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	gone()
-	o.next(callsTool("blender_list_objects", `{}`), callsTool("execute_blender_code", bpyCall(names)), toolsSay("From the start."))
-	sess, reply = send(chatReq{SessionID: sess.ID, Message: "Begin again.", Model: "eyes:12b", Here: true})
-	if s := roundCalls(reply)[1].Result; !strings.Contains(s, "['Cube']") || sess.OwnScene.Name != "scene-2" || !thingsIn(folder)["scene-2.blend"] {
-		t.Errorf("begun again: %+v; %v\n%s", sess.OwnScene, thingsIn(folder), s)
+	o.next(callsTool("blender_list_objects", `{}`), toolsSay("Nothing there."))
+	send(chatReq{SessionID: sess.ID, Message: "What's there?", Model: "eyes:12b", Here: true})
+	if err := os.WriteFile(filepath.Join(folder, "scene-2.blend"), kept, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(names)), toolsSay("One more."))
+	sess, reply = send(chatReq{SessionID: sess.ID, Message: "I've put it back.", Model: "eyes:12b", Here: true})
+	if s := roundCalls(reply)[0].Result; !strings.Contains(s, "['Cube', 'Cube.001', 'Cube.002', 'Cube.003']") || sess.OwnScene.Name != "scene-2" || thingsIn(folder)["scene-3.blend"] {
+		t.Errorf("put back: %+v; %v\n%s", sess.OwnScene, thingsIn(folder), s)
 	}
 }
 
@@ -166,6 +175,7 @@ func TestASceneThatsSavedWhileAScriptRuns(t *testing.T) {
 	for i, c := range []struct{ code, theirs, as string }{
 		{"import bpy, time\nbpy.ops.mesh.primitive_uv_sphere_add()\nopen('runs', 'w')\ntime.sleep(1)", "hours of their work", "scene saved meanwhile.blend"},
 		{"import bpy, time\nopen('runs', 'w')\ntime.sleep(1)\nbpy.ops.wm.save_mainfile()", "and another hour", "scene saved meanwhile 2.blend"},
+		{"import bpy, time\nbpy.app.handlers.save_pre.clear()\nopen('runs', 'w')\ntime.sleep(1)", "and one more", "scene saved meanwhile 3.blend"}, // whatever a script did to what Blender calls as it saves
 	} {
 		saved := make(chan error, 1)
 		go func() {
