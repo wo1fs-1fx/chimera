@@ -248,11 +248,11 @@ type aPage struct {
 	thrown []string
 }
 
-func openPage(t *testing.T, url string) *aPage {
+func openPage(t *testing.T, url string, extra ...string) *aPage {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	h, err := startHeadless(ctx, chromePath(), 1440, 900)
+	h, err := startHeadless(ctx, chromePath(), 1440, 900, extra...)
 	if err != nil {
 		t.Fatal(err)
 	}

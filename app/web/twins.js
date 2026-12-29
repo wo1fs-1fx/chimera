@@ -4,11 +4,10 @@
 // a reply: who the two were, whose turn it is, what was found and what became of it.
 
 const TWINS_KEY = "chimera.twins"; // how the switch was last left
-const twinsOn = () => $("#chk-twins").checked && !$("#twins-set").hidden;
+const twinsOn = () => $("#chk-twins").checked;
 
-// syncTwins shows the switch as it stands. With Hydra on nobody goes over the whole of it but Hydra, so it's away then.
+// syncTwins shows the switch as it stands. With Hydra on it's for the replies that one computer writes.
 function syncTwins() {
-  $("#twins-set").hidden = hydraOn();
   $("#twins-note").hidden = !twinsOn();
   $("#twins-badge").hidden = !twinsOn();
 }

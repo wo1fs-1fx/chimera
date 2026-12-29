@@ -359,7 +359,7 @@
             <label class="sel think-sel" id="think-wrap" hidden title="How much the model thinks before it answers: more takes longer"><span class="vh">Thinking</span><select id="sel-think"></select></label>
             <button type="button" class="task-badge mode-badge" id="mode-badge" hidden title="Offline: only this computer is used. Change it in Session, under Model.">Offline</button>
             <button type="button" class="task-badge hydra-badge" id="hydra-badge" aria-pressed="false"><span data-chi="pool"></span><span>Hydra</span></button>
-            <button type="button" class="task-badge hydra-more" id="hydra-more" hidden title="Who works on it, and whether they keep improving it: in Session, under Model"></button>
+            <button type="button" class="task-badge hydra-more" id="hydra-more" hidden title="Who works on a big job, and whether they keep improving it: in Session, under Model"></button>
             <button type="button" class="task-badge" id="twins-badge" hidden title="Romulus &amp; Remus is on: a second agent checks each reply, and what he finds is put right. Change it in Session, under Model.">Romulus &amp; Remus</button>
             <button type="button" class="task-badge docs-badge" id="docs-badge" hidden title="Docs is on: your messages go with passages from your documents. Change it in Session.">Docs</button>
             <button type="button" class="task-badge docs-badge" id="web-badge" hidden title="This chat's messages go without the web, even those that need current facts. Change it in Session.">Web off</button>
@@ -388,11 +388,12 @@
             <div class="engine-line" id="engine-line" hidden></div>
             <label class="check" hidden title="Someone else's computer is in this network: on, your chats only use computers whose owner name is yours"><input type="checkbox" id="chk-private"><span>Only my devices</span></label>
             <div class="long-task" id="hydra-set">
-              <label class="check" title="On, your message is cut into pieces and all your computers work on them at once. Off, one model answers"><input type="checkbox" id="chk-hydra"><span>Hydra: all your computers work on it</span></label>
+              <label class="check" title="On, Chimera looks at each message first. What one computer does best stays with one, and a big job is shared out to all of them at once"><input type="checkbox" id="chk-hydra"><span>Hydra: all your computers on big jobs</span></label>
               <p class="rail-note" id="hydra-note"></p>
               <div id="hydra-opts" hidden>
-                <label class="check" title="When all the pieces are there your model reads them together, and those it finds something in are written again: up to three rounds, fewer when there's nothing more to find. It takes longer"><input type="checkbox" id="chk-better"><span>Keep improving for a few rounds</span></label>
-                <div class="rail-group"><div class="rail-sub">Who works on it</div><ul class="rail-list" id="hydra-who"></ul></div>
+                <label class="check"><input type="checkbox" id="chk-better"><span>Keep improving</span></label>
+                <p class="rail-note">More tries and more repairs for a game, a table or a page. It takes longer.</p>
+                <div class="rail-group"><div class="rail-sub">Who works on it</div><ul class="rail-list" id="hydra-who"></ul><p class="rail-note" id="hydra-absent"></p></div>
               </div>
             </div>
             <div class="long-task" id="twins-set">
