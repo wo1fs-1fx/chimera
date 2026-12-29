@@ -82,7 +82,7 @@ const hung = [];
 const cuts = [[0, 1], [0, -1], [2, 1], [2, -1], [1, 1]].map(([axis, side]) => ({ axis, side, plane: new THREE.Plane() }));
 function openRooms(model) {
   model.traverse((o) => {
-    const r = o.userData.chimera_room, on = o.userData.chimera_side;
+    const { chimera_room: r, chimera_side: on } = o.userData || {};
     if (Array.isArray(on)) hung.push({ o, axis: on[0], side: on[1] });
     if (!Array.isArray(r) || r.length !== 6 || !r.every(Number.isFinite)) return;
     space = r;

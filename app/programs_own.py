@@ -1254,7 +1254,7 @@ def below(stand, floor, odd):
         if top is None:
             continue
         deep, level = top[0] - t.low[2], top[1].part == "room" or top[1].size[2] <= 0.4
-        if deep > (max(0.03, 0.04 * t.size[2]) if level else max(0.15, 0.4 * t.size[2])) and t.high[2] > top[0] + 0.02:
+        if deep > (max(0.03, 0.06 * t.size[2]) if level else max(0.15, 0.4 * t.size[2])) and t.high[2] > top[0] + 0.02:
             out.append({"kind": "sinks", "name": t.name[:60], "deep": num(deep), "over": top[1].name[:60], "top": num(top[0]), "whose": whose(t)})
     return out
 
