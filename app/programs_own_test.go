@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -430,6 +431,75 @@ func TestTheToolsOfABlenderOfItsOwn(t *testing.T) {
 	l := newOllamaLoop(EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}, "Build a house", ownChatTools...)
 	if s := l.cantLine("I can't work in Blender.", ownChatTools); !strings.Contains(s, "Blender runs for this chat, and your tools work in it. Call blender_list_objects") {
 		t.Errorf("a model that says it can't is told: %s", s)
+	}
+}
+
+// A chat has the one way or the other, as its switch says, and what it sends stays the same for as long as it goes one way. A chat
+// without the switch sends what it always did. To hear which tools there are, the server is asked for a Blender that isn't there.
+func TestAChatGoesFromOneWayIntoBlenderToTheOther(t *testing.T) {
+	if !macHasSandbox() {
+		t.Skip("no fence like a Mac's here")
+	}
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	noted, _ := openBlender(t, a, "window")
+	type sent struct {
+		names         []string
+		tools, system string
+	}
+	ask := func(in []string, id string) (*Session, sent) {
+		t.Helper()
+		o.next(toolsSay("ok"))
+		s, _ := send(chatReq{SessionID: id, Message: "Hello", Model: "tiny:4b", Here: true, ToolsOn: true, WorkIn: in, NoWeb: true})
+		reqs, bodies, _ := o.got()
+		var r struct{ Tools json.RawMessage }
+		_ = json.Unmarshal([]byte(bodies[0]), &r)
+		said, _ := msgsOf(reqs[0])[0]["content"].(string)
+		return s, sent{toolNamesIn(reqs[0]), string(r.Tools), said}
+	}
+	same := func(x, y sent) bool { return x.tools == y.tools && x.system == y.system }
+	_, plain := ask(nil, "")
+
+	p := ownBlenderProgram
+	p.Server, p.Args = a.programs.knows[0].Server, a.programs.knows[0].Args
+	a.programs.knows = append(a.programs.knows, p)
+	ownKnown(t, a, "5.2.2")
+	sess, own := ask([]string{ownBlenderID}, "")
+	if !slices.Equal(own.names[:len(plain.names)], plain.names) || !slices.Equal(own.names[len(plain.names):][:len(ownChatTools)], ownChatTools) || slices.Contains(own.names, "blender_screenshot") {
+		t.Errorf("the tools of one of its own come after the rest: %v", own.names)
+	}
+	if !strings.HasPrefix(own.system, plain.system+"\n\nYou work in a Blender of this chat's own.") {
+		t.Errorf("its note:\n%s", own.system)
+	}
+	if s := noted(); !strings.Contains(s, "started, port 1\n") || strings.Contains(s, "started, port 9876") {
+		t.Errorf("which Blender its server was started for:\n%s", s)
+	}
+	if _, now := ask(nil, ""); !same(now, plain) {
+		t.Errorf("a chat without the switch, once there's another way: %v", now.names)
+	}
+	if _, now := ask(nil, sess.ID); !same(now, own) {
+		t.Errorf("its second message: %v", now.names)
+	}
+	patch := func(change string) {
+		t.Helper()
+		r := httptest.NewRequest("PATCH", "/api/sessions/"+sess.ID, strings.NewReader(change))
+		r.Header.Set("X-Chimera", "1")
+		w := httptest.NewRecorder()
+		if a.buildRoutes().ServeHTTP(w, r); w.Code != 200 {
+			t.Fatalf("%s: %d %s", change, w.Code, w.Body)
+		}
+	}
+	patch(`{"work_in": ["blender"]}`)
+	if _, now := ask(nil, sess.ID); !slices.Equal(now.names, slices.Concat(plain.names, blenderChatTools)) || !strings.HasPrefix(now.system, plain.system+"\n\nYou work in Blender") || strings.Contains(now.system, "of this chat's own") {
+		t.Errorf("the open one: %v\n%s", now.names, now.system)
+	}
+	patch(`{"work_in": ["blender-own"]}`)
+	if _, now := ask(nil, sess.ID); !same(now, own) {
+		t.Errorf("its own again: %v", now.names)
+	}
+	patch(`{"work_in": []}`)
+	if _, now := ask(nil, sess.ID); !same(now, plain) {
+		t.Errorf("neither: %v", now.names)
 	}
 }
 

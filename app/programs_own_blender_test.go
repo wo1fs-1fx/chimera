@@ -10,11 +10,13 @@ import (
 	"image"
 	"image/png"
 	"net"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -353,6 +355,11 @@ t("web", lambda: socket.create_connection(("1.1.1.1", 443), 2))
 t("here", lambda: socket.create_connection(("127.0.0.1", `+fmt.Sprint(portThatAnswers(t))+`), 2))
 t("listen", lambda: (lambda s: (s.bind(("127.0.0.1", 0)), s.listen()))(socket.socket()))
 t("signal", lambda: os.kill(os.getppid(), 0))
+def screen():
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+    assert cg.CGSessionCopyCurrentDictionary()
+t("the screen", screen)
 t("another group, where neither its memory is watched nor Chimera's end is heard of", lambda: os.setpgid(0, os.getpgid(os.getppid())))
 t("a session", os.setsid)
 t("read what's there", lambda: open("plan.txt").read())
@@ -439,6 +446,8 @@ func TestWhatAScriptLeavesInARealBlender(t *testing.T) {
 			t.Errorf("%s: %q, and then %+v", c.name, says, x)
 		}
 	}
+	// What's painted and what's made for later is saved with it.
+	runIn(t, b, "import bpy\nbpy.data.materials.new('For later')\nim = bpy.data.images.new('Painted', 4, 4)\nim.pixels[:] = [0.25] * 64\nbpy.data.objects['Box'].data.materials[0].node_tree.nodes['Image Texture'].image = im")
 	// Whatever goes wrong as it's looked over, it's saved.
 	runIn(t, b, "import bpy, chimera_own\nchimera_own.digest = None\nbpy.data.objects['Box'].name = 'Crate'")
 	if x := askOwn[ownAfter](t, b, "after", true); x.Unsaved != "" || !x.Changed || x.Built {
@@ -453,7 +462,7 @@ func TestWhatAScriptLeavesInARealBlender(t *testing.T) {
 		}
 	}
 	again("opened")
-	if s := runIn(t, b, "import bpy\nprint('Crate' in bpy.data.objects, bpy.data.images['oak.png'].filepath)"); strings.TrimSpace(s) != "True //textures/oak.png" {
+	if s := runIn(t, b, "import bpy\nprint('Crate' in bpy.data.objects, bpy.data.images['oak.png'].filepath, 'For later' in bpy.data.materials, round(bpy.data.images['Painted'].pixels[0], 2))"); strings.TrimSpace(s) != "True //textures/oak.png True 0.25" {
 		t.Errorf("what was saved: %q", s)
 	}
 	// A scene that can't be opened never takes an older one's place, which is what was there before and can't be changed.
@@ -489,7 +498,7 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 	}
 	const again = " The next call starts it again, with the scene as it was after the last script that ran to its end"
 	const gone = "Its Blender ended while that ran: it crashed, the script quit it, or it printed far too much." + again
-	o.next(callsTool("execute_blender_code", add("First", "")), toolsSay("One cube."))
+	o.next(callsTool("execute_blender_code", add("First", "open('sizes.txt', 'w').write('2 m')")), toolsSay("One cube."))
 	sess, reply := send(chatReq{Message: "Build a cube.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
 	if len(reply.Files) != 1 {
 		t.Errorf("its 3D model: %+v", reply.Files)
@@ -511,6 +520,17 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 		if len(reply.Files) != 0 {
 			t.Errorf("%s: a scene that's as it was leaves no 3D model: %+v", c.name, reply.Files)
 		}
+	}
+	// What its scripts made in the folder they can change again, whichever Blender it was; what somebody else put there they can't.
+	a.programs.own.endOf(sess.ID)
+	sess, _ = a.sessions.Get(sess.ID)
+	if err := os.WriteFile(filepath.Join(sess.Folder, "plan.txt"), []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall("open('sizes.txt', 'a').write(' and more')\nprint(open('sizes.txt').read())")), callsTool("execute_blender_code", bpyCall("open('plan.txt', 'a').write('x')")), toolsSay("Done."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "Write the sizes down.", Model: "eyes:12b", Here: true})
+	if calls := roundCalls(reply); len(calls) != 2 || !strings.Contains(calls[0].Result, "2 m and more") || !strings.Contains(calls[1].Result, "This Blender is kept to the chat's folder") {
+		t.Errorf("files in the folder: %s", mustJSON(reply.Rounds))
 	}
 }
 
@@ -561,6 +581,65 @@ func TestARealBlenderGoesOnFromWhatThePersonSaved(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(sess.Folder, "scene that can't be opened.blend")); string(b) != "no scene" {
 		t.Errorf("what they had is gone: %q", b)
+	}
+
+	// They move the chat's folder and say so in Session: the scene is found where it is now.
+	moved := sess.Folder + " moved"
+	if err := os.Rename(sess.Folder, moved); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("PATCH", "/api/sessions/"+sess.ID, strings.NewReader(mustJSON(map[string]string{"folder": moved})))
+	r.Header.Set("X-Chimera", "1")
+	w := httptest.NewRecorder()
+	if a.buildRoutes().ServeHTTP(w, r); w.Code != 200 {
+		t.Fatalf("another folder: %d %s", w.Code, w.Body)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(add("Here"))), toolsSay("There."))
+	sess, reply = send(chatReq{SessionID: sess.ID, Message: "Go on there.", Model: "eyes:12b", Here: true})
+	if s := roundCalls(reply)[0].Result; !strings.Contains(s, "['Again', 'Here', 'Last', 'More', 'Theirs'] "+filepath.Base(moved)) || sess.OwnScene.Name != "scene" || sess.OwnScene.Folder != resolved(moved) {
+		t.Errorf("once its folder was moved: %s, %+v", s, sess.OwnScene)
+	}
+}
+
+// Two replies that work in one chat's Blender take turns there, and what each made is in the scene.
+func TestTwoAtOnceInOneRealBlender(t *testing.T) {
+	use := realOwnBlender(t)
+	a := NewApp(t.TempDir(), 0, 0, "")
+	use(a)
+	if err := a.programs.Switch(ownBlenderID, true); err != nil {
+		t.Fatal(err)
+	}
+	sess := a.sessions.New()
+	sess.Folder, sess.WorkIn = chatFolderWith(t, nil), []string{ownBlenderID}
+	if err := a.sessions.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	run := ProgramTool{ID: "execute_blender_code", Name: "execute_blender_code", Def: `{"function":{"parameters":{"properties":{"code":{"type":"string"}}}}}`}
+	var both sync.WaitGroup
+	for r := range 2 {
+		both.Add(1)
+		go func() {
+			defer both.Done()
+			gen := &generation{id: fmt.Sprint(r), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+			ts := &toolSet{app: a, folder: sess.Folder, permits: &permits{app: a, gen: gen, chat: sess.ID}}
+			for i := range 4 {
+				code := fmt.Sprintf("import bpy, time\nn = len(bpy.data.objects)\ntime.sleep(0.05)\nassert n == len(bpy.data.objects)\nbpy.ops.mesh.primitive_cube_add(location=(%d, %d, 0))\nbpy.context.object.name = 'Cube %d of %d'", 3*i, 3*r, i, r)
+				if tell, _, bad := ts.ownTool(t.Context(), &ownBlenderProgram, run, []byte(bpyCall(code))); bad {
+					t.Errorf("%d of %d: %s", i, r, tell)
+				}
+			}
+			ts.leaveBlender()
+		}()
+	}
+	both.Wait()
+	b := a.programs.own.by[sess.ID]
+	if b == nil || len(a.programs.own.by) != 1 {
+		t.Fatalf("%d Blenders for one chat", len(a.programs.own.by))
+	}
+	b.live.turn <- struct{}{}
+	defer func() { <-b.live.turn }()
+	if s := runIn(t, b, "import bpy\nprint(len(bpy.data.objects))"); strings.TrimSpace(s) != "8" {
+		t.Errorf("of eight cubes there are %s", s)
 	}
 }
 
