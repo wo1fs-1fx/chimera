@@ -36,6 +36,7 @@ var (
 	hydraSecond = 8 * time.Second  // a job is done over once somebody has been at it for this long
 	hydraLate   = 25 * time.Second // and nobody is late before this
 	hydraGone   = 20 * time.Second // a computer that's away for this long doesn't bring its answer any more
+	hydraNobody = 3 * time.Minute  // and when nobody is there who could do what's left, it ends without it after this
 )
 
 const (
@@ -103,7 +104,7 @@ type hydraSharing[T any] struct {
 func (p *hydraSharing[T]) run() {
 	look := time.NewTicker(hydraLook)
 	defer look.Stop()
-	over := make(chan struct{})
+	over, busy := make(chan struct{}), time.Now() // when somebody was last at one of them
 	go func() {
 		p.mu.Lock()
 		for !p.overLocked() || p.tells > 0 {
@@ -122,6 +123,13 @@ func (p *hydraSharing[T]) run() {
 			}
 		}
 		p.lateLocked()
+		if slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool { return len(j.goes) > 0 }) {
+			busy = time.Now()
+		} else if time.Since(busy) > hydraNobody {
+			for _, j := range p.jobs {
+				j.over = true
+			}
+		}
 		p.change.Broadcast()
 		p.mu.Unlock()
 		select {

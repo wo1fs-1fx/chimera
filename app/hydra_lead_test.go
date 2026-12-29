@@ -18,7 +18,7 @@ import (
 const (
 	inPieces    = `{"way": "pieces", "why": "Three separate texts."}`
 	fromOneHand = `{"way": "one", "why": "It is one text."}`
-	threePieces = `{"title": "Three seasons", "how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pattern": "A …\n\nof it", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
+	threePieces = `{"title": "Three seasons", "keep": "Two sentences each, no headings.", "pattern": "A …\n\nof it", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
 	seasons     = "Write three texts about spring, summer and autumn."
 )
 
@@ -87,7 +87,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	if len(s.Messages) != 2 || s.Messages[0].Content != seasons || s.Messages[1].Content != "Spring.\n\nSummer.\n\nAutumn." || s.Messages[1].Status != "" || s.Messages[1].GenID != "" {
 		t.Fatalf("the chat: %+v", s.Messages)
 	}
-	if r.Title != "Three seasons" || !r.Hydra || r.Kind != "hydra-pieces" || r.State != "done" || len(r.Steps) != 4 || r.Says != "One piece for each season." || r.Steps[0].Says != "3 pieces" {
+	if r.Title != "Three seasons" || !r.Hydra || r.Kind != "hydra-pieces" || r.State != "done" || len(r.Steps) != 4 || r.Says != "Cut into 3 pieces. Whoever is free takes the next one." || r.Steps[0].Says != "3 pieces" {
 		t.Errorf("its run: %+v", r)
 	}
 	if j := r.phase("join"); j.Began == nil || j.Ended == nil {
@@ -398,6 +398,24 @@ func TestHydraComputersComeAndGo(t *testing.T) {
 	}
 }
 
+// Nobody is left who could do the rest: it ends with what there is, and doesn't wait for good.
+func TestHydraEndsWhenNobodyIsLeft(t *testing.T) {
+	was := hydraNobody
+	hydraNobody = 60 * time.Millisecond
+	t.Cleanup(func() { hydraNobody = was })
+	l := shareLead(t, hydraLane{device: "a"})
+	quick := func(context.Context, hydraLane) (string, error) { return "x", nil }
+	at := time.Now()
+	got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "words", Do: quick}, {Key: "a look", Do: quick, Fit: func(on hydraLane) bool { return on.sees }}})
+	if len(got) != 1 || got["words"] != "x" || time.Since(at) > 5*time.Second {
+		t.Errorf("%v after %v", got, time.Since(at))
+	}
+	l.lanes = func() []hydraLane { return nil }
+	if got = hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "words", Do: quick}}); len(got) != 0 {
+		t.Errorf("done by nobody: %v", got)
+	}
+}
+
 // With most of them done, whoever is late is given up; and at the time that was set, everything is.
 func TestHydraDoesNotWaitForTheLast(t *testing.T) {
 	l := shareLead(t, hydraLane{device: "a"}, hydraLane{device: "b"}, hydraLane{device: "c"})
@@ -454,7 +472,7 @@ func TestAPieceWithASlipGoesBack(t *testing.T) {
 	}
 
 	a, o := switchApp(t)
-	cut := `{"title": "Two", "how": "h", "keep": "k", "pieces": [{"title": "One", "things": ["Loft", "Harbor"], "ask": "Write both."}, {"title": "Other", "things": ["Barn"], "ask": "Write it."}]}`
+	cut := `{"title": "Two", "keep": "k", "pieces": [{"title": "One", "things": ["Loft", "Harbor"], "ask": "Write both."}, {"title": "Other", "things": ["Barn"], "ask": "Write it."}]}`
 	o.next(toolsSay(inPieces), toolsSay(cut))
 	o.answers = func(said string) string {
 		switch {

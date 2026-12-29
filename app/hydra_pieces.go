@@ -37,7 +37,6 @@ type hydraPiece struct {
 
 type hydraCut struct {
 	Title  string        `json:"title"`
-	How    string        `json:"how"`
 	Keep   string        `json:"keep"`    // what every piece keeps to
 	Form   string        `json:"pattern"` // and how one of its things looks, "" where there's nothing to say
 	Pieces []*hydraPiece `json:"pieces"`
@@ -48,7 +47,11 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if err != nil {
 		return hydraEnd{Why: "It couldn't be cut into pieces: " + err.Error()}
 	}
-	l.phase("pieces", len(cut.Pieces), cut.How)
+	says := "One computer does all of it."
+	if n := len(cut.Pieces); n > 1 {
+		says = fmt.Sprintf("Cut into %d pieces. Whoever is free takes the next one.", n)
+	}
+	l.phase("pieces", len(cut.Pieces), says)
 	var jobs []hydraJob[string]
 	for _, p := range cut.Pieces {
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Do: func(ctx context.Context, on hydraLane) (string, error) {
@@ -100,7 +103,7 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - "pattern" shows how one of the things looks from its title to its last line, with … for the words. It has everything in it that the request asks of each, and that somebody who uses it needs. For a quiz: "## Question 12\n\n…?\n\nA) …\nB) …\nC) …\nD) …\n\n**Right answer: C.** …"
 
 Answer with this JSON and nothing else:
-{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "things": ["the name of each thing in it, as its title says it"], "ask": "what this piece is, in full"}]}
+{"title": "the whole of it in two to five words", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "things": ["the name of each thing in it, as its title says it"], "ask": "what this piece is, in full"}]}
 %s
 The request:
 %s`
@@ -129,7 +132,7 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 	}
 	if !ok {
 		log.Printf("hydra: %s gave no pieces that can be read, so one computer does all of it", on.model)
-		cut = &hydraCut{How: "One computer does all of it.", Pieces: []*hydraPiece{{Title: titleFrom(l.goal)}}}
+		cut = &hydraCut{Pieces: []*hydraPiece{{Title: titleFrom(l.goal)}}}
 	}
 	for i, p := range cut.Pieces {
 		p.n = i + 1
