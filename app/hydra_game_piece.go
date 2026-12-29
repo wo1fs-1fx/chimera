@@ -744,6 +744,7 @@ func (t *gameTrial) weapon(m weaponTried) {
 		}
 		t.bad("shoots", shot, `It should shoot like this: "%s": %s. Measured: %.0f at once, one every %v s, speed %.0f to the right, spread %.0f, gravity %.0f, up and down by %.0f points, it reaches %.0f points, goes through things: %s, finds its target: %s, comes back: %s, bounces off the ground: %.0f times, breaks into pieces: %s, jumps on to another monster: %s.%s`,
 			x.Shoots, gameMeans(gameShoots, x.Shoots), m.Volley, every, m.Speed, m.Spread, m.Gravity, m.Wave, m.Far, yesNo(m.Pierce), yesNo(m.Homing), yesNo(m.Back), m.Bounces, yesNo(m.Splits > 0), yesNo(m.Chains > 0), sinks)
+		t.shows(x.Shoots)
 	}
 	if m.DPS == 0 && both[0] == 0 && x.Shoots != "homing" {
 		t.bad("harmless", shot, "It never hits a monster that stands on the ground 90 to 140 points ahead.")

@@ -311,6 +311,24 @@ func TestTheWaysThatAreSaidToWork(t *testing.T) {
 	for _, w := range gameMoves {
 		list = append(list, [2]string{w.word, "touch"})
 	}
+	for _, w := range gameShoots {
+		t.Run(w.word, func(t *testing.T) {
+			t.Parallel()
+			every, fire, _ := strings.Cut(regexp.MustCompile(` \([^()]*\)$`).ReplaceAllString(gameShown[w.word], ""), "; in fire: ")
+			p := pantry()
+			p.Weapons[0].Shoots = w.word
+			js := fmt.Sprintf("weapon(\"saltshaker\", {\n  %s, ammo: 20, sound: [[400, .04], [300, .05]],\n  art: { sprites: { held: { size: [22, 12], draw(p) { p.box(0, 3, 14, 6, 'brass'); p.tube(13, 2, 8, 8, 'iron'); p.dots([[4, 5]], 'white', .9); p.box(2, 8, 4, 4, 'wood'); } }, bullet: { size: [8, 8], draw(p) { p.ball(0, 0, 8, 8, 'yellow'); p.ball(2, 2, 4, 4, 'white'); p.dots([[6, 6]], 'orange', .5); } } } },\n  fire(G, x, y) { %s },\n});", every, fire)
+			r := tryPiece(ctx, p, "weapon-saltshaker", js, gamePieces{}, 0)
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			for _, f := range r.faults {
+				if !strings.HasPrefix(f.key, "plain") {
+					t.Errorf("%s: %s\n%s", f.key, f.text, js)
+				}
+			}
+		})
+	}
 	for _, x := range list {
 		t.Run(x[0]+" "+x[1], func(t *testing.T) {
 			t.Parallel()

@@ -31,9 +31,9 @@ func gameSample(kind string) string { return strings.TrimSpace(gameFile("samples
 // gameWord is one of the words a plan has for how a thing behaves, and what it means for whoever makes the thing.
 type gameWord struct{ word, means string }
 
-// gameShown is a line or two for each way to move and to attack that do what the word says. They go back with a monster that
-// does otherwise: told only what wasn't so, four of the seventeen monsters of Dec 29 2026 came back wrong three times, with
-// timers that held each other up. How it looks, and all else it does, stays its maker's.
+// gameShown is a line or two for each way to move, to attack and to shoot that do what the word says. They go back with a
+// piece that does otherwise: told only what wasn't so, five of the twenty-four monsters and weapons of Dec 29 2026 came back
+// wrong three times, with timers that held each other up. How it looks, and all else it does, stays its maker's.
 var gameShown = map[string]string{
 	"walks":   "m.vx = -18;",
 	"runs":    "m.vx = -60;",
@@ -52,6 +52,19 @@ var gameShown = map[string]string{
 	"bursts":   "in start: m.wait = 0.7; in move, before anything that returns: m.wait -= dt; if (m.wait <= 0 && m.x < G.W) { m.wait = 2; for (const v of [-90, -45, 0, 30]) G.shoot(m, { art: 'shot', vx: -130, vy: v }); }",
 	"guards":   "m.guard = m.t % 1.4 < 0.7; (and another m.pose while it is true)",
 	"explodes": "beside move: end(m, G) { for (const v of [-120, -60, 0, 60]) G.shoot(m, { art: 'shot', vx: v, vy: -150, gravity: 300 }); }",
+
+	"straight":  "every: 0.3; in fire: G.shot({ x, y, vx: 320, vy: 0, damage: 1, art: 'bullet' });",
+	"rapid":     "every: 0.09; in fire: G.shot({ x, y, vx: 380, vy: 0, damage: 0.4, art: 'bullet' });",
+	"spread":    "every: 0.45; in fire: for (const v of [-120, -60, 0, 60, 120]) G.shot({ x, y, vx: 300, vy: v, damage: 1, art: 'bullet' });",
+	"arc":       "every: 0.7; in fire: G.shot({ x, y, vx: 200, vy: -200, gravity: 500, damage: 4, art: 'bullet' });",
+	"pierce":    "every: 0.6; in fire: G.shot({ x, y, vx: 420, vy: 0, damage: 2, pierce: true, art: 'bullet' });",
+	"homing":    "every: 0.45; in fire: G.shot({ x, y, vx: 240, vy: 0, damage: 1.5, homing: true, art: 'bullet' });",
+	"boomerang": "every: 0.7; in fire: G.shot({ x, y, vx: 300, vy: 0, damage: 2, pierce: true, life: 2, art: 'bullet', step(b, dt) { b.vx -= 420 * dt; } });",
+	"wave":      "every: 0.3; in fire: G.shot({ x, y, vx: 260, vy: 0, damage: 1, art: 'bullet', step(b, dt) { b.vy = Math.cos(b.t * 12) * 200; } });",
+	"bounces":   "every: 0.4; in fire: G.shot({ x, y, vx: 220, vy: 60, gravity: 600, bounce: true, damage: 1.5, art: 'bullet' });",
+	"splits":    "every: 0.7; in fire: G.shot({ x, y, vx: 240, vy: -60, gravity: 200, burst: 5, damage: 2, art: 'bullet' }); (the frame makes the pieces; with bounce or pierce it never breaks)",
+	"chains":    "every: 0.5; in fire: G.shot({ x, y, vx: 320, vy: 0, chain: 3, damage: 1.2, art: 'bullet' });",
+	"short":     "every: 0.1; in fire: G.shot({ x, y, vx: 300, vy: 0, damage: 0.5, life: 0.25, pierce: true, art: 'bullet' });",
 }
 
 func gameMeans(list []gameWord, word string) string {
