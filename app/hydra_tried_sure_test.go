@@ -370,6 +370,19 @@ func TestWordsThatLookLikeCode(t *testing.T) {
 	}
 }
 
+func TestWhatAThingIsCalledForShort(t *testing.T) {
+	for words, want := range map[string]string{
+		"MSFT Tech ★ Microsoft 461.07 -4.72% -0.22%":     "“MSFT Tech ★ Microsoft”",
+		"NVX NovaVex Technologies $184.93 +2.86 (1.57%)": "“NVX NovaVex Technologies”",
+		"QIX Quixel Technologies $ NaN ▼ NaN% NaN":       "“QIX Quixel Technologies”",
+		"Buy 10 shares of the one that's open":           "“Buy 10 shares of the one that's open”", "Day 1: 14°": "“Day 1: 14°”", "Level2 with a very long name to it": "“Level2 with a very long name to it”", "": "“that”",
+	} {
+		if got := calledShort(words); got != want {
+			t.Errorf("%q: %s, not %s", words, got, want)
+		}
+	}
+}
+
 func TestSomethingSensibleForAField(t *testing.T) {
 	for _, c := range []struct {
 		c    triedControl

@@ -195,9 +195,19 @@ func (p triedPage) named(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "(the page, line", "(`"+p.rel+"`, line"), "from the page, line", "from `"+p.rel+"`, line")
 }
 
+// calledShort is what a person would call something: a card by its name, without the prices on it.
+func calledShort(words string) string {
+	if at := cardPriceRe.FindStringIndex(words); at != nil && at[0] >= 8 && len(words) > 24 {
+		words = strings.TrimRight(words[:at[0]], " :,;·|/(★☆")
+	}
+	return "“" + shortLine(firstOf(words, "that"), 40) + "”"
+}
+
+var cardPriceRe = regexp.MustCompile(`(?:^|\s)[$€£¥+▲▼\s-]*(?:\d|NaN\b)`)
+
 // brokeShort is a script error as the person is told of it.
 func brokeShort(s triedStep) string {
-	at := "“" + shortLine(firstOf(s.Words, "that"), 40) + "”"
+	at := calledShort(s.Words)
 	switch s.Do {
 	case "":
 		return "a script error as it opened"
