@@ -464,6 +464,7 @@ func TestWhatAScriptLeavesInARealBlender(t *testing.T) {
 	}{
 		{"it ends itself", "import bpy\nbpy.ops.mesh.primitive_cube_add()\no = bpy.context.object\no.name = 'Box'\no.modifiers.new('Bevel', 'BEVEL').segments = 3\nexit()", "The script ended itself, with exit() or the like.", true, true, nil},
 		{"only looks", "import bpy\nprint([o.name for o in bpy.data.objects])", "['Box']", false, false, nil},
+		{"begins its work as many do", "import bpy\ndef main():\n    bpy.data.objects['Box'].location.x = 1\n    print('main ran')\nif __name__ == '__main__':\n    main()", "main ran", true, true, nil},
 		{"makes it rounder", "import bpy\nbpy.data.objects['Box'].modifiers['Bevel'].segments = 6", "", false, true, nil},
 		{"moves a corner inwards", "import bpy\nbpy.data.objects['Box'].data.vertices[0].co *= 0.97", "", false, true, nil},
 		{"uses a picture by its whole path", "import bpy, os\nos.mkdir('textures')\nat = os.path.abspath('textures/oak.png')\nim = bpy.data.images.new('x', 8, 8)\nim.filepath_raw, im.file_format = at, 'PNG'\nim.save()\nim = bpy.data.images.load(at)\nm = bpy.data.materials.new('Oak')\n" +

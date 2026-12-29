@@ -5,6 +5,7 @@
 #   model()  the scene as one file a page can show (.glb)
 # A script can do here whatever Blender's Python can, to these functions too: what they give is only words for Chimera.
 import base64
+import builtins
 import ctypes
 import difflib
 import os
@@ -200,6 +201,7 @@ def in_the_folder():
         finally:
             go_to(bpy.app.tempdir)
     server._execute_code = there
+    builtins.__name__ = "__main__"  # its scripts have no name of their own, and this is where theirs is looked up: many begin their work under "if __name__ == '__main__'"
     go_to(bpy.app.tempdir)
 
 
