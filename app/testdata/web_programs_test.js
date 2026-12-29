@@ -111,7 +111,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   answer = () => ({ programs: [blender({ server: undefined, open: false })] });
   sess = { id: "d", work_in: ["blender"] };
   await ctx.loadPrograms();
-  check("its server gone from this computer since", box().includes("Blender's own server for this (MCP) isn't on this computer any more.") && !box().includes(" checked"), box());
+  check("its server gone from this computer since", box().includes("Blender's own server for this (MCP) isn't on this computer any more.") && box().includes(" checked") && !box().includes(" disabled") && ctx.chatPrograms().length === 0, box());
+  sess.work_in = [];
+  check("and once it's switched off there, there's nothing to say", box() === "", box());
 
   // Settings, Advanced: the port
   ctx.renderProgramsSettings();

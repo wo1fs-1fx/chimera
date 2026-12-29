@@ -283,6 +283,7 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 	l := s.live[id]
 	if !on || was != at {
 		delete(s.live, id)
+		delete(s.listed, id) // the next one may have others
 	} else {
 		l = nil
 	}

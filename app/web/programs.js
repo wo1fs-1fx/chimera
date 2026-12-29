@@ -55,7 +55,8 @@ function programsSwitchHTML(eng, task) {
   return (programs.list || []).filter((p) => p.server || chatWorkIn().includes(p.id)).map((p) => programRow(p, eng)).join("");
 }
 function programRow(p, eng) {
-  const on = p.on && chatWorkIn().includes(p.id), t = eng ? null : toolsModel(), picked = pickedModel(), name = esc(p.name);
+  const on = (p.on || !p.server) && chatWorkIn().includes(p.id); // its server gone, it can still be switched off
+  const t = eng ? null : toolsModel(), picked = pickedModel(), name = esc(p.name);
   const best = ((S && S.ollama_tools) || {}).best;
   const other = best ? ` ${esc(shortModel(best))} can: pick it in Model.` : "";
   let can = true, note = "";
