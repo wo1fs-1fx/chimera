@@ -615,6 +615,17 @@ func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
 	}
 }
 
+func TestWhoIsTooSmallBesideAnother(t *testing.T) {
+	for _, x := range []struct {
+		params, top float64
+		small       bool
+	}{{4, 12, true}, {9, 35, false}, {9, 56, true}, {12, 200, false}, {4, 4, false}, {4, 8, false}, {1, 7, true}, {35, 400, false}} {
+		if tooSmallBeside(x.params, x.top) != x.small {
+			t.Errorf("%v beside %v", x.params, x.top)
+		}
+	}
+}
+
 // A piece that was cut off isn't done: somebody else writes it, and only when nobody does it all it stands as far as it
 // goes, and the reply says so. So it does with one that isn't there at all.
 func TestAPieceThatBreaksOff(t *testing.T) {
