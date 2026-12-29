@@ -518,7 +518,7 @@ const sizes = () => chat.files.map((x) => `${x.width}×${x.height}`).join(" ");
   chat.files = [];
   const at = app.indexOf('$("#prompt").addEventListener("paste"'), paste = app.slice(at, app.indexOf("\n});\n", at) + 4), took = [];
   let eng = null, onPaste = null;
-  new Function("$", "attachEngine", "takeFiles", paste)(() => ({ addEventListener: (_, f) => { onPaste = f; } }), () => eng, (l) => took.push(l.map((x) => x.path)));
+  new Function("$", "attachEngine", "takeFiles", "textGoes", paste)(() => ({ addEventListener: (_, f) => { onPaste = f; } }), () => eng, (l) => took.push(l.map((x) => x.path)), () => false);
   const given = ["one.png", "two.png", "words.txt"].map((name) => ({ name, type: name.endsWith("png") ? "image/png" : "text/plain" }));
   onPaste({ clipboardData: { files: given }, preventDefault() {} }); eng = {}; onPaste({ clipboardData: { files: given }, preventDefault() {} });
   check(JSON.stringify(took) === '[["one.png","two.png"],["one.png","two.png","words.txt"]]', `pasted: every picture for any model, everything for an engine: ${JSON.stringify(took)}`);

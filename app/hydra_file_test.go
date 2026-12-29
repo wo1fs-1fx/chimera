@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -226,5 +229,17 @@ func TestAPileInAFileForAnyModel(t *testing.T) {
 		if len(o.was("part")) == 0 {
 			t.Errorf("%s had none", name)
 		}
+	}
+}
+
+// The page takes the same, and says it in the same words (testdata/web_hydra_file_test.js, web/hydra.js, web/app.js).
+func TestThePageTakesATextFile(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	kinds := strings.Join(slices.Sorted(maps.Keys(alikeFiles)), ",")
+	if out, err := exec.Command(node, "testdata/web_hydra_file_test.js", kinds, fmt.Sprint(alikeFile), hydraFileIs).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

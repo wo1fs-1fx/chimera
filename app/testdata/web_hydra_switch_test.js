@@ -144,7 +144,7 @@ same([p.said.length, /^Your computers are still at work in this chat\. Stop them
   // ---------- nothing of the old way is left ----------
   const html = read("index.html"), left = [...html.matchAll(/id="(chk-task|chk-loop|task-badge|long-task)"/g)].map((x) => x[1]), all = fs.readdirSync(web).filter((f) => f.endsWith(".js")).map(read).join("\n");
   same([left, /\bsetTaskMode\b|#chk-task|#chk-loop|\/api\/hydra\b|\bsendHydra\b|\bhydraFirst\b/.test(all), html.indexOf('src="hydra.js"') < html.indexOf('src="app.js"')], [[], false, true], "nothing asks for the switches and the door that are gone");
-  same([/hydraOn\(\)/.test(app.replace(cut(app, "chatBody"), "").replace(/^\s*\/\/.*$/gm, "")), /postReply\("\/api\/chat", body, live, base\)/.test(cut(app, "send"))], [false, true], "beside what's sent, app.js does nothing else with it on: thinking, files, /names and tools are as without it");
+  same([/hydraOn\(\)/.test(app.replace(cut(app, "chatBody"), "").replace(/^const textsGo = .*$/m, "").replace(/^\s*\/\/.*$/gm, "")), /postReply\("\/api\/chat", body, live, base\)/.test(cut(app, "send"))], [false, true], "beside what's sent, and a text file that may go (web_hydra_file_test.js), app.js does nothing else with it on: thinking, /names and tools are as without it");
   if (fails) process.exit(1);
   console.log(`${checks} checks`);
 })();

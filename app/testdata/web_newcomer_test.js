@@ -32,7 +32,7 @@ const env = {
   noBrowser: () => (S.device.info.os === "Linux" ? " <a>where to get one</a>" : ""), // asset-tools.js's, tested in web_asset_tools_test.js
 };
 const names = ["renderPicks", "renderStyles", "skillStatus", "renderSkills", "attachHint"];
-const lib = new Function(...Object.keys(env), [line("const shortModel = "), line("const MODEL_PIC_EXT = "), line("const filesNeed = "), line("const skillWho = "), ...names.map(fn)].join("\n") + `\nreturn { filesNeed, ${names.join(", ")} };`)(...Object.values(env));
+const lib = new Function(...Object.keys(env), [line("const shortModel = "), line("const MODEL_PIC_EXT = "), line("const textsGo = "), line("const filesNeed = "), line("const skillWho = "), ...names.map(fn)].join("\n") + `\nreturn { filesNeed, ${names.join(", ")} };`)(...Object.values(env));
 lib.renderPicks();
 let w = words($("#picks").html);
 ok(w === "Images Ollama makes pictures on Macs only. On a PC with an NVIDIA card Z-Image Turbo does: install it above, under Picture and 3D tools, and your whole network can use it. Audio in Nothing in the list fits well here.", w);
