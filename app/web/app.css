@@ -1528,6 +1528,10 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .rl-said > :last-child, .rl-made > :last-child { margin-bottom: 0; }
 .rl-made, .rl .attached { margin-top: 8px; }
 .lr-more { padding: 12px 0 0 30px; }
+/* what it came to, under the block: its words, its pages, its files; and the way to a newer version, where somebody is in the one before */
+.lr-made > :not(:empty) ~ :not(:empty) { margin-top: .9em; }
+.lr-newer { display: inline-flex; align-items: center; gap: 8px; margin: 0 8px 0 4px; color: var(--silver); font-size: 12px; }
+.lr-newer ~ .fine { display: none; }
 .lr-dim { margin: .4em 0; color: var(--lead); }
 @container lr (max-width: 520px) {
   .long-run .plan-head { gap: 2px 12px; }

@@ -2943,6 +2943,7 @@ function pagesHTML(m, held = "") {
 const PAGE_MAY = "clipboard-write *; web-share *; fullscreen *";
 const inChat = (url) => url + (url.includes("?") ? "&" : "?") + "in=chat"; // with the script the tabs over it need (page-tabs.js)
 async function showAgain(f) { // as it was changed since (_next), with what was set just now
+  lrTook(f); // what's newer under a run comes with it (long-run.js)
   await toolsKept(f.closest(".preview"));
   const to = f._next || f.src;
   f._next = "";

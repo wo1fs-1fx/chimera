@@ -629,7 +629,7 @@ function liveTake(el, m, i) {
     el.replaceWith(fresh);
     return "new";
   }
-  if ((has("words") && liveWriting(el)) || ((has("words") || has("code")) && liveShowing(el))) return "held";
+  if ((has("words") && liveWriting(el)) || ((has("words") || has("code")) && !m.long_run && liveShowing(el))) return "held"; // (a run leaves what's in use under it standing by itself, long-run.js, and its end mustn't wait: Stop would stay)
   const was = el._m, note = has("rating") && liveNoting(el) ? { rating: was.rating, rating_sent: was.rating_sent, rating_note: was.rating_note } : null;
   if (has("rating") && !note && (was.rating || 0) !== (m.rating || 0)) { was._rateMsg = ""; was._noteDone = false; }
   liveAdopt(was, m);
@@ -666,17 +666,20 @@ function liveCited(box) {
   }
 }
 // Your place in the chat. At its end (within 120 px, as while a reply is written) it stays there; further up, the
-// first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window).
+// first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window). So it
+// does when a run's words came on (long-run.js): those come a whole piece at a time, and whoever read the last one would
+// have lost their place.
 function livePlace(box) {
-  const end = box.scrollHeight - box.scrollTop - box.clientHeight, { top, bottom } = box.getBoundingClientRect();
+  const end = box.scrollHeight - box.scrollTop - box.clientHeight, said = lrSaid(), { top, bottom } = box.getBoundingClientRect();
   const all = $$(":scope > .msg", box).map((x) => [x, x.getBoundingClientRect()]);
   const [el] = all.find(([, r]) => r.top >= top && r.top < bottom - 20) || all.find(([, r]) => r.bottom > top + 1) || [];
   const at = el ? el.getBoundingClientRect().top : 0, idx = el ? el.dataset.index : "";
   return (added) => {
-    if (end < 120) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
+    const more = !added && lrSaid() !== said;
+    if (end < 120 && !more) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
     const now = el && (el.isConnected ? el : $(`:scope > .msg[data-index="${idx}"]`, box));
     if (now) box.scrollTop += now.getBoundingClientRect().top - at;
-    if (added) $("#to-bottom").hidden = false;
+    if (added || (more && box.scrollHeight - box.scrollTop - box.clientHeight >= 120)) $("#to-bottom").hidden = false;
   };
 }
 // The open chat isn't there any more: deleted in another window, on a phone, or from its folder. What's typed in
