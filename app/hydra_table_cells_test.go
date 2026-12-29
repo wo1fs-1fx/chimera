@@ -105,6 +105,9 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 		{one, "medium format", "Sensor size: 44 mm × 33 mm", "", false},
 		{words, "Harbor X", "Lens mount: Harbor X", "Harbor X", false},
 		{words, "Harbor X2", "Lens mount: Harbor X", "", false},
+		{words, "APS-C 26.1 MP", "Model: Harbor X | Depth: 121 mm | Pixel count: 26 MP", "", false}, // neither the one nor the other
+		{words, "APS-C, 26.1 MP", "Its 26.1 MP sensor of the APS-C kind", "APS-C, 26.1 MP", false},
+		{words, "24 x 36 mm", "Size: 24x36 mm", "24 x 36 mm", false},
 		{words, "Acme Prime", "Lens mount: Harbor X", "", false},
 		{quote, "A small camera that keeps out of the way", "Made by hand. A small camera that keeps out of the way. It folds.", "A small camera that keeps out of the way.", false},
 		{quote, "The best camera anybody has ever made", "Made by hand. A small camera that keeps out of the way.", "", false},
@@ -152,6 +155,22 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 		cell, why, _ := p.Columns[x.col].hold(tableSaid{x.value, x.at}, lines, x1, all)
 		if cell.Value != x.want || cell.Words != x.words || (why == "") != (x.why == "") || !strings.Contains(why, x.why) {
 			t.Errorf("%q in %v: %+v, %q", x.value, x.at, cell, why)
+		}
+	}
+	// A few words put together from several lines: they're all looked for, on the same page.
+	mount := aColumn(tableWords, "Sensor", "", "sensor", "resolution")
+	parts := []tableLine{{"A camera of 2014.", "a"}, {"Sensor type: CMOS", "a"}, {"Sensor size: 23.6 mm × 15.6 mm (APS-C)", "a"}, {"Maximum resolution: 26 MP", "a"}, {"Sensor: APS-C, 40 MP", "b"}}
+	for _, x := range []struct {
+		value string
+		at    []int
+		want  string
+	}{{"APS-C CMOS, 26 MP", []int{3}, "Sensor size: 23.6 mm × 15.6 mm (APS-C) … Maximum resolution: 26 MP … Sensor type: CMOS"}, {"APS-C 26 MP", []int{4, 3}, "Sensor size: 23.6 mm × 15.6 mm (APS-C) Maximum resolution: 26 MP"}, {"APS-C 40 MP", []int{3}, ""}, {"CMOS", []int{2}, "Sensor type: CMOS"}} {
+		cell, why, _ := mount.hold(tableSaid{x.value, x.at}, parts, x1, all)
+		if x.value == "APS-C 40 MP" {
+			x.want = "Sensor: APS-C, 40 MP" // it stands on the other page, whole
+		}
+		if cell.Words != x.want {
+			t.Errorf("%s: %+v, %s", x.value, cell, why)
 		}
 	}
 	belongs, why, said := readAnswers("**BELONGS:** no, it's a lens (a zoom).\n\n1: 440 g [3]\n2. NOT THERE\n3: 5 [1]", 2)

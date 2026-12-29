@@ -120,6 +120,11 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			}
 		}
 	}
+	if c.Kind == tableWords && len(at) > 0 { // a few words put together from several lines of one page
+		if words := c.gathered(value, at, lines, t, all); words != "" && try(words, lines[at[0]-1].url) {
+			return cell, "", doubt
+		}
+	}
 	was := why
 	for _, l := range lines { // another line that's about it has the answer: the number was wrong, or missing
 		if c.about(l.text) && try(l.text, l.url) {
@@ -319,26 +324,77 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 	return h, ""
 }
 
-// checkWords is for a few words: most of them stand there, and every figure does.
+// lacks is what of a few words doesn't stand in some others: a figure, or a word in no form of it.
+func (c *tableColumn) lacks(value, words string) (miss []string) {
+	have, tokens, src := figureRe.FindAllString(words, -1), nameTokens(words), squashed(words)
+	for _, n := range figureRe.FindAllString(value, -1) {
+		if !slices.Contains(have, n) && !strings.Contains(src, squashed(n)+"x") {
+			miss = append(miss, n)
+		}
+	}
+	for _, w := range docTokens(figureRe.ReplaceAllString(value, " ")) {
+		k := squashed(w)
+		if k == "" || c.words[k] || strings.Contains(src, k) || slices.ContainsFunc(tokens, func(a string) bool { return sameStem(a, k) }) {
+			continue
+		}
+		miss = append(miss, w)
+	}
+	return miss
+}
+
+// gathered is the lines a few words were put together from, three at most and all of one page: "APS-C" stands in one, "26 MP"
+// in another. "" when they don't have it all.
+func (c *tableColumn) gathered(value string, at []int, lines []tableLine, t *tableThing, all []*tableThing) string {
+	first := lines[at[0]-1]
+	words := first.text
+	add := func(n int) {
+		if l := lines[n-1]; l.url == first.url && !strings.Contains(words, l.text) && t.strays(l.text, -1, all) == "" {
+			words += " … " + l.text
+		}
+	}
+	for _, n := range at[1:min(len(at), 3)] {
+		add(n)
+	}
+	for range 2 {
+		miss := c.lacks(value, words)
+		if len(miss) == 0 {
+			return words
+		}
+		best, most := 0, 0
+		for i, l := range lines {
+			if l.url != first.url || strings.Contains(words, l.text) {
+				continue
+			}
+			n := 2 * (len(miss) - len(c.lacks(strings.Join(miss, " "), l.text)))
+			if n > 0 && c.about(l.text) {
+				n++
+			}
+			if n > most {
+				best, most = i+1, n
+			}
+		}
+		if best == 0 {
+			return ""
+		}
+		add(best)
+	}
+	if len(c.lacks(value, words)) > 0 {
+		return ""
+	}
+	return words
+}
+
+// checkWords is for a few words: all of them stand there, in some form.
 func (c *tableColumn) checkWords(value, words string) (h tableHeld, why string) {
 	h.at = -1
 	if n := utf8.RuneCountInString(value); n > 100 {
 		return h, fmt.Sprintf("it has %d characters, and a few words are wanted", n)
 	}
-	all, there, miss := nameTokens(words), 0, ""
-	src := squashed(words)
-	ws := docTokens(value)
-	for _, x := range ws {
-		k := squashed(x)
-		ok := strings.Contains(src, k) || slices.ContainsFunc(all, func(a string) bool { return sameStem(a, k) })
-		if ok {
-			there++
-		} else if miss = firstOf(miss, x); strings.ContainsAny(x, "0123456789") {
-			return h, x + " doesn't stand there"
-		}
+	if len(docTokens(value)) == 0 {
+		return h, "that's no answer"
 	}
-	if len(ws) == 0 || 3*there < 2*len(ws) {
-		return h, fmt.Sprintf("%q doesn't stand there", firstOf(miss, value))
+	if miss := c.lacks(value, words); len(miss) > 0 {
+		return h, fmt.Sprintf("%q doesn't stand there: name every line it's taken from, or take only what stands in one", miss[0])
 	}
 	h.cell.Value, h.at = value, strings.Index(words, value)
 	return h, ""

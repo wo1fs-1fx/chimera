@@ -29,14 +29,18 @@ type tableRun struct {
 	began time.Time
 	time  time.Duration // for all of it
 
-	mu     sync.Mutex
-	things []*tableThing // those that are read about, the most named first
-	left   []tableLeft
-	beside []*tableThing  // of the same kind, and not in the table
-	n      map[string]int // what a program counted, for "How it was made"
-	who    map[string]int // how many answers each computer gave
-	steps  int            // prompts the rows take, as far as that's known
-	told   time.Time      // when the block last heard how it goes
+	mu      sync.Mutex
+	things  []*tableThing // those that are read about, the most named first
+	left    []tableLeft
+	beside  []*tableThing  // of the same kind, and not in the table
+	n       map[string]int // what a program counted, for "How it was made"
+	who     map[string]int // how many answers each computer gave
+	steps   int            // prompts the rows take, as far as that's known
+	through bool           // every thing had its turn
+	told    time.Time      // when the block last heard how it goes
+
+	lanes   []hydraLane // who's there, as last looked
+	lanesAt time.Time
 
 	shown tableShown // hydra_table_page.go
 }
@@ -56,6 +60,7 @@ type tableRead struct {
 	doubts  map[int]string
 	asks    []int // columns for a second reader
 	second  *tableTold
+	looked  int   // how many rounds a second reader has been through
 	differ  []int // columns two differ on, -1 for whether it belongs
 	done    bool
 }
@@ -326,8 +331,10 @@ func numberedLines(lines []tableLine, titles map[string]string) string {
 	return b.String()
 }
 
-func (t *tableThing) titles() map[string]string {
+func (r *tableRun) titles(t *tableThing) map[string]string {
 	out := map[string]string{}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, p := range t.pages {
 		out[p.url] = strings.TrimSpace(shortLine(siteTitle(p.title), 80) + " (" + webHost(p.url) + ")")
 	}
@@ -401,7 +408,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		form = append(form, fmt.Sprintf("%d: the answer [line]", i+1))
 	}
 	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, tableAnswerMost),
-		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, t.titles()), strings.Join(want, "\n"), strings.Join(form, "\n"))}
+		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
@@ -492,9 +499,13 @@ func (r *tableRun) every() []int {
 	return all
 }
 
-// others is whether another computer than this one is there.
-func (r *tableRun) others(than string) bool {
-	return slices.ContainsFunc(r.l.lanes(), func(o hydraLane) bool { return o.device != than })
+// someoneBut is whether another computer than these is there. It's asked for every thing each time somebody is free, so who's
+// there is looked at only now and then.
+func (r *tableRun) someoneBut(these ...string) bool {
+	if time.Since(r.lanesAt) > hydraLook/2 {
+		r.lanes, r.lanesAt = r.l.lanes(), time.Now()
+	}
+	return slices.ContainsFunc(r.lanes, func(o hydraLane) bool { return !slices.Contains(these, o.device) })
 }
 
 // readAll reads about every thing, and shows the table as it grows.
@@ -533,6 +544,9 @@ func (r *tableRun) readAll(things []*tableThing) {
 			}}
 	}
 	hydraShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
+	r.mu.Lock()
+	r.through = ctx.Err() == nil
+	r.mu.Unlock()
 	rounds := 1
 	if l.req.Better {
 		rounds = 2
@@ -545,8 +559,9 @@ func (r *tableRun) readAll(things []*tableThing) {
 		r.again(ctx, until, round)
 		r.third(until)
 		if round+1 < rounds { // what's still missing is looked for once more
+			more := r.web.searches()
 			for _, t := range things {
-				if cols := r.gaps(t); len(cols) > 0 && r.web.searches() {
+				if cols := r.gaps(t, more); len(cols) > 0 && more {
 					looking.Add(1)
 					go func() { defer looking.Done(); r.more(ctx, t, cols) }()
 				}
@@ -604,7 +619,8 @@ func (r *tableRun) firstRead(t *tableThing, told tableTold) (look []int) {
 	return nil
 }
 
-func (r *tableRun) gaps(t *tableThing) (cols []int) {
+// gaps is what a row still lacks, which is read about once more. more: other pages are looked for first.
+func (r *tableRun) gaps(t *tableThing, more bool) (cols []int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !t.belongs {
@@ -615,7 +631,7 @@ func (r *tableRun) gaps(t *tableThing) (cols []int) {
 			cols = append(cols, k)
 		}
 	}
-	t.asks, t.looking = cols, len(cols) > 0 && r.web.noSearch == ""
+	t.asks, t.looking = cols, len(cols) > 0 && more
 	return cols
 }
 
@@ -662,12 +678,12 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 			Fit: func(on hydraLane) bool {
 				r.mu.Lock()
 				defer r.mu.Unlock()
-				return !t.looking && (on.device != t.first || !r.others(on.device))
+				return !t.looking && (on.device != t.first || !r.someoneBut(on.device))
 			},
 			Do: func(ctx context.Context, on hydraLane) (tableTold, error) {
 				told, err := r.readRow(ctx, on, t, cols, title)
 				if err == nil {
-					r.secondRead(t, cols, told)
+					r.secondRead(t, cols, told, round)
 				}
 				return told, err
 			}})
@@ -682,13 +698,13 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 }
 
 // secondRead holds a second reader's answers against the first's.
-func (r *tableRun) secondRead(t *tableThing, cols []int, told tableTold) {
+func (r *tableRun) secondRead(t *tableThing, cols []int, told tableTold, round int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t.second != nil && t.second.by == told.by { // done over, and somebody else was quicker
+	if t.looked > round { // done over, and somebody else was quicker
 		return
 	}
-	t.second = &told
+	t.second, t.looked = &told, round+1
 	if told.belongs != t.belongs {
 		if told.why == "no page about it was found" {
 			return
@@ -733,10 +749,9 @@ func (r *tableRun) third(until time.Time) {
 		first, second := t.first, t.second.by
 		jobs = append(jobs, hydraJob[map[int]string]{Key: fmt.Sprint(i),
 			Fit: func(on hydraLane) bool {
-				if on.device != first && on.device != second {
-					return true
-				}
-				return !slices.ContainsFunc(r.l.lanes(), func(o hydraLane) bool { return o.device != first && o.device != second })
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				return on.device != first && on.device != second || !r.someoneBut(first, second)
 			},
 			Do: func(ctx context.Context, on hydraLane) (map[int]string, error) { return r.decide(ctx, on, t, differ) }})
 	}
@@ -789,7 +804,7 @@ func (r *tableRun) decide(ctx context.Context, on hydraLane, t *tableThing, diff
 		form = append(form, fmt.Sprintf("POINT %d: A", i+1))
 	}
 	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, tableAnswerMost),
-		Words: fmt.Sprintf(tableThirdWords, r.p.frame(), t.name, numberedLines(lines, t.titles()), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
+		Words: fmt.Sprintf(tableThirdWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
 	if err != nil {
 		return nil, err
 	}
@@ -854,9 +869,12 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 	for _, t := range r.things {
 		switch {
 		case !t.read:
-			if !t.got || len(t.pages) == 0 && len(t.facts) == 0 && t.repo == nil {
+			switch {
+			case t.got && len(t.pages) == 0 && len(t.facts) == 0:
 				left(t, "no page about it was found")
-			} else {
+			case r.through:
+				left(t, "nobody gave an answer about it")
+			default:
 				left(t, "there was no time to read about it")
 			}
 		case slices.Contains(t.differ, -1), !t.belongs:

@@ -56,6 +56,7 @@ type tableLimit struct {
 const (
 	tableColumnsMost = 12
 	tableRepairs     = 2 // how often what a program finds goes back
+	tablePlanTime    = 12 * time.Minute
 )
 
 const tablePlanWords = `Today is %s. Somebody asks for a table of real things, and several computers are going to fill it in from the web, a row each. Don't fill it in. Say what goes into it, so that readers who each look up one thing and never talk to each other all do the same.
@@ -147,7 +148,7 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 		}
 		return kept, nil
 	}
-	p := hydraShare(l, hydraPool{}, []hydraJob[*tablePlan]{job})["plan"]
+	p := hydraShare(l, hydraPool{Until: time.Now().Add(tablePlanTime)}, []hydraJob[*tablePlan]{job})["plan"]
 	if p == nil {
 		return nil, errors.New("nobody could say what goes into it")
 	}

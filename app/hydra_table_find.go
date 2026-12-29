@@ -472,10 +472,12 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	all := slices.Clone(found)
 	mu.Unlock()
 	r.count("names found", len(all))
-	things := r.known(p.gather(all))
-	if n := max(4*p.many, 2*tableLookEach); p.many > 0 && len(things) > n {
+	things := p.gather(all)
+	if n := max(4*p.many, 2*tableLookEach); p.many > 0 && len(things) > n { // the most named of them
+		slices.SortStableFunc(things, func(a, b *tableThing) int { return b.weight() - a.weight() })
 		things = things[:n]
 	}
+	things = r.known(things)
 	things = r.lookOver(things, "")
 	if (p.many == 0 || len(things) < p.many) && len(things) > 0 && time.Now().Before(until) {
 		things = r.missing(things, all)
@@ -515,17 +517,50 @@ func (t *tableThing) weight() (n int) {
 // each and says whether there's room for more.
 func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 	p := r.p
-	type from struct {
-		link string
-		rank int
-	}
-	var links []from
-	seen := map[string]bool{}
-	add := func(link string, rank int) {
-		if k := webKeyOf(link); !seen[k] && !wikiAside(link) {
-			seen[k] = true
-			links = append(links, from{link, rank})
+	var mu sync.Mutex
+	seen, full := map[string]bool{}, false
+	// from reads some of the links, a few at a time, and gives back those there was no room for.
+	from := func(links []string, most int) (left []string) {
+		var reading sync.WaitGroup
+		free := make(chan struct{}, 3)
+		got := 0
+		for i, link := range links {
+			select {
+			case free <- struct{}{}:
+			case <-ctx.Done():
+				return nil
+			}
+			mu.Lock()
+			k := webKeyOf(link)
+			had, over := seen[k] || wikiAside(link), full
+			enough := got >= most
+			if !had && !over && !enough {
+				seen[k] = true
+				got++
+			}
+			mu.Unlock()
+			if had || over || enough {
+				if <-free; enough && !over {
+					left = links[i:]
+					break
+				}
+				continue
+			}
+			reading.Add(1)
+			go func() {
+				defer func() { <-free; reading.Done() }()
+				pg, err := r.web.read(ctx, link)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					got--
+				} else if !put(pg) {
+					full = true
+				}
+			}()
 		}
+		reading.Wait()
+		return left
 	}
 	// near is how close a title is to what the rows are and to what was asked for: "List of parks" before "List of proposed
 	// parks by height".
@@ -546,8 +581,8 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 		return n
 	}
 	var both sync.WaitGroup
-	var mu sync.Mutex
 	both.Add(2)
+	var rest [2][]string
 	go func() {
 		defer both.Done()
 		type hit struct {
@@ -570,12 +605,11 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 			}
 		}
 		slices.SortStableFunc(got, func(a, b hit) int { return b.near - a.near })
-		got = slices.CompactFunc(got, func(a, b hit) bool { return samePlace(a.link, b.link) })
-		mu.Lock()
-		for i, x := range got[:min(len(got), 6)] {
-			add(x.link, 2*i)
+		var links []string
+		for _, x := range got[:min(len(got), 12)] {
+			links = append(links, x.link)
 		}
-		mu.Unlock()
+		rest[0] = from(links, tablePagesRead/2)
 	}()
 	go func() {
 		defer both.Done()
@@ -585,44 +619,18 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 				lists = append(lists, res)
 			}
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		for rank := range 4 {
-			for i, res := range lists {
+		var links []string
+		for rank := range 5 {
+			for _, res := range lists {
 				if rank < len(res) {
-					add(res[rank].URL, 2*(len(lists)*rank+i)+1)
+					links = append(links, res[rank].URL)
 				}
 			}
 		}
+		rest[1] = from(links, tablePagesRead/2)
 	}()
 	both.Wait()
-	slices.SortStableFunc(links, func(a, b from) int { return a.rank - b.rank })
-	var reading sync.WaitGroup
-	defer reading.Wait()
-	free := make(chan struct{}, 3)
-	full := false
-	for _, f := range links {
-		mu.Lock()
-		over := full
-		mu.Unlock()
-		if over || ctx.Err() != nil {
-			return
-		}
-		select {
-		case free <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		reading.Add(1)
-		go func() {
-			defer func() { <-free; reading.Done() }()
-			if pg, err := r.web.read(ctx, f.link); err == nil && !put(pg) {
-				mu.Lock()
-				full = true
-				mu.Unlock()
-			}
-		}()
-	}
+	from(append(rest[1], rest[0]...), 2*tablePagesRead) // what one of them had too little of
 }
 
 // namesOn has a model say what a page names. Of a list it picks every row counts, with all the list says of it.
@@ -718,7 +726,7 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	ask, made := map[*tableThing][]string{}, map[*tableThing]string{}
 	var names []string
 	for _, t := range things {
-		if t.repo != nil || len(names) >= 8*wikiTitlesAtOnce {
+		if t.repo != nil || len(names) >= 5*wikiTitlesAtOnce {
 			continue
 		}
 		for _, link := range t.links {
