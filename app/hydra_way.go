@@ -89,10 +89,22 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
+	case l.hasTools(s) && aboutFiles.MatchString(l.goal):
+		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
 	}
 	return ""
+}
+
+// aboutFiles are what a message has that wants something done with files. (A spreadsheet isn't among them: a table that's
+// looked up comes with one.)
+var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|pdfs?|power ?point|pptx|zip|desktop|downloads)\b`)
+
+// hasTools is whether the chat's own model may work on this computer.
+func (l *hydraLead) hasTools(s *Session) bool {
+	_, engine := engineID(l.req.Model)
+	return engine || s.ToolsOn
 }
 
 // worksOnFiles is whether a chat is about files: you picked its folder, sent some along, or its model has worked in the

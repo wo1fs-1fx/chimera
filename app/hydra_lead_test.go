@@ -218,6 +218,9 @@ func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
 		"a script's run": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) {
 			s.Messages = append([]SessionMessage{{Role: "user"}, {Role: "assistant", LongRun: &LongRun{State: "working"}}}, s.Messages...)
 		},
+		"it's about files": func(s *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
+			s.ToolsOn, l.goal = true, "Write ten texts and put them into a Word document."
+		},
 		"step of a run":    func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.StepOf = "r" },
 		"of Chimera's own": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) { m.By = byChimera },
 		"/parallax is made in": func(_ *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
