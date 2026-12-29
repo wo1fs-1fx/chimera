@@ -182,7 +182,7 @@ func standPlan(first, wrong string) map[string]any {
 		x := pairs[i%len(pairs)]
 		monsters = append(monsters, map[string]any{"name": name("Beast", i), "what": "A round thing.", "moves": x[0], "attacks": x[1], "worlds": []string{all[i%len(all)], all[(i+1)%len(all)]}})
 	}
-	if m := regexp.MustCompile(`(?s)"shoots" of a weapon(.*?)\n"`).FindStringSubmatch(first); m != nil {
+	if m := regexp.MustCompile(`"shoots" of a weapon[^\n]*\n((?:  - [^\n]*\n?)+)`).FindStringSubmatch(first); m != nil {
 		for i, x := range regexp.MustCompile(`  - "([\w ]+)":`).FindAllStringSubmatch(m[1], standCount(order, "weapons?")) {
 			weapons = append(weapons, map[string]any{"name": name("Tool", i), "what": "A tube.", "shoots": x[1]})
 		}

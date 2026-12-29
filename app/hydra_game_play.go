@@ -27,14 +27,14 @@ type gamePlayed struct {
 	of     int
 	middle float64 // seconds a whole game takes
 	unseen []string
-	broke  *gameBroke // a piece that broke only now
-	ms     float64    // a step and a picture, in thousandths of a second
-	secs   float64    // what the playing took
+	broke  []gameBroke // pieces that broke only now
+	ms     float64     // a step and a picture, in thousandths of a second
+	secs   float64     // what the playing took
 }
 
 // plays is whether somebody can get through it.
 func (p *gamePlayed) plays() bool {
-	return p != nil && p.broke == nil && p.of > 0 && !slices.ContainsFunc(p.past, func(x float64) bool { return x < .5 })
+	return p != nil && len(p.broke) == 0 && p.of > 0 && !slices.ContainsFunc(p.past, func(x float64) bool { return x < .5 })
 }
 
 // worst is how many get past the hardest world, 1 when nobody has played.
@@ -562,12 +562,14 @@ func (r *gameRobot) rest(out *gamePlayed) error {
 		return err
 	}
 	for _, t := range r.crew.all {
-		var left struct{ Broke *gameBroke }
+		var left struct{ Breaks []gameBroke }
 		if err := t.ask("TRY.left()", 10*time.Second, &left); err != nil {
 			return err
 		}
-		if left.Broke != nil && out.broke == nil {
-			out.broke = left.Broke
+		for _, b := range left.Breaks {
+			if !slices.ContainsFunc(out.broke, func(o gameBroke) bool { return o.Key == b.Key }) {
+				out.broke = append(out.broke, b)
+			}
 		}
 	}
 	return nil
@@ -624,6 +626,8 @@ func gameOpens(ctx context.Context, dir string, shot func(name string, jpeg []by
 	return faults, err
 }
 
+const gameShowsNothing, gameNoBegin = "it shows nothing", "it doesn't begin on a tap"
+
 // gameVisit is one look at the finished page.
 type gameVisit struct {
 	tab    *gameTab
@@ -660,7 +664,9 @@ func (v *gameVisit) look() error {
 	if ok, err := v.until(`window.FRAME && FRAME.mode === "title"`, 10*time.Second); err != nil {
 		return err
 	} else if !ok {
-		v.bad("it shows nothing")
+		v.bad(gameShowsNothing)
+		v.errors()
+		return nil
 	}
 	if err := t.wait(300 * time.Millisecond); err != nil { // its first pictures
 		return err
@@ -672,7 +678,7 @@ func (v *gameVisit) look() error {
 	if ok, err := v.until(`FRAME.mode === "play" && FRAME.run.t > 0`, 6*time.Second); err != nil {
 		return err
 	} else if !ok {
-		v.bad("it doesn't begin on a tap")
+		v.bad(gameNoBegin)
 		v.errors()
 		return nil
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -39,10 +41,16 @@ func TestTheSamplesOfAGameAreWhole(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			at := time.Now()
-			r := tryPiece(ctx, pantry(), key, gameSample(kind), worlds, kind == "monster" || kind == "world")
+			r := tryPiece(ctx, pantry(), key, gameSample(kind), worlds, map[bool]int{true: 2}[kind != "music" && kind != "effects"])
 			t.Logf("%s: stage %d after %v, a picture of %d bytes", key, r.stage, time.Since(at).Round(time.Millisecond), len(r.picture))
 			if r.err != nil {
 				t.Fatal(r.err)
+			}
+			if at := os.Getenv("GAME_OUT"); at != "" && len(r.picture) > 0 { // (to look at them)
+				_ = os.WriteFile(filepath.Join(at, key+".jpg"), r.picture, 0o644)
+			}
+			if wide, _ := imageSize(r.picture); wide != map[bool]int{true: 640}[kind != "music" && kind != "effects"] && kind != "shop" {
+				t.Errorf("its picture is %d wide", wide)
 			}
 			for _, f := range r.faults {
 				if f.key != "sample" && !(kind == "effects" && f.key == "lacks") { // (three sounds say enough about the form)
@@ -109,7 +117,7 @@ func TestEachPieceOfAGameIsTried(t *testing.T) {
 			} else if x[1] == "cut off" {
 				answer = "```js\n" + js[:len(js)/2]
 			}
-			r := tryPiece(ctx, p, x[0], gameCodeOf(answer), worlds, false)
+			r := tryPiece(ctx, p, x[0], gameCodeOf(answer), worlds, 0)
 			if r.err != nil {
 				t.Fatal(r.err)
 			}

@@ -159,7 +159,7 @@ func TestTheFormOfAPlan(t *testing.T) {
 			t.Errorf("%s: it's in %q, not %q", name, faults[0].part, x.part)
 		}
 		// whatever is left a program puts right, without an idea of its own
-		s := plan.settled(want)
+		s := plan.settled(want, faults)
 		if s == nil {
 			t.Errorf("%s: nothing can be made of it", name)
 			continue
@@ -168,6 +168,9 @@ func TestTheFormOfAPlan(t *testing.T) {
 			if len(w.colours()) != 5 || s.livingIn(w.ID) < 3 {
 				t.Errorf("%s: %s has %d colors, and %d monsters", name, w.Name, len(w.Colours), s.livingIn(w.ID))
 			}
+		}
+		if name == "a known name" && (len(s.Monsters) != 3 || s.monster("exampleman") != nil) {
+			t.Errorf("%s: it's still there", name)
 		}
 		ids := map[string]bool{}
 		for _, k := range s.keys() {
@@ -209,7 +212,7 @@ func TestMoreMonstersThanAskedFor(t *testing.T) {
 	if len(faults) != 0 || len(p.Monsters) != 3 || p.livingIn("alba-place-a") != 2 || p.livingIn("alba-place-b") != 1 {
 		t.Errorf("%+v: %s", faults, p.inWords())
 	}
-	if p = p.settled(want); p.livingIn("alba-place-a") != 3 || p.livingIn("alba-place-b") != 3 {
+	if p = p.settled(want, nil); p.livingIn("alba-place-a") != 3 || p.livingIn("alba-place-b") != 3 {
 		t.Errorf("not shared out: %+v", p.Monsters[0])
 	}
 	ask := gamePlanAsk("x", "", nil, want, "")

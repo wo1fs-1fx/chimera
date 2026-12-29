@@ -7,7 +7,7 @@
 // A piece that breaks is left out, and the browser's console says which one and where. The game goes on without it.
 // One point here is one pixel of the picture. It is H points high and as wide as the window allows.
 window.FRAME = (() => {
-  const H = 180, GROUND = 150, HX = 62, GRAV = 900, JUMP = 325, SECOND = 270, STEP = 1 / 60, F = { H, GROUND, HX, GRAV, JUMP, SECOND, left: [], pieces: {}, art: {} };
+  const H = 180, GROUND = 150, HX = 62, GRAV = 900, JUMP = 325, SECOND = 270, STEP = 1 / 60, F = { H, GROUND, HX, GRAV, JUMP, SECOND, left: [], breaks: [], pieces: {}, art: {} };
   const PLAN = window.PLAN || { title: 'A game', story: '', worlds: [], monsters: [], weapons: [], pickups: [], boss: null, hero: null };
   const TUNE = F.tune = Object.assign({ speed: 112, faster: 9, gap: 1.25, secs: 30, hearts: 3, hard: [], boss_hp: 60, boss_ease: 1, slow: {}, power: {}, rim: {}, drop: 13, gift: 11 }, window.TUNE || {}); TUNE.boss ||= {}; TUNE.price ||= 1;
   const DEEP = F.DEEP = Array.isArray(PLAN.bosses), BOSSES = F.BOSSES = DEEP ? PLAN.bosses : PLAN.boss && PLAN.worlds.length ? [{ ...PLAN.boss, world: PLAN.worlds[PLAN.worlds.length - 1].id }] : [], WARES = F.WARES = (PLAN.wares || []).slice(0, 8), COINS = DEEP && (WARES.length > 0 || !!PLAN.money);
@@ -48,7 +48,7 @@ window.FRAME = (() => {
     const key = named ? f : ['hero', 'effects', 'shop', 'coin'].includes(kind) ? kind : `${kind}-${typeof a[0] === 'string' ? a[0] : d.id || d.name}`; d.key = key; F.pieces[key] = d;
   };
   const P = (key) => F.off && F.off.has(key) ? null : F.pieces[key];
-  F.off = new Set(); const breaks = (key, e, where) => { F.off.add(key); say(key, `${where}: ${e && e.message || e}`); F.stack = String(e && e.stack || ''); F.broke = { key, where, message: String(e && e.message || e), stack: F.stack }; };
+  F.off = new Set(); const breaks = (key, e, where) => { F.off.add(key); say(key, `${where}: ${e && e.message || e}`); F.stack = String(e && e.stack || ''); F.broke = { key, where, message: String(e && e.message || e), stack: F.stack }; F.breaks.push(F.broke); };
   F.call = (key, what, ...a) => { const d = P(key); if (!d || typeof d[what] !== 'function') return undefined; const was = F.who; F.who = key; try { return d[what](...a); } catch (e) { breaks(key, e, what + '()'); return undefined; } finally { F.who = was; } };
   // A piece's setTimeout: it counts the game's own time, so it stands still in a pause and is gone with the run.
   F.soon = (f, ms = 0, ...a) => { const key = F.who; if (F.at && key && typeof f === 'function') setTimeout0(F.at, num(ms) / 1000, () => { if (P(key)) { const was = F.who; F.who = key; try { f(...a); } catch (e) { breaks(key, e, 'setTimeout()'); } finally { F.who = was; } } }); return 0; };

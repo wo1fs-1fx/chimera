@@ -179,8 +179,9 @@ func (t *gameTrial) at(re string) int {
 	return slices.IndexFunc(t.lines, r.MatchString) + 1
 }
 
-// tryPiece tries a piece by itself. worlds are those that are there by now: what a monster stands in front of.
-func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePieces, look bool) (r gameTried) {
+// tryPiece tries a piece by itself. worlds are those that are there by now: what a monster stands in front of. look: how
+// many times as large a picture of it is to be, 0 for none.
+func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePieces, look int) (r gameTried) {
 	kind, id := gamePieceOf(key)
 	t := &gameTrial{plan: plan, key: key, kind: kind, id: id, js: js, lines: strings.Split(js, "\n")}
 	defer func() { r.faults = t.faults }()
@@ -229,8 +230,8 @@ func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePi
 		r.err = err
 	case done:
 		r.stage = 2
-		if look && r.err == nil {
-			r.picture, _ = tab.sheet(key, t.placeOf(worlds))
+		if look > 0 {
+			r.picture, _ = tab.sheet(key, t.placeOf(worlds), look)
 		}
 	}
 	return r
@@ -427,10 +428,10 @@ func (t *gameTrial) placeOf(worlds gamePieces) string {
 	return in[0]
 }
 
-// sheet is a picture of a piece for whoever compares two of them.
-func (t *gameTab) sheet(key, world string) ([]byte, error) {
+// sheet is a picture of a piece: in front of its world, and large.
+func (t *gameTab) sheet(key, world string, times int) ([]byte, error) {
 	var size []int
-	if err := t.ask("TRY.sheet("+jsArg(key)+", "+jsArg(world)+")", 30*time.Second, &size); err != nil {
+	if err := t.ask(fmt.Sprintf("TRY.sheet(%s, %s, %d)", jsArg(key), jsArg(world), times), 30*time.Second, &size); err != nil {
 		return nil, err
 	}
 	if len(size) != 2 {

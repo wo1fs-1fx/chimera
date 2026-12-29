@@ -338,3 +338,137 @@ func TestMoreThatDoesNotWorkLeavesTheGame(t *testing.T) {
 		t.Errorf("%d asked, %+v: %q", len(stand.asked), r, s.Messages[len(s.Messages)-1].Content)
 	}
 }
+
+// A chat that has got another folder since: all of the game goes there with what's new, and the old folder stays as it is.
+func TestMoreForAGameWhoseChatHasAnotherFolder(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	before, other := readAll(t, dir), t.TempDir()
+	if _, err := a.sessions.Edit(chat, func(s *Session) { s.setFolder(other) }); err != nil {
+		t.Fatal(err)
+	}
+	s, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "One more world, please."}, nil)
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real, _ := filepath.EvalSymlinks(other); !insideRoot(real, r.Folder) || len(g.plan.Worlds) != 3 || len(g.pieces) < 18 || len(s.Messages[3].Pages) != 1 {
+		t.Errorf("in %s: %d worlds, %d pieces", r.Folder, len(g.plan.Worlds), len(g.pieces))
+	}
+	if !maps.Equal(before, readAll(t, dir)) {
+		t.Error("the old folder was changed")
+	}
+	// and the next one goes on from the new place
+	if _, r = gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "Two more weapons."}, nil); r.State != "done" || len(r.Phases) != 4 {
+		t.Errorf("%+v", r)
+	}
+	if g, _ = readGame(r.Folder); len(g.plan.Weapons) != 3 || len(g.plan.Worlds) != 3 {
+		t.Errorf("%d weapons, %d worlds", len(g.plan.Weapons), len(g.plan.Worlds))
+	}
+}
+
+// Keep improving makes what one sees most several times, and models that see pick from pairs of pictures.
+func TestKeepImprovingPicksTheBetterPieces(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	stand := &gameStand{}
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon.", Better: true}, nil)
+	if r.State != "done" || r.phase("pick") == nil || r.phase("pick").Ended == nil || len(s.Messages[1].Pages) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	for key, times := range map[string]int{"hero": 3, "world-alba-place-a": 3, "boss-alba-giant-a": 3, "monster-alba-beast-b": 2, "weapon-alba-tool-a": 1, "effects": 1} {
+		if n := len(stand.of(key)); n < times || n > times+2 { // (a quick computer may do over what a slow one is at)
+			t.Errorf("%s was made %d times, not %d", key, n, times)
+		}
+	}
+	looks := 0
+	for _, x := range stand.of("vote") {
+		if x.q.Phase != "pick" {
+			continue
+		}
+		looks++
+		if len(x.q.Pics) != 2 || filepath.Base(x.q.Pics[0]) != "number-1.jpg" || filepath.Base(x.q.Pics[1]) != "number-2.jpg" || !x.on.sees {
+			t.Errorf("a pick with %v on %s", x.q.Pics, x.on.name)
+		}
+	}
+	if looks < 2*(3+3+3+3+3) { // three pairs each of the hero, two worlds and the boss, one of each monster, both ways round
+		t.Errorf("only %d looks", looks)
+	}
+}
+
+// A piece somebody broke by hand is theirs: it doesn't keep new ones out, it's left as it is, and the reply says where it
+// breaks. A game that doesn't even begin gets nothing added.
+func TestMoreForAGameWithABrokenPiece(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	at := filepath.Join(dir, "pieces", "monster-alba-beast-b.js")
+	was, err := os.ReadFile(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, []byte(strings.Replace(string(was), "m.wait -= dt;", "m.wait -= dt; m.wings.flap();", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	broken := readAll(t, dir)["pieces/monster-alba-beast-b.js"]
+	s, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "Two more monsters."}, nil)
+	m := s.Messages[len(s.Messages)-1]
+	if r.State != "done" || r.Made == 0 || !strings.Contains(m.Content, "2 monsters") || !strings.Contains(m.Content, "Something that was there before breaks, and was left as it is: `pieces/monster-alba-beast-b.js`, line ") {
+		t.Errorf("%+v: %s", r, m.Content)
+	}
+	if readAll(t, dir)["pieces/monster-alba-beast-b.js"] != broken {
+		t.Error("the broken one was changed")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "frame.js"), []byte("// mine\nthrow new Error('no');"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stand := &gameStand{}
+	if _, r = gameAsksFor(t, a, stand, chat, chatReq{Message: "Two more monsters."}, nil); len(stand.asked) != 0 || !strings.HasPrefix(r.Says, "The game doesn't begin as it is now: Uncaught Error: no (`frame.js`, line 2") || r.Made != 0 {
+		t.Errorf("%d asked, %+v", len(stand.asked), r)
+	}
+}
+
+// What somebody changes in a piece while the run still goes on isn't written over by the next version.
+func TestAHandInTheGameWhileItIsMade(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	go_ := make(chan bool)
+	stand := &gameStand{before: func(ctx context.Context, _ hydraLane, q hydraPrompt) error {
+		if strings.Contains(q.Title, "The boss") { // it waits until somebody has changed the hero
+			select {
+			case <-go_:
+			case <-ctx.Done():
+			}
+		}
+		return ctx.Err()
+	}}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, func(l *hydraLead) {
+		defer close(go_)
+		for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			now, _ := a.sessions.Get(l.run)
+			if run := longRunOf(now); run.Made > 0 {
+				at := filepath.Join(run.Folder, "pieces", "hero.js")
+				b, err := os.ReadFile(at)
+				if err == nil {
+					err = os.WriteFile(at, []byte(strings.Replace(string(b), "#e8d8a0", "#40c060", 1)), 0o644)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+		}
+		t.Error("no first version came")
+	})
+	files := readAll(t, r.Folder)
+	if r.State != "done" || r.Made < 2 || !strings.Contains(files["pieces/hero.js"], "#40c060") || files["pieces/boss-alba-giant-a.js"] == "" {
+		t.Errorf("brought %d times, the hero is as it was made", r.Made)
+	}
+}

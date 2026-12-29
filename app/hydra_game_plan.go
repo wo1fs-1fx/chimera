@@ -1522,9 +1522,24 @@ func (r *gameReader) shop() {
 }
 
 // settled puts right what nobody mended any more, without an idea of its own: worlds with too few monsters get those of
-// their neighbors, what's double goes. nil when there's too little in it for a game.
-func (p *gamePlan) settled(want gameWant) *gamePlan {
+// their neighbors, and what still has the name of an existing game goes, as long as there's enough without it. nil when
+// there's too little in it for a game.
+func (p *gamePlan) settled(want gameWant, faults []gameFault) *gamePlan {
 	p = p.clone()
+	for _, f := range faults {
+		id, copied := strings.CutPrefix(f.key, "copied ")
+		if !copied {
+			continue
+		}
+		if len(p.Monsters) > 3 {
+			p.Monsters = slices.DeleteFunc(p.Monsters, func(x *gameMonster) bool { return x.isNew && x.ID == id })
+		}
+		if len(p.Weapons) > 1 {
+			p.Weapons = slices.DeleteFunc(p.Weapons, func(x *gameWeapon) bool { return x.isNew && x.ID == id })
+		}
+		p.Pickups = slices.DeleteFunc(p.Pickups, func(x *gamePickup) bool { return x.isNew && x.ID == id })
+		p.Wares = slices.DeleteFunc(p.Wares, func(x *gameWare) bool { return x.isNew && x.ID == id })
+	}
 	fresh, monsters := []*gameWorld{}, []*gameMonster{}
 	for _, w := range p.Worlds {
 		if w.isNew {

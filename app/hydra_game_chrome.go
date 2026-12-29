@@ -67,7 +67,9 @@ func gameTabIn(ctx context.Context, dir string, wait bool) (*gameTab, error) {
 			break
 		}
 		// Held: it's kept off the internet. The second switch takes the place of the one that lets code libraries through.
-		rig, no := startPageRig(ctx, true, "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+		start, over := context.WithTimeout(ctx, 40*time.Second)
+		rig, no := startPageRig(start, true, "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+		over()
 		if rig != nil {
 			rig.play.Store(true) // a dialog is answered: it would hold the page
 			rig.focus(ctx)
@@ -100,7 +102,7 @@ type gameScreen struct {
 
 var gameDesk = gameScreen{w: 960, h: 640, scale: 1}
 
-const gameLoads = 12 * time.Second // a page has its few files from this computer: longer is a loop in one of them
+const gameLoads = 12 * time.Second // a page has its few files from this computer: longer is a loop in one of them, or a computer with much else to do
 
 // open loads a page of the folder.
 func (t *gameTab) open(page string, scr gameScreen) error {
@@ -117,12 +119,18 @@ func (t *gameTab) open(page string, scr gameScreen) error {
 	if _, err := cc.call(t.ctx, "Page.navigate", map[string]any{"url": base + page}); err != nil {
 		return err
 	}
-	select {
-	case <-t.log.loaded:
-	case <-t.ctx.Done():
-		return t.ctx.Err()
-	case <-time.After(gameLoads):
-		return t.hangs()
+	for try := 1; ; try++ {
+		select {
+		case <-t.log.loaded:
+		case <-t.ctx.Done():
+			return t.ctx.Err()
+		case <-time.After(gameLoads):
+			if try < 4 && answers(t.ctx, t.rig.cc, gameLoads/4) { // it's only slow
+				continue
+			}
+			return t.hangs()
+		}
+		break
 	}
 	for end := time.Now().Add(gameLoads); ; time.Sleep(20 * time.Millisecond) {
 		ok := false
@@ -188,7 +196,7 @@ func (t *gameTab) ask(js string, most time.Duration, into any) error {
 
 // picture is what the page shows, from its upper left corner.
 func (t *gameTab) picture(w, h int) ([]byte, error) {
-	q := map[string]any{"format": "jpeg", "quality": 88}
+	q := map[string]any{"format": "jpeg", "quality": 84}
 	if w > 0 {
 		q["clip"], q["captureBeyondViewport"] = map[string]any{"x": 0, "y": 0, "width": w, "height": h, "scale": 1}, true
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -90,7 +91,8 @@ func (g *gameWork) join(rank int, name string) {
 		}
 	}
 	var laid *gameLaid
-	for range 4 { // a piece that breaks only now is left out, and mended after
+	again := false
+	for range 6 { // a piece that breaks only now is left out, and mended after
 		if laid = g.laid(best); laid == nil {
 			g.last = firstOf(g.last, map[bool]string{true: "nothing came that works in it", false: "nothing came that a game can be made of"}[g.old != nil])
 			return
@@ -104,7 +106,7 @@ func (g *gameWork) join(rank int, name string) {
 		if ctx.Err() != nil {
 			return
 		}
-		if played != nil && played.broke != nil && g.leaves(best, played.broke.Key, played.broke) {
+		if played != nil && g.broken(best, played) {
 			continue
 		}
 		var stuck *gameHangs
@@ -113,9 +115,13 @@ func (g *gameWork) join(rank int, name string) {
 		}
 		if err != nil {
 			log.Printf("hydra: the game couldn't be played (%s): %v", name, err)
-		}
-		if played == nil || played.tune == nil {
+			if !again { // a Chrome that was ended, or a computer that was too busy
+				again = true
+				continue
+			}
 			played = nil
+		}
+		if played == nil {
 			laid = laid.with(laid.plan, g.even(laid.plan))
 		} else {
 			laid = laid.with(laid.plan, played.tune)
@@ -128,6 +134,7 @@ func (g *gameWork) join(rank int, name string) {
 		if err != nil {
 			log.Printf("hydra: the finished page couldn't be opened (%s): %v", name, err)
 		}
+		faults = slices.DeleteFunc(faults, func(f string) bool { return slices.Contains(g.had, f) }) // the game that's there has them too
 		if key := g.faultyIn(faults, best); key != "" && g.leaves(best, key, &gameBroke{Key: key, Where: "the finished page", Message: faults[0]}) {
 			continue
 		}
@@ -186,6 +193,24 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 		}
 	}
 	return q
+}
+
+// broken takes the pieces that broke while it was played out of the next version. What was there before is theirs: it's only
+// noted, for the reply.
+func (g *gameWork) broken(best map[string]*gameMade, played *gamePlayed) (ours bool) {
+	var theirs []gameBroke
+	for _, b := range played.broke {
+		if g.leaves(best, b.Key, &b) {
+			ours = true
+		} else {
+			theirs = append(theirs, b)
+		}
+	}
+	played.broke = nil
+	g.mu.Lock()
+	g.theirs = theirs
+	g.mu.Unlock()
+	return ours
 }
 
 // leaves takes a piece that broke out of the next version and notes why, so that it's mended. false: it isn't one of ours.
@@ -302,13 +327,25 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		laid = laid.with(laid.plan, g.even(laid.plan))
 	}
 	files, err := laid.files(false)
-	if g.old != nil {
+	if g.old != nil && g.moves {
+		laid.goAlong(g.l.ctx, dir, files)
+	} else if g.old != nil {
 		files, err = laid.changed()
 		if err == nil {
 			files["index.html"] = gameIndex(laid.index, laid.plan.Title, laid.srcs()) // what's shown has to be among them
 		}
 	}
+	folder, made := g.place()
 	if err == nil {
+		for name, b := range files { // what somebody has changed since the last version stays as they have it
+			if was, ok := g.brought[name]; ok && strings.HasPrefix(name, gameIn+"/") {
+				if now, err := readReal(filepath.Join(folder, filepath.FromSlash(name))); err == nil && gameSum(now) != was {
+					delete(files, name)
+					continue
+				}
+			}
+			g.brought[name] = gameSum(b)
+		}
 		err = writeGameFiles(dir, files)
 	}
 	if err != nil {
@@ -316,12 +353,26 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		return
 	}
 	g.l.brings(dir, "index.html")
+	if _, now := g.place(); now == made {
+		g.last = "it couldn't be put into the chat's folder"
+		return
+	}
 	g.mu.Lock()
 	g.shown = v
 	g.mu.Unlock()
 	worlds, monsters, _, _, _ := laid.plan.counts(false)
 	phase := map[int]string{0: "pieces", 1: "pieces", 2: "play", 3: "mend"}[v.rank]
 	g.l.phase(phase, 0, fmt.Sprintf("%s can be played: %s and %s", name, countOf(worlds, "world", "worlds"), countOf(monsters, "monster", "monsters")))
+}
+
+// place is the folder the run's versions are in, and how many there have been.
+func (g *gameWork) place() (folder string, made int) {
+	if s, err := g.l.app.sessions.Get(g.l.run); err == nil {
+		if r := longRunOf(s); r != nil {
+			return r.Folder, r.Made
+		}
+	}
+	return "", 0
 }
 
 // ---------- mended ----------
@@ -352,7 +403,7 @@ func (g *gameWork) mend() {
 	}
 	g.l.phase("mend", len(missing)+len(faulty), "")
 	defer g.l.phaseOver("mend")
-	until := gameUntil(2*g.longest(9000), 3*time.Minute, 40*time.Minute)
+	until := gameUntil(4*g.longest(9000), 6*time.Minute, time.Hour)
 	better := 0
 	jobs := []hydraJob[bool]{}
 	for _, m := range faulty {
@@ -388,11 +439,11 @@ func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (bool,
 	if id != "" {
 		how += fmt.Sprintf("\nThe id in the first line stays %q.", id)
 	}
-	said, err := g.l.send(ctx, on, hydraPrompt{Phase: "mend", Title: "Mending: " + g.plan.titleOf(m.key), Doing: "writing", Words: fmt.Sprintf(gameMendWords, how, m.js, faultLines(m.faults, 5)), Most: g.most(on, 9000)})
+	said, err := g.l.send(ctx, on, hydraPrompt{Phase: "mend", Title: "Mending: " + g.plan.titleOf(m.key), Doing: "writing", Words: fmt.Sprintf(gameMendWords, how, m.js, faultLines(m.faults, 5)), Most: g.most(on, 4000)})
 	if err != nil {
 		return false, err
 	}
-	now := g.tried(ctx, gameJob{m.key, m.try}, gameCodeOf(said.Text), false)
+	now := g.tried(ctx, gameJob{m.key, m.try}, gameCodeOf(said.Text), 2)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -407,6 +458,9 @@ func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (bool,
 		return false, nil
 	}
 	g.l.says(said.Chat, now.says(0))
+	if now.at != "" {
+		g.shows(said.Chat, g.plan.titleOf(m.key), now.at)
+	}
 	g.mu.Lock()
 	g.made[m.key] = []*gameMade{now}
 	g.mu.Unlock()
@@ -483,6 +537,9 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	}
 	if left := g.missing(p); left != "" {
 		say(" %s", left)
+		if v.rank < 2 && !stopped && g.last != "" {
+			say(" A version with more in it was made, and it isn't here because of this: %s.", strings.TrimSuffix(g.last, "."))
+		}
 	}
 	if len(g.want.less) > 0 {
 		say(" You asked for %s, and that's more than is made in one go: write that you want more of them, and it goes on from here.", andList(g.want.less))
@@ -492,6 +549,9 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 		say(" Between two worlds the arrows and Space buy something, or a click or a tap.")
 	}
 	b.WriteString("\n\n" + g.triedOut(v))
+	for _, x := range g.theirs {
+		say(" Something that was there before breaks, and was left as it is: `%s`, %s.", strings.TrimPrefix(g.old.in+"/"+x.Key+".js", "/"), firstOf(map[bool]string{true: fmt.Sprintf("line %d (%s)", gameLineIn(x.Key, x.Stack), x.Message)}[gameLineIn(x.Key, x.Stack) > 0], x.Message))
+	}
 	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. Write here what else you want in it, like two more worlds, and it's built onto this one.", g.example(p))
 	return b.String()
 }
