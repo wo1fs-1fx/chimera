@@ -441,7 +441,8 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 		if b.saved { // the files it wrote by then are its own all the same
 			ts.ownKeep(b, had)
 		}
-		return ownWrong(err, couldnt)
+		words, shown, bad := ownWrong(err, couldnt)
+		return words + ts.ownMeanwhile(b, had), shown, bad
 	}
 	tell, shown, bad := ts.programSaid(ctx, p, t, w, args, said)
 	code, _ := args["code"].(string)
@@ -457,10 +458,11 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 	var x ownAfter
 	if err := b.ask(ctx, &x, ownAsideMost, "after", !bad); err != nil {
 		words, _, _ := ownWrong(err, couldnt)
-		return tell + "\nThe scene couldn't be saved after it. " + words, shown + ", and the scene couldn't be saved", true
+		return tell + "\nThe scene couldn't be saved after it. " + words + ts.ownMeanwhile(b, had), shown + ", and the scene couldn't be saved", true
 	}
 	b.saved, b.unsaved = b.saved || x.Unsaved == "", x.Unsaved != ""
 	ts.ownKeep(b, had)
+	tell += ts.ownMeanwhile(b, had)
 	u := ts.blender
 	x.Pictures, x.Measured.Faults = x.Pictures[:min(len(x.Pictures), madeShown)], x.Measured.Faults[:min(len(x.Measured.Faults), 1000)] // whatever a script made of what measures them
 	u.changed = u.changed || x.Changed
@@ -689,6 +691,20 @@ func (u *ownUse) faults(all []ownFault) string {
 	return "Measured, and wrong: " + strings.Join(s, " ") + " Put that right before you go on."
 }
 
+// ownAside is how programs_own.py calls what somebody else saved as the scene while a script ran (before_save), after the scene's name.
+const ownAside = " saved meanwhile"
+
+// ownMeanwhile tells the model of that, and the person, whose work it is.
+func (ts *toolSet) ownMeanwhile(b *ownBlender, had map[string]bool) string {
+	for _, n := range slices.Sorted(maps.Keys(thingsIn(b.folder))) {
+		if !had[n] && strings.HasPrefix(n, b.name+ownAside) {
+			ts.permits.gen.addNote("The scene was saved by you or another program while a script ran in this chat's Blender. That version is in the chat's folder, as " + n + ".")
+			return "\nThe scene's file was changed while that ran, by the person or by another program: theirs is in the chat's folder now, as " + nameInWords(n) + ", and this goes on from what's here. Tell the person."
+		}
+	}
+	return ""
+}
+
 // ownKeep keeps with the chat what its scene is called, and what its scripts made in the folder: what's there now and wasn't before
 // the last one (had). What its fence keeps from them isn't theirs any more: somebody else has changed it.
 func (ts *toolSet) ownKeep(b *ownBlender, had map[string]bool) {
@@ -699,7 +715,7 @@ func (ts *toolSet) ownKeep(b *ownBlender, had map[string]bool) {
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(there)) {
-		if !had[n] && !sc.owns(n) && !strings.HasPrefix(n, ".") && !slices.Contains(sc.Made, n) {
+		if !had[n] && !sc.owns(n) && !strings.HasPrefix(n, ".") && !strings.HasPrefix(n, sc.Name+ownAside) && !slices.Contains(sc.Made, n) {
 			sc.Made = append(sc.Made, n)
 		}
 	}

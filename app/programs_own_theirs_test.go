@@ -3,11 +3,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What's the person's in a chat's folder stays as it is, also what comes there while the chat's Blender runs.
@@ -121,5 +123,46 @@ func TestASceneOfTheirsThatComesLater(t *testing.T) {
 	sess, reply = send(chatReq{SessionID: sess.ID, Message: "Begin again.", Model: "eyes:12b", Here: true})
 	if s := roundCalls(reply)[1].Result; !strings.Contains(s, "['Cube']") || sess.OwnScene.Name != "scene-2" || !thingsIn(folder)["scene-2.blend"] {
 		t.Errorf("begun again: %+v; %v\n%s", sess.OwnScene, thingsIn(folder), s)
+	}
+}
+
+// They save the scene in their own Blender while a script runs: theirs is kept beside it, whoever saves next, Chimera or the script
+// itself, and both the model and they are told. A script that saves the scene itself is nobody else.
+func TestASceneThatsSavedWhileAScriptRuns(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	o.next(callsTool("execute_blender_code", bpyCall("import bpy\nbpy.ops.mesh.primitive_cube_add()")), callsTool("execute_blender_code", bpyCall("import bpy\nbpy.ops.wm.save_mainfile()")), toolsSay("One cube."))
+	sess, reply := send(chatReq{Message: "Build a cube.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	if s := roundCalls(reply)[1].Result; strings.Contains(s, "saved meanwhile") || strings.Contains(reply.Note, "saved") || len(thingsIn(sess.Folder)) != 2 {
+		t.Errorf("a script that saves it itself: %s; %q; %v", s, reply.Note, thingsIn(sess.Folder))
+	}
+	for i, c := range []struct{ code, theirs, as string }{
+		{"import bpy, time\nbpy.ops.mesh.primitive_uv_sphere_add()\nopen('runs', 'w')\ntime.sleep(1)", "hours of their work", "scene saved meanwhile.blend"},
+		{"import bpy, time\nopen('runs', 'w')\ntime.sleep(1)\nbpy.ops.wm.save_mainfile()", "and another hour", "scene saved meanwhile 2.blend"},
+	} {
+		saved := make(chan error, 1)
+		go func() {
+			for !fileOrDir(filepath.Join(sess.Folder, "runs")) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			saved <- errors.Join(os.Remove(filepath.Join(sess.Folder, "runs")), os.WriteFile(filepath.Join(sess.Folder, "scene.blend"), []byte(c.theirs), 0o644))
+		}()
+		o.next(callsTool("execute_blender_code", bpyCall(c.code)), callsTool("execute_blender_code", bpyCall("import bpy\nprint(sorted(o.name for o in bpy.data.objects))\nopen('"+c.as+"', 'w')")), toolsSay("And a ball."))
+		sess, reply = send(chatReq{SessionID: sess.ID, Message: "And a ball.", Model: "eyes:12b", Here: true})
+		if err := <-saved; err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(sess.Folder, c.as)); string(b) != c.theirs {
+			t.Errorf("%d: theirs is gone: %v", i, thingsIn(sess.Folder))
+		}
+		calls := roundCalls(reply)
+		if !strings.Contains(calls[0].Result, "theirs is in the chat's folder now, as `"+c.as+"`") || !strings.Contains(calls[1].Result, "['Cube', 'Sphere']") || strings.Contains(calls[1].Result, "saved meanwhile") && !calls[1].Error || len(sess.OwnScene.Made) != 0 {
+			t.Errorf("%d: %s\n%s\n%v", i, calls[0].Result, calls[1].Result, sess.OwnScene.Made)
+		}
+		if !strings.Contains(reply.Note, "That version is in the chat's folder, as "+c.as+".") {
+			t.Errorf("%d: the person isn't told: %q", i, reply.Note)
+		}
 	}
 }

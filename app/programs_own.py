@@ -223,6 +223,31 @@ def stamp():
         return None
 
 
+def is_scene(path):
+    return os.path.realpath(path or "") == os.path.realpath(scene_file())
+
+
+@bpy.app.handlers.persistent
+def before_save(path="", *_):
+    """What somebody else has saved as the scene since it was opened or saved here stays, under another name (ownAside): the person has
+    it open in their own Blender, say, and saved it while a script ran."""
+    now = stamp()
+    if now is None or now == here["saved"] or not is_scene(path):
+        return
+    for n in range(1, 1000):
+        other = os.path.join(here["folder"], here["name"] + " saved meanwhile" + (" %d" % n if n > 1 else "") + ".blend")
+        if not os.path.lexists(other):
+            os.rename(scene_file(), other)
+            return
+
+
+@bpy.app.handlers.persistent
+def after_save(path="", *_):
+    """A script may save the scene itself."""
+    if is_scene(path):
+        here["saved"] = stamp()
+
+
 def open_scene():
     """Opens the scene that's saved in the chat's folder. One that can't be opened stays there, under another name, which is given."""
     at = scene_file()
@@ -246,6 +271,8 @@ def begin(folder, name):
     hold_operators()
     in_the_folder()
     bpy.app.handlers.render_init.append(only_cycles)
+    bpy.app.handlers.save_pre.append(before_save)
+    bpy.app.handlers.save_post.append(after_save)
     files = bpy.context.preferences.filepaths
     files.save_version = 0  # no scene.blend1 beside it
     files.use_scripts_auto_execute = False
@@ -254,6 +281,7 @@ def begin(folder, name):
         empty_scene()
         bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False)  # so that "//" is the chat's folder from the first script on
         os.remove(scene_file())
+        here["saved"] = None
     notice()
     print("chimera: the chat's Blender is ready:", {None: "new", "": "opened"}.get(other) or "unreadable: " + other, flush=True)
 
@@ -402,8 +430,9 @@ def keep():
     except RuntimeError as e:
         print("chimera:", e)
     try:
+        before_save(scene_file())  # whatever a script did to what Blender calls as it saves
         bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False, compress=True)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         return str(e).strip().removeprefix("Error: ")[:300]
     here["saved"] = stamp()
     return ""
