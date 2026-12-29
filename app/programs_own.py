@@ -31,7 +31,7 @@ class Told(Exception):
     """Something's not to be had, in words for whoever asked."""
 
 
-here = {"folder": "", "name": "scene", "saved": None, "seen": None, "looks": None, "files": {}, "rendered": []}
+here = {"folder": "", "name": "scene", "saved": None, "seen": None, "looks": None, "files": {}, "rendered": [], "used": set()}
 
 
 # ---------- how it starts ----------
@@ -291,6 +291,7 @@ def begin(folder, name):
 def notice():
     """What the scene is now, to tell what the next script does to it."""
     bpy.context.view_layer.update()
+    in_use()
     here["seen"], here["looks"], here["files"] = digest(), appearance(), pictures_there()
 
 
@@ -416,15 +417,21 @@ def pictures_there():
 
 # ---------- once a script ran, and once a reply is done ----------
 
+def in_use():
+    """Notes the meshes that something in the scene has. One that loses it later went with it, and isn't one that's made for later."""
+    here["used"].update(m.session_uid for m in bpy.data.meshes if m.users > m.use_fake_user)
+
+
 def keep():
     """Saves the scene in the chat's folder: why not, or nothing."""
+    in_use()
     painted = [i for i in bpy.data.images if i.type not in ("RENDER_RESULT", "COMPOSITING")]
     for i in painted:
         if i.is_dirty and i.has_data:
             i.pack()  # what a script painted isn't saved otherwise
     for kind in (bpy.data.materials, bpy.data.node_groups, bpy.data.meshes, bpy.data.collections, painted):  # made, and not in use yet: a file leaves such things out
         for x in kind:
-            if not x.users and not x.use_fake_user:
+            if not x.users and x.session_uid not in here["used"]:
                 x.use_fake_user = True
     try:
         if bpy.data.filepath == scene_file():

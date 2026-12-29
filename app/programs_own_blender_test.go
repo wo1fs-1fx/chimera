@@ -518,6 +518,27 @@ func TestWhatAScriptLeavesInARealBlender(t *testing.T) {
 	}
 }
 
+// A mesh that was in the scene goes with its object, also one from an earlier start: a scene that's built anew in every script would grow
+// with each. One that's made for later stays.
+func TestASceneThatsBuiltAnewDoesntGrow(t *testing.T) {
+	a, b := startOwn(t, nil)
+	sc := OwnScene{Name: b.name, Folder: b.folder}
+	for i := range 4 {
+		runIn(t, b, fmt.Sprintf("import bpy\nfor o in list(bpy.data.objects): bpy.data.objects.remove(o)\nbpy.data.meshes.new('For later %d')\nbpy.ops.mesh.primitive_uv_sphere_add()", i))
+		askOwn[ownAfter](t, b, "after", true)
+		if i%2 == 0 {
+			continue
+		}
+		b.close()
+		if err := b.start(t.Context(), a, &ownBlenderProgram, sc); err != nil || b.began != "opened" {
+			t.Fatalf("started again: %q, %v", b.began, err)
+		}
+	}
+	if s := runIn(t, b, "import bpy\nprint(sorted(m.name.split('.')[0] for m in bpy.data.meshes))"); strings.TrimSpace(s) != "['For later 0', 'For later 1', 'For later 2', 'For later 3', 'Sphere']" {
+		t.Errorf("the meshes in its file: %s", s)
+	}
+}
+
 // A script that hangs, quits Blender, crashes it, fills the drive, prints without end or puts something else in Blender's place is told
 // of, and the next call finds the scene as it was before.
 func TestARealBlenderThatIsLost(t *testing.T) {
