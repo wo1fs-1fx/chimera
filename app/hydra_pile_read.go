@@ -82,6 +82,10 @@ func (p *pile) toAI(things []int) (out []int) {
 	return out
 }
 
+// thinks is whether a part is thought over a little: when it has to be worked out, or somebody in it tries to talk its model
+// into something, which nearly only worked on one that didn't think.
+func (p *pile) thinks(things []int) bool { return p.hard || len(p.toAI(things)) > 0 }
+
 // toRead says for the person which answers to read first. A model that was told whose words they are may still have fallen for
 // them, and no program sees that.
 func (r *pileRun) toRead() string {

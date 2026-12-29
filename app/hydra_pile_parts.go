@@ -228,7 +228,7 @@ func (t *TaskManager) newPileRun(id string, req taskReq, p *pile, alone func() i
 	}
 	for k, things := range p.cut(r.places()) {
 		r.parts = append(r.parts, &pilePart{step: k, all: things, left: slices.Clone(things)})
-		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.hard)+p.room(len(things), false)/2)
+		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.thinks(things))+p.room(len(things), false)/2)
 	}
 	return r
 }
@@ -577,7 +577,7 @@ func (r *pileRun) do(g *pileGo) {
 	defer g.stop()
 	msgs := pileMessages(r.p, g.things)
 	r.mu.Lock()
-	thinks := r.p.hard && !g.part.still
+	thinks := r.p.thinks(g.things) && !g.part.still
 	room, need, _ := r.roomLocked(msgs, len(g.things), thinks)
 	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", PreferModel: r.like, TaskWork: true, TaskID: r.id, NeedCtx: need, Think: "off",
 		Options: map[string]any{"num_predict": room}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
