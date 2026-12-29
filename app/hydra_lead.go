@@ -84,6 +84,7 @@ type hydraPrompt struct {
 	Web                 bool          // it may look something up first, as a chat's own messages do, where the chat may
 	Notes               bool          // your notes go with it, as with a chat's own messages: for what you'll read
 	Most                time.Duration // an answer that takes longer is called off; hydraMost when 0
+	Tokens              int           // and one that's longer is cut off there; 0: as long as its window has room
 }
 
 type hydraSaid struct {
@@ -490,7 +491,7 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 	}
 	g := l.app.gens
 	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true,
-		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing}}
+		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing, Tokens: q.Tokens}}
 	if q.Think {
 		req.Thinking = "low"
 	}
