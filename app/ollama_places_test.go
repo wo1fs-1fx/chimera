@@ -991,7 +991,7 @@ func TestWhetherOllamaWorksForAnother(t *testing.T) {
 	if rests, worked := look(3*time.Second, 0.012); worked || rests < 3*time.Second || rests > 5*time.Second {
 		t.Errorf("at rest again: %s, %v", rests, worked)
 	}
-	if rests, worked := look(placesGap, 0.9); worked || rests > time.Second { // three percent of that, but it may have been just now
+	if rests, worked := look(placesGap, 5); worked || rests > time.Second { // some time in between, and it may still be at it
 		t.Errorf("after a long time without a look: %s, %v", rests, worked)
 	}
 	// What it has done for this Chimera isn't taken for another's, with that one connected all the while.
