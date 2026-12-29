@@ -256,15 +256,21 @@ func TestPlacesHoldWhateverComes(t *testing.T) {
 	look := func(what string) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		alone, kept := 0, 0
+		alone, work, kept := 0, 0, 0
 		for _, s := range p.on {
 			if kept += s.room; s.alone {
 				alone++
 			}
+			if !s.rests {
+				work++
+			}
+			if s.room < 0 {
+				alone = 100
+			}
 		}
-		if alone > 0 && len(p.on) > 1 || len(p.on) > most || len(p.on) > 1 && kept > pool {
+		if alone > 0 && len(p.on) > 1 || len(p.on) > most || work > 1 && kept > pool {
 			select {
-			case wrong <- fmt.Sprintf("%s: %d on the server, %d of them alone, %d tokens kept of %d", what, len(p.on), alone, kept, pool):
+			case wrong <- fmt.Sprintf("%s: %d on the server, %d at work, %d of them alone, %d tokens kept of %d", what, len(p.on), work, alone, kept, pool):
 			default:
 			}
 		}
@@ -318,12 +324,17 @@ func TestPlacesHoldWhateverComes(t *testing.T) {
 							break
 						}
 					}
-					if r.Intn(10) == 0 {
-						s.aside(r.Intn(20000), 1000)
-					}
 					look("written")
 					if over() < 0 {
 						wrong <- "it shared the server for less than no time"
+					}
+					look("at rest")
+					if r.Intn(10) == 0 {
+						if s.setAside(ctx, r.Intn(20000), 1000) != nil {
+							break
+						}
+						look("aside")
+						s.asks()()
 					}
 					if r.Intn(4) == 0 {
 						time.Sleep(time.Duration(r.Intn(300)) * time.Microsecond)
@@ -404,6 +415,80 @@ func TestWhatAServerHoldsCounts(t *testing.T) {
 	}
 	if b.weigh(2500 + 4500 + 600); b.more(0) || b.room != 5500 {
 		t.Errorf("more than there is: it goes on, with %d kept", b.room)
+	}
+}
+
+// What's kept for a reply that is at its tools is there for one that needs it in the middle of an answer, not for whoever comes, and
+// not for a step of another computer's when it's a reply of this one's own. It takes it again before it goes on, or waits.
+func TestARestingRepliesRoomIsThereForOthers(t *testing.T) {
+	ctx, say := context.Background(), func(bool) {}
+	kept := func(wants int) func() company { return func() company { return company{3, 10000, wants} } }
+	for _, c := range []struct{ rests, writes, may bool }{{false, false, true}, {false, true, false}, {true, true, true}, {true, false, true}} { // whether they're for another computer
+		p := &places{mu: &sync.Mutex{}}
+		s, o := &seat{lent: c.rests, end: func() {}, reads: 1000}, &seat{lent: c.writes, end: func() {}, reads: 1000}
+		first, second := s, o
+		if c.writes && !c.rests { // a step only goes on first: none goes beside a reply of this computer's own
+			first, second = o, s
+		}
+		p.join(ctx, first, nil, say)
+		p.keep(ctx, first, company{3, 10000, 5000}, nil, say)
+		p.join(ctx, second, kept(5000), say)
+		over, done := s.asks(), o.asks()
+		if o.more(4000) {
+			t.Errorf("%+v: it took what's kept for one that's being written", c)
+		}
+		if over(); !s.rests {
+			t.Errorf("%+v: its request is over, and it doesn't rest", c)
+		}
+		if got := o.more(4000); got != c.may || got && (o.room != 5000+placeStep || s.room != 5000-placeStep) {
+			t.Errorf("%+v: it goes on %v, with %d kept, %d for the other", c, got, o.room, s.room)
+		}
+		if c.may {
+			if !o.more(9800) || s.room != 0 { // to the window's end and past it, as one by itself
+				t.Errorf("%+v: with nobody else at work it stops, %d kept for the other", c, s.room)
+			}
+			back := make(chan bool, 1)
+			go func() { stayed, _ := p.keep(ctx, s, company{3, 10000, 5000}, kept(5000), say); back <- stayed }()
+			waitUntil(t, "it to stand in line for its room", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return slices.Contains(p.line, s) })
+			done()
+			p.leave(o)
+			if <-back || s.rests {
+				t.Errorf("%+v: it was on the server all the while", c)
+			}
+		}
+	}
+	// From the moment it has its room again nobody takes it, before it asks for more and as it does.
+	for what, again := range map[string]func(p *places, s *seat){
+		"its next round":              func(p *places, s *seat) { p.keep(ctx, s, company{3, 10000, 5000}, nil, say) },
+		"something aside":             func(p *places, s *seat) { s.aside(1000, 1000) },
+		"once more with a new server": func(p *places, s *seat) { p.share(s, 5000) },
+		"what it does by itself":      func(p *places, s *seat) { s.asks() },
+	} {
+		p := &places{mu: &sync.Mutex{}}
+		s, o := &seat{end: func() {}, reads: 1000}, &seat{end: func() {}, reads: 1000}
+		p.join(ctx, s, nil, say)
+		p.keep(ctx, s, company{3, 10000, 5000}, nil, say)
+		p.join(ctx, o, kept(5000), say)
+		s.asks()()
+		if again(p, s); o.more(4000) || s.room != 5000 {
+			t.Errorf("%s: it has %d left", what, s.room)
+		}
+	}
+	// One who comes waits, as long as it may take.
+	p := &places{mu: &sync.Mutex{}}
+	s, o := &seat{end: func() {}}, &seat{end: func() {}}
+	p.join(ctx, s, nil, say)
+	p.keep(ctx, s, company{3, 10000, 5000}, nil, say)
+	s.asks()()
+	came := make(chan error, 1)
+	go func() { came <- p.join(ctx, o, kept(6000), say) }()
+	waitUntil(t, "it to be in line", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.line) == 1 && p.line[0].short })
+	if stayed, _ := p.keep(ctx, s, company{3, 10000, 5000}, nil, say); !stayed || s.room != 5000 {
+		t.Errorf("its room is gone: stayed %v, %d kept", stayed, s.room)
+	}
+	p.leave(s)
+	if <-came != nil {
+		t.Error("the one who came")
 	}
 }
 
@@ -1113,6 +1198,33 @@ func TestAWindowTheyShareThatIsFull(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The same when the server is at nobody else as it stops: the other has only been let on, and is still to ask.
+func TestAWindowThatIsFullWithOneStillToAsk(t *testing.T) {
+	a, _ := placesApp(t, 2, 2, func(s *EngineSpec) { s.Context = 51200 })
+	begins(a, "many", "write 1", nil).ends(t) // it's up
+	a.engines.mu.Lock()
+	p := a.engines.placesLocked("many")
+	a.engines.mu.Unlock()
+	other := &seat{end: func() {}, id: "many"}
+	if err := p.join(context.Background(), other, nil, func(bool) {}); err != nil {
+		t.Fatal(err)
+	}
+	p.keep(context.Background(), other, company{2, 51200, 32000}, nil, nil)
+	long := begins(a, "many", "write 20000 every 0", &engineRun{MaxTokens: 30000})
+	waitUntil(t, "it to stop and wait, or to end", func() bool {
+		select {
+		case <-long.done:
+			return true
+		default:
+			return strings.Contains(long.says(), "this step is written anew after them…")
+		}
+	})
+	p.leave(other)
+	if f := long.ends(t); f.Type != "done" || f.DoneReason != "" || long.wrote() != 20000 || len(long.notes) != 1 {
+		t.Errorf("%+v with %d pieces, its notes %q", f, long.wrote(), long.notes)
 	}
 }
 

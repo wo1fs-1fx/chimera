@@ -4857,7 +4857,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 // most tokens at most, or why there's nothing.
 func (m *EngineManager) askSelf(ctx context.Context, e *engine, s *seat, takes int, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, ask string, most int) (string, string) {
-	s.aside(takes+estimateTokens(ask), most)
+	if err := s.setAside(ctx, takes+estimateTokens(ask), most); err != nil {
+		return "", "it was stopped"
+	}
 	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": ask}),
 		"stream": true, "max_tokens": most, "stream_options": map[string]any{"include_usage": true}}
 	if spec.ModelName != "" {

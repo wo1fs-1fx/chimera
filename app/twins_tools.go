@@ -383,7 +383,9 @@ func (m *EngineManager) askAside(e *engine, s *seat, spec EngineSpec, window int
 			level = spec.thinkALittle()
 		}
 		spec.thinkingFields(level, body)
-		s.aside(estimateTokens(prompt), min(room, placeAnswer))
+		if err := s.setAside(ctx, estimateTokens(prompt), min(room, placeAnswer)); err != nil {
+			return 0, "", "it was stopped"
+		}
 		part, failed := m.ask(ctx, e, s, spec, body, false, adopted, func(string) {}, emit, nil)
 		if failed != nil {
 			return 0, "", firstOf(failed.Error, "it stopped")
