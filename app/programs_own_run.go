@@ -59,9 +59,10 @@ var (
 	ownAsideMost = time.Minute      // what Chimera's own do after it, and a picture
 	ownIdleMost  = 10 * time.Minute
 	ownEndWait   = 2 * time.Second
-	ownLooks     = time.Second     // how often the drive is looked at
-	ownDriveMost = int64(20 << 30) // what one may write,
-	ownDriveFree = int64(2 << 30)  // and what it leaves free
+	ownEndMost   = 15 * time.Second // and until nobody waits for it any more
+	ownLooks     = time.Second      // how often the drive is looked at
+	ownDriveMost = int64(20 << 30)  // what one may write,
+	ownDriveFree = int64(2 << 30)   // and what it leaves free
 )
 
 var (
@@ -339,7 +340,7 @@ func (sc OwnScene) itsOwn(name string) bool {
 
 // owns says whether a name in the chat's folder is the scene's, or a file Blender writes on the way to it.
 func (sc OwnScene) owns(name string) bool {
-	return slices.Contains([]string{sc.Name + ".blend", sc.Name + ".blend@", sc.Name + ".blend1", sc.Name + ".glb", sc.Name + ".glb.part"}, name)
+	return slices.Contains([]string{sc.Name + ".blend", sc.Name + ".blend@", sc.Name + ".blend1"}, name)
 }
 
 // sceneIn is a chat's scene in the folder it has now. One that was moved with its folder is there; in another folder it's a new one,
@@ -526,12 +527,22 @@ func (o *ownBlenders) endAll(forGood bool) {
 
 // ---------- one of them ----------
 
-// end ends it, whoever has the turn: they're called off by that, and give it back.
+// end ends it, whoever has the turn: they're called off by that, and give it back. One who's held up all the same, by a network drive that
+// doesn't answer say, isn't waited for all day: it ends once they're back, or with Chimera (startWatchdog), which can quit meanwhile.
 func (b *ownBlender) end() {
 	b.live.over()
-	b.live.turn <- struct{}{}
-	b.close()
-	<-b.live.turn
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		b.live.turn <- struct{}{}
+		b.close()
+		<-b.live.turn
+	}()
+	select {
+	case <-ended:
+	case <-time.After(ownEndMost):
+		log.Printf("programs: a chat's Blender is still held by a call that doesn't come back")
+	}
 }
 
 // runs says whether its Blender does.

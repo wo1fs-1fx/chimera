@@ -907,14 +907,20 @@ func (ts *toolSet) leaveBlender() {
 		Bytes int64  `json:"bytes"`
 		Why   string `json:"why"`
 	}
-	switch err := b.ask(ctx, &x, ownAsideMost, "model"); {
+	had, name := thingsIn(b.folder), b.name+".glb"
+	for n := 2; fileOrDir(filepath.Join(b.folder, name)) && !b.scene.itsOwn(name); n++ { // somebody else's
+		name = fmt.Sprintf("%s-%d.glb", b.name, n)
+	}
+	err = b.ask(ctx, &x, ownAsideMost, "model", name)
+	ts.ownKeep(b, had) // it's one of those the chat's Blender made
+	switch {
 	case err != nil:
 		g.addNote("The scene is in the chat's folder, as " + b.name + ".blend, but it couldn't be left as a 3D model to turn here: " + strings.TrimSuffix(shortLine(err.Error(), 200), ".") + ".")
 	case x.Why != "":
 		g.addNote("There's no 3D model of the scene to turn here: " + shortLine(x.Why, 200) + ". It's in the chat's folder, as " + b.name + ".blend.")
 	case x.Bytes > madeBytes:
-		g.addNote(fmt.Sprintf("The scene as a 3D model, %s.glb, has %s: too much to show here. It's in the chat's folder.", b.name, humanBytes(x.Bytes)))
+		g.addNote(fmt.Sprintf("The scene as a 3D model, %s, has %s: too much to show here. It's in the chat's folder.", name, humanBytes(x.Bytes)))
 	default:
-		ts.forThem(filepath.Join(b.folder, b.name+".glb"))
+		ts.forThem(filepath.Join(b.folder, name))
 	}
 }

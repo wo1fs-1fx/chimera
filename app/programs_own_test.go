@@ -202,9 +202,13 @@ func TestWhatAChatsBlenderLeavesAlone(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	keep, shut, why := ownKeeps(folder, OwnScene{Name: "scene", Folder: folder, Made: []string{"kitchen.png"}})
+	keep, shut, why := ownKeeps(folder, OwnScene{Name: "scene", Folder: folder, Made: []string{"kitchen.png", "scene.glb"}, Left: map[string]string{"scene.glb": leftAs(folder, "scene.glb")}})
 	if why != "" || !slices.Equal(names(keep), []string{"plan.txt", "scene.blend.zip", "textures"}) || !slices.Equal(names(shut), []string{".env", ".git", "id_ed25519"}) {
 		t.Errorf("kept %v, shut %v, %s", names(keep), names(shut), why)
+	}
+	// What they made and somebody else has changed since is that one's, and so is what has the scene's name and isn't the scene.
+	if keep, _, _ = ownKeeps(folder, OwnScene{Name: "scene", Folder: folder, Made: []string{"kitchen.png"}, Left: map[string]string{"kitchen.png": "5 5"}}); !slices.Equal(names(keep), []string{"kitchen.png", "plan.txt", "scene.blend.zip", "scene.glb", "textures"}) {
+		t.Errorf("once they're changed: %v", names(keep))
 	}
 	full := t.TempDir()
 	for i := range ownThere + 1 {
@@ -419,6 +423,34 @@ func TestWhenABlenderOfItsOwnFillsTheDrive(t *testing.T) {
 }
 
 // One that does nothing ends by itself, and not while it's in use.
+// One whose call doesn't come back, from a network drive that's gone say, holds nobody up who ends it: Chimera quits, or the chat goes.
+// It ends once the call is back.
+func TestABlenderOfItsOwnThatIsHeldUp(t *testing.T) {
+	was := ownEndMost
+	t.Cleanup(func() { ownEndMost = was })
+	ownEndMost = 100 * time.Millisecond
+	o := &ownBlenders{}
+	b, err := o.place(t.Context(), "a", func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.live.turn <- struct{}{} // the call
+	over := make(chan struct{})
+	go func() { o.endAll(true); close(over) }()
+	select {
+	case <-over:
+	case <-time.After(10 * time.Second):
+		t.Fatal("quitting waits for it")
+	}
+	b.sleeper = time.NewTimer(time.Hour) // (what's stopped as it's closed)
+	<-b.live.turn
+	waitFor(t, "it to be closed", func() bool {
+		b.live.turn <- struct{}{}
+		defer func() { <-b.live.turn }()
+		return !b.sleeper.Reset(time.Hour)
+	})
+}
+
 func TestABlenderOfItsOwnThatIsIdle(t *testing.T) {
 	was := ownIdleMost
 	t.Cleanup(func() { ownIdleMost = was })

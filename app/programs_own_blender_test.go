@@ -170,7 +170,7 @@ func TestAChatWorksInARealBlenderOfItsOwn(t *testing.T) {
 	if got := thingsIn(sess.Folder); len(got) != 3 || !got["scene.blend"] || !got["scene.glb"] || !got["crates.png"] {
 		t.Errorf("in the chat's folder: %v", got)
 	}
-	if sess.OwnScene == nil || sess.OwnScene.Name != "scene" || !slices.Equal(sess.OwnScene.Made, []string{"crates.png"}) || strings.Contains(string(mustRead(t, a, sess.ID)), `"allowed"`) {
+	if sess.OwnScene == nil || sess.OwnScene.Name != "scene" || !slices.Equal(sess.OwnScene.Made, []string{"crates.png", "scene.glb"}) || strings.Contains(string(mustRead(t, a, sess.ID)), `"allowed"`) {
 		t.Errorf("what the chat keeps: %+v", sess.OwnScene)
 	}
 	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "actions.jsonl")); len(b) != 0 {

@@ -493,10 +493,10 @@ def one_colour(socket, deep=0):
     return None if any(g is None for g in got) else np.mean(got, 0)
 
 
-def model(most=2_500_000):
-    """The scene as one file (.glb), for the page to show and for other programs. It has no lamps and no cameras, and a colour that only
-    Blender can work out is one colour there."""
-    t0, name = time.time(), here["name"] + ".glb"
+def model(name="", most=2_500_000):
+    """The scene as one file (.glb) of that name, for the page to show and for other programs. It has no lamps and no cameras, and a colour
+    that only Blender can work out is one colour there."""
+    t0, name = time.time(), os.path.basename(name) or here["name"] + ".glb"
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     dg, tris, some = bpy.context.evaluated_depsgraph_get(), 0, False
