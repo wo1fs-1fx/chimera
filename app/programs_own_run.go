@@ -527,7 +527,6 @@ func (b *ownBlender) close() {
 			case <-b.over:
 			case <-time.After(ownEndWait):
 				killGroup(b.cmd)
-				_ = b.cmd.Process.Kill() // a script may have taken it out of its group
 				<-b.over
 			}
 		}
@@ -588,7 +587,7 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 	home := filepath.Join(run, "home")
 	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + filepath.Join(run, "tmp"), "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", "BLENDER_USER_RESOURCES=" + beside,
 		"PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
-	newProcessGroup(cmd)
+	detach(cmd) // the leader of a session of its own: a script can't take it out of its group, and what's done to the group reaches it
 	said := &tailBuffer{max: 6000}
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = said, said, 2*time.Second
 	if err := cmd.Start(); err != nil {
@@ -601,7 +600,7 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 	b.big.Store(false)
 	b.full.Store(false)
 	mem, watch, over := watchMemory(cmd), startWatchdog(cmd, top), b.over
-	go b.watchDrive(cmd, over, []string{sc.Folder, run}, append(slices.Clone(keep), shut...))
+	go b.watchDrive(cmd, over, sc.Folder, run)
 	go func() {
 		err := cmd.Wait()
 		b.big.Store(mem.stop())
@@ -640,8 +639,8 @@ const ownPortIn = "BLENDER_MCP_PORT"
 // ownReadySays is how programs_own.py says that it's ready, before how its scene began.
 const ownReadySays = "chimera: the chat's Blender is ready: "
 
-// ownArgv is the command line that starts Blender in its fence. (Tests start a stand-in.)
-var ownArgv = func(f ownFence, args []string) ([]string, error) {
+// ownArgv is the command line that starts a program in the fence.
+func ownArgv(f ownFence, args []string) ([]string, error) {
 	sb, err := exec.LookPath("sandbox-exec")
 	if err != nil {
 		return nil, errors.New("this Mac has no sandbox-exec to hold it with")
@@ -726,31 +725,13 @@ func (b *ownBlender) call(ctx context.Context, tool string, args orchArgs, most 
 var ownCutOff = regexp.MustCompile(`^Error executing tool \w+: (?:Empty response from Blender|Cannot connect to Blender|Socket error communicating|Invalid response from Blender|Blender connection timed out)`)
 
 // watchDrive ends a Blender that fills the drive its chat's folder or its own temporary files are on, also when what a script left
-// running does it between two calls. Others use the drive too, so once much of it has gone it's looked where that went. keep is what
-// it can't have written.
-func (b *ownBlender) watchDrive(cmd *exec.Cmd, over <-chan struct{}, places, keep []string) {
-	held := func() (n int64) {
-		late := time.Now().Add(3 * time.Second)
-		for _, p := range places {
-			_ = filepath.WalkDir(p, func(at string, d fs.DirEntry, err error) error {
-				switch {
-				case time.Now().After(late):
-					return fs.SkipAll
-				case err != nil:
-				case d.IsDir() && slices.Contains(keep, at):
-					return fs.SkipDir
-				case d.Type().IsRegular() && !slices.Contains(keep, at):
-					if st, err := d.Info(); err == nil {
-						n += onDrive(st)
-					}
-				}
-				return nil
-			})
-		}
-		return n
+// running does it between two calls. Others use the drive too, so what counts is what this one wrote (programWrote). With next to
+// nothing left there it ends whoever took it: a script can take room without writing.
+func (b *ownBlender) watchDrive(cmd *exec.Cmd, over <-chan struct{}, places ...string) {
+	had, wrote := make([]int64, len(places)), make([]int64, len(places))
+	for i, p := range places {
+		had[i] = diskFreeBytes(p)
 	}
-	began := held()
-	had := []int64{diskFreeBytes(places[0]), diskFreeBytes(places[1])}
 	t := time.NewTicker(ownLooks)
 	defer t.Stop()
 	for {
@@ -759,22 +740,36 @@ func (b *ownBlender) watchDrive(cmd *exec.Cmd, over <-chan struct{}, places, kee
 			return
 		case <-t.C:
 		}
+		now := programWrote(cmd.Process.Pid)
 		for i, p := range places {
 			free := diskFreeBytes(p)
-			if had[i] <= 0 || free <= 0 && had[i] < ownDriveFree {
-				continue // it can't be said
+			if free == 0 && !fileOrDir(p) {
+				continue // the drive was taken out: the next call says so
 			}
-			if gone := had[i] - free; gone > ownDriveMost || free < ownDriveFree && gone > ownDriveFree/4 {
-				if held()-began > gone/2 {
-					b.full.Store(true)
-					killGroup(cmd)
-					_ = cmd.Process.Kill()
-					return
-				}
-				had[i] = free
+			fills, theirs := fillsDrive(had[i], free, now-wrote[i])
+			if fills {
+				b.full.Store(true)
+				killGroup(cmd)
+				return
+			}
+			if theirs {
+				had[i], wrote[i] = free, now
 			}
 		}
 	}
+}
+
+// fillsDrive says whether a Blender has to end for what has gone from a drive: so much was free there, so much is now, and so much it
+// wrote itself meanwhile. theirs: much has gone, and to somebody else.
+func fillsDrive(had, free, wrote int64) (fills, theirs bool) {
+	gone := had - free
+	switch {
+	case free < ownDriveFree && gone > ownDriveFree/4:
+		return true, false
+	case gone > ownDriveMost:
+		return wrote > gone/2, wrote <= gone/2
+	}
+	return false, false
 }
 
 // lets gives up a chat's place when nothing runs there after all. For who has the turn, which goes with it.
@@ -789,14 +784,19 @@ func (o *ownBlenders) lets(b *ownBlender) {
 	<-b.live.turn
 }
 
-// sleeps has it end once nothing was done in it for a while.
+// sleeps has it end once nothing was done in it for a while, and no reply is about to: a model can take its time between two calls.
 func (o *ownBlenders) sleeps(b *ownBlender) {
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	b.idle = time.Now()
-	o.mu.Unlock()
 	b.sleeper = time.AfterFunc(ownIdleMost, func() {
 		o.mu.Lock()
-		if o.by[b.chat] != b || len(b.live.turn) > 0 || time.Since(b.idle) < ownIdleMost { // it's in use again
+		switch {
+		case o.by[b.chat] != b || len(b.live.turn) > 0 || time.Since(b.idle) < ownIdleMost: // it's gone, or was used since
+			o.mu.Unlock()
+			return
+		case o.replies[b.chat] > 0:
+			b.sleeper.Reset(ownIdleMost)
 			o.mu.Unlock()
 			return
 		}

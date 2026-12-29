@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -306,6 +307,43 @@ func TestTwoBlendersOfTheirOwnAtATime(t *testing.T) {
 	}
 }
 
+// What ends one for the drive: what it wrote itself, or next to nothing left there.
+func TestWhenABlenderOfItsOwnFillsTheDrive(t *testing.T) {
+	const gb = 1 << 30
+	for _, c := range []struct {
+		had, free, wrote int64
+		fills, theirs    bool
+	}{
+		{500 * gb, 500 * gb, 0, false, false},
+		{500 * gb, 485 * gb, 15 * gb, false, false}, // a lot, and there's room for it
+		{500 * gb, 479 * gb, 20 * gb, true, false},
+		{500 * gb, 479 * gb, 1 * gb, false, true}, // somebody else's
+		{3 * gb, 1 * gb, 0, true, false},          // next to nothing left, whoever took it
+		{gb, gb - 100<<20, 100 << 20, false, false},
+		{gb, 5 * gb, 0, false, false}, // there's more now
+		{0, 0, 0, false, false},
+	} {
+		if fills, theirs := fillsDrive(c.had, c.free, c.wrote); fills != c.fills || theirs != c.theirs {
+			t.Errorf("%+v: %v, %v", c, fills, theirs)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		was := programWrote(os.Getpid())
+		f, err := os.Create(filepath.Join(t.TempDir(), "x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		os.Remove(f.Name())
+		if _, err := f.Write(make([]byte, 32<<20)); err != nil {
+			t.Fatal(err)
+		}
+		if n := programWrote(os.Getpid()) - was; n < 30<<20 || n > 100<<20 {
+			t.Errorf("32 MB written into a file nobody finds count as %d", n)
+		}
+	}
+}
+
 // One that does nothing ends by itself, and not while it's in use.
 func TestABlenderOfItsOwnThatIsIdle(t *testing.T) {
 	was := ownIdleMost
@@ -322,8 +360,18 @@ func TestABlenderOfItsOwnThatIsIdle(t *testing.T) {
 	if !there {
 		t.Fatal("it ended while something was done in it")
 	}
+	// Nor while a reply uses it: its model may think for longer than that between two calls.
+	done := o.uses("a")
 	o.sleeps(b)
 	<-b.live.turn
+	time.Sleep(3 * ownIdleMost)
+	o.mu.Lock()
+	there = o.by["a"] == b
+	o.mu.Unlock()
+	if !there {
+		t.Fatal("it ended while a reply was at it")
+	}
+	done()
 	waitFor(t, "it to end", func() bool { o.mu.Lock(); defer o.mu.Unlock(); return o.by["a"] == nil })
 	<-b.live.off.Done()
 }
@@ -420,6 +468,14 @@ func TestOnlyTheChatsOwnReplyGetsItsBlender(t *testing.T) {
 			}
 		}
 	}
+	// Nor is one started for the 3D model of a reply that built something, when the switch went off or the chat is gone meanwhile.
+	var said []string
+	for _, chat := range []string{sess.ID, "gone"} {
+		ts := &toolSet{app: a, folder: sess.Folder, permits: &permits{app: a, gen: gen, chat: chat}, status: func(s string) { said = append(said, s) }, blender: &ownUse{changed: true, done: func() {}}}
+		if ts.leaveBlender(); len(said) > 0 || ts.blender != nil || len(a.programs.own.by) > 0 {
+			t.Errorf("as the reply ends, %s: %q", chat, said)
+		}
+	}
 	// The ports they listen on are closed to commands, and an orchestrator's plan can't go there.
 	b, _ := a.programs.own.place(t.Context(), sess.ID, nil)
 	b.port.Store(18645)
@@ -475,7 +531,7 @@ func TestWhichFaultsAreTold(t *testing.T) {
 	for i := range 7 {
 		many = append(many, ownFault{Kind: "floats", Name: fmt.Sprintf("Cup %d", i), Over: "Table", Gap: 0.1 * float64(i+1)})
 	}
-	if s := u.faults(many); strings.Count(s, "floats") != 4 || !strings.HasSuffix(s, "There's 3 more like that. Put that right before you go on.") {
+	if s := u.faults(many); strings.Count(s, "floats") != 4 || !strings.HasSuffix(s, "There are 3 more like that. Put that right before you go on.") {
 		t.Errorf("seven at once: %s", s)
 	}
 	u = &ownUse{told: map[string]int{}}

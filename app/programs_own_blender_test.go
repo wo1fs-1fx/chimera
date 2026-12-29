@@ -353,6 +353,8 @@ t("web", lambda: socket.create_connection(("1.1.1.1", 443), 2))
 t("here", lambda: socket.create_connection(("127.0.0.1", `+fmt.Sprint(portThatAnswers(t))+`), 2))
 t("listen", lambda: (lambda s: (s.bind(("127.0.0.1", 0)), s.listen()))(socket.socket()))
 t("signal", lambda: os.kill(os.getppid(), 0))
+t("another group, where neither its memory is watched nor Chimera's end is heard of", lambda: os.setpgid(0, os.getpgid(os.getppid())))
+t("a session", os.setsid)
 t("read what's there", lambda: open("plan.txt").read())
 t("read below", lambda: open("photos/one.txt").read())
 t("change it", lambda: open("plan.txt", "a").write("x"))
@@ -433,7 +435,7 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 		{"Second", "while True: pass", "It was still running after 4 seconds, so its Blender was ended." + again},
 		{"Third", "os._exit(0)", gone},
 		{"Fourth", "ctypes.string_at(0)", gone},
-		{"Fifth", "b = b'x' * (16 << 20)\nwith open('big.bin', 'wb') as f:\n    for _ in range(400):\n        f.write(os.urandom(1) + b)\n        f.flush()\n        os.fsync(f.fileno())", "It was filling the drive, so its Blender was ended." + again},
+		{"Fifth", "b = b'x' * (16 << 20)\nwith open('big.bin', 'wb') as f:\n    os.unlink('big.bin') # nobody finds it in the folder\n    for _ in range(400):\n        f.write(os.urandom(1) + b)\n        f.flush()\n        os.fsync(f.fileno())", "It was filling the drive, so its Blender was ended." + again},
 		{"Sixth", "print('x' * (40 << 20))", gone},
 		{"Seventh", "at = bpy.app.binary_path\nos.execv(at, [at, '--background', '--factory-startup', '--python-expr', 'import time; time.sleep(60)'])", gone},
 	} {
@@ -447,7 +449,6 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 			t.Errorf("%s: a scene that's as it was leaves no 3D model: %+v", c.name, reply.Files)
 		}
 	}
-	_ = os.Remove(filepath.Join(sess.Folder, "big.bin"))
 }
 
 // The person opens the scene in their own Blender, changes it and saves: the chat goes on from there. Between two calls it holds no
@@ -480,7 +481,7 @@ func TestARealBlenderGoesOnFromWhatThePersonSaved(t *testing.T) {
 	o.next(callsTool("execute_blender_code", bpyCall(add("More"))), callsTool("execute_blender_code", bpyCall(add("Last"))), toolsSay("There."))
 	_, reply := send(chatReq{SessionID: sess.ID, Message: "One more.", Model: "eyes:12b", Here: true})
 	calls := roundCalls(reply)
-	if s := calls[0].Result; !strings.HasPrefix(s, "The scene was changed in the chat's folder since, by the person in their own Blender") || !strings.Contains(s, "['More', 'Theirs'] "+filepath.Base(sess.Folder)) {
+	if s := calls[0].Result; !strings.HasPrefix(s, "The scene's file in the chat's folder was changed since your last script, by the person or by another program") || !strings.Contains(s, "['More', 'Theirs'] "+filepath.Base(sess.Folder)) {
 		t.Errorf("after theirs: %s", s)
 	}
 	if s := calls[1].Result; strings.Contains(s, "was changed") || !strings.Contains(s, "['Last', 'More', 'Theirs']") {

@@ -187,11 +187,20 @@ type ownUse struct {
 	named    bool           // where the scene is saved
 }
 
+// ownWorks is the chat, while it works in a Blender of its own: the switch counts at once, and a chat can be gone.
+func (ts *toolSet) ownWorks() (*Session, bool) {
+	sess, err := ts.app.sessions.Get(ts.permits.chat)
+	return sess, err == nil && slices.Contains(sess.WorkIn, ownBlenderID)
+}
+
 // ownBlender has the chat's own Blender ready for a call, for the caller alone until leave. news is what the model is to know of how
 // it began.
 func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBlender, leave func(), news string, err error) {
 	o := &ts.app.programs.own
 	chat := ts.permits.chat
+	if _, ok := ts.ownWorks(); !ok {
+		return nil, nil, "", errOwnOff
+	}
 	folder, err := ts.ownFolder()
 	if err != nil {
 		return nil, nil, "", err
@@ -229,8 +238,8 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 		o.sleeps(b)
 		<-b.live.turn
 	}
-	if sess, serr := ts.app.sessions.Get(chat); serr != nil {
-		err = errOwnOff // the chat is gone
+	if sess, ok := ts.ownWorks(); !ok {
+		err = errOwnOff
 	} else if b.runs() && b.folder == folder {
 		news, err = b.goesOn(ctx, ts.app.programs.use(p), p)
 	} else {
@@ -271,9 +280,9 @@ func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (
 	}
 	switch x.How {
 	case "opened":
-		news = "The scene was changed in the chat's folder since, by the person in their own Blender: this goes on from there, so look at it before you change it."
+		news = "The scene's file in the chat's folder was changed since your last script, by the person or by another program: this goes on from there, so look at it before you change it."
 	case "unreadable":
-		news = "The scene was changed in the chat's folder since, and can't be opened any more. It's still there, as `" + b.name + " that can't be opened.blend`; this goes on from what was here."
+		news = "The scene's file in the chat's folder was changed since your last script, and can't be opened any more. It's still there, as `" + b.name + " that can't be opened.blend`; this goes on from what was here."
 	}
 	return news, nil
 }
@@ -330,9 +339,6 @@ func (ts *toolSet) ownTool(ctx context.Context, p *outsideProgram, t ProgramTool
 		return errNobodyHere.Error(), couldnt, true
 	case t.Name == p.Runs && strings.TrimSpace(fmt.Sprint(args["code"])) == "":
 		return "Nothing was run: code was empty.", couldnt, true
-	}
-	if sess, err := ts.app.sessions.Get(ts.permits.chat); err == nil && !slices.Contains(sess.WorkIn, p.ID) { // the switch counts at once
-		return ownWrong(errOwnOff, couldnt)
 	}
 	b, leave, news, err := ts.ownBlender(ctx, p)
 	if err != nil {
@@ -652,7 +658,7 @@ func (u *ownUse) faults(all []ownFault) string {
 		s = append(s, t.f.words(t.same))
 	}
 	if n := len(out) - len(s); n > 0 {
-		s = append(s, fmt.Sprintf("There's %d more like that.", n))
+		s = append(s, map[bool]string{true: "There's one more like that.", false: fmt.Sprintf("There are %d more like that.", n)}[n == 1])
 	}
 	return "Measured, and wrong: " + strings.Join(s, " ") + " Put that right before you go on."
 }
@@ -841,7 +847,7 @@ func (ts *toolSet) leaveBlender() {
 	stopped := g.cancelled
 	g.mu.Unlock()
 	p := ts.app.programs.program(ownBlenderID)
-	if !u.changed || stopped || p == nil {
+	if _, works := ts.ownWorks(); !u.changed || stopped || !works || p == nil {
 		return
 	}
 	ts.say("Leaving the scene as a 3D model too…")
