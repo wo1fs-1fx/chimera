@@ -4901,7 +4901,7 @@ function slashPick(name) {
 const skillHint = { names: [], for: "", dismissed: new Set(), timer: 0, seq: 0 };
 function suggestSkillSoon() {
   clearTimeout(skillHint.timer);
-  const text = $("#prompt").value.trim(), task = $("#chk-task").checked && !$("#task-wrap").hidden;
+  const text = $("#prompt").value.trim(), task = hydraOn();
   if (!text) skillHint.dismissed.clear(); // a new message: earlier "not this one"s are forgotten
   if (!S || S.settings.skills_auto || task || text.split(/\s+/).length < 3 || draftCalls().length) {
     if (skillHint.names.length) { skillHint.names = []; renderCalls(); }
@@ -4947,8 +4947,8 @@ function renderCalls() {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
     return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x">${CHI_CLOSE}</span></button>`;
   }).join("") + (calls.length ? "" : hintHTML()) + (typeof toolsHintHTML === "function" ? toolsHintHTML() : ""));
-  const task = $("#chk-task").checked && !$("#task-wrap").hidden;
-  composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
+  const task = hydraOn();
+  composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: Hydra takes no styles or skills yet.</span>` : "");
 }
 function composeCalls() {
   if (!skills.loaded && $("#prompt").value.includes("/")) { loadSkills().then(composeCalls); return; }
@@ -4957,7 +4957,7 @@ function composeCalls() {
   const has = draftCalls().length > 0;
   if ($("#composer").classList.contains("has-calls") !== has) {
     $("#composer").classList.toggle("has-calls", has);
-    if (S && $("#chk-task").checked) refreshPickers(); // a /name goes as a chat message: its model shows
+    if (S && hydraOn()) refreshPickers(); // a /name goes as a chat message: its thinking shows
   }
   if (!chat.busy) sendFace(false);
 }
@@ -5237,7 +5237,7 @@ function chatMenu(anchor, id) {
   items.push(mi("Export as Markdown", async () => { try { exportChat(await api("GET", `/api/sessions/${id}`)); } catch (e) { toast(e.message, true); } }));
   items.push(mi("Update this chat…", () => updateChatStart(id)));
   items.push(mi("Select several…", () => { chat.selected.add(id); setSelecting(true); }));
-  if (s.steps && !s.pending) items.push(mi(`Take apart into ${plural(s.steps, "chat")}…`, () => takeApart(s)));
+  if (s.steps && !s.pending && !s.hydra) items.push(mi(`Take apart into ${plural(s.steps, "chat")}…`, () => takeApart(s)));
   items.push({ sep: true }, mi("Delete", () => deleteChats([id]), { danger: true }));
   openMenu(anchor, items);
 }
@@ -5346,7 +5346,7 @@ async function folderAction(act) {
 // ---------- Session: the rail beside a chat ----------
 // What the open chat holds and reaches, and its less everyday settings: the model
 // and where it runs, the context window, the folder, the files it's seen, your notes,
-// its connectors (tools, Heads, computers) and Long task. Open or closed is kept
+// its connectors (tools, Heads, computers) and Hydra. Open or closed is kept
 // (on a narrow window it lies over the chat and isn't kept).
 const rail = { open: false, timer: 0, closed: new Set() };
 const railOver = () => { try { return matchMedia("(max-width: 1180px)").matches; } catch { return false; } };
@@ -5379,7 +5379,7 @@ function railSoon(counted) {
 }
 function renderRail(count = true) {
   if (!S || view !== "chat" || !awake()) return; // drawn as the chat is seen again (refreshPickers, onAwake below)
-  const eng = engineFor($("#sel-model").value), task = $("#chk-task").checked && !$("#task-wrap").hidden;
+  const eng = engineFor($("#sel-model").value), task = hydraOn();
   if (count) renderContext(eng); // the ring beside Send follows the chat as it changes, open or not
   syncDocsBadge();
   syncWebBadge();
@@ -5394,7 +5394,6 @@ function renderRail(count = true) {
   railDocs();
   railWeb();
   railConnectors(eng, task);
-  setProp($("#task-note"), "hidden", !task);
 }
 onAwake((on) => { if (on) railSoon(); }); // a reply may have gone on meanwhile
 // The chat as this page has it: the open chat's messages, the one being written included.
@@ -5403,7 +5402,7 @@ const railSess = () => (chat.current && chat.sess && chat.sess.loaded && chat.se
 
 function railModel(eng, task) {
   let h = "";
-  if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
+  if (task) h = `<b>${esc(pickedModel().model || "Best available")}</b><span class="sub">It cuts the work into pieces${hydraBetter() ? " and reads them together" : ""}. A computer without it uses its biggest model.</span>`;
   else if (eng) {
     h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
@@ -5873,11 +5872,11 @@ function newChat(group = "") {
 
 const SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.25M3.75 7.5L8 3.25l4.25 4.25"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4" y="4" width="8" height="8" rx="1.75"/></svg>';
-// The send button: an arrow; a stop square while a reply is written; with words for a long
-// task, so it can't be on unnoticed.
+// The send button: an arrow; a stop square while a reply is written; with a word while Hydra is
+// on (hydra.js), so it can't be on unnoticed.
 function sendFace(busy) {
-  const b = $("#btn-send"), task = $("#chk-task").checked && !draftCalls().length, loop = task && $("#chk-loop").checked;
-  const label = busy ? "Stop" : loop ? "Start loop" : task ? "Start task" : "Send";
+  const b = $("#btn-send"), task = hydraOn() && !draftCalls().length;
+  const label = busy ? "Stop" : task ? "Start" : "Send";
   b.innerHTML = (busy ? STOP_ICON : SEND_ICON) + (!busy && task ? `<span>${label}</span>` : "");
   b.setAttribute("aria-label", label);
   b.title = label;
@@ -5998,15 +5997,15 @@ async function send(opts = {}) {
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
-  const asTask = own && !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
-  const eng = !asTask && attachEngine();
-  const up = !asTask && files.length > 0; // an engine's files, or pictures for any model: copied in first
-  if (asTask && files.length) { toast("Pictures and files don't go with a long task: untick Long task to send this one.", true); return; }
+  if (own && hydraOn() && !callsIn(text).length) { // all your computers work on it (hydra.js); it takes no /names
+    if (files.length) toast("Pictures and files don't go with Hydra yet: switch it off to send this one.", true); else await sendHydra(text);
+    return;
+  }
+  const eng = attachEngine();
+  const up = files.length > 0; // an engine's files, or pictures for any model: copied in first
   if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
   if (!(files.length && !eng) && needsModel()) return; // pictures with Best available may go to a Head
-  const body = asTask
-    ? { session_id: chat.current || "", goal: text, private: $("#chk-private").checked, loop: $("#chk-loop").checked }
-    : chatBody(opts.edits ? { message: text, edits: true } : { message: text });
+  const body = chatBody(opts.edits ? { message: text, edits: true } : { message: text });
   const switches = { turnOff: chat.turnOff, describeOff: chat.describeOff, glbOff: chat.glbOff };
   if (eng && files.length) {
     if (switches.turnOff) body.turntables = false;
@@ -6030,12 +6029,12 @@ async function send(opts = {}) {
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
-  const el = messageEl(asTask ? { role: "assistant", status: "pending", content: "", task: { phase: "planning", steps: [] } } : { role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, base + 1);
+  const el = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, base + 1);
   box.appendChild(el);
   chat.count = base + 2;
   box.scrollTop = box.scrollHeight;
   syncRegen();
-  const live = asTask ? liveTask(el) : liveMessage(el);
+  const live = liveMessage(el);
   if (up) {
     // Copy the files in first; nothing is sent until they're all there.
     chat.busy = { kind: "gen", id: "starting" };
@@ -6058,14 +6057,14 @@ async function send(opts = {}) {
     chat.uploadCtl = null;
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
-  } else if (!asTask && !files.length) {
+  } else if (!files.length) {
     // The saved message shows the line on your notes it went with, if it had one (chat_notes.go).
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
-  if (!asTask && vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
-  else if (!asTask && typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
-  if (!asTask && body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
+  if (vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  else if (typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
+  if (body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
     const fail = live.fail;
     live.fail = (msg) => {
@@ -6077,7 +6076,7 @@ async function send(opts = {}) {
       toast("Stopped: that message wasn't sent.");
     };
   }
-  await postReply(asTask ? "/api/task" : "/api/chat", body, live, base);
+  await postReply("/api/chat", body, live, base);
 }
 
 // Writes the last reply again, with the model and thinking picked now.
@@ -8436,8 +8435,8 @@ function ollamaThinkLevels(m) {
   if (own.length) return own.length > 1 ? own : [];
   return /(^|\/)gpt-oss/i.test(m.name) ? ["low", "medium", "high"] : ["off", "on"];
 }
-// Session → Model: Hydra 1.0 uses your network; Offline keeps everything on this computer
-// (its models and Heads; a long task, which spreads a job over computers, is off).
+// Session → Model: Network uses your network ("hydra" where it's kept: it was called Hydra 1.0 until Hydra became
+// the switch under it, hydra.js); Offline keeps everything on this computer, its models and Heads.
 let netMode = "hydra";
 try { if (localStorage.getItem("chimera.mode") === "offline") netMode = "offline"; } catch { /* private mode */ }
 const offline = () => netMode === "offline";
@@ -8454,7 +8453,7 @@ function fitSelect(sel) {
   if (sel.style.width !== w) sel.style.width = w;
 }
 if (document.fonts) document.fonts.ready.then(() => { if (S && view === "chat") refreshPickers(); }); // measured again in their own letters
-const idlePlaceholder = () => `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
+const idlePlaceholder = () => hydraOn() ? (innerWidth > 520 ? "What should your computers work on?" : "What's the work?") : `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
 // Offline uses the model you choose: there's no "best" to fall back on.
 function needsModel() {
   if (!offline() || $("#sel-model").value) return false;
@@ -8466,10 +8465,8 @@ function needsModel() {
 function setMode(mode) {
   netMode = mode === "offline" ? "offline" : "hydra";
   try { localStorage.setItem("chimera.mode", netMode); } catch { /* private mode */ }
-  if (offline() && $("#chk-task").checked) { $("#chk-task").checked = false; setTaskMode(false); }
   syncMode();
-  if (S) refreshPickers();
-  railSoon();
+  hydraChanged(); // not while Offline
 }
 function syncMode() {
   for (const b of $$(".mode-seg button")) b.setAttribute("aria-pressed", String(b.dataset.mode === netMode));
@@ -8477,7 +8474,7 @@ function syncMode() {
     ? "Only this computer's models and tools are used. Lending it to your network is the switch on the Network page."
     : "Your computers work as one: a message can go to any of them that's lending.";
   $("#mode-badge").hidden = !offline();
-  if (!$("#chk-task").checked && !chat.files.length) $("#prompt").placeholder = idlePlaceholder();
+  if (!chat.files.length) $("#prompt").placeholder = idlePlaceholder();
 }
 
 function refreshPickers() {
@@ -8524,17 +8521,15 @@ function refreshPickers() {
   const others = joined && S.settings.auto_join && (S.network.devices || []).some((d) => d.owner && !sameOwner(d.owner, S.device.owner));
   setProp(priv.closest("label"), "hidden", !others || !!eng || offline());
   if (!others) priv.checked = false;
-  // An engine always runs here, as a plain chat: no long task; nor is there one offline.
-  setProp($("#task-wrap"), "hidden", !!eng || offline());
-  setProp($("#long-task"), "hidden", $("#task-wrap").hidden);
-  if (eng && $("#chk-task").checked) { $("#chk-task").checked = false; setTaskMode(false); }
+  syncHydra(); // an engine always runs here, as a plain chat; and who would work on it changes with the network
+  if (typeof syncTwins === "function") syncTwins();
   // Thinking: an engine's levels, or an Ollama model's: the levels its Ollama gives, else off
   // and on (gpt-oss, which can't stop, low to high; chat_think.go). Kept per engine or model
   // name; a model whose levels its Ollama gives starts on its own setting.
   const om = eng ? null : pickedOllama(selM.value);
   const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);
   const wrapT = $("#think-wrap");
-  setProp(wrapT, "hidden", !levels.length || (!eng && $("#chk-task").checked && !draftCalls().length)); // a long task picks its own models
+  setProp(wrapT, "hidden", !levels.length || (hydraOn() && !draftCalls().length)); // Hydra has nobody think: the pieces are small
   if (levels.length) {
     const own = !eng && (om.m.think_levels || []).length > 1;
     const key = eng ? (ladderOf(eng) && eng.family ? `ladder:${eng.family}` : eng.id) : `m:${om.m.name}`; // a model's versions share it
@@ -10074,11 +10069,6 @@ document.addEventListener("change", async (e) => {
   if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
   if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } keepChatModel(); }
   if (el.id === "sel-model" || el.id === "chk-private") refreshPickers();
-  if (el.id === "chk-task") setTaskMode(el.checked);
-  if (el.id === "chk-loop") {
-    if (!chat.busy) sendFace(false);
-    $("#task-badge").textContent = el.checked ? "Long task, until done" : "Long task";
-  }
 });
 
 document.addEventListener("submit", (e) => {
@@ -10100,22 +10090,6 @@ document.addEventListener("mouseover", (e) => {
   const n = Number(star.dataset.star);
   $$(".star", rate).forEach((x) => x.classList.toggle("hov", Number(x.dataset.star) <= n));
 });
-
-function setTaskMode(on) {
-  $("#composer").classList.toggle("task-mode", on);
-  $("#view-chat .chat").classList.toggle("task-mode", on);
-  $("#loop-wrap").hidden = !on;
-  if (!on) $("#chk-loop").checked = false;
-  const loop = on && $("#chk-loop").checked;
-  $("#task-badge").hidden = !on; // Long task lives in Session; this says it's on
-  $("#task-badge").textContent = loop ? "Long task, until done" : "Long task";
-  syncTwins(); // a long task has a review of its own
-  if (S) refreshPickers(); // Thinking hides for a long task
-  railSoon();
-  $("#prompt").placeholder = on ? "Describe a bigger task. Hydra splits it into steps and runs them on several computers…" : idlePlaceholder();
-  if (!chat.busy) sendFace(false);
-  try { localStorage.setItem("chimera.task", on ? "1" : ""); } catch { /* private mode */ }
-}
 
 $("#switch").addEventListener("click", toggleLending);
 $("#btn-connect").addEventListener("click", toggleLending);
@@ -10182,7 +10156,6 @@ $("#btn-list-menu").addEventListener("click", (e) => listMenu(e.currentTarget));
 $("#btn-rail").addEventListener("click", () => setRail(!rail.open));
 $("#btn-rail-close").addEventListener("click", () => setRail(false));
 $("#ctx-mini").addEventListener("click", () => showRailAt("rs-context"));
-$("#task-badge").addEventListener("click", () => showRailAt("rs-model"));
 $("#mode-badge").addEventListener("click", () => showRailAt("rs-model"));
 for (const b of $$(".mode-seg button")) b.addEventListener("click", () => setMode(b.dataset.mode));
 syncMode();
@@ -10430,7 +10403,6 @@ $("#cmd-chips").addEventListener("click", (e) => {
   const b = e.target.closest("[data-uncall]");
   if (b) removeCall(b.dataset.uncall);
 });
-$("#chk-task").addEventListener("change", () => composeCalls());
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-use-cmd]"); if (b) useCommand(b.dataset.useCmd); });
 let ctxTimer = 0;
 $("#prompt").addEventListener("input", () => { clearTimeout(ctxTimer); ctxTimer = setTimeout(() => S && renderContext(engineFor($("#sel-model").value)), 250); });
@@ -10630,8 +10602,8 @@ for (const v of ["network", "activity", "settings"]) {
 try {
   const v = localStorage.getItem("chimera.view");
   if (v && $(`#view-${v}`)) setView(v);
-  if (!offline() && localStorage.getItem("chimera.task")) { $("#chk-task").checked = true; setTaskMode(true); }
 } catch { /* private mode */ }
+hydraStart();
 refreshDock();
 // Chimera's state, the chats and what else a view shows are had once every script of the page is here. A chat that came
 // between two of them was drawn up to the first thing only a later one knows (a reply's turns, twins.js), and stayed

@@ -664,7 +664,7 @@ details.tool-call.err > summary { color: var(--amber); }
 .eng-opts label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .eng-opts label:has(:disabled) { color: var(--lead); cursor: default; }
 
-/* the composer's small parts: how full the window is, Long task, and what needs you */
+/* the composer's small parts: how full the window is, Hydra, and what needs you */
 .ctx-mini {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 6px; border-radius: 999px;
   border: 1px solid var(--edge-soft); background: none; color: var(--pewter); font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums;
@@ -680,6 +680,14 @@ details.tool-call.err > summary { color: var(--amber); }
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid rgba(147,212,238,.45); background: rgba(147,212,238,.08); color: var(--ice); font-size: 12px;
 }
+.hydra-badge::before, .hydra-more::before { content: none !important; } /* its icon says it */
+.hydra-badge .chi { width: 13px; height: 13px; }
+.hydra-badge[aria-pressed="false"] { border-color: var(--edge-soft); background: none; color: var(--pewter); }
+.hydra-badge[aria-pressed="false"]:hover { color: var(--silver); border-color: var(--edge); }
+.hydra-badge.cant { opacity: .5; }
+#hydra-set .check:has(input:disabled) { opacity: .5; cursor: default; }
+.hydra-more { margin-left: -4px; border-color: transparent; background: none; padding: 4px 6px; }
+.hydra-more:hover { color: var(--silver); }
 .mode-badge { border-color: var(--edge); background: var(--panel-2); color: var(--silver); }
 #mode-note { margin: 0 0 12px; }
 .mode-seg { margin-bottom: 6px; }
@@ -1550,7 +1558,6 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .rate .rdone { color: var(--lead); font-size: 12px; margin-left: 8px; }
 .rate-note { display: flex; gap: 8px; margin-top: 8px; align-items: center; max-width: 560px; }
 .rate-note .field { padding: 7px 10px; font-size: 13px; }
-.composer.task-mode:not(.has-calls) .sel { display: none; } /* a /name goes as a normal message */
 
 /* ---------- smaller windows ---------- */
 @media (max-width: 1180px) {

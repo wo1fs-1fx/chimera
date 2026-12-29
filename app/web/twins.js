@@ -6,9 +6,9 @@
 const TWINS_KEY = "chimera.twins"; // how the switch was last left
 const twinsOn = () => $("#chk-twins").checked && !$("#twins-set").hidden;
 
-// syncTwins shows the switch as it stands. A long task has a review of its own, so it's away then.
+// syncTwins shows the switch as it stands. With Hydra on nobody goes over the whole of it but Hydra, so it's away then.
 function syncTwins() {
-  $("#twins-set").hidden = $("#chk-task").checked;
+  $("#twins-set").hidden = hydraOn();
   $("#twins-note").hidden = !twinsOn();
   $("#twins-badge").hidden = !twinsOn();
 }

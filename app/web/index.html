@@ -358,7 +358,8 @@
             <label class="sel model-sel" title="Which model answers, and on which computer"><span class="vh">Model</span><select id="sel-model"></select></label>
             <label class="sel think-sel" id="think-wrap" hidden title="How much the model thinks before it answers: more takes longer"><span class="vh">Thinking</span><select id="sel-think"></select></label>
             <button type="button" class="task-badge mode-badge" id="mode-badge" hidden title="Offline: only this computer is used. Change it in Session, under Model.">Offline</button>
-            <button type="button" class="task-badge" id="task-badge" hidden title="Long task is on: Hydra splits this into steps across your computers. Change it in Session, under Model.">Long task</button>
+            <button type="button" class="task-badge hydra-badge" id="hydra-badge" aria-pressed="false"><span data-chi="pool"></span><span>Hydra</span></button>
+            <button type="button" class="task-badge hydra-more" id="hydra-more" hidden title="Who works on it, and whether they keep improving it: in Session, under Model"></button>
             <button type="button" class="task-badge" id="twins-badge" hidden title="Romulus &amp; Remus is on: a second agent checks each reply, and what he finds is put right. Change it in Session, under Model.">Romulus &amp; Remus</button>
             <button type="button" class="task-badge docs-badge" id="docs-badge" hidden title="Docs is on: your messages go with passages from your documents. Change it in Session.">Docs</button>
             <button type="button" class="task-badge docs-badge" id="web-badge" hidden title="This chat's messages go without the web, even those that need current facts. Change it in Session.">Web off</button>
@@ -379,17 +380,20 @@
           <details class="rail-sec" id="rs-model" open>
             <summary class="rail-title">Model</summary>
             <div class="seg mode-seg" role="group" aria-label="Where your messages run">
-              <button type="button" data-mode="hydra" aria-pressed="true">Hydra 1.0</button>
+              <button type="button" data-mode="hydra" aria-pressed="true">Network</button>
               <button type="button" data-mode="offline" aria-pressed="false">Offline</button>
             </div>
             <p class="rail-note" id="mode-note"></p>
             <div class="rail-model" id="rail-model"></div>
             <div class="engine-line" id="engine-line" hidden></div>
             <label class="check" hidden title="Someone else's computer is in this network: on, your chats only use computers whose owner name is yours"><input type="checkbox" id="chk-private"><span>Only my devices</span></label>
-            <div class="long-task" id="long-task">
-              <label class="check" id="task-wrap" title="Hydra splits a bigger task into steps and runs them on several computers at once, then puts the pieces together"><input type="checkbox" id="chk-task"><span>Send my messages as long tasks</span></label>
-              <label class="check" id="loop-wrap" hidden title="After each round, a Blender or Python script in the result is run here in a sandbox (when that's on in Settings), and Hydra 1.0 (or else the biggest model) reviews the result; another round improves it until it's good enough"><input type="checkbox" id="chk-loop"><span>Keep going until done</span></label>
-              <p class="rail-note" id="task-note" hidden>Hydra plans the job as steps, runs them on several computers and puts the pieces together. Games and pages usually come out better without this.</p>
+            <div class="long-task" id="hydra-set">
+              <label class="check" title="On, your message is cut into pieces and all your computers work on them at once. Off, one model answers"><input type="checkbox" id="chk-hydra"><span>Hydra: all your computers work on it</span></label>
+              <p class="rail-note" id="hydra-note"></p>
+              <div id="hydra-opts" hidden>
+                <label class="check" title="When all the pieces are there your model reads them together, and those it finds something in are written again: up to three rounds, fewer when there's nothing more to find. It takes longer"><input type="checkbox" id="chk-better"><span>Keep improving for a few rounds</span></label>
+                <div class="rail-group"><div class="rail-sub">Who works on it</div><ul class="rail-list" id="hydra-who"></ul></div>
+              </div>
             </div>
             <div class="long-task" id="twins-set">
               <label class="check" id="twins-wrap" title="Romulus writes the reply and Chimera runs what he made. Remus then tries it out, or reads it through, without having seen how it came about, and Romulus puts right what he found. It takes longer. On one computer both use the model that's loaded"><input type="checkbox" id="chk-twins"><span>Romulus &amp; Remus: one makes it, one checks it</span></label>
@@ -712,6 +716,7 @@
 <script src="pile.js"></script>
 <script src="run-log.js"></script>
 <script src="long-run.js"></script>
+<script src="hydra.js"></script>
 <script src="app.js"></script>
 <script src="unsaved.js"></script>
 <script src="tools.js"></script>

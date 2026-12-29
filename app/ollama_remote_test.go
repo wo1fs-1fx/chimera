@@ -165,7 +165,7 @@ func TestAModelThatRunsElsewhereIsUsedOnlyByItsName(t *testing.T) {
 			t.Errorf("Best available, Offline %v: %v", req.Offline, asked)
 		}
 	}
-	const no = "gpt-oss:120b-cloud runs on ollama.com, not on this computer, so an Offline chat can't use it: pick another model, or Hydra 1.0 in place of Offline (Session, Model)"
+	const no = "gpt-oss:120b-cloud runs on ollama.com, not on this computer, so an Offline chat can't use it: pick another model, or Network in place of Offline (Session, Model)"
 	if _, err := a.gens.Start(chatReq{Message: "Hello there", Model: "gpt-oss:120b-cloud", Offline: true}); err == nil || err.Error() != no {
 		t.Errorf("Offline, by its name: %v", err)
 	}

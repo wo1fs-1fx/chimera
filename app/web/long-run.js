@@ -9,6 +9,7 @@
 // whole can be minimized to one line. Loaded before app.js, whose fillAssistant draws the block with it.
 
 const lrRunOf = (el) => (el._m && el._m._session) || chat.current || "";
+const lrKey = (el, r = el._m.long_run) => (r.hydra ? `${lrRunOf(el)}@${r.began}` : lrRunOf(el)); // Hydra can have answered several messages of a chat (hydra.js)
 const lrId = (s) => (s.from ? `${s.chat}@${s.from}` : s.chat); // a prompt's name: a chat that went on for something else holds several
 const lrUis = new Map();  // what's open in a run's block, by the run
 const lrRead = new Map(); // the prompts read, by their chat: { sess, at }, null for one that's gone
@@ -122,7 +123,7 @@ function lrFar(r, bs, folded, now = Date.now()) {
 function lrStepHTML(r, b, i, open, now = Date.now()) {
   const seen = new Map(b.prompts.filter((s) => s.device).map((s) => [s.device, s])), names = [...seen.values()].map(lrName), live = r.state === "working" && b.stands === "now";
   const on = names.length ? `On ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}` : "", left = live && b.phases.length === 1 ? lrLeft(r, b.phases[0], now) : 0;
-  const says = b.stands === "done" ? [on, plural(b.prompts.length, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
+  const says = b.stands === "done" ? [on, b.prompts.length ? plural(b.prompts.length, "prompt") : r.hydra ? "By Chimera, without a model" : plural(0, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
     : live ? [on, b.rounds > 1 ? `round ${b.round} of ${b.rounds}` : "", `${fmtNum(b.over)} of ${plural(b.of, "prompt")} done`, left ? lrLeftWords(left) : ""]
     : r.state !== "working" ? ["Not reached"] : [i ? `After step ${i}` : "First", b.rounds > 1 ? plural(b.rounds, "round") : "", b.usual ? `usually ${lrTime(b.usual)}` : ""];
   const led = b.stands === "done" ? "ice" : live ? "wait pulse" : "wait", is = b.stands === "done" ? "done" : live ? "at work" : "not begun";
@@ -252,14 +253,14 @@ function lrLine(r, now = {}) {
 
 // lrDraw draws a run's block into its message. What's open in it stays open, and a log only changes where something came.
 function lrDraw(el, m) {
-  const r = m.long_run, run = lrRunOf(el), plan = $(".plan", el), live = r.state === "working", now = Date.now(), ui = lrUi(run), at = (lrNow.get(run) || {}).steps || {};
+  const r = m.long_run, run = lrRunOf(el), plan = $(".plan", el), live = r.state === "working", now = Date.now(), ui = lrUi(lrKey(el, r)), at = (lrNow.get(run) || {}).steps || {};
   if (!plan) return;
   const folded = ui.folded === null ? r.state === "done" : ui.folded, bs = lrBlocks(r);
   if (!$(".lr-in", plan)) plan.innerHTML = '<div class="plan-head"><span class="lr-logo" aria-hidden="true" hidden></span><div class="lr-head"></div></div><div class="lr-in"><p class="plan-summary" hidden></p><ol class="steps"></ol><div class="helpers lr-who" hidden></div></div>';
   plan.hidden = false;
   el.classList.add("long-run");
   syncMark($(".lr-logo", plan), live);
-  const title = (chat.sess && chat.sess.id === run && chat.sess.title) || "Long run", few = folded && live ? lrLine(r, at) : "";
+  const title = r.title || (chat.sess && chat.sess.id === run && chat.sess.title) || "Long run", few = folded && live ? lrLine(r, at) : "";
   lrPut($(".lr-head", plan), `${live ? "" : `<i class="fold${folded ? "" : " down"}" aria-hidden="true"></i>`}<span class="plan-title">${esc(title)}</span><span class="plan-phase">${esc(lrFar(r, bs, folded, now))}</span>${few}
     <span class="lr-acts">${live ? '<button type="button" class="lr-stop" data-lr-stop>Stop</button>' : ""}<button type="button" class="lr-do" data-lr-fold aria-expanded="${!folded}">${folded ? "Show" : "Minimize"}</button></span>`);
   $(".lr-in", plan).hidden = folded;
@@ -310,12 +311,12 @@ function lrDrawAll() { for (const el of lrCards()) lrDraw(el, el._m); }
 function lrClocks(root) { for (const t of $$("[data-lr-began]", root)) setText(t, lrSpan((Date.now() - t.dataset.lrBegan) / 1000)); }
 
 // lrOpened is the prompts of a run whose logs are open.
-function lrOpened(r, run) {
-  const ui = lrUi(run);
+function lrOpened(r, key) {
+  const ui = lrUi(key);
   return ui.prompts.size ? lrBlocks(r).filter((b) => ui.steps.has(b.id)).flatMap(lrRows).filter((g) => g.some((s) => ui.prompts.has(lrId(s)))).flat() : [];
 }
 async function lrReadOpen(el) {
-  const todo = lrOpened(el._m.long_run, lrRunOf(el)).filter((s) => !lrFresh(s)).slice(0, 24);
+  const todo = lrOpened(el._m.long_run, lrKey(el)).filter((s) => !lrFresh(s)).slice(0, 24);
   await Promise.all(todo.map((s) => lrLoad(s.chat)));
   if (todo.length) lrDraw(el, el._m);
 }
@@ -367,7 +368,7 @@ document.addEventListener("click", async (ev) => {
   const el = t.closest(".msg"), d = t.dataset;
   if (d.lrRun !== undefined) { openSession(d.lrRun); return; }
   if (!el || !el._m || !el._m.long_run) return;
-  const r = el._m.long_run, run = lrRunOf(el), ui = lrUi(run), keys = t.matches(":focus-visible");
+  const r = el._m.long_run, run = lrRunOf(el), ui = lrUi(lrKey(el)), keys = t.matches(":focus-visible");
   let to = null;
   if (t.matches("summary")) { // a computer: the prompt it's at, or the last one it had
     ev.preventDefault();

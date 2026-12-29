@@ -33,8 +33,10 @@ import (
 
 // LongRun is what the run's chat keeps of it, on its one reply.
 type LongRun struct {
-	Kind   string     `json:"kind,omitempty"` // what sort of run it is: its phases take about as long as the last ones of its kind
-	State  string     `json:"state"`          // working, done, stopped
+	Hydra  bool       `json:"hydra,omitempty"` // Chimera leads it itself, for a message sent with Hydra on (hydra_lead.go)
+	Title  string     `json:"title,omitempty"` // and its own title: its chat has others in it
+	Kind   string     `json:"kind,omitempty"`  // what sort of run it is: its phases take about as long as the last ones of its kind
+	State  string     `json:"state"`           // working, done, stopped
 	Phases []RunPhase `json:"phases,omitempty"`
 	Steps  []RunStep  `json:"steps,omitempty"`
 	Began  time.Time  `json:"began"`
@@ -92,14 +94,21 @@ var runDoings = []string{"writing", "reading", "thinking", "drawing", "modeling"
 
 var errRunOver = errors.New("that run has ended")
 
-// longRunOf is a chat's run, nil when it isn't one's.
+// longRunOf is a chat's run, nil when it has none: the newest, where Hydra answered several messages.
 func longRunOf(s *Session) *LongRun {
-	for i := range s.Messages {
-		if s.Messages[i].LongRun != nil {
-			return s.Messages[i].LongRun
-		}
+	if all := longRunsOf(s); len(all) > 0 {
+		return all[len(all)-1]
 	}
 	return nil
+}
+
+func longRunsOf(s *Session) (all []*LongRun) {
+	for i := range s.Messages {
+		if r := s.Messages[i].LongRun; r != nil {
+			all = append(all, r)
+		}
+	}
+	return all
 }
 
 func (r *LongRun) phase(id string) *RunPhase {
@@ -303,7 +312,7 @@ func changeRunBy(save func(string, func(*Session)) (*Session, error), id string,
 	var why error
 	found := false
 	_, err := save(id, func(s *Session) {
-		for i := range s.Messages {
+		for i := len(s.Messages) - 1; i >= 0; i-- { // the newest, as longRunOf
 			if m := &s.Messages[i]; m.LongRun != nil {
 				found, why = true, fn(m.LongRun, m)
 				return
@@ -423,7 +432,19 @@ func endStep(st *RunStep, m SessionMessage) {
 
 // settleRun is a run as a window gets it: a step whose reply nobody writes any more (Chimera was closed meanwhile) isn't
 // at work, whatever its row said last.
-func (a *App) settleRun(r *LongRun) {
+func (a *App) settleRun(chat string, r *LongRun) {
+	if r.Hydra && r.State == "working" && !a.hydraLeads(chat) {
+		r.State, r.Says = "stopped", "Interrupted: Chimera was closed while your computers were at work on this."
+		if r.Ended == nil {
+			end := r.Began
+			for _, st := range r.Steps {
+				if st.Ended != nil && st.Ended.After(end) {
+					end = *st.Ended
+				}
+			}
+			r.Ended = &end
+		}
+	}
 	for i := range r.Steps {
 		st := &r.Steps[i]
 		if st.Status == "running" && a.gens.ofStep(st.Chat) == nil && time.Since(st.Began) > 5*time.Second {
@@ -671,6 +692,9 @@ func (a *App) unfoldRun(id string) (int, error) {
 	if r == nil {
 		return 0, errors.New("that chat isn't a run's")
 	}
+	if r.Hydra { // the chat is yours, with what you wrote in it: it would go
+		return 0, errors.New("that chat's messages would go with it")
+	}
 	if r.State == "working" {
 		return 0, errors.New("the run is still going")
 	}
@@ -700,6 +724,7 @@ func (a *App) logRun(id string, err error) {
 // ---------- the doors ----------
 
 func (a *App) longRunRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/hydra", a.handleHydra) // a message for all your computers (hydra_lead.go)
 	fail := func(w http.ResponseWriter, err error) {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
