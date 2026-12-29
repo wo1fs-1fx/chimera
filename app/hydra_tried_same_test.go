@@ -151,6 +151,22 @@ show("chart");`)
 	}
 }
 
+// What lies behind something that broke is seen for the first time once it's mended, and tried out then. What breaks there may
+// have been so all along: the mend stays, and it's told.
+func TestWhatLiesBehindAMendIsTriedOut(t *testing.T) {
+	triedChrome(t)
+	page := triedHTML(`<button id="new">New habit</button><p id="count">None yet.</p><div id="form" hidden><label>Name <input id="name"></label> <button id="add">Add it</button> <button id="no">Not now</button></div>`,
+		`const $ = (id) => document.getElementById(id);
+$("new").onclick = () => { reset(); $("form").hidden = false; };
+$("add").onclick = () => { habits.push($("name").value); }; $("no").onclick = () => { $("form").hidden = true; };`)
+	was := triedAlone(triedPage{html: page})
+	is := tryPage(context.Background(), triedPage{html: changedPage(t, page, `reset(); |||$("name").value = ""; `)}, was)
+	v := compareTried(was, is, lookAgain(context.Background(), was, is, nil))
+	if !v.kept() || len(v.Still) != 1 || v.Still[0].Short != "a script error when “Add it” was pressed" || is.used() < 4 {
+		t.Errorf("kept %v, %d gone, %d still, %d came, %d lost, %d used: %s", v.kept(), len(v.Gone), len(v.Still), len(v.Came), len(v.Lost), is.used(), faultsSaid(is))
+	}
+}
+
 // Behind the first thing that breaks lies the next: that's no worse, and no mend yet either.
 func TestBehindAFaultLiesTheNext(t *testing.T) {
 	triedChrome(t)

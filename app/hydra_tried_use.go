@@ -70,12 +70,12 @@ func (u *triedUsing) next(list []triedControl) (triedControl, bool) {
 	return best, at >= 0
 }
 
-// sees takes in what there is after something was done (sig, with those steps): what's there for the first time is reached by
-// them, and by what brought up the thing they were done with.
+// sees takes in what there is after something was done (sig, with those steps): it's reached by them, and by what brought up
+// the thing they were done with, unless there's a shorter way.
 func (u *triedUsing) sees(list []triedControl, sig string, steps []triedStep) {
 	by := slices.Concat(u.seen[sig].by, steps)
 	for _, c := range list {
-		if _, had := u.seen[c.Sig]; !had {
+		if was, had := u.seen[c.Sig]; !had || len(by) < len(was.by) {
 			u.seen[c.Sig] = triedWay{c, by}
 		}
 	}

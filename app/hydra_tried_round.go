@@ -554,8 +554,12 @@ func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRou
 	u, over := newTriedUsing(), t0.Add(triedTime)
 	if was != nil {
 		for _, f := range was.Faults { // the short way to each thing that was wrong: it has to stay away twice
-			if f.Narrow == narrow && ctx.Err() == nil && !r.failed() {
-				r.keep(r.again(ctx, x, &triedWalk{Narrow: narrow, Steps: f.Steps}))
+			if f.Narrow != narrow || ctx.Err() != nil || r.failed() {
+				continue
+			}
+			w := r.again(ctx, x, &triedWalk{Narrow: narrow, Steps: f.Steps})
+			if r.keep(w); w.Cant == "" && !w.Broke { // nobody has seen yet what lies behind it
+				u.sees(x.controls(ctx).List, "", f.Steps)
 			}
 		}
 		again := slices.Clone(was.Walks) // the way to what was wrong first: that has to be gone to
