@@ -226,8 +226,9 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 			"raise the table by 5 cm", "I'd like a round table with four chairs in the middle of the room.", "Remove the second lamp, it's in the way.", "can you please add a door to the left wall?", "Create a bed with a headboard, two pillows and a blanket. No textures needed.",
 			"we want a bigger window on the north side", "Build the walls 2.5 m high and 10 cm thick.", "Hide the roof so I can see inside.", "Delete all the lights and add one big softbox.", "Build me a treehouse!", "Take the lamp away.", "Clean up the scene.",
 			"Build a house interior with a living room and a kitchen. Don't add a ceiling, so I can look in.", "Build a small living room, about 4 by 5 metres. Nothing should float. Don't stop until all of it is there, and save the file when done.",
-			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Add a table in my Blender file.", "Make the armchair a bit shorter."},
-		"perhaps": {"Make it brighter.", "Fix it.", "the sofa is too big. make it 20% smaller", "Move the meeting to Friday.", "Clear the chat.", "Create an account for me.", "Make a quiz about Blender for me.", "Turn the volume down.", "Split the work into phases."},
+			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Add a table in my Blender file.", "Make the armchair a bit shorter.",
+			"Make it brighter.", "the sofa is too big. make it 20% smaller", "Rotate it a little to the left.", "Render it."},
+		"perhaps": {"Fix it.", "Move it to Friday.", "Make it 3 times as funny.", "Delete it.", "Move the meeting to Friday.", "Clear the chat.", "Create an account for me.", "Make a quiz about Blender for me.", "Turn the volume down.", "Split the work into phases."},
 		"looks":   {"List what's in the scene.", "Take a look at the room and tell me what you think.", "Have a look at my model and see if it's fine for printing.", "Show me what's in the kitchen collection.", "check the size of the table", "Describe the scene to me."},
 		"nothing": {"What do you think of the colours?", "Is there a lamp in the room already?", "Give me five ideas for a sci-fi corridor.", "Give me a shopping list for a room like that.", "Make me a step-by-step plan, we'll go through it together.",
 			"Create a brief for the kitchen, half a page.", "Before you change anything, ask me.", "don't touch the scene, just tell me what style it is", "Explain how array modifiers work.", "Suggest a colour scheme for the bedroom.", "How would you light a night scene?",
@@ -245,16 +246,19 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 		}
 	}
 
-	// Where it isn't sure, a false claim is put right without an order; and nothing is said of an answer in words.
+	// Where it isn't sure a false claim is put right, but with no call to make: "Clear the chat" would have the scene cleared.
+	// Nothing is said of an answer in words.
 	l := newProgramLoop("Clear the chat.", blenderChatTools)
 	if l.tooSoon("Sure, a fresh start.", false, false) {
 		t.Errorf("an answer in words: %s", l.undoneLine())
 	}
-	if !l.tooSoon("Done! The chat has been cleared, and I've changed nothing else.", false, false) {
-		t.Fatal("one that says it did something")
-	}
-	if line := l.undoneLine(); !strings.HasPrefix(line, claimMark+" in Blender: nothing was done in Blender. If they asked for something to be made or changed there, call execute_blender_code now.") || !strings.Contains(line, "If they asked for something else, answer them again") {
-		t.Errorf("it's an order: %s", line)
+	for says, called := range map[string]bool{"Done! The chat has been cleared.": false, "I've cleaned it all up and removed the rest.": true, "Here it is:\n```python\nimport bpy\n```": false} {
+		if !l.tooSoon(says, called, false) {
+			t.Fatalf("%q says that it did something", says)
+		}
+		if line := l.undoneLine(); !strings.HasPrefix(line, claimMark+" in Blender: ") || !strings.Contains(line, "Answer them again, and say plainly what's done and what isn't") || strings.Contains(line, "execute_blender_code") {
+			t.Errorf("%q: it's an order: %s", says, line)
+		}
 	}
 	l = newProgramLoop("Build a table.", blenderChatTools)
 	if !l.tooSoon("I've added a table to your scene. Want me to add chairs, too?", false, false) || !strings.HasPrefix(l.undoneLine(), undoneMark+": nothing was done in Blender. Call execute_blender_code now") {

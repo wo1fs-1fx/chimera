@@ -25,7 +25,7 @@ import (
 type thereAsk struct {
 	here   bool // it may be about something there: not about files, other apps or the web, nor about how something is done
 	makes  bool // something is to be made or changed, by the words it begins with
-	sure   bool // and it's a thing there is in such a program: "move the lamp", not "move the meeting"
+	sure   bool // and for sure: it's a thing there is in such a program ("move the lamp", not "move the meeting")
 	looks  bool // something is to be looked at
 	throws bool // something is to go
 	words  bool // it asks for words as well
@@ -61,6 +61,10 @@ var (
 
 	makesThere = regexp.MustCompile(`^(?:` + thereNew + ` [a-z\d]|` + thereDo + ` ` + thereOne + `|take (?:the|that|this|these|those|it|them|all|both)\b ?(?:[\w'-]+ ){0,4}?(?:away|out|off|down)\b|get rid of ` + thereOne + `|clean up (?:the|my|this) (?:scene|room|model|mess)\b)`)
 	wantsThere = regexp.MustCompile(`^(?:i|we)(?:'d| would)? (?:like|want|need)(?: to have)? (?:the|an?|some|more|another|two|three|four|five|six|\d+)\b`) // "I'd like a small house", but not "I need a break": sure alone
+	// itThere is something they spoke of before, with what's done only to a thing that can be seen.
+	itThere = regexp.MustCompile(`^(?:(?:align|bevel|brighten|colou?r|darken|duplicate|enlarge|flip|hang|lift|lower|mirror|paint|raise|recolou?r|render|resize|rotate|scale|shrink|smooth|stretch|texture|tilt|widen) (?:it|them|this|that|these|those|both|all|everything)|` +
+		`make (?:it|them|this|that|these|those|both|all) (?:(?:a (?:bit|little|lot)|much|even|all) )?(?:bigger|smaller|larger|taller|wider|narrower|higher|lower|deeper|thicker|thinner|rounder|flatter|brighter|lighter|darker|warmer|softer|smoother|shinier|(?:dark|light|pale|deep|warm) \w+|` +
+		`red|green|blue|yellow|orange|purple|pink|brown|black|white|gr[ae]y|golden|wooden|transparent))\b|^make (?:it|them|this|that|these|those|both|all) (?:a )?\d+(?:\.\d+)? ?(?:%|(?:percent|[cm]?m|metres?|meters?|feet|ft|inch(?:es)?|degrees)\b)`)
 	inThere    = regexp.MustCompile(`\b(?:in|to|into|on|onto|from) (?:the |my |this )?(?:scene|viewport)\b`)
 	looksThere = regexp.MustCompile(`^(?:(?:take|have) (?:a|another) (?:\w+ )?look(?: (?:at|around|over|through))?|look (?:at|around|over|through|in)|go (?:through|over|round|around)|check|inspect|examine|list|count|describe|show(?: me| us)?) ` +
 		`(?:the|my|this|that|these|those|it|them|all|every|each|everything|what(?:'s| is| are)|which|how many)\b`)
@@ -137,7 +141,7 @@ func thereAbout(r string) string {
 
 // isThing says whether a request is about something that's made in the program, or done to what's open there.
 func (p *outsideProgram) isThing(r string) bool {
-	return p.Things != nil && p.Things.MatchString(thereAbout(r)) || inThere.MatchString(r) || strings.Contains(r, "in "+strings.ToLower(p.Name))
+	return p.Things != nil && p.Things.MatchString(thereAbout(r)) || itThere.MatchString(r) || inThere.MatchString(r) || strings.Contains(r, "in "+strings.ToLower(p.Name))
 }
 
 // ---------- what an answer leaves undone ----------
@@ -158,7 +162,7 @@ type programLoop struct {
 }
 
 const thereDone = `(?:added|built|created|made|modell?ed|sculpted|placed|put|positioned|moved|scaled|resized|rotated|deleted|removed|renamed|painted|colou?red|textured|shaded|lit|set|arranged|furnished|decorated|changed|updated|replaced|applied|assigned|adjusted|` +
-	`fixed|mended|finished|completed|rendered|duplicated|raised|lowered|enlarged|shortened|widened|brightened|darkened|hung|filled)\b`
+	`fixed|mended|finished|completed|cleared|cleaned|rendered|duplicated|raised|lowered|enlarged|shortened|widened|brightened|darkened|hung|filled)\b`
 
 var (
 	// madeThere is an answer saying that something was made or changed there. "The lamp is placed low" only tells how it
@@ -253,7 +257,9 @@ func (l *programLoop) tooSoon(words string, called, made bool) bool {
 	case called && !l.broke && !l.some && claims:
 		l.soon = "your calls only looked, and nothing was changed in " + l.name + "."
 	case !called && len(code) == 0 && (claims || !l.perhaps && l.owesIt(says)):
-		l.soon = "nothing was done in " + l.name + "."
+		if l.soon = "nothing was done in " + l.name + "."; l.perhaps {
+			l.soon = "you called nothing that does."
+		}
 	default:
 		return false
 	}
@@ -267,11 +273,10 @@ func (l *programLoop) owesIt(says string) bool {
 }
 
 // undoneLine has the model do what tooSoon found undone (ollamaLoop.undoneLine). Where it isn't sure that they asked for
-// anything there, it's no order.
+// anything there it names no call, which a small model would make whatever stands around it: it's only to say what's so.
 func (l *programLoop) undoneLine() string {
 	if l.perhaps {
-		return claimMark + " in " + l.name + ": " + l.soon + " If they asked for something to be made or changed there, call " + l.call + " now." + yesFirst(l.call) +
-			" If they asked for something else, answer them again, and don't say that it's done.]"
+		return claimMark + " in " + l.name + ": " + l.soon + " Answer them again, and say plainly what's done and what isn't. If they may want something done there, ask them what.]"
 	}
 	return undoneMark + ": " + l.soon + " Call " + l.call + " now, and go on from what it gives." + yesFirst(l.call) + "]"
 }
