@@ -337,8 +337,16 @@ print(hashlib.sha256(json.dumps(state()).encode()).hexdigest()[:12])
 		t.Errorf("through the camera: %v, %v, %s", err, x.LeftOut, x.Light)
 	}
 	runIn(t, b, "import bpy\nbpy.data.lights['Ceiling lamp'].energy = 0.01")
-	if x := askOwn[seen](t, b, "look", "camera", ""); x.Light != "weak" || x.Bright > 0.06 {
+	shows := func(x seen) bool {
+		im, err := png.Decode(bytes.NewReader(x.Picture))
+		return err == nil && brightOf(im) > 0.2
+	}
+	if x := askOwn[seen](t, b, "look", "camera", ""); x.Light != "weak" || x.Bright > 0.06 || !shows(x) {
 		t.Errorf("a lamp that gives nothing: %s, %v", x.Light, x.Bright)
+	}
+	runIn(t, b, "import bpy\nfor o in [o for o in bpy.data.objects if o.type == 'LIGHT']:\n    bpy.data.objects.remove(o)\nbpy.context.scene.world = None")
+	if x := askOwn[seen](t, b, "look", "corner", ""); x.Light != "none" || !shows(x) {
+		t.Errorf("neither a lamp nor a sky: %s, %v", x.Light, x.Bright)
 	}
 	runIn(t, b, emptyAgain+ownRoom(t, "a room in one piece"))
 	before = runIn(t, b, all)
