@@ -807,6 +807,9 @@ func (a *App) closedPorts(programs bool) []int {
 			add(a.programs.knows[i].Port)
 			add(a.programs.port(&a.programs.knows[i]))
 		}
+		for _, p := range a.programs.own.ports() {
+			add(p)
+		}
 	}
 	return out
 }

@@ -226,6 +226,8 @@ type Session struct {
 	// WorkIn: the open programs this chat's model may work in, by their ids: "Work in Blender" under Session → Connectors
 	// (programs_chat.go). None, unless the person says so for this chat.
 	WorkIn []string `json:"work_in,omitempty"`
+	// OwnScene: what the Blender of the chat's own keeps in the chat's folder (programs_own.go).
+	OwnScene *OwnScene `json:"own_scene,omitempty"`
 	// Allowed is what the person said its model may do past its folder without being asked again (permit.go).
 	Allowed []Grant `json:"allowed,omitempty"`
 	// StepOf: this chat is a step of a long run, the chat with this id, which shows it: the list leaves it out (long_run.go).

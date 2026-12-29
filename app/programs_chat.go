@@ -73,6 +73,9 @@ func (p *outsideProgram) called(tool string) string {
 // programToolNamed is the program a chat's tool is of, and its server's name for it, by the tool's name alone (nil: it's
 // none of a program Chimera knows).
 func programToolNamed(name string) (*outsideProgram, string) {
+	if tool := ownToolNamed(name); tool != "" {
+		return &ownBlenderProgram, tool
+	}
 	for i := range ownPrograms {
 		p := &ownPrograms[i]
 		if !strings.Contains(name, p.ID) {
@@ -140,6 +143,8 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 			return nil, errors.New("Chimera doesn't know that program")
 		case slices.Contains(in, id):
 			continue
+		case p.Of != "" && a.programs.own.why() != "":
+			return nil, fmt.Errorf("A chat can't have a %s of its own here: %s", p.Name, a.programs.own.why())
 		case a.programs.use(p) != "":
 		case p.at() == "":
 			return nil, fmt.Errorf("%s's own server for this (MCP) isn't on this computer", p.Name)
@@ -160,7 +165,7 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 			}
 		}()
 	}
-	return in, nil
+	return a.programs.oneWay(in), nil
 }
 
 // programsFor are the programs a chat works in, as it was given them, or as it's given them now with the message it begins
@@ -225,6 +230,7 @@ func (s *ProgramStore) adds(p *outsideProgram) (names []string, tokens int) {
 // forChat are the tools a chat gets: the program's first ones, those that speak of what its message is about, and those that
 // fill up what's left.
 func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) []mcpTool {
+	tools = p.given(tools)
 	out := p.fitting(tools, said)
 	for _, n := range p.Then {
 		i := slices.IndexFunc(tools, func(t mcpTool) bool { return t.Name == n })
@@ -403,6 +409,9 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	}
 	if p == nil {
 		return "Nothing was done: " + c.ID + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + c.ID, true
+	}
+	if p.Of != "" {
+		return ts.ownTool(ctx, p, t, raw)
 	}
 	w, ok := p.Tools[t.Name]
 	if !ok {
@@ -618,6 +627,7 @@ type programLoop struct {
 	looks, runs string // what the chat calls the tool to begin with, and the one that runs a script
 	script      string // a word every such script has
 	alone       bool   // the chat has no other tools
+	own         bool   // it works in one of its own (programs_own.go)
 	call        string // the one that does what they plainly asked for ("": they asked for nothing, or for the script itself)
 	cant        *regexp.Regexp
 	broke       bool   // the last script went wrong
@@ -648,7 +658,7 @@ func newProgramLoop(asked string, tools []string) *programLoop {
 			l.alone = false
 			continue
 		}
-		l.name, l.script = p.Name, p.Script
+		l.name, l.script, l.own = p.Name, p.Script, l.own || p.Of != ""
 		about = about || slices.ContainsFunc(p.About, func(w string) bool { return said[w] })
 		switch {
 		case tool == p.Runs:

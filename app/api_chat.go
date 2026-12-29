@@ -247,6 +247,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			writeErr(w, 500, refusedWords(err))
 			return
 		}
+		a.programs.own.keepTo(sess)
 		writeJSON(w, 200, summaryOf(sess))
 	})
 	mux.HandleFunc("POST /api/sessions/delete", func(w http.ResponseWriter, r *http.Request) {
@@ -469,8 +470,9 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
-	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
-	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
+	go a.gens.forgetJobs(id)    // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.stopChatCommands(id)   // and the commands they left running here (command_left.go)
+	go a.programs.own.endOf(id) // and the chat's own Blender (programs_own_run.go)
 	err = a.sessions.Delete(id)
 	if err == nil { // a chat that has to stay keeps them
 		go a.forgetOrchestra(id) // what's kept of its orchestrator's runs (orchestra_record.go)

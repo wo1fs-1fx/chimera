@@ -66,6 +66,10 @@ type outsideProgram struct {
 	Never    []string // those that aren't used
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
 
+	// For a second way to work in a program (programs_own.go): that program's ID, and the tools Chimera has there itself.
+	Of   string
+	Ours []mcpTool
+
 	// For a chat that works in it (programs_chat.go): what Chimera says of its tools, by their names; the one that runs a
 	// script, which stands in its argument "code", and a word every such script has; and what the chat's model is told of
 	// the program, given what the chat calls a tool ("" for one it doesn't have).
@@ -121,6 +125,8 @@ type ProgramStore struct {
 	live    map[string]*programLive
 	listed  map[string]programTools
 	stopped bool
+
+	own ownBlenders // the Blenders of chats' own (programs_own_run.go)
 }
 
 // programTools are a server's tools as it listed them last.
@@ -144,7 +150,7 @@ type programLive struct {
 }
 
 func NewProgramStore(dataDir string) *ProgramStore {
-	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: ownPrograms, on: map[string]string{}, ports: map[string]int{},
+	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: append(slices.Clip(ownPrograms), ownBlenderProgram), on: map[string]string{}, ports: map[string]int{},
 		live: map[string]*programLive{}, listed: map[string]programTools{}}
 	var kept programsKept
 	readKept(s.path, &kept)
@@ -230,6 +236,9 @@ type programRow struct {
 	Open   bool   `json:"open"`
 	Port   int    `json:"port,omitempty"`       // where it listens for its server
 	Usual  int    `json:"usual_port,omitempty"` // and where it does, unless its own settings say another place
+	// Of is the program this is a second way to work in: one of the chat's own (programs_own.go). Why: that can't be had here.
+	Of  string `json:"of,omitempty"`
+	Why string `json:"why,omitempty"`
 	// Tools are those a chat that begins to work in it now gets, and Tokens about what they and what's said of it add to each
 	// of the chat's requests, once its server has said which it has; Does is what a model can do with each tool.
 	Tools  []string          `json:"tools,omitempty"`
@@ -243,6 +252,7 @@ func (s *ProgramStore) View() []programRow {
 		p := &s.knows[i]
 		r := programRow{ID: p.ID, Name: p.Name, Server: p.at(), On: s.use(p) != "", Port: s.port(p), Usual: p.Port}
 		r.Open = r.Server != "" && s.open(p)
+		s.own.view(p, &r)
 		r.Tools, r.Tokens = s.adds(p)
 		for tool, w := range p.Tools {
 			if w.Does != "" {
@@ -288,6 +298,9 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 	}
 	s.mu.Unlock()
 	l.endSoon()
+	if !on && p.Of != "" {
+		go s.own.endAll(false)
+	}
 	return err
 }
 
@@ -370,6 +383,8 @@ func (s *ProgramStore) Stop() {
 	s.live = map[string]*programLive{}
 	s.mu.Unlock()
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); s.own.endAll(true) }()
 	for _, l := range all {
 		wg.Add(1)
 		go func() { defer wg.Done(); l.end() }()
@@ -469,6 +484,9 @@ func (s *ProgramStore) takeServer(ctx context.Context, p *outsideProgram, most t
 
 // toolsOf are a program's tools, whether or not it's open. While somebody else works in it, those it had last will do.
 func (s *ProgramStore) toolsOf(ctx context.Context, p *outsideProgram) ([]mcpTool, error) {
+	if p.Of != "" {
+		return s.ownTools(ctx, p)
+	}
 	at := s.use(p)
 	s.mu.Lock()
 	last := s.listed[p.ID]
@@ -551,7 +569,7 @@ func (a *App) addPrograms(ctx context.Context, c *orchCatalogue, scope pluginSco
 	said := requestWords(request)
 	for i := range a.programs.knows {
 		p := &a.programs.knows[i]
-		if a.programs.use(p) == "" || !slices.ContainsFunc(p.About, func(w string) bool { return said[w] }) {
+		if p.Of != "" || a.programs.use(p) == "" || !slices.ContainsFunc(p.About, func(w string) bool { return said[w] }) {
 			continue
 		}
 		l, leave, err := a.programs.take(ctx, p, programTurnMost)
