@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -193,19 +194,30 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 			got <- answer{said, ok}
 		}
 		go one(first)
+		waits, late, asked := 1, false, map[string]bool{first.at: true}
+		another := func() {
+			on, ok := l.freeBeside(asked, max(need, q.NeedCtx))
+			if !ok {
+				return
+			}
+			log.Printf("hydra: its question isn't answered yet, so %s on %s is asked as well", on.model, on.name)
+			waits, asked[on.computer()] = waits+1, true
+			go one(hydraRoute{model: on.model, target: on.device, here: on.here, at: on.computer(), loads: hydraWayTime, need: need, beside: true})
+		}
 		soon := time.NewTimer(hydraWaySoon)
 		defer soon.Stop()
-		for waits := 1; waits > 0; {
+		for waits > 0 {
 			select {
 			case a := <-got:
 				if waits--; a.ok {
 					return a.said, true
 				}
-			case <-soon.C:
-				if on, ok := l.freeBeside(first.at); ok {
-					waits++
-					go one(hydraRoute{model: on.model, target: on.device, here: on.here, at: on.computer(), loads: hydraWayTime, need: need, beside: true})
+				if late && ctx.Err() == nil { // that one declined: the next
+					another()
 				}
+			case <-soon.C:
+				late = true
+				another()
 			}
 		}
 		return "", false
@@ -248,6 +260,9 @@ func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q 
 		}
 	}
 	ev := l.prompt(ctx, gen, r, req, hear)
+	if ev.Type == "error" {
+		log.Printf("hydra: its question came to nothing with %s: %s", firstOf(r.model, "the best available"), ev.Error)
+	}
 	return said.String(), ev.Type == "done"
 }
 
@@ -258,19 +273,20 @@ func (l *hydraLead) throughTheNetwork(ctx context.Context, gen *generation, r hy
 		if r.here {
 			return l.app.runLocalPrompt(ctx, req, "", hear)
 		}
+		req.alone = true // there or not at all: here it would only wait behind the first
 		return l.app.runPrompt(ctx, req, hear, nil)
 	}
 	return l.app.gens.promptOn(ctx, gen, req, r.here, hear)
 }
 
-// freeBeside is the best computer with nothing to do, other than that one.
-func (l *hydraLead) freeBeside(at string) (hydraLane, bool) {
+// freeBeside is the best computer with nothing to do and room for the question, other than those that were asked.
+func (l *hydraLead) freeBeside(asked map[string]bool, need int) (hydraLane, bool) {
 	busy := map[string]bool{}
 	for _, d := range l.app.node.devices() {
 		busy[d.ID] = d.Busy > 0
 	}
 	for _, on := range l.planners() {
-		if on.computer() != at && !busy[on.device] {
+		if !asked[on.computer()] && !busy[on.device] && on.holds(need) {
 			return on, true
 		}
 	}
