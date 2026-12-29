@@ -120,7 +120,7 @@ Everything a window shows keeps itself up to date: a chat written in another win
 
 Models run in [Ollama](https://ollama.com), and Chimera looks after that by itself:
 
-- **An Ollama that's already running is used as it is.** Chimera never stops it or changes it.
+- **An Ollama that's already running is used as it is.** Chimera never stops it or changes it, but for one thing that you can ask for: [several answers at once](#several-steps-at-once).
 - **When none is running, Chimera starts its own,** and stops it again when you quit Chimera. On a Mac it's inside the app (about 50 MB, unpacked to about 480 MB the first time). On Windows and Linux, a computer without any Ollama gets it as a download of about 1.7 GB; **Stop** ends that, and it goes on from where it was when you start it again.
 - **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
 - **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it. On Linux the same goes for the service its installer makes; while you have that stopped, Chimera starts one of its own only when something asks for a model.
@@ -259,6 +259,18 @@ Drag the edge of your chat list or of Session to make it wider or narrower (doub
 - **Windows without an NVIDIA card:** there Chimera can't see how busy the card is. Press **Disconnect** to have the computer to yourself.
 
 **Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether models leave memory when you disconnect, and whether Chimera connects when it starts.
+
+### Several steps at once
+
+With **Settings → Advanced → Lending → Steps at once** a computer takes up to four pieces of the pool's work at the same time, several chats say. A model writes them side by side: each more slowly than one alone, but all of them together about twice as fast on a big Mac. For that Ollama has to give several answers at once, and it gives one at a time unless it's told otherwise. Below the setting Chimera says how it is:
+
+- **Chimera's own Ollama** is started again with the new number by itself, as soon as nothing uses it.
+- **Ollama's own app on a Mac:** press **Let Ollama answer 4 at once**. When the reply that's being written is done, Chimera closes the app and opens it again, which takes a few seconds. It stays that way: after a restart of the Mac Chimera sees to it again. **Steps at once** back at 1 takes it all back.
+- **Ollama as a service on Linux, and Ollama on Windows:** Chimera can't change those, and says what you can set yourself.
+
+Every answer takes memory of its own, whether it's long or short, so the longest chat a model can hold gets shorter. Chimera offers no more answers at once than this computer's memory holds, and names the model that leaves room for no more; a model you don't share isn't counted. Where the pool's work goes to an [engine](#lending-an-engine), Ollama is left at one.
+
+The other computers know how many answers each model gives at once. A step that would only wait goes to somebody else, or waits until there's a place.
 
 ## On your phone
 

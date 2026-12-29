@@ -1,0 +1,205 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A step that would only wait in a computer's Ollama goes to another one, or waits at the hub until there's a place: then it's
+// given at once. The computer still takes other work meanwhile.
+func TestAStepThatWouldOnlyWaitIsGivenToSomebodyElse(t *testing.T) {
+	one, other := midM, midM
+	one.Places = 1
+	setup := func(slots int, m ModelInfo) (*Hub, *hubDevice, *hubDevice) {
+		h := helperTestHub(t)
+		h.st.Devices["studio"] = lender("studio", "Studio", "Ana", m)
+		h.st.Devices["studio"].slots = slots
+		asker := &hubDevice{ID: "a", Name: "Asker", Owner: "Ana", online: true, lastSeen: time.Now()}
+		h.st.Devices["a"] = asker
+		return h, h.st.Devices["studio"], asker
+	}
+	waits := func(h *Hub, id string) *waiter {
+		w := &waiter{deviceID: id, ch: make(chan *hubStep, 1)}
+		h.waiters[id] = w
+		return w
+	}
+	const hi = `{"model":"mid:8b","messages":[{"role":"user","content":"hi"}]}`
+	end := func(h *Hub, d *hubDevice, st *hubStep, how, body string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/v1/steps/"+st.ID+"/"+how, strings.NewReader(body))
+		r.SetPathValue("id", st.ID)
+		w := httptest.NewRecorder()
+		map[string]func(http.ResponseWriter, *http.Request, *hubDevice){"complete": h.handleComplete, "fail": h.handleFail}[how](w, r, d)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", how, w.Code, w.Body)
+		}
+	}
+
+	h, studio, asker := setup(4, one)
+	waits(h, "studio")
+	first, _ := submitStep(t, h, asker, hi)
+	if first.Status != "assigned" || first.Assigned != "studio" {
+		t.Fatalf("the first: %+v", first)
+	}
+	w := waits(h, "studio") // it takes four at once, so it asks for more
+	second, _ := submitStep(t, h, asker, hi)
+	if second.Status != "queued" {
+		t.Fatalf("the second is %s at %q, where it would only wait", second.Status, second.Assigned)
+	}
+	// Asked for work the other way round it isn't given either.
+	rr := httptest.NewRecorder()
+	h.handleWork(rr, httptest.NewRequest("GET", "/v1/work?wait=0", nil), studio)
+	if rr.Code != 204 || second.Status != "queued" {
+		t.Errorf("asked for work: %d %s", rr.Code, rr.Body)
+	}
+	// It waits as long as it takes, as it did in that computer's Ollama.
+	second.Created = time.Now().Add(-2 * queueTimeout)
+	h.mu.Lock()
+	waiting := h.waitsForPlaceLocked(second)
+	h.mu.Unlock()
+	if !waiting {
+		t.Error("it's given up after a while, though it's only waiting for a place")
+	}
+	end(h, studio, first, "complete", `{}`)
+	if second.Status != "assigned" || second.Assigned != "studio" || len(w.ch) != 1 {
+		t.Errorf("with the place free it's %s", second.Status)
+	}
+	// The same when the one before it fails.
+	waits(h, "studio")
+	third, _ := submitStep(t, h, asker, hi)
+	end(h, studio, second, "fail", `{"error":"no","retryable":false}`)
+	if third.Status != "assigned" {
+		t.Errorf("after one that failed it's %s", third.Status)
+	}
+
+	// Another computer takes it, also one from before, which doesn't say how many it gives.
+	h, _, asker = setup(4, one)
+	h.st.Devices["mini"] = lender("mini", "Mini", "Ana", other)
+	waits(h, "studio")
+	first, _ = submitStep(t, h, asker, hi)
+	at := map[string]string{"studio": "mini", "mini": "studio"}[first.Assigned]
+	if at != "mini" {
+		h.st.Devices["mini"].slots = 1
+	}
+	waits(h, "studio")
+	waits(h, "mini")
+	if second, _ = submitStep(t, h, asker, hi); second.Assigned != "mini" {
+		t.Errorf("with another computer free it's %s at %q", second.Status, second.Assigned)
+	}
+
+	// As many as it says, and one that doesn't say gets as many as it takes steps.
+	two := midM
+	two.Places = 2
+	for name, c := range map[string]struct {
+		m    ModelInfo
+		want int
+	}{"two places": {two, 2}, "an older one": {other, 4}, "more places than steps": {func() ModelInfo { m := midM; m.Places = 8; return m }(), 4}} {
+		h, _, asker := setup(4, c.m)
+		given := 0
+		for range 6 {
+			waits(h, "studio")
+			if st, _ := submitStep(t, h, asker, hi); st.Status == "assigned" {
+				given++
+			}
+		}
+		if given != c.want {
+			t.Errorf("%s: given %d at once, want %d", name, given, c.want)
+		}
+	}
+}
+
+// What waits for a place isn't given up after a while, as what waits for a computer is: it has always waited in that computer's
+// Ollama, for as long as it took. And nobody is waited for who has no place.
+func TestAStepWaitsForAPlaceAsLongAsItTakes(t *testing.T) {
+	m := midM
+	m.Places = 1
+	setup := func(slots int) (*Hub, *hubStep) {
+		h := helperTestHub(t)
+		d := lender("studio", "Studio", "Ana", m)
+		d.slots = slots
+		h.st.Devices["studio"] = d
+		h.steps["first"] = &hubStep{ID: "first", Status: "running", Assigned: "studio", RunModel: m.Name, LastProgress: time.Now().Add(time.Hour), subs: map[chan hubEvent]struct{}{}}
+		st := &hubStep{ID: "second", Status: "queued", Model: m.Name, RequesterID: "a", RequesterOwner: "Ana", Created: time.Now().Add(-2 * queueTimeout), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps["second"], h.queue = st, []*hubStep{st}
+		return h, st
+	}
+	for slots, want := range map[int]string{4: "queued", 1: "failed"} { // with one step at a time it waits for the computer
+		h, st := setup(slots)
+		h.stop = make(chan struct{})
+		over := make(chan struct{})
+		go func() { defer close(over); h.monitor() }()
+		time.Sleep(monitorEvery + 500*time.Millisecond)
+		close(h.stop)
+		<-over
+		if st.Status != want {
+			t.Errorf("%d steps at once: %s, want %s", slots, st.Status, want)
+		}
+	}
+	h, st := setup(4)
+	h.st.Devices["mini"] = lender("mini", "Mini", "Ana", bigM)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st.PreferModel, st.Prefer, st.Created = m.Name, "worker", time.Now()
+	if h.helperFreeLocked(st, h.st.Devices["mini"]) || h.workerAboutToAskLocked(st, h.st.Devices["mini"], -1e9) {
+		t.Error("a computer that has no place is taken for free")
+	}
+	st.stillAt, st.Assigned, st.Model = time.Now().Add(-2*yoursMovesOn), "mini", ""
+	if h.movesOnLocked(st, time.Now()) {
+		t.Error("what stands still elsewhere is moved to a computer that has no place")
+	}
+	delete(h.steps, "first")
+	if !h.helperFreeLocked(st, h.st.Devices["mini"]) || !h.movesOnLocked(st, time.Now()) {
+		t.Error("nor with its place free")
+	}
+}
+
+// A picture is still made on a computer whose Ollama has no place left, and what else is at work there takes no model's place.
+func TestAHeadStillRunsBesideAFullOllama(t *testing.T) {
+	h, asker := testHubWithPlugins(t, shadowPlugin)
+	w := h.st.Devices["w"]
+	m, other := midM, midM
+	m.Places, other.Places, other.Name = 1, 1, "other:8b"
+	w.slots, w.models = 4, []ModelInfo{m, other}
+	given := func(what, body string) {
+		t.Helper()
+		h.waiters["w"] = &waiter{deviceID: "w", ch: make(chan *hubStep, 1)}
+		if st, rr := submitStep(t, h, asker, body); st == nil || st.Status != "assigned" {
+			t.Errorf("%s: %+v %s", what, st, rr.Body)
+		}
+	}
+	given("a chat", `{"model":"mid:8b","messages":[{"role":"user","content":"hi"}]}`)
+	given("a picture beside it", `{"kind":"run_plugin","plugin":"perspective-shadow","input":{}}`)
+	given("another model beside both", `{"model":"other:8b","messages":[{"role":"user","content":"hi"}]}`)
+}
+
+// A pile is cut for as many answers as its computers really give at once.
+func TestHowManyAnswersAComputerGivesAtOnce(t *testing.T) {
+	m := func(name string, places int) ModelInfo {
+		return ModelInfo{Name: name, Places: places, ParamsB: 8, Caps: []string{"completion"}}
+	}
+	for _, c := range []struct {
+		slots  int
+		models []ModelInfo
+		want   int
+	}{
+		{4, []ModelInfo{m("a:8b", 1)}, 1},
+		{4, []ModelInfo{m("a:8b", 1), m("b:8b", 3)}, 3},
+		{2, []ModelInfo{m("a:8b", 4)}, 2},
+		{4, []ModelInfo{m("a:8b", 1), m("engine", 0)}, 4},
+		{4, []ModelInfo{m("hydra:1.0", 1)}, 4}, // the helper isn't for that
+		{0, nil, 1},
+	} {
+		if got := (DeviceView{Slots: c.slots, Models: c.models}).atOnce(); got != c.want {
+			t.Errorf("%d steps, %+v: %d, want %d", c.slots, c.models, got, c.want)
+		}
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = "127.0.0.1:1", "tok" })
+	a.node.snap = &NetSnapshot{Devices: []DeviceView{{Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{m("a:8b", 1)}}, {Lending: true, OllamaOK: true, Slots: 3, Models: []ModelInfo{m("b:8b", 4)}}}}
+	if got := a.places(false); got != 4 {
+		t.Errorf("a pile is cut for %d, want 4", got)
+	}
+}

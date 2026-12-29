@@ -21,6 +21,8 @@ import (
 type OllamaClient struct {
 	Base string
 	hc   *http.Client
+	// window is the one a look at a picture asks for with a model, 0 for Ollama's usual one (OllamaMonitor.lookIn).
+	window func(model string) int
 }
 
 var sharedTransport = &http.Transport{
@@ -233,8 +235,10 @@ func (e *ollamaRefusal) Error() string { return e.msg }
 // "llama-server binary not found". Ollama failing the request (status 500) is
 // an *ollamaRefusal; anything else (no answer, model gone, busy) proves nothing.
 func (c *OllamaClient) TryRun(ctx context.Context, model string) error {
+	// (With a small window: its usual one, made for each of the answers it gives at once, took 77 GB for the smallest model of
+	// all on a Mac where that was 128K and four, and pushed everything else out. Dec 28 2026.)
 	b, _ := json.Marshal(map[string]any{"model": model, "prompt": "Hi", "stream": false, "keep_alive": "0s",
-		"options": map[string]any{"num_predict": 1}})
+		"options": map[string]any{"num_predict": 1, "num_ctx": minCtx}})
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/generate", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.hc.Do(req)
@@ -572,6 +576,11 @@ func (c *OllamaClient) ChatImageIn(ctx context.Context, model, system, user stri
 }
 
 func (c *OllamaClient) chatImage(ctx context.Context, model, system, user string, image []byte, format json.RawMessage, options map[string]any) (string, error) {
+	if options["num_ctx"] == nil && c.window != nil {
+		if n := c.window(model); n > 0 {
+			options["num_ctx"] = n
+		}
+	}
 	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m",
 		"options": options,
 		"messages": []map[string]any{{"role": "system", "content": system},

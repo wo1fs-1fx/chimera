@@ -863,6 +863,25 @@ type DeviceView struct {
 	eyesDeviceView
 }
 
+// atOnce is how many chats this computer answers side by side: its steps at once, or fewer where none of the models that
+// Chimera picks there gives so many answers at once (ModelInfo.Places).
+func (d DeviceView) atOnce() int {
+	steps, most := max(1, d.Slots), 0
+	for _, m := range d.Models {
+		if !m.ForChat() || !autoPick(m) {
+			continue
+		}
+		if m.Places <= 0 {
+			return steps // it doesn't say
+		}
+		most = max(most, m.Places)
+	}
+	if most == 0 {
+		return steps
+	}
+	return min(steps, most)
+}
+
 // runsModels says whether the computer can take chats now: its Ollama is ready,
 // or it lends an engine, which doesn't need Ollama (hubDevice.serving).
 func (d DeviceView) runsModels() bool {
@@ -1285,7 +1304,7 @@ func (h *Hub) helperFreeLocked(st *hubStep, except *hubDevice) bool {
 			continue
 		}
 		for _, m := range o.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && o.usable(m) && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && o.usable(m) && modelOK(m, st) && !h.fullLocked(o, m.Name) {
 				return true
 			}
 		}
@@ -1314,6 +1333,29 @@ func (h *Hub) largestLocked(st *hubStep) float64 {
 
 func (h *Hub) readyLocked(d *hubDevice) bool {
 	return h.onlineLocked(d) && d.lending && !d.draining && d.serving() && h.activeLocked(d.ID) < d.slots
+}
+
+// fullLocked says whether a model on d is at as many answers as it gives there at once (ModelInfo.Places): one more would only
+// wait in that computer's Ollama, though the computer takes more steps at once. Here another computer may take it first, and
+// that one can still make a picture meanwhile. An older Chimera doesn't say, nor one that can't tell: they're given steps as
+// before.
+func (h *Hub) fullLocked(d *hubDevice, model string) bool {
+	places := 0
+	for _, m := range d.models {
+		if normModel(m.Name) == normModel(model) {
+			places = m.Places
+		}
+	}
+	if places <= 0 || model == "" {
+		return false
+	}
+	n := 0
+	for _, st := range h.steps {
+		if st.Assigned == d.ID && (st.Status == "assigned" || st.Status == "running") && normModel(st.RunModel) == normModel(model) {
+			n++
+		}
+	}
+	return n >= places
 }
 
 func (h *Hub) possibleLocked(st *hubStep) bool {
@@ -1404,7 +1446,7 @@ func (h *Hub) dispatchLocked() {
 				continue
 			}
 			model, score, ok := h.fits(d, st)
-			if !ok {
+			if !ok || h.fullLocked(d, model) {
 				continue
 			}
 			if score > bestScore {
@@ -1523,7 +1565,7 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 		if st.Status != "queued" {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok {
+		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) {
 			h.assignLocked(st, d, model)
 			a := h.assignmentFor(st, d)
 			h.mu.Unlock()
@@ -1681,7 +1723,30 @@ func (h *Hub) handleComplete(w http.ResponseWriter, r *http.Request, d *hubDevic
 	st.Stats = req.Stats
 	d.lastWork = time.Now()
 	h.finishLocked(st, d, "done", "")
+	h.placeFreeLocked(d)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// waitsForPlaceLocked says whether a computer would take st now if its model there had a place free. It has always waited in
+// that computer's Ollama then, for as long as that took.
+func (h *Hub) waitsForPlaceLocked(st *hubStep) bool {
+	for _, d := range h.st.Devices {
+		if !h.readyLocked(d) {
+			continue
+		}
+		if model, _, ok := h.fits(d, st); ok && h.fullLocked(d, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeFreeLocked hands out what waited for a place on d, where a step has just ended, when d waits for work already: one that
+// takes several steps at once does so while it's at some, and nobody would look at the queue before the next round.
+func (h *Hub) placeFreeLocked(d *hubDevice) {
+	if h.waiters[d.ID] != nil {
+		h.dispatchLocked()
+	}
 }
 
 type failReq struct {
@@ -1714,6 +1779,7 @@ func (h *Hub) handleFail(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	default:
 		h.finishLocked(st, d, "failed", req.Error)
 	}
+	h.placeFreeLocked(d)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -2159,7 +2225,7 @@ func (h *Hub) movesOnLocked(st *hubStep, now time.Time) bool {
 		if id == st.Assigned || !h.readyLocked(d) || h.elsewhereLocked(d) > 0 {
 			continue
 		}
-		if _, _, ok := h.fits(d, st); ok {
+		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) {
 			return true
 		}
 	}
@@ -2370,7 +2436,7 @@ func (h *Hub) monitor() {
 					}
 					h.finishLocked(st, nil, "failed", why)
 				}
-				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout {
+				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout && !h.waitsForPlaceLocked(st) {
 					h.finishLocked(st, nil, "failed", "Waited too long for a free device.")
 				}
 			default:

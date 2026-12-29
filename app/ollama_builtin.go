@@ -157,6 +157,7 @@ type builtinOllama struct {
 	left             bool      // that service is stopped: none is started by itself in its place
 	atDoor, doorSeen time.Time // since when, and when last, something else was to have the port
 	theirsSince      time.Time // since when an Ollama that isn't Chimera's has answered
+	placesFor        int       // it was started again to give so many answers at once
 }
 
 // ollamaTurn is one start under way: finding the program, getting it ready, starting it.
@@ -177,6 +178,7 @@ type ownServer struct {
 	up      bool          // it has answered
 	asked   bool          // its end was asked for
 	lookAt  time.Time     // when its log's size was last looked at
+	places  int           // how many answers at once it was told to give, 0: nothing said (ollama_places.go)
 }
 
 func newBuiltinOllama(app *App, mon *OllamaMonitor) *builtinOllama {
@@ -373,7 +375,12 @@ func (b *builtinOllama) mind(p *ownServer) {
 	}
 	off := !b.allowed() // switched off in Settings, or another address
 	back := !off && b.storeBack()
-	if !off && !back && !b.appAtTheDoor(p.started) || b.othersUse(p) {
+	door := !off && !back && b.appAtTheDoor(p.started)
+	places := 0
+	if !off && !back && !door {
+		places = b.otherPlaces(p)
+	}
+	if !off && !back && !door && places == 0 || b.othersUse(p) {
 		return
 	}
 	// It goes, unless something has just begun to use it. What begins from here on waits until it's gone,
@@ -387,6 +394,11 @@ func (b *builtinOllama) mind(p *ownServer) {
 		b.stopServer(p, "it was switched off in Settings, or another address was set")
 	} else if back {
 		b.stopServer(p, "the folder with its models is there now, and it's started again with that")
+	} else if places > 0 {
+		b.mu.Lock()
+		b.placesFor = places
+		b.mu.Unlock()
+		b.stopServer(p, "it's started again, so that it gives "+answersAtOnce(places))
 	} else {
 		b.mu.Lock()
 		b.gaveWay = time.Now()
@@ -397,6 +409,41 @@ func (b *builtinOllama) mind(p *ownServer) {
 		}
 	}
 	b.mon.check()
+}
+
+// startedWith is Chimera's own Ollama as it was started, while it runs or comes up.
+func (b *builtinOllama) startedWith() (ollamaStart, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.proc == nil {
+		return ollamaStart{}, false
+	}
+	return ollamaStart{PID: b.proc.cmd.Process.Pid, By: startedHere, Set: b.proc.places, Known: true, Version: b.proc.rt.Version}, true
+}
+
+// otherPlaces is how many answers at once Chimera's own should give, when that's another number than it was started with, 0
+// when it isn't, or can't be said now. It isn't started twice for the same number, should it not have come of the first time.
+func (b *builtinOllama) otherPlaces(p *ownServer) int {
+	want, _ := b.mon.places.want()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case want == max(1, p.places):
+		b.placesFor = 0
+	case want > 0 && want != b.placesFor && theirPlaces(b.app) == 0:
+		return want
+	}
+	return 0
+}
+
+// theirPlaces is how many answers at once a person's own environment, which Chimera was opened with, has Ollama give, 0 when
+// it says nothing. What Chimera put into their session itself isn't theirs (Config.OllamaPlaces).
+func theirPlaces(a *App) int {
+	n := placesOf(os.Environ())
+	if n == a.config().OllamaPlaces {
+		return 0
+	}
+	return n
 }
 
 // storeBack says whether the folder of models that wasn't there at the last start is there now: its drive was plugged in.
@@ -556,7 +603,7 @@ func (b *builtinOllama) bring(ctx context.Context, fetching *bool) error {
 		return nil
 	}
 	// Something needs one just as Ollama's own app starts its own, or was given the port.
-	for began := time.Now(); b.theirTurn() || b.theirsComes(max(time.Since(began), b.downFor())); {
+	for began := time.Now(); b.mon.places.opening() || b.theirTurn() || b.theirsComes(max(time.Since(began), b.downFor())); {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -708,7 +755,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	newProcessGroup(cmd)
 	hideWindow(cmd)
-	p := &ownServer{rt: rt, cmd: cmd, log: logf, started: time.Now(), exited: make(chan struct{})}
+	p := &ownServer{rt: rt, cmd: cmd, log: logf, started: time.Now(), exited: make(chan struct{}), places: placesOf(cmd.Env)}
 	if err := cmd.Start(); err != nil {
 		logf.Close()
 		return fmt.Errorf("its program couldn't be run (%v)", err)
@@ -1146,12 +1193,16 @@ func (a *App) ollamaRoutes(mux *http.ServeMux) {
 func (b *builtinOllama) env() []string {
 	env := engineEnv()
 	own := map[string]bool{}
+	theirs := theirPlaces(b.app) > 0
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if passesToOllama(strings.ToUpper(k)) {
+		if passesToOllama(strings.ToUpper(k)) && (strings.ToUpper(k) != placesVar || theirs) {
 			env = append(env, kv)
 			own[strings.ToUpper(k)] = true
 		}
+	}
+	if n := b.placesWanted(); n > 1 && !theirs {
+		env = append(env, placesVar+"="+strconv.Itoa(n))
 	}
 	app := readOllamaAppSettings()
 	store := ownStore(app)
@@ -1165,7 +1216,7 @@ func (b *builtinOllama) env() []string {
 	}
 	b.mu.Unlock()
 	if !own["OLLAMA_CONTEXT_LENGTH"] {
-		if n := b.contextLength(app); n > 0 {
+		if n := b.windowFor(b.contextLength(app), placesOf(env)); n > 0 {
 			env = append(env, "OLLAMA_CONTEXT_LENGTH="+strconv.Itoa(n))
 		}
 	}
@@ -1214,9 +1265,7 @@ func (b *builtinOllama) contextLength(app ollamaAppSettings) int {
 	}
 	if !strings.HasPrefix(b.system, "darwin") {
 		best := 0.0
-		for i := 0; i < 20 && b.app.sysInfo().OS == ""; i++ { // still finding out, right after Chimera's start
-			time.Sleep(250 * time.Millisecond)
-		}
+		b.waitSysInfo()
 		for _, g := range b.app.sysInfo().GPUs {
 			best = max(best, g.VRAMGB)
 		}
@@ -1225,6 +1274,43 @@ func (b *builtinOllama) contextLength(app ollamaAppSettings) int {
 		}
 	}
 	return 32768
+}
+
+// waitSysInfo waits for what this computer has, which is still being found out right after Chimera's start.
+func (b *builtinOllama) waitSysInfo() {
+	for i := 0; i < 20 && b.app.sysInfo().OS == ""; i++ {
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// placesWanted is how many answers at once it's started to give: Steps at once, or as many as this computer's memory holds.
+func (b *builtinOllama) placesWanted() int {
+	steps := b.app.config().MaxSlots
+	if steps < 2 {
+		return 1
+	}
+	b.waitSysInfo()
+	if n, _ := b.mon.places.want(); n > 0 {
+		return n
+	}
+	return steps
+}
+
+// windowFor is that window where several answers are given at once: Ollama makes one for each of them, so it's a shorter one
+// when they'd take too much of the memory with any model here, down to what a look at a picture needs.
+func (b *builtinOllama) windowFor(window, places int) int {
+	usable, _ := usableMemory(b.app.sysInfo())
+	tooLong := func(m ModelInfo) bool {
+		w := window
+		if m.Context > 0 {
+			w = min(w, m.Context)
+		}
+		return m.CanChat() && m.Remote == "" && placesRoom(m, usable, w) < places
+	}
+	for places > 1 && window > lookWindow && slices.ContainsFunc(b.mon.lastModels(), tooLong) {
+		window = max(window/2, lookWindow)
+	}
+	return window
 }
 
 // chosenStore is the folder of models the person chose, as Chimera's own Ollama was last started

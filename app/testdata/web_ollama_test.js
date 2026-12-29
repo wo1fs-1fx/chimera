@@ -89,6 +89,18 @@ S.settings.auto_start_ollama = false;
 ok(show({ status: "missing" }).box.includes("switch on Chimera&#39;s own in Settings"), "and Chimera's own switched off");
 ok(show({ status: "checking" }).box === "Checking…", "before the first look");
 
+// Below Steps at once: how many answers at once Ollama gives, in Chimera's words, and a button when there's something to press.
+{
+  const places = new Function("S", "$", [writes, fn("renderOllamaPlaces")].join("\n") + "\nreturn renderOllamaPlaces;")(S, env.$);
+  const row = (v) => { S.ollama = { status: "running", models: [], places: v }; places(); return ["", "-say", "-do"].map((x) => env.$(`#ollama-places${x}`)).flatMap((el, i) => i === 1 ? [el.textContent] : i ? [el.hidden, el.textContent] : [el.hidden]); };
+  ok(row(undefined)[0] === true, "nothing to say, nothing there");
+  ok(row({ say: "One <at> a time.", button: "Let Ollama answer 4 at once" }).join("|") === "false|One <at> a time.|false|Let Ollama answer 4 at once", "said, with its button");
+  ok(row({ say: "Opening Ollama anew…" }).join("|") === "false|Opening Ollama anew…|true|", "and without one");
+  ok(fn("renderSettings").includes("renderOllamaPlaces();"), "drawn with the settings");
+  const at = html.indexOf('id="ollama-places"');
+  ok(at > html.indexOf('data-setting="max_slots"') && at < html.indexOf('data-setting="max_model_gb"') && html.includes('id="ollama-places-do" data-act="ollama-places"'), "below Steps at once");
+}
+
 // While Chimera's own comes up, the models to pick from are those of the last time: a chat keeps its own.
 {
   const env2 = { S, pickedModel: (v) => v.startsWith("here:") ? { here: true, model: v.slice(5) } : v.startsWith("dev:") ? { device: v.split(":")[1], model: v.split(":").slice(2).join(":") } : { model: v } };
@@ -123,5 +135,5 @@ ok(show({ status: "checking" }).box === "Checking…", "before the first look");
 }
 
 ok(html.includes("Use Chimera's own Ollama</span><input type=\"checkbox\" data-setting=\"auto_start_ollama\">") && html.split("auto_start_ollama").length === 2, "the switch, once");
-for (const act of ["open-ollama", "stop-ollama-download"]) ok(app.includes(`case "${act}":`), `${act} does something`);
+for (const act of ["open-ollama", "stop-ollama-download", "ollama-places"]) ok(app.includes(`case "${act}":`), `${act} does something`);
 console.log(`${checks} checks passed`);

@@ -31,6 +31,7 @@ type runningStep struct {
 	stopReason string // "disconnect" or "requester"
 	engine     string // the lent engine it runs on (engines.go), or ""
 	ollama     bool   // a chat on one of Ollama's models
+	beside     bool   // and another one was at work there at the same time
 }
 
 type Node struct {
@@ -111,13 +112,18 @@ func (n *Node) membershipLoop() {
 }
 
 func (n *Node) sharedModels() []ModelInfo {
-	cfg := n.app.config()
 	st := n.app.ollama.State()
 	if st.Status != "running" {
 		return nil
 	}
+	return n.sharedOf(n.app.annotate(st.Models))
+}
+
+// sharedOf are those of this computer's models that it shares, by what's known of them here (annotate).
+func (n *Node) sharedOf(models []ModelInfo) []ModelInfo {
+	cfg := n.app.config()
 	var out []ModelInfo
-	for _, m := range n.app.annotate(st.Models) {
+	for _, m := range models {
 		if cfg.IsUnshared(m.Name) || m.OverLimit {
 			continue
 		}
@@ -781,7 +787,7 @@ func (n *Node) lendLoop() {
 		n.mu.Lock()
 		lending, draining := n.lending, n.draining
 		free := cfg.MaxSlots - len(n.running)
-		if n.own {
+		if n.own || n.app.ollama.places.waits() { // or Ollama is started again as soon as it has a quiet moment
 			free = 0
 		}
 		running := len(n.running)
@@ -934,6 +940,11 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 	if a.Model != "" && rs.ollama {
 		n.usedModels[normModel(a.Model)] = true
 	}
+	for _, o := range n.running {
+		if o != rs && o.ollama && rs.ollama {
+			o.beside, rs.beside = true, true
+		}
+	}
 	n.mu.Unlock()
 	log.Printf("Running a step for %s (%s) on %s", a.Requester, a.RequesterDevice, label)
 	n.app.notify()
@@ -1043,12 +1054,12 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		<-relayDone
 
 		n.mu.Lock()
-		reason, toks := rs.stopReason, rs.Tokens
+		reason, toks, beside := rs.stopReason, rs.Tokens, rs.beside
 		n.mu.Unlock()
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			if hardlyHeld(held, time.Since(began)) { // else it was slower than the model is
+			if hardlyHeld(held, time.Since(began)) && !beside { // else it was slower than the model is
 				n.app.perf.Record(a.Model, stats)
 			}
 			if cerr := c.handIn(a.StepID, stats, nil, out); cerr != nil {

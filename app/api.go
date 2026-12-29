@@ -79,6 +79,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	})
 
 	a.ollamaRoutes(mux)                                               // Ollama started, or downloaded first (ollama_builtin.go)
+	a.placesRoutes(mux)                                               // and how many answers at once it gives (ollama_places.go)
 	a.pullRoutes(mux)                                                 // models downloaded into it (pulls.go)
 	a.eyesRoutes(mux)                                                 // and their vision files (eyes_api.go)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
@@ -538,7 +539,8 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.node.clearLendError()
 	signal1(a.node.beatNow)
-	a.timing.turn.give() // one may be shared now that wasn't
+	a.timing.turn.give()                   // one may be shared now that wasn't
+	a.ollama.places.stepsSet(cfg.MaxSlots) // as it was before: Ollama may have to give another number of answers at once
 	writeJSON(w, 200, a.buildState().Settings)
 }
 

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -220,5 +222,23 @@ func TestErrorLine(t *testing.T) {
 	}
 	if got := errorLine(strings.Repeat("é", 10), 5); got != "éé…" {
 		t.Fatalf("cut through a character: %q", got)
+	}
+}
+
+// To see whether Ollama can run a model at all, the smallest is loaded with a small window: its usual one can be the longest there
+// is, and is made for each of the answers at once.
+func TestTheRunCheckAsksForASmallWindow(t *testing.T) {
+	var asked map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &asked)
+		writeJSON(w, 200, map[string]any{"done": true})
+	}))
+	defer srv.Close()
+	if err := NewOllamaClient(srv.URL).TryRun(context.Background(), "tiny:1b"); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := asked["options"].(map[string]any); o["num_ctx"] != float64(2048) || o["num_predict"] != float64(1) {
+		t.Errorf("asked with %v", asked)
 	}
 }
