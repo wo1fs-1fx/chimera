@@ -7426,8 +7426,10 @@ function placesWords(e, steps) {
 function stepsWords(engines, steps) {
   const many = engines.filter((e) => e.places > 1), one = engines.filter((e) => e.places === 1), say = [];
   for (const e of many) {
-    if (steps < 2) say.push(`${e.name} could write ${e.places} replies at once.`);
-    else say.push(`${e.name} writes up to ${Math.min(e.places, steps)} at once${e.shares ? ", as long as they fit in its window together" : ""}${e.places < steps ? ": the others wait" : ""}.`);
+    if (steps < 2) { say.push(`${e.name} could write ${e.places} replies at once.`); continue; }
+    say.push(`${e.name} writes up to ${Math.min(e.places, steps)} at once${e.shares ? ", as long as they fit in its window together" : ""}${e.places < steps ? ": the others wait" : ""}.`);
+    const holds = e.running_context || e.context;
+    if (e.shares && holds < 40960) say.push(`Its window of ${ctxWord(holds)} seldom holds more than one.`); // two with an answer of the usual length take that (placeAnswer)
   }
   if (steps > 1 && one.length) say.push(`${one.length > 2 ? `${one.length} engines here write` : `${listWords(one.map((e) => e.name))} ${one.length > 1 ? "write" : "writes"}`} one reply at a time, whatever this says.`);
   return say.join(" ");

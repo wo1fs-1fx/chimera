@@ -102,6 +102,9 @@ for (const [engines, steps, want] of [
   [[two], 4, "Two writes up to 2 at once, as long as they fit in its window together: the others wait."],
   [[two, three, new_], 2, "Two writes up to 2 at once, as long as they fit in its window together. Three writes up to 2 at once."],
   [[two, one], 1, "Two could write 2 replies at once."],
+  [[{ ...two, context: 32768 }], 2, "Two writes up to 2 at once, as long as they fit in its window together. Its window of 32K seldom holds more than one."],
+  [[{ ...two, context: 32768, running_context: 98304 }], 2, "Two writes up to 2 at once, as long as they fit in its window together."],
+  [[{ ...three, context: 21760 }], 3, "Three writes up to 3 at once."], // each has that for itself
   [[one], 2, "One writes one reply at a time, whatever this says."],
   [[one, uno], 2, "One and Uno write one reply at a time, whatever this says."],
   [[one, uno, { name: "Ein", places: 1 }], 2, "3 engines here write one reply at a time, whatever this says."],
