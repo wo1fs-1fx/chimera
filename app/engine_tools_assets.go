@@ -43,6 +43,7 @@ type engineAssets struct {
 	scope  pluginScope
 	sees   bool // the engine sees pictures in this reply: it's shown a page's (assets_picture.go)
 	scene  bool // it's a scene full of things it asks for them for, not a game (assets_scene.go)
+	layers bool // or a painting in layers (assets_layers.go)
 
 	waiting  atomic.Int32 // asset_status calls waiting for them: this computer helps too
 	answered atomic.Bool  // the engine has answered: this computer helps too
@@ -166,6 +167,9 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) stri
 	}
 	if ea.detail == "off" {
 		return "[Chimera: this one is to be all in code, so make_assets makes nothing for it: build the models yourself.]"
+	}
+	if ea.layers {
+		return a.layersWords(ea.detail, ea.scope, folder, true)
 	}
 	if ea.scene {
 		return a.sceneWords(ea.detail, ea.scope, folder, true)
@@ -336,6 +340,10 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	if ea.scene {
 		asks = app.forAScene(asks)
 	}
+	if ea.layers {
+		asks = forLayers(asks)
+		ea.styled(asks, "") // the call's own style, for the sky and the things too
+	}
 	ea.mu.Lock()
 	ctx, used, earlier := ea.ctx, ea.usedLocked().byClass(), len(ea.jobs)
 	ea.mu.Unlock()
@@ -345,6 +353,9 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	left := budgetFor(ea.scene, ea.detail).byClass()
 	for i := range left {
 		left[i] = max(0, left[i]-used[i])
+	}
+	if ea.layers {
+		left[budgetClass(kindPicture)] = min(left[budgetClass(kindPicture)], layersMost)
 	}
 	hits := map[string]shelfItem{}
 	if app.shelf != nil {
@@ -1059,6 +1070,9 @@ func (ea *engineAssets) report(jobs []*engineAssetJob, waited bool) (text string
 	}
 	for _, f := range failed {
 		b.WriteString("\n- " + f)
+	}
+	if ea.layers && being == 0 && ready > 0 {
+		b.WriteString("\nThis is their list for the page, from the farthest to the nearest, with what was measured in them (`edge` is a layer's upper outline, `lamps` are the lights painted in it, which flicker). Add what the scene needs of `rain`, `snow`, `mist`, `dust`, `embers` and `wind`.\n" + ea.layersNow(jobs))
 	}
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")

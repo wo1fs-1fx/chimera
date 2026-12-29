@@ -39,6 +39,7 @@ type assetAsk struct {
 	Shelf string  `json:"shelf,omitempty"` // one made before, to use again
 	Shape string  `json:"shape,omitempty"` // a page's picture: one of pictureShapes (assets_picture.go)
 	Style string  `json:"style,omitempty"` // and how it's painted, the same for all of a page's
+	Layer string  `json:"layer,omitempty"` // what it is in a painting of layers (assets_layers.go)
 	// Material is what a thing is made of all over, when whoever asked says so in a word of its own (assets_covered.go).
 	Material string `json:"material,omitempty"`
 }
@@ -53,7 +54,7 @@ var kindWords = map[string]string{
 	"ground": kindGround, "floor": kindGround, "terrain": kindGround,
 	"wall": kindWall, "walls": kindWall, "ceiling": kindWall, "roof": kindWall, "facade": kindWall, "material": kindWall, "texture": kindWall, "surface": kindWall, "pattern": kindWall, "wallpaper": kindWall, "tile": kindWall,
 	"picture": kindPicture, "image": kindPicture, "photo": kindPicture, "photograph": kindPicture, "illustration": kindPicture, "painting": kindPicture, "artwork": kindPicture, "art": kindPicture,
-	"scene": kindPicture, "portrait": kindPicture, "poster": kindPicture, "banner": kindPicture, "hero": kindPicture, "key art": kindPicture,
+	"layer": kindPicture, "band": kindPicture, "scene": kindPicture, "portrait": kindPicture, "poster": kindPicture, "banner": kindPicture, "hero": kindPicture, "key art": kindPicture,
 	"sky": kindSky, "skybox": kindSky, "backdrop": kindSky, "background": kindSky, "panorama": kindSky,
 }
 
@@ -346,14 +347,16 @@ func assetsFrom(raw []map[string]any) (asks []assetAsk) {
 			name = fmt.Sprintf("%s-%d", base, n)
 		}
 		seen[name] = true
-		ask := assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf}
+		ask := assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf, Style: capRunes(str(m, "style"), pictureStyleMax)}
 		if budgetClass(kind) == 1 {
 			ask.Material = capRunes(str(m, "material", "made_of"), materialMax)
 		}
 		if kind == kindPicture {
 			size := str(m, "size") // "16:9", or what kind of picture it is
-			ask.Style = capRunes(str(m, "style"), pictureStyleMax)
 			ask.Size, ask.Shape = 0, shapeAsked(str(m, "shape", "format", "aspect", "ratio"), size, str(m, "kind", "type"))
+			if share, ok := m["size"].(float64); ok && share > 0 && share <= 1 { // of a layer: how much of the height it fills
+				ask.Size = share
+			}
 		}
 		asks = append(asks, ask)
 	}
@@ -482,6 +485,9 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 	photo, look, wide := productPhoto(a), strings.TrimRight(dressChildren(a.Look), ". "), pictureShapes["wide"]
 	switch a.Kind {
 	case kindPicture:
+		if a.Layer != "" {
+			return layerWords(a)
+		}
 		return pageWords(a)
 	case kindWeapon: // Z-Image draws side on for "side profile … exactly from the side" (Nov 29)
 		return "Side profile view of " + lowerArticle(look) + ", photographed exactly from the side, lying horizontal, the tip or muzzle pointing to the right. " + photo, map[string]any{}
@@ -541,6 +547,9 @@ type assetFacts struct {
 	Character *characterFacts `json:"character,omitempty"`
 	Pixels    [2]int          `json:"pixels,omitempty"` // a page's picture
 	Every     float64         `json:"every,omitempty"`  // a surface: one repeat of it, as a share of what was drawn (0: all of it; assets_surface.go)
+	Air       string          `json:"air,omitempty"`    // a painting's sky: its colour at the horizon (assets_layers.go)
+	Lights    []layerLight    `json:"lights,omitempty"` // a painting's layer: the lamps in it
+	Edge      string          `json:"edge,omitempty"`   // and its upper outline
 }
 
 // materialMax is how many characters a thing's material takes.
@@ -567,6 +576,9 @@ func assetPath(a assetAsk) string {
 	case kindCharacter:
 		return "characters/" + a.Name + ".glb"
 	case kindPicture, kindSky, kindGround, kindWall:
+		if a.Layer == layerBand || a.Layer == layerThing { // cut out
+			return "assets/" + a.Name + ".png"
+		}
 		return "assets/" + a.Name + ".jpg"
 	}
 	return "assets/" + a.Name + ".glb"

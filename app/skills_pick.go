@@ -155,7 +155,7 @@ func (a *App) skillJobFor(sess *Session, text string, req chatReq, offer bool) *
 			had = page && !offer
 		}
 		if !sk.Style && !had && !(game && sk.Game) && len(skillHits(sk, words)) > 0 { // a style only when called
-			if sk.Characters || sk.Assets {
+			if sk.Characters || sk.Assets || sk.Layers {
 				if detailOf(req.Detail) == "off" {
 					continue // nothing is to be made
 				}
@@ -695,6 +695,8 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 	// engine reading that skill is told (read_skill).
 	if slices.ContainsFunc(picked, func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) {
 		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
+	} else if g.app.layersChat(names) { // a painting in layers (assets_layers.go)
+		line += "\n\n" + g.app.layersWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false)
 	} else if g.app.sceneChat(names, req.Detail) { // a scene full of things (assets_scene.go)
 		if words := g.app.sceneWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false); words != "" {
 			line += "\n\n" + words

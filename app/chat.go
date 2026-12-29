@@ -436,6 +436,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if g.app.skills != nil && kept.By != byChimera {
 		called = calledIn(text, g.app.skills.List())
 	}
+	if why := g.app.noLayersWhy(sess, req, called); why != "" { // /parallax without a picture tool (assets_layers.go)
+		return nil, errors.New(why)
+	}
 	if len(called) > 0 && imgData != nil {
 		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
 	}
@@ -561,8 +564,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.Permits = &permits{app: g.app, gen: gen, chat: sess.ID}
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; !run.Short && (set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets) {
-				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
-				run.Assets.scene = g.app.sceneChat(chatSkills(sess), req.Detail)
+				run.Assets = g.newEngineAssets(gen, sess.ID, req)      // make_assets (engine_tools_assets.go)
+				run.Assets.layers = g.app.layersChat(chatSkills(sess)) // assets_layers.go
+				run.Assets.scene = !run.Assets.layers && g.app.sceneChat(chatSkills(sess), req.Detail)
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
 					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
@@ -612,7 +616,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			}
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
-			if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
+			if user.SkillLine != "" && g.app.layersChat(user.Skills) { // a painting in layers (assets_layers.go)
+				if run.Assets == nil {
+					return nil, fmt.Errorf("/%s has pictures painted, which this chat can't ask for: start a new chat for it, or pick a model in Ollama", called[0].Name)
+				}
+				run.Assets.layers, run.Assets.scene = true, false
+				user.SkillLine += "\n\n" + engineAssetsWords(g.app, run.Assets, sess.Folder, run.Short)
+			} else if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
 				run.Assets.scene = true
 				if words := engineAssetsWords(g.app, run.Assets, sess.Folder, false); words != "" {
 					user.SkillLine += "\n\n" + words

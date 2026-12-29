@@ -1,0 +1,743 @@
+package main
+
+// assets_layers.go: a painting in layers. A skill whose header says "assets: layers" (/parallax) has its chat ask for
+// four to six pictures, from the sky to what's right before the camera. The picture tools draw them on all computers that
+// have one, and Chimera cuts every one but the sky out here, so that its page can move a slow camera through them.
+//
+// No picture tool gives a clear background. So a layer is drawn on one strong colour that its words have nothing of, as
+// plants are (assets_cut_key.go), and taken off it by that colour. Where a tool painted something else there, it's drawn
+// once more. What still has a backdrop of its own then loses it where that's one even colour, else its upper part fades out.
+//
+// The writer of the page doesn't see its pictures. So it's given the list of layers ready to put in, with what Chimera
+// measured: where the lights are that can flicker, and the colour of the air.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/draw"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// What a layer is (assetAsk.Layer): the picture behind all, whole; one that goes from edge to edge at the foot of the
+// picture, cut out along its top; or a thing that stands by itself, cut out all round.
+const (
+	layerBack  = "back"
+	layerBand  = "band"
+	layerThing = "thing"
+
+	layersMost   = 7    // more would only hide each other
+	layerKeyed   = 50.0 // how much of a strong colour a point has, at least, to be backdrop
+	layerKeyArea = 0.06 // and how much of a picture that has to be
+)
+
+// layersChat says whether one of these skills makes its pages of painted layers.
+func (a *App) layersChat(names []string) bool {
+	return a.skills != nil && slices.ContainsFunc(names, func(n string) bool { sk, ok := a.skills.Get(n); return ok && sk.Layers })
+}
+
+// noLayersWhy is why a message that calls such a skill can't be answered now ("": it can). It's said before anything is
+// begun: without pictures there's nothing to move through. One that has its pictures already may go on with them.
+func (a *App) noLayersWhy(sess *Session, req chatReq, called []Skill) string {
+	given := givenSkills(sess)
+	i := slices.IndexFunc(called, func(sk Skill) bool { return sk.Layers && !given[sk.Name] })
+	if i < 0 {
+		return ""
+	}
+	name := "/" + called[i].Name
+	if detailOf(req.Detail) == "off" {
+		return name + " is made of painted pictures, and this message wants nothing made for it: leave that out, or leave out " + name
+	}
+	if picture, _, _, _ := assetAbilities(a.assetMakers(req.pluginScope())); !picture {
+		return name + " needs a picture tool to paint its layers, and none is ready on this computer or in the network. Models → Browse installs one, under Picture and 3D tools"
+	}
+	return ""
+}
+
+var backWords = regexp.MustCompile(`(?i)^(?:the-)?(?:sky|skies|heavens?|backdrop|background|back|backmost|farthest)\b`)
+
+// forLayers is what a painting in layers asks for, from the farthest to the nearest: the first picture is the one behind
+// all, the others are cut out. All are painted alike, in the first style that's given.
+func forLayers(asks []assetAsk) []assetAsk {
+	out := slices.Clone(asks)
+	back := slices.IndexFunc(out, func(a assetAsk) bool { return a.Kind == kindSky })
+	if back < 0 {
+		back = slices.IndexFunc(out, func(a assetAsk) bool { return backWords.MatchString(a.Name) })
+	}
+	if back < 0 && len(out) > 2 { // one or two are asked for again, and take a place in front of what's there
+		back = slices.IndexFunc(out, func(a assetAsk) bool { return !standsAlone(a.Kind) })
+	}
+	if back > 0 { // the order they were given in is theirs from far to near, but for this one
+		first := out[back]
+		out = slices.Insert(slices.Delete(out, back, back+1), 0, first)
+	}
+	style := ""
+	for _, a := range out {
+		if style = a.Style; style != "" {
+			break
+		}
+	}
+	for i := range out {
+		a := &out[i]
+		share := a.Size > 0 && a.Size <= 1
+		switch {
+		case i == 0 && back >= 0:
+			a.Layer, a.Shape, a.Size = layerBack, "landscape", 1
+		case standsAlone(a.Kind):
+			a.Layer, a.Shape = layerThing, "square"
+			if !share || a.Size == 1 { // a metre is what a thing gets that says nothing
+				a.Size = 0.35
+			}
+		default:
+			a.Layer, a.Shape = layerBand, "landscape"
+			if !share || a.Kind != kindPicture {
+				a.Size = 0
+			}
+		}
+		a.Kind, a.Shelf, a.Material, a.Style = kindPicture, "", "", firstOf(a.Style, style)
+	}
+	bands, n := 0, 0
+	for _, a := range out {
+		if a.Layer == layerBand {
+			bands++
+		}
+	}
+	for i := range out {
+		if a := &out[i]; a.Layer == layerBand {
+			if a.Size == 0 { // the far ones reach up to the horizon, the near ones stay low
+				a.Size = 0.4
+				if bands > 1 {
+					a.Size = math.Round(100*(0.55-0.27*float64(n)/float64(bands-1))) / 100
+				}
+			}
+			n++
+		}
+	}
+	return out
+}
+
+// standsAlone says whether a kind is one thing, not a stretch of land.
+func standsAlone(kind string) bool {
+	return kind == kindCharacter || kind == kindPlant || budgetClass(kind) == 1
+}
+
+// ---------- what the picture tool is asked ----------
+
+var (
+	pinkThing  = regexp.MustCompile(`(?i)\b(pink\w*|rose|roses|magenta|fuchsia|neon|sunset|sunrise|dawn|dusk|blossoms?|cherry|coral|flamingos?|heather|lavender|lilac|violet|purple|mauve|orchids?|crimson|aurora)\b`)
+	greenThing = regexp.MustCompile(`(?i)\b(green\w*|emerald|jade|lime|moss\w*|grass\w*|meadows?|forests?|woods?|jungle|trees?|pines?|firs?|palms?|ferns?|leaf|leaves|ivy|swamp|reeds?|bush(?:es)?|hedges?|hills?|gardens?|aurora)\b`)
+)
+
+// layerColour is the strong colour a layer is drawn on, by name: one that its words have nothing of.
+func layerColour(a assetAsk) string {
+	words := a.Look + " " + a.Style
+	switch pink, green := pinkThing.MatchString(words), greenThing.MatchString(words); {
+	case !pink:
+		return "pure magenta background (#FF00FF)"
+	case !green:
+		return "bright green background (#00FF00)"
+	}
+	return "bright blue background (#0050FF)"
+}
+
+// layerWords is what the picture tool is asked for a layer. What isn't to be there stays unnamed: naming a sky to a picture
+// tool puts one there.
+func layerWords(a assetAsk) (string, map[string]any) {
+	if a.Layer == layerBack {
+		return pageWords(a)
+	}
+	wh := pictureShapes[a.Shape]
+	look, on := a, layerColour(a)
+	if a.Layer == layerThing {
+		look.Look = strings.TrimRight(a.Look, ". ") + ", seen whole with a margin around it, centred"
+	} else {
+		look.Look = strings.TrimRight(a.Look, ". ") + ", filling " + lowerShare(a.Size) + " of the picture from its left edge to its right edge"
+	}
+	words, _ := pageWords(look)
+	words = strings.TrimSuffix(words, " A "+shapeSays[a.Shape]+" picture.")
+	where := "Everything above it, and what's seen through it,"
+	if a.Layer == layerThing {
+		where = "Everything around it"
+	}
+	return words + " A cut-out on a perfectly flat, solid, " + on + ". " + where + " is that one flat colour. A " + shapeSays[a.Shape] + " picture.",
+		map[string]any{"shape": a.Shape, "width": wh[0], "height": wh[1]}
+}
+
+func lowerShare(size float64) string {
+	switch {
+	case size >= 0.85:
+		return "the whole height"
+	case size >= 0.6:
+		return "the lower two thirds"
+	case size >= 0.42:
+		return "the lower half"
+	}
+	return "the lower third"
+}
+
+// ---------- cutting it out ----------
+
+// cutLayer is a layer without its backdrop, cropped to what's left: a band keeps its whole width, since it goes from edge
+// to edge. how says by what it was cut: "colour", "even" (one even backdrop) or "fade" (it had none, so its top fades out).
+func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("the picture can't be read: %w", err)
+	}
+	b := src.Bounds()
+	if b.Dx() < 64 || b.Dy() < 64 || b.Dx()*b.Dy() > 64<<20 {
+		return nil, "", errors.New("the picture is an odd size")
+	}
+	in := max(b.Dx(), b.Dy()) / keyFrame // along a strong colour there may be a frame of a few noisy points
+	img = image.NewNRGBA(image.Rect(0, 0, b.Dx()-2*in, b.Dy()-2*in))
+	draw.Draw(img, img.Bounds(), src, b.Min.Add(image.Pt(in, in)), draw.Src)
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	var solid []float64
+	if key, most := layerKeyOf(img); key != nil {
+		solid, how = unkey(img, key, most), "colour"
+	} else if solid = offEven(img, a.Layer == layerThing); solid != nil {
+		how = "even"
+	} else if a.Layer == layerThing {
+		return nil, "", errors.New("it couldn't be cut out of its picture")
+	} else {
+		solid, how = fadeAbove(w, h, 1-a.Size), "fade"
+	}
+	dropSpecks(solid, w, h)
+	box, left := image.Rectangle{Min: image.Point{w, h}}, 0.0
+	for i, s := range solid {
+		img.Pix[4*i+3] = to8(255 * s)
+		left += s
+		if x, y := i%w, i/w; s >= keySolid {
+			box = image.Rect(min(box.Min.X, x), min(box.Min.Y, y), max(box.Max.X, x+1), max(box.Max.Y, y+1))
+		}
+	}
+	if left < 0.01*float64(w*h) {
+		return nil, "", errors.New("nothing was left after cutting out the backdrop")
+	}
+	if a.Layer == layerBand {
+		box.Min.X, box.Max.X = 0, w
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, box.Dx(), box.Dy()))
+	draw.Draw(out, out.Bounds(), img, box.Min, draw.Src)
+	return out, how, nil
+}
+
+// layerKeyOf is the strong colour a good part of a picture has, and how much of it that part has in the middle (nil: none).
+func layerKeyOf(img *image.NRGBA) (*colourKey, float64) {
+	n := img.Rect.Dx() * img.Rect.Dy()
+	var best *colourKey
+	var has []float64
+	for _, k := range []*colourKey{{magenta: true}, {green: true}, {}} {
+		var in []float64
+		for i := 0; i < n; i += 3 {
+			if v := k.in(float64(img.Pix[4*i]), float64(img.Pix[4*i+1]), float64(img.Pix[4*i+2])); v >= layerKeyed {
+				in = append(in, v)
+			}
+		}
+		if len(in) > len(has) {
+			best, has = k, in
+		}
+	}
+	if float64(len(has)) < layerKeyArea*float64(n)/3 {
+		return nil, 0
+	}
+	slices.Sort(has)
+	return best, has[len(has)/2]
+}
+
+// unkey says how much of each point is the layer's, by how much of the key it has against how much the backdrop has there,
+// and gives a rim its own colour back. Something of that colour in the middle of the layer stays: only what's as strong as
+// the backdrop is seen through.
+func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	n, px := w*h, img.Pix
+	at := func(i int) (r, g, b float64) { return float64(px[4*i]), float64(px[4*i+1]), float64(px[4*i+2]) }
+	isBack := func(i int) bool { return key.in(at(i)) > 0.75*most }
+	fit := fitBackdrop(w, h, at, isBack)
+	// Below where any backdrop is seen, it's guessed as it was there: worked out from the top, it runs away further down.
+	low := 0
+	for y := range h {
+		seen := 0
+		for x := range w {
+			if isBack(y*w + x) {
+				seen++
+			}
+		}
+		if seen > w/50 {
+			low = y
+		}
+	}
+	solid, own := make([]float64, n), make([]float64, n) // own: how much of its colour is the layer's
+	for i := range n {
+		br, bg, bb := fit.at(min(i/w, low)*w + i%w)
+		s := 1 - key.in(at(i))/max(layerKeyed/2, key.in(br, bg, bb))
+		own[i], solid[i] = min(1, max(0.1, s)), min(1, max(0, (s-0.12)/0.76)) // a flat colour is never quite flat, and paint never quite pure
+	}
+	for _, piece := range pieces(solid, w, h) { // what's partly there with no backdrop in it is a violet coat, not a gap
+		clear := 0
+		for _, i := range piece {
+			if solid[i] < 0.05 {
+				clear++
+			}
+		}
+		if clear*8 < len(piece) {
+			for _, i := range piece {
+				solid[i], own[i] = 1, 1
+			}
+		}
+	}
+	for i, s := range own {
+		if solid[i] <= 0.02 || !nearClear(solid, w, h, i) {
+			continue
+		}
+		r, g, b := at(i)
+		if s < 1 {
+			br, bg, bb := fit.at(min(i/w, low)*w + i%w)
+			r, g, b = (r-(1-s)*br)/s, (g-(1-s)*bg)/s, (b-(1-s)*bb)/s
+		}
+		if over := key.in(r, g, b); over > 0 { // what it mirrors of the backdrop
+			switch {
+			case key.magenta:
+				r, b = r-over, b-over
+			case key.green:
+				g -= over
+			default:
+				b -= over
+			}
+		}
+		px[4*i], px[4*i+1], px[4*i+2] = to8(r), to8(g), to8(b)
+	}
+	return solid
+}
+
+// nearClear says whether a point is see-through, or within two of one that is.
+func nearClear(solid []float64, w, h, i int) bool {
+	x, y := i%w, i/w
+	for yy := max(0, y-2); yy <= min(h-1, y+2); yy++ {
+		for xx := max(0, x-2); xx <= min(w-1, x+2); xx++ {
+			if solid[yy*w+xx] < 0.95 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pieces are the places that aren't wholly there and hang together.
+func pieces(solid []float64, w, h int) (out [][]int) {
+	seen := make([]bool, len(solid))
+	for start := range solid {
+		if seen[start] || solid[start] >= 0.95 {
+			continue
+		}
+		seen[start] = true
+		piece := []int{start}
+		for q := 0; q < len(piece); q++ {
+			i := piece[q]
+			x, y := i%w, i/w
+			for _, j := range [4]int{i - 1, i + 1, i - w, i + w} {
+				if j == i-1 && x == 0 || j == i+1 && x == w-1 || j == i-w && y == 0 || j == i+w && y == h-1 || seen[j] || solid[j] >= 0.95 {
+					continue
+				}
+				seen[j] = true
+				piece = append(piece, j)
+			}
+		}
+		out = append(out, piece)
+	}
+	return out
+}
+
+// offEven takes a layer off a backdrop of one even colour, white or grey as often as not: from the top edge, or from all
+// round, as far as it goes on. nil: that edge isn't even, or hardly any of the picture is backdrop.
+func offEven(img *image.NRGBA, all bool) []float64 {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	px := img.Pix
+	var edge []int
+	for i := range w * h {
+		if x, y := i%w, i/w; y == 0 || all && (x == 0 || x == w-1 || y == h-1) {
+			edge = append(edge, i)
+		}
+	}
+	var mid [3]int
+	for c := range mid {
+		v := make([]int, len(edge))
+		for k, i := range edge {
+			v[k] = int(px[4*i+c])
+		}
+		slices.Sort(v)
+		if v[len(v)*9/10]-v[len(v)/10] > 2*cutTight {
+			return nil
+		}
+		mid[c] = v[len(v)/2]
+	}
+	off := func(i, j int) (d int) { // against the middle (j < 0) or another point
+		for c := range mid {
+			o := mid[c]
+			if j >= 0 {
+				o = int(px[4*j+c])
+			}
+			d = max(d, abs(int(px[4*i+c])-o))
+		}
+		return d
+	}
+	back := make([]bool, w*h)
+	var queue []int
+	for _, i := range edge {
+		if off(i, -1) <= cutTight && !back[i] {
+			back[i], queue = true, append(queue, i)
+		}
+	}
+	for q := 0; q < len(queue); q++ {
+		i := queue[q]
+		x, y := i%w, i/w
+		for _, j := range [4]int{i - 1, i + 1, i - w, i + w} {
+			if j == i-1 && x == 0 || j == i+1 && x == w-1 || j == i-w && y == 0 || j == i+w && y == h-1 || back[j] {
+				continue
+			}
+			if d := off(j, -1); d <= cutTight || d <= cutShadow && off(j, i) <= cutSmooth {
+				back[j], queue = true, append(queue, j)
+			}
+		}
+	}
+	if len(queue) < w*h/12 {
+		return nil
+	}
+	solid := make([]float64, w*h)
+	for i := range solid { // its rim, softened over the points next to it
+		n, of := 0, 0
+		for yy := max(0, i/w-1); yy <= min(h-1, i/w+1); yy++ {
+			for xx := max(0, i%w-1); xx <= min(w-1, i%w+1); xx++ {
+				if of++; !back[yy*w+xx] {
+					n++
+				}
+			}
+		}
+		if !back[i] {
+			solid[i] = max(0, 2*float64(n)/float64(of)-1)
+		}
+	}
+	return solid
+}
+
+// fadeAbove fades a picture out above from, as a share of its height.
+func fadeAbove(w, h int, from float64) []float64 {
+	solid := make([]float64, w*h)
+	a, b := min(0.7, max(0.05, from-0.1)), min(0.95, max(0.25, from+0.12))
+	for i := range solid {
+		t := min(1, max(0, (float64(i/w)/float64(h)-a)/(b-a)))
+		solid[i] = t * t * (3 - 2*t)
+	}
+	return solid
+}
+
+// layerMade is a finished layer from its picture. again: it should be drawn once more, since it came with a backdrop of its
+// own; if it did a second time (redrawn), it's used as well as it can be.
+func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err error) {
+	out = made
+	if made.Layer == layerBack {
+		var w, h int
+		if out.Data, w, h, err = pageJPEG(made.Picture); err != nil {
+			return out, false, err
+		}
+		out.MIME, out.Facts.Pixels = "image/jpeg", [2]int{w, h}
+		if img, _, derr := image.Decode(bytes.NewReader(made.Picture)); derr == nil {
+			out.Facts.Air = airOf(img)
+		}
+		return out, false, nil
+	}
+	img, how, err := cutLayer(made.Picture, made.assetAsk)
+	if how != "colour" && !redrawn {
+		return made, true, nil
+	}
+	if err != nil {
+		return out, false, err
+	}
+	if out.Data, err = encodePNG(img); err != nil {
+		return out, false, err
+	}
+	out.MIME, out.Facts.Pixels, out.Facts.Lights = "image/png", [2]int{img.Rect.Dx(), img.Rect.Dy()}, lightsIn(img)
+	if out.Layer == layerBand {
+		out.Facts.Edge = edgeOf(img)
+	}
+	if how == "fade" {
+		out.Warning = "It was painted with a background of its own, so its upper part fades out."
+	}
+	return out, false, nil
+}
+
+// edgeOf is a band's upper edge: for each 24th of its width how far down the picture it begins, from 0 (at its top) to z (not
+// at all). By that a page puts the middle of its land where it belongs, however high a mast sticks up, and finds the gap
+// between two houses where a boat is seen.
+func edgeOf(img *image.NRGBA) string {
+	const parts, digits = 24, "0123456789abcdefghijklmnopqrstuvwxyz"
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	var b strings.Builder
+	for p := range parts {
+		var first []int
+		for x := p * w / parts; x < (p+1)*w/parts; x++ {
+			y := 0
+			for y < h && img.Pix[img.PixOffset(x, y)+3] < 128 {
+				y++
+			}
+			first = append(first, y)
+		}
+		slices.Sort(first)
+		b.WriteByte(digits[int(math.Round(float64(first[len(first)/2])/float64(h)*float64(len(digits)-1)))])
+	}
+	return b.String()
+}
+
+// airOf is the colour of the air: what the sky has at the horizon.
+func airOf(img image.Image) string {
+	small := resample(img, 32, 32)
+	var sum [3]int
+	n := 0
+	for y := 16; y < 22; y++ {
+		for x := range 32 {
+			c := small.NRGBAAt(x, y)
+			sum[0], sum[1], sum[2], n = sum[0]+int(c.R), sum[1]+int(c.G), sum[2]+int(c.B), n+1
+		}
+	}
+	return fmt.Sprintf("#%02x%02x%02x", sum[0]/n, sum[1]/n, sum[2]/n)
+}
+
+// layerLight is a light in a layer: where, as shares of its picture, and its colour.
+type layerLight struct {
+	X, Y   float64
+	Colour string
+}
+
+const (
+	lightsMost = 5 // of one layer
+	lightReach = 7 // how far round a spot it's compared, in cells of 8 points
+)
+
+// lightsIn finds the lamps and lit windows of a layer painted at night: small spots, far brighter than what's round them.
+func lightsIn(img *image.NRGBA) (out []layerLight) {
+	const cell = 8
+	w, h := img.Rect.Dx()/cell, img.Rect.Dy()/cell
+	if w < 8 || h < 4 {
+		return nil
+	}
+	light, whole, cols := make([]float64, w*h), make([]bool, w*h), make([][3]float64, w*h)
+	all, seen := 0.0, 0
+	for i := range light {
+		var c [3]float64
+		n := 0.0
+		for y := range cell {
+			for x := range cell {
+				o := img.PixOffset(i%w*cell+x, i/w*cell+y)
+				if img.Pix[o+3] < 200 {
+					continue
+				}
+				n++
+				for k := range c {
+					c[k] += float64(img.Pix[o+k])
+				}
+			}
+		}
+		if n < cell*cell/3 {
+			continue
+		}
+		for k := range c {
+			c[k] /= n
+		}
+		whole[i], cols[i], light[i] = true, c, 0.3*c[0]+0.59*c[1]+0.11*c[2]
+		all, seen = all+light[i], seen+1
+	}
+	if seen == 0 || all/float64(seen) > 105 { // by day nothing glows
+		return nil
+	}
+	type spot struct {
+		i    int
+		over float64
+	}
+	var spots []spot
+	for i, l := range light {
+		if x := float64(i%w) / float64(w); !whole[i] || l < 120 || cols[i][0] < cols[i][2]+45 || x < 0.03 || x > 0.97 { // the moon on water isn't a lamp, nor is a pale wall
+			continue
+		}
+		round, n, top := 0.0, 0, true
+		for y := max(0, i/w-lightReach); y <= min(h-1, i/w+lightReach); y++ {
+			for x := max(0, i%w-lightReach); x <= min(w-1, i%w+lightReach); x++ {
+				j := y*w + x // what's see-through there counts as dark: it's the night sky
+				if abs(x-i%w) <= lightReach/2 && abs(y-i/w) <= lightReach/2 {
+					top = top && (light[j] < l || light[j] == l && j >= i)
+				} else {
+					round, n = round+light[j], n+1
+				}
+			}
+		}
+		if round /= math.Max(1, float64(n)); top && l > 2*round {
+			spots = append(spots, spot{i, l - round})
+		}
+	}
+	slices.SortFunc(spots, func(a, b spot) int { return int(b.over - a.over) })
+	for _, s := range spots[:min(len(spots), lightsMost)] {
+		c := cols[s.i]
+		up := 255 / max(c[0], c[1], c[2])
+		out = append(out, layerLight{(float64(s.i%w) + .5) / float64(w), (float64(s.i/w) + .5) / float64(h), fmt.Sprintf("#%02x%02x%02x", to8(c[0]*up), to8(c[1]*up), to8(c[2]*up))})
+	}
+	return out
+}
+
+// ---------- what the page's writer is told ----------
+
+// layersWords is what a model is told, after such a skill's notes and template, of the layers it asks for: with a block
+// after which it stops, or with make_assets when it has tools.
+func (a *App) layersWords(detail string, scope pluginScope, folder string, tools bool) string {
+	picture, _, _, names := assetAbilities(a.assetMakers(scope))
+	have := assetsInFolder(folder)
+	if detailOf(detail) == "off" || !picture {
+		if len(have) > 0 {
+			return fmt.Sprintf("[Chimera: nothing can be painted now. This chat's folder has %s: use those by their paths.]", andList(have))
+		}
+		return "[Chimera: nothing can be painted now, so don't write a page: say in one sentence that this needs a picture tool, which Models → Browse installs.]"
+	}
+	var s strings.Builder
+	s.WriteString("[Chimera: the layers are painted for you and cut out before you write the page.")
+	switch {
+	case len(have) > 0:
+		fmt.Fprintf(&s, " This chat's folder already has %s. For a change to the page, use those by their paths. For another scene, or a layer that's to look different,", andList(have))
+		if tools {
+			s.WriteString(" call make_assets with a list like this:")
+		} else {
+			s.WriteString(" answer with one sentence and one block like this, and then stop, with no page yet:")
+		}
+	case tools:
+		s.WriteString(" Ask for all of them in one call of make_assets, first of all, with a list like this:")
+	default:
+		s.WriteString(" So answer with one sentence and one block like this, and then stop, with no page yet:")
+	}
+	fmt.Fprintf(&s, "\n\n```%s\n", assetsFence)
+	s.WriteString(`[{"name": "sky", "kind": "sky", "look": "a wide desert sky at first light, a thin moon, long streaks of cloud", "style": "loose oil painting, calm, cold blue shadows and warm light from the right"},
+ {"name": "mesas", "kind": "picture", "look": "a chain of far red mesas and buttes in the haze", "size": 0.5},
+ {"name": "ruins", "kind": "picture", "look": "the broken walls and towers of an old mud-brick town with a few lit windows", "size": 0.45},
+ {"name": "camel", "kind": "object", "look": "a camel with a rider in a dark cloak, seen from the side, walking to the right", "size": 0.25},
+ {"name": "dunes", "kind": "picture", "look": "a dark sand dune with dry thorn bushes and a leaning fence post", "size": 0.3}]`)
+	s.WriteString("\n```\n\n")
+	fmt.Fprintf(&s, "Four to six, %d at the most, from the farthest to the nearest. The first is the sky, the whole picture behind all. "+
+		"A `picture` is a stretch of the place that goes from the left edge to the right one. An `object` is one thing or somebody, whole, by itself: at most one or two, or none. "+
+		"`look` says in one line what's on that layer alone, and nothing of the others. `size` is how much of the picture's height it fills, less the nearer it is. "+
+		"`style`, on the first one, is how all of them are painted: the medium, the light, two or three colours. No rain, snow or mist in a look: the page makes those.", layersMost)
+	if len(names) > 0 {
+		fmt.Fprintf(&s, " Chimera has them painted on %s.", andList(names))
+	}
+	if tools {
+		s.WriteString("\nThen call asset_status with wait_seconds, which gives you the list of layers for the page, and only then write the page.")
+	}
+	s.WriteString("]")
+	return s.String()
+}
+
+// layersList is the made layers as the page takes them, from the farthest to the nearest, and the colour of their air.
+func layersList(made []assetMade) string {
+	var b strings.Builder
+	air, cut := "", 0
+	for _, m := range made {
+		air = firstOf(air, m.Facts.Air)
+		if m.Layer != layerBack {
+			cut++
+		}
+	}
+	b.WriteString("```js\nParallax({\n")
+	if air != "" {
+		fmt.Fprintf(&b, "  air: '%s',\n", air)
+	}
+	b.WriteString("  layers: [\n")
+	n := 0
+	for _, m := range made {
+		fmt.Fprintf(&b, "    { src: '%s'", m.Path)
+		if m.Layer == layerBack {
+			b.WriteString(", depth: 0 },\n")
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, ", depth: %s", hundredths(0.2+0.8*float64(n-1)/math.Max(1, float64(cut-1))))
+		if m.Layer == layerThing {
+			fmt.Fprintf(&b, ", thing: true, height: %s", hundredths(m.Size))
+		} else {
+			fmt.Fprintf(&b, ", top: %s, edge: '%s'", hundredths(1-m.Size), m.Facts.Edge)
+		}
+		if len(m.Facts.Lights) > 0 {
+			var at []string
+			for _, l := range m.Facts.Lights {
+				at = append(at, fmt.Sprintf("[%s, %s, '%s']", hundredths(l.X), hundredths(l.Y), l.Colour))
+			}
+			fmt.Fprintf(&b, ", lamps: [%s]", strings.Join(at, ", "))
+		}
+		b.WriteString(" },\n")
+	}
+	b.WriteString("  ],\n});\n```")
+	return b.String()
+}
+
+// hundredths is a number as it's written for a page, to two places.
+func hundredths(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
+
+// layersNow is that list of what an engine's reply has had made.
+func (ea *engineAssets) layersNow(jobs []*engineAssetJob) string {
+	var made []assetMade
+	for _, j := range jobs {
+		j.mu.Lock()
+		for _, a := range j.asks {
+			if m, ok := j.made[a.Name]; ok && m.Layer != "" {
+				made = append(made, m)
+			}
+		}
+		j.mu.Unlock()
+	}
+	return layersList(made)
+}
+
+// layersSheet is Chimera's message once a painting's layers are there.
+func layersSheet(made []assetMade, failed []string) string {
+	var b strings.Builder
+	b.WriteString("[Chimera: the layers are painted and cut out. They lie in this chat's folder, beside your page. This is their list, from the farthest to the nearest, with what was measured in them (`edge` is a layer's upper outline, `lamps` are the lights painted in it, which flicker):\n\n" + layersList(made))
+	for _, m := range made {
+		if m.Warning != "" {
+			fmt.Fprintf(&b, "\n- `%s`: %s", m.Path, m.Warning)
+		}
+	}
+	for _, f := range failed {
+		b.WriteString("\n- " + f)
+	}
+	if !slices.ContainsFunc(made, func(m assetMade) bool { return m.Layer == layerBack }) {
+		b.WriteString("\n\nIn the page's own list each takes the place of the one it was made for, and keeps that one's depth; the others stay. Now write the whole page again, with nothing else changed, as one complete HTML file in a single ```html code block.]")
+		return b.String()
+	}
+	b.WriteString("\n\nNow write the whole page, as one complete HTML file in a single ```html code block: the template with your title, this list as it stands, and what the scene needs of `rain`, `snow`, `mist`, `dust`, `embers` and `wind`. The page finds a free place for an object by itself; give it `moves` where that fits.]")
+	return b.String()
+}
+
+// layered makes a layer from its picture; errLayerAgain asks for it to be drawn once more.
+func (r *assetRun) layered(j *assetJob, made assetMade) (assetMade, error) {
+	r.mu.Lock()
+	redrawn := j.redrawn
+	r.mu.Unlock()
+	made, again, err := layerMade(made, redrawn)
+	if again {
+		return made, errLayerAgain
+	}
+	if err != nil && made.Layer == layerThing && r.lift != nil { // the Mac's own cut-out
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if l, lerr := r.lift(ctx, made.Picture); lerr == nil {
+			if made.Data, err = encodePNG(l.clear); err == nil {
+				made.MIME, made.Facts.Pixels = "image/png", [2]int{l.clear.Rect.Dx(), l.clear.Rect.Dy()}
+			}
+		}
+	}
+	return made, err
+}
+
+var errLayerAgain = errors.New("it came with a backdrop of its own")

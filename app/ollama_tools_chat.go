@@ -85,7 +85,7 @@ func (a *App) toolsFor(sess *Session, req chatReq, text string, kept SessionMess
 		return ModelInfo{}, false
 	case req.Edits, asksForFix(text), (req.Regenerate || req.EditAt != nil) && changeLine(kept.EditLine):
 		return ModelInfo{}, false // a change to the page the chat has (page_edit.go)
-	case kept.By == byChimera, slices.ContainsFunc(called, func(sk Skill) bool { return sk.Assets || sk.Characters || ofScene(sk, req.Detail) }):
+	case kept.By == byChimera, slices.ContainsFunc(called, func(sk Skill) bool { return sk.Assets || sk.Characters || sk.Layers || ofScene(sk, req.Detail) }):
 		return ModelInfo{}, false // models Chimera makes for a page, asked for in the reply (assets_reply.go)
 	}
 	return a.toolsModel(req)
@@ -248,6 +248,7 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	run.MaxTokens = a.config().ReplyMax
 	if kitOf(st).has("make_assets") {
 		run.Assets = g.newEngineAssets(gen, sess.ID, req) // engine_tools_reach.go
+		run.Assets.layers = g.app.layersChat(chatSkills(sess))
 	}
 	names, since := a.engines.ModelNames(spec.ID), st.ToolsSince
 	compact := g.autoCompact(sess.ID, gen.id, spec.ID, since)

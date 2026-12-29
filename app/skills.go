@@ -66,6 +66,8 @@ type Skill struct {
 	// Scene is a skill whose scenes are filled with things Chimera makes, when two computers can or more ("assets: scene",
 	// assets_scene.go).
 	Scene bool `json:"scene,omitempty"`
+	// Layers is a skill whose pages are made of painted layers ("assets: layers", assets_layers.go).
+	Layers bool `json:"layers,omitempty"`
 	// A starting point for a game (metadata.game): a chat that started from one gets no
 	// other picked by its words later (skills_pick.go).
 	Game bool `json:"game,omitempty"`
@@ -328,7 +330,7 @@ func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill
 	sk.Game, sk.WithGames = head["metadata.game"] == "true", head["metadata.with_games"] == "true"
 	sk.Adds = head["metadata.adds"] == "true"
 	sk.Characters = head["metadata.characters"] == "true"
-	sk.Assets, sk.Scene = head["metadata.assets"] == "true", head["metadata.assets"] == "scene"
+	sk.Assets, sk.Scene, sk.Layers = head["metadata.assets"] == "true", head["metadata.assets"] == "scene", head["metadata.assets"] == "layers"
 	sk.Style, sk.Look = head["metadata.style"] == "true", head["metadata.look"] == "true"
 	for _, n := range strings.Split(head["metadata.beside"], ",") {
 		if n = strings.TrimSpace(n); n != "" {
@@ -673,7 +675,7 @@ func (s *SkillStore) IndexLinesFor(set int) []string {
 	var lines []string
 	n := 0
 	for _, sk := range s.Offered() {
-		if sk.Style || (sk.Characters || sk.Assets) && set < toolSetAssets {
+		if sk.Style || (sk.Characters || sk.Assets || sk.Layers) && set < toolSetAssets {
 			continue
 		}
 		line := "- " + sk.Name + ": " + capRunes(sk.Description, skillIndexDesc)

@@ -29,8 +29,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	if !asked {
 		return nil, false
 	}
-	scene := g.app.sceneChat(gen.skillNames, req.Detail)
-	if !scene && !g.app.charactersSkill(gen.skillNames) {
+	layers := g.app.layersChat(gen.skillNames) // assets_layers.go
+	scene := !layers && g.app.sceneChat(gen.skillNames, req.Detail)
+	if !layers && !scene && !g.app.charactersSkill(gen.skillNames) {
 		return nil, false // a block a model wrote unasked is only text
 	}
 	sess, err := g.app.sessions.Get(gen.sessionID)
@@ -58,6 +59,10 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		asks = g.app.forAScene(asks)
 	}
 	budget := budgetFor(scene, detail)
+	if layers {
+		asks = forLayers(asks)
+		budget.Pictures = min(budget.Pictures, layersMost)
+	}
 	if legacy { // a characters block keeps its own limit (charactersMax)
 		budget = assetBudget{Characters: charactersMax}
 	}
@@ -246,7 +251,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			name, mime string
 			data       []byte
 		}{{m.Name + ext, m.MIME, m.Data}}
-		if ext != ".png" && m.Picture != nil && !isSurface(m.Kind) {
+		if ext != ".png" && m.Picture != nil && m.Kind != kindPicture && !isSurface(m.Kind) {
 			files = append(files, struct {
 				name, mime string
 				data       []byte
@@ -285,7 +290,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	ngen := &generation{id: randomID(6), sessionID: gen.sessionID, status: "running", subs: map[chan genEvent]struct{}{},
 		skillNames: append([]string(nil), gen.skillNames...)}
 	sheet := assetSheet(made, append(failed[:len(failed):len(failed)], unmade...))
-	if scene {
+	if layers {
+		sheet = layersSheet(made, append(failed[:len(failed):len(failed)], unmade...))
+	} else if scene {
 		sheet = sceneSheet(made, append(failed[:len(failed):len(failed)], unmade...))
 	} else if legacy {
 		sheet = characterSheet(asCharacters(made), append(failed[:len(failed):len(failed)], unmade...))
