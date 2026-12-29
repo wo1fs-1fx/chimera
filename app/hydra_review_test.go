@@ -463,6 +463,36 @@ func TestYourNotesGoWithEveryPiece(t *testing.T) {
 	}
 }
 
+// So they do with the parts of a pile.
+func TestYourNotesGoWithAPile(t *testing.T) {
+	quickPile(t)
+	o := newPileOllama(t)
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	t.Cleanup(a.engines.StopAll)
+	a.hydraPlaces = func(ModelInfo) int { return 2 }
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	if _, _, err := a.memory.Add("My shop is called Tern & Fell.", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, off := range []bool{false, true} {
+		before := len(o.was("part"))
+		gen := alikeSends(t, a, chatReq{Message: pileMails(24), Model: "mid:14b", Here: true, NoNotes: off})
+		hydraDone(t, a, gen.sessionID)
+		parts := o.was("part")[before:]
+		if len(parts) == 0 {
+			t.Fatal("nobody did a part")
+		}
+		for _, x := range parts {
+			if strings.Contains(x.msgs[0].Content, "My shop is called Tern & Fell.") == off {
+				t.Errorf("your notes are off %v, and %s was told %q", off, x, x.msgs[0].Content)
+			}
+		}
+	}
+}
+
 // Nothing is wrong with these pieces, so none goes back: each recipe has its Ingredients, two questions have the same right
 // answer, a title stands over the things, or they have none.
 func TestNothingIsWrongWithThesePieces(t *testing.T) {

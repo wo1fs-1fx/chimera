@@ -119,13 +119,13 @@ func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
 		a.kind, reply = "question", pileYes
 	case strings.HasPrefix(system, "You write the list that several writers"):
 		a.kind = "list"
-	case system == pilePartPrompt && len(req.Messages) == 2:
+	case strings.HasPrefix(system, pilePartPrompt) && len(req.Messages) == 2:
 		a.kind = "part"
 		if m := partNamesRe.FindStringSubmatch(last); m != nil {
 			a.things = thingsNamed(m[1])
 		}
 		reply = mailsOf(a.things)
-	case system == pilePartPrompt:
+	case strings.HasPrefix(system, pilePartPrompt):
 		a.kind = "back"
 		if m := backNamesRe.FindStringSubmatch(last); m != nil {
 			a.things = thingsNamed(m[1])

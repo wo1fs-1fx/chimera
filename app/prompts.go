@@ -275,7 +275,7 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %d, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.things[i].n)
 		}
 	}
-	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
+	return []ChatMessage{{Role: "system", Content: p.tells(pilePartPrompt)}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
 }
 
 // pileFormAsk is the form of a part's answers: objects in JSON, which a program also makes tables of, or texts with
