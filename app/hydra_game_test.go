@@ -146,3 +146,17 @@ func TestEachPieceOfAGameIsTried(t *testing.T) {
 		})
 	}
 }
+
+// On a phone the game's own touch is what counts: Chimera's thumb pad would lie over it. The game says so, the phone's
+// script passes it on, and the chat's page heeds it.
+func TestAPixelGameHasItsOwnTouch(t *testing.T) {
+	page, err := webFS.ReadFile("web/phone.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, in := range map[string]string{"window.ownTouch = true;": gameFile("frame.js"), "own: !!window.ownTouch": phonePageScript, "own: !!m.own": string(page), "!p._page.own": string(page)} {
+		if !strings.Contains(in, what) {
+			t.Errorf("nobody says %q", what)
+		}
+	}
+}

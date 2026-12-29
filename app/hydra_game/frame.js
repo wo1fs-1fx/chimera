@@ -232,6 +232,7 @@ window.FRAME = (() => {
 
   // ---- the page: the start, playing, a pause, the end; keys, mouse and touch
   F.start = (canvas) => {
+    window.ownTouch = true; // Chimera's thumb controls for a phone aren't needed: they'd lie over these
     const g = canvas.getContext('2d'); let W = 320, scale = 3, mode = 'title', run = null, best = 0, last = 0, acc = 0, lookAt = 0, ended = 0, save = null, sel = 0, since = 0, nope = 0; try { best = Number(localStorage.getItem('best-' + PLAN.title)) || 0; } catch {} const make = Object.keys(F.pieces);
     const fit = () => { const r = Math.min(4, window.devicePixelRatio || 1), dw = Math.max(200, innerWidth * r), dh = Math.max(120, innerHeight * r); scale = Math.max(1, Math.floor(Math.min(dw / 240, dh / H))); W = Math.max(200, Math.ceil(dw / scale)); canvas.width = W; canvas.height = H; canvas.style.width = W * scale / r + 'px'; canvas.style.height = H * scale / r + 'px'; if (run) run.W = W; }; addEventListener('resize', fit); fit();
     const held = new Set(), touch = new Map(), JUMPS = ['Space', 'ArrowUp', 'KeyW', 'KeyZ'], SHOTS = ['KeyX', 'KeyF', 'KeyJ', 'ArrowRight', 'KeyD', 'Enter', 'ControlLeft', 'ShiftLeft', 'ShiftRight'];
