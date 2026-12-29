@@ -634,9 +634,9 @@ func gameRules(want gameWant, old *gamePlan) string {
 // ---------- a plan in words ----------
 
 // saysWhat is a thing's name and what it is, short enough to stand in a list.
-func saysWhat(name, what string, n int) string { return name + ": " + cutAtWord(what, n) }
+func saysWhat(name, what string, n int) string { return name + ": " + gameCutAt(what, n) }
 
-func cutAtWord(s string, n int) string {
+func gameCutAt(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s
