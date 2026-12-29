@@ -156,6 +156,7 @@ type generation struct {
 	undos      []fileChange   // SessionMessage.Undos
 	hydra      string         // why one computer writes it, with Hydra on (hydra_way.go)
 	tried      *triedFiles    // and the page it leaves in the chat's folder, as it's tried out (hydra_tried.go)
+	part       bool           // it only shows a part of a pile, which is handed out like a long task's (hydra_alike.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -1318,7 +1319,7 @@ func (g *GenManager) anyLocalBut(skip func(gen *generation) bool) bool {
 	g.mu.Unlock()
 	for _, gen := range gens {
 		gen.mu.Lock()
-		busy := gen.status == "running" && (gen.meta.Local || (gen.meta.Type == "" && !gen.elsewhere)) // not yet sent anywhere: it may load a model here
+		busy := gen.status == "running" && !gen.part && (gen.meta.Local || (gen.meta.Type == "" && !gen.elsewhere)) // not yet sent anywhere: it may load a model here
 		if busy && skip != nil && skip(gen) {
 			busy = false
 		}

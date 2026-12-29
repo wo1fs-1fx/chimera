@@ -176,10 +176,11 @@ func TestARunsFolderIsNobodyElses(t *testing.T) {
 // A /name earlier in the chat is only quoted to whoever writes a piece: it calls nothing there.
 func TestPiecesCallNoSkills(t *testing.T) {
 	a, o := switchApp(t)
+	a.skills.installBuiltins()
 	o.next(toolsSay("A page."))
 	gen := hydraSends(t, a, chatReq{Message: "/signal a page for my farm"})
 	if s, _ := a.sessions.Get(gen.sessionID); len(s.Messages[0].Skills) == 0 && s.Messages[0].SkillLine == "" {
-		t.Skip("there's no /signal")
+		t.Fatal("/signal isn't called in the first place")
 	}
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(string) string { return "Fine." }

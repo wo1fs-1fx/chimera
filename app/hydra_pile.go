@@ -104,6 +104,7 @@ type pile struct {
 	first  bool        // and it stands before them
 	tagged bool        // the things' texts don't say their numbers, so a part's are written before them
 	called bool        // their numbers come with what they are: "Mail 17", not "17."
+	each   float64     // parts for each computer, when it's more than pilePartsEach
 }
 
 // pileField is a field of an answer.
@@ -147,12 +148,17 @@ func middleOut(s string, head, tail int) string {
 // pileOutline is the request as the model sees it that sizes it up: every word of it but for the long lists, of which
 // it sees the first things and the last. The last one is the longest, since what's meant for all may stand at its end.
 func pileOutline(goal string, lists []textList) string {
+	return pileOutlineOf(goal, lists, pileAskWhole)
+}
+
+// pileOutlineOf is it with lists of up to so many characters whole.
+func pileOutlineOf(goal string, lists []textList, most int) string {
 	var b strings.Builder
 	at := 0
 	for i, l := range lists {
 		b.WriteString(middleOut(goal[at:l.from()], 4000, 2000))
 		fmt.Fprintf(&b, "\n<<< List %c: %d things >>>\n", 'A'+i, len(l.Items))
-		whole, last := l.to()-l.from() <= pileAskWhole, len(l.Items)-1
+		whole, last := l.to()-l.from() <= most, len(l.Items)-1
 		for k, it := range l.Items {
 			switch text := strings.TrimSpace(goal[it.From:it.To]); {
 			case k == last:
@@ -195,6 +201,10 @@ func earlierWords(history []ChatMessage) string {
 // pileQuestion asks whether a request is a pile. It asks for a window as big as the parts will need, so that a model of
 // Ollama's isn't loaded twice.
 func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
+	return pileQuestionOf(req, lists, asked, pileOutline(req.Goal, lists))
+}
+
+func pileQuestionOf(req taskReq, lists []textList, asked, outline string) submitReq {
 	counted := make([]string, 0, len(lists)+1)
 	longest := 0
 	for i, l := range lists {
@@ -206,7 +216,7 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 	}
 	earlier := earlierWords(req.history)
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
-		{Role: "user", Content: earlier + pileOutline(req.Goal, lists) + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
+		{Role: "user", Content: earlier + outline + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
 	need := max(historyTokens(msgs)+pileAskRoom, (len(earlier)+len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
 	return submitReq{Private: req.Private, Messages: msgs, Prefer: "part", Think: "off", TaskWork: true, NeedCtx: need,
 		Options: map[string]any{"num_predict": pileAskRoom, "temperature": 0}, Purpose: "Hydra: is it a pile?"} // the same request gets the same answer
@@ -275,16 +285,22 @@ func readPileSays(reply string) (s pileSays, ok bool) {
 	return s, true
 }
 
+// longestLists is the lists that the question shows: of many the longest ones, in their places.
+func longestLists(lists []textList) []textList {
+	if len(lists) <= pileAskLists {
+		return lists
+	}
+	most := slices.SortedFunc(slices.Values(lists), func(a, b textList) int { return (b.to() - b.from()) - (a.to() - a.from()) })[:pileAskLists]
+	return slices.DeleteFunc(slices.Clone(lists), func(l textList) bool {
+		return !slices.ContainsFunc(most, func(m textList) bool { return sameList(m, l) })
+	})
+}
+
 // sizeUp asks whether a request is a pile, and gives it cut and ready when it's one; else why it isn't.
 func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lists []textList, n int, asked string) (*pile, string) {
 	ctx, stop := context.WithTimeout(ctx, pileAskTime)
 	defer stop()
-	if len(lists) > pileAskLists { // the longest ones, in their places
-		most := slices.SortedFunc(slices.Values(lists), func(a, b textList) int { return (b.to() - b.from()) - (a.to() - a.from()) })[:pileAskLists]
-		lists = slices.DeleteFunc(slices.Clone(lists), func(l textList) bool {
-			return !slices.ContainsFunc(most, func(m textList) bool { return sameList(m, l) })
-		})
-	}
+	lists = longestLists(lists)
 	q := t.bySize(pileQuestion(req, lists, asked))
 	p, why, err := pileOf(req, lists, n, asked, q, func(q submitReq) (string, error) {
 		text, ev := t.planText(ctx, run, q)

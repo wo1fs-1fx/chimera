@@ -84,7 +84,11 @@ type pileGo struct {
 // pileRun is a pile being done.
 type pileRun struct {
 	t     *TaskManager
-	run   *taskRun
+	run   *taskRun   // the long task it is, whose card shows it (pileCard);
+	seen  pileSeen   // or who shows it instead (hydra_alike.go)
+	id    string     // what the hub and the log know it by
+	like  string     // the model its person picked: whoever lends that one does its parts with it
+	alone func() int // how many parts this computer does at once while there's no other, 0 while there is; nil: one
 	req   taskReq
 	p     *pile
 	mends int
@@ -100,6 +104,26 @@ type pileRun struct {
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
 	trying sync.Mutex // held while a program that came back is run (tryOut)
+}
+
+// pileSeen is where a pile shows while it's done, and where what's done is kept: the card of a long task (pileCard), or a
+// run of Hydra's, which has a step with a chat of its own for each go at a part (hydra_alike.go). A go without a part is
+// at what's wanted about all things together. back and went are called with pileRun.mu held.
+type pileSeen interface {
+	asks(g *pileGo, msgs []ChatMessage)                               // a message goes out, the last of these
+	hears(g *pileGo, ev genEvent)                                     // and what comes back, to its end
+	back(g *pileGo, bad []int, said []string) int                     // the answers for these go back, for what was said of them: its place, for
+	cameBack(at int, left []int)                                      // what's still wrong after that
+	went(g *pileGo, got map[int]pileAnswer, why string) (then func()) // a go is over; then: what's to be done without the lock
+	saves()                                                           // what's done so far is kept, in case Chimera closes now
+}
+
+// shown is where it shows.
+func (r *pileRun) shown() pileSeen {
+	if r.seen != nil {
+		return r.seen
+	}
+	return pileCard{r}
 }
 
 // perThing is about how many tokens an answer takes, with the thinking that goes with it.
@@ -170,7 +194,7 @@ func (p *pile) cut(places int) [][]int {
 	for _, th := range p.things {
 		text += len(th.text)
 	}
-	parts := max(all/pilePartTokens, int(math.Ceil(pilePartsEach*float64(places))))
+	parts := max(all/pilePartTokens, int(math.Ceil(max(p.each, pilePartsEach)*float64(places))))
 	parts = min(parts, max(1, all/pilePartLeast), n)
 	size := clampInt((n+parts/2)/parts, 1, min(pilePartMost, max(1, pilePartTokens/p.perThing()), max(1, pilePartText*n/max(1, text))))
 	parts = (n + size - 1) / size
@@ -196,66 +220,68 @@ func (a *App) places(private bool) int {
 	return max(n, 1)
 }
 
-// runPile does the task as a pile, to its end.
-func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p *pile) {
-	r := &pileRun{t: t, run: run, req: req, p: p, mends: pileMends, got: map[int]pileAnswer{}, pace: map[string]float64{}}
+// newPileRun is a pile ready to be done, cut into its parts.
+func (t *TaskManager) newPileRun(id string, req taskReq, p *pile, alone func() int) *pileRun {
+	r := &pileRun{t: t, id: id, alone: alone, req: req, p: p, mends: pileMends, got: map[int]pileAnswer{}, pace: map[string]float64{}}
 	if req.Loop {
 		r.mends = pileMendsLoop
 	}
-	places := clampInt(t.app.places(req.Private), 1, pilePlacesMost)
-	cut := p.cut(places)
-	plan := hydraPlan{Title: p.title, Kind: "general", Summary: p.summary(len(cut), places)}
-	if p.form == pileCode {
-		plan.Kind = "code"
-	}
-	for k, things := range cut {
+	for k, things := range p.cut(r.places()) {
 		r.parts = append(r.parts, &pilePart{step: k, all: things, left: slices.Clone(things)})
 		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.hard)+p.room(len(things), false)/2)
-		plan.Steps = append(plan.Steps, hydraStep{ID: fmt.Sprintf("s%d", k+1), Title: p.partTitle(things), Kind: plan.Kind, Status: "waiting", Things: len(things)})
 	}
-	run.mu.Lock()
-	run.rec.hydraPlan, run.rec.Phase, run.rec.Round, run.rec.Rounds = plan, "working", 1, 1 // the check of its parts takes the place of a review
-	run.rec.Pile = &TaskPile{One: p.one, Many: p.many, Count: len(p.things), Made: p.made}
-	run.mu.Unlock()
-	run.push(true)
-	t.save(run, false)
+	return r
+}
 
+// places is how many parts can be under way at once.
+func (r *pileRun) places() int {
+	n := 0
+	if r.alone != nil {
+		n = r.alone()
+	}
+	if n == 0 {
+		n = r.t.app.places(r.req.Private)
+	}
+	return clampInt(n, 1, pilePlacesMost)
+}
+
+// pileEnd is what came of a pile: the text ("" when nothing did), and what there is to say of it.
+type pileEnd struct {
+	stopped    bool
+	text, note string
+	lost       []int // the things without an answer
+}
+
+// does has the pile done, to its end.
+func (r *pileRun) does(ctx context.Context) pileEnd {
 	r.work(ctx)
 
+	p := r.p
 	text, lost := p.join(r.got), r.lost()
 	if ctx.Err() != nil {
 		note := fmt.Sprintf("Stopped: %s of the %s %s are here.", fmtNum(len(p.things)-len(lost)), fmtNum(len(p.things)), p.many)
 		if text == "" {
 			note = fmt.Sprintf("Stopped before any of the %s %s was done.", fmtNum(len(p.things)), p.many)
 		}
-		r.ends("cancelled", text, note)
-		return
+		return pileEnd{true, text, note, lost}
 	}
 	if text == "" {
-		run.mu.Lock()
-		why := firstFailure(run.rec.Steps)
-		run.mu.Unlock()
-		t.fail(run, strings.TrimSpace("None of the parts came back. "+why))
-		return
+		return pileEnd{false, "", "None of the parts came back.", lost}
 	}
 	note := ""
 	if len(lost) > 0 {
-		have, them, which := "have", "them", p.names(lost)
+		have, them := "have", "them"
 		if len(lost) == 1 {
 			have, them = "has", "it"
 		}
-		if len(lost) > 12 {
-			which = fmt.Sprintf("%s and %d more", strings.ReplaceAll(p.names(lost[:11]), " and ", ", "), len(lost)-11)
-		}
-		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, which, them)
+		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, p.fewNames(lost), them)
 	}
 	note = strings.TrimSpace(note + " " + r.stillStops())
 	if p.also != "" {
 		more, ok := r.more(ctx, text)
 		switch {
 		case ctx.Err() != nil:
-			r.ends("cancelled", text, fmt.Sprintf("Stopped: all of the %s are here, but not what you wanted about them together.", p.many))
-			return
+			return pileEnd{true, text, fmt.Sprintf("Stopped: all of the %s are here, but not what you wanted about them together.", p.many), lost}
 		case !ok:
 			note = strings.TrimSpace(note + " What you wanted about all of them together didn't come: " + sentence(p.also))
 		case p.first:
@@ -264,7 +290,7 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 			text += "\n\n" + more
 		}
 	}
-	r.ends("done", text, note)
+	return pileEnd{false, text, note, lost}
 }
 
 // stillStops says which of a pile's programs still stop when they're run, the first three with where.
@@ -282,24 +308,6 @@ func (r *pileRun) stillStops() string {
 		more, said = fmt.Sprintf(" And %d more like this.", n), said[:3]
 	}
 	return strings.Join(said, " ") + more
-}
-
-// ends puts the result in the reply.
-func (r *pileRun) ends(phase, text, note string) {
-	r.t.showResult(r.run, text)
-	r.run.mu.Lock()
-	r.run.saved, r.run.rec.Phase, r.run.rec.Note = text, phase, note
-	for i := range r.run.rec.Pile.Back {
-		r.run.rec.Pile.Back[i].Open = false
-	}
-	for i := range r.run.rec.Steps {
-		if s := &r.run.rec.Steps[i]; s.Status == "waiting" || s.Status == "running" { // it was stopped
-			s.Status, s.Error, s.Also = "failed", "cancelled", ""
-		}
-	}
-	r.run.mu.Unlock()
-	r.run.push(true)
-	r.t.save(r.run, false)
 }
 
 // summary is the line under the card's title.
@@ -363,7 +371,7 @@ func (r *pileRun) work(ctx context.Context) {
 	defer look.Stop()
 	for under := 0; !r.over() && ctx.Err() == nil; {
 		r.forgive()
-		for places := clampInt(r.t.app.places(r.req.Private), 1, pilePlacesMost); under < places; under++ {
+		for places := r.places(); under < places; under++ {
 			g := r.next(ctx)
 			if g == nil {
 				break
@@ -465,19 +473,29 @@ func (r *pileRun) free() []DeviceView {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	at := map[string]bool{}
+	at := map[string]int{}
 	for _, part := range r.parts {
 		for _, g := range part.goes {
-			at[g.device] = true
+			at[g.device]++
 		}
 	}
 	var out []DeviceView
 	for _, d := range snap.Devices {
-		if d.Online && d.Lending && !d.Draining && !d.GivesWay && d.Busy == 0 && d.runsModels() && !at[d.ID] && (!r.req.Private || sameOwner(d.Owner, cfg.Owner)) {
+		if d.Online && d.Lending && !d.Draining && !d.GivesWay && r.hasPlace(d, at[d.ID]) && d.runsModels() && (!r.req.Private || sameOwner(d.Owner, cfg.Owner)) {
 			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// hasPlace says whether a computer that's at so many parts of this pile could take one more now. In a run of Hydra's one of
+// its places is enough: a computer that writes four answers at once needn't be done with all of them before it does over
+// what a slow one is at. In a long task it has nothing to do, as ever.
+func (r *pileRun) hasPlace(d DeviceView, at int) bool {
+	if r.seen == nil {
+		return d.Busy == 0 && at == 0
+	}
+	return max(d.Busy, at) < d.atOnce()
 }
 
 // lateLocked is the part it's worth most to do over at one of the free computers: the one that saves the most time.
@@ -561,7 +579,7 @@ func (r *pileRun) do(g *pileGo) {
 	r.mu.Lock()
 	thinks := r.p.hard && !g.part.still
 	room, need, _ := r.roomLocked(msgs, len(g.things), thinks)
-	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, TaskID: r.run.id, NeedCtx: need, Think: "off",
+	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", PreferModel: r.like, TaskWork: true, TaskID: r.id, NeedCtx: need, Think: "off",
 		Options: map[string]any{"num_predict": room}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
 	ask.Except = slices.Clone(g.part.not)
 	for _, o := range g.part.goes {
@@ -577,7 +595,6 @@ func (r *pileRun) do(g *pileGo) {
 	var got map[int]pileAnswer
 	if ev.Type == "done" {
 		r.pacedBy(g)
-		r.took(g, ev)
 		got = r.p.read(text, g.things, ev.DoneReason == "length")
 		r.lasted(ev, got)
 		if len(got) > 0 || strings.TrimSpace(text) != "" && ev.DoneReason != "length" {
@@ -600,7 +617,6 @@ func (r *pileRun) say(g *pileGo, req submitReq, again bool) (string, genEvent) {
 				g.since, g.first, g.written = time.Now(), time.Time{}, 0
 			}
 			r.mu.Unlock()
-			r.show(g.part)
 		case "queued", "requeued":
 			text.Reset()
 			text.WriteString(ev.Content)
@@ -608,9 +624,6 @@ func (r *pileRun) say(g *pileGo, req submitReq, again bool) (string, genEvent) {
 				g.asked, g.since, g.device = time.Now(), time.Time{}, ""
 			}
 			r.mu.Unlock()
-			r.show(g.part)
-		case "note":
-			r.step(g.part, func(s *hydraStep) { s.Note = ev.Reason })
 		case "replay":
 			text.Reset()
 			text.WriteString(ev.Content)
@@ -626,13 +639,16 @@ func (r *pileRun) say(g *pileGo, req submitReq, again bool) (string, genEvent) {
 			}
 			r.mu.Unlock()
 		}
+		r.shown().hears(g, ev)
 	}
+	r.shown().asks(g, req.Messages)
 	var ev genEvent
 	if again {
 		ev = r.t.promptAgain(g.ctx, req, g.device, g.model, g.local, hear)
 	} else {
 		ev = r.t.prompt(g.ctx, req, hear)
 	}
+	r.shown().hears(g, ev)
 	return text.String(), ev
 }
 
@@ -692,7 +708,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		if !fits && slices.ContainsFunc(bad, func(i int) bool { return !got[i].whole() }) { // too much has been written here: what's missing is begun anew (endGo)
 			return got
 		}
-		at := r.goesBack(g, said)
+		at := r.goesBack(g, bad, said)
 		if at < 0 {
 			return got
 		}
@@ -702,10 +718,9 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		ask.Think, ask.alone, ask.Options, ask.NeedCtx = "off", false, map[string]any{"num_predict": room}, need
 		again, ev := r.say(g, ask, true)
 		if ev.Type != "done" {
-			r.cameBack(at, false)
+			r.shown().cameBack(at, bad)
 			return got
 		}
-		r.took(g, ev)
 		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
 		r.lasted(ev, fresh)
 		r.tryOut(g.ctx, fresh)
@@ -722,7 +737,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		r.mu.Lock()
 		left, _ := r.p.faults(bad, got, &r.watch)
 		r.mu.Unlock()
-		if r.cameBack(at, len(left) == 0); !taken { // it stands by what it wrote
+		if r.shown().cameBack(at, left); !taken { // it stands by what it wrote
 			return got
 		}
 		text = again
@@ -770,25 +785,6 @@ func (r *pileRun) pacedBy(g *pileGo) {
 	r.pace[g.device] = secs
 }
 
-// took counts what an answer took.
-func (r *pileRun) took(g *pileGo, ev genEvent) {
-	r.mu.Lock()
-	shut := r.shut || g.part.over
-	r.mu.Unlock()
-	if shut {
-		return
-	}
-	r.run.mu.Lock()
-	defer r.run.mu.Unlock()
-	s := &r.run.rec.Steps[g.part.step]
-	s.Tokens, s.Credits, s.Free = s.Tokens+ev.Tokens, s.Credits+ev.Credits, ev.Free
-	if ev.TokPerSec > 0 {
-		s.TokS = ev.TokPerSec
-	}
-	r.run.rec.Tokens += ev.Tokens
-	r.run.rec.Credits += ev.Credits
-}
-
 // keep writes what's there into the chat, in case Chimera closes now. Not after the last part: a state from a moment
 // before would take the place of the whole (Dec 27 2026: in one of 36 runs on a crowded computer three mails of 24 were
 // missing from the finished reply, and nothing said so).
@@ -799,7 +795,7 @@ func (r *pileRun) keep() {
 	shut := r.shut
 	r.mu.Unlock()
 	if !shut {
-		r.t.save(r.run, false)
+		r.shown().saves()
 	}
 }
 
@@ -843,102 +839,24 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 		if g.device != "" && !slices.Contains(part.not, g.device) {
 			part.not = append(part.not, g.device)
 		}
-		log.Printf("hydra: task %s, part %d on %s: %s", r.run.id, part.step+1, firstOf(g.name, "no computer"), why)
+		log.Printf("hydra: task %s, part %d on %s: %s", r.id, part.step+1, firstOf(g.name, "no computer"), why)
 	}
 	over := part.over
-	r.run.mu.Lock()
-	r.run.rec.Pile.Done = len(r.got)
-	if over {
-		s := &r.run.rec.Steps[part.step]
-		s.Status, s.Output, s.Finished, s.Also, s.AlsoModel, s.Error = "done", r.partTextLocked(part), time.Now(), "", "", ""
-		s.Device, s.Owner, s.Model, s.Local = g.name, g.owner, g.model, g.local
-		if len(part.left) > 0 {
-			s.Status, s.Error = "failed", why
-		}
-		r.run.saved = r.p.join(r.got) // what's there if Chimera closes now
-	}
-	r.run.mu.Unlock()
+	then := r.shown().went(g, got, why)
 	r.mu.Unlock()
-	if !over {
-		r.show(part)
-		return
+	if then(); over {
+		r.keep()
 	}
-	r.run.push(true)
-	r.keep()
 }
 
-// partTextLocked is a part's answers, for whoever opens its light on the card.
-func (r *pileRun) partTextLocked(part *pilePart) string {
-	mine := map[int]pileAnswer{}
-	for _, i := range part.all {
-		if a, ok := r.got[i]; ok {
-			mine[i] = a
-		}
-	}
-	return r.p.join(mine)
-}
-
-// ---------- the card ----------
-
-// step changes a part's step, for the card.
-func (r *pileRun) step(part *pilePart, change func(s *hydraStep)) {
-	r.mu.Lock()
-	if r.shut || part.over {
-		r.mu.Unlock()
-		return
-	}
-	r.run.mu.Lock()
-	change(&r.run.rec.Steps[part.step])
-	r.run.mu.Unlock()
-	r.mu.Unlock()
-	r.run.push(true)
-}
-
-// show has the card say who is at a part.
-func (r *pileRun) show(part *pilePart) {
-	r.step(part, func(s *hydraStep) { // under r.mu
-		s.Status, s.Device, s.Owner, s.Model, s.Local, s.Also, s.AlsoModel = "waiting", "", "", "", false, "", ""
-		for _, g := range part.goes {
-			switch {
-			case g.device == "":
-			case s.Device == "":
-				s.Status, s.Device, s.Owner, s.Model, s.Local = "running", g.name, g.owner, g.model, g.local
-				if s.Started.IsZero() {
-					s.Started = time.Now()
-				}
-			default:
-				s.Also, s.AlsoModel = g.name, g.model
-			}
-		}
-	})
-}
-
-// goesBack notes on the card what went back to its model, and gives its place there (-1: nobody wants it any more).
-func (r *pileRun) goesBack(g *pileGo, said []string) int {
+// goesBack has it shown that answers go back to their model, and gives its place there (-1: nobody wants them any more).
+func (r *pileRun) goesBack(g *pileGo, bad []int, said []string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.shut || g.part.over {
 		return -1
 	}
-	what := strings.Join(said[:min(2, len(said))], " ")
-	if len(said) > 2 {
-		what += fmt.Sprintf(" And %d more like this.", len(said)-2)
-	}
-	r.run.mu.Lock()
-	at := len(r.run.rec.Pile.Back)
-	r.run.rec.Pile.Back = append(r.run.rec.Pile.Back, TaskPileBack{Step: r.run.rec.Steps[g.part.step].ID, Device: g.name, What: what, Open: true})
-	r.run.rec.Steps[g.part.step].Back++
-	r.run.mu.Unlock()
-	r.run.push(true)
-	return at
-}
-
-func (r *pileRun) cameBack(at int, mended bool) {
-	r.run.mu.Lock()
-	b := &r.run.rec.Pile.Back[at]
-	b.Mended, b.Open = mended, false
-	r.run.mu.Unlock()
-	r.run.push(true)
+	return r.shown().back(g, bad, said)
 }
 
 // ---------- about all of them together ----------
@@ -956,32 +874,25 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 	r.mu.Lock()
 	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
 	r.mu.Unlock()
-	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", TaskWork: true, Think: "off", NeedCtx: need,
+	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", PreferModel: r.like, TaskWork: true, Think: "off", NeedCtx: need,
 		Options: map[string]any{"num_predict": pileMoreRoom}, Purpose: "Hydra: about all of the " + p.many})
-	r.run.mu.Lock()
-	r.run.rec.Phase = "combining"
-	r.run.mu.Unlock()
-	r.run.push(true)
-	for try := 0; try < 2 && ctx.Err() == nil; try++ {
+	g := &pileGo{asked: time.Now()}
+	g.ctx, g.stop = context.WithCancel(ctx)
+	defer g.stop()
+	for try := 0; try < 2 && g.ctx.Err() == nil; try++ {
 		var text strings.Builder
-		ev := r.t.prompt(ctx, req, func(ev genEvent) {
+		r.shown().asks(g, req.Messages)
+		ev := r.t.prompt(g.ctx, req, func(ev genEvent) {
 			switch ev.Type {
-			case "assigned":
-				r.run.mu.Lock()
-				r.run.rec.SynthDevice, r.run.rec.SynthOwner, r.run.rec.SynthModel = deviceLabelGo(ev), ev.Owner, ev.Model
-				r.run.mu.Unlock()
-				r.run.push(true)
 			case "delta":
 				text.WriteString(ev.Content)
 			case "replay", "requeued":
 				text.Reset()
 				text.WriteString(ev.Content)
 			}
+			r.shown().hears(g, ev)
 		})
-		r.run.mu.Lock()
-		r.run.rec.Tokens += ev.Tokens
-		r.run.rec.Credits += ev.Credits
-		r.run.mu.Unlock()
+		r.shown().hears(g, ev)
 		s := strings.TrimSpace(text.String())
 		if ev.Type != "done" || s == "" {
 			continue
@@ -992,18 +903,4 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		req.Messages = []ChatMessage{msgs[0], {Role: "user", Content: msgs[1].Content + pileMoreAgain}}
 	}
 	return "", false
-}
-
-// mostOfAll is the model that did the most parts, and its computer.
-func mostOfAll(steps []hydraStep) (model, device, owner string) {
-	n, most := map[string]int{}, 0
-	for _, s := range steps {
-		if s.Status != "done" {
-			continue
-		}
-		if n[s.Device+"\x00"+s.Model]++; n[s.Device+"\x00"+s.Model] > most {
-			most, model, device, owner = n[s.Device+"\x00"+s.Model], s.Model, s.Device, s.Owner
-		}
-	}
-	return model, device, owner
 }
