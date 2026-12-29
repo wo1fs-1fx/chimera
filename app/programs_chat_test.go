@@ -495,11 +495,14 @@ func TestOnlyTheChatsOwnReplyWorksInBlender(t *testing.T) {
 		return AskAnswer{Yes: true}
 	})
 	o.next(callsTool("execute_blender_code", `{"code":"add(\"Late\")"}`), callsTool("blender_list_objects", `{}`), toolsSay("I couldn't."))
-	_, reply = send(chatReq{Message: "Build a table.", Model: "tiny:4b", Here: true, WorkIn: []string{"blender"}})
+	s, reply := send(chatReq{Message: "Build a table.", Model: "tiny:4b", Here: true, WorkIn: []string{"blender"}})
 	for i, r := range reply.Rounds {
 		if c := r.Calls[0]; !c.Error || !strings.Contains(c.Result, "has switched Work in Blender off for this chat") {
 			t.Errorf("call %d: %s", i+1, c.Result)
 		}
+	}
+	if len(s.WorkIn)+len(s.Start.Programs) != 0 || s.Start.OnlyPrograms {
+		t.Errorf("the reply's end put it back: %v %+v", s.WorkIn, s.Start)
 	}
 	if len(came()) != 1 || strings.Contains(noted(), "Late") {
 		t.Errorf("%d questions, %s", len(came()), noted())
@@ -752,8 +755,9 @@ func TestAPhoneSwitchesBlenderOnOnlyOnceItHasAYes(t *testing.T) {
 	if _, err := a.workIn([]string{"nope"}, false); err == nil {
 		t.Error("a program nobody knows")
 	}
-	a.programs.knows[0].Server = nil
-	if _, err := a.workIn([]string{"blender"}, false); err == nil || !strings.Contains(err.Error(), "isn't on this computer") {
+	without := &App{programs: NewProgramStore(t.TempDir())}
+	without.programs.knows = []outsideProgram{{ID: "blender", Name: "Blender"}}
+	if _, err := without.workIn([]string{"blender"}, false); err == nil || !strings.Contains(err.Error(), "isn't on this computer") {
 		t.Errorf("without its server: %v", err)
 	}
 }
