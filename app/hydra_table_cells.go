@@ -76,12 +76,18 @@ type tableSaid struct {
 	at    []int // the lines it names, from 1
 }
 
-var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$`)
+var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$|^\W*NOT THERE\b`)
 
 // hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
 // one that may: a second reader looks at that.
 func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing) (cell tableCell, why, doubt string) {
 	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
+	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
+		value = strings.TrimSpace(rest)
+	}
+	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
+		return cell, "that's no answer", ""
+	}
 	try := func(words, url string) bool {
 		got, bad := c.check(value, words)
 		if bad == "" {
@@ -93,7 +99,7 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			why = firstOf(why, bad)
 			return false
 		}
-		got.cell.Words, got.cell.URL, got.cell.How = words, url, tableOnce
+		got.cell.Words, got.cell.URL, got.cell.How = rowPart(words, got.at), url, tableOnce
 		cell, why, doubt = got.cell, "", got.doubt
 		return true
 	}
@@ -127,6 +133,31 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		return cell, fmt.Sprintf("there is no line %d", said.at[0]), ""
 	}
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
+}
+
+// rowPart is what of a long row goes with a cell: how it begins, which says what it's about, and the part with the value.
+func rowPart(words string, at int) string {
+	if at < 0 || utf8.RuneCountInString(words) < 300 || !strings.Contains(words, " | ") {
+		return words
+	}
+	first, _, _ := strings.Cut(words, " | ")
+	from, to := strings.LastIndex(words[:at], " | "), strings.Index(words[at:], " | ")
+	if from < 0 {
+		from = 0
+	} else {
+		from += 3
+	}
+	part, more := words[from:], ""
+	if to >= 0 {
+		part, more = words[from:at+to], " | …"
+	}
+	switch {
+	case from == 0:
+		return part + more
+	case from == len(first)+3:
+		return first + " | " + part + more
+	}
+	return first + " | … | " + part + more
 }
 
 // tableHeld is what check found.
@@ -372,6 +403,51 @@ func (c *tableColumn) about(line string) bool {
 		}
 		return false
 	})
+}
+
+var newestRe = regexp.MustCompile(`(?i)\b(?:newest|latest|most recent|current|up to date|last (?:full |complete )?(?:calendar )?year)\b`)
+
+// newer is a line with a figure of the same from a later year than the cell's, 0 when there's none or the column doesn't
+// want the newest. One page says how many came in 2024, a list beside it how many in 2025.
+func (c *tableColumn) newer(cell tableCell, lines []tableLine) (line int, says string) {
+	if c.Kind != tableNumber || !newestRe.MatchString(c.Counts) {
+		return 0, ""
+	}
+	of := func(text string) (year int, figure string) { // the latest year that stands with one of its figures
+		for _, part := range strings.Split(text, " | ") {
+			if !c.about(part) {
+				continue
+			}
+			y, has := 0, ""
+			for _, m := range yearRe.FindAllString(part, -1) {
+				if n, _ := strconv.Atoi(m); n > y && n >= 1990 && n <= time.Now().Year() {
+					y = n
+				}
+			}
+			for _, a := range amountsOf(part, c.unit) {
+				if a.unit.of == c.unit.of && int(a.n) != y && (a.n < 1900 || a.n > 2100 || a.digits > 0 || a.times > 1) {
+					has = a.text
+				}
+			}
+			if y > year && has != "" {
+				year, figure = y, has
+			}
+		}
+		return year, figure
+	}
+	have, _ := of(cell.Words)
+	if have == 0 {
+		return 0, ""
+	}
+	for i, l := range lines {
+		if y, figure := of(l.text); y > have {
+			have, line, says = y, i+1, figure
+		}
+	}
+	if line > 0 {
+		says = fmt.Sprintf("line %d has a newer one, of %d: %s", line, have, says)
+	}
+	return line, says
 }
 
 // sameStem is whether two words are forms of one: weigh, weighs, weight.

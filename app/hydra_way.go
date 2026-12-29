@@ -28,7 +28,7 @@ type hydraWay struct {
 // hydraWays are those a model may pick. A pile of things that are there already is known by its lists (alike).
 func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
-	if l.req.NoWeb || s.NoWeb {
+	if l.req.NoWeb || s.NoWeb || !l.app.webOn() {
 		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "table" })
 	}
 	if len(l.lanes()) < 2 { // one after the other it's no quicker, and nobody sees the whole

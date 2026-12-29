@@ -146,6 +146,8 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 		{0, "440 g", []int{6}, "440", "Weight | X-T1: 440 g | X-T10: 381 g", ""},
 		{0, "500 g", []int{3}, "", "", "500 g doesn't stand there. Line 3 says: 440 g with its battery"},
 		{0, "500 g", []int{99}, "", "", "there is no line 99"},
+		{0, "Weight: 440 g", []int{3}, "440", "440 g with its battery", ""},
+		{0, "Weight:", []int{3}, "", "", "that's no answer"},
 	} {
 		cell, why, _ := p.Columns[x.col].hold(tableSaid{x.value, x.at}, lines, x1, all)
 		if cell.Value != x.want || cell.Words != x.words || (why == "") != (x.why == "") || !strings.Contains(why, x.why) {
@@ -156,10 +158,40 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 	if belongs == nil || *belongs || why != "it's a lens (a zoom" || said[1].value != "440 g " || !slices.Equal(said[1].at, []int{3}) || !tableNothing.MatchString(said[2].value) || len(said) != 2 {
 		t.Errorf("%v %q %+v", *belongs, why, said)
 	}
+	// Whoever thinks aloud first is held to what comes last.
+	_, _, said = readAnswers("1. **Weight**: [26] says 743 g with its battery.\n2. **Price**: [9]\n\nBELONGS: yes\n1: 440 g [3]\n2: NOT THERE (line [18] praises it)", 2)
+	if said[1].value != "440 g " || !tableNothing.MatchString(said[2].value) {
+		t.Errorf("%+v", said)
+	}
+	long := "Model: Harbor X1 | " + strings.Repeat("Depth: 59 mm | ", 30) + "Weight: 440 g | " + strings.Repeat("Width: 9 mm | ", 9) + "Year: 2014"
+	if got := rowPart(long, strings.Index(long, "440 g")); got != "Model: Harbor X1 | … | Weight: 440 g | …" {
+		t.Error(got)
+	}
+	if got := rowPart(long, strings.Index(long, "2014")); got != "Model: Harbor X1 | … | Year: 2014" {
+		t.Error(got)
+	}
 	for in, want := range map[string]string{"1: 4,984,525 (2025) [9, 12]": "[9 12]", "1: 146,597 acres (229 sq mi) (line 7)": "[7]", "1: yes [lines 3-4]": "[3 4]", "1: 1919": "[]"} {
 		if _, _, said = readAnswers(in, 1); fmt.Sprint(said[1].at) != want {
 			t.Errorf("%s: %+v", in, said)
 		}
+	}
+}
+
+// One page says how many came in 2024, a list beside it how many in 2025: a column that wants the newest is told of it.
+func TestANewerFigureOnAnotherLine(t *testing.T) {
+	c := aColumn(tableNumber, "Visitors", "visitors a year")
+	lines := []tableLine{{"Name: Cedar | Founded: 1919 | Recreation visitors (2025): 1,967,367 | Area (2026): 35,835 acres", "a"}, {"Visitors: 2,498,075 (in 2024)", "b"}, {"It was made larger in 2026 by 300 acres.", "b"}}
+	cell := tableCell{Value: "2,498,075", Words: lines[1].text}
+	if n, _ := c.newer(cell, lines); n != 0 {
+		t.Error("nobody asked for the newest")
+	}
+	c.Counts = "the most recent yearly count"
+	if n, says := c.newer(cell, lines); n != 1 || says != "line 1 has a newer one, of 2025: 1,967,367" {
+		t.Errorf("%d: %s", n, says)
+	}
+	cell.Words = lines[0].text
+	if n, says := c.newer(cell, lines); n != 0 {
+		t.Errorf("%d: %s", n, says)
 	}
 }
 
@@ -227,6 +259,12 @@ func TestThePlanOfATable(t *testing.T) {
 	p, _ = readTablePlan(strings.Replace(parkPlan, "in Norland or Westland.", "in Norland or Westland, with its size, the year it was founded and its visitors.", 1), parkMessage)
 	if p.Row != "Each row is one national park in Norland or Westland." {
 		t.Errorf("what a row is says what the columns do: %q", p.Row)
+	}
+	for in, want := range map[string]string{"One national park in Norland, its name, and three things the message asks about it.": "Each row is one national park in Norland.", "Each row is one national park in Norland, as the message names it, with its size": "Each row is one national park in Norland.",
+		"Jede Zeile ist ein Park in Norland": "Jede Zeile ist ein Park in Norland.", "Each row is one national park in Norland, Westland or Eastland": "Each row is one national park in Norland, Westland or Eastland."} {
+		if p, _ = readTablePlan(strings.Replace(parkPlan, "Each row is one national park in Norland or Westland.", in, 1), parkMessage+" Eastland"); p.Row != want {
+			t.Errorf("%q became %q", in, p.Row)
+		}
 	}
 	change := func(old, new string) string { return strings.Replace(parkPlan, old, new, 1) }
 	for _, x := range []struct{ answer, message, want string }{

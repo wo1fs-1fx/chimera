@@ -109,7 +109,7 @@ First say whether it belongs. Then answer each column from these lines alone: no
 THE COLUMNS
 %s
 
-Answer in exactly this form, without a heading, remarks or reasons:
+Answer in exactly this form, beginning with the word BELONGS, without remarks or reasons, and only once:
 BELONGS: yes
 %s
 If it doesn't belong, write only one line: "BELONGS: no, " and why, in ten words at most.`
@@ -337,16 +337,22 @@ func (t *tableThing) titles() map[string]string {
 // ---------- a reading ----------
 
 var (
-	belongsRe   = regexp.MustCompile(`(?i)^\W*BELONGS\W+(yes|no)\b\W*(.*)$`)
-	answerRe    = regexp.MustCompile(`^\W*(\d{1,2})\W*[.:)|]\s*(.*)$`)
-	citedRe     = regexp.MustCompile(`(?i)[\[(]\s*lines?\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*[\])]|\[\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*\]`)
-	pointSaidRe = regexp.MustCompile(`(?i)POINT\W*(\d{1,2})\W+(A|B|NEITHER)\b`)
+	lastBelongsRe = regexp.MustCompile(`(?im)^\W*BELONGS\W+(?:yes|no)\b`)
+	answerLineRe  = regexp.MustCompile(`(?m)^\W*\d{1,2}\W*[.:)|]\s*\S`)
+	belongsRe     = regexp.MustCompile(`(?i)^\W*BELONGS\W+(yes|no)\b\W*(.*)$`)
+	answerRe      = regexp.MustCompile(`^\W*(\d{1,2})\W*[.:)|]\s*(.*)$`)
+	citedRe       = regexp.MustCompile(`(?i)[\[(]\s*lines?\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*[\])]|\[\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*\]`)
+	pointSaidRe   = regexp.MustCompile(`(?i)POINT\W*(\d{1,2})\W+(A|B|NEITHER)\b`)
 )
 
 // readAnswers reads a reader's answer: whether the thing belongs, and by its number what it says of each column.
 func readAnswers(text string, cols int) (belongs *bool, why string, said map[int]tableSaid) {
 	said = map[int]tableSaid{}
-	for _, l := range strings.Split(strings.ReplaceAll(text, "**", ""), "\n") {
+	text = strings.ReplaceAll(text, "**", "")
+	if at := lastBelongsRe.FindAllStringIndex(text, -1); at != nil && answerLineRe.MatchString(text[at[len(at)-1][0]:]) { // before that it may have thought aloud
+		text = text[at[len(at)-1][0]:]
+	}
+	for _, l := range strings.Split(text, "\n") {
 		if m := belongsRe.FindStringSubmatch(l); m != nil {
 			yes := strings.EqualFold(m[1], "yes")
 			belongs, why = &yes, shortLine(strings.Trim(m[2], " .()\"“”"), 160)
@@ -433,6 +439,9 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			if doubt != "" {
 				told.doubts[k] = doubt
 			}
+			if _, says := r.p.Columns[k].newer(cell, lines); says != "" && only == nil { // once: it may have its reasons
+				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
+			}
 		}
 		return bad
 	}
@@ -448,9 +457,17 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		}
 		if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, tableAnswerMost), Words: fmt.Sprintf(tableRowBack, strings.Join(list, "\n"))}); err == nil {
 			_, _, answers = readAnswers(again.Text, len(cols))
-			was := len(bad)
-			bad = hold(answers, bad)
-			r.count("cells put right", was-len(bad))
+			had := map[int]tableCell{}
+			for i := range bad {
+				had[i] = told.cells[cols[i-1]]
+			}
+			still := hold(answers, bad)
+			r.count("cells put right", len(bad)-len(still))
+			for i, c := range had {
+				if told.cells[cols[i-1]].empty() && !c.empty() { // it had held, and was only not the newest
+					told.cells[cols[i-1]] = c
+				}
+			}
 		} else if ctx.Err() != nil || errors.Is(err, errHydraAway) {
 			return told, err
 		}

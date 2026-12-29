@@ -44,7 +44,8 @@ type tableWeb struct {
 
 	mu         sync.Mutex
 	sites      map[string]*tableSite
-	next       time.Time // when the next request of all may go
+	next       time.Time     // when the next request of all may go
+	searching  chan struct{} // one search at a time
 	nextSearch time.Time
 	searched   int
 	noSearch   string // why nothing is searched for any more
@@ -73,7 +74,7 @@ type tablePage struct {
 }
 
 func newTableWeb(l *hydraLead) *tableWeb {
-	w := &tableWeb{app: l.app, goal: l.goal, sites: map[string]*tableSite{}, reading: map[string]*tableReading{}}
+	w := &tableWeb{app: l.app, goal: l.goal, sites: map[string]*tableSite{}, reading: map[string]*tableReading{}, searching: make(chan struct{}, 1)}
 	cfg := l.app.config()
 	w.names = append(w.names, cfg.Owner, cfg.DeviceName)
 	if _, _, _, snap := l.app.node.view(true); snap != nil {
@@ -428,37 +429,27 @@ func wordsStand(text, words string) bool {
 	return strings.Contains(" "+plainWords(text)+" ", " "+plainWords(words)+" ")
 }
 
-// search searches the web, nothing once DuckDuckGo has asked for a pause.
+// search searches the web, one at a time, and nothing once DuckDuckGo has asked for a pause.
 func (w *tableWeb) search(ctx context.Context, q string) []webResult {
 	if q = w.searchFor(q); q == "" {
 		return nil
 	}
-	w.mu.Lock()
-	if w.noSearch != "" || w.searched >= tableSearchesMost {
-		w.mu.Unlock()
+	select {
+	case w.searching <- struct{}{}:
+	case <-ctx.Done():
 		return nil
 	}
-	w.searched++
-	at := time.Now()
-	if w.nextSearch.After(at) {
-		at = w.nextSearch
-	}
-	w.nextSearch = at.Add(tableSearchGap)
-	w.mu.Unlock()
-	if waitTill(ctx, at) != nil {
-		return nil
-	}
-	w.mu.Lock()
-	off := w.noSearch != ""
-	w.mu.Unlock()
-	if off { // it was turned away while this one waited
+	defer func() { <-w.searching }()
+	if !w.searches() || waitTill(ctx, w.nextSearch) != nil {
 		return nil
 	}
 	res, err := w.app.webSearch(ctx, q, webResultsMax)
+	w.nextSearch = time.Now().Add(tableSearchGap)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.searched++
 	if errors.Is(err, errSearchesBlocked) || errors.Is(err, errWebOff) {
-		w.mu.Lock()
 		w.noSearch = err.Error()
-		w.mu.Unlock()
 	}
 	return slices.DeleteFunc(slices.Clone(res), func(r webResult) bool { return tableUnread.MatchString(webHost(r.URL)) })
 }

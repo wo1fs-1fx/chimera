@@ -94,7 +94,7 @@ Answer with this JSON and nothing else:
 - lists and searches: two to four each.
 Write in the language of the message, but "kind" and "subject" as they stand here.
 
-Answer with the JSON alone, once, and stop behind its last bracket.`
+Begin your answer with the first bracket of the JSON, write it once, and stop behind its last bracket.`
 
 const tablePlanBack = `A program read your answer. This is wrong with it:
 %s
@@ -132,6 +132,9 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 			}
 			if p != nil && (kept == nil || len(bad) < least) {
 				kept, least = p, len(bad)
+			}
+			if kept != nil {
+				l.says(said.Chat, countOf(len(kept.Columns), "column", "columns"))
 			}
 			if len(bad) == 0 || turn == tableRepairs {
 				break
@@ -252,6 +255,8 @@ func readTableJSON(answer string, into *tablePlan) bool {
 var (
 	tableOwnColumn = regexp.MustCompile(`(?i)^(?:name|names|title|link|links|page|web ?page|url|website|web ?site|source|sources|address of its page)$`)
 	listOnRe       = regexp.MustCompile(`(?i)^\s*(?:english )?wikipedia\s*[:\-–]\s*|\s*(?:\(wikipedia\)|(?:on|from|[-–]) wikipedia)\s*$`)
+	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
+	rowOneRe       = regexp.MustCompile(`^(?:One|An?|A single) `)
 	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
 	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
 	tableModelsRe  = regexp.MustCompile(`(?i)\b(?:a\.?i\.?|llms?|language models?|neural|machine learning|open[- ]?weights?|diffusion|hugging ?face|transformers?)\b`)
@@ -411,7 +416,10 @@ func (p *tablePlan) tidy() {
 		return out
 	}
 	p.Title = firstOf(line(p.Title, 60), "A table")
-	if p.Row = line(p.withoutColumns(p.Row), 200); p.Row != "" {
+	if p.Row = line(rowOfRe.ReplaceAllString(p.withoutColumns(p.Row), ""), 200); p.Row != "" {
+		if rowOneRe.MatchString(p.Row) {
+			p.Row = "Each row is " + lowerFirstWord(p.Row)
+		}
 		p.Row = sentence(p.Row)
 	}
 	p.One = line(articleRe.ReplaceAllString(strings.TrimSpace(p.One), ""), 40)

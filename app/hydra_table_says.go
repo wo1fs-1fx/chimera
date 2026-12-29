@@ -27,11 +27,11 @@ It's done. A program counted this in it:
 And these are its rows:
 %s
 
-Write two to four short sentences for the person who asked: what the table shows. Each on a line of its own, and at its end in brackets the numbers of the lines it rests on, like [%d] or [1, %d]. Every figure and every name in a sentence has to stand in those lines, and what is the largest, the most, all or only has to come from the counted ones. No heading, no advice, nothing about how the table was made. In the language of the request.`
+Write two to four short sentences for the person who asked: what the table shows. Each on a line of its own, and at its end in brackets the numbers of the lines it rests on, like [%d] or [1, %d]. Every figure and every name in a sentence has to stand in those lines, and what is the largest, the most, all or only has to come from the counted ones. No heading, no advice, nothing about what's missing in it or how it was made. In the language of the request. Begin with the first sentence, and write each only once.`
 
 const tableSaysBack = `A program held your sentences against the lines. These don't hold:
 %s
-Write only these again so that they hold, one a line, each with its number in front and the lines it rests on in brackets at its end. Leave out what the lines don't bear out. Nothing else.`
+Write these again so that they hold, one a line, each with the lines it rests on in brackets at its end. Leave out what the lines don't bear out. No remarks, and only once.`
 
 // tableFacts is what a program can say of any table.
 func (r *tableRun) tableFacts(in []*tableThing) (facts []string) {
@@ -114,7 +114,6 @@ func (r *tableRun) factRow(t *tableThing) string {
 var (
 	refsRe    = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
 	countedRe = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
-	leadNoRe  = regexp.MustCompile(`^\s*(\d{1,2})[.):]\s+(.*)$`)
 )
 
 // holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names.
@@ -133,7 +132,7 @@ func holdsSentence(s string, lines []string, facts int, message string) string {
 		return "it names no line"
 	}
 	s = refsRe.ReplaceAllString(s, "")
-	var from []string
+	from := []string{lines[0]} // how many rows there are everybody may say
 	for _, n := range on {
 		from = append(from, lines[n-1])
 	}
@@ -144,9 +143,9 @@ func holdsSentence(s string, lines []string, facts int, message string) string {
 			return a.text + " isn't in " + lineNames(on)
 		}
 	}
-	for _, n := range countsIn(s) {
-		if n > 1 && !slices.ContainsFunc(have, func(b tableAmount) bool { return b.full() == float64(n) }) && !hasDigit(s) {
-			return fmt.Sprintf("%d isn't in %s", n, lineNames(on))
+	for _, w := range strings.Fields(plainWords(s)) { // "Three parks": counted by nobody
+		if n := countNames[w]; n > 1 && n < 100 && !slices.ContainsFunc(have, func(b tableAmount) bool { return b.full() == float64(n) }) {
+			return fmt.Sprintf("%q isn't in %s", w, lineNames(on))
 		}
 	}
 	for _, w := range strangeNames(s, src+"\n"+message) {
@@ -167,6 +166,41 @@ func lineNames(on []int) string {
 		return "line " + s[0]
 	}
 	return "lines " + andList(s)
+}
+
+// ownFigures is the thing a sentence names without any of its own values, though it has figures: "Zion and Elk Canyon share
+// the year 1919", when only one of them does.
+func (r *tableRun) ownFigures(s string, in []*tableThing) string {
+	s = refsRe.ReplaceAllString(s, "")
+	var there []tableAmount
+	for _, a := range amountsOf(s, tableUnit{}) {
+		if a.full() != float64(len(in)) {
+			there = append(there, a)
+		}
+	}
+	if len(there) == 0 {
+		return ""
+	}
+	for _, t := range in {
+		if !t.named(s) {
+			continue
+		}
+		own := slices.ContainsFunc(t.cells, func(c tableCell) bool {
+			if c.empty() {
+				return false
+			}
+			for _, a := range amountsOf(c.Value, tableUnit{}) {
+				if slices.ContainsFunc(there, func(b tableAmount) bool { return math.Abs(a.full()-b.full()) <= b.off() }) {
+					return true
+				}
+			}
+			return len(c.Value) > 3 && !hasDigit(c.Value) && strings.Contains(squashed(s), squashed(c.Value))
+		})
+		if !own {
+			return t.name
+		}
+	}
+	return ""
 }
 
 // says has a model write the sentences. None: nobody wrote any that hold.
@@ -205,33 +239,37 @@ func (r *tableRun) says(in []*tableThing) []string {
 		if len(all) == 0 {
 			return nil, errors.New("it wrote nothing")
 		}
-		var bad []string
-		at := []int{}
-		for i, s := range all {
+		wrong := func(s string) string {
 			if why := holdsSentence(s, lines, len(facts), r.p.message); why != "" {
-				at = append(at, i)
-				bad = append(bad, fmt.Sprintf("%d. %q: %s.", len(at), shortLine(s, 200), why))
+				return why
 			}
+			if t := r.ownFigures(s, in); t != "" {
+				return "it names " + t + ", and none of the figures in it is its own"
+			}
+			return ""
 		}
-		if len(bad) > 0 {
+		var bad []string
+		good := slices.DeleteFunc(slices.Clone(all), func(s string) bool {
+			why := wrong(s)
+			if why != "" {
+				bad = append(bad, fmt.Sprintf("%d. %q: %s.", len(bad)+1, shortLine(s, 200), why))
+			}
+			return why != ""
+		})
+		if len(good) < 2 && len(bad) > 0 { // else those that hold are enough
 			r.count("sentences sent back", len(bad))
 			q.Chat, q.Words = said.Chat, fmt.Sprintf(tableSaysBack, strings.Join(bad, "\n"))
 			again, err := r.ask(ctx, on, q)
 			if err != nil && ctx.Err() != nil {
 				return nil, err
 			}
-			anew := map[int]string{}
-			for _, l := range strings.Split(again.Text, "\n") {
-				if m := leadNoRe.FindStringSubmatch(strings.ReplaceAll(l, "**", "")); m != nil {
-					if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(at) && holdsSentence(m[2], lines, len(facts), r.p.message) == "" {
-						anew[at[n-1]] = m[2]
-					}
+			for _, l := range read(again.Text) {
+				if wrong(l) == "" {
+					good = append(good, l)
 				}
 			}
-			for _, i := range at {
-				all[i] = anew[i]
-			}
 		}
+		all = good
 		var out []string
 		for _, s := range all {
 			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !slices.Contains(out, s) {

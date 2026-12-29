@@ -230,9 +230,9 @@ func (m *tableModels) answer(on hydraLane, q hydraPrompt, first string, again bo
 		return m.reads(q, first, again)
 	case q.Phase == "page":
 		if again {
-			return "1. The largest is Red Canyon with 1,366.2 km² [2]."
+			return "The largest is Red Canyon with 1,366.2 km² [2].\nThree parks were founded in 1932, Cedar Ridge among them [3]."
 		}
-		return "The table has 5 rows [1].\nThe largest is Red Canyon with 9,999 km² [2].\nMoose Bay is nice [1]."
+		return "There are 5 rows [2].\nThe largest is Red Canyon with 9,999 km² [2].\nMoose Bay is nice [1].\nCedar Ridge and Elk Canyon both date from 1932 [3, 7]."
 	}
 	m.t.Errorf("nobody knows what to say to %q", q.Title)
 	return ""
@@ -319,15 +319,18 @@ func TestATableFromTheWeb(t *testing.T) {
 		"| Gull Point National Park | 310.3 | 1971 | 1,511,740 |",           // the second one read it right
 		"| Elk Canyon National Park | 145.02 | 1929 | 2,461,269 |",          // acres made into km², and a wrong figure put right
 		"| Pine Hollow National Park | 48.7 | 2002 | 70,406 |",              // not the visitors of the bay its page also speaks of
-		"The table has 5 rows. The largest is Red Canyon with 1,366.2 km².", // a sentence put right, and one left out
+		"\nThere are 5 rows. The largest is Red Canyon with 1,366.2 km².\n", // a sentence put right, and one left out
 	}
 	for _, x := range want {
-		if !strings.Contains(end.Text, x) {
+		if !strings.Contains("\n"+end.Text, x) {
 			t.Errorf("not in the reply: %s", x)
 		}
 	}
 	if strings.Contains(end.Text, "Moose Bay") || strings.Contains(end.Text, "Zanzibar") || strings.Contains(end.Text, "1700") {
 		t.Error("something is in it that doesn't belong")
+	}
+	if strings.Contains(end.Text, "Three parks") || strings.Contains(end.Text, "both date from") {
+		t.Error("a sentence says what the rows don't")
 	}
 	if !strings.HasPrefix(end.Says, "Each row is one national park in Norland or Westland. 5 rows, 15 cells of 15 filled.") {
 		t.Error(end.Says)
@@ -581,5 +584,90 @@ func TestATableThatWasPlannedWrong(t *testing.T) {
 	}
 	if end := l.aTable(); plans != 2 || !strings.Contains(end.Says, "5 rows") {
 		t.Errorf("%d plans: %+v", plans, end)
+	}
+}
+
+// From the message to the table with everything of the app's own between: the question how it's done, steps that are chats of
+// their own, the block's phases.
+func TestAMessageBecomesATable(t *testing.T) {
+	newTableWorld(t)
+	a, o := switchApp(t)
+	hydraLook = 5 * time.Millisecond
+	m := &tableModels{t: t, said: map[string][]hydraPrompt{}, by: map[string][]string{}}
+	var mu sync.Mutex
+	rows := map[string]string{} // by the lines a reading was asked with: its prompt, for when it's told what doesn't hold
+	o.answers = func(said string) string {
+		q := hydraPrompt{Words: said, Phase: "rows"}
+		has := func(s string) bool { return strings.Contains(said, s) }
+		again := false
+		switch {
+		case has("Several computers stand ready"):
+			return `{"way": "table", "why": "It's a table of many real things."}`
+		case has("Somebody asks for a table of real things"):
+			q.Phase = "columns"
+		case has("Name the things you know"):
+			q.Title = "What it knows"
+		case has("Here is what a page") || has("Below is what a page"):
+			q.Title = "Names on a page"
+		case has("Below are things that were found"):
+			q.Title = "Which belong"
+		case has("These are on the list already"):
+			q.Title = "What's missing"
+		case has("A program counted this in it"):
+			q.Phase = "page"
+		case has("A program held your sentences"):
+			q.Phase, again = "page", true
+		case has("One thing that may belong in it is"):
+			q.Title = regexp.MustCompile(`may belong in it is "([^"]+)"`).FindStringSubmatch(said)[1]
+		case has("A program held your answers"):
+			mu.Lock()
+			said = rows["Elk Canyon National Park"]
+			mu.Unlock()
+			if strings.Contains(q.Words, "1700") {
+				return "2: 1700 [1]"
+			} else if strings.Contains(q.Words, "9,999,999") {
+				return "3: NOT THERE"
+			}
+			q.Title, again = "Elk Canyon National Park", true
+		}
+		if q.Phase == "rows" && !again && q.Title != "" {
+			mu.Lock()
+			rows[q.Title] = said
+			mu.Unlock()
+		}
+		return m.answer(hydraLane{}, q, said, again)
+	}
+	gen := hydraSends(t, a, chatReq{Message: parkMessage})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if r == nil || r.Kind != "hydra-table" || r.State != "done" || r.Title != "Parks of the north" || !strings.Contains(s.Messages[1].Content, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 |") {
+		t.Fatalf("%+v\n%s", r, s.Messages[1].Content)
+	}
+	for _, p := range r.Phases {
+		if p.Began == nil || p.Ended == nil {
+			t.Errorf("%s has no end: %+v", p.Name, p)
+		}
+	}
+	says := map[string]string{}
+	for _, st := range r.Steps {
+		says[st.Title] = st.Says
+	}
+	if says["Cedar Ridge National Park"] != "3 of 3 cells" || says["What goes into the table"] != "3 columns" || !strings.HasPrefix(says["Names on a page: List of national parks of Norland (127.0.0.1)"], "6 names") {
+		t.Errorf("%v", says)
+	}
+	if len(s.Messages[1].Pages) != 1 || len(s.Messages[1].Files) != 1 || !strings.Contains(r.Says, "5 rows") {
+		t.Errorf("%+v", s.Messages[1])
+	}
+	// With web search switched off it isn't offered.
+	offers := func() bool {
+		l := a.newHydraLead(s.ID, chatReq{Here: true, Model: "eyes:12b"}, parkMessage)
+		defer l.stop()
+		return slices.ContainsFunc(l.hydraWays(s), func(w *hydraWay) bool { return w.id == "table" })
+	}
+	if !offers() {
+		t.Error("it isn't offered")
+	}
+	a.updateConfig(func(c *Config) { c.WebOff = true })
+	if offers() {
+		t.Error("it's offered with web search off")
 	}
 }
