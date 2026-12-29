@@ -86,6 +86,7 @@ type programWords struct {
 	What string            // for that model: what it does
 	Args map[string]string // and its arguments: one that isn't here, and that isn't needed, the model isn't told of
 	Fill orchArgs          // what a call gets that leaves one out
+	Mute map[string]string // what goes without saying in its answer: a field, and the value it nearly always has ("*": any)
 	Do   string            // for a question, "Let Qwen … in Blender?", and for what came to nothing, "Couldn't … in Blender"
 	Now  string            // the reply's status while it runs
 	Did  string            // the page's line once it has: {name} is what the call gave for name
@@ -293,6 +294,7 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 	l := s.live[id]
 	if !on || was != at {
 		delete(s.live, id)
+		delete(s.listed, id) // the next one may have others
 	} else {
 		l = nil
 	}

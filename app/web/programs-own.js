@@ -11,7 +11,7 @@ const wayOf = (id) => ((programs.list || []).find((p) => p.id === id) || {}).of 
 // What the switch turns on.
 const wayIn = (id) => { const o = ownWay(id); return o && !o.why ? o.id : id; };
 // The chat's own way into it, when the chat goes that one.
-const inOwnWay = (id) => { const o = ownWay(id); return o && o.on && chatWorkIn().includes(o.id) ? o : null; };
+const inOwnWay = (id) => { const o = ownWay(id); return o && (o.on || !o.server) && chatWorkIn().includes(o.id) ? o : null; };
 
 // What the switch's note says of it: with it off, what it would do; with it on, what it does.
 function ownNote(p, who, on, small) {

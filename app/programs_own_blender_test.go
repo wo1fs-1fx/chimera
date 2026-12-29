@@ -87,7 +87,7 @@ func runIn(t *testing.T, b *ownBlender, code string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := readProgramAnswer(said.whole, said.Failed)
+	x := readProgramAnswer(said.whole, said.Failed, nil)
 	return x.printed + x.gave + x.wrong
 }
 
