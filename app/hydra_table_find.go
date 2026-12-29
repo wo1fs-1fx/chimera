@@ -72,7 +72,7 @@ func (p *tablePlan) thingTokens(name string) []string {
 	return ws
 }
 
-// gather puts all forms of one thing together: Zion and Zion National Park, X-T1 and Fujifilm X-T1.
+// gather puts all forms of one thing together: Zion and Zion National Park, X-T1 and Harbor X-T1.
 func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	by := map[string]*tableThing{}
 	for _, f := range found {
@@ -132,7 +132,7 @@ func (t *tableThing) join(o *tableThing) {
 
 func hasDigit(s string) bool { return strings.ContainsAny(s, "0123456789") }
 
-// shortForms puts a short form to the only longer one it ends: "X-T1" to "Fujifilm X-T1", where what stands before it
+// shortForms puts a short form to the only longer one it ends: "X-T1" to "Harbor X-T1", where what stands before it
 // begins other names too, as a maker's does.
 func (p *tablePlan) shortForms(all []*tableThing) []*tableThing {
 	tokens := make([][]string, len(all))

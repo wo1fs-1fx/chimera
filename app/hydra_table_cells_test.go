@@ -230,7 +230,7 @@ func TestWhatAPageSaysWithAFigure(t *testing.T) {
 		{aColumn(tableNumber, "Weight", "grams"), "440 g", "It weighs 440 g and has two dials.", ""},
 		{aColumn(tableNumber, "Size", "acres"), "146,597", "Area: 146,597 acres (229.058 sq mi; 59,326 ha; 593.26 km2)", ""},
 		{aColumn(tableNumber, "Visitors", "visitors a year"), "4,984,525", "Visitors: 4,984,525 (in 2025)", "in 2025"},
-		{aColumn(tableNumber, "Visitors", "visitors a year"), "1,967,367", "Name: Cedar | Recreation visitors (2025): 1,967,367 | Text: nice", "2025"},
+		{aColumn(tableNumber, "Visitors", "visitors a year"), "1,967,367", "Name: Cedar | Recreation visitors (2025): 1,967,367 | Text: nice", "in 2025"},
 		{aColumn(tableNumber, "Price", "US dollars"), "$750", "Price: US$750 body only, US$850 with 16-50mm kit lens", "body only"},
 		{aColumn(tableNumber, "Price", "US dollars"), "850", "Price: US$750 body only, US$850 with 16-50mm kit lens", "with 16-50mm kit lens"},
 		{aColumn(tableNumber, "Price", "US dollars"), "1,699", "Intro price: USD 1,699 JPY 253,000", ""},

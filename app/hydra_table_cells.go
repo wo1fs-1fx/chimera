@@ -337,6 +337,7 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 var (
 	withFigureRe  = regexp.MustCompile(`(?i)^(?:as of|in (?:[a-z]+ )?(?:19|20)\d\d\b|incl\b|included?\b|includes\b|including\b|excl\b|excluding\b|with\b|without\b|body\b|kit\b|only\b|for (?:the )?(?:body|kit)\b|at launch\b|before tax|plus tax|inkl\b|mit\b|ohne\b|avec\b|sans\b|con\b|sin\b)`)
 	withFigureEnd = regexp.MustCompile(` \| | … |[;()\[\]]|[,.](?:\s|$)|[$€£¥₹₩]`)
+	onlyYearRe    = regexp.MustCompile(`(?i)^(?:(?:in|as of|for|from)\s+)?((?:19|20)\d\d)$`)
 	danglingRe    = regexp.MustCompile(`(?i)(?:[\s,;:–-]+(?:and|or|with|for|the|a|an|to|of|in|at|but|while|und|oder|mit))+[\s,;:–-]*$`)
 	onlyAboutRe   = regexp.MustCompile(`(?i)\b(?:approx(?:imately)?|about|around|roughly|circa|ca|or|and|estimated)\b`)
 )
@@ -351,6 +352,9 @@ func (c *tableColumn) sayMore(words string, at, end int) string {
 		}
 		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || c.sameAgain(s) {
 			return ""
+		}
+		if m := onlyYearRe.FindStringSubmatch(s); m != nil { // "2025" in one place and "in 2025" in the next
+			return "in " + m[1]
 		}
 		return cutAtWord(s, 48)
 	}
