@@ -534,37 +534,17 @@ func (t *gameTrial) monster(m monsterTried) {
 		t.bad("none", 0, "It never comes into being.")
 		return
 	}
-	moves := map[string]bool{
-		"walks": m.Ground >= .9 && m.Begins >= -65 && m.Begins <= 40, "runs": m.Ground >= .85 && m.Quickest <= -38, "hops": m.Hops >= 2, "flies": m.Low >= 12 && m.High-m.Low >= 7,
-		"swoops": m.First >= 50 && m.High-m.Low >= 35, "rises": m.First < -4 && m.High >= 0, "stays": m.Ground >= .9 && math.Abs(m.Own) <= 14,
-		"circles": m.Low >= 8 && m.High-m.Low >= 13 && m.Swing >= 60 && m.Turns >= 1, "blinks": m.Hidden >= 1 && m.Hides <= .75*max(.1, m.Secs)}
-	if x.Attacks == "charges" && x.Moves == "stays" { // it stands until it rushes
-		moves["stays"] = m.Ground >= .9 && math.Abs(m.Begins) <= 14
+	if off := m.offFrom(x); len(off) > 0 {
+		t.bad("moves", move, "It should be one that %s (%s). What is not so: %s. Measured while it could be seen (%v s): on the ground %d %% of the time, its feet between %.0f and %.0f points above the ground, %.0f at the beginning; its own speed %.0f on average, %.0f at the start, %.0f at its fastest (minus is to the left).",
+			x.Moves, gameMeans(gameMoves, x.Moves), strings.Join(off, "; "), m.Secs, percentOf(m.Ground), m.Low, m.High, m.First, m.Own, m.Begins, m.Quickest)
 	}
-	if !moves[x.Moves] {
-		t.bad("moves", move, "It should be one that %s (%s). Measured while it could be seen (%v s): on the ground %d %% of the time, %.0f hops, its feet between %.0f and %.0f points above the ground, %.0f at the beginning; its own speed %.0f on average, %.0f at the start, %.0f at its fastest (minus is to the left), it swung by %.0f and turned round %.0f times; m.hidden was true %.0f times, %v s in all.",
-			x.Moves, gameMeans(gameMoves, x.Moves), m.Secs, percentOf(m.Ground), m.Hops, m.Low, m.High, m.First, m.Own, m.Begins, m.Quickest, m.Swing, m.Turns, m.Hidden, m.Hides)
-	}
-	attacks := map[string]bool{"touch": true, "charges": m.Quickest <= m.Begins-70, "shoots": m.Shots >= 1 && m.Straight, "lobs": m.Shots >= 1 && m.Lobbed, "drops": m.Shots >= 1 && m.Dropped, "bursts": m.Burst >= 3,
-		"guards": m.Guards >= .12 && m.Guards <= .85, "explodes": m.Ends >= 3}
 	shoot := t.at(`G\.shoot\s*\(`)
-	if !attacks[x.Attacks] {
-		shots := fmt.Sprintf("%.0f shots", m.Shots)
-		switch {
-		case m.Shots > 0:
-			shots += fmt.Sprintf(", the first %v s after it came, at most %.0f at once", m.FirstShot, m.Burst)
-		case slices.Contains([]string{"touch", "charges", "guards", "explodes"}, x.Attacks):
-		case m.Asked == 0: // (what it waited for began anew each time it vanished, on Dec 29 2026)
-			shots += fmt.Sprintf(": G.shoot was never called in the %v s it could be seen, so what it waits for comes too late or never", m.Secs)
-		default:
-			shots += ": G.shoot was only called when it was out of the picture or already at the hero"
-		}
+	if off := m.offInAttack(x.Attacks); off != "" {
 		line := shoot
 		if line == 0 || x.Attacks == "charges" || x.Attacks == "guards" {
 			line = move
 		}
-		t.bad("attacks", line, `It should be one whose attack "%s": %s. Measured: %s; its own speed %.0f at the start and %.0f at its fastest; m.guard was true %d %% of the time; end(m, G) shot %.0f times.`,
-			x.Attacks, gameMeans(gameAttacks, x.Attacks), shots, m.Begins, m.Quickest, percentOf(m.Guards), m.Ends)
+		t.bad("attacks", line, `It should be one whose attack "%s": %s. What is not so: %s.`, x.Attacks, gameMeans(gameAttacks, x.Attacks), off)
 	}
 	if m.Asked > 9*max(1, m.Secs) {
 		t.bad("too many shots", shoot, "It calls G.shoot %.0f times in %v seconds: let it wait between two attacks.", m.Asked, m.Secs)
@@ -581,6 +561,94 @@ func (t *gameTrial) monster(m monsterTried) {
 	if !slices.Contains([]string{"touch", "charges", "guards"}, x.Attacks) && !t.another() {
 		t.bad("lacks shot", 0, `The picture "shot" is missing: what it shoots.`)
 	}
+}
+
+// offFrom is in what a monster moves otherwise than planned: each with what was measured, and what's right. Told only that it
+// should circle, with all that was measured, a model mended the wrong thing three times: its feet touched the ground
+// (Dec 29 2026).
+func (m monsterTried) offFrom(x *gameMonster) (off []string) {
+	is := func(right bool, format string, args ...any) {
+		if !right {
+			off = append(off, fmt.Sprintf(format, args...))
+		}
+	}
+	grounded := func(least float64) {
+		is(m.Ground >= least, "it is in the air for %d %% of the time, and has to stay on the ground", percentOf(1-m.Ground))
+	}
+	switch x.Moves {
+	case "walks":
+		grounded(.9)
+		is(m.Begins >= -65 && m.Begins <= 40, "m.vx is %.0f at the start: from -35 to 15 is right", m.Begins)
+	case "runs":
+		grounded(.85)
+		is(m.Quickest <= -38, "it is never quicker to the left than m.vx = %.0f: from -45 to -90 is right", m.Quickest)
+	case "hops":
+		is(m.Hops >= 2, "it makes %.0f hops of 14 points or more: two at least", m.Hops)
+	case "flies":
+		is(m.Low >= 12, "its feet come down to %.0f points above the ground: never lower than 15", m.Low)
+		is(m.High-m.Low >= 7, "it goes up and down by only %.0f points: 8 at least", m.High-m.Low)
+	case "swoops":
+		is(m.First >= 50, "it comes in %.0f points above the ground: 70 at least", m.First)
+		is(m.High-m.Low >= 35, "it goes down by only %.0f points: 40 at least", m.High-m.Low)
+	case "rises":
+		is(m.First < -4, "it begins %.0f points above the ground, and has to begin below it: m.y = G.ground + 40 in start", m.First)
+		is(m.High >= 0, "it never comes out of the ground: its feet stay %.0f points below", -m.High)
+	case "stays":
+		grounded(.9)
+		if x.Attacks == "charges" { // it stands until it rushes
+			is(math.Abs(m.Begins) <= 14, "m.vx is %.0f at the start: 0 is right", m.Begins)
+		} else {
+			is(math.Abs(m.Own) <= 14, "m.vx is %.0f on average: 0 is right", m.Own)
+		}
+	case "circles":
+		is(m.Low >= 8, "its feet come down to %.0f points above the ground: never lower than 12, so the middle of its way has to be higher", m.Low)
+		is(m.High-m.Low >= 13, "it goes up and down by only %.0f points: 15 at least", m.High-m.Low)
+		is(m.Swing >= 60, "m.vx swings by only %.0f in all: between about -90 and 60 is right", m.Swing)
+		is(m.Turns >= 1, "it never flies back to the right")
+	case "blinks":
+		is(m.Hidden >= 1, "m.hidden was never true")
+		is(m.Hides <= .75*max(.1, m.Secs), "m.hidden was true for %v of the %v s: 0.3 to 0.6 s each time is right", m.Hides, m.Secs)
+	}
+	return off
+}
+
+// offInAttack is what isn't as planned in how a monster attacks, "" for nothing.
+func (m monsterTried) offInAttack(attacks string) string {
+	switch attacks {
+	case "charges":
+		if m.Quickest <= m.Begins-70 {
+			return ""
+		}
+		return fmt.Sprintf("its own speed is %.0f at the start and %.0f at its fastest", m.Begins, m.Quickest)
+	case "guards":
+		if m.Guards >= .12 && m.Guards <= .85 {
+			return ""
+		}
+		return fmt.Sprintf("m.guard was true %d %% of the time", percentOf(m.Guards))
+	case "explodes":
+		if m.Ends >= 3 {
+			return ""
+		}
+		return fmt.Sprintf("end(m, G) shot %.0f times", m.Ends)
+	case "shoots", "lobs", "drops", "bursts":
+	default:
+		return ""
+	}
+	switch {
+	case m.Shots == 0 && m.Asked == 0: // (what it waited for began anew each time it vanished, on Dec 29 2026)
+		return fmt.Sprintf("G.shoot was never called in the %v s it could be seen, so what it waits for comes too late or never", m.Secs)
+	case m.Shots == 0:
+		return "G.shoot was only called when it was out of the picture or already at the hero"
+	case attacks == "bursts" && m.Burst < 3:
+		return fmt.Sprintf("at most %.0f shots came at once", m.Burst)
+	case attacks == "shoots" && !m.Straight:
+		return "none of its shots flew towards the hero: their vx was too small"
+	case attacks == "lobs" && !m.Lobbed:
+		return "none of its shots went up first and fell then: a vy of about -190 and a gravity of about 420 are needed"
+	case attacks == "drops" && !m.Dropped:
+		return "none of its shots fell from 45 points above the ground or higher: it was too low, or threw them up or far to the side"
+	}
+	return ""
 }
 
 func (t *gameTrial) boss(m bossTried) {

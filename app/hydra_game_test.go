@@ -266,3 +266,36 @@ func TestARushCanBeJumpedOver(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// What goes back says which part of the plan isn't so, and what's right.
+func TestWhatIsOffInAMonstersWay(t *testing.T) {
+	fine := map[string]monsterTried{
+		"walks": {Ground: 1, Begins: -20}, "runs": {Ground: 1, Quickest: -60}, "hops": {Hops: 3}, "flies": {Low: 30, High: 45}, "swoops": {First: 80, High: 80, Low: 10}, "rises": {First: -40, High: 0}, "stays": {Ground: 1},
+		"circles": {Low: 20, High: 50, Swing: 140, Turns: 2}, "blinks": {Hidden: 2, Hides: 1, Secs: 2.5}}
+	for _, w := range gameMoves {
+		m, ok := fine[w.word]
+		if off := m.offFrom(&gameMonster{Moves: w.word, Attacks: "touch"}); !ok || len(off) > 0 {
+			t.Errorf("%s: %q", w.word, off)
+		}
+		if off := (monsterTried{Secs: 2, Hides: 1.9, First: 20, High: -9, Low: -9, Own: 40, Begins: 90}).offFrom(&gameMonster{Moves: w.word, Attacks: "touch"}); len(off) == 0 {
+			t.Errorf("%s: nothing is wrong with it", w.word)
+		}
+	}
+	m := fine["circles"]
+	m.Low = 0
+	if off := m.offFrom(&gameMonster{Moves: "circles"}); len(off) != 1 || off[0] != "its feet come down to 0 points above the ground: never lower than 12, so the middle of its way has to be higher" {
+		t.Errorf("%q", off)
+	}
+	for attack, m := range map[string]monsterTried{"touch": {}, "charges": {Begins: -20, Quickest: -150}, "guards": {Guards: .5}, "explodes": {Ends: 4}, "shoots": {Shots: 2, Straight: true}, "lobs": {Shots: 1, Lobbed: true}, "drops": {Shots: 1, Dropped: true}, "bursts": {Shots: 4, Burst: 4}} {
+		if off := m.offInAttack(attack); off != "" {
+			t.Errorf("%s: %q", attack, off)
+		}
+		if off := (monsterTried{Shots: 1, Secs: 2}).offInAttack(attack); off == "" && attack != "touch" {
+			t.Errorf("%s: nothing is wrong with it", attack)
+		}
+	}
+	m = monsterTried{Ground: 1, Own: -60}
+	if off := m.offFrom(&gameMonster{Moves: "stays", Attacks: "charges"}); len(off) != 0 {
+		t.Errorf("it stands until it rushes: %q", off)
+	}
+}
