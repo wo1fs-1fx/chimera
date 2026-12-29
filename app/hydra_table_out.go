@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"encoding/csv"
 	"encoding/json"
@@ -70,20 +71,26 @@ type tablePageCell struct {
 	Why string  `json:"why,omitempty"`
 }
 
-// sorted is the rows in the table's own order: by the column the plan names, the largest figures first, else by name.
+// sorted is the rows in the table's own order: by the column the plan names, the largest figures first unless the message
+// wants the smallest, else by name. Those without a value there come last.
 func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 	in = slices.Clone(in)
 	k := r.p.order
 	slices.SortStableFunc(in, func(a, b *tableThing) int {
 		if k >= 0 {
 			x, y := a.cells[k], b.cells[k]
-			switch {
-			case x.empty() != y.empty():
+			if x.empty() != y.empty() {
 				return map[bool]int{true: 1, false: -1}[x.empty()]
-			case r.p.Columns[k].Kind == tableNumber && x.Num != y.Num:
-				return map[bool]int{true: -1, false: 1}[x.Num > y.Num]
-			case x.Value != y.Value:
-				return strings.Compare(foldName(x.Value), foldName(y.Value))
+			}
+			d := strings.Compare(foldName(x.Value), foldName(y.Value))
+			if r.p.Columns[k].Kind == tableNumber {
+				d = cmp.Compare(x.Num, y.Num)
+			}
+			if !r.p.up {
+				d = -d
+			}
+			if d != 0 {
+				return d
 			}
 		}
 		return strings.Compare(foldName(a.name), foldName(b.name))
@@ -127,10 +134,7 @@ func (t *tableThing) source() string {
 // page is the table as a page of its own.
 func (r *tableRun) page(in []*tableThing, out []tableLeft, says []string, final bool) (string, error) {
 	p := r.p
-	d := tablePageData{One: p.nameHead(), Order: p.order, Up: true}
-	if p.order >= 0 && p.Columns[p.order].Kind == tableNumber {
-		d.Up = false
-	}
+	d := tablePageData{One: p.nameHead(), Order: p.order, Up: p.up}
 	for _, c := range p.Columns {
 		d.Columns = append(d.Columns, tablePageColumn{c.Name, c.Kind, c.Unit, c.Counts})
 	}
@@ -407,10 +411,22 @@ func (r *tableRun) bring(says []string, final bool) (rows int, reply string) {
 	return len(in), reply
 }
 
-// chosen is as many rows as were asked for: the most named first, those that say next to nothing last.
+// chosen is as many rows as were asked for: those that come first by their figures where the message wants the largest or
+// the oldest, else those that were picked first, and any that say next to nothing last.
 func (r *tableRun) chosen(in []*tableThing, out *[]tableLeft) []*tableThing {
 	if r.p.many == 0 || len(in) <= r.p.many {
 		return in
+	}
+	if k := r.p.rank; k >= 0 {
+		in = r.sorted(in)
+		for _, t := range in[r.p.many:] {
+			why := fmt.Sprintf("no page that was read says its %s, and that decides which come first", lowerFirstWord(r.p.Columns[k].Name))
+			if !t.cells[k].empty() {
+				why = fmt.Sprintf("%s: %s, and %d others come before it", r.p.Columns[k].Name, t.cells[k].Value, r.p.many)
+			}
+			*out = append(*out, tableLeft{t.name, why, t.page()})
+		}
+		return in[:r.p.many]
 	}
 	bare := func(t *tableThing) int {
 		n := 0
@@ -424,7 +440,7 @@ func (r *tableRun) chosen(in []*tableThing, out *[]tableLeft) []*tableThing {
 	in = slices.Clone(in)
 	slices.SortStableFunc(in, func(a, b *tableThing) int { return bare(a) - bare(b) })
 	for _, t := range in[r.p.many:] {
-		*out = append(*out, tableLeft{t.name, fmt.Sprintf("it belongs too, but %d were asked for, and others were named more often", r.p.many), t.page()})
+		*out = append(*out, tableLeft{t.name, fmt.Sprintf("it belongs too, but %d were asked for, and others were picked before it", r.p.many), t.page()})
 	}
 	return in[:r.p.many]
 }

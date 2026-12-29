@@ -329,6 +329,7 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 var (
 	withFigureRe  = regexp.MustCompile(`(?i)^(?:as of|in (?:[a-z]+ )?(?:19|20)\d\d\b|incl\b|included?\b|includes\b|including\b|excl\b|excluding\b|with\b|without\b|body\b|kit\b|only\b|for (?:the )?(?:body|kit)\b|at launch\b|before tax|plus tax|inkl\b|mit\b|ohne\b|avec\b|sans\b|con\b|sin\b)`)
 	withFigureEnd = regexp.MustCompile(` \| | … |[;()\[\]]|[,.](?:\s|$)|[$€£¥₹₩]`)
+	danglingRe    = regexp.MustCompile(`(?i)(?:[\s,;:–-]+(?:and|or|with|for|the|a|an|to|of|in|at|but|while|und|oder|mit))+[\s,;:–-]*$`)
 	onlyAboutRe   = regexp.MustCompile(`(?i)\b(?:approx(?:imately)?|about|around|roughly|circa|ca|or|and|estimated)\b`)
 )
 
@@ -336,8 +337,11 @@ var (
 // battery is in it. Rows that look alike may differ there. What only gives the figure in another unit isn't that.
 func (c *tableColumn) sayMore(words string, at, end int) string {
 	fits := func(s string) string {
-		s = strings.TrimSpace(s)
-		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || utf8.RuneCountInString(s) > 60 || c.sameAgain(s) {
+		s = strings.TrimSpace(danglingRe.ReplaceAllString(cutAtWord(strings.TrimSpace(s), 60), ""))
+		if u, _ := columnUnit(s); u.known() && len(strings.Fields(s)) == 1 { // "(USD)"
+			return ""
+		}
+		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || c.sameAgain(s) {
 			return ""
 		}
 		return cutAtWord(s, 48)

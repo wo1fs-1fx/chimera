@@ -95,7 +95,11 @@ func tableTooFew(p *tablePlan, things []*tableThing) string {
 func (r *tableRun) most(things []*tableThing) []*tableThing {
 	n := min(tableThingsMax, int(time.Until(r.until(.85)).Seconds()/9)*max(len(r.l.lanes()), 1))
 	if r.p.many > 0 {
-		n = min(n, r.p.many+max(r.p.many/3, 3))
+		spare := max(r.p.many/3, 3)
+		if r.p.rank >= 0 { // which come first is only known once their figures are
+			spare = max(r.p.many/2, 5)
+		}
+		n = min(n, r.p.many+spare)
 	}
 	if len(things) <= n {
 		return things

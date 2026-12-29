@@ -702,3 +702,70 @@ func TestAMessageBecomesATable(t *testing.T) {
 		t.Error("it's offered with web search off")
 	}
 }
+
+// "The two oldest parks": several computers pick from what was found, each with another part of the list first, and in the
+// end the years decide, not the votes.
+func TestSoManyRowsOfThoseThatComeFirst(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	l.goal = "A table of the two oldest national parks in Norland and Westland with their size and how many people come a year."
+	var mu sync.Mutex
+	begins := map[string]bool{}
+	m.hook = func(ctx context.Context, on hydraLane, q hydraPrompt) (string, error, bool) {
+		switch {
+		case q.Phase == "columns":
+			plan := strings.Replace(parkPlan, `"many": 0`, `"many": 2`, 1)
+			plan = strings.Replace(plan, `"asked": "the year they were founded"`, `"asked": ""`, 1)
+			return strings.Replace(plan, `"limits": []`, `"limits": [], "first": {"column": "founded", "by": "least"}`, 1), nil, true
+		case strings.HasPrefix(q.Title, "What it knows"):
+			if !strings.Contains(q.Words, "those that come first of all by this, the earliest first: Founded (the year it became a national park)") {
+				t.Errorf("it asks for: %s", q.Words)
+			}
+		case strings.HasPrefix(q.Title, "Which 2 go in"):
+			list := regexp.MustCompile(`(?m)^(\d+)\. (.*)$`).FindAllStringSubmatch(q.Words, -1)
+			mu.Lock()
+			begins[list[0][2]] = true
+			mu.Unlock()
+			picks := []string{}
+			for _, name := range []string{"Gull Point", "Elk Canyon"} { // one of them isn't among the oldest
+				for _, x := range list {
+					if strings.HasPrefix(x[2], name) {
+						picks = append(picks, x[1])
+					}
+				}
+			}
+			return "Let me see.\nPICK: " + strings.Join(picks, ", ") + ", 99", nil, true
+		case q.Phase == "page":
+			return "There are 2 rows [1].", nil, true
+		}
+		return "", nil, false
+	}
+	end := l.aTable()
+	i, j := strings.Index(end.Text, "| Elk Canyon National Park | 145.02 | 1929 |"), strings.Index(end.Text, "| Cedar Ridge National Park | 593.26 | 1932 |")
+	if i < 0 || j < i || strings.Contains(end.Text, "Gull Point") {
+		t.Errorf("%s\n%s", end.Why, end.Text)
+	}
+	if len(begins) < 3 {
+		t.Errorf("everybody had the list in the same order: %v", begins)
+	}
+	s, _ := l.app.sessions.Get(l.run)
+	page, _ := os.ReadFile(filepath.Join(s.Folder, "Parks of the north.html"))
+	if !strings.Contains(string(page), "Gull Point National Park</a>: Founded: 1971, and 2 others come before it.") {
+		t.Error("the page doesn't say why one is left out")
+	}
+
+	// Without a figure to go by it's the votes.
+	p := &tablePlan{message: "two parks", many: 2, rank: -1}
+	r := l.newTable(p)
+	var things []*tableThing
+	for _, name := range []string{"Alder", "Birch", "Gull Point", "Elk Canyon", "Fern"} {
+		things = append(things, &tableThing{name: name, by: map[string]bool{}})
+	}
+	got := r.choose(things)
+	if got[0].name != "Gull Point" || got[1].name != "Elk Canyon" || got[2].name != "Alder" {
+		t.Errorf("picked %s, %s, %s", got[0].name, got[1].name, got[2].name)
+	}
+	if p.many = 5; len(r.choose(things)) != 5 {
+		t.Error("nothing to pick there")
+	}
+}

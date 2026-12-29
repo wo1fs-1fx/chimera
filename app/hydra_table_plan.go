@@ -31,6 +31,7 @@ type tablePlan struct {
 	Subject  string         `json:"subject"`
 	Columns  []*tableColumn `json:"columns"`
 	Limits   []*tableLimit  `json:"limits"`
+	First    tableFirstBy   `json:"first"`
 	Order    string         `json:"order"`
 	Corners  []string       `json:"corners"` // parts of all of them, so that several who each think of one forget nothing
 	Lists    []string       `json:"lists"`
@@ -40,6 +41,14 @@ type tablePlan struct {
 	many    int             // how many rows were asked for, 0 for all there are
 	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
 	order   int             // the column it's sorted by, -1 for the name
+	up      bool            // from the smallest or the earliest on
+	rank    int             // the column that says which come first, where the message wants those: "the twenty largest lakes"; else -1
+}
+
+// tableFirstBy is by which column the message wants the first ones, and whether that's the most of it or the least.
+type tableFirstBy struct {
+	Column string `json:"column"`
+	By     string `json:"by"`
 }
 
 // tableLimit is what the message says a column may hold at least or at most.
@@ -79,6 +88,7 @@ Answer with this JSON and nothing else:
  "subject": "other",
  "columns": [{"name": "one to three words", "asked": "the words of the message that want it, copied", "kind": "number", "unit": "what it's measured in", "counts": "what counts as the answer, in one sentence", "look": ["words", "pages", "use"], "of": []}],
  "limits": [],
+ "first": {"column": "", "by": "most"},
  "order": "the name of the column to sort it by, or empty for the names",
  "corners": ["a part of all these things, in a few words"],
  "lists": ["what an encyclopedia would call a list of them"],
@@ -93,6 +103,7 @@ Answer with this JSON and nothing else:
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
 - subject: "AI models" or "software" if that's what the rows are, else "other".
 - limits: only where the message itself sets a number, a year or a day for one of the columns, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"}. Otherwise [].
+- first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). That column is there even if the message doesn't ask for it, with "asked" empty. Otherwise leave "column" empty.
 - corners: three to six parts that make up all of them together, so that people who each think of one part forget none: by place, by time, by maker or by kind, like "those in the north" or "those from before 1950". Name no single things there.
 - lists and searches: two to four each.
 Write in the language of the message, but "kind" and "subject" as they stand here.
@@ -330,7 +341,7 @@ func (p *tablePlan) faults() (bad []string) {
 		switch {
 		case c.Asked != "" && !inMessage(c.Asked):
 			bad = append(bad, fmt.Sprintf(`the column %q has %q for "asked", and that isn't in the message`, name, shortLine(c.Asked, 60)))
-		case c.Asked == "" && asked > 0:
+		case c.Asked == "" && asked > 0 && squashed(name) != squashed(p.First.Column):
 			bad = append(bad, fmt.Sprintf("the message doesn't ask for the column %q", name))
 		}
 	}
@@ -339,21 +350,35 @@ func (p *tablePlan) faults() (bad []string) {
 	} else if own > tableColumnsMost {
 		bad = append(bad, fmt.Sprintf(`"columns" has %d, and %d is the most`, own, tableColumnsMost))
 	}
+	if s := strings.TrimSpace(p.First.Column); s != "" {
+		at := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(s) })
+		if at < 0 {
+			bad = append(bad, fmt.Sprintf(`"first" goes by %q, and there's no such column`, s))
+		} else if !measuredKind(tableKind(p.Columns[at])) {
+			bad = append(bad, fmt.Sprintf(`"first" goes by %q, and that's no number, year or day`, s))
+		}
+	}
 	for _, x := range p.Limits {
 		if x == nil {
 			continue
 		}
-		if !slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) }) {
+		at := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) })
+		if at < 0 {
 			bad = append(bad, fmt.Sprintf("a limit is on %q, and there's no such column", x.Column))
 			continue
 		}
 		for _, v := range []any{x.Least, x.Most} {
-			if s := limitSaid(v); s != "" && !saidIn(p.message, s) {
+			if s := limitSaid(v); s != "" && !p.Columns[at].saidIn(p.message, s) {
 				bad = append(bad, fmt.Sprintf("the limit %s on %q isn't in the message: leave it out, or put what it stands for under \"belongs\"", s, x.Column))
 			}
 		}
 	}
 	return bad
+}
+
+// measuredKind is whether what a column holds has a first and a last.
+func measuredKind(kind string) bool {
+	return kind == tableNumber || kind == tableYear || kind == tableDate
 }
 
 // tableKind is a column's kind, also where a model has a word of its own for it; "" for none.
@@ -390,17 +415,33 @@ func limitSaid(v any) string {
 	return ""
 }
 
-// saidIn is whether the message says a limit: the figure itself, or the year of a date.
-func saidIn(message, limit string) bool {
-	if d := datesIn(limit); len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
+// limit is a limit as the column's cells have it: "1 kg" is 1000 where they hold grams.
+func (c *tableColumn) limit(s string) (x float64, ok bool) {
+	unit, scale := columnUnit(c.Unit)
+	a := amountsOf(s, unit)
+	switch {
+	case len(a) == 0:
+		return 0, false
+	case a[0].unit.known() && a[0].unit.of == unit.of:
+		return (a[0].base() - unit.plus) / unit.times / scale, true
+	case a[0].times > 1:
+		return a[0].full() / scale, true
+	}
+	return a[0].n, true
+}
+
+// saidIn is whether the message says a limit: the figure itself, also in another unit, or the year of a date.
+func (c *tableColumn) saidIn(message, limit string) bool {
+	if d := datesIn(limit); tableKind(c) != tableNumber && len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
 		return strings.Contains(message, d[0][:4])
 	}
 	want := amountsOf(limit, tableUnit{})
 	if len(want) == 0 {
 		return false
 	}
+	x, _ := c.limit(limit)
 	for _, a := range amountsOf(message, tableUnit{}) {
-		if a.n == want[0].n || a.full() == want[0].full() {
+		if y, ok := c.limit(a.text); a.n == want[0].n || a.full() == want[0].full() || ok && math.Abs(x-y) <= .005*math.Abs(x) {
 			return true
 		}
 	}
@@ -446,7 +487,7 @@ func (p *tablePlan) tidy() {
 			continue
 		}
 		c.Name = line(c.Name, 40)
-		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" || len(cols) == tableColumnsMost ||
+		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && squashed(c.Name) != squashed(p.First.Column) || len(cols) == tableColumnsMost ||
 			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
 			continue
 		}
@@ -472,18 +513,25 @@ func (p *tablePlan) tidy() {
 	column := func(name string) int {
 		return slices.IndexFunc(cols, func(c *tableColumn) bool { return squashed(c.Name) == squashed(name) && name != "" })
 	}
-	p.order = column(p.Order)
+	p.order, p.rank = column(p.Order), column(p.First.Column)
+	p.up = p.order < 0 || cols[p.order].Kind != tableNumber
+	if p.rank >= 0 && !measuredKind(cols[p.rank].Kind) {
+		p.rank = -1
+	}
+	if p.rank >= 0 { // then that's its order as well
+		p.order, p.up = p.rank, strings.EqualFold(strings.TrimSpace(p.First.By), "least")
+	}
 	p.Limits = slices.DeleteFunc(p.Limits, func(x *tableLimit) bool {
 		if x == nil {
 			return true
 		}
-		if x.col = column(x.Column); x.col < 0 || !slices.Contains([]string{tableNumber, tableYear, tableDate}, cols[x.col].Kind) {
+		if x.col = column(x.Column); x.col < 0 || !measuredKind(cols[x.col].Kind) {
 			return true
 		}
-		if s := limitSaid(x.Least); saidIn(p.message, s) {
+		if s := limitSaid(x.Least); cols[x.col].saidIn(p.message, s) {
 			x.least = s
 		}
-		if s := limitSaid(x.Most); saidIn(p.message, s) {
+		if s := limitSaid(x.Most); cols[x.col].saidIn(p.message, s) {
 			x.most = s
 		}
 		return x.least == "" && x.most == ""
@@ -600,7 +648,20 @@ func (p *tablePlan) frame() string {
 	return b.String()
 }
 
-// column is how a reader is told of a column.
+// wanted is which of all there are a table of so many has.
+func (p *tablePlan) wanted() string {
+	if p.rank < 0 {
+		return "the ones that fit the words of the message best, as somebody who knows the subject well would pick them"
+	}
+	c := p.Columns[p.rank]
+	first := map[bool]string{true: "the lowest first", false: "the highest first"}[p.up]
+	if c.Kind != tableNumber {
+		first = map[bool]string{true: "the earliest first", false: "the latest first"}[p.up]
+	}
+	return fmt.Sprintf("those that come first of all by this, %s: %s (%s)", first, c.Name, firstOf(c.Counts, c.Name))
+}
+
+// told is how a reader is told of a column.
 func (c *tableColumn) told(n int) string {
 	what := map[string]string{tableWords: "a few words", tableYear: "a year", tableDate: "a day, as much of it as is said", tableYesNo: "yes or no", tableOne: "one of: " + strings.Join(c.Of, ", "),
 		tableQuote: "one sentence, copied as it stands"}[c.Kind]

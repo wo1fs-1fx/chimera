@@ -216,6 +216,8 @@ func TestWhatAPageSaysWithAFigure(t *testing.T) {
 		{aColumn(tableNumber, "Price", "US dollars"), "$750", "Price: US$750 body only, US$850 with 16-50mm kit lens", "body only"},
 		{aColumn(tableNumber, "Price", "US dollars"), "850", "Price: US$750 body only, US$850 with 16-50mm kit lens", "with 16-50mm kit lens"},
 		{aColumn(tableNumber, "Price", "US dollars"), "1,699", "Intro price: USD 1,699 JPY 253,000", ""},
+		{aColumn(tableNumber, "Price", "US dollars"), "3,499", "Intro price: MSRP $3,499 (USD) £2,239.00 (GBP) 2019", ""},
+		{aColumn(tableNumber, "Price", "US dollars"), "$899", "Its MSRP is $899 for the body and $999 with a lens.", "for the body"},
 	} {
 		h, why := x.c.check(x.value, x.words)
 		if why != "" || h.cell.More != x.want {
@@ -306,6 +308,14 @@ func TestThePlanOfATable(t *testing.T) {
 	p, _ = readTablePlan(strings.Replace(parkPlan, "in Norland or Westland.", "in Norland or Westland, with its size, the year it was founded and its visitors.", 1), parkMessage)
 	if p.Row != "Each row is one national park in Norland or Westland." {
 		t.Errorf("what a row is says what the columns do: %q", p.Row)
+	}
+	// Those that come first by a column: it's there though nobody asked for it, and it has to be one that can be told apart.
+	oldest := strings.Replace(strings.Replace(parkPlan, `"asked": "the year they were founded"`, `"asked": ""`, 1), `"limits": []`, `"limits": [], "first": {"column": "Founded", "by": "least"}`, 1)
+	if p, bad = readTablePlan(oldest, parkMessage); len(bad) > 0 || p.rank != 1 || p.order != 1 || !p.up || len(p.Columns) != 3 {
+		t.Errorf("%v: %+v", bad, p)
+	}
+	if p, bad = readTablePlan(strings.Replace(oldest, `"column": "Founded"`, `"column": "Name"`, 1), parkMessage); len(bad) != 2 || p.rank != -1 { // and then the year is one nobody asked for
+		t.Errorf("%v: %+v", bad, p)
 	}
 	for in, want := range map[string]string{"One national park in Norland, its name, and three things the message asks about it.": "Each row is one national park in Norland.", "Each row is one national park in Norland, as the message names it, with its size": "Each row is one national park in Norland.",
 		"Jede Zeile ist ein Park in Norland": "Jede Zeile ist ein Park in Norland.", "Each row is one national park in Norland, Westland or Eastland": "Each row is one national park in Norland, Westland or Eastland."} {

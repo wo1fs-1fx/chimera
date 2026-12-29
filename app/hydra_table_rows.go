@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,7 +108,7 @@ One thing that may belong in it is "%s". Here is what the web says about it, lin
 <<<
 %s>>>
 
-First say whether it belongs. Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. Where no line says it, write NOT THERE.
+First say whether it belongs. Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it. Where no line says it, write NOT THERE.
 
 THE COLUMNS
 %s
@@ -897,30 +898,24 @@ func (r *tableRun) beyond(t *tableThing) string {
 		if cell.empty() {
 			continue
 		}
-		less := func(limit string) bool { // the cell is less than the limit
+		against := func(limit string) int { // below it, at it, above it
 			if c.Kind == tableNumber {
-				if a := amountsOf(limit, c.unit); len(a) > 0 {
-					return cell.Num < a[0].full()
+				if n, ok := c.limit(limit); ok {
+					return cmp.Compare(cell.Num, n)
 				}
-				return false
+				return 0
 			}
 			d := datesIn(limit)
-			return len(d) > 0 && cell.Value[:min(len(cell.Value), len(d[0]))] < d[0][:min(len(cell.Value), len(d[0]))]
-		}
-		more := func(limit string) bool {
-			if c.Kind == tableNumber {
-				if a := amountsOf(limit, c.unit); len(a) > 0 {
-					return cell.Num > a[0].full()
-				}
-				return false
+			if len(d) == 0 {
+				return 0
 			}
-			d := datesIn(limit)
-			return len(d) > 0 && cell.Value[:min(len(cell.Value), len(d[0]))] > d[0][:min(len(cell.Value), len(d[0]))]
+			n := min(len(cell.Value), len(d[0])) // as much as both of them say of the day
+			return strings.Compare(cell.Value[:n], d[0][:n])
 		}
-		if x.least != "" && less(x.least) {
+		if x.least != "" && against(x.least) < 0 {
 			return fmt.Sprintf("%s: %s, and %s is the least", c.Name, cell.Value, x.least)
 		}
-		if x.most != "" && more(x.most) {
+		if x.most != "" && against(x.most) > 0 {
 			return fmt.Sprintf("%s: %s, and %s is the most", c.Name, cell.Value, x.most)
 		}
 	}
