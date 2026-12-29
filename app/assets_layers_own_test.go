@@ -632,13 +632,14 @@ func TestALayerIsPaintedOnceMore(t *testing.T) {
 		pics   [][]byte
 		drawn  int
 		err    string
+		cut    string
 	}{
-		"found in its scene":                 {find, [][]byte{scene}, 1, ""},
-		"a scene each time, on Linux":        {nil, [][]byte{scene, scene}, 2, "it was painted with surroundings of its own, and couldn't be cut out of them"},
-		"a scene each time, on an old Mac":   {none, [][]byte{scene, scene}, 2, "surroundings of its own"},
-		"a scene, and then by itself":        {nil, [][]byte{scene, painted(w, h, boatAt(w, h, onWall(w, h)))}, 2, ""},
-		"on paper, and then in a scene":      {nil, [][]byte{paper, scene}, 2, ""},
-		"on paper, and then no picture more": {nil, [][]byte{paper, []byte("broken")}, 2, ""},
+		"found in its scene":                 {find, [][]byte{scene}, 1, "", "lifted"},
+		"a scene each time, on Linux":        {nil, [][]byte{scene, scene}, 2, "it was painted with surroundings of its own, and couldn't be cut out of them", ""},
+		"a scene each time, on an old Mac":   {none, [][]byte{scene, scene}, 2, "surroundings of its own", ""},
+		"a scene, and then by itself":        {nil, [][]byte{scene, painted(w, h, boatAt(w, h, onWall(w, h)))}, 2, "", "colour"},
+		"on paper, and then in a scene":      {nil, [][]byte{paper, scene}, 2, "", "even"},
+		"on paper, and then no picture more": {nil, [][]byte{paper, []byte("broken")}, 2, "", "even"},
 	} {
 		var words []string
 		run := &assetRun{makers: []assetMaker{{Name: "this computer", Image: "draws", Avoids: true}}, things: c.things}
@@ -650,6 +651,9 @@ func TestALayerIsPaintedOnceMore(t *testing.T) {
 		if len(words) != c.drawn || (j.err == nil) != (c.err == "") || j.err != nil && !strings.Contains(j.err.Error(), c.err) {
 			t.Errorf("%s: painted %d times, %v", what, len(words), j.err)
 			continue
+		}
+		if j.err == nil && (j.made.Cut != c.cut || cameAs[c.cut] == "") {
+			t.Errorf("%s: cut by %q, which the log calls %q", what, j.made.Cut, cameAs[j.made.Cut])
 		}
 		if j.err == nil && (j.made.Facts.Pixels[0] < 190 || j.made.Facts.Pixels[0] > 220) {
 			t.Errorf("%s: it's %v", what, j.made.Facts.Pixels)

@@ -573,6 +573,7 @@ type assetMade struct {
 	ShelfID string
 	Reused  bool
 	Of      string // the material it's covered with, or, of a surface, the stuff it was made to cover things with (assets_covered.go)
+	Cut     string // a painting's layer: by what it was cut out (cutLayer)
 }
 
 // assetPath is where an asset goes in the chat's folder.

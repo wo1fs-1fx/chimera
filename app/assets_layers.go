@@ -724,7 +724,7 @@ func layerMade(made assetMade, find thingsFinder) (out assetMade, again bool, er
 		return out, false, nil
 	}
 	img, how, err := cutLayer(made.Picture, made.assetAsk, find)
-	if err != nil {
+	if out.Cut = how; err != nil {
 		return out, true, err
 	}
 	if out.Data, err = encodePNG(img); err != nil {
@@ -997,6 +997,11 @@ func (r *assetRun) layered(j *assetJob, made assetMade) (assetMade, error) {
 		}
 	}
 	made, again, err := layerMade(made, find)
+	if came := cameAs[made.Cut]; err != nil {
+		log.Printf("assets: the painting of the layer %s gives none: %v", made.Name, err)
+	} else {
+		log.Printf("assets: the layer %s was painted %s", made.Name, came)
+	}
 	switch {
 	case again && !redrawn:
 		if err == nil {
@@ -1010,5 +1015,9 @@ func (r *assetRun) layered(j *assetJob, made assetMade) (assetMade, error) {
 	}
 	return made, err
 }
+
+// cameAs is how a layer came, by what it was cut (cutLayer), for the log: nobody sees the painting itself afterwards.
+var cameAs = map[string]string{"": "whole, as asked", "colour": "on its flat colour, as asked", "even": "on another even backdrop", "clouds": "under clouds in its flat colour",
+	"lifted": "in surroundings of its own, and lifted out", "outline": "under a sky of its own, and cut along its outline", "fade": "under a sky of its own, and fades out"}
 
 var errLayerAgain = errors.New("it came with a backdrop of its own")
