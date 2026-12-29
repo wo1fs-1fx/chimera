@@ -686,11 +686,12 @@ func (b *ownBlender) call(ctx context.Context, tool string, args orchArgs, most 
 	start := time.Now()
 	said, err = b.live.server.call(cctx, tool, args)
 	log.Printf("programs: %s/%s: %.1fs, failed %v, error %v", ownBlenderID, tool, time.Since(start).Seconds(), said.Failed, err != nil)
-	gone := errors.Is(err, errMCPEnded)                   // its server, by too much that a script gave back
-	if said.Failed && ownCutOff.MatchString(said.Words) { // it doesn't answer any more: it has ended, is about to, or something else runs in its place
-		gone = true
+	// Its server has ended, by too much that a script gave back, or for the memory with it; or Blender doesn't answer any more: it has
+	// ended, is about to, or something else runs in its place.
+	gone := errors.Is(err, errMCPEnded) || said.Failed && ownCutOff.MatchString(said.Words)
+	if gone {
 		select {
-		case <-b.over:
+		case <-b.over: // and why is known now
 		case <-time.After(ownEndWait):
 		}
 	}
