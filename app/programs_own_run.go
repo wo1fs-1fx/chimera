@@ -6,7 +6,9 @@ package main
 //
 // It stands behind the fence that scripts have (macScriptProfile): no internet and none of this computer's servers, no other
 // programs, nothing of the person's files. What's open to it is the chat's folder, and in there what was in it before stays as it
-// is: a script may read that and write beside it, but not change it (keep), nor see what's hidden or holds keys.
+// is: a script may read that and write beside it, but not change it (keep), nor see what's hidden or holds keys. The fence is made as
+// it starts, so when something else has come there since, a picture the person attached say, it's started again before the next
+// script (ownFencedAnew).
 //
 //   - One for a chat, and ownMost at a time. A chat that comes later takes the place of one no reply uses, or waits.
 //   - One thing is done in it at a time (programLive.turn), whoever asks.
@@ -79,6 +81,20 @@ type OwnScene struct {
 	Name   string   `json:"name"`
 	Folder string   `json:"folder"`
 	Made   []string `json:"made,omitempty"`
+	// Left is how the files among those were once the last script had run (leftAs): one that's another since is the person's, who
+	// drew on it, say.
+	Left map[string]string `json:"left,omitempty"`
+
+	known bool // it was the chat's before (sceneIn): what has its name in the folder is that scene
+}
+
+// leftAs is how a file in a folder is now, to tell later whether it's still the same: "" when it isn't there, and for a folder.
+func leftAs(folder, name string) string {
+	st, err := os.Lstat(filepath.Join(folder, name))
+	if err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return fmt.Sprint(st.Size(), " ", st.ModTime().UnixNano())
 }
 
 // ownBlenders are those that run, by their chats.
@@ -112,6 +128,10 @@ type ownBlender struct {
 	big     atomic.Bool // ended for the memory it took
 	full    atomic.Bool // or for what it wrote
 	sleeper *time.Timer
+	scene   OwnScene        // what the chat keeps of it (ownKeep)
+	saved   bool            // it was in the chat's folder before, or was saved there since. Else a file that comes there with its name is somebody else's
+	unsaved bool            // what's in it may be nowhere else: a script ran, and it wasn't saved after that
+	kept    map[string]bool // what's in the folder that its fence keeps a script from, as that was made
 }
 
 // ---------- whether there can be one ----------
@@ -301,7 +321,7 @@ func ownKeeps(folder string, sc OwnScene) (keep, shut []string, why string) {
 		}
 		at := filepath.Join(folder, n)
 		switch {
-		case sc.owns(n), slices.Contains(sc.Made, n):
+		case sc.itsOwn(n):
 		case strings.HasPrefix(n, ".") || keyName(n):
 			shut = append(shut, at)
 		default:
@@ -309,6 +329,12 @@ func ownKeeps(folder string, sc OwnScene) (keep, shut []string, why string) {
 		}
 	}
 	return keep, shut, ""
+}
+
+// itsOwn says whether a name in the chat's folder is one that its scripts may change: the scene's, or what they made, unless somebody
+// else has changed that since.
+func (sc OwnScene) itsOwn(name string) bool {
+	return sc.owns(name) || slices.Contains(sc.Made, name) && (sc.Left[name] == "" || sc.Left[name] == leftAs(sc.Folder, name))
 }
 
 // owns says whether a name in the chat's folder is the scene's, or a file Blender writes on the way to it.
@@ -321,11 +347,13 @@ func (sc OwnScene) owns(name string) bool {
 func (sc *OwnScene) sceneIn(folder string, taken func(name string) bool) OwnScene {
 	if sc != nil && sc.Name != "" {
 		if sc.Folder == folder {
-			return *sc
+			its := *sc
+			its.known = true
+			return its
 		}
 		_, gone := os.Lstat(sc.Folder)
 		if st, err := os.Lstat(filepath.Join(folder, sc.Name+".blend")); errors.Is(gone, fs.ErrNotExist) && err == nil && st.Mode().IsRegular() {
-			return OwnScene{Name: sc.Name, Folder: folder, Made: sc.Made}
+			return OwnScene{Name: sc.Name, Folder: folder, Made: sc.Made, Left: sc.Left, known: true}
 		}
 	}
 	for n := 1; ; n++ {
@@ -600,6 +628,10 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 		return fmt.Errorf("it couldn't be started (%s)", osWords(err))
 	}
 	b.folder, b.name, b.top, b.run, b.cmd, b.said, b.over = sc.Folder, sc.Name, top, run, cmd, said, make(chan struct{})
+	b.scene, b.saved, b.unsaved, b.kept = sc, false, false, map[string]bool{}
+	for _, at := range slices.Concat(keep, shut) {
+		b.kept[filepath.Base(at)] = true
+	}
 	b.port.Store(int64(port))
 	b.big.Store(false)
 	b.full.Store(false)
@@ -629,6 +661,7 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 	}
 	_, b.began, _ = strings.Cut(said.String(), ownReadySays)
 	b.began, _, _ = strings.Cut(b.began, "\n")
+	b.saved = sc.known || b.began == "opened"
 	log.Printf("programs: a chat's own Blender (pid %d) listens on %d, its scene %s", cmd.Process.Pid, port, b.began)
 	return nil
 }

@@ -268,6 +268,7 @@ def fresh():
     """Goes on from what's in the chat's folder when somebody else has saved the scene there since: the person, in their own Blender."""
     now = stamp()
     if now is None or now == here["saved"]:
+        here["files"] = pictures_there()  # one that came there since is no script's
         return {"how": ""}
     other = open_scene()
     notice()
@@ -430,7 +431,7 @@ def after(measured=True):
 def answer(what, *args):
     """What Chimera calls."""
     try:
-        return {"gave": {"after": after, "fresh": fresh, "look": look, "model": model, "measure": measure}[what](*args)}
+        return {"gave": {"after": after, "fresh": fresh, "keep": keep, "look": look, "model": model, "measure": measure}[what](*args)}
     except Told as e:
         return {"why": str(e)}
 

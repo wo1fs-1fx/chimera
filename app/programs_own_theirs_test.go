@@ -1,0 +1,125 @@
+//go:build !windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What's the person's in a chat's folder stays as it is, also what comes there while the chat's Blender runs.
+
+// rendersTo is a script that renders a small picture to a place in the chat's folder.
+func rendersTo(name string) string {
+	return "import bpy\ns = bpy.context.scene\nif not s.camera:\n    s.camera = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))\n    s.collection.objects.link(s.camera)\ns.cycles.samples, s.render.resolution_x, s.render.resolution_y = 1, 64, 64\ns.render.filepath = '//" + name + "'\nbpy.ops.render.render(write_still=True)"
+}
+
+// A picture they attach to their next message, one a script made that they have drawn on since, and a scene of their own: a render, or
+// what's built, goes beside it.
+func TestWhatComesLaterStaysTheirs(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	drawn := string(circlePNG(t, 64, 64))
+	puts := func(sess *Session, name, words string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(sess.Folder, name), []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(sess *Session, name, words string) bool {
+		b, _ := os.ReadFile(filepath.Join(sess.Folder, name))
+		return string(b) == words
+	}
+	o.next(callsTool("execute_blender_code", bpyCall("import bpy\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.object.name = 'Mine'")), toolsSay("One cube."))
+	sess, _ := send(chatReq{Message: "Build a cube.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	puts(sess, "picture.png", drawn)
+	puts(sess, "notes.txt", "a day's work")
+	o.next(callsTool("execute_blender_code", bpyCall("print('looks')")), callsTool("execute_blender_code", bpyCall(rendersTo("picture.png"))),
+		callsTool("execute_blender_code", bpyCall("open('notes.txt', 'w').write('mine')")), callsTool("execute_blender_code", bpyCall("import bpy\nprint(sorted(o.name for o in bpy.data.objects))")), toolsSay("There."))
+	sess, reply := send(chatReq{SessionID: sess.ID, Message: "Like picture.png, please, and render it.", Model: "eyes:12b", Here: true})
+	if !has(sess, "picture.png", drawn) || !has(sess, "notes.txt", "a day's work") || !thingsIn(sess.Folder)["picture-2.png"] || !slices.Equal(sess.OwnScene.Made, []string{"picture-2.png"}) {
+		t.Errorf("what came later: theirs is still there: %v, %v; %v; made %v", has(sess, "picture.png", drawn), has(sess, "notes.txt", "a day's work"), thingsIn(sess.Folder), sess.OwnScene.Made)
+	}
+	calls := roundCalls(reply)
+	if s := calls[0].Result; strings.Contains(s, "It left the picture") {
+		t.Errorf("their picture is told as the script's: %s", s)
+	}
+	if s := calls[3].Result; !strings.Contains(s, "['Camera', 'Mine']") {
+		t.Errorf("the scene goes on: %s", s)
+	}
+
+	// They draw on the one that was rendered and save it in its place. What a script made and nobody else changed it writes over, though
+	// the one before had gone wrong.
+	puts(sess, "picture-2.png", drawn)
+	for _, how := range []string{"while it runs", "once it's been started again"} {
+		o.next(callsTool("execute_blender_code", bpyCall(rendersTo("picture-2.png"))), callsTool("execute_blender_code", bpyCall(rendersTo("picture-3.png")+"\nraise ValueError('as it goes')")),
+			callsTool("execute_blender_code", bpyCall(rendersTo("picture-3.png")+"\nprint(s.render.filepath)")), toolsSay("Changed."))
+		sess, reply = send(chatReq{SessionID: sess.ID, Message: "I've circled what's wrong.", Model: "eyes:12b", Here: true})
+		if !has(sess, "picture-2.png", drawn) {
+			t.Errorf("%s: what they drew is gone; %v", how, thingsIn(sess.Folder))
+		}
+		if s := roundCalls(reply)[2].Result; !strings.Contains(s, "It left the picture `picture-3.png`") || strings.Contains(s, "can't write to") || slices.Contains(sess.OwnScene.Made, "picture-2.png") {
+			t.Errorf("%s: its own once more: %s; made %v", how, s, sess.OwnScene.Made)
+		}
+		a.programs.own.endOf(sess.ID)
+	}
+	// One of theirs that they change themselves is no script's either.
+	o.next(callsTool("execute_blender_code", bpyCall("print('looks')")), toolsSay("There."))
+	send(chatReq{SessionID: sess.ID, Message: "Look.", Model: "eyes:12b", Here: true})
+	puts(sess, "picture.png", string(circlePNG(t, 32, 32)))
+	o.next(callsTool("execute_blender_code", bpyCall("print('looks again')")), toolsSay("There."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "And now?", Model: "eyes:12b", Here: true})
+	if s := roundCalls(reply)[0].Result; strings.Contains(s, "It left the picture") {
+		t.Errorf("a picture they changed is told as the script's: %s", s)
+	}
+}
+
+// A scene.blend of their own that comes before the chat has saved one is no scene of the chat's; and what's only in its Blender, since
+// the file is gone, isn't lost as that's started again.
+func TestASceneOfTheirsThatComesLater(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	names := "import bpy\nbpy.ops.mesh.primitive_cube_add()\nprint(sorted(o.name for o in bpy.data.objects))"
+	o.next(callsTool("blender_list_objects", `{}`), toolsSay("Nothing yet."))
+	folder := chatFolderWith(t, nil)
+	sess, _ := send(chatReq{Message: "What's there?", Model: "eyes:12b", Here: true, Folder: folder, WorkIn: []string{ownBlenderID}})
+	if err := os.WriteFile(filepath.Join(folder, "scene.blend"), []byte("hours of their work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(names)), toolsSay("A cube."))
+	sess, reply := send(chatReq{SessionID: sess.ID, Message: "Build a cube.", Model: "eyes:12b", Here: true})
+	if b, _ := os.ReadFile(filepath.Join(folder, "scene.blend")); string(b) != "hours of their work" || sess.OwnScene == nil || sess.OwnScene.Name != "scene-2" {
+		t.Errorf("theirs is %.30q now; %+v; %v\n%s", b, sess.OwnScene, thingsIn(folder), roundCalls(reply)[0].Result)
+	}
+	gone := func() {
+		t.Helper()
+		if err := os.Remove(filepath.Join(folder, "scene-2.blend")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone()
+	if err := os.WriteFile(filepath.Join(folder, "plan.txt"), []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(names+"\nopen('plan.txt', 'w')")), callsTool("execute_blender_code", bpyCall(names)), toolsSay("Another."))
+	sess, reply = send(chatReq{SessionID: sess.ID, Message: "And another.", Model: "eyes:12b", Here: true})
+	calls := roundCalls(reply)
+	if b, _ := os.ReadFile(filepath.Join(folder, "plan.txt")); string(b) != "theirs" || !strings.Contains(calls[1].Result, "['Cube', 'Cube.001', 'Cube.002']") || sess.OwnScene.Name != "scene-2" {
+		t.Errorf("theirs %q; %+v\n%s\n%s", b, sess.OwnScene, calls[0].Result, calls[1].Result)
+	}
+	// The scene keeps its name when its file is taken away and only its 3D model is left there.
+	a.programs.own.endOf(sess.ID)
+	gone()
+	o.next(callsTool("blender_list_objects", `{}`), callsTool("execute_blender_code", bpyCall(names)), toolsSay("From the start."))
+	sess, reply = send(chatReq{SessionID: sess.ID, Message: "Begin again.", Model: "eyes:12b", Here: true})
+	if s := roundCalls(reply)[1].Result; !strings.Contains(s, "['Cube']") || sess.OwnScene.Name != "scene-2" || !thingsIn(folder)["scene-2.blend"] {
+		t.Errorf("begun again: %+v; %v\n%s", sess.OwnScene, thingsIn(folder), s)
+	}
+}

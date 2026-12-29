@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,9 +169,9 @@ func (ts *toolSet) ownWorks() (*Session, bool) {
 	return sess, err == nil && slices.Contains(sess.WorkIn, ownBlenderID)
 }
 
-// ownBlender has the chat's own Blender ready for a call, for the caller alone until leave. news is what the model is to know of how
-// it began.
-func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBlender, leave func(), news string, err error) {
+// ownBlender has the chat's own Blender ready for a call, for the caller alone until leave. script: it's one of the model's. news is
+// what the model is to know of how it began.
+func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram, script bool) (b *ownBlender, leave func(), news string, err error) {
 	o := &ts.app.programs.own
 	chat := ts.permits.chat
 	if _, ok := ts.ownWorks(); !ok {
@@ -216,7 +217,9 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 	if sess, ok := ts.ownWorks(); !ok {
 		err = errOwnOff
 	} else if b.runs() && b.folder == folder {
-		news, err = b.goesOn(ctx, ts.app.programs.use(p), p)
+		if news, err = b.goesOn(ctx, ts.app.programs.use(p), p); err == nil && script {
+			err = ts.ownFencedAnew(ctx, b, p)
+		}
 	} else {
 		b.close() // for the folder the chat had
 		sc := o.scene(chat, folder, sess.OwnScene)
@@ -244,7 +247,7 @@ func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (
 	if at == "" {
 		return "", errOwnOff
 	}
-	if err := b.live.ready(ctx, append([]string{at}, p.Args...), nil); err != nil {
+	if err := b.live.ready(ctx, append([]string{at}, p.Args...), nil); err != nil || !b.saved {
 		return "", err
 	}
 	var x struct {
@@ -261,6 +264,44 @@ func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (
 		news = "The scene's file in the chat's folder was changed since your last script, and can't be opened any more. It's still there, as " + nameInWords(x.Other) + "; this goes on from what was here."
 	}
 	return news, nil
+}
+
+// newThere says whether something is in the chat's folder that its fence doesn't keep a script from, and that's neither its scene nor
+// what its scripts made: it came there since the fence was made, or somebody else has changed it.
+func (b *ownBlender) newThere() bool {
+	for n := range thingsIn(b.folder) {
+		if !b.kept[n] && (!b.scene.itsOwn(n) || b.scene.owns(n) && !b.saved) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownFencedAnew starts the chat's Blender again when something new is in the chat's folder, a picture the person attached to this
+// message say, or one of its scripts' that they have drawn on since: the next script would write over it. What's in it is saved
+// before that, if it's nowhere else.
+func (ts *toolSet) ownFencedAnew(ctx context.Context, b *ownBlender, p *outsideProgram) error {
+	if !b.newThere() {
+		return nil
+	}
+	if b.unsaved || b.saved && !fileOrDir(filepath.Join(b.folder, b.name+".blend")) {
+		var why string
+		if err := b.ask(ctx, &why, ownAsideMost, "keep"); err != nil {
+			return err
+		}
+		if why != "" { // it can't be, and would be lost
+			return nil
+		}
+		b.saved = true
+		ts.ownKeep(b, thingsIn(b.folder))
+	}
+	var had *OwnScene
+	if b.saved {
+		had = &b.scene
+	}
+	ts.say("Starting this chat's Blender again, since there's something new in the chat's folder…")
+	b.close()
+	return b.start(ctx, ts.app, p, ts.app.programs.own.scene(b.chat, b.folder, had))
 }
 
 // scene is what a chat's scene is called in a folder, a name no other chat's Blender writes there at the time.
@@ -316,7 +357,7 @@ func (ts *toolSet) ownTool(ctx context.Context, p *outsideProgram, t ProgramTool
 	case t.Name == p.Runs && strings.TrimSpace(fmt.Sprint(args["code"])) == "":
 		return "Nothing was run: code was empty.", couldnt, true
 	}
-	b, leave, news, err := ts.ownBlender(ctx, p)
+	b, leave, news, err := ts.ownBlender(ctx, p, t.Name == p.Runs)
 	if err != nil {
 		return ownWrong(fmt.Errorf("%w: %w", errOwnStart, err), couldnt)
 	}
@@ -393,9 +434,13 @@ type ownAfter struct {
 }
 
 func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgram, t ProgramTool, w programWords, args orchArgs, couldnt string) (string, string, bool) {
-	had := thingsIn(b.folder)
+	had, unsaved := thingsIn(b.folder), b.unsaved
+	b.unsaved = true
 	said, err := b.call(ctx, t.Name, args, ownCallMost)
 	if err != nil {
+		if b.saved { // the files it wrote by then are its own all the same
+			ts.ownKeep(b, had)
+		}
 		return ownWrong(err, couldnt)
 	}
 	tell, shown, bad := ts.programSaid(ctx, p, t, w, args, said)
@@ -405,6 +450,7 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 			tell += "\nThis Blender is kept to the chat's folder: a script can read there, and write new files and change those it made, but not what was there before. Outside of it it can do nothing, start no other program and reach no internet."
 		}
 		if strings.Contains(tell, "None of the script ran") {
+			b.unsaved = unsaved
 			return tell, shown, true
 		}
 	}
@@ -413,6 +459,7 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 		words, _, _ := ownWrong(err, couldnt)
 		return tell + "\nThe scene couldn't be saved after it. " + words, shown + ", and the scene couldn't be saved", true
 	}
+	b.saved, b.unsaved = b.saved || x.Unsaved == "", x.Unsaved != ""
 	ts.ownKeep(b, had)
 	u := ts.blender
 	x.Pictures, x.Measured.Faults = x.Pictures[:min(len(x.Pictures), madeShown)], x.Measured.Faults[:min(len(x.Measured.Faults), 1000)] // whatever a script made of what measures them
@@ -642,35 +689,35 @@ func (u *ownUse) faults(all []ownFault) string {
 	return "Measured, and wrong: " + strings.Join(s, " ") + " Put that right before you go on."
 }
 
-// ownKeep keeps with the chat what its scene is called and what its scripts made in the folder, once that's known.
+// ownKeep keeps with the chat what its scene is called, and what its scripts made in the folder: what's there now and wasn't before
+// the last one (had). What its fence keeps from them isn't theirs any more: somebody else has changed it.
 func (ts *toolSet) ownKeep(b *ownBlender, had map[string]bool) {
-	var made []string
-	sc := OwnScene{Name: b.name, Folder: b.folder}
-	for n := range thingsIn(b.folder) {
-		if !had[n] && !sc.owns(n) && !strings.HasPrefix(n, ".") {
-			made = append(made, n)
+	sc, there := OwnScene{Name: b.name, Folder: b.folder, Left: map[string]string{}}, thingsIn(b.folder)
+	for _, n := range b.scene.Made {
+		if there[n] && !b.kept[n] {
+			sc.Made = append(sc.Made, n)
 		}
 	}
-	slices.Sort(made)
+	for _, n := range slices.Sorted(maps.Keys(there)) {
+		if !had[n] && !sc.owns(n) && !strings.HasPrefix(n, ".") && !slices.Contains(sc.Made, n) {
+			sc.Made = append(sc.Made, n)
+		}
+	}
+	sc.Made = sc.Made[max(0, len(sc.Made)-ownMadeKept):]
+	for _, n := range sc.Made {
+		if s := leftAs(b.folder, n); s != "" {
+			sc.Left[n] = s
+		}
+	}
+	b.scene = sc
 	sess, err := ts.app.sessions.Get(ts.permits.chat)
 	if err != nil {
 		return
 	}
-	if now := sess.OwnScene; now != nil && now.Name == sc.Name && now.Folder == sc.Folder && !slices.ContainsFunc(made, func(n string) bool { return !slices.Contains(now.Made, n) }) {
+	if now := sess.OwnScene; now != nil && now.Name == sc.Name && now.Folder == sc.Folder && slices.Equal(now.Made, sc.Made) && maps.Equal(now.Left, sc.Left) {
 		return
 	}
-	_, _ = ts.app.sessions.Edit(ts.permits.chat, func(s *Session) {
-		if s.OwnScene != nil && s.OwnScene.Name == sc.Name && s.OwnScene.Folder == sc.Folder {
-			sc.Made = slices.Clone(s.OwnScene.Made)
-		}
-		for _, n := range made {
-			if !slices.Contains(sc.Made, n) {
-				sc.Made = append(sc.Made, n)
-			}
-		}
-		sc.Made = sc.Made[max(0, len(sc.Made)-ownMadeKept):]
-		s.OwnScene = &sc
-	})
+	_, _ = ts.app.sessions.Edit(ts.permits.chat, func(s *Session) { s.OwnScene = &sc })
 }
 
 func thingsIn(folder string) map[string]bool {
@@ -828,7 +875,7 @@ func (ts *toolSet) leaveBlender() {
 	ts.say("Leaving the scene as a 3D model too…")
 	ctx, cancel := context.WithTimeout(context.Background(), ownAsideMost)
 	defer cancel()
-	b, leave, _, err := ts.ownBlender(ctx, p)
+	b, leave, _, err := ts.ownBlender(ctx, p, false)
 	if err != nil {
 		return
 	}
