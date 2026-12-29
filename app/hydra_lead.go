@@ -41,12 +41,14 @@ type hydraLane struct {
 	owner               string
 	params, speed       float64 // the model's size, and about how many tokens a second it writes there
 	loaded              bool
+	room                int  // the longest text it takes, in tokens; 0: nobody knows
 	sees                bool // it can be shown pictures
 	here                bool // it isn't lent: it runs here, outside the network
 }
 
-func (l hydraLane) key() string      { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
-func (l hydraLane) computer() string { return fmt.Sprintf("%s %v", l.device, l.here) }
+func (l hydraLane) key() string           { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
+func (l hydraLane) holds(tokens int) bool { return l.room <= 0 || l.room >= tokens }
+func (l hydraLane) computer() string      { return fmt.Sprintf("%s %v", l.device, l.here) }
 
 // hydraLead leads a message's run.
 type hydraLead struct {
@@ -417,7 +419,7 @@ func tooSmallBeside(params, top float64) bool {
 const hydraSeatsMost = 4 // at one computer
 
 func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
-	l.model, l.params, l.speed, l.loaded, l.sees = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.HasCap("vision")
+	l.model, l.params, l.speed, l.loaded, l.room, l.sees = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.CtxMax, m.HasCap("vision")
 	for i := range clampInt(n, 1, hydraSeatsMost) {
 		l.seat = i
 		seats = append(seats, l)

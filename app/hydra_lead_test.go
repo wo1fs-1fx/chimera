@@ -246,11 +246,13 @@ func TestHydraAsksAFreeComputerToo(t *testing.T) {
 	lead := func(answers map[string]time.Duration) (*hydraLead, *sync.Map) {
 		l := a.newHydraLead("x", chatReq{Model: "chat:30b", Target: "studio"}, seasons)
 		l.lanes = func() []hydraLane {
-			return []hydraLane{{device: "studio", model: "chat:30b"}, {device: "attic", model: "mid:14b"}}
+			return []hydraLane{{device: "studio", model: "chat:30b"}, {device: "small", model: "chat:30b", room: 100}, {device: "no", model: "chat:30b"}, {device: "attic", model: "mid:14b"}}
 		}
 		var asked sync.Map
 		l.prompt = func(ctx context.Context, _ *generation, r hydraRoute, _ submitReq, hear func(genEvent)) genEvent {
-			asked.Store(r.target, r.beside)
+			if asked.Store(r.target, r.beside); r.target == "no" {
+				return genEvent{Type: "error", Error: "it has no room"}
+			}
 			if d := answers[r.target]; d == 0 || takes(ctx, d) != nil {
 				<-ctx.Done()
 				return genEvent{Type: "cancelled"}
@@ -270,12 +272,13 @@ func TestHydraAsksAFreeComputerToo(t *testing.T) {
 		{map[string]time.Duration{"studio": 60 * time.Millisecond, "attic": 5 * time.Second}, "by studio", true},
 	} {
 		l, asked := lead(x.answers)
-		ask, over := l.asking(t.Context(), &generation{}, hydraMessage{}, 0)
+		ask, over := l.asking(t.Context(), &generation{}, hydraMessage{}, 5000)
 		at := time.Now()
 		said, ok := ask(submitReq{})
 		over()
 		_, both := asked.Load("attic")
-		if !ok || said != x.said || both != x.both || time.Since(at) > 3*time.Second {
+		_, small := asked.Load("small")
+		if !ok || said != x.said || both != x.both || small || time.Since(at) > 3*time.Second {
 			t.Errorf("%v: %q (%v), the other one asked: %v", x.answers, said, ok, both)
 		}
 	}
