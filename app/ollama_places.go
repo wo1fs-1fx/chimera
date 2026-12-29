@@ -67,15 +67,15 @@ const placesWorks = 0.03
 
 // Who started the Ollama that answers.
 const (
-	placesOurs    = "chimera" // this Chimera
-	placesApp     = "app"     // Ollama's own app
-	placesService = "service" // Linux, with the service that Ollama's installer makes
+	startedHere      = "chimera" // this Chimera
+	startedByApp     = "app"     // Ollama's own app
+	startedAsService = "service" // Linux, with the service that Ollama's installer makes
 )
 
 // ollamaStart is an Ollama that answers, as it was started.
 type ollamaStart struct {
 	PID     int    // its program's number, 0 where that can't be told
-	By      string // placesOurs, placesApp or placesService; "": somebody by hand, or nobody knows
+	By      string // startedHere, startedByApp or startedAsService; "": somebody by hand, or nobody knows
 	App     int    // on a Mac the number of Ollama's own app, and
 	At      string // where that is: /Applications/Ollama.app
 	Set     int    // the number it was started with, 0: none
@@ -157,7 +157,7 @@ func (p *ollamaPlaces) look(base, version string, began bool) {
 	p.at, p.seen, p.tries = at, true, tries+1
 	p.mu.Unlock()
 	if changed && at.Known {
-		by := firstOf(map[string]string{placesApp: "Ollama's own app", placesService: "the service here"}[at.By], "somebody by hand")
+		by := firstOf(map[string]string{startedByApp: "Ollama's own app", startedAsService: "the service here"}[at.By], "somebody by hand")
 		log.Printf("ollama: %s was started by %s and gives %s", firstOf(version, "it"), by, answersAtOnce(at.gives(false)))
 	}
 }
@@ -199,12 +199,12 @@ var whoAnswers = func(port int) (s ollamaStart) {
 		parent, s.Set, s.Known = psPlaces(runOut(3*time.Second, "/bin/ps", "eww", "-o", "ppid=,command=", "-p", strconv.Itoa(s.PID)))
 		if parent > 1 {
 			if app, ok := strings.CutSuffix(runOut(3*time.Second, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(parent)), "/Contents/MacOS/Ollama"); ok && strings.HasSuffix(app, "/Ollama.app") {
-				s.By, s.App, s.At = placesApp, parent, app
+				s.By, s.App, s.At = startedByApp, parent, app
 			}
 		}
 	case "linux":
 		if at, _ := ollamaUnit(); at == "active" {
-			s.By = placesService
+			s.By = startedAsService
 			s.PID, _ = strconv.Atoi(runOut(3*time.Second, "systemctl", "show", "ollama", "--property=MainPID", "--value"))
 			s.Set, s.Known = journalPlaces(s.PID)
 			return s
@@ -216,10 +216,10 @@ var whoAnswers = func(port int) (s ollamaStart) {
 		}
 	case "windows":
 		if ollamaAppRuns() {
-			s.By = placesApp
+			s.By = startedByApp
 		}
 	}
-	if !s.Known && s.By == placesApp {
+	if !s.Known && s.By == startedByApp {
 		s.Set, s.Log, s.Known = logPlaces(ollamaLogAt(), time.Now())
 	}
 	return s
@@ -436,7 +436,7 @@ func placesRoom(m ModelInfo, usableGB float64, window int) int {
 // may says whether Chimera may do anything about an Ollama: about Ollama's own app on a Mac, and never from a test's copy,
 // which is told where its Ollama is.
 func (p *ollamaPlaces) may(at ollamaStart) bool {
-	return runtime.GOOS == "darwin" && at.By == placesApp && at.App > 1 && at.At != "" &&
+	return runtime.GOOS == "darwin" && at.By == startedByApp && at.App > 1 && at.At != "" &&
 		p.app.ollamaOverride == "" && os.Getenv("CHIMERA_NO_BUILTIN_OLLAMA") == "" && usualOllama(p.mon.Client().Base)
 }
 
@@ -494,7 +494,7 @@ func (p *ollamaPlaces) stepsSet(was int) {
 		if err := p.let(); err != nil {
 			log.Printf("ollama: %v", err)
 		}
-	case at.By == placesOurs: // it's started again (mind)
+	case at.By == startedHere: // it's started again (mind)
 		p.mu.Lock()
 		p.asked = time.Now()
 		p.mu.Unlock()
@@ -546,7 +546,7 @@ func (p *ollamaPlaces) due() (n int, now bool) {
 	}
 	use := p.inUse(at)
 	p.mu.Lock()
-	p.others = use == placesByOthers
+	p.others = use == usedByOthers
 	p.mu.Unlock()
 	return n, use == ""
 }
@@ -560,8 +560,8 @@ var appWindow = func(app int) (open bool, since time.Duration) {
 }
 
 const (
-	placesByUs     = "here"
-	placesByOthers = "elsewhere"
+	usedByUs     = "here"
+	usedByOthers = "elsewhere"
 )
 
 // inUse is who uses Ollama, so that it can't be closed now: this Chimera, for a reply or a step, or another program. One
@@ -572,7 +572,7 @@ func (p *ollamaPlaces) inUse(at ollamaStart) string {
 		p.mu.Lock()
 		p.still = time.Time{} // what it does now is this Chimera's
 		p.mu.Unlock()
-		return placesByUs
+		return usedByUs
 	}
 	p.mu.Lock()
 	loaded := p.loaded
@@ -580,13 +580,13 @@ func (p *ollamaPlaces) inUse(at ollamaStart) string {
 	if loaded && portClients(ollamaPort(), at.PID) > 0 {
 		switch rests, worked := p.rests(at); {
 		case worked:
-			return placesByOthers
+			return usedByOthers
 		case rests <= ownIdle:
-			return placesByUs // it's watched for a while first
+			return usedByUs // it's watched for a while first
 		}
 	}
 	if idle <= ownIdle {
-		return placesByUs
+		return usedByUs
 	}
 	dirs := storeDirs()
 	if d := readOllamaAppSettings().Models; d != "" {
@@ -596,7 +596,7 @@ func (p *ollamaPlaces) inUse(at ollamaStart) string {
 		return slices.ContainsFunc(dirs, func(d string) bool { return pullUnderWay(d, time.Now()) })
 	})
 	if loading && known {
-		return placesByOthers
+		return usedByOthers
 	}
 	return ""
 }
@@ -704,7 +704,7 @@ func (p *ollamaPlaces) tend() {
 	// Chimera has no hand in: somebody has started that since.
 	at := p.now()
 	want, _ := p.want()
-	if at.By == placesOurs && want > 0 && at.gives(false) >= want || at.By != placesOurs && !p.may(at) {
+	if at.By == startedHere && want > 0 && at.gives(false) >= want || at.By != startedHere && !p.may(at) {
 		p.mu.Lock()
 		p.asked, p.drop = time.Time{}, false
 		p.mu.Unlock()
@@ -903,15 +903,15 @@ func (p *ollamaPlaces) view() *placesView {
 	switch {
 	case want == 1:
 		few = fmt.Sprintf("This computer's memory holds one answer of %s at a time, so Ollama is left at that.", holds)
-	case gives >= want && at.By == placesApp && cfg.OllamaPlaces > 0 && p.may(at):
+	case gives >= want && at.By == startedByApp && cfg.OllamaPlaces > 0 && p.may(at):
 		v.Say = fmt.Sprintf("Ollama answers %s. Chimera sees to that, also after a restart of this Mac.", now)
 	case gives >= want && p.may(at):
 		v.Say, v.Button = fmt.Sprintf("Ollama answers %s now. After a restart of this Mac that's usually over, unless Chimera sees to it.", now), "Keep it that way"
 	case gives >= want:
 		v.Say = fmt.Sprintf("Ollama answers %s here.", now)
-	case at.By == placesOurs && theirPlaces(p.app) > 0:
+	case at.By == startedHere && theirPlaces(p.app) > 0:
 		v.Say = fmt.Sprintf("Ollama answers %s, since %s is set to that on this computer. The other steps only wait.", now, placesVar)
-	case at.By == placesOurs:
+	case at.By == startedHere:
 		v.Say = fmt.Sprintf("Ollama answers %s now. Chimera starts it again as soon as nothing uses it, and then it answers %s.", now, n)
 	case asked:
 		v.Say = fmt.Sprintf("Ollama answers %s now. As soon as nothing uses it, Chimera opens it anew, and then it answers %s.", now, n)
@@ -931,7 +931,7 @@ func (p *ollamaPlaces) view() *placesView {
 // placesHint is what a person can do themselves where Chimera can't.
 func placesHint(at ollamaStart, n int) string {
 	switch {
-	case at.By == placesService:
+	case at.By == startedAsService:
 		return fmt.Sprintf(`It runs as a service of this computer, which Chimera can't change. For %d at once: sudo systemctl edit ollama in a terminal, there the two lines [Service] and Environment="%s=%d", and then sudo systemctl restart ollama.`, n, placesVar, n)
 	case runtime.GOOS == "windows":
 		return fmt.Sprintf("Chimera can't change that on Windows. For %d at once: search the Start menu for “environment variables for your account”, set %s to %d there, quit Ollama by its icon beside the clock and open it again.", n, placesVar, n)

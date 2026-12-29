@@ -99,7 +99,7 @@ func (m *theirMac) stands(t *testing.T) {
 		if m.http == nil {
 			return ollamaStart{}
 		}
-		return ollamaStart{PID: m.server.Process.Pid, By: placesApp, App: m.app.Process.Pid, At: "/Applications/Ollama.app", Set: m.set, Known: true}
+		return ollamaStart{PID: m.server.Process.Pid, By: startedByApp, App: m.app.Process.Pid, At: "/Applications/Ollama.app", Set: m.set, Known: true}
 	}
 	sessionPlaces = func(n, was int) error {
 		m.mu.Lock()
@@ -559,7 +559,7 @@ func TestWhichRepliesOllamaIsStartedAgainAfter(t *testing.T) {
 		"waits at the hub":            {genEvent{}, ""},
 		"written on another computer": {genEvent{Type: "assigned", Model: "tiny:1b"}, ""},
 		"written by an engine":        {genEvent{Type: "assigned", Model: "Big Engine", Local: true}, ""},
-		"with a model in this Ollama": {genEvent{Type: "assigned", Model: "tiny:1b", Local: true}, placesByUs},
+		"with a model in this Ollama": {genEvent{Type: "assigned", Model: "tiny:1b", Local: true}, usedByUs},
 	} {
 		m.o.gens.mu.Lock()
 		m.o.gens.gens["g"] = &generation{id: "g", status: "running", meta: c.meta, subs: map[chan genEvent]struct{}{}}
@@ -920,7 +920,7 @@ func TestHowAnOllamaWasStartedIsReadFromIt(t *testing.T) {
 	app := exec.Command(main, "-test.run", "^TestFakeOllamasApp$")
 	stop := up(app, placesVar+"=3")
 	s := seeWhoAnswers(port)
-	if pid, _ := o.lastPID(t); s.PID != pid || s.By != placesApp || s.App != app.Process.Pid || s.At != at || s.Set != 3 || !s.Known {
+	if pid, _ := o.lastPID(t); s.PID != pid || s.By != startedByApp || s.App != app.Process.Pid || s.At != at || s.Set != 3 || !s.Known {
 		t.Errorf("the app's: %+v, want program %d of %d at %s with 3", s, pid, app.Process.Pid, at)
 	}
 	stop()
@@ -999,13 +999,13 @@ func TestWhetherOllamaWorksForAnother(t *testing.T) {
 	m.clients.Store(1)
 	m.o.ollama.check()
 	ollamaUse.now.Add(1)
-	if use := p.inUse(at); use != placesByUs {
+	if use := p.inUse(at); use != usedByUs {
 		t.Errorf("in a reply of this Chimera's it's used %q", use)
 	}
 	secs += 60
 	ollamaUse.now.Add(-1)
 	time.Sleep(2 * placesTick)
-	if use := p.inUse(at); use != placesByUs {
+	if use := p.inUse(at); use != usedByUs {
 		t.Errorf("just after that it's used %q", use)
 	}
 }
@@ -1580,7 +1580,7 @@ func TestATestsCopyHasNoHandInOllamasApp(t *testing.T) {
 
 // Where Chimera has no hand in it, the page says what a person can do.
 func TestWhatToDoWhereChimeraCant(t *testing.T) {
-	if s := placesHint(ollamaStart{By: placesService}, 4); !strings.Contains(s, "sudo systemctl edit ollama") || !strings.Contains(s, `Environment="OLLAMA_NUM_PARALLEL=4"`) || !strings.Contains(s, "sudo systemctl restart ollama") {
+	if s := placesHint(ollamaStart{By: startedAsService}, 4); !strings.Contains(s, "sudo systemctl edit ollama") || !strings.Contains(s, `Environment="OLLAMA_NUM_PARALLEL=4"`) || !strings.Contains(s, "sudo systemctl restart ollama") {
 		t.Errorf("a service: %s", s)
 	}
 	if s := placesHint(ollamaStart{}, 3); runtime.GOOS != "windows" && s != "It was started outside its app, so Chimera can't change that. Started with OLLAMA_NUM_PARALLEL=3, it answers 3 at once." {

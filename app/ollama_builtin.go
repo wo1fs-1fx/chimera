@@ -418,7 +418,7 @@ func (b *builtinOllama) startedWith() (ollamaStart, bool) {
 	if b.proc == nil {
 		return ollamaStart{}, false
 	}
-	return ollamaStart{PID: b.proc.cmd.Process.Pid, By: placesOurs, Set: b.proc.places, Known: true, Version: b.proc.rt.Version}, true
+	return ollamaStart{PID: b.proc.cmd.Process.Pid, By: startedHere, Set: b.proc.places, Known: true, Version: b.proc.rt.Version}, true
 }
 
 // otherPlaces is how many answers at once Chimera's own should give, when that's another number than it was started with, 0
