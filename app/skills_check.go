@@ -63,7 +63,7 @@ const skillTestKit = `const T = (() => {
   const frames = (n = 1) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
   const NAMED = { Space: " ", Enter: "Enter", Escape: "Escape", Tab: "Tab", Backspace: "Backspace", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ShiftLeft: "Shift", ShiftRight: "Shift" };
   const keyOf = (code) => NAMED[code] || (code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : code);
-  const target = () => (document.activeElement && document.activeElement !== document.body ? document.activeElement : document);
+  const target = () => document.activeElement || document.body || document; // an element, as a person's key goes to: pages ask e.target.matches("input")
   const fire = (type, code) => target().dispatchEvent(new KeyboardEvent(type, { key: keyOf(code), code, bubbles: true, cancelable: true }));
   const down = (code) => fire("keydown", code);
   const up = (code) => fire("keyup", code);
