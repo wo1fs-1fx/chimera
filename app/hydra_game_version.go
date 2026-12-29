@@ -480,7 +480,7 @@ func (g *gameWork) end(err error) hydraEnd {
 			return hydraEnd{Text: "The game stays as it was: " + firstOf(why, "nothing new came that works in it") + ". Nothing in its folder was changed.", Says: "Nothing was added"}
 		}
 		if stopped {
-			return hydraEnd{}
+			return hydraEnd{Says: "It was stopped before anything could be played"}
 		}
 		return hydraEnd{Why: "No game came of it: " + firstOf(why, "nothing came that works") + "."}
 	}

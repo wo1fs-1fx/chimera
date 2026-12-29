@@ -228,6 +228,29 @@ func TestHydraStopsAPixelGame(t *testing.T) {
 	}
 }
 
+// Stopped before there's anything to play, it says so.
+func TestHydraStopsAPixelGameBeforeItPlays(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	begun := make(chan bool, 9)
+	stand := &gameStand{before: func(ctx context.Context, _ hydraLane, q hydraPrompt) error {
+		if strings.HasPrefix(q.Title, "The hero") {
+			begun <- true
+			<-ctx.Done()
+		}
+		return ctx.Err()
+	}}
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, func(l *hydraLead) {
+		<-begun
+		if err := a.stopRun(l.run); err != nil {
+			t.Error(err)
+		}
+	})
+	if r.State != "stopped" || r.Made != 0 || r.Says != "It was stopped before anything could be played" || s.Messages[1].Content != "" {
+		t.Errorf("%+v: %q", r, s.Messages[1].Content)
+	}
+}
+
 // Without a Chrome nothing can be tried: the game is made all the same, and the reply says that nobody has checked it.
 func TestAPixelGameWithoutAChrome(t *testing.T) {
 	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
