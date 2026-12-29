@@ -57,7 +57,7 @@ Newest first. Dates are given where the project's history records them. Every re
   - **A set of texts,** like twelve poems, a quiz with fifty questions or a page for each of eight weeks. You can read the first ones while the rest is written.
   - **The same job for many things,** like 96 mails, in the message or as a text file. A program checks each answer against the rules you gave, and sends back what breaks one.
   - **A table of many real things,** like all national parks of two states with size, year and visitors. Your computers look them up on the web together, and you get the table in the reply, as a page to sort, filter and search that also works on a phone and offline, and as a CSV. Pick a value on the page to see the words it was taken from and where they stand. What no page says stays empty.
-  - **A pixel game** with worlds, monsters, weapons and a boss, and more of them with a later message. GAME
+  - **A pixel game** with worlds, monsters, weapons and a boss. Each is made by itself and tried in a hidden browser, a program plays the game through and sets how hard it is, and you can play a first version while the rest is still being made. A later message builds more onto it, like two more worlds or a shop.
 - **A web page that one computer built is tried out** the way a person would. TRIED
 - **Keep improving** has them try more often and repair more.
 - **Computers come and go.** One that goes away gives its piece to another, one that comes later joins in, and one whose person needs it is left alone. Engines you lend count too. Your own big engine isn't stopped for it.

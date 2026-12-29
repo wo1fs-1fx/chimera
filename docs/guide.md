@@ -313,6 +313,18 @@ When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply 
 
 Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
 
+### A pixel game that grows
+
+Ask for a pixel art game with several worlds, like *a pixel game about a lighthouse keeper who flees the rising sea, two worlds, four monsters, two weapons and a boss, really detailed*, and all your computers make it together.
+
+- **Each hero, world, monster and weapon is made by itself** and tried in a hidden browser. A program then plays the game through and sets how hard it is.
+- **You can play a first version** while the rest is still being made. When a better one comes while you're in it, it waits until you press **Show it**.
+- **Later, write what else you want in it,** like two more worlds, a boss for each or a shop. It's built onto the game as it is in the chat's folder, so what you changed there by hand stays. If the addition comes out worse, the game stays as it was, and the reply says so.
+- **How big it gets** goes by the numbers in your message, up to 8 worlds and 24 monsters. Where you give none, Chimera makes as much as your computers manage in about 25 minutes, or 40 with **Keep improving**.
+- **Stop** keeps the last version that plays.
+
+It needs Chrome on this computer. Changing something that's already in it, like "make the hero red", goes to one computer.
+
 ### A big table from the web
 
 Ask for a table of many real things, like *all national parks in Utah and Arizona with their size, the year they were founded and how many people come a year*, and your computers look them up together. You get it in the reply, as a page to sort, filter and search that works on a phone and offline, and as a CSV.

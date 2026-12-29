@@ -394,18 +394,18 @@ addEventListener("orientationchange", () => setTimeout(pfTellSafe, 300));
 // A page Chimera shows a phone carries a small script of Chimera's (phone_preview.go): it says
 // whether the page listens for keys and draws on a big canvas, and turns the keys sent here
 // into the page's own key events. In full screen such a game gets a stick (the arrow keys)
-// and two buttons (Space and Enter), unless it brings its own thumb pads (the Duo skills).
+// and two buttons (Space and Enter), unless it brings its own thumb pads (the Duo skills, a pixel game of Hydra's).
 addEventListener("message", (e) => {
   const m = e.data;
   if (!m || m.type !== "chimera-page") return;
   const f = $$(".preview iframe").find((x) => x.contentWindow === e.source);
   if (!f) return;
   const p = f.closest(".preview");
-  p._page = { keys: !!m.keys, canvas: !!m.canvas, duo: !!m.duo };
+  p._page = { keys: !!m.keys, canvas: !!m.canvas, duo: !!m.duo, own: !!m.own };
   pfPadSync(p);
 });
 function pfAsk(p) { const f = $("iframe", p); try { f.contentWindow.postMessage({ type: "chimera-ask" }, "*"); } catch { /* not loaded yet */ } }
-const pfWantsPad = (p) => !!(p._page && p._page.keys && p._page.canvas && !p._page.duo);
+const pfWantsPad = (p) => !!(p._page && p._page.keys && p._page.canvas && !p._page.duo && !p._page.own);
 function pfPadSync(p) {
   const want = p.classList.contains("immersive") && pfWantsPad(p), bar = $(".preview-bar", p);
   let sw = $("[data-pf-pad]", p);
