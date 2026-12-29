@@ -315,6 +315,47 @@ func TestTheFolderGoesBackToHowItWas(t *testing.T) {
 	}
 }
 
+// While it mends the page, the person isn't asked for anything: a command to test it with waited for a yes, and the reply with
+// it (Dec 29 2026). It goes on without, and can ask again in its next reply.
+func TestNobodyIsAskedWhileItMends(t *testing.T) {
+	triedChrome(t)
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	dir := triedFolderChat(t)
+	const said = "It's in `index.html`."
+	o.next(callsTool("write_file", toolArgsOf(map[string]any{"path": "index.html", "content": triedShop})), toolsSay(said),
+		callsTool("write_file", toolArgsOf(map[string]any{"path": "index.html", "content": triedMended, "mode": "replace"})), callsTool("run_command", toolArgsOf(map[string]any{"command": "touch made.txt"})), toolsSay("Done."))
+	gen, err := a.gens.Start(chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ch := gen.Subscribe()
+	asked := ""
+	for ev := range ch {
+		if ev.Type == "ask" && ev.Ask != nil {
+			asked = ev.Ask.Title
+			_ = gen.answer(ev.Ask.ID, AskAnswer{})
+		}
+		if ev.Type == "done" || ev.Type == "error" || ev.Type == "cancelled" {
+			break
+		}
+	}
+	gen.Unsubscribe(ch)
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	m := s.Messages[1]
+	if got := triedOf(t, m); asked != "" || len(got.Mended) != 1 || m.Content != said || fileIn(t, dir, "index.html") != triedMended || !strings.HasPrefix(fileIn(t, dir, "made.txt"), "(") {
+		t.Errorf("asked %q; %q %s", asked, m.Content, mustJSON(m.PageCheck))
+	}
+	if gen.mu.Lock(); gen.nobody {
+		t.Error("nobody is there any more")
+	}
+	gen.mu.Unlock()
+	if reqs, _, left := o.got(); left != 0 || !strings.Contains(mustJSON(reqs[4]["messages"]), "Go on without it") {
+		t.Errorf("%d left: %s", left, lastOf(reqs[len(reqs)-1]))
+	}
+}
+
 // Stop while it's at the files: they're whole again, and the answer it had given is there.
 func TestStopWhileItMendsTheFiles(t *testing.T) {
 	triedChrome(t)

@@ -408,6 +408,7 @@ type triedFiles struct {
 	answer  string   // what the person gets, whatever comes after it
 	from    int      // the rounds there were when it was told of what broke
 	mending bool     // it's at it: the folder's files may be half changed
+	nobody  bool     // generation.nobody, as it was before
 	copies  []string // folders with the files as they were, for a second look
 	taken   string   // the line on a change that was taken back, for the chat's later turns
 }
@@ -487,11 +488,24 @@ func (t *triedFiles) goesOn(rounds []ToolRound, room int) string {
 	line, again := w.message()
 	w.more--
 	t.from, t.mending = len(rounds)+1, true
+	t.alone(true)
 	return map[bool]string{true: triedBackMark, false: triedLineMark}[again] + line + triedFilesEnd
+}
+
+// alone keeps its questions from the person while it mends (permit.go): they'd be asked about a command that has nothing to do
+// with what they wanted, and the page would wait for them half changed. It goes on without.
+func (t *triedFiles) alone(on bool) {
+	t.gen.mu.Lock()
+	defer t.gen.mu.Unlock()
+	if on {
+		t.nobody = t.gen.nobody
+	}
+	t.gen.nobody = on || t.nobody
 }
 
 // next looks at what the model has changed.
 func (t *triedFiles) next(ctx context.Context, rounds []ToolRound, answer string, room int) string {
+	t.alone(false)
 	t.looks(ctx, rounds[min(t.from, len(rounds)):])
 	if ctx.Err() != nil {
 		return "" // triedOver ends it
@@ -580,6 +594,9 @@ func (g *GenManager) triedOver(ctx context.Context, gen *generation, final genEv
 		return final
 	}
 	rounds := gen.Rounds()
+	if t.mending {
+		t.alone(false)
+	}
 	if t.mending && final.Type == "done" && ctx.Err() == nil { // it stopped without a word, once it had changed them
 		t.looks(ctx, rounds[min(t.from, len(rounds)):])
 	}
