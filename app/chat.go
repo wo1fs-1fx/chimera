@@ -1802,6 +1802,10 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
 	}
+	short := req.Step != nil && req.Step.Tokens > 0 // whoever leads its run says how long it may be (long_run.go)
+	if short {
+		sreq.Options = map[string]any{"num_predict": req.Step.Tokens}
+	}
 	// Pictures it asks for in its words are looked for as it writes them (web_pictures.go).
 	finder := g.newPicFinder(ctx, gen, req)
 	emit := finder.watch(gen.emit)
@@ -1888,7 +1892,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			gen.addNote(docsCiteNote(unknown, docHits))
 		}
 	}
-	if final.Type == "done" && final.DoneReason == "length" && gen.tools == nil && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
+	if final.Type == "done" && final.DoneReason == "length" && !short && gen.tools == nil && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
 		content, _, _ := gen.Snapshot()
 		if final.Circles {
 			gen.addNote(circlesNote)

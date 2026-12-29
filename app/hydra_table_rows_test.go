@@ -1,0 +1,252 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What a program does with the rows of a table from the web once they're read (hydra_table_rows.go, hydra_table_out.go,
+// hydra_table_says.go).
+
+func aRow(name string, cells ...tableCell) *tableThing {
+	t := &tableThing{name: name, names: []string{name}, by: map[string]bool{}}
+	t.cells, t.read, t.got, t.belongs, t.doubts = cells, true, true, true, map[int]string{}
+	(&tablePlan{}).settle(t)
+	return t
+}
+
+func aFigure(n float64) tableCell {
+	return tableCell{Value: plainFigure(n), Num: n, URL: "https://boats.example/a", How: tableOnce}
+}
+
+// A limit counts in the column's unit, whatever unit the message has it in, and only when the message has one.
+func TestTheLimitsOfATable(t *testing.T) {
+	for _, x := range []struct {
+		message, unit string
+		most          any
+		out           string // the rows that are past it
+		none          bool   // the message doesn't say it
+	}{
+		{"boats under 500 g", "grams", 500., "B C", false},
+		{"boats under 1 kg", "grams", 1000., "C", false},
+		{"boats under 1 kg", "grams", "1 kg", "C", false},
+		{"boats under 2 pounds", "grams", 907., "C", false},
+		{"light boats", "grams", 500., "", true},
+	} {
+		p := &tablePlan{message: x.message, One: "boat", Columns: []*tableColumn{{Name: "Weight", Kind: tableNumber, Unit: x.unit}}, Limits: []*tableLimit{{Column: "weight", Most: x.most}}}
+		bad := slices.ContainsFunc(p.faults(), func(s string) bool { return strings.Contains(s, "isn't in the message") })
+		p.tidy()
+		if bad != x.none || len(p.Limits) > 0 == x.none {
+			t.Errorf("%q with %v: %v, %d limits", x.message, x.most, bad, len(p.Limits))
+			continue
+		}
+		r := &tableRun{p: p}
+		var out []string
+		for i, g := range []float64{440, 650, 1200} {
+			if w := aRow(string(rune('A'+i)), aFigure(g)); r.beyond(w) != "" {
+				out = append(out, w.name)
+			}
+		}
+		if got := strings.Join(out, " "); got != x.out {
+			t.Errorf("%q with %v leaves out %q instead of %q", x.message, x.most, got, x.out)
+		}
+	}
+	if c := aColumn(tableNumber, "Weight", "grams"); c.withUnit("1,200") != "1,200 grams" || c.withUnit("1 kg") != "1 kg" {
+		t.Error("a value with its unit")
+	}
+	p := &tablePlan{message: "models since October 2026", Columns: []*tableColumn{{Name: "Released", Kind: tableDate}}, Limits: []*tableLimit{{Column: "Released", Least: "2026-10-01"}}}
+	p.tidy()
+	r := &tableRun{p: p}
+	if w := aRow("A", tableCell{}); !strings.Contains(r.beyond(w), "no page that was read says it") {
+		t.Errorf("without its day: %q", r.beyond(w))
+	}
+	for day, in := range map[string]bool{"2026-10-01": true, "2026-10": true, "2026": true, "2026-09-30": false, "2025": false, "2026-11-02": true} {
+		if w := aRow("A", tableCell{Value: day}); r.beyond(w) == "" != in {
+			t.Errorf("%s: %q", day, r.beyond(w))
+		}
+	}
+}
+
+// A figure hundreds of times away from all the others goes to a second reader: more often than not it's in another unit.
+func TestFiguresFarFromAllOthers(t *testing.T) {
+	r := &tableRun{p: &tablePlan{Columns: []*tableColumn{aColumn(tableNumber, "Length", "meters"), aColumn(tableYear, "Year", "")}}}
+	for i, n := range []float64{12, 15, 9, 22000, 18, .01, 11} {
+		r.things = append(r.things, aRow(fmt.Sprint("Boat ", i), aFigure(n), tableCell{Value: "1990"}))
+	}
+	r.odd()
+	for i, w := range r.things {
+		if far := i == 3 || i == 5; far != slices.Contains(w.asks, 0) || far != (w.doubts[0] != "") || slices.Contains(w.asks, 1) {
+			t.Errorf("%s with %s: %v %v", w.name, w.cells[0].Value, w.asks, w.doubts)
+		}
+	}
+	r.things = r.things[1:5] // of so few nobody can say what's usual
+	for _, w := range r.things {
+		w.asks = nil
+	}
+	if r.odd(); slices.ContainsFunc(r.things, func(w *tableThing) bool { return len(w.asks) > 0 }) {
+		t.Error("four figures were enough")
+	}
+}
+
+// A plan that has one thing twice: the column goes, and with it nothing that only that one had.
+func TestAColumnThatSaysTheSameAsAnother(t *testing.T) {
+	make := func(second []float64) *tableRun {
+		p := &tablePlan{message: "the four deepest lakes with their greatest depth, area and length", One: "lake", Many: "4", Columns: []*tableColumn{
+			{Name: "Deepest lake", Kind: tableNumber, Unit: "feet"}, {Name: "Area", Kind: tableNumber, Unit: "acres"}, {Name: "Depth", Kind: tableNumber, Unit: "feet"}, {Name: "Length", Kind: tableNumber, Unit: "feet"}}}
+		p.First.Column = "Deepest lake"
+		p.tidy()
+		r := &tableRun{l: &hydraLead{}, p: p}
+		for i, x := range []float64{900, 800, 700, 600, 500} {
+			r.things = append(r.things, aRow(fmt.Sprint("Lake ", i), aFigure(x), aFigure(40), aFigure(second[i]), aFigure(9000)))
+		}
+		r.things[4].cells[2] = tableCell{}
+		return r
+	}
+	r := make([]float64{900, 800, 700, 600, 0})
+	r.oneColumn()
+	names := []string{}
+	for _, c := range r.p.Columns {
+		names = append(names, c.Name)
+	}
+	if strings.Join(names, ", ") != "Area, Depth, Length" || r.p.rank != 1 || r.p.order != 1 || len(r.things[4].cells) != 3 || r.things[4].cells[1].Value != "500" || r.things[0].cells[2].Value != "9,000" {
+		t.Errorf("%v, by column %d, %+v", names, r.p.rank, r.things[4].cells)
+	}
+	in, out := r.rows()
+	if in = r.chosen(in, &out); len(in) != 4 || in[0].name != "Lake 0" || len(out) != 1 || out[0].why != "Depth: 500 feet, and 4 others come before it" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
+	r = make([]float64{900, 800, 700, 600, 0})
+	r.things[4].cells[2] = aFigure(501) // two pages may differ a little on one and the same thing
+	if r.oneColumn(); len(r.p.Columns) != 3 || r.things[4].cells[1].Value != "501" {
+		t.Errorf("%d columns", len(r.p.Columns))
+	}
+	r = make([]float64{900, 800, 710, 599, 0}) // but half of them don't
+	if r.oneColumn(); len(r.p.Columns) != 4 {
+		t.Error("a column is gone that says something else")
+	}
+}
+
+// "The three deepest lakes": one that hardly anybody named is among them when a list says how deep it is.
+func TestThoseThatComeFirstByAListsFigures(t *testing.T) {
+	p := &tablePlan{message: "the three deepest lakes with their depth", One: "lake", Many: "3", First: tableFirstBy{"Depth", "most"}, Columns: []*tableColumn{{Name: "Depth", Kind: tableNumber, Unit: "feet", Asked: "depth", Look: []string{"deep"}}}}
+	p.tidy()
+	l := &hydraLead{}
+	l.ctx, l.stop = context.WithCancel(context.Background())
+	defer l.stop()
+	r := &tableRun{l: l, p: p}
+	var things []*tableThing
+	put := func(name, fact string, named int) {
+		x := &tableThing{name: name, by: map[string]bool{}}
+		for i := range named {
+			x.by[fmt.Sprint("model ", i)] = true
+		}
+		if fact != "" {
+			x.facts = []tableLine{{fact, "https://lakes.example/list"}}
+		}
+		things = append(things, x)
+	}
+	put("Cedar", "Name: Cedar | Area: 9 acres | Depth: 100 ft", 3)
+	put("Elk", "Name: Elk | Depth (ft): 90 | Area: 900 acres", 3)
+	put("Gull", "", 3)
+	put("Heron", "", 2)
+	put("Pine", "Name: Pine | Maximum depth: 248 m (814 ft)", 1)
+	put("Fern", "Name: Fern | Area: 5,000 acres", 1)
+	var got []string
+	for _, x := range r.nearest(slices.Clone(things), 4) {
+		got = append(got, x.name)
+	}
+	if strings.Join(got, " ") != "Pine Cedar Elk Gull" {
+		t.Errorf("%v", got)
+	}
+	if n, ok := r.ahead(things[4]); !ok || n != 814 {
+		t.Errorf("%v %v", n, ok)
+	}
+	p.up = true // the shallowest
+	if got := r.firstOnes(things); len(got) != 3 || got[0].name != "Elk" {
+		t.Errorf("%d, %s first", len(got), got[0].name)
+	}
+	p.rank = -1
+	if got := r.nearest(things, 2); got[0].name != "Cedar" || len(got) != 2 || len(r.firstOnes(things)) != 0 {
+		t.Error("without a rank it's those that were named most")
+	}
+}
+
+// Of more than were asked for those that were named most are in it, but none that says next to nothing while others say more.
+func TestAsManyRowsAsWereAskedFor(t *testing.T) {
+	r := &tableRun{p: &tablePlan{many: 3, rank: -1}}
+	full := func(name string) *tableThing { return aRow(name, aFigure(1), aFigure(2), aFigure(3)) }
+	in := []*tableThing{full("A"), aRow("B", aFigure(1), tableCell{}, tableCell{}), full("C"), aRow("D", aFigure(1), aFigure(2), tableCell{}), full("E")}
+	var out []tableLeft
+	var got []string
+	for _, w := range r.chosen(in, &out) {
+		got = append(got, w.name)
+	}
+	if strings.Join(got, "") != "ACD" || len(out) != 2 || out[0].name != "E" || out[1].name != "B" || !strings.Contains(out[0].why, "but 3 were asked for") {
+		t.Errorf("%v, left out %+v", got, out)
+	}
+}
+
+// One thing under two names, down to the page: one row. Two that only have a little alike stay two.
+func TestOneThingUnderTwoNames(t *testing.T) {
+	r := &tableRun{l: &hydraLead{}, p: &tablePlan{Columns: []*tableColumn{aColumn(tableNumber, "Weight", "grams"), aColumn(tableNumber, "Price", "US dollars")}}}
+	other := aRow("Harbor X4", aFigure(1366.2), aFigure(1699))
+	other.cells[1].URL = "https://boats.example/b"
+	r.things = []*tableThing{aRow("Harbor X", aFigure(1366.2), aFigure(1699)), aRow("The Harbor X kit", aFigure(1366.2), aFigure(1699)), other, aRow("Lantern", aFigure(1366.2), aFigure(1699))}
+	in, out := r.rows()
+	if len(in) != 3 || len(out) != 1 || out[0].name != "The Harbor X kit" || out[0].why != "it's the same as Harbor X" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
+}
+
+// What a sentence says has to stand in the lines it names, and what is the most of all in the counted ones.
+func TestASentenceAgainstTheRows(t *testing.T) {
+	r := &tableRun{p: &tablePlan{message: "boats with weight and year", Columns: []*tableColumn{aColumn(tableNumber, "Weight", "grams"), aColumn(tableYear, "Year", ""), aColumn(tableWords, "Hull", "")}}}
+	row := func(name string, g float64, year, hull string) *tableThing {
+		return aRow(name, aFigure(g), tableCell{Value: year}, tableCell{Value: hull})
+	}
+	in := []*tableThing{row("Cedar Star", 440, "1990", "oak"), row("Elk Moon", 1200, "1990", "steel"), row("Gull Sun", 650, "2004", "oak")}
+	facts := r.tableFacts(in)
+	if want := []string{"The table has 3 rows.", "Weight: the smallest is 440 grams (Cedar Star), the largest is 1,200 grams (Elk Moon). 3 of 3 rows say it.", "Year: the earliest is 1990 (Cedar Star and Elk Moon), the latest is 2004 (Gull Sun). 3 of 3 rows say it.", "Hull: oak in 2 rows, steel in 1 row. 3 of 3 rows say it."}; !slices.Equal(facts, want) {
+		t.Errorf("%q", facts)
+	}
+	lines := slices.Clone(facts)
+	for _, x := range in {
+		lines = append(lines, r.factRow(x))
+	}
+	for s, want := range map[string]string{
+		"The heaviest is Elk Moon with 1,200 grams [2].":                "",
+		"The three boats weigh between 440 and 1,200 grams [2].":        "", // how many there are everybody may say
+		"Gull Sun weighs 650 grams [7].":                                "",
+		"Gull Sun weighs 660 grams [7].":                                "660 grams isn't in line 7",
+		"The heaviest is Elk Moon [6].":                                 `"heaviest" needs one of the counted lines, 1 to 4`,
+		"Two boats are from 1990 [2].":                                  "1990 isn't in line 2",
+		"Four boats have a hull of oak [4].":                            `"four" isn't in line 4`,
+		"Harbor Queen weighs 650 grams [7].":                            `"Queen" isn't in line 7`,
+		"Elk Moon weighs 1,200 grams.":                                  "it names no line",
+		"Elk Moon weighs 1,200 grams [12].":                             "there is no line 12",
+		"Both Cedar Star and Elk Moon came out in 1990 [3, 5].":         "",
+		"Of the three, two have a hull of oak and one of steel [4, 5].": "",
+	} {
+		if got := holdsSentence(s, lines, len(facts), r.p.message); got != want {
+			t.Errorf("%s\n%q instead of %q", s, got, want)
+		}
+	}
+	// What stands in a thing's own row may be said of it, whatever lines somebody names.
+	if s := "Elk Moon of 1990 is the heaviest at 1,200 grams [2]."; holdsSentence(s, lines, len(facts), r.p.message) != "1990 isn't in line 2" || holdsSentence(s, lines, len(facts), r.p.message, r.factRow(in[1])) != "" {
+		t.Error("its own row doesn't count")
+	}
+	// Sentences in one paragraph are held one by one.
+	got := saidSentences("The boats weigh 440 grams or more [2]. Two are of oak [4, 5], and one is of steel [6]. Half of them [2] weigh 650 grams or less [2].\n- **Gull Sun** is the newest [3].\nThat's it.")
+	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got := r.ownFigures("Gull Sun and Cedar Star both weigh 440 grams", in); got != "Gull Sun" {
+		t.Errorf("%q", got)
+	}
+	if got := r.ownFigures("Gull Sun weighs 650 grams, Cedar Star 440", in); got != "" {
+		t.Errorf("%q", got)
+	}
+}
