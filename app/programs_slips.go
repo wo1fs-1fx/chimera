@@ -61,7 +61,8 @@ var (
 
 	makesThere = regexp.MustCompile(`^(?:` + thereNew + ` [a-z\d]|` + thereDo + ` ` + thereOne + `|take (?:the|that|this|these|those|it|them|all|both)\b ?(?:[\w'-]+ ){0,4}?(?:away|out|off|down)\b|get rid of ` + thereOne + `|clean up (?:the|my|this) (?:scene|room|model|mess)\b)`)
 	wantsThere = regexp.MustCompile(`^(?:i|we)(?:'d| would)? (?:like|want|need)(?: to have)? (?:the|an?|some|more|another|two|three|four|five|six|\d+)\b`) // "I'd like a small house", but not "I need a break": sure alone
-	// canThere asks what it's able to do, when what stands last isn't counted (countsThere): "can you build houses?"
+	// canThere asks what it's able to do: "can you build houses?" is about none in particular, where "can you build a house?"
+	// asks for one (countsThere).
 	canThere    = regexp.MustCompile(`\b(?:can|could) (?:you|u|ya) (?:also |even )?` + thereNew + ` ([\w'-]+)[^.!?\n]*\?`)
 	countsThere = regexp.MustCompile(`^(?:me|us|` + thereOne + `)$`)
 	// itThere is something they spoke of before, with what's done only to a thing that can be seen.
