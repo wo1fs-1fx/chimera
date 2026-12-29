@@ -273,11 +273,14 @@ WHAT THE PROGRAM FOUND:
 
 Mend exactly that and keep everything else as it is. Send the whole piece again as one code block, and nothing after it.`
 
+// gameLookWords has a model that sees compare two pictures. What's weakest in each comes first, only so that it looks at both:
+// a small one had said "the first" 20 times of 28, whichever that was, and was of the same mind both ways round for 4 of 14
+// pairs, then for 8 (twice, Dec 29 2026). For the votes on plans it made no difference.
 const gameLookWords = `Two pictures of the same thing, made by two people for a pixel art game: %s
 
 %s
 
-The first picture is number 1, the second is number 2. Which one is the better pixel art for this: known at a glance as what it should be, more detail, better shapes and colours, more alive, nothing broken or missing? Answer with JSON only: {"why": "one short sentence", "better": 1 or 2}`
+The first picture is number 1, the second is number 2. Which one is the better pixel art for this: known at a glance as what it should be, more detail, better shapes and colours, more alive, nothing broken or missing? Say what is weakest in each of them before you choose. Answer with JSON only, in this order: {"weakest in 1": "a few words", "weakest in 2": "a few words", "better": 1 or 2}`
 
 const gamePartsWords = `A program read your plan. What it found:
 %s
