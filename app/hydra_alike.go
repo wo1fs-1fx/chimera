@@ -8,6 +8,7 @@ import (
 	"log"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -51,8 +52,8 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	}
 	p, why := l.pileIn(ctx, gen, m, req, lists, !l.req.NoWeb && !s.NoWeb && l.app.webOn())
 	if p == nil {
-		if why == alikeByTools {
-			return nil, why // nor does any other way have them
+		if why == alikeByTools || why == alikeOffWeb {
+			return nil, why // nor has any other way what it takes
 		}
 		if why != "" && ctx.Err() == nil {
 			log.Printf("hydra: that's no pile: %s", why)
@@ -98,8 +99,37 @@ func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage,
 	})
 }
 
-// alikeByTools is why one computer renames forty files: no part of a pile has tools.
-const alikeByTools = "it's work on this computer, not only writing"
+// Why a pile isn't one for Hydra. With the last two one computer does it; what's on the web another way may find.
+const (
+	alikeOnWeb   = "it wants facts from the web"
+	alikeOffWeb  = "it's about pages on the web, which is off here"
+	alikeByTools = "it's work on this computer, not only writing" // no part of a pile has tools
+)
+
+var (
+	listMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]\s+|[\[(]?\d{1,4}[.)\]:]*\s+)`)
+	onDiskRe   = regexp.MustCompile(`^(?:~|\.{1,2}|[A-Za-z]:|[\\/][^\\/\s]+)[\\/]\S`) // a file or a folder with its path, and not "/help"
+	codeEndRe  = regexp.MustCompile(`\.(?:` + codeExts + `)$`)
+	pageAtRe   = regexp.MustCompile(`(?i)^https?://\S+$`)
+)
+
+func onlyAFile(s string) bool {
+	return len(s) <= 150 && (onDiskRe.MatchString(s) || plainEnds.MatchString(s) || codeEndRe.MatchString(s))
+}
+
+func onlyAPage(s string) bool { return pageAtRe.MatchString(s) || siteLike.MatchString(s) }
+
+// mostAre is whether the things, or nearly all of them, are nothing but the names of files, or the addresses of pages. Whoever
+// does a part sees nothing of what's in them, and a model that's asked writes something all the same.
+func (p *pile) mostAre(only func(string) bool) bool {
+	n := 0
+	for _, th := range p.things {
+		if only(strings.TrimSpace(listMarkRe.ReplaceAllString(th.text, ""))) {
+			n++
+		}
+	}
+	return 5*n >= 4*len(p.things)
+}
 
 // alikeOf puts the question of the long tasks (pileOf), and gives the pile that comes of the answer when it's one for Hydra:
 // of things that are there, and whose answers only have to be written. Else why it isn't.
@@ -118,6 +148,12 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 		return nil, why
 	case p.made:
 		return nil, "its things are to be made up" // in pieces (hydra_pieces.go)
+	case p.mostAre(onlyAPage) && web:
+		return nil, alikeOnWeb
+	case p.mostAre(onlyAPage):
+		return nil, alikeOffWeb
+	case p.mostAre(onlyAFile):
+		return nil, alikeByTools
 	}
 	also := ""
 	if web {
@@ -135,7 +171,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	switch strings.ToLower(strings.TrimSpace(string(needs))) {
 	case "web":
 		if web {
-			return nil, "it wants facts from the web"
+			return nil, alikeOnWeb
 		}
 	case "computer":
 		return nil, alikeByTools

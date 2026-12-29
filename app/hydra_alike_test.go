@@ -718,7 +718,8 @@ func TestWhichMessagesAreAPile(t *testing.T) {
 		"to be made up":      {"Rules:\n" + lots(1, 9, "@. Rule @ holds.\n") + "\nWrite 24 quiz questions by them.", `{"pile": true, "list": "new", "one": "question", "many": "questions", "form": "text", "words": 60}`, 1},
 		"to be looked up":    {"A table with the size and the age of each of these towns:\n" + lots(1, 40, "- Town T@\n"), `{"pile": true, "list": "A", "one": "town", "many": "towns", "form": "table", "fields": ["town", "size", "age"], "words": 40, "needs": "web"}`, 2},
 		"nobody can read it": {pileMails(24), "Dear customer,", 2},
-		"with its tools":     {"Rename these files, the date first:\n" + lots(1, 40, "- letter @ of May.pdf\n"), `{"pile": true, "list": "A", "one": "file", "many": "files", "form": "text", "words": 40, "needs": "computer"}`, 2},
+		"with its tools":     {"Rename these letters in my folder, the date first:\n" + lots(1, 40, "- letter @ of May\n"), `{"pile": true, "list": "A", "one": "letter", "many": "letters", "form": "text", "words": 40, "needs": "computer"}`, 2},
+		"names of files":     {"What's in each of these?\n" + lots(1, 40, "- letter @ of May.pdf\n"), `{"pile": true, "list": "A", "one": "file", "many": "files", "form": "text", "words": 40, "needs": "nothing"}`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, a, by := pileNet(t, "Studio", "Laptop")
@@ -739,7 +740,7 @@ func TestWhichMessagesAreAPile(t *testing.T) {
 					t.Error("it was done as a pile")
 				}
 			}
-			if why := s.Messages[1].Hydra; r != nil || n != c.asked || why != map[bool]string{true: alikeByTools, false: "One text."}[name == "with its tools"] {
+			if why := s.Messages[1].Hydra; r != nil || n != c.asked || why != map[bool]string{true: alikeByTools, false: "One text."}[name == "with its tools" || name == "names of files"] {
 				t.Errorf("a run: %v, asked %d times, %q", r != nil, n, why)
 			}
 		})
@@ -787,6 +788,40 @@ func TestTheQuestionsAboutAPile(t *testing.T) {
 	}
 	if old := pileQuestion(taskReq{Goal: goal}, lists, "").Messages[1].Content; strings.Count(old, " is a long one,") != 4 {
 		t.Error("a long task is asked in other words than ever")
+	}
+}
+
+// Things that are only names of files, or addresses, hold nothing that a part could work with, whatever a model says of it.
+func TestThingsThatAreOnlyNames(t *testing.T) {
+	for name, c := range map[string]struct {
+		lines string
+		web   bool
+		why   string
+	}{
+		"files":                   {lots(1, 12, "@. notes/day @.md\n"), true, alikeByTools},
+		"files with spaces":       {lots(1, 12, "- letter of @ March 2026.pdf\n"), true, alikeByTools},
+		"programs":                {lots(1, 12, "- app/step@.go\n"), true, alikeByTools},
+		"folders":                 {lots(1, 12, "- ~/Documents/Year @\n"), true, alikeByTools},
+		"folders on Windows":      {lots(1, 12, "* C:\\Letters\\@\n"), true, alikeByTools},
+		"pages":                   {lots(1, 12, "- https://example.com/page/@\n"), true, alikeOnWeb},
+		"sites":                   {lots(1, 12, "- shop@.example.com\n"), true, alikeOnWeb},
+		"pages, kept off the web": {lots(1, 12, "- https://example.com/page/@\n"), false, alikeOffWeb},
+		"sentences":               {lots(1, 12, "- The shop at 2.30 p.m. on day @, and it was closed.\n"), true, ""},
+		"files and their words":   {lots(1, 12, "- day@.md: we sold @ mugs, and it rained.\n"), true, ""},
+		"one file among them":     {lots(1, 12, "- a wish for month @\n") + "- and see wishes.txt\n", true, ""},
+		"people":                  {"- A.Smith\n- B.Jones\n- C.Brown\n- D.Moss\n- E.Hill\n- F.Reed\n- G.Wood\n- H.Lake\n- I.Park\n- J.Ford\n", true, ""},
+		"where to write to them":  {strings.ReplaceAll(lots(1, 12, "- alex@ at example.com\n"), " at ", "@"), true, ""},
+		"commands":                {"- /help\n- /new\n- /quit\n- /save\n- /open\n- /undo\n- /find\n- /copy\n- /move\n- /sort\n", true, ""},
+	} {
+		goal := "Write a sentence for each of these:\n\n" + c.lines
+		asked := 0
+		p, why := alikeOf(taskReq{Goal: goal}, listsIn(goal), c.web, func(submitReq) (string, error) {
+			asked++
+			return `{"pile": true, "list": "A", "one": "one", "many": "ones", "form": "text", "words": 60, "needs": "nothing"}`, nil
+		})
+		if want := map[bool]int{true: 2, false: 1}[c.why == ""]; why != c.why || (p == nil) != (c.why != "") || asked != want {
+			t.Errorf("%s: a pile: %v, asked %d times, %q", name, p != nil, asked, why)
+		}
 	}
 }
 
@@ -1030,7 +1065,7 @@ func TestTheAlikeQuestionForReal(t *testing.T) {
 		got := "no"
 		if p != nil {
 			got = "pile"
-		} else if why == "it wants facts from the web" {
+		} else if why == alikeOnWeb {
 			got = "look up"
 		} else if why == alikeByTools {
 			got = "do"
