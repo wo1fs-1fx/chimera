@@ -152,6 +152,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const app = web("app.js"), has = (what, re) => check(what, re.test(app));
   has("a new chat begins with it off", /^function newChat\([\s\S]{0,600}chat\.workIn = \[\];/m);
   has("a new chat's first message says so", /if \(!chat\.current\) \{[^\n]*if \(\(chat\.workIn \|\| \[\]\)\.length\) b\.work_in = chat\.workIn;/);
+  check("a claim put right without an order isn't said to be one", app.indexOf('startsWith("[Chimera: nothing was changed in ")') > 0 && app.indexOf('startsWith("[Chimera: nothing was changed in ")') < app.indexOf('startsWith("[Chimera: nothing was changed")'));
   has("a message that waits for them says so", /programsAwaited\(\)\.length\) waitLine\(live, el, `Getting \$\{listWords\(/);
   has("an open chat's is read with it", /work_in: sess\.work_in \|\| \[\], free_in: sess\.free_in \|\| \[\]/);
   has("a model with nothing else isn't said to be kept from the files", /only_programs \? "It has no other tools on this computer[^"]*" \+ programsReach\(\)/);

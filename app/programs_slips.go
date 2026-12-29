@@ -10,8 +10,8 @@ package main
 // something to be made, changed or looked at there. A plan, a list, an opinion or a sum is rightly answered in words; files,
 // other apps and the web aren't such a chat's at all; and a model that says it can't, or that it didn't, may well be right.
 // English only, and where there's doubt nothing was asked for, as in ollama_asked.go: that's a nudge less, and the other way
-// round it's the person's own work. Of 65 messages these rules hadn't seen (Dec 29 2026) 20 asked for something to be made,
-// and 19 were read so; of the other 45 one was (a character for a novel, put right since).
+// round it's the person's own work. On 70 messages they hadn't seen (Dec 29 2026) these rules took 20 of the 25 that asked
+// for something to be made for that, 3 more for perhaps that, and none of the other 45.
 
 import (
 	"regexp"
@@ -25,7 +25,7 @@ import (
 type thereAsk struct {
 	here   bool // it may be about something there: not about files, other apps or the web, nor about how something is done
 	makes  bool // something is to be made or changed, by the words it begins with
-	sure   bool // and it's a thing there is in such a program: "move the lamp", not "move the meeting"
+	sure   bool // and for sure: it's a thing there is in such a program ("move the lamp", not "move the meeting")
 	looks  bool // something is to be looked at
 	throws bool // something is to go
 	words  bool // it asks for words as well
@@ -42,11 +42,11 @@ const (
 	thereSee  = `(?:check|count|describe|examine|go|have|inspect|list|look|show|take)`
 	thereBare = `(?:` + thereNew + `|` + thereDo + `|` + thereSee + `|clean|get)`
 	// thereWritten is what comes in words, whatever verb stands before it: "make a plan", "create a list of furniture".
-	thereWritten = `(?:` + thereKept + `|overviews?|explanations?|suggestions?|recommendations?|proposals?|ideas?|options?|opinions?|comparisons?|estimates?|calculations?|sums?|maths?|numbers|totals?|averages?|questions?|` +
+	thereWritten = `(?:` + thereKept + `|suggestions?|recommendations?|proposals?|ideas?|options?|opinions?|estimates?|calculations?|sums?|maths?|numbers|totals?|averages?|questions?|` +
 		`poems?|jokes?|songs?|lyrics|pages?|apps?|games?|timelines?|decisions?|guess(?:es)?|choices?|steps|rules?|spelling|grammar|wording|drafts?|concepts?|designs?|layouts?|charts?|diagrams?|prompts?|briefs?|tutorials?|guides?|` +
 		`instructions?|strateg(?:y|ies)|analys[ei]s|reviews?|feedback|names?|titles?|captions?)`
-	// and thereKept of those what something can be put into: "add eggs to my list".
-	thereKept = `(?:plans?|outlines?|(?:check)?lists?|summar(?:y|ies)|descriptions?|answers?|repl(?:y|ies)|texts?|notes?|stor(?:y|ies)|letters?|messages?|reports?|schedules?|budgets?|recipes?|menus?|words?|sentences?|paragraphs?)`
+	// and thereKept of those what something can be put into, or taken out of: "add eggs to my list".
+	thereKept = `(?:plans?|outlines?|(?:check)?lists?|overviews?|comparisons?|explanations?|summar(?:y|ies)|descriptions?|answers?|repl(?:y|ies)|texts?|notes?|stor(?:y|ies)|letters?|messages?|reports?|schedules?|budgets?|recipes?|menus?|words?|sentences?|paragraphs?)`
 	thereSeen = `(?:images?|pictures?|photos?|drawings?|sketch(?:es)?|illustrations?)`
 )
 
@@ -61,6 +61,14 @@ var (
 
 	makesThere = regexp.MustCompile(`^(?:` + thereNew + ` [a-z\d]|` + thereDo + ` ` + thereOne + `|take (?:the|that|this|these|those|it|them|all|both)\b ?(?:[\w'-]+ ){0,4}?(?:away|out|off|down)\b|get rid of ` + thereOne + `|clean up (?:the|my|this) (?:scene|room|model|mess)\b)`)
 	wantsThere = regexp.MustCompile(`^(?:i|we)(?:'d| would)? (?:like|want|need)(?: to have)? (?:the|an?|some|more|another|two|three|four|five|six|\d+)\b`) // "I'd like a small house", but not "I need a break": sure alone
+	// canThere asks what it's able to do: "can you build houses?" is about none in particular, where "can you build a house?"
+	// asks for one (countsThere).
+	canThere    = regexp.MustCompile(`\b(?:can|could) (?:you|u|ya) (?:also |even )?` + thereNew + ` ([\w'-]+)[^.!?\n]*\?`)
+	countsThere = regexp.MustCompile(`^(?:me|us|` + thereOne + `)$`)
+	// itThere is something they spoke of before, with what's done only to a thing that can be seen.
+	itThere = regexp.MustCompile(`^(?:(?:align|bevel|brighten|colou?r|darken|duplicate|enlarge|flip|hang|lift|lower|mirror|paint|raise|recolou?r|render|resize|rotate|scale|shrink|smooth|stretch|texture|tilt|widen) (?:it|them|this|that|these|those|both|all|everything)|` +
+		`make (?:it|them|this|that|these|those|both|all) (?:(?:a (?:bit|little|lot)|much|even|all) )?(?:bigger|smaller|larger|taller|wider|narrower|higher|lower|deeper|thicker|thinner|rounder|flatter|brighter|lighter|darker|warmer|softer|smoother|shinier|(?:dark|light|pale|deep|warm) \w+|` +
+		`red|green|blue|yellow|orange|purple|pink|brown|black|white|gr[ae]y|golden|wooden|transparent))\b|^make (?:it|them|this|that|these|those|both|all) (?:a )?\d+(?:\.\d+)? ?(?:%|(?:percent|[cm]?m|metres?|meters?|feet|ft|inch(?:es)?|degrees)\b)`)
 	inThere    = regexp.MustCompile(`\b(?:in|to|into|on|onto|from) (?:the |my |this )?(?:scene|viewport)\b`)
 	looksThere = regexp.MustCompile(`^(?:(?:take|have) (?:a|another) (?:\w+ )?look(?: (?:at|around|over|through))?|look (?:at|around|over|through|in)|go (?:through|over|round|around)|check|inspect|examine|list|count|describe|show(?: me| us)?) ` +
 		`(?:the|my|this|that|these|those|it|them|all|every|each|everything|what(?:'s| is| are)|which|how many)\b`)
@@ -75,6 +83,7 @@ var (
 	thereStop  = regexp.MustCompile(`[,;:.!?()]|\s[-–—]\s|(?:^|\s)(?:for|about|with|from|in|on|at|of|to|into|onto|by|under|over|above|below|beside|behind|next|near|between|around|along|against|like|as|that|which|who|where|when|while|if|and|or|but|so|because|without|until|before|after|showing|listing|containing|describing)\b`)
 	thereWords = regexp.MustCompile(`\b` + thereWritten + `\b`)
 	thereInto  = regexp.MustCompile(`\b(?:to|in|into|on|onto) (?:my|our|the|your|this|that) (?:[\w'-]+ ){0,2}?` + thereKept + `\b|\btables? (?:of|showing|listing|comparing|that (?:shows|lists|compares))\b|\bin(?:to)? an? (?:[\w-]+ )?(?:tables?|` + thereKept + `)\b|` +
+		`^(?:delete|remove|erase|take|cut|copy|move) .*?\b(?:from|off|out of) (?:my|our|the|your|this|that) (?:[\w'-]+ ){0,2}?` + thereKept + `\b|` +
 		`\bfor (?:my|our|the|this|an?) (?:[\w'-]+ ){0,2}?(?:novel|stor(?:y|ies)|books?|poems?|essays?|presentation|article|blog)\b`)
 	thereTells = regexp.MustCompile(`\b(?:tell|explain|describe|suggest|recommend|advise|let (?:me|us) know|what (?:do|would) you|in (?:your own |a few |one |plain |simple )?(?:words|a sentence|sentences?))\b`)
 
@@ -101,7 +110,7 @@ func asksThere(p *outsideProgram, text string) (a thereAsk) {
 	}
 	a.here = true
 	s = thereHeldNot.ReplaceAllString(s, " … ")
-	if thereAsks.held.MatchString(s) {
+	if m := canThere.FindStringSubmatch(s); thereAsks.held.MatchString(s) || m != nil && !countsThere.MatchString(m[1]) {
 		return a
 	}
 	todo, wants := asksOf(s, thereAsks)
@@ -137,7 +146,7 @@ func thereAbout(r string) string {
 
 // isThing says whether a request is about something that's made in the program, or done to what's open there.
 func (p *outsideProgram) isThing(r string) bool {
-	return p.Things != nil && p.Things.MatchString(thereAbout(r)) || inThere.MatchString(r) || strings.Contains(r, "in "+strings.ToLower(p.Name))
+	return p.Things != nil && p.Things.MatchString(thereAbout(r)) || itThere.MatchString(r) || inThere.MatchString(r) || strings.Contains(r, "in "+strings.ToLower(p.Name))
 }
 
 // ---------- what an answer leaves undone ----------
@@ -159,7 +168,7 @@ type programLoop struct {
 }
 
 const thereDone = `(?:added|built|created|made|modell?ed|sculpted|placed|put|positioned|moved|scaled|resized|rotated|deleted|removed|renamed|painted|colou?red|textured|shaded|lit|set|arranged|furnished|decorated|changed|updated|replaced|applied|assigned|adjusted|` +
-	`fixed|mended|finished|completed|rendered|duplicated|raised|lowered|enlarged|shortened|widened|brightened|darkened|hung|filled)\b`
+	`fixed|mended|finished|completed|cleared|cleaned|rendered|duplicated|raised|lowered|enlarged|shortened|widened|brightened|darkened|hung|filled)\b`
 
 var (
 	// madeThere is an answer saying that something was made or changed there. "The lamp is placed low" only tells how it
@@ -255,7 +264,9 @@ func (l *programLoop) tooSoon(words string, called, made bool) bool {
 	case called && !l.broke && !l.some && claims:
 		l.soon = "your calls only looked, and nothing was changed in " + l.name + "."
 	case !called && len(code) == 0 && (claims || !l.perhaps && l.owesIt(says)):
-		l.soon = "nothing was done in " + l.name + "."
+		if l.soon = "nothing was done in " + l.name + "."; l.perhaps {
+			l.soon = "you called nothing that does."
+		}
 	default:
 		return false
 	}
@@ -269,11 +280,10 @@ func (l *programLoop) owesIt(says string) bool {
 }
 
 // undoneLine has the model do what tooSoon found undone (ollamaLoop.undoneLine). Where it isn't sure that they asked for
-// anything there, it's no order.
+// anything there it names no call, which a small model would make whatever stands around it: it's only to say what's so.
 func (l *programLoop) undoneLine() string {
 	if l.perhaps {
-		return claimMark + " in " + l.name + ": " + l.soon + " If they asked for something to be made or changed there, call " + l.call + " now." + yesFirst(l.call) +
-			" If they asked for something else, answer them again, and don't say that it's done.]"
+		return claimMark + " in " + l.name + ": " + l.soon + " Answer them again, and say plainly what's done and what isn't. If they may want something done there, ask them what.]"
 	}
 	return undoneMark + ": " + l.soon + " Call " + l.call + " now, and go on from what it gives." + yesFirst(l.call) + "]"
 }

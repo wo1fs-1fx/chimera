@@ -3917,6 +3917,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
+      : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"

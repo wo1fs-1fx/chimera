@@ -151,6 +151,8 @@ func TestNoModelIsSentIntoBlenderForNothing(t *testing.T) {
 		{"Create a plan for a house interior: living room and kitchen.", "The living room lies south, and the kitchen beside it.", false},
 		{"Build the room, but make a plan first.", "First the floor, then the walls, then the bed.", false},
 		{"Don't build anything yet, just tell me how you'd light the room.", "With one warm lamp in the corner.", false},
+		{"I'd like a round table, but don't build anything yet.", "A round one would suit the room.", false},
+		{"Build a table and tell me what you think of oak.", "Oak is hard, and it lasts.", false},
 		{"Remind me what we did so far.", "We built a table and four chairs.", false},
 		{"Take a look at the room and tell me what you think.", "The lamp is placed low over the table. Otherwise it's a calm room.", true},
 		{"Go through the room and tell me what you'd improve.", "The sofa is rotated away from the window.", true},
@@ -159,6 +161,8 @@ func TestNoModelIsSentIntoBlenderForNothing(t *testing.T) {
 		{"Delete the old renders in my Downloads folder.", "I'm not able to do that from this chat: here I only work in Blender.", false},
 		{"Delete the old renders in my Downloads folder.", "They're deleted.", false},
 		{"Delete everything in the scene.", "That takes away all 120 objects, and there's no way to undo it from here.", false},
+		{"Delete everything in the scene.", "That's 120 objects, the tower and its rig among them.", false},
+		{"Delete everything in the scene.", "Sure, I'll delete all 120 objects. Careful: they're gone for good then.", false},
 		{"What's in my Downloads folder?", "I can't access your files from here.", false},
 		{"Find my lease.", "I don't have access to your files, only to Blender.", false},
 		{"Add eggs to my shopping list.", "I can't open your shopping list, I only work in Blender.", false},
@@ -222,8 +226,9 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 			"raise the table by 5 cm", "I'd like a round table with four chairs in the middle of the room.", "Remove the second lamp, it's in the way.", "can you please add a door to the left wall?", "Create a bed with a headboard, two pillows and a blanket. No textures needed.",
 			"we want a bigger window on the north side", "Build the walls 2.5 m high and 10 cm thick.", "Hide the roof so I can see inside.", "Delete all the lights and add one big softbox.", "Build me a treehouse!", "Take the lamp away.", "Clean up the scene.",
 			"Build a house interior with a living room and a kitchen. Don't add a ceiling, so I can look in.", "Build a small living room, about 4 by 5 metres. Nothing should float. Don't stop until all of it is there, and save the file when done.",
-			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Add a table in my Blender file.", "Make the armchair a bit shorter."},
-		"perhaps": {"Make it brighter.", "Fix it.", "the sofa is too big. make it 20% smaller", "Move the meeting to Friday.", "Clear the chat.", "Create an account for me.", "Make a quiz about Blender for me.", "Turn the volume down.", "Split the work into phases."},
+			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Build the house from the plan above.", "Remove the lamp from the ceiling.", "Add a table in my Blender file.", "Make the armchair a bit shorter.",
+			"Make it brighter.", "the sofa is too big. make it 20% smaller", "Rotate it a little to the left.", "Render it.", "Can you add four chairs around the table?", "Can you please add chairs around the table?"},
+		"perhaps": {"Fix it.", "Move it to Friday.", "Make it 3 times as funny.", "Delete it.", "Move the meeting to Friday.", "Clear the chat.", "Create an account for me.", "Make a quiz about Blender for me.", "Turn the volume down.", "Split the work into phases."},
 		"looks":   {"List what's in the scene.", "Take a look at the room and tell me what you think.", "Have a look at my model and see if it's fine for printing.", "Show me what's in the kitchen collection.", "check the size of the table", "Describe the scene to me."},
 		"nothing": {"What do you think of the colours?", "Is there a lamp in the room already?", "Give me five ideas for a sci-fi corridor.", "Give me a shopping list for a room like that.", "Make me a step-by-step plan, we'll go through it together.",
 			"Create a brief for the kitchen, half a page.", "Before you change anything, ask me.", "don't touch the scene, just tell me what style it is", "Explain how array modifiers work.", "Suggest a colour scheme for the bedroom.", "How would you light a night scene?",
@@ -232,7 +237,7 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 			"We need to talk about the budget.", "I'd like to see the plan again.", "Hold on, don't delete anything.", "What if we moved the table?", "Make a table comparing the two layouts.", "Put this in a table: bed 2.0, lamp 1.6, sofa 2.2", "Create a password for my account.",
 			"Export a list of the objects to a spreadsheet.", "Make your answers shorter.", "Make it shorter.", "Add me to the list.", "Delete the last message.", "Change your answer.", "Put it in your own words.", "Design ideas for the kitchen?", "Write a script that builds a table.",
 			"See you tomorrow.", "Reduce the plan to three steps.", "Paint me a picture of a cat.", "Create a character for my novel: her name, her past and her fears.", "Never delete anything without asking me.", "Is a table 90 cm high too high?",
-			"Build the room, but make a plan first."},
+			"Remove the lamp from the list.", "Take the chair out of your last message.", "Group the chairs by price in your overview.", "Can you build houses?", "Could you also add textures and lights?", "Build the room, but make a plan first."},
 	} {
 		for _, s := range messages {
 			if got := read(s); got != want {
@@ -241,16 +246,19 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 		}
 	}
 
-	// Where it isn't sure, a false claim is put right without an order; and nothing is said of an answer in words.
+	// Where it isn't sure a false claim is put right, but with no call to make: "Clear the chat" would have the scene cleared.
+	// Nothing is said of an answer in words.
 	l := newProgramLoop("Clear the chat.", blenderChatTools)
 	if l.tooSoon("Sure, a fresh start.", false, false) {
 		t.Errorf("an answer in words: %s", l.undoneLine())
 	}
-	if !l.tooSoon("Done! The chat has been cleared, and I've changed nothing else.", false, false) {
-		t.Fatal("one that says it did something")
-	}
-	if line := l.undoneLine(); !strings.HasPrefix(line, claimMark+" in Blender: nothing was done in Blender. If they asked for something to be made or changed there, call execute_blender_code now.") || !strings.Contains(line, "If they asked for something else, answer them again") {
-		t.Errorf("it's an order: %s", line)
+	for says, called := range map[string]bool{"Done! The chat has been cleared.": false, "I've cleaned it all up and removed the rest.": true, "Here it is:\n```python\nimport bpy\n```": false} {
+		if !l.tooSoon(says, called, false) {
+			t.Fatalf("%q says that it did something", says)
+		}
+		if line := l.undoneLine(); !strings.HasPrefix(line, claimMark+" in Blender: ") || !strings.Contains(line, "Answer them again, and say plainly what's done and what isn't") || strings.Contains(line, "execute_blender_code") {
+			t.Errorf("%q: it's an order: %s", says, line)
+		}
 	}
 	l = newProgramLoop("Build a table.", blenderChatTools)
 	if !l.tooSoon("I've added a table to your scene. Want me to add chairs, too?", false, false) || !strings.HasPrefix(l.undoneLine(), undoneMark+": nothing was done in Blender. Call execute_blender_code now") {
