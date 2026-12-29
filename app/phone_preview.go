@@ -9,7 +9,8 @@ import (
 // A page Chimera shows a phone gets a small script of Chimera's first (phonePageScript), so a
 // game a model wrote for a keyboard can be played with thumbs. It tells the chat's page,
 // its parent, whether the page listens for keys, draws on a big canvas or brings its own
-// thumb pads (the Duo skills' duo.js), and turns the keys the chat's thumb controls send
+// thumb pads (the Duo skills' duo.js, or a page that sets window.ownTouch, as Hydra's pixel
+// games do), and turns the keys the chat's thumb controls send
 // into the page's own key events (phone.js shows the controls in full screen). Only pages
 // asked for through the phone listener get it: the Mac's own previews, the skill tests and
 // the page plays are served as they were written.
@@ -48,7 +49,7 @@ for (const t of ["pointerup", "touchend", "click", "keydown"]) add.call(window, 
 const on = (o, t) => !!(o && typeof o["on" + t] === "function");
 const keys = () => !!(seen.keydown || seen.keyup || seen.keypress || ["keydown", "keyup"].some((t) => on(window, t) || on(document, t) || on(document.body, t)));
 const canvas = () => [...document.querySelectorAll("canvas")].some((c) => { const r = c.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * 0.3; });
-const tell = () => { try { parent.postMessage({ type: "chimera-page", keys: keys(), canvas: canvas(), duo: typeof duoLayout === "function", touch: !!(seen.touchstart || seen.pointerdown) }, "*"); } catch (e) {} };
+const tell = () => { try { parent.postMessage({ type: "chimera-page", keys: keys(), canvas: canvas(), duo: typeof duoLayout === "function", own: !!window.ownTouch, touch: !!(seen.touchstart || seen.pointerdown) }, "*"); } catch (e) {} };
 add.call(window, "load", () => { setTimeout(tell, 300); setTimeout(tell, 2500); });
 let told = 0;
 add.call(window, "resize", () => { clearTimeout(told); told = setTimeout(tell, 250); });
