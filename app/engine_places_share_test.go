@@ -709,30 +709,97 @@ func TestWhoeverAsksHearsHowManyAreWrittenAtOnce(t *testing.T) {
 	}
 }
 
-// A job's pace is its computer's only when it had that to itself. Beside others it's a part of it: it isn't kept, and a computer is
-// too slow only when all it wrote together is.
+// A job's pace is its computer's only when it had that to itself. Beside others it's a part of it, and next to nothing while the
+// engine reads a long text for one of them: it isn't kept, and the computer isn't taken for too slow. What the job wrote by itself
+// meanwhile counts, once there's enough of that.
 func TestAJobBesideOthersSaysNothingOfItsComputersPace(t *testing.T) {
 	d := DeviceView{ID: "b", Name: "a gaming laptop"}
 	m := ModelInfo{Name: "many", TokS: 80, CtxMax: 65536}
 	for _, c := range []struct {
-		among int
-		tokS  float64
-		slow  bool
-	}{{0, 15, true}, {0, 30, false}, {4, 15, false}, {4, 4, true}} {
+		among      int
+		tokS, solo float64
+		slow       bool
+		kept       float64
+	}{{0, 15, 0, true, 15}, {0, 30, 0, false, 30}, {4, 15, 0, false, 0}, {2, 0.3, 0, false, 0}, {2, 40, 15, true, 15}, {2, 15, 70, false, 70}} {
 		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 		ej := &engineJobs{app: a}
-		j := &remoteJob{Name: "x", state: "running"}
+		j := &remoteJob{Name: "x", state: "running", soloTokS: c.solo}
 		ej.amid(j, c.among)
 		ej.amid(j, 1) // later by itself: its speed is over all of it
 		ej.watchPace(j, d, m, c.tokS)
 		if _, slow := a.jobPaceOf().slowNow(d, m); slow != c.slow {
-			t.Errorf("%v tokens a second, one of %d, against %v listed: too slow %v", c.tokS, c.among, m.TokS, slow)
+			t.Errorf("%v tokens a second, one of %d, %v by itself, against %v listed: too slow %v", c.tokS, c.among, c.solo, m.TokS, slow)
 		}
 		if j.liveTokS != c.tokS {
 			t.Errorf("it's shown as writing %v a second", j.liveTokS)
 		}
-		if got, want := j.alone(c.tokS), map[bool]float64{true: c.tokS, false: 0}[c.among == 0]; got != want {
-			t.Errorf("one of %d: kept as %v a second, want %v", c.among, got, want)
+		if got := j.alone(c.tokS); got != c.kept {
+			t.Errorf("one of %d: kept as %v a second, want %v", c.among, got, c.kept)
+		}
+	}
+	// By itself for a minute and a half, beside another for five, by itself for a minute: that's two and a half at 20 tokens a second.
+	var p soloPace
+	at := time.Now()
+	for _, c := range []struct {
+		secs, size, replies int
+	}{{90, 60, 0}, {300, 1, 2}, {60, 60, 1}} {
+		p.came(at, 6, c.replies)
+		for range c.secs {
+			at = at.Add(time.Second)
+			p.came(at, c.size, c.replies)
+		}
+		if got, want := p.tokS(), map[int]float64{60: 20}[c.secs]; round1(got) != want { // before that it's too little to tell
+			t.Errorf("after %d seconds more: %v tokens a second, want %v", c.secs, got, want)
+		}
+		at = at.Add(time.Second)
+	}
+}
+
+// The same as a job is followed: at a crawl beside others it stays where it is, and its computer goes on getting jobs. Crawling by
+// itself it goes to another computer, however it was before.
+func TestACrawlBesideOthersMovesNoJob(t *testing.T) {
+	qwen := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}, TokS: 400}
+	wasLook := jobSlowLook // first, so it's put back only once the bench's jobs are over
+	jobSlowLook = 150 * time.Millisecond
+	t.Cleanup(func() { jobSlowLook = wasLook })
+	for name, alone := range map[string]bool{"beside others": false, "and then by itself": true} {
+		laptop, other := pc("a", "a gaming laptop", qwen), pc("b", "a small laptop", qwen)
+		ts, b := newJobBench(t, laptop, other)
+		ts.app.jobPace.learn(other, qwen, 900, 380, false) // the other has been slower to finish: the first goes first
+		b.say = func(submitReq, int) genEvent {
+			return genEvent{Type: "done", Content: "Reviewed.", Tokens: 50, TokPerSec: 380}
+		}
+		inner := askRunPrompt
+		askRunPrompt = func(a *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {
+			if r.Target != "a" {
+				return inner(a, ctx, r, emit)
+			}
+			emit(genEvent{Type: "assigned", Model: "m-a"})
+			for i := 0; i < 40 || alone; i++ { // about 50 tokens a second, an eighth of what it lists
+				select {
+				case <-ctx.Done():
+					return genEvent{Type: "cancelled"}
+				case <-time.After(20 * time.Millisecond):
+				}
+				ev := genEvent{Type: "delta", Content: fmt.Sprintf("w%d ", i%10)}
+				if i < 40 {
+					ev.Beside = 2
+				}
+				emit(ev)
+			}
+			return genEvent{Type: "done", Tokens: 40, TokPerSec: 50}
+		}
+		if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"critic","task":"Review it."}]}`); bad {
+			t.Fatal(res)
+		}
+		res, _, _ := toolCall(t, ts, "job_results", `{"wait_seconds":20}`)
+		askRunPrompt = inner
+		want := map[bool]string{false: "critic: done by m-a on a gaming laptop", true: "critic: done by m-b on a small laptop"}[alone]
+		if !strings.Contains(res, want) {
+			t.Errorf("%s: %s", name, res)
+		}
+		if r, slow := ts.app.jobPace.slowNow(laptop, qwen); slow != alone || alone && (r.SlowTokS <= 0 || r.SlowTokS > 100) {
+			t.Errorf("%s: held out %v, %+v", name, slow, r)
 		}
 	}
 }

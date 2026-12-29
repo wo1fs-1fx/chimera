@@ -147,6 +147,7 @@ type remoteJob struct {
 	speed    float64
 	liveTokS float64 // how fast it's writing, measured on the way
 	among    int     // the most replies its computer's engine wrote at once in this try, this one among them (engine_places.go)
+	soloTokS float64 // and how fast it was written while that wrote nothing else (soloPace; 0: too short to tell)
 	answer   string
 	cut      bool
 	circled  bool        // it said the same things over again, and was stopped there (job_circles.go)
@@ -1449,7 +1450,7 @@ func (ej *engineJobs) handOutLocked() {
 func (ej *engineJobs) beginLocked(j *remoteJob, d DeviceView, m ModelInfo) {
 	cctx, move := context.WithCancelCause(ej.ctx)
 	ctx, stop := context.WithTimeout(cctx, jobTime)
-	j.state, j.device, j.ran, j.t0, j.why, j.liveTokS, j.among, j.moving, j.heldOut = "running", d.Name, j.Model, time.Now(), "", 0, 0, "", false
+	j.state, j.device, j.ran, j.t0, j.why, j.liveTokS, j.among, j.soloTokS, j.moving, j.heldOut = "running", d.Name, j.Model, time.Now(), "", 0, 0, 0, "", false
 	j.doing = nowReading
 	j.stop = func() { stop(); move(context.Canceled) }
 	j.move = move
@@ -1555,6 +1556,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	var made, tokens float64 // tokens of the turns before
 	real := 1.0              // what this model's own count of its talk is to Chimera's, which goes by the characters
 	var first, looked time.Time
+	var solo soloPace
 	circles, checked := -1, 0 // where it began to say the same things over again, and how much of it was looked at for that
 	most := 0                 // tokens its talk may take
 	var held *ChatMessage     // what came of its calls, while it writes down what makes way for that (job_memory.go)
@@ -1573,7 +1575,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	for talks {
 		answer.Reset()
 		thinking.Reset()
-		wrote, first, looked = 0, time.Time{}, time.Time{}
+		wrote, first, looked, solo = 0, time.Time{}, time.Time{}, soloPace{}
 		circles, checked = -1, 0
 		now := nowDoing{is: nowReading, say: doing}
 		rctx, cut := context.WithCancelCause(ctx)
@@ -1592,6 +1594,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 				thinking.WriteString(ev.Thinking)
 				wrote += len(ev.Content) + len(ev.Thinking)
 				ej.amid(j, ev.Beside)
+				solo.came(time.Now(), len(ev.Content)+len(ev.Thinking), ev.Beside)
 			case "replay": // the whole of it so far, after a reconnect
 				answer.Reset()
 				answer.WriteString(ev.Content)
@@ -1601,7 +1604,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			case "requeued": // its computer lost it: it's done from its start again, and nothing of this try is the answer's
 				answer.Reset()
 				thinking.Reset()
-				wrote, first = 0, time.Time{}
+				wrote, first, solo = 0, time.Time{}, soloPace{}
 				circles, checked = -1, 0
 				now.set(nowReading)
 				return
@@ -1634,6 +1637,11 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			}
 			if ran >= jobSlowLook && at.Sub(looked) >= jobSlowLook/4 {
 				looked = at
+				if own := solo.tokS(); own > 0 {
+					ej.mu.Lock()
+					j.soloTokS = own
+					ej.mu.Unlock()
+				}
 				ej.watchPace(j, d, m, float64(wrote)/3/ran.Seconds())
 			}
 		})
@@ -1896,8 +1904,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if speed <= 0 && j.hands != nil {
 			speed = j.hands.speed
 		}
-		pace.learn(d, ran, jobTime.Seconds(), j.alone(speed), false)
-		if speed <= 0 || speed*float64(max(j.among, 1)) < ran.Speed()/2 {
+		speed = j.alone(speed)
+		pace.learn(d, ran, jobTime.Seconds(), speed, false)
+		if speed <= 0 && j.among < 2 || speed > 0 && speed < ran.Speed()/2 { // beside others it may well take longer
 			pace.markSlow(d, ran, 0)
 		}
 	case final.Type == "error":
@@ -1949,10 +1958,11 @@ func (ej *engineJobs) amid(j *remoteJob, replies int) {
 	}
 }
 
-// alone is a job's speed as its computer's, 0 when that's not known: beside other replies it's a part of that.
+// alone is a job's speed as its computer's: once its engine wrote others beside it, only what it wrote by itself counts (0:
+// that's too little to tell).
 func (j *remoteJob) alone(tokS float64) float64 {
 	if j.among > 1 {
-		return 0
+		return j.soloTokS
 	}
 	return tokS
 }
@@ -1960,11 +1970,13 @@ func (j *remoteJob) alone(tokS float64) float64 {
 // watchPace judges how fast a job is being written on the way (tokS, from what came in since the
 // first of it). Far slower than its computer lists, that computer and model are held out of jobs
 // (job_pace.go), and this one goes to another computer that could do it: FX2's Qwen4 wrote 4.7 tokens a
-// second against the 52 it listed, and its critic ran into the 45-minute job limit.
+// second against the 52 it listed, and its critic ran into the 45-minute job limit. Beside other replies of its engine's a
+// job is slow for them, not for its computer: it's judged by what it wrote by itself, once there's enough of that.
 func (ej *engineJobs) watchPace(j *remoteJob, d DeviceView, m ModelInfo, tokS float64) {
 	ej.mu.Lock()
 	j.liveTokS = round1(tokS)
-	first := !j.heldOut && tooSlow(tokS*float64(max(j.among, 1)), m.Speed()) // together they're as fast as their computer
+	tokS = j.alone(tokS)
+	first := !j.heldOut && tokS > 0 && tooSlow(tokS, m.Speed())
 	j.heldOut = j.heldOut || first
 	ej.mu.Unlock()
 	if !first {
