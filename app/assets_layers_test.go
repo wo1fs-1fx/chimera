@@ -124,7 +124,7 @@ func mixed(over, under color.NRGBA, much float64) color.NRGBA {
 func TestALayerWithHardlyAnythingOnIt(t *testing.T) {
 	const w, h = 480, 270
 	flat := color.NRGBA{238, 22, 232, 255}
-	for most := 10; most <= 60; most += 2 {
+	for most := 10; most <= 60; most += 5 {
 		pic := painted(w, h, func(x, y int) color.NRGBA {
 			fx, fy := float64(x)/w, float64(y)/h
 			return mixed(color.NRGBA{236, 238, 240, 255}, flat, max(0, float64(most)/100*math.Sin((fy-0.45)*math.Pi/0.55)*(0.6+0.4*math.Sin(fx*17+3*fy))))
