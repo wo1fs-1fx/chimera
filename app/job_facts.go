@@ -350,6 +350,7 @@ func (ej *engineJobs) askAbout(ctx context.Context, j *remoteJob, d DeviceView, 
 			return
 		case "delta":
 			answer.WriteString(ev.Content)
+			ej.amid(j, ev.Beside)
 		case "replay":
 			answer.Reset()
 			answer.WriteString(ev.Content)

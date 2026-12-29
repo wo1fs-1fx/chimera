@@ -1085,12 +1085,20 @@ type relay struct {
 	said              saidSoFar // the words it got
 	over              bool      // it wants no more of them: the step ended there
 	still             bool      // the model waits for this computer's own person (yours.go)
+	beside            int       // how many replies the engine wrote at once since then, at most (engine_places.go)
 }
 
 func (r *relay) add(content, thinking string) {
 	r.mu.Lock()
 	r.content.WriteString(content)
 	r.thinking.WriteString(thinking)
+	r.mu.Unlock()
+}
+
+// amid is how many replies the engine writes at once now, this step's among them.
+func (r *relay) amid(replies int) {
+	r.mu.Lock()
+	r.beside = max(r.beside, replies)
 	r.mu.Unlock()
 }
 
@@ -1122,9 +1130,10 @@ func (r *relay) post() bool {
 	if r.status != r.sent {
 		p.Status = r.status
 	}
-	p.Waits = r.still
+	p.Waits, p.Beside = r.still, r.beside
 	r.content.Reset()
 	r.thinking.Reset()
+	r.beside = 0
 	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -1139,6 +1148,7 @@ func (r *relay) post() bool {
 		r.thinking.Reset()
 		r.content.WriteString(p.Content + rest)
 		r.thinking.WriteString(p.Thinking + restT)
+		r.beside = max(r.beside, p.Beside)
 		return false
 	}
 	r.said.Content += len(p.Content)
@@ -1210,6 +1220,9 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 			case "delta":
 				if firstAt.IsZero() {
 					firstAt = time.Now()
+				}
+				if ev.Beside > 1 {
+					out.amid(ev.Beside)
 				}
 				out.add(ev.Content, ev.Thinking)
 				n.mu.Lock()

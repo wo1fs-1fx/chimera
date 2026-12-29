@@ -72,9 +72,10 @@ func asLent(a *App, id, words string) (final genEvent, told string) {
 type handedBack struct {
 	c *HubClient
 
-	mu    sync.Mutex
-	fails map[string]failReq
-	lines []string
+	mu     sync.Mutex
+	fails  map[string]failReq
+	lines  []string
+	beside int // how many replies an engine there wrote at once, at most
 }
 
 func newHandedBack(t *testing.T) *handedBack {
@@ -92,7 +93,7 @@ func newHandedBack(t *testing.T) *handedBack {
 		case strings.HasSuffix(r.URL.Path, "/progress"):
 			var p progressReq
 			_ = json.NewDecoder(r.Body).Decode(&p)
-			if p.Status != "" {
+			if h.beside = max(h.beside, p.Beside); p.Status != "" {
 				h.lines = append(h.lines, p.Status)
 			}
 		}

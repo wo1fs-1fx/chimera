@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http/httptest"
@@ -475,6 +477,77 @@ func TestStepsAtOnceChangeWhileRepliesWait(t *testing.T) {
 	}
 	if l := placesLog(t, log); mostAtOnce(l) != 3 {
 		t.Errorf("%d at once", mostAtOnce(l))
+	}
+}
+
+// Steps for other computers, as they come from the network, go side by side, and whoever asked hears how many are written at once.
+func TestStepsFromTheNetworkGoSideBySide(t *testing.T) {
+	a, log := placesApp(t, 3, 3, nil)
+	hub := newHandedBack(t)
+	end := filepath.Join(t.TempDir(), "end")
+	var all sync.WaitGroup
+	for i := range 3 {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			step := &Assignment{StepID: fmt.Sprint("s", i), Kind: "chat", Model: "many", NumCtx: 32768, Messages: []ChatMessage{{Role: "user", Content: "until " + end}}, Options: map[string]any{"num_predict": 2000}}
+			if f := hub.run(t, a, step); f.Error != "" {
+				t.Errorf("step %d came back: %+v", i, f)
+			}
+		}()
+	}
+	waitUntil(t, "all three to be written", func() bool { return countEvents(placesLog(t, log), "begin") == 3 })
+	time.Sleep(500 * time.Millisecond) // what they've written goes out
+	os.WriteFile(end, nil, 0o644)
+	all.Wait()
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if hub.beside != 3 {
+		t.Errorf("the hub heard of %d at once", hub.beside)
+	}
+}
+
+// Beside a step's words the hub passes on how many replies its engine writes at once.
+func TestWhoeverAsksHearsHowManyAreWrittenAtOnce(t *testing.T) {
+	h := &Hub{steps: map[string]*hubStep{}}
+	st := &hubStep{ID: "s", Assigned: "b", Status: "running", subs: map[chan hubEvent]struct{}{}}
+	h.steps["s"] = st
+	ch := make(chan hubEvent, 4)
+	st.subs[ch] = struct{}{}
+	b, _ := json.Marshal(progressReq{Content: "hello", Beside: 3})
+	r := httptest.NewRequest("POST", "/v1/steps/s/progress", bytes.NewReader(b))
+	r.SetPathValue("id", "s")
+	h.handleProgress(httptest.NewRecorder(), r, &hubDevice{ID: "b"})
+	if ev := <-ch; ev.Type != "delta" || ev.Beside != 3 || genFromHub(ev).Beside != 3 {
+		t.Errorf("it passed on %+v", ev)
+	}
+}
+
+// A job's pace is its computer's only when it had that to itself. Beside others it's a part of it: it isn't kept, and a computer is
+// too slow only when all it wrote together is.
+func TestAJobBesideOthersSaysNothingOfItsComputersPace(t *testing.T) {
+	d := DeviceView{ID: "b", Name: "a gaming laptop"}
+	m := ModelInfo{Name: "many", TokS: 80, CtxMax: 65536}
+	for _, c := range []struct {
+		among int
+		tokS  float64
+		slow  bool
+	}{{0, 15, true}, {0, 30, false}, {4, 15, false}, {4, 4, true}} {
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		ej := &engineJobs{app: a}
+		j := &remoteJob{Name: "x", state: "running"}
+		ej.amid(j, c.among)
+		ej.amid(j, 1) // later by itself: its speed is over all of it
+		ej.watchPace(j, d, m, c.tokS)
+		if _, slow := a.jobPaceOf().slowNow(d, m); slow != c.slow {
+			t.Errorf("%v tokens a second, one of %d, against %v listed: too slow %v", c.tokS, c.among, m.TokS, slow)
+		}
+		if j.liveTokS != c.tokS {
+			t.Errorf("it's shown as writing %v a second", j.liveTokS)
+		}
+		if got, want := j.alone(c.tokS), map[bool]float64{true: c.tokS, false: 0}[c.among == 0]; got != want {
+			t.Errorf("one of %d: kept as %v a second, want %v", c.among, got, want)
+		}
 	}
 }
 
