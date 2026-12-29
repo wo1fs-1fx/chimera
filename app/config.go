@@ -43,6 +43,7 @@ type Config struct {
 	MaxModelGB             float64  `json:"max_model_gb"`
 	Unshared               []string `json:"unshared"`
 	AutoStartOllama        bool     `json:"auto_start_ollama"`
+	OllamaPlaces           int      `json:"ollama_places,omitempty"` // so many answers at once Chimera sees to it that Ollama's own app gives, 0: it doesn't (ollama_places.go)
 	FreeMemoryOnDisconnect bool     `json:"free_memory_on_disconnect"`
 	ConnectOnLaunch        bool     `json:"connect_on_launch"`
 	AppWindow              bool     `json:"app_window"`

@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,6 +77,7 @@ type ModelInfo struct {
 
 	head    modelHead // its design, on this computer only: which vision file fits it (eyes.go)
 	ownEyes bool      // and it has that one, which Chimera can take out again
+	mlx     bool      // it runs on Apple's MLX, not llama.cpp
 }
 
 func (m ModelInfo) HasCap(c string) bool {
@@ -145,6 +147,8 @@ type OllamaState struct {
 	Away string `json:"away,omitempty"`
 	// Known: the models it had when it was last seen, while Chimera's own is coming up (ollama_known.go).
 	Known []ModelInfo `json:"known,omitempty"`
+	// Places: what the page says of how many answers at once it gives (ollama_places.go).
+	Places *placesView `json:"places,omitempty"`
 }
 
 type showInfo struct {
@@ -157,12 +161,13 @@ type showInfo struct {
 	paramsB      float64 // general.parameter_count in billions, when Ollama says
 	head         modelHead
 	ownEyes      bool
+	mlx          bool
 }
 
 // parseShow pulls capabilities, context length, KV-cache size per token and
 // the mixture-of-experts ratio out of /api/show.
 func parseShow(sh ollamaShow) showInfo {
-	info := showInfo{caps: sh.Capabilities, activeFrac: 1}
+	info := showInfo{caps: sh.Capabilities, activeFrac: 1, mlx: sh.Details.Format == "safetensors"}
 	if sh.Thinking != nil {
 		info.thinkLevels, info.thinkDefault = thinkLevelsOf(sh.Thinking.Values, sh.Thinking.Default)
 	}
@@ -266,6 +271,7 @@ type OllamaMonitor struct {
 	knownSaved []byte      // as they're saved
 
 	builtin *builtinOllama // Chimera's own Ollama, started when none answers (ollama_builtin.go)
+	places  *ollamaPlaces  // how many answers at once the one here gives (ollama_places.go)
 	looking sync.Mutex     // one look at a time, so an older one never has the last word
 	opening sync.Mutex     // one installed Ollama opened at a time
 
@@ -297,7 +303,8 @@ func NewOllamaMonitor(app *App, url string) *OllamaMonitor {
 		cache:  map[string]showInfo{},
 		kick:   make(chan struct{}, 1),
 	}
-	m.builtin = newBuiltinOllama(app, m)
+	m.builtin, m.places = newBuiltinOllama(app, m), &ollamaPlaces{app: app, mon: m}
+	c.window = m.lookIn
 	m.loadKnown()
 	return m
 }
@@ -486,6 +493,7 @@ func errorLine(s string, max int) string {
 func (m *OllamaMonitor) SetURL(u string) {
 	m.mu.Lock()
 	m.client = NewOllamaClient(u)
+	m.client.window = m.lookIn
 	m.state.URL = m.client.Base
 	m.lastTags = time.Time{}
 	m.mu.Unlock()
@@ -514,6 +522,7 @@ func (m *OllamaMonitor) loop() {
 	for {
 		m.check()
 		m.builtin.tend() // none answers: Chimera starts its own
+		m.places.tend()  // it's to give more answers at once, or fewer
 		select {
 		case <-m.app.quit:
 			return
@@ -536,7 +545,7 @@ const (
 func (m *OllamaMonitor) nextLook() time.Duration {
 	up, watched := m.Running(), m.app.watching()
 	switch {
-	case up && ollamaIdleFor() < 30*time.Second, !up && (watched || m.builtin.downFor() < time.Minute):
+	case up && (ollamaIdleFor() < 30*time.Second || m.places.waits()), !up && (watched || m.builtin.downFor() < time.Minute):
 		return lookWhenBusy
 	case watched:
 		return lookWhenIdle
@@ -584,6 +593,7 @@ func (m *OllamaMonitor) check() {
 		m.lastTags = time.Time{}
 		m.upAt = time.Time{}
 		m.mu.Unlock()
+		m.places.gone()
 		if changed {
 			m.app.notify()
 		}
@@ -592,6 +602,8 @@ func (m *OllamaMonitor) check() {
 		}
 		return
 	}
+
+	m.places.look(client.Base, ver, was != "running") // before anybody hears that it runs: windows go by it
 
 	m.mu.Lock()
 	models := m.state.Models
@@ -647,7 +659,7 @@ func (m *OllamaMonitor) check() {
 				mi.KV = info.kv
 				mi.ActiveFrac = info.activeFrac
 				mi.ThinkLevels, mi.ThinkDefault = info.thinkLevels, info.thinkDefault
-				mi.head, mi.ownEyes = info.head, info.ownEyes
+				mi.head, mi.ownEyes, mi.mlx = info.head, info.ownEyes, info.mlx
 				// Ollama's list gives no parameter size for an MLX model (safetensors), so its size
 				// was guessed from the file's (0.6 GB a billion, for 4-bit): Qwen4's 61 GB 8-bit
 				// read as 102B, a window of 16K where it ran 64K in 63 GB (Dec 4 2026). What
@@ -669,6 +681,7 @@ func (m *OllamaMonitor) check() {
 	loaded, perr := client.PS(ctx)
 	cancel()
 	if perr == nil {
+		m.places.holds(len(loaded) > 0)
 		set := map[string]bool{}
 		for _, l := range loaded {
 			set[normModel(l.Name)] = true
@@ -708,7 +721,36 @@ func (m *OllamaMonitor) check() {
 	if cameBack && m.app.tools != nil {
 		m.app.tools.OllamaAnswers() // Heads whose probe failed while it didn't are asked again
 	}
-	m.maybeCheckRun(client, ver, models, perr == nil && len(loaded) > 0)
+	if _, now := m.places.due(); !now { // else it's started again in a moment, and is looked at then
+		m.maybeCheckRun(client, ver, models, perr == nil && len(loaded) > 0)
+	}
+}
+
+// lookIn is the window a look at a picture gets with a model here where Ollama gives several answers at once: the one the
+// model's chats have, so it isn't loaded anew for either. Its usual window, which can be 256K, would be made for each of them.
+// 0 leaves Ollama its usual one, as ever, where that's made once.
+func (m *OllamaMonitor) lookIn(model string) int {
+	if x, ok := m.app.ollamaModel(model); ok && x.Places > 1 && !x.mlx {
+		return toolsWindow(x)
+	}
+	return 0
+}
+
+// lastModels are the models of the Ollama here, or those it had when it was last seen.
+func (m *OllamaMonitor) lastModels() []ModelInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.state.Models) > 0 {
+		return slices.Clone(m.state.Models)
+	}
+	return slices.Clone(m.known)
+}
+
+// comesBack has an Ollama that doesn't answer shown as one that's starting, for so long (0: no more).
+func (m *OllamaMonitor) comesBack(within time.Duration) {
+	m.mu.Lock()
+	m.startingTill = time.Now().Add(within)
+	m.mu.Unlock()
 }
 
 func sameModels(a, b []ModelInfo) bool {

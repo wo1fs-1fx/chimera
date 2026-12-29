@@ -220,6 +220,7 @@ func (a *App) buildState() UIState {
 	}
 	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{Version: noteVersion}, a.webOn())) + 64
 	s.Ollama.Models, s.Ollama.Known = a.annotate(s.Ollama.Models), a.annotate(s.Ollama.Known)
+	s.Ollama.Places = a.ollama.places.view()
 	s.OllamaTools = a.ollamaToolsView(slices.Concat(s.Ollama.Models, s.Ollama.Known)) // those of an Ollama still coming up, too
 	_, noTurn := a.turntableBlender()
 	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))

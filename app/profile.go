@@ -331,12 +331,17 @@ func fitModel(m ModelInfo, usableGB float64) (ctxMax int, fits string) {
 	return ctxMax, fits
 }
 
-// kvBytes is the KV cache per token of context, estimated when unknown.
+// kvBytes is the KV cache per token of context, estimated when unknown. Ollama makes one for each of the answers it gives
+// at once (ModelInfo.Places), as long as the window, as it loads the model; on MLX they only grow with what's in them.
 func kvBytes(m ModelInfo) float64 {
-	if m.KV > 0 {
-		return float64(m.KV)
+	places := float64(max(1, m.Places))
+	if m.mlx {
+		places = 1
 	}
-	return kvGuessBytes(m.ParamsB)
+	if m.KV > 0 {
+		return float64(m.KV) * places
+	}
+	return kvGuessBytes(m.ParamsB) * places
 }
 
 // needGB is the memory a model takes with an 8K context.
@@ -363,6 +368,15 @@ func estTokS(sizeGB, activeFrac, bandwidth float64) float64 {
 
 // annotate fills in context limits, fit and speed for this computer's models.
 func (a *App) annotate(models []ModelInfo) []ModelInfo {
+	var at ollamaStart
+	if a.ollama != nil {
+		at = a.ollama.places.now()
+	}
+	return a.annotateWith(models, at.gives)
+}
+
+// annotateWith is annotate as it would be if Ollama gave so many answers at once (places, for a model on MLX or not).
+func (a *App) annotateWith(models []ModelInfo, places func(mlx bool) int) []ModelInfo {
 	sys, cfg := a.sysInfo(), a.config()
 	usable, _ := usableMemory(sys)
 	bw := memoryBandwidth(sys)
@@ -373,6 +387,9 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 	out := make([]ModelInfo, len(models))
 	for i, m := range models {
 		m.Away = away
+		if m.Places = 0; m.CanChat() && m.Remote == "" && away == "" {
+			m.Places = places(m.mlx)
+		}
 		m.CtxMax, m.Fits = fitModel(m, usable)
 		m.CtxRoomy = roomyCtx(m, usable, m.CtxMax)
 		m.NeedGB = round1(needGB(m))

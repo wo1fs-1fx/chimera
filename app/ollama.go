@@ -21,6 +21,8 @@ import (
 type OllamaClient struct {
 	Base string
 	hc   *http.Client
+	// window is the one a look at a picture asks for with a model, 0 for Ollama's usual one (OllamaMonitor.lookIn).
+	window func(model string) int
 }
 
 var sharedTransport = &http.Transport{
@@ -574,6 +576,11 @@ func (c *OllamaClient) ChatImageIn(ctx context.Context, model, system, user stri
 }
 
 func (c *OllamaClient) chatImage(ctx context.Context, model, system, user string, image []byte, format json.RawMessage, options map[string]any) (string, error) {
+	if options["num_ctx"] == nil && c.window != nil {
+		if n := c.window(model); n > 0 {
+			options["num_ctx"] = n
+		}
+	}
 	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m",
 		"options": options,
 		"messages": []map[string]any{{"role": "system", "content": system},

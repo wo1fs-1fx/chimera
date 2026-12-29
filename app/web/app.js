@@ -1111,10 +1111,21 @@ function renderSettings() {
   if (!named.hidden) setText(named, netName === `${set.device_name}'s network` ? `The network you host is named after it: ${netName}.` : `The network you host is called ${netName}.`);
   const o = S.ollama;
   setText($("#ollama-which"), o.status === "running" ? `Running now: version ${o.version || "?"}, ${o.ours ? "started by Chimera" : "started outside Chimera"}.` : "");
+  renderOllamaPlaces();
   setText($("#data-dir"), S.data_dir);
   setText($("#version"), `Chimera ${S.version}${S.built ? `, built ${builtWhen(S.built, true)}` : ""}`);
   const idle = $("[data-netsetting]");
   if (idle && document.activeElement !== idle && String(idle.value) !== String(S.network.verify_idle_min || "")) idle.value = S.network.verify_idle_min || "";
+}
+
+// Below Steps at once: how many answers at once Ollama gives, and the button that has it give as many (ollama_places.go).
+function renderOllamaPlaces() {
+  const v = S.ollama.places;
+  setProp($("#ollama-places"), "hidden", !v);
+  if (!v) return;
+  setText($("#ollama-places-say"), v.say);
+  setProp($("#ollama-places-do"), "hidden", !v.button);
+  setText($("#ollama-places-do"), v.button || "");
 }
 
 function renderLibrarySettings() {
@@ -9959,6 +9970,11 @@ document.addEventListener("click", async (e) => {
     case "open-ollama":
       t.disabled = true;
       try { const r = await api("POST", "/api/ollama/start"); if (!r.getting) toast("Ollama is running"); } catch (err) { toast(err.message, true); }
+      t.disabled = false;
+      return;
+    case "ollama-places":
+      t.disabled = true;
+      try { await api("POST", "/api/ollama/places"); } catch (err) { toast(err.message, true); }
       t.disabled = false;
       return;
     case "stop-ollama-download":

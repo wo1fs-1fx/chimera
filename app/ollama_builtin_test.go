@@ -156,6 +156,8 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 		t.Setenv(k, v)
 	}
 	os.Unsetenv("OLLAMA_CONTEXT_LENGTH")
+	t.Setenv(placesVar, "") // whoever runs the tests may have it set
+	os.Unsetenv(placesVar)
 	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh, oldHangs := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh, ownHangs
 	ownWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second, time.Hour}
 	ownSecondLook, ownStartWait, ownStopWait = 50*time.Millisecond, 45*time.Second, 2*time.Second
