@@ -181,39 +181,53 @@ func (l *hydraLead) stopped() bool { return l.ctx.Err() != nil }
 // ---------- who takes part ----------
 
 // hydraLanes is the computers that take work now, each with the chat's model where it's there, else its biggest: those
-// that lend, once for each answer they give at a time, and this one, lending or not. An engine that's up here has this
-// computer's graphics chip to itself, and one whose person needs it now is left out while there are others.
-func (a *App) hydraLanes(private bool, want string) (lanes []hydraLane) {
+// that lend, once for each answer they give at a time, and this one, lending or not. One whose person needs it now is left
+// out while there are others.
+func (a *App) hydraLanes(private bool, want string) []hydraLane {
 	cfg := a.config()
 	_, _, _, snap := a.node.view(true)
-	engine, mine, busy := a.engines.AnyRunning(), false, false
+	var devices []DeviceView
 	if snap != nil && cfg.Joined() {
-		for _, d := range snap.Devices {
-			me := d.ID == cfg.DeviceID
-			if me {
-				busy = d.GivesWay
-			}
-			if !d.Online || !d.Lending || d.Draining || !d.OllamaOK || d.GivesWay || me && engine || private && !sameOwner(d.Owner, cfg.Owner) {
-				continue
-			}
-			if m, ok := hydraModel(d.Models, want); ok {
-				mine = mine || me
-				n := max(d.Slots, 1)
-				if m.Places > 0 { // more would only wait for each other there
-					n = min(n, m.Places)
-				}
-				lanes = append(lanes, hydraSeats(hydraLane{device: d.ID, name: d.Name}, m, n)...)
-			}
-		}
+		devices = snap.Devices
 	}
-	if mine || engine && len(lanes) > 0 || busy && len(lanes) > 0 {
+	engine := a.engines.AnyRunning()
+	lanes, mine, needed := hydraLanesOf(devices, cfg, engine, private, want)
+	if mine || engine && len(lanes) > 0 || needed && len(lanes) > 0 {
 		return lanes
 	}
-	if m, ok := hydraModel(a.annotate(a.ollama.State().Models), want); ok {
+	if m, ok := hydraModel(a.annotate(a.ollama.State().Models), want, noEngine); ok {
 		lanes = append(lanes, hydraSeats(hydraLane{name: cfg.DeviceName, here: true}, m, hydraPlacesHere(m))...)
 	}
 	return lanes
 }
+
+// hydraLanesOf is those of the network's computers, whether this one is among them (mine), and whether its person needs it.
+// Another computer's model may be an engine it lends. Here an engine that's up has the graphics chip to itself, so it's that
+// one or nothing, and none is started for this: a big one would take minutes, and a chat's model its place.
+func hydraLanesOf(devices []DeviceView, cfg Config, engineUp, private bool, want string) (lanes []hydraLane, mine, needed bool) {
+	for _, d := range devices {
+		me := d.ID == cfg.DeviceID
+		needed = needed || me && d.GivesWay
+		if !d.Online || !d.Lending || d.Draining || d.GivesWay || !d.runsModels() || private && !sameOwner(d.Owner, cfg.Owner) {
+			continue
+		}
+		takes := func(m ModelInfo) bool { return m.Engine || d.OllamaOK }
+		if me {
+			takes = func(m ModelInfo) bool { return m.Engine == engineUp && (!m.Engine || m.Loaded) }
+		}
+		if m, ok := hydraModel(d.Models, want, takes); ok {
+			mine = mine || me
+			n := max(d.Slots, 1)
+			if m.Places > 0 { // more would only wait for each other there
+				n = min(n, m.Places)
+			}
+			lanes = append(lanes, hydraSeats(hydraLane{device: d.ID, name: d.Name}, m, n)...)
+		}
+	}
+	return lanes, mine, needed
+}
+
+func noEngine(m ModelInfo) bool { return !m.Engine }
 
 const hydraSeatsMost = 4 // at one computer
 
@@ -229,16 +243,16 @@ func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
 	return seats
 }
 
-// hydraModel is the model a computer works with.
-func hydraModel(models []ModelInfo, want string) (best ModelInfo, ok bool) {
+// hydraModel is the model a computer works with: the one wanted, else the biggest, and of two alike the quicker one.
+func hydraModel(models []ModelInfo, want string, takes func(ModelInfo) bool) (best ModelInfo, ok bool) {
 	for _, m := range models {
-		if !m.ForChat() || !autoPick(m) || m.Engine || m.Remote != "" || m.Fault != "" || m.Fits == "too_big" {
+		if !m.ForChat() || !autoPick(m) || !takes(m) || m.Remote != "" || m.Fault != "" || m.Fits == "too_big" {
 			continue
 		}
 		if want != "" && normModel(m.Name) == normModel(want) {
 			return m, true
 		}
-		if !ok || m.ParamsB > best.ParamsB {
+		if !ok || m.ParamsB > best.ParamsB || m.ParamsB == best.ParamsB && m.Speed() > best.Speed() {
 			best, ok = m, true
 		}
 	}

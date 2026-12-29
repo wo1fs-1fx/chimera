@@ -16,7 +16,7 @@ import (
 
 func hydraPiecesWay() *hydraWay {
 	return &hydraWay{id: "pieces", name: "In pieces",
-		when: `several separate texts that need nothing from each other and only stand one after another in the end: ten product descriptions, twelve poems, a quiz with fifty questions, lesson plans for eight weeks. Not for one text with sections, which has to hang together`,
+		when: `several separate texts, each of a paragraph or more, that need nothing from each other and only stand one after another in the end: ten product descriptions, twelve poems, a quiz with fifty questions, thirty flashcards, lesson plans for eight weeks. Not for one text with sections, which has to hang together`,
 		phases: func(*hydraLead) []RunPhase {
 			return []RunPhase{{ID: "cut", Name: "Cut into pieces", Of: 1}, {ID: "pieces", Name: "The pieces"}, {ID: "join", Name: "Put together"}}
 		},

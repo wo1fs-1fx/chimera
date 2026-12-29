@@ -408,20 +408,78 @@ func TestWhatAProgramSeesOfAPiece(t *testing.T) {
 }
 
 func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
-	ms := []ModelInfo{{Name: "small:4b", ParamsB: 4}, {Name: "mid:14b", ParamsB: 14}, {Name: "huge:200b", ParamsB: 200, Fits: "too_big"}, {Name: helperModel, ParamsB: 400}, {Name: "own:90b", ParamsB: 90, Engine: true}, {Name: "sick:70b", ParamsB: 70, Fault: "broken"}}
+	ms := []ModelInfo{{Name: "small:4b", ParamsB: 4}, {Name: "mid:14b", ParamsB: 14}, {Name: "mid:14b-quick", ParamsB: 14, TokS: 90}, {Name: "huge:200b", ParamsB: 200, Fits: "too_big"}, {Name: helperModel, ParamsB: 400},
+		{Name: "own:90b", ParamsB: 90, Engine: true}, {Name: "asked:120b", ParamsB: 120, Engine: true, ByNameOnly: true}, {Name: "sick:70b", ParamsB: 70, Fault: "broken"}}
 	for i := range ms {
 		ms[i].Caps = []string{"completion"}
 	}
-	for want, name := range map[string]string{"": "mid:14b", "small:4b": "small:4b", "elsewhere:7b": "mid:14b", "huge:200b": "mid:14b"} {
-		if m, ok := hydraModel(ms, want); !ok || m.Name != name {
+	for want, name := range map[string]string{"": "mid:14b-quick", "small:4b": "small:4b", "elsewhere:7b": "mid:14b-quick", "huge:200b": "mid:14b-quick"} {
+		if m, ok := hydraModel(ms, want, noEngine); !ok || m.Name != name {
 			t.Errorf("asked for %q: %q", want, m.Name)
 		}
+	}
+	if m, _ := hydraModel(ms, "", func(ModelInfo) bool { return true }); m.Name != "own:90b" {
+		t.Errorf("with engines: %q", m.Name)
+	}
+}
+
+// Who takes part: whoever lends, with an engine as well; here an engine only when it's up, and then nothing beside it.
+func TestWhoTakesPartInHydra(t *testing.T) {
+	model := func(name string, size float64, change func(*ModelInfo)) ModelInfo {
+		m := ModelInfo{Name: name, ParamsB: size, Caps: []string{"completion"}}
+		if change != nil {
+			change(&m)
+		}
+		return m
+	}
+	engine := func(up bool) func(*ModelInfo) { return func(m *ModelInfo) { m.Engine, m.Loaded = true, up } }
+	devices := func(up bool) []DeviceView {
+		return []DeviceView{
+			{ID: "me", Name: "Studio", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{model("chat:30b", 30, func(m *ModelInfo) { m.Places = 3 }), model("big:200b", 200, engine(up))}},
+			{ID: "laptop", Name: "Laptop", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 2, Models: []ModelInfo{model("small:9b", 9, nil), model("own:35b", 35, engine(false))}},
+			{ID: "sam", Name: "Sam's", Owner: "Sam", Online: true, Lending: true, OllamaOK: false, Slots: 1, Models: []ModelInfo{model("gone:70b", 70, nil), model("theirs:20b", 20, engine(true))}},
+			{ID: "off", Name: "Off", Owner: "Alex", Lending: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
+			{ID: "game", Name: "Plays", Owner: "Alex", Online: true, Lending: true, GivesWay: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
+			{ID: "mine", Name: "Doesn't lend", Owner: "Alex", Online: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
+		}
+	}
+	who := func(up, private bool, want string) string {
+		lanes, _, _ := hydraLanesOf(devices(up), Config{DeviceID: "me", Owner: "Alex"}, up, private, want)
+		n := map[string]int{}
+		var order []string
+		for _, l := range lanes {
+			k := l.name + " " + l.model
+			if n[k]++; n[k] == 1 {
+				order = append(order, k)
+			}
+		}
+		for i, k := range order {
+			order[i] = fmt.Sprintf("%s ×%d", k, n[k])
+		}
+		return strings.Join(order, ", ")
+	}
+	for _, x := range []struct {
+		up, private bool
+		want, who   string
+	}{
+		{false, false, "", "Studio chat:30b ×3, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{false, true, "small:9b", "Studio chat:30b ×3, Laptop small:9b ×2"},
+		{true, false, "", "Studio big:200b ×4, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+	} {
+		if got := who(x.up, x.private, x.want); got != x.who {
+			t.Errorf("an engine up here %v, only mine %v, %q wanted: %s", x.up, x.private, x.want, got)
+		}
+	}
+	d := devices(false)
+	d[0].GivesWay = true
+	if _, mine, needed := hydraLanesOf(d, Config{DeviceID: "me"}, false, false, ""); mine || !needed {
+		t.Errorf("its person needs this computer: %v %v", mine, needed)
 	}
 }
 
 func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 	for say, want := range map[string]bool{"What is the difference between a stock and a bond?": false, "Thanks, that's great!": false, "Make it blue": false,
-		"Write 12 poems about cats": true, "A pixel art game with four worlds": true, "all national parks with their size": true, strings.Repeat("a long message ", 20): true} {
+		"Write 12 poems about cats": true, "A pixel art game with four worlds": true, "all national parks with their size": true, "Escribe quince cuentos cortos para niños sobre animales, cada uno de una página.": true} {
 		if got := mayBeMore(say); got != want {
 			t.Errorf("%q: %v", say, got)
 		}

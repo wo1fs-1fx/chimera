@@ -81,11 +81,11 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 	return ""
 }
 
-// severalWords are what a message has that may be more than one thing. It's only for short ones: a long one is always asked
-// about.
+// severalWords are what a short message has that may be more than one thing. The question takes a second or two, so any
+// longer one is asked about, in whatever language it is.
 var severalWords = regexp.MustCompile(`(?i)\d|\b(each|every|all|several|many|some|both|different|various|list|table|catalog(ue)?|collection|series|set|pack|game|worlds?|levels?|monsters?|weapons?|boss(es)?|dozen|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|hundred)\b`)
 
-const oneLiner = 160 // characters
+const oneLiner = 70 // characters
 
 // mayBeMore is whether a message may be more than one thing to make.
 func mayBeMore(goal string) bool {
@@ -105,7 +105,7 @@ Answer with this JSON and nothing else:
 The request:
 %s`
 
-const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, a change to something that's there. Whatever has to fit together as one thing comes out better from one hand`
+const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
 
 const hydraWayTime = 45 * time.Second // the answer has a few words: whoever takes longer is busy with something else
 
