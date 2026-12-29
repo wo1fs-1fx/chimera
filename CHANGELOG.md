@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.5** | not yet | A computer writes several replies at once where it can hold them, a model can build in Blender, in one of its own behind a fence or in the one you have open, and `/parallax` makes a painting in layers that a slow camera moves through |
+| **1.5.5** | not yet | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
 | **1.5.4** | with 1.5.5 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
 | **1.5.3** | with 1.5.5 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
 | **1.5.2** | with 1.5.5 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
@@ -50,15 +50,15 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Several replies at once.** Until now, steps that came to one computer at the same time mostly waited for each other there, whatever **Steps at once** said (**Settings → Advanced → Lending**).
 
-- **A computer writes as many side by side as it can hold,** with a model in Ollama and with one in llama.cpp's server. They share the model's window: a long chat still gets all of it, and where there's no room for another one yet, it waits and says so.
+- **A computer writes as many side by side as it can hold,** with a model in Ollama and with one in llama.cpp's server. In llama.cpp's they share the model's window: a long chat still gets all of it, and where there's no room for another one yet, it waits and says so. In Ollama each has a window of its own, so the longest chat a model can hold gets shorter.
 - **With Ollama's own app on a Mac there's one button below that setting,** *Let Ollama answer 4 at once*, and it stays that way after a restart. The Ollama that Chimera brings along does it by itself. It's never given more than the memory holds, and the page says which model is the limit.
-- **Your own chats go first.** They start beside the work your computer does for others, and no such work is put beside them.
-- **A step goes to a computer that has a place for it,** not to one where it would only wait.
+- **Your own chats go first** with a model in llama.cpp's server. They start beside the work your computer does for others, and no such work is put beside them. In Ollama the two are written side by side.
+- **A step for a model in Ollama goes to a computer that has a place for it,** not to one where it would only wait.
 - **A computer that writes several replies at once isn't taken for a slow one.**
 
-**Blender.** *Work in Blender* is a new switch in a chat's **Session**, under **Connectors**, where Blender's own MCP server is on the computer. A model on this computer then builds there: it looks at the scene, runs small scripts and looks at a picture of what came of them.
+**Blender.** *Work in Blender* is a new switch in a chat's **Session**, under **Connectors**, on a Mac where Blender's own MCP server is installed; for the Blender you have open on Windows too, and not on Linux yet. A model on this computer then builds there: it looks at the scene, runs small scripts and looks at a picture of what came of them.
 
-- **In a Blender of its own,** without a window and behind the same fence as every script: no internet, none of your files, nothing to approve. The scene is saved in the chat's folder, and you turn it right under the reply. Chimera measures what was built and names what floats, sticks in something else or stands there twice, so that the model can put exactly that right.
+- **In a Blender of its own,** without a window and behind the same fence as every script: no internet, none of your files, nothing to approve. What's yours in the chat's folder stays as it is, also a picture you attach later. The scene is saved there, and you turn it right under the reply. Chimera measures what was built and names what floats, sticks in something else or stands there twice, so that the model can put exactly that right.
 - **Or in the one you have open.** There it asks before each script, with all of it to read. Allow it once or for the rest of that chat, never for every chat, and a chat that has read the web since asks again.
 - **When a script goes wrong the model hears which line,** and goes on from there instead of building everything twice.
 
