@@ -89,10 +89,22 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
+	case l.hasTools(s) && aboutFiles.MatchString(l.goal):
+		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
 	}
 	return ""
+}
+
+// aboutFiles are what a message has that wants something done with files. (A spreadsheet isn't among them: a table that's
+// looked up comes with one.)
+var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|pdfs?|power ?point|pptx|zip|desktop|downloads)\b`)
+
+// hasTools is whether the chat's own model may work on this computer.
+func (l *hydraLead) hasTools(s *Session) bool {
+	_, engine := engineID(l.req.Model)
+	return engine || s.ToolsOn
 }
 
 // worksOnFiles is whether a chat is about files: you picked its folder, sent some along, or its model has worked in the
@@ -135,43 +147,51 @@ Answer with this JSON and nothing else:
 The request:
 %s`
 
-const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
+const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there, and whatever has to be saved as a file or needs files, a folder or a program on the person's computer. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
 
-// How long the answer may take: it has a few words, so whoever takes longer is busy with something else, or has to load the
-// model first.
+// How long the answer may take. It has a few words, so whoever nobody hears from by then is busy with something else. Once a
+// computer has it, it may still have to load the model, which the reply needs as well.
 const (
 	hydraWayTime  = 45 * time.Second
 	hydraWayLoads = 3 * time.Minute
 )
 
-// askWay asks the chat's model.
+// askWay asks the chat's model, just as the reply will be asked for: on the same computer and in the same window, so that
+// nothing is loaded twice. Where the chat's model is an engine, which reads for long and may not even be up, another
+// computer is asked.
 func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWay, m hydraMessage) (*hydraWay, string) {
 	const unsure = "it's best from one hand"
 	who := l.planners()
 	if len(who) == 0 || len(ways) == 0 {
 		return nil, unsure
 	}
-	on, question := who[0], l.wayQuestion(ways)
+	question := l.wayQuestion(ways)
 	need := estimateTokens(question) + 2048
-	if normModel(on.model) == normModel(l.req.Model) && (on.here || on.device == l.req.Target || l.req.Target == "") {
-		reply := historyTokens(m.history) + 2048 // the window the reply itself will have, so the model isn't loaded twice
+	model, target, here, most := who[0].model, who[0].device, who[0].here, hydraWayTime
+	_, engine := engineID(l.req.Model)
+	if !engine {
+		reply := historyTokens(m.history) + 2048
 		need = max(need, reply+l.app.thinkingRoom(l.req, reply))
+		model, target, here, most = l.req.Model, l.req.Target, l.req.Here && l.req.Model != "", hydraWayLoads
+		if m.ready != nil {
+			m.ready()
+		}
 	}
-	if m.ready != nil && (on.here || on.device == l.app.config().DeviceID) {
-		m.ready()
-	}
-	most := hydraWayTime
-	if !on.loaded {
-		most = hydraWayLoads
-	}
-	ctx, stop := context.WithTimeout(ctx, most)
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	ask := func(words string, most int) (string, bool) {
-		req := submitReq{Model: on.model, Target: on.device, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need,
-			Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": most, "temperature": 0}, Purpose: "Hydra: how to do it"}
+	late := time.AfterFunc(hydraWayTime, stop)
+	defer late.Stop()
+	if here {
+		late.Reset(most)
+	}
+	ask := func(words string, tokens int) (string, bool) {
+		req := submitReq{Model: model, Target: target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need,
+			Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": tokens, "temperature": 0}, Purpose: "Hydra: how to do it"}
 		var said strings.Builder
-		ev := l.app.gens.promptOn(ctx, gen, req, on.here, func(ev genEvent) {
+		ev := l.app.gens.promptOn(ctx, gen, req, here, func(ev genEvent) {
 			switch ev.Type {
+			case "assigned":
+				late.Reset(most)
 			case "queued", "requeued", "replay":
 				said.Reset()
 				said.WriteString(ev.Content)
@@ -223,7 +243,10 @@ var wayRe = regexp.MustCompile(`(?i)"way"\s*:\s*"([a-z]+)"`)
 func readWay(answer string) (id, why string) {
 	var a struct{ Way, Why string }
 	if !extractJSON(answer, &a) || a.Way == "" {
-		if m := wayRe.FindStringSubmatch(answer); m != nil {
+		for i, m := range wayRe.FindAllStringSubmatch(answer, -1) {
+			if i > 0 && !strings.EqualFold(m[1], a.Way) { // it named two
+				return "", ""
+			}
 			a.Way = m[1]
 		}
 	}

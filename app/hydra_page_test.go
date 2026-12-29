@@ -143,7 +143,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	if err := os.WriteFile(f, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2"} {
+	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2"} {
 		if cases[i].Who != want {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
 		}
