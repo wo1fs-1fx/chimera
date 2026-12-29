@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -472,6 +473,67 @@ func TestPuttingAFolderBack(t *testing.T) {
 	not := was.putBack(a, dir, func(_ string, data []byte, _ bool) bool { return string(data) == "by the model" })
 	if !slices.Equal(not, []string{"`b.js`"}) || fileIn(t, dir, "a.js") != "one" || fileIn(t, dir, "b.js") != "by the person" || !strings.HasPrefix(fileIn(t, dir, "new.js"), "(") || fileIn(t, dir, "mine.js") != "by the person" {
 		t.Errorf("not %v; a %q, b %q, new %q, mine %q", not, fileIn(t, dir, "a.js"), fileIn(t, dir, "b.js"), fileIn(t, dir, "new.js"), fileIn(t, dir, "mine.js"))
+	}
+}
+
+// What the person sees of it: one line under the reply, in plain words, and the button that sends on what still breaks. In a
+// real (hidden) browser.
+func TestTheLineOnAPageThatWasTriedOut(t *testing.T) {
+	triedChrome(t)
+	a, srv, sess, _ := chatServer(t)
+	const broke = "The page was opened, then “Buy” was pressed. What happened: script error: Uncaught ReferenceError: x is not defined (the page, line 12, column 4). Line 12 is `x.go();`"
+	lines := []struct {
+		check             PageCheck
+		says, more, sends string
+	}{
+		{PageCheck{OK: true, Tried: &PageTried{Used: 14}}, "Tried out at two sizes: 14 buttons and fields, nothing broke.", "", ""},
+		{PageCheck{OK: true, Tried: &PageTried{Used: 1, Mended: []string{"a script error when “Buy” was pressed"}}}, "Tried out at two sizes: 1 button or field. 1 thing broke and is mended: a script error when “Buy” was pressed.", "", ""},
+		{PageCheck{Problems: []string{broke}, Tried: &PageTried{Used: 14, Mended: []string{"it was too wide for a narrow window"}, Broke: []string{"a script error when “Buy” was pressed"}, Back: "“Second city” had fewer choices"}},
+			"Tried out at two sizes: 14 buttons and fields. 1 thing broke and is mended: it was too wide for a narrow window. 1 more broke: a script error when “Buy” was pressed. Its mend was taken back, since with it “Second city” had fewer choices. So the page is as it was before that.", "", pageFixAsk},
+		{PageCheck{Problems: []string{broke}, Tried: &PageTried{Used: 14, File: "index.html", Broke: []string{"a script error when “Buy” was pressed"}, Not: "it changed nothing"}},
+			"Tried out at two sizes: 14 buttons and fields. 1 thing broke: a script error when “Buy” was pressed. That isn't mended: it changed nothing.", "", "Chimera tried out `index.html` the way somebody would who has just got it, and this broke:"},
+		{PageCheck{Problems: []string{"script error: Uncaught Error: late (the page, line 3, column 1)"}, Tried: &PageTried{Used: 2}}, "Tried out at two sizes: 2 buttons and fields, nothing broke. But when it was played for a few seconds, something did:", "script error: Uncaught Error: late (the page, line 3, column 1)", pageFixAsk},
+	}
+	if _, err := a.sessions.Edit(sess.ID, func(s *Session) {
+		s.Messages = nil
+		for i, l := range lines {
+			s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: triedAskShop}, SessionMessage{Role: "assistant", Content: "It's done.", PageCheck: &lines[i].check})
+			_ = l
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := openPage(t, srv.URL)
+	p.eval(`document.querySelector("#setup").hidden = true; 1`)
+	p.press(`.modes [data-view="chat"]`)
+	p.eval(`openSession("` + sess.ID + `").then(() => 1)`)
+	p.untilTrue(`document.querySelectorAll("#messages .page-told:not([hidden])").length === `+strconv.Itoa(len(lines)), "showing the lines")
+	for i, l := range lines {
+		var got struct {
+			Says, More, Kind string
+			Button           bool
+		}
+		_ = json.Unmarshal([]byte(p.eval(`(() => { const b = document.querySelectorAll("#messages .page-told:not([hidden])")[`+strconv.Itoa(i)+`], m = b.querySelector(".pt-more"), f = b.querySelector("[data-msg-act=fixpage]");
+  return JSON.stringify({ says: b.lastElementChild.firstChild.data, more: m ? m.innerText : "", kind: b.className, button: !!f }); })()`)), &got)
+		if got.Says != l.says || got.More != l.more || got.Button != (l.sends != "") || strings.Contains(got.Kind, "ok") != l.check.OK {
+			t.Errorf("%d: %+v", i, got)
+		}
+		if l.sends == "" {
+			continue
+		}
+		asks := p.eval(`(() => { const b = document.querySelectorAll("#messages .page-told:not([hidden])")[` + strconv.Itoa(i) + `], p = document.querySelector("#prompt"); p.value = ""; b.querySelector("[data-msg-act=fixpage]").click(); const v = p.value; p.value = ""; return v; })()`)
+		if !strings.HasPrefix(asks, l.sends) || !strings.Contains(asks, "\n- "+l.check.Problems[0]) {
+			t.Errorf("%d sends %q", i, asks)
+		}
+	}
+	if file := os.Getenv("CHIMERA_TRIED_PICTURE"); file != "" { // to look at them
+		p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1000, "height": 1500, "deviceScaleFactor": 2, "mobile": false})
+		var shot struct{ Data []byte }
+		_ = json.Unmarshal(p.call("Page.captureScreenshot", map[string]any{"format": "png"}), &shot)
+		_ = os.WriteFile(file, shot.Data, 0o644)
+	}
+	if errs := p.errors(); errs != "" {
+		t.Errorf("the page's own errors: %s", errs)
 	}
 }
 
