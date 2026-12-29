@@ -325,30 +325,54 @@ func (p *permits) saidNoElsewhere(n int) {
 // eachTime asks for something that's asked about each time it's done, whatever was said before. what names it: a no to it
 // holds for the rest of the reply, and after noMax of them nothing more is asked, as in allow. asked says whether they were.
 func (p *permits) eachTime(ctx context.Context, what string, ask Ask) (asked bool, err error) {
+	_, asked, err = p.askOnce(ctx, what, func() bool { return false }, Grant{}, ask)
+	return asked, err
+}
+
+// sinceTheWeb marks a yes for the rest of a chat that was given once the chat had read the web.
+const sinceTheWeb = ", since it read the web"
+
+// forChat is eachTime for what a yes may cover for the rest of the chat (need), and never for every one. In a chat that has
+// read the web (web) only a yes from since then does: what a page said may have steered the model. how is what allowed it.
+func (p *permits) forChat(ctx context.Context, what string, need Grant, web bool, ask Ask) (how string, asked bool, err error) {
+	since := need
+	since.What += sinceTheWeb
+	if web {
+		need = since
+	}
+	ask.Fresh = true // which offers none for every chat
+	return p.askOnce(ctx, what, func() bool { return p.allowedHere(need) || p.allowedHere(since) }, need, ask)
+}
+
+// askOnce asks what eachTime and forChat do, unless a yes from before covers it.
+func (p *permits) askOnce(ctx context.Context, what string, covered func() bool, need Grant, ask Ask) (how string, asked bool, err error) {
 	if p == nil || p.gen == nil {
-		return false, errNobodyHere
+		return "", false, errNobodyHere
 	}
 	p.asking.Lock()
 	defer p.asking.Unlock()
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return "", false, err
+	}
+	if covered() {
+		return permitWords(AskAnswer{}, true), false, nil
 	}
 	p.mu.Lock()
 	again, many := slices.Contains(p.no, what), len(p.no)+p.elsewhere >= noMax
 	p.mu.Unlock()
 	switch {
 	case again:
-		return false, errSaidNo
+		return "", false, errSaidNo
 	case many:
-		return false, errors.New(notAskedAnyMore)
+		return "", false, errors.New(notAskedAnyMore)
 	}
-	_, err = p.permit(ctx, Grant{}, ask)
+	ans, err := p.permit(ctx, need, ask)
 	if errors.Is(err, errSaidNo) {
 		p.mu.Lock()
 		p.no = append(p.no, what)
 		p.mu.Unlock()
 	}
-	return true, err
+	return permitWords(ans, false), true, err
 }
 
 // did keeps what was done past the chat's folder by a tool that has no tool set, or what was refused (actions.jsonl).
