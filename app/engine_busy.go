@@ -14,32 +14,40 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 )
 
 // slotsWait is how long a server has to say what it's at; one that reads a long text says nothing till it's done.
 var slotsWait = 5 * time.Second
 
+// serverPlace is one of a server's places as it lists them: whether it's at work there, and the tokens it holds for that.
+type serverPlace struct {
+	Busy  bool `json:"is_processing"`
+	Holds int  `json:"n_prompt_tokens"`
+}
+
+// placesAt is what the server on a port is at, nil for one that doesn't list it. err: it didn't answer.
+func placesAt(ctx context.Context, port int) ([]serverPlace, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/slots", port), nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var places []serverPlace
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&places) != nil {
+		return nil, nil // a server without it
+	}
+	return places, nil
+}
+
 // othersAsk says whether the server on a port is working though Chimera asks nothing of it. mute: it didn't say.
 func othersAsk(port int) (busy, mute bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), slotsWait)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/slots", port), nil)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false, errors.Is(err, context.DeadlineExceeded)
-	}
-	defer res.Body.Close()
-	var slots []struct {
-		Busy bool `json:"is_processing"`
-	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&slots) != nil {
-		return false, false // a server without it
-	}
-	for _, s := range slots {
-		busy = busy || s.Busy
-	}
-	return busy, false
+	places, err := placesAt(ctx, port)
+	return slices.ContainsFunc(places, func(p serverPlace) bool { return p.Busy }), errors.Is(err, context.DeadlineExceeded)
 }
 
 // answersAt is the port an engine's server is on (with the manager's mu held).

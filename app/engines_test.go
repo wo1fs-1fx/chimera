@@ -39,6 +39,7 @@ func TestFakeEngineServer(t *testing.T) {
 	proj := os.Getenv("LLAMA_ARG_MMPROJ")
 	sees := proj != "" && !strings.Contains(filepath.Base(proj), "noload")
 	var stuck atomic.Bool // it had no room to compute once ("noroom" below)
+	var atOnce atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
 	mux.HandleFunc("GET /props", func(w http.ResponseWriter, r *http.Request) {
@@ -54,8 +55,12 @@ func TestFakeEngineServer(t *testing.T) {
 		if most, _ := strconv.Atoi(os.Getenv("LLAMA_ARG_YARN_ORIG_CTX")); fileExists(logPath+".caps") && most > 0 {
 			window = min(window, most) // a server that holds a chat to its model's trained length, whatever it's asked for
 		}
-		json.NewEncoder(w).Encode(map[string]any{"modalities": map[string]any{"vision": sees, "audio": false}, "chat_template": strings.Repeat("{{ x }}", 1000),
-			"default_generation_settings": map[string]any{"n_ctx": window}})
+		says := map[string]any{"modalities": map[string]any{"vision": sees, "audio": false}, "chat_template": strings.Repeat("{{ x }}", 1000),
+			"default_generation_settings": map[string]any{"n_ctx": window}}
+		if n, _ := strconv.Atoi(readText(logPath + ".places")); n > 0 { // it works on so many at once
+			says["total_slots"] = n
+		}
+		json.NewEncoder(w).Encode(says)
 	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
@@ -69,6 +74,10 @@ func TestFakeEngineServer(t *testing.T) {
 		if proj != "" { // what its environment held
 			req["_mmproj"], req["_image_max"] = proj, os.Getenv("LLAMA_ARG_IMAGE_MAX_TOKENS")
 		}
+		if n := atOnce.Add(1); n > 1 || fileExists(logPath+".places") {
+			req["_at"] = n
+		}
+		defer atOnce.Add(-1)
 		b, _ := json.Marshal(req)
 		if f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			f.Write(append(b, '\n'))
@@ -552,6 +561,12 @@ func asTyped(s string) string {
 		s = s[:i]
 	}
 	return s
+}
+
+// readText is what a file holds, "" for one that isn't there.
+func readText(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
 }
 
 func lastRequest(t *testing.T, logPath string) map[string]any {

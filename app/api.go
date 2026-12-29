@@ -536,6 +536,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.OllamaURL != nil {
 		a.ollama.SetURL(newURL)
 	}
+	if req.MaxSlots != nil {
+		a.engines.placesChanged() // replies that wait may go on beside others now
+	}
 	a.node.clearLendError()
 	signal1(a.node.beatNow)
 	a.timing.turn.give() // one may be shared now that wasn't

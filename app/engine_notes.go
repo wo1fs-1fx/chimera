@@ -49,7 +49,7 @@ func isNotes(r ToolRound) bool { return strings.HasPrefix(r.PickUp, selfNotesMar
 // round that says so, with those notes when there are any (ok). sent is all that the window holds now, the newest round
 // last, and left what it has left: earlier rounds may have been made smaller in it before. (The second time in a reply
 // they went whole again, on Dec 24 2026, 178,000 tokens into a window of 131,072, and nothing was written down.)
-func (m *EngineManager) writeNotes(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, rounds []ToolRound, toolDefs json.RawMessage,
+func (m *EngineManager) writeNotes(ctx context.Context, e *engine, s *seat, spec EngineSpec, sent []map[string]any, rounds []ToolRound, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, window, left int, pics *picLoader) (rec ToolRound, ok bool) {
 	rec.PickUp = selfNotesNone
 	again := ""
@@ -69,7 +69,7 @@ func (m *EngineManager) writeNotes(ctx context.Context, e *engine, spec EngineSp
 		}
 		sent = append(slices.Clone(sent[:len(sent)-n]), roundMessagesWith(small, pics)...)
 	}
-	notes, failed := m.askSelf(ctx, e, spec, sent, toolDefs, sampling, adopted, ask, most)
+	notes, failed := m.askSelf(ctx, e, s, window-left-512, spec, sent, toolDefs, sampling, adopted, ask, most)
 	if failed != "" || len(notes) < 40 {
 		return rec, false
 	}

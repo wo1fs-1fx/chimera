@@ -249,12 +249,15 @@ func (m *EngineManager) runningWindowLocked(id string) int {
 		return 0
 	}
 	if e.external {
+		if e.ctx > 0 { // its own word
+			return e.ctx
+		}
 		return e.spec.context()
 	}
 	if e.cmd == nil || e.ctx == 0 {
 		return 0
 	}
-	if e.ctx == e.spec.context() || e.grown && e.ctx <= e.spec.topWindow() {
+	if s := m.keptLocked(e.spec); e.ctx == s.context() || e.grown && e.ctx <= s.topWindow() {
 		return e.ctx
 	}
 	return 0
@@ -387,29 +390,6 @@ func (m *EngineManager) ModelNames(id string) []string {
 		out = []string{id}
 	}
 	return out
-}
-
-// turnLocked is the turn a reply on engine id takes (with m.mu held): one reply at a time on a
-// server, and on the versions of one model, which run one at a time, so a reply can move to
-// another of them while it holds the turn.
-func (m *EngineManager) turnLocked(id string) chan struct{} {
-	if _, ok := ollamaEngineModel(id); ok {
-		return make(chan struct{}, 1) // Ollama has its replies wait their turn by itself
-	}
-	key := "engine:" + id
-	for _, s := range m.specs {
-		if s.ID == id {
-			if k := familyKey(s); k != "" {
-				key = k
-			}
-		}
-	}
-	t := m.turns[key]
-	if t == nil {
-		t = make(chan struct{}, 1)
-		m.turns[key] = t
-	}
-	return t
 }
 
 // busyName is the version of engine id's model that has another reply under way, for "waiting for

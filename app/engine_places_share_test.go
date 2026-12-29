@@ -1,0 +1,496 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Several replies side by side (engine_places.go): windows that are shared and split, the versions of a model, chats with tools,
+// and steps for other computers.
+
+// A server whose command gives it several places is asked to have them share its window, unless its command says how that's to
+// be. What the chats on it have between them goes by what it says then.
+func TestAServerWithPlacesIsAskedToShareItsWindow(t *testing.T) {
+	for command, want := range map[string]bool{
+		"llama-server -m x.gguf -c 32768 -np 3":                            true,
+		"llama-server --parallel 2 -c 32768":                               true,
+		"/bin/sh -c llama-server -c 32768 --parallel=4 -m 'my model.gguf'": true,
+		"llama-server -c 32768 -np 1":                                      false,
+		"llama-server -c 32768":                                            false, // it takes four by itself, and they share
+		"llama-server -c 32768 -np":                                        false,
+		"llama-server -c 32768 -np 3 -kvu":                                 false,
+		"llama-server -c 32768 --no-kv-unified -np 3":                      false,
+		"llama-server -c 32768 --np-3 --my-parallel 3":                     false,
+	} {
+		if got := shareEnv(strings.Split(command, " ")); (len(got) == 1 && got[0] == "LLAMA_ARG_KV_UNIFIED=1") != want || !want && got != nil {
+			t.Errorf("%s: %q", command, got)
+		}
+	}
+	for _, c := range []struct {
+		what                                   string
+		window, places, asked, trained, shared int
+	}{
+		{"shared", 131072, 3, 131072, 262144, 131072},
+		{"split in three, rounded up", 43776, 3, 131072, 262144, 131328},
+		{"split in two", 16384, 2, 32768, 0, 32768},
+		{"held to what its model was trained on", 262144, 3, 524288, 262144, 524288},
+		{"one place", 32768, 1, 32768, 0, 32768},
+		{"less than was asked for, and nobody knows why", 20000, 3, 131072, 262144, 20000},
+		{"nobody knows what it was started with", 20000, 3, 0, 0, 20000},
+	} {
+		if got := sharedWindow(c.window, c.places, c.asked, c.trained); got != c.shared {
+			t.Errorf("%s: they have %d between them, want %d", c.what, got, c.shared)
+		}
+	}
+	if got := (keepsTo{parts: 3}).gives(131072); got != 43776 {
+		t.Errorf("a third of 131,072: %d", got)
+	}
+
+	// The stand-in hears it when it has several places; one with a single one, or InferSSD's by its name, starts as before.
+	inferssd := filepath.Join(t.TempDir(), "inferssd-metal")
+	if err := os.Symlink(os.Args[0], inferssd); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		places int
+		env    string
+		at     int
+		edit   func(*EngineSpec)
+	}{
+		"three places": {3, "1", 3, nil},
+		"one place":    {1, "", 1, nil},
+		"InferSSD":     {3, "", 1, func(s *EngineSpec) { s.Command[0] = inferssd }},
+	} {
+		a, log := placesApp(t, c.places, 3, c.edit)
+		begins(a, "many", "write 1", nil).ends(t)
+		end := filepath.Join(t.TempDir(), "end")
+		var all []*going
+		for range 3 {
+			all = append(all, begins(a, "many", "until "+end, nil))
+		}
+		waitUntil(t, "as many as may to write", func() bool { return countEvents(placesLog(t, log), "begin") == 1+c.at })
+		time.Sleep(100 * time.Millisecond)
+		os.WriteFile(end, nil, 0o644)
+		for _, g := range all {
+			if f := g.ends(t); f.Type != "done" {
+				t.Errorf("%s: %+v", name, f)
+			}
+		}
+		if l := placesLog(t, log); l[0].Env != c.env || mostAtOnce(l) != c.at {
+			t.Errorf("%s: told %q, and %d at once, want %q and %d", name, l[0].Env, mostAtOnce(l), c.env, c.at)
+		}
+	}
+	if !(EngineSpec{Pair: &PairLink{}}).onePlace() || !(EngineSpec{SSD: &ssdEngine{}}).onePlace() || (EngineSpec{Command: []string{"/opt/llama-server"}}).onePlace() {
+		t.Error("a cable pair and Chimera's own InferSSD write one at a time, llama.cpp's server doesn't have to")
+	}
+}
+
+// A server that splits its window all the same gives a chat a part of it. Chimera counts with that part: what the page shows, what
+// the network hears, and a chat too long for it, which is told so before it's sent.
+func TestAServerThatSplitsItsWindow(t *testing.T) {
+	const part = 20224 // a third of 60,000, as llama.cpp rounds it
+	a, log := placesApp(t, 3, 3, func(s *EngineSpec) { s.Command = append(s.Command, "old") })
+	if f := begins(a, "many", "write 3", nil).ends(t); f.Type != "done" {
+		t.Fatalf("%+v", f)
+	}
+	if v := engineView(t, a, "many"); v.Context != part || v.RunningContext != part {
+		t.Errorf("the page has %d, running %d", v.Context, v.RunningContext)
+	}
+	if l := a.engines.Lent(); len(l) != 1 || l[0].Context != part || l[0].CtxMax != part {
+		t.Errorf("the network hears %+v", l)
+	}
+	if got := a.engines.TextBudget("many"); got != part*3/4 {
+		t.Errorf("files' text may take %d characters", got)
+	}
+	long := strings.Repeat("All work and no play makes a long chat. ", 2000)
+	n := countEvents(placesLog(t, log), "begin")
+	if f := begins(a, "many", long+"write 3", nil).ends(t); f.Type != "error" || f.Error != "This chat is too long for Many's 19K-token window." {
+		t.Errorf("a chat longer than its part: %+v", f)
+	}
+	if got := countEvents(placesLog(t, log), "begin"); got != n {
+		t.Error("it was sent all the same")
+	}
+	// Each part is its own: three chats that take most of theirs go side by side.
+	end := filepath.Join(t.TempDir(), "end")
+	var all []*going
+	for range 3 {
+		all = append(all, begins(a, "many", long[:len(long)/2]+"until "+end, &engineRun{Lent: true, MaxTokens: 4000}))
+	}
+	for _, g := range all {
+		g.writes(t)
+	}
+	os.WriteFile(end, nil, 0o644)
+	for _, g := range all {
+		if f := g.ends(t); f.Type != "done" || g.beside != 3 {
+			t.Errorf("beside the others: %+v, one of %d", f, g.beside)
+		}
+	}
+	if l := placesLog(t, log); countEvents(l, "start") != 1 {
+		t.Errorf("%d starts", countEvents(l, "start"))
+	}
+
+	// Another command: what the last one gave is forgotten.
+	spec, _ := a.engines.Spec("many")
+	spec.Command[8] = "1"
+	a.engines.forgetKept(spec, "")
+	if len(a.engines.keeps) != 0 {
+		t.Errorf("with another command it's still %+v", a.engines.keeps)
+	}
+}
+
+// Where a server splits its window, the ladder has the parts: a chat that turns out not to fit the first one's goes to the next at
+// once, and a server is started with the whole of what a part is of.
+func TestALadderOfWindowsThatAreSplit(t *testing.T) {
+	a, log := placesApp(t, 2, 2, func(s *EngineSpec) {
+		s.Context, s.MaxContext = 32768, 65536
+		s.Command = append(s.Command, "old")
+	})
+	windows := func() (out []int) {
+		for _, e := range placesLog(t, log) {
+			if e.Ev == "start" {
+				out = append(out, e.Window)
+			}
+		}
+		return out
+	}
+	mid := strings.Repeat("All work and no play makes a long chat. ", 1400) // 19,000 tokens or so
+	g := begins(a, "many", mid+"write 3", nil)
+	if f := g.ends(t); f.Type != "done" || g.wrote() != 3 {
+		t.Fatalf("%+v; it said %s", f, g.says())
+	}
+	if got := windows(); !slices.Equal(got, []int{32768, 65536}) {
+		t.Errorf("it was started with %d", got)
+	}
+	if v := engineView(t, a, "many"); v.RunningContext != 32768 || len(v.Ladder) != 2 || v.Ladder[0].Window != 16384 || v.Ladder[1].Window != 32768 || v.LadderMax != 32768 || !v.Grown {
+		t.Errorf("the page has %+v, running %d, grown %v", v.Ladder, v.RunningContext, v.Grown)
+	}
+	// It runs on with that for a short chat, and once it has stopped starts with the first again.
+	begins(a, "many", "write 3", nil).ends(t)
+	if got := windows(); len(got) != 2 {
+		t.Errorf("a short chat had it started again: %d", got)
+	}
+	a.engines.Stop("many")
+	begins(a, "many", "write 3", nil).ends(t)
+	begins(a, "many", mid+"write 3", nil).ends(t)
+	if got := windows(); !slices.Equal(got, []int{32768, 65536, 32768, 65536}) {
+		t.Errorf("after a stop: %d", got)
+	}
+}
+
+// versionsApp has two versions of one model, each with three places: "fast" with a window of 32,768 tokens, "long" with 98,304.
+func versionsApp(t *testing.T, steps int) (*App, map[string]string) {
+	t.Helper()
+	a, logs := ladderApp(t, func(fast, long *EngineSpec) {
+		for s, window := range map[*EngineSpec]int{fast: 32768, long: 98304} {
+			log := s.Command[len(s.Command)-2]
+			s.Context, s.MaxContext, s.Lend = window, 0, true
+			s.Command = []string{os.Args[0], "-test.run=^TestFakePlacesServer$", "--", "fake-places", "{port}", log, "-c", "{context}", "-np", "3"}
+		}
+	})
+	a.updateConfig(func(c *Config) { c.MaxSlots = steps })
+	return a, logs
+}
+
+// The versions of a model run one at a time. A short chat goes beside a long one on the version that one needs, rather than wait
+// for its own to be started; with nobody on it it goes to the faster one, as before.
+func TestAShortChatGoesBesideALongOneOnItsVersion(t *testing.T) {
+	a, logs := versionsApp(t, 3)
+	end := filepath.Join(t.TempDir(), "end")
+	long := begins(a, "fast", strings.Repeat("All work and no play makes a long chat. ", 3000)+"until "+end, nil)
+	long.writes(t)
+	short := begins(a, "fast", "write 5", nil)
+	if f := short.ends(t); f.Type != "done" || short.beside != 2 || strings.Contains(short.says(), "Stopping") || strings.Contains(short.says(), "Starting") {
+		t.Fatalf("a short one meanwhile: %+v, one of %d; it said %s", f, short.beside, short.says())
+	}
+	long.writesOn(t)
+	os.WriteFile(end, nil, 0o644)
+	if f := long.ends(t); f.Type != "done" {
+		t.Fatalf("the long one: %+v", f)
+	}
+	if n := len(placesLog(t, logs["fast"])); n != 0 {
+		t.Fatalf("the fast one was started (%d lines)", n)
+	}
+	if f := begins(a, "fast", "write 5", nil).ends(t); f.Type != "done" {
+		t.Fatalf("%+v", f)
+	}
+	if fast, long := placesLog(t, logs["fast"]), placesLog(t, logs["long"]); countEvents(fast, "begin") != 1 || countEvents(long, "begin") != 2 || countEvents(long, "start") != 1 {
+		t.Errorf("by itself it should have the fast one: %d there, %d on the long one", countEvents(fast, "begin"), countEvents(long, "begin"))
+	}
+}
+
+// Whatever comes, in whatever order, with whatever is stopped: no server ever has more on it than it has places, none is started
+// again or stopped under a reply, no window is ever so full that a server ends what it's writing, and everybody gets an answer.
+func TestManyRepliesOfAllSizes(t *testing.T) {
+	a, logs := versionsApp(t, 3)
+	r := rand.New(rand.NewSource(time.Now().UnixNano()))
+	var all sync.WaitGroup
+	for i := range 40 {
+		size, pieces, most := r.Intn(1200), 1+r.Intn(60), 100+r.Intn(3000)
+		if i%6 == 0 {
+			size = 2000 + r.Intn(2500) // for the long one
+		}
+		lent, stopped, wait := r.Intn(4) > 0, r.Intn(7) == 0, time.Duration(r.Intn(2500))*time.Millisecond
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			time.Sleep(wait)
+			g := begins(a, "fast", strings.Repeat("All work and no play makes a long chat. ", size)+fmt.Sprintf("write %d every 3", pieces), &engineRun{Lent: lent, MaxTokens: most})
+			if stopped {
+				time.Sleep(wait / 5)
+				g.stop()
+			}
+			select {
+			case <-g.done:
+			case <-time.After(75 * time.Second):
+				t.Errorf("reply %d never ended; it said %s", i, g.says())
+				return
+			}
+			if g.final.Type != "done" && !(stopped && g.final.Type == "cancelled") || g.final.Type == "done" && g.wrote() != pieces {
+				t.Errorf("reply %d ended as %s %q with %d of %d pieces; it said %s", i, g.final.Type, g.final.Error, g.wrote(), pieces, g.says())
+			}
+		}()
+	}
+	all.Wait()
+	for id, log := range logs {
+		at := 0
+		for _, e := range placesLog(t, log) {
+			switch e.Ev {
+			case "begin":
+				if at++; at > 3 {
+					t.Errorf("%s: %d at once", id, at)
+				}
+			case "end":
+				if at--; strings.Contains(e.Why, "exceeded") {
+					t.Errorf("%s: its window was full, and it ended %.20q", id, e.Words)
+				}
+			case "start":
+				if at != 0 {
+					t.Errorf("%s: started again under %d", id, at)
+				}
+			}
+		}
+	}
+}
+
+// toolChats is an app with an engine whose chats have tools (toolApp), with so many places, and starts a chat there.
+func toolChats(t *testing.T, places int, edit func(*EngineSpec)) (a *App, log, folder string, chat func(message string, with func(*chatReq)) *generation) {
+	t.Helper()
+	folder, _ = toolFolder(t)
+	a, log, _ = toolApp(t, edit)
+	if err := os.WriteFile(log+".places", []byte(strconv.Itoa(places)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.updateConfig(func(c *Config) { c.MaxSlots = places })
+	return a, log, folder, func(message string, with func(*chatReq)) *generation {
+		t.Helper()
+		req := chatReq{Message: message, Model: "engine:fake", Thinking: "off", Folder: folder}
+		if with != nil {
+			with(&req)
+		}
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen
+	}
+}
+
+func savedReply(t *testing.T, a *App, gen *generation) SessionMessage {
+	t.Helper()
+	waitSaved(t, a, gen)
+	sess, err := a.sessions.Get(gen.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess.Messages[len(sess.Messages)-1]
+}
+
+// Chats of this computer's own that use tools go side by side as well, each with its own rounds. One whose rounds outgrow the
+// window has the server started again with a bigger one, once the others are off it, and those go on there.
+func TestChatsWithToolsGoSideBySide(t *testing.T) {
+	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) {
+		s.Context, s.MaxContext = 131072, 196608
+		s.Command = append(s.Command, "{context}")
+	})
+	first := chat("slow please", nil) // 12 seconds of it, 30,000 tokens kept
+	waitUntil(t, "the first to write", func() bool { c, _, _ := first.Snapshot(); return c != "" })
+	var all []*generation
+	for range 2 {
+		all = append(all, chat("use steps 7", nil)) // five rounds each
+	}
+	for i, gen := range all {
+		if r := savedReply(t, a, gen); r.Status != "" || len(r.Rounds) != 5 || !strings.HasPrefix(r.Content, "Tool said:") {
+			t.Errorf("chat %d: %q %q, %d rounds, %q", i, r.Status, r.Error, len(r.Rounds), r.Content)
+		}
+	}
+	first.mu.Lock()
+	over := first.final != nil
+	first.mu.Unlock()
+	if over {
+		t.Fatal("the first is over: they weren't beside it")
+	}
+	at := 0.0
+	for _, r := range requestsIn(t, log) {
+		n, _ := r["_at"].(float64)
+		at = max(at, n)
+	}
+	if at < 2 || at > 3 {
+		t.Errorf("%v at once", at)
+	}
+	a.gens.Cancel(first.id)
+	savedReply(t, a, first)
+	// This one begins beside another and reads a file seven times: soon there's no room for it beside that. It waits, has the
+	// server started again with a bigger window once that one is done, and goes on.
+	first = chat("slow please", nil)
+	waitUntil(t, "the first to write", func() bool { c, _, _ := first.Snapshot(); return c != "" })
+	big := chat("Please read this. "+strings.Repeat("All work and no play makes a long chat. ", 4800), nil)
+	savedReply(t, a, big)
+	n := len(requestsIn(t, log))
+	big = chat("use bigmany src/big.js", func(r *chatReq) { r.SessionID = big.sessionID })
+	said := statusesOf(big)
+	if r := savedReply(t, a, big); r.Status != "" || !strings.Contains(r.Note, "with a 192K-token window") || len(r.Rounds) != 7 || !strings.Contains(said(), "there isn't room for this one beside it yet…") {
+		t.Errorf("the one that grows: %q %q, %d rounds, note %q; it said %s", r.Status, r.Error, len(r.Rounds), r.Note, said())
+	}
+	windows := ""
+	for _, r := range requestsIn(t, log)[n:] {
+		windows += fmt.Sprint(r["_context"], " of ", r["_at"], ", ")
+	}
+	if !strings.HasPrefix(windows, "131072 of 2, ") || !strings.HasSuffix(windows, "196608 of 1, ") {
+		t.Errorf("its requests: %s", windows)
+	}
+	if r := savedReply(t, a, first); r.Status != "" || !strings.HasSuffix(r.Content, "Hello there.") {
+		t.Errorf("the first: %q %q, %.40q", r.Status, r.Error, r.Content)
+	}
+	if v := engineView(t, a, "fake"); v.Busy || v.RunningContext != 196608 {
+		t.Errorf("after them: busy %v, a window of %d", v.Busy, v.RunningContext)
+	}
+}
+
+// A chat whose middle is summed up has its engine to itself for that, and the others wait: before they came, and after.
+func TestASummaryIsWrittenWithNothingBesideIt(t *testing.T) {
+	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) { s.Context = 65536 })
+	id := ""
+	for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
+		gen := chat(m+" "+strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60), func(r *chatReq) { r.SessionID = id })
+		savedReply(t, a, gen)
+		id = gen.sessionID
+	}
+	slow := chat("slow please", nil)
+	waitUntil(t, "it to write", func() bool { c, _, _ := slow.Snapshot(); return c != "" })
+	n := len(requestsIn(t, log))
+	sums := chat("Message four: add a score.", func(r *chatReq) { r.SessionID, r.Compact = id, true })
+	said := statusesOf(sums)
+	waitUntil(t, "it to wait", func() bool { return strings.Contains(said(), "Waiting for Fake Flash to finish another reply…") })
+	time.Sleep(100 * time.Millisecond)
+	if got := len(requestsIn(t, log)); got != n {
+		t.Fatalf("%d requests beside the first", got-n)
+	}
+	a.gens.Cancel(slow.id)
+	if r := savedReply(t, a, sums); r.Status != "" || !r.Compacted {
+		t.Errorf("the one summed up: %q %q, note %q", r.Status, r.Error, r.Note)
+	}
+	for _, r := range requestsIn(t, log)[n:] {
+		if at, _ := r["_at"].(float64); at != 1 {
+			t.Errorf("a request of it was one of %v", at)
+		}
+	}
+}
+
+// A server started outside Chimera is asked what it is as well: how much a chat gets there, and how many it has places for.
+func TestAServerStartedOutsideWithPlaces(t *testing.T) {
+	a, log := placesApp(t, 1, 4, func(s *EngineSpec) { s.Command = []string{"/nonexistent/should-not-run"} })
+	spec, _ := a.engines.Spec("many")
+	outside := exec.Command(os.Args[0], "-test.run=^TestFakePlacesServer$", "--", "fake-places", strconv.Itoa(spec.Port), log, "-c", "40960", "-np", "2")
+	if err := outside.Start(); err != nil { // split: 20,480 each
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { outside.Process.Kill(); outside.Wait() })
+	waitUntil(t, "it to be up", func() bool { return portBusy(spec.Port) })
+	end := filepath.Join(t.TempDir(), "end")
+	one, two := begins(a, "many", "until "+end, nil), begins(a, "many", "until "+end, nil)
+	one.writes(t)
+	two.writes(t)
+	three := begins(a, "many", "write 3", nil)
+	waitUntil(t, "the third to wait", func() bool { return strings.HasPrefix(three.says(), "Waiting for Many to finish another reply") })
+	os.WriteFile(end, nil, 0o644)
+	for _, g := range []*going{one, two, three} {
+		if f := g.ends(t); f.Type != "done" {
+			t.Errorf("%+v", f)
+		}
+	}
+	if f := begins(a, "many", strings.Repeat("All work and no play makes a long chat. ", 2000)+"write 3", nil).ends(t); f.Type != "error" || f.Error != "This chat is too long for Many's 20K-token window." {
+		t.Errorf("one that's too long for it: %+v", f)
+	}
+	if l := placesLog(t, log); mostAtOnce(l) != 2 || countEvents(l, "start") != 1 {
+		t.Errorf("%d at once, %d starts", mostAtOnce(l), countEvents(l, "start"))
+	}
+	if v := engineView(t, a, "many"); !v.External || v.Status != "ready" {
+		t.Errorf("%+v", v)
+	}
+	a.engines.Stop("many") // it's let go of, and nothing of its word is left
+	a.engines.mu.Lock()
+	defer a.engines.mu.Unlock()
+	if e := a.engines.engines["many"]; e.ctx != 0 || e.slots != 0 || e.pool != 0 {
+		t.Errorf("let go of, it still counts with %d, %d, %d", e.ctx, e.slots, e.pool)
+	}
+}
+
+// More steps at once, set while replies wait, let more of them on at once.
+func TestStepsAtOnceChangeWhileRepliesWait(t *testing.T) {
+	a, log := placesApp(t, 3, 2, nil)
+	dir := t.TempDir()
+	first, end := filepath.Join(dir, "first"), filepath.Join(dir, "end")
+	one, two := begins(a, "many", "until "+first, nil), begins(a, "many", "until "+end, nil)
+	one.writes(t)
+	two.writes(t)
+	three, four := begins(a, "many", "until "+end, nil), begins(a, "many", "until "+end, nil)
+	waitUntil(t, "two to wait", func() bool { return three.says() == waitsForMany && four.says() == waitsForMany })
+	w := httptest.NewRecorder()
+	if a.handleSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"max_slots":3}`))); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	three.writes(t) // at once, beside the two
+	if four.wrote() != 0 {
+		t.Error("four at once")
+	}
+	os.WriteFile(first, nil, 0o644)
+	one.ends(t)
+	four.writes(t)
+	os.WriteFile(end, nil, 0o644)
+	for _, g := range []*going{two, three, four} {
+		if f := g.ends(t); f.Type != "done" {
+			t.Errorf("%+v", f)
+		}
+	}
+	if l := placesLog(t, log); mostAtOnce(l) != 3 {
+		t.Errorf("%d at once", mostAtOnce(l))
+	}
+}
+
+// What a server is asked for a reply beside its rounds, a summary of its thinking say, takes its room from what's there.
+func TestARoomForWhatsAskedAside(t *testing.T) {
+	p := &places{mu: &sync.Mutex{}}
+	ctx := context.Background()
+	s, o := &seat{end: func() {}}, &seat{end: func() {}}
+	p.join(ctx, s, nil, nil)
+	p.keep(ctx, s, company{2, 10000, 4000}, nil, nil)
+	p.join(ctx, o, func() company { return company{2, 10000, 4000} }, nil)
+	if s.aside(5000, 3000); s.room != 6000 || s.reads != 5000 { // 10,000 less the other's 4,000
+		t.Errorf("beside another: %d kept, reads %d", s.room, s.reads)
+	}
+	p.leave(o)
+	if s.aside(5000, 3000); s.room != 8000+placeSpare {
+		t.Errorf("by itself: %d kept", s.room)
+	}
+}

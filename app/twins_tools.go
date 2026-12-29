@@ -368,7 +368,7 @@ func (s EngineSpec) thinkALittle() string {
 }
 
 // askAside asks a reply's own server one thing in a request of its own, while the reply waits for its next round.
-func (m *EngineManager) askAside(e *engine, spec EngineSpec, window int, adopted bool) twinOnce {
+func (m *EngineManager) askAside(e *engine, s *seat, spec EngineSpec, window int, adopted bool) twinOnce {
 	return func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (int, string, string) {
 		if room = min(room, window-estimateTokens(prompt)-512); room < 1024 {
 			return 0, "", "it's too long for " + spec.Name + "'s window"
@@ -383,7 +383,8 @@ func (m *EngineManager) askAside(e *engine, spec EngineSpec, window int, adopted
 			level = spec.thinkALittle()
 		}
 		spec.thinkingFields(level, body)
-		part, failed := m.ask(ctx, e, spec, body, false, adopted, func(string) {}, emit, nil)
+		s.aside(estimateTokens(prompt), min(room, placeAnswer))
+		part, failed := m.ask(ctx, e, s, spec, body, false, adopted, func(string) {}, emit, nil)
 		if failed != nil {
 			return 0, "", firstOf(failed.Error, "it stopped")
 		}

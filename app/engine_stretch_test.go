@@ -73,16 +73,17 @@ func TestOnlyAChatThatOutgrowsItsModelIsStretched(t *testing.T) {
 func TestAServerThatGivesAChatLess(t *testing.T) {
 	folder, _ := toolFolder(t)
 	for name, c := range map[string]struct {
+		starts       int    // how often its server starts, and is asked what a chat gets
 		window, most int    // what the engine starts with, and its max_context
 		say          string // to it
 		grows        bool   // the window it begins with is said to grow
 		note         string // what the reply says of its window
 	}{
-		"more than before": {16384, 49152, "use bigthen src/big.js", true, "started Fake Fast again with a 32K-token window when the chat took about"},
-		"no more than it":  {32768, 49152, "use bigthen src/big.js " + strings.Repeat("All work and no play makes a long chat. ", 1300), false, ""},
-		"started past it":  {49152, 0, "use bigthen src/big.js", false, ""},
+		"more than before": {2, 16384, 49152, "use bigthen src/big.js", true, "started Fake Fast again with a 32K-token window when the chat took about"},
+		"no more than it":  {1, 32768, 49152, "use bigthen src/big.js " + strings.Repeat("All work and no play makes a long chat. ", 1300), false, ""},
+		"started past it":  {1, 49152, 0, "use bigthen src/big.js", false, ""},
 		// Seven times the file is more than it gives: what's sent is made smaller there, as at the top of any ladder.
-		"outgrown as well": {16384, 49152, "use bigmany src/big.js", true, "To make room in Fake Fast's window, Chimera took"},
+		"outgrown as well": {2, 16384, 49152, "use bigmany src/big.js", true, "To make room in Fake Fast's window, Chimera took"},
 	} {
 		var model string
 		a, logs := ladderApp(t, func(fast, long *EngineSpec) {
@@ -93,7 +94,7 @@ func TestAServerThatGivesAChatLess(t *testing.T) {
 		if err := os.WriteFile(logs["fast"]+".caps", nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		starts := func() int { // how often a stretched server was asked what it gives
+		starts := func() int { // every one is asked what it gives
 			b, _ := os.ReadFile(logs["fast"] + ".props")
 			return strings.Count(string(b), "\n")
 		}
@@ -104,8 +105,8 @@ func TestAServerThatGivesAChatLess(t *testing.T) {
 		waitSaved(t, a, gen)
 		sess, _ := a.sessions.Get(gen.sessionID)
 		r := sess.Messages[1]
-		if r.Status != "" || r.Cut || c.note == "" && strings.Contains(r.Note, "again with a") || !strings.Contains(r.Note, c.note) || starts() != 1 {
-			t.Fatalf("%s: %q (cut: %v) after %d such starts, note %q, error %q", name, r.Status, r.Cut, starts(), r.Note, r.Error)
+		if r.Status != "" || r.Cut || c.note == "" && strings.Contains(r.Note, "again with a") || !strings.Contains(r.Note, c.note) || starts() != c.starts {
+			t.Fatalf("%s: %q (cut: %v) after %d starts, note %q, error %q", name, r.Status, r.Cut, starts(), r.Note, r.Error)
 		}
 		first := fmt.Sprint(requestsIn(t, logs["fast"])[0]["messages"])
 		if got := strings.Contains(first, "window, which grows as the chat needs, up to 49,152 tokens"); got != c.grows || !got && !strings.Contains(first, "of your 32,768-token window.") {
@@ -130,8 +131,8 @@ func TestAServerThatGivesAChatLess(t *testing.T) {
 			waitSaved(t, a, gen)
 		}
 		reqs := requestsIn(t, logs["fast"])
-		if len(reqs) != n+2 || reqs[len(reqs)-1]["_context"] != "49152" || starts() != 1 {
-			t.Errorf("%s: two short chats after it: %d requests, the last with %v, %d such starts", name, len(reqs)-n, reqs[len(reqs)-1]["_context"], starts())
+		if len(reqs) != n+2 || reqs[len(reqs)-1]["_context"] != "49152" || starts() != c.starts {
+			t.Errorf("%s: two short chats after it: %d requests, the last with %v, %d starts", name, len(reqs)-n, reqs[len(reqs)-1]["_context"], starts())
 		}
 		// Another program, or another file, may give more: it's asked again.
 		spec := EngineSpec{ID: "fast", Command: []string{"/bin/sh"}}
