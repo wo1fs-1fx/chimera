@@ -49,9 +49,10 @@ els["#think-wrap"].hidden = false;
 const plain = chatBody({ message: "Twelve poems", attachments: [{ upload: "u" }] });
 eq(["hydra" in plain, "better" in plain], [false, false], "off, nothing of it is sent");
 hydra = true;
-eq(chatBody({ message: "Twelve poems", attachments: [{ upload: "u" }] }), { ...plain, hydra: true, better: false }, "on, the same message says so");
+const { private: only, ...open } = plain; // with Hydra on, "Only my devices" counts for an engine's chat too: others may do pieces of it
+eq(chatBody({ message: "Twelve poems", attachments: [{ upload: "u" }] }), { ...open, hydra: true, better: false }, "on, the same message says so");
 better = true;
-eq(chatBody({ regenerate: true }), { session_id: "c1", model: "engine:big", target: "", private: false, regenerate: true, thinking: "low", twins: true, hydra: true, better: true }, "also one that's written again, with its option");
+eq(chatBody({ regenerate: true }), { session_id: "c1", model: "engine:big", target: "", regenerate: true, thinking: "low", twins: true, hydra: true, better: true }, "also one that's written again, with its option");
 
 console.log(`${checks - fails}/${checks} checks passed`);
 if (fails) process.exit(1);
