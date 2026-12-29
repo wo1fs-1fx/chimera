@@ -849,6 +849,8 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	}
 	if !ts.has(name) {
 		switch {
+		case inToolSet(toolSetVersion, name) && ts.only:
+			return ts.onlyThere(name), "Asked for a tool this chat doesn't have: " + name, true
 		case inToolSet(toolSetVersion, name) && ts.set >= toolSetDesk:
 			return fmt.Sprintf("There's no %s in this chat: it couldn't work here when the chat began. Its tools are %s. (The person can give the chat what works by now: Update this chat, in its menu.)", name, ts.toolWords()),
 				"Asked for a tool this chat doesn't have: " + name, true

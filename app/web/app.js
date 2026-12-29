@@ -5759,7 +5759,7 @@ function railConnectors(eng, task) {
     else if (closer) upd = `Its look_at sees a picture only as a whole: updating it lets look_at look closer at a part of one${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
-      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${eng.only_programs ? "Nothing else on this computer: that takes Let it use this computer." : deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
+      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${eng.only_programs ? "It has no other tools on this computer: those take Let it use this computer. " + programsReach() : deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
       ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past || closer) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     if (typeof allowedHere === "function") h += allowedHere(s);
@@ -5798,7 +5798,7 @@ function sessFields(sess) {
     step_of: sess.step_of || "", run_title: sess.run_title || "", // the long run it's a step of (long_run.go)
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
-    work_in: sess.work_in || [], // Work in Blender (programs.js)
+    work_in: sess.work_in || [], free_in: sess.free_in || [], // Work in Blender, and where that needs no asking (programs.js)
     allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
     loaded: true };
 }
@@ -6043,6 +6043,7 @@ async function send(opts = {}) {
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
   if (!asTask && vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  else if (!asTask && typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
   if (!asTask && body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
     const fail = live.fail;
@@ -7026,10 +7027,12 @@ function openVMCKeepEmpty(sid) {
 // it up to a minute, vmc_chat_brief.go), so its brief has that round: the reply says so until Chimera starts it.
 const VMC_WAITING = "Waiting for the visual memory to finish picturing the last reply…";
 const vmcAwaited = (sid) => !!sid && vmcIsOn(sid) && !!((vmcState(sid) || {}).snapping || [...vmc.follow.values()].some((f) => f.sid === sid));
-function vmcWaitLine(live, el) {
-  live.on({ type: "status", reason: VMC_WAITING });
+const vmcWaitLine = (live, el) => waitLine(live, el, VMC_WAITING);
+// waitLine says on a reply what its message waits for in Chimera, until it's started.
+function waitLine(live, el, words) {
+  live.on({ type: "status", reason: words });
   const on = live.on;
-  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === VMC_WAITING) el._m._runner = ""; on(ev); };
+  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === words) el._m._runner = ""; on(ev); };
 }
 // Stop while a message is still being readied in a chat with the visual memory on (it waits for the last
 // reply's picture, or its brief is being made): Chimera doesn't send it (POST …/vmc/stop-waiting), its POST

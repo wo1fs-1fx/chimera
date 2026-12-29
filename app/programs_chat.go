@@ -49,8 +49,10 @@ type ProgramTool struct {
 const (
 	programSaysMost = 12_000 // characters one call gives back to a chat, about 4,000 tokens
 
-	// programsNeed is a reply's note in a chat that works in an open program, when its model can't.
+	// programsNeed is a reply's note in a chat that works in an open program, when its model can't, and programsOld when it
+	// can, but the chat began without tools.
 	programsNeed = "This chat works in an open program, which takes a model on this computer that can use tools. This one can't, so the reply went without it."
+	programsOld  = "This chat works in an open program, but it's from before its model had tools here, so the reply went without it. Update this chat, under Connectors in Session, gives it the tools."
 )
 
 // programChatWait is how long a chat's message waits for a program's server to say which tools it has.
@@ -91,6 +93,17 @@ func programToolNamed(name string) (*outsideProgram, string) {
 		}
 	}
 	return nil, ""
+}
+
+// programName is what a program is called.
+func programName(id string) string {
+	if id == ownBlenderID {
+		return ownBlenderProgram.Name
+	}
+	if i := slices.IndexFunc(ownPrograms, func(p outsideProgram) bool { return p.ID == id }); i >= 0 {
+		return ownPrograms[i].Name
+	}
+	return id
 }
 
 // looksInProgram says whether a chat's tool is one of a program's that only look.
@@ -158,14 +171,40 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 		}
 		in = append(in, id)
 		go func() { // so that the first message doesn't wait for it
-			ctx, cancel := context.WithTimeout(context.Background(), mcpStartWait)
-			defer cancel()
-			if _, err := a.programs.toolsOf(ctx, p); err == nil {
+			if _, err := a.programs.toolsOf(p, mcpStartWait); err == nil {
 				a.changed(revPrograms) // what it adds to a chat is known now
 			}
 		}()
 	}
 	return a.programs.oneWay(in), nil
+}
+
+// programsReady waits for the tools of the programs a chat is to work in, where it hasn't been given them yet, before its
+// next message is started, and gives the chat as it is then (nil: it's gone). A server takes a moment to come up, or many
+// seconds to fail. A switch that's turned off meanwhile stays off: the chat as it was read before would be saved over it.
+func (a *App) programsReady(sess *Session, req chatReq) *Session {
+	waited := false
+	for _, id := range sess.WorkIn {
+		p := a.programs.program(id)
+		if p == nil || sess.Start != nil && slices.ContainsFunc(sess.Start.Programs, func(c ChatProgram) bool { return c.ID == id }) {
+			continue
+		}
+		if _, engine := engineID(req.Model); !engine && !waited {
+			if _, can := a.toolsModel(req); !can { // it goes without them
+				return sess
+			}
+		}
+		_, _ = a.programs.toolsOf(p, programChatWait) // why it can't be had is said with the message (programsFor)
+		waited = true
+	}
+	if !waited {
+		return sess
+	}
+	now, err := a.sessions.Get(sess.ID)
+	if err != nil {
+		return nil
+	}
+	return now
 }
 
 // programsFor are the programs a chat works in, as it was given them, or as it's given them now with the message it begins
@@ -192,14 +231,17 @@ func (a *App) programsFor(sess *Session, message string) (out []ChatProgram, why
 	return out, why
 }
 
+// whyNotThere is why an engine's reply goes without the open program its chat works in.
+func (a *App) whyNotThere(engine string) string {
+	if spec, ok := a.engines.Spec(engine); ok && spec.toolsOn() {
+		return programsOld
+	}
+	return programsNeed
+}
+
 // forChat is a program as a chat that begins to work in it now gets it.
 func (s *ProgramStore) forChat(p *outsideProgram, message string) (ChatProgram, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), programChatWait)
-	defer cancel()
-	tools, err := s.toolsOf(ctx, p)
-	if ctx.Err() != nil {
-		err = fmt.Errorf("its server hadn't answered after %s", fmtSecs(programChatWait.Seconds()))
-	}
+	tools, err := s.toolsOf(p, programChatWait)
 	if err != nil {
 		return ChatProgram{}, err
 	}
@@ -227,16 +269,34 @@ func (s *ProgramStore) adds(p *outsideProgram) (names []string, tokens int) {
 	return names, size / 3 // as estimateTokens counts
 }
 
-// forChat are the tools a chat gets: the program's first ones, those that speak of what its message is about, and those that
-// fill up what's left.
-func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) []mcpTool {
+// forChat are the tools a chat gets: the program's first ones, those its first message asks for (programWords.For), those that
+// fill up what's left, and where a server hasn't those, what else speaks of the same things. A word that stands in a tool's
+// name isn't enough for one that Chimera knows: a room with a window isn't about Blender's.
+func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) (out []mcpTool) {
 	tools = p.given(tools)
-	out := p.fitting(tools, said)
-	for _, n := range p.Then {
-		i := slices.IndexFunc(tools, func(t mcpTool) bool { return t.Name == n })
-		if i >= 0 && len(out) < programToolsMost && !slices.ContainsFunc(out, func(t mcpTool) bool { return t.Name == n }) {
-			out = append(out, tools[i])
+	add := func(t mcpTool) {
+		if len(out) < programToolsMost && !slices.ContainsFunc(out, func(o mcpTool) bool { return o.Name == t.Name }) {
+			out = append(out, t)
 		}
+	}
+	named := func(names []string) {
+		for _, n := range names {
+			if i := slices.IndexFunc(tools, func(t mcpTool) bool { return t.Name == n }); i >= 0 {
+				add(tools[i])
+			}
+		}
+	}
+	named(p.First)
+	for _, t := range tools {
+		if slices.ContainsFunc(p.Tools[t.Name].For, func(words string) bool {
+			return !slices.ContainsFunc(strings.Fields(words), func(w string) bool { return !said[w] })
+		}) {
+			add(t)
+		}
+	}
+	named(p.Then)
+	for _, t := range p.fitting(tools, said) {
+		add(t)
 	}
 	return out
 }
@@ -395,11 +455,21 @@ func onlyProgramsNote(name, notes string) string {
 
 // ---------- a call ----------
 
-// How the page's line on a call ends that didn't get as far as the program.
+// How the page's line on a call ends that didn't get as far as the program, or that was over before the program was.
 const (
 	programShut = ": it isn't open, or its add-on is off"
 	programOff  = ": you switched that off for this chat"
+	programLate = " may still be at it"
 )
+
+// onlyThere is what a call to one of Chimera's own tools is told in a chat that has none but a program's.
+func (ts *toolSet) onlyThere(name string) string {
+	var in []string
+	for _, c := range ts.programs {
+		in = append(in, programName(c.ID))
+	}
+	return fmt.Sprintf("There's no %s in this chat: it works in %s alone, and its tools are %s. (The rest of this computer takes the person's switch Let it use this computer, in the chat's Session.)", name, andList(in), ts.toolWords())
+}
 
 // programTool runs a call to one of the tools of a program the chat works in, with its arguments as the model gave them.
 func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool, raw json.RawMessage) (string, string, bool) {
@@ -408,7 +478,7 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 		p = ts.app.programs.program(c.ID)
 	}
 	if p == nil {
-		return "Nothing was done: " + c.ID + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + c.ID, true
+		return "Nothing was done: " + programName(c.ID) + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + programName(c.ID), true
 	}
 	if p.Of != "" {
 		return ts.ownTool(ctx, p, t, raw)
@@ -435,12 +505,19 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	var said mcpSaid
 	err := worksIn()
 	if err == nil {
-		said, err = ts.app.programs.call(ctx, ts.permits, c.ID+"/"+t.Name, t.ID, args, func(p *outsideProgram, tool mcpTool, args orchArgs, what string) (how string, asked bool, err error) {
-			if how, asked, err = ts.permits.forChat(ctx, what, p.grant(), ts.webRead(), ts.programAsk(p, tool, args, why)); asked && err == nil {
+		said, err = ts.app.programs.call(ctx, ts.permits, c.ID+"/"+t.Name, t.ID, args, func(p *outsideProgram, port int, tool mcpTool, args orchArgs, what string) (how string, asked bool, err error) {
+			if how, asked, err = ts.permits.forChat(ctx, what, p.grant(port), ts.webRead(), ts.programAsk(p, port, tool, args, why)); asked && err == nil {
 				err = worksIn()
 			}
 			return how, asked, err
 		})
+	}
+	if said.left {
+		how, page := "The call broke off: "+errors.Unwrap(err).Error()+".", "the call broke off"
+		if ctx.Err() != nil {
+			how, page = "The person stopped the reply as "+p.Name+" was at this.", "you stopped the reply"
+		}
+		return ts.programLeft(p, p.did(w, t, args), how, page)
 	}
 	var shut errNotOpen
 	switch {
@@ -460,6 +537,24 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	return ts.programSaid(ctx, p, t, w, args, said)
 }
 
+// did is the page's line on a call that was made.
+func (p *outsideProgram) did(w programWords, t ProgramTool, args orchArgs) string {
+	line := programLine(w.Did, args)
+	if code, _ := args["code"].(string); t.Name == p.Runs {
+		line += " (" + countOf(1+strings.Count(strings.TrimSpace(code), "\n"), "line", "lines") + ")"
+	}
+	return line
+}
+
+// programLeft is what came of a call that was over before the program was. Such a program can't be told to stop: it goes on
+// with what it was given, to its end, and all of it done again would be there twice. So it's kept with the reply (leftSome).
+// how says what became of the call, and page the same for the page's line.
+func (ts *toolSet) programLeft(p *outsideProgram, did, how, page string) (string, string, bool) {
+	ts.stays, ts.partly = true, true
+	return how + " " + p.Name + " can't be stopped in the middle: it goes on with what it was given, to its end, so all of that may be there by now, or soon. Look at the scene before you do any of it again.",
+		did + ": " + page + ", and " + p.Name + programLate, true
+}
+
 // programSaid is what came of a call, for the model and in a line for the page.
 func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t ProgramTool, w programWords, args orchArgs, said mcpSaid) (string, string, bool) {
 	ans := readProgramAnswer(cmp.Or(said.whole, said.Words), said.Failed, w.Mute)
@@ -467,11 +562,14 @@ func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t Program
 		*s, _ = guardWebText(*s)
 	}
 	most := min(ts.resultMax(), programSaysMost)
-	did := programLine(w.Did, args)
+	did, runs := p.did(w, t, args), t.Name == p.Runs
 	code, _ := args["code"].(string)
-	runs := t.Name == p.Runs
-	if runs {
-		did += " (" + countOf(1+strings.Count(strings.TrimSpace(code), "\n"), "line", "lines") + ")"
+	if said.Failed && p.GaveUp != "" && strings.HasPrefix(ans.wrong, p.GaveUp) { // it's still at this, or at something else
+		waited := durWords(said.took.Round(time.Second))
+		if slices.Contains(p.Looks, t.Name) {
+			return p.Name + " didn't answer in " + waited + ": it's busy, with a long script or a render, say. Try again later, or tell the person.", "Couldn't " + w.Do + " in " + p.Name + ": it was busy for " + waited, true
+		}
+		return ts.programLeft(p, did, "It hadn't finished after "+waited+", which is as long as a call can wait.", "it wasn't done after "+waited)
 	}
 	if said.Failed {
 		told, short := "", ""
@@ -591,17 +689,44 @@ func (ts *toolSet) programPicture(ctx context.Context, p *outsideProgram, pic mc
 
 // ---------- asking ----------
 
-// grant is a yes to work in the program without asking again, for the rest of a chat. It's for the program's server where
-// it is now: another one needs a new one.
-func (p *outsideProgram) grant() Grant {
-	return Grant{Kind: "program", What: p.ID + ": " + p.at(), Words: "Work in " + p.Name + " without asking"}
+// grant is a yes to work in the program without asking again, for the rest of a chat. It's for the one that listens at port,
+// through its server where that is now: a second Blender at another port is another scene, and needs a yes of its own.
+func (p *outsideProgram) grant(port int) Grant {
+	return Grant{Kind: "program", What: fmt.Sprintf("%s: %s, port %d", p.ID, p.at(), port), Words: "Work in " + p.Name + p.which(port) + " without asking"}
+}
+
+// which says which of several it is, when it's not the usual one.
+func (p *outsideProgram) which(port int) string {
+	if port == p.Port {
+		return ""
+	}
+	return fmt.Sprintf(" (the one on port %d)", port)
+}
+
+// freeIn are the programs a chat's model does anything in without asking, as things stand: the yes for the chat is for the
+// one that's there now, and none from before it read the web counts (forChat).
+func (a *App) freeIn(sess *Session) (in []string) {
+	for _, id := range sess.WorkIn {
+		p := a.programs.program(id)
+		if p == nil {
+			continue
+		}
+		need := p.grant(a.programs.port(p))
+		if readTheWeb(sess.Messages) {
+			need.What += sinceTheWeb
+		}
+		if slices.ContainsFunc(sess.Allowed, func(g Grant) bool { return g.covers(need) }) {
+			in = append(in, id)
+		}
+	}
+	return in
 }
 
 // programAsk is the question before a chat's model has a program do anything but look, with all of it to read. why is what
-// the model says it's for.
-func (ts *toolSet) programAsk(p *outsideProgram, t mcpTool, args orchArgs, why string) Ask {
+// the model says it's for, and port where the program listens.
+func (ts *toolSet) programAsk(p *outsideProgram, port int, t mcpTool, args orchArgs, why string) Ask {
 	do := cmp.Or(p.Tools[t.Name].Do, "use "+t.Name)
-	a := Ask{Title: fmt.Sprintf("Let %s %s in %s?", ts.whoAsks(), do, p.Name), Why: why, Yes: "Allow once",
+	a := Ask{Title: fmt.Sprintf("Let %s %s in %s%s?", ts.whoAsks(), do, p.Name, p.which(port)), Why: why, Yes: "Allow once",
 		Chat: "everything it does in " + p.Name + " for the rest of this chat, scripts too, without showing you first"}
 	of := ""
 	if of, a.Code = programAskArgs(args); of != "" && t.Name != p.Runs {
@@ -617,115 +742,6 @@ func (ts *toolSet) programAsk(p *outsideProgram, t mcpTool, args orchArgs, why s
 		a.Lines = append(a.Lines, "This chat has read pages from the web, which can hold words meant to steer a model, so it asks here again.")
 	}
 	return a
-}
-
-// ---------- what a small model leaves undone ----------
-
-// programLoop is what a reply by a model in Ollama needs watching for in a chat that works in an open program
-// (ollama_slips.go; nil: the chat works in none). Small models write the script into their answer and tell the person how
-// to run it, say that they can't work in other programs, or say that it's built when they only looked, or when the script
-// broke.
-type programLoop struct {
-	name        string // the program's
-	looks, runs string // what the chat calls the tool to begin with, and the one that runs a script
-	script      string // a word every such script has
-	alone       bool   // the chat has no other tools
-	own         bool   // it works in one of its own (programs_own.go)
-	call        string // the one that does what they plainly asked for ("": they asked for nothing, or for the script itself)
-	cant        *regexp.Regexp
-	broke       bool   // the last script went wrong
-	shut        bool   // the last call didn't get as far as the program: it isn't open, or it was switched off
-	soon        string // what was left undone, once that's been noticed
-}
-
-var (
-	// scriptAsked is a message that's about the script itself, which is to be read then.
-	scriptAsked = regexp.MustCompile(`\b(?:scripts?|code|snippets?|python|add-?ons?|functions?)\b`)
-	// makesThere begins what's asked for in such a program, besides what's asked for anywhere (askVerbs); looksThere is what
-	// only takes a look.
-	makesThere = regexp.MustCompile(`^(?:model|design|sculpt|render|animate|light|furnish|arrange|decorate|paint|colou?r|texture|shade|scale|let's|i(?:'d| would)? (?:like|want|need))\b`)
-	looksThere = regexp.MustCompile(`^(?:look|list|check|see|read|count|find|search|show|summari[sz]e|locate|print)\b`)
-	// madeThere is an answer saying that something was made or changed there; wrongThere is one that says it didn't all
-	// go well.
-	madeThere  = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?(?: just| now| also| successfully)*|(?:has|have) been|was|were|(?:is|are)(?: now)?)\s+(?:(?:now|successfully|all|both)\s+)*(?:added|built|created|made|modell?ed|sculpted|placed|put|positioned|moved|scaled|resized|rotated|deleted|removed|renamed|painted|colou?red|textured|shaded|lit|set|arranged|furnished|decorated|changed|updated|replaced|applied|assigned|adjusted|fixed|mended|finished|completed?|rendered|in place|ready)\b|^\W*(?:all )?(?:done|finished)\b`)
-	wrongThere = regexp.MustCompile(`(?i)n['’]t\b|\b(?:not|cannot|unable|fail(?:s|ed)?|errors?|wrong|broke|unfortunately|sorry)\b`)
-)
-
-func newProgramLoop(asked string, tools []string) *programLoop {
-	l := &programLoop{alone: true}
-	about := false
-	said := requestWords(asked)
-	for _, n := range tools {
-		p, tool := programToolNamed(n)
-		if p == nil {
-			l.alone = false
-			continue
-		}
-		l.name, l.script, l.own = p.Name, p.Script, l.own || p.Of != ""
-		about = about || slices.ContainsFunc(p.About, func(w string) bool { return said[w] })
-		switch {
-		case tool == p.Runs:
-			l.runs = n
-		case len(p.First) > 0 && tool == p.First[0]:
-			l.looks = n
-		}
-	}
-	if l.runs == "" || l.looks == "" {
-		return nil
-	}
-	if todo, wants := plainAsks(askText(asked)); (l.alone || about) && !scriptAsked.MatchString(askText(asked)) && !wantsWords(asked) {
-		switch {
-		case slices.ContainsFunc(wants, makesThere.MatchString), slices.ContainsFunc(todo, func(s string) bool { return !looksThere.MatchString(s) }):
-			l.call = l.runs
-		case len(todo) > 0:
-			l.call = l.looks
-		}
-	}
-	l.cant = regexp.MustCompile(cantNot + `[^.!?\n]{0,80}\b` + regexp.QuoteMeta(l.name) + `\b`)
-	return l
-}
-
-func (l *programLoop) saidItCant(words string) bool {
-	return l != nil && !l.shut && cantFind(l.cant, words)
-}
-
-// isAsked says whether the message is plainly about something in the program.
-func (l *programLoop) isAsked() bool { return l != nil && l.call != "" }
-
-// did notes a call that was run (ollamaLoop.did).
-func (l *programLoop) did(c ToolCall) {
-	if p, _ := programToolNamed(c.Name); l == nil || p == nil {
-		return
-	}
-	l.shut = c.Error && (strings.HasSuffix(c.Shown, programShut) || strings.HasSuffix(c.Shown, programOff))
-	if c.Name == l.runs {
-		l.broke = c.Error && !l.shut
-	}
-}
-
-// tooSoon says whether an answer stands in place of the work: it has the script in it that nothing ran, nothing was called
-// at all though something was to be made, or it says that it was made when the calls only looked, or the last script went
-// wrong. called: the reply has called something; made: and changed something.
-func (l *programLoop) tooSoon(words string, called, made bool) bool {
-	if l == nil || l.call == "" || l.shut || made && !l.broke || strings.TrimSpace(words) == "" {
-		return false
-	}
-	code := claimCode.FindAllString(words, -1)
-	says := notQuoted(claimCode.ReplaceAllString(words, "\n"))
-	claims := l.call == l.runs && madeThere.MatchString(says) && !wrongThere.MatchString(says)
-	switch {
-	case slices.ContainsFunc(code, func(c string) bool { return strings.Contains(c, l.script) }):
-		l.soon = "the script in your answer didn't run, and the person sees nothing of it in " + l.name + "."
-	case l.broke && claims:
-		l.soon = "your last script went wrong in " + l.name + ", and what comes after that line wasn't done."
-	case called && !l.broke && claims:
-		l.soon = "your calls only looked, and nothing was changed in " + l.name + "."
-	case !called && len(code) == 0 && !asksBack.MatchString(offersMore.ReplaceAllString(words, " ")):
-		l.soon = "nothing was done in " + l.name + "."
-	default:
-		return false
-	}
-	return true
 }
 
 // ---------- the arguments ----------
@@ -840,10 +856,35 @@ func bareScript(s string) string {
 			s = rest
 		}
 	}
-	if !strings.Contains(strings.TrimSpace(s), "\n") && onlyImports.MatchString(strings.TrimSpace(s)) && strings.Contains(s, `\n`) {
+	if !strings.Contains(strings.TrimSpace(s), "\n") && linesWritten(s) {
 		s = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\"`, `"`, `\'`, `'`).Replace(s)
 	}
 	return s
+}
+
+// linesWritten says whether a script on one line has its line breaks written out: a backslash stands outside of its strings
+// then, where Python has no use for one. In "one\ntwo" it's right as it is.
+func linesWritten(s string) bool {
+	open := "" // the quote of the string it's in
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && open == "":
+			return true
+		case c == '\\':
+			i++ // the next one is the string's
+		case open != "":
+			if strings.HasPrefix(s[i:], open) {
+				i, open = i+len(open)-1, ""
+			}
+		case c == '#': // what's left is a remark
+			return strings.Contains(s[i:], `\n`)
+		case c == '"' || c == '\'':
+			if open = string(c); strings.HasPrefix(s[i:], strings.Repeat(open, 3)) {
+				i, open = i+2, strings.Repeat(open, 3)
+			}
+		}
+	}
+	return false
 }
 
 // filled is a call's arguments with what it left out, where Chimera has something for it.

@@ -39,16 +39,17 @@ const (
 	ownLookTool  = "look" // Chimera's own tool there, beside the server's
 )
 
-// ownBlenderProgram is that Blender as a program Chimera knows. Nothing listens on port 1, so no call can go the way of an open
-// program, whose server would find the person's own Blender where it usually listens.
+// ownBlenderProgram is that Blender as a program Chimera knows. Nothing listens on port 1, so the server that's asked which tools it
+// has finds no Blender, and no call can go the way of an open program, whose server would find the person's own where that usually
+// listens.
 var ownBlenderProgram = outsideProgram{
-	ID: ownBlenderID, Of: "blender", Name: "Blender", Port: 1,
+	ID: ownBlenderID, Of: "blender", Name: "Blender", Port: 1, PortIn: ownPortIn,
 	Server: map[string][]string{"mac": ownPrograms[0].Server["mac"]},
 	About:  []string{"blender", "blend", "3d", "render", "mesh", "viewport", "sculpt", "bpy"},
 	First:  []string{"get_objects_summary", "get_object_detail_summary", "execute_blender_code", ownLookTool},
 	Then:   []string{"search_api_docs", "get_python_api_docs"},
 	Looks:  []string{"get_objects_summary", "get_object_detail_summary", "search_api_docs", "get_python_api_docs", "search_manual_docs", ownLookTool},
-	Tools:  ownBlenderWords, Runs: "execute_blender_code", Script: "bpy", Note: ownBlenderNote,
+	Tools:  ownBlenderWords, Runs: "execute_blender_code", Script: "bpy", Things: blenderThings, InFile: blenderFile, Note: ownBlenderNote,
 	Ours: []mcpTool{{Name: ownLookTool, Schema: json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","enum":["corner","above","front","back","left","right","camera"]},"of":{"type":"string"}},"required":[]}`)}},
 }
 
@@ -144,32 +145,6 @@ func (s *ProgramStore) oneWay(in []string) (out []string) {
 		}
 	}
 	return out
-}
-
-// ownTools are the tools of the server beside a chat's own Blender. It's asked by itself, for a Blender that isn't there: nothing
-// but its list is wanted, and it must never find the person's.
-func (s *ProgramStore) ownTools(ctx context.Context, p *outsideProgram) ([]mcpTool, error) {
-	at := s.use(p)
-	if at == "" {
-		return nil, errors.New(p.Name + " isn't switched on for models")
-	}
-	s.mu.Lock()
-	last := s.listed[p.ID]
-	s.mu.Unlock()
-	if last.at == at && len(last.tools) > 0 && time.Since(last.when) < programListsLast {
-		return last.tools, nil
-	}
-	l := &programLive{turn: make(chan struct{}, 1), env: append(programEnv(), ownPortIn+"=1")}
-	l.off, l.over = context.WithCancel(ctx)
-	defer l.over()
-	defer l.close()
-	if err := l.ready(ctx, append([]string{at}, p.Args...), nil); err != nil {
-		return nil, fmt.Errorf("%s: %w", p.Name, err)
-	}
-	s.mu.Lock()
-	s.listed[p.ID] = programTools{at, l.listed, slices.Clone(l.tools)}
-	s.mu.Unlock()
-	return l.tools, nil
 }
 
 // ---------- a reply that works in one ----------

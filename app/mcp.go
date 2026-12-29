@@ -124,6 +124,9 @@ type mcpSaid struct {
 	Pictures []mcpPicture
 	Failed   bool
 	whole    string // its words before they were cut to size
+
+	left bool          // the call broke off after a program had been given it, which goes on with it then (programs.go)
+	took time.Duration // how long it took
 }
 
 type mcpPicture struct {

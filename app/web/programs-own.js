@@ -13,6 +13,9 @@ const wayIn = (id) => { const o = ownWay(id); return o && !o.why ? o.id : id; };
 // The chat's own way into it, when the chat goes that one.
 const inOwnWay = (id) => { const o = ownWay(id); return o && (o.on || !o.server) && chatWorkIn().includes(o.id) ? o : null; };
 
+// What the scripts of a chat that has nothing but a program's tools reach, for the line under them in Session.
+const programsReach = () => { const in_ = chatPrograms(); return in_.length && in_.every((p) => p.of) ? "Its scripts reach this chat's folder and nothing else of yours." : "Its scripts can still read, change and delete files here, as you could."; };
+
 // What the switch's note says of it: with it off, what it would do; with it on, what it does.
 function ownNote(p, who, on, small) {
   const own = ownWay(p.id), name = esc(p.name);

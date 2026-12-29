@@ -23,7 +23,7 @@ const ctx = vm.createContext({ esc, console, Date, clearTimeout() {}, setTimeout
   S: { settings: {}, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "eyes:12b", caps: ["tools"] }] },
     ollama_tools: { set: 17, names: ["read_file"], tokens: 900, note_tokens: 1500, see_names: ["read_file"], see_tokens: 1000, see_note_tokens: 1700, best: "eyes:12b", models: { "tiny:4b": { window: 65536, small: true }, "eyes:12b": { window: 32768 } } } } });
 for (const f of ["tools.js", "programs.js", "programs-own.js"]) vm.runInContext(web(f), ctx);
-vm.runInContext("Object.assign(this, { programs, loadPrograms, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine })", ctx);
+vm.runInContext("Object.assign(this, { programs, loadPrograms, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine, programsReach })", ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 const change = async (sel, el) => { for (const f of on.change) await f({ target: { ...el, closest: (q) => (q === sel ? el : null) } }); await settle(); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -47,11 +47,18 @@ const has = (l) => { list = l; return ctx.loadPrograms(); };
   check("with the two ways under it", /data-work-way="blender-own" checked>/.test(h) && /data-work-way="blender">/.test(h) && h.includes("there's nothing to approve") && h.includes("It asks you before it changes anything."), h);
   check("its tools are that way's", same(ctx.programNames({ tools: true }), ["execute_blender_code", "blender_look"]) && same(ctx.programWords("execute_blender_code"), ["runs scripts in a Blender of its own", true]) && ctx.programTokens(null) === 1500);
   check("and all it has, with nothing else on", ctx.toolsEngine().only_programs === true);
+  check("which reaches the chat's folder alone", ctx.programsReach() === "Its scripts reach this chat's folder and nothing else of yours.", ctx.programsReach());
+  await has([open({ port: 9877 }), own({ on: true })]);
+  check("the open one's port is nothing to it", !box().includes("9877"), box());
 
   // the other way, and back
   sent.length = 0;
   await change("[data-work-way]", { dataset: { workWay: "blender" }, checked: true });
   check("the open one instead", same(ctx.chat.workIn, ["blender"]) && sent.some((s) => s[1] === "/api/programs/blender"), [sent, ctx.chat.workIn]);
+  h = box();
+  check("whose scripts reach everything", ctx.programsReach() === "Its scripts can still read, change and delete files here, as you could.", ctx.programsReach());
+  check("on the port that was set", h.includes("It's the Blender on port 9877, set in Settings, Advanced."), h);
+  await has([open({ on: true, open: false }), own({ on: true })]);
   h = box();
   check("which has to be open", h.includes("Blender isn't open") && /data-work-way="blender" checked>/.test(h) && same(ctx.programWords("execute_blender_code"), ["runs scripts, asking you first", false]), h);
   await change("[data-work-way]", { dataset: { workWay: "blender-own" }, checked: true });

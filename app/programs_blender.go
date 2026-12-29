@@ -5,7 +5,10 @@ package main
 // its server 1.0.1 and the add-on 1.0.3, tried on Dec 29 2026 with a Blender 5.2 without a window: there the two renders
 // work, and nothing that needs a window does (the screenshots, moving the view).
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 var blenderWords = map[string]programWords{
 	"get_objects_summary": {
@@ -32,7 +35,7 @@ var blenderWords = map[string]programWords{
 	"get_screenshot_of_window_as_image": {
 		Name: "blender_window_screenshot",
 		What: "See all of Blender's window as the person sees it now.",
-		Do:   "take a picture", Now: "Taking a picture of Blender's window…", Did: "Took a picture of Blender's window", Does: "sees its window"},
+		Do:   "take a picture", Now: "Taking a picture of Blender's window…", Did: "Took a picture of Blender's window", Does: "sees its window", For: []string{"screenshot window", "blender interface"}},
 	"render_viewport_to_path": {
 		Name: "blender_render",
 		What: "Render the scene through its camera, with the scene's own render settings, and see the picture. While you build, keep the picture small and the samples few.",
@@ -64,40 +67,57 @@ var blenderWords = map[string]programWords{
 		Args: map[string]string{"query": "A few words."},
 		Fill: orchArgs{"max_results": 4.0},
 		Mute: map[string]string{"score": "*", "index": "*", "truncated": "false"},
-		Do:   "search its manual", Now: "Searching Blender's manual…", Did: "Searched Blender's manual for `{query}`", Does: "searches its manual"},
+		Do:   "search its manual", Now: "Searching Blender's manual…", Did: "Searched Blender's manual for `{query}`", Does: "searches its manual", For: []string{"manual"}},
 	"get_blendfile_summary_missing_files": {
 		Name: "blender_missing_files",
 		What: "List the files the open Blender file uses that aren't there any more: pictures, libraries, fonts, sounds.",
-		Do:   "look for missing files", Now: "Looking for files Blender misses…", Did: "Looked for files Blender misses", Does: "finds missing files"},
+		Do:   "look for missing files", Now: "Looking for files Blender misses…", Did: "Looked for files Blender misses", Does: "finds missing files", For: []string{"missing files", "missing file", "missing textures", "missing images"}},
 	"get_blendfile_summary_path_info": {
 		Name: "blender_file_info",
 		What: "Where the open Blender file is saved, and whether it has changes that aren't.",
-		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at where Blender's file is saved", Does: "sees where its file is saved"},
+		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at where Blender's file is saved", Does: "sees where its file is saved", For: []string{"file saved", "unsaved changes"}},
 	"get_blendfile_summary_datablocks": {
 		Name: "blender_file_contents",
-		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at what's in Blender's file", Does: "counts what's in its file"},
+		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at what's in Blender's file", Does: "counts what's in its file", For: []string{"datablocks"}},
 	"get_blendfile_summary_of_linked_libraries": {
 		Name: "blender_linked_files",
-		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at the files Blender's is linked to", Does: "lists the files it's linked to"},
+		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at the files Blender's is linked to", Does: "lists the files it's linked to", For: []string{"file linked", "files linked", "linked libraries", "linked library"}},
 	"get_blendfile_summary_usage_guess": {
 		Name: "blender_file_use",
 		Do:   "look at its file", Now: "Looking at Blender's file…", Did: "Looked at what Blender's file is for", Does: "guesses what its file is for"},
 	"get_screenshot_of_window_as_json": {
 		Name: "blender_window_layout",
-		Do:   "look at its window", Now: "Looking at Blender's window…", Did: "Looked at how Blender's window is laid out", Does: "sees how its window is laid out"},
+		Do:   "look at its window", Now: "Looking at Blender's window…", Did: "Looked at how Blender's window is laid out", Does: "sees how its window is laid out", For: []string{"window layout"}},
 	"jump_to_tab_by_name": {
 		Name: "blender_go_to_tab",
-		Do:   "switch to another tab", Now: "Switching to another tab in Blender…", Did: "Switched to another tab in Blender", Does: "switches its tabs, asking you first"},
+		Do:   "switch to another tab", Now: "Switching to another tab in Blender…", Did: "Switched to another tab in Blender", Does: "switches its tabs, asking you first", For: []string{"tab"}},
 	"jump_to_tab_by_space_type": {
 		Name: "blender_go_to_editor",
 		Do:   "switch to another tab", Now: "Switching to another tab in Blender…", Did: "Switched to another tab in Blender", Does: "switches its tabs, asking you first"},
 	"jump_to_view3d_object_by_name": {
 		Name: "blender_go_to_object",
-		Do:   "bring an object into view", Now: "Bringing an object into view in Blender…", Did: "Brought `{name}` into view in Blender", Does: "brings an object into view, asking you first"},
+		Do:   "bring an object into view", Now: "Bringing an object into view in Blender…", Did: "Brought `{name}` into view in Blender", Does: "brings an object into view, asking you first", For: []string{"focus view", "zoom view"}},
 	"jump_to_view3d_object_data_by_name": {
 		Name: "blender_go_to_data",
 		Do:   "bring an object into view", Now: "Bringing an object into view in Blender…", Did: "Brought `{name}` into view in Blender", Does: "brings an object into view, asking you first"},
 }
+
+// blenderThings are what people have built in Blender, by what they call it, and what's done to it: a message that asks for
+// one of them to be made or changed is about the scene (programs_slips.go). One that's missing costs a model a reminder.
+var blenderThings = regexp.MustCompile(`\b(?:` +
+	`(?:house|hut|cabin|cottage|villa|castle|tower|church|temple|barn|shed|garage|building|skyscraper|shop|store|caf[eé]|bar|tavern|restaurant|hotel|office|school|library|museum|factory|workshop|station|bridge|tunnel|` +
+	`room|bedroom|bathroom|kitchen|hall|corridor|hallway|corner|attic|basement|cellar|balcony|terrace|porch|interior|exterior|apartment|studio|stage|dungeon|treehouse|lighthouse|` +
+	`scene|landscape|terrain|island|mountain|hill|valley|forest|garden|park|yard|street|road|town|village|river|lake|pond|waterfall|ocean|sky|sun|moon|planet|cloud|tree|plant|flower|bush|rock|stone|mushroom|` +
+	`fence|gate|fountain|harbou?r|pier|wall|floor|ceiling|roof|door|window|staircase|column|pillar|beam|chimney|fireplace|arch|railing|handrail|tile|brick|frame|` +
+	`table|chair|stool|sofa|armchair|desk|bed|bookcase|cupboard|cabinet|wardrobe|drawer|dresser|counter|sink|stove|oven|fridge|bathtub|shower|toilet|mirror|lamp|light|chandelier|candle|rug|carpet|curtain|blind|pillow|cushion|` +
+	`blanket|clock|vase|pot|cup|mug|bottle|bowl|plate|painting|tv|television|computer|laptop|monitor|headboard|` +
+	`car|truck|van|train|bike|bicycle|motorbike|ship|boat|plane|aircraft|airplane|helicopter|rocket|spaceship|robot|drone|machine|gear|wheel|sword|shield|axe|chest|crate|barrel|basket|toy|ball|statue|sculpture|sign|` +
+	`flag|tent|umbrella|camera|guitar|piano|cake|donut|doughnut|character|person|animal|dog|cat|horse|bird|dragon|monster|dinosaur|skeleton|skull|` +
+	`object|mesh|3d model|cube|sphere|cylinder|cone|torus|curve|shape|edge|leg|material|texture|shader|modifier|bevel|bone|rig|armature|animation|collection|viewport|background|shadow|unit)s?` +
+	`|bench(?:es)?|couch(?:es)?|bus(?:es)?|box(?:es)?|cit(?:y|ies)|beach(?:es)?|(?:book)?shel(?:f|ves)|lea(?:f|ves)|stairs|grass|furniture|water|fog|smoke|fire|fish(?:es)?|sheep|fox(?:es)?|people|glass(?:es)?|lighting|scenery|torii)\b`)
+
+// blenderFile is the file that's open in Blender, as something is said to be in it.
+var blenderFile = regexp.MustCompile(`\b(?:in|into|to|from|of) (?:(?:the|my|this|that|a) )?(?:open )?(?:\.?blend(?:er)? (?:files?|project)\b|(?:file|project) (?:that's |i have )?(?:open )?in blender\b)`)
 
 // blenderNote is what a chat's model is told of Blender: a few lines, since a small one follows no more. What they say is
 // what models get wrong with it: all of a room in one script, sizes in centimetres, no look at what came of it, and after an

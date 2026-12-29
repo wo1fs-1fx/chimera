@@ -46,3 +46,6 @@ func childrenSoFar(t skips) int {
 
 // procOf is for the systems whose load is read by programs' numbers (load_other.go).
 func procOf(int) (int, string, bool) { return 0, "", false }
+
+// fullLine is a program with too many callers waiting: Windows answers them as it does where nobody listens.
+func fullLine(t skips) int { t.Skip("Windows doesn't tell a busy program from none"); return 0 }

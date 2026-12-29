@@ -267,6 +267,9 @@ func whatsAskedFor(text string, has func(string) bool) plainAsk {
 			return plainAsk{call: n, looks: a.looks, throws: askThrows.MatchString(r)}
 		}
 	}
+	if !has("list_files") { // a chat with nothing but an open program's tools (programs_chat.go)
+		return plainAsk{}
+	}
 	for _, r := range todo {
 		if p := home(r); p != "" && goHome.MatchString(r) {
 			return plainAsk{call: "list_files" + p, looks: true}

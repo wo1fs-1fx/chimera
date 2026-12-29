@@ -347,9 +347,7 @@ func (o *ownBlenders) view(s *ProgramStore, p *outsideProgram, r *programRow) {
 	s.mu.Unlock()
 	if r.On && r.Why == "" && !known && o.asks.CompareAndSwap(false, true) {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), mcpStartWait)
-			defer cancel()
-			if _, err := s.toolsOf(ctx, p); err == nil {
+			if _, err := s.toolsOf(p, mcpStartWait); err == nil {
 				o.app.changed(revPrograms)
 				o.asks.Store(false)
 			} // else it isn't asked again and again by a page that looks every few seconds

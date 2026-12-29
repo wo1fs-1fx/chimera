@@ -613,10 +613,11 @@ type sessionView struct {
 	NotesTokens int      `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
 	Sees        bool     `json:"sees,omitempty"`         // its pictures go to that engine as pictures (ChatStart.Sees)
 	RunTitle    string   `json:"run_title,omitempty"`    // a step's chat: the long run it's a step of (long_run.go)
+	FreeIn      []string `json:"free_in,omitempty"`      // the open programs its model does anything in without asking now (programs_chat.go)
 }
 
 func (a *App) sessionView(s *Session) sessionView {
-	v := sessionView{Session: s}
+	v := sessionView{Session: s, FreeIn: a.freeIn(s)}
 	if s.StepOf != "" {
 		if run, err := a.sessions.Get(s.StepOf); err == nil {
 			v.RunTitle = run.Title
