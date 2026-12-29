@@ -725,8 +725,8 @@ func TestAnEngineWithoutToolsIsntGivenItsProjector(t *testing.T) {
 	if f := runHi(t, a); f.Type != "done" {
 		t.Fatalf("%+v", f)
 	}
-	if req := lastRequest(t, logPath); req["_mmproj"] != nil || fileExists(logPath+".props") {
-		t.Fatalf("an engine without tools: projector %v, asked %v", req["_mmproj"], fileExists(logPath+".props"))
+	if req, asked := lastRequest(t, logPath), readText(logPath+".props"); req["_mmproj"] != nil || asked != " \n" { // it's asked for its window and places alone
+		t.Fatalf("an engine without tools: projector %v, asked %q", req["_mmproj"], asked)
 	}
 	if sees, why := a.engines.Sees("fake"); sees || why != noToolsSight {
 		t.Fatalf("%v %q", sees, why)
@@ -1121,7 +1121,8 @@ func TestAServerStartedOutsideChimeraIsAskedAboutTheProjectorNamedNow(t *testing
 				env = engineEnv(spec.visionEnv(proj)...)
 			}
 			outsideServer(t, spec.Port, logPath, env)
-			asked := func() int { b, _ := os.ReadFile(logPath + ".props"); return strings.Count(string(b), "\n") }
+			// It's asked for its window and its places as it's adopted, and once more about its sight, for the projector.
+			asked := func() int { return strings.Count(readText(logPath+".props"), "\n") - 1 }
 			if f := runHi(t, a); f.Type != "done" || asked() != 0 {
 				t.Fatalf("adopted: %+v, asked %d times", f, asked())
 			}

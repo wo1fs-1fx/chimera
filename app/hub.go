@@ -202,6 +202,7 @@ type hubEvent struct {
 	Position   int        `json:"position,omitempty"`
 	Fraction   float64    `json:"fraction,omitempty"` // status: how far a plugin step is, 0..1
 	File       *StepFile  `json:"file,omitempty"`     // file: something a plugin step made
+	Beside     int        `json:"beside,omitempty"`   // delta: progressReq.Beside
 }
 
 type hubStep struct {
@@ -1630,6 +1631,7 @@ type progressReq struct {
 	Fraction float64 `json:"fraction,omitempty"` // and how far along, 0..1
 	Note     string  `json:"note,omitempty"`     // a plugin step: a line for the asker (the options it read)
 	Waits    bool    `json:"waits,omitempty"`    // it stands still: its computer's own person comes first (yours.go)
+	Beside   int     `json:"beside,omitempty"`   // its engine writes so many replies at once now, this one among them (engine_places.go)
 
 	At *saidSoFar `json:"at,omitempty"` // what of the words came before these (hand_in.go)
 }
@@ -1665,7 +1667,7 @@ func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevic
 	if req.Content != "" || req.Thinking != "" {
 		st.Text.WriteString(req.Content)
 		st.Thinking.WriteString(req.Thinking)
-		st.emit(hubEvent{Type: "delta", Content: req.Content, Thinking: req.Thinking})
+		st.emit(hubEvent{Type: "delta", Content: req.Content, Thinking: req.Thinking, Beside: req.Beside})
 	}
 	if req.Status != "" && (req.Status != st.StatusMsg || req.Fraction != st.Fraction) {
 		st.StatusMsg, st.Fraction = truncate(req.Status, 200), clampFloat(req.Fraction, 0, 1)

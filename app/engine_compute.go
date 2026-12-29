@@ -40,35 +40,61 @@ func (n *Node) stepKeep(a *Assignment) string {
 	return a.KeepAlive
 }
 
+// windowFullRe is what llama.cpp's server says to all it's writing for when the window they share has no room for another token.
+var windowFullRe = regexp.MustCompile(`(?i)context size has been exceeded`)
+
 // ask has an engine's server answer. One whose graphics chip had no room to compute, and that hadn't begun to write, is
-// started anew after what sat idle beside it has been let go, and asked once more.
-func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
-	part, failed := m.askOnce(ctx, e, spec, body, tools, adopted, status, emit, complete)
+// started anew after what sat idle beside it has been let go, and asked once more. Every reply it was writing hears that at
+// once: the first of them has it started anew, when the others are off it, and those go on beside that one again.
+func (m *EngineManager) ask(ctx context.Context, e *engine, s *seat, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
+	m.mu.Lock()
+	asked, window := e.cmd, e.ctx
+	m.mu.Unlock()
+	part, failed := m.askOnce(ctx, e, s, spec, body, tools, adopted, status, emit, complete)
 	if failed == nil || !part.noRoom {
 		return part, failed
 	}
-	m.mu.Lock()
-	e.stuck = true
-	outside := e.external
-	m.mu.Unlock()
+	noted := func() {
+		m.mu.Lock()
+		e.stuck = true // nobody has it started anew while this one is still on it
+		m.mu.Unlock()
+	}
+	noted()
 	if part.thinking == "" && part.content == "" && len(part.calls) == 0 && ctx.Err() == nil {
 		status(spec.Name + "'s graphics chip has no room to compute. Freeing what sits idle beside it…")
-		gone := m.app.freeBeside(ctx, status)
-		log.Printf("engines: %s had no room to compute (%s); let go of: %s", spec.ID, failed.Error, firstOf(strings.Join(gone, ", "), "nothing"))
-		again := m.startAnew(ctx, e, status)
+		anewLocked := func() bool {
+			return e.cmd != nil && e.cmd != asked && e.status == "ready" && !e.stuck && e.ctx == window
+		}
+		room := s.room
+		_, err := s.at.solo(ctx, s, func() company {
+			if !anewLocked() {
+				return company{}
+			}
+			return m.companyLocked(e, room)
+		}, func(short bool) { status(waitsFor(spec.Name, short)) })
+		m.mu.Lock()
+		anew := anewLocked()
+		m.mu.Unlock()
+		if err == nil && !anew {
+			gone := m.app.freeBeside(ctx, status)
+			log.Printf("engines: %s had no room to compute (%s); let go of: %s", spec.ID, failed.Error, firstOf(strings.Join(gone, ", "), "nothing"))
+			err = m.startAnew(ctx, e, asked != nil, window, status)
+		}
 		if ctx.Err() != nil {
 			return part, &genEvent{Type: "cancelled", Local: true}
 		}
-		if again == nil {
+		if err == nil {
+			s.at.share(s, room)
 			status("Asking " + spec.Name + " once more…")
-			if part, failed = m.askOnce(ctx, e, spec, body, tools, adopted, status, emit, complete); failed == nil || !part.noRoom {
+			if part, failed = m.askOnce(ctx, e, s, spec, body, tools, adopted, status, emit, complete); failed == nil || !part.noRoom {
 				return part, failed
 			}
-			m.mu.Lock()
-			e.stuck = true
-			m.mu.Unlock()
+			noted()
 		}
 	}
+	m.mu.Lock()
+	outside := e.external
+	m.mu.Unlock()
 	failed.Error = strings.TrimRight(failed.Error, ". ") + ": its graphics chip had no room to compute. Something else there may hold its memory, or its window is too long for it (Session → Context)."
 	if outside {
 		failed.Error += " Its server was started outside Chimera: it may need a new start before it can go on."
@@ -81,16 +107,17 @@ func restartingStuck(name string) string {
 	return "Restarting " + name + ", whose graphics chip had no room to compute…"
 }
 
-// startAnew stops an engine's server and starts it again with the window it had, for the reply that's using it. One that was
-// started outside Chimera isn't Chimera's to stop.
-func (m *EngineManager) startAnew(ctx context.Context, e *engine, status func(string)) error {
+// startAnew stops an engine's server and starts it again with the window it had, for the reply that has it to itself. One that
+// was started outside Chimera (ours says it wasn't) isn't Chimera's to stop.
+func (m *EngineManager) startAnew(ctx context.Context, e *engine, ours bool, window int, status func(string)) error {
 	m.mu.Lock()
-	id, name, window, lent, ours := e.spec.ID, e.spec.Name, e.ctx, e.lent > 0, e.cmd != nil && !e.external
+	id, name, lent := e.spec.ID, e.spec.Name, e.lent > 0
 	m.mu.Unlock()
 	if !ours {
 		return errors.New("its server was started outside Chimera")
 	}
 	status(restartingStuck(name))
+	m.stopOthers(id, status)  // another reply may have had another version of its model started meanwhile
 	m.stopExcept(id, keepAll) // it ends no reply: this one goes on with the new server
 	return m.startWith(ctx, id, window, status, lent, false, time.Time{})
 }

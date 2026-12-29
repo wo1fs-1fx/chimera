@@ -146,6 +146,7 @@ type remoteJob struct {
 	tokens   int
 	speed    float64
 	liveTokS float64 // how fast it's writing, measured on the way
+	among    int     // the most replies its computer's engine wrote at once in this try, this one among them (engine_places.go)
 	answer   string
 	cut      bool
 	circled  bool        // it said the same things over again, and was stopped there (job_circles.go)
@@ -1448,7 +1449,7 @@ func (ej *engineJobs) handOutLocked() {
 func (ej *engineJobs) beginLocked(j *remoteJob, d DeviceView, m ModelInfo) {
 	cctx, move := context.WithCancelCause(ej.ctx)
 	ctx, stop := context.WithTimeout(cctx, jobTime)
-	j.state, j.device, j.ran, j.t0, j.why, j.liveTokS, j.moving, j.heldOut = "running", d.Name, j.Model, time.Now(), "", 0, "", false
+	j.state, j.device, j.ran, j.t0, j.why, j.liveTokS, j.among, j.moving, j.heldOut = "running", d.Name, j.Model, time.Now(), "", 0, 0, "", false
 	j.doing = nowReading
 	j.stop = func() { stop(); move(context.Canceled) }
 	j.move = move
@@ -1590,6 +1591,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 				answer.WriteString(ev.Content)
 				thinking.WriteString(ev.Thinking)
 				wrote += len(ev.Content) + len(ev.Thinking)
+				ej.amid(j, ev.Beside)
 			case "replay": // the whole of it so far, after a reconnect
 				answer.Reset()
 				answer.WriteString(ev.Content)
@@ -1829,7 +1831,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if late {
 			j.tokens, j.speed = max(j.tokens, int(j.wrote)), round1(speed)
 		}
-		pace.learn(d, ran, usualSecs((j.spent+took).Seconds(), j.wrote, speed), speed, false)
+		pace.learn(d, ran, usualSecs((j.spent+took).Seconds(), j.wrote, speed), j.alone(speed), false)
 		if j.found != nil {
 			j.answer = j.found(j.answer)
 		}
@@ -1865,7 +1867,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		j.tries--
 		ej.beginLocked(j, d, ran)
 	case thoughtOut, final.Type == "done" && text == "":
-		pace.learn(d, ran, (j.spent + took).Seconds(), final.TokPerSec, true)
+		pace.learn(d, ran, (j.spent + took).Seconds(), j.alone(final.TokPerSec), true)
 		// It gave nothing at all, or nothing after its thinking either: asked once more with its
 		// thinking as low as it goes, on the same computer. One that wasn't to think and gave nothing can't do
 		// this job, and Chimera picked it: another model there is asked, else another computer's (FX0's
@@ -1894,8 +1896,8 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if speed <= 0 && j.hands != nil {
 			speed = j.hands.speed
 		}
-		pace.learn(d, ran, jobTime.Seconds(), speed, false)
-		if speed <= 0 || speed < ran.Speed()/2 {
+		pace.learn(d, ran, jobTime.Seconds(), j.alone(speed), false)
+		if speed <= 0 || speed*float64(max(j.among, 1)) < ran.Speed()/2 {
 			pace.markSlow(d, ran, 0)
 		}
 	case final.Type == "error":
@@ -1938,6 +1940,23 @@ func (ej *engineJobs) thoughtEnough(j *remoteJob) {
 	}
 }
 
+// amid notes that the engine a job is written by writes so many replies at once, this one among them.
+func (ej *engineJobs) amid(j *remoteJob, replies int) {
+	if replies > 1 {
+		ej.mu.Lock()
+		j.among = max(j.among, replies)
+		ej.mu.Unlock()
+	}
+}
+
+// alone is a job's speed as its computer's, 0 when that's not known: beside other replies it's a part of that.
+func (j *remoteJob) alone(tokS float64) float64 {
+	if j.among > 1 {
+		return 0
+	}
+	return tokS
+}
+
 // watchPace judges how fast a job is being written on the way (tokS, from what came in since the
 // first of it). Far slower than its computer lists, that computer and model are held out of jobs
 // (job_pace.go), and this one goes to another computer that could do it: FX2's Qwen4 wrote 4.7 tokens a
@@ -1945,7 +1964,7 @@ func (ej *engineJobs) thoughtEnough(j *remoteJob) {
 func (ej *engineJobs) watchPace(j *remoteJob, d DeviceView, m ModelInfo, tokS float64) {
 	ej.mu.Lock()
 	j.liveTokS = round1(tokS)
-	first := !j.heldOut && tooSlow(tokS, m.Speed())
+	first := !j.heldOut && tooSlow(tokS*float64(max(j.among, 1)), m.Speed()) // together they're as fast as their computer
 	j.heldOut = j.heldOut || first
 	ej.mu.Unlock()
 	if !first {

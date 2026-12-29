@@ -430,10 +430,10 @@ func TestAnEngineSeesOnlyWithItsProjector(t *testing.T) {
 	}
 	sight := func(a *App) (bool, string) { return a.engines.Sees("fake") }
 
-	// None named: as before, and its server isn't asked.
+	// None named: as before, and nobody asks after its sight.
 	a, logA := engineApp(t, nil)
 	run(a)
-	if req := lastRequest(t, logA); req["_mmproj"] != nil || fileExists(logA+".props") {
+	if req, asked := lastRequest(t, logA), readText(logA+".props"); req["_mmproj"] != nil || asked != " \n" { // it's asked for its window and places alone
 		t.Fatalf("an engine with no projector: %v", req["_mmproj"])
 	}
 	if v := engineView(t, a, "fake"); v.Sees || v.NoSight != "" || v.SeeMax != 0 || v.PictureTokens != 0 {
@@ -453,7 +453,7 @@ func TestAnEngineSeesOnlyWithItsProjector(t *testing.T) {
 	if req := lastRequest(t, logB); req["_mmproj"] != proj || req["_image_max"] != "1024" {
 		t.Fatalf("its server's environment: %v %v", req["_mmproj"], req["_image_max"])
 	}
-	if got, _ := os.ReadFile(logB + ".props"); string(got) != proj+" 1024\n" {
+	if got, _ := os.ReadFile(logB + ".props"); string(got) != proj+" 1024\n" { // once a start
 		t.Fatalf("its server was asked %q", got)
 	}
 	if sees, _ := sight(b); !sees {

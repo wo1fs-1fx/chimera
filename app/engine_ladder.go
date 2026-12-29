@@ -20,12 +20,12 @@ package main
 //
 // A chat starts each reply on the fastest version that holds it, so a short chat goes back to
 // the fast one. A version that's running with a window that holds the request is used as it is.
-// The versions take turns (one reply at a time across them), and the one a chat leaves is
-// stopped first. Engines are versions of one model when engines.json gives them the same
-// "family", or, with none given, when they load the same model file. Nothing here is particular
-// to one computer: each reads its own engines.json, and an engine lent to the network offers it
-// the window at the top of its lent ladder, so another computer's long chat is sent to it and
-// moves up there (Lent, node.go).
+// The versions take turns: one of them is up at a time, and it's stopped for another, or started
+// again, only when no other reply is on it (engine_places.go). Engines are versions of one model
+// when engines.json gives them the same "family", or, with none given, when they load the same
+// model file. Nothing here is particular to one computer: each reads its own engines.json, and an
+// engine lent to the network offers it the window at the top of its lent ladder, so another
+// computer's long chat is sent to it and moves up there (Lent, node.go).
 
 import (
 	"fmt"
@@ -249,12 +249,15 @@ func (m *EngineManager) runningWindowLocked(id string) int {
 		return 0
 	}
 	if e.external {
+		if e.ctx > 0 { // its own word
+			return e.ctx
+		}
 		return e.spec.context()
 	}
 	if e.cmd == nil || e.ctx == 0 {
 		return 0
 	}
-	if e.ctx == e.spec.context() || e.grown && e.ctx <= e.spec.topWindow() {
+	if s := m.keptLocked(e.spec); e.ctx == s.context() || e.grown && e.ctx <= s.topWindow() {
 		return e.ctx
 	}
 	return 0
@@ -387,29 +390,6 @@ func (m *EngineManager) ModelNames(id string) []string {
 		out = []string{id}
 	}
 	return out
-}
-
-// turnLocked is the turn a reply on engine id takes (with m.mu held): one reply at a time on a
-// server, and on the versions of one model, which run one at a time, so a reply can move to
-// another of them while it holds the turn.
-func (m *EngineManager) turnLocked(id string) chan struct{} {
-	if _, ok := ollamaEngineModel(id); ok {
-		return make(chan struct{}, 1) // Ollama has its replies wait their turn by itself
-	}
-	key := "engine:" + id
-	for _, s := range m.specs {
-		if s.ID == id {
-			if k := familyKey(s); k != "" {
-				key = k
-			}
-		}
-	}
-	t := m.turns[key]
-	if t == nil {
-		t = make(chan struct{}, 1)
-		m.turns[key] = t
-	}
-	return t
 }
 
 // busyName is the version of engine id's model that has another reply under way, for "waiting for

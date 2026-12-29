@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -62,70 +64,198 @@ func (m *EngineManager) trainedOn(ctx context.Context, path string) int {
 	return n
 }
 
-// keepsTo is what a server made of a window longer than its model was trained on: it gives a chat no more than so many
-// tokens. InferSSD's and llama.cpp's, as they come, stretch the model as they're asked to and hold each chat to the
-// trained length all the same (measured on Dec 24 2026). key: the model's file and the program, since a newer one may not.
-type keepsTo struct {
-	most int
-	key  string
+// What a server makes of its window. A chat doesn't always get all of it. InferSSD's and llama.cpp's servers, as they come,
+// stretch a model as they're asked to and hold each chat to the trained length all the same (measured on Dec 24 2026). And
+// llama.cpp's with more than one place (--parallel) splits its window between them, unless it's asked to have them share it:
+// a chat there got a third of the window Chimera counted with, and ended early. So Chimera asks for that (shareEnv), and
+// after every start asks the server what one chat gets, and for how many it has places, and counts with its word.
+
+// serverFacts is what an engine's server says of itself (GET /props), 0 where it doesn't.
+type serverFacts struct {
+	answered bool // else why it couldn't be asked
+	why      string
+	sees     bool // it sees pictures
+	window   int  // the tokens one chat gets
+	places   int  // how many it works on at once
 }
 
-// keptTo asks a server that's just ready, its window stretched past its model's own, what a chat gets of it, and remembers
-// that when it's less (0: it gives all that was asked for, or doesn't say). The ladder then goes no further.
-func (m *EngineManager) keptTo(ctx context.Context, spec EngineSpec, model string) int {
-	if stretchEnv(spec.context(), m.trainedOn(ctx, model)) == nil {
-		return 0
-	}
-	got := m.windowGiven(ctx, spec.Port)
-	if got <= 0 || got >= spec.context() {
-		return 0
-	}
-	log.Printf("engines: %s was started with a window of %d tokens and gives a chat %d: that's its most from here on", spec.ID, spec.context(), got)
-	key := visionKey(spec, model)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.keeps == nil {
-		m.keeps = map[string]keepsTo{}
-	}
-	m.keeps[spec.ID] = keepsTo{most: got, key: key}
-	return got
-}
-
-// windowGiven is the window a chat gets of a server, by its own word (0: it doesn't say).
-func (m *EngineManager) windowGiven(ctx context.Context, port int) int {
+// askServer asks a server that's up what it is. It answers off the work it's at.
+func (m *EngineManager) askServer(ctx context.Context, port int) (says serverFacts) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(cctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/props", port), nil)
 	res, err := m.client.Do(req)
 	if err != nil {
-		return 0
+		says.why = "GET /props: " + err.Error()
+		return says
 	}
 	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		says.why = fmt.Sprintf("GET /props said %d", res.StatusCode)
+		return says
+	}
 	var p struct {
+		Modalities struct {
+			Vision bool `json:"vision"`
+		} `json:"modalities"`
 		Defaults struct {
 			Window int `json:"n_ctx"`
 		} `json:"default_generation_settings"`
+		Places int `json:"total_slots"`
 	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&p) != nil {
-		return 0
+	// The answer holds the whole chat template too.
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&p); err != nil {
+		says.why = "GET /props: " + err.Error()
+		return says
 	}
-	return p.Defaults.Window
+	return serverFacts{answered: true, sees: p.Modalities.Vision, window: max(p.Defaults.Window, 0), places: max(p.Places, 0)}
 }
 
-// keptLocked is an engine with the windows its server gives (with m.mu held).
+// sight is whether it sees pictures, and why not. answered is false when it couldn't be asked: that isn't proof that it's blind,
+// so it isn't remembered as such.
+func (s serverFacts) sight() (sees, answered bool, why string) {
+	switch {
+	case !s.answered:
+		return false, false, "Chimera couldn't ask its server whether it sees pictures (" + s.why + ")"
+	case !s.sees:
+		return false, true, "its server says it can't see pictures: its vision projector didn't load"
+	}
+	return true, true, ""
+}
+
+// The options with which llama.cpp's server is told how many places it has, how big its window is, and whether they share it.
+var (
+	placesArg = regexp.MustCompile(`(?:^|\s)(?:-np|--parallel)[\s=]+(\d+)`)
+	windowArg = regexp.MustCompile(`(?:^|\s)(?:-c|--ctx-size)[\s=]+(\d+)`)
+	sharesArg = regexp.MustCompile(`(?:^|\s)(?:-kvu|--kv-unified|-no-kvu|--no-kv-unified)(?:\s|$)`)
+)
+
+func optionIn(command string, arg *regexp.Regexp) int {
+	n := 0
+	if f := arg.FindStringSubmatch(command); f != nil {
+		n, _ = strconv.Atoi(f[1])
+	}
+	return n
+}
+
+// shareEnv asks a server whose command gives it several places to have them share its window. Left to itself with their number
+// it splits the window; without one it takes four and shares by itself. A command that says how it's to be is left alone, and
+// a server that doesn't know the variable pays it no mind: what it does then, it says.
+func shareEnv(argv []string) []string {
+	if command := strings.Join(argv, " "); optionIn(command, placesArg) > 1 && !sharesArg.MatchString(command) {
+		return []string{"LLAMA_ARG_KV_UNIFIED=1"}
+	}
+	return nil
+}
+
+// onePlace says whether an engine writes one reply at a time whatever its server says: InferSSD reads a model from its drive
+// for one, and a cable pair's two computers are set up for one.
+func (s EngineSpec) onePlace() bool { return s.Pair != nil || s.SSD != nil || isInferSSD(s) }
+
+// sharedWindow is the tokens that the chats on a server have between them: it gives each window tokens, has so many places,
+// was started with asked (0: not known) and its model was trained on trained (0: not known).
+func sharedWindow(window, places, asked, trained int) int {
+	off := window*places - asked
+	switch {
+	case asked <= window:
+	case window == trained: // held to that, each of them, whatever they share
+		return asked
+	case max(off, -off) <= places*windowPad: // split: nobody takes another's part
+		return window * places
+	}
+	return window
+}
+
+// windowPad is what llama.cpp rounds a window up to.
+const windowPad = 256
+
+// keepsTo is what a server made of the window it was started with: it holds each chat to most tokens (0: it doesn't), and
+// splits it into parts (under two: it doesn't). key: the model's file, the program and its command, since another may not.
+type keepsTo struct {
+	most, parts int
+	key         string
+}
+
+// gives is what a chat gets of a window.
+func (k keepsTo) gives(window int) int {
+	if k.parts > 1 {
+		window = (window/k.parts + windowPad - 1) / windowPad * windowPad
+	}
+	if k.most > 0 {
+		window = min(window, k.most)
+	}
+	return window
+}
+
+// heard takes a server's word, now that it's ready: the tokens a chat gets on it, how many it works on at once, and the tokens
+// those share. A chat that gets less than the window it was started with is remembered: the ladder counts with that.
+func (m *EngineManager) heard(ctx context.Context, spec EngineSpec, argv []string, model string, says serverFacts) (window, places, pool int) {
+	window, places = spec.context(), 1
+	if says.window <= 0 { // it doesn't say
+		return window, places, window
+	}
+	if !spec.onePlace() {
+		places = max(says.places, 1)
+	}
+	asked, trained := optionIn(strings.Join(argv, " "), windowArg), 0
+	if asked == 0 && strings.Contains(strings.Join(spec.Command, " "), "{context}") {
+		asked = window
+	}
+	if says.window < window {
+		trained = m.trainedOn(ctx, model)
+	}
+	pool = sharedWindow(says.window, places, asked, trained)
+	if says.window >= window {
+		return window, places, pool
+	}
+	k := keepsTo{most: says.window, key: keptKey(spec, model)}
+	if pool > says.window && says.window != trained {
+		k.most, k.parts = 0, places
+	}
+	log.Printf("engines: %s was started with a window of %d tokens and gives a chat %d: that's what's counted with from here on", spec.ID, window, says.window)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.keeps == nil {
+		m.keeps = map[string]keepsTo{}
+	}
+	m.keeps[spec.ID] = k
+	return says.window, places, pool
+}
+
+func keptKey(spec EngineSpec, model string) string {
+	return visionKey(spec, model) + "|" + strings.Join(spec.Command, " ")
+}
+
+// keptLocked is an engine with the windows a chat gets on its server (with m.mu held).
 func (m *EngineManager) keptLocked(s EngineSpec) EngineSpec {
-	if k := m.keeps[s.ID]; k.most > 0 && s.topWindow() > k.most {
-		s.Context, s.MaxContext = min(s.context(), k.most), min(s.MaxContext, k.most)
+	if e := m.engines[s.ID]; e != nil && e.external && e.ctx > 0 { // one started outside Chimera, as long as that's up
+		s.Context, s.MaxContext = min(s.context(), e.ctx), min(s.MaxContext, e.ctx)
+	} else if k, ok := m.keeps[s.ID]; ok && k.gives(s.topWindow()) < s.topWindow() {
+		s.Context, s.MaxContext = k.gives(s.context()), k.gives(s.MaxContext)
 	}
 	return s
 }
 
-// forgetKept lets go of what a server gave when its program or its model's file has changed since.
+// startsWithLocked is the window an engine's server is started with for a chat to get window tokens (with m.mu held).
+func (m *EngineManager) startsWithLocked(s EngineSpec, window int) int {
+	k := m.keeps[s.ID]
+	if k.parts < 2 {
+		return window
+	}
+	for _, w := range []int{s.context(), s.topWindow()} {
+		if k.gives(w) == window {
+			return w
+		}
+	}
+	return min(window*k.parts, s.topWindow())
+}
+
+// forgetKept lets go of what a server gave when its program, its command or its model's file has changed since.
 func (m *EngineManager) forgetKept(spec EngineSpec, model string) {
 	m.mu.Lock()
 	k, known := m.keeps[spec.ID]
 	m.mu.Unlock()
-	if known && k.key != visionKey(spec, model) {
+	if known && k.key != keptKey(spec, model) {
 		m.mu.Lock()
 		delete(m.keeps, spec.ID)
 		m.mu.Unlock()

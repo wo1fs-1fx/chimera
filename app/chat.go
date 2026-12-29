@@ -71,7 +71,10 @@ type genEvent struct {
 	// up, "growing" while the window grows or the chat moves up its model's ladder and the server
 	// reads it again; the page shows those apart from thinking and reading. A "compacted" event
 	// carries the summary as soon as it's kept (Compaction), so the page marks it at once.
-	Phase      string      `json:"phase,omitempty"`
+	Phase string `json:"phase,omitempty"`
+	// Beside, with a "delta": how many replies its engine writes at once now, this one among them, when it's more than one
+	// (engine_places.go): how fast it's written then says nothing of how fast its computer is.
+	Beside     int         `json:"beside,omitempty"`
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// What the helpers do right now, for their small screens in the page's Helpers panel (helper_now.go):
 	// Doing, with a "jobs" event, by job, and Began, when each at work began (in milliseconds since 1970, for its clock
