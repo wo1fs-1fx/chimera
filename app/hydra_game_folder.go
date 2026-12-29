@@ -243,7 +243,8 @@ func gamePlanFile(p *gamePlan) []byte {
 // The kit as Chimera has put it into games' folders: a file that's one of these was changed by nobody, and gets the newest.
 // When you change hydra_game/frame.js, add its new sum here and leave the older ones: people's games have them.
 var gameKits = map[string][]string{
-	"frame.js": {"9474e02e8bc997b1c78187183a0661df163411405294a6a92b151095a45aa5eb", "81316643d8b84894f7eb9815c43170839abc65f28cf5030b4164d156f730344a"}, // of the two scripts of Dec 29 2026
+	"frame.js": {"9474e02e8bc997b1c78187183a0661df163411405294a6a92b151095a45aa5eb", "81316643d8b84894f7eb9815c43170839abc65f28cf5030b4164d156f730344a", // of the two scripts of Dec 29 2026
+		"159afb46c5cdeb6ea6a64832f31270861ad09882a690127deac64635fdbbfd75"},
 	"pixel.js": {"0e4a24ebabee7cc595f6f47d0765875a350ba493f8d93836ce1256212b995f3c"},
 }
 
