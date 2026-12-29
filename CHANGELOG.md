@@ -4,15 +4,16 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.6** | not yet | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
-| **1.5.5** | with 1.5.6 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
-| **1.5.4** | with 1.5.6 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
-| **1.5.3** | with 1.5.6 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
-| **1.5.2** | with 1.5.6 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
-| **1.5.1** | with 1.5.6 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
-| **1.5.0** | with 1.5.6 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
-| **1.4.9** | with 1.5.6 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
-| **1.4.8** | with 1.5.6 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.6.0** | not yet | One switch, **Hydra**: Chimera looks at each message first, and what's better shared out goes to all your computers: a set of texts, a pile of mails, a big table from the web, a pixel game that grows. Everything else comes from one computer, as before |
+| **1.5.6** | with 1.6.0 | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
+| **1.5.5** | with 1.6.0 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
+| **1.5.4** | with 1.6.0 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
+| **1.5.3** | with 1.6.0 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
+| **1.5.2** | with 1.6.0 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
+| **1.5.1** | with 1.6.0 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
+| **1.5.0** | with 1.6.0 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
+| **1.4.9** | with 1.6.0 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
+| **1.4.8** | with 1.6.0 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -47,11 +48,28 @@ Newest first. Dates are given where the project's history records them. Every re
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
+### 1.6.0: one switch for all your computers
+
+**Hydra** is a switch now, below the message box and in **Session → Model**, in place of **Send my messages as long tasks**. You can leave it on.
+
+- **Chimera looks at each message first.** A question, a letter, a report or a web page comes from one computer, just as without Hydra: what has to hang together comes out better from one hand. We tried it with 98 everyday messages, and 94 went the right way. The others did no harm.
+- **What's better shared out goes to all of them,** and shows as one block with its steps, each computer at work and what it has written.
+  - **A set of texts,** like twelve poems, a quiz with fifty questions or a page for each of eight weeks. You can read the first ones while the rest is written.
+  - **The same job for many things,** like 96 mails, in the message or as a text file. A program checks each answer against the rules you gave, and sends back what breaks one.
+  - **A table of many things from the web.** TABLE
+  - **A pixel game** with worlds, monsters, weapons and a boss, and more of them with a later message. GAME
+- **A web page that one computer built is tried out** the way a person would. TRIED
+- **Keep improving** has them try more often and repair more.
+- **Computers come and go.** One that goes away gives its piece to another, one that comes later joins in, and one whose person needs it is left alone. Engines you lend count too. Your own big engine isn't stopped for it.
+- **Long tasks you have stay as they are.** The small model that planned them is only asked now whether a picture tool should take a message.
+- **For scripts:** `POST /api/chat` takes `hydra` and `better`.
+
 ### 1.5.6: no more boxes in a painting in layers
 
 - **`/parallax` cuts a boat or a shore out of its painting also when the picture tool painted a whole scene around it.** In 1.5.5 such a boat hung in the sky in a box of its own. On a Mac macOS finds the thing in the picture, without its reflection or the ground that stuck to it. What can't be cut out is painted once more, and then left out, which the reply says.
 - **Things stand on the ground.** A boat lies behind the houses, and no longer flies over their roofs.
 - **The painters are asked more clearly** for one thing on a flat colour, without weather, water or ground of its own.
+- **A disc or white corners that a picture tool paints round a thing are cut away too** (since 1.6.0).
 
 ### 1.5.5: several chats at once, and a model that builds in Blender
 

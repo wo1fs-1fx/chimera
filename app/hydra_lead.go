@@ -45,7 +45,8 @@ type hydraLane struct {
 	here                bool // it isn't lent: it runs here, outside the network
 }
 
-func (l hydraLane) key() string { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
+func (l hydraLane) key() string      { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
+func (l hydraLane) computer() string { return fmt.Sprintf("%s %v", l.device, l.here) }
 
 // hydraLead leads a message's run.
 type hydraLead struct {
@@ -403,10 +404,13 @@ func withoutSmall(lanes []hydraLane) []hydraLane {
 	for _, l := range lanes {
 		top = max(top, l.params)
 	}
-	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return l.params < partSmall*top && l.params < hydraSmall })
+	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return tooSmallBeside(l.params, top) })
 }
 
-const hydraSmall = 20 // billions of parameters: from there on a model is big enough beside any other
+// tooSmallBeside: under a quarter of the biggest and under 10 billion parameters, or one of a phone's size beside a real one.
+func tooSmallBeside(params, top float64) bool {
+	return params < 10 && params < top/4 || params < 6 && top >= 9
+}
 
 const hydraSeatsMost = 4 // at one computer
 
@@ -462,8 +466,11 @@ func (l *hydraLead) planners() []hydraLane {
 	return lanes
 }
 
+// there is whether a computer can still bring the answer it's writing: also one that takes nothing new, since it finishes what
+// it's at before it goes.
 func (l *hydraLead) there(on hydraLane) bool {
-	return slices.ContainsFunc(l.lanes(), func(o hydraLane) bool { return o.device == on.device && o.here == on.here })
+	return on.here || slices.ContainsFunc(l.lanes(), func(o hydraLane) bool { return o.computer() == on.computer() }) ||
+		slices.ContainsFunc(l.app.node.devices(), func(d DeviceView) bool { return d.ID == on.device && d.Online && d.Draining })
 }
 
 // ---------- a prompt ----------

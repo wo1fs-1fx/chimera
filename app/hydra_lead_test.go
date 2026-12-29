@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -428,6 +429,54 @@ func TestHydraComputersThatRefuse(t *testing.T) {
 	}
 }
 
+// An engine that its person stops isn't started again for the next job: its computer goes on with the model it has then.
+func TestHydraGoesOnWithTheModelThatsThere(t *testing.T) {
+	var mu sync.Mutex
+	model := "big"
+	l := shareLead(t)
+	l.lanes = func() []hydraLane {
+		mu.Lock()
+		defer mu.Unlock()
+		return []hydraLane{{device: "me", model: model}, {device: "me", model: model, seat: 1}}
+	}
+	var jobs []hydraJob[string]
+	for i := range 6 {
+		jobs = append(jobs, hydraJob[string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) (string, error) {
+			mu.Lock()
+			now := model
+			if model = "small"; on.model != now {
+				defer mu.Unlock()
+				return "", fmt.Errorf("%s was started again", on.model)
+			}
+			mu.Unlock()
+			if on.model == "big" {
+				return "", errors.New("it was stopped")
+			}
+			return on.model, takes(ctx, time.Millisecond)
+		}})
+	}
+	got := hydraShare(l, hydraPool{Tries: 2}, jobs)
+	if len(got) != 6 || slices.ContainsFunc(slices.Collect(maps.Values(got)), func(m string) bool { return m != "small" }) {
+		t.Errorf("%v", got)
+	}
+}
+
+// One computer that refuses with all its places at once has refused once: a single job isn't given up in the same instant.
+func TestHydraRefusedByAllPlacesAtOnce(t *testing.T) {
+	l := shareLead(t, hydraLane{device: "a"}, hydraLane{device: "a", seat: 1}, hydraLane{device: "a", seat: 2}, hydraLane{device: "a", seat: 3})
+	hydraRests = 30 * time.Millisecond
+	at := time.Now()
+	got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "plan", Do: func(context.Context, hydraLane) (string, error) {
+		if time.Since(at) < 20*time.Millisecond { // for a moment only
+			return "", errors.New("not lending")
+		}
+		return "there", nil
+	}}})
+	if got["plan"] != "there" {
+		t.Errorf("given up after %v", time.Since(at))
+	}
+}
+
 // Once nothing waits the quick one does over what the slow one is at, and that one is called off.
 func TestHydraDoesOverWhatASlowOneIsAt(t *testing.T) {
 	l := shareLead(t, hydraLane{device: "quick", speed: 90}, hydraLane{device: "slow", speed: 20})
@@ -611,6 +660,17 @@ func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
 	for i, req := range asked[1:] {
 		if !strings.Contains(lastOf(req), "The last line of all.") {
 			t.Errorf("prompt %d doesn't have the end of what's to be changed", i+1)
+		}
+	}
+}
+
+func TestWhoIsTooSmallBesideAnother(t *testing.T) {
+	for _, x := range []struct {
+		params, top float64
+		small       bool
+	}{{4, 12, true}, {9, 35, false}, {9, 56, true}, {12, 200, false}, {4, 4, false}, {4, 8, false}, {1, 7, true}, {35, 400, false}} {
+		if tooSmallBeside(x.params, x.top) != x.small {
+			t.Errorf("%v beside %v", x.params, x.top)
 		}
 	}
 }

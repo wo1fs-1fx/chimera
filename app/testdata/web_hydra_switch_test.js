@@ -16,7 +16,7 @@ function page({ mode = "hydra", pick = "", engines = [], devices = [], own = [m(
   const els = {}, said = [], calls = [];
   const $ = (q) => (els[q] = els[q] || { q, checked: false, hidden: false, value: "", attrs: {}, classes: new Set(), on: {}, addEventListener(k, f) { this.on[k] = f; }, get classList() { const c = this.classes; return { toggle: (n, v) => (v ? c.add(n) : c.delete(n)) }; } });
   const env = { $, $$: () => msgs.map((x) => ({ _m: x })), S: { device: { id: "here", name: "Studio", owner: "Alex" }, engines, network: { joined: true, devices } }, offline: () => mode === "offline", pickedModel: () => ({ model: pick }), chat: { current, busy: null },
-    normModel: (n) => n, forChat: (x) => !/^hydra:/.test(x.name), lendingDevices: () => devices.filter((d) => d.online && d.lending && (d.ollama_ok || d.models.some((x) => x.engine))), ollamaModels: () => own, sameOwner: (a, b) => a === b, deviceLabel: (n) => n, shortModel: (n) => n,
+    normModel: (n) => n, engineFor: (v) => engines.find((e) => `engine:${e.id}` === v) || null, forChat: (x) => !/^hydra:/.test(x.name), lendingDevices: () => devices.filter((d) => d.online && d.lending && (d.ollama_ok || d.models.some((x) => x.engine))), ollamaModels: () => own, sameOwner: (a, b) => a === b, deviceLabel: (n) => n, shortModel: (n) => n,
     esc, plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, setProp: (e, k, v) => { e[k] = v; }, setText: (e, v) => { e.text = v; }, setAttr: (e, k, v) => { e.attrs[k] = String(v); }, setHTML: (e, v) => { e.html = v; }, toast: (w) => said.push(w), showRailAt: (id) => calls.push(["rail", id]),
     localStorage: { getItem: () => null, setItem: (k, v) => calls.push(["kept", k, v]) }, syncOpenChat: (id) => calls.push(["looked", id]) };
   env.setBusy = (on) => { calls.push(["busy", on]); if (!on) env.chat.busy = null; };
@@ -26,8 +26,9 @@ function page({ mode = "hydra", pick = "", engines = [], devices = [], own = [m(
 }
 
 // ---------- what it says ----------
-const three = [dev("here", "Studio", [m("mid:12b", 12, { places: 3 }), m("big:35b", 35, { places: 3 }), m("hydra:1.0", 40)], { slots: 4 }), dev("b", "Attic", [m("mid:12b", 12), m("huge:200b", 200, { fits: "too_big" })]), dev("c", "Laptop", [m("tiny:4b", 4), m("own:90b", 90, { by_name_only: true })])];
-let p = page({ devices: three });
+const three = [dev("here", "Studio", [m("mid:12b", 12, { places: 3 }), m("big:35b", 35, { places: 3 }), m("hydra:1.0", 40)], { slots: 4 }), dev("b", "Attic", [m("mid:12b", 12), m("huge:200b", 200, { fits: "too_big" })]), dev("c", "Laptop", [m("small:9b", 9), m("own:90b", 90, { by_name_only: true })])];
+const own = [m("mid:12b", 12), m("big:35b", 35)]; // this computer's own
+let p = page({ devices: three, own });
 p.syncHydra();
 same([p.hydraOn(), p.$("#hydra-opts").hidden, p.$("#hydra-more").hidden, p.$("#hydra-badge").attrs["aria-pressed"]], [false, true, true, "false"], "off, its option and its count are away");
 const off = p.$("#hydra-note").text;
@@ -36,11 +37,11 @@ const on = p.$("#hydra-note").text;
 same([p.hydraOn(), p.$("#hydra-opts").hidden, p.$("#hydra-more").text, p.$("#hydra-badge").attrs["aria-pressed"], p.calls], [true, false, "3 computers", "true", [["kept", "chimera.hydra", "1"]]], "on, it says how many computers there are, and it's kept");
 for (const [what, note] of [["off", off], ["on", on]]) same([/game with many worlds, a big table, a pile of mails, a set of texts/.test(note), (note.match(/[.](\s|$)/g) || []).length, /piece|cut|start/i.test(note)], [true, 2, false], `${what}, two plain sentences say what goes to all of them`);
 same([/^You can leave it on: a question, a letter or a page still comes from one computer\./.test(on), /^One computer does everything\./.test(off)], [true, true], "and what doesn't");
-same(words(p.$("#hydra-who").html), "Studio big:35b · 3 at once; Attic mid:12b; Laptop tiny:4b;", "each with its model, and how many answers at once where that's more than one");
+same(words(p.$("#hydra-who").html), "Studio big:35b · 3 at once; Attic mid:12b; Laptop small:9b;", "each with its model, and how many answers at once where that's more than one");
 same(p.$("#hydra-absent").text, "", "nobody is missed");
 p = page({ devices: three, pick: "mid:12b", on: true, better: true });
 p.syncHydra();
-same([p.hydraWho().map((w) => w.model), p.$("#hydra-more").text], [["mid:12b", "mid:12b", "tiny:4b"], "3 computers, keeps improving"], "the picked model wherever it is");
+same([p.hydraWho().map((w) => w.model), p.$("#hydra-more").text], [["mid:12b", "mid:12b", "small:9b"], "3 computers, keeps improving"], "the picked model wherever it is");
 same(/@media \(max-width: 520px\) \{ \.hydra-more \{ display: none; \} \}/.test(read("app.css")), true, "a phone's row under the box has no room for how many");
 p = page({ on: true });
 p.syncHydra();
