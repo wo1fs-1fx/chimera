@@ -44,7 +44,7 @@ func TestWhatComesLaterStaysTheirs(t *testing.T) {
 	o.next(callsTool("execute_blender_code", bpyCall("print('looks')")), callsTool("execute_blender_code", bpyCall(rendersTo("picture.png"))),
 		callsTool("execute_blender_code", bpyCall("open('notes.txt', 'w').write('mine')")), callsTool("execute_blender_code", bpyCall("import bpy\nprint(sorted(o.name for o in bpy.data.objects))")), toolsSay("There."))
 	sess, reply := send(chatReq{SessionID: sess.ID, Message: "Like picture.png, please, and render it.", Model: "eyes:12b", Here: true})
-	if !has(sess, "picture.png", drawn) || !has(sess, "notes.txt", "a day's work") || !thingsIn(sess.Folder)["picture-2.png"] || !slices.Equal(sess.OwnScene.Made, []string{"scene.glb", "picture-2.png"}) {
+	if !has(sess, "picture.png", drawn) || !has(sess, "notes.txt", "a day's work") || !thingsIn(sess.Folder)["picture-2.png"] || !slices.Equal(sess.OwnScene.Made, []string{"picture-2.png", "scene.glb"}) {
 		t.Errorf("what came later: theirs is still there: %v, %v; %v; made %v", has(sess, "picture.png", drawn), has(sess, "notes.txt", "a day's work"), thingsIn(sess.Folder), sess.OwnScene.Made)
 	}
 	calls := roundCalls(reply)
@@ -69,6 +69,15 @@ func TestWhatComesLaterStaysTheirs(t *testing.T) {
 			t.Errorf("%s: its own once more: %s; made %v", how, s, sess.OwnScene.Made)
 		}
 		a.programs.own.endOf(sess.ID)
+	}
+	// Also when they do it while the model is still at its last words.
+	last := toolsSay("There.")
+	last.then = func(map[string]any) { puts(sess, "picture-4.png", drawn) }
+	o.next(callsTool("execute_blender_code", bpyCall(rendersTo("picture-4.png")+"\nbpy.ops.mesh.primitive_uv_sphere_add()")), last) // (a scene that has changed is left as a 3D model after that)
+	send(chatReq{SessionID: sess.ID, Message: "A fourth.", Model: "eyes:12b", Here: true})
+	o.next(callsTool("execute_blender_code", bpyCall(rendersTo("picture-4.png"))), toolsSay("Changed."))
+	if sess, _ = send(chatReq{SessionID: sess.ID, Message: "As I've drawn it.", Model: "eyes:12b", Here: true}); !has(sess, "picture-4.png", drawn) {
+		t.Errorf("what they drew as the reply ended is gone; %v", thingsIn(sess.Folder))
 	}
 	// One of theirs that they change themselves is no script's either.
 	o.next(callsTool("execute_blender_code", bpyCall("print('looks')")), toolsSay("There."))
@@ -95,7 +104,7 @@ func TestASceneOfTheirsThatComesLater(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "scene.blend"), []byte("hours of their work"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	o.next(callsTool("execute_blender_code", bpyCall(names)), toolsSay("A cube."))
+	o.next(callsTool("execute_blender_code", bpyCall(names+"\nopen('sizes.txt', 'w').write('2 m')")), toolsSay("A cube."))
 	sess, reply := send(chatReq{SessionID: sess.ID, Message: "Build a cube.", Model: "eyes:12b", Here: true})
 	if b, _ := os.ReadFile(filepath.Join(folder, "scene.blend")); string(b) != "hours of their work" || sess.OwnScene == nil || sess.OwnScene.Name != "scene-2" {
 		t.Errorf("theirs is %.30q now; %+v; %v\n%s", b, sess.OwnScene, thingsIn(folder), roundCalls(reply)[0].Result)
@@ -107,13 +116,13 @@ func TestASceneOfTheirsThatComesLater(t *testing.T) {
 		}
 	}
 	gone()
-	if err := os.WriteFile(filepath.Join(folder, "plan.txt"), []byte("theirs"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, "sizes.txt"), []byte("theirs"), 0o644); err != nil { // a script had made one
 		t.Fatal(err)
 	}
-	o.next(callsTool("execute_blender_code", bpyCall(names+"\nopen('plan.txt', 'w')")), callsTool("execute_blender_code", bpyCall(names)), toolsSay("Another."))
+	o.next(callsTool("execute_blender_code", bpyCall(names+"\nopen('sizes.txt', 'w')")), callsTool("execute_blender_code", bpyCall(names)), toolsSay("Another."))
 	sess, reply = send(chatReq{SessionID: sess.ID, Message: "And another.", Model: "eyes:12b", Here: true})
 	calls := roundCalls(reply)
-	if b, _ := os.ReadFile(filepath.Join(folder, "plan.txt")); string(b) != "theirs" || !strings.Contains(calls[1].Result, "['Cube', 'Cube.001', 'Cube.002']") || sess.OwnScene.Name != "scene-2" {
+	if b, _ := os.ReadFile(filepath.Join(folder, "sizes.txt")); string(b) != "theirs" || !strings.Contains(calls[1].Result, "['Cube', 'Cube.001', 'Cube.002']") || sess.OwnScene.Name != "scene-2" {
 		t.Errorf("theirs %q; %+v\n%s\n%s", b, sess.OwnScene, calls[0].Result, calls[1].Result)
 	}
 	// A 3D model of theirs with its name isn't the one the chat leaves under each reply, before there's one of its own.

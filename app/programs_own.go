@@ -293,7 +293,7 @@ func (ts *toolSet) ownFencedAnew(ctx context.Context, b *ownBlender, p *outsideP
 			return nil
 		}
 		b.saved = true
-		ts.ownKeep(b, thingsIn(b.folder))
+		ts.ownNoted(b, b.scene)
 	}
 	var had *OwnScene
 	if b.saved {
@@ -711,8 +711,8 @@ func (ts *toolSet) ownMeanwhile(b *ownBlender, had map[string]bool) string {
 	return ""
 }
 
-// ownKeep keeps with the chat what its scene is called, and what its scripts made in the folder: what's there now and wasn't before
-// the last one (had). What its fence keeps from them isn't theirs any more: somebody else has changed it.
+// ownKeep is for once a script has run: what's in the folder now and wasn't before it (had) it made, and how the files are that scripts
+// made is as it left them. What its fence keeps from them isn't theirs any more: somebody else has changed it.
 func (ts *toolSet) ownKeep(b *ownBlender, had map[string]bool) {
 	sc, there := OwnScene{Name: b.name, Folder: b.folder, Left: map[string]string{}}, thingsIn(b.folder)
 	for _, n := range b.scene.Made {
@@ -731,6 +731,11 @@ func (ts *toolSet) ownKeep(b *ownBlender, had map[string]bool) {
 			sc.Left[n] = s
 		}
 	}
+	ts.ownNoted(b, sc)
+}
+
+// ownNoted keeps with the chat what its scene is called, and what its Blender made in the folder.
+func (ts *toolSet) ownNoted(b *ownBlender, sc OwnScene) {
 	b.scene = sc
 	sess, err := ts.app.sessions.Get(ts.permits.chat)
 	if err != nil {
@@ -907,12 +912,20 @@ func (ts *toolSet) leaveBlender() {
 		Bytes int64  `json:"bytes"`
 		Why   string `json:"why"`
 	}
-	had, name := thingsIn(b.folder), b.name+".glb"
+	name := b.name + ".glb"
 	for n := 2; fileOrDir(filepath.Join(b.folder, name)) && !b.scene.itsOwn(name); n++ { // somebody else's
 		name = fmt.Sprintf("%s-%d.glb", b.name, n)
 	}
 	err = b.ask(ctx, &x, ownAsideMost, "model", name)
-	ts.ownKeep(b, had) // it's one of those the chat's Blender made
+	if s := leftAs(b.folder, name); s != "" { // it's one of those its Blender made; the others may have been drawn on since the last script
+		sc := b.scene
+		sc.Made, sc.Left = append(slices.DeleteFunc(slices.Clone(sc.Made), func(n string) bool { return n == name }), name), maps.Clone(sc.Left)
+		if sc.Left == nil {
+			sc.Left = map[string]string{}
+		}
+		sc.Left[name] = s
+		ts.ownNoted(b, sc)
+	}
 	switch {
 	case err != nil:
 		g.addNote("The scene is in the chat's folder, as " + b.name + ".blend, but it couldn't be left as a 3D model to turn here: " + strings.TrimSuffix(shortLine(err.Error(), 200), ".") + ".")
