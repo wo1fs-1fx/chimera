@@ -63,12 +63,15 @@ const meshCutNote = "Its plain backdrop was cut away here first."
 // cutsItsOwn says whether a Head cuts the object out of its picture itself: it has a
 // remove_background option, as the Hunyuan3D Heads do. Its remover then runs on Chimera's cut.
 // The rig Head checks a picture's outline against its template's, so it gets the picture as it is.
-func cutsItsOwn(p PluginCandidate) bool {
+func cutsItsOwn(p PluginCandidate) bool { return hasOption(p.Options, "remove_background") }
+
+// hasOption says whether a Head's options have one of that name.
+func hasOption(options json.RawMessage, name string) bool {
 	var schema optionSchema
-	if json.Unmarshal(p.Options, &schema) != nil {
+	if json.Unmarshal(options, &schema) != nil {
 		return false
 	}
-	_, ok := schema.Properties["remove_background"]
+	_, ok := schema.Properties[name]
 	return ok
 }
 

@@ -491,7 +491,7 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 	switch a.Kind {
 	case kindPicture:
 		if a.Layer != "" {
-			return layerWords(a)
+			return layerWords(a, false)
 		}
 		return pageWords(a)
 	case kindWeapon: // Z-Image draws side on for "side profile … exactly from the side" (Nov 29)
@@ -573,6 +573,7 @@ type assetMade struct {
 	ShelfID string
 	Reused  bool
 	Of      string // the material it's covered with, or, of a surface, the stuff it was made to cover things with (assets_covered.go)
+	Cut     string // a painting's layer: by what it was cut out (cutLayer)
 }
 
 // assetPath is where an asset goes in the chat's folder.

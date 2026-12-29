@@ -6,8 +6,11 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -238,5 +241,45 @@ func TestACutThatMacOSIsntSureOfIsLeft(t *testing.T) {
 		if _, _, err := liftSaid(said); err == nil || !strings.Contains(err.Error(), "macOS couldn't") {
 			t.Errorf("%q: %v", said, err)
 		}
+	}
+}
+
+// All that stands out in a picture, as macOS says it. What it isn't sure of is there as well, with its word against it, since a 3D
+// tool doesn't get that.
+func TestWhatStandsOutInAPicture(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"picture.png", "mask0.png"} {
+		if err := os.WriteFile(filepath.Join(dir, f), propPicture(t), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, masks, sure, err := masksIn(dir, "ok 1 0.29"); p == nil || len(masks) != 1 || sure != 0.29 || !errors.Is(err, errUnsure) {
+		t.Errorf("a thing that macOS isn't sure of: %d masks, %.2f, %v", len(masks), sure, err)
+	}
+	if _, masks, _, err := masksIn(dir, "nothing"); len(masks) != 0 || !errors.Is(err, errNoThing) {
+		t.Errorf("no thing at all: %d masks, %v", len(masks), err)
+	}
+	pic, _, _ := image.Decode(bytes.NewReader(scenePicture(t)))
+	things, err := whatStandsOut(context.Background(), toNRGBA(pic))
+	if runtime.GOOS != "darwin" {
+		if !errors.Is(err, errNoLift) {
+			t.Errorf("not on a Mac: %v", err)
+		}
+		return
+	}
+	if err != nil || len(things) == 0 {
+		t.Skipf("this macOS doesn't see the ball: %v", err)
+	}
+	ball, corner := 0.0, 0.0
+	for _, m := range things {
+		ball, corner = max(ball, m[250*640+330]), max(corner, m[20*640+20])
+	}
+	if ball < 0.9 || corner > 0.1 {
+		t.Errorf("the ball is %.2f there, and what's far from it %.2f", ball, corner)
+	}
+	flat := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	draw.Draw(flat, flat.Rect, image.NewUniform(color.NRGBA{90, 90, 90, 255}), image.Point{}, draw.Src)
+	if things, err := whatStandsOut(context.Background(), flat); err != nil || len(things) != 0 {
+		t.Errorf("in a grey picture %d things stand out, %v", len(things), err)
 	}
 }

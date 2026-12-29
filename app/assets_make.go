@@ -27,6 +27,7 @@ type assetMaker struct {
 	Device string // "" is this computer
 	Name   string
 	Image  string // a Head that makes a picture from words
+	Avoids bool   // which takes, beside them, what isn't to be in the picture
 	Draw   string // one that can redraw a given picture (a character over the rig's pose)
 	Edits  bool   // its Draw changes a picture by an instruction, as FLUX.2 klein does, rather than drawing over it
 	Mesh   string // a Head that makes a 3D mesh from a picture
@@ -101,7 +102,7 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 	for _, p := range plugins {
 		words, redraw := pictureHead(p)
 		if words && m.Image == "" {
-			m.Image = p.ID
+			m.Image, m.Avoids = p.ID, hasOption(p.Options, "negative")
 		}
 		if redraw && m.Draw == "" {
 			m.Draw, m.Edits = p.ID, slices.Contains(p.Caps, "image-edit")
@@ -361,6 +362,7 @@ type assetJob struct {
 	sizing  bool   // finishing started
 	part    float64
 	where   []string
+	before  *assetMade // a layer that's drawn once more, as its first picture gave it (nil: that gave none)
 }
 
 type assetStep struct {
@@ -415,8 +417,10 @@ type assetRun struct {
 	taken func(m assetMaker) bool
 	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
 	onDone func(j *assetJob)
-	// lift cuts a thing out of a picture whose backdrop isn't even (nil: nothing here can; assets_lift.go).
-	lift func(ctx context.Context, picture []byte) (aLift, error)
+	// lift cuts a thing out of a picture whose backdrop isn't even, and things finds all that stand out in one (nil: nothing
+	// here can; assets_lift.go).
+	lift   func(ctx context.Context, picture []byte) (aLift, error)
+	things func(ctx context.Context, img *image.NRGBA) ([][]float64, error)
 	// Materials to cover things with (assets_covered.go): those that are kept, what keeps a new one, and what looks at a
 	// thing's picture to say what it's made of (nil: none, nobody, nothing can look).
 	coatKept  func(itsStuff) (coat, bool)
@@ -846,6 +850,11 @@ func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, prog
 		summary = rigSays(summary, firstFile(files, isGLB)) // assets_rig.go
 	case "picture":
 		words, opts := assetPicture(j.made.assetAsk)
+		if cut := j.made.Layer == layerBand || j.made.Layer == layerThing; cut { // assets_layers_words.go
+			if words, opts = layerWords(j.made.assetAsk, j.redrawn); m.Avoids {
+				opts["negative"] = layerNever(j.made.assetAsk)
+			}
+		}
 		if j.corner {
 			words = cornerPicture(j.made.assetAsk)
 		}

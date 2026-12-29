@@ -106,6 +106,12 @@ const put = await made({ layers: [{ src: S, depth: 0 }, { src: B, depth: 0.5, x:
 T.assert(near(it.left + it.width / 2, 120, 2) && near(it.bottom, 150, 2) && near(it.height, 60, 2), `it stands where it's put: ${it.left + it.width / 2}, ${it.bottom}, ${it.height}`); put.gone();
 const gap = "0".repeat(4) + "z".repeat(6) + "0".repeat(14), hides = await made({ layers: [{ src: S, depth: 0 }, { src: B, depth: 0.5, height: 0.3, thing: true }, { src: H, depth: 1, top: 0.3, edge: gap }], camera: 0 }), seen = boxes(hides);
 T.assert(seen[1].left + seen[1].width / 2 > seen[2].left + seen[2].width * 4 / 24 && seen[1].left + seen[1].width / 2 < seen[2].left + seen[2].width * 10 / 24, `it stands where the houses leave a gap: ${seen[1].left} in ${seen[2].left}`); hides.gone();
+// Behind houses that are higher than the shore behind it, it stays down there, though less of it is seen. Only what floats goes up.
+// Where it would hardly show down there it comes up as well.
+for (const [moves, top, up] of [["bob", 0.5, false], ["float", 0.5, true], ["bob", 0.35, true]]) {
+  const level = "0".repeat(24), s = await made({ layers: [{ src: S, depth: 0 }, { src: F, depth: 0.2, top: 0.6, edge: level }, { src: B, depth: 0.5, height: 0.3, thing: true, moves }, { src: H, depth: 1, top, edge: level }], camera: 0 }), [, shore, on, houses] = boxes(s);
+  T.assert(on.bottom < shore.top === up && on.top < houses.top - 0.3 * on.height, `with ${moves} its foot is at ${on.bottom}, the shore begins at ${shore.top} and the houses at ${houses.top}`); s.gone();
+}
 const crosses = await made({ layers: [{ src: S, depth: 0 }, { src: B, depth: 0.5, height: 0.2, thing: true, moves: "drift" }, { src: P, depth: 1 }] }), ways = [];
 const where = () => crosses.layers[1].inner.getBoundingClientRect();
 for (let s = 0; s < crosses.loop; s += 0.5) { crosses.at(s); ways.push([where().left, where().right]); }
