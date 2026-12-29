@@ -188,6 +188,28 @@ func TestAChatWorksInARealBlenderOfItsOwn(t *testing.T) {
 	}
 }
 
+// An engine outside Ollama builds in one the same way, with the 3D model under its reply.
+func TestAnEngineWorksInARealBlenderOfItsOwn(t *testing.T) {
+	use := realOwnBlender(t)
+	a, logPath := engineApp(t, nil)
+	use(a)
+	came := person(t, a, yesFor(""))
+	gen, err := a.gens.Start(chatReq{Message: "use execute_blender_code import bpy; bpy.ops.mesh.primitive_cube_add(); bpy.context.object.name = 'Crate'", Model: "engine:fake", Thinking: "off", Folder: chatFolderWith(t, nil), WorkIn: []string{ownBlenderID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	m := s.Messages[len(s.Messages)-1]
+	names := toolNamesIn(lastRequest(t, logPath))
+	if calls := roundCalls(m); len(calls) != 1 || calls[0].Error || !strings.Contains(calls[0].Result, "It made 1 object; the scene shows 1 now. It's saved in this chat's folder as `scene.blend`.") {
+		t.Errorf("the call: %s", mustJSON(m.Rounds))
+	}
+	if !slices.Contains(names, "blender_look") || slices.Contains(names, "blender_screenshot") || len(came()) != 0 || len(m.Files) != 1 || m.Files[0].Name != "scene.glb" {
+		t.Errorf("its tools: %v; %d questions; its files: %+v", names, len(came()), m.Files)
+	}
+}
+
 func roundCalls(m SessionMessage) (out []ToolCall) {
 	for _, r := range m.Rounds {
 		out = append(out, r.Calls...)
@@ -531,6 +553,21 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "Write the sizes down.", Model: "eyes:12b", Here: true})
 	if calls := roundCalls(reply); len(calls) != 2 || !strings.Contains(calls[0].Result, "2 m and more") || !strings.Contains(calls[1].Result, "This Blender is kept to the chat's folder") {
 		t.Errorf("files in the folder: %s", mustJSON(reply.Rounds))
+	}
+}
+
+// One that takes all of this computer's memory is ended, by its memory and not by anybody else's.
+func TestARealBlenderThatTakesTheMemory(t *testing.T) {
+	realOwnBlender(t)
+	m := newMadeUpMemory(t)
+	_, b := startOwn(t, nil)
+	pid := b.cmd.Process.Pid
+	m.holds.Store(pid, 95) // of 100
+	time.AfterFunc(300*time.Millisecond, func() { m.out.Store(90); m.short.Store(true) })
+	start := time.Now()
+	_, err := b.call(t.Context(), "execute_blender_code", orchArgs{"code": "import time\ntime.sleep(30)"}, ownCallMost)
+	if !errors.Is(err, errTooBig) || b.runs() || !groupGone(pid) || time.Since(start) > 10*time.Second {
+		t.Errorf("after %v: %v", time.Since(start), err)
 	}
 }
 

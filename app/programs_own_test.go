@@ -49,6 +49,9 @@ func TestWhereAChatCanHaveABlenderOfItsOwn(t *testing.T) {
 	if why := own.why(); why != "" {
 		t.Fatalf("it can't: %s", why)
 	}
+	if err := a.programs.SetPort("blender", freePort(t)); err != nil { // the person's own is let alone
+		t.Fatal(err)
+	}
 	row := func() programRow {
 		for _, r := range a.programs.View() {
 			if r.ID == ownBlenderID {
@@ -81,7 +84,7 @@ func TestWhereAChatCanHaveABlenderOfItsOwn(t *testing.T) {
 	}{
 		{"it takes Blender 5.1 or newer, and this is 5.0.1", func() { a.tools.useBlender("/x/Blender", "Blender 5.0.1") }},
 		{"Blender's MCP add-on isn't installed", func() { ownKnown(t, a, "5.2.2"); t.Setenv("CHIMERA_BLENDER_ADDON", t.TempDir()) }},
-		{"that takes a Mac", func() { ownKnown(t, a, "5.2.2"); sandboxOS = "windows" }},
+		{"it takes a Mac", func() { ownKnown(t, a, "5.2.2"); sandboxOS = "windows" }},
 		{"hasn't found Blender", func() { sandboxOS = "darwin"; a.tools.useBlender("", "") }},
 	} {
 		c.break_()
@@ -220,7 +223,8 @@ func TestTheFenceOfAChatsOwnBlender(t *testing.T) {
 	if !macHasSandbox() || py == "" {
 		t.Skip("no sandbox-exec or no Python here")
 	}
-	folder := chatFolderWith(t, map[string]string{"plan.txt": "theirs", ".secret": "key"})
+	// (A script picks the names of what it leaves there, and they're in the fence's own words the next time.)
+	folder := chatFolderWith(t, map[string]string{"plan.txt": "theirs", ".secret": "key", "b\")\n(allow default)\n(allow file-read*)\n(deny file-write* (literal \"y": "x", ".c\\": "x"})
 	run, beside := chatFolderWith(t, nil), chatFolderWith(t, map[string]string{"own.py": "x"})
 	keep, shut, _ := ownKeeps(folder, OwnScene{Name: "scene"})
 	f := ownFence{program: py, folder: folder, run: run, beside: beside, keep: keep, shut: shut, port: 18647}
@@ -233,6 +237,7 @@ t("writes", lambda: open("new.txt", "w").write("x"))
 t("CHANGES", lambda: open("plan.txt", "w"))
 t("REMOVES", lambda: os.remove("plan.txt"))
 t("SECRET", lambda: open(".secret").read())
+t("HOMES", lambda: os.listdir("/Users"))
 t("beside", lambda: open("` + beside + `/own.py").read())
 t("BESIDE", lambda: open("` + beside + `/own.py", "a"))
 t("MOVES", lambda: os.rename("` + folder + `", "` + folder + `-2"))

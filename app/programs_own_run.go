@@ -124,7 +124,7 @@ func (o *ownBlenders) why() string {
 	version := strings.TrimPrefix(info.Version, "Blender ")
 	switch {
 	case sandboxOS != "darwin" || !canSandbox():
-		return "that takes a Mac: nowhere else can Chimera hold a Blender to the chat's folder"
+		return "it takes a Mac, the only system where Chimera can hold a Blender to the chat's folder"
 	case blender == "":
 		return "Chimera hasn't found Blender on this computer"
 	case version != "" && version != "Blender" && !blenderAtLeast(version, ownAddOnFrom):
