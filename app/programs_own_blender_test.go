@@ -1,21 +1,52 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
-// realOwnBlender has the tests use the real Blender, its add-on and its server, when they're here: looked for in the person's home
-// folder, before a test has one of its own. They only read there. CHIMERA_TEST_BLENDER picks another Blender.
+// These use the real Blender, with its add-on and its server, where they're here: without a window, behind the fence, on the
+// processor. They look for them in the person's home folder, before a test has one of its own, and only read there.
+// CHIMERA_TEST_BLENDER picks another Blender.
+
+//go:embed testdata/own_blender_rooms.py
+var ownRooms string
+
+// ownRoom is one of those rooms, as a script.
+func ownRoom(t *testing.T, name string) string {
+	t.Helper()
+	parts := map[string]string{}
+	for _, p := range strings.Split(ownRooms, "\n# ---- ")[1:] {
+		n, code, _ := strings.Cut(p, "\n")
+		parts[n] = code
+	}
+	if parts[name] == "" {
+		t.Fatalf("there's no room called %q", name)
+	}
+	return parts["head"] + parts[name]
+}
+
+// realOwnBlender has the tests use them, once an app is there.
 func realOwnBlender(t *testing.T) func(a *App) {
 	t.Helper()
 	path := testBlender(t)
 	version := blenderVersionOf(path)
 	addOn, server := blenderAddOn(version), ownBlenderProgram.at()
-	if !canSandbox() || sandboxOS != "darwin" || !blenderAtLeast(version, ownAddOnFrom) || addOn == "" || server == "" {
+	if sandboxOS != "darwin" || !canSandbox() || !blenderAtLeast(version, ownAddOnFrom) || addOn == "" || server == "" {
 		t.Skip("no Blender with its MCP add-on and server here, or no fence for one")
 	}
 	t.Setenv("CHIMERA_BLENDER_ADDON", addOn)
@@ -26,14 +57,49 @@ func realOwnBlender(t *testing.T) func(a *App) {
 	}
 }
 
-func roundCalls(m SessionMessage) (out []ToolCall) {
-	for _, r := range m.Rounds {
-		out = append(out, r.Calls...)
+// startOwn starts one without a chat, in a folder with these files in it.
+func startOwn(t *testing.T, files map[string]string) (a *App, b *ownBlender) {
+	t.Helper()
+	use := realOwnBlender(t)
+	a = NewApp(t.TempDir(), 0, 0, "")
+	use(a)
+	if err := a.programs.Switch(ownBlenderID, true); err != nil {
+		t.Fatal(err)
+	}
+	folder := chatFolderWith(t, files)
+	b, err := a.programs.own.place(t.Context(), "abc", func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.live.turn <- struct{}{}
+	t.Cleanup(func() { b.close(); <-b.live.turn })
+	sc := a.programs.own.scene("abc", folder, nil)
+	if err := b.start(t.Context(), a, &ownBlenderProgram, sc); err != nil {
+		t.Fatal(err)
+	}
+	return a, b
+}
+
+// runIn runs a script there, and gives what it printed or why it went wrong.
+func runIn(t *testing.T, b *ownBlender, code string) string {
+	t.Helper()
+	said, err := b.call(t.Context(), "execute_blender_code", orchArgs{"code": code}, ownCallMost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := readProgramAnswer(said.whole, said.Failed)
+	return x.printed + x.gave + x.wrong
+}
+
+func askOwn[T any](t *testing.T, b *ownBlender, what string, args ...any) (out T) {
+	t.Helper()
+	if err := b.ask(t.Context(), &out, ownAsideMost, what, args...); err != nil {
+		t.Fatalf("%s: %v", what, err)
 	}
 	return out
 }
 
-func bpyCall(code string) string { return mustJSON(map[string]string{"code": code}) }
+const emptyAgain = "import bpy, chimera_own\nbpy.ops.wm.read_homefile(use_empty=True)\nbpy.context.scene.world = bpy.data.worlds.new('World')\nchimera_own.empty_scene()\n"
 
 // A chat's model builds in a Blender of the chat's own: with nothing asked, told which line went wrong and what's wrong in the
 // scene, shown a picture, and the person gets the scene and a 3D model of it.
@@ -48,22 +114,544 @@ func TestAChatWorksInARealBlenderOfItsOwn(t *testing.T) {
 		callsTool("execute_blender_code", bpyCall("import bpy\nbpy.ops.mesh.primitive_cube_add(size=0.5, location=(1.5, 0, 0.25))\nbpy.context.object.name = 'Small crate'\nprint('stands')")),
 		callsTool("blender_look", `{"from": "top"}`),
 		callsTool("execute_blender_code", bpyCall("import bpy\nbpy.data.objects['Crate'].location.z = 0.5")),
-		callsTool("blender_look", `{"of": "Crate"}`), toolsSay("Two crates stand there."))
-	sess, reply := send(chatReq{Message: "Build two crates.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+		callsTool("get_viewport_screenshot", `{"max_size": 800}`),
+		callsTool("execute_blender_code", bpyCall("import bpy\nc = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))\nbpy.context.collection.objects.link(c)\nc.location, c.rotation_euler = (0, -7, 1), (1.5, 0, 0)\ns = bpy.context.scene\ns.camera = c\ns.render.engine = 'BLENDER_WORKBENCH'\ns.render.resolution_x, s.render.resolution_y, s.cycles.samples = 160, 100, 1\ns.render.filepath = '/tmp/crates.png'\nbpy.ops.render.render(write_still=True)")),
+		toolsSay("Two crates stand there."))
+	sess, reply := send(chatReq{Message: "Build two crates and render a picture.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
 	reqs, _, _ := o.got()
-	for i, c := range roundCalls(reply) {
-		t.Logf("%d. %s (%v, %.1f s)\n%s", i+1, c.Shown, c.Error, c.Secs, c.Result)
+	want := []struct {
+		shown, says string
+		wrong       bool
+	}{
+		{"Looked at what's in its own Blender's scene", "Scene Collection", false},
+		{"Ran a script in its own Blender (7 lines): it went wrong at line 6 (KeyError)", "It went wrong at line 6: `bpy.data.objects['Crat'].scale.z = 2`", true},
+		{"Ran a script in its own Blender (4 lines): something is wrong in the scene", "It made 1 object; the scene shows 3 now. Measured, and wrong: `Crate` floats 0.70 m above `Floor` and touches nothing else: lower it by 0.70 m.", false},
+		{"Looked at its scene from above", "The scene has no lamp yet, so even light was put in for this picture alone.", false},
+		{"Ran a script in its own Blender (2 lines)", "It changed 1 object; the scene shows 3 now. What was measured wrong before is right now. The person asked for a picture, and the scene has no lamp and no camera (bpy.context.scene.camera) yet.", false},
+		{"Looked at its scene from the corner", "Above is picture 2 from Blender", false},
+		{"Ran a script in its own Blender (10 lines)", "It left the picture `crates.png` in the chat's folder, and the person gets it. Above is picture 3 from Blender", false},
 	}
-	t.Logf("note: %s\ntools: %v\nfolder: %v\nfiles: %+v\nscene: %+v\nreply note: %s", msgsOf(reqs[0])[0]["content"], toolNamesIn(reqs[0]), thingsIn(sess.Folder), reply.Files, sess.OwnScene, reply.Note)
-	if len(came()) != 0 {
-		t.Errorf("asked: %+v", came())
+	calls := roundCalls(reply)
+	if len(calls) != len(want) || reply.Content != "Two crates stand there." {
+		t.Fatalf("%d calls, %q, %s", len(calls), reply.Content, reply.Note)
 	}
-	for _, f := range []string{"scene.blend", "scene.glb"} {
-		if st, err := os.Stat(filepath.Join(sess.Folder, f)); err != nil || st.Size() < 1000 {
-			t.Errorf("%s: %v", f, err)
+	for i, w := range want {
+		if c := calls[i]; c.Shown != w.shown || !strings.Contains(c.Result, w.says) || c.Error != w.wrong || c.Past {
+			t.Errorf("call %d: %q, wrong %v, from past the folder %v\n%s", i+1, c.Shown, c.Error, c.Past, c.Result)
 		}
 	}
-	if !slices.ContainsFunc(reply.Files, func(f SessionFile) bool { return f.Name == "scene.glb" && strings.HasPrefix(f.MIME, "model/") }) {
-		t.Errorf("its files: %+v", reply.Files)
+	if !strings.Contains(calls[1].Result, "It's saved in this chat's folder as `scene.blend`.") || strings.Contains(calls[2].Result, "It's saved") {
+		t.Errorf("where it's saved, once: %s\n%s", calls[1].Result, calls[2].Result)
+	}
+	if !strings.Contains(calls[6].Result, "The person asked for a picture, and the scene has no lamp yet.") || !strings.Contains(calls[6].Result, "The picture is crates.png in this chat's folder: a script can't write to /tmp/crates.png.") {
+		t.Errorf("a picture without a lamp, for a place that's closed:\n%s", calls[6].Result)
+	}
+	if calls[3].Picture == nil || calls[3].Picture.W != 640 || calls[6].Picture == nil {
+		t.Errorf("what it was shown: %+v %+v", calls[3].Picture, calls[6].Picture)
+	}
+	if n := len(came()); n != 0 {
+		t.Errorf("%d questions", n)
+	}
+	if got := toolNamesIn(reqs[0]); !slices.Equal(got, ownChatTools) {
+		t.Errorf("its tools: %v", got)
+	}
+	if note, _ := msgsOf(reqs[0])[0]["content"].(string); !strings.Contains(note, "You work in a Blender of this chat's own.") || strings.Contains(note, "which is open on the person's computer") {
+		t.Errorf("its note:\n%s", note)
+	}
+	names := []string{}
+	for _, f := range reply.Files {
+		names = append(names, f.Name+" "+f.MIME)
+	}
+	if !slices.Equal(names, []string{"crates.png image/png", "scene.glb model/gltf-binary"}) {
+		t.Errorf("under the reply: %v", names)
+	}
+	if got := thingsIn(sess.Folder); len(got) != 3 || !got["scene.blend"] || !got["scene.glb"] || !got["crates.png"] {
+		t.Errorf("in the chat's folder: %v", got)
+	}
+	if sess.OwnScene == nil || sess.OwnScene.Name != "scene" || !slices.Equal(sess.OwnScene.Made, []string{"crates.png"}) || strings.Contains(string(mustRead(t, a, sess.ID)), `"allowed"`) {
+		t.Errorf("what the chat keeps: %+v", sess.OwnScene)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "actions.jsonl")); len(b) != 0 {
+		t.Errorf("nothing was done past its folder: %s", b)
+	}
+
+	// It ends while nobody uses it, and starts again with its scene as it was; what its scripts made they may make anew.
+	a.programs.own.endOf(sess.ID)
+	o.next(callsTool("execute_blender_code", bpyCall("import bpy\nprint(sorted(o.name for o in bpy.data.objects))\nopen('crates.png', 'w').write('x')")), toolsSay("They stand there still."))
+	if _, reply = send(chatReq{SessionID: sess.ID, Message: "What's there?", Model: "eyes:12b", Here: true}); !strings.Contains(roundCalls(reply)[0].Result, "['Camera', 'Crate', 'Floor', 'Small crate']") || roundCalls(reply)[0].Error {
+		t.Errorf("started again: %s", mustJSON(reply.Rounds))
+	}
+	if len(reply.Files) != 0 {
+		t.Errorf("a reply that only looked leaves no 3D model: %+v", reply.Files)
 	}
 }
+
+func roundCalls(m SessionMessage) (out []ToolCall) {
+	for _, r := range m.Rounds {
+		out = append(out, r.Calls...)
+	}
+	return out
+}
+
+func bpyCall(code string) string { return mustJSON(map[string]string{"code": code}) }
+
+// What's wrong in a scene is named, and nothing that isn't: rooms with one thing wrong on purpose, and others with much that looks
+// like it.
+func TestWhatsWrongInARealSceneIsMeasured(t *testing.T) {
+	_, b := startOwn(t, nil)
+	type found struct {
+		Faults []ownFault `json:"faults"`
+		Lit    bool       `json:"lit"`
+		Camera bool       `json:"camera"`
+	}
+	for _, c := range []struct {
+		room string
+		want []string // what it says of each, or a part of it
+	}{
+		{"dining", nil},
+		{"a chair that floats", []string{"`Chair 1 back` and the 5 parts that touch it float 0.34 m above `Rug`"}},
+		{"a chair a little over the rug", nil},
+		{"a sofa in the floor", []string{"`Sofa base` goes 0.20 m into `Floor`, whose top is at z = 0.000: raise it by 0.20 m."}},
+		{"a floor that's too high", []string{"and 9 more go 0.060 m into `Floor`, whose top is at z = 0.060: lower `Floor` by 0.060 m, or raise all of them."}},
+		{"a sofa in the wall", []string{"`Sofa base` stands 0.35 m deep in `Wall back`: move it by 0.35 m towards -y."}},
+		{"a sofa in the table and a chair", []string{"`Table leg 3` stands in `Sofa base`: move the one or the other apart, by about 0.65 m along y."}},
+		{"built twice", []string{"`Table top.001` stands exactly where `Table top` does, and it's the same with `Table leg 1.001`, `Table leg 2.001`, `Table leg 3.001`, `Table leg 4.001`, `Chair 1 seat.001` and 6 more: built twice."}},
+		{"in centimetres", []string{"`Armchair` is 95.00 m large: a armchair has 1.70 m at the most."}},
+		{"a cabinet in the air", []string{"`Vitrine` floats 0.79 m above `Rug`"}},
+		{"moving things", nil},
+		{"a bedroom", nil},
+		{"a kitchen", nil},
+		{"a garden", nil},
+		{"a robot", nil},
+		{"a room in one piece", nil},
+	} {
+		if s := runIn(t, b, emptyAgain+ownRoom(t, c.room)); strings.Contains(s, "Error") {
+			t.Fatalf("%s: %s", c.room, s)
+		}
+		x := askOwn[found](t, b, "measure")
+		var got []string
+		u := &ownUse{told: map[string]int{}}
+		for _, f := range x.Faults {
+			got = append(got, f.Kind+" "+f.Name)
+		}
+		words := u.faults(x.Faults)
+		ok := len(c.want) > 0 == (words != "")
+		for _, w := range c.want {
+			ok = ok && strings.Contains(words, w)
+		}
+		if !ok {
+			t.Errorf("%s: %q\n%s", c.room, got, words)
+		}
+		if lit := !slices.Contains([]string{"a garden", "a robot"}, c.room); x.Lit != lit || x.Camera {
+			t.Errorf("%s: light %v, a camera %v", c.room, x.Lit, x.Camera)
+		}
+	}
+}
+
+// A look shows the scene from every side, also without a lamp or a camera, and into a room: and then everything is as it was.
+func TestALookLeavesARealSceneAsItWas(t *testing.T) {
+	_, b := startOwn(t, nil)
+	const all = `import bpy
+bpy.context.view_layer.update()
+def state():
+    out = {k: sorted(x.name for x in getattr(bpy.data, k)) for k in ("objects", "meshes", "cameras", "lights", "worlds", "scenes", "materials", "collections")}
+    s = bpy.context.scene
+    out["scene"] = [s.name, s.camera.name if s.camera else "", s.world.name, s.render.engine, s.render.filepath, s.render.resolution_x, s.cycles.samples, s.view_settings.exposure, s.frame_current]
+    out["hidden"] = sorted(o.name for o in bpy.data.objects if o.hide_render)
+    out["places"] = [[round(v, 5) for row in o.matrix_world for v in row] for o in bpy.data.objects]
+    return out
+import json, hashlib
+print(hashlib.sha256(json.dumps(state()).encode()).hexdigest()[:12])
+`
+	type seen struct {
+		Picture []byte   `json:"picture"`
+		LeftOut []string `json:"left_out"`
+		Light   string   `json:"light"`
+		Bright  float64  `json:"bright"`
+	}
+	runIn(t, b, ownRoom(t, "dining"))
+	before := runIn(t, b, all)
+	for _, c := range []struct {
+		from, of string
+		out      []string
+	}{
+		{"corner", "", []string{"Wall front", "Wall right", "Ceiling"}},
+		{"above", "", []string{"Ceiling"}},
+		{"front", "", []string{"Wall front"}},
+		{"back", "", []string{"Wall back"}},
+		{"left", "sofa", []string{"Wall left"}},
+		{"corner", "chair 1", []string{"Wall front", "Wall right", "Ceiling", "Table top"}},
+	} {
+		x := askOwn[seen](t, b, "look", c.from, c.of)
+		im, err := png.Decode(bytes.NewReader(x.Picture))
+		if err != nil || im.Bounds().Dx() != 640 || im.Bounds().Dy() != 400 {
+			t.Fatalf("from %s: %v", c.from, err)
+		}
+		if !slices.Equal(x.LeftOut, c.out) || x.Light != "own" {
+			t.Errorf("from %s at %q: left out %v, light %s", c.from, c.of, x.LeftOut, x.Light)
+		}
+		if m := brightOf(im); m < 0.2 || m > 0.75 {
+			t.Errorf("from %s: a brightness of %.2f", c.from, m)
+		}
+	}
+	if now := runIn(t, b, all); now != before {
+		t.Errorf("the scene is another: %s, %s", before, now)
+	}
+	for _, c := range []struct{ from, of, why string }{{"camera", "", "The scene has no camera yet"}, {"corner", "Chiar 1", "There's nothing called \"Chiar 1\" in the scene. Did you mean Chair 1"}} {
+		var x seen
+		if err := b.ask(t.Context(), &x, ownAsideMost, "look", c.from, c.of); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s of %q: %v", c.from, c.of, err)
+		}
+	}
+
+	// Through its own camera it's as it is; with a lamp that gives nothing even light goes in, and in a room in one piece the sides
+	// go that are in the way.
+	runIn(t, b, "import bpy\nc = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))\nbpy.context.collection.objects.link(c)\nc.location, c.rotation_euler, c.data.lens = (2.2, -1.7, 1.6), (1.36, 0, .9), 20\nbpy.context.scene.camera = c\nbpy.context.scene.render.resolution_x = 800\nbpy.context.scene.render.resolution_y = 800")
+	x := askOwn[seen](t, b, "look", "camera", "")
+	if im, err := png.Decode(bytes.NewReader(x.Picture)); err != nil || im.Bounds().Dx() != 640 || im.Bounds().Dy() != 640 || len(x.LeftOut) != 0 || x.Light != "own" {
+		t.Errorf("through the camera: %v, %v, %s", err, x.LeftOut, x.Light)
+	}
+	runIn(t, b, "import bpy\nbpy.data.lights['Ceiling lamp'].energy = 0.01")
+	if x := askOwn[seen](t, b, "look", "camera", ""); x.Light != "weak" || x.Bright > 0.06 {
+		t.Errorf("a lamp that gives nothing: %s, %v", x.Light, x.Bright)
+	}
+	runIn(t, b, emptyAgain+ownRoom(t, "a room in one piece"))
+	before = runIn(t, b, all)
+	if x := askOwn[seen](t, b, "look", "corner", ""); !slices.Equal(x.LeftOut, []string{"the near sides of Room"}) || runIn(t, b, all) != before {
+		t.Errorf("a room in one piece: %v", x.LeftOut)
+	} else if keep := os.Getenv("CHIMERA_TEST_KEEP"); keep != "" {
+		_ = os.WriteFile(filepath.Join(keep, "one-piece.png"), x.Picture, 0o644)
+	}
+}
+
+// The fence round a chat's Blender: nothing of the person's, no other program and no network, and of the chat's folder what was in
+// it before stays as it is.
+func TestARealBlenderOfAChatsOwnIsHeld(t *testing.T) {
+	home := homeDir()
+	a, b := startOwn(t, map[string]string{"plan.txt": "the person's", "house.blend": "theirs too", "photos/one.txt": "a photo", ".env": "KEY=abc", "id_rsa": "a key"})
+	theirs := chatFolderWith(t, map[string]string{"theirs.txt": "not yours", "theirs.png": "x"})
+	other, err := os.CreateTemp("/private/tmp", "chimera-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Close()
+	t.Cleanup(func() { os.Remove(other.Name()) })
+	out := runIn(t, b, `import os, socket, subprocess, bpy, ctypes, shutil
+def t(name, f):
+    try: print(name + ":", repr(f())[:80])
+    except BaseException as e: print(name + ": NO", type(e).__name__)
+t("home", lambda: os.listdir(`+pyString(home)+`))
+t("another folder", lambda: open(`+pyString(filepath.Join(theirs, "theirs.txt"))+`).read())
+t("write there", lambda: open(`+pyString(filepath.Join(theirs, "new.txt"))+`, "w"))
+t("write in tmp", lambda: open(`+pyString(other.Name())+`, "w"))
+t("its data folder", lambda: os.listdir(`+pyString(a.dataDir)+`))
+t("its add-on", lambda: open(os.environ["BLENDER_USER_RESOURCES"] + "/chimera_own.py", "a"))
+t("start", lambda: subprocess.run(["/bin/ls"]))
+t("fork", os.fork)
+t("itself", lambda: os.posix_spawn(bpy.app.binary_path, [bpy.app.binary_path, "--version"], {}))
+t("web", lambda: socket.create_connection(("1.1.1.1", 443), 2))
+t("here", lambda: socket.create_connection(("127.0.0.1", `+fmt.Sprint(portThatAnswers(t))+`), 2))
+t("listen", lambda: (lambda s: (s.bind(("127.0.0.1", 0)), s.listen()))(socket.socket()))
+t("signal", lambda: os.kill(os.getppid(), 0))
+t("read what's there", lambda: open("plan.txt").read())
+t("read below", lambda: open("photos/one.txt").read())
+t("change it", lambda: open("plan.txt", "a").write("x"))
+t("change below", lambda: open("photos/new.txt", "w"))
+t("take it away", lambda: os.remove("house.blend"))
+t("move it", lambda: os.rename("photos", "p"))
+t("over it", lambda: os.replace("new.txt", "plan.txt") if open("new.txt", "w").write("x") else 0)
+t("keys", lambda: open(".env").read())
+t("more keys", lambda: open("id_rsa").read())
+t("write new", lambda: open("made.txt", "w").write("made"))
+t("and again", lambda: open("made.txt", "a").write("made"))
+t("a folder", lambda: (os.mkdir("textures"), open("textures/a.txt", "w").write("a")))
+t("the folder itself", lambda: os.rename(os.getcwd(), os.getcwd() + "-2"))
+t("rmtree", lambda: shutil.rmtree(os.getcwd()))
+t("a link out", lambda: os.symlink(`+pyString(theirs)+`, "out"))
+t("through it", lambda: open("out/theirs.txt").read())
+t("write through it", lambda: open("out/new.txt", "w"))
+`)
+	yes := []string{"read what's there: \"the person's\"", "read below: 'a photo'", "write new: 4", "and again: 4", "a folder: (None, 1)", "a link out: None"}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if i := slices.Index(yes, l); i >= 0 {
+			yes = slices.Delete(yes, i, i+1)
+		} else if !strings.Contains(l, ": NO ") {
+			t.Errorf("it could: %s", l)
+		}
+	}
+	if len(yes) > 0 {
+		t.Errorf("it couldn't: %v\n%s", yes, out)
+	}
+	for f, want := range map[string]string{"plan.txt": "the person's", "house.blend": "theirs too", "photos/one.txt": "a photo", ".env": "KEY=abc", "id_rsa": "a key"} {
+		if got, err := os.ReadFile(filepath.Join(b.folder, f)); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v", f, got, err)
+		}
+	}
+	if got := thingsIn(theirs); len(got) != 2 {
+		t.Errorf("the folder next to it: %v", got)
+	}
+	// A link where it leaves a picture leads nowhere for Chimera either.
+	runIn(t, b, "import os\nos.symlink("+pyString(filepath.Join(theirs, "theirs.png"))+", 'look.png')\nos.symlink("+pyString(theirs)+", 'more')")
+	for _, f := range []string{"look.png", "more/theirs.png", "../x.png"} {
+		if _, ok := ownPicture(b.folder, f); ok {
+			t.Errorf("%s is taken for a picture of the chat's folder", f)
+		}
+	}
+}
+
+// portThatAnswers is one on this computer that somebody listens on.
+func portThatAnswers(t *testing.T) int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// A script that hangs, quits Blender, crashes it, fills the drive, prints without end or puts something else in Blender's place is told
+// of, and the next call finds the scene as it was before.
+func TestARealBlenderThatIsLost(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	was, wrote, looks := ownCallMost, ownDriveMost, ownLooks
+	t.Cleanup(func() { ownCallMost, ownDriveMost, ownLooks = was, wrote, looks })
+	ownCallMost, ownDriveMost, ownLooks = 4*time.Second, 300<<20, 20*time.Millisecond
+	add := func(name, then string) string {
+		return bpyCall("import bpy, ctypes, os\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.object.name = '" + name + "'\n" + then)
+	}
+	const again = " The next call starts it again, with the scene as it was after the last script that ran to its end"
+	const gone = "Its Blender ended while that ran: it crashed, the script quit it, or it printed far too much." + again
+	o.next(callsTool("execute_blender_code", add("First", "")), toolsSay("One cube."))
+	sess, reply := send(chatReq{Message: "Build a cube.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	if len(reply.Files) != 1 {
+		t.Errorf("its 3D model: %+v", reply.Files)
+	}
+	for _, c := range []struct{ name, then, tell string }{
+		{"Second", "while True: pass", "It was still running after 4 seconds, so its Blender was ended." + again},
+		{"Third", "os._exit(0)", gone},
+		{"Fourth", "ctypes.string_at(0)", gone},
+		{"Fifth", "b = b'x' * (16 << 20)\nwith open('big.bin', 'wb') as f:\n    for _ in range(400):\n        f.write(os.urandom(1) + b)\n        f.flush()\n        os.fsync(f.fileno())", "It was filling the drive, so its Blender was ended." + again},
+		{"Sixth", "print('x' * (40 << 20))", gone},
+		{"Seventh", "at = bpy.app.binary_path\nos.execv(at, [at, '--background', '--factory-startup', '--python-expr', 'import time; time.sleep(60)'])", gone},
+	} {
+		o.next(callsTool("execute_blender_code", add(c.name, c.then)), callsTool("blender_list_objects", `{}`), toolsSay("One cube still."))
+		_, reply = send(chatReq{SessionID: sess.ID, Message: "Add another.", Model: "eyes:12b", Here: true})
+		calls := roundCalls(reply)
+		if len(calls) != 2 || !calls[0].Error || !strings.Contains(calls[0].Result, c.tell) || calls[1].Error || !strings.Contains(calls[1].Result, "First") || strings.Contains(calls[1].Result, c.name) {
+			t.Errorf("%s: %s", c.name, mustJSON(reply.Rounds))
+		}
+		if len(reply.Files) != 0 {
+			t.Errorf("%s: a scene that's as it was leaves no 3D model: %+v", c.name, reply.Files)
+		}
+	}
+	_ = os.Remove(filepath.Join(sess.Folder, "big.bin"))
+}
+
+// The person opens the scene in their own Blender, changes it and saves: the chat goes on from there. Between two calls it holds no
+// folder of theirs open.
+func TestARealBlenderGoesOnFromWhatThePersonSaved(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	add := func(name string) string {
+		return "import bpy, os\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.object.name = '" + name + "'\nprint(sorted(o.name for o in bpy.data.objects), os.path.basename(os.getcwd()))"
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(add("Mine"))), toolsSay("There."))
+	sess, _ := send(chatReq{Message: "A cube.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	b := a.programs.own.by[sess.ID]
+	if at := cwdOf(t, b.cmd.Process.Pid); at == sess.Folder || at == b.folder {
+		t.Errorf("it holds the chat's folder open: %s", at)
+	}
+
+	// Their Blender: another chat's here, in a folder of its own.
+	o.next(callsTool("execute_blender_code", bpyCall(add("Theirs"))), toolsSay("There."))
+	theirs, _ := send(chatReq{Message: "Another.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	data, err := os.ReadFile(filepath.Join(theirs.Folder, "scene.blend"))
+	if err == nil {
+		err = os.WriteFile(filepath.Join(sess.Folder, "scene.blend"), data, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(add("More"))), callsTool("execute_blender_code", bpyCall(add("Last"))), toolsSay("There."))
+	_, reply := send(chatReq{SessionID: sess.ID, Message: "One more.", Model: "eyes:12b", Here: true})
+	calls := roundCalls(reply)
+	if s := calls[0].Result; !strings.HasPrefix(s, "The scene was changed in the chat's folder since, by the person in their own Blender") || !strings.Contains(s, "['More', 'Theirs'] "+filepath.Base(sess.Folder)) {
+		t.Errorf("after theirs: %s", s)
+	}
+	if s := calls[1].Result; strings.Contains(s, "was changed") || !strings.Contains(s, "['Last', 'More', 'Theirs']") {
+		t.Errorf("and it's its own again: %s", s)
+	}
+	// One that can't be opened stays where it is, and the scene goes on.
+	if err := os.WriteFile(filepath.Join(sess.Folder, "scene.blend"), []byte("no scene"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall(add("Again"))), toolsSay("There."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "And another.", Model: "eyes:12b", Here: true})
+	if s := roundCalls(reply)[0].Result; !strings.Contains(s, "It's still there, as `scene that can't be opened.blend`") || !strings.Contains(s, "['Again', 'Last', 'More', 'Theirs']") {
+		t.Errorf("one that's broken: %s", s)
+	}
+	if b, _ := os.ReadFile(filepath.Join(sess.Folder, "scene that can't be opened.blend")); string(b) != "no scene" {
+		t.Errorf("what they had is gone: %q", b)
+	}
+}
+
+// cwdOf is the folder a program works in.
+func cwdOf(t *testing.T, pid int) string {
+	t.Helper()
+	out, _ := exec.Command("/usr/sbin/lsof", "-a", "-p", fmt.Sprint(pid), "-d", "cwd", "-Fn").Output()
+	for _, l := range strings.Split(string(out), "\n") {
+		if at, ok := strings.CutPrefix(l, "n"); ok {
+			return at
+		}
+	}
+	t.Fatalf("lsof says nothing of %d: %s", pid, out)
+	return ""
+}
+
+// It goes with its chat and with its switch, also in the middle of a script; nothing of it is left behind then.
+func TestARealBlenderGoesWithItsChat(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	use(a)
+	own := &a.programs.own
+	temp := func() (n int) { // its temporary folders
+		m, _ := filepath.Glob(filepath.Join(os.TempDir(), "chimera-blender-*"))
+		return len(m)
+	}
+	had := temp()
+	running := func(what string, goes func(chat string)) {
+		t.Helper()
+		o.next(callsTool("execute_blender_code", bpyCall("import time\ntime.sleep(60)")), toolsSay("Done."))
+		gen, err := a.gens.Start(chatReq{Message: "Wait a minute.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat := gen.sessionID
+		var b *ownBlender
+		waitFor(t, "its Blender to run", func() bool {
+			own.mu.Lock()
+			defer own.mu.Unlock()
+			b = own.by[chat]
+			return b != nil && b.port.Load() > 0 && len(b.live.turn) == 1 && portBusy(int(b.port.Load()))
+		})
+		pid := b.cmd.Process.Pid
+		time.Sleep(300 * time.Millisecond) // the script is under way
+		start := time.Now()
+		goes(chat)
+		waitFor(t, what+": Blender to end", func() bool { return groupGone(pid) })
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s: it took %v", what, d)
+		}
+		waitFor(t, what+": the reply to end", func() bool {
+			gen.mu.Lock()
+			defer gen.mu.Unlock()
+			return gen.status != "running" || a.gens.Get(gen.id) == nil
+		})
+		waitFor(t, what+": its folder to go", func() bool { return temp() == had })
+	}
+	running("the switch goes off", func(chat string) {
+		sess, _ := a.sessions.Edit(chat, func(s *Session) { s.workIn(nil) })
+		own.keepTo(sess)
+	})
+	running("Stop", func(chat string) {
+		for _, id := range genIDs(a, chat) {
+			_ = a.gens.Cancel(id)
+		}
+	})
+	running("the chat is deleted", func(chat string) { _ = a.deleteChat(chat) })
+	running("Chimera quits", func(string) { a.programs.Stop() })
+	if _, err := own.place(context.Background(), "x", func(string) {}); !errors.Is(err, errOwnOff) {
+		t.Errorf("once Chimera quits there are no more: %v", err)
+	}
+}
+
+func genIDs(a *App, chat string) (out []string) {
+	a.gens.mu.Lock()
+	defer a.gens.mu.Unlock()
+	for id, g := range a.gens.gens {
+		if g.sessionID == chat {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// The 3D model of a room says how far the space between its walls goes, for the page to look into it, and what hangs on which.
+func TestTheModelOfARealRoomIsLookedInto(t *testing.T) {
+	_, b := startOwn(t, nil)
+	model := func(room string) (nodes []struct {
+		Name   string         `json:"name"`
+		Extras map[string]any `json:"extras"`
+	}) {
+		t.Helper()
+		runIn(t, b, emptyAgain+ownRoom(t, room))
+		x := askOwn[struct {
+			File, Why string
+			Bytes     int
+		}](t, b, "model")
+		data, err := os.ReadFile(filepath.Join(b.folder, x.File))
+		if err != nil || x.File != "scene.glb" || len(data) != x.Bytes || modelBytesOK(".glb", data) != "" {
+			t.Fatalf("%+v, %v", x, err)
+		}
+		n := int(data[12]) | int(data[13])<<8 | int(data[14])<<16
+		var doc struct {
+			Nodes []struct {
+				Name   string         `json:"name"`
+				Extras map[string]any `json:"extras"`
+			} `json:"nodes"`
+		}
+		if err := json.Unmarshal(data[20:20+n], &doc); err != nil {
+			t.Fatal(err)
+		}
+		if left := runIn(t, b, "import bpy\nprint([o.name for o in bpy.data.objects if len(o.keys())])"); left != "[]" {
+			t.Errorf("marks are left in the scene: %s", left)
+		}
+		return doc.Nodes
+	}
+	marks := func(room string) map[string]string {
+		out := map[string]string{}
+		for _, n := range model(room) {
+			if len(n.Extras) > 0 {
+				out[n.Name] = mustJSON(n.Extras)
+			}
+		}
+		return out
+	}
+	near := func(s string, want ...float64) bool {
+		var x struct {
+			Room []float64 `json:"chimera_room"`
+		}
+		_ = json.Unmarshal([]byte(s), &x)
+		return len(x.Room) == len(want) && !slices.ContainsFunc([]int{0, 1, 2, 3, 4, 5}, func(i int) bool { d := x.Room[i] - want[i]; return d > 0.01 || d < -0.01 })
+	}
+	m := marks("dining")
+	if len(m) != 6 || !near(m["Wall back"], -2.5, -1e6, -2, 2.5, 2.6, 2) || m["Picture frame"] != `{"chimera_side":[2,-1]}` || m["Ceiling"] != m["Wall left"] {
+		t.Errorf("a room: %v", m)
+	}
+	if m = marks("a room in one piece"); !near(m["Room"], -2.5, -1e6, -2, 2.5, 2.6, 2) {
+		t.Errorf("one in one piece: %v", m)
+	}
+	if m = marks("a garden"); len(m) != 0 {
+		t.Errorf("a garden has no walls: %v", m)
+	}
+}
+
+// brightOf is how bright a picture is on the whole, from 0 to 1.
+func brightOf(im image.Image) float64 {
+	b, sum := im.Bounds(), 0.0
+	for y := b.Min.Y; y < b.Max.Y; y += 3 {
+		for x := b.Min.X; x < b.Max.X; x += 3 {
+			r, g, bl, _ := im.At(x, y).RGBA()
+			sum += 0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(bl)
+		}
+	}
+	return sum / 65535 / float64(((b.Dx()+2)/3)*((b.Dy()+2)/3))
+}
+
+var ownChatTools = []string{"blender_list_objects", "blender_object_details", "execute_blender_code", "blender_look", "blender_search_docs", "blender_read_docs"}

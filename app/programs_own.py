@@ -30,7 +30,7 @@ class Told(Exception):
     """Something's not to be had, in words for whoever asked."""
 
 
-here = {"folder": "", "name": "scene", "seen": None, "looks": None, "files": {}, "began": False}
+here = {"folder": "", "name": "scene", "saved": None, "seen": None, "looks": None, "files": {}}
 
 
 # ---------- how it starts ----------
@@ -111,24 +111,28 @@ def before_render(kw):
         return None
     scene = bpy.data.scenes.get(kw.get("scene", "")) or bpy.context.scene
     was = scene.render.filepath
-    at = bpy.path.abspath(was) if was else ""
-    if at and not os.path.isabs(at):
-        at = os.path.join(here["folder"], at)
+    at = os.path.join(here["folder"], was[2:] if was.startswith("//") else was)  # (a scene that isn't saved has no folder for "//")
     name = os.path.basename(at) or "picture"
-    if not at or not inside(os.path.dirname(at) or "/") or not may_write(with_ending(scene, at)):
+    if os.path.basename(at) and inside(os.path.dirname(at)) and may_write(with_ending(scene, at)):
+        scene.render.filepath = at
+    else:
         stem, end = os.path.splitext(name)
         for n in range(1, 100):
             to = os.path.join(here["folder"], (stem if n == 1 else "%s-%d" % (stem, n)) + end)
             if may_write(with_ending(scene, to)):
                 break
         scene.render.filepath = to
-        print("The picture is %s in this chat's folder: a script can't write to %s." % (os.path.basename(with_ending(scene, to)), was or "nowhere"))
+        print("The picture is %s in this chat's folder" % os.path.basename(with_ending(scene, to)) + (": a script can't write to %s." % was if name != "picture" else "."))
     return scene, was
 
 
 def with_ending(scene, path):
-    return path if not scene.render.use_file_extension or os.path.splitext(path)[1].lower() in PICTURES + (".exr", ".tif", ".tiff", ".bmp") \
-        else path + scene.render.file_extension
+    """The name Blender gives the file: with the ending of its format, in the place of another picture's."""
+    root, end = os.path.splitext(path)
+    right = scene.render.file_extension
+    if not scene.render.use_file_extension or end.lower() == right or end.lower() in (".jpg", ".jpeg") and right == ".jpg":
+        return path
+    return (root if end.lower() in PICTURES + (".exr", ".tif", ".tiff", ".bmp", ".tga") else path) + right
 
 
 def after_render(kept):
@@ -166,31 +170,89 @@ def only_cycles(scene, *_):
         os._exit(3)
 
 
+def in_the_folder():
+    """Scripts run in the chat's folder. In between Blender is in its own temporary one: the drive a folder is on couldn't be taken
+    out otherwise, as long as it's there."""
+    server = sys.modules.get("bl_ext.user_default.mcp.mcp_to_blender_server")
+    run = getattr(server, "_execute_code", None)
+    if run is None:
+        return
+
+    def there(*args, **kw):
+        go_to(here["folder"])
+        try:
+            return run(*args, **kw)
+        finally:
+            go_to(bpy.app.tempdir)
+    server._execute_code = there
+    go_to(bpy.app.tempdir)
+
+
+def go_to(folder):
+    try:
+        os.chdir(folder)
+    except OSError as e:
+        print("chimera:", e)
+
+
+def scene_file():
+    return os.path.join(here["folder"], here["name"] + ".blend")
+
+
+def stamp():
+    """When the scene's file was written, and how large it is: another one is somebody else's."""
+    try:
+        st = os.stat(scene_file())
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def open_scene():
+    """Opens the scene that's saved in the chat's folder. One that can't be opened stays there, under another name."""
+    at = scene_file()
+    try:
+        bpy.ops.wm.open_mainfile(filepath=at, load_ui=False, use_scripts=False)
+        here["saved"] = stamp()
+        return "opened"
+    except RuntimeError as e:
+        print("chimera: couldn't open", at, e)
+        os.replace(at, os.path.join(here["folder"], here["name"] + " that can't be opened.blend"))
+        return "unreadable"
+
+
 def begin(folder, name):
     no_crash_window()
     here["folder"], here["name"] = folder, name
     hold_operators()
+    in_the_folder()
     bpy.app.handlers.render_init.append(only_cycles)
     files = bpy.context.preferences.filepaths
     files.save_version = 0  # no scene.blend1 beside it
     files.use_scripts_auto_execute = False
-    at = os.path.join(folder, name + ".blend")
-    told = ""
-    if os.path.isfile(at):
-        try:
-            bpy.ops.wm.open_mainfile(filepath=at, load_ui=False, use_scripts=False)
-            told = "opened"
-        except RuntimeError as e:
-            to = os.path.join(folder, name + " that can't be opened.blend")
-            os.replace(at, to)
-            print("chimera: couldn't open", at, e)
-            told = "unreadable"
+    told = open_scene() if os.path.isfile(scene_file()) else "new"
     if told != "opened":
         empty_scene()
-        told = told or "new"
-    here["seen"], here["looks"], here["files"] = digest(), appearance(), pictures_there()
-    here["began"] = told
+        bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False)  # so that "//" is the chat's folder from the first script on
+        os.remove(scene_file())
+    notice()
     print("chimera: the chat's Blender is ready:", told, flush=True)
+
+
+def notice():
+    """What the scene is now, to tell what the next script does to it."""
+    bpy.context.view_layer.update()
+    here["seen"], here["looks"], here["files"] = digest(), appearance(), pictures_there()
+
+
+def fresh():
+    """Goes on from what's in the chat's folder when somebody else has saved the scene there since: the person, in their own Blender."""
+    now = stamp()
+    if now is None or now == here["saved"]:
+        return {"how": ""}
+    how = open_scene()
+    notice()
+    return {"how": how}
 
 
 def empty_scene():
@@ -285,9 +347,10 @@ def keep():
             if not x.users and not x.use_fake_user:
                 x.use_fake_user = True
     try:
-        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(here["folder"], here["name"] + ".blend"), check_existing=False, compress=True)
+        bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False, compress=True)
     except RuntimeError as e:
         return str(e).strip().removeprefix("Error: ")[:300]
+    here["saved"] = stamp()
     return ""
 
 
@@ -312,7 +375,7 @@ def after(measured=True):
 def answer(what, *args):
     """What Chimera calls."""
     try:
-        return {"gave": {"after": after, "look": look, "model": model, "measure": measure}[what](*args)}
+        return {"gave": {"after": after, "fresh": fresh, "look": look, "model": model, "measure": measure}[what](*args)}
     except Told as e:
         return {"why": str(e)}
 

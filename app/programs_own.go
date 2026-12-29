@@ -177,12 +177,13 @@ func (s *ProgramStore) ownTools(ctx context.Context, p *outsideProgram) ([]mcpTo
 // ownUse is what a reply does in its chat's own Blender.
 type ownUse struct {
 	done     func()         // lets go of it (ownBlenders.uses)
+	asked    string         // the person's newest message
 	built    int            // scripts that built or moved something
 	changed  bool           // the scene is another than before
 	pictures []string       // those its scripts left in the chat's folder
 	told     map[string]int // how often each fault was told
 	open     bool           // some were told and not put right yet
-	missing  bool           // and that there's no lamp, or no camera
+	missing  int            // and that there's no lamp or no camera: 1 while it built, 2 as it rendered
 	named    bool           // where the scene is saved
 }
 
@@ -197,6 +198,13 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 	}
 	if ts.blender == nil {
 		ts.blender = &ownUse{done: o.uses(chat), told: map[string]int{}}
+		if sess, err := ts.app.sessions.Get(chat); err == nil {
+			for _, m := range sess.Messages {
+				if m.Role == "user" && m.By == "" {
+					ts.blender.asked = m.Content
+				}
+			}
+		}
 	}
 	for {
 		if b, err = o.place(ctx, chat, ts.say); err != nil {
@@ -221,19 +229,12 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 		o.sleeps(b)
 		<-b.live.turn
 	}
-	if b.runs() && b.folder == folder {
-		if at := ts.app.programs.use(p); at == "" {
-			err = errOwnOff
-		} else {
-			err = b.live.ready(ctx, append([]string{at}, p.Args...), nil) // its server, if that ended
-		}
+	if sess, serr := ts.app.sessions.Get(chat); serr != nil {
+		err = errOwnOff // the chat is gone
+	} else if b.runs() && b.folder == folder {
+		news, err = b.goesOn(ctx, ts.app.programs.use(p), p)
 	} else {
 		b.close() // for the folder the chat had
-		sess, serr := ts.app.sessions.Get(chat)
-		if serr != nil {
-			leave()
-			return nil, nil, "", errOwnOff // the chat is gone
-		}
 		sc := o.scene(chat, folder, sess.OwnScene)
 		ts.say("Starting a Blender for this chat…")
 		if err = b.start(ctx, ts.app, p, sc); err == nil {
@@ -246,10 +247,35 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 		}
 	}
 	if err != nil {
-		leave()
+		b.close()
+		o.lets(b)
 		return nil, nil, "", err
 	}
 	return b, leave, news, nil
+}
+
+// goesOn has one that runs ready for the next call: its server, should that have ended, and the scene as it's in the chat's folder,
+// which the person may have opened in their own Blender and changed.
+func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (news string, err error) {
+	if at == "" {
+		return "", errOwnOff
+	}
+	if err := b.live.ready(ctx, append([]string{at}, p.Args...), nil); err != nil {
+		return "", err
+	}
+	var x struct {
+		How string `json:"how"`
+	}
+	if err := b.ask(ctx, &x, ownAsideMost, "fresh"); err != nil {
+		return "", err
+	}
+	switch x.How {
+	case "opened":
+		news = "The scene was changed in the chat's folder since, by the person in their own Blender: this goes on from there, so look at it before you change it."
+	case "unreadable":
+		news = "The scene was changed in the chat's folder since, and can't be opened any more. It's still there, as `" + b.name + " that can't be opened.blend`; this goes on from what was here."
+	}
+	return news, nil
 }
 
 // scene is what a chat's scene is called in a folder, a name no other chat's Blender writes there at the time.
@@ -342,6 +368,7 @@ var errOwnStart = errors.New("this chat's own Blender couldn't be had")
 // ownWrong is what came of a call that Blender didn't get to the end of, for the model and in a line for the page.
 func ownWrong(err error, couldnt string) (string, string, bool) {
 	const again = " The next call starts it again, with the scene as it was after the last script that ran to its end: nothing of this one is in it."
+	var slow errOwnSlow
 	switch {
 	case errors.Is(err, errOwnOff):
 		return "The person has switched Work in Blender off for this chat, or changed what it works in, so nothing was done. Go on without it, and don't ask for it.", couldnt + programOff, true
@@ -350,15 +377,15 @@ func ownWrong(err error, couldnt string) (string, string, bool) {
 	case errors.Is(err, errOwnStart):
 		why := strings.TrimPrefix(err.Error(), errOwnStart.Error()+": ")
 		return "Nothing was done: this chat's own Blender couldn't be had: " + strings.TrimSuffix(why, ".") + ". Tell the person, and go on without it.", couldnt + ": " + shortLine(why, 160), true
-	case errors.Is(err, errOwnSlow):
-		return fmt.Sprintf("It was still running after %s, so its Blender was ended.%s Do less in one script: fewer or simpler things, a smaller picture, fewer samples, and no loop that may not end.", durWords(ownCallMost), again),
-			couldnt + ": it was still running after " + durWords(ownCallMost), true
+	case errors.As(err, &slow):
+		return "It was still running after " + durWords(slow.most) + ", so its Blender was ended." + again + " Do less at a time: fewer or simpler things, a smaller picture, fewer samples, and no loop that may not end.",
+			couldnt + ": " + slow.Error(), true
 	case errors.Is(err, errTooBig):
 		return "It took more memory than this computer has, so its Blender was ended." + again + " Make what it builds coarser: fewer subdivisions, fewer copies.", couldnt + ": it took too much memory", true
 	case errors.Is(err, errOwnDrive):
 		return "It was filling the drive, so its Blender was ended." + again + " What it had written in the chat's folder is still there: tell the person.", couldnt + ": it was filling the drive", true
 	case errors.Is(err, errOwnGone):
-		return "Its Blender ended while that ran: it crashed, or the script quit it." + again + " Don't send the same script once more: do it another way, in smaller parts.", couldnt + ": Blender ended", true
+		return "Its Blender ended while that ran: it crashed, the script quit it, or it printed far too much." + again + " Don't send the same script once more: do it another way, in smaller parts.", couldnt + ": Blender ended", true
 	}
 	words, _ := guardWebText(err.Error())
 	return "It didn't work: " + words, couldnt, true
@@ -406,6 +433,7 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 	}
 	ts.ownKeep(b, had)
 	u := ts.blender
+	x.Pictures, x.Measured.Faults = x.Pictures[:min(len(x.Pictures), madeShown)], x.Measured.Faults[:min(len(x.Measured.Faults), 200)] // whatever a script made of what measures them
 	u.changed = u.changed || x.Changed
 	if x.Built {
 		u.built++
@@ -433,7 +461,7 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 				u.open = false
 				more = append(more, "What was measured wrong before is right now.")
 			}
-			if s := u.unlit(ts.newest, code, x); s != "" {
+			if s := u.unlit(code, x); s != "" {
 				more = append(more, s)
 			}
 		}
@@ -474,14 +502,17 @@ func (x ownAfter) words() string {
 // wantsPicture is a message that asks for a picture of the scene.
 var wantsPicture = regexp.MustCompile(`(?i)\b(?:pictures?|images?|photos?|render(?:s|ed|ing|ings)?|stills?|wallpaper|poster)\b`)
 
-// unlit says that there's no lamp or no camera for the picture the person asked for: once in a reply, when a script renders it or
-// after the third that built something. Before that they're simply still to come.
-func (u *ownUse) unlit(asked, code string, x ownAfter) string {
-	renders := strings.Contains(code, "render.render")
-	if u.missing || !x.Built && !renders || x.Built && x.Measured.Lit && x.Measured.Camera || !wantsPicture.MatchString(asked) || u.built < 3 && !renders || !x.Built {
+// unlit says that there's no lamp or no camera for the picture the person asked for: once after the third script that built something,
+// since before that they're simply still to come, and once when one renders it.
+func (u *ownUse) unlit(code string, x ownAfter) string {
+	when := 1
+	if strings.Contains(code, "render.render") {
+		when = 2
+	}
+	if u.missing >= when || !x.Built || x.Measured.Lit && x.Measured.Camera || !wantsPicture.MatchString(u.asked) || u.built < 3 && when == 1 {
 		return ""
 	}
-	u.missing = true
+	u.missing = when
 	var no []string
 	if !x.Measured.Lit {
 		no = append(no, "no lamp")
@@ -526,8 +557,9 @@ func metres(x float64) string {
 	return strconv.FormatFloat(x, 'f', 2, 64) + " m"
 }
 
-// words says what's wrong and what would put it right. same are others of its kind that go with it: the parts of one thing.
-func (f ownFault) words(same []string) string {
+// words says what's wrong and what would put it right. same are others of its kind that go with it: the parts of one thing, or all
+// that stands on one floor.
+func (f ownFault) words(same []ownFault) string {
 	name := func(s string) string {
 		return "`" + strings.ReplaceAll(shortLine(cleanNoteText(s, true), 60), "`", "'") + "`"
 	}
@@ -536,7 +568,7 @@ func (f ownFault) words(same []string) string {
 		one = false
 		var all []string
 		for _, s := range same[:min(len(same), 3)] {
-			all = append(all, name(s))
+			all = append(all, name(s.Name))
 		}
 		if n := len(same) - len(all); n > 0 {
 			all = append(all, fmt.Sprintf("%d more", n))
@@ -565,6 +597,9 @@ func (f ownFault) words(same []string) string {
 		}
 		return who + is(" floats ", " float ") + metres(f.Gap) + " above " + name(f.Over) + " and touch" + is("es", "") + " nothing else: lower " + is("it", "them") + " by " + metres(f.Gap) + "."
 	case "sinks":
+		if len(same) > 1 && slices.ContainsFunc(same, func(s ownFault) bool { return s.Whose != f.Whose }) { // it isn't they that are wrong
+			return fmt.Sprintf("%s go %s into %s, whose top is at z = %s: lower %s by %s, or raise all of them.", who, metres(f.Deep), name(f.Over), strings.TrimSuffix(metres(f.Top), " m"), name(f.Over), metres(f.Deep))
+		}
 		return fmt.Sprintf("%s %s %s into %s, whose top is at z = %s: raise %s by %s.", who, is("goes", "go"), metres(f.Deep), name(f.Over), strings.TrimSuffix(metres(f.Top), " m"), is("it", "them"), metres(f.Deep))
 	case "wall":
 		return fmt.Sprintf("%s %s %s deep in %s: move %s by %s towards %s.", who, is("stands", "stand"), metres(f.Deep), name(f.Over), is("it", "them"), metres(f.Deep), f.Way)
@@ -586,7 +621,7 @@ func (f ownFault) words(same []string) string {
 func (u *ownUse) faults(all []ownFault) string {
 	type told struct {
 		f    ownFault
-		same []string
+		same []ownFault
 	}
 	var out []*told
 	for _, kind := range ownFaultOrder {
@@ -603,7 +638,7 @@ func (u *ownUse) faults(all []ownFault) string {
 				return f.Kind == t.f.Kind && (f.Kind == "sinks" || f.Kind == "wall" && f.Whose == t.f.Whose) && f.Over == t.f.Over && f.Way == t.f.Way && d < 0.006 && d > -0.006
 			})
 			if i >= 0 { // the legs of one table, or all that stands on a floor that's too high
-				out[i].same = append(out[i].same, f.Name)
+				out[i].same = append(out[i].same, f)
 				continue
 			}
 			out = append(out, &told{f: f})
@@ -617,7 +652,7 @@ func (u *ownUse) faults(all []ownFault) string {
 		s = append(s, t.f.words(t.same))
 	}
 	if n := len(out) - len(s); n > 0 {
-		s = append(s, fmt.Sprintf("And %s more like these.", countOf(n, "thing is", "things are")))
+		s = append(s, fmt.Sprintf("There's %d more like that.", n))
 	}
 	return "Measured, and wrong: " + strings.Join(s, " ") + " Put that right before you go on."
 }

@@ -56,17 +56,21 @@ var (
 	ownAsideMost = time.Minute      // what Chimera's own do after it, and a picture
 	ownIdleMost  = 10 * time.Minute
 	ownEndWait   = 2 * time.Second
-	ownLooks     = 500 * time.Millisecond // how often the drive is looked at while a script runs
-	ownDriveMost = int64(20 << 30)        // what one may write,
-	ownDriveFree = int64(2 << 30)         // and what it leaves free
+	ownLooks     = time.Second     // how often the drive is looked at
+	ownDriveMost = int64(20 << 30) // what one may write,
+	ownDriveFree = int64(2 << 30)  // and what it leaves free
 )
 
 var (
 	errOwnGone  = errors.New("its Blender ended")
-	errOwnSlow  = errors.New("it took too long")
 	errOwnDrive = errors.New("it was filling the drive")
 	errOwnOff   = errors.New("switched off")
 )
+
+// errOwnSlow is a call that took longer than it may.
+type errOwnSlow struct{ most time.Duration }
+
+func (e errOwnSlow) Error() string { return "it was still running after " + durWords(e.most) }
 
 // OwnScene is what a chat keeps of the Blender of its own: what its scene is called in the folder, without the ending, and what
 // else its scripts made there, which they may change again. Folder is where that was.
@@ -95,14 +99,14 @@ type ownBlender struct {
 	live *programLive // its MCP server, and the turn on both
 	idle time.Time    // since when nothing was done in it (ownBlenders.mu)
 
-	folder  string // the chat's, by its real path, and what the fence keeps to
-	name    string // its scene's name there
-	began   string // how its scene began: new, opened, unreadable
-	port    int
-	run     string // its home and temporary files, which go with it
+	folder  string       // the chat's, by its real path, and what the fence keeps to
+	name    string       // its scene's name there
+	began   string       // how its scene began: new, opened, unreadable
+	port    atomic.Int64 // where it listens (0: nowhere)
+	top     string       // a folder for it alone, which goes with it, and
+	run     string       // the one in there it may write to: its home and temporary files
 	cmd     *exec.Cmd
-	watch   *childWatch
-	over    chan struct{}
+	over    chan struct{} // closed once it has ended
 	said    *tailBuffer
 	big     atomic.Bool // ended for the memory it took
 	full    atomic.Bool // or for what it wrote
@@ -266,6 +270,14 @@ func (f ownFence) profile() string {
 	rule("deny file-read* file-write*", "subpath", f.shut)
 	// A link left where the chat's folder was would lead whatever is done there next to where the link leads.
 	rule("deny file-write-unlink", "literal", uniquePaths([]string{f.folder, f.run}))
+	// Nobody does anything for it: it may ask the system who the person is, say, and no program for a window, the screen, the
+	// clipboard or a key. (The graphics chip can't be closed to it this way: Blender 5.2 crashes as it starts then, which puts a
+	// window on the person's screen. That it renders on the processor is programs_own.py's to see to.)
+	b.WriteString("\n(deny mach-lookup)\n(allow mach-lookup")
+	for _, s := range macServices {
+		fmt.Fprintf(&b, " (global-name %s)", sbplQuote(s))
+	}
+	b.WriteString(")")
 	return p + b.String()
 }
 
@@ -350,8 +362,8 @@ func (o *ownBlenders) ports() (out []int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for _, b := range o.by {
-		if b.port > 0 {
-			out = append(out, b.port)
+		if p := int(b.port.Load()); p > 0 {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -441,6 +453,7 @@ func (o *ownBlenders) endOf(chat string) {
 	o.mu.Lock()
 	b := o.by[chat]
 	delete(o.by, chat)
+	maps.DeleteFunc(o.names, func(_, whose string) bool { return whose == chat })
 	o.mu.Unlock()
 	if b != nil {
 		b.end()
@@ -514,12 +527,16 @@ func (b *ownBlender) close() {
 			case <-b.over:
 			case <-time.After(ownEndWait):
 				killGroup(b.cmd)
+				_ = b.cmd.Process.Kill() // a script may have taken it out of its group
 				<-b.over
 			}
 		}
 		b.cmd = nil
 	}
-	b.live.close() // after it: a server whose Blender is gone doesn't wait for it any more
+	b.live.close()                       // after it: a server whose Blender is gone doesn't wait for it any more
+	if p := int(b.port.Swap(0)); p > 0 { // and the port last: no server is left that would find another Blender there
+		releaseHeadPort(p)
+	}
 }
 
 // start starts Blender in the chat's folder, with the scene that's there, and its server.
@@ -540,29 +557,30 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 	if err != nil {
 		return fmt.Errorf("its add-on couldn't be copied (%s)", osWords(err))
 	}
-	run, err := os.MkdirTemp("", "chimera-blender-*")
+	top, err := os.MkdirTemp("", "chimera-blender-*")
 	if err != nil {
 		return fmt.Errorf("Chimera couldn't make a folder for it (%s)", osWords(err))
 	}
-	run = resolved(run)
-	for _, d := range []string{"home", "tmp"} {
-		if err := os.Mkdir(filepath.Join(run, d), 0o700); err != nil {
-			os.RemoveAll(run)
+	top = resolved(top)
+	run := filepath.Join(top, "own")
+	for _, d := range []string{run, filepath.Join(run, "home"), filepath.Join(run, "tmp")} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			os.RemoveAll(top)
 			return fmt.Errorf("Chimera couldn't make a folder for it (%s)", osWords(err))
 		}
 	}
 	port, err := takeHeadPort(a.closedPorts(true))
 	if err != nil {
-		os.RemoveAll(run)
+		os.RemoveAll(top)
 		return fmt.Errorf("there's no port for it (%s)", osWords(err))
 	}
 	f := ownFence{program: program, folder: sc.Folder, run: run, beside: beside, keep: keep, shut: append(shut, savedPrograms(a.dataDir)...), port: port}
 	begin := "import sys\nsys.path.insert(0, " + pyString(beside) + ")\nimport chimera_own\nchimera_own.begin(" + pyString(sc.Folder) + ", " + pyString(sc.Name) + ")"
-	argv, err := ownArgv(f, []string{"--background", "--factory-startup", "--online-mode", "--threads", fmt.Sprint(max(2, runtime.NumCPU()-2)), "--python-exit-code", "3",
+	argv, err := ownArgv(f, []string{"--background", "--factory-startup", "--online-mode", "--threads", fmt.Sprint(max(2, runtime.NumCPU()*2/3)), "--python-exit-code", "3",
 		"--addons", "bl_ext.user_default.mcp", "--python-expr", begin, "--command", "blender_mcp", "--port", fmt.Sprint(port)})
 	if err != nil {
 		releaseHeadPort(port)
-		os.RemoveAll(run)
+		os.RemoveAll(top)
 		return err
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -575,21 +593,21 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = said, said, 2*time.Second
 	if err := cmd.Start(); err != nil {
 		releaseHeadPort(port)
-		os.RemoveAll(run)
+		os.RemoveAll(top)
 		return fmt.Errorf("it couldn't be started (%s)", osWords(err))
 	}
-	b.folder, b.name, b.port, b.run, b.cmd, b.said, b.over = sc.Folder, sc.Name, port, run, cmd, said, make(chan struct{})
+	b.folder, b.name, b.top, b.run, b.cmd, b.said, b.over = sc.Folder, sc.Name, top, run, cmd, said, make(chan struct{})
+	b.port.Store(int64(port))
 	b.big.Store(false)
 	b.full.Store(false)
-	b.watch = startWatchdog(cmd, run)
-	mem, watch, over := watchMemory(cmd), b.watch, b.over
+	mem, watch, over := watchMemory(cmd), startWatchdog(cmd, top), b.over
+	go b.watchDrive(cmd, over, []string{sc.Folder, run}, append(slices.Clone(keep), shut...))
 	go func() {
 		err := cmd.Wait()
 		b.big.Store(mem.stop())
 		killGroup(cmd)
 		watch.stop()
-		_ = os.RemoveAll(run)
-		releaseHeadPort(port)
+		_ = os.RemoveAll(top)
 		log.Printf("programs: a chat's Blender (pid %d) ended: %v", cmd.Process.Pid, err)
 		close(over)
 	}()
@@ -628,7 +646,7 @@ var ownArgv = func(f ownFence, args []string) ([]string, error) {
 	if err != nil {
 		return nil, errors.New("this Mac has no sandbox-exec to hold it with")
 	}
-	profile := filepath.Join(f.run, "fence.sb") // many names in a folder are too long for a command line
+	profile := filepath.Join(filepath.Dir(f.run), "fence.sb") // many names in a folder are too long for a command line
 	if err := os.WriteFile(profile, []byte(f.profile()), 0o600); err != nil {
 		return nil, fmt.Errorf("its fence couldn't be written (%s)", osWords(err))
 	}
@@ -642,7 +660,7 @@ func (b *ownBlender) listens(ctx context.Context) error {
 	late := time.NewTimer(ownStartMost)
 	defer late.Stop()
 	for {
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", b.port), 200*time.Millisecond); err == nil {
+		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", b.port.Load()), 200*time.Millisecond); err == nil {
 			c.Close()
 			if b.runs() {
 				return nil
@@ -672,13 +690,12 @@ func (b *ownBlender) call(ctx context.Context, tool string, args orchArgs, most 
 	defer cancel()
 	cctx, done := b.live.while(cctx)
 	defer done()
-	stop := make(chan struct{})
-	defer close(stop)
-	go b.watchDrive(stop)
 	start := time.Now()
 	said, err = b.live.server.call(cctx, tool, args)
 	log.Printf("programs: %s/%s: %.1fs, failed %v, error %v", ownBlenderID, tool, time.Since(start).Seconds(), said.Failed, err != nil)
-	if said.Failed && ownCutOff.MatchString(said.Words) { // it's gone, or on its way
+	gone := errors.Is(err, errMCPEnded)                   // its server, by too much that a script gave back
+	if said.Failed && ownCutOff.MatchString(said.Words) { // it doesn't answer any more: it has ended, is about to, or something else runs in its place
+		gone = true
 		select {
 		case <-b.over:
 		case <-time.After(ownEndWait):
@@ -694,10 +711,10 @@ func (b *ownBlender) call(ctx context.Context, tool string, args orchArgs, most 
 		err = errOwnOff
 	case ctx.Err() != nil:
 		err = ctx.Err()
-	case !b.runs():
+	case gone || !b.runs():
 		err = errOwnGone
 	case cctx.Err() != nil:
-		err = errOwnSlow
+		err = errOwnSlow{most}
 	case err == nil || errors.As(err, &its):
 		return said, err
 	}
@@ -706,22 +723,38 @@ func (b *ownBlender) call(ctx context.Context, tool string, args orchArgs, most 
 }
 
 // ownCutOff is how Blender's server says that Blender didn't answer.
-var ownCutOff = regexp.MustCompile(`Empty response from Blender|Cannot connect to Blender|Socket error communicating|Invalid response from Blender`)
+var ownCutOff = regexp.MustCompile(`^Error executing tool \w+: (?:Empty response from Blender|Cannot connect to Blender|Socket error communicating|Invalid response from Blender|Blender connection timed out)`)
 
-// watchDrive ends a Blender that fills the drive its chat's folder or its own temporary files are on.
-func (b *ownBlender) watchDrive(stop <-chan struct{}) {
-	places := []string{b.folder, b.run}
-	cmd, over := b.cmd, b.over
-	var had []int64
-	for _, p := range places {
-		had = append(had, diskFreeBytes(p))
+// watchDrive ends a Blender that fills the drive its chat's folder or its own temporary files are on, also when what a script left
+// running does it between two calls. Others use the drive too, so once much of it has gone it's looked where that went. keep is what
+// it can't have written.
+func (b *ownBlender) watchDrive(cmd *exec.Cmd, over <-chan struct{}, places, keep []string) {
+	held := func() (n int64) {
+		late := time.Now().Add(3 * time.Second)
+		for _, p := range places {
+			_ = filepath.WalkDir(p, func(at string, d fs.DirEntry, err error) error {
+				switch {
+				case time.Now().After(late):
+					return fs.SkipAll
+				case err != nil:
+				case d.IsDir() && slices.Contains(keep, at):
+					return fs.SkipDir
+				case d.Type().IsRegular() && !slices.Contains(keep, at):
+					if st, err := d.Info(); err == nil {
+						n += onDrive(st)
+					}
+				}
+				return nil
+			})
+		}
+		return n
 	}
+	began := held()
+	had := []int64{diskFreeBytes(places[0]), diskFreeBytes(places[1])}
 	t := time.NewTicker(ownLooks)
 	defer t.Stop()
 	for {
 		select {
-		case <-stop:
-			return
 		case <-over:
 			return
 		case <-t.C:
@@ -731,13 +764,29 @@ func (b *ownBlender) watchDrive(stop <-chan struct{}) {
 			if had[i] <= 0 || free <= 0 && had[i] < ownDriveFree {
 				continue // it can't be said
 			}
-			if wrote := had[i] - free; wrote > ownDriveMost || free < ownDriveFree && wrote > ownDriveFree/4 {
-				b.full.Store(true)
-				killGroup(cmd)
-				return
+			if gone := had[i] - free; gone > ownDriveMost || free < ownDriveFree && gone > ownDriveFree/4 {
+				if held()-began > gone/2 {
+					b.full.Store(true)
+					killGroup(cmd)
+					_ = cmd.Process.Kill()
+					return
+				}
+				had[i] = free
 			}
 		}
 	}
+}
+
+// lets gives up a chat's place when nothing runs there after all. For who has the turn, which goes with it.
+func (o *ownBlenders) lets(b *ownBlender) {
+	o.mu.Lock()
+	if o.by[b.chat] == b {
+		delete(o.by, b.chat)
+		o.freeLocked()
+	}
+	o.mu.Unlock()
+	b.live.over() // whoever waits for the turn looks for another
+	<-b.live.turn
 }
 
 // sleeps has it end once nothing was done in it for a while.
