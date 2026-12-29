@@ -798,7 +798,7 @@ func (p *ollamaPlaces) anewWhileIdle(at ollamaStart, n int) (did bool, err error
 	return true, errors.New("Ollama was closed and doesn't answer again. Open it yourself")
 }
 
-// usedNow asks once more, just before it's closed, whether another program has begun to use it since the last look.
+// usedNow asks once more, just before it's closed or stopped, whether another program has begun to use it since the last look.
 func (p *ollamaPlaces) usedNow(at ollamaStart) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

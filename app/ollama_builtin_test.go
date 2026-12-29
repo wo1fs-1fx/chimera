@@ -83,7 +83,8 @@ func TestFakeOllamaProgram(t *testing.T) {
 }
 
 // fakeOllamaAnswers is an Ollama with one model, which uses tools with OLLAMA_FAKE_TOOLS set. Asked "slowly", it takes
-// its time over the answer, and "with a command" it wants to run one first. With OLLAMA_FAKE_LOADED its model is in the memory.
+// its time over the answer, and "with a command" it wants to run one first. Its model is in the memory while the file
+// that OLLAMA_FAKE_LOADED names is there.
 func fakeOllamaAnswers(version, model string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"version": version}) })
@@ -91,11 +92,13 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 		writeJSON(w, 200, map[string]any{"models": []any{map[string]any{"name": model, "model": model, "size": 800_000_000, "digest": "d1",
 			"details": map[string]any{"family": "llama", "parameter_size": "1.2B", "quantization_level": "Q4_K_M"}}}})
 	})
-	loaded := []any{}
-	if os.Getenv("OLLAMA_FAKE_LOADED") != "" {
-		loaded = append(loaded, map[string]any{"name": model, "model": model, "digest": "d1"})
-	}
-	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": loaded}) })
+	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) {
+		loaded := []any{}
+		if at := os.Getenv("OLLAMA_FAKE_LOADED"); at != "" && fileExists(at) {
+			loaded = append(loaded, map[string]any{"name": model, "model": model, "digest": "d1"})
+		}
+		writeJSON(w, 200, map[string]any{"models": loaded})
+	})
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
 		caps, window := []string{"completion", "thinking", "vision"}, 8192
 		if os.Getenv("OLLAMA_FAKE_TOOLS") != "" {

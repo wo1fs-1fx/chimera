@@ -389,7 +389,7 @@ func (b *builtinOllama) mind(p *ownServer) {
 	// and has one started again or goes on with the app's: nothing is asked of a server on its way out.
 	ollamaUse.gate.Lock()
 	defer ollamaUse.gate.Unlock()
-	if ollamaIdleFor() <= ownIdle {
+	if ollamaIdleFor() <= ownIdle || places > 0 && b.mon.places.usedNow(b.mon.places.now()) {
 		return
 	}
 	if off {

@@ -1430,7 +1430,11 @@ func TestAnotherProgramsAnswerFromChimerasOwnIsntCutOff(t *testing.T) {
 		}
 		return 1e6
 	}
-	t.Setenv("OLLAMA_FAKE_LOADED", "1")
+	loaded := filepath.Join(t.TempDir(), "loaded")
+	if err := os.WriteFile(loaded, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OLLAMA_FAKE_LOADED", loaded)
 	go o.ollama.loop()
 	longWait(t, "Chimera's own Ollama", o.ours)
 	writes.Store(true)
@@ -1455,6 +1459,42 @@ func TestAnotherProgramsAnswerFromChimerasOwnIsntCutOff(t *testing.T) {
 		o.ollama.Kick()
 		return o.ours() && o.starts() == 2 && o.ollama.places.now().gives(false) == 3
 	})
+}
+
+// What another program has begun since the last look, seconds ago, isn't cut off either.
+func TestWhatBeginsWithChimerasOwnAtTheLastMomentIsntCutOff(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 96}
+	o.packed(t, "99.0.1", nil)
+	idle, clients := ownIdle, portClients
+	t.Cleanup(func() { ownIdle, portClients = idle, clients })
+	ownIdle = 100 * time.Millisecond
+	portClients = func(string, int) int { return 1 }
+	loaded := filepath.Join(t.TempDir(), "loaded")
+	t.Setenv("OLLAMA_FAKE_LOADED", loaded)
+	if err := o.ollama.Start(time.Minute, true); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := o.lastPID(t)
+	minds := func() {
+		time.Sleep(3 * ownIdle)
+		o.b.mu.Lock()
+		p := o.b.proc
+		o.b.mu.Unlock()
+		o.b.mind(p)
+	}
+	o.updateConfig(func(c *Config) { c.MaxSlots = 3 })
+	o.ollama.check() // nothing is loaded yet
+	if err := os.WriteFile(loaded, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if minds(); !alive(server) {
+		t.Fatal("it was stopped as another program had just begun")
+	}
+	_ = os.Remove(loaded)
+	o.ollama.check()
+	minds()
+	gone(t, "the server, once nobody uses it", server)
 }
 
 // Chimera's own gets its number with nobody asked. So a big model that its person keeps to themselves is weighed as well: with more
