@@ -152,6 +152,7 @@ type generation struct {
 	waits      bool           // its model has nothing to do until something it asked for is made (engine_tools_reach.go)
 	undos      []fileChange   // SessionMessage.Undos
 	hydra      string         // why one computer writes it, with Hydra on (hydra_way.go)
+	tried      *triedFiles    // and the page it leaves in the chat's folder, as it's tried out (hydra_tried.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -576,6 +577,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50), AutoCompact: auto}
 	if req.Twins {
 		run.Twin = g.twinRounds(gen, req) // Romulus & Remus, for a reply with tools (twins_tools.go)
+	}
+	if req.Hydra { // what one computer builds is tried out (hydra_tried.go)
+		run.Twin, run.TwinSays = g.triesFiles(gen, req.Better, run.Twin), triedSays
 	}
 	if req.Orchestra {
 		gen.orch = &orchReply{req: req, again: again} // the pieces are made before it's written (orchestra_chat.go)
@@ -1025,7 +1029,11 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
 	g.twinKeep(gen, final)
+	final = g.triedOver(ctx, gen, final)
 	final = g.orchestrated(ctx, gen, final)
+	if gen.tried != nil && final.Type == "done" && final.DoneReason != "length" && ctx.Err() == nil { // a page in its answer
+		g.tryReply(ctx, gen, gen.tried.better, g.mendsBeside(engine, history))
+	}
 	if run.Jobs != nil { // the files other computers are still writing; the rest go on (engine_tools_jobs.go)
 		final = run.Jobs.settle(ctx, final)
 	}
@@ -1850,6 +1858,13 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		// had them before it ended.
 		if req.Twins && gen.tools == nil && final.DoneReason != "length" && ctx.Err() == nil {
 			g.twinTurns(ctx, gen, req, sreq)
+		}
+		if req.Hydra && final.DoneReason != "length" && ctx.Err() == nil { // hydra_tried.go
+			mend := g.mendsReply(gen, req, sreq)
+			if gen.tools != nil {
+				mend = g.mendsBeside(gen.tools.engine, history)
+			}
+			g.tryReply(ctx, gen, req.Better, mend)
 		}
 	}
 	if final.Type == "done" && docHits > 0 {
