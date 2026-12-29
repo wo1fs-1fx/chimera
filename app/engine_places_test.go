@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -415,6 +416,13 @@ func TestFakePlacesServer(t *testing.T) {
 		}
 	}
 	note(map[string]any{"ev": "start", "window": window, "env": os.Getenv("LLAMA_ARG_KV_UNIFIED")})
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt)
+	go func() { // in its own time, like a real one: by then it has noted the requests that nobody listens to any more
+		<-stop
+		time.Sleep(150 * time.Millisecond)
+		os.Exit(0)
+	}()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
 	mux.HandleFunc("GET /props", func(w http.ResponseWriter, r *http.Request) {

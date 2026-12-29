@@ -91,7 +91,7 @@ for (const [e, steps, want] of [
   [{ places: 3, shares: true }, 4, "answers up to 8K tokens, writes up to 3 replies at once, as long as they fit in its window together."],
   [{ places: 4, shares: true }, 2, "writes up to 2 replies at once, as long as they fit in its window together."],
   [{ places: 3 }, 3, "writes up to 3 replies at once, each with that much context."],
-  [{ places: 3, shares: true }, 1, "it could write 3 replies at once, but “Steps at once” in Settings is 1."],
+  [{ places: 3, shares: true }, 1, "could write 3 replies at once, but “Steps at once” in Settings is 1."],
 ]) {
   const html = cardWith(e, steps);
   ok(want ? html.includes(want) : !html.includes("at once"), `${JSON.stringify(e)} with ${steps} steps: ${html}`);

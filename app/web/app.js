@@ -7419,7 +7419,7 @@ function engineLine(e, typing) {
 // that isn't known yet, or is one.
 function placesWords(e, steps) {
   if (!(e.places > 1)) return "";
-  if (steps < 2) return `it could write ${e.places} replies at once, but “Steps at once” in Settings is 1`;
+  if (steps < 2) return `could write ${e.places} replies at once, but “Steps at once” in Settings is 1`;
   return `writes up to ${Math.min(e.places, steps)} replies at once${e.shares ? ", as long as they fit in its window together" : ", each with that much context"}`;
 }
 // And beside “Steps at once” in Settings.
