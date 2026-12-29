@@ -49,6 +49,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 - **The steps of long runs keep their files in one place.** Every step that was shown a picture had made a folder of its own beside your chats' in Documents → Chimera, thousands in one night. Now all of them are in **Steps of long runs** there. What a run made is in the run's own folder, as before.
 - **A chat's folder can move.** Pick it at its new place, in **Session**, and the pictures of the chat's messages show again.
+- **Children in pictures stay dressed, whatever happens in the scene.** The rule for that also knows somebody who undresses, for every picture tool.
 
 ### 1.5.3: two mends to the runs
 
