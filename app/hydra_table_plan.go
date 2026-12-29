@@ -188,6 +188,7 @@ func readTablePlan(answer, message string) (*tablePlan, []string) {
 	if len(p.Columns) == 0 {
 		return nil, []string{"it can't be read as JSON"}
 	}
+	p.limitDays()
 	bad := p.faults()
 	if p.tidy(); p.Row == "" || len(p.Columns) == 0 {
 		return nil, bad
@@ -358,12 +359,16 @@ func (p *tablePlan) faults() (bad []string) {
 		}
 	}
 	for _, x := range p.Limits {
-		if x == nil {
+		if x == nil || limitSaid(x.Least)+limitSaid(x.Most) == "" { // the form, filled in with nothing
+			continue
+		}
+		if strings.TrimSpace(x.Column) == "" {
+			bad = append(bad, fmt.Sprintf("the limit %q has no column: make one that holds it, and name it there", firstOf(x.Asked, limitSaid(x.Least), limitSaid(x.Most))))
 			continue
 		}
 		at := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) })
 		if at < 0 {
-			bad = append(bad, fmt.Sprintf("a limit is on %q, and there's no such column", x.Column))
+			bad = append(bad, fmt.Sprintf(`a limit is on %q, and there's no such column: add it to "columns"`, x.Column))
 			continue
 		}
 		for _, v := range []any{x.Least, x.Most} {
@@ -373,6 +378,23 @@ func (p *tablePlan) faults() (bad []string) {
 		}
 	}
 	return bad
+}
+
+// limitDays gives a day the message sets as a limit a column that holds it, where a plan has none: "since September 2026".
+func (p *tablePlan) limitDays() {
+	for _, x := range p.Limits {
+		if x == nil {
+			continue
+		}
+		s := firstOf(limitSaid(x.Least), limitSaid(x.Most))
+		if d := datesIn(s); len(d) == 0 || len(d[0]) < 7 || !strings.HasPrefix(s, d[0]) || !(&tableColumn{Kind: tableDate}).saidIn(p.message, s) {
+			continue
+		}
+		x.Column = firstOf(strings.TrimSpace(x.Column), "Date")
+		if !slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) }) {
+			p.Columns = append(p.Columns, &tableColumn{Name: x.Column, Kind: tableDate, Counts: "the day, or as much of it as a page says", Look: []string{"released", "published", "announced", "launched", "online", "date"}})
+		}
+	}
 }
 
 // needed is the columns that have to be there although nobody asks for them: what decides which come first, and what the

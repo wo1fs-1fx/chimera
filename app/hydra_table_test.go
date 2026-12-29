@@ -769,3 +769,23 @@ func TestSoManyRowsOfThoseThatComeFirst(t *testing.T) {
 		t.Error("nothing to pick there")
 	}
 }
+
+// A step that may only be so long is cut off there, and its reply doesn't say "Ask it to go on": nobody there could.
+func TestAStepThatMayOnlyBeSoLong(t *testing.T) {
+	a, o := switchApp(t)
+	s, err := a.newRun(runReq{Title: "Parks", Goal: parkMessage, Phases: []RunPhase{{ID: "find"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(s.ID, chatReq{Here: true, Model: "eyes:12b"}, parkMessage)
+	defer l.stop()
+	o.reply = func(string) toolsReply {
+		return toolsReply{lines: []map[string]any{{"message": map[string]any{"role": "assistant", "content": "Elk Canyon and"}, "done": false}, endLineOf("length", 100, 200)}}
+	}
+	for tokens, note := range map[int]bool{200: false, 0: true} {
+		said, err := l.send(context.Background(), l.lanes()[0], hydraPrompt{Phase: "find", Title: "Names", Words: "Name the parks.", Tokens: tokens})
+		if err != nil || said.Text != "Elk Canyon and" || !said.Msg.Cut || (said.Msg.Note != "") != note {
+			t.Errorf("with %d tokens: %v, %+v", tokens, err, said.Msg)
+		}
+	}
+}

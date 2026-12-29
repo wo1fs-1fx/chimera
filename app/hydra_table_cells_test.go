@@ -343,6 +343,17 @@ func TestThePlanOfATable(t *testing.T) {
 	if p.Row != "Each row is one national park in Norland or Westland." {
 		t.Errorf("what a row is says what the columns do: %q", p.Row)
 	}
+	limit := func(s string) string { return strings.Replace(parkPlan, `"limits": []`, `"limits": [`+s+`]`, 1) }
+	if p, bad = readTablePlan(limit(`{"column": "", "least": null, "most": null, "asked": ""}`), parkMessage); len(bad) > 0 || len(p.Limits) > 0 {
+		t.Errorf("a limit with nothing in it: %v", bad)
+	}
+	// A day the message sets as a limit gets its column from the program.
+	for name, want := range map[string]string{"Opened": "Opened", "": "Date"} {
+		p, bad = readTablePlan(limit(`{"column": "`+name+`", "least": "2026-09-01", "most": null, "asked": "since September 2026"}`), parkMessage+" Only those since September 2026.")
+		if len(bad) > 0 || len(p.Columns) != 4 || p.Columns[3].Name != want || p.Columns[3].Kind != tableDate || len(p.Limits) != 1 || p.Limits[0].col != 3 {
+			t.Errorf("%v: %+v", bad, p)
+		}
+	}
 	// A limit on something nobody asked for has a column of its own, which shows that a row belongs.
 	since := strings.Replace(strings.Replace(parkPlan, `"asked": "the year they were founded"`, `"asked": ""`, 1), `"limits": []`, `"limits": [{"column": "Founded", "least": "1950", "most": null, "asked": "since 1950"}]`, 1)
 	if p, bad = readTablePlan(since, parkMessage+" Only those since 1950."); len(bad) > 0 || len(p.Columns) != 3 || len(p.Limits) != 1 {
@@ -392,6 +403,7 @@ func TestThePlanOfATable(t *testing.T) {
 		{change(`"counts": "all of its area"`, `"counts": ""`), parkMessage, `no "counts"`},
 		{change(`"limits": []`, `"limits": [{"column": "Size", "least": 500, "most": null, "asked": "big"}]`), parkMessage, "the limit 500"},
 		{change(`"limits": []`, `"limits": [{"column": "Depth", "least": 500}]`), parkMessage, "no such column"},
+		{change(`"limits": []`, `"limits": [{"column": "", "least": "1950", "asked": "since 1950"}]`), parkMessage + " since 1950", "the limit \"since 1950\" has no column"},
 		{change("in Norland or Westland.", "of the Eastmark company."), parkMessage, `speaks of "Eastmark"`},
 		// The night the table had one row: a name read into two words that are none.
 		{change("one national park in Norland or Westland.", "one NorWest model."), "A table of nor west models with their size, the year they were founded and how many people come a year", `"NorWest", which the message writes as separate words`},
