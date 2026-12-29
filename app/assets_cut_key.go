@@ -24,13 +24,17 @@ const (
 	keyFrame = 100  // a picture is taken this part of its size in from every side: along a strong colour there may be a frame of a few noisy pixels
 )
 
-// colourKey is a colour to draw on: blue, or magenta, which has as much red as blue.
-type colourKey struct{ magenta bool }
+// colourKey is a colour to draw on: blue, magenta, which has as much red as blue, or green.
+type colourKey struct{ magenta, green bool }
 
-// in is how much of the key's colour a colour has: more blue than red or green, or more red and blue than green.
+// in is how much of the key's colour a colour has: more blue than red or green, more red and blue than green, or more green
+// than either.
 func (k *colourKey) in(r, g, b float64) float64 {
 	if k.magenta {
 		return min(r, b) - g
+	}
+	if k.green {
+		return g - max(r, b)
 	}
 	return b - max(r, g)
 }

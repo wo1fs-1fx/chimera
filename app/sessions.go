@@ -189,6 +189,8 @@ type SessionFile struct {
 	Tool bool `json:"tool,omitempty"`
 	// Note: what Chimera found on looking over a 3D model, shown under it (assets_rig.go, assets_stands.go).
 	Note string `json:"note,omitempty"`
+	// Layer: what it is in the chat's painting in layers (assets_layers_chat.go).
+	Layer *keptLayer `json:"layer,omitempty"`
 }
 
 type Session struct {

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The last boat in</title>
+</head>
+<body>
+<script src="parallax.js"></script>
+<script>
+// Space or a click holds the picture, and lets it go on.
+Parallax({
+  title: 'The last boat in',
+  seconds: 48,        // how long the camera takes to go out and come back
+  air: '#2d4256',     // the colour of the sky at the horizon: what's far away goes over into it
+  rain: .5, mist: .6, // from 0 to 1; also snow, dust, embers, fireflies
+  wind: .3,           // from -1 (to the left) to 1
+  layers: [           // from the farthest to the nearest
+    { src: 'assets/sky.jpg', depth: 0 },
+    { src: 'assets/far.png', depth: .2, top: .5, edge: '755446889987199begffdegg', lamps: [[.54, .06, '#ffe49f', 2], [.88, .48, '#ffcf7f'], [.42, .48, '#ffca75']] },
+    { src: 'assets/boat.png', depth: .47, thing: true, height: .3, moves: 'bob', lamps: [[.72, .03, '#ffd78c']] },
+    { src: 'assets/houses.png', depth: .73, top: .45, edge: '657b94214dgrrra875347778', lamps: [[.45, .53, '#ffdc87', 1.5], [.61, .65, '#ffbd59'], [.88, .51, '#ffdc87', 1.5]] },
+    { src: 'assets/pier.png', depth: 1, top: .68, edge: 'sbqrrpkrqqqqqqlqjemmpp1p', lamps: [[.95, .07, '#ffd27b', 2]] },
+  ],
+});
+</script>
+</body>
+</html>

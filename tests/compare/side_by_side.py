@@ -111,7 +111,7 @@ class OllamaAnswers(BaseHTTPRequestHandler):
 
 # Chimera's own skills that the older program doesn't have. A chat that began before one of them hears of it once, which is
 # meant; the newer side has them taken out by its person, so that what's left has to be the same.
-NEW_SKILLS = ('atmosphere', 'pixel-art', 'fx')  # 1.3.7, 1.3.8, 1.3.9
+NEW_SKILLS = ('atmosphere', 'pixel-art', 'fx', 'parallax')  # 1.3.7, 1.3.8, 1.3.9, after 1.5.4
 
 
 class Side:

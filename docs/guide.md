@@ -784,12 +784,22 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 | `comparison-cards` | Products or plans side by side: ratings, pros and cons, a table of specs that marks the best |
 | `three-scene` | A 3D page with three.js that loads a model from the chat's folder and moves its parts by name |
 | `atmosphere` | A 3D picture that moves, with sky, water, mist, light and weather ready-made |
+| `parallax` | A painted scene in layers that a slow camera moves through, with rain, snow, mist and lamps that flicker |
 | `pixel-art` | A page of sprites, moving sprites and tiles in pixel art, with a small scene of them, each to save as a PNG file, or one whole picture that moves |
 | `fx` | A look over any picture that moves or stands: 22 looks, among them five made of letters, a panel of sliders, colour tables from other programs |
 
 What `atmosphere` brings is in `air-kit.js`, which Chimera puts in the chat's folder beside the page: a sky with stars, clouds, a moon, a sun or northern lights, water that mirrors, clouds seen from above, grass, puddles, mist, beams of light, lamps, fire, rain and snow. Models find these the hardest to write, so here they only build what the scene is about: `/atmosphere a lighthouse in a foggy bay at night`. It goes with a game's skill too: `/third-person-shooter /atmosphere …`.
 
 Once two of your computers can make 3D models, a scene is filled with real ones. The model first asks for what it needs, and Chimera has it made on all your computers that can: with two of them up to ten things and four floors or walls, with four eighteen and six, and two or three characters. A thing takes two to five minutes on one computer, so a scene waits about a quarter of an hour for its first ones. What's on the shelf comes at once and doesn't count, so later scenes are quicker. Then the model places them, 30 to 70 pieces in all. With *"all in code"* in your message, or with one computer alone, everything is built in code, and you have the scene in a few minutes.
+
+What `parallax` makes is a painting you look into: `/parallax a harbor at night in the rain`. The model says in a line each what's on four to six layers, from the sky to what's right before the camera. Your picture tools paint them, on all computers that have one, and Chimera cuts them out. Then a slow camera moves through them on a page in the chat, out and back again without a jump, with rain, snow, mist, dust or embers between the layers and a flicker in the lamps that were painted. That takes a few minutes, most of it the painting. Space or a click holds the picture. It stands still by itself where nobody sees it, and where your system asks for less movement.
+
+- It needs a picture tool on this computer or in the network. With none, Chimera says so before anything is begun.
+- *"Make it snow"* or *"slower"* changes the page alone. *"Paint the boat again, larger"* has that one layer made anew, in its place and in the painting's style, and *"add a lighthouse"* one more.
+- The chat isn't tied to its painting. Ask it for a portrait, a 3D model or another skill, and you get that as in any other chat.
+- Picture tools give no clear background, so Chimera has each layer painted on one strong colour and takes it off. A layer that comes with a sky of its own twice over fades out at its top instead.
+- Lamps flicker where a layer's words speak of light, and in a painting by night.
+- It's a painting, not a place: the camera goes a little to the side and forwards, never round a corner. For that there's `atmosphere`.
 
 What `pixel-art` brings is in `pixel.js`, beside the page as well: shapes that shade themselves, real dithering, dark outlines, and tiles that join without a seam. So a model only says what goes where, and small ones draw well with it: `/pixel-art a set for a game in a swamp at night: a frog on a lily pad, a crooked hut on stilts, a bat that flaps its wings, tiles for mud and moss`. Every picture has a **PNG** button (a moving one gives all its frames side by side), and **Save all** puts the whole set in a ZIP file. Together with a game's skill, it draws that game: `/platformer /pixel-art a fox collects lanterns in a snowy forest`. And asked for a picture, it draws one that moves and fills the window: `/pixel-art a lighthouse in a storm at night, its beam going round, waves against the rocks`. Qwen 4 35B is the smallest model that did this well in our tests.
 

@@ -68,9 +68,16 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 		if w := ts.putBeside(sk); w != "" { // duo.js beside the page (skills_beside.go)
 			b.WriteString("\n\n" + w)
 		}
-		if sk.Assets || sk.Characters { // its models: make_assets in set 5 (engine_tools_assets.go)
+		if sk.Layers && (ts.assets == nil || !ts.has("make_assets")) { // a painting in layers (assets_layers.go)
+			b.WriteString("\n\n" + layersCant)
+		} else if sk.Layers {
+			ts.assets.painting.read, ts.assets.scene = true, false
+			b.WriteString("\n\n" + ts.assetsWords())
+		} else if sk.Assets || sk.Characters { // its models: make_assets in set 5 (engine_tools_assets.go)
+			ts.assets.leavesPainting()
 			b.WriteString("\n\n" + ts.assetsWords())
 		} else if ts.assets != nil && !ts.short && ofScene(sk, ts.assets.detail) { // a scene full of things (assets_scene.go)
+			ts.assets.leavesPainting()
 			ts.assets.scene = true
 			if w := ts.assetsWords(); w != "" {
 				b.WriteString("\n\n" + w)

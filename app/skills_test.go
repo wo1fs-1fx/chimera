@@ -1079,6 +1079,9 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		{"make an animated 3d ocean at night for my wall", "atmosphere"},
 		{"make a 3d night scene with a lighthouse and a stormy sea", "atmosphere"},
 		// Pixel art, drawn with a kit (Dec 26 2026).
+		{"make a parallax scene of a harbour at night in the rain", "parallax"},
+		{"make me a layered painting of a mountain village in the snow", "parallax"},
+		{"make a landing page with a parallax effect for my bakery", "landing-page"},
 		{"make pixel art of a small harbour at night", "pixel-art"},
 		{"make me a tileset of dithered textures for a dungeon", "pixel-art"},
 		{"create 8-bit textures of stone, moss and lava", "pixel-art"},

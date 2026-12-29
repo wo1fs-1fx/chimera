@@ -350,7 +350,7 @@ type assetJob struct {
 	corner  bool       // a vehicle drawn from its front corner, for a 3D tool that paints well (cornerPicture)
 	facing  string
 	grip    *[2]float64
-	redrawn bool   // a vehicle drawn at an angle is drawn once more
+	redrawn bool   // a vehicle drawn at an angle is drawn once more, and a layer with a backdrop of its own
 	drawn   int    // how many times a character was drawn (again when one had extra arms)
 	drewOn  string // the computer that drew it last
 	armsSay string // what the check of its drawing leaves to say
@@ -1130,6 +1130,10 @@ func (r *assetRun) flat(j *assetJob) {
 			made.Facts = assetFacts{Size: [3]float64{width, made.Size, width}, Triangles: 8}
 		}
 	case kindPicture:
+		if made.Layer != "" {
+			made, err = r.layered(j, made) // assets_layers.go
+			break
+		}
 		var w, h int
 		if made.Data, w, h, err = pageJPEG(made.Picture); err == nil {
 			made.MIME, made.Facts.Pixels = "image/jpeg", [2]int{w, h}
@@ -1148,6 +1152,12 @@ func (r *assetRun) flat(j *assetJob) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if errors.Is(err, errLayerAgain) {
+		j.redrawn, j.part = true, 0
+		log.Printf("assets: the layer %s was painted with a backdrop of its own, so it's painted once more", made.Name)
+		r.pushLocked(&assetStep{job: j, kind: "picture", avoid: map[string]bool{}})
+		return
+	}
 	if err != nil {
 		r.failLocked(j, err)
 		return

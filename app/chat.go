@@ -439,6 +439,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if g.app.skills != nil && kept.By != byChimera {
 		called = calledIn(text, g.app.skills.List())
 	}
+	if why := g.app.noLayersWhy(sess, req, called); why != "" { // /parallax without a picture tool (assets_layers.go)
+		return nil, errors.New(why)
+	}
+	asksWith := calledNames(called) // the skills it goes with
+	if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
+		asksWith = kept.Skills
+	}
+	paints := g.app.paintingIn(sess.Messages, asksWith, text) // what of its requests is a layer of a painting (assets_layers_chat.go)
 	if len(called) > 0 && imgData != nil {
 		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
 	}
@@ -565,7 +573,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; !run.Short && (set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets) {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
-				run.Assets.scene = g.app.sceneChat(chatSkills(sess), req.Detail)
+				run.Assets.painting = paints
+				run.Assets.scene = !paints.called && g.app.sceneChat(chatSkills(sess), req.Detail)
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
 					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
@@ -574,6 +583,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			} else if run.Short && set >= toolSetReach { // the two that reach the others (engine_tools_reach.go)
 				if kitOf(sess.Start).has("make_assets") {
 					run.Assets = g.newEngineAssets(gen, sess.ID, req)
+					run.Assets.painting = paints
 				}
 				user.NetLine = g.netLineOf(sess, req, kept)
 			}
@@ -615,7 +625,15 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			}
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
-			if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
+			if paints = g.app.paintingIn(sess.Messages, user.Skills, text); run.Assets != nil { // without one skill too many
+				run.Assets.painting = paints
+			}
+			if user.SkillLine != "" && paints.called { // a painting in layers (assets_layers.go)
+				if run.Assets == nil {
+					return nil, errors.New(noLayersHere(called, tools))
+				}
+				user.SkillLine += "\n\n" + engineAssetsWords(g.app, run.Assets, sess.Folder, run.Short)
+			} else if user.SkillLine != "" && run.Assets != nil && !run.Short && g.app.sceneChat(user.Skills, req.Detail) { // a scene full of things (assets_scene.go)
 				run.Assets.scene = true
 				if words := engineAssetsWords(g.app, run.Assets, sess.Folder, false); words != "" {
 					user.SkillLine += "\n\n" + words
@@ -639,6 +657,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		user.EditLine = wholePageLine(text, changeAsked)
 	} else if withTools {
 		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
+		if made := gen.tools.run.Assets; made != nil {
+			made.painting = paints
+		}
 		user.NetLine = g.netLineOf(sess, req, kept) // whom it can ask (network_line.go)
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
