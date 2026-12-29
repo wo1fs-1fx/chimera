@@ -195,6 +195,29 @@ func TestWhoGoesOnAServerNext(t *testing.T) {
 		t.Fatal("this computer's own goes beside a step for another")
 	}
 
+	// The same while it waits for want of room, or for the server to itself: one of this computer's own that fits goes before it, for
+	// a while. Another step for others doesn't.
+	for what, wants := range map[string]int{"for want of room": 8000, "for the server to itself": 0} {
+		placePassed = was
+		p = line()
+		writes := come(p, true, 3000)
+		share(p, writes, 3000)
+		waits, behind, mine := come(p, true, wants), come(p, true, 100), come(p, false, 1000)
+		if on(waits) || on(behind) || !on(mine) {
+			t.Fatalf("a step waits %s: one of this computer's own that fits should be on, a step that came later not", what)
+		}
+		placePassed = 0
+		if again := come(p, false, 1000); on(again) {
+			t.Fatalf("a step has waited long enough %s, and was passed again", what)
+		}
+		if p.leave(writes.s); on(waits) || on(behind) {
+			t.Fatalf("a step that waited %s went beside one of this computer's own", what)
+		}
+		if p.leave(mine.s); !on(waits) {
+			t.Fatalf("the step that waited %s is next", what)
+		}
+	}
+
 	// One that's stopped as it waits is out of the line, and lets those behind it go.
 	p = line()
 	a = come(p, true, 1000)
@@ -1212,6 +1235,29 @@ func TestStepsForOthersWaitForThisComputersOwnReplies(t *testing.T) {
 	os.WriteFile(end, nil, 0o644)
 	if f, g := mine.ends(t), other.ends(t); f.Type != "done" || g.Type != "done" {
 		t.Fatalf("%+v, %+v", f, g)
+	}
+}
+
+// Nor do they stand behind a step for another computer that has to wait since there's no room for it: one that fits is written at
+// once, beside the step that's under way. The one that waits is next.
+func TestThisComputersOwnGoBeforeAStepThatWaits(t *testing.T) {
+	a, log := placesApp(t, 2, 2, func(s *EngineSpec) { s.Context = 32768 }) // as on a laptop
+	end := filepath.Join(t.TempDir(), "end")
+	step := begins(a, "many", "step until "+end, &engineRun{Lent: true})
+	step.writes(t)
+	other := begins(a, "many", "other write 3", &engineRun{Lent: true})
+	waitUntil(t, "the second step to wait", func() bool { return strings.Contains(other.says(), "there isn't room for this one beside it yet…") })
+	mine := begins(a, "many", "mine write 3", &engineRun{MaxTokens: 2000})
+	if f := mine.ends(t); f.Type != "done" || mine.beside != 2 || mine.wrote() != 3 {
+		t.Errorf("this computer's own: %+v, one of %d; it said %q", f, mine.beside, mine.says())
+	}
+	step.writesOn(t)
+	os.WriteFile(end, nil, 0o644)
+	if f, g := step.ends(t), other.ends(t); f.Type != "done" || g.Type != "done" {
+		t.Errorf("the steps: %+v, %+v", f, g)
+	}
+	if l := placesLog(t, log); countEvents(l, "begin") != 3 || mostAtOnce(l) != 2 || countEvents(l, "start") != 1 {
+		t.Errorf("%d began, %d at once, %d starts", countEvents(l, "begin"), mostAtOnce(l), countEvents(l, "start"))
 	}
 }
 
