@@ -700,8 +700,9 @@ var (
 		{"wares", nounRe(`things? (?:to|you can|one can|i can) buy|upgrades?|(?:shop )?items? (?:to|you can|i can) buy`)},
 		{"bosses", nounRe(`boss(?:es)?`)},
 	}
-	gameShopRe = regexp.MustCompile(`(?i)\b(shops?|an? (?:\w+ )?store|merchants?|to buy|can buy|buy (?:things|stuff|upgrades)|spend)\b`)
-	gameEachRe = regexp.MustCompile(`(?i)\bboss(?:es)?\b[^.!?\n]{0,60}\b(?:each|every)\b|\b(?:each|every) (?:\w+ )?(?:world|level|stage|zone|land|realm|place)\b[^.!?\n]{0,40}\bboss(?:es)?\b|\bboss(?:es)? (?:for|in|to|at the end of) all\b`)
+	gameShopRe   = regexp.MustCompile(`(?i)\b(shops?|an? (?:\w+ )?store|merchants?|to buy|can buy|buy (?:things|stuff|upgrades)|spend (?:them|it|my|the|coins?|money|gold|points|what))\b`)
+	gameNoShopRe = regexp.MustCompile(`(?i)\b(?:no|without|not|need) (?:a |any |the )?(?:shops?|stores?|merchants?)\b`)
+	gameEachRe   = regexp.MustCompile(`(?i)\bboss(?:es)?\b[^.!?\n]{0,60}\b(?:each|every)\b|\b(?:each|every) (?:\w+ )?(?:world|level|stage|zone|land|realm|place)\b[^.!?\n]{0,40}\bboss(?:es)?\b|\bboss(?:es)? (?:for|in|to|at the end of) all\b`)
 	// What stands before a noun is what it's like, up to a number, or to one of these: then the number before it is about
 	// something else ("16 bit worlds", "a game with monsters").
 	gameStops = strings.Fields("with and or in for where that which to from at on about by x game games bit bits pixel pixels point points percent minutes minute seconds second hours years year players player people art are is has have like but then than as")
@@ -739,7 +740,7 @@ func readAsks(message string) (a gameAsks) {
 		}
 	}
 	a.each = gameEachRe.MatchString(message)
-	a.shop = gameShopRe.MatchString(message)
+	a.shop = gameShopRe.MatchString(message) && !gameNoShopRe.MatchString(message)
 	return a
 }
 

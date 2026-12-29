@@ -24,6 +24,8 @@ func TestHowMuchAMessageAsksFor(t *testing.T) {
 		"every level has its own boss":                                                                                            "each",
 		"make the monsters quicker and add weapons, and two dozen new enemies":                                                    "monsters 24, weapons -1",
 		"five different kinds of monsters, a couple of worlds, a new weapon":                                                      "worlds 2, monsters 5, weapons -1",
+		"three worlds without a shop, I don't want to spend long on it":                                                           "worlds 3",
+		"coins, and a shop to spend them in":                                                                                      "shop",
 		"I want upgrades I can buy":                                                                                               "wares -1, shop",
 		"Make it deeper":                                                                                                          "",
 	} {

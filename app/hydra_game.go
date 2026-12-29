@@ -16,8 +16,8 @@ import (
 )
 
 // Hydra's way with a pixel game (hydra_way.go): worlds, monsters, weapons, a boss, music, each made by itself by whichever
-// computer is free, and more of them later. Two scripts did it first, in the night to Dec 29 2026 (Emberfall in 22 minutes,
-// then four more worlds, seven bosses and a shop for it in 22 more), and the user liked what came of it.
+// computer is free, and more of them later. Two scripts did it first, in the night to Dec 29 2026 (a game with four worlds
+// in 22 minutes, then four more worlds, seven bosses and a shop for it in 22 more), and the user liked what came of it.
 //
 //	the plan       several at once, each held against its form by a program, then a vote (hydra_game_plan.go, _words.go)
 //	the pieces     a file each, tried alone in a hidden Chrome and sent back with the fault and its line (_piece.go, _chrome.go)
