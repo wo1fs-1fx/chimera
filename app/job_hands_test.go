@@ -1292,6 +1292,9 @@ func TestAJobsWindow(t *testing.T) {
 			t.Fatal(res)
 		}
 		waitFor(t, "the end", func() bool { return ts.jobs.going() == 0 })
+		if got := b.reqs()[0].Answer; got != jobRoom { // of which so much is for this turn's answer (engine_places.go)
+			t.Errorf("room for %d tokens of an answer", got)
+		}
 		return b.reqs()[0].NeedCtx
 	}
 	web := `,"web":true`

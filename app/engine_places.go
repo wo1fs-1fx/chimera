@@ -10,8 +10,13 @@ package main
 // goes on beside others only when the server is up as this reply wants it: the version of its model, the window, the vision
 // file. And only when there's room, since the places share one window, and a server whose window is full ends every reply
 // on it. So each has some of that window kept for it, what it reads and an answer's room, and takes more as it writes, for as
-// long as nobody else has it. One that needs more than there is stops, and is written anew once it has the server to itself.
-// A step for another computer can't: its words have gone out. It ends there, as at any window's end.
+// long as nobody else has it. One that needs more than there is stops, and is written anew once it has the server to itself. For
+// a step of another computer's the hub takes back the words that have gone out (relay.startOver, node.go); an older hub can't,
+// and such a step ends there, as at any window's end.
+//
+// One that's at its tools, or asks its person something, needs its part for nothing meanwhile, and that may take hours: another
+// one that comes to the end of its room in the middle of an answer goes on in that. The first takes it again before it goes on,
+// or waits for it.
 //
 // Whatever starts a server, stops it, starts it again, moves a chat to another version of its model or sums up its middle
 // has the server to itself meanwhile. Who came first goes first, so nobody who needs that is passed by for ever; one that
@@ -69,6 +74,9 @@ type seat struct {
 	room  int  // the tokens that are kept for it
 	reads int  // and what it's asked takes of them, before its answer
 	takes int  // what it takes by now, as far as that has been counted (0: its server isn't asked for it)
+	rests bool // its last request is over, and it says what the next one takes before that (keep): it's at its tools, or asks its person something
+
+	say func(short bool) // tells that it waits (join)
 
 	// While it stands in line: what the server that's up has for it beside the others, nil for one that has to be alone. Asked
 	// with mu held.
@@ -88,7 +96,7 @@ type company struct{ most, pool, wants int }
 func (p *places) join(ctx context.Context, s *seat, plan func() company, say func(short bool)) error {
 	p.mu.Lock()
 	p.came++
-	s.at, s.no = p, p.came
+	s.at, s.no, s.say = p, p.came, say
 	p.standLocked(s, plan)
 	p.nextLocked()
 	p.mu.Unlock()
@@ -112,7 +120,7 @@ func (p *places) keep(ctx context.Context, s *seat, now company, plan func() com
 		p.pool = now.pool
 	}
 	if !p.olderLocked(s) && (len(p.on) == 1 || now.wants-s.room <= p.pool-p.keptLocked()) {
-		s.alone, s.room = false, now.wants
+		s.alone, s.room, s.rests = false, now.wants, false
 		p.nextLocked()
 		p.mu.Unlock()
 		return true, nil
@@ -136,7 +144,7 @@ func (p *places) solo(ctx context.Context, s *seat, plan func() company, say fun
 func (p *places) share(s *seat, room int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s.alone, s.room = false, room
+	s.alone, s.room, s.rests = false, room, false
 	p.nextLocked()
 }
 
@@ -156,6 +164,7 @@ func (p *places) offLocked(s *seat) {
 }
 
 func (p *places) standLocked(s *seat, plan func() company) {
+	s.rests = false
 	s.plan, s.since, s.short, s.let, s.news = plan, time.Now(), false, make(chan struct{}), make(chan struct{}, 1)
 	i := 0
 	for i < len(p.line) && p.line[i].no < s.no {
@@ -258,8 +267,31 @@ func (p *places) keptLocked() (n int) {
 	return n
 }
 
+// moreLocked keeps as many more tokens for s as it wants, or as there are: what nobody has, and then, since s is in the middle of
+// something, what's kept for others that rest. Those take it again when they're done with their tools, or wait for it. (A server
+// lets go of what it still holds of such a chat when it needs the room, and reads it again.) A step for another computer takes
+// nothing from a reply of this computer's own. With nobody else at work s goes on as one by itself does, to its window's end.
+func (p *places) moreLocked(s *seat, wants int) {
+	free, work := max(p.pool-p.keptLocked(), 0), false
+	for _, o := range p.on {
+		switch {
+		case o == s:
+		case o.rests && (o.lent || !s.lent):
+			n := min(o.room, max(wants-free, 0))
+			o.room -= n
+			free += n
+		default:
+			work = true
+		}
+	}
+	if work {
+		wants = min(wants, free)
+	}
+	s.room += wants
+}
+
 // more is told how many tokens the reply has written, and says whether it may go on: past what's kept for it, it gets of what
-// nobody has.
+// nobody has, or needs just now.
 func (s *seat) more(wrote int) bool {
 	takes := s.reads + wrote
 	wants := takes + placeSpare
@@ -272,27 +304,34 @@ func (s *seat) more(wrote int) bool {
 	if s.takes = takes; wants <= s.room {
 		return true
 	}
-	more := max(wants-s.room, placeStep)
-	if len(p.on) > 1 {
-		more = min(more, max(p.pool-p.keptLocked(), 0))
-	}
-	s.room += more
+	p.moreLocked(s, max(wants-s.room, placeStep))
 	return wants <= s.room
 }
 
 // aside is for something the server is asked for s beside its rounds, which takes that many tokens and as many as most for its
-// answer: as many are kept for it as there are, without waiting for more.
-func (s *seat) aside(takes, most int) {
+// answer: as many are kept for it as there are. It says whether that will do.
+func (s *seat) aside(takes, most int) bool {
 	p := s.at
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s.reads = takes
-	if more := takes + placeSpare + most - s.room; more > 0 {
-		if len(p.on) > 1 {
-			more = min(more, max(p.pool-p.keptLocked(), 0))
-		}
-		s.room += more
+	s.reads, s.rests = takes, false
+	wants := takes + placeSpare + most
+	if wants > s.room {
+		p.moreLocked(s, wants-s.room)
 	}
+	return wants <= s.room
+}
+
+// setAside is aside, once the others are off the server when they leave too little room for it.
+func (s *seat) setAside(ctx context.Context, takes, most int) error {
+	if s.aside(takes, most) {
+		return nil
+	}
+	if _, err := s.at.solo(ctx, s, nil, s.say); err != nil {
+		return err
+	}
+	s.aside(takes, most)
+	return nil
 }
 
 // asks notes that the server is asked something for s. What it gives back is told when that's over, and says for how long the
@@ -305,11 +344,11 @@ func (s *seat) asks() (over func() time.Duration) {
 	if p.asked.Add(1) == 2 {
 		p.since = time.Now()
 	}
-	s.takes = s.reads
+	s.takes, s.rests = s.reads, false
 	return func() time.Duration {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		s.takes = 0
+		s.takes, s.rests = 0, true
 		all := p.togetherLocked()
 		if p.asked.Add(-1) == 1 {
 			p.together = all

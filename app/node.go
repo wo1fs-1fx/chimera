@@ -1097,6 +1097,7 @@ type relay struct {
 	over              bool      // it wants no more of them: the step ended there
 	still             bool      // the model waits for this computer's own person (yours.go)
 	beside            int       // how many replies the engine wrote at once since then, at most (engine_places.go)
+	anew, told        int       // how often the step was begun anew (startOver), and how often of that the hub has heard
 }
 
 func (r *relay) add(content, thinking string) {
@@ -1110,6 +1111,16 @@ func (r *relay) add(content, thinking string) {
 func (r *relay) amid(replies int) {
 	r.mu.Lock()
 	r.beside = max(r.beside, replies)
+	r.mu.Unlock()
+}
+
+// startOver takes back all the step has said: it's written from its start again. Only for a hub that can do that (canAnew).
+func (r *relay) startOver() {
+	r.mu.Lock()
+	r.content.Reset()
+	r.thinking.Reset()
+	r.said = saidSoFar{}
+	r.anew++
 	r.mu.Unlock()
 }
 
@@ -1130,14 +1141,14 @@ func (r *relay) waits(how, words string) {
 func (r *relay) waiting() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.over && (r.content.Len() > 0 || r.thinking.Len() > 0 || r.status != r.sent)
+	return !r.over && (r.content.Len() > 0 || r.thinking.Len() > 0 || r.status != r.sent || r.anew > r.told)
 }
 
 // post sends it, and says whether the requester asked to stop.
 func (r *relay) post() bool {
 	r.mu.Lock()
-	said := r.said
-	p := progressReq{Content: strings.ToValidUTF8(r.content.String(), "\uFFFD"), Thinking: strings.ToValidUTF8(r.thinking.String(), "\uFFFD"), At: &said} // (counted as they arrive)
+	said, anew := r.said, r.anew
+	p := progressReq{Content: strings.ToValidUTF8(r.content.String(), "\uFFFD"), Thinking: strings.ToValidUTF8(r.thinking.String(), "\uFFFD"), At: &said, Anew: anew > r.told} // (counted as they arrive)
 	if r.status != r.sent {
 		p.Status = r.status
 	}
@@ -1151,9 +1162,14 @@ func (r *relay) post() bool {
 	stop, err := r.c.Report(ctx, r.id, p)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err != nil { // keep the words for the next try
+	if err != nil {
 		var ae *apiError
 		r.over = errors.As(err, &ae)
+	}
+	if r.anew != anew { // begun anew as they were on their way: whether they came or not, they're void
+		return err == nil && stop
+	}
+	if err != nil { // keep the words for the next try
 		rest, restT := r.content.String(), r.thinking.String()
 		r.content.Reset()
 		r.thinking.Reset()
@@ -1162,6 +1178,7 @@ func (r *relay) post() bool {
 		r.beside = max(r.beside, p.Beside)
 		return false
 	}
+	r.told = anew
 	r.said.Content += len(p.Content)
 	r.said.Thinking += len(p.Thinking)
 	if p.Status != "" {
@@ -1222,12 +1239,21 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	var firstAt time.Time
 	final := genEvent{Type: "error", Error: why}
 	if why == "" {
-		// Its words and what it's doing go to the hub. (A "replay", a server sending its
-		// thinking again as its answer, can't be taken back from there: it's rare.)
+		// Its words and what it's doing go to the hub. (A "replay" with words in it, a server sending
+		// its thinking again as its answer, isn't taken back from there: it's rare. One with none is a
+		// step that's written anew, engine_places.go.)
 		final = n.app.engines.RunWith(ctx, rs.engine, msgs, run, func(ev genEvent) {
 			switch ev.Type {
 			case "status":
 				out.say(ev.Reason)
+			case "replay":
+				if ev.Content+ev.Thinking == "" {
+					out.startOver()
+					firstAt = time.Time{}
+					n.mu.Lock()
+					rs.Tokens = 0
+					n.mu.Unlock()
+				}
 			case "delta":
 				if firstAt.IsZero() {
 					firstAt = time.Now()
@@ -1292,7 +1318,7 @@ func (n *Node) engineRunFor(id string, a *Assignment) (run engineRun, why string
 		return run, spec.Name + " can't be held to the answer format this step needs"
 	}
 	none := ""
-	run = engineRun{Lent: true, Note: &none, NoTools: true, Window: a.NumCtx}
+	run = engineRun{Lent: true, Note: &none, NoTools: true, Window: a.NumCtx, Answer: a.Answer, Stays: !n.hubCan(canAnew)}
 	if slices.Contains(spec.Thinking, a.Think) { // "off" or a level it has; else its own default
 		run.Thinking = a.Think
 	} else if a.TaskWork && a.Think == "" && len(spec.Thinking) > 0 {
@@ -1306,6 +1332,9 @@ func (n *Node) engineRunFor(id string, a *Assignment) (run engineRun, why string
 	}
 	if v, ok := optNumber(a.Options["num_predict"]); ok && v > 0 {
 		run.MaxTokens = int(v)
+	}
+	if run.Stays { // it can't be written anew, so it has all the room kept that it may ever need: an older hub says only that
+		run.Answer = max(run.Answer, run.MaxTokens, a.NumCtx-historyTokens(a.Messages))
 	}
 	for _, k := range []string{"temperature", "top_p", "seed"} {
 		if v, ok := optNumber(a.Options[k]); ok {

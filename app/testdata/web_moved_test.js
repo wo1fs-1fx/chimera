@@ -23,6 +23,20 @@ same(moved.m.note, "Moved to another device: Laptop went offline", "the note onc
 moved.m.note = "Options from your request: colour green."; moved.on(mini);
 same(moved.m.note, "Options from your request: colour green.", "it's said once");
 
+// The same computer begins it anew, since others had the rest of its engine's window: nothing has moved, and its thinking is counted anew.
+const anew = reply();
+anew.on(laptop); anew.on({ type: "delta", thinking: "Hm.", content: "Half of", think_at: "2026-12-27T01:44:30-06:00", think_s: 9.5 });
+anew.on({ type: "requeued", reason: "Laptop writes it anew", device: "w" }); anew.on(laptop);
+anew.on({ type: "status", reason: "Waiting for the other replies on Many…" });
+same(anew.m.content + anew.m.thinking, "", "what it had written"); same(anew.m.note, undefined, "it hasn't moved");
+same(anew.m._runner, "Waiting for the other replies on Many…", "its line meanwhile"); same(anew.m.think_s, 0, "how long it thought before");
+// So does this computer with a reply of its own (engine_places.go).
+const mine = reply();
+mine.on({ type: "delta", thinking: "Hm.", think_at: "2026-12-27T01:44:30-06:00", think_s: 9.5 }); mine.on({ type: "replay" });
+same(mine.m.think_s + mine.m._thinkStart, 0, "the thinking of one that's begun anew"); same(mine.m.thinking, "", "and its words");
+mine.on({ type: "delta", thinking: "Hm.", think_at: "2026-12-27T01:44:30-06:00", think_s: 9.5 }); mine.on({ type: "replay", thinking: "Hm.", content: "Yes." });
+same(mine.m.think_s, 9.5, "one that's only put right");
+
 const none = reply();
 none.on(laptop); none.on({ type: "requeued", reason: "The demo Head timed out after 60s." });
 same(none.m._runner, "The demo Head timed out after 60s. Finding another device…", "a reason that is a sentence");

@@ -187,8 +187,8 @@ type hubState struct {
 }
 
 type hubEvent struct {
-	Type       string     `json:"type"` // queued, assigned, delta, requeued, done, error, cancelled
-	Device     string     `json:"device,omitempty"`
+	Type       string     `json:"type"`             // queued, assigned, delta, requeued, done, error, cancelled
+	Device     string     `json:"device,omitempty"` // with requeued: this one goes on with it, from its start again (anewLocked)
 	DeviceName string     `json:"device_name,omitempty"`
 	Owner      string     `json:"owner,omitempty"`
 	Model      string     `json:"model,omitempty"`
@@ -233,6 +233,7 @@ type hubStep struct {
 	optionsLeft    bool    // run_plugin: the input has no options, for the worker to read (0.6.1 and newer)
 	Think          string  // a chat's Thinking choice (submitReq.Think)
 	NoShift        bool    // a chat stops when its window is full (submitReq.NoShift)
+	Answer         int     // the room for its answer (submitReq.Answer; 0: what NeedCtx leaves)
 	Purpose        string  // shown to the worker
 	Internal       bool    // made by the hub itself (library jobs); free
 	HostOnly       bool    // only the hosting computer may run it (library review)
@@ -1473,6 +1474,7 @@ type Assignment struct {
 	Options   map[string]any  `json:"options,omitempty"`
 	Format    json.RawMessage `json:"format,omitempty"`
 	NumCtx    int             `json:"num_ctx,omitempty"`
+	Answer    int             `json:"answer,omitempty"`     // the tokens its asker counted on for the answer, its thinking with it: a lent engine keeps as many beside the other replies it writes (engine_places.go)
 	Think     string          `json:"think,omitempty"`      // a chat's Thinking choice (chatTurn)
 	NoShift   bool            `json:"no_shift,omitempty"`   // stop when the window is full (chatTurn)
 	KeepAlive string          `json:"keep_alive,omitempty"` // hubStep.KeepAlive
@@ -1525,6 +1527,11 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 		// computer says none, and a chat there gets the window its estimate fits, as before.
 		if st.NoShift && roomy > a.NumCtx {
 			a.NumCtx = roomy
+		}
+		if a.Answer = st.Answer; a.Answer <= 0 {
+			if left := st.NeedCtx - historyTokens(st.Messages); left > 0 {
+				a.Answer = left
+			}
 		}
 		a.Think = st.Think
 		// Only where the window holds what the step needs: a chat longer than this
@@ -1632,6 +1639,7 @@ type progressReq struct {
 	Note     string  `json:"note,omitempty"`     // a plugin step: a line for the asker (the options it read)
 	Waits    bool    `json:"waits,omitempty"`    // it stands still: its computer's own person comes first (yours.go)
 	Beside   int     `json:"beside,omitempty"`   // its engine writes so many replies at once now, this one among them (engine_places.go)
+	Anew     bool    `json:"anew,omitempty"`     // it's written from its start again: what came before is void (relay.startOver)
 
 	At *saidSoFar `json:"at,omitempty"` // what of the words came before these (hand_in.go)
 }
@@ -1660,6 +1668,9 @@ func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevic
 	} else if st.stillAt.IsZero() {
 		st.stillAt = time.Now()
 	}
+	if req.Anew {
+		h.anewLocked(st, d)
+	}
 	if req.At != nil {
 		req.Content = passOver(req.Content, st.Text.Len(), req.At.Content)
 		req.Thinking = passOver(req.Thinking, st.Thinking.Len(), req.At.Thinking)
@@ -1678,6 +1689,19 @@ func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevic
 		st.emit(hubEvent{Type: "note", Reason: st.Note})
 	}
 	writeJSON(w, 200, map[string]bool{"cancel": st.CancelReq})
+}
+
+// anewLocked has whoever asked for a step let go of its words: d, which has it, writes it from its start again. To them that's as
+// when a step comes back and is given out once more, but for the computer (hubEvent.Device), which is the same.
+func (h *Hub) anewLocked(st *hubStep, d *hubDevice) {
+	if st.Text.Len()+st.Thinking.Len() == 0 {
+		return // they have none
+	}
+	st.Text.Reset()
+	st.Thinking.Reset()
+	st.StatusMsg, st.Fraction = "", 0
+	st.emit(hubEvent{Type: "requeued", Reason: d.Name + " writes it anew", Device: d.ID})
+	st.emit(hubEvent{Type: "assigned", Device: d.ID, DeviceName: d.Name, Owner: d.Owner, Model: st.RunModel})
 }
 
 type completeReq struct {
@@ -1796,6 +1820,7 @@ type submitReq struct {
 	Prefer   string          `json:"prefer,omitempty"`
 	NeedCaps []string        `json:"need_caps,omitempty"`
 	NeedCtx  int             `json:"need_ctx,omitempty"`
+	Answer   int             `json:"answer,omitempty"` // how much of that is for this answer, when the rest isn't only what there is to read
 	Format   json.RawMessage `json:"format,omitempty"`
 	Purpose  string          `json:"purpose,omitempty"`
 	TaskWork bool            `json:"task_work,omitempty"` // part of a Hydra long task
@@ -1832,8 +1857,11 @@ type submitReq struct {
 // passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
 // computer is given a step that has them. "update": it takes a newer Chimera from its network's
 // host, and hands one out as a host (update_hub.go). "eyes": it adds its models' vision files
-// when the host asks (eyes_net.go).
-var chimeraCan = []string{"think", "no_shift", "images", canUpdate, canEyes}
+// when the host asks (eyes_net.go). "anew": as a host it takes back a step's words when its computer
+// writes it from its start again (anewLocked).
+var chimeraCan = []string{"think", "no_shift", "images", canUpdate, canEyes, canAnew}
+
+const canAnew = "anew"
 
 // keepAliveOK is a step's keep_alive if it's a duration of an hour or less, else "".
 func keepAliveOK(s string) string {
@@ -1910,7 +1938,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		ID: randomID(8), RequesterID: d.ID, RequesterOwner: d.Owner, RequesterName: d.Name,
 		Model: model, Target: req.Target, Private: req.Private,
 		Messages: req.Messages, Options: req.Options, Prefer: req.Prefer, PreferModel: strings.TrimSpace(req.PreferModel), NeedCaps: req.NeedCaps,
-		NeedCtx: req.NeedCtx, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID,
+		NeedCtx: req.NeedCtx, Answer: req.Answer, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID,
 		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift, KeepAlive: keepAliveOK(req.KeepAlive),
 		Status: "queued", Created: time.Now(), Exclude: map[string]bool{},
 		subs: map[chan hubEvent]struct{}{},

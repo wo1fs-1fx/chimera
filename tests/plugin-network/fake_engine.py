@@ -4,6 +4,10 @@ GET /health, and POST /v1/chat/completions streaming OpenAI-style chunks with
 reasoning_content (the thinking) before content, then usage and llama.cpp-style
 timings. It records every request it gets in --log (one JSON per line).
 
+GET /props and GET /slots say what llama.cpp's server says of itself there: the window
+a chat gets (--context), how many replies it writes at once (--places, 4 as it takes by
+itself), and what it holds for each of them now.
+
 It sees pictures as InferSSD's server does with a vision projector: when Chimera
 starts it with LLAMA_ARG_MMPROJ in its environment (unless that file's name says
 "noload"), GET /props answers {"modalities": {"vision": true}}, and a message's
@@ -36,8 +40,8 @@ attached files Chimera adds after them):
             reads it, then lists the folder), and once the calls are answered, says
             what they gave
   anything  a short answer with a table and a Python block
-Usage: fake_engine.py --port N [--log FILE] [--start-delay S]"""
-import argparse, base64, html, json, os, re, signal, sys, time
+Usage: fake_engine.py --port N [--log FILE] [--start-delay S] [--context N] [--places N]"""
+import argparse, base64, html, json, os, re, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -45,7 +49,9 @@ ap.add_argument("--port", type=int, required=True)
 ap.add_argument("--log", default="")
 ap.add_argument("--start-delay", type=float, default=0.5)
 ap.add_argument("--context", default="")
+ap.add_argument("--places", type=int, default=4)
 a = ap.parse_args()
+holds, holding = {}, threading.Lock()  # the tokens of each reply that's being written
 time.sleep(a.start_delay)  # a real engine takes a while to load its model
 
 # Its vision projector, as Chimera passes it (engines.json's "vision"): it sees with one.
@@ -221,7 +227,15 @@ class H(BaseHTTPRequestHandler):
             self.send_json(200, {"status": "ok"})
             return
         if self.path == "/props":  # llama.cpp's: whether its vision projector loaded (and its chat template)
-            self.send_json(200, {"modalities": {"vision": SEES, "audio": False}, "chat_template": "{{ x }}" * 1000})
+            says = {"modalities": {"vision": SEES, "audio": False}, "chat_template": "{{ x }}" * 1000, "total_slots": a.places}
+            if a.context.isdigit():
+                says["default_generation_settings"] = {"n_ctx": int(a.context)}
+            self.send_json(200, says)
+            return
+        if self.path == "/slots":
+            with holding:
+                now = list(holds.values())
+            self.send_json(200, [{"id": i, "is_processing": i < len(now), "n_prompt_tokens": now[i] if i < len(now) else 0} for i in range(max(a.places, len(now)))])
             return
         self.send_response(404)
         self.send_header("Content-Length", "0")
@@ -235,6 +249,15 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
         req = json.loads(self.rfile.read(n) or b"{}")
+        with holding:
+            holds[id(self)] = sum(len(words_of(m.get("content") or "")[0]) for m in req.get("messages", [])) // 4
+        try:
+            self.answer(req)
+        finally:
+            with holding:
+                del holds[id(self)]
+
+    def answer(self, req):
         if a.log:
             with open(a.log, "a") as f:
                 f.write(json.dumps(req) + "\n")

@@ -231,6 +231,24 @@ func TestAShortChatGoesBesideALongOneOnItsVersion(t *testing.T) {
 	}
 }
 
+// Beside the long one it had that one's window to write in. When it has written more than there's room for, it's written anew there,
+// and not on the faster version, whose window it had long outgrown.
+func TestAnAnswerIsWrittenAnewWhereItHadRoom(t *testing.T) {
+	a, logs := versionsApp(t, 3)
+	end := filepath.Join(t.TempDir(), "end")
+	long := begins(a, "fast", strings.Repeat("All work and no play makes a long chat. ", 3000)+"until "+end, nil)
+	long.writes(t)
+	short := begins(a, "fast", "write 60000 every 0", &engineRun{Lent: true})
+	waitUntil(t, "it to stop and wait", func() bool { return strings.Contains(short.says(), "this step is written anew after them…") })
+	os.WriteFile(end, nil, 0o644)
+	if f, g := long.ends(t), short.ends(t); f.Type != "done" || g.Type != "done" || g.DoneReason != "" || short.wrote() != 60000 {
+		t.Errorf("the long one: %+v; the other: %+v with %d pieces; it said %s", f, g, short.wrote(), short.says())
+	}
+	if fast, l := placesLog(t, logs["fast"]), placesLog(t, logs["long"]); len(fast) != 0 || countEvents(l, "start") != 1 || countEvents(l, "begin") != 3 {
+		t.Errorf("%d lines of the fast one; the long one: %d starts, %d began", len(fast), countEvents(l, "start"), countEvents(l, "begin"))
+	}
+}
+
 // Whatever comes, in whatever order, with whatever is stopped: no server ever has more on it than it has places, none is started
 // again or stopped under a reply, no window is ever so full that a server ends what it's writing, and everybody gets an answer.
 func TestManyRepliesOfAllSizes(t *testing.T) {
@@ -415,10 +433,11 @@ func TestAServerThatDiesWhileAReplyAsksSomething(t *testing.T) {
 	}
 }
 
-// A chat that waits for its person's yes has its part of the window kept, though its server does nothing for it just then. Another
-// that writes a long page beside it comes to the end of what's left. It's written anew once that one is done, and is whole.
+// A chat that waits for its person's yes needs its part of the window for nothing just then. Another that writes a long page beside
+// it, and comes to the end of what's left, goes on in that, and its page is whole and saved. (It used to end in the middle, without
+// a word.) The one that asked goes on once it's answered, and each has its turn.
 func TestALongPageBesideAReplyThatAsksSomething(t *testing.T) {
-	a, _, folder, chat := toolChats(t, 2, func(s *EngineSpec) { s.Context = 65536 })
+	a, log, folder, chat := toolChats(t, 2, func(s *EngineSpec) { s.Context = 65536 })
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
 	if err := os.WriteFile(filepath.Join(home, "plan.md"), []byte("the plan"), 0o644); err != nil {
@@ -428,11 +447,14 @@ func TestALongPageBesideAReplyThatAsksSomething(t *testing.T) {
 	waitUntil(t, "it to ask", func() bool { return len(a.gens.asking()) == 1 })
 	page := chat("use page 27000", nil)
 	said := statusesOf(page)
-	waitUntil(t, "the page to come to the end of its room, or to its own", func() bool {
-		page.mu.Lock()
-		defer page.mu.Unlock()
-		return page.final != nil || strings.Contains(said(), "this step is written anew after them…")
-	})
+	saved := func() string {
+		b, _ := os.ReadFile(filepath.Join(folder, "page.html"))
+		return strings.TrimSpace(string(b))
+	}
+	waitUntil(t, "the page to be saved", func() bool { return strings.HasSuffix(saved(), " p26999") })
+	if n := len(a.gens.asking()); n != 1 || !strings.HasPrefix(saved(), "<!doctype html>p0 p1 ") {
+		t.Errorf("%d ask, and the page begins with %.40q", n, saved())
+	}
 	asks.mu.Lock()
 	id := asks.ask.ask.ID
 	asks.mu.Unlock()
@@ -442,12 +464,11 @@ func TestALongPageBesideAReplyThatAsksSomething(t *testing.T) {
 	if r := savedReply(t, a, asks); r.Status != "" || !strings.Contains(r.Content, "Tool said: [`~/plan.md`") {
 		t.Errorf("the one that asked: %q %q %q", r.Status, r.Error, r.Content)
 	}
-	r := savedReply(t, a, page)
-	if r.Status != "" || r.Cut || len(r.Rounds) != 1 || !strings.Contains(r.Note, "so Chimera had 1 step of it written anew, by itself.") {
+	if r := savedReply(t, a, page); r.Status != "" || r.Cut || len(r.Rounds) != 1 || r.Note != "" || !strings.HasPrefix(r.Content, "Tool said: ") {
 		t.Errorf("the page: %q %q, cut %v, %d rounds, %.80q, note %q; it said %s", r.Status, r.Error, r.Cut, len(r.Rounds), r.Content, r.Note, said())
 	}
-	if b, err := os.ReadFile(filepath.Join(folder, "page.html")); err != nil || !strings.HasPrefix(string(b), "<!doctype html>p0 p1 ") || !strings.HasSuffix(strings.TrimSpace(string(b)), " p26999") {
-		t.Errorf("its page, %d bytes: %v", len(b), err)
+	if n := len(requestsIn(t, log)); n != 4 {
+		t.Errorf("%d requests, want two for each", n)
 	}
 }
 
@@ -804,7 +825,8 @@ func TestACrawlBesideOthersMovesNoJob(t *testing.T) {
 	}
 }
 
-// What a server is asked for a reply beside its rounds, a summary of its thinking say, takes its room from what's there.
+// What a server is asked for a reply beside its rounds, a summary of its thinking say, takes its room from what's there. When that
+// isn't enough it says so.
 func TestARoomForWhatsAskedAside(t *testing.T) {
 	p := &places{mu: &sync.Mutex{}}
 	ctx := context.Background()
@@ -812,11 +834,58 @@ func TestARoomForWhatsAskedAside(t *testing.T) {
 	p.join(ctx, s, nil, nil)
 	p.keep(ctx, s, company{2, 10000, 4000}, nil, nil)
 	p.join(ctx, o, func() company { return company{2, 10000, 4000} }, nil)
-	if s.aside(5000, 3000); s.room != 6000 || s.reads != 5000 { // 10,000 less the other's 4,000
-		t.Errorf("beside another: %d kept, reads %d", s.room, s.reads)
+	if fits := s.aside(4000, 1000); !fits || s.room != 5000+placeSpare || s.reads != 4000 {
+		t.Errorf("beside another: %v, %d kept, reads %d", fits, s.room, s.reads)
+	}
+	if fits := s.aside(5000, 3000); fits || s.room != 6000 || s.reads != 5000 { // 10,000 less the other's 4,000
+		t.Errorf("more than there is beside another: %v, %d kept, reads %d", fits, s.room, s.reads)
 	}
 	p.leave(o)
-	if s.aside(5000, 3000); s.room != 8000+placeSpare {
-		t.Errorf("by itself: %d kept", s.room)
+	if fits := s.aside(5000, 3000); !fits || s.room != 8000+placeSpare {
+		t.Errorf("by itself: %v, %d kept", fits, s.room)
+	}
+}
+
+// Then it waits until it has the server to itself. Asked all the same it would come back empty, or in the middle of a sentence, and
+// the reply would go on from that.
+func TestWhatsAskedAsideWaitsForItsRoom(t *testing.T) {
+	a, log := placesApp(t, 2, 2, nil) // 60,000
+	begins(a, "many", "write 1", nil).ends(t)
+	a.engines.mu.Lock()
+	e, p := a.engines.engines["many"], a.engines.placesLocked("many")
+	spec := e.spec
+	a.engines.mu.Unlock()
+	ctx := context.Background()
+	for _, how := range []string{"a summary", "Remus"} {
+		var mu sync.Mutex
+		said := ""
+		mine, other := &seat{end: func() {}}, &seat{end: func() {}}
+		if err := p.join(ctx, mine, nil, func(short bool) { mu.Lock(); said += waitsFor("Many", short); mu.Unlock() }); err != nil {
+			t.Fatal(err)
+		}
+		p.keep(ctx, mine, company{2, 60000, 30000}, nil, nil)
+		p.join(ctx, other, func() company { return company{2, 60000, 28000} }, nil)
+		n, came := countEvents(placesLog(t, log), "begin"), make(chan string, 1)
+		go func() {
+			if how == "Remus" {
+				var words strings.Builder
+				once := a.engines.askAside(e, mine, spec, 60000, false)
+				_, _, why := once(ctx, strings.Repeat("All work and no play makes a long chat. ", 3000)+"write 40", twinAtOnce, 4000, func(ev genEvent) { words.WriteString(ev.Content) })
+				came <- words.String() + why
+				return
+			}
+			words, why := a.engines.askSelf(ctx, e, mine, 40000, spec, []map[string]any{{"role": "user", "content": "hello"}}, nil, nil, false, "write 40", 4000)
+			came <- words + why
+		}()
+		waitUntil(t, "it to wait", func() bool { mu.Lock(); defer mu.Unlock(); return said != "" })
+		time.Sleep(50 * time.Millisecond)
+		if got := countEvents(placesLog(t, log), "begin"); got != n {
+			t.Errorf("%s: it was asked without room for it", how)
+		}
+		p.leave(other)
+		if words := strings.Fields(<-came); len(words) != 40 {
+			t.Errorf("%s: it has %q", how, words)
+		}
+		p.leave(mine)
 	}
 }

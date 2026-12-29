@@ -3562,6 +3562,11 @@ type engineRun struct {
 	// (Assignment.NumCtx): the engine starts at the first window of its ladder that holds it. A
 	// job's review at FX1 had 32K of the 128K its model has there, and filled it thinking (job_think.go).
 	Window int
+	// Answer is how many tokens of that its asker counted on for this answer, its thinking with it (Assignment.Answer): as many
+	// are kept for it beside other replies (engine_places.go). Stays: what has gone out of it can't be taken back, since its host
+	// is an older Chimera (canAnew), so a step whose room ran out ends there, and isn't written anew.
+	Answer int
+	Stays  bool
 	// Compact has the chat compacted by itself when it no longer fits the biggest window its model
 	// has here (engine_ladder.go): its middle summed up by the engine (by), as the Compact button does.
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
@@ -3770,7 +3775,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 	}
 	// answerRoom is what's kept for an answer of at most so many tokens.
-	answerRoom := func(most int) int { return min(max(growRoom(spec, run.Thinking, 0), placeAnswer), most) }
+	answerRoom := func(most int) int {
+		return min(max(growRoom(spec, run.Thinking, 0), placeAnswer, run.Answer), most)
+	}
 	var plan func() company
 	if spec.Ollama == nil && !run.ForceCompact {
 		most := spec.maxTokens()
@@ -4452,7 +4459,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				r := near
 				if place.alone {
 					if climbed(); len(lad) > 0 {
-						r = m.fit(lad, need)
+						r = m.fitHere(lad, id, need)
 					} else {
 						r = rung{ID: id}
 					}
@@ -4508,9 +4515,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return finish(enginePart{})
 			}
 		}
-		// The window it shares was full. What it had written of this step is written anew, with the server to itself. (A step for
-		// another computer, whose words have gone out, ends there, and one that had written whole calls goes on from those.)
-		if part.crowded && !place.alone && rctx.Err() == nil && len(ran)+len(part.calls) == 0 && (!run.Lent || part.thinking+part.content == "") {
+		// The window it shares was full. What it had written of this step is written anew, with the server to itself. (One that had
+		// written whole calls goes on from those, and one whose words can't be taken back ends there.)
+		if part.crowded && !place.alone && rctx.Err() == nil && len(ran)+len(part.calls) == 0 && (!run.Stays || part.thinking+part.content == "") {
 			if part.thinking+part.content != "" {
 				emit(genEvent{Type: "replay"})
 				anew++
@@ -4854,7 +4861,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 // most tokens at most, or why there's nothing.
 func (m *EngineManager) askSelf(ctx context.Context, e *engine, s *seat, takes int, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, ask string, most int) (string, string) {
-	s.aside(takes+estimateTokens(ask), most)
+	if err := s.setAside(ctx, takes+estimateTokens(ask), most); err != nil {
+		return "", "it was stopped"
+	}
 	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": ask}),
 		"stream": true, "max_tokens": most, "stream_options": map[string]any{"include_usage": true}}
 	if spec.ModelName != "" {

@@ -1479,6 +1479,9 @@ func (gen *generation) emit(ev genEvent) {
 		gen.thinking.Reset()
 		gen.content.WriteString(ev.Content)
 		gen.thinking.WriteString(ev.Thinking)
+		if ev.Content+ev.Thinking == "" { // it's written anew (engine_places.go), its thinking too
+			gen.thinkAt, gen.thought = time.Time{}, 0
+		}
 	case "round":
 		// What it wrote before its tool calls goes with them; it starts afresh after.
 		if ev.Round != nil {
@@ -1500,6 +1503,7 @@ func (gen *generation) emit(ev genEvent) {
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
+		gen.thinkAt, gen.thought = time.Time{}, 0
 		gen.meta = genEvent{}
 		gen.statusMsg, gen.fraction, gen.statusPh = "", 0, ""
 	case "plugin":

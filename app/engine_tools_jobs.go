@@ -1539,7 +1539,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		}
 	}
 	req := submitReq{Model: model, Target: d.ID, NotHere: true, NoShift: true, Think: think,
-		NeedCtx: window, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
+		NeedCtx: window, Answer: room, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
 	if j.sees {
 		req.NeedCaps = []string{"vision"}
 	}
