@@ -508,19 +508,27 @@ func TestHydraGoesOnWithTheModelThatsThere(t *testing.T) {
 	}
 }
 
-// One computer that refuses with all its places at once has refused once: a single job isn't given up in the same instant.
-func TestHydraRefusedByAllPlacesAtOnce(t *testing.T) {
-	l := shareLead(t, hydraLane{device: "a"}, hydraLane{device: "a", seat: 1}, hydraLane{device: "a", seat: 2}, hydraLane{device: "a", seat: 3})
-	hydraRests = 30 * time.Millisecond
-	at := time.Now()
-	got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "plan", Do: func(context.Context, hydraLane) (string, error) {
-		if time.Since(at) < 20*time.Millisecond { // for a moment only
-			return "", errors.New("not lending")
+// Refused with all places of a computer at once, or by all computers in the same moment, since the line to the network's host
+// broke off, say, it was refused once: a single job isn't given up in that instant. What nobody can do for good comes to its
+// end all the same.
+func TestHydraRefusedByAllAtOnce(t *testing.T) {
+	for _, computers := range []int{1, 3, 5} {
+		var lanes []hydraLane
+		for i := range 4 * computers {
+			lanes = append(lanes, hydraLane{device: fmt.Sprint(i / 4), seat: i % 4})
 		}
-		return "there", nil
-	}}})
-	if got["plan"] != "there" {
-		t.Errorf("given up after %v", time.Since(at))
+		l := shareLead(t, lanes...)
+		hydraRests = 30 * time.Millisecond
+		at := time.Now()
+		got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "plan", Do: func(context.Context, hydraLane) (string, error) {
+			if time.Since(at) < 20*time.Millisecond { // for a moment only
+				return "", errors.New("not lending")
+			}
+			return "there", nil
+		}}, {Key: "never", Do: func(context.Context, hydraLane) (string, error) { return "", errors.New("no room for this much text") }}})
+		if got["plan"] != "there" || len(got) != 1 {
+			t.Errorf("%d computers: %v after %v", computers, got, time.Since(at))
+		}
 	}
 }
 

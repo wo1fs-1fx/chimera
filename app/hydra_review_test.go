@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -814,7 +815,169 @@ func TestWhoeverCutsBreaksOff(t *testing.T) {
 	}
 }
 
+// A model that went round in circles was stopped where they began, so its piece isn't whole: somebody else writes it, and where
+// nobody does better the reply says that it breaks off.
+func TestAPieceThatWentInCircles(t *testing.T) {
+	circles := toolsReply{}
+	for range 2000 {
+		circles.lines = append(circles.lines, map[string]any{"message": map[string]any{"role": "assistant", "content": "The lamp turns over the water, slowly.\nNobody has seen the boat come home.\nThe rain writes its name on the window.\n\n"}, "done": false})
+	}
+	circles.lines = append(circles.lines, endLineOf("stop", 100, 48000))
+	a, o := switchApp(t)
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	var springs atomic.Int32
+	o.reply = func(said string) toolsReply {
+		if strings.Contains(said, "Write about summer") || strings.Contains(said, "Write about spring") && springs.Add(1) == 1 {
+			return circles
+		}
+		return toolsSay("Text.")
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	s, r := hydraDone(t, a, gen.sessionID)
+	const want = "Breaks off in the middle: Summer."
+	if m := s.Messages[1]; !strings.HasPrefix(m.Content, "Text.\n\nThe lamp turns") || !strings.HasSuffix(m.Content, "\n\nText.") || m.Note != want || r.Says != want {
+		t.Errorf("under %q stands %q, and the run says %q", m.Content, m.Note, r.Says)
+	}
+}
+
 // ---------- while a run works ----------
+
+// Its person stops an engine here. While it still goes down it's no place for the next piece, which would wait for that and then
+// start it again, and nothing is loaded beside it either.
+func TestAnEngineThatsStoppedGetsNothingMore(t *testing.T) {
+	a, _ := withEngine(t, func(s *EngineSpec) { s.Lend, s.ParamsB = true, 200 })
+	me := aLender("me", "one", 200)
+	me.Models[0].Engine, me.Models[0].Loaded = true, true // as last heard
+	inANetwork(a, "127.0.0.1:1", me)
+	l := a.newHydraLead("x", chatReq{}, seasons)
+	for _, x := range []struct {
+		status string
+		off    bool // its person has just said so
+		there  bool
+	}{{status: "ready", there: true}, {status: "starting", there: true}, {status: "ready", off: true}, {status: "starting", off: true}, {status: "stopping"}} {
+		a.engines.mu.Lock()
+		e, _ := a.engines.getLocked("one")
+		e.status, e.callingOff = x.status, x.off
+		a.engines.mu.Unlock()
+		if lanes := l.lanes(); (len(lanes) == 1) != x.there || len(lanes) > 0 && lanes[0].model != "one" {
+			t.Errorf("it's %s, called off %v, and these take part: %+v", x.status, x.off, lanes)
+		}
+	}
+	a.engines.mu.Lock()
+	e, _ := a.engines.getLocked("one")
+	e.status, e.callingOff = "stopped", false
+	a.engines.mu.Unlock()
+}
+
+// Whoever still writes an answer isn't away: a computer that finishes what it's at before it stops lending, and this one, when
+// its lending is switched on or off meanwhile. One that its person needs is, and one that nobody can reach.
+func TestWhoStillWritesIsThere(t *testing.T) {
+	a, o := switchApp(t)
+	network := func(change func(me, b *DeviceView)) {
+		me, b := aLender("me", "eyes:12b", 12), aLender("b", "eyes:12b", 12)
+		if change != nil {
+			change(&me, &b)
+		}
+		inANetwork(a, "127.0.0.1:1", me, b)
+	}
+	s, err := a.newRun(runReq{Title: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(s.ID, chatReq{Model: "eyes:12b"}, "x")
+	defer l.stop()
+	here, me, b := hydraLane{here: true, model: "eyes:12b"}, hydraLane{device: "me"}, hydraLane{device: "b"}
+	for _, x := range []struct {
+		what   string
+		on     hydraLane
+		change func(me, b *DeviceView)
+		there  bool
+	}{
+		{"it lends", b, nil, true},
+		{"it finishes what it's at, and then stops lending", b, func(_, b *DeviceView) { b.Draining = true }, true},
+		{"it has stopped", b, func(_, b *DeviceView) { b.Lending = false }, false},
+		{"nobody hears of it any more", b, func(_, b *DeviceView) { *b = DeviceView{ID: "b"} }, false},
+		{"its person needs it", b, func(_, b *DeviceView) { b.GivesWay = true }, false},
+		{"this one lends since it began", here, nil, true},
+		{"this one finishes what it's at for the network", me, func(me, _ *DeviceView) { me.Draining = true }, true},
+		{"its person needs this one, and there's another", here, func(me, _ *DeviceView) { me.GivesWay = true }, false},
+	} {
+		if network(x.change); l.there(x.on) != x.there {
+			t.Errorf("%s: there %v", x.what, !x.there)
+		}
+	}
+	// And so an answer of this computer's is whole, although its lending was switched on in the middle of it.
+	gone := hydraGone
+	hydraGone = 50 * time.Millisecond
+	t.Cleanup(func() { hydraGone = gone })
+	network(nil)
+	o.answers = func(string) string { time.Sleep(300 * time.Millisecond); return "All of it." }
+	if said, err := l.ask(l.ctx, here, hydraPrompt{Phase: "pieces", Title: "One", Words: "Write it."}); said.Text != "All of it." || err != nil {
+		t.Errorf("it said %q (%v)", said.Text, err)
+	}
+}
+
+// Stop comes just as answers do. Once a pile is over nobody is told of a job any more, and what came of it stays as it is.
+func TestAPileIsOverWhenItEnds(t *testing.T) {
+	shareLead(t)
+	hydraLook = 200 * time.Microsecond
+	var mu sync.Mutex
+	late := 0
+	for n := range 700 {
+		l := &hydraLead{lanes: func() []hydraLane { return []hydraLane{{device: "a"}, {device: "b"}, {device: "c"}, {device: "d"}} }}
+		l.ctx, l.stop = context.WithCancel(context.Background())
+		over := false
+		var jobs []hydraJob[string]
+		for i := range 4 {
+			jobs = append(jobs, hydraJob[string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, _ hydraLane) (string, error) {
+				if <-ctx.Done(); i%2 == 0 {
+					return "", ctx.Err()
+				}
+				return "it had just come", nil
+			}, Done: func(string) {
+				mu.Lock()
+				if over {
+					late++
+				}
+				mu.Unlock()
+			}})
+		}
+		time.AfterFunc(time.Duration(n*37%700)*time.Microsecond, l.stop)
+		hydraShare(l, hydraPool{}, jobs)
+		mu.Lock()
+		over = true
+		mu.Unlock()
+	}
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if late > 0 {
+		t.Errorf("after the end of 700 piles somebody was still told of %d jobs", late)
+	}
+}
+
+// Once enough of a pile is done, a job that came to nothing still gets its second try: whoever can do it is about to be free.
+func TestEnoughIsNotEnoughWhileOneWaits(t *testing.T) {
+	l := shareLead(t, hydraLane{device: "a", speed: 50}, hydraLane{device: "b", speed: 50})
+	hydraLate = 500 * time.Millisecond
+	var out sharedOut
+	var jobs []hydraJob[string]
+	for i := range 10 {
+		jobs = append(jobs, out.job(fmt.Sprint(i), func(ctx context.Context, _ hydraLane, n int) (string, error) {
+			switch {
+			case i == 0 && n == 1: // the other computer has taken 1 by then
+				time.Sleep(3 * time.Millisecond)
+				return "", errors.New("it came back empty")
+			case i == 1:
+				return "x", takes(ctx, 100*time.Millisecond)
+			}
+			return "x", takes(ctx, time.Millisecond)
+		}))
+	}
+	if got := hydraShare(l, hydraPool{Enough: .8}, jobs); got["0"] == "" {
+		t.Errorf("0 was with %v, had two tries left, and is given up; %d of 10 are done", out.by["0"], len(got))
+	}
+}
 
 // Somebody types to an engine here, so it's up for them. A step of a run on another computer is no reason to stop it, and one
 // on this computer is.
