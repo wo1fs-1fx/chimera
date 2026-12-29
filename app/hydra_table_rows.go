@@ -856,7 +856,8 @@ func (r *tableRun) decided(t *tableThing, d map[int]string) {
 
 // ---------- what is in ----------
 
-// rows is the things that are in the table now, the most named first. why is told of each that has been read and isn't.
+// rows is the things that are in the table now, those that were picked or named most first, and what isn't in it, with why.
+// They're copies as they stand at this moment: others go on reading while a version is being written.
 func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -883,7 +884,9 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 				left(t, "it's the same as "+o.name)
 				continue
 			}
-			in = append(in, t)
+			now := *t
+			now.cells = slices.Clone(t.cells)
+			in = append(in, &now)
 		}
 	}
 	return in, append(out, r.left...)
