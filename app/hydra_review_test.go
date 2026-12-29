@@ -258,6 +258,179 @@ func TestNobodyWaitsForWhoIsBusy(t *testing.T) {
 	waitSaved(t, a, story)
 }
 
+// When the chat's computer doesn't begin, a free one is asked as well: the person's own before somebody else's, only those
+// where the chat is for no others, and none that would have to start an engine for it. A computer that just loads the model is
+// waited for, since the reply needs that too, and a load that's called off begins anew.
+func TestWhoIsAskedAsWell(t *testing.T) {
+	soon := hydraWaySoon
+	hydraWaySoon = 20 * time.Millisecond
+	t.Cleanup(func() { hydraWaySoon = soon })
+	a, _ := switchApp(t)
+	for _, x := range []struct {
+		what   string
+		only   bool // only my devices
+		has    bool // the studio has taken the question
+		change func(studio, attic *DeviceView)
+		later  func(studio, attic *DeviceView) // and after a while
+		who    string
+	}{
+		{what: "an own one before somebody else's", who: "attic"},
+		{what: "somebody else's, when no own one is free", change: func(_, attic *DeviceView) { attic.Busy = 1 }, who: "pats"},
+		{what: "but not when it's only for my devices", only: true, change: func(_, attic *DeviceView) { attic.Busy = 1 }},
+		{what: "nor when it would start an engine", only: true, change: func(_, attic *DeviceView) { attic.Models[0].Engine = true }},
+		{what: "an engine that's up", only: true, change: func(_, attic *DeviceView) { attic.Models[0].Engine, attic.Models[0].Loaded = true, true }, who: "attic"},
+		{what: "one that's free a little later", only: true, change: func(_, attic *DeviceView) { attic.Busy = 1 }, later: func(_, attic *DeviceView) { attic.Busy = 0 }, who: "attic"},
+		{what: "it only loads its model", has: true},
+		{what: "it loads its model beside other work", has: true, change: func(studio, _ *DeviceView) { studio.Busy = 2 }, who: "attic"},
+		{what: "its model is loaded, and it says nothing", has: true, change: func(studio, _ *DeviceView) { studio.Models[0].Loaded = true }, who: "attic"},
+	} {
+		network := func(changes ...func(studio, attic *DeviceView)) {
+			studio, attic, pats := aLender("studio", "chat:30b", 30), aLender("attic", "mid:14b", 14), aLender("pats", "big:70b", 70)
+			pats.Owner = "Pat"
+			for _, change := range changes {
+				if change != nil {
+					change(&studio, &attic)
+				}
+			}
+			inANetwork(a, "127.0.0.1:1", studio, attic, pats)
+		}
+		network(x.change)
+		if x.later != nil {
+			time.AfterFunc(50*time.Millisecond, func() { network(x.later) })
+		}
+		l := a.newHydraLead("x", chatReq{Model: "chat:30b", Target: "studio", Private: x.only}, seasons)
+		lanes := l.lanes
+		l.lanes = func() []hydraLane { return slices.DeleteFunc(lanes(), func(on hydraLane) bool { return on.here }) } // but for this one
+		var mu sync.Mutex
+		var asked []string
+		ended := 0
+		l.prompt = func(ctx context.Context, _ *generation, r hydraRoute, _ submitReq, hear func(genEvent)) genEvent {
+			mu.Lock()
+			asked = append(asked, r.target)
+			mu.Unlock()
+			defer func() { mu.Lock(); ended++; mu.Unlock() }()
+			if r.target == "studio" {
+				if x.has {
+					hear(genEvent{Type: "assigned", Device: "studio", Model: "chat:30b"})
+				}
+				if takes(ctx, 200*time.Millisecond) != nil {
+					for range 9 { // it thinks aloud until it has heard that it's called off
+						hear(genEvent{Type: "delta", Thinking: "Hm."})
+					}
+					return genEvent{Type: "cancelled"}
+				}
+			}
+			hear(genEvent{Type: "delta", Content: "by " + r.target})
+			return genEvent{Type: "done"}
+		}
+		ask, over := l.asking(t.Context(), &generation{}, hydraMessage{}, 0)
+		said, ok := ask(submitReq{})
+		over()
+		if want := "by " + firstOf(x.who, "studio"); !ok || said != want {
+			t.Errorf("%s: %q, want %q", x.what, said, want)
+		}
+		hereUntil(t, x.what+": nobody is at it any more", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return ended == len(asked) && strings.Join(asked, " ") == strings.TrimSpace("studio "+x.who)
+		})
+	}
+}
+
+// twoAsked is a message in a chat on the laptop, which is at something long, so this computer is asked as well. It answers the
+// question at once, or never. open is what the network's host still has to give out or to wait for.
+func twoAsked(t *testing.T, answers bool) (a *App, by map[string]*pileOllama, gen, story *generation, letGo func(), open func() int) {
+	t.Helper()
+	soon := hydraWaySoon
+	hydraWaySoon = 50 * time.Millisecond
+	t.Cleanup(func() { hydraWaySoon = soon })
+	h, a, by := pileNet(t, "Studio", "Laptop")
+	hold, never := make(chan struct{}), make(chan struct{})
+	letGo = sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(func() { close(never); letGo() })
+	for _, o := range by {
+		o.says = func(x pileAsked) string {
+			if hydrasQuestion(x) {
+				return fromOneHand
+			}
+			return "All three."
+		}
+		o.waits = func(x pileAsked) chan struct{} {
+			switch {
+			case strings.Contains(x.msgs[len(x.msgs)-1].Content, "a very long story"):
+				return hold
+			case hydrasQuestion(x) && !answers:
+				return never
+			}
+			return nil
+		}
+	}
+	var err error
+	if story, err = a.gens.Start(chatReq{Message: "Tell a very long story.", Model: "mid:14b", Target: "laptop"}); err != nil {
+		t.Fatal(err)
+	}
+	hereUntil(t, "the laptop is at work", func() bool { return len(by["Laptop"].was()) == 1 })
+	if gen, err = a.gens.Start(chatReq{Message: seasons, Model: "mid:14b", Target: "laptop", Hydra: true}); err != nil {
+		t.Fatal(err)
+	}
+	hereUntil(t, "this computer is asked as well", func() bool { return len(by["Studio"].was()) == 1 })
+	return a, by, gen, story, letGo, func() (n int) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if !isTerminal(st.Status) {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+func hydrasQuestion(x pileAsked) bool {
+	return strings.HasPrefix(x.msgs[len(x.msgs)-1].Content, "Several computers stand ready")
+}
+
+// Stop while two are asked ends both, also at the network's host.
+func TestStopWhileTwoAreAsked(t *testing.T) {
+	a, by, gen, story, letGo, open := twoAsked(t, false)
+	if err := a.gens.Cancel(gen.id); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if s, _ := a.sessions.Get(gen.sessionID); s.Messages[1].Status != "cancelled" || s.Messages[1].LongRun != nil {
+		t.Errorf("stopped: %+v", s.Messages[1])
+	}
+	hereUntil(t, "both are called off, and only the story goes on", func() bool {
+		by["Studio"].mu.Lock()
+		defer by["Studio"].mu.Unlock()
+		return open() == 1 && by["Studio"].off == 1
+	})
+	letGo()
+	waitSaved(t, a, story)
+	if n := len(by["Laptop"].was()); n != 1 {
+		t.Errorf("the laptop was asked %d times", n)
+	}
+}
+
+// Once one of two has answered, the question that still waits for the busy one is taken back: it never gets there.
+func TestTheSlowerOneIsNotAskedAnyMore(t *testing.T) {
+	a, by, gen, story, letGo, open := twoAsked(t, true)
+	hereUntil(t, "the reply waits for the laptop, and nothing else does", func() bool {
+		gen.mu.Lock()
+		defer gen.mu.Unlock()
+		return gen.hydra != "" && open() == 2
+	})
+	letGo()
+	waitSaved(t, a, gen)
+	waitSaved(t, a, story)
+	if s, _ := a.sessions.Get(gen.sessionID); s.Messages[1].Content != "All three." || s.Messages[1].Device != "Laptop" || s.Messages[1].Hydra != "It is one text." {
+		t.Errorf("the reply: %+v", s.Messages[1])
+	}
+	if was := by["Laptop"].was(); len(was) != 2 || slices.ContainsFunc(was, hydrasQuestion) {
+		t.Errorf("the laptop was asked %d times, and the question came to it after all: %v", len(was), slices.ContainsFunc(was, hydrasQuestion))
+	}
+}
+
 // Away from home the network's host is out of reach. What was last heard of the others is no use then, and nobody waits for
 // it: this computer answers at once, as without Hydra.
 func TestWhileTheHostIsOutOfReach(t *testing.T) {

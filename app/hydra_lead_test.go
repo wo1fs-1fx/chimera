@@ -240,6 +240,50 @@ func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
 	}
 }
 
+// A question doesn't wait for a busy computer while another is idle: that one is asked as well, and the first answer counts.
+func TestHydraAsksAFreeComputerToo(t *testing.T) {
+	a, _ := switchApp(t)
+	soon := hydraWaySoon
+	hydraWaySoon = 30 * time.Millisecond
+	t.Cleanup(func() { hydraWaySoon = soon })
+	lead := func(answers map[string]time.Duration) (*hydraLead, *sync.Map) {
+		l := a.newHydraLead("x", chatReq{Model: "chat:30b", Target: "studio"}, seasons)
+		l.lanes = func() []hydraLane {
+			return []hydraLane{{device: "studio", model: "chat:30b"}, {device: "attic", model: "mid:14b"}}
+		}
+		var asked sync.Map
+		l.prompt = func(ctx context.Context, _ *generation, r hydraRoute, _ submitReq, hear func(genEvent)) genEvent {
+			asked.Store(r.target, r.beside)
+			if d := answers[r.target]; d == 0 || takes(ctx, d) != nil {
+				<-ctx.Done()
+				return genEvent{Type: "cancelled"}
+			}
+			hear(genEvent{Type: "delta", Content: "by " + r.target})
+			return genEvent{Type: "done"}
+		}
+		return l, &asked
+	}
+	for _, x := range []struct {
+		answers map[string]time.Duration
+		said    string
+		both    bool
+	}{
+		{map[string]time.Duration{"studio": time.Millisecond, "attic": time.Millisecond}, "by studio", false},
+		{map[string]time.Duration{"attic": time.Millisecond}, "by attic", true},
+		{map[string]time.Duration{"studio": 60 * time.Millisecond, "attic": 5 * time.Second}, "by studio", true},
+	} {
+		l, asked := lead(x.answers)
+		ask, over := l.asking(t.Context(), &generation{}, hydraMessage{}, 0)
+		at := time.Now()
+		said, ok := ask(submitReq{})
+		over()
+		_, both := asked.Load("attic")
+		if !ok || said != x.said || both != x.both || time.Since(at) > 3*time.Second {
+			t.Errorf("%v: %q (%v), the other one asked: %v", x.answers, said, ok, both)
+		}
+	}
+}
+
 // Stop while Hydra still looks at the message: nothing is begun.
 func TestHydraStoppedWhileItLooks(t *testing.T) {
 	a, o := switchApp(t)

@@ -1388,6 +1388,14 @@ func (m *EngineManager) Running(id string) bool {
 	return ok && (e.status == "ready" || e.status == "starting" || e.status == "stopping")
 }
 
+// GoesOn says whether the engine is up or on its way, and nobody has stopped it.
+func (m *EngineManager) GoesOn(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.getLocked(id)
+	return ok && !e.callingOff && (e.status == "ready" || e.status == "starting")
+}
+
 // Holding is the engines whose servers are up or on their way. Each has the GPU
 // then (node.go's gpuHolders), until it gives way (engine_giveway.go).
 func (m *EngineManager) Holding() []EngineSpec {
