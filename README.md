@@ -84,12 +84,12 @@ Chimera keeps running after you close its window, so it goes on lending. **Setti
 
 **Already have 1.2.0 or older?** Open the new one, and it takes the old one's place. Your chats and settings stay.
 
-## Long tasks
+## Hydra: all your computers on one message
 
-Split the task, not the model: every step runs whole on one computer that fits it, so ordinary Wi-Fi is plenty. In a chat's **Session** panel, under **Model**, turn on **Send my messages as long tasks** and describe a bigger job, such as *"Write a Python script that sorts my photos into folders by year."* You can watch which computer does each step.
+Split the task, not the model: every step runs whole on one computer that fits it, so ordinary Wi-Fi is plenty. Click **Hydra** below the message box and leave it on. A question, a letter or a website comes from one computer, as always. A set of texts, a pile of mails, a big table from the web or a pixel game with many worlds goes to all of them, and you can watch who does what.
 
 <p align="center">
-  <img src="docs/screenshots/long-task-done.png" width="760" alt="A finished long task: four steps on three computers, then the combined result">
+  <img src="docs/screenshots/hydra.png" width="760" alt="A message that three computers work on: the steps, what each computer is writing, and the first texts below">
 </p>
 
 ## What we've tried

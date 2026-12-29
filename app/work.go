@@ -209,7 +209,7 @@ func (a *App) beingWritten(list []SessionSummary) []SessionSummary {
 	now := append(a.gens.writing(), a.tasks.going()...)
 	runs := a.gens.runsGoing()
 	for i := range list {
-		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID) || list[i].Steps > 0 && runs[list[i].ID]
+		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID) || list[i].Steps > 0 && runs[list[i].ID] || list[i].Hydra && a.hydraLeads(list[i].ID) // also between two steps
 	}
 	return list
 }

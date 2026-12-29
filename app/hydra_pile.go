@@ -105,7 +105,6 @@ type pile struct {
 	tagged bool        // the things' texts don't say their numbers, so a part's are written before them
 	called bool        // their numbers come with what they are: "Mail 17", not "17."
 	each   float64     // parts for each computer, when it's more than pilePartsEach
-	yet    string      // " yet" while it's being done: what's missing in the result may still come
 }
 
 // pileField is a field of an answer.

@@ -18,7 +18,7 @@ import (
 const (
 	inPieces    = `{"way": "pieces", "why": "Three separate texts."}`
 	fromOneHand = `{"way": "one", "why": "It is one text."}`
-	threePieces = `{"title": "Three seasons", "how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
+	threePieces = `{"title": "Three seasons", "keep": "Two sentences each, no headings.", "pattern": "A …\n\nof it", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
 	seasons     = "Write three texts about spring, summer and autumn."
 )
 
@@ -27,17 +27,11 @@ func switchApp(t *testing.T) (*App, *toolsOllama) {
 	t.Helper()
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
-	was := hydraLook
-	hydraLook = 20 * time.Millisecond
-	t.Cleanup(func() { hydraLook = was })
-	hydraSeatsHere(t, 3)
+	look, rests := hydraLook, hydraRests
+	hydraLook, hydraRests = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { hydraLook, hydraRests = look, rests })
+	a.hydraPlaces = func(ModelInfo) int { return 3 }
 	return a, o
-}
-
-func hydraSeatsHere(t *testing.T, n int) {
-	was := hydraPlacesHere
-	hydraPlacesHere = func(ModelInfo) int { return n }
-	t.Cleanup(func() { hydraPlacesHere = was })
 }
 
 // hydraDone waits until nobody leads the chat's run any more.
@@ -74,7 +68,7 @@ func hydraSends(t *testing.T, a *App, req chatReq) *generation {
 
 func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	a, o := switchApp(t)
-	hydraSeatsHere(t, 2)
+	a.hydraPlaces = func(ModelInfo) int { return 2 }
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {
 		for _, x := range []string{"spring", "summer", "autumn"} {
@@ -93,7 +87,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	if len(s.Messages) != 2 || s.Messages[0].Content != seasons || s.Messages[1].Content != "Spring.\n\nSummer.\n\nAutumn." || s.Messages[1].Status != "" || s.Messages[1].GenID != "" {
 		t.Fatalf("the chat: %+v", s.Messages)
 	}
-	if r.Title != "Three seasons" || !r.Hydra || r.Kind != "hydra-pieces" || r.State != "done" || len(r.Steps) != 4 || r.Says != "One piece for each season." || r.Steps[0].Says != "3 pieces" {
+	if r.Title != "Three seasons" || !r.Hydra || r.Kind != "hydra-pieces" || r.State != "done" || len(r.Steps) != 4 || r.Says != "Cut into 3 pieces. Whoever is free takes the next one." || r.Steps[0].Says != "3 pieces" {
 		t.Errorf("its run: %+v", r)
 	}
 	if j := r.phase("join"); j.Began == nil || j.Ended == nil {
@@ -101,7 +95,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	}
 	asked, _, _ := o.got()
 	for i, req := range asked[2:] {
-		if said := lastOf(req); !strings.Contains(said, "Two sentences each") || !strings.Contains(said, "spring, summer and autumn") || req["think"] != false {
+		if said := lastOf(req); !strings.Contains(said, "Two sentences each") || !strings.Contains(said, "with your words for the …:\nA …\n\nof it\n\nYour piece is number") || !strings.Contains(said, "spring, summer and autumn") || req["think"] != false {
 			t.Errorf("piece %d: %v %s", i, req["think"], said)
 		}
 	}
@@ -127,6 +121,12 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	}
 }
 
+func numCtx(req map[string]any) float64 {
+	o, _ := req["options"].(map[string]any)
+	n, _ := o["num_ctx"].(float64)
+	return n
+}
+
 // What one computer does is written as without Hydra, word for word, and most of it without asking anybody.
 func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	a, o := switchApp(t)
@@ -144,8 +144,19 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	}
 	waitSaved(t, a, plain)
 	without, _, _ := o.got()
-	if len(with) != 1 || len(without) != 1 || with[0]["num_ctx"] != without[0]["num_ctx"] || strings.SplitN(lastOf(with[0]), "[Chimera", 2)[0] != strings.SplitN(lastOf(without[0]), "[Chimera", 2)[0] {
+	if len(with) != 1 || len(without) != 1 || numCtx(with[0]) != numCtx(without[0]) || strings.SplitN(lastOf(with[0]), "[Chimera", 2)[0] != strings.SplitN(lastOf(without[0]), "[Chimera", 2)[0] {
 		t.Errorf("with Hydra on %v, without %v", with, without)
+	}
+	// What takes all computers a good while is asked about twice, and only one answer begins it.
+	for _, x := range []string{"Board.", "Hm"} {
+		o.next(toolsSay(`{"way": "game", "why": "It's a game."}`), toolsSay(x), toolsSay("Chess it is."))
+		gen = hydraSends(t, a, chatReq{Message: "Make a chess game with three levels."})
+		if s, _ = a.sessions.Get(gen.sessionID); s.Messages[1].Content != "Chess it is." || s.Messages[1].LongRun != nil {
+			t.Errorf("%s: %+v", x, s.Messages[1])
+		}
+	}
+	if asked, _, _ := o.got(); !strings.Contains(lastOf(asked[1]), "three levels.\n\n---\nWhich kind of game") {
+		t.Errorf("the second question: %s", lastOf(asked[1]))
 	}
 	// Nothing that can be read, and a way there isn't: one computer.
 	for _, x := range []string{"Hm.", `{"way": "circus"}`} {
@@ -154,12 +165,15 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 		if s, _ = a.sessions.Get(gen.sessionID); s.Messages[1].Content != "Done." || s.Messages[1].LongRun != nil {
 			t.Errorf("%s: %+v", x, s.Messages[1])
 		}
+		if asked, _, _ := o.got(); len(asked) != 2 || numCtx(asked[0]) == 0 || numCtx(asked[0]) != numCtx(asked[1]) || asked[0]["think"] != false {
+			t.Errorf("%s: the question goes with another window than the reply, so the model is loaded twice: %v and %v", x, asked[0]["options"], asked[1]["options"])
+		}
 	}
 }
 
 func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	a, o := switchApp(t)
-	hydraSeatsHere(t, 2)
+	a.hydraPlaces = func(ModelInfo) int { return 2 }
 	begun := make(chan bool, 3)
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {
@@ -182,6 +196,40 @@ func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	s, r := hydraDone(t, a, gen.sessionID)
 	if r.State != "stopped" || s.Messages[1].Content != "Buds." || r.phase("join").Began != nil || len(r.Steps) != 4 {
 		t.Errorf("stopped: %q, %+v", s.Messages[1].Content, r)
+	}
+}
+
+// What only the chat's own computer can do isn't cut up, however many things it is.
+func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
+	a, _ := switchApp(t)
+	for want, change := range map[string]func(s *Session, m *SessionMessage, l *hydraLead, gen *generation){
+		"": func(*Session, *SessionMessage, *hydraLead, *generation) {},
+		"goes with files": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) {
+			m.Attached = []AttachedFile{{Path: "a.png"}}
+		},
+		"open program":             func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.WorkIn = []string{"blender"} },
+		"from your documents":      func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.Docs = []string{"d"} },
+		"visual memory":            func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.VMC = &ChatVMC{On: true} },
+		"change to the page":       func(_ *Session, _ *SessionMessage, _ *hydraLead, gen *generation) { gen.edit = &pageEditJob{} },
+		"which only its own model": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.Folder = "/a/folder/of/yours" },
+		"has files": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) {
+			s.Messages = append([]SessionMessage{{Role: "user", Attached: []AttachedFile{{Path: "a.csv"}}}, {Role: "assistant"}}, s.Messages...)
+		},
+		"a script's run": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) {
+			s.Messages = append([]SessionMessage{{Role: "user"}, {Role: "assistant", LongRun: &LongRun{State: "working"}}}, s.Messages...)
+		},
+		"step of a run":    func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.StepOf = "r" },
+		"of Chimera's own": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) { m.By = byChimera },
+		"/parallax is made in": func(_ *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
+			l.called = []string{"pixel-art", "parallax"}
+		},
+	} {
+		s, gen := &Session{Messages: []SessionMessage{{Role: "user", Content: seasons}, {Role: "assistant"}}}, &generation{}
+		l := a.newHydraLead("x", chatReq{Here: true, Model: "eyes:12b"}, seasons)
+		change(s, &s.Messages[0], l, gen)
+		if got := l.fromOneHand(gen, s); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: %q", want, got)
+		}
 	}
 }
 
@@ -208,6 +256,54 @@ func TestHydraStoppedWhileItLooks(t *testing.T) {
 	}
 }
 
+// The first pieces can be read while the others are written, and only those without a gap before them.
+func TestHydraShowsWhatIsThere(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	summer, spring, rest := make(chan bool), make(chan bool), make(chan bool)
+	o.answers = func(said string) string {
+		switch {
+		case strings.Contains(said, "Write about summer"):
+			<-summer
+			return "Heat."
+		case strings.Contains(said, "Write about spring"):
+			<-spring
+			return "Buds."
+		}
+		<-rest
+		return "Leaves."
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	reads := func(want string, done int) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			s, _ := a.sessions.Get(gen.sessionID)
+			n := 0
+			for _, st := range longRunOf(s).Steps {
+				if st.Phase == "pieces" && st.Status == "done" {
+					n++
+				}
+			}
+			if got := s.Messages[1].Content; n == done && got == want {
+				return
+			} else if time.Now().After(end) {
+				t.Fatalf("with %d done it reads %q", n, got)
+			}
+		}
+	}
+	reads("", 0)
+	close(summer)
+	reads("", 1)
+	time.Sleep(20 * time.Millisecond)
+	reads("", 1)
+	close(spring)
+	reads("Buds.\n\nHeat.", 2)
+	close(rest)
+	if s, _ := hydraDone(t, a, gen.sessionID); s.Messages[1].Content != "Buds.\n\nHeat.\n\nLeaves." {
+		t.Errorf("in the end: %q", s.Messages[1].Content)
+	}
+}
+
 // A run nobody leads any more, because Chimera was closed, doesn't read as if it went on.
 func TestHydraAfterChimeraWasClosed(t *testing.T) {
 	a, _ := toolsApp(t, newToolsOllama(t))
@@ -229,9 +325,9 @@ func TestHydraAfterChimeraWasClosed(t *testing.T) {
 
 // shareLead is a lead whose computers are only names.
 func shareLead(t *testing.T, lanes ...hydraLane) *hydraLead {
-	look, second, late := hydraLook, hydraSecond, hydraLate
-	hydraLook, hydraSecond, hydraLate = 5*time.Millisecond, 30*time.Millisecond, 40*time.Millisecond
-	t.Cleanup(func() { hydraLook, hydraSecond, hydraLate = look, second, late })
+	look, second, late, rests := hydraLook, hydraSecond, hydraLate, hydraRests
+	hydraLook, hydraSecond, hydraLate, hydraRests = 5*time.Millisecond, 30*time.Millisecond, 40*time.Millisecond, 2*time.Millisecond
+	t.Cleanup(func() { hydraLook, hydraSecond, hydraLate, hydraRests = look, second, late, rests })
 	l := &hydraLead{lanes: func() []hydraLane { return lanes }}
 	l.ctx, l.stop = context.WithCancel(context.Background())
 	return l
@@ -296,6 +392,36 @@ func TestHydraSharesThePieces(t *testing.T) {
 	}
 	if x := out.by["P5"]; len(x) != hydraTries {
 		t.Errorf("P5 was with %v", x)
+	}
+}
+
+// Computers that refuse everything at once don't use up the tries of a job somebody else can do, and get little of it.
+func TestHydraComputersThatRefuse(t *testing.T) {
+	l := shareLead(t, hydraLane{device: "r1", speed: 90}, hydraLane{device: "r2", speed: 90}, hydraLane{device: "r3", speed: 90}, hydraLane{device: "r4", speed: 90}, hydraLane{device: "good", speed: 20})
+	hydraRests = 40 * time.Millisecond
+	var out sharedOut
+	var jobs []hydraJob[string]
+	for i := range 12 {
+		jobs = append(jobs, out.job(fmt.Sprint(i), func(ctx context.Context, on hydraLane, _ int) (string, error) {
+			if on.device != "good" {
+				return "", errors.New("no room for this much text")
+			}
+			return "x", takes(ctx, 10*time.Millisecond)
+		}))
+	}
+	got := hydraShare(l, hydraPool{}, jobs)
+	refused := 0
+	for _, by := range out.by {
+		refused += len(slices.DeleteFunc(slices.Clone(by), func(d string) bool { return d == "good" }))
+	}
+	if len(got) != 12 || refused > 20 {
+		t.Errorf("%d of 12 done, asked in vain %d times: %v", len(got), refused, out.by)
+	}
+	// One that somebody stopped by hand isn't begun again.
+	var told sharedOut
+	got = hydraShare(shareLead(t, hydraLane{device: "a"}, hydraLane{device: "b"}), hydraPool{}, []hydraJob[string]{told.job("x", func(context.Context, hydraLane, int) (string, error) { return "", errHydraTold })})
+	if len(got) != 0 || len(told.by["x"]) != 1 {
+		t.Errorf("stopped by hand, and begun %d times", len(told.by["x"]))
 	}
 }
 
@@ -368,6 +494,24 @@ func TestHydraComputersComeAndGo(t *testing.T) {
 	}
 }
 
+// Nobody is left who could do the rest: it ends with what there is, and doesn't wait for good.
+func TestHydraEndsWhenNobodyIsLeft(t *testing.T) {
+	was := hydraNobody
+	hydraNobody = 60 * time.Millisecond
+	t.Cleanup(func() { hydraNobody = was })
+	l := shareLead(t, hydraLane{device: "a"})
+	quick := func(context.Context, hydraLane) (string, error) { return "x", nil }
+	at := time.Now()
+	got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "words", Do: quick}, {Key: "a look", Do: quick, Fit: func(on hydraLane) bool { return on.sees }}})
+	if len(got) != 1 || got["words"] != "x" || time.Since(at) > 5*time.Second {
+		t.Errorf("%v after %v", got, time.Since(at))
+	}
+	l.lanes = func() []hydraLane { return nil }
+	if got = hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "words", Do: quick}}); len(got) != 0 {
+		t.Errorf("done by nobody: %v", got)
+	}
+}
+
 // With most of them done, whoever is late is given up; and at the time that was set, everything is.
 func TestHydraDoesNotWaitForTheLast(t *testing.T) {
 	l := shareLead(t, hydraLane{device: "a"}, hydraLane{device: "b"}, hydraLane{device: "c"})
@@ -407,6 +551,122 @@ func TestWhatAProgramSeesOfAPiece(t *testing.T) {
 	}
 }
 
+// What a program is sure of in a piece goes back to whoever wrote it, once, in the same chat; and only that.
+func TestAPieceWithASlipGoesBack(t *testing.T) {
+	c := &hydraCut{Pieces: []*hydraPiece{{Things: []string{"Old Town", "Loft"}}, {Things: []string{"Harbor", "Question 12"}}}}
+	for text, want := range map[string]string{
+		"## Old Town\n\na\n\n## Loft\n\nb":                         "",
+		"## The Old Town apartment\n\na\n\n## Up high\n\nb":        "", // by other names
+		"No titles at all.":                                        "",
+		"## Old Town\n\na\n\n## Loft\n\nb\n\n## Old Town\n\nc":     "More than once in it: Old Town.",
+		"## Old Town\n\n## Rooms\n\n2\n\n## Loft\n\n## Rooms\n\n3": "", // each has its own "Rooms"
+		"**Loft**\n\nb": "Not in it: Old Town.",
+		"## Old Town\n\n### Loft\n\n## Loft\n\n## Harbor": "In somebody else's piece, so it doesn't belong here: Harbor.",
+	} {
+		if got := strings.Join(c.slips(c.Pieces[0], text), " "); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+
+	a, o := switchApp(t)
+	cut := `{"title": "Two", "keep": "k", "pieces": [{"title": "One", "things": ["Loft", "Harbor"], "ask": "Write both."}, {"title": "Other", "things": ["Barn"], "ask": "Write it."}]}`
+	o.next(toolsSay(inPieces), toolsSay(cut))
+	o.answers = func(said string) string {
+		switch {
+		case strings.Contains(said, "More than once in it: Loft. Not in it: Harbor."):
+			return "## Loft\n\nHigh.\n\n## Harbor\n\nWet."
+		case strings.Contains(said, "A program went over"):
+			return "what for? " + said
+		case strings.Contains(said, "Write both."):
+			return "## Loft\n\nHigh.\n\n## Loft\n\nHigher."
+		}
+		return "## Barn\n\nWarm."
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if s.Messages[1].Content != "## Loft\n\nHigh.\n\n## Harbor\n\nWet.\n\n## Barn\n\nWarm." || len(r.Steps) != 3 || r.State != "done" {
+		t.Errorf("%q in %+v", s.Messages[1].Content, r.Steps)
+	}
+	if i := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Title == "One" }); r.Steps[i].Says != "mended" || r.Steps[i].Turns != 2 {
+		t.Errorf("its row: %+v", r.Steps[i])
+	}
+}
+
+// Whoever rewrites something the chat has sees all of it, not its first lines.
+func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay("## May\n\n" + strings.Repeat("Blossom. ", 900) + "\n\n## December\n\nThe last line of all."))
+	gen := hydraSends(t, a, chatReq{Message: "Poems, please."})
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	o.answers = func(string) string { return "Funny." }
+	hydraSends(t, a, chatReq{SessionID: gen.sessionID, Message: "Make all of them funnier."})
+	hydraDone(t, a, gen.sessionID)
+	asked, _, _ := o.got()
+	if len(asked) != 5 || strings.Contains(lastOf(asked[0]), "The last line of all.") {
+		t.Fatalf("%d prompts, and the question how it's done has more than it needs", len(asked))
+	}
+	for i, req := range asked[1:] {
+		if !strings.Contains(lastOf(req), "The last line of all.") {
+			t.Errorf("prompt %d doesn't have the end of what's to be changed", i+1)
+		}
+	}
+}
+
+// A piece that was cut off isn't done: somebody else writes it, and only when nobody does it all it stands as far as it
+// goes, and the reply says so. So it does with one that isn't there at all.
+func TestAPieceThatBreaksOff(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	springs := 0
+	o.reply = func(said string) toolsReply {
+		cut := func(words string) toolsReply {
+			r := toolsSay(words)
+			r.lines[len(r.lines)-1] = endLineOf("length", 100, 20)
+			return r
+		}
+		switch {
+		case strings.Contains(said, "Write about spring"):
+			if springs++; springs == 1 {
+				return cut("The buds are")
+			}
+			return toolsSay("Buds.")
+		case strings.Contains(said, "Write about summer"):
+			return cut("The heat is so")
+		}
+		return toolsReply{status: 500, err: "out of memory"}
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	s, r := hydraDone(t, a, gen.sessionID)
+	m := s.Messages[1]
+	if m.Content != "Buds.\n\nThe heat is so" || r.State != "done" || r.phase("join").Began != nil {
+		t.Errorf("%q, %s", m.Content, r.State)
+	}
+	if want := "Not in it: Autumn. No computer got that done. Breaks off in the middle: Summer."; m.Note != want || r.Says != want {
+		t.Errorf("it says %q and %q", m.Note, r.Says)
+	}
+}
+
+// Each piece writes its titles its own way; put together they look alike.
+func TestThePiecesTitlesLookAlike(t *testing.T) {
+	pieces := func(texts ...string) (all []*hydraPiece) {
+		for _, x := range texts {
+			all = append(all, &hydraPiece{Things: []string{"Soda bread", "A", "B"}, text: x})
+		}
+		return all
+	}
+	code := "```sh\n# not a title\n```"
+	got := alikeTitles(pieces("## Rye\n\nDark.\n\n### How\n\nSlowly.", "**Soda bread**\n\nIt has a **very** quick crumb.\n\n**Ingredients**\n\nSoda.\n\n"+code, "# Tart\n\n## With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."))
+	want := []string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "## Soda bread\n\nIt has a **very** quick crumb.\n\n**Ingredients**\n\nSoda.\n\n" + code, "## Tart\n\n### With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	for _, same := range [][]string{{"**A**\n\nx", "**B**\n\ny", "# C\n\nz"}, {"# A", "# B"}, {"one", "two"}, {"# A\n\n**b**"}} {
+		if got := alikeTitles(pieces(same...)); !slices.Equal(got, same) {
+			t.Errorf("%q became %q", same, got)
+		}
+	}
+}
+
 func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
 	ms := []ModelInfo{{Name: "small:4b", ParamsB: 4}, {Name: "mid:14b", ParamsB: 14}, {Name: "mid:14b-quick", ParamsB: 14, TokS: 90}, {Name: "huge:200b", ParamsB: 200, Fits: "too_big"}, {Name: helperModel, ParamsB: 400},
 		{Name: "own:90b", ParamsB: 90, Engine: true}, {Name: "asked:120b", ParamsB: 120, Engine: true, ByNameOnly: true}, {Name: "sick:70b", ParamsB: 70, Fault: "broken"}}
@@ -414,16 +674,17 @@ func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
 		ms[i].Caps = []string{"completion"}
 	}
 	for want, name := range map[string]string{"": "mid:14b-quick", "small:4b": "small:4b", "elsewhere:7b": "mid:14b-quick", "huge:200b": "mid:14b-quick"} {
-		if m, ok := hydraModel(ms, want, noEngine); !ok || m.Name != name {
+		if m, ok := hydraModel(ms, want, false, func(m ModelInfo) bool { return !m.Engine }); !ok || m.Name != name {
 			t.Errorf("asked for %q: %q", want, m.Name)
 		}
 	}
-	if m, _ := hydraModel(ms, "", func(ModelInfo) bool { return true }); m.Name != "own:90b" {
+	if m, _ := hydraModel(ms, "", false, func(ModelInfo) bool { return true }); m.Name != "own:90b" {
 		t.Errorf("with engines: %q", m.Name)
 	}
 }
 
-// Who takes part: whoever lends, with an engine as well; here an engine only when it's up, and then nothing beside it.
+// Who takes part: whoever lends, with an engine as well. Here an engine only when it's up, and nothing beside the one that
+// has the chat.
 func TestWhoTakesPartInHydra(t *testing.T) {
 	model := func(name string, size float64, change func(*ModelInfo)) ModelInfo {
 		m := ModelInfo{Name: name, ParamsB: size, Caps: []string{"completion"}}
@@ -432,23 +693,37 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 		}
 		return m
 	}
-	engine := func(up bool) func(*ModelInfo) { return func(m *ModelInfo) { m.Engine, m.Loaded = true, up } }
-	devices := func(up bool) []DeviceView {
-		return []DeviceView{
-			{ID: "me", Name: "Studio", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{model("chat:30b", 30, func(m *ModelInfo) { m.Places = 3 }), model("big:200b", 200, engine(up))}},
-			{ID: "laptop", Name: "Laptop", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 2, Models: []ModelInfo{model("small:9b", 9, nil), model("own:35b", 35, engine(false))}},
-			{ID: "sam", Name: "Sam's", Owner: "Sam", Online: true, Lending: true, OllamaOK: false, Slots: 1, Models: []ModelInfo{model("gone:70b", 70, nil), model("theirs:20b", 20, engine(true))}},
-			{ID: "off", Name: "Off", Owner: "Alex", Lending: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
-			{ID: "game", Name: "Plays", Owner: "Alex", Online: true, Lending: true, GivesWay: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
-			{ID: "mine", Name: "Doesn't lend", Owner: "Alex", Online: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
+	engine := func(m *ModelInfo) { m.Engine = true }
+	named := func(m *ModelInfo) { m.Engine, m.ByNameOnly = true, true }
+	chat := model("chat:30b", 30, func(m *ModelInfo) { m.Places = 3 })
+	devices := func(change func(d []DeviceView)) []DeviceView {
+		d := []DeviceView{
+			{ID: "me", Name: "Studio", Owner: "Alex", Slots: 4, Models: []ModelInfo{chat, model("big:200b", 200, engine)}},
+			{ID: "laptop", Name: "Laptop", Owner: "Alex", Slots: 2, Models: []ModelInfo{model("small:9b", 9, nil), model("own:35b", 35, engine), model("asked:120b", 120, named)}},
+			{ID: "sam", Name: "Sam's", Owner: "Sam", Slots: 1, Models: []ModelInfo{model("theirs:20b", 20, engine)}},
+			{ID: "old", Name: "Old", Owner: "Alex", Slots: 1, Models: []ModelInfo{model("little:4b", 4, nil)}},
+			{ID: "off", Name: "Off", Owner: "Alex", Models: []ModelInfo{chat}},
+			{ID: "game", Name: "Plays", Owner: "Alex", GivesWay: true, Models: []ModelInfo{chat}},
+			{ID: "cable", Name: "Holds layers", Owner: "Alex", Models: []ModelInfo{chat}, Pairs: []PairView{{Role: "helper", State: "holding"}}},
+			{ID: "mine", Name: "Doesn't lend", Owner: "Alex", Models: []ModelInfo{chat}},
 		}
+		for i := range d {
+			d[i].Online, d[i].OllamaOK, d[i].Lending = d[i].ID != "off", d[i].ID != "sam", d[i].ID != "mine"
+		}
+		if change != nil {
+			change(d)
+		}
+		return d
 	}
-	who := func(up, private bool, want string) string {
-		lanes, _, _ := hydraLanesOf(devices(up), Config{DeviceID: "me", Owner: "Alex"}, up, private, want)
-		n := map[string]int{}
-		var order []string
-		for _, l := range lanes {
+	local := []ModelInfo{chat, model("mine:70b", 70, func(m *ModelInfo) { m.Places = 2 })} // the second isn't shared
+	who := func(d []DeviceView, up string, q hydraAsker) string {
+		here := hydraHere{up: up != "", runs: func(name string) bool { return name == up }, models: local}
+		n, order := map[string]int{}, []string{}
+		for _, l := range hydraLanesOf(d, Config{DeviceID: "me", DeviceName: "Studio", Owner: "Alex"}, here, q) {
 			k := l.name + " " + l.model
+			if l.here {
+				k = "here " + l.model
+			}
 			if n[k]++; n[k] == 1 {
 				order = append(order, k)
 			}
@@ -458,22 +733,40 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 		}
 		return strings.Join(order, ", ")
 	}
+	at := func(i int, change func(d *DeviceView)) func([]DeviceView) {
+		return func(d []DeviceView) { change(&d[i]) }
+	}
+	const others = "Laptop own:35b ×2, Sam's theirs:20b ×1"
 	for _, x := range []struct {
-		up, private bool
-		want, who   string
+		what, up string
+		change   func([]DeviceView)
+		q        hydraAsker
+		who      string
 	}{
-		{false, false, "", "Studio chat:30b ×3, Laptop own:35b ×2, Sam's theirs:20b ×1"},
-		{false, true, "small:9b", "Studio chat:30b ×3, Laptop small:9b ×2"},
-		{true, false, "", "Studio big:200b ×4, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "the chat's model, picked here", q: hydraAsker{want: "chat:30b"}, who: "Studio chat:30b ×3, " + others}, // little:4b would write most of it
+		{what: "one picked here that isn't shared", q: hydraAsker{want: "mine:70b"}, who: "here mine:70b ×2, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "only my devices", q: hydraAsker{want: "chat:30b", private: true}, who: "Studio chat:30b ×3, Laptop own:35b ×2"},
+		{what: "this one doesn't lend", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.Lending = false }), who: "here chat:30b ×3, " + others},
+		{what: "a lent engine is up here", up: "big:200b", q: hydraAsker{want: "chat:30b"}, who: "Studio big:200b ×4, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "an engine that isn't lent is up here", up: "secret:300b", q: hydraAsker{want: "chat:30b"}, who: others},
+		{what: "the chat is an engine's, up or not", q: hydraAsker{want: enginePrefix + "big:200b", engine: true}, who: others},
+		{what: "and it's up", up: "big:200b", q: hydraAsker{want: enginePrefix + "big:200b", engine: true}, who: others},
+		{what: "its person needs this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.GivesWay = true }), who: others},
+		{what: "a cable pair's layers fill this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.Pairs = []PairView{{Role: "helper", State: "holding"}} }), who: others},
+		{what: "one lent by name only, picked on its computer", q: hydraAsker{want: "asked:120b", target: "laptop"}, who: "here mine:70b ×2, Laptop asked:120b ×2, Sam's theirs:20b ×1"},
+		{what: "and picked elsewhere", q: hydraAsker{want: "asked:120b"}, who: "here mine:70b ×2, Laptop own:35b ×2, Sam's theirs:20b ×1"},
 	} {
-		if got := who(x.up, x.private, x.want); got != x.who {
-			t.Errorf("an engine up here %v, only mine %v, %q wanted: %s", x.up, x.private, x.want, got)
+		if got := who(devices(x.change), x.up, x.q); got != x.who {
+			t.Errorf("%s: %s, want %s", x.what, got, x.who)
 		}
 	}
-	d := devices(false)
-	d[0].GivesWay = true
-	if _, mine, needed := hydraLanesOf(d, Config{DeviceID: "me"}, false, false, ""); mine || !needed {
-		t.Errorf("its person needs this computer: %v %v", mine, needed)
+	alone := devices(nil)[:1]
+	alone[0].GivesWay = true
+	if got := who(alone, "", hydraAsker{want: "chat:30b"}); got != "here chat:30b ×3" {
+		t.Errorf("its person needs it, and nobody else is there: %s", got)
+	}
+	if got := who([]DeviceView{{ID: "old", Name: "Old", Online: true, Lending: true, OllamaOK: true, Models: []ModelInfo{model("little:4b", 4, nil)}}}, "x", hydraAsker{}); got != "Old little:4b ×1" {
+		t.Errorf("a small one is all there is: %s", got)
 	}
 }
 
@@ -483,6 +776,14 @@ func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 		if got := mayBeMore(say); got != want {
 			t.Errorf("%q: %v", say, got)
 		}
+	}
+	for say, want := range map[string]bool{"action": true, " **Action**, a platformer": true, "Board, not action": false, "": false} {
+		if beginsWith(say, "action") != want {
+			t.Errorf("%q", say)
+		}
+	}
+	if id, _ := readWay(`{"way": "pieces"}\nNo, better: {"way": "one"}`); id != "" {
+		t.Errorf("it named two ways, and %q was taken", id)
 	}
 	for answer, want := range map[string]string{"```json\n{\"way\": \"Table\", \"why\": \"x\"}\n```": "table", `{"way": "game", "why": "It is a ga`: "game", "I'd say pieces": ""} {
 		if got, _ := readWay(answer); got != want {

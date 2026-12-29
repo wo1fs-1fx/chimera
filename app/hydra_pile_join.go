@@ -116,7 +116,7 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 				for j := there[k-1] + 1; j < i; j++ {
 					gone = append(gone, j)
 				}
-				said = "*" + p.names(gone) + map[bool]string{true: " has", false: " have"}[gap == 1] + " no answer" + p.yet + ".*"
+				said = "*" + p.names(gone) + map[bool]string{true: " has", false: " have"}[gap == 1] + " no answer.*"
 			}
 			b.WriteString("\n" + said + "\n\n")
 		}

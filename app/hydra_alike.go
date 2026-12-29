@@ -24,16 +24,15 @@ import (
 // is free, who came and who left, and how many answers each computer gives at once.
 
 const (
-	alikeTime  = 90 * time.Second // for the question whether it's a pile: whoever takes longer is busy with something else
-	alikeEach  = 3                // parts for each computer: twelve for four, so that the last one of a slow computer holds nobody up
-	alikeAlone = pileWindow / 2   // tokens the answers come to at least where only one can be written at a time: fewer fit into one reply
-	alikeFile  = 300 << 10        // bytes of a file that's read for its list
-	alikeWhole = 4000             // characters of a list that the question shows whole: the rules may be one
+	alikeEach  = 3              // parts for each computer: twelve for four, so that the last one of a slow computer holds nobody up
+	alikeAlone = pileWindow / 2 // tokens the answers come to at least where only one can be written at a time: fewer fit into one reply
+	alikeFile  = 300 << 10      // bytes of a file that's read for its list
+	alikeWhole = 4000           // characters of a list that the question shows whole: the rules may be one
 )
 
 // alike is the way for a message that's a pile. nil for any other: that goes on to the next question, or, when there's a
 // why, to one computer.
-func (l *hydraLead) alike(ctx context.Context, gen *generation) (*hydraWay, string) {
+func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) (*hydraWay, string) {
 	goal, no := firstOf(l.filed, l.goal), ""
 	if l.filed != "" {
 		no = "it goes with a file"
@@ -50,7 +49,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation) (*hydraWay, stri
 	if n := len(s.Messages) - 2; n > 0 {
 		req.history = buildHistory(s.Messages[:n])
 	}
-	p, why := l.pileIn(ctx, gen, req, lists, !l.req.NoWeb && !s.NoWeb)
+	p, why := l.pileIn(ctx, gen, m, req, lists, !l.req.NoWeb && !s.NoWeb && l.app.webOn())
 	if p == nil {
 		if why == alikeByTools {
 			return nil, why // nor does any other way have them
@@ -60,7 +59,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation) (*hydraWay, stri
 		}
 		return nil, no
 	}
-	p.each, p.yet = alikeEach, " yet"
+	p.each = alikeEach
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.lent(l.req.Model)
 	places := h.r.places()
@@ -85,29 +84,17 @@ const alikeWeb = `,
    "web" when the answers are facts about real things in the world that stand nowhere in the request, so that somebody would have to search the web for each: prices of today, sizes, years, addresses`
 
 // pileIn asks the chat's model whether a message is a pile of one of its lists, and gives it when it's one that's done here.
-func (l *hydraLead) pileIn(ctx context.Context, gen *generation, req taskReq, lists []textList, web bool) (*pile, string) {
-	on, ok := l.best()
-	if !ok {
+func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage, req taskReq, lists []textList, web bool) (*pile, string) {
+	ask, over := l.asking(ctx, gen, m, 0)
+	if ask == nil {
 		return nil, "no computer is there to ask"
 	}
-	ctx, stop := context.WithTimeout(ctx, alikeTime)
-	defer stop()
+	defer over()
 	return alikeOf(req, lists, web, func(q submitReq) (string, error) {
-		q.Model, q.Target, q.Prefer, q.TaskWork, q.Purpose = on.model, on.device, "", false, "Hydra: how to do it"
-		var said strings.Builder
-		ev := l.app.gens.promptOn(ctx, gen, q, on.here, func(ev genEvent) {
-			switch ev.Type {
-			case "queued", "requeued", "replay":
-				said.Reset()
-				said.WriteString(ev.Content)
-			case "delta":
-				said.WriteString(ev.Content)
-			}
-		})
-		if ev.Type != "done" {
-			return "", errors.New(firstOf(ev.Error, "the question was called off"))
+		if said, ok := ask(q); ok {
+			return said, nil
 		}
-		return said.String(), nil
+		return "", errors.New("the question didn't come through")
 	})
 }
 
@@ -190,11 +177,11 @@ func (l *hydraLead) lent(model string) string {
 // alone is how many parts this computer does at once when there's nobody to hand them to: as many answers as its model
 // gives. 0 while somebody lends.
 func (l *hydraLead) alone() int {
-	m, ok := l.app.bestLocalModel("", nil, "part", l.lent(l.req.Model))
-	if !ok || len(l.lenders()) > 0 {
+	lanes := l.lanes()
+	if slices.ContainsFunc(lanes, func(on hydraLane) bool { return !on.here }) {
 		return 0
 	}
-	return hydraPlacesHere(m)
+	return len(lanes)
 }
 
 // ---------- the list in a file ----------
@@ -320,11 +307,18 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
 	}
 	l.phase("join", 0, "")
-	return hydraEnd{Text: end.text, Says: h.says(end)}
+	if note := h.amiss(end); note != "" { // under the reply, and under the block's title
+		return hydraEnd{Text: end.text, Note: note, Says: note}
+	}
+	says := fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
+	if n := len(h.sent); n > 0 {
+		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
+	}
+	return hydraEnd{Text: end.text, Says: says + "."}
 }
 
-// says is the line under the block's title in the end: what's missing or still wrong, else that all of it is there.
-func (h *alikeRun) says(end pileEnd) string {
+// amiss is what's missing in the end or still wrong, "" when nothing is.
+func (h *alikeRun) amiss(end pileEnd) string {
 	p, note := h.r.p, end.note
 	h.r.mu.Lock()
 	bad, said := h.r.wrongLocked()
@@ -335,30 +329,29 @@ func (h *alikeRun) says(end pileEnd) string {
 	case len(bad) > 1:
 		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.fewNames(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
 	}
-	if note != "" {
-		return strings.TrimSpace(note)
-	}
-	note = fmt.Sprintf("All %s %s are done", fmtNum(len(p.things)), p.many)
-	if n := len(h.sent); n > 0 {
-		note += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
-	}
-	return note + "."
+	return strings.TrimSpace(note)
 }
 
-// saves puts what's done so far under the block, in order: it's there to be read, and to be kept if Chimera closes now.
+// saves has the reply show the first answers while the others are still written, as many as stand there without a gap
+// (soFar in hydra_pieces.go). All that's done is in the steps' chats, and in the reply once the run is over or stopped.
 func (h *alikeRun) saves() {
 	h.r.mu.Lock()
-	text := h.r.p.join(h.r.got)
-	h.r.mu.Unlock()
-	if err := h.l.app.changeRun(h.l.run, func(r *LongRun, m *SessionMessage) error {
-		if r.State != "working" {
-			return errRunOver
+	first := map[int]pileAnswer{}
+	for i := range h.r.p.things {
+		a, ok := h.r.got[i]
+		if !ok {
+			break
 		}
-		m.Content = text
-		return nil
-	}); err != nil && !errors.Is(err, errRunOver) {
-		h.l.app.logRun(h.l.run, err)
+		first[i] = a
 	}
+	text := h.r.p.join(first)
+	h.r.mu.Unlock()
+	_ = h.l.app.changeRun(h.l.run, func(r *LongRun, m *SessionMessage) error {
+		if r.State == "working" {
+			m.Content = text
+		}
+		return nil
+	})
 }
 
 // alikeGo is a go at a part as the run shows it: a step with a chat of its own. What goes back to its model goes on in it.
@@ -384,7 +377,7 @@ func (h *alikeRun) asks(g *pileGo, msgs []ChatMessage) {
 	st := h.at[g]
 	if st == nil {
 		p := h.r.p
-		st = &alikeGo{h: h, stop: g.stop, phase: "about", title: upperFirst(shortLine(p.also, 100)), sent: map[int]bool{}}
+		st = &alikeGo{h: h, stop: func() { h.told(g) }, phase: "about", title: upperFirst(shortLine(p.also, 100)), sent: map[int]bool{}}
 		if g.part != nil {
 			st.phase, st.title = "parts", p.partTitle(g.things)
 		}
@@ -399,6 +392,16 @@ func (h *alikeRun) asks(g *pileGo, msgs []ChatMessage) {
 	st.mu.Lock()
 	st.words = words
 	st.mu.Unlock()
+}
+
+// told is Stop in a step's own chat: its part isn't begun again, unless another computer is at it as well.
+func (h *alikeRun) told(g *pileGo) {
+	h.r.mu.Lock()
+	if g.part != nil && len(g.part.goes) < 2 {
+		g.part.over = true
+	}
+	h.r.mu.Unlock()
+	g.stop()
 }
 
 func (h *alikeRun) hears(g *pileGo, ev genEvent) {
@@ -526,7 +529,7 @@ func (g *GenManager) stepShows(chat string, step runStepReq, words string, stop 
 	}
 	s := a.sessions.New()
 	id := firstOf(chat, s.ID)
-	gen := &generation{id: randomID(6), sessionID: id, run: step.Run, part: true, status: "running", subs: map[chan genEvent]struct{}{}, cancelFn: stop}
+	gen := &generation{id: randomID(6), sessionID: id, run: step.Run, led: true, part: true, status: "running", subs: map[chan genEvent]struct{}{}, cancelFn: stop}
 	gen.onStep = func(ev genEvent) { go a.stepOn(step.Run, id, ev) }
 	says := []SessionMessage{{Role: "user", Content: words, At: now}, {Role: "assistant", At: now, Status: "pending", GenID: gen.id}}
 	g.mu.Lock() // before the chat is saved, as in Start

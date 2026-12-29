@@ -185,8 +185,29 @@ func (a *App) runFolder(s *Session, run *LongRun) (folder, to string, err error)
 	if run.Folder != "" && (run.Folder == folder || insideRoot(folder, run.Folder)) {
 		return folder, run.Folder, os.MkdirAll(run.Folder, 0o755)
 	}
-	to, err = saveTarget(folder, folderNameFrom(s.Title)+"/x", true)
-	return folder, filepath.Dir(to), err
+	name := folderNameFrom(s.Title)
+	for i := 1; i < 1000; i++ { // one that isn't there yet: an earlier run's stays, and so does a folder of yours with that name
+		sub := name
+		if i > 1 {
+			sub = fmt.Sprintf("%s %d", name, i)
+		}
+		if to, err = saveTarget(folder, sub+"/x", false); err != nil {
+			return "", "", err
+		}
+		to = filepath.Dir(to)
+		if err = os.Mkdir(to, 0o755); errors.Is(err, os.ErrExist) {
+			continue
+		} else if err != nil {
+			return "", "", err
+		}
+		_, err = a.sessions.Edit(s.ID, func(s *Session) { // the next version goes there as well, also when this one breaks off
+			if r := longRunOf(s); r != nil {
+				r.Folder = to
+			}
+		})
+		return folder, to, err
+	}
+	return "", "", errors.New("there are too many folders called " + name)
 }
 
 // runCopies is the files of from that to doesn't have as they are, by their paths there. Hidden ones and links stay behind.

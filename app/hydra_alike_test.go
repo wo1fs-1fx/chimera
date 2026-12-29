@@ -108,7 +108,10 @@ func TestHydraDoesAPileAsARun(t *testing.T) {
 			t.Errorf("%s was asked for %d parts, and the run has %v", name, n, did)
 		}
 		for _, q := range o.was() {
-			if think := map[string]string{"question": "false", "part": "low"}[q.kind]; q.think != think || q.window != 32768 { // these have to be worked out, the model says
+			switch {
+			case q.kind == "question" && q.think == "false": // in the window the reply would have had
+			case q.kind == "part" && q.think == "low" && q.window == 32768: // these have to be worked out, the model says
+			default:
 				t.Errorf("a %s with thinking %q in a window of %d", q.kind, q.think, q.window)
 			}
 		}
@@ -259,6 +262,58 @@ func TestAGoThatsCalledOffEndsAtOnce(t *testing.T) {
 	}
 	if c, err := a.sessions.Get(st[0].Chat); err != nil || c.Messages[1].Status != "cancelled" || c.Messages[1].Content != "Half a wo" {
 		t.Errorf("%+v, %v", c, err)
+	}
+}
+
+// Stop in a step's own chat ends that part: nobody begins it again, and in the end it's said what's missing. The reply shows
+// the first answers meanwhile, as many as stand there without a gap.
+func TestAPartThatSomebodyStops(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	pileSecond = time.Hour // nobody does it over beside it
+	never, on := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			switch {
+			case q.kind == "part" && q.things[0] == 4:
+				return never
+			case q.kind == "part" && q.things[0] > 9:
+				return on
+			}
+			return nil
+		}
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(18)})
+	chat := ""
+	hereUntil(t, "the second part is at work, and the third is done", func() bool {
+		s, err := a.sessions.Get(gen.sessionID)
+		if err != nil {
+			return false
+		}
+		third := false
+		for _, st := range longRunOf(s).Steps {
+			if st.Title == "Mails 4 to 6" && st.Status == "running" {
+				chat = st.Chat
+			}
+			third = third || st.Title == "Mails 7 to 9" && st.Says != ""
+		}
+		return chat != "" && third
+	})
+	hereUntil(t, "the first three can be read, and no others", func() bool {
+		s, _ := a.sessions.Get(gen.sessionID)
+		return s.Messages[1].Content != "" && slices.Equal(theMails(t, s.Messages[1].Content), upTo(3))
+	})
+	if err := a.gens.Cancel(a.gens.ofStep(chat).id); err != nil {
+		t.Fatal(err)
+	}
+	close(on)
+	s, r := hydraDone(t, a, gen.sessionID)
+	want := slices.DeleteFunc(upTo(18), func(n int) bool { return n >= 4 && n <= 6 })
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, want) || r.State != "done" || !strings.HasPrefix(r.Says, "3 of the 18 mails have no answer: 4 to 6.") || s.Messages[1].Note != r.Says {
+		t.Errorf("%s: %v, %q, %q", r.State, ns, r.Says, s.Messages[1].Note)
+	}
+	if n := len(slices.DeleteFunc(alikeSteps(r, "parts"), func(s string) bool { return !strings.HasPrefix(s, "Mails 4 to 6 |") })); n != 1 {
+		t.Errorf("it was begun %d times", n)
 	}
 }
 
@@ -480,9 +535,9 @@ func TestAPileOnThisComputerAlone(t *testing.T) {
 	}{{3, 40, true}, {1, 40, false}, {1, 140, true}, {3, 9, false}} {
 		t.Run(fmt.Sprintf("%d at once, %d mails", c.places, c.mails), func(t *testing.T) {
 			quickPile(t)
-			hydraSeatsHere(t, c.places)
 			o := newPileOllama(t)
 			a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+			a.hydraPlaces = func(ModelInfo) int { return c.places }
 			t.Cleanup(a.engines.StopAll)
 			a.sysMu.Lock()
 			a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
@@ -606,9 +661,9 @@ func TestKeepImprovingRunsAPilesPrograms(t *testing.T) {
 	}
 	for _, better := range []bool{true, false} {
 		quickPile(t)
-		hydraSeatsHere(t, 2)
 		o := newPileOllama(t)
 		a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+		a.hydraPlaces = func(ModelInfo) int { return 2 }
 		t.Cleanup(a.engines.StopAll)
 		a.updateConfig(func(c *Config) { c.CheckResults = true })
 		a.tools.mu.Lock()
@@ -730,21 +785,6 @@ func TestTheQuestionsAboutAPile(t *testing.T) {
 	}
 }
 
-// While it's being done the text says of a gap that it may still be filled, and in the end that it won't be.
-func TestAGapWhileItsBeingDone(t *testing.T) {
-	p := madePile(t, "Shorten each.\n\n"+lots(1, 12, "@. A long line, number @\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 90}`)
-	got := map[int]pileAnswer{0: {text: "One."}, 4: {text: "Five."}}
-	for yet, want := range map[string]string{" yet": "1. One.\n\n*2 to 4 have no answer yet.*\n\n5. Five.", "": "1. One.\n\n*2 to 4 have no answer.*\n\n5. Five."} {
-		if p.yet = yet; p.join(got) != want {
-			t.Errorf("%q: %q", yet, p.join(got))
-		}
-	}
-	p.yet = " yet"
-	if end := (&pileRun{p: p, got: got}).does(t.Context()); !strings.Contains(end.text, "*2 to 4 have no answer.*") {
-		t.Errorf("in the end: %q", end.text)
-	}
-}
-
 // Kept off the web nobody can look anything up, so the question isn't put.
 func TestAPileKeptOffTheWeb(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
@@ -855,7 +895,6 @@ func TestThePileInAFile(t *testing.T) {
 // computer does it: no other way can take a file.
 func TestAMessageWithAFileBecomesAPile(t *testing.T) {
 	quickPile(t)
-	hydraSeatsHere(t, 3)
 	o := newPileOllama(t)
 	inner := o.srv.Config.Handler
 	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -867,6 +906,7 @@ func TestAMessageWithAFileBecomesAPile(t *testing.T) {
 	})
 	t.Setenv("HOME", t.TempDir())
 	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	a.hydraPlaces = func(ModelInfo) int { return 3 }
 	t.Cleanup(a.engines.StopAll)
 	a.sysMu.Lock()
 	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}

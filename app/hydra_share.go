@@ -15,9 +15,10 @@ import (
 
 // hydraJob is one thing to be made by one computer, in one turn or several.
 type hydraJob[T any] struct {
-	Key string                                             // what it's known by in what comes back
-	Fit func(on hydraLane) bool                            // whether a computer may take it; nil: any may
-	Do  func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Key  string                                             // what it's known by in what comes back
+	Fit  func(on hydraLane) bool                            // whether a computer may take it; nil: any may
+	Do   func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Done func(v T)                                          // told what came of it, once, one job at a time
 }
 
 // hydraPool is how a pile is done.
@@ -36,15 +37,24 @@ var (
 	hydraSecond = 8 * time.Second  // a job is done over once somebody has been at it for this long
 	hydraLate   = 25 * time.Second // and nobody is late before this
 	hydraGone   = 20 * time.Second // a computer that's away for this long doesn't bring its answer any more
+	hydraNobody = 3 * time.Minute  // and when nobody is there who could do what's left, it ends without it after this
+	hydraRefuse = 3 * time.Second  // an answer that breaks off sooner was refused: that computer gets nothing for a while,
+	hydraRests  = 10 * time.Second // this long, and twice as long each further time
 )
 
 const (
-	hydraTries = 3 // how often a job is given out
-	hydraAways = 6 // and how often because its computer went away
+	hydraTries     = 3 // how often a job is given out,
+	hydraMoreTries = 5 // and that many times more while a computer is there that hasn't tried it
+	hydraAways     = 6 // and how often because its computer went away
 )
 
 // errHydraAway is what an answer ends with whose computer went away, or was needed by its person: it's nobody's fault.
 var errHydraAway = errors.New("its computer went away")
+
+type hydraRest struct {
+	until time.Time
+	times int
+}
 
 type hydraGo struct {
 	on   hydraLane
@@ -68,7 +78,7 @@ func hydraShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[stri
 		ctx, stop = context.WithDeadline(l.ctx, how.Until)
 	}
 	defer stop()
-	p := &hydraSharing[T]{l: l, how: how, ctx: ctx, got: map[string]T{}, at: map[string]bool{}}
+	p := &hydraSharing[T]{l: l, how: how, ctx: ctx, got: map[string]T{}, at: map[string]bool{}, rests: map[string]hydraRest{}}
 	p.change = sync.NewCond(&p.mu)
 	if p.how.Tries == 0 {
 		p.how.Tries = hydraTries
@@ -91,22 +101,23 @@ type hydraSharing[T any] struct {
 	mu      sync.Mutex
 	change  *sync.Cond
 	jobs    []*hydraWork[T]
-	lanes   []hydraLane     // who is there, as last looked
-	at      map[string]bool // the lanes somebody works in
-	took    []time.Duration // what the jobs that are done took
+	lanes   []hydraLane          // who is there, as last looked
+	at      map[string]bool      // the lanes somebody works in
+	rests   map[string]hydraRest // those that refused
+	took    []time.Duration      // what the jobs that are done took
 	got     map[string]T
 	telling sync.Mutex
+	tells   int // jobs that are done and still being told of (Done)
 }
 
-// run has a worker for every lane that's there, and ends when the last job has.
+// run has a worker for every lane that's there, and ends when the last job has. It doesn't wait for whoever was called off.
 func (p *hydraSharing[T]) run() {
-	var wg sync.WaitGroup
 	look := time.NewTicker(hydraLook)
 	defer look.Stop()
-	over := make(chan struct{})
+	over, busy := make(chan struct{}), time.Now() // when somebody was last at one of them
 	go func() {
 		p.mu.Lock()
-		for !p.overLocked() {
+		for !p.overLocked() || p.tells > 0 {
 			p.change.Wait()
 		}
 		p.mu.Unlock()
@@ -118,27 +129,31 @@ func (p *hydraSharing[T]) run() {
 		for _, on := range p.lanes {
 			if k := on.key(); !p.at[k] && !p.overLocked() {
 				p.at[k] = true
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					p.work(on)
-				}()
+				go p.work(on)
 			}
 		}
 		p.lateLocked()
+		if slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool { return len(j.goes) > 0 }) {
+			busy = time.Now()
+		} else if time.Since(busy) > hydraNobody {
+			for _, j := range p.jobs {
+				j.over = true
+			}
+		}
 		p.change.Broadcast()
 		p.mu.Unlock()
 		select {
 		case <-over:
-			wg.Wait()
 			return
 		case <-look.C:
 		case <-p.ctx.Done():
 			p.mu.Lock()
+			for _, j := range p.jobs { // what comes from here on is nobody's any more
+				j.over = true
+			}
 			p.change.Broadcast()
 			p.mu.Unlock()
 			<-over
-			wg.Wait()
 			return
 		}
 	}
@@ -167,9 +182,11 @@ func (p *hydraSharing[T]) next(on hydraLane) (*hydraWork[T], *hydraGo, context.C
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for !p.overLocked() && slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return o.key() == on.key() }) {
-		j := p.waitsLocked(on)
-		if j == nil && !p.how.Alone {
-			j = p.slowLocked(on)
+		var j *hydraWork[T]
+		if !time.Now().Before(p.rests[on.key()].until) {
+			if j = p.waitsLocked(on); j == nil && !p.how.Alone {
+				j = p.slowLocked(on)
+			}
 		}
 		if j != nil {
 			ctx, stop := context.WithCancel(p.ctx)
@@ -192,12 +209,17 @@ func (p *hydraSharing[T]) waitsLocked(on hydraLane) *hydraWork[T] {
 		if j.over || len(j.goes) > 0 || !j.fits(on) {
 			continue
 		}
-		if slices.Contains(j.not, on.device) && slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return !slices.Contains(j.not, o.device) && j.fits(o) }) {
+		if slices.Contains(j.not, on.device) && p.elsewhereLocked(j) {
 			continue
 		}
 		return j
 	}
 	return nil
+}
+
+// elsewhereLocked is whether a computer is there on which a job hasn't come to nothing yet.
+func (p *hydraSharing[T]) elsewhereLocked(j *hydraWork[T]) bool {
+	return slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return !slices.Contains(j.not, o.device) && j.fits(o) })
 }
 
 // slowLocked is a job to do over: the one another computer has been at the longest, by itself, when this one is quicker or
@@ -252,12 +274,17 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	p.mu.Lock()
 	j.goes = slices.DeleteFunc(j.goes, func(o *hydraGo) bool { return o == g })
 	won := false
+	key := g.on.key()
 	switch {
 	case j.over: // somebody else was quicker, or it was given up
+	case errors.Is(err, errHydraTold):
+		j.over = len(j.goes) == 0 // whoever stopped it doesn't want it: not begun again
 	case err == nil:
+		delete(p.rests, key)
 		won, j.done, j.over = true, true, true
 		p.got[j.Key] = v
 		p.took = append(p.took, time.Since(g.at))
+		p.tells++
 		for _, o := range j.goes {
 			o.stop()
 		}
@@ -269,15 +296,29 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		if !slices.Contains(j.not, g.on.device) {
 			j.not = append(j.not, g.on.device)
 		}
-		if j.tries >= p.how.Tries && len(j.goes) == 0 {
+		if r := p.rests[key]; time.Since(g.at) < hydraRefuse {
+			p.rests[key] = hydraRest{until: time.Now().Add(min(hydraRests<<min(r.times, 5), 2*time.Minute)), times: r.times + 1}
+		}
+		p.lanes = p.l.lanes() // an engine its person has stopped isn't there any more: it must not be started again
+		if j.tries >= p.how.Tries && len(j.goes) == 0 && (!p.elsewhereLocked(j) || j.tries >= p.how.Tries+hydraMoreTries) {
 			j.over = true
 		}
 	}
 	p.change.Broadcast()
 	p.mu.Unlock()
-	if won && p.how.Done != nil {
-		p.telling.Lock()
-		defer p.telling.Unlock()
+	if !won {
+		return
+	}
+	p.telling.Lock()
+	if j.Done != nil {
+		j.Done(v)
+	}
+	if p.how.Done != nil {
 		p.how.Done(j.Key)
 	}
+	p.telling.Unlock()
+	p.mu.Lock()
+	p.tells--
+	p.change.Broadcast()
+	p.mu.Unlock()
 }

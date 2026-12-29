@@ -71,10 +71,10 @@ eq(JSON.stringify(items), before, "the catalog's own order is left as it was");
 eq(catalogNewest([]), [], "nothing to list");
 
 // Recommended: this computer's picks, and models recommended for a job that fit here with room to spare.
-const picked = pickedRoles([{ role: "planner", tag: "q4" }, { role: "coding", tag: "q4" }, { role: "audio", tag: "g26" }, { role: "images", tag: "" }]);
-eq([...picked.entries()], [["q4", ["planner", "coding"]], ["g26", ["audio"]]], "the jobs each pick is for");
+const picked = pickedRoles([{ role: "reasoning", tag: "q4" }, { role: "coding", tag: "q4" }, { role: "audio", tag: "g26" }, { role: "images", tag: "" }]);
+eq([...picked.entries()], [["q4", ["reasoning", "coding"]], ["g26", ["audio"]]], "the jobs each pick is for");
 eq(recommendTip({ tag: "q4", fit: "comfortable", recommended_for: ["general", "coding"] }, picked),
-  "Recommended for general and coding. This computer's pick for planning and coding", "a recommended model that's a pick");
+  "Recommended for general and coding. This computer's pick for reasoning and coding", "a recommended model that's a pick");
 eq(recommendTip({ tag: "g12", fit: "comfortable", recommended_for: ["audio"] }, picked), "Recommended for audio in", "a recommended model that fits, not the pick");
 eq(recommendTip({ tag: "g12", fit: "tight", recommended_for: ["audio"] }, picked), "", "a recommended model that's a tight fit");
 eq(recommendTip({ tag: "z", fit: "comfortable" }, pickedRoles([{ role: "images", tag: "z" }])), "This computer's pick for making images", "a pick nobody recommended");
@@ -100,7 +100,7 @@ const realPicked = pickedRoles(real.roles);
 eq(real.items.filter((c) => recommendTip(c, realPicked)).map((c) => c.tag).sort(),
   ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:4b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
 eq(recommendTip(real.items.find((c) => c.tag === "qwen4:35b-a3b"), realPicked),
-  "Recommended for general, coding, reasoning, images in and planning. This computer's pick for planning, general, coding, reasoning and images in", "Qwen 4's mark on a 96 GB Mac");
+  "Recommended for general, coding, reasoning and images in. This computer's pick for general, coding, reasoning and images in", "Qwen 4's mark on a 96 GB Mac");
 
 console.log(`${checks - fails}/${checks} checks passed`);
 if (fails) process.exit(1);

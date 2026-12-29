@@ -166,10 +166,10 @@ func TestHydraComesFromItsReleaseWhereNoHostHasIt(t *testing.T) {
 	if fileExists(a.hydraDir()) {
 		t.Error("what was downloaded is still there beside the model")
 	}
-	if e := hydraPress(t, a, "get"); e != "Hydra 1.0 is on this computer already." {
+	if e := hydraPress(t, a, "get"); e != "It's on this computer already." {
 		t.Errorf("once it's here: %q", e)
 	}
-	if e := hydraPress(t, a, "stop"); e != "Hydra 1.0 isn't being downloaded now." {
+	if e := hydraPress(t, a, "stop"); e != "It isn't being downloaded now." {
 		t.Errorf("nothing to stop: %q", e)
 	}
 }
@@ -202,7 +202,7 @@ func TestHydrasDownloadGoesOnFromWhereItWasStopped(t *testing.T) {
 	}
 	half := int64(1 << 20)
 	hydraUntil(t, a, "half of its first file here", func(v HelperView) bool { return v.Get != nil && v.Get.Doing == "download" && v.Get.Done == half })
-	const already = "Hydra 1.0 is already being set up on this computer."
+	const already = "It's already being set up on this computer."
 	if e := hydraPress(t, a, "get"); e != already {
 		t.Errorf("a second click: %q", e)
 	}
@@ -210,7 +210,7 @@ func TestHydrasDownloadGoesOnFromWhereItWasStopped(t *testing.T) {
 		t.Errorf("copied from the host meanwhile: %v", err)
 	}
 	// Quitting names it, and an update doesn't wait for it.
-	if w := a.workNow().words(); !slices.Equal(w, []string{"Hydra 1.0 is being downloaded (what has come is kept for next time)"}) || len(a.inTheWay()) != 0 {
+	if w := a.workNow().words(); !slices.Equal(w, []string{"The small helper is being downloaded (what has come is kept for next time)"}) || len(a.inTheWay()) != 0 {
 		t.Errorf("under way: %q, in an update's way: %v", w, a.inTheWay())
 	}
 	if e := hydraPress(t, a, "stop"); e != "" {
@@ -321,7 +321,7 @@ func TestWhyHydraDidntCome(t *testing.T) {
 		bad := slices.Clone(good)
 		bad[100]++
 		gh.parts["model.part-ab"] = bad
-		if g := fails(t, a); g.Error != "What came isn't Hydra 1.0 as it was published, so it was thrown away. Try again." || g.Done != 2<<20 {
+		if g := fails(t, a); g.Error != "What came isn't the model as it was published, so it was thrown away. Try again." || g.Done != 2<<20 {
 			t.Errorf("%+v", g) // its first file was right, and stays
 		}
 		if first, again := a.helperGetView().Try, fails(t, a); again.Try != first+1 || again.Error == "" {
@@ -340,7 +340,7 @@ func TestWhyHydraDidntCome(t *testing.T) {
 		newHydraHost(t)
 		hydraRelease.Digest = "sha256:" + strings.Repeat("a", 64)
 		a, fo := hydraApp(t, t.TempDir())
-		if g := fails(t, a); g.Error != "Its two files don't make Hydra 1.0 as it was published, so they were thrown away. Try again." || g.Done != 0 || len(fo.creates) != 0 {
+		if g := fails(t, a); g.Error != "Its two files don't make the model as it was published, so they were thrown away. Try again." || g.Done != 0 || len(fo.creates) != 0 {
 			t.Errorf("%+v, %d made", g, len(fo.creates))
 		}
 	})
@@ -432,7 +432,7 @@ func TestHydraNeedsRoom(t *testing.T) {
 	if v := a.buildState().Helper; v.Get.NeedGB != 6.8 {
 		t.Errorf("the row says it needs %v GB", v.Get.NeedGB)
 	}
-	if e := hydraPress(t, a, "get"); e != "Hydra 1.0 needs about 6.8 GB free while it's set up, and there's 6.7 GB. Make some room and try again." {
+	if e := hydraPress(t, a, "get"); e != "It needs about 6.8 GB free while it's set up, and there's 6.7 GB. Make some room and try again." {
 		t.Errorf("it says %q", e)
 	}
 	if v := a.buildState().Helper; v.Get.State != "" || len(gh.requests()) != 0 {

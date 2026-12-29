@@ -88,7 +88,9 @@ type genEvent struct {
 	// chat's folder (permit.go).
 	Ask *Ask `json:"ask,omitempty"`
 	// Hydra, with "done": the reply has become a run of all your computers, which its chat has now (hydra_lead.go).
-	Hydra bool `json:"hydra,omitempty"`
+	// HydraWhy: or one computer wrote it, and why, with the switch on (SessionMessage.Hydra).
+	Hydra    bool   `json:"hydra,omitempty"`
+	HydraWhy string `json:"hydra_why,omitempty"`
 	// Undos are what the reply it's written in place of had changed in files ("started"; SessionMessage.Undos).
 	Undos []fileChange `json:"undos,omitempty"`
 
@@ -99,6 +101,7 @@ type generation struct {
 	id, sessionID string
 	run           string         // the long run its chat is a step of (long_run.go)
 	onStep        func(genEvent) // tells it which computer has the step
+	led           bool           // by whoever leads the run, and not something you write on there
 
 	mu        sync.Mutex
 	content   strings.Builder
@@ -248,6 +251,8 @@ type chatReq struct {
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
+	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill.
+	plain bool
 
 	phone bool // it came from a paired phone (phoneOf)
 }
@@ -459,7 +464,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// What the message calls by name (/signal, /kanban-board: skills_command.go).
 	var called []Skill
-	if g.app.skills != nil && kept.By != byChimera {
+	if g.app.skills != nil && kept.By != byChimera && !req.plain {
 		called = calledIn(text, g.app.skills.List())
 	}
 	if why := g.app.noLayersWhy(sess, req, called); why != "" { // /parallax without a picture tool (assets_layers.go)
@@ -770,7 +775,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
 			skills.onto, skills.whole = skills.onto && gen.edit != nil, false // it answers with edits
-		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto:
+		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto && !req.plain:
 			skills = g.app.skillJobFor(sess, text, req, false)
 		}
 	}
@@ -825,7 +830,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
 	if gen.run = sess.StepOf; req.Step != nil {
-		gen.run = req.Step.Run
+		gen.run, gen.led = req.Step.Run, true
 	}
 	if gen.run != "" {
 		gen.onStep = func(ev genEvent) { go g.app.stepOn(gen.run, sess.ID, ev) }
@@ -874,6 +879,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// soon as it starts (each run checks gen.cancelled as it sets its own cancel).
 	here := req.Here || req.Offline || req.Target == ""
 	giveWay := func() {
+		if req.Step != nil && !here { // a run's step on another computer: nothing begins here
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		gen.mu.Lock()
@@ -947,7 +955,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	go func() {
-		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, text, history) { // all your computers do it (hydra_lead.go)
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: giveWay}) { // all your computers do it (hydra_lead.go)
 			return
 		}
 		write()
@@ -1478,6 +1486,7 @@ func (gen *generation) emit(ev genEvent) {
 	switch ev.Type {
 	case "assigned":
 		gen.meta = ev
+		gen.statusMsg, gen.fraction, gen.statusPh = "", 0, "" // what was looked at before is over: a window that comes later said so all the while it was written
 		if gen.run != "" && gen.onStep != nil {
 			gen.onStep(ev)
 		}
@@ -1543,6 +1552,7 @@ func (gen *generation) emit(ev genEvent) {
 			gen.files = append(gen.files, *ev.File)
 		}
 	case "done", "error", "cancelled":
+		ev.HydraWhy = gen.hydra
 		e := ev
 		gen.final = &e
 		gen.status = ev.Type
@@ -1655,6 +1665,10 @@ func (g *GenManager) Cancel(id string) error {
 	}
 	gen.mu.Lock()
 	gen.cancelled = true
+	if gen.final != nil && gen.final.Hydra { // it has just become a run
+		gen.mu.Unlock()
+		return g.app.stopRun(gen.sessionID)
+	}
 	fn := gen.cancelFn
 	stepID := gen.stepID
 	if gen.stepOver {

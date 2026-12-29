@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Hydra's way with several texts that need nothing from each other (hydra_way.go), like ten product texts or a quiz with
@@ -26,17 +28,19 @@ func hydraPiecesWay() *hydraWay {
 const hydraPiecesMost = 24 // a message is cut into
 
 type hydraPiece struct {
-	Title string `json:"title"`
-	Ask   string `json:"ask"`
+	Title  string   `json:"title"`
+	Things []string `json:"things"` // what's in it, one by one, as they're titled
+	Ask    string   `json:"ask"`
 
 	n    int // its place in the result
 	text string
+	part string // what came of it from somebody who was cut off, for when nobody writes all of it
 }
 
 type hydraCut struct {
 	Title  string        `json:"title"`
-	How    string        `json:"how"`
-	Keep   string        `json:"keep"` // what every piece keeps to
+	Keep   string        `json:"keep"`    // what every piece keeps to
+	Form   string        `json:"pattern"` // and how one of its things looks, "" where there's nothing to say
 	Pieces []*hydraPiece `json:"pieces"`
 }
 
@@ -45,32 +49,87 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if err != nil {
 		return hydraEnd{Why: "It couldn't be cut into pieces: " + err.Error()}
 	}
-	l.phase("pieces", len(cut.Pieces), cut.How)
+	says := "One computer does all of it."
+	if n := len(cut.Pieces); n > 1 {
+		says = fmt.Sprintf("Cut into %d pieces. Whoever is free takes the next one.", n)
+	}
+	l.phase("pieces", len(cut.Pieces), says)
 	var jobs []hydraJob[string]
+	var cutOff sync.Mutex
 	for _, p := range cut.Pieces {
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Do: func(ctx context.Context, on hydraLane) (string, error) {
-			said, err := l.send(ctx, on, hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Words: l.pieceWords(cut, p)})
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: l.pieceWords(cut, p)}
+			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
-				err = errors.New(why)
+				if err = errors.New(why); said.Msg.Cut {
+					cutOff.Lock()
+					if len(said.Text) > len(p.part) {
+						p.part = said.Text
+					}
+					cutOff.Unlock()
+				}
+			}
+			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
+				q.Chat, q.Words = said.Chat, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
+				again, err := l.send(ctx, on, q)
+				if err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) && 2*len(again.Text) > len(said.Text) { // half may go when it's all there twice, but not nearly all
+					l.says(said.Chat, "mended")
+					return again.Text, nil
+				}
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
 			return said.Text, err
+		}, Done: func(text string) {
+			p.text = text
+			l.soFar(cut.Pieces)
 		}})
 	}
-	got := hydraShare(l, hydraPool{}, jobs)
+	hydraShare(l, hydraPool{}, jobs)
+	var broken []string
+	cutOff.Lock()
 	for _, p := range cut.Pieces {
-		p.text = got[p.key()]
+		if p.text == "" && p.part != "" {
+			p.text, broken = p.part, append(broken, p.Title)
+		}
 	}
+	cutOff.Unlock()
 	text, lost := joinPieces(cut.Pieces)
-	switch {
-	case text == "":
+	if text == "" {
 		return hydraEnd{Why: "None of the pieces came back."}
-	case len(lost) > 0:
-		return hydraEnd{Text: text, Says: "Not there: " + andList(lost) + "."}
 	}
-	if !l.stopped() {
+	end := hydraEnd{Text: text}
+	if l.stopped() {
+		return end
+	}
+	if len(lost) > 0 {
+		end.Note = "Not in it: " + andList(lost) + ". No computer got that done."
+	}
+	if len(broken) > 0 {
+		end.Note = strings.TrimSpace(end.Note + " Breaks off in the middle: " + andList(broken) + ".")
+	}
+	if end.Says = end.Note; end.Note == "" {
 		l.phase("join", 0, "")
 	}
-	return hydraEnd{Text: text}
+	return end
+}
+
+// soFar has the reply show the first pieces while the others are still written: as many as stand there without a gap, so
+// that nothing moves under the eyes of whoever reads.
+func (l *hydraLead) soFar(pieces []*hydraPiece) {
+	n := slices.IndexFunc(pieces, func(p *hydraPiece) bool { return p.text == "" })
+	if n < 1 {
+		return // the first isn't there, or all are: then it's put together
+	}
+	text, _ := joinPieces(pieces[:n])
+	_ = l.app.changeRun(l.run, func(r *LongRun, m *SessionMessage) error {
+		if r.State == "working" {
+			m.Content = text
+		}
+		return nil
+	})
 }
 
 func (p *hydraPiece) key() string { return fmt.Sprint(p.n) }
@@ -78,41 +137,50 @@ func (p *hydraPiece) key() string { return fmt.Sprint(p.n) }
 const hydraCutWords = `Several computers are going to work on the request below at the same time. Cut it into pieces for them.
 
 - No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
-- Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while.
+- Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while. They keep the order they have in the request: the first ones go into the first piece.
 - A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
-- "keep" is what makes them fit together: the language, the tone, the form and length of each, headings or none, the names and numbers they share.
+- The answer is a message in a chat: text with Markdown titles. No HTML and no file, unless the request asks for one.
+- "keep" is what makes them fit together: the language, the tone, the length of each, whether they're numbered, the names and numbers they share.
+- "pattern" shows how one of the things looks from its title to its last line, with … for the words. It has everything in it that the request asks of each, and that somebody who uses it needs. For a quiz: "## Question 12\n\n…?\n\nA) …\nB) …\nC) …\nD) …\n\n**Right answer: C.** …"
 
 Answer with this JSON and nothing else:
-{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
+{"title": "the whole of it in two to five words", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "things": ["the name of each thing in it, as its title says it"], "ask": "what this piece is, in full"}]}
 %s
 The request:
 %s`
 
 func (l *hydraLead) cutUp() (*hydraCut, error) {
 	l.phase("cut", 1, "")
-	on, ok := l.best()
-	if !ok {
-		return nil, errors.New("no computer is there for it")
-	}
 	before := ""
-	if l.before != "" {
-		before = "\n" + l.before
+	if l.lately != "" {
+		before = "\n" + l.lately
 	}
 	most := clampInt(3*len(l.lanes()), 6, hydraPiecesMost)
-	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
-	said, err := l.send(l.ctx, on, q)
-	cut, ok := readCut(said.Text, most)
-	if err == nil && !ok {
-		q.Chat, q.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
-		said, err = l.send(l.ctx, on, q)
-		cut, ok = readCut(said.Text, most)
+	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Notes: true, Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
+	var cut *hydraCut
+	var said hydraSaid
+	for _, on := range firstFew(l.planners(), 3) { // the next one, where one breaks off
+		var err error
+		one := q
+		if said, err = l.send(l.ctx, on, one); err == nil {
+			ok := false
+			if cut, ok = readCut(said.Text, most); !ok {
+				one.Chat, one.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
+				if said, err = l.send(l.ctx, on, one); err == nil {
+					cut, _ = readCut(said.Text, most)
+				}
+			}
+		}
+		if l.stopped() || errors.Is(err, errHydraTold) {
+			return nil, errors.New("it was stopped")
+		}
+		if cut != nil {
+			break
+		}
+		log.Printf("hydra: %s on %s didn't cut it: %v", on.model, on.name, err)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		log.Printf("hydra: %s gave no pieces that can be read, so one computer does all of it", on.model)
-		cut = &hydraCut{How: "One computer does all of it.", Pieces: []*hydraPiece{{Title: titleFrom(l.goal)}}}
+	if cut == nil { // then whoever is free writes all of it
+		cut = &hydraCut{Pieces: []*hydraPiece{{Title: titleFrom(l.goal)}}}
 	}
 	for i, p := range cut.Pieces {
 		p.n = i + 1
@@ -121,6 +189,8 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 	l.named(cut.Title)
 	return cut, nil
 }
+
+func firstFew(lanes []hydraLane, n int) []hydraLane { return lanes[:min(n, len(lanes))] }
 
 // readCut reads the pieces out of a model's answer, most at most.
 func readCut(answer string, most int) (*hydraCut, bool) {
@@ -150,6 +220,9 @@ func pieceFault(m SessionMessage) string {
 	if strings.TrimSpace(m.Content) == "" {
 		return "it came back empty"
 	}
+	if m.Cut {
+		return "it was cut off at its limit"
+	}
 	open := false
 	for _, line := range strings.Split(m.Content, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "```") {
@@ -164,11 +237,15 @@ func pieceFault(m SessionMessage) string {
 
 func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
 	before := ""
-	if l.before != "" {
-		before = l.before + "\n"
+	if l.lately != "" {
+		before = l.lately + "\n"
 	}
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal
+	}
+	form := ""
+	if f := strings.TrimSpace(cut.Form); f != "" {
+		form = "\nEach of them looks like this, with your words for the …:\n" + f + "\n"
 	}
 	return fmt.Sprintf(`%sSeveral computers work on the request below, each on one piece. A program puts the pieces under one another.
 
@@ -177,22 +254,166 @@ The request:
 
 What every piece keeps to:
 %s
-
+%s
 Your piece is number %d of %d, "%s":
 %s
 
-Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, p.n, len(cut.Pieces), p.Title, p.Ask)
+Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, form, p.n, len(cut.Pieces), p.Title, p.Ask)
+}
+
+// has is whether a title is one of the things that belong in a piece.
+func (p *hydraPiece) has(title string) bool {
+	return slices.ContainsFunc(p.Things, func(t string) bool { return alikeText(t) != "" && alikeText(t) == alikeText(title) })
+}
+
+// slips is what a program can say for sure about the things in a piece: one is there twice, some aren't there, or one is
+// somebody else's. (On Dec 29 2026 two of eight texts for vacation apartments came twice.)
+func (c *hydraCut) slips(p *hydraPiece, text string) (slips []string) {
+	titles, twice := []string{}, []string{}
+	for _, t := range topTitles(text) {
+		if slices.ContainsFunc(titles, func(o string) bool { return alikeText(o) == alikeText(t) }) {
+			if !slices.Contains(twice, t) && p.has(t) { // "Ingredients" may stand in each of its recipes
+				twice = append(twice, t)
+			}
+			continue
+		}
+		titles = append(titles, t)
+	}
+	has := func(thing string, exactly bool) bool {
+		th := alikeText(thing)
+		return th != "" && slices.ContainsFunc(titles, func(t string) bool {
+			t = alikeText(t)
+			return t == th || !exactly && (strings.Contains(t, th) || strings.Contains(th, t))
+		})
+	}
+	if len(twice) > 0 {
+		slips = append(slips, fmt.Sprintf("More than once in it: %s.", andList(twice)))
+	}
+	if n := len(p.Things); n > 0 && len(titles) > 0 && len(titles) < n { // by other names is fine, as long as there are enough
+		if gone := slices.DeleteFunc(slices.Clone(p.Things), func(t string) bool { return has(t, false) }); len(gone) > 0 {
+			slips = append(slips, fmt.Sprintf("Not in it: %s.", andList(gone)))
+		}
+	}
+	var others []string
+	for _, o := range c.Pieces {
+		for _, t := range o.Things {
+			if o != p && has(t, true) && !p.has(t) {
+				others = append(others, t)
+			}
+		}
+	}
+	if len(others) > 0 {
+		slips = append(slips, fmt.Sprintf("In somebody else's piece, so it doesn't belong here: %s.", andList(others)))
+	}
+	return slips
+}
+
+// topTitles is a text's titles of the highest level it has, bold lines when it has no others.
+func topTitles(text string) (titles []string) {
+	top := titleStyle(text)
+	eachLine(text, func(line string) string {
+		if m := titleLine.FindStringSubmatch(line); m != nil && len(m[1]) == top {
+			titles = append(titles, strings.Trim(m[2], "* "))
+		} else if m := boldLine.FindStringSubmatch(line); m != nil && top == boldTitles {
+			titles = append(titles, strings.TrimSpace(m[1]))
+		}
+		return line
+	})
+	return titles
 }
 
 // joinPieces is the pieces in their order, and the titles of those that aren't there.
 func joinPieces(pieces []*hydraPiece) (text string, lost []string) {
-	var out []string
+	var there []*hydraPiece
 	for _, p := range pieces {
 		if p.text == "" {
 			lost = append(lost, p.Title)
 			continue
 		}
-		out = append(out, p.text)
+		there = append(there, p)
 	}
-	return strings.Join(out, "\n\n"), lost
+	return strings.Join(alikeTitles(there), "\n\n"), lost
+}
+
+var (
+	titleLine = regexp.MustCompile(`^(#{1,6})\s+(\S.*)$`)
+	boldLine  = regexp.MustCompile(`^\*\*([^*]{1,90}?):?\*\*:?$`)
+)
+
+// alikeTitles writes the titles of all pieces as most of them do. What a piece keeps to says how a title is written, and
+// still one computer has "# Seeded rye" and the next "**Soda bread**" (seen on Dec 29 2026).
+func alikeTitles(pieces []*hydraPiece) []string {
+	out := make([]string, len(pieces))
+	for i, p := range pieces {
+		out[i] = p.text
+	}
+	if len(pieces) < 2 {
+		return out
+	}
+	count := map[int]int{}
+	for _, p := range out {
+		if s := titleStyle(p); s > 0 {
+			count[s]++
+		}
+	}
+	want := 0
+	for s := 1; s <= boldTitles; s++ { // of two as common, the one with #
+		if count[s] > count[want] {
+			want = s
+		}
+	}
+	if len(count) < 2 || want == boldTitles { // bold titles have no levels to put others into
+		return out
+	}
+	for i, p := range out {
+		switch s := titleStyle(p); {
+		case s == boldTitles:
+			out[i] = eachLine(p, func(line string) string {
+				if m := boldLine.FindStringSubmatch(line); m != nil && pieces[i].has(m[1]) {
+					return strings.Repeat("#", want) + " " + strings.TrimSpace(m[1])
+				}
+				return line // what else is bold in it stays so: "Ingredients" is no recipe
+			})
+		case s > 0 && s != want:
+			out[i] = eachLine(p, func(line string) string {
+				if m := titleLine.FindStringSubmatch(line); m != nil {
+					return strings.Repeat("#", clampInt(len(m[1])+want-s, 1, 6)) + " " + m[2]
+				}
+				return line
+			})
+		}
+	}
+	return out
+}
+
+const boldTitles = 7 // as if they were a level below the six of #
+
+// titleStyle is the highest level of a text's titles, boldTitles when it has only bold lines, 0 without any.
+func titleStyle(text string) (top int) {
+	bolds := 0
+	eachLine(text, func(line string) string {
+		if m := titleLine.FindStringSubmatch(line); m != nil && (top == 0 || len(m[1]) < top) {
+			top = len(m[1])
+		} else if boldLine.MatchString(line) {
+			bolds++
+		}
+		return line
+	})
+	if top == 0 && bolds > 0 {
+		return boldTitles
+	}
+	return top
+}
+
+// eachLine is a text with each of its lines gone over that isn't code.
+func eachLine(text string, change func(line string) string) string {
+	lines, code := strings.Split(text, "\n"), false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			code = !code
+		} else if !code {
+			lines[i] = change(line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }

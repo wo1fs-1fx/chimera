@@ -31,14 +31,15 @@ type App struct {
 	sysMu sync.Mutex
 	sys   SysInfo
 
-	ollama     *OllamaMonitor
-	namesMu    sync.Mutex
-	names      string // the Blender here's names
-	namesOf    string // and which Blender that was
-	node       *Node
-	sessions   *SessionStore
-	gens       *GenManager
-	hydraGoing sync.Map // the chats whose run Chimera leads now (hydra_lead.go)
+	ollama      *OllamaMonitor
+	namesMu     sync.Mutex
+	names       string // the Blender here's names
+	namesOf     string // and which Blender that was
+	node        *Node
+	sessions    *SessionStore
+	gens        *GenManager
+	hydraGoing  sync.Map            // the chats whose run Chimera leads now (hydra_lead.go)
+	hydraPlaces func(ModelInfo) int // how many answers at once a model gives here, as a test wants it; nil: as it is
 	// how long the phases of long runs take (long_run.go)
 	runTimesOnce sync.Once
 	runTimesAll  *runTimes
@@ -459,6 +460,7 @@ func (a *App) staleHubWatch() {
 // that take their time to stop (an engine has 20 seconds) stop side by side. The hub goes last: the
 // other parts still tell it what they give back.
 func (a *App) Shutdown() {
+	a.hydraQuits(shutdownKeepsWait)   // a run gives out nothing more, and its reply has what's done
 	a.tasks.CancelAll()               // a long task keeps its best result so far
 	a.gens.StopAll(shutdownKeepsWait) // and a reply what it has written
 	a.tasks.waitKept(shutdownKeepsWait)

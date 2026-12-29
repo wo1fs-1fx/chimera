@@ -160,7 +160,7 @@ func TestAPickOfTwoTheSameSizeIsTheNewer(t *testing.T) {
 // room to spare, over a bigger one; where none does, the biggest that fits, as before.
 func TestRecommendedModelsWinTheirRoles(t *testing.T) {
 	want := map[string][]string{
-		"qwen4:35b-a3b": {"general", "coding", "reasoning", "vision", "planner"},
+		"qwen4:35b-a3b": {"general", "coding", "reasoning", "vision"},
 		"gemma4:e4b":    {"audio"}, "gemma4:12b": {"audio"}, "gemma4:26b": {"audio"},
 		"qwen3-embedding:0.6b": {"embeddings"}, "qwen3.5:4b": {"fast"},
 	}
@@ -192,13 +192,13 @@ func TestRecommendedModelsWinTheirRoles(t *testing.T) {
 	}
 	// A 96 GB Mac: Qwen 4 for coding too, not the bigger Flint 1.1, and the biggest Gemma 4 for audio.
 	check("a 96 GB Mac", picksOn(SysInfo{OS: "macOS", RAMGB: 96, Chip: "Apple M3 Ultra"}, "darwin"), map[string]string{
-		"planner": "qwen4:35b-a3b", "general": "qwen4:35b-a3b", "coding": "qwen4:35b-a3b", "reasoning": "qwen4:35b-a3b",
+		"general": "qwen4:35b-a3b", "coding": "qwen4:35b-a3b", "reasoning": "qwen4:35b-a3b",
 		"vision": "qwen4:35b-a3b", "audio": "gemma4:26b", "fast": "qwen3.5:4b", "embeddings": "qwen3-embedding:0.6b",
 		"images": "x/z-image-turbo",
 	})
 	// A 36 GB Mac, where Qwen 4 doesn't fit and Gemma 4 26B only just: the biggest that fit, and Gemma 4 12B.
 	check("a 36 GB Mac", picksOn(SysInfo{OS: "macOS", RAMGB: 36, Chip: "Apple M4 Max"}, "darwin"), map[string]string{
-		"planner": "devstral-small-2:24b", "general": "frob/ternary-bonsai-2.5", "coding": "devstral-small-2:24b",
+		"general": "frob/ternary-bonsai-2.5", "coding": "devstral-small-2:24b",
 		"reasoning": "gpt-oss:20b", "vision": "frob/ternary-bonsai-2.5", "audio": "gemma4:12b", "fast": "qwen3.5:4b",
 		"embeddings": "qwen3-embedding:0.6b", "images": "x/z-image-turbo",
 	})

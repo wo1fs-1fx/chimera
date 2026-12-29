@@ -688,6 +688,12 @@ details.tool-call.err > summary { color: var(--amber); }
 #hydra-set .check:has(input:disabled) { opacity: .5; cursor: default; }
 .hydra-more { margin-left: -4px; border-color: transparent; background: none; padding: 4px 6px; }
 .hydra-more:hover { color: var(--silver); }
+@media (max-width: 520px) { .hydra-more { display: none; } } /* a phone: the row under the box stays one line */
+#hydra-who li { grid-template-columns: 22px minmax(64px, max-content) minmax(0, 1fr); }
+#hydra-who .how { display: flex; justify-content: flex-end; min-width: 0; }
+#hydra-who .how > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hy-one { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: help; } /* in the line under a reply, as quiet as the rest of it */
+@media (hover: hover) { .hy-one:hover { color: var(--pewter); } }
 .mode-badge { border-color: var(--edge); background: var(--panel-2); color: var(--silver); }
 #mode-note { margin: 0 0 12px; }
 .mode-seg { margin-bottom: 6px; }
@@ -1256,7 +1262,7 @@ label.sf-main, .sf-run { cursor: pointer; }
 .pick .psize { color: var(--pewter); font-size: 12.5px; text-align: right; }
 .pick .pdate { color: var(--lead); font-size: 12px; text-align: right; white-space: nowrap; }
 .pick .pact { text-align: right; }
-.pick .pget { grid-column: 3 / span 2; justify-self: end; color: var(--pewter); font-size: 12px; white-space: nowrap; } /* Hydra 1.0's download */
+.pick .pget { grid-column: 3 / span 2; justify-self: end; color: var(--pewter); font-size: 12px; white-space: nowrap; } /* the small helper's download */
 .pick .perr { grid-column: 2 / -1; margin: 0; max-width: none; }
 .pick.none { background: transparent; }
 .pick.none .pname { color: var(--lead); font-weight: 400; white-space: normal; grid-column: 2 / -1; }
@@ -1528,6 +1534,10 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .rl-said > :last-child, .rl-made > :last-child { margin-bottom: 0; }
 .rl-made, .rl .attached { margin-top: 8px; }
 .lr-more { padding: 12px 0 0 30px; }
+/* what it came to, under the block: its words, its pages, its files; and the way to a newer version, where somebody is in the one before */
+.lr-made > :not(:empty) ~ :not(:empty) { margin-top: .9em; }
+.lr-newer { display: inline-flex; align-items: center; gap: 8px; margin: 0 8px 0 4px; color: var(--silver); font-size: 12px; }
+.lr-newer ~ .fine { display: none; }
 .lr-dim { margin: .4em 0; color: var(--lead); }
 @container lr (max-width: 520px) {
   .long-run .plan-head { gap: 2px 12px; }

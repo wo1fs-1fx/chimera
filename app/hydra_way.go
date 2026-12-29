@@ -21,14 +21,19 @@ import (
 type hydraWay struct {
 	id, name string // its name is the run's title until there's a better one
 	when     string // what it's right for, for the question
+	sure     string // a second question, for what takes all computers a good while ("": none), and
+	saysSure string // the word its answer has to begin with
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
 }
 
 // hydraWays are those a model may pick. A pile of things that are there already is known by its lists (alike).
 func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
+	if worksOnFiles(s) { // only its own model can read them: but a game that Hydra made there may grow
+		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s)}, func(w *hydraWay) bool { return w == nil })
+	}
 	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
-	if l.req.NoWeb || s.NoWeb {
+	if l.req.NoWeb || s.NoWeb || !l.app.webOn() {
 		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "table" })
 	}
 	if len(l.lanes()) < 2 { // one after the other it's no quicker, and nobody sees the whole
@@ -41,18 +46,18 @@ func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 }
 
 // pick says how the message is done: nil for one computer, with why in words for the person ("": nothing to say).
-func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, history []ChatMessage) (*hydraWay, string) {
+func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hydraMessage) (*hydraWay, string) {
 	if why := l.fromOneHand(gen, s); why != "" {
 		return nil, why
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
-	if way, why := l.alike(ctx, gen); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
+	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
-	if !mayBeMore(l.goal) {
+	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
 		return nil, "it's one thing, so one computer does it"
 	}
-	return l.askWay(ctx, gen, s, history)
+	return l.askWay(ctx, gen, l.hydraWays(s), m)
 }
 
 // fromOneHand is why a message goes to one computer without asking anybody, "" when that isn't clear.
@@ -61,11 +66,14 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 	if n := len(s.Messages) - 2; n >= 0 {
 		asked = s.Messages[n]
 	}
-	called := slices.DeleteFunc(slices.Clone(asked.Skills), func(name string) bool { return name == "pixel-art" })
+	called := slices.DeleteFunc(slices.Clone(l.called), func(name string) bool { return name == "pixel-art" })
+	r := longRunOf(s)
 	l.filed = l.withFile(asked) // a list in a file counts as if it stood in the message (hydra_alike.go)
 	switch {
 	case s.StepOf != "":
 		return "it's a step of a run"
+	case r != nil && !r.Hydra && r.State == "working":
+		return "a script's run is still at work in this chat"
 	case asked.By != "":
 		return "it's a message of Chimera's own"
 	case gen.edit != nil || l.req.Edits:
@@ -74,12 +82,34 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "it goes with files"
 	case len(s.WorkIn) > 0:
 		return "it works in an open program"
+	case len(s.Docs) > 0:
+		return "it's answered from your documents"
+	case s.VMC != nil && s.VMC.On:
+		return "this chat has its visual memory on"
 	case len(called) > 0:
 		return "/" + called[0] + " is made in one go"
+	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
+		return "this chat has files, which only its own model can read"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
 	}
 	return ""
+}
+
+// worksOnFiles is whether a chat is about files: you picked its folder, sent some along, or its model has worked in the
+// folder with its tools. Another computer would get the words and see none of it.
+func worksOnFiles(s *Session) bool {
+	own := s.Folder == ""
+	for i := range s.Messages {
+		m := &s.Messages[i]
+		if len(m.Attached) > 0 || m.Role == "user" && len(m.Files) > 0 || len(m.Rounds) > 0 {
+			return true
+		}
+		if m.LongRun != nil && m.LongRun.Folder != "" { // made by Chimera, for what a run brought
+			own = true
+		}
+	}
+	return !own
 }
 
 // severalWords are what a short message has that may be more than one thing. The question takes a second or two, so any
@@ -106,43 +136,95 @@ Answer with this JSON and nothing else:
 The request:
 %s`
 
-const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
+const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there, and whatever has to be saved as a file or needs files, a folder or a program on the person's computer. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
 
-const hydraWayTime = 45 * time.Second // the answer has a few words: whoever takes longer is busy with something else
+// How long the answer may take. It has a few words, so whoever nobody hears from by then is busy with something else. Once a
+// computer has it, it may still have to load the model, which the reply needs as well.
+const (
+	hydraWayTime  = 45 * time.Second
+	hydraWayLoads = 3 * time.Minute
+)
 
-// askWay asks the chat's model.
-func (l *hydraLead) askWay(ctx context.Context, gen *generation, s *Session, history []ChatMessage) (*hydraWay, string) {
+// asking is for questions to the chat's model before the reply, asked just as the reply will be asked for: on the same
+// computer and in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for
+// long and may not even be up, another computer is asked. need is the window a question takes, and over ends it. nil when
+// nobody is there.
+func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage, need int) (ask func(q submitReq) (string, bool), over func()) {
+	who := l.planners()
+	if len(who) == 0 {
+		return nil, nil
+	}
+	model, target, here, most := who[0].model, who[0].device, who[0].here, hydraWayTime
+	_, engine := engineID(l.req.Model)
+	if !engine {
+		reply := historyTokens(m.history) + 2048
+		need = max(need, reply+l.app.thinkingRoom(l.req, reply))
+		model, target, here, most = l.req.Model, l.req.Target, l.req.Here && l.req.Model != "", hydraWayLoads
+		if m.ready != nil {
+			m.ready()
+		}
+	}
+	ctx, stop := context.WithCancel(ctx)
+	late := time.AfterFunc(hydraWayTime, stop)
+	if here {
+		late.Reset(most)
+	}
+	ask = func(q submitReq) (string, bool) {
+		req := submitReq{Model: model, Target: target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: max(need, q.NeedCtx),
+			Messages: q.Messages, Options: q.Options, Purpose: "Hydra: how to do it"}
+		var said strings.Builder
+		ev := l.app.gens.promptOn(ctx, gen, req, here, func(ev genEvent) {
+			switch ev.Type {
+			case "assigned":
+				late.Reset(most)
+			case "queued", "requeued", "replay":
+				said.Reset()
+				said.WriteString(ev.Content)
+			case "delta":
+				said.WriteString(ev.Content)
+			}
+		})
+		return said.String(), ev.Type == "done"
+	}
+	return ask, func() { late.Stop(); stop() }
+}
+
+// askWay asks which of the ways is best.
+func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWay, m hydraMessage) (*hydraWay, string) {
 	const unsure = "it's best from one hand"
-	on, ok := l.best()
-	ways := l.hydraWays(s)
-	if !ok || len(ways) == 0 {
+	if len(ways) == 0 {
 		return nil, unsure
 	}
-	need := historyTokens(history) + 2048 // the window the reply itself will have, so the model isn't loaded twice
-	req := submitReq{Model: on.model, Target: on.device, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need + l.app.thinkingRoom(l.req, need),
-		Messages: []ChatMessage{{Role: "user", Content: l.wayQuestion(ways)}}, Options: map[string]any{"num_predict": 200, "temperature": 0}, Purpose: "Hydra: how to do it"}
-	ctx, stop := context.WithTimeout(ctx, hydraWayTime)
-	defer stop()
-	var said strings.Builder
-	ev := l.app.gens.promptOn(ctx, gen, req, on.here, func(ev genEvent) {
-		switch ev.Type {
-		case "queued", "requeued", "replay":
-			said.Reset()
-			said.WriteString(ev.Content)
-		case "delta":
-			said.WriteString(ev.Content)
-		}
-	})
-	if ev.Type != "done" {
+	question := l.wayQuestion(ways)
+	one, over := l.asking(ctx, gen, m, estimateTokens(question)+2048)
+	if one == nil {
 		return nil, unsure
 	}
-	id, why := readWay(said.String())
+	defer over()
+	ask := func(words string, tokens int) (string, bool) {
+		return one(submitReq{Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": tokens, "temperature": 0}})
+	}
+	said, ok := ask(question, 200)
+	if !ok {
+		return nil, unsure
+	}
+	id, why := readWay(said)
 	for _, w := range ways {
-		if w.id == id {
-			return w, firstOf(why, "It's many separate things, so all your computers take part.")
+		if w.id != id {
+			continue
 		}
+		if w.sure != "" {
+			if said, ok := ask(truncate(l.goal, 4000)+"\n\n---\n"+w.sure, 20); !ok || !beginsWith(said, w.saysSure) {
+				return nil, unsure
+			}
+		}
+		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
 	return nil, firstOf(why, unsure)
+}
+
+func beginsWith(answer, word string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.Trim(answer, " \n*\"'.")), word)
 }
 
 func (l *hydraLead) wayQuestion(ways []*hydraWay) string {
@@ -164,7 +246,10 @@ var wayRe = regexp.MustCompile(`(?i)"way"\s*:\s*"([a-z]+)"`)
 func readWay(answer string) (id, why string) {
 	var a struct{ Way, Why string }
 	if !extractJSON(answer, &a) || a.Way == "" {
-		if m := wayRe.FindStringSubmatch(answer); m != nil {
+		for i, m := range wayRe.FindAllStringSubmatch(answer, -1) {
+			if i > 0 && !strings.EqualFold(m[1], a.Way) { // it named two
+				return "", ""
+			}
 			a.Way = m[1]
 		}
 	}

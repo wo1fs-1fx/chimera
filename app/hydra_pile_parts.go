@@ -252,11 +252,9 @@ type pileEnd struct {
 // does has the pile done, to its end.
 func (r *pileRun) does(ctx context.Context) pileEnd {
 	r.work(ctx)
-	r.mu.Lock()
-	r.p.yet = ""
-	text := r.p.join(r.got)
-	r.mu.Unlock()
-	p, lost := r.p, r.lost()
+
+	p := r.p
+	text, lost := p.join(r.got), r.lost()
 	if ctx.Err() != nil {
 		note := fmt.Sprintf("Stopped: %s of the %s %s are here.", fmtNum(len(p.things)-len(lost)), fmtNum(len(p.things)), p.many)
 		if text == "" {
