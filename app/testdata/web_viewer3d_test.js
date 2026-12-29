@@ -57,6 +57,7 @@ function page(size) {
   const camera = { fov: 30, aspect: 1, moved: false, updateProjectionMatrix() {},
     position: size ? new Vector3() : { copy() { camera.moved = true; return this; }, add() { return this; } } };
   const sized = size ? { Vector3, Plane, MathUtils: { degToRad: (d) => d * Math.PI / 180 },
+    Mesh: class { constructor() { this.rotation = {}; this.position = new Vector3(); p.ground = this; } }, // the page makes one: what it stands on
     Box3: class { setFromObject() { return this; } getSize(v) { return v.set(...size); } getCenter(v) { return v.set(0, size[1] / 2, 0); } get min() { return new Vector3(-size[0] / 2, 0, -size[2] / 2); } } } : {};
   class WebGLRenderer {
     constructor() { p.renderers++; this.domElement = canvas; this.shadowMap = {}; }
@@ -287,6 +288,9 @@ for (const [what, size] of [["a crate", [1, 1, 1]], ["a floor tile", [2, 0.1, 2]
     p.load();
     const far = outside(p.camera, size);
     check(far <= 1 && far > 0.3, `${what} shows whole and close in a frame of ${w} x ${h}: its furthest corner is at ${far.toFixed(2)} of the way to the edge`);
+    // A floor of its own at its foot (a table on a floor) was torn up by the ground at the same height.
+    const under = -p.ground.position.y / Math.max(...size);
+    check(under > 0.001 && under < 0.01, `the ground lies a hair below ${what}, not at its foot: by ${under.toFixed(4)} of its size`);
   }
 p = page([1.6, 1.87, 0.5]);
 p.model();

@@ -132,7 +132,7 @@ function frame(model, animated) {
   controls.target.copy(centre);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(tall * 2.4, 64), new THREE.MeshStandardMaterial({ color: 0x2b2f34 }));
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(centre.x, box.min.y - (space ? 0.004 * tall : 0), centre.z); // a room's own floor may lie right there
+  floor.position.set(centre.x, box.min.y - 0.004 * tall, centre.z); // a floor in the model may lie right at its foot, and the two would tear each other up
   floor.receiveShadow = true;
   scene.add(floor);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x404550, 1.7));
