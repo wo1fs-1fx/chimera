@@ -72,6 +72,24 @@ func TestAPageAsLinesAndLists(t *testing.T) {
 	}
 }
 
+// A box beside the text with a map in one of its rows, all of whose parts stand under one another: only that row comes apart.
+func TestABoxWithAMapInIt(t *testing.T) {
+	page := `<h1>Cedar Lake</h1><table><tr><th colspan="2">Cedar Lake</th></tr><tr><td colspan="2">` + strings.Repeat("<div>Show map</div><div></div>", 20) + `</td></tr><tr><th>Location</th><td>Norland</td></tr>
+<tr><th><div>Surface area</div></th><td>20.6 sq mi (53 km<sup>2</sup>)</td></tr><tr><th>Max. depth</th><td>1,949 ft (594 m)</td></tr><tr><th colspan="2">People (2020)</th></tr><tr><th>• North shore</th><td>652</td></tr></table>`
+	lines, _ := linesAndLists(page, "https://lakes.example/cedar")
+	all := "\n" + strings.Join(lines, "\n") + "\n"
+	for _, want := range []string{"\nLocation: Norland\n", "\nSurface area: 20.6 sq mi (53 km2)\n", "\nMax. depth: 1,949 ft (594 m)\n", "\nPeople (2020), North shore: 652\n", "\nShow map\n"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("not there: %q in %q", want, all)
+		}
+	}
+	// A table that only lays a page out stays its parts.
+	lines, _ = linesAndLists(`<table><tr><td>`+strings.Repeat("<p>One of many words.</p>", 30)+`</td><td>Beside it</td></tr><tr><td>More</td><td>And more</td></tr></table>`, "https://lakes.example/")
+	if !slices.Contains(lines, "Beside it") || !slices.Contains(lines, "More") {
+		t.Errorf("%q", lines[len(lines)-3:])
+	}
+}
+
 func TestLinesOfWholeSentences(t *testing.T) {
 	long := "The first was made by Dr. Borel in the U.S. in 1950. " + strings.Repeat("Then came another one, and it was much like the last. ", 8) + "That's all"
 	got := shortLines(long, 120)
@@ -102,6 +120,10 @@ func TestThePartsOfAPageForAReader(t *testing.T) {
 	all := strings.Join(got, "\n")
 	if len(all) > 1500 || got[0] != lines[0] || !strings.Contains(all, "\nIt weighs 440 g with its battery.\nMass\n0.97 lb") || len(got) != 8 {
 		t.Errorf("%d characters: %q", len(all), got)
+	}
+	lines[200], lines[201], lines[202] = "Mass", "With its case: 1.4 lb", "Without it: 0.97 lb"
+	if all = strings.Join(passage(lines, []*tableColumn{c}, 1500, 5), "\n"); !strings.Contains(all, "\nMass\nWith its case: 1.4 lb\nWithout it: 0.97 lb") {
+		t.Errorf("what stands under a heading: %q", all)
 	}
 	if got = passage(lines[:20], []*tableColumn{c}, 9000, 5); len(got) != 20 {
 		t.Errorf("a short one goes whole: %d", len(got))

@@ -101,7 +101,7 @@ Answer with this JSON and nothing else:
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
 - subject: "AI models" or "software" if that's what the rows are, else "other".
-- limits: only where the message itself sets a number, a year or a day for one of the columns, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"}. Otherwise [].
+- limits: where the message itself sets a number, a year or a day, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"} or {"column": "Released", "least": "2026-09-01", "most": null, "asked": "since September 2026"}. If no column has that in it yet, make one for it, with "asked" empty: it shows that the thing belongs. Otherwise [].
 - first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). If the message asks for that figure anyway, it's that column, and no second one with the same in it. If it doesn't, the column is there all the same, with "asked" empty. Whether something is among the first isn't for "belongs" or "out": the figures of all decide it in the end. Otherwise leave "column" empty.
 - corners: three to six parts that make up all of them together, so that people who each think of one part forget none: by place, by time, by maker or by kind, like "those in the north" or "those from before 1950". Name no single things there.
 - lists and searches: two to four each. The lists as the English Wikipedia calls them, so in English whatever language the message is in.
@@ -270,6 +270,7 @@ var (
 	rowOneRe       = regexp.MustCompile(`^(?:One|An?|A single) `)
 	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
 	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
+	rowModelRe     = regexp.MustCompile(`(?i)\b(?:a\.?i\.?|language|open|chat|image|video|speech|vision|coding)[- ]+models?\b|\bllms?\b|\bKI-Modelle?\b`)
 	tableModelsRe  = regexp.MustCompile(`(?i)\b(?:a\.?i\.?|llms?|language models?|neural|machine learning|open[- ]?weights?|diffusion|hugging ?face|transformers?)\b`)
 	tableSoftware  = regexp.MustCompile(`(?i)\b(?:software|programs?|apps?|librar(?:y|ies)|frameworks?|packages?|tools?|repos?(?:itor(?:y|ies))?|open[- ]?source|github|plug-?ins?|extensions?|editors?|databases?|browsers?|operating systems?|engines?)\b`)
 )
@@ -302,6 +303,7 @@ func (p *tablePlan) faults() (bad []string) {
 	if len(p.Belongs) == 0 {
 		bad = append(bad, `"belongs" says nothing`)
 	}
+	needed := p.needed()
 	seen, asked := map[string]bool{}, 0
 	for _, c := range p.Columns {
 		if c != nil && c.Asked != "" && inMessage(c.Asked) {
@@ -338,7 +340,7 @@ func (p *tablePlan) faults() (bad []string) {
 		switch {
 		case c.Asked != "" && !inMessage(c.Asked):
 			bad = append(bad, fmt.Sprintf(`the column %q has %q for "asked", and that isn't in the message`, name, shortLine(c.Asked, 60)))
-		case c.Asked == "" && asked > 0 && squashed(name) != squashed(p.First.Column):
+		case c.Asked == "" && asked > 0 && !needed[squashed(name)]:
 			bad = append(bad, fmt.Sprintf("the message doesn't ask for the column %q", name))
 		}
 	}
@@ -371,6 +373,25 @@ func (p *tablePlan) faults() (bad []string) {
 		}
 	}
 	return bad
+}
+
+// needed is the columns that have to be there although nobody asks for them: what decides which come first, and what the
+// message sets a limit on.
+func (p *tablePlan) needed() map[string]bool {
+	need := map[string]bool{}
+	if s := squashed(p.First.Column); s != "" {
+		need[s] = true
+	}
+	for _, x := range p.Limits {
+		if x == nil {
+			continue
+		}
+		i := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) })
+		if i >= 0 && slices.ContainsFunc([]any{x.Least, x.Most}, func(v any) bool { s := limitSaid(v); return s != "" && p.Columns[i].saidIn(p.message, s) }) {
+			need[squashed(x.Column)] = true
+		}
+	}
+	return need
 }
 
 // measuredKind is whether what a column holds has a first and a last.
@@ -472,7 +493,7 @@ func (p *tablePlan) tidy() {
 			all[i] = strings.TrimSpace(exampleRe.ReplaceAllString(namesAsideRe.ReplaceAllString(s, ""), ""))
 		}
 	}
-	p.Belongs, p.Out = lines(p.Belongs, 8, 160), lines(p.Out, 8, 160)
+	p.Belongs, p.Out = lines(p.Belongs, 8, 240), lines(p.Out, 8, 240)
 	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
 		among := func(s string) bool { return slices.Contains(countsIn(s), p.many) }
 		p.Belongs, p.Out = slices.DeleteFunc(p.Belongs, among), slices.DeleteFunc(p.Out, among)
@@ -483,12 +504,13 @@ func (p *tablePlan) tidy() {
 	p.Corners, p.Lists, p.Searches = lines(p.Corners, 6, 100), lines(p.Lists, 5, 100), lines(p.Searches, 5, 120)
 	asked := slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && strings.TrimSpace(c.Asked) != "" })
 	var cols []*tableColumn
+	needed := p.needed()
 	for _, c := range p.Columns {
 		if c == nil {
 			continue
 		}
 		c.Name = line(c.Name, 40)
-		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && squashed(c.Name) != squashed(p.First.Column) || len(cols) == tableColumnsMost ||
+		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
 			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
 			continue
 		}
@@ -537,8 +559,8 @@ func (p *tablePlan) tidy() {
 		}
 		return x.least == "" && x.most == ""
 	})
-	switch p.Subject = strings.TrimSpace(p.Subject); {
-	case strings.EqualFold(p.Subject, "AI models") && tableModelsRe.MatchString(p.message):
+	switch p.Subject = strings.TrimSpace(p.Subject); { // also where a model didn't think of it: the message says "AI", and a row is a model
+	case tableModelsRe.MatchString(p.message) && (strings.EqualFold(p.Subject, "AI models") || rowModelRe.MatchString(p.Row+" "+p.One)):
 		p.Subject = "AI models"
 	case strings.EqualFold(p.Subject, "software") && tableSoftware.MatchString(p.message):
 		p.Subject = "software"

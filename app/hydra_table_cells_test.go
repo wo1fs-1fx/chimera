@@ -23,6 +23,7 @@ func TestFiguresInAPagesWords(t *testing.T) {
 	dollars := aColumn(tableNumber, "Price", "US dollars", "costs")
 	people := aColumn(tableNumber, "Visitors", "visitors a year")
 	billion := aColumn(tableNumber, "Parameters", "billion")
+	thousands := aColumn(tableNumber, "Longest text", "thousands of tokens", "context")
 	gb := aColumn(tableNumber, "File size", "gigabytes")
 	heat := aColumn(tableNumber, "Boiling point", "°C")
 	deep := aColumn(tableNumber, "Depth", "m")
@@ -58,6 +59,14 @@ func TestFiguresInAPagesWords(t *testing.T) {
 		{billion, "35", "Number of parameters: 35B with 3B activated", "35", ""},
 		{billion, "35B", "Number of parameters: 35B with 3B activated", "35", ""},
 		{billion, "56.8", "Parameters counted in its files: 56,823,261,843 (56.8 billion)", "56.8", ""},
+		{billion, "1.02T", "Name: Harbor | # of params: 1.02T | License: MIT", "1,020", ""},
+		{billion, "2,800", "It has 2.8 trillion parameters.", "2,800", ""},
+		{thousands, "1M tokens", "Context window: 1M tokens", "1,000", ""},
+		{thousands, "1,000", "Context window: 1M tokens", "1,000", ""},
+		{thousands, "128K", "It reads its full 128K context length", "128", ""},
+		{thousands, "128", "Context: 128K", "128", ""},
+		{thousands, "131,072", "Longest text (context length): 131,072 tokens", "131.072", ""},
+		{grams, "5 t", "Weight: 5 t", "5,000,000", "5 t"}, // a tonne is no trillion
 		{billion, "270", "A 270M model for phones.", "", ""},
 		{billion, "0.27", "A 270M model for phones.", "0.27", ""},
 		{gb, "21.3 GB", "Files of it in the form Q4_K_M (4 bits): 21.3 GB", "21.3", ""},
@@ -333,6 +342,25 @@ func TestThePlanOfATable(t *testing.T) {
 	p, _ = readTablePlan(strings.Replace(parkPlan, "in Norland or Westland.", "in Norland or Westland, with its size, the year it was founded and its visitors.", 1), parkMessage)
 	if p.Row != "Each row is one national park in Norland or Westland." {
 		t.Errorf("what a row is says what the columns do: %q", p.Row)
+	}
+	// A limit on something nobody asked for has a column of its own, which shows that a row belongs.
+	since := strings.Replace(strings.Replace(parkPlan, `"asked": "the year they were founded"`, `"asked": ""`, 1), `"limits": []`, `"limits": [{"column": "Founded", "least": "1950", "most": null, "asked": "since 1950"}]`, 1)
+	if p, bad = readTablePlan(since, parkMessage+" Only those since 1950."); len(bad) > 0 || len(p.Columns) != 3 || len(p.Limits) != 1 {
+		t.Errorf("%v: %+v", bad, p)
+	}
+	if p, bad = readTablePlan(since, parkMessage); len(bad) != 2 || len(p.Columns) != 2 { // the message says nothing of 1950
+		t.Errorf("%v: %+v", bad, p)
+	}
+	// The message says "AI" and a row is a model, whatever somebody calls the subject.
+	for _, x := range []struct{ message, row, want string }{
+		{"twelve open AI models for programming", "Each row is one open AI model for programming.", "AI models"},
+		{"all chairs by three makers, with their models", "Each row is one chair model.", "other"},
+		{"what AI does in cars of twelve makers", "Each row is one car model.", "other"},
+	} {
+		p = &tablePlan{message: x.message, Row: x.row, One: "model", Subject: "other"}
+		if p.tidy(); p.Subject != x.want {
+			t.Errorf("%s: %s", x.message, p.Subject)
+		}
 	}
 	// Those that come first by a column: it's there though nobody asked for it, and it has to be one that can be told apart.
 	oldest := strings.Replace(strings.Replace(parkPlan, `"asked": "the year they were founded"`, `"asked": ""`, 1), `"limits": []`, `"limits": [], "first": {"column": "Founded", "by": "least"}`, 1)

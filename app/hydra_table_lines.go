@@ -480,32 +480,50 @@ func fullCells(row []*linesCell) (n int) {
 }
 
 func (r *linesReader) tableDone(t *linesTable) {
-	rows, wide, big := t.rows[:0:0], 0, false
+	rows, wide, loose, pairs := t.rows[:0:0], 0, 0, 0
+	big := func(row []*linesCell) bool {
+		return slices.ContainsFunc(row, func(c *linesCell) bool {
+			return !c.copied && (len(c.text) > 1200 || strings.Count(c.text, string(lineBreak)) > 24)
+		})
+	}
 	for _, row := range t.rows {
 		if fullCells(row) == 0 {
 			continue
 		}
 		rows, wide = append(rows, row), max(wide, len(row))
-		for _, c := range row {
-			big = big || !c.copied && (len(c.text) > 1200 || strings.Count(c.text, string(lineBreak)) > 24)
+		if big(row) {
+			loose++
+		} else if len(row) == 2 && row[0].th && !row[1].th { // "Surface area", and what it is
+			pairs++
 		}
 	}
-	if big || len(rows) == 1 || wide < 2 { // it only lays the page out
-		seen := map[*linesCell]bool{}
-		for _, row := range rows {
-			for _, c := range row {
-				if seen[c] || c.copied {
-					continue
-				}
-				seen[c] = true
-				for _, l := range strings.Split(c.text, string(lineBreak)) {
-					if l = tidyLine(l); l != "" {
-						r.lines = append(r.lines, shortLines(l, tableLineMost)...)
-					}
+	seen := map[*linesCell]bool{}
+	apart := func(row []*linesCell) {
+		for _, c := range row {
+			if seen[c] || c.copied {
+				continue
+			}
+			seen[c] = true
+			for _, l := range strings.Split(c.text, string(lineBreak)) {
+				if l = tidyLine(l); l != "" {
+					r.lines = append(r.lines, shortLines(l, tableLineMost)...)
 				}
 			}
 		}
+	}
+	if loose > 0 && pairs < 3 || len(rows) == 1 || wide < 2 { // it only lays the page out
+		for _, row := range rows {
+			apart(row)
+		}
 		return
+	}
+	if loose > 0 { // a box beside the text, with a map in one of its rows
+		for _, row := range rows {
+			if big(row) {
+				apart(row)
+			}
+		}
+		rows = slices.DeleteFunc(rows, big)
 	}
 	caption := tidyLine(t.caption)
 	if caption != "" {
@@ -529,6 +547,8 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		if part != "" && len(head) > 0 {
 			line = part + " | " + line
+		} else if s := strings.TrimLeft(line, "•·- "); part != "" && s != line { // "Population (2020)", and under it "• City: 652,503"
+			line = part + ", " + s
 		}
 		line = cutAtWord(line, tableRowMost)
 		r.lines = append(r.lines, line)

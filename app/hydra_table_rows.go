@@ -304,8 +304,11 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		if score[i] == 0 || left < 40 {
 			break
 		}
-		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && !hasDigit(lines[i]) { // it may only say what the next one is about
-			put(i + 1)
+		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && strings.TrimRight(lines[i], ".!?") == lines[i] && !strings.Contains(lines[i], ":") {
+			put(i + 1) // it may only say what the next one is about, or the next two: "Height", "Architectural: 828 m", "Roof: 739 m"
+			if i+2 < len(lines) && len(lines[i+2]) < 160 && strings.Contains(lines[i+1], ": ") && strings.Contains(lines[i+2], ": ") {
+				put(i + 2)
+			}
 		}
 	}
 	for i, l := range lines {
@@ -896,8 +899,8 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 func (r *tableRun) beyond(t *tableThing) string {
 	for _, x := range r.p.Limits {
 		c, cell := r.p.Columns[x.col], t.cells[x.col]
-		if cell.empty() {
-			continue
+		if cell.empty() { // nobody can show that it belongs
+			return fmt.Sprintf("no page that was read says it for %q, and the message sets a limit there (%s)", c.Name, firstOf(x.Asked, limitWords(x)))
 		}
 		against := func(limit string) int { // below it, at it, above it
 			if c.Kind == tableNumber {

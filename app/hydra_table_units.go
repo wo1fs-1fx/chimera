@@ -123,7 +123,7 @@ var tableSigns, tableUnitWords = func() (signs, words map[string]tableUnit) {
 var tableMoney = map[string]bool{"US dollars": true, "euros": true, "British pounds": true, "yen": true, "Swiss francs": true, "Canadian dollars": true, "Australian dollars": true, "yuan": true, "rupees": true, "won": true, "Swedish kronor": true, "Norwegian kroner": true, "Danish kroner": true}
 
 // tableTimes are the words and signs that make a figure bigger.
-var tableTimes = map[string]float64{"hundred": 100, "thousand": 1e3, "k": 1e3, "million": 1e6, "millions": 1e6, "mio": 1e6, "mn": 1e6, "m": 1e6, "billion": 1e9, "billions": 1e9, "bn": 1e9, "b": 1e9, "trillion": 1e12, "trillions": 1e12, "tn": 1e12, "lakh": 1e5, "crore": 1e7}
+var tableTimes = map[string]float64{"hundred": 100, "hundreds": 100, "thousand": 1e3, "thousands": 1e3, "k": 1e3, "million": 1e6, "millions": 1e6, "mio": 1e6, "mn": 1e6, "m": 1e6, "billion": 1e9, "billions": 1e9, "bn": 1e9, "b": 1e9, "trillion": 1e12, "trillions": 1e12, "tn": 1e12, "lakh": 1e5, "crore": 1e7}
 
 // unsureSigns mean something else as often: "in 2025", "4.2m visitors".
 var unsureSigns = map[string]bool{"in": true, "m": true, "s": true, "h": true, "t": true, "l": true, "d": true, "ac": true, "A": true, "V": true, "min": true, "kt": true, "Rs": true, "won": true, "mi": true}
@@ -235,7 +235,11 @@ func amountsOf(s string, want tableUnit) (all []tableAmount) {
 		}
 		if !a.unit.known() || tableMoney[a.unit.of] {
 			if t := timesRe.FindStringSubmatch(s[a.end:]); t != nil {
-				if by := tableTimes[strings.ToLower(t[2])]; by > 1 && (len(t[2]) > 2 || t[1] == "" || t[2] != strings.ToLower(t[2])) {
+				by := tableTimes[strings.ToLower(t[2])]
+				if t[2] == "T" && t[1] == "" && want.of != "a weight" { // 1.02T parameters
+					by = 1e12
+				}
+				if by > 1 && (len(t[2]) > 2 || t[1] == "" || t[2] != strings.ToLower(t[2])) {
 					a.times, a.end = by, a.end+len(t[0])
 				}
 			}

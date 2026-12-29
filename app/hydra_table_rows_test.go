@@ -56,6 +56,9 @@ func TestTheLimitsOfATable(t *testing.T) {
 	p := &tablePlan{message: "models since October 2026", Columns: []*tableColumn{{Name: "Released", Kind: tableDate}}, Limits: []*tableLimit{{Column: "Released", Least: "2026-10-01"}}}
 	p.tidy()
 	r := &tableRun{p: p}
+	if w := aRow("A", tableCell{}); !strings.Contains(r.beyond(w), "no page that was read says it") {
+		t.Errorf("without its day: %q", r.beyond(w))
+	}
 	for day, in := range map[string]bool{"2026-10-01": true, "2026-10": true, "2026": true, "2026-09-30": false, "2025": false, "2026-11-02": true} {
 		if w := aRow("A", tableCell{Value: day}); r.beyond(w) == "" != in {
 			t.Errorf("%s: %q", day, r.beyond(w))
