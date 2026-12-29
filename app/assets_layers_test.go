@@ -733,7 +733,7 @@ func TestAPaintingInLayers(t *testing.T) {
 	if len(sess.Messages) != 4 {
 		t.Fatalf("%d messages: %+v", len(sess.Messages), sess.Messages)
 	}
-	for _, want := range []string{"and then stop, with no page yet", "```chimera-assets\n[{\"name\": \"sky\"", "Four to six, 7 at the most", "Chimera has them painted on this computer.", "# A painting in layers", "Parallax({"} {
+	for _, want := range []string{"and then stop, with no page yet", "```chimera-assets\n[{\"name\": \"sky\"", "Four to six, 7 at the most", "neither water nor ground. It stands behind the stretches that come after it, so keep those low", "No rain, snow or mist in a look or in the style", "Chimera has them painted on this computer.", "# A painting in layers", "Parallax({"} {
 		if !strings.Contains(sess.Messages[0].SkillLine, want) {
 			t.Errorf("before it asks it isn't told %q:\n%s", want, sess.Messages[0].SkillLine)
 		}

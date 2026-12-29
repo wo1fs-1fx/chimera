@@ -910,9 +910,9 @@ func (a *App) layersWords(detail string, scope pluginScope, folder string, tools
  {"name": "dunes", "kind": "picture", "look": "a dark sand dune with dry thorn bushes and a leaning fence post", "size": 0.3}]`)
 	s.WriteString("\n```\n\n")
 	fmt.Fprintf(&s, "Four to six, %d at the most, from the farthest to the nearest. The first is the sky, the whole picture behind all. "+
-		"A `picture` is a stretch of the place that goes from the left edge to the right one. An `object` is one thing or somebody, whole, by itself: at most one or two, or none. "+
+		"A `picture` is a stretch of the place that goes from the left edge to the right one. An `object` is one thing or somebody, whole, by itself: at most one or two, or none. Its look has nothing of what's round it, neither water nor ground. It stands behind the stretches that come after it, so keep those low (`size` 0.3 or less), or they hide it. "+
 		"`look` says in one line what's on that layer alone, and nothing of the others. `size` is how much of the picture's height it fills, less the nearer it is. "+
-		"`style`, on the first one, is how all of them are painted: the medium, the light, two or three colours. No rain, snow or mist in a look: the page makes those.", layersMost)
+		"`style`, on the first one, is how all of them are painted: the medium, the light, two or three colours. No rain, snow or mist in a look or in the style: the page makes those.", layersMost)
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera has them painted on %s.", andList(names))
 	}
