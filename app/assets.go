@@ -39,8 +39,12 @@ type assetAsk struct {
 	Shelf string  `json:"shelf,omitempty"` // one made before, to use again
 	Shape string  `json:"shape,omitempty"` // a page's picture: one of pictureShapes (assets_picture.go)
 	Style string  `json:"style,omitempty"` // and how it's painted, the same for all of a page's
-	Layer string  `json:"layer,omitempty"` // what it is in a painting of layers (assets_layers.go)
-	Lamps bool    `json:"lamps,omitempty"` // and whether lights are looked for in it
+	// In a painting of layers (assets_layers.go): what it is there, how deep it stands, whether lights are looked for in it, and
+	// whether it takes the place of one of its name.
+	Layer string  `json:"layer,omitempty"`
+	Depth float64 `json:"depth,omitempty"`
+	Lamps bool    `json:"lamps,omitempty"`
+	Again bool    `json:"again,omitempty"`
 	// Material is what a thing is made of all over, when whoever asked says so in a word of its own (assets_covered.go).
 	Material string `json:"material,omitempty"`
 }

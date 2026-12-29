@@ -43,7 +43,8 @@ type engineAssets struct {
 	scope  pluginScope
 	sees   bool // the engine sees pictures in this reply: it's shown a page's (assets_picture.go)
 	scene  bool // it's a scene full of things it asks for them for, not a game (assets_scene.go)
-	layers bool // or a painting in layers (assets_layers.go)
+	// painting says what of it is a layer of the chat's painting (assets_layers_chat.go).
+	painting painting
 
 	waiting  atomic.Int32 // asset_status calls waiting for them: this computer helps too
 	answered atomic.Bool  // the engine has answered: this computer helps too
@@ -75,7 +76,8 @@ type engineAssetJob struct {
 	took   time.Duration
 	seen   map[string]bool // by name: a page's pictures the engine has been shown (showNewPictures)
 
-	told []string // what was left out of the call, and why
+	told  []string // what was left out of the call, and why
+	whole bool     // it's a whole painting in layers, or the first of one (assets_layers_chat.go)
 
 	again   map[string]paintedBefore // by name: a page's pictures made again, and the ones they take the place of
 	counted map[string]int           // by name: what the Detail counted, by its class (budgetClass)
@@ -168,7 +170,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) stri
 	if ea.detail == "off" {
 		return "[Chimera: this one is to be all in code, so make_assets makes nothing for it: build the models yourself.]"
 	}
-	if ea.layers {
+	if ea.painting.called || ea.painting.read {
 		return a.layersWords(ea.detail, ea.scope, folder, true, waits)
 	}
 	if ea.scene {
@@ -337,12 +339,9 @@ func (ea *engineAssets) canPaint() int {
 // will be. It doesn't wait for any of them.
 func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, bool) {
 	app := ea.g.app
+	asks, layers, whole := ea.layered(asks) // assets_layers_chat.go
 	if ea.scene {
 		asks = app.forAScene(asks)
-	}
-	if ea.layers {
-		asks = forLayers(asks)
-		ea.styled(asks, "") // the call's own style, for the sky and the things too
 	}
 	ea.mu.Lock()
 	ctx, used, earlier := ea.ctx, ea.usedLocked().byClass(), len(ea.jobs)
@@ -350,11 +349,15 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	left := budgetFor(ea.scene, ea.detail).byClass()
+	full := budgetFor(ea.scene, ea.detail)
+	if layers > 0 { // a scene has no pictures of its own
+		full.Pictures = budgetFor(false, ea.detail).Pictures
+	}
+	left := full.byClass()
 	for i := range left {
 		left[i] = max(0, left[i]-used[i])
 	}
-	if ea.layers {
+	if layers > 0 && layers == len(asks) {
 		left[budgetClass(kindPicture)] = min(left[budgetClass(kindPicture)], layersMost)
 	}
 	hits := map[string]shelfItem{}
@@ -373,6 +376,9 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			cut = strings.TrimSuffix(cut, ".") + ", after what this reply's earlier make_assets took."
 		}
 		told = append(told, cut)
+	}
+	if whole {
+		inDepth(kept)
 	}
 
 	if n := len(slices.DeleteFunc(slices.Clone(kept), func(a assetAsk) bool { return !isPicture(a) || a.Style != "" || styleRe.MatchString(a.Look) })); n > 1 {
@@ -447,7 +453,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	}
 
 	job := &engineAssetJob{t0: time.Now(), paths: map[string]string{}, root: root, over: make(chan struct{}),
-		made: map[string]assetMade{}, failed: failed, told: told, again: again, counted: map[string]int{}}
+		made: map[string]assetMade{}, failed: failed, told: told, again: again, counted: map[string]int{}, whole: whole}
 	taken := map[string]bool{}
 	for _, a := range kept {
 		job.asks = append(job.asks, a)
@@ -655,7 +661,7 @@ func (ea *engineAssets) keepFiles(m assetMade) {
 			continue
 		}
 		if f.name == m.Name+ext {
-			sf.Path = m.Path // the game's copy, which an edit by hand writes too (edit3d.go)
+			sf.Path, sf.Layer = m.Path, m.kept() // the game's copy, which an edit by hand writes too (edit3d.go)
 		}
 		ea.gen.emit(genEvent{Type: "file", File: &sf})
 	}
@@ -805,7 +811,9 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	} else {
 		b.WriteString(surfacesSaid(kinds))
 	}
-	if pics && len(toMake) > 0 {
+	if len(toMake) > 0 && slices.ContainsFunc(job.asks, func(a assetAsk) bool { return a.Layer != "" }) { // assets_layers_chat.go
+		b.WriteString("\nThey aren't in the folder yet: each takes about half a minute, and the computers make several at once. Call asset_status with wait_seconds now: it gives you the layers as the page's list takes them, with what's measured in each. Write the page after that.")
+	} else if pics && len(toMake) > 0 {
 		b.WriteString("\nThey aren't in the folder yet: each takes about half a minute, and the computers make several at once. Go on with the page meanwhile, against these paths. " +
 			"Then call asset_status with wait_seconds before you check the page")
 		if ea.sees {
@@ -1071,8 +1079,8 @@ func (ea *engineAssets) report(jobs []*engineAssetJob, waited bool) (text string
 	for _, f := range failed {
 		b.WriteString("\n- " + f)
 	}
-	if ea.layers && being == 0 && ready > 0 {
-		b.WriteString("\nThis is their list for the page, from the farthest to the nearest, with what was measured in them (`edge` is a layer's upper outline, `lamps` are the lights painted in it, which flicker). Add what the scene needs of `rain`, `snow`, `mist`, `dust`, `embers` and `wind`.\n" + ea.layersNow(jobs))
+	if being == 0 {
+		b.WriteString(ea.layersNow(jobs)) // assets_layers_chat.go
 	}
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")

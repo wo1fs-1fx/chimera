@@ -418,7 +418,9 @@ func TestFakeEngineServer(t *testing.T) {
 				case f[1] == "make_game" && len(since) < 3: // "use make_game <assets JSON>": ask, write, wait, answer
 					switch len(since) {
 					case 0:
-						calls = append(calls, one("make_assets", map[string]any{"assets": json.RawMessage(arg)}))
+						var list json.RawMessage // and nothing that stands after it, such as a skill's notes
+						json.NewDecoder(strings.NewReader(arg)).Decode(&list)
+						calls = append(calls, one("make_assets", map[string]any{"assets": list}))
 					case 1:
 						calls = append(calls, one("write_file", map[string]any{"path": "game.html", "content": "<!doctype html><title>game</title>\n"}))
 					default:

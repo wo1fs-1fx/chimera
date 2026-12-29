@@ -29,20 +29,23 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	if !asked {
 		return nil, false
 	}
-	layers := g.app.layersChat(gen.skillNames) // assets_layers.go
-	scene := !layers && g.app.sceneChat(gen.skillNames, req.Detail)
-	if !layers && !scene && !g.app.charactersSkill(gen.skillNames) {
-		return nil, false // a block a model wrote unasked is only text
-	}
 	sess, err := g.app.sessions.Get(gen.sessionID)
 	if err != nil {
 		return nil, true
 	}
-	for i, m := range sess.Messages {
-		if m.GenID == gen.id && i > 0 && sess.Messages[i-1].By == byChimera {
-			gen.addNote("It asked for things again after Chimera's own message; that's only done for one of yours. Ask for what you'd like changed.")
-			return nil, true
-		}
+	var paints painting // assets_layers_chat.go
+	i := slices.IndexFunc(sess.Messages, func(m SessionMessage) bool { return m.GenID == gen.id })
+	if i > 0 {
+		paints = g.app.paintingIn(sess.Messages[:i-1], sess.Messages[i-1].Skills, sess.Messages[i-1].Content)
+	}
+	layers := !legacy && paints.block(asks)
+	scene := !layers && g.app.sceneChat(gen.skillNames, req.Detail)
+	if !layers && !scene && !g.app.charactersSkill(gen.skillNames) {
+		return nil, false // a block a model wrote unasked is only text
+	}
+	if i > 0 && sess.Messages[i-1].By == byChimera {
+		gen.addNote("It asked for things again after Chimera's own message; that's only done for one of yours. Ask for what you'd like changed.")
+		return nil, true
 	}
 	if note != "" {
 		gen.addNote(note)
@@ -58,9 +61,10 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	if scene {
 		asks = g.app.forAScene(asks)
 	}
-	budget := budgetFor(scene, detail)
+	budget, whole := budgetFor(scene, detail), false
 	if layers {
-		asks = forLayers(asks)
+		paints.called = true // all of it
+		asks, _, whole = paints.take(asks, "")
 		budget.Pictures = min(budget.Pictures, layersMost)
 	}
 	if legacy { // a characters block keeps its own limit (charactersMax)
@@ -76,6 +80,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	asks, cut := withinBudget(asks, budget, func(a assetAsk) bool { _, ok := hits[a.Name]; return ok })
 	if cut != "" {
 		gen.addNote(cut)
+	}
+	if whole {
+		inDepth(asks)
 	}
 
 	var toMake []assetAsk
@@ -270,7 +277,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				continue
 			}
 			if f.name == m.Name+ext {
-				sf.Path = m.Path // the game's copy, which an edit by hand writes too (edit3d.go)
+				sf.Path, sf.Layer = m.Path, m.kept() // the game's copy, which an edit by hand writes too (edit3d.go)
 			}
 			gen.emit(genEvent{Type: "file", File: &sf})
 		}
@@ -291,7 +298,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		skillNames: append([]string(nil), gen.skillNames...)}
 	sheet := assetSheet(made, append(failed[:len(failed):len(failed)], unmade...))
 	if layers {
-		sheet = layersSheet(made, append(failed[:len(failed):len(failed)], unmade...))
+		sheet = layersSheet(made, append(failed[:len(failed):len(failed)], unmade...), whole)
 	} else if scene {
 		sheet = sceneSheet(made, append(failed[:len(failed):len(failed)], unmade...))
 	} else if legacy {

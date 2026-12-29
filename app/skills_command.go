@@ -71,6 +71,15 @@ func calledIn(text string, list []Skill) []Skill {
 	return out
 }
 
+// calledNames are the names of some skills.
+func calledNames(list []Skill) []string {
+	var out []string
+	for _, sk := range list {
+		out = append(out, sk.Name)
+	}
+	return out
+}
+
 // withoutCalls is a message with its /names taken out, for the chat's title and the picker.
 func withoutCalls(text string, called []Skill) string {
 	known := map[string]bool{}
@@ -149,7 +158,7 @@ func (a *App) calledJob(sess *Session, text string, req chatReq, called []Skill)
 			if sk.Style || sk.Look || sk.Adds || given[sk.Name] || game && sk.Game || len(skillHits(sk, words)) == 0 {
 				continue
 			}
-			if (sk.Characters || sk.Assets) && detailOf(req.Detail) == "off" || sk.Characters && a.noCharactersWhy(req) != "" {
+			if (sk.Characters || sk.Assets || sk.Layers) && detailOf(req.Detail) == "off" || sk.Characters && a.noCharactersWhy(req) != "" || sk.Layers && !a.canPaint(req) {
 				continue
 			}
 			j.cands = append(j.cands, sk)
@@ -415,10 +424,10 @@ func (g *GenManager) applyCalled(ctx context.Context, gen *generation, j *skillJ
 	if style != nil {
 		name = style.Name
 	}
-	if slices.ContainsFunc(append(append([]Skill(nil), j.called...), picked...), func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) { // as applySkills
-		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
-	} else if g.app.layersChat(names) { // a painting in layers (assets_layers.go)
+	if g.app.layersChat(names) { // a painting in layers: then that's all it asks for (assets_layers_chat.go)
 		line += "\n\n" + g.app.layersWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false, false)
+	} else if slices.ContainsFunc(append(append([]Skill(nil), j.called...), picked...), func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) { // as applySkills
+		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
 	} else if g.app.sceneChat(names, req.Detail) {
 		if words := g.app.sceneWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false); words != "" {
 			line += "\n\n" + words

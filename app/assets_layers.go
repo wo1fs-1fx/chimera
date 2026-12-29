@@ -9,15 +9,18 @@ package main
 // once more. What still has a backdrop of its own then loses it where that's one even colour, else its upper part fades out.
 //
 // The writer of the page doesn't see its pictures. So it's given the list of layers ready to put in, with what Chimera
-// measured: where the lights are that can flicker, and the colour of the air.
+// measured: where the lights are that can flicker, and the colour of the air. What of a chat's requests is a layer at all, and
+// which it has already, stands in assets_layers_chat.go.
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"image"
 	"image/draw"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -43,6 +46,21 @@ func (a *App) layersChat(names []string) bool {
 	return a.skills != nil && slices.ContainsFunc(names, func(n string) bool { sk, ok := a.skills.Get(n); return ok && sk.Layers })
 }
 
+// canPaint says whether a picture tool is ready for such a chat, on this computer or in the network.
+func (a *App) canPaint(req chatReq) bool {
+	picture, _, _, _ := assetAbilities(a.assetMakers(req.pluginScope()))
+	return picture
+}
+
+// noLayersHere is why an engine's chat can't have such a skill's layers painted: it has no tools, or none that asks for them.
+func noLayersHere(called []Skill, tools bool) string {
+	i := max(0, slices.IndexFunc(called, func(sk Skill) bool { return sk.Layers }))
+	if tools { // it began before there was one
+		return fmt.Sprintf("/%s has pictures painted, which this chat can't ask for: start a new chat for it, or pick a model in Ollama", called[i].Name)
+	}
+	return fmt.Sprintf("/%s has pictures painted, which this model can't ask for: pick a model in Ollama for it", called[i].Name)
+}
+
 // noLayersWhy is why a message that calls such a skill can't be answered now ("": it can). It's said before anything is
 // begun: without pictures there's nothing to move through. One that has its pictures already may go on with them.
 func (a *App) noLayersWhy(sess *Session, req chatReq, called []Skill) string {
@@ -55,64 +73,87 @@ func (a *App) noLayersWhy(sess *Session, req chatReq, called []Skill) string {
 	if detailOf(req.Detail) == "off" {
 		return name + " is made of painted pictures, and this message wants nothing made for it: leave that out, or leave out " + name
 	}
-	if picture, _, _, _ := assetAbilities(a.assetMakers(req.pluginScope())); !picture {
+	if !a.canPaint(req) {
 		return name + " needs a picture tool to paint its layers, and none is ready on this computer or in the network. Models → Browse installs one, under Picture and 3D tools"
 	}
 	return ""
 }
 
-var backWords = regexp.MustCompile(`(?i)^(?:the-)?(?:sky|skies|heavens?|backdrop|background|back|backmost|farthest)\b`)
+var backWords = regexp.MustCompile(`^(?:(?:[a-z0-9]+-)*(?:sky|skies|heavens?|backdrop|background)|(?:the-)?(?:back|backmost|farthest))(?:-\d+)?$`)
 
-// forLayers is what a painting in layers asks for, from the farthest to the nearest: the first picture is the one behind
-// all, the others are cut out. All are painted alike, in the first style that's given.
-func forLayers(asks []assetAsk) []assetAsk {
-	out := slices.Clone(asks)
+// forLayers is what a painting in layers asks for, from the farthest to the nearest: one picture is behind all, the others are
+// cut out, and all are painted alike, in the first style that's given or in this one. had are the layers the chat has. whole
+// says that these are a painting of their own; else each takes the place of the one of its name there, or joins them.
+func forLayers(asks []assetAsk, had map[string]keptLayer, style string) (out []assetAsk, whole bool) {
+	out = slices.Clone(asks)
 	back := slices.IndexFunc(out, func(a assetAsk) bool { return a.Kind == kindSky })
 	if back < 0 {
-		back = slices.IndexFunc(out, func(a assetAsk) bool { return backWords.MatchString(a.Name) })
+		back = slices.IndexFunc(out, func(a assetAsk) bool { return backWords.MatchString(a.Name) || had[a.Name].Is == layerBack })
 	}
-	if back < 0 && len(out) > 2 { // one or two are asked for again, and take a place in front of what's there
+	if back < 0 && len(had) == 0 { // a sky that isn't called one; where there is one, what's asked for goes before it
 		back = slices.IndexFunc(out, func(a assetAsk) bool { return !standsAlone(a.Kind) })
+	}
+	again, fresh := 0, 0 // of what's before the sky
+	for i, a := range out {
+		if _, ok := had[a.Name]; ok && i != back {
+			again++
+		} else if i != back {
+			fresh++
+		}
+	}
+	if whole = len(had) == 0 || back >= 0 && fresh > 1 && fresh >= again; whole {
+		had = nil
 	}
 	if back > 0 { // the order they were given in is theirs from far to near, but for this one
 		first := out[back]
 		out = slices.Insert(slices.Delete(out, back, back+1), 0, first)
 	}
-	style := ""
+	given := ""
 	for _, a := range out {
-		if style = a.Style; style != "" {
-			break
+		given = firstOf(given, a.Style)
+	}
+	style, theirs := firstOf(given, style), "" // theirs: how the ones there are painted
+	for _, n := range slices.Sorted(maps.Keys(had)) {
+		theirs = firstOf(theirs, had[n].Style)
+	}
+	bands, n := 0, 0
+	night := slices.ContainsFunc(out, func(a assetAsk) bool { return byNight.MatchString(a.Look + " " + firstOf(a.Style, style, theirs)) })
+	for i := range out {
+		a := &out[i]
+		was, known := had[a.Name]
+		if isBack := i == 0 && back >= 0; isBack != (was.Is == layerBack) {
+			was, known = keptLayer{}, false
+			if isBack && len(had) > 0 { // another sky takes the place of the one there is
+				known = slices.ContainsFunc(slices.Collect(maps.Values(had)), func(l keptLayer) bool { return l.Is == layerBack })
+			}
 		}
+		if a.Size <= 0 || a.Size > 1 || a.Size == assetDefaultSize[a.Kind] { // it says nothing: a thing gets a metre then
+			a.Size = was.Size
+		}
+		switch {
+		case i == 0 && back >= 0:
+			a.Layer, a.Size = layerBack, 1
+		case known:
+			a.Layer = was.Is
+		case standsAlone(a.Kind):
+			a.Layer = layerThing
+		default:
+			a.Layer = layerBand
+		}
+		a.Shape = "landscape"
+		if a.Layer == layerThing {
+			a.Shape, a.Size = "square", firstPositive(a.Size, 0.35)
+		} else if a.Layer == layerBand {
+			bands++
+		}
+		a.Lamps = a.Layer != layerBack && (night || givesLight(a.Look) || was.Lamps)
+		a.Look = firstOf(a.Look, strings.ReplaceAll(a.Name, "-", " ")) // asked for from the shelf, where no layers are
+		a.Kind, a.Shelf, a.Material, a.Style = kindPicture, "", "", firstOf(a.Style, style, was.Style, theirs)
+		a.Again, a.Depth = known, was.Depth
 	}
 	for i := range out {
 		a := &out[i]
-		share := a.Size > 0 && a.Size <= 1
-		switch {
-		case i == 0 && back >= 0:
-			a.Layer, a.Shape, a.Size = layerBack, "landscape", 1
-		case standsAlone(a.Kind):
-			a.Layer, a.Shape = layerThing, "square"
-			if !share || a.Size == 1 { // a metre is what a thing gets that says nothing
-				a.Size = 0.35
-			}
-		default:
-			a.Layer, a.Shape = layerBand, "landscape"
-			if !share || a.Kind != kindPicture {
-				a.Size = 0
-			}
-		}
-		a.Kind, a.Shelf, a.Material, a.Style = kindPicture, "", "", firstOf(a.Style, style)
-	}
-	bands, n := 0, 0
-	night := slices.ContainsFunc(out, func(a assetAsk) bool { return byNight.MatchString(a.Look + " " + a.Style) })
-	for i, a := range out {
-		out[i].Lamps = a.Layer != layerBack && (night || givesLight(a.Look))
 		if a.Layer == layerBand {
-			bands++
-		}
-	}
-	for i := range out {
-		if a := &out[i]; a.Layer == layerBand {
 			if a.Size == 0 { // the far ones reach up to the horizon, the near ones stay low
 				a.Size = 0.4
 				if bands > 1 {
@@ -121,8 +162,36 @@ func forLayers(asks []assetAsk) []assetAsk {
 			}
 			n++
 		}
+		if !whole && !a.Again { // a new one among them stands as deep as a layer of its size does
+			switch a.Layer {
+			case layerBand:
+				a.Depth = min(1, max(0.2, math.Round(100*(0.2+0.8*(0.55-a.Size)/0.27))/100))
+			case layerThing:
+				a.Depth = 0.6
+			}
+		}
 	}
-	return out
+	return out, whole
+}
+
+// inDepth puts the layers of a whole painting behind one another, evenly, as they stand in the list. It's called once it's
+// known which of them are painted.
+func inDepth(asks []assetAsk) {
+	cut, n := 0, 0
+	for _, a := range asks {
+		if a.Layer == layerBand || a.Layer == layerThing {
+			cut++
+		}
+	}
+	for i := range asks {
+		if a := &asks[i]; a.Layer == layerBand || a.Layer == layerThing {
+			a.Depth = 0.6
+			if cut > 1 {
+				a.Depth = math.Round(100*(0.2+0.8*float64(n)/float64(cut-1))) / 100
+			}
+			n++
+		}
+	}
 }
 
 // standsAlone says whether a kind is one thing, not a stretch of land.
@@ -667,7 +736,7 @@ func (a *App) layersWords(detail string, scope pluginScope, folder string, tools
 	s.WriteString("[Chimera: the layers are painted for you and cut out before you write the page.")
 	switch {
 	case len(have) > 0:
-		fmt.Fprintf(&s, " This chat's folder already has %s. For a change to the page, use those by their paths. For another scene, or a layer that's to look different,", andList(have))
+		fmt.Fprintf(&s, " This chat's folder already has %s. For a change to the page, use those by their paths. To have a layer painted again ask for that one alone, by the name it has. For that, or for another scene,", andList(have))
 		if tools {
 			s.WriteString(" call make_assets with a list like this:")
 		} else {
@@ -703,31 +772,20 @@ func (a *App) layersWords(detail string, scope pluginScope, folder string, tools
 
 // layersList is the made layers as the page takes them, from the farthest to the nearest, and the colour of their air.
 func layersList(made []assetMade) string {
+	made = slices.Clone(made)
+	slices.SortStableFunc(made, func(a, b assetMade) int { return cmp.Compare(a.Depth, b.Depth) })
 	var b strings.Builder
-	air, cut := "", 0
-	for _, m := range made {
-		air = firstOf(air, m.Facts.Air)
-		if m.Layer != layerBack {
-			cut++
-		}
-	}
 	b.WriteString("```js\nParallax({\n")
-	if air != "" {
-		fmt.Fprintf(&b, "  air: '%s',\n", air)
+	if i := slices.IndexFunc(made, func(m assetMade) bool { return m.Facts.Air != "" }); i >= 0 {
+		fmt.Fprintf(&b, "  air: '%s',\n", made[i].Facts.Air)
 	}
 	b.WriteString("  layers: [\n")
-	n := 0
 	for _, m := range made {
-		fmt.Fprintf(&b, "    { src: '%s'", m.Path)
-		if m.Layer == layerBack {
-			b.WriteString(", depth: 0 },\n")
-			continue
-		}
-		n++
-		fmt.Fprintf(&b, ", depth: %s", hundredths(0.2+0.8*float64(n-1)/math.Max(1, float64(cut-1))))
-		if m.Layer == layerThing {
+		fmt.Fprintf(&b, "    { src: '%s', depth: %s", m.Path, hundredths(m.Depth))
+		switch m.Layer {
+		case layerThing:
 			fmt.Fprintf(&b, ", thing: true, height: %s", hundredths(m.Size))
-		} else {
+		case layerBand:
 			fmt.Fprintf(&b, ", top: %s, edge: '%s'", hundredths(1-m.Size), m.Facts.Edge)
 		}
 		if len(m.Facts.Lights) > 0 {
@@ -746,23 +804,9 @@ func layersList(made []assetMade) string {
 // hundredths is a number as it's written for a page, to two places.
 func hundredths(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
 
-// layersNow is that list of what an engine's reply has had made.
-func (ea *engineAssets) layersNow(jobs []*engineAssetJob) string {
-	var made []assetMade
-	for _, j := range jobs {
-		j.mu.Lock()
-		for _, a := range j.asks {
-			if m, ok := j.made[a.Name]; ok && m.Layer != "" {
-				made = append(made, m)
-			}
-		}
-		j.mu.Unlock()
-	}
-	return layersList(made)
-}
-
-// layersSheet is Chimera's message once a painting's layers are there.
-func layersSheet(made []assetMade, failed []string) string {
+// layersSheet is Chimera's message once a painting's layers are there, or, if they aren't a whole one, those that were asked for
+// to go into the one there is.
+func layersSheet(made []assetMade, failed []string, whole bool) string {
 	var b strings.Builder
 	b.WriteString("[Chimera: the layers are painted and cut out. They lie in this chat's folder, beside your page. This is their list, from the farthest to the nearest, with what was measured in them (`edge` is a layer's upper outline, `lamps` are the lights painted in it, which flicker):\n\n" + layersList(made))
 	for _, m := range made {
@@ -773,8 +817,8 @@ func layersSheet(made []assetMade, failed []string) string {
 	for _, f := range failed {
 		b.WriteString("\n- " + f)
 	}
-	if !slices.ContainsFunc(made, func(m assetMade) bool { return m.Layer == layerBack }) {
-		b.WriteString("\n\nIn the page's own list each takes the place of the one it was made for, and keeps that one's depth; the others stay. Now write the whole page again, with nothing else changed, as one complete HTML file in a single ```html code block.]")
+	if !whole {
+		b.WriteString("\n\n" + layersInto(made) + " Now write the whole page again, with nothing else changed, as one complete HTML file in a single ```html code block.]")
 		return b.String()
 	}
 	b.WriteString("\n\nNow write the whole page, as one complete HTML file in a single ```html code block: the template with your title, this list as it stands, and what the scene needs of `rain`, `snow`, `mist`, `dust`, `embers` and `wind`. The page finds a free place for an object by itself; give it `moves` where that fits.]")

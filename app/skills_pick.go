@@ -171,6 +171,9 @@ func (a *App) skillJobFor(sess *Session, text string, req chatReq, offer bool) *
 					continue // nothing could make its characters
 				}
 			}
+			if sk.Layers && !a.canPaint(req) {
+				continue // nor paint its layers
+			}
 			cands = append(cands, sk)
 		}
 	}
@@ -693,10 +696,10 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 	// What Chimera can make goes with a skill that asks for models: assets, or characters
 	// alone (third-person-duel), whose chat may ask for its sky and ground too, as an
 	// engine reading that skill is told (read_skill).
-	if slices.ContainsFunc(picked, func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) {
-		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
-	} else if g.app.layersChat(names) { // a painting in layers (assets_layers.go)
+	if g.app.layersChat(names) { // a painting in layers (assets_layers.go)
 		line += "\n\n" + g.app.layersWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false, false)
+	} else if slices.ContainsFunc(picked, func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) {
+		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
 	} else if g.app.sceneChat(names, req.Detail) { // a scene full of things (assets_scene.go)
 		if words := g.app.sceneWords(req.Detail, req.pluginScope(), g.chatFolder(gen), false); words != "" {
 			line += "\n\n" + words

@@ -356,7 +356,8 @@ func TestWhereLampsAreLookedFor(t *testing.T) {
 			asks = append(asks, assetAsk{Name: string(rune('a' + i)), Kind: kindPicture, Look: l[0], Style: l[1]})
 		}
 		s := ""
-		for _, a := range forLayers(asks) {
+		layers, _ := forLayers(asks, nil, "")
+		for _, a := range layers {
 			s += map[bool]string{true: "+", false: "-"}[a.Lamps]
 		}
 		return s
@@ -386,31 +387,40 @@ func TestWhereLampsAreLookedFor(t *testing.T) {
 // However a model asks, the first picture is the one behind all, a boat is a thing, the rest go from edge to edge, the far ones
 // higher than the near ones, and all are painted in one style.
 func TestWhatAPaintingInLayersAsksFor(t *testing.T) {
-	ask := func(list string) string {
-		entries, ok := assetEntries([]byte(list))
-		if !ok {
-			t.Fatalf("can't read %s", list)
-		}
-		var out []string
-		for _, a := range forLayers(assetsFrom(entries)) {
-			if a.Kind != kindPicture || a.Shelf != "" {
-				t.Errorf("%s is a %s", a.Name, a.Kind)
-			}
-			out = append(out, strings.Join([]string{a.Name, a.Layer, hundredths(a.Size), a.Style}, " "))
-		}
-		return strings.Join(out, ", ")
-	}
 	for list, want := range map[string]string{
-		`[{"name":"sky","kind":"sky","look":"a sky","style":"oil"},{"name":"hills","kind":"picture","look":"hills","size":0.5},{"name":"boat","kind":"object","look":"a boat","size":0.25},{"name":"quay","kind":"picture","look":"a quay","size":0.3}]`: "sky back 1 oil, hills band 0.5 oil, boat thing 0.25 oil, quay band 0.3 oil",
-		`[{"name":"hills","kind":"picture","look":"hills"},{"name":"boat","kind":"vehicle","look":"a boat"},{"name":"quay","kind":"ground","look":"a quay","style":"ink"},{"name":"night-sky","kind":"sky","look":"a sky"}]`:                             "night-sky back 1 ink, hills band 0.55 ink, boat thing 0.35 ink, quay band 0.28 ink",
-		`{"layers":[{"name":"backdrop","look":"a sky"},{"name":"woods","look":"woods"},{"name":"fox","kind":"character","look":"a fox"}]}`:                                                                                                               "backdrop back 1 , woods band 0.4 , fox thing 0.35 ",
-		`[{"name":"dusk","kind":"picture","look":"a sky"},{"name":"mid","kind":"layer","look":"a town","size":30},{"name":"near","kind":"picture","look":"a fence"}]`:                                                                                    "dusk back 1 , mid band 0.55 , near band 0.28 ",
-		`[{"name":"quay","kind":"picture","look":"another quay","size":0.3}]`: "quay band 0.3 ", // asked for again by itself: no sky
+		`[{"name":"sky","kind":"sky","look":"a sky","style":"oil"},{"name":"hills","kind":"picture","look":"hills","size":0.5},{"name":"boat","kind":"object","look":"a boat","size":0.25},{"name":"quay","kind":"picture","look":"a quay","size":0.3}]`: "sky back 0 1 oil, hills band 0.2 0.5 oil, boat thing 0.6 0.25 oil, quay band 1 0.3 oil",
+		`[{"name":"hills","kind":"picture","look":"hills"},{"name":"boat","kind":"vehicle","look":"a boat"},{"name":"quay","kind":"ground","look":"a quay","style":"ink"},{"name":"night-sky","kind":"sky","look":"a sky"}]`:                             "night-sky back 0 1 ink, hills band 0.2 0.55 ink, boat thing 0.6 0.35 ink, quay band 1 0.28 ink",
+		`{"layers":[{"name":"backdrop","look":"a sky"},{"name":"woods","look":"woods"},{"name":"fox","kind":"character","look":"a fox"}]}`:                                                                                                               "backdrop back 0 1 , woods band 0.2 0.4 , fox thing 1 0.35 ",
+		`[{"name":"dusk","kind":"picture","look":"a sky"},{"name":"mid","kind":"layer","look":"a town","size":30},{"name":"near","kind":"picture","look":"a fence"}]`:                                                                                    "dusk back 0 1 , mid band 0.2 0.55 , near band 1 0.28 ",
+		`[{"name":"back-street","kind":"picture","look":"a street"},{"name":"skyline","kind":"picture","look":"a city"},{"name":"night-sky","kind":"picture","look":"stars"}]`:                                                                           "night-sky back 0 1 , back-street band 0.2 0.55 , skyline band 1 0.28 ",
+		`[{"name":"harbour","kind":"picture","look":"a harbour"},{"name":"boat","kind":"object","look":"a boat","size":0.3}]`:                                                                                                                            "harbour back 0 1 , boat thing 0.6 0.3 ",
 	} {
-		if got := ask(list); got != want {
-			t.Errorf("%s\n gives %s\n  want %s", list, got, want)
+		if got, whole := layersOf(t, list, nil); got != want || !whole {
+			t.Errorf("%s\n gives %s (whole %v)\n  want %s", list, got, whole, want)
 		}
 	}
+}
+
+// layersOf is a list as forLayers has it: each one's name, what it is, how deep it stands, how high it is and its style, and a
+// star on those that take the place of another.
+func layersOf(t *testing.T, list string, had map[string]keptLayer) (string, bool) {
+	t.Helper()
+	entries, ok := assetEntries([]byte(list))
+	if !ok {
+		t.Fatalf("can't read %s", list)
+	}
+	asks, _, whole := painting{called: true, had: had}.take(assetsFrom(entries), "")
+	if whole {
+		inDepth(asks)
+	}
+	var out []string
+	for _, a := range asks {
+		if a.Kind != kindPicture || a.Shelf != "" {
+			t.Errorf("%s is a %s", a.Name, a.Kind)
+		}
+		out = append(out, a.Name+map[bool]string{true: "*"}[a.Again]+" "+strings.Join([]string{a.Layer, hundredths(a.Depth), hundredths(a.Size), a.Style}, " "))
+	}
+	return strings.Join(out, ", "), whole
 }
 
 // What the picture tool is asked: a colour the layer has nothing of, and no word of what isn't to be there.
@@ -589,7 +599,7 @@ func TestAPaintingInLayers(t *testing.T) {
 	if len(more.Messages) != 8 {
 		t.Fatalf("painted again: %d messages, %+v", len(more.Messages), more.Messages[len(more.Messages)-1])
 	}
-	if by := more.Messages[6].Content; !strings.Contains(by, "{ src: 'assets/boat.png', depth: 0.2, thing: true, height: 0.4") || !strings.Contains(by, "each takes the place of the one it was made for, and keeps that one's depth") || strings.Contains(by, "sky.jpg") || strings.Contains(by, "with your title") {
+	if by := more.Messages[6].Content; !strings.Contains(by, "{ src: 'assets/boat.png', depth: 0.6, thing: true, height: 0.4") || !strings.Contains(by, "`boat` takes the place of the one it was made for, and keeps that one's depth, `moves` and place. The others stay. Now write the whole page again") || strings.Contains(by, "sky.jpg") || strings.Contains(by, "with your title") {
 		t.Errorf("painted again:\n%s", by)
 	}
 	if _, err := os.Stat(filepath.Join(sess.Folder, "parallax.js")); err != nil {
@@ -607,7 +617,7 @@ func TestAPaintingInLayers(t *testing.T) {
 	}
 	gen := &generation{id: "g", sessionID: eng.ID, subs: map[chan genEvent]struct{}{}}
 	ts := &toolSet{app: a, engine: "Fake Flash", folder: eng.Folder, set: toolSetVersion, assets: a.gens.newEngineAssets(gen, eng.ID, chatReq{Detail: "auto 0 1"})}
-	if said, _, bad := ts.readSkill(toolArgs{Name: "parallax"}); bad || !ts.assets.layers || !strings.Contains(said, "make_assets") {
+	if said, _, bad := ts.readSkill(toolArgs{Name: "parallax"}); bad || !ts.assets.painting.read || !strings.Contains(said, "make_assets") {
 		t.Errorf("read with read_skill: %s", said)
 	}
 	bare := strings.Replace(layersAsk, `,"style":"oil painting"`, "", 1)
