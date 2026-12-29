@@ -55,6 +55,7 @@ type tableCell struct {
 	Words string  // the words of the page it was taken from
 	URL   string  // that page
 	Was   string  // how it stands there, where a program put it into the column's unit
+	More  string  // what the page says right with a figure, which others may not have: "in 2024", "including battery"
 	How   string  // tableOnce, tableTwice, tableThird
 	Why   string  // why it's empty
 }
@@ -290,6 +291,7 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 	}
 	w := ws[at]
 	h.at = w.at
+	h.cell.More = c.sayMore(words, w.at, w.end)
 	if !c.unit.known() {
 		h.cell.Num = w.full() / c.scale
 		h.cell.Value = plainFigure(rounded(h.cell.Num, 9))
@@ -322,6 +324,72 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 	}
 	h.cell.Value = plainFigure(h.cell.Num)
 	return h, ""
+}
+
+var (
+	withFigureRe  = regexp.MustCompile(`(?i)^(?:as of|in (?:[a-z]+ )?(?:19|20)\d\d\b|incl\b|included?\b|includes\b|including\b|excl\b|excluding\b|with\b|without\b|body\b|kit\b|only\b|for (?:the )?(?:body|kit)\b|at launch\b|before tax|plus tax|inkl\b|mit\b|ohne\b|avec\b|sans\b|con\b|sin\b)`)
+	withFigureEnd = regexp.MustCompile(` \| | … |[;()\[\]]|[,.](?:\s|$)|[$€£¥₹₩]`)
+	onlyAboutRe   = regexp.MustCompile(`(?i)\b(?:approx(?:imately)?|about|around|roughly|circa|ca|or|and|estimated)\b`)
+)
+
+// sayMore is what a page says of a figure right behind it, or in brackets in its label: the year it's from, whether the
+// battery is in it. Rows that look alike may differ there. What only gives the figure in another unit isn't that.
+func (c *tableColumn) sayMore(words string, at, end int) string {
+	fits := func(s string) string {
+		s = strings.TrimSpace(s)
+		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || utf8.RuneCountInString(s) > 60 || c.sameAgain(s) {
+			return ""
+		}
+		return cutAtWord(s, 48)
+	}
+	rest := words[end:]
+	for range 6 {
+		if rest = strings.TrimLeft(rest, " )"); strings.HasPrefix(rest, "(") {
+			to := strings.IndexByte(rest, ')')
+			if to < 0 {
+				break
+			}
+			if s := fits(rest[1:to]); s != "" {
+				return s
+			}
+			rest = rest[to+1:]
+			continue
+		}
+		if withFigureRe.MatchString(rest) {
+			if m := withFigureEnd.FindStringIndex(rest); m != nil {
+				rest = rest[:m[0]]
+			}
+			if s := fits(rest); s != "" {
+				return s
+			}
+		}
+		break
+	}
+	label := words[strings.LastIndex(words[:at], " | ")+1 : at] // "Visitors (2025): 1,967,367"
+	if i := strings.LastIndexByte(label, ':'); i >= 0 {
+		for _, in := range inBracketsRe.FindAllStringSubmatch(label[:i], -1) {
+			if u, _ := columnUnit(in[1]); !u.known() {
+				if s := fits(in[1]); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// sameAgain is whether some words are only figures with their units: "20 oz, 1.228 lb".
+func (c *tableColumn) sameAgain(s string) bool {
+	if y := yearRe.FindString(s); y != "" && strings.TrimSpace(s) == y {
+		return false
+	}
+	left, from := "", 0
+	for _, a := range amountsOf(s, c.unit) {
+		if a.at >= from {
+			left, from = left+s[from:a.at], a.end
+		}
+	}
+	return from > 0 && squashed(onlyAboutRe.ReplaceAllString(left+s[from:], " ")) == ""
 }
 
 // lacks is what of a few words doesn't stand in some others: a figure, or a word in no form of it.

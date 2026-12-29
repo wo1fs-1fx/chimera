@@ -56,7 +56,8 @@ td button:hover, tbody th button:hover { background: var(--soft); }
 .words button, .one button { min-width: 110px; max-width: 260px; overflow-wrap: break-word; }
 .quote button { min-width: 230px; max-width: 420px; font-size: 14px; line-height: 1.45; }
 .few { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.no { color: var(--dim); }
+.no, .more { color: var(--dim); }
+.more { display: block; max-width: 170px; margin-left: auto; font-size: 12px; line-height: 1.3; white-space: normal; }
 #none { padding: 22px 14px; }
 
 #panel { position: fixed; right: 16px; bottom: 16px; z-index: 9; width: min(430px, calc(100vw - 32px)); max-height: 76vh; overflow: auto; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; }
@@ -83,6 +84,7 @@ summary { cursor: pointer; min-height: 32px; }
   tbody td::before { content: attr(data-k); color: var(--dim); font-size: 13px; padding: 7px 4px 5px 13px; }
   tbody td button { min-width: 0; max-width: none; min-height: 36px; padding: 6px 13px 6px 6px; text-align: left; white-space: normal; }
   tbody td.number, tbody td.number button { text-align: left; }
+  .more { max-width: none; margin: 0; }
   #panel { left: 0; right: 0; bottom: 0; width: 100%; max-height: 72vh; border-radius: 14px 14px 0 0; }
 }
 </style>
@@ -114,7 +116,7 @@ summary { cursor: pointer; min-height: 32px; }
 "use strict";
 (() => {
   // The table as it was made: columns (name, kind, unit, counts), rows (name, url, cells). A cell: v as it's shown, n for sorting,
-  // w the words of its page, u the page, was as it stood there, how it was read, why it's empty.
+  // w the words of its page, u the page, was as it stood there, m what the page says with it, how it was read, why it's empty.
   const D = JSON.parse(document.getElementById("data").textContent), C = D.columns, $ = (id) => document.getElementById(id);
   const el = (tag, set = {}, ...kids) => {
     const e = document.createElement(tag);
@@ -142,7 +144,7 @@ summary { cursor: pointer; min-height: 32px; }
   const fits = (r) => {
     const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) {
-      const all = [r.name, ...r.cells.map((x) => x.v || "")].join(" ").toLowerCase();
+      const all = [r.name, ...r.cells.map((x) => (x.v || "") + " " + (x.m || ""))].join(" ").toLowerCase();
       if (!words.every((w) => all.includes(w))) return false;
     }
     return S.f.every((f, i) => {
@@ -176,7 +178,7 @@ summary { cursor: pointer; min-height: 32px; }
     }));
     $("body").replaceChildren(...rows.map((r) => el("tr", {}, ...cols.map((i) => {
       const x = cell(r, i), words = x.v === null ? "\u2013" : kind(i) === "quote" ? el("span", { className: "few" }, x.v) : x.v;
-      const box = el(i === NAME ? "th" : "td", { className: cls(i) }, el("button", { type: "button", className: x.v === null ? "no" : "", onclick: (e) => open(r, i, e.currentTarget) }, words));
+      const box = el(i === NAME ? "th" : "td", { className: cls(i) }, el("button", { type: "button", className: x.v === null ? "no" : "", onclick: (e) => open(r, i, e.currentTarget) }, words, x.m ? el("span", { className: "more" }, x.m) : ""));
       if (i === NAME) box.scope = "row"; else box.dataset.k = C[i].name + (C[i].unit ? ` (${C[i].unit})` : "");
       return box;
     }))));

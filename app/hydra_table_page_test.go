@@ -32,6 +32,9 @@ func tablePageOf(t *testing.T) (*tableRun, string) {
 			x.cells[0] = tableCell{Why: "The pages that were read don't say it."}
 		}
 		x.cells[1].Was, x.cells[1].How = "1,234 acres", tableTwice
+		if i%2 == 1 && i > 20 {
+			x.cells[0].More = "with its <b>lakes</b> and moor, as of 2025"
+		}
 		in = append(in, x)
 	}
 	page, err := r.page(in, []tableLeft{{`Elsewhere "x"`, "it isn't there <b>", "https://example.org/x"}, {"Nowhere", "no page", "javascript:alert(1)"}}, []string{"The largest has 29,005 km²."}, true)

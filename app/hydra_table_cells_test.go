@@ -196,6 +196,34 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 	}
 }
 
+// What a page says right with a figure goes with it: rows that look alike may differ there.
+func TestWhatAPageSaysWithAFigure(t *testing.T) {
+	for _, x := range []struct {
+		c                  *tableColumn
+		value, words, want string
+	}{
+		{aColumn(tableNumber, "Weight", "grams"), "557 g", "Weight: 557 g (20 oz) (1.228 lb) including battery and memory cards", "including battery and memory cards"},
+		{aColumn(tableNumber, "Weight", "grams"), "650 g", "Weight: 650 g (23 oz) (body only), 738 g (26.0 oz) (incl. battery and memory card)", "body only"},
+		{aColumn(tableNumber, "Weight", "grams"), "738 g", "Weight: 650 g (23 oz) (body only), 738 g (26.0 oz) (incl. battery and memory card)", "incl. battery and memory card"},
+		{aColumn(tableNumber, "Weight", "grams"), "716 g", "Weight: 716 g (1.58 lb / 25.3 oz)", ""},
+		{aColumn(tableNumber, "Weight", "grams"), "440", "Name: Harbor | Weight (body only): 440 g | Year: 2014", "body only"},
+		{aColumn(tableNumber, "Weight", "grams"), "440", "Name: Harbor | Weight (grams): 440 | Year: 2014", ""},
+		{aColumn(tableNumber, "Weight", "grams"), "440 g", "It weighs 440 g without its battery, which is a lot.", "without its battery"},
+		{aColumn(tableNumber, "Weight", "grams"), "440 g", "It weighs 440 g and has two dials.", ""},
+		{aColumn(tableNumber, "Size", "acres"), "146,597", "Area: 146,597 acres (229.058 sq mi; 59,326 ha; 593.26 km2)", ""},
+		{aColumn(tableNumber, "Visitors", "visitors a year"), "4,984,525", "Visitors: 4,984,525 (in 2025)", "in 2025"},
+		{aColumn(tableNumber, "Visitors", "visitors a year"), "1,967,367", "Name: Cedar | Recreation visitors (2025): 1,967,367 | Text: nice", "2025"},
+		{aColumn(tableNumber, "Price", "US dollars"), "$750", "Price: US$750 body only, US$850 with 16-50mm kit lens", "body only"},
+		{aColumn(tableNumber, "Price", "US dollars"), "850", "Price: US$750 body only, US$850 with 16-50mm kit lens", "with 16-50mm kit lens"},
+		{aColumn(tableNumber, "Price", "US dollars"), "1,699", "Intro price: USD 1,699 JPY 253,000", ""},
+	} {
+		h, why := x.c.check(x.value, x.words)
+		if why != "" || h.cell.More != x.want {
+			t.Errorf("%s in %q: %q instead of %q %s", x.value, x.words, h.cell.More, x.want, why)
+		}
+	}
+}
+
 // One page says how many came in 2024, a list beside it how many in 2025: a column that wants the newest is told of it.
 func TestANewerFigureOnAnotherLine(t *testing.T) {
 	c := aColumn(tableNumber, "Visitors", "visitors a year")

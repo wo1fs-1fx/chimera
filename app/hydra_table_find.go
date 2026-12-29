@@ -273,6 +273,8 @@ const tableLookMany = `
 Only %d of them will be in the table: those that were named most often, which a program sees to. So don't judge how good, well known or typical one is. Leave out only what is another kind of thing.
 `
 
+const tableLookForm = `Give the marks alone now: a line for each of them, beginning with number 1. No reasons.`
+
 const tableLookBack = `You marked every single one OUT. Others named these as belonging: %s. Go through the list once more, one by one, in the same form.`
 
 const tableMoreWords = `%s
@@ -867,7 +869,14 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 						}
 					}
 				}
-				if read(said.Text); 2*len(got.is) < len(part) {
+				if read(said.Text); len(got.is) < len(part) && (said.Msg.Cut || 2*len(got.is) < len(part)) { // it argued about each, and never came to it
+					q.Chat, q.Words = said.Chat, tableLookForm
+					if said, err = r.ask(ctx, on, q); err != nil {
+						return got, err
+					}
+					read(said.Text)
+				}
+				if 2*len(got.is) < len(part) {
 					return got, errors.New("it didn't mark them")
 				}
 				if stay == 0 { // all alike: more often than not it didn't look

@@ -65,6 +65,7 @@ type tablePageCell struct {
 	W   string  `json:"w,omitempty"`
 	U   string  `json:"u,omitempty"`
 	Was string  `json:"was,omitempty"`
+	M   string  `json:"m,omitempty"`
 	How string  `json:"how,omitempty"`
 	Why string  `json:"why,omitempty"`
 }
@@ -88,6 +89,20 @@ func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 		return strings.Compare(foldName(a.name), foldName(b.name))
 	})
 	return in
+}
+
+// alike is what the pages say with every figure of a column, "" when they differ: then each says it itself.
+func (r *tableRun) alike(in []*tableThing, k int) string {
+	all, n := "", 0
+	for _, t := range in {
+		if c := t.cells[k]; !c.empty() {
+			if n++; n > 1 && c.More != all {
+				return ""
+			}
+			all = c.More
+		}
+	}
+	return all
 }
 
 // nameHead is what the column with the names is called.
@@ -125,7 +140,7 @@ func (r *tableRun) page(in []*tableThing, out []tableLeft, says []string, final 
 			x := tablePageCell{Why: c.Why}
 			if !c.empty() {
 				v := c.Value
-				x = tablePageCell{V: &v, N: c.Num, W: c.Words, U: c.URL, Was: c.Was, How: c.How}
+				x = tablePageCell{V: &v, N: c.Num, W: c.Words, U: c.URL, Was: c.Was, M: c.More, How: c.How}
 				if p.Columns[k].Kind == tableYear {
 					x.N, _ = strconv.ParseFloat(c.Value, 64)
 				}
@@ -250,10 +265,20 @@ func (r *tableRun) csv(in []*tableThing) []byte {
 	for _, c := range r.p.Columns {
 		head = append(head, c.head())
 	}
-	_ = w.Write(append(head, "Source"))
+	more := slices.ContainsFunc(in, func(t *tableThing) bool {
+		return slices.ContainsFunc(t.cells, func(c tableCell) bool { return c.More != "" })
+	})
+	if head = append(head, "Source"); more {
+		head = append(head, "Notes")
+	}
+	_ = w.Write(head)
 	for _, t := range r.sorted(in) {
 		row := []string{plainCell(t.name)}
+		var notes []string
 		for k, c := range t.cells {
+			if c.More != "" {
+				notes = append(notes, r.p.Columns[k].Name+": "+c.More)
+			}
 			switch {
 			case c.empty():
 				row = append(row, "")
@@ -263,7 +288,10 @@ func (r *tableRun) csv(in []*tableThing) []byte {
 				row = append(row, plainCell(c.Value))
 			}
 		}
-		_ = w.Write(append(row, t.source()))
+		if row = append(row, t.source()); more {
+			row = append(row, plainCell(strings.Join(notes, "; ")))
+		}
+		_ = w.Write(row)
 	}
 	w.Flush()
 	return b.Bytes()
@@ -289,8 +317,12 @@ func (r *tableRun) markdown(in []*tableThing) string {
 	out := []string{tableRow(append(head, "Source")), "| " + strings.Join(append(rule, "---"), " | ") + " |"}
 	for _, t := range r.sorted(in)[:min(len(in), tableRowsShown)] {
 		row := []string{tableMarks.Replace(t.name)}
-		for _, c := range t.cells {
-			row = append(row, tableMarks.Replace(shortLine(firstOf(c.Value, "–"), 180)))
+		for k, c := range t.cells {
+			s := shortLine(firstOf(c.Value, "–"), 180)
+			if c.More != "" && r.alike(in, k) == "" {
+				s += " (" + c.More + ")"
+			}
+			row = append(row, tableMarks.Replace(s))
 		}
 		from := ""
 		if u := t.source(); u != "" {
@@ -311,6 +343,11 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 	var notes []string
 	if n := len(in) - tableRowsShown; n > 0 {
 		notes = append(notes, fmt.Sprintf("And %d more in the page below.", n))
+	}
+	for k, c := range r.p.Columns {
+		if s := r.alike(in, k); s != "" {
+			notes = append(notes, fmt.Sprintf("%s, as the pages have it: %s.", c.Name, strings.TrimSuffix(tableMarks.Replace(s), ".")))
+		}
 	}
 	if full, all := cellsOf(in); final && full < all {
 		notes = append(notes, fmt.Sprintf("%s empty: no page that was read says it.", countOf(all-full, "cell is", "cells are")))

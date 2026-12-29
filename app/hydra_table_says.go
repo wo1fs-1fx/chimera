@@ -105,7 +105,14 @@ func (r *tableRun) factRow(t *tableThing) string {
 	s := []string{t.name}
 	for k, c := range t.cells {
 		if !c.empty() && r.p.Columns[k].Kind != tableQuote {
-			s = append(s, r.p.Columns[k].Name+": "+c.Value+map[bool]string{true: " " + r.p.Columns[k].Unit}[r.p.Columns[k].Unit != ""])
+			x := r.p.Columns[k].Name + ": " + c.Value
+			if u := r.p.Columns[k].Unit; u != "" {
+				x += " " + u
+			}
+			if c.More != "" {
+				x += " (" + c.More + ")"
+			}
+			s = append(s, x)
 		}
 	}
 	return strings.Join(s, " | ")

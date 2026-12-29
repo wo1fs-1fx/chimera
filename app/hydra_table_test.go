@@ -314,12 +314,12 @@ func TestATableFromTheWeb(t *testing.T) {
 	}
 	want := []string{
 		"| National Park | Size (km²) | Founded | Visitors (a year) | Source |",
-		"| Red Canyon National Park | 1,366.2 | 1964 | 796,057 |",           // what no page of its own says a search found
-		"| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 |",         // in the column's unit already
-		"| Gull Point National Park | 310.3 | 1971 | 1,511,740 |",           // the second one read it right
-		"| Elk Canyon National Park | 145.02 | 1929 | 2,461,269 |",          // acres made into km², and a wrong figure put right
-		"| Pine Hollow National Park | 48.7 | 2002 | 70,406 |",              // not the visitors of the bay its page also speaks of
-		"\nThere are 5 rows. The largest is Red Canyon with 1,366.2 km².\n", // a sentence put right, and one left out
+		"| Red Canyon National Park | 1,366.2 | 1964 | 796,057 |",             // what no page of its own says a search found
+		"| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 (in 2025) |", // in the column's unit already
+		"| Gull Point National Park | 310.3 | 1971 | 1,511,740 (in 2025) |",   // the second one read it right
+		"| Elk Canyon National Park | 145.02 | 1929 | 2,461,269 (in 2025) |",  // acres made into km², and a wrong figure put right
+		"| Pine Hollow National Park | 48.7 | 2002 | 70,406 (in 2025) |",      // not the visitors of the bay its page also speaks of
+		"\nThere are 5 rows. The largest is Red Canyon with 1,366.2 km².\n",   // a sentence put right, and one left out
 	}
 	for _, x := range want {
 		if !strings.Contains("\n"+end.Text, x) {
@@ -347,7 +347,7 @@ func TestATableFromTheWeb(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, x := range []string{`"was":"35,835 acres"`, "Moose Bay National Park</a>: it can", "Zanzibar Peaks: no page about it was found", "Norland: no page about it was found", "What stands out", "Red Canyon had 796,057 visitors last year."} {
+	for _, x := range []string{`"was":"35,835 acres"`, `"m":"in 2025"`, "Moose Bay National Park</a>: it can", "Zanzibar Peaks: no page about it was found", "Norland: no page about it was found", "What stands out", "Red Canyon had 796,057 visitors last year."} {
 		if !strings.Contains(string(page), x) {
 			t.Errorf("not on the page: %s", x)
 		}
@@ -357,7 +357,7 @@ func TestATableFromTheWeb(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(s.Folder, msg.Files[0].Name))
 	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\ufeff"))).ReadAll()
-	if err != nil || len(rows) != 6 || len(rows[0]) != 5 || rows[1][1] != "1366.2" || rows[4][3] != "2461269" {
+	if err != nil || len(rows) != 6 || len(rows[0]) != 6 || rows[1][1] != "1366.2" || rows[4][3] != "2461269" || rows[4][5] != "Visitors: in 2025" || rows[1][5] != "" {
 		t.Errorf("the CSV: %v, %v", err, rows)
 	}
 	// Politely: a page once, one at a time from a site.
@@ -411,7 +411,7 @@ func TestTwoReadersWhoDiffer(t *testing.T) {
 		}
 	}(m.hook)
 	end := l.aTable()
-	if !strings.Contains(end.Text, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 |") || !strings.Contains(end.Text, "| Elk Canyon National Park | 145.02 | 1929 | 2,461,269 |") {
+	if !strings.Contains(end.Text, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 (in 2025) |") || !strings.Contains(end.Text, "| Elk Canyon National Park | 145.02 | 1929 | 2,461,269 (in 2025) |") {
 		t.Errorf("%s\n%s", end.Why, end.Text)
 	}
 	m.mu.Lock()
@@ -587,6 +587,24 @@ func TestATableThatWasPlannedWrong(t *testing.T) {
 	}
 }
 
+// What every page says with its figure is said once, under the table; where they differ, each says it itself.
+func TestWhatAllPagesOfATableSay(t *testing.T) {
+	r := &tableRun{l: &hydraLead{}, p: &tablePlan{One: "park", order: -1, Columns: []*tableColumn{aColumn(tableNumber, "Visitors", "visitors a year")}}}
+	row := func(name, value, more string) *tableThing {
+		return &tableThing{name: name, tableRead: tableRead{cells: []tableCell{{Value: value, More: more, URL: "https://parks.example/" + name}}}}
+	}
+	in := []*tableThing{row("Cedar", "70,406", "in 2025"), row("Elk", "81,000", "in 2025")}
+	r.l.ctx, r.l.stop = context.WithCancel(context.Background())
+	defer r.l.stop()
+	if s := r.reply(in, nil, nil, true); !strings.Contains(s, "| Cedar | 70,406 |") || !strings.Contains(s, "Visitors, as the pages have it: in 2025.") {
+		t.Error(s)
+	}
+	in[1].cells[0].More = "in 2019"
+	if s := r.reply(in, nil, nil, true); !strings.Contains(s, "| Cedar | 70,406 (in 2025) |") || !strings.Contains(s, "| Elk | 81,000 (in 2019) |") || strings.Contains(s, "as the pages have it") {
+		t.Error(s)
+	}
+}
+
 // From the message to the table with everything of the app's own between: the question how it's done, steps that are chats of
 // their own, the block's phases.
 func TestAMessageBecomesATable(t *testing.T) {
@@ -639,7 +657,7 @@ func TestAMessageBecomesATable(t *testing.T) {
 	}
 	gen := hydraSends(t, a, chatReq{Message: parkMessage})
 	s, r := hydraDone(t, a, gen.sessionID)
-	if r == nil || r.Kind != "hydra-table" || r.State != "done" || r.Title != "Parks of the north" || !strings.Contains(s.Messages[1].Content, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 |") {
+	if r == nil || r.Kind != "hydra-table" || r.State != "done" || r.Title != "Parks of the north" || !strings.Contains(s.Messages[1].Content, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 (in 2025) |") {
 		t.Fatalf("%+v\n%s", r, s.Messages[1].Content)
 	}
 	for _, p := range r.Phases {
