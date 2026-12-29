@@ -238,6 +238,54 @@ func TestHydraStoppedWhileItLooks(t *testing.T) {
 	}
 }
 
+// The first pieces can be read while the others are written, and only those without a gap before them.
+func TestHydraShowsWhatIsThere(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	summer, spring, rest := make(chan bool), make(chan bool), make(chan bool)
+	o.answers = func(said string) string {
+		switch {
+		case strings.Contains(said, "Write about summer"):
+			<-summer
+			return "Heat."
+		case strings.Contains(said, "Write about spring"):
+			<-spring
+			return "Buds."
+		}
+		<-rest
+		return "Leaves."
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	reads := func(want string, done int) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			s, _ := a.sessions.Get(gen.sessionID)
+			n := 0
+			for _, st := range longRunOf(s).Steps {
+				if st.Phase == "pieces" && st.Status == "done" {
+					n++
+				}
+			}
+			if got := s.Messages[1].Content; n == done && got == want {
+				return
+			} else if time.Now().After(end) {
+				t.Fatalf("with %d done it reads %q", n, got)
+			}
+		}
+	}
+	reads("", 0)
+	close(summer)
+	reads("", 1)
+	time.Sleep(20 * time.Millisecond)
+	reads("", 1)
+	close(spring)
+	reads("Buds.\n\nHeat.", 2)
+	close(rest)
+	if s, _ := hydraDone(t, a, gen.sessionID); s.Messages[1].Content != "Buds.\n\nHeat.\n\nLeaves." {
+		t.Errorf("in the end: %q", s.Messages[1].Content)
+	}
+}
+
 // A run nobody leads any more, because Chimera was closed, doesn't read as if it went on.
 func TestHydraAfterChimeraWasClosed(t *testing.T) {
 	a, _ := toolsApp(t, newToolsOllama(t))

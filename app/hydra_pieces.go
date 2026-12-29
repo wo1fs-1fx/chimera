@@ -72,12 +72,12 @@ func (l *hydraLead) inPieces() hydraEnd {
 				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
 			return said.Text, err
+		}, Done: func(text string) {
+			p.text = text
+			l.soFar(cut.Pieces)
 		}})
 	}
-	got := hydraShare(l, hydraPool{}, jobs)
-	for _, p := range cut.Pieces {
-		p.text = got[p.key()]
-	}
+	hydraShare(l, hydraPool{}, jobs)
 	text, lost := joinPieces(cut.Pieces)
 	switch {
 	case text == "":
@@ -89,6 +89,22 @@ func (l *hydraLead) inPieces() hydraEnd {
 		l.phase("join", 0, "")
 	}
 	return hydraEnd{Text: text}
+}
+
+// soFar has the reply show the first pieces while the others are still written: as many as stand there without a gap, so
+// that nothing moves under the eyes of whoever reads.
+func (l *hydraLead) soFar(pieces []*hydraPiece) {
+	n := slices.IndexFunc(pieces, func(p *hydraPiece) bool { return p.text == "" })
+	if n < 1 {
+		return // the first isn't there, or all are: then it's put together
+	}
+	text, _ := joinPieces(pieces[:n])
+	_ = l.app.changeRun(l.run, func(r *LongRun, m *SessionMessage) error {
+		if r.State == "working" {
+			m.Content = text
+		}
+		return nil
+	})
 }
 
 func (p *hydraPiece) key() string { return fmt.Sprint(p.n) }

@@ -15,9 +15,10 @@ import (
 
 // hydraJob is one thing to be made by one computer, in one turn or several.
 type hydraJob[T any] struct {
-	Key string                                             // what it's known by in what comes back
-	Fit func(on hydraLane) bool                            // whether a computer may take it; nil: any may
-	Do  func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Key  string                                             // what it's known by in what comes back
+	Fit  func(on hydraLane) bool                            // whether a computer may take it; nil: any may
+	Do   func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Done func(v T)                                          // told what came of it, once, one job at a time
 }
 
 // hydraPool is how a pile is done.
@@ -284,11 +285,14 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	if !won {
 		return
 	}
-	if p.how.Done != nil {
-		p.telling.Lock()
-		p.how.Done(j.Key)
-		p.telling.Unlock()
+	p.telling.Lock()
+	if j.Done != nil {
+		j.Done(v)
 	}
+	if p.how.Done != nil {
+		p.how.Done(j.Key)
+	}
+	p.telling.Unlock()
 	p.mu.Lock()
 	p.tells--
 	p.change.Broadcast()
