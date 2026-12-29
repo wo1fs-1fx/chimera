@@ -59,6 +59,7 @@ func TestFiguresInAPagesWords(t *testing.T) {
 		{billion, "35", "Number of parameters: 35B with 3B activated", "35", ""},
 		{billion, "35B", "Number of parameters: 35B with 3B activated", "35", ""},
 		{billion, "56.8", "Parameters counted in its files: 56,823,261,843 (56.8 billion)", "56.8", ""},
+		{billion, "56,823,261,843", "Parameters counted in its files: 56,823,261,843 (56.8 billion)", "56.8", ""},
 		{billion, "1.02T", "Name: Harbor | # of params: 1.02T | License: MIT", "1,020", ""},
 		{billion, "2,800", "It has 2.8 trillion parameters.", "2,800", ""},
 		{thousands, "1M tokens", "Context window: 1M tokens", "1,000", ""},
@@ -161,6 +162,7 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 		{0, "500 g", []int{3}, "", "", "500 g doesn't stand there. Line 3 says: 440 g with its battery"},
 		{0, "500 g", []int{99}, "", "", "there is no line 99"},
 		{0, "Weight: 440 g", []int{3}, "440", "440 g with its battery", ""},
+		{0, "Weight: \"440 g\"", []int{3}, "440", "440 g with its battery", ""},
 		{0, "Weight:", []int{3}, "", "", "that's no answer"},
 	} {
 		cell, why, _ := p.Columns[x.col].hold(tableSaid{x.value, x.at}, lines, x1, all)
@@ -244,6 +246,7 @@ func TestWhatAPageSaysWithAFigure(t *testing.T) {
 		{aColumn(tableNumber, "Price", "US dollars"), "850", "Price: US$750 body only, US$850 with 16-50mm kit lens", "with 16-50mm kit lens"},
 		{aColumn(tableNumber, "Price", "US dollars"), "1,699", "Intro price: USD 1,699 JPY 253,000", ""},
 		{aColumn(tableNumber, "Price", "US dollars"), "3,499", "Intro price: MSRP $3,499 (USD) £2,239.00 (GBP) 2019", ""},
+		{aColumn(tableNumber, "Context length", "tokens"), "1,048,576", "Longest text by its settings (context length): 1,048,576 tokens", ""},
 		{aColumn(tableNumber, "Price", "US dollars"), "$899", "Its MSRP is $899 for the body and $999 with a lens.", "for the body"},
 	} {
 		h, why := x.c.check(x.value, x.words)

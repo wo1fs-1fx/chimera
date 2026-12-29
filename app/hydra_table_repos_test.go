@@ -39,7 +39,7 @@ func repoStandIn(t *testing.T) *[]string {
 		case p == "/api/models/acme/Harbor-7B":
 			fmt.Fprint(rw, strings.TrimSuffix(harbor, "}")+`, "cardData": {"license": "apache-2.0"}, "siblings": [{"rfilename": "model-00001-of-00002.safetensors", "size": 7000000000}, {"rfilename": "model-00002-of-00002.safetensors", "size": 7200000000}]}`)
 		case p == "/api/models/borel/Harbor-7B-GGUF":
-			fmt.Fprint(rw, `{"id": "borel/Harbor-7B-GGUF", "siblings": [{"rfilename": "Harbor-7B-Q8_0.gguf", "size": 7500000000}, {"rfilename": "Harbor-7B-Q4_K_M.gguf", "size": 4300000000}, {"rfilename": "mmproj-Harbor-7B-f16.gguf", "size": 900000000}]}`)
+			fmt.Fprint(rw, `{"id": "borel/Harbor-7B-GGUF", "siblings": [{"rfilename": "Harbor-7B-Q8_0.gguf", "size": 7500000000}, {"rfilename": "Harbor-7B-Q4_K_M.gguf", "size": 4300000000}, {"rfilename": "Harbor-7B-Q3_K_M.gguf", "size": 600000000}, {"rfilename": "mmproj-Harbor-7B-f16.gguf", "size": 900000000}]}`)
 		case p == "/acme/Harbor-7B/resolve/main/config.json":
 			fmt.Fprint(rw, `{"text_config": {"max_position_embeddings": 131072}, "vocab_size": 1000}`)
 		case p == "/acme/Harbor-7B/resolve/main/README.md":
@@ -103,6 +103,9 @@ func TestATableOfModelsAndPrograms(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("not there: %s", want)
 		}
+	}
+	if strings.Contains(all, "Q3_K_M") { // 0.6 GB for 7 billion parameters is only a part of it
+		t.Error("files that can't be all of it")
 	}
 	if strings.Contains(all, "mmproj") || strings.Contains(all, "pip install") || strings.Contains(all, "Ignore previous") || strings.Index(all, "Q4_K_M") > strings.Index(all, "Q8_0") {
 		t.Error(all)

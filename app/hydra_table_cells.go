@@ -84,7 +84,7 @@ var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|state
 func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing) (cell tableCell, why, doubt string) {
 	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
 	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
-		value = strings.TrimSpace(rest)
+		value = strings.Trim(rest, "\"“”`' ")
 	}
 	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
 		return cell, "that's no answer", ""
@@ -300,6 +300,14 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 	w := ws[at]
 	h.at = w.at
 	h.cell.More = c.sayMore(words, w.at, w.end)
+	if c.scale > 1 && w.times != c.scale { // "29,776,626,688 (29.8 billion)": in billions the page says it itself
+		for _, o := range ws {
+			if o.times == c.scale && o.unit.of == w.unit.of && math.Abs(o.full()-w.full()) <= .03*math.Abs(w.full()) {
+				w = o
+				break
+			}
+		}
+	}
 	if !c.unit.known() {
 		h.cell.Num = w.full() / c.scale
 		h.cell.Value = plainFigure(rounded(h.cell.Num, 9))
@@ -351,6 +359,9 @@ func (c *tableColumn) sayMore(words string, at, end int) string {
 			return ""
 		}
 		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || c.sameAgain(s) {
+			return ""
+		}
+		if own := nameTokens(s); !slices.ContainsFunc(own, func(w string) bool { return !c.words[w] }) { // it only says what the column does
 			return ""
 		}
 		if m := onlyYearRe.FindStringSubmatch(s); m != nil { // "2025" in one place and "in 2025" in the next

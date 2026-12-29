@@ -258,17 +258,26 @@ var (
 	quants     = []string{"q4_k_m", "ud-q4_k_xl", "ud-q4_k_m", "q4_k_s", "q4_0", "q8_0", "q6_k", "q5_k_m", "bf16", "f16"}
 )
 
+// formBits is how many bits a parameter has in a form, by its label: 4 in Q4_K_M; 0 when that isn't said.
+func formBits(label string) float64 {
+	m := formBitsRe.FindStringSubmatch(label)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(firstOf(m[1:]...))
+	return float64(n)
+}
+
 func inBits(label string) string {
-	for _, m := range formBitsRe.FindStringSubmatch(label)[min(1, len(formBitsRe.FindStringSubmatch(label))):] {
-		if m != "" {
-			return " (" + m + " bits)"
-		}
+	if n := formBits(label); n > 0 {
+		return fmt.Sprintf(" (%.0f bits)", n)
 	}
 	return ""
 }
 
-// fileLines is how big a model's files are in each of their forms.
-func (m hubModel) fileLines() (out []string) {
+// fileLines is how big a model's files are in each of their forms. params is how many parameters they should hold, 0 when
+// that isn't known: files much too small or big for that are only a part of it, or something else.
+func (m hubModel) fileLines(params float64) (out []string) {
 	forms, whole := map[string]float64{}, 0.
 	for _, f := range m.Files {
 		switch name := f.Name[strings.LastIndexByte(f.Name, '/')+1:]; {
@@ -290,8 +299,13 @@ func (m hubModel) fileLines() (out []string) {
 		return len(quants)
 	}
 	slices.SortFunc(ks, func(a, b string) int { return 1000*(place(a)-place(b)) + strings.Compare(a, b) })
-	for _, k := range ks[:min(len(ks), 7)] {
-		out = append(out, fmt.Sprintf("Files of %s in the form %s%s: %s", m.ID, k, inBits(k), gigabytes(forms[k])))
+	for _, k := range ks {
+		if bits := formBits(k); params > 0 && bits > 0 && (forms[k] < .7*params*bits/8 || forms[k] > 1.5*params*(bits+2)/8) {
+			continue
+		}
+		if len(out) < 7 {
+			out = append(out, fmt.Sprintf("Files of %s in the form %s%s: %s", m.ID, k, inBits(k), gigabytes(forms[k])))
+		}
 	}
 	if whole > 0 {
 		out = append(out, fmt.Sprintf("All files of %s%s: %s", m.ID, firstOf(inBits(coreForm(m.ID)), ", as its makers put them online"), gigabytes(whole)))
@@ -328,6 +342,9 @@ func (w *tableWeb) repoPages(ctx context.Context, x *tableRepo) (pages []*tableP
 	}
 	lines = append(lines, "Kind of model: "+kind)
 	if s, _ := m.Card.License.(string); s != "" || m.Card.LicenseName != "" {
+		if s == "other" {
+			s = "one of its makers' own"
+		}
 		lines = append(lines, "License: "+firstOf(m.Card.LicenseName, s))
 	}
 	if n := max(m.Safetensors.Total, m.Gguf.Total); n > 0 {
@@ -339,13 +356,17 @@ func (w *tableWeb) repoPages(ctx context.Context, x *tableRepo) (pages []*tableP
 			lines = append(lines, "Longest text by its settings (context length): "+fmtNum(int(n))+" tokens")
 		}
 	}
-	lines = append(lines, m.fileLines()...)
+	lines = append(lines, m.fileLines(0)...)
 	var small []hubModel
 	if w.json(ctx, hfBase+"/api/models?filter="+url.QueryEscape("base_model:quantized:"+x.id)+"&sort=downloads&direction=-1&limit=12"+hfFields, &small) {
-		if i := slices.IndexFunc(small, func(s hubModel) bool { return strings.Contains(strings.ToLower(s.ID), "gguf") }); i >= 0 {
+		small = slices.DeleteFunc(small, func(s hubModel) bool { return !strings.Contains(strings.ToLower(s.ID), "gguf") })
+		for _, s := range small[:min(len(small), 3)] { // the most used one whose files can be all of it
 			var g hubModel
-			if w.json(ctx, hfBase+"/api/models/"+small[i].ID+"?blobs=true", &g) {
-				lines = append(lines, g.fileLines()...)
+			if w.json(ctx, hfBase+"/api/models/"+s.ID+"?blobs=true", &g) {
+				if more := g.fileLines(max(m.Safetensors.Total, m.Gguf.Total)); len(more) > 0 {
+					lines = append(lines, more...)
+					break
+				}
 			}
 		}
 	}
