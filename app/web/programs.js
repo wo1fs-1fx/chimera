@@ -67,8 +67,10 @@ function programRow(p, eng) {
   else if (!p.open) note = `<span class="warn">${name} isn't open, or its MCP add-on is off.</span> Open it, and switch the add-on on in its Preferences, under Add-ons.`;
   else {
     const who = eng ? esc(eng.name) : picked.model ? esc(shortModel(t.name)) : `Best available, ${esc(shortModel(t.name))} here,`;
-    note = on ? `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there.`
-      : `${who} can then see what's in the scene you have open, and build in it once you say yes.`;
+    const free = ((railSess() || {}).allowed || []).some((g) => g.kind === "program" && String(g.what).startsWith(`${p.id}:`)); // "Allow in this chat"
+    note = !on ? `${who} can then see what's in the scene you have open, and build in it once you say yes.`
+      : free ? `${who} works in the scene you have open without asking: you allowed that for this chat.`
+      : `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there.`;
     if (t && t.small) note += " Small models often get this wrong: look at what it made.";
   }
   return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. A new chat starts with it off."><input type="checkbox" data-work-in="${esc(p.id)}"${on ? " checked" : ""}${!can && !on ? " disabled" : ""}><span>Work in ${name}</span></label><p class="rail-note">${note}</p></div>`;

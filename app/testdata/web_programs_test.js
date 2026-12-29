@@ -98,8 +98,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // an open chat's own
   sess = { id: "a b", work_in: [] }; sent.length = 0;
+  answer = () => ({ programs: [blender({ on: true })] });
   await ctx.setWorkIn("blender", true);
   check("an open chat keeps it", same(sent.slice(0, 2), [["PATCH", "/api/sessions/a%20b", { work_in: ["blender"] }], ["LOAD", "a b"]]) && same(sess.work_in, ["blender"]) && same(ctx.chat.workIn, []), sent);
+  check("and says that it asks", box().includes("tiny:4b sees what's in the scene you have open by itself, and asks you"), box());
+  sess.allowed = [{ kind: "program", what: "blender: /x/blender-mcp", words: "Work in Blender without asking" }];
+  check("or that it needn't, once you've allowed it for the chat", box().includes("tiny:4b works in the scene you have open without asking: you allowed that for this chat."), box());
   answer = () => { throw new Error("switch on Work in Blender on the computer itself the first time"); };
   sess = { id: "c", work_in: [] }; said.length = 0;
   await ctx.setWorkIn("blender", true);
