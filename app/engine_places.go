@@ -321,7 +321,8 @@ func (p *places) togetherLocked() time.Duration {
 }
 
 // weigh is told what the server holds, by its own count, as it has read what it was asked for s: Chimera goes by a text's length,
-// and one full of figures takes far more. What there is more than was counted is put down to s, whose text is the newest there.
+// and one full of figures takes far more. What there is more than was counted is put down to s, whose text is the newest there, and
+// as much more is kept for it, as far as there is. Also when nobody is beside it yet: whoever comes is let on by that.
 func (s *seat) weigh(holds int) {
 	p := s.at
 	p.mu.Lock()
@@ -329,9 +330,14 @@ func (s *seat) weigh(holds int) {
 	for _, o := range p.on {
 		holds -= o.takes
 	}
-	if holds > placeSpare {
-		s.reads += holds
+	if holds <= placeSpare {
+		return
 	}
+	s.reads += holds
+	if len(p.on) > 1 {
+		holds = min(holds, max(p.pool-p.keptLocked(), 0))
+	}
+	s.room += holds
 }
 
 // beside is how many replies the server is at now, s among them (0: only s).
@@ -413,6 +419,13 @@ func (m *EngineManager) companyLocked(e *engine, wants int) company {
 		c.most = min(max(e.slots, 1), m.app.config().MaxSlots)
 	}
 	return c
+}
+
+// takesSeveral says whether engine e's server may write others beside a reply that's on it.
+func (m *EngineManager) takesSeveral(e *engine) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.companyLocked(e, 0).most > 1
 }
 
 // upLocked is the version of engine id's model whose server is up with a window of need tokens (with m.mu held), for a reply

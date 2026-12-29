@@ -40,8 +40,9 @@ func (n *Node) stepKeep(a *Assignment) string {
 	return a.KeepAlive
 }
 
-// windowFullRe is what llama.cpp's server says to all it's writing for when the window they share has no room for another token.
-var windowFullRe = regexp.MustCompile(`(?i)context size has been exceeded`)
+// windowFullRe is what llama.cpp's server says to all it's writing for when the window they share has no room for another token. It
+// tries with half as many of them at a time first, and one that drafts (MTP) stumbles over that: the second words.
+var windowFullRe = regexp.MustCompile(`(?i)context size has been exceeded|speculative batch index \S+ is not inside`)
 
 // ask has an engine's server answer. One whose graphics chip had no room to compute, and that hadn't begun to write, is
 // started anew after what sat idle beside it has been let go, and asked once more. Every reply it was writing hears that at

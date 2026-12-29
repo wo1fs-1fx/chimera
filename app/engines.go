@@ -5082,7 +5082,7 @@ func (m *EngineManager) request(ctx context.Context, e *engine, s *seat, spec En
 		if json.Unmarshal(data, &ch) != nil {
 			continue
 		}
-		if pieces == 0 && s.beside() > 0 { // it has read what it was asked: what that took it knows itself
+		if pieces == 0 && (s.beside() > 0 || m.takesSeveral(e)) { // it has read what it was asked: what that took it knows itself
 			wctx, cancel := context.WithTimeout(ctx, placeWeighs)
 			places, _ := placesAt(wctx, spec.Port)
 			cancel()
