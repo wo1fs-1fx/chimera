@@ -75,6 +75,9 @@ func (p *outsideProgram) called(tool string) string {
 // programToolNamed is the program a chat's tool is of, and its server's name for it, by the tool's name alone (nil: it's
 // none of a program Chimera knows).
 func programToolNamed(name string) (*outsideProgram, string) {
+	if tool := ownToolNamed(name); tool != "" {
+		return &ownBlenderProgram, tool
+	}
 	for i := range ownPrograms {
 		p := &ownPrograms[i]
 		if !strings.Contains(name, p.ID) {
@@ -94,6 +97,9 @@ func programToolNamed(name string) (*outsideProgram, string) {
 
 // programName is what a program is called.
 func programName(id string) string {
+	if id == ownBlenderID {
+		return ownBlenderProgram.Name
+	}
 	if i := slices.IndexFunc(ownPrograms, func(p outsideProgram) bool { return p.ID == id }); i >= 0 {
 		return ownPrograms[i].Name
 	}
@@ -150,6 +156,8 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 			return nil, errors.New("Chimera doesn't know that program")
 		case slices.Contains(in, id):
 			continue
+		case p.Of != "" && a.programs.own.why() != "":
+			return nil, fmt.Errorf("A chat can't have a %s of its own here: %s", p.Name, a.programs.own.why())
 		case a.programs.use(p) != "":
 		case p.at() == "":
 			return nil, fmt.Errorf("%s's own server for this (MCP) isn't on this computer", p.Name)
@@ -168,7 +176,7 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 			}
 		}()
 	}
-	return in, nil
+	return a.programs.oneWay(in), nil
 }
 
 // programsReady waits for the tools of the programs a chat is to work in, where it hasn't been given them yet, before its
@@ -265,6 +273,7 @@ func (s *ProgramStore) adds(p *outsideProgram) (names []string, tokens int) {
 // fill up what's left, and where a server hasn't those, what else speaks of the same things. A word that stands in a tool's
 // name isn't enough for one that Chimera knows: a room with a window isn't about Blender's.
 func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) (out []mcpTool) {
+	tools = p.given(tools)
 	add := func(t mcpTool) {
 		if len(out) < programToolsMost && !slices.ContainsFunc(out, func(o mcpTool) bool { return o.Name == t.Name }) {
 			out = append(out, t)
@@ -470,6 +479,9 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	}
 	if p == nil {
 		return "Nothing was done: " + programName(c.ID) + " can't be reached from this Chimera. Go on without it, and tell the person.", "Couldn't reach " + programName(c.ID), true
+	}
+	if p.Of != "" {
+		return ts.ownTool(ctx, p, t, raw)
 	}
 	w, ok := p.Tools[t.Name]
 	if !ok {

@@ -157,6 +157,7 @@ type programLoop struct {
 	looks, runs string // what the chat calls the tool to begin with, and the one that runs a script
 	script      string // a word every such script has
 	alone       bool   // the chat has no other tools
+	own         bool   // it works in one of its own (programs_own.go)
 	asks        thereAsk
 	call        string // the one that does what they asked for ("": they asked for nothing of the kind)
 	cant        *regexp.Regexp
@@ -194,6 +195,7 @@ func newProgramLoop(asked string, tools []string) *programLoop {
 			l.alone = false
 			continue
 		}
+		l.own = l.own || p.Of != "" // (most of its tools are called as the open one's are)
 		switch works = p; {
 		case tool == p.Runs:
 			l.runs = n

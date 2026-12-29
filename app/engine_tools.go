@@ -574,6 +574,7 @@ type toolSet struct {
 	only        bool
 	programPics int
 	lastSeen    *SentPicture
+	blender     *ownUse // what it did in a Blender of the chat's own (programs_own.go)
 	room, top   int
 	now         string
 	reached     []place
@@ -2354,6 +2355,7 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 
 // finish lets go of a vision model the reply loaded, unless something else uses it now.
 func (ts *toolSet) finish() {
+	ts.leaveBlender()
 	ts.showMade()
 	if ts == nil || ts.looker == "" || ts.app.ollama == nil || ts.app.ollamaBusy(ts.looker) {
 		return

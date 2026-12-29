@@ -172,6 +172,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.updates = NewUpdater(a)
 	a.apps = NewAppStore(a, dataDir)
 	a.programs = NewProgramStore(dataDir)
+	a.programs.own.app = a
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }

@@ -71,6 +71,10 @@ type outsideProgram struct {
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
 	GaveUp   string   // how its server begins when it has waited too long for the program, which works on ("": it never does)
 
+	// For a second way to work in a program (programs_own.go): that program's ID, and the tools Chimera has there itself.
+	Of   string
+	Ours []mcpTool
+
 	// For a chat that works in it (programs_chat.go): what Chimera says of its tools, by their names; the one that runs a
 	// script, which stands in its argument "code", and a word every such script has; the things that are made in it; and what
 	// the chat's model is told of the program, given what the chat calls a tool ("" for one it doesn't have).
@@ -100,9 +104,9 @@ type programWords struct {
 // ownPrograms are the programs Chimera knows. Blender's tools as of its server 1.0.1 (Dec 26 2026).
 var ownPrograms = []outsideProgram{{
 	ID: "blender", Name: "Blender", Port: 9876, PortIn: "BLENDER_MCP_PORT",
-	// Claude's app keeps the Blender project's server among its extensions.
+	// Claude's app keeps the Blender project's server among its extensions. (A test whose home folder is another says where it is.)
 	Server: map[string][]string{
-		"mac":     {"~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"},
+		"mac":     {"$CHIMERA_BLENDER_MCP", "~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"},
 		"windows": {"$APPDATA/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/Scripts/blender-mcp.exe"},
 	},
 	About: []string{"blender", "blend", "3d", "render", "mesh", "viewport", "sculpt", "bpy"},
@@ -130,6 +134,8 @@ type ProgramStore struct {
 	live    map[string]*programLive
 	listed  map[string]programTools
 	stopped bool
+
+	own ownBlenders // the Blenders of chats' own (programs_own_run.go)
 }
 
 // programTools are a server's tools as it listed them last, and when it last failed to, if it did since.
@@ -157,7 +163,7 @@ type programLive struct {
 }
 
 func NewProgramStore(dataDir string) *ProgramStore {
-	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: ownPrograms, on: map[string]string{}, ports: map[string]int{},
+	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: append(slices.Clip(ownPrograms), ownBlenderProgram), on: map[string]string{}, ports: map[string]int{},
 		live: map[string]*programLive{}, listed: map[string]programTools{}}
 	var kept programsKept
 	readKept(s.path, &kept)
@@ -259,6 +265,9 @@ type programRow struct {
 	Open   bool   `json:"open"`
 	Port   int    `json:"port,omitempty"`       // where it listens for its server
 	Usual  int    `json:"usual_port,omitempty"` // and where it does, unless its own settings say another place
+	// Of is the program this is a second way to work in: one of the chat's own (programs_own.go). Why: that can't be had here.
+	Of  string `json:"of,omitempty"`
+	Why string `json:"why,omitempty"`
 	// Tools are those a chat that begins to work in it now gets, and Tokens about what they and what's said of it add to each
 	// of the chat's requests, once its server has said which it has; Does is what a model can do with each tool.
 	Tools  []string          `json:"tools,omitempty"`
@@ -272,6 +281,7 @@ func (s *ProgramStore) View() []programRow {
 		p := &s.knows[i]
 		r := programRow{ID: p.ID, Name: p.Name, Server: p.at(), On: s.use(p) != "", Port: s.port(p), Usual: p.Port}
 		r.Open = r.Server != "" && s.open(p)
+		s.own.view(s, p, &r)
 		r.Tools, r.Tokens = s.adds(p)
 		for tool, w := range p.Tools {
 			if w.Does != "" {
@@ -318,6 +328,9 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 	}
 	s.mu.Unlock()
 	l.endSoon()
+	if !on && p.Of != "" {
+		go s.own.endAll(false)
+	}
 	return err
 }
 
@@ -328,7 +341,7 @@ func (s *ProgramStore) SetPort(id string, port int) error {
 	switch {
 	case p == nil:
 		return errors.New("Chimera doesn't know that program")
-	case p.PortIn == "":
+	case p.PortIn == "" || p.Of != "": // (and one of a chat's own has none that anybody could say)
 		return errors.New(p.Name + "'s server can't be told another port")
 	case port != 0 && !programPort(port):
 		return errBadPort
@@ -400,6 +413,8 @@ func (s *ProgramStore) Stop() {
 	s.live = map[string]*programLive{}
 	s.mu.Unlock()
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); s.own.endAll(true) }()
 	for _, l := range all {
 		wg.Add(1)
 		go func() { defer wg.Done(); l.end() }()
@@ -605,7 +620,7 @@ func (a *App) addPrograms(ctx context.Context, c *orchCatalogue, scope pluginSco
 	said := requestWords(request)
 	for i := range a.programs.knows {
 		p := &a.programs.knows[i]
-		if a.programs.use(p) == "" || !slices.ContainsFunc(p.About, func(w string) bool { return said[w] }) {
+		if p.Of != "" || a.programs.use(p) == "" || !slices.ContainsFunc(p.About, func(w string) bool { return said[w] }) {
 			continue
 		}
 		l, leave, err := a.programs.take(ctx, p, programTurnMost)

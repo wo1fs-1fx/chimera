@@ -48,6 +48,7 @@ function draw() {
   const dt = clock.getDelta();
   if (mixer) mixer.update(moving ? dt : 0); // no time passes for the clips while nothing moves, so one started after a pause starts at its start
   controls.update(); // with damping on, the camera eases on after a drag, and its "change" asks for the next frame
+  if (space) lookIn();
   renderer.render(scene, camera);
   if (mixer) once = true;
   moving = [...played].some((a) => a.isRunning());
@@ -72,6 +73,36 @@ function start() {
   const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix(); redraw(); };
   addEventListener("resize", resize);
   resize();
+}
+
+// A room built in a chat's own Blender (programs_own.py) is looked into: its walls and its ceiling say how far the space between them
+// goes, and what of them is beyond it on the camera's side isn't drawn, nor what hangs there. From inside the room all of it is there.
+let space = null;
+const hung = [];
+const cuts = [[0, 1], [0, -1], [2, 1], [2, -1], [1, 1]].map(([axis, side]) => ({ axis, side, plane: new THREE.Plane() }));
+function openRooms(model) {
+  model.traverse((o) => {
+    const { chimera_room: r, chimera_side: on } = o.userData || {};
+    if (Array.isArray(on)) hung.push({ o, axis: on[0], side: on[1] });
+    if (!Array.isArray(r) || r.length !== 6 || !r.every(Number.isFinite)) return;
+    space = r;
+    o.traverse((m) => {
+      if (!m.isMesh) return;
+      m.castShadow = false; // the light comes in, too
+      m.material = m.material.clone();
+      m.material.clippingPlanes = cuts.map((c) => c.plane);
+    });
+  });
+  if (space) renderer.localClippingEnabled = true;
+}
+function lookIn() {
+  for (const { axis, side, plane } of cuts) {
+    const at = space[side > 0 ? axis + 3 : axis];
+    plane.normal.set(0, 0, 0).setComponent(axis, -side);
+    const beyond = side * (camera.position.getComponent(axis) - at) > 0;
+    plane.constant = beyond ? side * at : 1e9;
+    for (const h of hung) if (h.axis === axis && h.side === side) h.o.visible = !beyond;
+  }
 }
 
 const spaced = (name) => name.replace(/([a-z])([A-Z])/g, "$1 $2");
@@ -101,7 +132,7 @@ function frame(model, animated) {
   controls.target.copy(centre);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(tall * 2.4, 64), new THREE.MeshStandardMaterial({ color: 0x2b2f34 }));
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(centre.x, box.min.y, centre.z);
+  floor.position.set(centre.x, box.min.y - (space ? 0.004 * tall : 0), centre.z); // a room's own floor may lie right there
   floor.receiveShadow = true;
   scene.add(floor);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x404550, 1.7));
@@ -117,6 +148,7 @@ function frame(model, animated) {
 function show(data) {
   new GLTFLoader().parse(data, "", (gltf) => {
     gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    openRooms(gltf.scene);
     scene.add(gltf.scene);
     frame(gltf.scene, gltf.animations.length > 0);
     controls.update(); // turns the camera to the model before its first frame

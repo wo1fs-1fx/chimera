@@ -482,7 +482,8 @@ func (l *ollamaLoop) cantLine(words string, names []string) string {
 	call := l.does.call
 	words = cantBegins(words)
 	if call == "" && l.program.saidItCant(words) {
-		return cantMark + ": " + l.program.name + " is open on the person's computer, and your tools work in it. Call " + l.program.looks + " now to see what's there, and then do what they asked.]"
+		where := map[bool]string{false: " is open on the person's computer, and your tools work in it. Call ", true: " runs for this chat, and your tools work in it. Call "}[l.program.own]
+		return cantMark + ": " + l.program.name + where + l.program.looks + " now to see what's there, and then do what they asked.]"
 	}
 	for _, c := range cantOf {
 		if call == "" && c.re.MatchString(words) && slices.Contains(names, c.tool) {
