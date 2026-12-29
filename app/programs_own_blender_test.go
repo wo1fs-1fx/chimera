@@ -561,7 +561,7 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 	}
 	for _, c := range []struct{ name, then, tell string }{
 		{"Second", "while True: pass", "It was still running after 4 seconds, so its Blender was ended." + again},
-		{"Third", "os._exit(0)", gone},
+		{"Third", "with open('sizes.txt', 'a') as f: f.write(', 3 m')\nos._exit(0)", gone}, // a file of its own that it was at stays its own
 		{"Fourth", "ctypes.string_at(0)", gone},
 		{"Fifth", "b = b'x' * (16 << 20)\nwith open('big.bin', 'wb') as f:\n    os.unlink('big.bin') # nobody finds it in the folder\n    for _ in range(400):\n        f.write(os.urandom(1) + b)\n        f.flush()\n        os.fsync(f.fileno())", "It was filling the drive, so its Blender was ended." + again},
 		{"Sixth", "print('x' * (40 << 20))", gone},
@@ -585,7 +585,7 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 	}
 	o.next(callsTool("execute_blender_code", bpyCall("open('sizes.txt', 'a').write(' and more')\nprint(open('sizes.txt').read())")), callsTool("execute_blender_code", bpyCall("open('plan.txt', 'a').write('x')")), toolsSay("Done."))
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "Write the sizes down.", Model: "eyes:12b", Here: true})
-	if calls := roundCalls(reply); len(calls) != 2 || !strings.Contains(calls[0].Result, "2 m and more") || !strings.Contains(calls[1].Result, "This Blender is kept to the chat's folder") {
+	if calls := roundCalls(reply); len(calls) != 2 || !strings.Contains(calls[0].Result, "2 m, 3 m and more") || !strings.Contains(calls[1].Result, "This Blender is kept to the chat's folder") {
 		t.Errorf("files in the folder: %s", mustJSON(reply.Rounds))
 	}
 }
