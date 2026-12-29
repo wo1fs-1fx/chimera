@@ -9,7 +9,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const on = {}, sent = [], said = [];
 const node = (o) => ({ addEventListener() {}, contains: () => false, hidden: false, checked: false, open: true, value: "", ...o });
-const els = { "#sel-model": node({}), "#chk-task": node({}), "#task-wrap": node({ hidden: true }), "#prompt": node({}), "#cmd-chips": node({}), "#rs-connectors": node({}), "#rail-connectors": node({}), "#settings-programs": node({ hidden: true }) };
+const els = { "#sel-model": node({}), "#prompt": node({}), "#cmd-chips": node({}), "#rs-connectors": node({}), "#rail-connectors": node({}), "#settings-programs": node({ hidden: true }) };
 let list = [], sess = null;
 const open = (more) => ({ id: "blender", name: "Blender", server: "/x/blender-mcp", on: false, open: true, port: 9876, usual_port: 9876, tools: ["blender_list_objects", "execute_blender_code"], tokens: 1200, does: { execute_blender_code: "runs scripts, asking you first" }, ...more });
 const own = (more) => ({ id: "blender-own", of: "blender", name: "Blender", server: "/x/blender-mcp", on: false, open: true, tools: ["execute_blender_code", "blender_look"], tokens: 1500, does: { execute_blender_code: "runs scripts in a Blender of its own", blender_look: "sees its scene" }, ...more });

@@ -143,7 +143,7 @@ func (a *App) hydraNeeds() (need int64, short error) {
 	}
 	room := func(at string, n int64) error {
 		if free := freeSpace(nearestThere(at)); free > 0 && free < n {
-			return fmt.Errorf("Hydra 1.0 needs about %s free while it's set up, and there's %s. Make some room and try again.", gbWords(n), gbWords(free))
+			return fmt.Errorf("It needs about %s free while it's set up, and there's %s. Make some room and try again.", gbWords(n), gbWords(free))
 		}
 		return nil
 	}
@@ -206,7 +206,7 @@ func (a *App) helperGetView() *HelperGet {
 func (a *App) getHydra() error {
 	for _, m := range a.ollama.Offered() {
 		if normModel(m.Name) == helperModel {
-			return errors.New("Hydra 1.0 is on this computer already.")
+			return errors.New("It's on this computer already.")
 		}
 	}
 	if _, err := a.hydraNeeds(); err != nil {
@@ -216,7 +216,7 @@ func (a *App) getHydra() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.installing || s.get != nil && s.get.state == "running" {
-		return errors.New("Hydra 1.0 is already being set up on this computer.")
+		return errors.New("It's already being set up on this computer.")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.get = &hydraGet{state: "running", doing: "ollama", cancel: cancel}
@@ -360,7 +360,7 @@ func fetchHydraPart(ctx context.Context, dir string, p hydraPart, prog *dlProgre
 		var bad errBadDownload
 		switch {
 		case errors.As(err, &bad) && !fileExists(part):
-			return errBadDownload{"What came isn't Hydra 1.0 as it was published, so it was thrown away. Try again."}
+			return errBadDownload{"What came isn't the model as it was published, so it was thrown away. Try again."}
 		case errors.As(err, &bad):
 			return errBadDownload{"GitHub didn't give it: " + sentence(bad.msg)}
 		}
@@ -394,7 +394,7 @@ func pushHydra(ctx context.Context, oc *OllamaClient, dir string, off HelperOffe
 	if got, whole := sum.sum.Load().(string); whole && "sha256:"+got != off.Digest {
 		shut() // Windows removes no open file
 		hydraRelease.drop(dir)
-		return errBadDownload{"Its two files don't make Hydra 1.0 as it was published, so they were thrown away. Try again."}
+		return errBadDownload{"Its two files don't make the model as it was published, so they were thrown away. Try again."}
 	}
 	return ofOllama(err)
 }
@@ -460,7 +460,7 @@ func (a *App) goesOnLater() (out []workItem) {
 	hydra := a.helper.get != nil && a.helper.get.state == "running"
 	a.helper.mu.Unlock()
 	if hydra {
-		coming("Hydra 1.0")
+		coming("The small helper")
 	}
 	if name := a.bigs.coming(); name != "" {
 		coming(name)
@@ -478,7 +478,7 @@ func (a *App) hydraRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/helper/stop", func(w http.ResponseWriter, r *http.Request) {
 		if !a.stopHydra() {
-			writeErr(w, 409, "Hydra 1.0 isn't being downloaded now.")
+			writeErr(w, 409, "It isn't being downloaded now.")
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})

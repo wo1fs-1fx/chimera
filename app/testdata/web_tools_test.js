@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const kept = new Map(), sent = [], said = [], on = {};
 let answer = () => ({}), fits = true, off = false, sess = null, drawn = 0, web = true, runs = [];
 const node = (o) => ({ addEventListener(what, f) { (on[o.id + ":" + what] = on[o.id + ":" + what] || []).push(f); }, focus() {}, hidden: false, checked: false, value: "", ...o });
-const els = { "#sel-model": node({ id: "model" }), "#chk-task": node({ id: "task" }), "#task-wrap": node({ id: "wrap" }), "#prompt": node({ id: "prompt" }), "#cmd-chips": node({ id: "chips" }) };
+const els = { "#sel-model": node({ id: "model" }), "#prompt": node({ id: "prompt" }), "#cmd-chips": node({ id: "chips" }) };
 const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   $: (q) => els[q], chi: (x) => `<i>${x}</i>`, toast: (s) => said.push(s),
   localStorage: { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, v) },
@@ -55,9 +55,8 @@ const box = () => ctx.toolsSwitchHTML();
   pick("engine:big");
   check("an engine isn't one of them", ctx.toolsModel() === null && ctx.toolsFilesNeed() === "");
   pick("");
-  els["#chk-task"].checked = true;
-  check("nor is a long task", ctx.toolsModel() === null);
-  els["#chk-task"].checked = false;
+  ctx.hydraOn = () => true;
+  check("with Hydra on it's there as without: most messages are one computer's", ctx.toolsModel() !== null);
   off = true;
   check("Offline has no Best available", ctx.toolsModel() === null);
   off = false;

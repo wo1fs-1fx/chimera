@@ -79,7 +79,7 @@ var catalog = []CatalogItem{
 
 	// ---- coding ----
 	// Dec 9, 2025: Mistral's news (mistral.ai/news/devstral-2-vibe-cli). Apache 2.0 for Small 2: the same post.
-	{Tag: "devstral-small-2:24b", Label: "Devstral Small 2 24B", SizeGB: 15, ParamsB: 24, CtxK: 384, Caps: []string{"tools", "vision"}, Roles: []string{"coding", "planner"}, Released: "2025-12-09", License: "Apache 2.0", Blurb: "Mistral's agentic coder: explores whole codebases, edits many files, reads screenshots."},
+	{Tag: "devstral-small-2:24b", Label: "Devstral Small 2 24B", SizeGB: 15, ParamsB: 24, CtxK: 384, Caps: []string{"tools", "vision"}, Roles: []string{"coding"}, Released: "2025-12-09", License: "Apache 2.0", Blurb: "Mistral's agentic coder: explores whole codebases, edits many files, reads screenshots."},
 	// Dec 2, 2026: no post of Recursive's gives a date; its release notes put rec v0.1.3, "runs Flint 1.1",
 	// on 2026-12-02, the day its Hugging Face repo (RecursiveSI/flint-v1.1) was made. Apache 2.0: its card.
 	{Tag: "flint-1.1:40b-a2b", Label: "Flint 1.1 40B-A2B", SizeGB: 24, ParamsB: 39.8, ActiveB: 2.5, CtxK: 256, Caps: []string{"tools", "thinking"}, Roles: []string{"coding"}, Released: "2026-12-02", License: "Apache 2.0", Blurb: "Recursive's coding-agent model; 2.5B active, so it's fast in agent loops."},
@@ -105,7 +105,7 @@ var catalog = []CatalogItem{
 	// November 20, 2026"). Apache 2.0: its Hugging Face card.
 	{Tag: "inkling-2-mini:26b-a5b", Label: "Inkling 2 Mini 26B-A5B", SizeGB: 20, ParamsB: 26, ActiveB: 5.4, CtxK: 1024, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "vision"}, Released: "2026-11-20", License: "Apache 2.0", Blurb: "Thinking Machines' native 4-bit agent model with a 1M window, for 32 GB+ Macs."},
 	// Aug 14, 2026: Qwen's news (github.com/QwenLM/Qwen3.8). Apache 2.0: its Hugging Face card.
-	{Tag: "qwen3.8:27b", Label: "Qwen 3.8 27B", SizeGB: 18, ParamsB: 27, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "reasoning", "planner"}, Released: "2026-08-14", License: "Apache 2.0", Blurb: "One dense 27B for coding, research, long agent runs, images and long video."},
+	{Tag: "qwen3.8:27b", Label: "Qwen 3.8 27B", SizeGB: 18, ParamsB: 27, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "reasoning"}, Released: "2026-08-14", License: "Apache 2.0", Blurb: "One dense 27B for coding, research, long agent runs, images and long video."},
 	// Apr 28, 2026: NVIDIA's blog (it names it Nemotron 3 Nano Omni 30B-A3B). NVIDIA Open Model Agreement:
 	// its Hugging Face card. No audio: NVIDIA's model hears speech and sees video, but every tag on
 	// ollama.com/library/nemotron3 gives its input as "Text, Image" (Dec 15, 2026).
@@ -114,15 +114,15 @@ var catalog = []CatalogItem{
 	// 2026 under Apache 2.0"); Apache 2.0 on its Hugging Face card too. The tag says it requires Ollama
 	// 0.40.21. No DiskOnlyGB: Ollama keeps Qwen 4's lookup table in memory (an 8-bit import into Ollama
 	// held all 21.8 GB of it, Dec 11 2026); InferSSD leaves it on the SSD (bigmodels.json).
-	{Tag: "qwen4:35b-a3b", Label: "Qwen 4 35B-A3B", SizeGB: 37, ParamsB: 35, ActiveB: 3, CtxK: 1024, KVKB: 20, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "reasoning", "vision", "planner"}, RecommendedFor: []string{"general", "coding", "reasoning", "vision", "planner"}, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen's newest, and on Qwen's own tests the best open model under 50B for coding and agents. Only 3B is active, so it's quick. Needs Ollama 0.40.21 or newer."},
+	{Tag: "qwen4:35b-a3b", Label: "Qwen 4 35B-A3B", SizeGB: 37, ParamsB: 35, ActiveB: 3, CtxK: 1024, KVKB: 20, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "coding", "reasoning", "vision"}, RecommendedFor: []string{"general", "coding", "reasoning", "vision"}, Released: "2026-12-04", License: "Apache 2.0", Blurb: "Qwen's newest, and on Qwen's own tests the best open model under 50B for coding and agents. Only 3B is active, so it's quick. Needs Ollama 0.40.21 or newer."},
 	// Oct 15, 2026: NVIDIA's blog ("Super VL and Bolt 74B-A9B are available now") and its Hugging Face card.
 	// OpenMDW License 1.1: the card. Ollama: "Apple Silicon / Metal is not currently supported".
-	{Tag: "nemotron-3.5-bolt:74b-a9b", Label: "Nemotron 3.5 Bolt 74B-A9B", SizeGB: 25, ParamsB: 74, ActiveB: 9, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "vision", "planner"}, NoMac: true, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "Fast 74B mixture of experts with vision in 25 GB — Nvidia/AMD only, no Metal build."},
-	{Tag: "gpt-oss:120b", Label: "gpt-oss 120B", SizeGB: 65, ParamsB: 117, ActiveB: 5.1, CtxK: 128, KVKB: 72, Caps: []string{"tools", "thinking"}, Roles: []string{"planner", "reasoning"}, Released: "2025-08-05", License: "Apache 2.0", Blurb: "The network's brain: plans long tasks and reviews work. Needs ~96 GB."},
+	{Tag: "nemotron-3.5-bolt:74b-a9b", Label: "Nemotron 3.5 Bolt 74B-A9B", SizeGB: 25, ParamsB: 74, ActiveB: 9, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general", "vision"}, NoMac: true, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "Fast 74B mixture of experts with vision in 25 GB — Nvidia/AMD only, no Metal build."},
+	{Tag: "gpt-oss:120b", Label: "gpt-oss 120B", SizeGB: 65, ParamsB: 117, ActiveB: 5.1, CtxK: 128, KVKB: 72, Caps: []string{"tools", "thinking"}, Roles: []string{"reasoning"}, Released: "2025-08-05", License: "Apache 2.0", Blurb: "OpenAI's big open model: reasons well, and quick for its size. Needs ~96 GB."},
 	// Oct 15, 2026: NVIDIA's blog (Nemotron 3.5 Super VL) and its Hugging Face card. OpenMDW License 1.1: the card.
-	{Tag: "nemotron-3.5-super:120b", Label: "Nemotron 3.5 Super 120B-A12B", SizeGB: 90.2, ParamsB: 120, ActiveB: 12, CtxK: 1024, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"planner", "reasoning", "vision"}, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "NVIDIA's 1M-context vision model for a 96 GB machine."},
+	{Tag: "nemotron-3.5-super:120b", Label: "Nemotron 3.5 Super 120B-A12B", SizeGB: 90.2, ParamsB: 120, ActiveB: 12, CtxK: 1024, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"reasoning", "vision"}, Released: "2026-10-15", License: "OpenMDW License 1.1", Blurb: "NVIDIA's 1M-context vision model for a 96 GB machine."},
 	// Feb 24, 2026: Qwen's news ("Qwen3.5-122B-A10B, Qwen3.5-35B-A3B, and Qwen3.5-27B are released"). Apache 2.0.
-	{Tag: "qwen3.5:122b", Label: "Qwen 3.5 122B", SizeGB: 81, ParamsB: 122, ActiveB: 10, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"planner"}, Released: "2026-02-24", License: "Apache 2.0", Blurb: "Largest option here, with vision. Needs 128 GB."},
+	{Tag: "qwen3.5:122b", Label: "Qwen 3.5 122B", SizeGB: 81, ParamsB: 122, ActiveB: 10, CtxK: 256, Caps: []string{"tools", "thinking", "vision"}, Roles: []string{"general"}, Released: "2026-02-24", License: "Apache 2.0", Blurb: "Largest option here, with vision. Needs 128 GB."},
 
 	// ---- embeddings ----
 	// Feb 14, 2024: Nomic's post on v1.5, which Ollama's tag is. Apache 2.0: its Hugging Face card.
@@ -144,10 +144,10 @@ var catalog = []CatalogItem{
 	{Tag: "phonon", Label: "Phonon TTS", SizeGB: 0.113, ParamsB: 0.031, CtxK: 8, Caps: []string{"audio"}, Roles: []string{"audio"}, MacOnly: true, Released: "2026-10-20", License: "Apache 2.0", Blurb: "Reads text aloud (English) through Ollama's speech API. Apple Silicon only, Ollama 0.40.9+."},
 }
 
-var roleOrder = []string{"planner", "general", "coding", "reasoning", "vision", "audio", "fast", "embeddings", "images"}
+var roleOrder = []string{"general", "coding", "reasoning", "vision", "audio", "fast", "embeddings", "images"}
 
 var roleNames = map[string]string{
-	"planner": "Planner (biggest brain)", "general": "General", "coding": "Coding", "reasoning": "Reasoning",
+	"general": "General", "coding": "Coding", "reasoning": "Reasoning",
 	"vision": "Vision", "audio": "Audio", "fast": "Fast and small", "embeddings": "Embeddings", "images": "Image generation",
 }
 
