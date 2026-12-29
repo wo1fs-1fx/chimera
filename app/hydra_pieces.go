@@ -61,7 +61,7 @@ func (l *hydraLead) inPieces() hydraEnd {
 			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: l.pieceWords(cut, p)}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
-				if err = errors.New(why); said.Msg.Cut {
+				if err = errors.New(why); breaksOff(said.Msg) {
 					cutOff.Lock()
 					if len(said.Text) > len(p.part) {
 						p.part = said.Text
@@ -215,13 +215,16 @@ func readCut(answer string, most int) (*hydraCut, bool) {
 	return &c, true
 }
 
+// breaksOff is whether a reply ends in the middle: at its limit, or where its model began to go round in circles.
+func breaksOff(m SessionMessage) bool { return m.Cut || strings.Contains(m.Note, circlesNote) }
+
 // pieceFault is what a program can see is wrong with a piece without reading it, "" when it may stand.
 func pieceFault(m SessionMessage) string {
 	if strings.TrimSpace(m.Content) == "" {
 		return "it came back empty"
 	}
-	if m.Cut {
-		return "it was cut off at its limit"
+	if breaksOff(m) {
+		return "it breaks off"
 	}
 	open := false
 	for _, line := range strings.Split(m.Content, "\n") {
