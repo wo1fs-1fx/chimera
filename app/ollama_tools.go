@@ -362,6 +362,12 @@ type ollamaLine struct {
 // not taking a chat because it's longer than the window is told apart (tooLong): RunWith then sends less.
 func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map[string]any, status func(string), emit func(genEvent)) (enginePart, *genEvent) {
 	var part enginePart
+	if err := m.app.ollama.wakeFor(ctx, status); err != nil { // it may have been started again since the round before
+		if ctx.Err() != nil {
+			return part, &genEvent{Type: "cancelled", Local: true}
+		}
+		return part, &genEvent{Type: "error", Error: offWords(err, "Ollama isn't running on this computer any more.")}
+	}
 	client := m.app.ollama.Client()
 	req := ollamaRequest(spec, body)
 	if mi, ok := m.app.ollamaModel(spec.Ollama.Model); ok && !mi.Loaded {

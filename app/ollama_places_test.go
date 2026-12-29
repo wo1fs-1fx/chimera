@@ -1349,6 +1349,108 @@ func TestChimerasOwnOllamaFollowsStepsAtOnce(t *testing.T) {
 	}
 }
 
+// ownWithTools is an app whose own Ollama has a model with tools, and a chat in it that asks its person whether a command may run.
+func ownWithTools(t *testing.T) (o *ownOllamaApp, gen *generation, yes func()) {
+	t.Helper()
+	o = newOwnOllamaApp(t)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 96}
+	o.packed(t, "99.0.1", nil)
+	t.Setenv("OLLAMA_FAKE_TOOLS", "1")
+	t.Setenv("OLLAMA_FAKE_DO", "slow") // a start takes about what a real one does
+	idle := ownIdle
+	t.Cleanup(func() { ownIdle = idle })
+	ownIdle = 300 * time.Millisecond
+	go o.ollama.loop()
+	longWait(t, "Chimera's own Ollama", o.ours)
+	folder := chatFolderWith(t, nil)
+	gen, err := o.gens.Start(chatReq{Message: "Try it with a command and tell me.", Model: "tiny:1b", Here: true, Folder: folder, ToolsOn: true, NoWeb: true, NoNotes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var q *openAsk
+	longWait(t, "its question", func() bool { gen.mu.Lock(); defer gen.mu.Unlock(); q = gen.ask; return q != nil })
+	time.Sleep(2 * ownIdle) // they read it: Ollama has nothing to do meanwhile
+	return o, gen, func() {
+		t.Helper()
+		if err := gen.answer(q.ask.ID, AskAnswer{Yes: true}); err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, o.App, gen)
+		s, _ := o.sessions.Get(gen.sessionID)
+		if r := s.Messages[len(s.Messages)-1]; r.Status != "" || r.Content != "hello " || len(r.Rounds) != 1 || r.Rounds[0].Calls[0].Error {
+			t.Errorf("the reply: status %q, %q, error %q, %s", r.Status, r.Content, r.Error, mustJSON(r.Rounds))
+		}
+	}
+}
+
+// A reply that's at its tools, or asks its person something, isn't cut off by another number: Chimera's own Ollama is started again
+// once that reply is done. When it has ended for another reason meanwhile, the reply's next step waits until there's one again.
+func TestAReplyAtItsToolsKeepsChimerasOwnOllama(t *testing.T) {
+	t.Run("another number", func(t *testing.T) {
+		o, _, yes := ownWithTools(t)
+		askPage(o.App, "/api/settings", `{"max_slots": 3}`)
+		for range 10 {
+			o.ollama.Kick()
+			time.Sleep(80 * time.Millisecond)
+		}
+		if o.starts() != 1 {
+			t.Errorf("it was started again under a reply that waits for its person")
+		}
+		yes()
+		longWait(t, "it to give 3 answers at once", func() bool {
+			o.ollama.Kick()
+			return o.ours() && o.starts() == 2 && o.ollama.places.now().gives(false) == 3
+		})
+	})
+	t.Run("one that ended", func(t *testing.T) {
+		o, _, yes := ownWithTools(t)
+		server, _ := o.lastPID(t)
+		_ = killProgram(server)
+		gone(t, "the server", server)
+		yes()
+	})
+}
+
+// Nor does it cut another program off: an editor's assistant that Chimera's own Ollama writes a long answer for has it to its end.
+func TestAnotherProgramsAnswerFromChimerasOwnIsntCutOff(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.sys = SysInfo{OS: "macOS", RAMGB: 96}
+	o.packed(t, "99.0.1", nil)
+	idle, tick, wait, clients, works := ownIdle, placesTick, ownOthersWait, portClients, ollamaWorks
+	t.Cleanup(func() {
+		ownIdle, placesTick, ownOthersWait, portClients, ollamaWorks = idle, tick, wait, clients, works
+	})
+	ownIdle, placesTick, ownOthersWait = 300*time.Millisecond, 40*time.Millisecond, 500*time.Millisecond
+	var writes atomic.Bool
+	began := time.Now()
+	portClients = func(string, int) int { return 1 } // the editor stays connected
+	ollamaWorks = func(int) float64 {
+		if writes.Load() {
+			return time.Since(began).Seconds()
+		}
+		return 1e6
+	}
+	t.Setenv("OLLAMA_FAKE_LOADED", "1")
+	go o.ollama.loop()
+	longWait(t, "Chimera's own Ollama", o.ours)
+	writes.Store(true)
+	time.Sleep(2 * ownIdle)
+	askPage(o.App, "/api/settings", `{"max_slots": 3}`)
+	longWait(t, "it to be seen that another program uses it", func() bool { o.ollama.Kick(); return !o.ollama.places.waits() })
+	for range 15 { // longer than Ollama's own app would wait for it at the door
+		o.ollama.Kick()
+		time.Sleep(80 * time.Millisecond)
+	}
+	if o.starts() != 1 {
+		t.Fatal("it was started again while it wrote for another program")
+	}
+	writes.Store(false)
+	longWait(t, "it to give 3 answers at once", func() bool {
+		o.ollama.Kick()
+		return o.ours() && o.starts() == 2 && o.ollama.places.now().gives(false) == 3
+	})
+}
+
 // Should a start not give what it was for, it isn't tried again and again.
 func TestChimerasOwnOllamaIsntStartedForTheSameNumberTwice(t *testing.T) {
 	o := newOwnOllamaApp(t, func(c *Config) { c.MaxSlots = 3 })

@@ -83,7 +83,7 @@ func TestFakeOllamaProgram(t *testing.T) {
 }
 
 // fakeOllamaAnswers is an Ollama with one model, which uses tools with OLLAMA_FAKE_TOOLS set. Asked "slowly", it takes
-// its time over the answer.
+// its time over the answer, and "with a command" it wants to run one first. With OLLAMA_FAKE_LOADED its model is in the memory.
 func fakeOllamaAnswers(version, model string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"version": version}) })
@@ -91,7 +91,11 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 		writeJSON(w, 200, map[string]any{"models": []any{map[string]any{"name": model, "model": model, "size": 800_000_000, "digest": "d1",
 			"details": map[string]any{"family": "llama", "parameter_size": "1.2B", "quantization_level": "Q4_K_M"}}}})
 	})
-	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": []any{}}) })
+	loaded := []any{}
+	if os.Getenv("OLLAMA_FAKE_LOADED") != "" {
+		loaded = append(loaded, map[string]any{"name": model, "model": model, "digest": "d1"})
+	}
+	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": loaded}) })
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
 		caps, window := []string{"completion", "thinking", "vision"}, 8192
 		if os.Getenv("OLLAMA_FAKE_TOOLS") != "" {
@@ -109,6 +113,10 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 		n := 1
 		if bytes.Contains(b, []byte("slowly")) {
 			n = 15
+		}
+		if bytes.Contains(b, []byte("with a command")) && !bytes.Contains(b, []byte(`"role":"tool"`)) {
+			fmt.Fprintln(w, `{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","function":{"index":0,"name":"run_command","arguments":{"command":"echo done"}}}]},"done":false}`)
+			n = 0
 		}
 		for i := 0; i < n; i++ {
 			fmt.Fprintln(w, `{"message":{"role":"assistant","content":"hello "},"done":false}`)

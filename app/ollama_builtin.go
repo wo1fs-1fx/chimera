@@ -378,9 +378,11 @@ func (b *builtinOllama) mind(p *ownServer) {
 	door := !off && !back && b.appAtTheDoor(p.started)
 	places := 0
 	if !off && !back && !door {
-		places = b.otherPlaces(p)
+		if places = b.otherPlaces(p); places == 0 || !b.mon.places.free(b.mon.places.now()) { // that's nothing to cut anybody off for
+			return
+		}
 	}
-	if !off && !back && !door && places == 0 || b.othersUse(p) {
+	if (places == 0 || runtime.GOOS == "windows") && b.othersUse(p) { // (whether a model works for another program Windows doesn't say)
 		return
 	}
 	// It goes, unless something has just begun to use it. What begins from here on waits until it's gone,

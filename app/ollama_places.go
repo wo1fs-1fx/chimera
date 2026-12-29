@@ -137,7 +137,9 @@ func (p *ollamaPlaces) now() ollamaStart {
 // the program that was looked at is gone, since one that's closed and opened again within seconds isn't missed otherwise.
 func (p *ollamaPlaces) look(base, version string, began bool) {
 	if _, ours := p.mon.builtin.startedWith(); ours || !usualOllama(base) {
-		p.gone()
+		p.mu.Lock()
+		p.at, p.seen, p.tries = ollamaStart{}, false, 0
+		p.mu.Unlock()
 		return
 	}
 	p.mu.Lock()
@@ -544,11 +546,7 @@ func (p *ollamaPlaces) due() (n int, now bool) {
 	default:
 		n = want
 	}
-	use := p.inUse(at)
-	p.mu.Lock()
-	p.others = use == usedByOthers
-	p.mu.Unlock()
-	return n, use == ""
+	return n, p.free(at)
 }
 
 // appWindow says whether an app shows more than its icon in the menu bar, as Ollama's does while its window is open, and how
@@ -564,8 +562,18 @@ const (
 	usedByOthers = "elsewhere"
 )
 
-// inUse is who uses Ollama, so that it can't be closed now: this Chimera, for a reply or a step, or another program. One
-// that's only connected to it doesn't, as another Chimera is all day: an answer needs a model, and that one's at work then.
+// free says whether nobody uses Ollama now, so that it can be started again for another number.
+func (p *ollamaPlaces) free(at ollamaStart) bool {
+	use := p.inUse(at)
+	p.mu.Lock()
+	p.others = use == usedByOthers
+	p.mu.Unlock()
+	return use == ""
+}
+
+// inUse is who uses Ollama, so that it can't be closed now: this Chimera, for a reply, also between two of its rounds, or for a step,
+// or another program. One that's only connected to it doesn't, as another Chimera is all day: an answer needs a model, and that
+// one's at work then.
 func (p *ollamaPlaces) inUse(at ollamaStart) string {
 	idle := ollamaIdleFor()
 	if idle == 0 || p.app.node.ollamaSteps() > 0 || p.app.gens.anyLocalBut(p.notOnIt) {
