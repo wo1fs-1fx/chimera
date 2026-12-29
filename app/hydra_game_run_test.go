@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -388,8 +389,27 @@ func TestKeepImprovingPicksTheBetterPieces(t *testing.T) {
 		t.Skip("no Chrome here")
 	}
 	a := gameApp(t)
-	stand := &gameStand{}
+	// the stand-in's heroes are all the same, so their pictures are too when they stand in front of the same world
+	var mu sync.Mutex
+	alike, other := 0, 0
+	stand := &gameStand{before: func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+		if q.Phase == "pick" && strings.HasPrefix(q.Title, "The hero") && len(q.Pics) == 2 {
+			one, err1 := os.ReadFile(q.Pics[0])
+			two, err2 := os.ReadFile(q.Pics[1])
+			mu.Lock()
+			defer mu.Unlock()
+			if err1 == nil && err2 == nil && len(one) > 0 && bytes.Equal(one, two) {
+				alike++
+			} else {
+				other++
+			}
+		}
+		return nil
+	}}
 	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon.", Better: true}, nil)
+	if alike < 6 || other > 0 {
+		t.Errorf("of the pairs of heroes %d were in front of the same world and %d weren't", alike, other)
+	}
 	if r.State != "done" || r.phase("pick") == nil || r.phase("pick").Ended == nil || len(s.Messages[1].Pages) != 1 {
 		t.Fatalf("%+v", r)
 	}

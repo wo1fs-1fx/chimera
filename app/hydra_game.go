@@ -1074,6 +1074,7 @@ func (g *gameWork) pick() {
 	}
 	g.l.phase("pick", 2*len(pairs), "")
 	defer g.l.phaseOver("pick")
+	g.oneGround(several)
 	points := g.prefer("pick", pairs, func(on hydraLane) bool { return on.sees }, time.Minute, func(p gamePair, a, b int) hydraPrompt {
 		kind, _ := gamePieceOf(p.what)
 		all := several[p.what]
@@ -1091,6 +1092,35 @@ func (g *gameWork) pick() {
 		}
 		g.made[k] = []*gameMade{best}
 	}
+}
+
+// oneGround takes the pictures anew, all of a piece in front of the same world: the first hero was made before there was
+// one, and stood on a bare field beside the others (Dec 29 2026).
+func (g *gameWork) oneGround(several map[string][]*gameMade) {
+	worlds := g.worlds()
+	var wg sync.WaitGroup
+	for key, all := range several {
+		if strings.HasPrefix(key, "world-") {
+			continue
+		}
+		for _, m := range all {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b, err := pictureOf(g.l.ctx, g.plan, m.key, m.js, worlds, 3)
+				if err != nil {
+					return // it has the one from before
+				}
+				at := filepath.Join(g.dir, fmt.Sprintf("%s-%d-%s.jpg", m.key, m.try, randomID(4)))
+				if os.WriteFile(at, b, 0o600) == nil {
+					g.mu.Lock()
+					m.at = at
+					g.mu.Unlock()
+				}
+			}()
+		}
+	}
+	wg.Wait()
 }
 
 // numbered is two pictures by the names number-1 and number-2, as the question calls them.

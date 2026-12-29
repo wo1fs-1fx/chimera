@@ -196,28 +196,12 @@ func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePi
 	if alikeSample(js, kind) > .45 {
 		t.bad("sample", 0, "It repeats the sample. The sample only shows the form: make the piece that was asked for.")
 	}
-	dir, err := os.MkdirTemp("", "chimera-game-*")
+	tab, over, err := t.alone(ctx, worlds)
 	if err != nil {
 		r.err = err
 		return r
 	}
-	defer os.RemoveAll(dir)
-	pieces := gamePieces{key: {js: js}}
-	if kind != "world" {
-		for k, c := range worlds {
-			pieces[k] = c
-		}
-	}
-	laid := &gameLaid{plan: plan, pieces: pieces, tune: newGameTune(len(plan.Worlds)), in: gameIn}
-	if r.err = laid.write(ctx, dir, true); r.err != nil {
-		return r
-	}
-	tab, err := gameTabIn(ctx, dir, true)
-	if err != nil {
-		r.err = err
-		return r
-	}
-	defer tab.close()
+	defer over()
 	var stuck *gameHangs
 	switch done, err := t.measure(tab, worlds); {
 	case errors.As(err, &stuck):
@@ -235,6 +219,44 @@ func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePi
 		}
 	}
 	return r
+}
+
+// alone lays a piece with nothing but the worlds into a folder of its own, for a hidden Chrome.
+func (t *gameTrial) alone(ctx context.Context, worlds gamePieces) (tab *gameTab, over func(), err error) {
+	dir, err := os.MkdirTemp("", "chimera-game-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	pieces := gamePieces{t.key: {js: t.js}}
+	if t.kind != "world" {
+		for k, c := range worlds {
+			pieces[k] = c
+		}
+	}
+	laid := &gameLaid{plan: t.plan, pieces: pieces, tune: newGameTune(len(t.plan.Worlds)), in: gameIn}
+	if err = laid.write(ctx, dir, true); err == nil {
+		tab, err = gameTabIn(ctx, dir, true)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	return tab, func() { tab.close(); os.RemoveAll(dir) }, nil
+}
+
+// pictureOf is a picture of a piece that was tried already, in front of these worlds.
+func pictureOf(ctx context.Context, plan *gamePlan, key, js string, worlds gamePieces, times int) ([]byte, error) {
+	kind, id := gamePieceOf(key)
+	t := &gameTrial{plan: plan, key: key, kind: kind, id: id, js: js}
+	tab, over, err := t.alone(ctx, worlds)
+	if err != nil {
+		return nil, err
+	}
+	defer over()
+	if err := tab.open("try.html", gameDesk); err != nil {
+		return nil, err
+	}
+	return tab.sheet(key, t.placeOf(worlds), times)
 }
 
 // forbidden looks for what only the frame may do.
