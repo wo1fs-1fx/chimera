@@ -6043,6 +6043,7 @@ async function send(opts = {}) {
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
   if (!asTask && vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  else if (!asTask && typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
   if (!asTask && body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
     const fail = live.fail;
@@ -7026,10 +7027,12 @@ function openVMCKeepEmpty(sid) {
 // it up to a minute, vmc_chat_brief.go), so its brief has that round: the reply says so until Chimera starts it.
 const VMC_WAITING = "Waiting for the visual memory to finish picturing the last reply…";
 const vmcAwaited = (sid) => !!sid && vmcIsOn(sid) && !!((vmcState(sid) || {}).snapping || [...vmc.follow.values()].some((f) => f.sid === sid));
-function vmcWaitLine(live, el) {
-  live.on({ type: "status", reason: VMC_WAITING });
+const vmcWaitLine = (live, el) => waitLine(live, el, VMC_WAITING);
+// waitLine says on a reply what its message waits for in Chimera, until it's started.
+function waitLine(live, el, words) {
+  live.on({ type: "status", reason: words });
   const on = live.on;
-  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === VMC_WAITING) el._m._runner = ""; on(ev); };
+  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === words) el._m._runner = ""; on(ev); };
 }
 // Stop while a message is still being readied in a chat with the visual memory on (it waits for the last
 // reply's picture, or its brief is being made): Chimera doesn't send it (POST …/vmc/stop-waiting), its POST

@@ -25,7 +25,7 @@ const ctx = vm.createContext({ esc, console, URLSearchParams, Date: { now: () =>
     ollama_tools: { set: 17, names: ["read_file", "write_file"], tokens: 900, note_tokens: 1500, see_names: ["read_file", "look_at"], see_tokens: 1000, see_note_tokens: 1700, best: "eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
 for (const f of ["tools.js", "programs.js"]) vm.runInContext(web(f), ctx);
-vm.runInContext("Object.assign(this, { programs, loadPrograms, chatWorkIn, chatPrograms, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine })", ctx);
+vm.runInContext("Object.assign(this, { programs, loadPrograms, chatWorkIn, chatPrograms, programsAwaited, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine })", ctx);
 const box = (eng, task) => ctx.programsSwitchHTML(eng, task);
 const pick = (v) => { els["#sel-model"].value = v; };
 const change = async (sel, el) => { for (const f of on.change) await f({ target: { ...el, closest: (q) => (q === sel ? el : null) } }); await settle(); };
@@ -86,6 +86,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check("with nothing else on it has that program's tools alone", e && e.only_programs && e.tools && e.tool_names.length === 0 && e.tool_tokens === 0 && e.context === 65536, e);
   check("which are named", same(ctx.programNames(e), ["blender_list_objects", "execute_blender_code"]) && same(ctx.programNames({ tools: false }), []));
   check("in words", same(ctx.programWords("execute_blender_code"), ["runs scripts, asking you first", true]) && ctx.programWords("read_file") === null);
+  check("nothing is waited for once they're known", ctx.programsAwaited().length === 0);
+  ctx.programs.list[0].tools = undefined;
+  check("and until then the next message is", same(ctx.programsAwaited().map((p) => p.name), ["Blender"]));
+  sess = { id: "e", work_in: ["blender"], start: { programs: [{ id: "blender" }] } };
+  check("but not one of a chat that has them", ctx.programsAwaited().length === 0);
+  sess = null; ctx.programs.list[0].tools = ["blender_list_objects", "execute_blender_code"];
   check("and counted, until the chat has them itself", ctx.programTokens(null) === 1200 && ctx.programTokens({ start: { programs: [{ id: "blender" }] } }) === 0);
   ctx.chat.toolsHere = true;
   check("with Let it use this computer on they come beside the others", ctx.toolsEngine().only_programs === undefined && same(ctx.toolsEngine().tool_names, ["read_file", "write_file"]));

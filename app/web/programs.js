@@ -41,6 +41,9 @@ function watchPrograms() {
 const chatWorkIn = () => { const s = railSess(); return s ? s.work_in || [] : chat.workIn || []; };
 const chatPrograms = () => (programs.list || []).filter((p) => p.on && chatWorkIn().includes(p.id));
 
+// Those whose tools aren't known yet, and that the chat is still to be given: its next message waits for their servers.
+const programsAwaited = () => { const has = (((railSess() || {}).start || {}).programs || []).map((x) => x.id); return chatPrograms().filter((p) => !(p.tools || []).length && !has.includes(p.id)); };
+
 // Their tools' names, for a model that can have them.
 const programNames = (eng) => (eng && eng.tools ? chatPrograms().flatMap((p) => p.tools || []) : []);
 // What a model does with one, for Session's list; null for another tool.

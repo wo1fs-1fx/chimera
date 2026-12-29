@@ -153,14 +153,40 @@ func (a *App) workIn(ids []string, phone bool) (in []string, err error) {
 		}
 		in = append(in, id)
 		go func() { // so that the first message doesn't wait for it
-			ctx, cancel := context.WithTimeout(context.Background(), mcpStartWait)
-			defer cancel()
-			if _, err := a.programs.toolsOf(ctx, p); err == nil {
+			if _, err := a.programs.toolsOf(p, mcpStartWait); err == nil {
 				a.changed(revPrograms) // what it adds to a chat is known now
 			}
 		}()
 	}
 	return in, nil
+}
+
+// programsReady waits for the tools of the programs a chat is to work in, where it hasn't been given them yet, before its
+// next message is started, and gives the chat as it is then (nil: it's gone). A server takes a moment to come up, or many
+// seconds to fail. A switch that's turned off meanwhile stays off: the chat as it was read before would be saved over it.
+func (a *App) programsReady(sess *Session, req chatReq) *Session {
+	waited := false
+	for _, id := range sess.WorkIn {
+		p := a.programs.program(id)
+		if p == nil || sess.Start != nil && slices.ContainsFunc(sess.Start.Programs, func(c ChatProgram) bool { return c.ID == id }) {
+			continue
+		}
+		if _, engine := engineID(req.Model); !engine && !waited {
+			if _, can := a.toolsModel(req); !can { // it goes without them
+				return sess
+			}
+		}
+		_, _ = a.programs.toolsOf(p, programChatWait) // why it can't be had is said with the message (programsFor)
+		waited = true
+	}
+	if !waited {
+		return sess
+	}
+	now, err := a.sessions.Get(sess.ID)
+	if err != nil {
+		return nil
+	}
+	return now
 }
 
 // programsFor are the programs a chat works in, as it was given them, or as it's given them now with the message it begins
@@ -189,12 +215,7 @@ func (a *App) programsFor(sess *Session, message string) (out []ChatProgram, why
 
 // forChat is a program as a chat that begins to work in it now gets it.
 func (s *ProgramStore) forChat(p *outsideProgram, message string) (ChatProgram, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), programChatWait)
-	defer cancel()
-	tools, err := s.toolsOf(ctx, p)
-	if ctx.Err() != nil {
-		err = fmt.Errorf("its server hadn't answered after %s", fmtSecs(programChatWait.Seconds()))
-	}
+	tools, err := s.toolsOf(p, programChatWait)
 	if err != nil {
 		return ChatProgram{}, err
 	}

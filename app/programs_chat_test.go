@@ -24,7 +24,7 @@ import (
 
 // TestStandInBlender is no test: run with "stand-in-blender" after its flags, this test program is Blender's MCP server as the
 // real one answered on Dec 29 2026 (server 1.0.1, Blender 5.2.2), with a scene it makes up. The words after that say how it
-// is ("window", or "background" for a Blender without one) and where it notes what it's asked. Its scripts are read a line
+// is ("window", "background" for a Blender without one, or "broken") and where it notes what it's asked. Its scripts are read a line
 // at a time: add("Table") makes an object, a line with "Specular" in it goes wrong, print(…) prints, result = {…} is given back.
 // "hold" waits until letGoOn, and with "late" in it the script is done, but the server says that it has waited too long.
 func TestStandInBlender(t *testing.T) {
@@ -38,6 +38,9 @@ func TestStandInBlender(t *testing.T) {
 		f.Close()
 	}
 	note("started, port " + os.Getenv("BLENDER_MCP_PORT"))
+	if how == "broken" {
+		os.Exit(3)
+	}
 	say := func(v any) { b, _ := json.Marshal(v); os.Stdout.Write(append(b, '\n')) }
 	objects := []string{"Camera", "Cube", "Light"}
 	places := filepath.Join(filepath.Dir(log), "blender_mcp")
@@ -1383,9 +1386,10 @@ func TestAChatGoesOnWithoutAProgramThatCantBeHad(t *testing.T) {
 		t.Errorf("%v %q %q\n%s", reqs[0]["tools"], reply.Content, reply.Note, noted())
 	}
 	programChatWait = was
+	waitFor(t, "what the switch asked for", func() bool { return len(a.programs.View()[0].Tools) > 0 }) // which goes on, and it's up by then
 	o.next(toolsSay("Hello again."))
 	if s, _ = send(chatReq{SessionID: s.ID, Message: "And now?", Model: "tiny:4b", Here: true}); len(s.Start.Programs) != 1 {
-		t.Error("the next message doesn't try again")
+		t.Error("the next message goes without it, too")
 	}
 	if err := errors.Join(a.programs.Switch("blender", false)); err != nil {
 		t.Fatal(err)
@@ -1395,5 +1399,79 @@ func TestAChatGoesOnWithoutAProgramThatCantBeHad(t *testing.T) {
 	_, reply = send(chatReq{SessionID: s.ID, Message: "Look.", Model: "tiny:4b", Here: true})
 	if c := reply.Rounds[0].Calls[0]; !c.Error || !strings.Contains(c.Result, "Blender isn't switched on for models") {
 		t.Errorf("without the yes: %s", c.Result)
+	}
+}
+
+// A server that fails is started once for a while, not for every message of a chat, and what it said of its tools before
+// that will do meanwhile.
+func TestAServerThatFailsIsntWaitedForEachTime(t *testing.T) {
+	a, _, _ := askingReply(t)
+	noted, _ := openBlender(t, a, "broken")
+	p := &a.programs.knows[0]
+	if err := a.programs.Switch("blender", true); err != nil {
+		t.Fatal(err)
+	}
+	was, lasts := programTryAgain, programListsLast
+	t.Cleanup(func() { programTryAgain, programListsLast = was, lasts })
+	try := func(tools, starts int, what string) {
+		t.Helper()
+		got, err := a.programs.toolsOf(p, 20*time.Second)
+		if len(got) != tools || (err == nil) != (tools > 0) || strings.Count(noted(), "started") != starts {
+			t.Errorf("%s: %d tools, %v, started %d times", what, len(got), err, strings.Count(noted(), "started"))
+		}
+	}
+	try(0, 1, "the first time")
+	try(0, 1, "right after")
+	programTryAgain = 0
+	try(0, 2, "a while later")
+	p.Args[2] = "window"
+	try(10, 3, "mended")
+	p.Args[2] = "broken"
+	programTryAgain, programListsLast = was, 0
+	a.programs.live["blender"].server.stop()
+	try(10, 4, "broken again")
+	try(10, 4, "and right after")
+}
+
+// A message may wait for a program's server. What's changed in the chat meanwhile stands: a switch turned off, above all.
+func TestASwitchTurnedOffWhileAMessageWaitsStaysOff(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	noted, _ := openBlender(t, a, "window")
+	came := person(t, a, yesFor(""))
+	patch := func(id, change string) {
+		t.Helper()
+		r := httptest.NewRequest("PATCH", "/api/sessions/"+id, strings.NewReader(change))
+		r.Header.Set("X-Chimera", "1")
+		w := httptest.NewRecorder()
+		if a.buildRoutes().ServeHTTP(w, r); w.Code != 200 {
+			t.Fatalf("%s: %d %s", change, w.Code, w.Body)
+		}
+	}
+	o.next(toolsSay("Hello."))
+	s, _ := send(chatReq{Message: "Hello", Model: "tiny:4b", Here: true, NoWeb: true})
+	if err := a.programs.Switch("blender", true); err != nil {
+		t.Fatal(err)
+	}
+	p := &a.programs.knows[0]
+	l := a.programs.liveAt("blender", p.at())
+	l.turn <- struct{}{} // its server takes its time
+	patch(s.ID, `{"work_in": ["blender"], "tools_on": true}`)
+	o.got()
+	o.next(callsTool("execute_blender_code", `{"code":"add(\"Late\")"}`), toolsSay("Done."))
+	got := make(chan *Session, 1)
+	go func() {
+		s, _ := send(chatReq{SessionID: s.ID, Message: "Build a table.", Model: "tiny:4b", Here: true})
+		got <- s
+	}()
+	waitFor(t, "the message to be on its way", func() bool { _, on := a.gens.starts.Load(s.ID); return on })
+	time.Sleep(100 * time.Millisecond)
+	patch(s.ID, `{"work_in": [], "tools_on": false, "title": "My own title"}`)
+	<-l.turn
+	if x := <-got; len(x.WorkIn) != 0 || x.ToolsOn || x.Title != "My own title" || len(x.Messages) != 4 {
+		t.Errorf("work_in %v, tools_on %v, title %q, %d messages", x.WorkIn, x.ToolsOn, x.Title, len(x.Messages))
+	}
+	if reqs, _, _ := o.got(); reqs[0]["tools"] != nil || len(came()) != 0 || strings.Contains(noted(), "Late") {
+		t.Errorf("it had tools all the same: %v, %d questions\n%s", toolNamesIn(reqs[0]), len(came()), noted())
 	}
 }

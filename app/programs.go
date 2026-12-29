@@ -48,6 +48,7 @@ var (
 	programTurnMost  = 5 * time.Second                // how long a request's catalogue waits for one that's busy
 	programIdleMost  = 10 * time.Minute               // then its server is stopped
 	programListsLast = 5 * time.Minute                // how long a list of its tools is good for
+	programTryAgain  = time.Minute                    // how long a server that failed isn't waited for again
 )
 
 var (
@@ -131,11 +132,13 @@ type ProgramStore struct {
 	stopped bool
 }
 
-// programTools are a server's tools as it listed them last.
+// programTools are a server's tools as it listed them last, and when it last failed to, if it did since.
 type programTools struct {
-	at    string // where the server was
-	when  time.Time
-	tools []mcpTool
+	at     string // where the server was
+	when   time.Time
+	tools  []mcpTool
+	failed time.Time
+	why    error
 }
 
 // programLive is a program's server while it runs. turn is held by whoever uses it: such a program does one thing at a time.
@@ -491,33 +494,55 @@ func (s *ProgramStore) takeServer(ctx context.Context, p *outsideProgram, most t
 		return nil, nil, err
 	}
 	s.mu.Lock()
-	s.listed[p.ID] = programTools{at, l.listed, slices.Clone(l.tools)}
+	s.listed[p.ID] = programTools{at: at, when: l.listed, tools: slices.Clone(l.tools)}
 	s.mu.Unlock()
 	return l, leave, nil
 }
 
-// toolsOf are a program's tools, whether or not it's open. While somebody else works in it, those it had last will do.
-func (s *ProgramStore) toolsOf(ctx context.Context, p *outsideProgram) ([]mcpTool, error) {
+// toolsOf are a program's tools, whether or not it's open, waited for no longer than most. While somebody else works in it,
+// or when its server fails now, those it had last will do. A server that failed isn't waited for again at once: every
+// message of a chat would wait for it.
+func (s *ProgramStore) toolsOf(p *outsideProgram, most time.Duration) ([]mcpTool, error) {
 	at := s.use(p)
 	s.mu.Lock()
 	last := s.listed[p.ID]
 	s.mu.Unlock()
-	had, most := at != "" && last.at == at && len(last.tools) > 0, time.Duration(0) // with none yet, whoever has it now asks for them too
+	if at == "" || last.at != at {
+		last = programTools{}
+	}
+	had, turn := len(last.tools) > 0, time.Duration(0) // with none yet, whoever has it now asks for them too
 	if had {
-		if time.Since(last.when) < programListsLast {
-			return last.tools, nil
-		}
-		most = programTurnMost
+		turn = programTurnMost
 	}
-	l, leave, err := s.takeServer(ctx, p, most)
-	if err != nil {
-		if had && errors.Is(err, errProgramBusy) {
-			return last.tools, nil
-		}
-		return nil, err
+	switch lately := time.Since(last.failed) < programTryAgain; {
+	case had && (lately || time.Since(last.when) < programListsLast):
+		return last.tools, nil
+	case lately:
+		return nil, last.why
 	}
-	defer leave()
-	return slices.Clone(l.tools), nil
+	ctx, cancel := context.WithTimeout(context.Background(), most)
+	defer cancel()
+	l, leave, err := s.takeServer(ctx, p, turn)
+	if err == nil {
+		defer leave()
+		return slices.Clone(l.tools), nil
+	}
+	if had && errors.Is(err, errProgramBusy) {
+		return last.tools, nil
+	}
+	if ctx.Err() != nil {
+		err = fmt.Errorf("its server hadn't answered after %s", fmtSecs(most.Seconds()))
+	}
+	s.mu.Lock()
+	if now := s.listed[p.ID]; at != "" && s.on[p.ID] == at && (now.at != at || now.when.Equal(last.when)) { // and it hasn't answered somebody else meanwhile
+		last.at, last.failed, last.why = at, time.Now(), err
+		s.listed[p.ID] = last
+	}
+	s.mu.Unlock()
+	if had {
+		return last.tools, nil
+	}
+	return nil, err
 }
 
 // ready starts the server unless it runs, and lists its tools unless they were lately. For who has the turn.

@@ -336,6 +336,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		return nil, err
 	}
 	defer start.done()
+	if sess != nil && len(sess.WorkIn) > 0 { // an open program's server may take a while to say which tools it has (programs_chat.go)
+		sess = g.app.programsReady(sess, req)
+	}
 	folderRead := ""
 	if sess != nil {
 		folderRead = sess.Folder
