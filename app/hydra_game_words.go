@@ -31,6 +31,29 @@ func gameSample(kind string) string { return strings.TrimSpace(gameFile("samples
 // gameWord is one of the words a plan has for how a thing behaves, and what it means for whoever makes the thing.
 type gameWord struct{ word, means string }
 
+// gameShown is a line or two for each way to move and to attack that do what the word says. They go back with a monster that
+// does otherwise: told only what wasn't so, four of the seventeen monsters of Dec 29 2026 came back wrong three times, with
+// timers that held each other up. How it looks, and all else it does, stays its maker's.
+var gameShown = map[string]string{
+	"walks":   "m.vx = -18;",
+	"runs":    "m.vx = -60;",
+	"hops":    "in start: m.next = 0.3; in move: if (m.ground && m.t > m.next) { m.vy = -220; m.next = m.t + 0.7; }",
+	"flies":   "m.y = G.ground - 52 + Math.sin(m.t * 4) * 12;",
+	"swoops":  "in start: m.y = G.ground - 92; in move: m.y = m.t < 0.7 ? G.ground - 92 : Math.min(G.ground - 14, G.ground - 92 + (m.t - 0.7) * 110);",
+	"rises":   "in start: m.y = G.ground + 40; in move: if (m.y > G.ground && !m.out) m.vy = -90; else { m.out = true; m.vy = 0; }",
+	"stays":   "m.vx = 0;",
+	"circles": "m.y = G.ground - 46 + Math.sin(m.t * 5) * 14; m.vx = -15 + Math.cos(m.t * 5) * 85;",
+	"blinks":  "in start: m.c = 0; in move: m.c += dt; if (!m.hidden && m.c > 0.6) { m.hidden = true; m.c = 0; } else if (m.hidden && m.c > 0.4) { m.hidden = false; m.c = 0; m.x -= 40; }",
+
+	"charges":  "m.vx = m.t < 0.8 ? -10 : -170; (and another m.pose before it rushes)",
+	"shoots":   "in start: m.wait = 0.7; in move, before anything that returns: m.wait -= dt; if (m.wait <= 0 && m.x < G.W) { m.wait = 1.6; G.shoot(m, { art: 'shot', vx: -150, vy: 0 }); }",
+	"lobs":     "in start: m.wait = 0.7; in move, before anything that returns: m.wait -= dt; if (m.wait <= 0 && m.x < G.W) { m.wait = 1.6; G.shoot(m, { art: 'shot', vx: -110, vy: -190, gravity: 420 }); }",
+	"drops":    "in start: m.wait = 0.4; in move, before anything that returns: m.wait -= dt; if (m.wait <= 0 && m.x < G.W && m.y < G.ground - 45) { m.wait = 1.6; G.shoot(m, { art: 'shot', vx: -40, vy: 30, gravity: 300 }); }",
+	"bursts":   "in start: m.wait = 0.7; in move, before anything that returns: m.wait -= dt; if (m.wait <= 0 && m.x < G.W) { m.wait = 2; for (const v of [-90, -45, 0, 30]) G.shoot(m, { art: 'shot', vx: -130, vy: v }); }",
+	"guards":   "m.guard = m.t % 1.4 < 0.7; (and another m.pose while it is true)",
+	"explodes": "beside move: end(m, G) { for (const v of [-120, -60, 0, 60]) G.shoot(m, { art: 'shot', vx: v, vy: -150, gravity: 300 }); }",
+}
+
 func gameMeans(list []gameWord, word string) string {
 	for _, w := range list {
 		if w.word == word {

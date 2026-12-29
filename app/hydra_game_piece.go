@@ -173,6 +173,13 @@ func (t *gameTrial) bad(key string, line int, format string, args ...any) {
 	t.faults = append(t.faults, gameFault{key: key, text: text, line: line})
 }
 
+// shows adds to the last fault how it can be done.
+func (t *gameTrial) shows(word string) {
+	if way := gameShown[word]; way != "" {
+		t.faults[len(t.faults)-1].text += " One way that works: " + way
+	}
+}
+
 // at is the first line that has it, 0 for none.
 func (t *gameTrial) at(re string) int {
 	r := regexp.MustCompile(re)
@@ -559,6 +566,7 @@ func (t *gameTrial) monster(m monsterTried) {
 	if off := m.offFrom(x); len(off) > 0 {
 		t.bad("moves", move, "It should be one that %s (%s). What is not so: %s. Measured while it could be seen (%v s): on the ground %d %% of the time, its feet between %.0f and %.0f points above the ground, %.0f at the beginning; its own speed %.0f on average, %.0f at the start, %.0f at its fastest (minus is to the left).",
 			x.Moves, gameMeans(gameMoves, x.Moves), strings.Join(off, "; "), m.Secs, percentOf(m.Ground), m.Low, m.High, m.First, m.Own, m.Begins, m.Quickest)
+		t.shows(x.Moves)
 	}
 	shoot := t.at(`G\.shoot\s*\(`)
 	if off := m.offInAttack(x.Attacks); off != "" {
@@ -567,6 +575,7 @@ func (t *gameTrial) monster(m monsterTried) {
 			line = move
 		}
 		t.bad("attacks", line, `It should be one whose attack "%s": %s. What is not so: %s.`, x.Attacks, gameMeans(gameAttacks, x.Attacks), off)
+		t.shows(x.Attacks)
 	}
 	if m.Asked > 9*max(1, m.Secs) {
 		t.bad("too many shots", shoot, "It calls G.shoot %.0f times in %v seconds: let it wait between two attacks.", m.Asked, m.Secs)

@@ -299,3 +299,46 @@ func TestWhatIsOffInAMonstersWay(t *testing.T) {
 		t.Errorf("it stands until it rushes: %q", off)
 	}
 }
+
+// What a monster's maker is told that works does work: each way to move, and each to attack, in a monster made of nothing else.
+func TestTheWaysThatAreSaidToWork(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	list := [][2]string{{"flies", "drops"}, {"flies", "bursts"}, {"blinks", "lobs"}, {"stays", "charges"}, {"walks", "guards"}, {"hops", "explodes"}, {"circles", "shoots"}}
+	for _, w := range gameMoves {
+		list = append(list, [2]string{w.word, "touch"})
+	}
+	for _, x := range list {
+		t.Run(x[0]+" "+x[1], func(t *testing.T) {
+			t.Parallel()
+			start, move, beside := "", "", ""
+			for _, word := range x {
+				way := regexp.MustCompile(`\(and another m\.pose [^)]*\)`).ReplaceAllString(gameShown[word], "")
+				if fn, ok := strings.CutPrefix(way, "beside move: "); ok {
+					beside = fn + ","
+					continue
+				}
+				if first, then, ok := strings.Cut(way, " in move"); ok {
+					start += strings.TrimPrefix(first, "in start:")
+					_, way, _ = strings.Cut(then, ": ")
+				}
+				move += "\n    " + way
+			}
+			p := pantry()
+			p.Monsters[0].Moves, p.Monsters[0].Attacks = x[0], x[1]
+			js := fmt.Sprintf("monster(\"kettle\", {\n  hp: 2, points: 30, colour: 'red',\n  art: { moving: { go: %s }, sprites: { shot: { size: [10, 10], draw(p) { p.ball(1, 1, 8, 8, 'yellow'); } } } },\n  start(m, G) {%s },\n  move(m, dt, G) {%s\n  },\n  %s\n});", standPic(38, 34, "#e06040", "#f8f0d0", true), start, move, beside)
+			r := tryPiece(ctx, p, "monster-kettle", js, gamePieces{}, 0)
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			for _, f := range r.faults {
+				if slices.Contains([]string{"moves", "attacks", "breaks", "no call", "unfair"}, f.key) {
+					t.Errorf("%s: %s\n%s", f.key, f.text, js)
+				}
+			}
+		})
+	}
+}
