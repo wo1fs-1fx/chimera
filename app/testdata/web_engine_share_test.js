@@ -1,6 +1,7 @@
 // Run by engine_share_test.go with Node. An engine (a model outside Ollama, such as one read from
 // an SSD as it runs) is in the Network page's list of this computer's models with the same Shared
-// box as Ollama's, and on its card under Models → Advanced; shared, it can be by name only.
+// box as Ollama's, and on its card under Models → Advanced; shared, it can be by name only. The card, and the line beside
+// "Steps at once" in Settings, also say how many replies at once it writes, where that's known (engine_places.go).
 "use strict";
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -27,8 +28,8 @@ const env = {
   toast: (t, bad) => toasts.push([t, !!bad]),
 };
 const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n");
-const lib = new Function(...Object.keys(env), [writes, tip, ladder, away, fn("mineEngineHTML"), fn("setEngineShared"), fn("renderMine"), fn("renderEngines")].join("\n")
-  + "\nreturn { mineEngineHTML, setEngineShared, renderMine, renderEngines };")(...Object.values(env));
+const lib = new Function(...Object.keys(env), [writes, tip, ladder, away, fn("mineEngineHTML"), fn("setEngineShared"), fn("renderMine"), fn("renderEngines"), fn("listWords"), fn("placesWords"), fn("stepsWords")].join("\n")
+  + "\nreturn { mineEngineHTML, setEngineShared, renderMine, renderEngines, stepsWords };")(...Object.values(env));
 const qwen = { id: "qwen4-35b-q4", name: "Qwen4 35B <4-bit>", status: "stopped", context: 131072, max_tokens: 8192, by_name_only: true };
 const box = (html, what) => { const m = html.match(new RegExp(`<input type="checkbox" data-engine-${what}="qwen4-35b-q4"([^>]*)>`)); return m && { on: / checked/.test(m[1]), off: / disabled/.test(m[1]) }; };
 
@@ -82,6 +83,31 @@ ok(box(card, "lend").on && !box(card, "byname").off && card.includes("Your netwo
 S.engines = [{ ...qwen, lend: true, pair: true }];
 lib.renderEngines();
 ok(!els["#engines"].html.includes("<input") && els["#engines"].html.includes("Shared with your network: change that under Cable pairs."), "a pair's card");
+
+// How many replies at once: on its card, only where there's something to say, and beside the setting.
+const cardWith = (e, steps) => { S.settings.max_slots = steps; S.engines = [{ ...qwen, ...e }]; lib.renderEngines(); return els["#engines"].html; };
+for (const [e, steps, want] of [
+  [{}, 3, ""], [{ places: 1 }, 3, ""], // not known yet, and one at a time
+  [{ places: 3, shares: true }, 4, "answers up to 8K tokens, writes up to 3 replies at once, as long as they fit in its window together."],
+  [{ places: 4, shares: true }, 2, "writes up to 2 replies at once, as long as they fit in its window together."],
+  [{ places: 3 }, 3, "writes up to 3 replies at once, each with that much context."],
+  [{ places: 3, shares: true }, 1, "it could write 3 replies at once, but “Steps at once” in Settings is 1."],
+]) {
+  const html = cardWith(e, steps);
+  ok(want ? html.includes(want) : !html.includes("at once"), `${JSON.stringify(e)} with ${steps} steps: ${html}`);
+}
+const two = { name: "Two", places: 2, shares: true }, three = { name: "Three", places: 3 }, one = { name: "One", places: 1 }, uno = { name: "Uno", places: 1 }, new_ = { name: "New" };
+for (const [engines, steps, want] of [
+  [[], 4, ""], [[new_], 4, ""], [[one], 1, ""],
+  [[two], 4, "Two writes up to 2 at once, as long as they fit in its window together: the others wait."],
+  [[two, three, new_], 2, "Two writes up to 2 at once, as long as they fit in its window together. Three writes up to 2 at once."],
+  [[two, one], 1, "Two could write 2 replies at once."],
+  [[one], 2, "One writes one reply at a time, whatever this says."],
+  [[one, uno], 2, "One and Uno write one reply at a time, whatever this says."],
+  [[one, uno, { name: "Ein", places: 1 }], 2, "3 engines here write one reply at a time, whatever this says."],
+]) ok(lib.stepsWords(engines, steps) === want, `beside ${steps} steps: ${lib.stepsWords(engines, steps)}`);
+ok(/setText\(steps, stepsSay\);/.test(app) && fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8").includes('id="steps-say"'), "app.js or index.html has moved: nothing says it there");
+S.settings.max_slots = undefined;
 
 // A click: what's sent, what's said, and the box put back when it fails.
 (async () => {

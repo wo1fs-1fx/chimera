@@ -1091,6 +1091,9 @@ function renderSettings() {
     if (el.type === "checkbox") setProp(el, "checked", !!v);
     else if (String(el.value) !== String(v ?? "")) el.value = v ?? "";
   });
+  const steps = $("#steps-say"), stepsSay = stepsWords(S.engines || [], set.max_slots || 1);
+  setText(steps, stepsSay);
+  setProp(steps, "hidden", !stepsSay);
   const canCheck = !!(S.profile && S.profile.can_check);
   const cr = $('[data-setting="check_results"]');
   if (cr) {
@@ -7407,10 +7410,27 @@ function engineLine(e, typing) {
   switch (e.status) {
     case "stopped": return `${e.name} starts ${typing ? "as you type to it" : "when you send"}${e.model_path ? `, reading the model from ${driveName(e.model_path)}` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
     case "starting": return `Starting ${e.name}…`;
-    case "ready": return e.busy ? `${e.name} is writing.` : `${e.name} is ready${e.external ? " (started outside Chimera)" : e.ready_secs ? ` (it took ${fmtDur(e.ready_secs)} to start)` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
+    case "ready": return e.busy ? `${e.name} is writing${e.writes > 1 ? ` ${e.writes} replies` : ""}.` : `${e.name} is ready${e.external ? " (started outside Chimera)" : e.ready_secs ? ` (it took ${fmtDur(e.ready_secs)} to start)` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
     case "stopping": return `Stopping ${e.name}…`;
     default: return e.error || "Something went wrong.";
   }
+}
+// How many chats at once an engine's server holds, as it said when it last started (engine_places.go), for its card: "" where
+// that isn't known yet, or is one.
+function placesWords(e, steps) {
+  if (!(e.places > 1)) return "";
+  if (steps < 2) return `it could write ${e.places} replies at once, but “Steps at once” in Settings is 1`;
+  return `writes up to ${Math.min(e.places, steps)} replies at once${e.shares ? ", as long as they fit in its window together" : ", each with that much context"}`;
+}
+// And beside “Steps at once” in Settings.
+function stepsWords(engines, steps) {
+  const many = engines.filter((e) => e.places > 1), one = engines.filter((e) => e.places === 1), say = [];
+  for (const e of many) {
+    if (steps < 2) say.push(`${e.name} could write ${e.places} replies at once.`);
+    else say.push(`${e.name} writes up to ${Math.min(e.places, steps)} at once${e.shares ? ", as long as they fit in its window together" : ""}${e.places < steps ? ": the others wait" : ""}.`);
+  }
+  if (steps > 1 && one.length) say.push(`${one.length > 2 ? `${one.length} engines here write` : `${listWords(one.map((e) => e.name))} ${one.length > 1 ? "write" : "writes"}`} one reply at a time, whatever this says.`);
+  return say.join(" ");
 }
 const engineLED = (e) => (e.status === "ready" ? "ice" : e.status === "starting" || e.status === "stopping" ? "amber" : e.status === "stopped" ? "off" : "brick");
 function renderEngineLine(e) {
@@ -7959,12 +7979,14 @@ function renderEngines() {
     if (ladderOf(e)) bits.push(`a chat moves up its model's windows as it grows (${ladderWords(e)}), then Chimera sums up its middle`);
     if (e.thinking && e.thinking.length) bits.push(`thinking ${esc(e.thinking.join(", "))}`);
     if (e.sees) bits.push("sees pictures (its vision projector loads with it)");
+    const places = placesWords(e, (S.settings || {}).max_slots || 1);
+    if (places) bits.push(places);
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     const share = e.pair ? `<span class="eng-opts">${e.lend ? "Shared" : "Not shared"} with your network: change that under Cable pairs.</span>`
       : `<span class="eng-opts"><label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}> Share it with your network</label><label title="${esc(BY_NAME_TIP)}"><input type="checkbox" data-engine-byname="${esc(e.id)}" ${e.by_name_only ? "checked" : ""} ${e.lend ? "" : "disabled"}> Only when someone picks it by name</label></span>`;
-    return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status === "ready" && e.busy ? "writing" : e.status)}</span> ${btn}</span>
+    return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status !== "ready" || !e.busy ? e.status : e.writes > 1 ? `writing ${e.writes} replies` : "writing")}</span> ${btn}</span>
       <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. ${e.lend ? `Your network sees it as <b>${esc(e.id)}</b>, and other computers' chats can start it.` : "Only your own chats on this computer use it."}${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span>${share}</div>`;
   }).join(""));
 }
@@ -9910,7 +9932,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.engineStart) { api("POST", `/api/engines/${t.dataset.engineStart}/start`).catch((err) => toast(err.message, true)); return; }
   if (t.dataset.engineStop) {
     const en = (S.engines || []).find((x) => x.id === t.dataset.engineStop);
-    if (en && en.busy && !confirm(`${en.name} is writing a reply. Stop it anyway? The reply ends where it is.`)) return;
+    if (en && en.busy && !confirm(`${en.name} is writing ${en.writes > 1 ? `${en.writes} replies. Stop it anyway? They end where they are.` : "a reply. Stop it anyway? The reply ends where it is."}`)) return;
     api("POST", `/api/engines/${t.dataset.engineStop}/stop`).catch((err) => toast(err.message, true));
     return;
   }
