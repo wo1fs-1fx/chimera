@@ -111,18 +111,68 @@ func TestAStepThatWouldOnlyWaitIsGivenToSomebodyElse(t *testing.T) {
 	}
 }
 
-// A picture is still made on a computer whose Ollama has no place left.
+// What waits for a place isn't given up after a while, as what waits for a computer is: it has always waited in that computer's
+// Ollama, for as long as it took. And nobody is waited for who has no place.
+func TestAStepWaitsForAPlaceAsLongAsItTakes(t *testing.T) {
+	m := midM
+	m.Places = 1
+	setup := func(slots int) (*Hub, *hubStep) {
+		h := helperTestHub(t)
+		d := lender("studio", "Studio", "Ana", m)
+		d.slots = slots
+		h.st.Devices["studio"] = d
+		h.steps["first"] = &hubStep{ID: "first", Status: "running", Assigned: "studio", RunModel: m.Name, LastProgress: time.Now().Add(time.Hour), subs: map[chan hubEvent]struct{}{}}
+		st := &hubStep{ID: "second", Status: "queued", Model: m.Name, RequesterID: "a", RequesterOwner: "Ana", Created: time.Now().Add(-2 * queueTimeout), Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps["second"], h.queue = st, []*hubStep{st}
+		return h, st
+	}
+	for slots, want := range map[int]string{4: "queued", 1: "failed"} { // with one step at a time it waits for the computer
+		h, st := setup(slots)
+		h.stop = make(chan struct{})
+		over := make(chan struct{})
+		go func() { defer close(over); h.monitor() }()
+		time.Sleep(monitorEvery + 500*time.Millisecond)
+		close(h.stop)
+		<-over
+		if st.Status != want {
+			t.Errorf("%d steps at once: %s, want %s", slots, st.Status, want)
+		}
+	}
+	h, st := setup(4)
+	h.st.Devices["mini"] = lender("mini", "Mini", "Ana", bigM)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st.PreferModel, st.Prefer, st.Created = m.Name, "worker", time.Now()
+	if h.helperFreeLocked(st, h.st.Devices["mini"]) || h.workerAboutToAskLocked(st, h.st.Devices["mini"], -1e9) {
+		t.Error("a computer that has no place is taken for free")
+	}
+	st.stillAt, st.Assigned, st.Model = time.Now().Add(-2*yoursMovesOn), "mini", ""
+	if h.movesOnLocked(st, time.Now()) {
+		t.Error("what stands still elsewhere is moved to a computer that has no place")
+	}
+	delete(h.steps, "first")
+	if !h.helperFreeLocked(st, h.st.Devices["mini"]) || !h.movesOnLocked(st, time.Now()) {
+		t.Error("nor with its place free")
+	}
+}
+
+// A picture is still made on a computer whose Ollama has no place left, and what else is at work there takes no model's place.
 func TestAHeadStillRunsBesideAFullOllama(t *testing.T) {
 	h, asker := testHubWithPlugins(t, shadowPlugin)
 	w := h.st.Devices["w"]
-	m := midM
-	m.Places = 1
-	w.slots, w.models = 2, []ModelInfo{m}
-	h.steps["s"] = &hubStep{ID: "s", Status: "running", Assigned: "w", RunModel: "mid:8b", LastProgress: time.Now()}
-	h.waiters["w"] = &waiter{deviceID: "w", ch: make(chan *hubStep, 1)}
-	if st, rr := submitStep(t, h, asker, `{"kind":"run_plugin","plugin":"perspective-shadow","input":{}}`); st == nil || st.Status != "assigned" {
-		t.Errorf("%+v %s", st, rr.Body)
+	m, other := midM, midM
+	m.Places, other.Places, other.Name = 1, 1, "other:8b"
+	w.slots, w.models = 4, []ModelInfo{m, other}
+	given := func(what, body string) {
+		t.Helper()
+		h.waiters["w"] = &waiter{deviceID: "w", ch: make(chan *hubStep, 1)}
+		if st, rr := submitStep(t, h, asker, body); st == nil || st.Status != "assigned" {
+			t.Errorf("%s: %+v %s", what, st, rr.Body)
+		}
 	}
+	given("a chat", `{"model":"mid:8b","messages":[{"role":"user","content":"hi"}]}`)
+	given("a picture beside it", `{"kind":"run_plugin","plugin":"perspective-shadow","input":{}}`)
+	given("another model beside both", `{"model":"other:8b","messages":[{"role":"user","content":"hi"}]}`)
 }
 
 // A pile is cut for as many answers as its computers really give at once.
@@ -145,5 +195,11 @@ func TestHowManyAnswersAComputerGivesAtOnce(t *testing.T) {
 		if got := (DeviceView{Slots: c.slots, Models: c.models}).atOnce(); got != c.want {
 			t.Errorf("%d steps, %+v: %d, want %d", c.slots, c.models, got, c.want)
 		}
+	}
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = "127.0.0.1:1", "tok" })
+	a.node.snap = &NetSnapshot{Devices: []DeviceView{{Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{m("a:8b", 1)}}, {Lending: true, OllamaOK: true, Slots: 3, Models: []ModelInfo{m("b:8b", 4)}}}}
+	if got := a.places(false); got != 4 {
+		t.Errorf("a pile is cut for %d, want 4", got)
 	}
 }

@@ -1351,7 +1351,7 @@ func (h *Hub) fullLocked(d *hubDevice, model string) bool {
 	}
 	n := 0
 	for _, st := range h.steps {
-		if st.Assigned == d.ID && (st.Status == "assigned" || st.Status == "running") && st.Kind != "run_plugin" && normModel(st.RunModel) == normModel(model) {
+		if st.Assigned == d.ID && (st.Status == "assigned" || st.Status == "running") && normModel(st.RunModel) == normModel(model) {
 			n++
 		}
 	}

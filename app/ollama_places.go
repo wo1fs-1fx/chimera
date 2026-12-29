@@ -19,14 +19,13 @@ package main
 // is being answered. That it was asked is kept (Config.OllamaPlaces): when the app comes up without a number, after a
 // restart of the Mac, Chimera does it again by itself while no model is loaded. A number somebody else gave it is never
 // changed without that button. Steps at once back at 1 takes it all back. On Linux an Ollama that runs as a service is the
-// system's, and on Windows it's only been read about, so there the page says what a person can set themselves.
+// system's, and on Windows nobody has tried any of this, so there the page says what a person can set themselves.
 //
 // The network hears for each model how many answers at once it gives here (ModelInfo.Places), and its hub hands out no
 // step that would only wait (Hub.fullLocked).
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -296,9 +295,6 @@ func logPlaces(path string, now time.Time) (n int, size int64, ok bool) {
 	size = st.Size()
 	for _, from := range []int64{max(0, size-end), 0} {
 		text, _ := io.ReadAll(io.NewSectionReader(f, from, end))
-		if from > 0 { // it begins in the middle of a line
-			_, text, _ = bytes.Cut(text, []byte("\n"))
-		}
 		if n, ok = configPlaces(text); ok {
 			return n, size, true
 		}
@@ -686,6 +682,9 @@ func (p *ollamaPlaces) usedNow(at ollamaStart) bool {
 	return err != nil || len(loaded) > 0 && portClients(ollamaPort(), at.PID) > 0
 }
 
+// launchctl keeps a Mac's session; tests stand in their own.
+var launchctl = "/bin/launchctl"
+
 // sessionPlaces sets how many answers at once an Ollama gives that's opened in this person's session from now on, and sees
 // that macOS took it. 0 takes that away again, if it's still was: a number of somebody else's stays. It's all forgotten
 // when the Mac restarts. Tests stand in their own, and a copy of Chimera that's being tested changes nothing.
@@ -693,7 +692,7 @@ var sessionPlaces = func(n, was int) error {
 	if ollamaPort() != "11434" {
 		return nil
 	}
-	has := func() string { return runOut(5*time.Second, "/bin/launchctl", "getenv", placesVar) }
+	has := func() string { return runOut(5*time.Second, launchctl, "getenv", placesVar) }
 	args, want := []string{"setenv", placesVar, strconv.Itoa(n)}, strconv.Itoa(n)
 	if n <= 0 {
 		if has() != strconv.Itoa(was) {
@@ -703,7 +702,7 @@ var sessionPlaces = func(n, was int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, launchctl, args...).CombinedOutput(); err != nil {
 		return errors.New(firstOf(lastLines(string(out), 1), err.Error()))
 	}
 	if got := has(); got != want {

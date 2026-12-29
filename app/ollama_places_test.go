@@ -24,9 +24,10 @@ import (
 )
 
 // No test reaches the Ollama, the apps or the session of whoever runs it: each stands in its own. One that forgot to ends here.
-var seeWhoAnswers, reopenTheApp = whoAnswers, reopenApp
+var seeWhoAnswers, reopenTheApp, tellTheSession = whoAnswers, reopenApp, sessionPlaces
 
 func init() {
+	launchctl = "/usr/bin/false"
 	whoAnswers = func(int) ollamaStart { return ollamaStart{} }
 	sessionPlaces = func(int, int) error { panic("a test was about to change its person's session") }
 	reopenApp = func(int, string, int) error { panic("a test was about to close its person's Ollama") }
@@ -50,6 +51,7 @@ type theirMac struct {
 	told        []string // what Chimera did to the session
 
 	loaded  atomic.Bool  // a model is in its memory
+	tried   atomic.Int32 // models loaded to see whether it runs any
 	clients atomic.Int32 // other programs that are connected to it
 	window  atomic.Bool  // its window is open
 	at      atomic.Int32 // replies it's writing
@@ -135,9 +137,14 @@ func (m *theirMac) open(n int) {
 			writeJSON(w, 200, map[string]any{"models": []any{map[string]any{"name": "tiny:1b", "model": "tiny:1b", "digest": "d1"}}})
 			return
 		}
-		if r.URL.Path == "/api/chat" {
+		switch r.URL.Path {
+		case "/api/chat":
 			m.at.Add(1)
 			defer m.at.Add(-1)
+		case "/api/generate":
+			m.tried.Add(1)
+			writeJSON(w, 200, map[string]any{"done": true})
+			return
 		}
 		answers.ServeHTTP(w, r)
 	})}
@@ -164,6 +171,13 @@ func (m *theirMac) close() {
 		_ = c.Process.Kill()
 		_ = c.Wait()
 	}
+}
+
+// watches has Chimera look at it as it does while it runs, until the test ends.
+func (m *theirMac) watches() {
+	over := make(chan struct{})
+	go func() { defer close(over); m.o.ollama.loop() }()
+	m.t.Cleanup(func() { m.o.Quit(); <-over })
 }
 
 // did is how often it was opened anew, and what was done to the session.
@@ -214,7 +228,7 @@ func (m *theirMac) says() string {
 // of the button has the app opened anew, once the reply that's being written is done, and it stays that way.
 func TestOllamasAppGivesMoreAnswersAtOnceAfterOnePress(t *testing.T) {
 	m := newTheirMac(t, 0)
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 	m.looks()
 	if opened, told := m.did(); opened != 0 || len(told) != 0 {
@@ -266,7 +280,7 @@ func TestOllamasAppGivesMoreAnswersAtOnceAfterOnePress(t *testing.T) {
 func TestAnOllamaThatGivesEnoughIsLeftAlone(t *testing.T) {
 	m := newTheirMac(t, 4)
 	m.session = "4"
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 4 })
 	m.looks()
 	if opened, told := m.did(); opened != 0 || len(told) != 0 || m.o.config().OllamaPlaces != 0 {
@@ -293,12 +307,16 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	kept := func(c *Config) { c.OllamaPlaces = 4 }
 	t.Run("by itself", func(t *testing.T) {
 		m := newTheirMac(t, 0, kept)
+		m.o.node.mu.Lock()
+		m.o.node.lending = true
+		m.o.node.mu.Unlock()
 		m.o.ollama.check()
-		if _, now := m.o.ollama.places.due(); !now {
-			t.Error("the first look doesn't show that it's due, so a model would be loaded to see whether Ollama runs any")
+		if time.Sleep(200 * time.Millisecond); m.tried.Load() != 0 {
+			t.Error("a model is loaded in it to see whether it runs any, just before it's closed")
 		}
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("it to answer 4 at once", func() bool { return m.gives() == 4 })
+		m.until("it to be tried then", func() bool { return m.tried.Load() == 1 })
 		m.looks()
 		if opened, told := m.did(); opened != 1 || m.session != "4" || len(told) != 1 {
 			t.Errorf("opened anew %d times, the session was told %v and has %q", opened, told, m.session)
@@ -307,7 +325,7 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	t.Run("not with a model loaded", func(t *testing.T) {
 		m := newTheirMac(t, 0, kept)
 		m.loaded.Store(true)
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 		m.looks()
 		if opened, _ := m.did(); opened != 0 || m.o.ollama.places.waits() {
@@ -319,7 +337,7 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	t.Run("not under somebody's eyes", func(t *testing.T) {
 		m := newTheirMac(t, 0, kept)
 		m.window.Store(true)
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 		m.looks()
 		if opened, _ := m.did(); opened != 0 {
@@ -330,7 +348,7 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	})
 	t.Run("not over a number of their own", func(t *testing.T) {
 		m := newTheirMac(t, 2, kept)
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 2 })
 		m.looks()
 		if opened, told := m.did(); opened != 0 || len(told) != 0 {
@@ -345,7 +363,7 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	t.Run("not again and again", func(t *testing.T) {
 		m := newTheirMac(t, 0, kept)
 		m.deaf = true
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("it to be opened anew", func() bool { opened, _ := m.did(); return opened == 1 && !m.o.ollama.places.opening() })
 		m.looks()
 		m.looks()
@@ -368,11 +386,19 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 func TestOneStepAtATimeTakesItBack(t *testing.T) {
 	m := newTheirMac(t, 4, func(c *Config) { c.OllamaPlaces = 4 })
 	m.session = "4"
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 4 })
+	m.at.Add(1) // while something uses it, it isn't closed
+	ollamaUse.now.Add(1)
 	if w := m.press("/api/settings", `{"max_slots": 1}`); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	m.looks()
+	if opened, _ := m.did(); opened != 0 || m.session != "" || m.o.ollama.places.waits() {
+		t.Errorf("opened anew %d times, the session has %q; it keeps steps away: %v", opened, m.session, m.o.ollama.places.waits())
+	}
+	m.at.Add(-1)
+	ollamaUse.now.Add(-1)
 	m.until("it to answer one at a time", func() bool { return m.gives() == 1 })
 	m.looks()
 	if opened, _ := m.did(); opened != 1 || m.session != "" || m.o.config().OllamaPlaces != 0 {
@@ -391,7 +417,7 @@ func TestOneStepAtATimeTakesItBack(t *testing.T) {
 	t.Run("theirs stays", func(t *testing.T) {
 		m := newTheirMac(t, 4)
 		m.session = "4"
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 4 })
 		m.press("/api/settings", `{"max_slots": 1}`)
 		m.looks()
@@ -399,10 +425,37 @@ func TestOneStepAtATimeTakesItBack(t *testing.T) {
 			t.Errorf("opened anew %d times, the session was told %v and has %q", opened, told, m.session)
 		}
 	})
+	t.Run("theirs stays, though Chimera's was there before", func(t *testing.T) {
+		m := newTheirMac(t, 2, func(c *Config) { c.OllamaPlaces = 4 }) // opened with a number of its person's since
+		m.session = "4"
+		m.watches()
+		m.until("Ollama to be looked at", func() bool { return m.gives() == 2 })
+		m.press("/api/settings", `{"max_slots": 1}`)
+		m.looks()
+		if opened, _ := m.did(); opened != 0 || m.session != "" || m.gives() != 2 {
+			t.Errorf("opened anew %d times and gives %d, the session has %q", opened, m.gives(), m.session)
+		}
+	})
+	t.Run("closed and opened by its person meanwhile", func(t *testing.T) {
+		m := newTheirMac(t, 4, func(c *Config) { c.OllamaPlaces = 4 })
+		m.session = "4"
+		m.watches()
+		m.until("Ollama to be looked at", func() bool { return m.gives() == 4 })
+		ollamaUse.now.Add(1)
+		m.press("/api/settings", `{"max_slots": 1}`)
+		m.close()
+		m.open(0)
+		m.until("the new one to be looked at", func() bool { return m.gives() == 1 })
+		ollamaUse.now.Add(-1)
+		m.looks()
+		if opened, _ := m.did(); opened != 0 {
+			t.Errorf("it was opened anew %d times for nothing", opened)
+		}
+	})
 	t.Run("raised, once Chimera sees to it", func(t *testing.T) {
 		m := newTheirMac(t, 2, func(c *Config) { c.MaxSlots, c.OllamaPlaces = 2, 2 })
 		m.session = "2"
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 2 })
 		m.press("/api/settings", `{"max_slots": 3}`)
 		m.until("it to answer 3 at once", func() bool { return m.gives() == 3 })
@@ -447,7 +500,7 @@ func TestAnotherProgramsAnswerIsntCutOff(t *testing.T) {
 	m := newTheirMac(t, 0)
 	m.loaded.Store(true)
 	m.clients.Store(1)
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 	m.press("/api/ollama/places", "")
 	m.until("it to be seen that another program uses it", func() bool { return !m.o.ollama.places.waits() })
@@ -467,7 +520,7 @@ func TestAnotherProgramsAnswerIsntCutOff(t *testing.T) {
 		_ = os.MkdirAll(blobs, 0o755)
 		part := filepath.Join(blobs, "sha256-"+strings.Repeat("a", 64)+"-partial-0")
 		_ = os.WriteFile(part, []byte("half"), 0o644)
-		go m.o.ollama.loop()
+		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 		m.press("/api/ollama/places", "")
 		m.looks()
@@ -505,11 +558,104 @@ func TestTwoChimerasOpenOllamaAnewOnce(t *testing.T) {
 	}
 }
 
+// Between the look that finds nothing at work and the closing something can begin: then it isn't closed after all.
+func TestWhatBeginsAtTheLastMomentIsntCutOff(t *testing.T) {
+	m := newTheirMac(t, 0, func(c *Config) { c.OllamaPlaces = 4 })
+	m.o.ollama.check()
+	p := m.o.ollama.places
+	closes := func(what string, want int) {
+		t.Helper()
+		p.openAnew(4)
+		if opened, _ := m.did(); opened != want {
+			t.Fatalf("%s: opened anew %d times, want %d", what, opened, want)
+		}
+	}
+	ollamaUse.now.Add(1)
+	closes("a reply of this Chimera's", 0)
+	ollamaUse.now.Add(-1)
+	time.Sleep(ownIdle + 100*time.Millisecond)
+	m.loaded.Store(true)
+	m.clients.Store(1)
+	closes("another program's", 0)
+	m.clients.Store(0)
+	closes("a model that nobody uses", 1)
+}
+
+// This computer keeps steps away for so long at most, whatever it is that Ollama never comes to rest for.
+func TestStepsArentKeptAwayForEver(t *testing.T) {
+	m := newTheirMac(t, 0)
+	m.o.ollama.check()
+	m.press("/api/ollama/places", "")
+	p := m.o.ollama.places
+	if !p.waits() {
+		t.Fatal("it doesn't keep any away")
+	}
+	p.mu.Lock()
+	p.asked = p.asked.Add(-placesHold)
+	p.mu.Unlock()
+	if p.waits() {
+		t.Error("after ten minutes it still does")
+	}
+	// Nor when somebody has started another Ollama by then, in which Chimera has no hand.
+	p.mu.Lock()
+	p.asked = time.Now()
+	p.mu.Unlock()
+	was := whoAnswers
+	whoAnswers = func(int) ollamaStart { s := was(0); s.By, s.App, s.At = "", 0, ""; return s }
+	p.gone()
+	m.o.ollama.check()
+	p.tend()
+	if p.waits() {
+		t.Error("it waits to open an app anew that doesn't run")
+	}
+}
+
+// What Chimera tells the Mac's session, and sees that it was told: no more than its own number is taken away again.
+func TestTheSessionIsToldTheNumber(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir, was := t.TempDir(), launchctl
+	t.Cleanup(func() { launchctl = was })
+	launchctl = filepath.Join(dir, "launchctl")
+	kept := filepath.Join(dir, "kept")
+	put := func(set string) {
+		script := "#!/bin/sh\n[ \"$2\" = " + placesVar + " ] || exit 9\ncase $1 in\nsetenv) " + set + ";;\nunsetenv) rm -f '" + kept + "';;\ngetenv) cat '" + kept + "' 2>/dev/null;;\nesac\ntrue\n"
+		if err := os.WriteFile(launchctl, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func() string { b, _ := os.ReadFile(kept); return strings.TrimSpace(string(b)) }
+	t.Setenv("CHIMERA_TEST_OLLAMA_PORT", "")
+	t.Setenv(placesVar, "2")
+	put(`echo "$3" > '` + kept + `'`)
+	if err := tellTheSession(4, 0); err != nil || has() != "4" || os.Getenv(placesVar) != "4" {
+		t.Errorf("told 4: %v, it has %q, and Chimera itself %q", err, has(), os.Getenv(placesVar))
+	}
+	if err := tellTheSession(0, 3); err != nil || has() != "4" {
+		t.Errorf("another number than Chimera's was taken away: %v, it has %q", err, has())
+	}
+	if err := tellTheSession(0, 4); err != nil || has() != "" {
+		t.Errorf("taken back: %v, it has %q", err, has())
+	} else if v, set := os.LookupEnv(placesVar); set {
+		t.Errorf("Chimera itself still has %q, and an Ollama that it starts would have it too", v)
+	}
+	put("true") // a session that doesn't take it
+	if err := tellTheSession(4, 0); err == nil || has() != "" {
+		t.Errorf("a session that didn't take it: %v", err)
+	}
+	t.Setenv("CHIMERA_TEST_OLLAMA_PORT", "18510") // a test's copy tells it nothing
+	launchctl = "/no/such/program"
+	if err := tellTheSession(4, 0); err != nil {
+		t.Errorf("a test's copy: %v", err)
+	}
+}
+
 // An app that doesn't come back is said plainly, and what would use Ollama meanwhile isn't held up for ever.
 func TestAnOllamaThatDoesntComeBackIsSaid(t *testing.T) {
 	m := newTheirMac(t, 0)
 	m.broken = "Ollama was closed and macOS didn't open it again. Open it yourself"
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 	m.press("/api/ollama/places", "")
 	m.until("it to be tried", func() bool { opened, _ := m.did(); return opened == 1 && !m.o.ollama.places.opening() })
@@ -542,7 +688,7 @@ func TestNoOtherOllamaTakesThePortMeanwhile(t *testing.T) {
 		return nil
 	}
 	defer func() { reopenApp = plain }()
-	go m.o.ollama.loop()
+	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 	m.press("/api/ollama/places", "")
 	m.until("it to answer 4 at once", func() bool { return m.gives() == 4 })
@@ -925,6 +1071,7 @@ func TestAnOllamaIsLookedAtOncePerStart(t *testing.T) {
 func TestChimerasOwnOllamaGivesAsManyAnswersAsItTakesSteps(t *testing.T) {
 	big := []ModelInfo{{Name: "big:20b", SizeBytes: 20_000_000_000, KV: 81920, Context: 262144, ParamsB: 30, Caps: []string{"completion"}}}
 	small := []ModelInfo{{Name: "small:8b", SizeBytes: 5_000_000_000, KV: 20480, Context: 262144, ParamsB: 8, Caps: []string{"completion"}}}
+	helped := append([]ModelInfo{{Name: "hydra:1.0", SizeBytes: 2_900_000_000, KV: 147456, Context: 262144, ParamsB: 4, Caps: []string{"completion"}}}, small...)
 	for _, c := range []struct {
 		name         string
 		steps        int
@@ -944,6 +1091,7 @@ func TestChimerasOwnOllamaGivesAsManyAnswersAsItTakesSteps(t *testing.T) {
 		{name: "nor does a small one", steps: 4, ram: 96, known: small, lent: `"model_paths": ["/Volumes/Gone/Tiny-4B-Q4_K_M.gguf"]`, want: "4", window: "32768"},
 		{name: "the memory holds fewer", steps: 4, ram: 48, known: big, want: "3", window: "32768"},
 		{name: "or only one", steps: 4, ram: 36, known: big, window: "32768"},
+		{name: "four, but not with the usual window", steps: 4, ram: 36, known: helped, want: "4", window: "16384"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			o := newOwnOllamaApp(t, func(cfg *Config) { cfg.MaxSlots = c.steps })
@@ -1049,6 +1197,27 @@ func TestChimerasOwnOllamaFollowsStepsAtOnce(t *testing.T) {
 	})
 	if env := o.env(t); env[placesVar] != "" {
 		t.Errorf("back at one it was started with %q", env[placesVar])
+	}
+}
+
+// Should a start not give what it was for, it isn't tried again and again.
+func TestChimerasOwnOllamaIsntStartedForTheSameNumberTwice(t *testing.T) {
+	o := newOwnOllamaApp(t, func(c *Config) { c.MaxSlots = 3 })
+	o.sys = SysInfo{OS: "macOS", RAMGB: 96}
+	one, three := &ownServer{}, &ownServer{places: 3}
+	if n := o.b.otherPlaces(one); n != 3 {
+		t.Errorf("started with none it should give %d", n)
+	}
+	o.b.placesFor = 3 // it has just been started again for that
+	if n := o.b.otherPlaces(one); n != 0 {
+		t.Errorf("and is started for %d again", n)
+	}
+	if n := o.b.otherPlaces(three); n != 0 || o.b.placesFor != 0 {
+		t.Errorf("once it has them: %d, %d", n, o.b.placesFor)
+	}
+	t.Setenv(placesVar, "2")
+	if n := o.b.otherPlaces(one); n != 0 {
+		t.Errorf("over its person's own number: %d", n)
 	}
 }
 
@@ -1247,7 +1416,7 @@ func TestATestsCopyHasNoHandInOllamasApp(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newTheirMac(t, 0, func(c *Config) { c.OllamaPlaces = 4 })
 			set(t, m)
-			go m.o.ollama.loop()
+			m.watches()
 			m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 			if w := m.press("/api/ollama/places", ""); w.Code != 409 || strings.Contains(m.says(), "[Let") {
 				t.Errorf("the button: %d; the page says %s", w.Code, m.says())
