@@ -135,6 +135,11 @@ box("Mug", (.0004, .0004, .001), (.3, 0, .7605), white)
 # ---- a cabinet in the air
 dining()
 box("Vitrine", (.8, .4, 1.2), (1.6, -.6, 1.4), wood)
+# ---- what's let into a wall
+dining()
+box("Fireplace", (1.2, .5, 1.1), (1.2, 1.95, .55), dark)
+box("Shelf niche", (.5, 1, 1.4), (-2.45, -1, 1.1), wood)
+box("Door", (.3, .9, 2.05), (2.45, -1, 1.03), wood)
 # ---- moving things
 dining()
 moved("Chair 1", z=.35)

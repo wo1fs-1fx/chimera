@@ -242,6 +242,7 @@ func TestWhatsWrongInARealSceneIsMeasured(t *testing.T) {
 		{"built twice", []string{"`Table top.001` stands exactly where `Table top` does, and it's the same with `Table leg 1.001`, `Table leg 2.001`, `Table leg 3.001`, `Table leg 4.001`, `Chair 1 seat.001` and 6 more: built twice."}},
 		{"in centimetres", []string{"`Armchair` is 95.00 m large: an armchair has 1.70 m at the most."}},
 		{"a cabinet in the air", []string{"`Vitrine` floats 0.79 m above `Rug`"}},
+		{"what's let into a wall", nil},
 		{"moving things", nil},
 		{"a bedroom", nil},
 		{"a kitchen", nil},
