@@ -4,13 +4,14 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.5.4** | not yet | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
-| **1.5.3** | with 1.5.4 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
-| **1.5.2** | with 1.5.4 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
-| **1.5.1** | with 1.5.4 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
-| **1.5.0** | with 1.5.4 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
-| **1.4.9** | with 1.5.4 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
-| **1.4.8** | with 1.5.4 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.5.5** | not yet | A computer writes several replies at once where it can hold them, a model can build in Blender, in one of its own behind a fence or in the one you have open, and `/parallax` makes a painting in layers that a slow camera moves through |
+| **1.5.4** | with 1.5.5 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
+| **1.5.3** | with 1.5.5 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
+| **1.5.2** | with 1.5.5 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
+| **1.5.1** | with 1.5.5 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
+| **1.5.0** | with 1.5.5 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
+| **1.4.9** | with 1.5.5 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
+| **1.4.8** | with 1.5.5 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -44,6 +45,24 @@ Newest first. Dates are given where the project's history records them. Every re
 **Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.5.5: several chats at once, and a model that builds in Blender
+
+**Several replies at once.** Until now, steps that came to one computer at the same time mostly waited for each other there, whatever **Steps at once** said (**Settings → Advanced → Lending**).
+
+- **A computer writes as many side by side as it can hold,** with a model in Ollama and with one in llama.cpp's server. They share the model's window: a long chat still gets all of it, and where there's no room for another one yet, it waits and says so.
+- **With Ollama's own app on a Mac there's one button below that setting,** *Let Ollama answer 4 at once*, and it stays that way after a restart. The Ollama that Chimera brings along does it by itself. It's never given more than the memory holds, and the page says which model is the limit.
+- **Your own chats go first.** They start beside the work your computer does for others, and no such work is put beside them.
+- **A step goes to a computer that has a place for it,** not to one where it would only wait.
+- **A computer that writes several replies at once isn't taken for a slow one.**
+
+**Blender.** *Work in Blender* is a new switch in a chat's **Session**, under **Connectors**, where Blender's own MCP server is on the computer. A model on this computer then builds there: it looks at the scene, runs small scripts and looks at a picture of what came of them.
+
+- **In a Blender of its own,** without a window and behind the same fence as every script: no internet, none of your files, nothing to approve. The scene is saved in the chat's folder, and you turn it right under the reply. Chimera measures what was built and names what floats, sticks in something else or stands there twice, so that the model can put exactly that right.
+- **Or in the one you have open.** There it asks before each script, with all of it to read. Allow it once or for the rest of that chat, never for every chat, and a chat that has read the web since asks again.
+- **When a script goes wrong the model hears which line,** and goes on from there instead of building everything twice.
+
+**`/parallax`.** *"/parallax a harbor at night in the rain"* gives a painted scene in layers that a slow camera moves through, with rain, snow, mist or fireflies between them and lamps that flicker. Your picture tools paint the layers, Chimera cuts them out, and the page plays in the chat. *"Paint the boat again, larger"* has that one layer made anew.
 
 ### 1.5.4: your folders to yourself
 
