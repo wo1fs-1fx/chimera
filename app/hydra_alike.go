@@ -357,21 +357,19 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	h.over = true
 	h.mu.Unlock()
 	h.open.Wait() // a row that's just over says so, and what came of it
+	read := h.r.toRead()
 	switch {
 	case end.stopped:
-		return hydraEnd{Text: end.text, Says: end.note}
+		return hydraEnd{Text: end.text, Note: read, Says: strings.TrimSpace(end.note + " " + read)}
 	case end.text == "":
 		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
 	}
 	l.phase("join", 0, "")
-	if note := h.amiss(end); note != "" { // under the reply, and under the block's title
-		return hydraEnd{Text: end.text, Note: note, Says: note}
-	}
-	says := fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
+	amiss, says := h.amiss(end), fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
 	if n := len(h.sent); n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
 	}
-	return hydraEnd{Text: end.text, Says: says + "."}
+	return hydraEnd{Text: end.text, Note: strings.TrimSpace(amiss + " " + read), Says: strings.TrimSpace(firstOf(amiss, says+".") + " " + read)} // under the reply, and under the block's title
 }
 
 // amiss is what's missing in the end or still wrong, "" when nothing is.

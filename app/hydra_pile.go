@@ -78,6 +78,7 @@ type pileThing struct {
 	name string // what it's called, "" when it's only a number
 	text string
 	key  map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
+	ai   bool                       // a line of it speaks to AI models (speaksToAI)
 }
 
 // pile is a request that is one, sized up.
@@ -425,6 +426,9 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 	default:
 		numbered = lists[at].Numbered
 		p.takeThings(earlier, goal, lists[at], says.First, says.After)
+		for i := range p.things {
+			p.things[i].ai = speaksToAI(p.things[i].text)
+		}
 	}
 	if why := p.takeForm(says, numbered); why != "" {
 		return nil, why

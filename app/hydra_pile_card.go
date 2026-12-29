@@ -22,14 +22,14 @@ func (t *TaskManager) runPile(ctx context.Context, run *taskRun, req taskReq, p 
 	c.begins()
 	switch end := r.does(ctx); {
 	case end.stopped:
-		c.ends("cancelled", end.text, end.note)
+		c.ends("cancelled", end.text, strings.TrimSpace(end.note+" "+c.toRead()))
 	case end.text == "":
 		run.mu.Lock()
 		why := firstFailure(run.rec.Steps)
 		run.mu.Unlock()
 		t.fail(run, strings.TrimSpace(end.note+" "+why))
 	default:
-		c.ends("done", end.text, end.note)
+		c.ends("done", end.text, strings.TrimSpace(end.note+" "+c.toRead()))
 	}
 }
 
