@@ -81,7 +81,13 @@ type noteExtras struct {
 	// Tools: the files go to an engine whose tools read them, so a PDF's line says read_file
 	// gives its words, not that they aren't read (pdf_read.go).
 	Tools bool
+	// AnyText: words that aren't written in UTF-8, as older Windows programs save them, are read all the same: a
+	// model without tools gets them no other way (hydra_file.go).
+	AnyText bool
 }
+
+// attachWordsLeast is how many characters a file's words begin with at least: with less room they stay out.
+const attachWordsLeast = 2000
 
 func (a *App) uploadDir() string { return filepath.Join(a.dataDir, "uploads") }
 
@@ -511,6 +517,13 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 			facts[i] = documentToolFacts(pdfToolFacts(facts[i]), files[i].Path) // what read_file gives (office_read.go)
 		}
 	}
+	for i := range facts {
+		if ex.AnyText && !facts[i].Text && facts[i].Words == "" && listFile(files[i].Path) {
+			if words, err := fileText(filepath.Join(folder, filepath.FromSlash(files[i].Path))); err == nil {
+				files[i].Kind, facts[i] = "text", fileFacts{Kind: "text", Words: words}
+			}
+		}
+	}
 	order := attachOrder(files)
 
 	var total, madeBytes int64
@@ -589,7 +602,7 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		if f.ShowsDetail == "" {
 			continue
 		}
-		if left < 2000 {
+		if left < attachWordsLeast {
 			fmt.Fprintf(&details, "\n`%s`: its description in detail isn't included, since this message has a lot of text already (its line above says what it shows).\n", f.Path)
 			continue
 		}
@@ -614,7 +627,7 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 			continue
 		}
 		f := files[l.idx]
-		if left < 2000 {
+		if left < attachWordsLeast {
 			fmt.Fprintf(&texts, "\n`%s`: not included, since this message has a lot of text already (a page can load it from its path).\n", f.Path)
 			continue
 		}

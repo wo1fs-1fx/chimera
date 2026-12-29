@@ -184,14 +184,14 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	return p, ""
 }
 
-// lenders is the computers of the network that may take parts now.
-func (l *hydraLead) lenders() []DeviceView {
-	_, _, _, snap := l.app.node.view(true)
-	if snap == nil || !l.app.askHub(false) {
+// partTakers is the computers of the network that take something new now, only the person's own for what's private.
+func (a *App) partTakers(private bool) []DeviceView {
+	_, _, _, snap := a.node.view(true)
+	if snap == nil || !a.askHub(false) {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(snap.Devices), func(d DeviceView) bool {
-		return !d.Lending || d.Draining || !d.runsModels() || l.req.Private && !sameOwner(d.Owner, l.app.config().Owner)
+		return !d.Lending || d.Draining || !d.runsModels() || private && !sameOwner(d.Owner, a.config().Owner)
 	})
 }
 
@@ -204,7 +204,7 @@ func (l *hydraLead) lent(model string) string {
 	has := func(d DeviceView) bool {
 		return slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return normModel(m.Name) == normModel(model) })
 	}
-	if all := l.lenders(); len(all) > 0 && !slices.ContainsFunc(all, has) {
+	if all := l.app.partTakers(l.req.Private); len(all) > 0 && !slices.ContainsFunc(all, has) {
 		return ""
 	}
 	return model
@@ -213,7 +213,7 @@ func (l *hydraLead) lent(model string) string {
 // alone is how many parts this computer does at once when there's nobody to hand them to: as many answers as its model
 // gives. 0 while somebody lends.
 func (l *hydraLead) alone() (n int) {
-	if len(l.lenders()) > 0 {
+	if len(l.app.partTakers(l.req.Private)) > 0 {
 		return 0
 	}
 	for _, on := range l.lanes() {
@@ -238,10 +238,10 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 	}
 	f := asked.Attached[0]
 	ext := strings.ToLower(path.Ext(f.Path))
-	lang, ok := alikeFiles[ext]
-	if !ok || strings.Contains(f.Path, "/") || f.Bytes > alikeFile {
+	if !listFile(f.Path) || f.Bytes > alikeFile {
 		return ""
 	}
+	lang := alikeFiles[ext]
 	words, err := fileText(filepath.Join(asked.AttachedIn, f.Path))
 	if err != nil {
 		return ""

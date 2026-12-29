@@ -302,13 +302,19 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	} else if text == "" && len(req.Images) == 0 && len(req.Attachments) == 0 {
 		return nil, errors.New("type a message first")
 	}
+	textFile := false // it goes with any model, Hydra being on (hydra_file.go)
 	if len(req.Attachments) > 0 {
 		pictures := true
 		for _, at := range req.Attachments {
 			pictures = pictures && pictureFile(at.Path)
 		}
 		anyFile := isEngine || (!pictures || len(req.Attachments) > ollamaPicturesMax) && g.takesFiles(req)
+		if !anyFile && !pictures && g.app.textFileFor(req) {
+			anyFile, textFile = true, true
+		}
 		switch {
+		case !anyFile && !pictures && req.Hydra && !req.Offline:
+			return nil, errors.New("pictures go with a message to any model, and with Hydra on so does " + hydraFileIs + "; other files go to a model on this computer that can read them: pick one in Model")
 		case !anyFile && !pictures:
 			return nil, errors.New("pictures go with a message to any model; other files go to a model on this computer that can read them: pick one in Model")
 		case !anyFile && len(req.Attachments) > ollamaPicturesMax:
@@ -787,6 +793,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		briefTo = engine
 	}
 	g.giveBrief(gen, sess, req, &user, kept, start, briefTo, run.Sees && predicted)
+	leftOut := ""
+	if textFile {
+		leftOut = g.app.giveWords(req, &user, historyTokens(history)+estimateTokens(text+sentNotes(user)+user.SkillLine+sent.line()+user.EditLine))
+	}
 	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(
 		withFilesNote(text, user.FilesNote), sentNotes(user)), user.SkillLine), user.DocsLine), sent.line()), user.EditLine)}
 	if pics := sentPictures(user); len(pics) > 0 {
@@ -900,7 +910,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
 	// Head the last time has it readied now (picturesAgain): no model was shown it, or told what it shows.
 	onePicture := len(user.Attached) == 1 && pictureFile(user.Attached[0].Path)
-	if !isEngine && len(req.Attachments) > 0 {
+	if !isEngine && len(req.Attachments) > 0 && !textFile {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
@@ -935,7 +945,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			compactFirst()
 			g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn)
 		}
-	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
+	case req.Model == "" && len(called) == 0 && gen.pics == nil && !textFile: // "Best available": a Head may be the best available, but not with a file, whose words it isn't given
 		write = func() {
 			giveWay()
 			if covers && g.coverFirst(gen, req, text) {
@@ -957,6 +967,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	go func() {
 		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: giveWay}) { // all your computers do it (hydra_lead.go)
 			return
+		}
+		if leftOut != "" {
+			gen.addNote(leftOut)
 		}
 		write()
 	}()
