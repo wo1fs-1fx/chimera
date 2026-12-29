@@ -150,6 +150,7 @@ type triedRig struct {
 	log    *pageLog
 	page   triedPage
 	width  int
+	slow   bool                 // the page gets more time after each thing: a second look (hydra_tried_same.go)
 	halted bool                 // its scripts were stopped, and are off
 	quiet  bool                 // its Chrome has gone silent (page_stuck.go)
 	stops  chan json.RawMessage // where the next page stops as it opens (hydra_tried_there.go)
@@ -157,6 +158,9 @@ type triedRig struct {
 
 func startTried(ctx context.Context, p triedPage, width int) (*triedRig, string) {
 	rig, why := startPageRig(ctx, p.held, playSwitches...)
+	if rig == nil && ctx.Err() == nil { // on a computer that's busy, the first one may not come up in time
+		rig, why = startPageRig(ctx, p.held, playSwitches...)
+	}
 	if rig == nil {
 		return nil, why
 	}
@@ -258,7 +262,9 @@ func (x *triedRig) open(ctx context.Context) (a triedAfter, err error) {
 }
 
 func (x *triedRig) after(ctx context.Context, least, most time.Duration, first bool, a *triedAfter) error {
-	*a = triedAfter{}
+	if *a = (triedAfter{}); x.slow {
+		least, most = 700*time.Millisecond, most+700*time.Millisecond
+	}
 	return x.hands.eval(ctx, fmt.Sprintf("__tried.after(%d,%d,%t)", least.Milliseconds(), most.Milliseconds(), first), a, most)
 }
 

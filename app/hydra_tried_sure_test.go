@@ -46,14 +46,16 @@ func triedSide(t *testing.T, n int, do func(i int)) {
 	wg.Wait()
 }
 
-// triedAlone tries a page out, and once more when Chrome didn't start on a busy computer.
-func triedAlone(p triedPage) *triedRound {
-	r := tryPage(context.Background(), p, nil)
-	if strings.HasPrefix(r.Why, "Chrome") {
-		r = tryPage(context.Background(), p, nil)
+// triedOut tries a page out, was being the round before a change to it, and once more when a busy computer's Chrome didn't start.
+func triedOut(p triedPage, was *triedRound) *triedRound {
+	r := tryPage(context.Background(), p, was)
+	if strings.HasPrefix(r.Why, "Chrome") || r.Why == "the time ran out" {
+		r = tryPage(context.Background(), p, was)
 	}
 	return r
 }
+
+func triedAlone(p triedPage) *triedRound { return triedOut(p, nil) }
 
 func faultsSaid(r *triedRound) string {
 	var out []string

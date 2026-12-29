@@ -396,8 +396,9 @@ func sortSaid(sort string) string {
 	return "`" + strings.TrimSuffix(is, ".") + "`" + map[bool]string{true: " in `" + strings.TrimSuffix(in, ".") + "`"}[strings.Trim(in, ".") != ""]
 }
 
-// lookAgain gives compareTried its second look, with a browser for each of the two. before is the page as it was before the
-// change: a file has been written over by now (nil: it's in the reply, and there still).
+// lookAgain gives compareTried its second look, with a browser for each of the two, and more time after each step: a clock
+// that ticks for the first time a moment later isn't gone. before is the page as it was before the change: a file has been
+// written over by now (nil: it's in the reply, and there still).
 func lookAgain(ctx context.Context, was, is *triedRound, before func() triedPage) func(bool, *triedWalk) *triedWalk {
 	return func(old bool, w *triedWalk) *triedWalk {
 		r := map[bool]*triedRound{true: was, false: is}[old]
@@ -410,6 +411,7 @@ func lookAgain(ctx context.Context, was, is *triedRound, before func() triedPage
 			return nil
 		}
 		defer x.stop()
+		x.slow = true
 		look := &triedRound{page: r.page, Used: map[string]bool{}, src: maps.Clone(r.src), odd: r.odd}
 		out := look.again(ctx, x, w)
 		if look.Why != "" || ctx.Err() != nil {

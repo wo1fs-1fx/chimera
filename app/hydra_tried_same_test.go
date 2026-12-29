@@ -77,6 +77,7 @@ func TestAChangeIsHeldAgainstTheWholePage(t *testing.T) {
 	}{
 		{"the mend alone", []string{triedGoodPlan}, true, nil, 0},
 		{"with a word changed besides", []string{triedGoodPlan, "side by side.|||next to each other."}, true, nil, 0},
+		{"its list comes a moment later", []string{triedGoodPlan, "list(); draw(); cities();|||setTimeout(list, 800); draw(); cities();"}, true, nil, 0},
 		{"the second city's choices are gone", []string{triedGoodPlan, "  chips($(\"second\"), b, (i) => { b = i; cities(); });\n|||"}, false, []string{"part #second", "uses uses"}, 0},
 		{"its list jumps to its end whenever it's drawn", []string{triedGoodPlan, "picked = +r.dataset.day; list(); };\n|||picked = +r.dataset.day; list(); };\n  $(\"log\").scrollTop = 1e6;\n"}, false, []string{"stands #log"}, 0},
 		{"or only once a day was picked", []string{triedGoodPlan, "picked = +r.dataset.day; list(); };|||picked = +r.dataset.day; list(); $(\"log\").scrollTop = 1e6; };"}, false, []string{"stands #log"}, 0},
@@ -91,13 +92,13 @@ func TestAChangeIsHeldAgainstTheWholePage(t *testing.T) {
 		{"something else breaks now", []string{triedGoodPlan, "$(\"worst\").onclick = () => {|||$(\"worst\").onclick = () => { worst.is();"}, false, nil, 1},
 		{"it breaks as before", []string{"side by side.|||next to each other."}, false, nil, 0},
 	}
-	was := tryPage(ctx, triedPage{html: triedPlanner}, nil)
+	was := triedOut(triedPage{html: triedPlanner}, nil)
 	if was.Why != "" || len(was.Faults) != 1 || was.Faults[0].Short != "a script error when “Best day” was pressed" {
 		t.Fatalf("the page as it was: %s", faultsSaid(was))
 	}
 	triedSide(t, len(cases), func(i int) {
 		c := cases[i]
-		is := tryPage(ctx, triedPage{html: changedPage(t, triedPlanner, c.how...)}, was)
+		is := triedOut(triedPage{html: changedPage(t, triedPlanner, c.how...)}, was)
 		v := compareTried(was, is, lookAgain(ctx, was, is, nil))
 		var lost, said []string
 		for _, l := range v.Lost {
@@ -139,7 +140,7 @@ show("chart");`)
 		how  []string
 		lost string
 	}{{"mended", mend, ""}, {"with a list that's empty now", append(slices.Clone(mend), `<option>ACME</option><option>BOLT</option>|||`), "list #share"}} {
-		is := tryPage(context.Background(), triedPage{html: changedPage(t, page, c.how...)}, was)
+		is := triedOut(triedPage{html: changedPage(t, page, c.how...)}, was)
 		v := compareTried(was, is, lookAgain(context.Background(), was, is, nil))
 		var lost []string
 		for _, l := range v.Lost {
@@ -160,7 +161,7 @@ func TestWhatLiesBehindAMendIsTriedOut(t *testing.T) {
 $("new").onclick = () => { reset(); $("form").hidden = false; };
 $("add").onclick = () => { habits.push($("name").value); }; $("no").onclick = () => { $("form").hidden = true; $("days").innerHTML = "<div style='width:700px'><button>Monday</button><button style='float:right'>Sunday</button></div>"; };`)
 	was := triedAlone(triedPage{html: page})
-	is := tryPage(context.Background(), triedPage{html: changedPage(t, page, `reset(); |||$("name").value = ""; `)}, was)
+	is := triedOut(triedPage{html: changedPage(t, page, `reset(); |||$("name").value = ""; `)}, was)
 	v := compareTried(was, is, lookAgain(context.Background(), was, is, nil))
 	var still []string
 	for _, f := range v.Still {
@@ -174,9 +175,8 @@ $("add").onclick = () => { habits.push($("name").value); }; $("no").onclick = ()
 // Behind the first thing that breaks lies the next: that's no worse, and no mend yet either.
 func TestBehindAFaultLiesTheNext(t *testing.T) {
 	triedChrome(t)
-	ctx := context.Background()
-	was := tryPage(ctx, triedPage{html: triedPlanner}, nil)
-	is := tryPage(ctx, triedPage{html: changedPage(t, triedPlanner, "\"Best: day \" + result.day;|||\"Best: day \" + top1().day; mark(top1());")}, was)
+	was := triedOut(triedPage{html: triedPlanner}, nil)
+	is := triedOut(triedPage{html: changedPage(t, triedPlanner, "\"Best: day \" + result.day;|||\"Best: day \" + top1().day; mark(top1());")}, was)
 	v := compareTried(was, is, nil)
 	if v.kept() || !v.further() || len(v.Came) > 0 || len(v.Still) != 1 || !strings.Contains(v.Still[0].What, "mark is not defined") {
 		t.Errorf("kept %v, further %v: %d gone, %d still, %d came", v.kept(), v.further(), len(v.Gone), len(v.Still), len(v.Came))
