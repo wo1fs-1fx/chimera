@@ -339,6 +339,8 @@ func TestFormsOfOneNameArePutTogether(t *testing.T) {
 		{names("Galaxy S8", "Galaxy S8+", "Galaxy S8 Plus"), "Galaxy S8 1, Galaxy S8 Plus 2"},
 		{names("C", "C++", "C#"), "C 1, C++ 1, C# 1"},
 		{names("National Park"), "National Park 1"},
+		{names("Cedar Lake", "Cedar Lake - 1,943 Feet", "Cedar Lake: 594 m", "Cedar Lake – about 984 to 988 feet", "Cedar Lake, 1971"), "Cedar Lake 5"},
+		{names("Harbor X1", "Harbor X1: $899", "2001: A Harbor Story", "Moose, Elk and 3 Others", "Catch-22"), "Harbor X1 2, 2001: A Harbor Story 1, Moose, Elk and 3 Others 1, Catch-22 1"},
 		{names("In Elk Canyon", "In the Red Cave", "Elk Canyon", "Elk Canyon National Park"), "In Elk Canyon 1, In the Red Cave 1, Elk Canyon National Park 2"}, // no maker's name
 
 	} {

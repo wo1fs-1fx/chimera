@@ -72,11 +72,24 @@ func (p *tablePlan) thingTokens(name string) []string {
 	return ws
 }
 
+// behindNameRe is a figure that stands behind a name in a page's headings and lists: "Cedar Lake - 1,943 Feet", "Elk (2,019
+// m)", "Harbor X1: $899", "Gull Point, 1971".
+var behindNameRe = regexp.MustCompile(`^(.*\pL.*?)(?:\s+[–—-]\s+|\s*[:;,|]\s+)(?:(?:about|approx\.?|ca\.?|over|nearly)\s+|~\s?)?[$€£¥]?\d[\d.,]*(?:\s*(?:to|-|–)\s*\d[\d.,]*)?(?:\s?\pL[\pL.²³/]*\.?){0,3}$`)
+
+// nameAlone is a name without the figure behind it.
+func nameAlone(s string) string {
+	s = strings.TrimSpace(s)
+	if m := behindNameRe.FindStringSubmatch(s); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return s
+}
+
 // gather puts all forms of one thing together: Zion and Zion National Park, X-T1 and Harbor X-T1.
 func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	by := map[string]*tableThing{}
 	for _, f := range found {
-		f.name = strings.TrimSpace(f.name)
+		f.name = nameAlone(f.name)
 		k := strings.Join(p.thingTokens(f.name), "")
 		if k == "" || utf8.RuneCountInString(f.name) > 90 {
 			continue
