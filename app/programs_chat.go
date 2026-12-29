@@ -434,6 +434,13 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 			return how, asked, err
 		})
 	}
+	if said.left {
+		how, page := "The call broke off: "+errors.Unwrap(err).Error()+".", "the call broke off"
+		if ctx.Err() != nil {
+			how, page = "The person stopped the reply as "+p.Name+" was at this.", "you stopped the reply"
+		}
+		return ts.programLeft(p, p.did(w, t, args), how, page)
+	}
 	var shut errNotOpen
 	switch {
 	case errors.Is(err, off):
@@ -452,6 +459,24 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	return ts.programSaid(ctx, p, t, w, args, said)
 }
 
+// did is the page's line on a call that was made.
+func (p *outsideProgram) did(w programWords, t ProgramTool, args orchArgs) string {
+	line := programLine(w.Did, args)
+	if code, _ := args["code"].(string); t.Name == p.Runs {
+		line += " (" + countOf(1+strings.Count(strings.TrimSpace(code), "\n"), "line", "lines") + ")"
+	}
+	return line
+}
+
+// programLeft is what came of a call that was over before the program was. Such a program can't be told to stop: it goes on
+// with what it was given, to its end, and all of it done again would be there twice. So it's kept with the reply (leftSome).
+// how says what became of the call, and page the same for the page's line.
+func (ts *toolSet) programLeft(p *outsideProgram, did, how, page string) (string, string, bool) {
+	ts.stays, ts.partly = true, true
+	return how + " " + p.Name + " can't be stopped in the middle: it goes on with what it was given, to its end, so all of that may be there by now, or soon. Look at the scene before you do any of it again.",
+		did + ": " + page + ", and " + p.Name + programLate, true
+}
+
 // programSaid is what came of a call, for the model and in a line for the page.
 func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t ProgramTool, w programWords, args orchArgs, said mcpSaid) (string, string, bool) {
 	ans := readProgramAnswer(cmp.Or(said.whole, said.Words), said.Failed, w.Mute)
@@ -459,11 +484,14 @@ func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t Program
 		*s, _ = guardWebText(*s)
 	}
 	most := min(ts.resultMax(), programSaysMost)
-	did := programLine(w.Did, args)
+	did, runs := p.did(w, t, args), t.Name == p.Runs
 	code, _ := args["code"].(string)
-	runs := t.Name == p.Runs
-	if runs {
-		did += " (" + countOf(1+strings.Count(strings.TrimSpace(code), "\n"), "line", "lines") + ")"
+	if said.Failed && p.GaveUp != "" && strings.HasPrefix(ans.wrong, p.GaveUp) { // it's still at this, or at something else
+		waited := durWords(said.took.Round(time.Second))
+		if slices.Contains(p.Looks, t.Name) {
+			return p.Name + " didn't answer in " + waited + ": it's busy, with a long script or a render, say. Try again later, or tell the person.", "Couldn't " + w.Do + " in " + p.Name + ": it was busy for " + waited, true
+		}
+		return ts.programLeft(p, did, "It hadn't finished after "+waited+", which is as long as a call can wait.", "it wasn't done after "+waited)
 	}
 	if said.Failed {
 		told, short := "", ""

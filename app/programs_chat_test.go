@@ -26,6 +26,7 @@ import (
 // real one answered on Dec 29 2026 (server 1.0.1, Blender 5.2.2), with a scene it makes up. The words after that say how it
 // is ("window", or "background" for a Blender without one) and where it notes what it's asked. Its scripts are read a line
 // at a time: add("Table") makes an object, a line with "Specular" in it goes wrong, print(…) prints, result = {…} is given back.
+// "hold" waits until letGoOn, and with "late" in it the script is done, but the server says that it has waited too long.
 func TestStandInBlender(t *testing.T) {
 	if flag.Arg(0) != "stand-in-blender" {
 		t.Skip("a server for the other tests")
@@ -122,7 +123,18 @@ func TestStandInBlender(t *testing.T) {
 				} else if strings.Contains(l, "Specular") {
 					wrong = i + 1
 					break
+				} else if l == "hold" {
+					for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+						if _, err := os.Stat(log + ".on"); err == nil {
+							break
+						}
+					}
 				}
+			}
+			note("a script came to its end")
+			if strings.Contains(text("code"), "late") {
+				cant(m.Params.Name, "Blender connection timed out at localhost:"+os.Getenv("BLENDER_MCP_PORT"))
+				continue
 			}
 			said := map[string]any{"status": "ok", "result": result}
 			if wrong > 0 {
@@ -178,6 +190,14 @@ func openBlender(t *testing.T, a *App, how string) (noted func() string, shut fu
 	t.Cleanup(a.programs.Stop)
 	t.Cleanup(func() { l.Close() })
 	return func() string { b, _ := os.ReadFile(log); return string(b) }, func() { l.Close() }
+}
+
+// letGoOn has the script that holds go on.
+func letGoOn(t *testing.T, a *App) {
+	t.Helper()
+	if err := os.WriteFile(a.programs.knows[0].Args[3]+".on", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // person answers every question of an app's replies with says, until the test is over, and gives those that came so far.
@@ -1158,6 +1178,156 @@ func TestWhatsTooLongLosesItsMiddle(t *testing.T) {
 	}
 	if r := reply.Rounds[0].Calls[0].Result; len(r) > programSaysMost || !strings.Contains(r, "thing 0\n") || !strings.HasSuffix(r, "thing 2999") || !strings.Contains(r, "characters are left out here") {
 		t.Errorf("%d characters: …%s", len(r), r[max(len(r)-200, 0):])
+	}
+}
+
+// ---------- what goes on in it ----------
+
+// A script can't be stopped in Blender. So a reply that's stopped in the middle of one keeps the call and says that it goes
+// on there, and the model hears so with the next message, or it would build all of it a second time. A question that was
+// still open, or a look, leaves nothing to tell.
+func TestAScriptGoesOnAfterStop(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	noted, _ := openBlender(t, a, "window")
+	came := person(t, a, yesFor("chat"))
+	stop := func(req chatReq, when func(*generation) bool) (*Session, SessionMessage) {
+		t.Helper()
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the moment to stop it", func() bool { return when(gen) })
+		if err := a.gens.Cancel(gen.id); err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		return s, s.Messages[len(s.Messages)-1]
+	}
+	o.next(callsTool("execute_blender_code", mustJSON(map[string]string{"code": "add(\"Half\")\nhold\nadd(\"Other half\")"})), toolsSay("Never said."))
+	s, m := stop(chatReq{Message: "Build a table.", Model: "tiny:4b", Here: true, NoWeb: true, WorkIn: []string{"blender"}}, func(*generation) bool { return strings.Contains(noted(), "execute_blender_code") })
+	if m.Status != "cancelled" || len(m.Rounds) != 1 || len(m.Rounds[0].Calls) != 1 {
+		t.Fatalf("%s, with %s", m.Status, mustJSON(m.Rounds))
+	}
+	if c := m.Rounds[0].Calls[0]; c.Shown != "Ran a script in Blender (3 lines): you stopped the reply, and Blender may still be at it" || !strings.HasPrefix(c.Result, "The person stopped the reply as Blender was at this. Blender can't be stopped in the middle") {
+		t.Errorf("%q\n%s", c.Shown, c.Result)
+	}
+	if strings.Contains(noted(), "came to its end") {
+		t.Fatal("the script didn't hold")
+	}
+	letGoOn(t, a)
+	o.got()
+	o.next(callsTool("blender_list_objects", `{}`), toolsSay("Both halves are there."))
+	s, m = send(chatReq{SessionID: s.ID, Message: "And now?", Model: "tiny:4b", Here: true})
+	if reqs, _, _ := o.got(); !strings.Contains(mustJSON(reqs[0]), "it goes on with what it was given, to its end") {
+		t.Errorf("the model isn't told:\n%s", mustJSON(msgsOf(reqs[0])))
+	}
+	if r := m.Rounds[0].Calls[0].Result; !strings.Contains(r, "name: Half") || !strings.Contains(r, "name: Other half") {
+		t.Errorf("what's there:\n%s", r)
+	}
+
+	// The same when it's switched off for models in the middle of one, and the reply goes on.
+	if err := os.Remove(a.programs.knows[0].Args[3] + ".on"); err != nil {
+		t.Fatal(err)
+	}
+	o.next(callsTool("execute_blender_code", `{"code":"add(\"Lamp\")\nhold"}`), toolsSay("Look in Blender."))
+	gen, err := a.gens.Start(chatReq{SessionID: s.ID, Message: "Add a lamp.", Model: "tiny:4b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the lamp's script", func() bool { return strings.Contains(noted(), "Lamp") })
+	if err := a.programs.Switch("blender", false); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ = a.sessions.Get(s.ID)
+	if c := s.Messages[len(s.Messages)-1].Rounds[0].Calls[0]; c.Shown != "Ran a script in Blender (2 lines): the call broke off, and Blender may still be at it" || !strings.HasPrefix(c.Result, "The call broke off: it was switched off for models, or told another port, meanwhile. Blender can't be stopped in the middle") {
+		t.Errorf("%q\n%s", c.Shown, c.Result)
+	}
+
+	// Stopped while the person is asked: nothing was begun.
+	b, _, _ := askingReply(t) // one with nobody to answer
+	openBlender(t, b, "window")
+	n := len(came())
+	ts := &toolSet{app: b, set: toolSetVersion, only: true, engine: "tiny:4b", permits: &permits{app: b, gen: &generation{id: "x", status: "running", subs: map[chan genEvent]struct{}{}}, chat: "none"}}
+	c, err := func() (ChatProgram, error) {
+		if err := b.programs.Switch("blender", true); err != nil {
+			return ChatProgram{}, err
+		}
+		return b.programs.forChat(&b.programs.knows[0], "")
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.programs = []ChatProgram{c}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	if _, _, bad := ts.run(ctx, "execute_blender_code", json.RawMessage(`{"code":"add(\"x\")"}`)); !bad || ts.leftSome() || len(came()) != n {
+		t.Errorf("stopped at the question: bad %v, something left %v", bad, ts.leftSome())
+	}
+}
+
+// Blender's server stops waiting after five minutes, and Blender doesn't. That's no script that went wrong: the model hears
+// that it may still be at it, isn't sent back to mend it, and can't send the same once more. A look that comes to nothing
+// for that reason says that Blender is busy.
+func TestAScriptThatTakesTooLongHasntGoneWrong(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	noted, _ := openBlender(t, a, "window")
+	person(t, a, yesFor("chat"))
+	slow := callsTool("execute_blender_code", mustJSON(map[string]string{"code": "add(\"Room\")\n# late"}))
+	o.next(slow, slow, callsTool("blender_list_objects", `{}`), toolsSay("I've built the room."))
+	_, reply := send(chatReq{Message: "Build a room.", Model: "tiny:4b", Here: true, NoWeb: true, WorkIn: []string{"blender"}})
+	first, again := reply.Rounds[0].Calls[0], reply.Rounds[1].Calls[0]
+	if !regexp.MustCompile(`^Ran a script in Blender \(2 lines\): it wasn't done after \d+ seconds, and Blender may still be at it$`).MatchString(first.Shown) || !strings.HasPrefix(first.Result, "It hadn't finished after ") || !strings.Contains(first.Result, "Look at the scene before you do any of it again") || strings.Contains(first.Result, "went wrong") {
+		t.Errorf("%q\n%s", first.Shown, first.Result)
+	}
+	if !strings.HasPrefix(again.Result, "Not run: you made this very call before") || strings.Count(noted(), "came to its end") != 1 {
+		t.Errorf("sent once more: %s\n%s", again.Result, noted())
+	}
+	if len(reply.Rounds) != 3 || !strings.Contains(reply.Rounds[2].Calls[0].Result, "name: Room") || reply.Content != "I've built the room." || reply.Note != "" {
+		t.Errorf("it's told that its script broke: %s, %q", mustJSON(reply.Rounds[2:]), reply.Note)
+	}
+	p := &a.programs.knows[0]
+	ts := &toolSet{app: a, set: toolSetVersion}
+	said := mcpSaid{Failed: true, Words: "Error executing tool x: Blender connection timed out at localhost:9876", took: 5 * time.Minute}
+	if told, shown, bad := ts.programSaid(t.Context(), p, ProgramTool{Name: "get_objects_summary"}, blenderWords["get_objects_summary"], nil, said); !bad || ts.leftSome() || shown != "Couldn't list the scene in Blender: it was busy for 5 minutes" || !strings.HasPrefix(told, "Blender didn't answer in 5 minutes: it's busy") {
+		t.Errorf("a look: %q\n%s", shown, told)
+	}
+	if told, shown, _ := ts.programSaid(t.Context(), p, ProgramTool{Name: "render_viewport_to_path"}, blenderWords["render_viewport_to_path"], nil, said); !ts.leftSome() || shown != "Rendered the scene in Blender: it wasn't done after 5 minutes, and Blender may still be at it" || !strings.HasPrefix(told, "It hadn't finished after 5 minutes") {
+		t.Errorf("a render: %q\n%s", shown, told)
+	}
+}
+
+// While a script of Chimera's own runs Blender picks nobody up, and it's open all the same: it isn't knocked at, since each
+// knock takes one of the few places in its line. Neither has it closed when that line is full, and once it has, it's seen.
+func TestBlenderIsOpenWhileItWorks(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	noted, shut := openBlender(t, a, "window")
+	person(t, a, yesFor("chat"))
+	p := &a.programs.knows[0]
+	o.next(callsTool("execute_blender_code", mustJSON(map[string]string{"code": "hold"})), toolsSay("There."))
+	gen, err := a.gens.Start(chatReq{Message: "Build a table.", Model: "tiny:4b", Here: true, NoWeb: true, WorkIn: []string{"blender"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the script", func() bool { return strings.Contains(noted(), "execute_blender_code") })
+	shut() // whoever knocks now is refused
+	if v := a.programs.View()[0]; !v.Open {
+		t.Error("the page is told that it's closed")
+	}
+	letGoOn(t, a)
+	waitSaved(t, a, gen)
+	if a.programs.open(p) {
+		t.Error("closed since, and nobody notices")
+	}
+	port := fullLine(t)
+	for range 3 {
+		if !programListens(port) {
+			t.Error("one with too many callers waiting reads as closed")
+		}
 	}
 }
 

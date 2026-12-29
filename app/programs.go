@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -67,6 +68,7 @@ type outsideProgram struct {
 	Looks    []string // those that only look, and take no path of the person's
 	Never    []string // those that aren't used
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
+	GaveUp   string   // how its server begins when it has waited too long for the program, which works on ("": it never does)
 
 	// For a chat that works in it (programs_chat.go): what Chimera says of its tools, by their names; the one that runs a
 	// script, which stands in its argument "code", and a word every such script has; the things that are made in it; and what
@@ -108,7 +110,7 @@ var ownPrograms = []outsideProgram{{
 		"get_blendfile_summary_of_linked_libraries", "get_blendfile_summary_path_info", "get_blendfile_summary_usage_guess",
 		"get_screenshot_of_area_as_image", "get_screenshot_of_window_as_image", "get_screenshot_of_window_as_json",
 		"get_python_api_docs", "search_api_docs", "search_manual_docs"},
-	Leaves: "blender_mcp",
+	Leaves: "blender_mcp", GaveUp: "Blender connection timed out",
 	// These open a file in a second Blender, away from the one the person sees.
 	Never: []string{"execute_blender_code_for_cli", "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli",
 		"get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli", "get_blendfile_summary_usage_guess_for_cli"},
@@ -211,10 +213,26 @@ func (s *ProgramStore) port(p *outsideProgram) int {
 
 func (s *ProgramStore) portLocked(p *outsideProgram) int { return cmp.Or(s.ports[p.ID], p.Port) }
 
-// open says whether a program is open and listens.
+// open says whether a program is open and listens. One that works on a call of Chimera's is, and isn't knocked at: Blender's
+// add-on picks nobody up while a script runs and lets five callers wait, so a few knocks later it would look closed.
 func (s *ProgramStore) open(p *outsideProgram) bool {
-	port := s.port(p)
-	return port == 0 || portBusy(port)
+	s.mu.Lock()
+	port, l := s.portLocked(p), s.live[p.ID]
+	s.mu.Unlock()
+	return port == 0 || l != nil && l.busy.Load() || programListens(port)
+}
+
+// programListens says whether something listens at a port of this computer, also when it's too busy to pick up: with its
+// line of callers full, as somebody else's script runs or one that a reply no longer waits for, a knock isn't answered in
+// time. Where nobody listens it's refused at once (but on Windows, where neither is).
+func programListens(port int) bool {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 500*time.Millisecond)
+	if err == nil {
+		c.Close()
+		return true
+	}
+	var late net.Error
+	return runtime.GOOS != "windows" && errors.As(err, &late) && late.Timeout()
 }
 
 // use is where the server of a program that's switched on is ("": it's off, or it's another one than was said yes to).
@@ -732,9 +750,12 @@ func (s *ProgramStore) callNow(ctx context.Context, p *outsideProgram, l *progra
 	defer cancel()
 	cctx, done := l.while(cctx)
 	defer done()
+	l.busy.Store(true)
+	defer l.busy.Store(false)
 	start := time.Now()
 	said, err = l.server.call(cctx, name, args)
-	log.Printf("programs: %s/%s: %.1fs, failed %v, error %v", p.ID, name, time.Since(start).Seconds(), said.Failed, err != nil)
+	said.took = time.Since(start)
+	log.Printf("programs: %s/%s: %.1fs, failed %v, error %v", p.ID, name, said.took.Seconds(), said.Failed, err != nil)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
@@ -745,7 +766,7 @@ func (s *ProgramStore) callNow(ctx context.Context, p *outsideProgram, l *progra
 			err = fmt.Errorf("it took longer than %s, so Chimera gave up on it", fmtSecs(programCallMost.Seconds()))
 		}
 		var its *mcpError
-		if !looks && !errors.As(err, &its) {
+		if said.left = !looks && !errors.As(err, &its); said.left {
 			err = fmt.Errorf("%s: %w. It may have been done, or part of it: look before you try again", p.Name, err)
 		} else {
 			words, _ := guardWebText(err.Error())
