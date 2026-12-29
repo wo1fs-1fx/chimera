@@ -298,7 +298,9 @@ Answer with one line and nothing else: the word PICK: and behind it their number
 
 const tableLookForm = `Give the marks alone now: a line for each of them, beginning with number 1. No reasons.`
 
-const tableLookBack = `You marked every single one OUT. Others named these as belonging: %s. Go through the list once more, one by one, in the same form.`
+const tableLookBack = `You marked every single one OUT, and that may well be right. Look at these alone once more, each by itself, since somebody named them as belonging:
+%s
+Mark each of these by its number in the same form, IN or OUT, and none of the others.`
 
 const tableMoreWords = `%s
 
@@ -1029,20 +1031,27 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 				if 2*len(got.is) < len(part) {
 					return got, errors.New("it didn't mark them")
 				}
-				if stay == 0 { // all alike: more often than not it didn't look
+				if stay == 0 { // all alike: now and then it didn't look. Asked about all of them again it would give in, and let all stay
 					var named []string
-					for _, t := range part {
+					asked := map[int]bool{}
+					for k, t := range part {
 						if t.backed() && len(named) < 6 {
-							named = append(named, t.name)
+							named, asked[k+1] = append(named, fmt.Sprintf("%d. %s", k+1, t.name)), true
 						}
 					}
 					if 5*len(named) >= len(part) || len(named) == 6 {
-						q.Chat, q.Words = said.Chat, fmt.Sprintf(tableLookBack, strings.Join(named, ", "))
+						q.Chat, q.Words = said.Chat, fmt.Sprintf(tableLookBack, strings.Join(named, "\n"))
 						if again, err := r.ask(ctx, on, q); err == nil {
 							was := got
-							if read(again.Text); 2*len(got.is) < len(part) {
-								got = was
+							read(again.Text)
+							stay = 0
+							for n := range asked {
+								if got.is[n] == "IN" {
+									was.is[n] = "IN"
+									stay++
+								}
 							}
+							got = was
 						}
 					}
 				}

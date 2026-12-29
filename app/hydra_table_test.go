@@ -789,3 +789,39 @@ func TestAStepThatMayOnlyBeSoLong(t *testing.T) {
 		}
 	}
 }
+
+// Whoever turns away all of a part is asked about those that somebody named, and only about them: asked about all again, a
+// model gives in and lets everything stay.
+func TestWhoeverTurnsAllAwayLooksAgain(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
+	turns := 0
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		all := func(mark string) string {
+			var out []string
+			for i := range 8 {
+				out = append(out, fmt.Sprintf("%d: %s", i+1, mark))
+			}
+			return strings.Join(out, "\n")
+		}
+		if turns++; turns == 1 {
+			return all("OUT"), nil, true
+		}
+		if !strings.Contains(q.Words, "1. Alder\n3. Cedar\n5. Elm\n7. Gorse\n") || strings.Contains(q.Words, "Birch") {
+			t.Errorf("it's asked about: %s", q.Words)
+		}
+		return all("IN"), nil, true
+	}
+	r := l.newTable(&tablePlan{message: "trees", Row: "Each row is one tree.", rank: -1})
+	var things []*tableThing
+	for i, name := range []string{"Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir", "Gorse", "Hazel"} {
+		things = append(things, &tableThing{name: name, by: map[string]bool{map[bool]string{true: "model 0", false: "list x"}[i%2 == 0]: true}})
+	}
+	var in []string
+	for _, x := range r.lookOver(things, "") {
+		in = append(in, x.name)
+	}
+	if strings.Join(in, " ") != "Alder Cedar Elm Gorse" || turns != 2 {
+		t.Errorf("after %d turns these stay: %v", turns, in)
+	}
+}
