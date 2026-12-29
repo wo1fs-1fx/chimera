@@ -4693,7 +4693,10 @@ function liveMessage(el) {
           m.content += ev.content || ""; m.thinking += ev.thinking || "";
           if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : m._runner;
           break;
-        case "replay": m.content = ev.content || ""; m.thinking = ev.thinking || ""; m.edits = ev.edits || ""; m.edits_failed = ev.edits_failed || ""; break;
+        case "replay":
+          m.content = ev.content || ""; m.thinking = ev.thinking || ""; m.edits = ev.edits || ""; m.edits_failed = ev.edits_failed || "";
+          if (!m.content && !m.thinking) { m._thinkStart = 0; m._answerAt = 0; m.think_s = 0; } // it's written anew, its thinking too
+          break;
         case "round": { // an engine's tool calls ran: what it wrote before them goes with them
           if (ev.round) m.rounds = (m.rounds || []).concat([ev.round]);
           m._asks = [];
@@ -4706,7 +4709,10 @@ function liveMessage(el) {
         case "twins": m.twins = ev.twins || null; break; // whose turn it is, and what was found (twins.js)
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "vmc": vmcEvent(el, m, ev); break; // the round of the visual memory its work became (vmc_chat.go)
-        case "requeued": m.content = ""; m.thinking = ""; m._gaveUp = ev.reason; m._runner = `${String(ev.reason).replace(/\.$/, "")}. Finding another device…`; break;
+        case "requeued": // another computer is to do it, or (device) the one that has it from its start again
+          m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0; m.think_s = 0;
+          if (!ev.device) { m._gaveUp = ev.reason; m._runner = `${String(ev.reason).replace(/\.$/, "")}. Finding another device…`; }
+          break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : ""; m._phase = "";
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",

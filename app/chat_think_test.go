@@ -562,6 +562,21 @@ func TestALateWindowHearsHowLongItThought(t *testing.T) {
 	if ev := late(); ev.ThinkSecs != 0 {
 		t.Errorf("the next round: %+v", ev)
 	}
+	// Nor does what was thought before count when it's written from its start again, here or on another computer.
+	for _, again := range []genEvent{{Type: "replay"}, {Type: "requeued"}} {
+		gen.emit(genEvent{Type: "delta", Thinking: "And again.", Content: "So"})
+		if ev := late(); ev.ThinkSecs == 0 {
+			t.Errorf("before: %+v", ev)
+		}
+		time.Sleep(20 * time.Millisecond)
+		began := time.Now()
+		gen.emit(again)
+		gen.emit(genEvent{Type: "delta", Thinking: "From the start."})
+		ev := late()
+		if at, err := time.Parse(time.RFC3339Nano, ev.ThinkAt); err != nil || at.Before(began.Truncate(time.Millisecond)) || ev.ThinkSecs != 0 || ev.Thinking != "From the start." || ev.Content != "" {
+			t.Errorf("after %s: %+v", again.Type, ev)
+		}
+	}
 }
 
 // The page's Thinking picker offers the levels a model's Ollama gives (testdata/web_think_test.js,

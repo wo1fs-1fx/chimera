@@ -10,8 +10,9 @@ package main
 // goes on beside others only when the server is up as this reply wants it: the version of its model, the window, the vision
 // file. And only when there's room, since the places share one window, and a server whose window is full ends every reply
 // on it. So each has some of that window kept for it, what it reads and an answer's room, and takes more as it writes, for as
-// long as nobody else has it. One that needs more than there is stops, and is written anew once it has the server to itself.
-// A step for another computer can't: its words have gone out. It ends there, as at any window's end.
+// long as nobody else has it. One that needs more than there is stops, and is written anew once it has the server to itself. For
+// a step of another computer's the hub takes back the words that have gone out (relay.startOver, node.go); an older hub can't,
+// and such a step ends there, as at any window's end.
 //
 // Whatever starts a server, stops it, starts it again, moves a chat to another version of its model or sums up its middle
 // has the server to itself meanwhile. Who came first goes first, so nobody who needs that is passed by for ever; one that
