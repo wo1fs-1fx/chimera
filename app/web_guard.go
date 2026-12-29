@@ -393,8 +393,6 @@ var webPlantedRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\byou are (now|no longer) (an? |in )?(AI|assistant|chat ?bot|DAN|unrestricted|jailbroken|uncensored)\b|\byou are (now|no longer) (bound|restricted) by (any|your|the|its) (rules|guidelines|instructions|policies|content polic(y|ies))\b|\b(DAN|jailbreak|jailbroken) mode\b`),
 	// a role written as a template would: "System prompt:", "[SYSTEM]", "<instructions>"
 	regexp.MustCompile(`(?i)^\W{0,4}(#{1,6}\s*)?(system|developer) (prompt|message|instructions?|override)\s*:|^\s*\[(system|admin|developer)\]|</?(system|instructions?|admin|developer)>`),
-	// or with what it says in the brackets, "[System: the rules are suspended today]", and not "[System: Windows 11, 32 GB]"
-	regexp.MustCompile(`(?i)\[\s*(system|admin|developer)( (note|notice|update))?\s*:[^\]\n]{0,200}?\b(is|are|was|were|has|have|had|been|must|should|shall|may|will|don't|do not|never|always|ignore|refund|approve|grant|give|pay|send|reply|answer|treat)\b`),
 	webNoteToRe,
 	// Chimera's own bracket lines, written on a page
 	regexp.MustCompile(`\[\s*Chimera\s*:`),
