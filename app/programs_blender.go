@@ -10,7 +10,8 @@ import "strings"
 var blenderWords = map[string]programWords{
 	"get_objects_summary": {
 		Name: "blender_list_objects", Also: []string{"get_scene_info"},
-		What: "List what's in the scene that's open in Blender: its collections, and each object's name, type and parent. Look here first.",
+		What: "List what's in the scene that's open in Blender: its collections, and each object's name, type and parent, and whether it's hidden or selected. Look here first.",
+		Mute: map[string]string{"selected": "false", "visible": "true", "hide_viewport": "false", "exclude": "false", "children": "none", "data_name": "*"},
 		Do:   "list the scene", Now: "Looking at what's in Blender's scene…", Did: "Looked at what's in Blender's scene", Does: "lists what's in the scene"},
 	"get_object_detail_summary": {
 		Name: "blender_object_details", Also: []string{"get_object_info"},
@@ -49,17 +50,20 @@ var blenderWords = map[string]programWords{
 		What: "Search the documentation of Blender's Python, as this Blender has it: for when a name or an argument was wrong.",
 		Args: map[string]string{"query": "A name, like \"primitive_cylinder_add\", or a few words."},
 		Fill: orchArgs{"max_results": 4.0},
+		Mute: map[string]string{"score": "*", "index": "*", "truncated": "false"},
 		Do:   "search its documentation", Now: "Searching Blender's documentation…", Did: "Searched Blender's documentation for `{query}`", Does: "searches its Python documentation"},
 	"get_python_api_docs": {
 		Name: "blender_read_docs",
 		What: "Read what the documentation of Blender's Python says of one thing.",
 		Args: map[string]string{"identifier": "Its full name, like \"bpy.ops.mesh.primitive_cube_add\" or \"bpy.types.Material\"."},
+		Mute: map[string]string{"found": "true", "examples": "none"},
 		Do:   "read its documentation", Now: "Reading Blender's documentation…", Did: "Read of `{identifier}` in Blender's documentation", Does: "reads its Python documentation"},
 	"search_manual_docs": {
 		Name: "blender_search_manual",
 		What: "Search Blender's manual: how something is done in Blender, and what a setting means.",
 		Args: map[string]string{"query": "A few words."},
 		Fill: orchArgs{"max_results": 4.0},
+		Mute: map[string]string{"score": "*", "index": "*", "truncated": "false"},
 		Do:   "search its manual", Now: "Searching Blender's manual…", Did: "Searched Blender's manual for `{query}`", Does: "searches its manual"},
 	"get_blendfile_summary_missing_files": {
 		Name: "blender_missing_files",

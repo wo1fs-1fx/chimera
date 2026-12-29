@@ -55,7 +55,8 @@ type programAnswer struct {
 // serverSaysTool is how a server of Blender's kind begins an error of one of its tools.
 var serverSaysTool = regexp.MustCompile(`^Error executing tool [\w.-]+: `)
 
-func readProgramAnswer(words string, failed bool) (a programAnswer) {
+// readProgramAnswer reads such an answer. mute is what goes without saying in it (programWords.Mute).
+func readProgramAnswer(words string, failed bool, mute map[string]string) (a programAnswer) {
 	words = strings.TrimSpace(words)
 	var in struct {
 		Status  string          `json:"status"`
@@ -89,7 +90,7 @@ func readProgramAnswer(words string, failed bool) (a programAnswer) {
 		a.wrong = strings.TrimSpace(firstNonEmpty(in.Message, serverSaysTool.ReplaceAllString(words, "")))
 		return a
 	}
-	if a.gave = thing.words(); !ok && !wrapped {
+	if a.gave = thing.without(mute).words(); !ok && !wrapped {
 		a.gave = words
 	}
 	return a
@@ -172,6 +173,25 @@ func (t *saidThing) take(key string) string {
 	word := t.of[i].word
 	t.keys, t.of = slices.Delete(slices.Clone(t.keys), i, i+1), slices.Delete(slices.Clone(t.of), i, i+1)
 	return word
+}
+
+// without is it with no word of what goes without saying: a scene lists for each of its objects that it's visible, and not
+// selected.
+func (t saidThing) without(mute map[string]string) saidThing {
+	if len(mute) == 0 || t.kind != '{' && t.kind != '[' {
+		return t
+	}
+	out := saidThing{kind: t.kind}
+	for i, x := range t.of {
+		if t.kind == '{' {
+			if v, ok := mute[t.keys[i]]; ok && (v == "*" || x.line() == v) {
+				continue
+			}
+			out.keys = append(out.keys, t.keys[i])
+		}
+		out.of = append(out.of, x.without(mute))
+	}
+	return out
 }
 
 // words writes it down: what has only words and numbers in it on one line, the rest a line for each of its parts, and

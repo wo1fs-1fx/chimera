@@ -260,7 +260,7 @@ func TestAChatWorksInBlender(t *testing.T) {
 		calls = append(calls, r.Calls...)
 	}
 	for i, want := range []struct{ shown, result string }{
-		{"Looked at what's in Blender's scene", "- name: Cube, type: MESH, visible: true"},
+		{"Looked at what's in Blender's scene", "- name: Cube, type: MESH\n"},
 		{"Ran a script in Blender (4 lines): it went wrong at line 3 (KeyError)", "It went wrong at line 3: `mat.inputs[\"Specular\"].default_value = 0.3`\nKeyError: "},
 		{"Ran a script in Blender (4 lines)", "It ran to its end.\nIt gave back:\nlegs: 1\nIt printed:\nstands"},
 		{"Took a picture of Blender's window", "Above is picture 1 from Blender"},
@@ -980,13 +980,40 @@ func TestAProgramsAnswerInFewWords(t *testing.T) {
 		{`Error executing tool get_x: No active window`, true, "", "", "No active window"},
 		{`3 objects, and a lamp`, false, "3 objects, and a lamp", "", ""}, {`Cube, Lamp`, false, "Cube, Lamp", "", ""},
 	} {
-		if a := readProgramAnswer(c.words, c.failed); a.gave != c.gave || a.printed != c.printed || a.wrong != c.says {
+		if a := readProgramAnswer(c.words, c.failed, nil); a.gave != c.gave || a.printed != c.printed || a.wrong != c.says {
 			t.Errorf("%s\ngave %q\nprinted %q\nwrong %q", c.words, a.gave, a.printed, a.wrong)
 		}
 		text, _ := json.Marshal(c.words)
 		if said, err := readMCPSaid(json.RawMessage(`{"content":[{"type":"text","text":` + string(text) + `}],"isError":` + fmt.Sprint(strings.HasPrefix(c.words, "Error")) + `}`)); err != nil || said.Failed != c.failed {
 			t.Errorf("%s: failed %v, %v", c.words, said.Failed, err)
 		}
+	}
+}
+
+// A scene's objects are listed without what goes without saying of each: a room full of things has to fit in one answer.
+func TestASceneIsListedShort(t *testing.T) {
+	var objects []any
+	for i := range 150 {
+		o := map[string]any{"name": fmt.Sprintf("Chair leg.%03d", i), "type": "MESH", "data_name": fmt.Sprintf("Cylinder.%03d", i), "parent": nil, "selected": false, "visible": true, "hide_viewport": false}
+		if i == 70 {
+			o["visible"], o["selected"], o["parent"] = false, true, "Chair"
+		}
+		objects = append(objects, o)
+	}
+	scene := mustJSON(map[string]any{"status": "ok", "result": map[string]any{"status": "ok", "scene_name": "Scene", "collections": []any{map[string]any{"name": "Kitchen", "exclude": false, "hide_viewport": true, "objects": objects, "children": []any{}}}}})
+	a := readProgramAnswer(scene, false, blenderWords["get_objects_summary"].Mute)
+	for _, want := range []string{"- hide_viewport: true\n", "      - name: Chair leg.000, type: MESH\n", "      - name: Chair leg.070, parent: Chair, selected: true, type: MESH, visible: false\n", "name: Chair leg.149, type: MESH"} {
+		if !strings.Contains(a.gave, want) {
+			t.Errorf("it lacks %q", want)
+		}
+	}
+	if len(a.gave) > programSaysMost*2/3 || strings.Contains(a.gave, "none") || strings.Contains(a.gave, "Cylinder") {
+		t.Errorf("%d characters:\n%s", len(a.gave), a.gave[:600])
+	}
+	ts := &toolSet{set: toolSetVersion, only: true, programs: []ChatProgram{{ID: "blender", Tools: []ProgramTool{{ID: "blender_list_objects", Name: "get_objects_summary"}, {ID: "execute_blender_code", Name: "execute_blender_code"}}}}}
+	long := mcpSaid{whole: `{"status":"ok","result":{"names":"` + strings.Repeat("Chair, ", 3000) + `"}}`}
+	if said, _, _ := ts.programSaid(t.Context(), &ownPrograms[0], ProgramTool{Name: "get_objects_summary"}, blenderWords["get_objects_summary"], nil, long); !strings.Contains(said, "To see those, have execute_blender_code print the ones you're after.]") {
+		t.Errorf("how to see the rest: …%s", said[len(said)/2:][:300])
 	}
 }
 

@@ -453,7 +453,7 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 
 // programSaid is what came of a call, for the model and in a line for the page.
 func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t ProgramTool, w programWords, args orchArgs, said mcpSaid) (string, string, bool) {
-	ans := readProgramAnswer(cmp.Or(said.whole, said.Words), said.Failed)
+	ans := readProgramAnswer(cmp.Or(said.whole, said.Words), said.Failed, w.Mute)
 	for _, s := range []*string{&ans.gave, &ans.printed, &ans.wrong} {
 		*s, _ = guardWebText(*s)
 	}
@@ -485,6 +485,9 @@ func (ts *toolSet) programSaid(ctx context.Context, p *outsideProgram, t Program
 	}
 	var b strings.Builder
 	less := "Ask for less at a time."
+	if r := ts.programHas(p, p.Runs); r != "" && !runs && len(w.Args) == 0 {
+		less = "To see those, have " + r + " print the ones you're after."
+	}
 	switch {
 	case runs:
 		b.WriteString("It ran to its end.")
