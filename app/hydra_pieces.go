@@ -27,8 +27,9 @@ func hydraPiecesWay() *hydraWay {
 const hydraPiecesMost = 24 // a message is cut into
 
 type hydraPiece struct {
-	Title string `json:"title"`
-	Ask   string `json:"ask"`
+	Title  string   `json:"title"`
+	Things []string `json:"things"` // what's in it, one by one, as they're titled
+	Ask    string   `json:"ask"`
 
 	n    int // its place in the result
 	text string
@@ -51,9 +52,21 @@ func (l *hydraLead) inPieces() hydraEnd {
 	var jobs []hydraJob[string]
 	for _, p := range cut.Pieces {
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Do: func(ctx context.Context, on hydraLane) (string, error) {
-			said, err := l.send(ctx, on, hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Words: l.pieceWords(cut, p)})
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Words: l.pieceWords(cut, p)}
+			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
 				err = errors.New(why)
+			}
+			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
+				q.Chat, q.Words = said.Chat, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
+				if again, err := l.send(ctx, on, q); err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) {
+					l.says(said.Chat, "mended")
+					return again.Text, nil
+				}
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
 			return said.Text, err
 		}})
@@ -87,7 +100,7 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - "pattern" shows how one of the things looks from its title to its last line, with … for the words. It has everything in it that the request asks of each, and that somebody who uses it needs. For a quiz: "## Question 12\n\n…?\n\nA) …\nB) …\nC) …\nD) …\n\n**Right answer: C.** …"
 
 Answer with this JSON and nothing else:
-{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
+{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "things": ["the name of each thing in it, as its title says it"], "ask": "what this piece is, in full"}]}
 %s
 The request:
 %s`
@@ -192,6 +205,62 @@ Your piece is number %d of %d, "%s":
 Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, form, p.n, len(cut.Pieces), p.Title, p.Ask)
 }
 
+// slips is what a program can say for sure about the things in a piece: one is there twice, some aren't there, or one is
+// somebody else's. (On Dec 29 2026 two of eight texts for vacation apartments came twice.)
+func (c *hydraCut) slips(p *hydraPiece, text string) (slips []string) {
+	titles, twice := []string{}, []string{}
+	for _, t := range topTitles(text) {
+		if slices.ContainsFunc(titles, func(o string) bool { return alikeText(o) == alikeText(t) }) {
+			if !slices.Contains(twice, t) {
+				twice = append(twice, t)
+			}
+			continue
+		}
+		titles = append(titles, t)
+	}
+	has := func(thing string, exactly bool) bool {
+		th := alikeText(thing)
+		return th != "" && slices.ContainsFunc(titles, func(t string) bool {
+			t = alikeText(t)
+			return t == th || !exactly && (strings.Contains(t, th) || strings.Contains(th, t))
+		})
+	}
+	if len(twice) > 0 {
+		slips = append(slips, fmt.Sprintf("More than once in it: %s.", andList(twice)))
+	}
+	if n := len(p.Things); n > 0 && len(titles) > 0 && len(titles) < n { // by other names is fine, as long as there are enough
+		if gone := slices.DeleteFunc(slices.Clone(p.Things), func(t string) bool { return has(t, false) }); len(gone) > 0 {
+			slips = append(slips, fmt.Sprintf("Not in it: %s.", andList(gone)))
+		}
+	}
+	var others []string
+	for _, o := range c.Pieces {
+		for _, t := range o.Things {
+			if o != p && has(t, true) && !slices.ContainsFunc(p.Things, func(mine string) bool { return alikeText(mine) == alikeText(t) }) {
+				others = append(others, t)
+			}
+		}
+	}
+	if len(others) > 0 {
+		slips = append(slips, fmt.Sprintf("In somebody else's piece, so it doesn't belong here: %s.", andList(others)))
+	}
+	return slips
+}
+
+// topTitles is a text's titles of the highest level it has, bold lines when it has no others.
+func topTitles(text string) (titles []string) {
+	top := titleStyle(text)
+	eachLine(text, func(line string) string {
+		if m := titleLine.FindStringSubmatch(line); m != nil && len(m[1]) == top {
+			titles = append(titles, strings.Trim(m[2], "* "))
+		} else if m := boldLine.FindStringSubmatch(line); m != nil && top == boldTitles {
+			titles = append(titles, strings.TrimSpace(m[1]))
+		}
+		return line
+	})
+	return titles
+}
+
 // joinPieces is the pieces in their order, and the titles of those that aren't there.
 func joinPieces(pieces []*hydraPiece) (text string, lost []string) {
 	var out []string
@@ -216,41 +285,25 @@ func alikeTitles(pieces []string) []string {
 	if len(pieces) < 2 {
 		return pieces
 	}
-	const bold = 7 // as if it were a level below the six of #
-	style := func(text string) int {
-		top, bolds := 0, 0
-		eachLine(text, func(line string) string {
-			if m := titleLine.FindStringSubmatch(line); m != nil && (top == 0 || len(m[1]) < top) {
-				top = len(m[1])
-			} else if boldLine.MatchString(line) {
-				bolds++
-			}
-			return line
-		})
-		if top == 0 && bolds > 0 {
-			return bold
-		}
-		return top
-	}
 	count := map[int]int{}
 	for _, p := range pieces {
-		if s := style(p); s > 0 {
+		if s := titleStyle(p); s > 0 {
 			count[s]++
 		}
 	}
 	want := 0
-	for s := 1; s <= bold; s++ { // of two as common, the one with #
+	for s := 1; s <= boldTitles; s++ { // of two as common, the one with #
 		if count[s] > count[want] {
 			want = s
 		}
 	}
-	if len(count) < 2 || want == bold { // bold titles have no levels to put others into
+	if len(count) < 2 || want == boldTitles { // bold titles have no levels to put others into
 		return pieces
 	}
 	out := slices.Clone(pieces)
 	for i, p := range out {
-		switch s := style(p); {
-		case s == bold:
+		switch s := titleStyle(p); {
+		case s == boldTitles:
 			out[i] = eachLine(p, func(line string) string {
 				if m := boldLine.FindStringSubmatch(line); m != nil {
 					return strings.Repeat("#", want) + " " + strings.TrimSpace(m[1])
@@ -267,6 +320,25 @@ func alikeTitles(pieces []string) []string {
 		}
 	}
 	return out
+}
+
+const boldTitles = 7 // as if they were a level below the six of #
+
+// titleStyle is the highest level of a text's titles, boldTitles when it has only bold lines, 0 without any.
+func titleStyle(text string) (top int) {
+	bolds := 0
+	eachLine(text, func(line string) string {
+		if m := titleLine.FindStringSubmatch(line); m != nil && (top == 0 || len(m[1]) < top) {
+			top = len(m[1])
+		} else if boldLine.MatchString(line) {
+			bolds++
+		}
+		return line
+	})
+	if top == 0 && bolds > 0 {
+		return boldTitles
+	}
+	return top
 }
 
 // eachLine is a text with each of its lines gone over that isn't code.

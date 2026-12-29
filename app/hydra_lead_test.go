@@ -437,6 +437,46 @@ func TestWhatAProgramSeesOfAPiece(t *testing.T) {
 	}
 }
 
+// What a program is sure of in a piece goes back to whoever wrote it, once, in the same chat; and only that.
+func TestAPieceWithASlipGoesBack(t *testing.T) {
+	c := &hydraCut{Pieces: []*hydraPiece{{Things: []string{"Old Town", "Loft"}}, {Things: []string{"Harbor", "Question 12"}}}}
+	for text, want := range map[string]string{
+		"## Old Town\n\na\n\n## Loft\n\nb":                     "",
+		"## The Old Town apartment\n\na\n\n## Up high\n\nb":    "", // by other names
+		"No titles at all.":                                    "",
+		"## Old Town\n\na\n\n## Loft\n\nb\n\n## Old Town\n\nc": "More than once in it: Old Town.",
+		"**Loft**\n\nb":                                        "Not in it: Old Town.",
+		"## Old Town\n\n### Loft\n\n## Loft\n\n## Harbor":      "In somebody else's piece, so it doesn't belong here: Harbor.",
+	} {
+		if got := strings.Join(c.slips(c.Pieces[0], text), " "); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+
+	a, o := switchApp(t)
+	cut := `{"title": "Two", "how": "h", "keep": "k", "pieces": [{"title": "One", "things": ["Loft", "Harbor"], "ask": "Write both."}, {"title": "Other", "things": ["Barn"], "ask": "Write it."}]}`
+	o.next(toolsSay(inPieces), toolsSay(cut))
+	o.answers = func(said string) string {
+		switch {
+		case strings.Contains(said, "More than once in it: Loft. Not in it: Harbor."):
+			return "## Loft\n\nHigh.\n\n## Harbor\n\nWet."
+		case strings.Contains(said, "A program went over"):
+			return "what for? " + said
+		case strings.Contains(said, "Write both."):
+			return "## Loft\n\nHigh.\n\n## Loft\n\nHigher."
+		}
+		return "## Barn\n\nWarm."
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if s.Messages[1].Content != "## Loft\n\nHigh.\n\n## Harbor\n\nWet.\n\n## Barn\n\nWarm." || len(r.Steps) != 3 || r.State != "done" {
+		t.Errorf("%q in %+v", s.Messages[1].Content, r.Steps)
+	}
+	if i := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Title == "One" }); r.Steps[i].Says != "mended" || r.Steps[i].Turns != 2 {
+		t.Errorf("its row: %+v", r.Steps[i])
+	}
+}
+
 // Each piece writes its titles its own way; put together they look alike.
 func TestThePiecesTitlesLookAlike(t *testing.T) {
 	code := "```sh\n# not a title\n```"
