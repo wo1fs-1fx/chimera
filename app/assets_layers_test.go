@@ -284,13 +284,18 @@ func TestABandPaintedAsAnIsland(t *testing.T) {
 	if wide, high, foot := cut(func(fx, fy float64) bool { return fx > .1 && fx < .93 && fy > .5 && fy < ragged(fx) }); abs(wide-w*83/100) > 2 || abs(high-h*26/100) > 3 || foot != 255 {
 		t.Errorf("an island is %d x %d, its foot %d", wide, high, foot)
 	}
-	for what, is := range map[string]func(fx, fy float64) bool{
-		"a cliff on the right":    func(fx, fy float64) bool { return fx > .6 && fy > .4 },
-		"land from edge to edge":  func(fx, fy float64) bool { return fy > .5 },
-		"one thing in the middle": func(fx, fy float64) bool { return fx > .4 && fx < .6 && fy > .5 },
-		"a pier on posts":         func(fx, fy float64) bool { return fy > .5 && (fy < .6 || int(fx*30)%3 == 0) },
+	for what, c := range map[string]struct {
+		from float64 // where it begins, as a share of the height; it goes to the foot
+		is   func(fx, fy float64) bool
+	}{
+		"a cliff on the right":    {.4, func(fx, fy float64) bool { return fx > .6 && fy > .4 }},
+		"land from edge to edge":  {.5, func(fx, fy float64) bool { return fy > .5 }},
+		"one thing in the middle": {.5, func(fx, fy float64) bool { return fx > .4 && fx < .6 && fy > .5 }},
+		"a hut on a pier on posts": {.3, func(fx, fy float64) bool {
+			return fy > .3 && fx > .2 && fx < .3 || fy > .7 && fy < .8 || fy > .7 && int(fx*30)%3 == 0
+		}},
 	} {
-		if wide, high, _ := cut(is); wide != all || high < h*45/100 {
+		if wide, high, _ := cut(c.is); wide != all || abs(high-int((1-c.from)*h)+4) > 2 {
 			t.Errorf("%s is %d x %d", what, wide, high)
 		}
 	}
@@ -318,6 +323,60 @@ func TestALayersRimKeepsItsColour(t *testing.T) {
 	}
 	if c := got.NRGBAAt(100, 0); c.A < 100 || c.A > 155 || abs(int(c.R)-150) > 25 || abs(int(c.G)-160) > 25 || abs(int(c.B)-135) > 25 {
 		t.Errorf("its rim is %v", c)
+	}
+
+	// The backdrop's colour spills over an outline by a point or two: a lamp had a pink ring.
+	flat, lamp := color.NRGBA{189, 120, 199, 255}, color.NRGBA{255, 200, 110, 255}
+	for what, on := range map[string]color.NRGBA{"violet": flat, "white": {240, 240, 240, 255}} {
+		lit, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+			switch d := math.Hypot(float64(x-100), float64(y-60)); {
+			case y > 90 || d < 28:
+				return map[bool]color.NRGBA{true: {60, 64, 50, 255}, false: lamp}[y > 90]
+			case d < 29.5:
+				return mixed(on, lamp, .25)
+			}
+			return on
+		}), band(.7))
+		if err != nil || how != map[string]string{"violet": "colour", "white": "even"}[what] {
+			t.Fatal(what, how, err)
+		}
+		ring := 0
+		for i := 0; i < len(lit.Pix); i += 4 {
+			c := lit.Pix[i : i+4]
+			if c[3] > 60 && c[0] > 150 && (abs(int(c[1])-200) > 8 || abs(int(c[2])-110) > 8) {
+				t.Errorf("a lamp on %s has a ring of %v", what, c)
+				break
+			} else if c[0] > 150 && c[3] > 185 && c[3] < 215 {
+				ring++ // it's three quarters there
+			}
+		}
+		if ring < 100 {
+			t.Errorf("only %d points round a lamp on %s are as much there as they were painted", ring, what)
+		}
+	}
+
+	// What's no mix of its neighbour and the backdrop isn't touched: dark needles that begin at a patch of snow.
+	needle := color.NRGBA{30, 52, 34, 255}
+	pine, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+		switch {
+		case y > 90:
+			return color.NRGBA{60, 64, 50, 255}
+		case math.Hypot(float64(x-100), float64(y-60)) < 20:
+			return color.NRGBA{240, 240, 245, 255}
+		case x > 100 && x < 160 && y%8 < 2 && y > 50 && y < 70:
+			return needle
+		}
+		return flat
+	}), band(.7))
+	if err != nil || how != "colour" {
+		t.Fatal(how, err)
+	}
+	top := pine.Rect.Dy() - (h - 4) // a frame of two points is taken off, then what's empty above
+	for x := 121; x < 158; x++ {
+		if c := pine.NRGBAAt(x-2, 57-2+top); c.A < 200 || abs(int(c.R)-30) > 12 || abs(int(c.G)-52) > 12 {
+			t.Errorf("a needle %d points from the snow is %v", x-120, c)
+			break
+		}
 	}
 }
 

@@ -275,18 +275,22 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 	}
 	img = image.NewNRGBA(image.Rect(0, 0, b.Dx()-2*in, b.Dy()-2*in))
 	draw.Draw(img, img.Bounds(), src, b.Min.Add(image.Pt(in, in)), draw.Src)
-	w, h := img.Rect.Dx(), img.Rect.Dy()
+	w, h, asPainted := img.Rect.Dx(), img.Rect.Dy(), slices.Clone(img.Pix)
 	var solid []float64
+	var behind func(i int) (r, g, b float64) // the backdrop at a point
 	key, _ := layerColour(a)
 	if most := paintedOn(img, key); most > 0 {
-		solid, how = unkey(img, key, most), "colour"
+		how = "colour"
+		solid, behind = unkey(img, key, most)
 		tinted(solid, w, h, a.Layer == layerThing)
+		cleanRim(img, asPainted, solid, behind)
 		if veiled(solid, w, h) > layerVeil {
 			how = "clouds"
 			softEdge(solid, w, h, a.Layer == layerThing)
 		}
-	} else if solid = offEven(img, a.Layer == layerThing); solid != nil {
+	} else if solid, behind = offEven(img, a.Layer == layerThing); solid != nil {
 		how = "even"
+		cleanRim(img, asPainted, solid, behind)
 	} else if a.Layer == layerThing {
 		return nil, "", errors.New("it couldn't be cut out of its picture")
 	} else {
@@ -419,10 +423,50 @@ func softEdge(solid []float64, w, h int, thing bool) {
 	}
 }
 
+// cleanRim gives an outline the colour of what's wholly there beside it, where it's a mix of that and what's behind, and as
+// much of it as there is in the mix. In a picture tool's paintings the backdrop spills over an outline by two points: a house had
+// a violet line round it, a lamp a pink ring. What's no such mix stays as it is, like a needle beside a patch of snow.
+func cleanRim(img *image.NRGBA, asPainted []uint8, solid []float64, behind func(i int) (r, g, b float64)) {
+	const (
+		apart = 60 // two colours that are nearer to one another than this tell nothing of a mix
+		stray = 26 // and a mix may be this far off the line between them
+	)
+	rim := make([]bool, len(solid))
+	for i := range rim {
+		rim[i] = nearClear(solid, img.Rect.Dx(), img.Rect.Dy(), i, 2)
+	}
+	beside := &image.NRGBA{Pix: slices.Clone(img.Pix), Stride: img.Stride, Rect: img.Rect}
+	bleed(beside, rim, 5)
+	for i, is := range rim {
+		own := beside.Pix[4*i : 4*i+3]
+		if !is || bytes.Equal(own, img.Pix[4*i:4*i+3]) { // nothing's wholly there so near
+			continue
+		}
+		var back, to, at [3]float64
+		back[0], back[1], back[2] = behind(i)
+		long, along := 0.0, 0.0
+		for c := range own {
+			to[c], at[c] = float64(own[c])-back[c], float64(asPainted[4*i+c])-back[c]
+			long, along = long+to[c]*to[c], along+to[c]*at[c]
+		}
+		if long < apart*apart {
+			continue
+		}
+		much, off := min(1, max(0, along/long)), 0.0
+		for c := range own {
+			off = max(off, math.Abs(at[c]-much*to[c]))
+		}
+		if off <= stray {
+			copy(img.Pix[4*i:], own)
+			solid[i] = min(1, max(0, (much-0.06)/0.88))
+		}
+	}
+}
+
 // unkey says how much of each point is the layer's, by how much of the key it has against how much the backdrop has there,
 // and gives a rim its own colour back. Something of that colour in the middle of the layer stays: only what's as strong as
-// the backdrop is seen through.
-func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
+// the backdrop is seen through. behind is the backdrop at a point.
+func unkey(img *image.NRGBA, key *colourKey, most float64) (solid []float64, behind func(i int) (r, g, b float64)) {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
 	n, px := w*h, img.Pix
 	at := func(i int) (r, g, b float64) { return float64(px[4*i]), float64(px[4*i+1]), float64(px[4*i+2]) }
@@ -441,9 +485,11 @@ func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
 			low = y
 		}
 	}
-	solid, own := make([]float64, n), make([]float64, n) // own: how much of its colour is the layer's
+	behind = func(i int) (r, g, b float64) { return fit.at(min(i/w, low)*w + i%w) }
+	own := make([]float64, n) // how much of its colour is the layer's
+	solid = make([]float64, n)
 	for i := range n {
-		br, bg, bb := fit.at(min(i/w, low)*w + i%w)
+		br, bg, bb := behind(i)
 		s := 1 - key.in(at(i))/max(layerKeyed/2, key.in(br, bg, bb))
 		own[i], solid[i] = min(1, max(0.1, s)), min(1, max(0, (s-0.12)/0.76)) // a flat colour is never quite flat, and paint never quite pure
 	}
@@ -463,12 +509,12 @@ func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
 		}
 	}
 	for i, s := range own {
-		if solid[i] <= 0.02 || !nearClear(solid, w, h, i) {
+		if solid[i] <= 0.02 || !nearClear(solid, w, h, i, 2) {
 			continue
 		}
 		r, g, b := at(i)
 		if s < 1 {
-			br, bg, bb := fit.at(min(i/w, low)*w + i%w)
+			br, bg, bb := behind(i)
 			r, g, b = (r-(1-s)*br)/s, (g-(1-s)*bg)/s, (b-(1-s)*bb)/s
 		}
 		if over := key.in(r, g, b); over > 0 { // what it mirrors of the backdrop
@@ -483,15 +529,15 @@ func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
 		}
 		px[4*i], px[4*i+1], px[4*i+2] = to8(r), to8(g), to8(b)
 	}
-	return solid
+	return solid, behind
 }
 
-// nearClear says whether a point is see-through, or within two of one that is.
-func nearClear(solid []float64, w, h, i int) bool {
+// nearClear says whether a point is see-through, or so many steps from one that is.
+func nearClear(solid []float64, w, h, i, by int) bool {
 	x, y := i%w, i/w
-	for yy := max(0, y-2); yy <= min(h-1, y+2); yy++ {
-		for xx := max(0, x-2); xx <= min(w-1, x+2); xx++ {
-			if solid[yy*w+xx] < 0.95 {
+	for yy := max(0, y-by); yy <= min(h-1, y+by); yy++ {
+		for xx := max(0, x-by); xx <= min(w-1, x+by); xx++ {
+			if solid[yy*w+xx] < 0.95 && abs(xx-x)+abs(yy-y) <= by {
 				return true
 			}
 		}
@@ -525,8 +571,8 @@ func pieces(solid []float64, w, h int) (out [][]int) {
 }
 
 // offEven takes a layer off a backdrop of one even colour, white or grey as often as not: from the top edge, or from all
-// round, as far as it goes on. nil: that edge isn't even, or hardly any of the picture is backdrop.
-func offEven(img *image.NRGBA, all bool) []float64 {
+// round, as far as it goes on. nil: that edge isn't even, or hardly any of the picture is backdrop. behind is its colour.
+func offEven(img *image.NRGBA, all bool) (solid []float64, behind func(i int) (r, g, b float64)) {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
 	px := img.Pix
 	var edge []int
@@ -543,7 +589,7 @@ func offEven(img *image.NRGBA, all bool) []float64 {
 		}
 		slices.Sort(v)
 		if v[len(v)*9/10]-v[len(v)/10] > 2*cutTight {
-			return nil
+			return nil, nil
 		}
 		mid[c] = v[len(v)/2]
 	}
@@ -577,9 +623,9 @@ func offEven(img *image.NRGBA, all bool) []float64 {
 		}
 	}
 	if len(queue) < w*h/12 {
-		return nil
+		return nil, nil
 	}
-	solid := make([]float64, w*h)
+	solid = make([]float64, w*h)
 	for i := range solid { // its rim, softened over the points next to it
 		n, of := 0, 0
 		for yy := max(0, i/w-1); yy <= min(h-1, i/w+1); yy++ {
@@ -593,7 +639,7 @@ func offEven(img *image.NRGBA, all bool) []float64 {
 			solid[i] = max(0, 2*float64(n)/float64(of)-1)
 		}
 	}
-	return solid
+	return solid, func(int) (r, g, b float64) { return float64(mid[0]), float64(mid[1]), float64(mid[2]) }
 }
 
 // fadeAbove fades a picture out above from, as a share of its height.
