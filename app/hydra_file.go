@@ -38,13 +38,14 @@ func listFile(name string) bool {
 	return ok && !strings.Contains(name, "/")
 }
 
-// giveWords puts the words of a message's text file into what the model is told of it, as many as its window has room for
-// beside the rest of the message and the chat (rest, in tokens). left says for the person what didn't fit, "" when all did.
+// giveWords puts the words of a message's text file into what the model is told of it: half its window's worth at most, and no
+// more than there's room for beside the chat and the rest of the message (rest, in tokens), what's found on the web for it
+// (docsBudget) and an answer. left says for the person what didn't fit, "" when all did.
 func (a *App) giveWords(req chatReq, user *SessionMessage, rest int) (left string) {
-	const frame = 250 // tokens that say what file it is
+	const frame, answer = 250, 2048 // tokens: what says which file it is, and what run counts on for a reply
 	letters := a.engines.TextBudget("")
-	if window := a.windowOf(req); window > 0 { // the other half, or what the chat has left of three quarters, is for thinking and answering
-		letters = 3 * max(0, min(window/2, window*3/4-rest)-frame)
+	if window := a.windowOf(req); window > 0 {
+		letters = 3 * max(0, min(window/2, window-rest-answer-docsBudget(window)/3)-frame)
 	}
 	user.Attached, user.FilesNote = describeAttachmentsWith(user.AttachedIn, user.Attached, letters, noteExtras{AnyText: true})
 	f := user.Attached[0]

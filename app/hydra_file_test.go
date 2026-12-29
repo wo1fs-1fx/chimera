@@ -127,11 +127,11 @@ func TestATextFileThatsTooLong(t *testing.T) {
 	if want := "long.txt is longer than there's room for, so only its first " + fmtNum(n) + " of 900 lines went with your message."; m.Note != want {
 		t.Errorf("the person is told %q", m.Note)
 	}
-	tokens := 2048
+	tokens := 2048 + docsBudget(8192)/3 // for the answer, and for what's found on the web for a message that needs that
 	for _, x := range asked[0]["messages"].([]any) {
 		tokens += estimateTokens(x.(map[string]any)["content"].(string))
 	}
-	if w := int(numCtx(asked[0])); w != 8192 || tokens > w {
+	if w := int(numCtx(asked[0])); w != 8192 || tokens > w || tokens < w*9/10 {
 		t.Errorf("%d tokens in a window of %d", tokens, w)
 	}
 
