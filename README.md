@@ -167,7 +167,7 @@ With a little thinking, Qwen 4 35B got all 40 of our questions right at 4 bits, 
 | Telling a model in words what changed | **Yes** | 81 of 81 right. From pictures, 48% at best. |
 | Giving each step to whoever will finish it first | **Yes** | One long task went from 342 seconds to 178. |
 | Two MacBooks joined by a cable | **Yes** | A 60 GB model that neither can hold alone writes about 29 tokens a second. |
-| Four answers at once from one computer | **Yes** | The 96 mails in 5.5 minutes instead of 9.8. Chimera can't use that yet. |
+| Four answers at once from one computer | **Yes** | The 96 mails in 5.5 minutes instead of 9.8. Since 1.5.5 Chimera can have it do that. |
 | A window twice as long as the model was trained on | **Yes** | It found 108 of 110 things in 521,000 tokens of code. |
 | Saying what isn't in the picture, and where to put it | **Yes** | The place is tried out first. Told it, models had everything in the picture after one try, in five scenes of five. Told only what's missing, they got nothing right in four tries. |
 | Finding why a game doesn't do what it should | **Sort of** | Ten of twelve planted faults were found at least once, and 33 of 63 tries were right. |
