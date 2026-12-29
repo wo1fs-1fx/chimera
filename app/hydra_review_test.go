@@ -1037,11 +1037,12 @@ func TestStopWhileAnEngineGivesWay(t *testing.T) {
 func TestAStepThatWasStoppedStaysSo(t *testing.T) {
 	a, o := switchApp(t)
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
-	held, springs := make(chan bool), make(chan bool, 10)
+	springs := make(chan bool, 10)
+	waits, _ := heldUp(t)
 	o.answers = func(said string) string {
 		if strings.Contains(said, "Write about spring") {
 			springs <- true
-			<-held
+			waits()
 		}
 		return "Text."
 	}
@@ -1055,7 +1056,6 @@ func TestAStepThatWasStoppedStaysSo(t *testing.T) {
 		}
 	}
 	s, r := hydraDone(t, a, gen.sessionID)
-	close(held)
 	if len(springs) > 0 || r.State != "done" || !strings.Contains(s.Messages[1].Note, "Spring") || s.Messages[1].Content != "Text.\n\nText." {
 		t.Errorf("begun again: %v; the run is %q, under the reply stands %q, and it is %q", len(springs) > 0, r.State, s.Messages[1].Note, s.Messages[1].Content)
 	}
@@ -1073,13 +1073,13 @@ func TestAReplyThatStillGrowsIsLeftAlone(t *testing.T) {
 	if err := a.sessions.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	held := make(chan bool)
+	waits, opens := heldUp(t)
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {
 		if strings.Contains(said, "Write about spring") {
 			return code
 		}
-		<-held
+		waits()
 		return "Text."
 	}
 	hydraSends(t, a, chatReq{SessionID: s.ID, Message: seasons})
@@ -1107,7 +1107,7 @@ func TestAReplyThatStillGrowsIsLeftAlone(t *testing.T) {
 	if _, err := a.tasks.Start(taskReq{SessionID: s.ID, Goal: "Write a book about all four."}); !errors.Is(err, errHydraAtWork) {
 		t.Errorf("a long task begins beside it: %v", err)
 	}
-	close(held)
+	opens()
 	s, _ = hydraDone(t, a, s.ID)
 	if got := change(s.Messages[3].Content); got != 200 {
 		t.Errorf("a change once it's all there: %d", got)
