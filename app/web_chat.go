@@ -64,10 +64,7 @@ var webAskRe = regexp.MustCompile(`(?i)\b(search (the )?(web|internet)|web searc
 // decided ("" when none here could: then only a message that asks for a search outright is
 // searched for, by its own words).
 func (a *App) webQueries(ctx context.Context, earlier []SessionMessage, text string) ([]string, string) {
-	words := strings.TrimSpace(text)
-	if r := []rune(words); len(r) > 2000 {
-		words = string(r[:1500]) + "\n…\n" + string(r[len(r)-500:])
-	}
+	words := webAsked(text)
 	plain := func() []string {
 		if webAskRe.MatchString(words) {
 			return []string{cleanQuery(cutRunes(words, 160))}
@@ -81,6 +78,37 @@ func (a *App) webQueries(ctx context.Context, earlier []SessionMessage, text str
 	if model == "" {
 		return plain(), ""
 	}
+	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	opts := map[string]any{"temperature": 0, "num_predict": 120}
+	if numCtx > 0 {
+		opts["num_ctx"] = numCtx
+	}
+	reply, err := a.ollama.Client().ChatJSON(qctx, model, webQuestion(earlier, text), opts, webQueriesFormat)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, model
+		}
+		return plain(), ""
+	}
+	out, ok := readSearches(reply)
+	if !ok {
+		return plain(), ""
+	}
+	return out, model
+}
+
+// webAsked is as much of a message as the question about it shows.
+func webAsked(text string) string {
+	words := strings.TrimSpace(text)
+	if r := []rune(words); len(r) > 2000 {
+		words = string(r[:1500]) + "\n…\n" + string(r[len(r)-500:])
+	}
+	return words
+}
+
+// webQuestion asks what a message is to be searched for, and readSearches reads the answer: false when it can't be read.
+func webQuestion(earlier []SessionMessage, text string) []ChatMessage {
 	prev, prevQueries := "", []string(nil)
 	for i := len(earlier) - 1; i >= 0; i-- {
 		if m := earlier[i]; m.Role == "user" && m.By == "" && strings.TrimSpace(m.Content) != "" {
@@ -105,33 +133,22 @@ func (a *App) webQueries(ctx context.Context, earlier []SessionMessage, text str
 	case prev != "":
 		ask += "The message before it:\n" + prev + "\n\n"
 	}
-	ask += "The message:\n" + words
-	qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	opts := map[string]any{"temperature": 0, "num_predict": 120}
-	if numCtx > 0 {
-		opts["num_ctx"] = numCtx
-	}
-	reply, err := a.ollama.Client().ChatJSON(qctx, model, []ChatMessage{{Role: "system", Content: webQueriesPrompt}, {Role: "user", Content: ask}}, opts, webQueriesFormat)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, model
-		}
-		return plain(), ""
-	}
+	return []ChatMessage{{Role: "system", Content: webQueriesPrompt}, {Role: "user", Content: ask + "The message:\n" + webAsked(text)}}
+}
+
+func readSearches(reply string) (out []string, ok bool) {
 	var ans struct {
 		Searches []string `json:"searches"`
 	}
 	if !extractJSON(reply, &ans) {
-		return plain(), ""
+		return nil, false
 	}
-	var out []string
 	for _, q := range ans.Searches {
 		if q = cleanQuery(q); q != "" && !contains(out, q) && len(out) < webChatQueries {
 			out = append(out, q)
 		}
 	}
-	return out, model
+	return out, true
 }
 
 // webLine is what the model is given with a message: how to use the results, then each,

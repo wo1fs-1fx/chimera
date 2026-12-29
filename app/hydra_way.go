@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ type hydraWay struct {
 	when     string // what it's right for, for the question
 	sure     string // a second question, for what takes all computers a good while ("": none), and
 	saysSure string // the word its answer has to begin with
+	byHeart  bool   // nobody looks anything up for it, so what needs the web isn't for it
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
 }
@@ -90,7 +92,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
-	case l.filed == "" && l.hasTools(s) && aboutFiles.MatchString(l.goal):
+	case l.filed == "" && l.hasTools(s) && (aboutFiles.MatchString(l.goal) || fileIn(l.goal)):
 		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
@@ -101,6 +103,17 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 // aboutFiles are what a message has that wants something done with files. (A spreadsheet isn't among them: a table that's
 // looked up comes with one.)
 var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|pdfs?|power ?point|pptx|zip|desktop|downloads)\b`)
+
+// fileIn is whether one of a message's words is a file or a folder with its path, or the name of a document: "for each thing in
+// ~/Documents/prices.csv". Not what only looks like a file's name, as Node.js does, nor the address of a page.
+func fileIn(text string) bool {
+	return slices.ContainsFunc(strings.Fields(text), func(w string) bool {
+		w = strings.Trim(w, "\"'`“”‘’()[]<>,;:.!?*")
+		return !strings.Contains(w, "://") && (onDiskRe.MatchString(w) || documentRe.MatchString(w))
+	})
+}
+
+var documentRe = regexp.MustCompile(`(?i)^[^/@]*[^/@.]\.(txt|md|csv|tsv|jsonl?|xml|log|rtf|pdf|docx?|xlsx?|pptx?|od[tsp]|epub|zip|html?|py)$`)
 
 // hasTools is whether the chat's own model may work on this computer.
 func (l *hydraLead) hasTools(s *Session) bool {
@@ -166,14 +179,19 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 	if len(who) == 0 {
 		return nil, nil
 	}
-	model, target, here, most := who[0].model, who[0].device, who[0].here, hydraWayTime
+	model, target, here, most, window := who[0].model, who[0].device, who[0].here, hydraWayTime, 0
 	_, engine := engineID(l.req.Model)
 	if !engine {
 		reply := historyTokens(m.history) + 2048
 		need = max(need, reply+l.app.thinkingRoom(l.req, reply))
 		model, target, here, most = l.req.Model, l.req.Target, l.req.Here && l.req.Model != "", hydraWayLoads
+		if gen.tools != nil { // with its tools it may be another model's, and its window is always the same
+			if t, ok := l.app.ollamaModel(gen.tools.model); ok {
+				model, target, here, window = t.Name, "", true, toolsWindow(t)
+			}
+		}
 		if m.ready != nil {
-			m.ready()
+			m.ready(ctx)
 		}
 	}
 	ctx, stop := context.WithCancel(ctx)
@@ -184,6 +202,10 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 	ask = func(q submitReq) (string, bool) {
 		req := submitReq{Model: model, Target: target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: max(need, q.NeedCtx),
 			Messages: q.Messages, Options: q.Options, Purpose: "Hydra: how to do it"}
+		if window > 0 && q.NeedCtx <= window {
+			req.NeedCtx, req.Options = window, maps.Clone(q.Options)
+			req.Options["num_ctx"] = window
+		}
 		var said strings.Builder
 		ev := l.app.gens.promptOn(ctx, gen, req, here, func(ev genEvent) {
 			switch ev.Type {
@@ -231,9 +253,35 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 				return nil, unsure
 			}
 		}
+		if w.byHeart && l.needsWeb(ctx, gen, one) {
+			return nil, "it needs the web, and one computer looks that up for all of it"
+		}
 		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
 	return nil, firstOf(why, unsure)
+}
+
+// needsWeb is whether a message wants something from the web, as every message is looked at before its reply (web_chat.go).
+// Whoever cuts it into pieces knows nothing of today, and the pages a piece was written from would stand under none of them.
+// one asks whoever has just said which way is best: a small model of Ollama's here would be loaded beside a chat's engine.
+func (l *hydraLead) needsWeb(ctx context.Context, gen *generation, one func(q submitReq) (string, bool)) bool {
+	s, err := l.app.sessions.Get(l.run)
+	if err != nil || l.req.NoWeb || s.NoWeb || !l.app.webOn() {
+		return false
+	}
+	if webAskRe.MatchString(l.goal) {
+		return true
+	}
+	gen.emit(genEvent{Type: "status", Reason: "Seeing whether this needs the web…"})
+	earlier := s.Messages[:max(0, len(s.Messages)-2)]
+	var searches []string
+	if _, engine := engineID(l.req.Model); engine {
+		said, _ := one(submitReq{Messages: webQuestion(earlier, l.goal), Options: map[string]any{"num_predict": 120, "temperature": 0}})
+		searches, _ = readSearches(said)
+	} else {
+		searches, _ = l.app.webQueries(ctx, earlier, l.goal)
+	}
+	return len(searches) > 0
 }
 
 func beginsWith(answer, word string) bool {

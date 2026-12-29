@@ -43,9 +43,9 @@ function hydraWho() {
     if (!m || (named && normModel(m.name) !== want && (d.models || []).some((x) => normModel(x.name) === want))) continue; // the picked one doesn't take part, and another would push it out there
     out.push(seats(d, m, false));
   }
-  const own = () => { // this computer: an engine that's up, if it's lent; nothing beside the chat's own engine; else its Ollama, lending or not
+  const own = () => { // this computer: an engine that's up, if it's lent; nothing beside the chat's own engine or a cable pair's layers; else its Ollama, lending or not
     const lends = me && takesPart(me);
-    if (engineFor($("#sel-model").value) || (me && layers(me))) return null;
+    if (engineFor($("#sel-model").value) || S.device.holding || (me && layers(me))) return null;
     if (up) { const m = lends && best(me.models, (x) => x.engine && (S.engines || []).some((e) => e.id === x.name && hydraEngineUp(e))); return m ? seats(me, m, true) : null; }
     if (me && me.gives_way && out.length) return null;
     const m = best(ollamaModels(), (x) => !x.engine, true);

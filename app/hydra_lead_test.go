@@ -222,6 +222,9 @@ func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
 		"it's about files": func(s *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
 			s.ToolsOn, l.goal = true, "Write ten texts and put them into a Word document."
 		},
+		"which this chat's own model can work with": func(s *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
+			s.ToolsOn, l.goal = true, "Write a text for each thing in ~/Papers/prices.csv, with its price."
+		},
 		"step of a run":    func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.StepOf = "r" },
 		"of Chimera's own": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) { m.By = byChimera },
 		"/parallax is made in": func(_ *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
@@ -723,7 +726,7 @@ func TestThePiecesTitlesLookAlike(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	for _, same := range [][]string{{"**A**\n\nx", "**B**\n\ny", "# C\n\nz"}, {"# A", "# B"}, {"one", "two"}, {"# A\n\n**b**"}} {
+	for _, same := range [][]string{{"**A**\n\nx", "**B**\n\ny", "# C\n\nz"}, {"# A", "# B"}, {"one", "two"}, {"# A\n\n**b**"}, {"# Both\n\n## A\n\nx", "## B\n\ny"}} {
 		if got := alikeTitles(pieces(same...)); !slices.Equal(got, same) {
 			t.Errorf("%q became %q", same, got)
 		}
@@ -780,7 +783,7 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 	}
 	local := []ModelInfo{chat, model("mine:70b", 70, func(m *ModelInfo) { m.Places = 2 })} // the second isn't shared
 	who := func(d []DeviceView, up string, q hydraAsker) string {
-		here := hydraHere{up: up != "", runs: func(name string) bool { return name == up }, models: local}
+		here := hydraHere{up: up != "" && up != "layers", holds: up == "layers", runs: func(name string) bool { return name == up }, models: local}
 		n, order := map[string]int{}, []string{}
 		for _, l := range hydraLanesOf(d, Config{DeviceID: "me", DeviceName: "Studio", Owner: "Alex"}, here, q) {
 			k := l.name + " " + l.model
@@ -816,6 +819,7 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 		{what: "and it's up", up: "big:200b", q: hydraAsker{want: enginePrefix + "big:200b", engine: true}, who: others},
 		{what: "its person needs this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.GivesWay = true }), who: others},
 		{what: "a cable pair's layers fill this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.Pairs = []PairView{{Role: "helper", State: "holding"}} }), who: others},
+		{what: "and its host hasn't heard of that yet", up: "layers", q: hydraAsker{want: "chat:30b"}, who: others},
 		{what: "one lent by name only, picked on its computer", q: hydraAsker{want: "asked:120b", target: "laptop"}, who: "here mine:70b ×2, Laptop asked:120b ×2, Sam's theirs:20b ×1"},
 		{what: "and picked elsewhere", q: hydraAsker{want: "asked:120b"}, who: "here mine:70b ×2, Laptop own:35b ×2, Sam's theirs:20b ×1"},
 	} {
@@ -838,6 +842,12 @@ func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 		"Write 12 poems about cats": true, "A pixel art game with four worlds": true, "all national parks with their size": true, "Escribe quince cuentos cortos para niños sobre animales, cada uno de una página.": true} {
 		if got := mayBeMore(say); got != want {
 			t.Errorf("%q: %v", say, got)
+		}
+	}
+	for say, want := range map[string]bool{"one for each thing in ~/Papers/prices.csv, please": true, "Read “prices.csv” first": true, `look into C:\Texts\old`: true, "ten texts about Node.js and/or Vue.js": false,
+		"what stands on https://acme.example/shop.html": false, "Call /help. 24/7, that is, at Acme.com": false, "e.g. three of them...": false} {
+		if fileIn(say) != want {
+			t.Errorf("%q names a file: %v", say, !want)
 		}
 	}
 	for say, want := range map[string]bool{"action": true, " **Action**, a platformer": true, "Board, not action": false, "": false} {

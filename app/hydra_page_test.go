@@ -135,6 +135,13 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 		device("cable", "Cable", func(d *DeviceView) { d.Pairs = []PairView{{Role: "host", State: "ready"}} }, model("mid:14b", 14)))
 	add("small ones beside a big one", "", false, false, me(slots(4), false), device("old", "Old", nil, model("little:7b", 7)), device("other", "Other", nil, model("some:12b", 12)))
 	add("one lent by name only, picked on its computer", "dev:attic:asked:120b", false, false, me(slots(4), false), attic)
+	a.cable.mu.Lock()
+	a.cable.layers = &layerServer{hostName: "Attic", exited: make(chan struct{})}
+	a.cable.mu.Unlock()
+	add("a cable pair's layers fill this one, and the network hasn't heard of that yet", "", false, false, me(slots(4), false), attic)
+	a.cable.mu.Lock()
+	a.cable.layers = nil
+	a.cable.mu.Unlock()
 	b, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +150,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	if err := os.WriteFile(f, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2"} {
+	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2", 20: "Attic: mid:14b-quick x2"} {
 		if cases[i].Who != want {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
 		}

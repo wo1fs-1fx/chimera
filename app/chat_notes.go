@@ -154,9 +154,9 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 		n.Memory = a.memory.Active()
 		folderFiles = !a.memory.Get().FolderFilesOff
 	}
-	if sess.Group != "" {
+	if group := a.groupOf(sess); group != "" {
 		for _, g := range a.sessions.Groups() {
-			if g.ID == sess.Group && g.Notes != "" {
+			if g.ID == group && g.Notes != "" {
 				n.GroupName, n.Group = g.Name, g.Notes
 			}
 		}
@@ -165,6 +165,19 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 		n.FolderFile, n.Folder, n.FolderSkip = folderNotes(sess.Folder)
 	}
 	return n
+}
+
+// groupOf is the group whose notes go with a chat: a step of Hydra's is in none itself, and its run's chat may be in one. (A
+// script says itself what its steps are to know.)
+func (a *App) groupOf(sess *Session) string {
+	if sess.StepOf != "" {
+		if run, err := a.sessions.Get(sess.StepOf); err == nil {
+			if m := runMessage(run, sess.ID); m != nil && m.LongRun.Hydra {
+				return run.Group
+			}
+		}
+	}
+	return sess.Group
 }
 
 // toldNotes is what the model has been told so far in a chat: the notes after the

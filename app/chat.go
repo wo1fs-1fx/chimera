@@ -410,7 +410,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	if g.app.hydraLeads(sess.ID) {
-		return nil, errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
+		return nil, errHydraAtWork
 	}
 	userAt := time.Now()
 	var kept SessionMessage   // the message answered again, or changed: it keeps its files
@@ -878,22 +878,28 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// only when the reply may load a model here. Stop works meanwhile: the reply then ends as
 	// soon as it starts (each run checks gen.cancelled as it sets its own cancel).
 	here := req.Here || req.Offline || req.Target == ""
-	giveWay := func() {
+	ready := func(ctx context.Context) {
 		if req.Step != nil && !here { // a run's step on another computer: nothing begins here
 			return
 		}
+		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
+		g.app.engines.StopAllTyped(ctx, say, here)
+		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
+			g.app.ollama.soon(ctx, say)
+		}
+	}
+	giveWay := func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		gen.mu.Lock()
 		if gen.cancelFn == nil {
 			gen.cancelFn = cancel
 		}
-		gen.mu.Unlock()
-		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
-		g.app.engines.StopAllTyped(ctx, say, here)
-		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
-			g.app.ollama.soon(ctx, say)
+		if gen.cancelled { // while Hydra looked at it, say
+			cancel()
 		}
+		gen.mu.Unlock()
+		ready(ctx)
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
@@ -955,7 +961,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	go func() {
-		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: giveWay}) { // all your computers do it (hydra_lead.go)
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: ready}) { // all your computers do it (hydra_lead.go)
 			return
 		}
 		write()

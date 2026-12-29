@@ -16,12 +16,13 @@ func atWork(t *testing.T, a *App, o *toolsOllama) *generation {
 	t.Helper()
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	begun := make(chan bool, 4)
+	waits, _ := heldUp(t)
 	o.answers = func(said string) string {
 		if strings.Contains(said, "Write about spring") {
 			return "Buds."
 		}
 		begun <- true
-		time.Sleep(3 * time.Second)
+		waits()
 		return "Late."
 	}
 	gen := hydraSends(t, a, chatReq{Message: seasons})
@@ -59,7 +60,7 @@ func TestHydraRunEndsWithItsChat(t *testing.T) {
 func TestHydraRunAsChimeraQuits(t *testing.T) {
 	a, o := switchApp(t)
 	gen := atWork(t, a, o)
-	a.hydraQuits(5 * time.Second)
+	a.Shutdown()
 	s, err := a.sessions.Get(gen.sessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +178,8 @@ func TestARunsFolderIsNobodyElses(t *testing.T) {
 func TestPiecesCallNoSkills(t *testing.T) {
 	a, o := switchApp(t)
 	a.skills.installBuiltins()
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true }) // nor do its words pick one, where Settings lets them
+	o.summary = "kanban-board"
 	o.next(toolsSay("A page."))
 	gen := hydraSends(t, a, chatReq{Message: "/signal a page for my farm"})
 	if s, _ := a.sessions.Get(gen.sessionID); len(s.Messages[0].Skills) == 0 && s.Messages[0].SkillLine == "" {
