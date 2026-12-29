@@ -166,13 +166,29 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 		value string
 		at    []int
 		want  string
-	}{{"APS-C CMOS, 26 MP", []int{3}, "Sensor size: 23.6 mm × 15.6 mm (APS-C) … Maximum resolution: 26 MP … Sensor type: CMOS"}, {"APS-C 26 MP", []int{4, 3}, "Sensor size: 23.6 mm × 15.6 mm (APS-C) Maximum resolution: 26 MP"}, {"APS-C 40 MP", []int{3}, ""}, {"CMOS", []int{2}, "Sensor type: CMOS"}} {
+	}{{"APS-C CMOS, 26 MP", []int{3}, "Sensor type: CMOS … Sensor size: 23.6 mm × 15.6 mm (APS-C) … Maximum resolution: 26 MP"}, {"APS-C 26 MP", []int{4, 3}, "Sensor size: 23.6 mm × 15.6 mm (APS-C) … Maximum resolution: 26 MP"}, {"APS-C 40 MP", []int{3}, ""}, {"CMOS", []int{2}, "Sensor type: CMOS"}} {
 		cell, why, _ := mount.hold(tableSaid{x.value, x.at}, parts, x1, all)
 		if x.value == "APS-C 40 MP" {
 			x.want = "Sensor: APS-C, 40 MP" // it stands on the other page, whole
 		}
 		if cell.Words != x.want {
 			t.Errorf("%s: %+v, %s", x.value, cell, why)
+		}
+	}
+	// Only the lines it needs, and of a long one only the sentence.
+	parts = []tableLine{{"Weight: 574 g", "a"}, {"The Harbor X1 came late. It has an APS-C sensor. Many bought one.", "a"}, {"Maximum resolution: 26 MP", "a"}}
+	if cell, why, _ := mount.hold(tableSaid{"APS-C 26 MP", []int{3, 1, 2}}, parts, x1, all); cell.Words != "It has an APS-C sensor. … Maximum resolution: 26 MP" {
+		t.Errorf("%+v, %s", cell, why)
+	}
+	parts = []tableLine{{"It has a CMOS sensor. It is of the APS-C kind.", "a"}, {"The CMOS came first. It takes pictures of 26 MP.", "a"}}
+	if cell, why, _ := mount.hold(tableSaid{"APS-C CMOS 26 MP", []int{1, 2}}, parts, x1, all); cell.Words != "It is of the APS-C kind. … The CMOS came first. It takes pictures of 26 MP." {
+		t.Errorf("%+v, %s", cell, why)
+	}
+	// What a thing costs now isn't what it cost at its launch: a second reader looks at that.
+	launch := aColumn(tableNumber, "Price at launch", "US dollars")
+	for words, doubt := range map[string]bool{"The Harbor X1 can currently be found for just under US$1,700.": true, "The Harbor X1 was launched at US$1,700.": false} {
+		if cell, _, got := launch.hold(tableSaid{"$1,700", []int{1}}, []tableLine{{words, "a"}}, x1, all); cell.Value != "1,700" || (got != "") != doubt {
+			t.Errorf("%s: %+v, %q", words, cell, got)
 		}
 	}
 	belongs, why, said := readAnswers("**BELONGS:** no, it's a lens (a zoom).\n\n1: 440 g [3]\n2. NOT THERE\n3: 5 [1]", 2)

@@ -100,6 +100,9 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			why = firstOf(why, bad)
 			return false
 		}
+		if got.doubt == "" && thenRe.MatchString(c.Name+" "+c.Counts) && nowRe.MatchString(words) {
+			got.doubt = "its words speak of now, and the column of back then"
+		}
 		got.cell.Words, got.cell.URL, got.cell.How = rowPart(words, got.at), url, tableOnce
 		cell, why, doubt = got.cell, "", got.doubt
 		return true
@@ -108,6 +111,11 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	for _, n := range at {
 		if try(lines[n-1].text, lines[n-1].url) {
 			return cell, why, doubt
+		}
+	}
+	if c.Kind == tableWords && len(at) > 0 { // a few words put together from several lines
+		if words := c.gathered(value, at, lines, t, all); words != "" && try(words, lines[at[0]-1].url) {
+			return cell, "", doubt
 		}
 	}
 	for _, n := range at { // what it's about stands in one line and the answer in the next
@@ -119,11 +127,6 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			if try(lines[a-1].text+" "+lines[b-1].text, lines[a-1].url) {
 				return cell, "", doubt
 			}
-		}
-	}
-	if c.Kind == tableWords && len(at) > 0 { // a few words put together from several lines of one page
-		if words := c.gathered(value, at, lines, t, all); words != "" && try(words, lines[at[0]-1].url) {
-			return cell, "", doubt
 		}
 	}
 	was := why
@@ -140,6 +143,11 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	}
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
 }
+
+var (
+	thenRe = regexp.MustCompile(`(?i)\b(?:launch(?:ed)?|introduct\w*|introductory|original(?:ly)?|debut|first (?:sold|sale|price|day)|at release|back then)\b`)
+	nowRe  = regexp.MustCompile(`(?i)\b(?:currently|nowadays|today|right now|these days|used|second[- ]hand|refurbished|pre-owned)\b`)
+)
 
 // rowPart is what of a long row goes with a cell: how it begins, which says what it's about, and the part with the value.
 func rowPart(words string, at int) string {
@@ -414,27 +422,34 @@ func (c *tableColumn) lacks(value, words string) (miss []string) {
 	return miss
 }
 
-// gathered is the lines a few words were put together from, three at most and all of one page: "APS-C" stands in one, "26 MP"
-// in another. "" when they don't have it all.
+// gathered is the lines a few words were put together from, all of one page: "APS-C" stands in one, "26 MP" in another. Only
+// those it needs, in the page's order, and of a long one only the sentence. "" when they don't have it all.
 func (c *tableColumn) gathered(value string, at []int, lines []tableLine, t *tableThing, all []*tableThing) string {
-	first := lines[at[0]-1]
-	words := first.text
+	url := lines[at[0]-1].url
+	var take []int
+	words := func(ns []int) string {
+		var s []string
+		for _, n := range ns {
+			s = append(s, lines[n-1].text)
+		}
+		return strings.Join(s, " … ")
+	}
 	add := func(n int) {
-		if l := lines[n-1]; l.url == first.url && !strings.Contains(words, l.text) && t.strays(l.text, -1, all) == "" {
-			words += " … " + l.text
+		if l := lines[n-1]; l.url == url && !slices.Contains(take, n) && t.strays(l.text, -1, all) == "" {
+			take = append(take, n)
 		}
 	}
-	for _, n := range at[1:min(len(at), 3)] {
+	for _, n := range at[:min(len(at), 4)] {
 		add(n)
 	}
-	for range 2 {
-		miss := c.lacks(value, words)
+	for range 3 {
+		miss := c.lacks(value, words(take))
 		if len(miss) == 0 {
-			return words
+			break
 		}
 		best, most := 0, 0
 		for i, l := range lines {
-			if l.url != first.url || strings.Contains(words, l.text) {
+			if l.url != url || slices.Contains(take, i+1) {
 				continue
 			}
 			n := 2 * (len(miss) - len(c.lacks(strings.Join(miss, " "), l.text)))
@@ -450,10 +465,45 @@ func (c *tableColumn) gathered(value string, at []int, lines []tableLine, t *tab
 		}
 		add(best)
 	}
-	if len(c.lacks(value, words)) > 0 {
+	if len(take) == 0 || len(c.lacks(value, words(take))) > 0 {
 		return ""
 	}
-	return words
+	for i := len(take) - 1; i >= 0 && len(take) > 1; i-- {
+		if rest := slices.Delete(slices.Clone(take), i, i+1); len(c.lacks(value, words(rest))) == 0 {
+			take = rest
+		}
+	}
+	slices.Sort(take)
+	if len(take) > 3 {
+		return ""
+	}
+	out := make([]string, len(take))
+	for i, n := range take {
+		out[i] = lines[n-1].text
+	}
+	for i, whole := range out {
+		for _, s := range sentencesOf(whole) {
+			if out[i] = s; len(c.lacks(value, strings.Join(out, " … "))) == 0 {
+				break
+			}
+			out[i] = whole
+		}
+	}
+	return strings.Join(out, " … ")
+}
+
+// sentencesOf is some words cut into their sentences.
+func sentencesOf(words string) (parts []string) {
+	from := 0
+	for _, m := range webSentenceEnd.FindAllStringIndex(words, -1) {
+		if !shortened(words[:m[0]]) {
+			parts, from = append(parts, strings.TrimSpace(words[from:m[1]])), m[1]
+		}
+	}
+	if rest := strings.TrimSpace(words[from:]); rest != "" {
+		parts = append(parts, rest)
+	}
+	return parts
 }
 
 // checkWords is for a few words: all of them stand there, in some form.
@@ -479,16 +529,7 @@ func (c *tableColumn) checkQuote(value, words string) (h tableHeld, why string) 
 	if len(said) < 3 {
 		return h, "a sentence of the page is wanted"
 	}
-	var parts []string
-	from := 0
-	for _, m := range webSentenceEnd.FindAllStringIndex(words, -1) {
-		if !shortened(words[:m[0]]) {
-			parts, from = append(parts, strings.TrimSpace(words[from:m[1]])), m[1]
-		}
-	}
-	if rest := strings.TrimSpace(words[from:]); rest != "" {
-		parts = append(parts, rest)
-	}
+	parts := sentencesOf(words)
 	var take []string
 	got := map[string]bool{}
 	for _, p := range parts {
