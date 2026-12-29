@@ -1435,6 +1435,12 @@ func TestAnotherProgramsAnswerFromChimerasOwnIsntCutOff(t *testing.T) {
 	longWait(t, "Chimera's own Ollama", o.ours)
 	writes.Store(true)
 	time.Sleep(2 * ownIdle)
+	p := o.ollama.places
+	p.look(o.ollama.Client().Base, "0.40.21", false) // as somebody looks at it, what it has loaded isn't forgotten in between
+	if p.mu.Lock(); !p.loaded {
+		t.Error("a look forgets that a model is loaded")
+	}
+	p.mu.Unlock()
 	askPage(o.App, "/api/settings", `{"max_slots": 3}`)
 	longWait(t, "it to be seen that another program uses it", func() bool { o.ollama.Kick(); return !o.ollama.places.waits() })
 	for range 15 { // longer than Ollama's own app would wait for it at the door
