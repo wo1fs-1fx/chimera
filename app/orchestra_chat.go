@@ -98,8 +98,8 @@ type orchReply struct {
 }
 
 // orchestratorTried stays false until the points of the orchestrator's first review are mended and it has run with real
-// models (Dec 26 2026). Until then nobody can switch it on, nor the programs it would work in (programs.go), whatever
-// the settings say.
+// models (Dec 26 2026). Until then nobody can switch it on, whatever the settings say. The open programs it would work in
+// (programs.go) don't wait for it: a chat can work in one.
 var orchestratorTried = false
 
 var errOrchestratorUntried = errors.New("the orchestrator is still in the making, so it can't be switched on yet")

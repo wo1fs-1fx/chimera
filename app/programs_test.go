@@ -549,7 +549,8 @@ func TestARealBlenderWithItsServer(t *testing.T) {
 	if blender == "" || p.at() == "" {
 		t.Skip("CHIMERA_TEST_OPEN_BLENDER isn't set, or Blender's server isn't here")
 	}
-	if p.open() {
+	open := func() bool { return portBusy(p.Port) }
+	if open() {
 		t.Fatal("a Blender listens already, and what's open in it may be the person's")
 	}
 	cmd := exec.Command(blender, "--factory-startup", "--online-mode", "--no-window-focus", "--window-geometry", "60", "60", "1200", "800", "--python-expr",
@@ -559,7 +560,7 @@ func TestARealBlenderWithItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	waitFor(t, "Blender to listen", p.open)
+	waitFor(t, "Blender to listen", open)
 
 	const code = "import bpy\nbpy.ops.mesh.primitive_cube_add(size=1.5, location=(2.6, -1.2, 0.75))\nbpy.context.object.name = 'Crate'\nresult = {'made': bpy.context.object.name}"
 	quoted, _ := json.Marshal(code)

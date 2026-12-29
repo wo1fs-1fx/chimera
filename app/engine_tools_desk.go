@@ -98,13 +98,16 @@ type ToolCard struct {
 }
 
 // toolKit is what a chat offers: its set, whether its engine sees, and from set 13 on which wording, which of
-// its tools (nil: all of them) and the cards of the person's apps.
+// its tools (nil: all of them) and the cards of the person's apps. Last come the tools of the open programs it works
+// in, which may be all it has (only; programs_chat.go).
 type toolKit struct {
-	set   int
-	sees  bool
-	short bool
-	names []string
-	cards []ToolCard
+	set      int
+	sees     bool
+	short    bool
+	names    []string
+	cards    []ToolCard
+	programs []ChatProgram
+	only     bool
 }
 
 // kitOf is what a chat started with.
@@ -112,11 +115,14 @@ func kitOf(st *ChatStart) toolKit {
 	if st == nil {
 		return toolKit{}
 	}
-	return toolKit{set: st.Tools, sees: st.Sees, short: st.Short, names: st.ToolNames, cards: st.Cards}
+	return toolKit{set: st.Tools, sees: st.Sees, short: st.Short, names: st.ToolNames, cards: st.Cards, programs: st.Programs, only: st.OnlyPrograms}
 }
 
 // all are the names of the wording's tools.
 func (k toolKit) all() []string {
+	if k.only {
+		return nil
+	}
 	if k.set >= toolSetReach && k.short {
 		return reachShortNames
 	}
@@ -144,6 +150,11 @@ func (k toolKit) list() []string {
 		}
 		out = append(out, c.ID)
 	}
+	for _, c := range k.programs {
+		for _, t := range c.Tools {
+			out = append(slices.Clip(out), t.ID)
+		}
+	}
 	return out
 }
 
@@ -159,8 +170,26 @@ func (k toolKit) card(name string) (ToolCard, bool) {
 	return ToolCard{}, false
 }
 
-// defs is the request's "tools": the same bytes for as long as the chat has this kit.
+// defs is the request's "tools": the same bytes for as long as the chat has this kit. A program's come after the others,
+// which are what they'd be without it.
 func (k toolKit) defs() json.RawMessage {
+	var theirs []string
+	for _, c := range k.programs {
+		for _, t := range c.Tools {
+			theirs = append(theirs, t.Def)
+		}
+	}
+	switch {
+	case k.only:
+		return json.RawMessage("[\n" + strings.Join(theirs, ",\n") + "\n]")
+	case len(theirs) > 0:
+		return addDef(k.ownDefs(), strings.Join(theirs, ",\n"))
+	}
+	return k.ownDefs()
+}
+
+// ownDefs are the definitions of Chimera's own tools and of the person's apps.
+func (k toolKit) ownDefs() json.RawMessage {
 	if k.set < toolSetDesk {
 		return toolDefsOf(k.set, k.sees)
 	}
@@ -215,7 +244,7 @@ func (ts *toolSet) kit() toolKit {
 	if set == 0 {
 		set = toolSetRead
 	}
-	return toolKit{set: set, sees: ts.sees, short: ts.short, names: ts.names, cards: ts.cards}
+	return toolKit{set: set, sees: ts.sees, short: ts.short, names: ts.names, cards: ts.cards, programs: ts.programs, only: ts.only}
 }
 
 // toolWords is the chat's tools for what the model is told: "a, b, c and d".

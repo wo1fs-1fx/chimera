@@ -74,7 +74,7 @@ type Grant struct {
 }
 
 // covers says whether this yes holds for need: the same thing, or something in the same folder (a folder that
-// may be changed may be read).
+// may be changed may be read). One for an open program from since the chat read the web holds as one from before does.
 func (g Grant) covers(need Grant) bool {
 	switch need.Kind {
 	case "read", "change":
@@ -82,7 +82,7 @@ func (g Grant) covers(need Grant) bool {
 	case "names":
 		return (g.Kind == "names" || g.Kind == "read" || g.Kind == "change") && inDir(g.What, need.What)
 	}
-	return g.Kind == need.Kind && g.What == need.What
+	return g.Kind == need.Kind && (g.What == need.What || g.Kind == "program" && g.What == need.What+sinceTheWeb)
 }
 
 // inDir says whether path is dir or in it. Both are real paths (links followed).
@@ -325,30 +325,52 @@ func (p *permits) saidNoElsewhere(n int) {
 // eachTime asks for something that's asked about each time it's done, whatever was said before. what names it: a no to it
 // holds for the rest of the reply, and after noMax of them nothing more is asked, as in allow. asked says whether they were.
 func (p *permits) eachTime(ctx context.Context, what string, ask Ask) (asked bool, err error) {
+	_, asked, err = p.askOnce(ctx, what, func() bool { return false }, Grant{}, ask)
+	return asked, err
+}
+
+// sinceTheWeb marks a yes for the rest of a chat that was given once the chat had read the web.
+const sinceTheWeb = ", since it read the web"
+
+// forChat is eachTime for what a yes may cover for the rest of the chat (need), and never for every one. In a chat that has
+// read the web (web) only a yes from since then does: what a page said may have steered the model. how is what allowed it.
+func (p *permits) forChat(ctx context.Context, what string, need Grant, web bool, ask Ask) (how string, asked bool, err error) {
+	if web {
+		need.What += sinceTheWeb // it takes the place of the one from before (covers): one row in Session, one to take back
+	}
+	ask.Fresh = true // which offers none for every chat
+	return p.askOnce(ctx, what, func() bool { return p.allowedHere(need) }, need, ask)
+}
+
+// askOnce asks what eachTime and forChat do, unless a yes from before covers it.
+func (p *permits) askOnce(ctx context.Context, what string, covered func() bool, need Grant, ask Ask) (how string, asked bool, err error) {
 	if p == nil || p.gen == nil {
-		return false, errNobodyHere
+		return "", false, errNobodyHere
 	}
 	p.asking.Lock()
 	defer p.asking.Unlock()
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return "", false, err
+	}
+	if covered() {
+		return permitWords(AskAnswer{}, true), false, nil
 	}
 	p.mu.Lock()
 	again, many := slices.Contains(p.no, what), len(p.no)+p.elsewhere >= noMax
 	p.mu.Unlock()
 	switch {
 	case again:
-		return false, errSaidNo
+		return "", false, errSaidNo
 	case many:
-		return false, errors.New(notAskedAnyMore)
+		return "", false, errors.New(notAskedAnyMore)
 	}
-	_, err = p.permit(ctx, Grant{}, ask)
+	ans, err := p.permit(ctx, need, ask)
 	if errors.Is(err, errSaidNo) {
 		p.mu.Lock()
 		p.no = append(p.no, what)
 		p.mu.Unlock()
 	}
-	return true, err
+	return permitWords(ans, false), true, err
 }
 
 // did keeps what was done past the chat's folder by a tool that has no tool set, or what was refused (actions.jsonl).

@@ -659,6 +659,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad request")
 		return
 	}
+	req.phone = phoneOf(r) != nil
 	gen, err := a.gens.Start(req)
 	if err != nil {
 		writeErr(w, 409, refusedWords(err))

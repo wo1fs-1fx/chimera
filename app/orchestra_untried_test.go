@@ -13,8 +13,8 @@ import (
 // The orchestrator's own tests try it as it will be once it's ready.
 func init() { orchestratorTried = true }
 
-// Until it is, nobody gets at it: not by a message, whatever the settings say, not by the settings, and no program is
-// switched on for it, nor used if it was on already.
+// Until it is, nobody gets at it: not by a message, whatever the settings say, and not by the settings. An open program
+// doesn't wait for it: chats work in one, too (programs_chat.go).
 func TestTheOrchestratorCantBeSwitchedOnYet(t *testing.T) {
 	orchestratorTried = false
 	defer func() { orchestratorTried = true }()
@@ -41,11 +41,12 @@ func TestTheOrchestratorCantBeSwitchedOnYet(t *testing.T) {
 	if code, says := post("/api/settings", `{"orchestrator":false}`); code != 200 {
 		t.Errorf("switched off: %d %s", code, says)
 	}
-	if code, says := post("/api/programs/blender", `{"on":true}`); code != 409 || !strings.Contains(says, "still in the making") {
+	a.programs.knows = []outsideProgram{{ID: "gone", Name: "Gone"}}
+	if code, says := post("/api/programs/gone", `{"on":true}`); code != 404 || !strings.Contains(says, "Gone's server isn't on this computer") {
 		t.Errorf("a program: %d %s", code, says)
 	}
-	if code, _ := post("/api/programs/blender", `{"on":false}`); code == 409 {
-		t.Error("a program can't be switched off")
+	if code, says := post("/api/programs/gone", `{"on":false}`); code != 200 {
+		t.Errorf("a program switched off: %d %s", code, says)
 	}
 }
 

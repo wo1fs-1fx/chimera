@@ -123,6 +123,10 @@ type mcpSaid struct {
 	Words    string
 	Pictures []mcpPicture
 	Failed   bool
+	whole    string // its words before they were cut to size
+
+	left bool          // the call broke off after a program had been given it, which goes on with it then (programs.go)
+	took time.Duration // how long it took
 }
 
 type mcpPicture struct {
@@ -497,18 +501,27 @@ func readMCPSaid(raw json.RawMessage) (said mcpSaid, err error) {
 		words = append(words, string(r.Structured))
 	}
 	said.Words = strings.TrimSpace(strings.Join(words, "\n"))
-	// Some say in their answer that it went wrong, and nowhere else: Blender's does.
-	var status struct {
+	said.Failed = said.Failed || mcpSaysError(r.Structured) || mcpSaysError([]byte(said.Words))
+	said.whole = said.Words
+	said.Words = cutMiddle(said.Words, mcpWordsMax, "")
+	return said, nil
+}
+
+// mcpSaysError says whether an answer says that it went wrong. Some say so there, and nowhere else: Blender's does, and
+// where it's one of its own tools that couldn't, inside an answer that says it's fine.
+func mcpSaysError(answer json.RawMessage) bool {
+	var a struct {
+		Status string          `json:"status"`
+		Result json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(answer, &a) != nil {
+		return false
+	}
+	var in struct {
 		Status string `json:"status"`
 	}
-	if json.Unmarshal(r.Structured, &status) != nil || status.Status == "" {
-		_ = json.Unmarshal([]byte(said.Words), &status)
-	}
-	said.Failed = said.Failed || status.Status == "error"
-	if len(said.Words) > mcpWordsMax {
-		said.Words = strings.ToValidUTF8(said.Words[:mcpWordsMax], "") + "\n(The rest was left out: it was too long.)"
-	}
-	return said, nil
+	_ = json.Unmarshal(a.Result, &in) // anything may stand there
+	return a.Status == "error" || a.Status != "" && in.Status == "error"
 }
 
 func (m *mcpServer) ended() bool {

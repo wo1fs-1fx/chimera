@@ -75,6 +75,10 @@ type ChatStart struct {
 	Short     bool       `json:"short,omitempty"`
 	ToolNames []string   `json:"tool_names,omitempty"`
 	Cards     []ToolCard `json:"cards,omitempty"`
+	// Programs are the open programs the chat works in (Session.WorkIn), each with its tools and what's said of it as they
+	// were sent: they go after the rest. OnlyPrograms: a model in Ollama has nothing but those (programs_chat.go).
+	Programs     []ChatProgram `json:"programs,omitempty"`
+	OnlyPrograms bool          `json:"only_programs,omitempty"`
 }
 
 // Going back to 1.2.0: it refuses every call of a tool set it doesn't know. So a chat on a newer one than its last,
@@ -515,7 +519,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 	// started with any more (no tools, or no note): the note and tools as they are now
 	// (the newest set), kept from here. chat.go hands RunWith that set. It sees pictures
 	// only with that set's seeing twin.
-	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = engine, 0, nil, false, false, nil, nil
+	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards, st.OnlyPrograms = engine, 0, nil, false, false, nil, nil, false
 	kit := toolKit{}
 	if can { // the tools that can work here, now
 		kit = g.app.startKit(g.app.engines.mostContext(engine), sees)
@@ -585,8 +589,8 @@ func startTokens(st *ChatStart) int {
 		return 0
 	}
 	n := 0
-	if st.Note != "" {
-		n = estimateTokens(st.Note) + roomLineTokens
+	if note := st.told(); note != "" {
+		n = estimateTokens(note) + roomLineTokens
 	}
 	if st.Tools > 0 {
 		n += kitOf(st).tokens()
@@ -609,10 +613,11 @@ type sessionView struct {
 	NotesTokens int      `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
 	Sees        bool     `json:"sees,omitempty"`         // its pictures go to that engine as pictures (ChatStart.Sees)
 	RunTitle    string   `json:"run_title,omitempty"`    // a step's chat: the long run it's a step of (long_run.go)
+	FreeIn      []string `json:"free_in,omitempty"`      // the open programs its model does anything in without asking now (programs_chat.go)
 }
 
 func (a *App) sessionView(s *Session) sessionView {
-	v := sessionView{Session: s}
+	v := sessionView{Session: s, FreeIn: a.freeIn(s)}
 	if s.StepOf != "" {
 		if run, err := a.sessions.Get(s.StepOf); err == nil {
 			v.RunTitle = run.Title

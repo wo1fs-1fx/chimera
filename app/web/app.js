@@ -126,6 +126,7 @@ function setView(v) {
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
   if (v === "settings" && typeof loadApps === "function") loadApps(); // apps.js
+  if (v === "settings" && typeof loadPrograms === "function") loadPrograms(); // programs.js
   drivePoll(v === "models" && modelsTab === "advanced");
   if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   tendMarks(); // the logo's clips play only in the view they're in
@@ -1085,6 +1086,7 @@ function renderSettings() {
   if (typeof renderPhoneSettings === "function") renderPhoneSettings(); // phone.js
   if (typeof renderAllowedSettings === "function") renderAllowedSettings(); // allowed.js
   if (typeof renderAppsSettings === "function") renderAppsSettings(); // apps.js
+  if (typeof renderProgramsSettings === "function") renderProgramsSettings(); // programs.js
   $$("[data-setting]").forEach((el) => {
     if (document.activeElement === el) return;
     const v = set[el.dataset.setting];
@@ -1310,6 +1312,7 @@ async function openTold() {
   const p = pickedModel(), engine = p.model.startsWith("engine:") ? p.model.slice(7) : "", q = new URLSearchParams();
   if (chat.current) q.set("chat", chat.current);
   else for (const [k, v] of [["group", chat.group], ["no_notes", chat.noNotes && "1"], ["no_web", chat.noWeb && "1"], ["tools", chatTools() && "1"]]) if (v) q.set(k, v);
+  if (!chat.current && typeof chatWorkIn === "function") for (const id of chatWorkIn()) q.append("work_in", id); // programs.js
   const here = engine ? null : toolsEngine();
   if (engine) q.set("engine", engine);
   else if (here) q.set("ollama", here.id.slice(7));
@@ -1899,7 +1902,10 @@ window.addEventListener("pagehide", () => {
 
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} byte${n === 1 ? "" : "s"}`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
-const attachEngine = () => engineFor($("#sel-model").value) || (typeof toolsEngine === "function" ? toolsEngine() : null); // or a model in Ollama with its tools (tools.js)
+const attachEngine = () => { // or a model in Ollama with its tools (tools.js), unless it only has an open program's, which read no files
+  const e = engineFor($("#sel-model").value) || (typeof toolsEngine === "function" ? toolsEngine() : null);
+  return e && !e.only_programs ? e : null;
+};
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
 // fileIcon is the kit's icon for a file, by its name.
 const FILE_KINDS = [["html", /^x?html?$/], ["css", /^s?css$/], ["js", /^([cm]?js|[jt]sx|[cm]?ts)$/], ["json", /^jsonl?$/], ["py", /^py$/], ["md", /^(md|mdx|markdown)$/],
@@ -3925,6 +3931,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
+      : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
@@ -3935,14 +3942,15 @@ function roundHTML(r, sid) {
   if ((r.calls || []).length) {
     h += '<div class="tool-calls">';
     for (const c of r.calls) {
-      const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
+      const saw = c.picture && c.picture.sum && sid ? c.picture : null; // it was shown this one
+      const p = saw || (c.seen && c.seen.sum && sid ? c.seen : null), u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : ""; // or got words on it, since it doesn't see (programs_chat.go)
       // A call to do with helpers is outlined in their colors, one that only looked or waited in this computer's.
       const hues = HELPER_TOOLS.includes(c.name) || splitBack(c.result)[1] ? callHues(c) : null, many = hues && hues.length > 1;
       h += `<details class="tool-call${c.error ? " err" : ""}${hues ? ` helper-call${many ? " many" : ""}` : ""}"${hues ? ` style="${hueFrame(hues.length ? hues : [HERE_HUE])}"` : ""}><summary>${callIcon(c)}<span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
         + (many ? `<span class="helpers-dots">${hues.map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("")}</span>` : "")
-        + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
+        + (p ? `<span class="tool-seen" title="${esc(saw ? `It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window` : "There's a picture with this. The model doesn't see pictures, so it got words on it")}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
-        + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
+        + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${saw ? "The picture it was shown" : "The picture that came with it"}" loading="lazy"></a>` : "")
         + `<pre class="tool-result">${esc(c.result || "")}</pre>${c.error ? noBrowser(c.result) : ""}</details>`;
     }
     h += "</div>";
@@ -3955,7 +3963,7 @@ const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at:
   read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow",
   organize_files: "folder", convert_file: "refresh", run_command: "terminal", computer: "computer", download_file: "download", look_up: "globe", find_pictures: "image", change_surface: "model" };
 function callIcon(c) {
-  if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
+  if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || (/(^|_)blender_/.test(c.name) ? "model" : "wrench"));
   let a = c.args;
   if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = null; } } // an older chat's
   return fileIcon(String((a && a.path) || ""));
@@ -5692,6 +5700,8 @@ function railConnectors(eng, task) {
   const s = local && began && began.note_for !== local.id ? { ...began, legacy: false, note_for: "" } : began;
   const row = (on, label, how) => `<li${on ? "" : ' class="off"'}><span class="led ${on ? "ice" : "off"}"></span><span class="nm"><bdi>${label}</bdi></span><span class="how">${how || ""}</span></li>`;
   let h = !eng && !task && typeof toolsSwitchHTML === "function" ? toolsSwitchHTML() : "";
+  const works = !task && typeof programNames === "function" ? programNames(eng || local) : []; // the tools of the open programs it works in (programs.js)
+  if (typeof programsSwitchHTML === "function") h += programsSwitchHTML(eng, task);
   if (local) eng = local;
   if (eng && !task) {
     // Its tools: the set this chat started with (an older chat may have fewer), else the newest.
@@ -5699,6 +5709,7 @@ function railConnectors(eng, task) {
     if (s && s.legacy) { names = []; why = "This chat is from before tools: updating it gives them to it."; }
     else if (s && s.note_for) names = s.tools ? s.tool_names || [] : [];
     const newest = eng.tool_names || [], missing = newest.filter((n) => !names.includes(n));
+    names = [...names, ...works.filter((n) => !names.includes(n))]; // switched on since: they come with the next message
     const folder = s ? s.folder : chat.folder, where = folder ? esc(folderName(folder)) : "the chat's folder (it has none yet)";
     const others = offline() ? 0 : lendingDevices().filter((d) => d.id !== S.device.id).length;
     const webOn = ((S.settings || {}).web_search || {}).on !== false;
@@ -5734,7 +5745,7 @@ function railConnectors(eng, task) {
     // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
     const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
     if (deskSet) { WHAT.list_files = ["lists folders, and finds files by name", true]; WHAT.read_skill = ["starts from a tested skill", true]; }
-    const rows = names.map((n) => { const [how, on] = WHAT[n] || (typeof appWords === "function" && appWords(n)) || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
+    const rows = names.map((n) => { const [how, on] = WHAT[n] || (typeof programWords === "function" && programWords(n)) || (typeof appWords === "function" && appWords(n)) || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
     // Tool set 7 (Dec 9) has set 6's names with a check_page that scrolls (engine_tools_page_scroll.go):
@@ -5763,7 +5774,7 @@ function railConnectors(eng, task) {
     else if (closer) upd = `Its look_at sees a picture only as a whole: updating it lets look_at look closer at a part of one${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
-      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
+      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${eng.only_programs ? "It has no other tools on this computer: those take Let it use this computer. Its scripts can still read, change and delete files here, as you could." : deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
       ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past || closer) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     if (typeof allowedHere === "function") h += allowedHere(s);
@@ -5802,6 +5813,7 @@ function sessFields(sess) {
     step_of: sess.step_of || "", run_title: sess.run_title || "", // the long run it's a step of (long_run.go)
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
+    work_in: sess.work_in || [], free_in: sess.free_in || [], // Work in Blender, and where that needs no asking (programs.js)
     allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
     loaded: true };
 }
@@ -5845,7 +5857,7 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false; chat.toolsHere = undefined;
+  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false; chat.toolsHere = undefined; chat.workIn = [];
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
@@ -5932,7 +5944,7 @@ function chatBody(extra) {
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (twinsOn()) b.twins = true; // Romulus & Remus (twins.js)
 
-  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; }
+  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; if ((chat.workIn || []).length) b.work_in = chat.workIn; }
   return b;
 }
 
@@ -6046,6 +6058,7 @@ async function send(opts = {}) {
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
   if (!asTask && vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  else if (!asTask && typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
   if (!asTask && body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
     const fail = live.fail;
@@ -7029,10 +7042,12 @@ function openVMCKeepEmpty(sid) {
 // it up to a minute, vmc_chat_brief.go), so its brief has that round: the reply says so until Chimera starts it.
 const VMC_WAITING = "Waiting for the visual memory to finish picturing the last reply…";
 const vmcAwaited = (sid) => !!sid && vmcIsOn(sid) && !!((vmcState(sid) || {}).snapping || [...vmc.follow.values()].some((f) => f.sid === sid));
-function vmcWaitLine(live, el) {
-  live.on({ type: "status", reason: VMC_WAITING });
+const vmcWaitLine = (live, el) => waitLine(live, el, VMC_WAITING);
+// waitLine says on a reply what its message waits for in Chimera, until it's started.
+function waitLine(live, el, words) {
+  live.on({ type: "status", reason: words });
   const on = live.on;
-  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === VMC_WAITING) el._m._runner = ""; on(ev); };
+  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === words) el._m._runner = ""; on(ev); };
 }
 // Stop while a message is still being readied in a chat with the visual memory on (it waits for the last
 // reply's picture, or its brief is being made): Chimera doesn't send it (POST …/vmc/stop-waiting), its POST
@@ -7692,6 +7707,7 @@ function renderContext(e, preview) {
   if (cs && cs.legacy && !e.ollama) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
   else if (startedWith(cs, e)) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
+  if (typeof programTokens === "function" && tools) { const n = programTokens(startedWith(cs, e) ? cs : null); noteT += n; toolT += n; } // the open programs it's still to get (programs.js)
   // Pictures (engine_pictures.go): what this chat's engine was shown, as Chimera recorded them,
   // and those you're attaching, at the most they'll take.
   const sees = chatSees(e, cs), parts = chatParts(tools, sees, true);
