@@ -339,14 +339,18 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 		ask, over := l.asking(t.Context(), &generation{}, hydraMessage{}, 0)
 		said, ok := ask(submitReq{})
 		over()
-		if want := "by " + firstOf(x.who, "studio"); !ok || said != want {
-			t.Errorf("%s: %q, want %q", x.what, said, want)
-		}
-		hereUntil(t, x.what+": nobody is at it any more", func() bool {
+		all := func() (names string, left int) {
 			mu.Lock()
 			defer mu.Unlock()
-			return ended == len(asked) && strings.Join(asked, " ") == strings.TrimSpace("studio "+x.who)
-		})
+			return strings.Join(asked, " "), len(asked) - ended
+		}
+		names, left := all()
+		for end := time.Now().Add(2 * time.Second); left > 0 && time.Now().Before(end); names, left = all() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if want := strings.TrimSpace("studio " + x.who); !ok || said != "by "+firstOf(x.who, "studio") || names != want || left > 0 {
+			t.Errorf("%s: %q, and %s were asked, not %s; %d of them are still at it", x.what, said, names, want, left)
+		}
 	}
 }
 
