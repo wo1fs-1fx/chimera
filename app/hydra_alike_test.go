@@ -196,6 +196,11 @@ func TestASlowOnesPartIsDoneTwiceInTheRun(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
 	never := make(chan struct{})
 	t.Cleanup(func() { close(never) })
+	for n, want := range map[int]int{0: 3, 2: 2} { // with the network's host out of reach it's by itself, whatever was known of the others
+		if got := (&pileRun{t: a.tasks, alone: func() int { return n }}).places(); got != want {
+			t.Errorf("%d parts at once, when %d go here alone", got, n)
+		}
+	}
 	for name, o := range by {
 		o.waits = func(q pileAsked) chan struct{} {
 			if name == "Attic" && q.kind == "part" {
@@ -861,6 +866,8 @@ func TestThePileInAFile(t *testing.T) {
 		"with fences of its own":     {put("list.txt", "~~~\nx\n~~~\n"+lots(1, 9, "@. Do @.\n")), "\n~~~~text\n~~~\nx", "numbers 9"},
 		"rows, a line each":          {put("things.csv", lines), "\n~~~csv\nid;text\n1;Thing 1 is broken", "lines 20"},
 		"rows of several lines":      {put("mails.csv", rows), "\n~~~markdown\n| id | from | text |\n|---|---|---|\n| 1 | Customer 1 | Hello,<br><br>my order A-1 is late \\| again.<br>Best |", "rows 20"},
+		"no names of columns":        {put("bare.csv", lots(1, 12, "@,\"Hello,\nmy order A-@ is late.\"\n")), "| Column 1 | Column 2 |\n|---|---|\n| 1 | Hello,<br>my order A-1 is late. |", "rows 12"},
+		"a comma without quotes":     {put("commas.csv", "id,text\n"+lots(1, 11, "@,\"Hello,\nit's me\"\n")+"12,Hello, it's me again\n"), "| 12 | Hello, it's me again |", "rows 12"},
 		"JSON":                       {put("mails.json", `{"mails": [`+strings.TrimSuffix(lots(1, 12, `{"id": @, "text": "Hello @"},`), ",")+`]}`), "\n~~~json\n{\"mails\": [", "objects 12"},
 		"as an older program writes": {put("old.txt", "\xff\xfeA\x00\n\x00B\x00\n\x00C\x00\n\x00D\x00\n\x00E\x00\n\x00F\x00\n\x00G\x00\n\x00H\x00\n\x00"), "~~~text\nA\nB\nC", "lines 8"},
 		"a program":                  {put("page.html", mails), "", ""},

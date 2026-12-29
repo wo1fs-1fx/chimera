@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,8 +71,8 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 }
 
 // alikeMore follows a yes, in the same conversation. The question itself stays as the long tasks have it: with these words in it
-// a contract's twelve paragraphs were a pile, too. What a program can test brings the most (of 96 mails 85 were right, and 93
-// once it had sent back those without their order number, Dec 27 2026), and a model that isn't told so names half of it.
+// a contract's twelve paragraphs were a pile, too. What a program can test brings the most: of 96 mails 80 were right, and 90
+// once it had sent back those that didn't name their order (Dec 29 2026). A model that isn't told so names half of it.
 const alikeMore = `It's a pile, then. Before the parts are handed out, go through the request once more and reply with this JSON only:
 {"checks": [every rule that the request makes for an answer, also where its rules are a list of their own, that fits one of the four forms: one_of, most_words, has, names. When a text has to name a number or an amount that stands in another field, that's "names", one for each such field. 8 at most, [] when there are none],
  "needs": what it takes to do the job for one of them, beside this request and its file, one of these words:
@@ -224,28 +225,46 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 // longCells is a file of rows as a table in Markdown, where a line doesn't hold a row each or more than a line can be: mails
 // and reviews are saved with their line breaks. "" for a file that can be read line by line.
 func longCells(text string) string {
+	var rows [][]string
 	long := slices.ContainsFunc(strings.Split(text, "\n"), func(l string) bool { return len(l) > pileLineIs })
-	rows := slices.DeleteFunc(csvCells(strings.TrimRight(text, "\n"), func(s string, _ bool) madeCell {
-		return madeCell{text: strings.TrimSpace(s), kind: 't'}
-	}), func(r []madeCell) bool {
-		return !slices.ContainsFunc(r, func(c madeCell) bool { return c.text != "" })
-	})
-	if !long && !slices.ContainsFunc(rows, func(r []madeCell) bool {
-		return slices.ContainsFunc(r, func(c madeCell) bool { return strings.Contains(c.text, "\n") })
-	}) || len(rows) < 2 || len(rows[0]) < 2 {
+	for _, r := range csvCells(strings.TrimRight(text, "\n"), func(s string, _ bool) madeCell { return madeCell{text: strings.TrimSpace(s), kind: 't'} }) {
+		row := make([]string, len(r))
+		for i, c := range r {
+			long = long || strings.Contains(c.text, "\n")
+			row[i] = strings.ReplaceAll(strings.ReplaceAll(c.text, "|", `\|`), "\n", "<br>")
+		}
+		if strings.Join(row, "") != "" {
+			rows = append(rows, row)
+		}
+	}
+	if !long || len(rows) < 2 || len(rows[0]) < 2 {
 		return ""
 	}
+	if slices.ContainsFunc(rows[0], func(s string) bool { // it's a thing already, and names no columns
+		_, err := strconv.ParseFloat(s, 64)
+		return err == nil || strings.Contains(s, "<br>") || len(s) > pileNameMost
+	}) {
+		names := make([]string, len(rows[0]))
+		for i := range names {
+			names[i] = fmt.Sprintf("Column %d", i+1)
+		}
+		rows = slices.Insert(rows, 0, names)
+	}
 	var b strings.Builder
+	last := len(rows[0]) - 1
 	for i, r := range rows {
+		if len(r) > last+1 { // a comma that nobody has put in quotes
+			r[last] = strings.Join(r[last:], ", ")
+		}
 		for k := range rows[0] {
 			cell := ""
 			if k < len(r) {
-				cell = strings.ReplaceAll(strings.ReplaceAll(r[k].text, "|", `\|`), "\n", "<br>")
+				cell = r[k]
 			}
 			b.WriteString("| " + cell + " ")
 		}
 		if b.WriteString("|\n"); i == 0 {
-			b.WriteString(strings.Repeat("|---", len(rows[0])) + "|\n")
+			b.WriteString(strings.Repeat("|---", last+1) + "|\n")
 		}
 	}
 	return b.String()
@@ -277,11 +296,11 @@ type alikeRun struct {
 
 	mu    sync.Mutex // after pileRun.mu, where both are held
 	at    map[*pileGo]*alikeGo
-	backs []*alikeGo   // whose answers went back, each time
-	sent  map[int]bool // the things whose answers did
-	why   string       // why the first go came to nothing that did
-	over  bool         // nothing more is shown
-	open  sync.WaitGroup
+	backs []*alikeGo     // whose answers went back, each time
+	sent  map[int]bool   // the things whose answers did
+	why   string         // why the first go came to nothing that did
+	over  bool           // nothing more is shown
+	open  sync.WaitGroup // the steps under way
 }
 
 func (h *alikeRun) phases(*hydraLead) []RunPhase {
@@ -299,7 +318,7 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	h.mu.Lock()
 	h.over = true
 	h.mu.Unlock()
-	h.open.Wait() // whoever was called off a moment ago has its row say so
+	h.open.Wait() // a row that's just over says so, and what came of it
 	switch {
 	case end.stopped:
 		return hydraEnd{Text: end.text, Says: end.note}
@@ -452,7 +471,9 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 	if mended := len(st.sent) - st.left; mended > 0 {
 		said += fmt.Sprintf(", %d mended", mended)
 	}
+	h.open.Add(1) // the run doesn't end before its last row has them
 	return func() {
+		defer h.open.Done()
 		st.calledOff() // nothing more comes of it
 		if st.chat != "" {
 			h.l.says(st.chat, said)

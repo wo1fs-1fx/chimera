@@ -88,7 +88,7 @@ type pileRun struct {
 	seen  pileSeen   // or who shows it instead (hydra_alike.go)
 	id    string     // what the hub and the log know it by
 	like  string     // the model its person picked: whoever lends that one does its parts with it
-	alone func() int // how many parts this computer does at once when it has no others; nil: one
+	alone func() int // how many parts this computer does at once while there's no other, 0 while there is; nil: one
 	req   taskReq
 	p     *pile
 	mends int
@@ -235,9 +235,12 @@ func (t *TaskManager) newPileRun(id string, req taskReq, p *pile, alone func() i
 
 // places is how many parts can be under way at once.
 func (r *pileRun) places() int {
-	n := r.t.app.places(r.req.Private)
+	n := 0
 	if r.alone != nil {
-		n = max(n, r.alone())
+		n = r.alone()
+	}
+	if n == 0 {
+		n = r.t.app.places(r.req.Private)
 	}
 	return clampInt(n, 1, pilePlacesMost)
 }
