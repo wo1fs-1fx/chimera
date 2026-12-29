@@ -618,7 +618,7 @@ func TestALayersWords(t *testing.T) {
 		}
 	}
 	thing := assetAsk{Name: "boat", Kind: kindPicture, Look: "A red boat", Layer: layerThing, Shape: "square", Size: .3}
-	if words, _ := assetPicture(thing); !strings.HasPrefix(words, "A square image with a perfectly flat, solid, pure magenta background (#FF00FF), one even colour from edge to edge. On it, by itself, whole, in the middle and with a wide margin all round: a red boat. Round it") {
+	if words, _ := assetPicture(thing); !strings.HasPrefix(words, "A square image with a perfectly flat, solid, pure magenta background (#FF00FF), one even colour from edge to edge and into all four corners. On it, by itself, whole, in the middle and with a wide margin on every side: a red boat. Behind it") {
 		t.Errorf("a thing: %s", words)
 	}
 	boy := band(.5)

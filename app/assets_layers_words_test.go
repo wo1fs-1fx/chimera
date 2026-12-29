@@ -21,8 +21,8 @@ func TestTheFirstRunsOrders(t *testing.T) {
 		again bool
 		want  string
 	}{
-		{boat, false, "A square image with " + flat + ", one even colour from edge to edge. On it, by itself, whole, in the middle and with a wide margin all round: a fishing trawler seen from the side, bow to the right, its wheelhouse and mast lit, a warm lamp on the deck. " +
-			"Style: loose oil brushwork, dark blue-black and sodium amber, thick strokes, dim light with deep shadows. Round it, right up to its outline, is nothing but that one flat colour."},
+		{boat, false, "A square image with " + flat + ", one even colour from edge to edge and into all four corners. On it, by itself, whole, in the middle and with a wide margin on every side: a fishing trawler seen from the side, bow to the right, its wheelhouse and mast lit, a warm lamp on the deck. " +
+			"Style: loose oil brushwork, dark blue-black and sodium amber, thick strokes, dim light with deep shadows. Behind it and beside it, right up to its outline, is nothing but that one flat colour."},
 		{boat, true, "A square image. All of it is " + flat + ", and on that is one single thing, cut out, in the middle: a fishing trawler seen from the side. Style: loose oil brushwork, dark blue-black and sodium amber, dim light with deep shadows."},
 		{quay, false, "A horizontal image with " + flat + ", one even colour from edge to edge. Across the lower half of it, from the left edge to the right edge: the wet stone quay and the sheds along it, iron lampposts, a puddled surface that catches the lamps. " +
 			"Style: loose oil brushwork, dark blue-black and sodium amber, thick strokes, dim light with deep shadows. Above its outline, and in every gap one sees through, is nothing but that one flat colour."},
@@ -38,7 +38,7 @@ func TestTheFirstRunsOrders(t *testing.T) {
 	}
 	// A style that was written into the look isn't what's on the layer.
 	boat.Look, boat.Style = "a rowing boat. Style: ink drawing, two greys", ""
-	if got, _ := layerWords(boat, false); !strings.Contains(got, "all round: a rowing boat. Style: ink lines, two greys. Round it") {
+	if got, _ := layerWords(boat, false); !strings.Contains(got, "on every side: a rowing boat. Style: ink lines, two greys. Behind it") {
 		t.Errorf("a style in the look: %s", got)
 	}
 }

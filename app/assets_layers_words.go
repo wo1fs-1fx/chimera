@@ -9,6 +9,9 @@ package main
 // done, not what the image is. What isn't on the layer is taken out of its words: the weather and the hour, of which only the light
 // is left, and for a thing also the water, the ground and the place it's in, since a tool that's told of an anchorage paints one. If
 // it all comes with surroundings of its own even so, the second order is plainer: what it is, the medium and the colours.
+//
+// Two of the first five things that were ordered like that came with a disc (assets_layers_second.go): the order had "a wide margin all
+// round" in it, and "Round it … is nothing but that one flat colour". Now it says neither round nor circle, unless the thing is one.
 
 import (
 	"cmp"
@@ -42,7 +45,7 @@ func layerWords(a assetAsk, again bool) (string, map[string]any) {
 	case thing && again:
 		words = image + ". All of it is " + flat + ", and on that is one single thing, cut out, in the middle: " + look + "."
 	case thing:
-		words = image + " with " + flat + ", one even colour from edge to edge. On it, by itself, whole, in the middle and with a wide margin all round: " + look + "."
+		words = image + " with " + flat + ", one even colour from edge to edge and into all four corners. On it, by itself, whole, in the middle and with a wide margin on every side: " + look + "."
 	case again:
 		words = image + ". " + upperFirst(lowerShare(a.Size)) + " of it is " + look + ", from the left edge to the right edge. All the rest, above that, is " + flat + "."
 	default:
@@ -54,7 +57,7 @@ func layerWords(a assetAsk, again bool) (string, map[string]any) {
 	switch {
 	case again:
 	case thing:
-		words += " Round it, right up to its outline, is nothing but that one flat colour."
+		words += " Behind it and beside it, right up to its outline, is nothing but that one flat colour."
 	default:
 		words += " Above its outline, and in every gap one sees through, is nothing but that one flat colour."
 	}
@@ -66,7 +69,7 @@ func layerWords(a assetAsk, again bool) (string, map[string]any) {
 func layerNever(a assetAsk) string {
 	never := "sky, clouds, moon, stars, rain, snow, fog, picture frame, canvas, paper, border, text, watermark, blurry, low quality"
 	if a.Layer == layerThing {
-		never = "scenery, landscape, water, waves, reflection, ground, floor, shadow, " + never
+		never = "scenery, landscape, water, waves, reflection, ground, floor, shadow, circular backdrop, badge, vignette, " + never
 	}
 	return never
 }
