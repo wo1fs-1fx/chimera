@@ -41,9 +41,10 @@ import (
 var ownBlenderPy string
 
 const (
-	ownMost     = 2    // Blenders of chats' own at a time
-	ownThere    = 1000 // things in a chat's folder: with more, which of them were there before can't be kept apart
-	ownMadeKept = 200  // names a chat keeps of what its scripts made there
+	ownMost      = 2     // Blenders of chats' own at a time
+	ownThere     = 1000  // things in a chat's folder: with more, which of them were there before can't be kept apart
+	ownNamesMost = 50000 // and how long their names may be together: macOS takes no fence with more than 65,535 bytes of them
+	ownMadeKept  = 200   // names a chat keeps of what its scripts made there
 )
 
 // ownAddOnFrom is the oldest Blender the MCP add-on works in, by its own word.
@@ -268,6 +269,7 @@ func (f ownFence) profile() string {
 	rule("allow file-read-metadata", "literal", ancestors(uniquePaths([]string{f.folder, f.run, f.beside, toolHome(f.program)})))
 	rule("deny file-write*", "subpath", f.keep)
 	rule("deny file-read* file-write*", "subpath", f.shut)
+	fmt.Fprintf(&b, "\n(deny file-read* file-write* (regex %s))", sbplQuote("^"+regexp.QuoteMeta(f.folder)+`/.+/\.[^/]`)) // and what's hidden further down
 	// A link left where the chat's folder was would lead whatever is done there next to where the link leads.
 	rule("deny file-write-unlink", "literal", uniquePaths([]string{f.folder, f.run}))
 	// Nobody does anything for it: it may ask the system who the person is, say, and no program for a window, the screen, the
@@ -291,8 +293,12 @@ func ownKeeps(folder string, sc OwnScene) (keep, shut []string, why string) {
 	if len(entries) > ownThere {
 		return nil, nil, fmt.Sprintf("this chat's folder holds over %s things, too many to keep a script away from: give the chat a folder of its own (Session → Files)", fmtNum(ownThere))
 	}
+	long := 0
 	for _, e := range entries {
 		n := e.Name()
+		if long += len(n); long > ownNamesMost {
+			return nil, nil, "the names of what's in this chat's folder are too long together to keep a script away from all of it: give the chat a folder of its own (Session → Files)"
+		}
 		at := filepath.Join(folder, n)
 		switch {
 		case sc.owns(n), slices.Contains(sc.Made, n):

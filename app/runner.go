@@ -828,7 +828,9 @@ const macFontWindow = `(global-name "com.apple.FontRegistry.FontRegistryUIAgent"
 // macScriptProfile is the macOS sandbox for a script run with the program name
 // in the throwaway folder dir: no network; the home folder, other volumes and other programs'
 // temporary files (macHidden) unreadable; writes only to dir (and the rw folders); no other programs, no new processes, no
-// signals to other processes, and no Apple Events, Finder or clipboard. Blender and Python read their own
+// signals to other processes, and no Apple Events, Finder or clipboard. It reads and writes no terminal: the person may be typing
+// a password in one. The system's own way in for the keyboard and the mouse, for sleep and for the fans stays shut to it. And it
+// can't leave its process group, in which its memory is watched (runaway.go). Blender and Python read their own
 // files, which may live in a home folder (~/Applications, pyenv), so the
 // program's whole app bundle or install prefix is readable.
 func macScriptProfile(name, dir string, rw ...string) string {
@@ -874,12 +876,15 @@ func macScriptProfile(name, dir string, rw ...string) string {
 (allow file-read-metadata (subpath "/private/tmp") (subpath "/private/var/folders"))
 (allow file-read*%s)
 (deny file-write*)
-(allow file-write* (subpath %s)%s (literal "/dev/null") (regex #"^/dev/tty") (regex #"^/dev/fd/"))
+(allow file-write* (subpath %s)%s (literal "/dev/null") (regex #"^/dev/fd/"))
+(deny file-read* file-write* (regex #"^/dev/(tty|pty)"))
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.sysmond") `+macFontWindow+`)`+macOthersShut+`
 (deny signal)
 (allow signal (target self))
 (deny process-fork)
+(when (defined? 'syscall-unix) (deny syscall-unix (syscall-number SYS_setsid SYS_setpgid)))
+(deny iokit-open (iokit-user-client-class "IOHIDParamUserClient" "RootDomainUserClient" "AppleSMCClient"))
 (deny process-exec*)
 (allow process-exec*%s)`,
 		hidden.String(), reads.String(), sbplQuote(realDir), writes.String(), execs.String())

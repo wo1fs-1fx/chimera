@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -212,6 +213,13 @@ func TestWhatAChatsBlenderLeavesAlone(t *testing.T) {
 	if _, _, why := ownKeeps(full, OwnScene{Name: "scene"}); !strings.Contains(why, "too many to keep a script away from") {
 		t.Errorf("a folder with a thousand things: %q", why)
 	}
+	long := t.TempDir()
+	for i := range 250 {
+		os.WriteFile(filepath.Join(long, fmt.Sprintf("%0230d", i)), nil, 0o644)
+	}
+	if _, _, why := ownKeeps(long, OwnScene{Name: "scene"}); !strings.Contains(why, "too long together to keep a script away from") {
+		t.Errorf("a folder with long names: %q", why)
+	}
 	if _, _, why := ownKeeps(filepath.Join(full, "gone"), OwnScene{}); why == "" {
 		t.Error("a folder that isn't there")
 	}
@@ -254,6 +262,66 @@ t("STARTS", lambda: os.posix_spawn("/bin/ls", ["ls"], {}))`})
 	out, err := cmd.CombinedOutput()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "reads writes beside listens" {
 		t.Errorf("it could: %s (%v)", got, err)
+	}
+}
+
+// What the fence of every script leaves shut, a chat's own Blender's and run_script's: a script can't leave its process group, in which
+// its memory is watched, nor reach a terminal that the person types in, nor the system's own way in for the keyboard and the mouse.
+// Hidden files further down in the chat's folder it doesn't see, whatever that folder is called.
+func TestWhatAScriptsFenceLeavesShut(t *testing.T) {
+	py := findPython()
+	if !macHasSandbox() || py == "" {
+		t.Skip("no sandbox-exec or no Python here")
+	}
+	term := exec.Command(py, "-I", "-c", "import os, time\nm, s = os.openpty()\nprint(os.ttyname(s), flush=True)\ntime.sleep(60)") // somebody's terminal
+	says, err := term.StdoutPipe()
+	if err == nil {
+		err = term.Start()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = term.Process.Kill(); _ = term.Wait() }()
+	at, _ := bufio.NewReader(says).ReadString('\n')
+	at = strings.TrimSpace(at)
+	const hidden = `t("HIDDEN", lambda: [open("site/.env").read(), open("site/.git/config").read()])`
+	tries := `import os, ctypes
+def t(name, f):
+    try: f(); print(name, end=" ")
+    except OSError: pass
+t("LEAVES", os.setsid)
+t("ANOTHER-GROUP", lambda: os.setpgid(0, 0))
+t("TERMINAL", lambda: open("` + at + `", "wb"))
+t("WHAT'S-TYPED", lambda: os.open("` + at + `", os.O_RDONLY | os.O_NOCTTY))
+def keys():
+    io = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    io.IOServiceMatching.restype = ctypes.c_void_p
+    io.IOServiceGetMatchingService.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    c = ctypes.c_uint(0)
+    if io.IOServiceOpen(io.IOServiceGetMatchingService(0, io.IOServiceMatching(b"IOHIDSystem")), ctypes.c_uint.in_dll(ctypes.CDLL(None), "mach_task_self_"), 1, ctypes.byref(c)): raise OSError
+t("KEYS", keys)
+` + hidden + `
+t("reads", lambda: open("site/a.txt").read())
+t("writes", lambda: open("site/b.txt", "w").write("x"))`
+	run := chatFolderWith(t, nil)
+	folder := filepath.Join(chatFolderWith(t, nil), "A \"quoted\\ folder (1) [2] in Zürich")
+	for f, s := range map[string]string{"site/.env": "KEY=x", "site/.git/config": "url=x", "site/a.txt": "x"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(folder, f)), 0o755), os.WriteFile(filepath.Join(folder, f), []byte(s), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, err := ownArgv(ownFence{program: py, folder: folder, run: run, beside: run, port: 18647}, []string{"-I", "-c", tries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, _, _ := macSandbox(py, []string{"-I", "-c", strings.Replace(tries, hidden, "", 1)}, folder) // (run_script gets a copy without them)
+	for name, argv := range map[string][]string{"a chat's own Blender": own, "run_script": script} {
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir, cmd.Env = folder, []string{"HOME=" + run, "TMPDIR=" + run}
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != "reads writes" {
+			t.Errorf("%s: it could: %s (%v)", name, got, err)
+		}
 	}
 }
 
