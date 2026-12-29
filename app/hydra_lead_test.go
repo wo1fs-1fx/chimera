@@ -147,6 +147,17 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	if len(with) != 1 || len(without) != 1 || numCtx(with[0]) != numCtx(without[0]) || strings.SplitN(lastOf(with[0]), "[Chimera", 2)[0] != strings.SplitN(lastOf(without[0]), "[Chimera", 2)[0] {
 		t.Errorf("with Hydra on %v, without %v", with, without)
 	}
+	// What takes all computers a good while is asked about twice, and only one answer begins it.
+	for _, x := range []string{"Board.", "Hm"} {
+		o.next(toolsSay(`{"way": "game", "why": "It's a game."}`), toolsSay(x), toolsSay("Chess it is."))
+		gen = hydraSends(t, a, chatReq{Message: "Make a chess game with three levels."})
+		if s, _ = a.sessions.Get(gen.sessionID); s.Messages[1].Content != "Chess it is." || s.Messages[1].LongRun != nil {
+			t.Errorf("%s: %+v", x, s.Messages[1])
+		}
+	}
+	if asked, _, _ := o.got(); !strings.Contains(lastOf(asked[1]), "three levels.\n\n---\nWhich kind of game") {
+		t.Errorf("the second question: %s", lastOf(asked[1]))
+	}
 	// Nothing that can be read, and a way there isn't: one computer.
 	for _, x := range []string{"Hm.", `{"way": "circus"}`} {
 		o.next(toolsSay(x), toolsSay("Done."))
@@ -633,6 +644,11 @@ func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 		"Write 12 poems about cats": true, "A pixel art game with four worlds": true, "all national parks with their size": true, "Escribe quince cuentos cortos para niños sobre animales, cada uno de una página.": true} {
 		if got := mayBeMore(say); got != want {
 			t.Errorf("%q: %v", say, got)
+		}
+	}
+	for say, want := range map[string]bool{"action": true, " **Action**, a platformer": true, "Board, not action": false, "": false} {
+		if beginsWith(say, "action") != want {
+			t.Errorf("%q", say)
 		}
 	}
 	for answer, want := range map[string]string{"```json\n{\"way\": \"Table\", \"why\": \"x\"}\n```": "table", `{"way": "game", "why": "It is a ga`: "game", "I'd say pieces": ""} {
