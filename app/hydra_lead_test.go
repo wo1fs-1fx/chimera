@@ -18,7 +18,7 @@ import (
 const (
 	inPieces    = `{"way": "pieces", "why": "Three separate texts."}`
 	fromOneHand = `{"way": "one", "why": "It is one text."}`
-	threePieces = `{"title": "Three seasons", "how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
+	threePieces = `{"title": "Three seasons", "how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pattern": "A …\n\nof it", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
 	seasons     = "Write three texts about spring, summer and autumn."
 )
 
@@ -95,7 +95,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	}
 	asked, _, _ := o.got()
 	for i, req := range asked[2:] {
-		if said := lastOf(req); !strings.Contains(said, "Two sentences each") || !strings.Contains(said, "spring, summer and autumn") || req["think"] != false {
+		if said := lastOf(req); !strings.Contains(said, "Two sentences each") || !strings.Contains(said, "with your words for the …:\nA …\n\nof it\n\nYour piece is number") || !strings.Contains(said, "spring, summer and autumn") || req["think"] != false {
 			t.Errorf("piece %d: %v %s", i, req["think"], said)
 		}
 	}

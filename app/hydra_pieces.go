@@ -37,7 +37,8 @@ type hydraPiece struct {
 type hydraCut struct {
 	Title  string        `json:"title"`
 	How    string        `json:"how"`
-	Keep   string        `json:"keep"` // what every piece keeps to
+	Keep   string        `json:"keep"`    // what every piece keeps to
+	Form   string        `json:"pattern"` // and how one of its things looks, "" where there's nothing to say
 	Pieces []*hydraPiece `json:"pieces"`
 }
 
@@ -81,10 +82,11 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
 - Give 2 to %d pieces of about the same size. Things that take only a few sentences go several into one piece, so that it's worth somebody's while.
 - A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
-- "keep" is what makes them fit together: the language, the tone, the form and length of each, how a title is written (like "## Name", or none at all), whether they're numbered, the names and numbers they share.
+- "keep" is what makes them fit together: the language, the tone, the length of each, whether they're numbered, the names and numbers they share.
+- "pattern" shows how one of the things looks from its title to its last line, with … for the words. It has everything in it that the request asks of each, and that somebody who uses it needs. For a quiz: "## Question 12\n\n…?\n\nA) …\nB) …\nC) …\nD) …\n\n**Right answer: C.** …"
 
 Answer with this JSON and nothing else:
-{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
+{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pattern": "how one of them looks", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
 %s
 The request:
 %s`
@@ -171,6 +173,10 @@ func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal
 	}
+	form := ""
+	if f := strings.TrimSpace(cut.Form); f != "" {
+		form = "\nEach of them looks like this, with your words for the …:\n" + f + "\n"
+	}
 	return fmt.Sprintf(`%sSeveral computers work on the request below, each on one piece. A program puts the pieces under one another.
 
 The request:
@@ -178,11 +184,11 @@ The request:
 
 What every piece keeps to:
 %s
-
+%s
 Your piece is number %d of %d, "%s":
 %s
 
-Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, p.n, len(cut.Pieces), p.Title, p.Ask)
+Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, form, p.n, len(cut.Pieces), p.Title, p.Ask)
 }
 
 // joinPieces is the pieces in their order, and the titles of those that aren't there.
