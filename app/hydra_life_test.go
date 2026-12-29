@@ -100,6 +100,44 @@ func TestStopAtTheLastMoment(t *testing.T) {
 	}
 }
 
+// Stopped before anything had come of it, a run leaves its message as any reply does: it can be answered again, or changed, and
+// the chats of its steps go with it. A run that has something in it stays.
+func TestARunThatNothingCameOf(t *testing.T) {
+	a, o := switchApp(t)
+	for _, again := range []chatReq{{Regenerate: true}, {Message: "Write two texts about winter.", EditAt: new(int)}} {
+		slow, begun := toolsSay(threePieces), make(chan bool, 1)
+		slow.wait, slow.then = 5*time.Second, func(map[string]any) { begun <- true }
+		o.next(toolsSay(inPieces), slow, toolsSay("Snow."))
+		gen := hydraSends(t, a, chatReq{Message: seasons})
+		<-begun
+		if err := a.stopRun(gen.sessionID); err != nil {
+			t.Fatal(err)
+		}
+		_, r := hydraDone(t, a, gen.sessionID)
+		again.SessionID, again.Model, again.Here = gen.sessionID, "eyes:12b", true
+		next, err := a.gens.Start(again)
+		if err != nil {
+			t.Fatalf("%+v: %v", again, err)
+		}
+		waitSaved(t, a, next)
+		s, _ := a.sessions.Get(gen.sessionID)
+		if len(s.Messages) != 2 || s.Messages[0].Content != firstOf(again.Message, seasons) || s.Messages[1].Content != "Snow." || len(r.Steps) != 1 {
+			t.Errorf("%+v after %+v", s.Messages, r)
+		}
+		if _, err := a.sessions.Get(r.Steps[0].Chat); err == nil {
+			t.Error("the chat of its step is left, and in no list")
+		}
+	}
+	gen := atWork(t, a, o)
+	if err := a.stopRun(gen.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	hydraDone(t, a, gen.sessionID)
+	if _, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Regenerate: true, Model: "eyes:12b", Here: true}); err == nil {
+		t.Error("what a run had done went for another reply")
+	}
+}
+
 // A chat's runs don't get in each other's way: one that was cut off long ago stays so while another works, and a step you
 // write on in belongs to its own run, whose Stop isn't yours.
 func TestSeveralRunsInOneChat(t *testing.T) {

@@ -447,8 +447,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
-	if slices.ContainsFunc(sess.Messages[cut:], func(m SessionMessage) bool { return m.LongRun != nil }) {
-		return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
+	var steps []string // of a run that nothing came of: their chats go with it
+	for i := range sess.Messages[cut:] {
+		if m := &sess.Messages[cut+i]; m.LongRun != nil && !m.ranForNothing() {
+			return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
+		} else if m.LongRun != nil {
+			steps = append(steps, g.app.stepsOf(sess.ID, m.LongRun)...)
+		}
 	}
 	req.Detail = g.app.detailNow(req, text) // the same from here to what it has made
 	var undos []fileChange                  // what they changed in files, while it can still be put back
@@ -856,6 +861,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		delete(g.gens, gen.id)
 		g.mu.Unlock()
 		return nil, err
+	}
+	for _, id := range steps {
+		_ = g.app.deleteChat(id)
 	}
 	if gen.run != "" {
 		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title, lastAsked(sess.Messages))

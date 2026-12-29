@@ -353,6 +353,10 @@ async function lrStop(run) {
   try { await api("POST", `/api/runs/${encodeURIComponent(run)}/stop`); } catch (e) { toast(e.message, true); }
 }
 
+// lrNothing is whether nothing came of a run of Hydra's, or it was stopped before anything had: its message can be sent again
+// then, or changed, as with any reply (ranForNothing in hydra_lead.go).
+const lrNothing = (m) => !!m.long_run && !!m.long_run.hydra && m.long_run.state !== "working" && !m.content && !m.long_run.made;
+
 // ---------- what it came to, under the block ----------
 // fillLongRun fills a run's message: the block, and under it its words, its pages and its files. Each of the three is drawn
 // again only when it's another, so a page that plays there goes on while the block above it changes.
@@ -365,8 +369,10 @@ function fillLongRun(el, m) {
   lrWords(said, m.content || "", live);
   if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
   lrFiles(files, m);
-  tools.hidden = !m.content || live;
-  $('[data-msg-act="regen"]', tools).hidden = true;
+  const nothing = lrNothing(m), copy = $('[data-msg-act="copy"]', tools);
+  tools.hidden = live || (!m.content && !nothing);
+  $('[data-msg-act="regen"]', tools).hidden = !(nothing && lastAssistant(el) && chat.current);
+  if (copy) copy.hidden = !m.content;
   $(".meta", el).textContent = "";
 }
 

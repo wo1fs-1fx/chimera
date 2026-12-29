@@ -389,6 +389,20 @@ func TestAMessageWithHydraOn(t *testing.T) {
 	o.next(toolsSay("Snow."))
 	p.says("Thanks.")
 	p.untilTrue(`last()._m.content === "Snow." && last()._m.status === "" && edits() === "false,false,true" && !last().querySelector("[data-msg-act=regen]").hidden`, "answering the next")
+
+	// Stopped before anything had come of it, a run leaves its message as any reply does: it can be sent again, or changed.
+	cutting, _ := heldUp(t)
+	cut := toolsSay(threePieces)
+	cut.then = func(map[string]any) { cutting() }
+	o.next(toolsSay(inPieces), cut, toolsSay(fromOneHand), toolsSay("Ice."))
+	p.says("Write three texts about ice, frost and hail.")
+	p.untilTrue(`run().state === "working" && (run().steps || []).length === 1 && face() === "Stop"`, "having it cut")
+	p.press("#btn-send")
+	p.asked()
+	p.untilTrue(`run().state === "stopped" && face() === "Send" && edits() === "false,false,true,true" && !last().querySelector("[data-msg-act=regen]").hidden && last().querySelector("[data-msg-act=copy]").hidden`, "stopped, with nothing in it")
+	hydraDone(t, a, id)
+	p.press(`#messages > .msg:last-child [data-msg-act="regen"]`)
+	p.untilTrue(`last()._m.content === "Ice." && last()._m.status === "" && !run().hydra && $$("#messages > .msg").length === 8`, "answered after all")
 	for _, w := range []*aPage{p, q} {
 		if e := w.errors(); e != "" {
 			t.Errorf("errors on the page: %s", e)
