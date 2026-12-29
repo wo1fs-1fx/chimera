@@ -128,16 +128,18 @@
       } else if (l.thing) {
         bh = clamp(num(l.height ?? l.size, 0.32), 0.03, 1.2) * H; bw = bh * ratio;
         if (bw > 0.8 * W) { bw = 0.8 * W; bh = bw / ratio; }
-        // It stands behind the next stretch of land, which hides its foot, where that leaves the most of it to be seen.
-        const lands = layers.slice(i + 1).filter((n) => !n.thing), next = lands[0];
+        // It stands behind the next stretch of land, which hides its foot, where that leaves the most of it to be seen. But it stays on
+        // the ground, before the outline of the land behind it: a boat behind the houses shows its masts, and doesn't fly over the roofs.
+        const lands = layers.slice(i + 1).filter((n) => !n.thing), next = lands[0], past = layers.slice(0, i).reverse().find((n) => !n.thing && !n.sky);
+        const ground = past && !/float|hover|fly/i.test(l.moves) ? past.box.top + past.box.high * past.all + 0.03 * H : 0;
         const rim = (x) => Math.min(...lands.map((n) => n.box.top + n.box.high * n.rim[clamp(Math.floor((x - n.box.left) / n.box.wide * n.rim.length), 0, n.rim.length - 1)]));
         const shown = (x, foot) => { let s = 0; for (let k = 0; k < 9; k++) s += clamp((Math.min(foot, rim(x + (k - 4) / 9 * bw)) - (foot - bh)) / bh, 0, 1); return s / 9; };
         let foot = num(l.foot ?? l.y ?? l.bottom, NaN) * H, x = num(l.x, NaN) * W;
         const places = Number.isNaN(x) ? Array.from({ length: 25 }, (_, k) => W * (0.5 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.026)) : [clamp(x, -0.5 * W, 1.5 * W)];
-        if (Number.isNaN(foot)) foot = next ? Math.min(next.box.top + next.box.high * next.all + 0.015 * H, 0.98 * H) : 0.95 * H;
+        if (Number.isNaN(foot)) foot = next ? Math.min(Math.max(next.box.top + next.box.high * next.all + 0.015 * H, ground), 0.98 * H) : 0.95 * H;
         const best = () => places.reduce((a, b) => next && shown(b, foot) > shown(a, foot) + 0.04 ? b : a);
         x = best();
-        if (next && l.foot == null) while (shown(x, foot) < 0.66 && foot > 0.2 * H) { foot -= 0.02 * H; x = best(); }
+        if (next && l.foot == null) while (shown(x, foot) < (foot > ground ? 0.66 : 0.35) && foot > 0.2 * H) { foot -= 0.02 * H; x = best(); }
         left = x - bw / 2; top = foot - bh;
       } else {
         const low = H * 1.03; // below that nobody sees whether it ends
@@ -218,7 +220,7 @@
       const box = stage.getBoundingClientRect(); if (!ready || box.width < 2 || box.height < 2) return;
       now = at(); clock = 0; runs.forEach((a) => a.cancel()); runs = []; sheets.splice(0).forEach((e) => e.remove());
       W = stage.clientWidth; H = stage.clientHeight;
-      for (let i = layers.length; i--;) { const l = layers[i]; l.glows.splice(0).forEach((e) => e.remove()); place(l, i); lamps(l, i); } // the nearest first: what stands behind it goes by it
+      for (const thing of [false, true]) layers.forEach((l, i) => { if (!!l.thing === thing) { l.glows.splice(0).forEach((e) => e.remove()); place(l, i); lamps(l, i); } }); // the land first: a thing goes by what's before and behind it
       weather(); go();
     }
     const at = () => clock ? (now + performance.now() - clock) % LOOP : now;
