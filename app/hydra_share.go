@@ -103,7 +103,7 @@ type hydraSharing[T any] struct {
 	jobs    []*hydraWork[T]
 	lanes   []hydraLane          // who is there, as last looked
 	at      map[string]bool      // the lanes somebody works in
-	rests   map[string]hydraRest // those that refused
+	rests   map[string]hydraRest // the computers that refused
 	took    []time.Duration      // what the jobs that are done took
 	got     map[string]T
 	telling sync.Mutex
@@ -117,7 +117,8 @@ func (p *hydraSharing[T]) run() {
 	over, busy := make(chan struct{}), time.Now() // when somebody was last at one of them
 	go func() {
 		p.mu.Lock()
-		for !p.overLocked() || p.tells > 0 {
+		// (the jobs, not the context: run marks them as over itself when that is, and until then an answer may still count)
+		for p.tells > 0 || slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool { return !j.over }) {
 			p.change.Wait()
 		}
 		p.mu.Unlock()
@@ -170,7 +171,7 @@ func (p *hydraSharing[T]) work(on hydraLane) {
 		if j == nil {
 			return
 		}
-		v, err := j.Do(ctx, on)
+		v, err := j.Do(ctx, g.on)
 		g.stop()
 		p.ended(j, g, v, err)
 	}
@@ -181,14 +182,23 @@ func (p *hydraSharing[T]) work(on hydraLane) {
 func (p *hydraSharing[T]) next(on hydraLane) (*hydraWork[T], *hydraGo, context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for !p.overLocked() && slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return o.key() == on.key() }) {
+	for !p.overLocked() {
+		i := slices.IndexFunc(p.lanes, func(o hydraLane) bool { return o.key() == on.key() })
+		if i < 0 {
+			break
+		}
+		on = p.lanes[i] // its model may be another one by now
 		var j *hydraWork[T]
-		if !time.Now().Before(p.rests[on.key()].until) {
+		if !time.Now().Before(p.rests[on.computer()].until) {
 			if j = p.waitsLocked(on); j == nil && !p.how.Alone {
 				j = p.slowLocked(on)
 			}
 		}
 		if j != nil {
+			if now := p.l.lanes(); !slices.ContainsFunc(now, func(o hydraLane) bool { return o.key() == on.key() && o.model == on.model }) {
+				p.lanes = now // an engine its person has just stopped must not be started again for this
+				continue
+			}
 			ctx, stop := context.WithCancel(p.ctx)
 			g := &hydraGo{on: on, at: time.Now(), stop: stop}
 			j.goes = append(j.goes, g)
@@ -257,7 +267,7 @@ func (p *hydraSharing[T]) lateLocked() {
 	}
 	late := max(time.Duration(p.how.Late*float64(p.middleLocked())), hydraLate)
 	for _, j := range p.jobs {
-		if j.over || len(j.goes) == 0 && j.tries == 0 { // one nobody has begun isn't late
+		if j.over || len(j.goes) == 0 { // one that nobody is at isn't late
 			continue
 		}
 		if !slices.ContainsFunc(j.goes, func(g *hydraGo) bool { return time.Since(g.at) < late }) {
@@ -274,7 +284,7 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	p.mu.Lock()
 	j.goes = slices.DeleteFunc(j.goes, func(o *hydraGo) bool { return o == g })
 	won := false
-	key := g.on.key()
+	key := g.on.computer()
 	switch {
 	case j.over: // somebody else was quicker, or it was given up
 	case errors.Is(err, errHydraTold):
@@ -296,7 +306,7 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		if !slices.Contains(j.not, g.on.device) {
 			j.not = append(j.not, g.on.device)
 		}
-		if r := p.rests[key]; time.Since(g.at) < hydraRefuse {
+		if r := p.rests[key]; time.Since(g.at) < hydraRefuse && !time.Now().Before(r.until) { // several places refused together count once
 			p.rests[key] = hydraRest{until: time.Now().Add(min(hydraRests<<min(r.times, 5), 2*time.Minute)), times: r.times + 1}
 		}
 		p.lanes = p.l.lanes() // an engine its person has stopped isn't there any more: it must not be started again
