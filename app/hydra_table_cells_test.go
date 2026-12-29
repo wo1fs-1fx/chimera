@@ -226,6 +226,37 @@ func TestACellAgainstTheLinesOfItsPages(t *testing.T) {
 	}
 }
 
+// A later version of a thing is another thing, also when it isn't in the table: neither its lines nor its page speak of the
+// first.
+func TestAnotherVersionIsAnotherThing(t *testing.T) {
+	p := &tablePlan{}
+	first, second := &tableThing{names: []string{"Harbor X5"}}, &tableThing{names: []string{"Harbor X5 II"}}
+	p.settle(first)
+	p.settle(second)
+	for words, want := range map[string][2]bool{ // whether each of them is named
+		"The Harbor X5 weighs 440 g.":                      {true, false},
+		"Harbor X5 Mark III: 500 g":                        {false, false},
+		"X5 II: 500 g":                                     {false, false}, // it's the second one, though not in its full name
+		"The Harbor X5 II weighs 500 g.":                   {false, true},
+		"The Harbor X5 II replaced the Harbor X5 in 2015.": {true, true},
+		"Harbor X5 MkII and X5 III":                        {false, false},
+		"The X5 is lighter than an X5 III.":                {true, false},
+	} {
+		if got := [2]bool{first.named(words), second.named(words)}; got != want {
+			t.Errorf("%s: %v", words, got)
+		}
+	}
+	price := aColumn(tableNumber, "Price", "US dollars")
+	all := []*tableThing{first, second}
+	if cell, why, _ := price.hold(tableSaid{"$1,199", []int{1}}, []tableLine{{"Harbor X5 Mark III, intro price: $1,199", "a"}}, first, all); !cell.empty() || !strings.Contains(why, "another version of it") {
+		t.Errorf("%+v %s", cell, why)
+	}
+	lines := []string{"Intro price: $1,199", "It takes the place of the Harbor X5."}
+	if (&tablePage{title: "Harbor X5 Mark III - Wikipedia", lines: lines}).speaksOf(first) || !(&tablePage{title: "Harbor X5 or X5 Mark III?", lines: lines}).speaksOf(first) || !(&tablePage{title: "Cameras of 2012", lines: lines}).speaksOf(first) {
+		t.Error("which page speaks of the first one")
+	}
+}
+
 // What a page says right with a figure goes with it: rows that look alike may differ there.
 func TestWhatAPageSaysWithAFigure(t *testing.T) {
 	for _, x := range []struct {

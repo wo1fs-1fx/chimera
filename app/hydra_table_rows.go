@@ -189,9 +189,11 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 	return pages
 }
 
-// speaksOf is whether a page is about a thing, or says something of it.
+// speaksOf is whether a page is about a thing, or says something of it. One about a later version of it speaks of that,
+// whatever it says of the first.
 func (p *tablePage) speaksOf(t *tableThing) bool {
-	return t.named(p.title) || slices.ContainsFunc(p.lines, t.named)
+	it, other := t.namedIn(siteTitle(p.title))
+	return it || !other && slices.ContainsFunc(p.lines, t.named)
 }
 
 // searched is the pages a search finds that speak of a thing, two at most, none it has already.

@@ -788,8 +788,10 @@ func (t *tableThing) strays(words string, at int, all []*tableThing) string {
 			}
 		}
 	}
-	if t.named(words) {
+	if it, other := t.namedIn(words); it {
 		return ""
+	} else if other {
+		return "another version of it"
 	}
 	line := " " + strings.Join(nameTokens(words), " ") + " "
 	for _, o := range all {
@@ -807,6 +809,28 @@ func (t *tableThing) strays(words string, at int, all []*tableThing) string {
 
 // named is whether some words name the thing, in any of its forms.
 func (t *tableThing) named(words string) bool {
+	it, _ := t.namedIn(words)
+	return it
+}
+
+// nameVersionRe is what makes another thing of a name it stands behind: an "E-M5 Mark III" is no "E-M5".
+var nameVersionRe = regexp.MustCompile(`^(?:mark|mk)(?:\d+|i{1,3}|iv|vi{0,3}|ix)?$|^(?:ii|iii|iv|vi|vii|viii|ix)$`)
+
+// namedIn is whether some words name the thing, and if not, whether they name another version of it.
+func (t *tableThing) namedIn(words string) (it, other bool) {
 	line := " " + strings.Join(nameTokens(words), " ") + " "
-	return slices.ContainsFunc(t.marks, func(m string) bool { return strings.Contains(line, " "+m+" ") })
+	for _, m := range t.marks {
+		for from := 0; ; from++ {
+			i := strings.Index(line[from:], " "+m+" ")
+			if i < 0 {
+				break
+			}
+			from += i
+			if next, _, _ := strings.Cut(line[from+len(m)+2:], " "); !nameVersionRe.MatchString(next) {
+				return true, false
+			}
+			other = true
+		}
+	}
+	return false, other
 }
