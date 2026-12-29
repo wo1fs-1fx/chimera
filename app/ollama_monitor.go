@@ -32,6 +32,7 @@ type ModelInfo struct {
 	ActiveFrac float64 `json:"active_frac,omitempty"` // share of weights used per token (MoE < 1)
 	CtxMax     int     `json:"ctx_max"`               // largest context that fits on its device
 	CtxRoomy   int     `json:"ctx_roomy,omitempty"`   // the window a chat gets on it (roomyCtx, profile_kv.go)
+	Places     int     `json:"places,omitempty"`      // how many answers at once it gives here, each with a window of its own; 0: not known (ollama_places.go)
 	Fits       string  `json:"fits,omitempty"`        // comfortable, tight, too_big
 	NeedGB     float64 `json:"need_gb,omitempty"`     // memory with an 8K context
 	TokS       float64 `json:"tok_s,omitempty"`       // measured generation speed here

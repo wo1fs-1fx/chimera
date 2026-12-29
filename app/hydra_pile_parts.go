@@ -189,7 +189,7 @@ func (a *App) places(private bool) int {
 	if snap != nil && a.config().Joined() {
 		for _, d := range snap.Devices {
 			if d.Lending && !d.Draining && d.runsModels() && (!private || sameOwner(d.Owner, a.config().Owner)) {
-				n += max(1, d.Slots)
+				n += d.atOnce()
 			}
 		}
 	}

@@ -144,7 +144,7 @@ func (h *Hub) workerAboutToAskLocked(st *hubStep, d *hubDevice, score float64) b
 			continue
 		}
 		for _, m := range o.models {
-			if m.ForChat() && o.usable(m) && modelOK(m, st) && autoPick(m) && h.workerScoreLocked(st, o, m) > score+workerSpreadCost {
+			if m.ForChat() && o.usable(m) && modelOK(m, st) && autoPick(m) && !h.fullLocked(o, m.Name) && h.workerScoreLocked(st, o, m) > score+workerSpreadCost {
 				return true
 			}
 		}
