@@ -2,7 +2,7 @@
 
 Everything Chimera does. New here? Start with [Get started](../README.md#get-started). What worked and what didn't when we tried it all ourselves is in [What we've tried](what-we-tried.md).
 
-[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Hydra](#hydra-all-your-computers-on-one-message) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
+[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Hydra](#hydra-all-your-computers-on-big-jobs) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
 Chimera is an app for macOS, Windows and Linux that runs AI models on your own computers and links them into one shared **pool**, so that a chat, a big job or a tool can use whichever of them fits it best. One computer is enough to begin with. Friends can join your pool too, and [credits](#credits) keep that fair, much like at [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender. Chimera works in the background, whether its window is open or not.
 
@@ -33,11 +33,12 @@ Chimera is an app for macOS, Windows and Linux that runs AI models on your own c
 | **Host** | The computer that runs the pool's hub. It matches work to computers and keeps the credits and the library. |
 | **Connect** | The switch that lends this computer to the pool. While it's off, nobody else can use your computer. |
 | **Credits** | What lending earns and asking spends. They aren't money. Your own computers are free to use. |
-| **Long task** | A big job split into steps that run on several computers at once. |
-| **Step** | One piece of a long task, run whole on one computer. |
-| **Pile** | A long task that is the same job for many things, like 96 mails: done in small parts by every free computer, and put together by a program. |
-| **Hydra** | The name of the long-task system: the planner, the workers and the checks. |
-| **Hydra 1.0** | A small helper model (2.9 GB) that belongs to Hydra. It plans long tasks, reviews their results and decides when a Head should answer. |
+| **Hydra** | The switch that has all your computers work on a big job together, and leaves everything else to one. |
+| **Run** | What a big job looks like in the chat: its steps, which computer is at what, and what came of it. |
+| **Step** | One piece of a run, or of a long task, done whole on one computer. |
+| **Pile** | The same job for many things, like 96 mails: done in small parts by every free computer, and put together by a program. |
+| **Long task** | The older way to share a job out. Those in your chats still open. |
+| **Small helper** | `hydra:1.0`, a small model with one job: it decides whether a picture tool should take a message. Nobody needs it. |
 | **Head** | A tool on one computer that the whole pool can call: an image generator, a 3D-model maker, a Blender render. |
 | **Library** | Code, Blender scripts and lessons saved from replies you gave a thumbs up. Long tasks reuse them. |
 | **Skill** | A tested starting point a model builds from: notes and a template that runs, like a platform game or a dark page style. Chimera plays each template in a hidden browser before any model gets it. |
@@ -140,7 +141,7 @@ If you'd rather choose: **Host a network** starts a pool on this computer and sh
 
 ### 3. Get a model
 
-Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. A model there that could see pictures but came without its vision file says so, with **Add it** beside it: see [A model's vision file](#a-models-vision-file). Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
+Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision and so on) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. A model there that could see pictures but came without its vision file says so, with **Add it** beside it: see [A model's vision file](#a-models-vision-file). Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The last row, the [small helper](#the-small-helper), is one you can do without.
 
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
@@ -170,19 +171,19 @@ On **Network**, press **Connect**. Your models are now available to the pool, an
 
 Do 1 to 3 again on each computer. On the same Wi-Fi they find each other within about 20 seconds: one hosts, the rest join. Press **Connect** on each, and they show up on the **Network** tab. For friends on other networks, see [Connecting over the internet](#connecting-over-the-internet).
 
-### 7. Have all of them work on one message
+### 7. Have all of them work on one job
 
-In **Chat**, click **Hydra** below the message box, describe some work with many parts, and press **Start**. For example:
+In **Chat**, switch on **Hydra** below the message box. You can leave it on: most messages still go to one computer, and only a big job goes to all of them. For example:
 
-- *"Write a beginner's guide to home networking in eight chapters."*
 - *"Write a short text for each of these twenty products: …"*
+- *"Answer these 96 mails by the same rules: …"*
 
-The chat shows who does which piece, and under it what came of all of them. See [Hydra](#hydra-all-your-computers-on-one-message).
+The chat shows who does which piece, and under it what came of all of them. See [Hydra](#hydra-all-your-computers-on-big-jobs).
 
 <p align="center">
-  <img src="screenshots/long-task.png" width="860" alt="A long task in progress: four steps running on three different computers, planned by Hydra 1.0">
+  <img src="screenshots/hydra.png" width="860" alt="A message that all computers work on: three numbered steps, three computers each with its piece, and under them the first texts, which can be read already">
   <br>
-  <sub>A long task in progress: four steps on three computers, and each step says where it's running.</sub>
+  <sub>Three computers write the price list for a bakery. The first texts can be read while the rest is still written.</sub>
 </p>
 
 ### 8. Rate the replies
@@ -196,7 +197,7 @@ Six tabs run along the top.
 | Tab | What it's for |
 |---|---|
 | **Network** | The Connect switch, who's in the pool, how busy each computer is and what it's lending, Ollama's status, and this computer's models. |
-| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog with when it came out and its licence (**Newest first** lists the newest at the top), a box to download any Ollama model by name, big models that run from your SSD, the helper model, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
+| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog with when it came out and its licence (**Newest first** lists the newest at the top), a box to download any Ollama model by name, big models that run from your SSD, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
@@ -213,13 +214,13 @@ Six tabs run along the top.
 | **Thinking** | Appears for a model that can think before it answers: off or on, or how much (more takes longer). For a model on Ollama 0.40.21 or newer it offers the levels Ollama lists for that model (Qwen4: off, low, medium, high, xhigh and max) and starts on the model's own setting; a model that can only think shows none. |
 | The ring | With an engine: how full its context window is. Click it for the details. |
 
-**Hydra** beside them has all your computers work on your messages. Small tags say when **Offline**, **Romulus & Remus** or **Docs** is on; click one to change it in Session.
+**Hydra** beside them has all your computers work on big jobs (see [Hydra](#hydra-all-your-computers-on-big-jobs)). Small tags say when **Offline**, **Romulus & Remus** or **Docs** is on; click one to change it in Session.
 
 **Session**, the panel on the right of a chat (the **Session** button shows or hides it), holds the rest:
 
 | Part | What it shows |
 |---|---|
-| **Model** | **Network** or **Offline**. Network uses all of yours: other computers' models and Heads. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. **Hydra** has all your computers work on a message, with who they are and **Keep improving for a few rounds** below it (see [Hydra](#hydra-all-your-computers-on-one-message)). **Romulus & Remus** has a second agent check each reply (see [Two agents take turns](#two-agents-take-turns-romulus--remus)). |
+| **Model** | **Network** or **Offline**. Network uses all of yours: other computers' models and Heads. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. **Hydra** has all your computers work on big jobs, with **Keep improving** and who they are below it (see [Hydra](#hydra-all-your-computers-on-big-jobs)). **Romulus & Remus** has a second agent check each reply (see [Two agents take turns](#two-agents-take-turns-romulus--remus)). |
 | **Context** | What takes up the window, part by part, as a grid of squares: Chimera's note, the tools, your notes, your messages, its replies, its thinking and so on. With an engine, the slider changes its window, or for a model that grows, how far its chats grow (**Grows to**). **Compact** turns the older part of a long chat into a short summary for the model, so there's room for more: one click, and the line beside it says about how many tokens it sums up. The chat's first message goes whole, and so do its newest one or two exchanges while they're small beside the rest. An engine writes the summary itself with its thinking off, taking its turn like a reply; in another model's chat a model in Ollama on your computer does. **Auto compact** does it by itself, before your next message, each time you've sent as many as you set (10 to begin with), if there's enough to sum up (about 1,000 tokens). It's kept with the chat, and new chats start the way you last left it. The whole chat stays on the page: **See it** shows the summary, and **Undo** sends it all again. **What the model is told…** opens the words it gets besides yours: Chimera's note to it (its system prompt, which a chat keeps as it began), what goes along with your newest message, such as the time and which of your computers take jobs, and each of its tools. To tell your chats something yourself, use your memory or a group's notes. |
 | **Folder** | The chat's folder: pages written in the chat load their files from it, an engine's tools read it, and **Save files** writes into it. |
 | **Files it's seen** | The files you attached, what Chimera made of them (turntables, web GLBs), the files the model read, listed, searched, looked at, wrote, ran or checked with its tools, and what it asked your other computers. |
@@ -291,27 +292,32 @@ The computer's **Settings → Your phone** lists each paired phone with the size
 
 It's plain http, so use it on your own Wi-Fi, not a café's: only phones you paired get in, but what they send isn't encrypted. The computer has to be on with Chimera open. Turning the switch off closes the phone's port.
 
-## Hydra: all your computers on one message
+## Hydra: all your computers on big jobs
 
-One switch, below the message box and in **Session → Model**. Off, one model answers. On, the send button says **Start**, and all your computers that are lending work on your message:
+One switch, below the message box and in **Session → Model**. You can leave it on. Chimera looks at each message first and does it the way that comes out best:
 
-1. **The model you picked cuts it into pieces** that don't need each other, up to twelve, and says what all of them keep to: the language, the form, the length.
-2. **Whoever is free takes the next piece.** A computer that has your model uses it, another its biggest. A piece that comes back empty or broken off goes to another computer once more.
-3. **Chimera puts them together,** in order. No model writes all of it out again, so it takes about as long as the pieces do.
+| Your message | Who does it |
+|---|---|
+| A question, a letter, a report, a web page, a small game, a change to something that's there | **One computer**, just as without Hydra. What has to hang together comes out better from one hand. |
+| A set of texts that only stand under one another, like ten product texts or a long quiz | **All of them**, a few texts each |
+| The same job for many things, like 96 mails | **All of them**, as [a pile](#a-pile-of-equal-things) |
+| A table of many things with facts from the web | **All of them**, a row at a time |
+| A pixel game with many worlds, monsters and weapons, or more of them for one that Hydra made | **All of them**, piece by piece |
 
-It's for work with many parts: a report, a pile of mails, texts for twenty products. A short question, or a single program, page or picture, comes from one computer, since that's better from one hand.
+When one computer did it, the line under the reply ends with *Hydra: one computer*. Point at that, or press it, to see why.
 
-**Keep improving for a few rounds** has your model read all the pieces together, and those it finds something in are written again, by up to three rounds. It takes longer.
+When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply would be. Whoever is free takes the next piece, and a program puts them together, so nobody writes all of it out again. A computer you switch on later joins in, and one that goes away gives its piece to another. Texts can be read from the top while the rest is still written. **Stop**, in the run or by the message box, keeps what's done. Until then the chat takes no new message: write that one in another chat.
 
-It shows as [a run](#a-long-run-in-one-chat): the steps, each piece with its computer, and the whole log of each. **Stop** keeps the pieces that are done. A chat can hold several, one after another.
+- **Keep improving** has them try more often and repair more, for a game, a table or a page. It takes longer.
+- **Who works on it** lists the computers that take part. Each uses the model you've picked if it has it, else its biggest. *3 at once* means that it gives three answers at a time.
 
-What it can't do yet: take pictures, files, styles or skills along, or work with an [engine](#your-own-big-model-and-files). With **Offline** on it's away.
+Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
 
 ## Long tasks
 
-A **long task** is the older way to share out a job, from before Hydra was a switch. Those you have stay as they are in their chats, and a script can still start one (`POST /api/task`).
+A **long task** is the older way to share out a job, from before Hydra was a switch. Those in your chats still open, with all their steps, but no button starts one any more. A script still can (`POST /api/task`).
 
-1. **Plan.** A planner splits the job into 2 to 7 steps and says which steps need another step's output. It's the helper model (Hydra 1.0) when a computer has it, otherwise the biggest model in the pool.
+1. **Plan.** A model splits the job into 2 to 7 steps and says which steps need another step's output. It's the [small helper](#the-small-helper) when a computer has it, otherwise the biggest model in the pool.
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general. When your message holds what the job is about, such as a contract, a table or a pile of mails, every worker gets all of it with its step. The computer you ask on takes steps too, while it's connected and nothing else goes on there, also with a model you don't share or that's too big to lend. When no step waits any more, it also does one that takes much longer on another computer: the step's line says **and here too**, and whichever is done first counts. As soon as you write to a model there, it gives its step to the others.
 3. **Combine.** The biggest model joins the pieces into one result.
 
@@ -325,7 +331,7 @@ Steps that match a checked entry in the [library](#the-library) reuse it instead
 
 ### A pile of equal things
 
-Ninety-six mails to answer by the same rules, forty texts to translate, a short text for each of thirty products: when a long task is the same job for many things, Chimera does it another way, by itself. You send it as you send every long task.
+Ninety-six mails to answer by the same rules, forty texts to translate, a short text for each of thirty products: that's the same job for many things. With [Hydra](#hydra-all-your-computers-on-big-jobs) on you just send it, and Chimera knows by itself how to share it out. A long task that a script starts does the same.
 
 - **It knows a pile.** A program counts the lists in your message: numbered mails or texts, mails that each begin with `From:`, a table's rows, points, lines, JSON. With eight equal things or more, or when you ask for a number of them ("24 quiz questions"), a model gets one short question: is it the same job for each, and can each be done without seeing the others? Only a clear yes makes it a pile. A story in twelve chapters, a total over a table or a page with ten features goes the usual way. When you ask for things that aren't in your message, a list of what each one will be comes first, so that no two are alike. Things are surest to be found when each has a heading or a number of its own, like `## Mail 1` or `Text 1:`. When Chimera can't tell where one ends and the next begins, as with mails pasted one after the other without anything between them, it doesn't guess: the task goes the usual way. Your rules can stand in the same message or earlier in the chat.
 - **Whoever is free takes the next part.** The things are cut into small parts, each with your rules in it. All your computers that lend work at once, however different they are. Once no part waits, a quick computer also does what a slow one is still at, and the first answer counts.
@@ -354,8 +360,8 @@ A script can have models on all your computers work on one thing in many steps: 
 - **Show opens a step's prompts,** a row each: which computer, what came of it, how long it took. When several computers were asked the same question, that's one row (*"Plan A, 4 of 6"*).
 - **A click on a prompt opens its whole log:** what it was asked, thought and wrote, what it was sent back for, and what came then. What was written a second time shows only the lines that changed. **More** shows all of a long one, **Open as a chat** goes there, to look around or to go on with it.
 - **The computers** stand at the foot of the block. Each has a mark, Chimera's logo in 8-bit and in the computer's colour. It moves, and turns into what the computer is doing: a brain while it thinks, lines of text, an eye that reads, a picture, a cube. A click on a computer opens the prompt it's at.
-- **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, with what came of it below.
-- **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer. The files of its steps are together in another folder there, **Steps of long runs**.
+- **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, unless you have a step open in it, with what came of it below.
+- **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. A newer version takes its place by itself, but not while you're playing or typing in it: then yours goes on, and a small **Show it** has the new one. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer. The files of its steps are together in another folder there, **Steps of long runs**.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
 Many chats you have already can be put into one as well: **⋯ → Select chats** over the list, pick them, **Put into one**. Nothing in them changes, and **⋯ → Take apart** beside the chat gives them back. Deleting that chat deletes its steps with it.
@@ -376,12 +382,12 @@ PATCH /api/runs/…      {"phase": "parts", "of": 12}, {"says": "Round 2 of 5"},
 
 ### Keep going until done
 
-Switch on **Keep going until done** and one pass isn't the end. Chimera checks the facts before anyone gives an opinion:
+With **Keep going until done** (a script says `"loop": true`) one pass isn't the end of a long task. Chimera checks the facts before anyone gives an opinion:
 
 - **It runs the script.** A Blender or Python script in the result runs in a sandbox on your computer: no network, your home folder hidden, writes only to a throwaway folder. If it crashes, a model gets only the script, the error and a list of the real names Blender uses (its settings, shader inputs and operators), so it doesn't have to guess, and fixes that spot, up to 8 repairs per round.
 - **It checks the scene.** A task that asks for a scene needs a camera, and that camera has to show what you named. Empty objects and a leftover default cube are caught too.
 - **A model looks at the picture.** Once everything else passes, a small render goes to a vision model on your computer (`qwen3.8`), which says what it can make out. If the picture is blank, or most of what you asked for can't be seen, the script goes back for repair.
-- **Then it reviews.** Hydra 1.0 (or else the biggest model) reads the result against your goal and says whether it's done. If not, the next round starts from the best result so far and edits it instead of starting again. There are up to six rounds, and you get the best one.
+- **Then it reviews.** The small helper (or else the biggest model) reads the result against your goal and says whether it's done. If not, the next round starts from the best result so far and edits it instead of starting again. There are up to six rounds, and you get the best one.
 
 A reply with no note on it has been run, measured and looked at. That doesn't make the result good: nothing judges shape, scale or lighting yet, so a weak model still makes weak scenes.
 
@@ -389,20 +395,22 @@ A reply with no note on it has been run, measured and looked at. That doesn't ma
 
 How it works in detail: [hydra1/README.md](../hydra1/README.md).
 
-### The helper model, Hydra 1.0
+<a id="the-helper-model-hydra-10"></a>
 
-Planning, reviewing and the "should a Head do this?" check run on **Hydra 1.0** (`hydra:1.0`): a small model (Qwen3-4B-Instruct-2507 with a trained LoRA, 2.9 GB) made for exactly those three jobs and small enough for every computer to run. Without it those jobs go to the biggest model in the pool, so it's recommended, not required. It never answers chats or works on steps, and the chat's model picker doesn't list it.
+### The small helper
 
-**To get it,** press the button on its row in **Models → Browse**:
+`hydra:1.0` is a small model (2.9 GB) with one job: when you send words to **Best available**, it decides whether a picture tool or another Head should take the message. You don't need it. Without it the quickest model decides that, and the switch called Hydra doesn't use it at all. It was made to plan and review [long tasks](#long-tasks), and still does so for those a script starts. It never answers chats, and the chat's model picker doesn't list it.
 
-- **Get from host** shows when the computer that hosts your network has Hydra 1.0. It copies the host's straight into this computer's Ollama, over your own network.
-- **Get it** shows when no host has it, on the first computer for one. It downloads Hydra 1.0 from [Chimera's page on GitHub](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) (2.9 GB), checks it and sets it up. **Stop** keeps what has come, and **Go on** carries on from there, also after you quit Chimera or lose the internet. It asks for about 6 GB of free room while it's set up. Your other computers can then copy it from the host.
+If you want it, it's the last row under **Recommended for this computer** in **Models → Browse**:
 
-Only put Hydra 1.0 on computers running Chimera 0.7.0 or newer: an older Chimera treats it as an ordinary chat model. Hydra 1.0 is released under the Apache License 2.0 (`LICENSE-hydra-1.0.txt` on that release). How it was trained and measured: [helper-model/](../helper-model/README.md).
+- **Get from host** shows when the computer that hosts your network has it. It copies the host's straight into this computer's Ollama, over your own network.
+- **Get it** shows when no host has it, on the first computer for one. It downloads it from [Chimera's page on GitHub](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) (2.9 GB), checks it and sets it up. **Stop** keeps what has come, and **Go on** carries on from there, also after you quit Chimera or lose the internet. It asks for about 6 GB of free room while it's set up. Your other computers can then copy it from the host.
+
+Only put it on computers running Chimera 0.7.0 or newer: an older Chimera treats it as an ordinary chat model. It's released under the Apache License 2.0 (`LICENSE-hydra-1.0.txt` on that release). How it was trained and measured: [helper-model/](../helper-model/README.md).
 
 ## Two agents take turns: Romulus & Remus
 
-A long task needs several computers to be worth it. This is for one computer, or two. Turn on **Romulus & Remus** in **Session → Model**, and two agents take turns on each of your messages:
+Hydra needs several computers to be worth it. This is for one computer, or two. Turn on **Romulus & Remus** in **Session → Model**, and two agents take turns on each of your messages:
 
 1. **Romulus writes the reply**, as the chat's model always does.
 2. **Chimera runs it**, if there's something to run. A web page is opened and used for a few seconds in a hidden browser, and a Python or Blender script runs in the sandbox. What breaks goes straight back to Romulus.
@@ -426,7 +434,7 @@ A panel under the reply shows whose turn it is. When they're done, **What they f
 - **Offline** keeps both on this computer.
 - **A model with tools, or an engine,** changes its files itself: Remus tries out or reads the files it wrote, and its reply goes on from what he found before you get the answer.
 
-A short answer isn't gone over. A few lines of Python are only run. Long tasks have a review of their own, so the switch is away while **Hydra** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
+A short answer isn't gone over. A few lines of Python are only run. With **Hydra** on, the two go over what one computer wrote, not over a run. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
 
 ## Heads
 
@@ -440,8 +448,8 @@ A **Head** is a tool installed on one computer that anyone in the pool can use. 
 
 Results come back into your chat with a **Save** link. Meshes download as GLB; open them in Blender with File → Import → glTF.
 
-- **Heads beat models when they fit the job.** A real render beats a model's guess, so when a Head does what you asked, Chimera uses it. With **Best available**, the helper model (or the pool's fastest) double-checks first, for words alone and for a message with one picture: *"how does image generation work?"* stays a conversation and *"generate an image of…"* becomes a Head job; *"a 3D model of this"* with a picture goes to the 3D Head, and *"build a website with this as its hero"* to a model that sees the picture. A picture with no words goes to the Head that takes it. Picking a specific model in the message box always uses that model, for pictures too (since 1.1.0: before, a picture always went to a Head).
-- **The picture above.** Right after a Head made a picture, words alone with **Best available** can use it: *"add a goblin driving"* changes it (a Head that edits pictures goes first), *"turn it into a 3D model"* makes a model from it, *"make it a video"* a clip and, with a Head for that, *"turn it into an SVG"* a drawing in shapes that stay sharp at any size, each only once the helper model agrees that's what you asked. *"Nice!"* or a question about it stays a conversation. Only the last reply counts, and only when it was a picture: a 3D model's preview or a rigged character's poses sheet isn't one. A 3D Head that cuts its object out itself (Hunyuan3D) gets the picture with its plain backdrop already cut away, so the model is of the object and not the floor it stood on. A Head that can only draw (Z-Image Turbo) can't change a picture: it draws a new one from the picture's own words with your change worked in, which a small model on your computer writes (*"A watercolour painting of a red pickup truck on a dirt road at sunset"*), and the reply's note shows them. A Head that edits pictures gets the picture and your words as they are. Sounds and videos a Head makes play right in the chat. When your words go to a model instead, in a chat started in Chimera 0.10.0 or newer, it hears each Head's reply as Chimera's note on what that Head made rather than as words of its own, so it doesn't claim a picture it never made: asked for a change only a Head could make, it says it can't and may give you the words to draw it from.
+- **Heads beat models when they fit the job.** A real render beats a model's guess, so when a Head does what you asked, Chimera uses it. With **Best available**, the [small helper](#the-small-helper) (or the pool's fastest model) double-checks first, for words alone and for a message with one picture: *"how does image generation work?"* stays a conversation and *"generate an image of…"* becomes a Head job; *"a 3D model of this"* with a picture goes to the 3D Head, and *"build a website with this as its hero"* to a model that sees the picture. A picture with no words goes to the Head that takes it. Picking a specific model in the message box always uses that model, for pictures too (since 1.1.0: before, a picture always went to a Head).
+- **The picture above.** Right after a Head made a picture, words alone with **Best available** can use it: *"add a goblin driving"* changes it (a Head that edits pictures goes first), *"turn it into a 3D model"* makes a model from it, *"make it a video"* a clip and, with a Head for that, *"turn it into an SVG"* a drawing in shapes that stay sharp at any size, each only once that same model agrees that's what you asked. *"Nice!"* or a question about it stays a conversation. Only the last reply counts, and only when it was a picture: a 3D model's preview or a rigged character's poses sheet isn't one. A 3D Head that cuts its object out itself (Hunyuan3D) gets the picture with its plain backdrop already cut away, so the model is of the object and not the floor it stood on. A Head that can only draw (Z-Image Turbo) can't change a picture: it draws a new one from the picture's own words with your change worked in, which a small model on your computer writes (*"A watercolour painting of a red pickup truck on a dirt road at sunset"*), and the reply's note shows them. A Head that edits pictures gets the picture and your words as they are. Sounds and videos a Head makes play right in the chat. When your words go to a model instead, in a chat started in Chimera 0.10.0 or newer, it hears each Head's reply as Chimera's note on what that Head made rather than as words of its own, so it doesn't claim a picture it never made: asked for a change only a Head could make, it says it can't and may give you the words to draw it from.
 - **Ratings decide, and owners earn.** When several Heads could do a job, the best-rated one is used, so rate the results. The owner of a Head earns bonus credits each time it does a job for someone else, plus 1 credit each time someone else gives the result a thumbs up.
 - **Your Head, your computer.** A Head runs on the computer that hosts it and returns the result to the chat. Your own computer's GPU is used only for Heads installed on it.
 
@@ -758,7 +766,7 @@ Credits keep an open pool fair. When your GPU runs a step for someone, credits m
 
 A skill is a tested starting point for one kind of thing: a folder with a `SKILL.md` (when to use it, how, what to watch out for, how it was tested) and a template that runs. Chimera comes with forty-two, and eight styles.
 
-**Call one by name.** Type `/` in the message box to see every style and skill, or write a name anywhere in your message: "/signal a landing page for my farm", "/kanban-board for my videos". What you name goes with the message, with no guessing, even if you've switched that skill off. A message takes one style and two skills. A style alone gives the model its sample page to build from; with a skill ("/harbor a dashboard for my vans"), the skill's working template in that style's look. With only a style named, a skill that fits the words is still picked. With long tasks on, a message that names one is sent as an ordinary message.
+**Call one by name.** Type `/` in the message box to see every style and skill, or write a name anywhere in your message: "/signal a landing page for my farm", "/kanban-board for my videos". What you name goes with the message, with no guessing, even if you've switched that skill off. A message takes one style and two skills. A style alone gives the model its sample page to build from; with a skill ("/harbor a dashboard for my vans"), the skill's working template in that style's look. With only a style named, a skill that fits the words is still picked. With **Hydra** on, a message that names one nearly always stays with one computer.
 
 **Styles** (only used when you call one; **Library → Styles** has a **Use in a new chat** link on each):
 
@@ -1088,7 +1096,7 @@ Chimera starts an Ollama of its own when none is running, so you should see this
 <details>
 <summary><b>A model says it can't see my picture</b></summary>
 
-Only some models see pictures: in **Models**, a model that does says *sees pictures* (`qwen3.8` and the `gemma4` models do; most others don't). One that says it *came without its vision file* gets it with **Add it** there. Pick one in the message box, or leave it on **Best available**, which sends pictures to a model that sees. A model that doesn't see gets a line on what each picture shows, written by `qwen3.8` on the computer you chat from (in detail when your words ask for something made like it), so download `qwen3.8` there to have those. A picture to another computer's model needs Chimera 1.1.0 or newer on that computer and on the one hosting your network; the reply says when one of them is older. Pictures don't go with a long task.
+Only some models see pictures: in **Models**, a model that does says *sees pictures* (`qwen3.8` and the `gemma4` models do; most others don't). One that says it *came without its vision file* gets it with **Add it** there. Pick one in the message box, or leave it on **Best available**, which sends pictures to a model that sees. A model that doesn't see gets a line on what each picture shows, written by `qwen3.8` on the computer you chat from (in detail when your words ask for something made like it), so download `qwen3.8` there to have those. A picture to another computer's model needs Chimera 1.1.0 or newer on that computer and on the one hosting your network; the reply says when one of them is older. With **Hydra** on, a message with pictures stays with one computer.
 
 </details>
 
@@ -1235,8 +1243,8 @@ To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_ic
 |---|---|
 | [`app/`](../app/) | The app: one Go program with its interface embedded, and the small programs that draw its window on a Mac and on Linux (`app/window/`). Start with [app/README.md](../app/README.md). |
 | [`heads/`](../heads/) | Reference Heads and the [guide to making your own](../heads/MAKE-A-HEAD.md). |
-| [`hydra1/`](../hydra1/) | How long tasks and the helper model work. |
-| [`helper-model/`](../helper-model/) | Training, evaluation and results for Hydra 1.0. |
+| [`hydra1/`](../hydra1/) | How long tasks and the small helper work. |
+| [`helper-model/`](../helper-model/) | Training, evaluation and results for the small helper, Hydra 1.0. |
 | [`worker-model/`](../worker-model/) | Early research toward a smaller model built for the workers' steps (Hydra Worker 1.0). Nothing is trained yet. |
 | [`tests/`](../tests/) | End-to-end tests (Python) that start real Chimera copies against fake Ollama servers. The Go tests sit next to the code in `app/`. |
 | [`styles/`](../styles/) | The style lab's rounds of page styles; `make_style_skills.py` turns round 3 into the eight style skills. |

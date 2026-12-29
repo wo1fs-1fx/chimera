@@ -408,7 +408,7 @@ func (a *App) installHelper(ctx context.Context, progress func(status string, do
 	s.mu.Lock()
 	if s.installing || s.get != nil && s.get.state == "running" {
 		s.mu.Unlock()
-		return errors.New("Hydra 1.0 is already being set up on this computer.")
+		return errors.New("It's already being set up on this computer.")
 	}
 	s.installing = true
 	s.mu.Unlock()

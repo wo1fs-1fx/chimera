@@ -15,10 +15,10 @@ const env = {
   S, HERE_HUE: "#5d9db5", helperHue: (d, model) => (model ? "#000000" : HUE[d] || "#dadde0"), md: (s) => `<p>${s.replace(/</g, "&lt;")}</p>`, $: () => null, $$: () => [], setHTML() {}, setText() {}, api: async () => ({}), roundHTML: () => "", toast() {},
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
   fmtNum: (n) => Number(n).toLocaleString("en-US"), plural: (n, w) => `${Number(n).toLocaleString("en-US")} ${w}${n === 1 ? "" : "s"}`, chi: (n) => `<i class="chi-${n}"></i>`, FOLD_DO: "",
-  document: { addEventListener() {} }, window: {}, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
+  document: { addEventListener() {} }, window: { addEventListener() {} }, performance: { now: () => 0 }, attachedHTML: () => "", filesHTML: () => "", openSteps: new Set(), deviceLabel: (d) => d, chat: {}, view: "chat",
   helperClock: (w) => w, toolLineHTML: (s) => env.esc(s), deviceIcon: () => "computer", shortModel: (m) => m, normModel: (m) => m, HELPER_DOING: { reading: 1, thinking: 1, writing: 1, drawing: 1, modeling: 1 }, highlightCode: (s) => env.esc(s),
 };
-const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine", "lrId", "fillLongRun"];
+const names = ["lrBlocks", "lrFar", "lrSums", "lrLeft", "lrStands", "lrStepHTML", "lrRows", "lrRowHTML", "lrLog", "lrRead", "lrFresh", "lrComputers", "lrSpan", "lrLine", "lrId", "lrFolded", "lrPut"];
 const made = (env) => new Function(...Object.keys(env), [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("fmtDur"), fn("jobDoes"), fn("helperWho"), fn("helperRowHTML"),
   read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + `\nreturn { ${names.join(", ")} };`)(...Object.values(env));
 const lib = made(env);
@@ -98,6 +98,8 @@ same(h.match(/data-doing="(\w*)" data-at="(\w*)" data-hue="([^"]+)"/g), ['data-d
 same(/<b>lamp/.test(h), false, "a title with marks in it stays words");
 same(/data-doing="modeling"/.test(lib.lrComputers({ ...r, steps: r.steps.map((s) => ({ ...s, doing: "modeling" })) }, { b3: { what: "Making it" } })), true, "a Head's stays what its prompt began with");
 
+same(/The pier, and 1 more/.test(words(lib.lrComputers({ ...r, steps: [...r.steps, step("b5", "parts", "The pier", "Attic", -1)] }))), true, "one that gives several answers at once says at how many things it is");
+
 // Minimized: each computer itself, with what it does.
 h = lib.lrLine(r, { b3: { doing: "thinking" } });
 same(h.match(/title="[^"]*"( class="free")?|data-doing="\w*"|data-kind="\w+"/g), ['title="Studio: free" class="free"', 'data-doing=""', 'data-kind="computer"', 'title="Attic: The &lt;b&gt;lamp&lt;/b&gt;"', 'data-doing="thinking"', 'data-kind="computer"'], "the computers in one line");
@@ -108,6 +110,8 @@ same(far(over), "Done: 4 steps on 2 computers · 10 min · 600 tokens in total",
 same(steps(over), ["Plan On Studio and Attic, 2 prompts, 200 tokens, 4 min, 1 failed Show", "Parts & <more> On Attic and Studio, 4 prompts, 400 tokens, 6 min Show", "Light Not reached", "New Not reached"], "its steps then");
 h = lib.lrComputers(over);
 same([words(h), h.match(/data-icon="(\w+)"/g)], ["Computers 2 computers | Studio gemma4:12b 2 prompts 200 tokens | Attic gemma4:12b 1 prompt 100 tokens", ['data-icon="rest"', 'data-icon="rest"']], "who did how much, and their marks at rest");
+const none = (state) => words(lib.lrComputers({ ...over, state, steps: [{ ...over.steps[0], status: state === "stopped" ? "stopped" : "failed" }] }));
+same([none("stopped"), none("done")], ["Computers 1 computer | Studio gemma4:12b 0 prompts Called off", "Computers 1 computer | Studio gemma4:12b 0 prompts Nothing came of it"], "and of one that got nothing done, that its part isn't");
 same(far({ ...over, state: "stopped" }), "Stopped after 10 min: 6 prompts on 2 computers", "stopped");
 same(far({ ...over, folded: true, phases: [over.phases[0]] }), "Done: 6 prompts on 2 computers · 600 tokens in total", "chats put into one weren't one stretch of time");
 same(far({ state: "working", began: r.began, phases: [], steps: [] }), "Not begun yet", "before its first prompt");
@@ -118,26 +122,134 @@ same([9, 25].map((m) => far(late, false, ends + m * 60000).split(" · ").pop()),
 same(far(r, false, now + 40 * 60000).includes("nothing for"), false, "a prompt that takes long isn't nothing");
 same([8, 59.6, 600, 5399, 7200, 7805].map(lib.lrSpan), ["8 s", "1 min", "10 min", "90 min", "2 h", "2 h 10 min"], "how long, in words");
 
-// ---------- what it made, under the block ----------
-let drawn = 0;
-const shown = [], body = { set innerHTML(h) { drawn++; this.html = h; } }, bits = { ".body": body, ".msg-tools": {}, ".meta": {}, '[data-msg-act="regen"]': {} };
-let there = []; // the pages under it
-const under = made({ ...env, $: (q) => bits[q] || null, $$: (q) => (q === ".pagefile" ? there : []), afterWeb: () => "", setNote() {}, watchPreviews() {}, watchModels() {},
-  pagesHTML: (m) => `[${m.pages || ""}]`, filesHTML: (m) => `[${(m.files || []).map((f) => f.id)}]`, showPreview: (x) => shown.push(x.dataset.pagePath) });
-const msg = { role: "assistant", content: "A harbour.", pages: ["index.html"], long_run: copy(over) }, box = {};
-msg.long_run.made = 1;
-under.fillLongRun(box, msg);
-same([body.html, drawn, bits[".msg-tools"].hidden], ["<p>A harbour.</p>[index.html][]", 1, false], "what came of it, its page and its files");
-msg.long_run = copy(msg.long_run); msg.long_run.says = "Round 3 of 5"; msg.long_run.steps[0].tokens++;
-under.fillLongRun(box, msg);
-same(drawn, 1, "a page that plays there goes on while the block changes");
-there = [{ dataset: { shown: "1", pagePath: "index.html", preview: "manual" } }];
-msg.long_run = { ...msg.long_run, made: 2 };
-under.fillLongRun(box, msg);
-same([drawn, shown], [2, ["index.html"]], "a newer version takes its place, and one you had it show stays there");
-msg.files = [{ id: "f1" }];
-under.fillLongRun(box, msg);
-same([drawn, body.html.endsWith("[f1]")], [3, true], "and so does a model changed by hand");
+// ---------- what it came to, under the block ----------
+// A small stand-in for the page's own nodes: enough of them to see which ones stay, and that none that stays is moved (a page
+// in a frame would begin anew).
+let moved = 0;
+class El {
+  constructor(tag, attrs = "", html = "") {
+    Object.assign(this, { tagName: tag.toUpperCase(), attrs: {}, dataset: {}, childNodes: [], parentElement: null, html, style: {}, hidden: / hidden/.test(attrs), paused: true });
+    for (const [, k, v = ""] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) { this.attrs[k] = v; if (k.startsWith("data-")) this.dataset[k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = v; }
+    this.classList = { add: (c) => { this.className = `${this.className || ""} ${c}`.trim(); }, contains: (c) => (this.className || "").split(" ").includes(c) };
+    this.className = this.attrs.class || "";
+  }
+  static parse(html) { // well-formed, as the page's own is
+    const out = [], up = [];
+    for (const m of html.matchAll(/<(\/?)(\w+)([^>]*)>|[^<]+/g)) {
+      if (m[1]) { const x = up.pop(); x.html = html.slice(x.at, m.index + m[0].length); continue; }
+      const x = m[2] ? new El(m[2], m[3]) : { text: m[0], parentElement: null };
+      if (up.length) { up[up.length - 1].childNodes.push(x); x.parentElement = up[up.length - 1]; } else out.push(x);
+      if (m[2]) { x.at = m.index; up.push(x); }
+    }
+    return out;
+  }
+  get children() { return this.childNodes.filter((x) => x instanceof El); }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
+  get nextElementSibling() { const all = this.parentElement.children; return all[all.indexOf(this) + 1] || null; }
+  get outerHTML() { return this.html; }
+  set innerHTML(h) { this.childNodes = El.parse(h); for (const x of this.childNodes) x.parentElement = this; }
+  insertAdjacentHTML(at, h) { const all = El.parse(h); for (const x of at === "afterbegin" ? all.reverse() : all) if (at === "afterbegin") this.insertBefore(x, this.childNodes[0]); else if (at === "beforebegin") this.parentElement.insertBefore(x, this); else this.append(x); }
+  insertBefore(x, y) { if (x.parentElement === this) moved++; if (x.parentElement) x.remove(); const i = y ? this.childNodes.indexOf(y) : -1; this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, x); x.parentElement = this; }
+  append(...xs) { for (const x of xs) { if (x.parentElement) El.prototype.remove.call(x); this.childNodes.push(x); x.parentElement = this; } }
+  replaceChildren(...xs) { this.childNodes = []; this.append(...xs); }
+  replaceWith(x) { const up = this.parentElement, i = up.childNodes.indexOf(this); if (x.parentElement) x.remove(); up.childNodes[i] = x; x.parentElement = up; this.parentElement = null; }
+  remove() { const up = this.parentElement; if (up) up.childNodes.splice(up.childNodes.indexOf(this), 1); this.parentElement = null; }
+  contains(x) { for (; x; x = x.parentElement) if (x === this) return true; return false; }
+  closest(q) { const own = q.split(", ").filter((o) => !/ /.test(o)); for (let x = this; x; x = x.parentElement) if (own.some((o) => x.is(o))) return x; return null; }
+  is(q) { const [, tag, rest] = /^(\w*)(.*)$/.exec(q); return (!tag || this.tagName === tag.toUpperCase()) && [...rest.matchAll(/\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, c, k, v]) => (c ? this.classList.contains(c) : k in this.attrs && (v === undefined || this.attrs[k] === v))); }
+  all(q) { const own = q.split(", "); return this.children.flatMap((x) => [...(own.some((o) => x.is(o)) ? [x] : []), ...x.all(q)]); }
+}
+const say = [], shown = [], again = [], page = { activeElement: null, addEventListener(k, f) { this[k] = f; }, createElement: (t) => new El(t) }, win = { addEventListener(k, f) { this[k] = f; } };
+let drawn = 0, block = null;
+const under = new Function(...Object.keys(env), "afterWeb", "setNote", "watchPreviews", "watchModels", "showAgain", "edit3d", "confirm", [line(/^const mixHue = [^\n]*(?:\n(?!const ).*)*/m), line(/^const hueVars = .*$/m), fn("helperWho"), line(/^const RUN_PLAYS = .*$/m), fn("pagesWritten"), fn("pagesHTML"),
+  read("marks-frames.js"), read("marks.js"), read("pile.js"), read("run-log.js"), read("long-run.js")].join("\n") + "\nlrDraw = () => {};\nreturn { fillLongRun, lrHands, lrPut, lrFolded, lrTook: (f) => lrTook(f) };")(
+  ...Object.values({ ...env, document: page, window: win, $: (q, at) => (at ? at.all(q)[0] || null : null), $$: (q, at) => (at ? at.all(q) : /iframe/.test(q) ? block.all("iframe") : []), md: (x) => { drawn++; return x.split("\n\n").map((l) => (/^#/.test(l) ? `<h${l.match(/^#+/)[0].length + 2}>${l.replace(/^#+ /, "")}</h${l.match(/^#+/)[0].length + 2}>` : `<p>${l}</p>`)).join(""); },
+    filesHTML: (m) => ((m.files || []).length ? `<div class="files">${m.files.map((f) => `<audio data-file="${f.id}"></audio>`).join("")}</div>` : "") }),
+  () => "", () => {}, () => {}, () => {}, (f) => { again.push(f); under.lrTook(f); }, null, () => true);
+const msgEl = () => { const el = new El("div", 'class="msg long-run"'); el.innerHTML = '<div class="body"></div><div class="msg-tools"><button data-msg-act="regen"></button></div><div class="meta"></div>'; return (block = el); };
+const draw = (el, m, change = {}) => { Object.assign(m, change); if (change.run) m.long_run = { ...m.long_run, ...change.run }; under.fillLongRun(el, (el._m = m)); return el.all(".body")[0]._parts; };
+const text = (x) => (x.text !== undefined ? x.text : x.childNodes.map(text).join("") + (x.className === "caret" ? "|" : ""));
+
+// The block itself: a run that's done is one line, unless something is open in it; and a step's line changes without what's
+// open under it being touched.
+same([lib.lrFolded({ folded: null, steps: new Set() }, { state: "done" }), lib.lrFolded({ folded: null, steps: new Set(["parts"]) }, { state: "done" }), lib.lrFolded({ folded: true, steps: new Set(["parts"]) }, { state: "done" }), lib.lrFolded({ folded: null, steps: new Set() }, { state: "working" })],
+  [true, false, true, false], "it doesn't fold over a step you've opened");
+const li = new El("li"), rows1 = new El("div", 'class="lr-prompts"');
+lib.lrPut(li, "<b>The pieces</b><i>1 of 3</i>");
+li.append(rows1);
+moved = 0;
+under.lrPut(li, "<b>The pieces</b><i>2 of 3</i>", undefined, rows1);
+same([li.childNodes.map((x) => (x === rows1 ? "its rows" : text(x))), rows1.parentElement === li, moved], [["The pieces", "2 of 3", "its rows"], true, 0], "its open rows stay under its new line");
+
+// Its words, a piece at a time: what stands there stays, only what's new is put after it.
+let el = msgEl(), msg = { role: "assistant", content: "", long_run: { ...copy(r), state: "working" } };
+let [said] = draw(el, msg);
+same([said.children.length, el.all(".msg-tools")[0].hidden], [0, true], "nothing yet, and nothing to copy");
+draw(el, msg, { content: "# Rye\n\nDense and dark." });
+const [rye, dark] = said.children;
+same([text(said), el.all(".msg-tools")[0].hidden], ["RyeDense and dark.|", true], "the first piece, with a sign that more comes");
+dark.marked = true; // as with words you've marked, or code you've opened
+draw(el, msg, { content: "# Rye\n\nDense and dark.\n\n# Soda bread\n\nNo yeast." });
+same([said.children[0] === rye, said.children[1] === dark, dark.marked, text(said)], [true, true, true, "RyeDense and dark.Soda breadNo yeast.|"], "the next one comes after it, and what stood there is the same");
+draw(el, msg, { content: "## Rye\n\nDense and dark.\n\n## Soda bread\n\nNo yeast.\n\n## Coffee" }); // all titles alike once most are so (alikeTitles)
+same([said.children[0] === rye, said.children[0].tagName, said.children[1] === dark, text(said)], [false, "H4", true, "RyeDense and dark.Soda breadNo yeast.Coffee|"], "a title that's written otherwise by then is the only thing drawn anew");
+const n0 = drawn;
+draw(el, msg, { run: { says: "Round 2" } });
+same([drawn, said.children[1] === dark], [n0, true], "the block changes, the words aren't read again");
+draw(el, msg, { run: { state: "done" } });
+same([text(said), said.children[1] === dark, el.all(".msg-tools")[0].hidden, el.all('[data-msg-act="regen"]')[0].hidden], ["RyeDense and dark.Soda breadNo yeast.Coffee", true, false, true], "done, the sign goes, and it can be copied, but not written again");
+
+// Its pages: a click while the run goes on, by itself after that, each time the newest.
+el = msgEl(); msg = { role: "assistant", content: "", pages: ["index.html"], long_run: { ...copy(r), state: "working", made: 1 } };
+let [, pages, files] = draw(el, msg);
+const head = (x) => text(x.all(".pagefile-head")[0]), open = (x) => { x.dataset.shown = "1"; x.append(...El.parse('<div class="preview"><div class="preview-bar"><span class="fine">As it is there now.</span></div><iframe></iframe></div>')); return x.all("iframe")[0]; };
+let p1 = pages.children[0];
+same([p1.dataset.preview, /What it has so far.*Show it/.test(head(p1))], ["manual", true], "its page so far waits for a click");
+let f1 = open(p1);
+draw(el, msg, { run: { made: 2 } });
+same([pages.children[0] === p1, again.length, again[0] === f1, p1.all(".lr-newer").length], [true, 1, true, 0], "a newer version, and nobody in the page: it's loaded again where it stands");
+win.message({ data: { type: "chimera-used" }, source: undefined });
+f1.contentWindow = {};
+win.message({ data: { type: "chimera-used" }, source: f1.contentWindow });
+draw(el, msg, { run: { made: 3 } });
+draw(el, msg, { run: { made: 4 } });
+same([again.length, text(p1.all(".lr-newer")[0]), p1.all(".lr-newer").length], [1, "A newer version is here.Show it", 1], "somebody plays in it: theirs goes on, and the newer one is offered, once");
+draw(el, msg, { run: { state: "done", made: 5 } });
+same([again.length, pages.children[0] === p1, p1.dataset.preview, /^index\.htmlWhat it made/.test(head(p1)), moved], [1, true, "auto", true, 0], "also as the run ends");
+el._m = msg; page.click({ target: p1.all("[data-lr-newer]")[0] });
+same([again.length, again[1] === f1, p1.all(".lr-newer").length, f1._used], [2, true, 0, false], "a click shows it, and from then on it's one nobody has touched");
+page.activeElement = f1;
+draw(el, msg, { run: { made: 6 } });
+same([again.length, p1.all(".lr-newer").length], [2, 1], "the keys going into it say the same");
+page.activeElement = null; under.lrTook(f1);
+f1.dataset.parked = "/x";
+draw(el, msg, { run: { made: 7 } });
+same(again.length, 2, "one that stands still on a phone begins with the newest anyway");
+delete f1.dataset.parked;
+draw(el, msg, { pages: ["start.html", "index.html", "end.html"], run: { made: 8 } });
+same([pages.children.map((x) => x.dataset.pagePath), pages.children[1] === p1, again.length, moved], [["start.html", "index.html", "end.html"], true, 3, 0], "more pages come in around it");
+f1._used = true;
+draw(el, msg, { pages: ["start.html"], run: { made: 9 } });
+same(pages.children.map((x) => x.dataset.pagePath), ["start.html", "index.html"], "one that isn't among them any more stays as long as somebody is in it");
+f1._used = false;
+draw(el, msg, { run: { made: 10 } });
+same(pages.children.map((x) => x.dataset.pagePath), ["start.html"], "and goes then");
+p1 = pages.children[0]; open(p1); p1.all(".preview")[0].remove(); // stopped by hand (held.js)
+draw(el, msg, { run: { made: 11 } });
+same(/Show it$/.test(head(p1)), true, "a page you stopped can be shown again");
+
+// Its files the same.
+draw(el, msg, { files: [{ id: "s1" }], run: { made: 12 } });
+const song = files.all("audio")[0];
+draw(el, msg, { files: [{ id: "s2" }], run: { made: 13 } });
+same(files.all("audio").map((x) => x.dataset.file), ["s2"], "newer files take their place");
+Object.assign(files.all("audio")[0], { paused: false });
+draw(el, msg, { files: [{ id: "s3" }], run: { made: 14 } });
+draw(el, msg, { files: [{ id: "s4" }], run: { made: 15 } });
+same([files.all("audio").map((x) => x.dataset.file), files.all(".lr-newer").map(text)], [["s2"], ["Newer files are here.Show them"]], "but not while a song plays");
+page.click({ target: files.all("[data-lr-newer]")[0] });
+same([files.all("audio").map((x) => x.dataset.file), files.all(".lr-newer").length], [["s4"], 0], "till you ask for them");
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

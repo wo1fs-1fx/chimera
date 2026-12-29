@@ -65,8 +65,8 @@ function setHTML(el, html) {
 const normModel = (s) => { s = String(s || "").trim().toLowerCase(); return s && !s.includes(":") ? s + ":latest" : s; };
 const sameOwner = (a, b) => String(a || "").trim().toLowerCase() !== "" && String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 const canChat = (m) => (m.caps && m.caps.length ? m.caps.includes("completion") : !/embed/i.test(m.name));
-// Hydra 1.0, the helper model, only plans long tasks, reviews them and decides when a Head should run:
-// it's never offered for chats.
+// The small helper, hydra:1.0, only says whether a picture tool or another Head should take a message (headGate), and
+// plans and reviews the long tasks from before Hydra was a switch: it's never offered for chats.
 const isHelper = (m) => /^hydra:/.test(normModel(m.name).split("/").pop());
 const forChat = (m) => canChat(m) && !isHelper(m);
 const fmtGB = (bytes) => { const gb = (bytes || 0) / 1e9; return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`; };
@@ -716,7 +716,7 @@ function renderOwned() {
     const ms = [...o.models].sort((a, b) => (b.size || 0) - (a.size || 0));
     for (const m of ms) {
       const caps = m.caps || [];
-      const kind = isHelper(m) ? "Hydra 1.0: plans and reviews long tasks"
+      const kind = isHelper(m) ? `small helper: ${SMALL_HELPER_DOES}`
         : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat", m.remote ? `runs on ${m.remote}` : ""].filter(Boolean).join(", ")
           : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
       const busy = removing.has(m.name);
@@ -733,7 +733,7 @@ function renderOwned() {
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);
   if (!m || removing.has(name)) return;
-  const extra = isHelper(m) ? "\n\nHydra 1.0 plans and reviews long tasks; without it they use the biggest model." : m.loaded ? "\n\nIt's in memory now, so it's let go first." : "";
+  const extra = isHelper(m) ? `\n\nThis is the small helper, which ${SMALL_HELPER_DOES}. ${SMALL_HELPER_ELSE}` : m.loaded ? "\n\nIt's in memory now, so it's let go first." : "";
   if (!confirm(`Remove ${name} from this computer? Its ${fmtGB(m.size)} on disk is freed for good. You can download it again from Browse.${extra}`)) return;
   removing.add(name); renderOwned();
   try { const r = await api("POST", "/api/ollama/remove", { name }); toast(`Removed ${r.removed}`); } catch (e) { toast(e.message, true); }
@@ -786,15 +786,17 @@ function renderFitPanel() {
     </div>`);
 }
 
-// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy. Where there's
+// The small helper's row comes last, and its button is a quiet one: nobody needs it since the planner in it is retired (the
+// user, Dec 29 2026). It's had from the network's host, not from ollama.com: the host hands out its own copy. Where there's
 // none that has it, it comes from Chimera's page on GitHub: this computer's own download, which every window shows
 // (helper_github.go).
+const SMALL_HELPER_DOES = "decides whether a picture tool should take a message", SMALL_HELPER_ELSE = "Hydra doesn't need it, and without it the quickest model decides.";
 function helperPick() {
   const h = S.helper;
   if (!h) return "";
   const g = h.get || {};
   let mid = `<span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span>`, why = "";
-  const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
+  const what = `The small helper ${SMALL_HELPER_DOES}. ${SMALL_HELPER_ELSE}`;
   const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
@@ -803,18 +805,18 @@ function helperPick() {
   else if (g.state === "running") {
     dl.progress.hydra = hydraFigures(g);
     mid = `<span class="dl pget" data-dl="hydra"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
-    act = `<button class="btn small" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
-  } else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
+    act = `<button class="btn small quiet" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
+  } else if (h.offered) act = `<button class="btn small quiet" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
   else {
     const all = gb(g.total / 1e9), failed = g.state === "failed";
     const others = S.hosting.enabled ? " The other computers in your network can then copy it from this one." : S.network.joined ? " Your network's host doesn't have it: once it does, the other computers can copy it from there." : "";
     const tip = `Downloads it from Chimera's page on GitHub (${all})${g.done ? `, from where it was: ${dlSize(g.done)} of it is here` : ""}. It needs ${gb(g.need_gb)} free while it's set up.${others}`;
     mid = g.done ? `<span class="pget">${dlSize(g.done)} of ${all}</span>` : `<span class="pdate"></span><span class="psize">${all}</span>`;
-    act = `<button class="btn small" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
+    act = `<button class="btn small quiet" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
     if (failed) why = `<span class="fine warn perr">${esc(g.error)}</span>`;
   }
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
+  return `<div class="pick"><span class="role">Small helper</span><span class="pname" title="${esc(what + where)}">${esc(h.model)}<em>${SMALL_HELPER_DOES}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
 }
 
 function hydraFigures(g) {
@@ -829,15 +831,15 @@ async function hydraAsk(what) { // "get" or "stop"
     await api("POST", `/api/helper/${what}`);
     hydraGoing = what === "get"; // it may be over before the page hears that it runs,
     if (hydraGoing && g && S.helper === h) g.state = "running"; // and how an earlier try ended isn't how this one did
-  } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+  } catch (e) { toast(`Small helper: ${e.message}`, true); }
 }
 
 // Its download has ended: said wherever you are.
 let hydraGoing = false;
 function hydraEnded() {
   const h = S.helper || {}, g = h.get || {};
-  if (hydraGoing && h.installed) toast("Hydra 1.0 is set up on this computer");
-  else if (hydraGoing && g.state === "failed") toast(`Hydra 1.0: ${g.error}`, true);
+  if (hydraGoing && h.installed) toast("The small helper is set up on this computer");
+  else if (hydraGoing && g.state === "failed") toast(`Small helper: ${g.error}`, true);
   hydraGoing = g.state === "running";
 }
 
@@ -857,9 +859,9 @@ async function getHelper() {
       } else if (ev.type === "error") failed = ev.error;
     });
     if (failed) throw new Error(failed);
-    toast("Hydra 1.0 is set up on this computer");
+    toast("The small helper is set up on this computer");
   } catch (e) {
-    toast(`Hydra 1.0: ${e.message}`, true);
+    toast(`Small helper: ${e.message}`, true);
   } finally {
     delete dl.progress.helper;
     if (S) render();
@@ -869,21 +871,20 @@ async function getHelper() {
 function renderPicks() {
   const items = S.catalog.items || [], box = $("#picks");
   const isMac = (S.device.info || {}).os === "macOS";
-  setHTML(box, helperPick() + (S.catalog.roles || []).map((r) => {
+  setHTML(box, (S.catalog.roles || []).map((r) => {
     const c = items.find((x) => x.tag === r.tag);
     if (!c) {
       const why = r.role === "images" && !isMac ? "Ollama makes pictures on Macs only. On a PC with an NVIDIA card Z-Image Turbo does: install it above, under Picture and 3D tools, and your whole network can use it."
-        : r.role === "planner" ? "Planning needs a big model. Long tasks plan with Hydra 1.0 when a computer has it, or on the biggest model in the network."
         : "Nothing in the list fits well here.";
       return `<div class="pick none"><span class="role">${esc(r.name)}</span><span class="pname">${esc(why)}</span></div>`;
     }
     const act = c.installed ? `<span class="have"><span class="led ice"></span>Installed</span>` : downloadButton(c.tag);
     const month = releasedMonth(c.released);
     return `<div class="pick"><span class="role">${esc(r.name)}</span><span class="pname" title="${esc(c.blurb)}">${esc(c.label)}<em>${esc(c.tag)}</em></span><span class="pdate"${month ? ` title="Released ${esc(releasedDay(c.released))}"` : ""}>${esc(month)}</span><span class="psize">${gb(c.size_gb)}</span><span class="pact">${act}</span></div>`;
-  }).join(""));
+  }).join("") + helperPick());
 }
 
-const ROLE_WORDS = { planner: "planning", general: "general", coding: "coding", reasoning: "reasoning", vision: "images in", audio: "audio in", fast: "quick replies", embeddings: "search", images: "making images" };
+const ROLE_WORDS = { general: "general", coding: "coding", reasoning: "reasoning", vision: "images in", audio: "audio in", fast: "quick replies", embeddings: "search", images: "making images" };
 
 // ---------- when the catalog's models came out ----------
 // catalog.go gives a model's release as "2026-12-04", or "2026-12" when only the month is
@@ -940,7 +941,7 @@ function setCatalogOrder(o) {
   try { localStorage.setItem("chimera.catalog.order", catalogOrder); } catch { /* private mode */ }
   if (S) renderCatalog();
 }
-// The jobs this computer's picks are for, by model: "qwen4:35b-a3b" → ["planner", "general", …].
+// The jobs this computer's picks are for, by model: "qwen4:35b-a3b" → ["general", "coding", …].
 function pickedRoles(roles) {
   const m = new Map();
   for (const r of roles) if (r.tag) m.set(r.tag, [...(m.get(r.tag) || []), r.role]);
@@ -998,7 +999,7 @@ function renderInstalled() {
     const chatty = canChat(m), f = fitOf(m.fits);
     const bits = [];
     if (chatty) {
-      if (isHelper(m)) bits.push("the network's helper: plans long tasks, reviews them, picks Heads");
+      if (isHelper(m)) bits.push(`the small helper: ${SMALL_HELPER_DOES}`);
       if (m.remote) bits.push(`runs on <b>${esc(m.remote)}</b>, not on this computer`);
       else bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
       if (m.ctx_max && !m.remote) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
@@ -2468,7 +2469,7 @@ async function refreshAttached(sid, idx, el) {
     if (chat.current === sid) chat.sess = sessFields(sess); // its start as this message left it: the tools and sight it goes with
     // The element may have been redrawn since (by an earlier answer): find it again.
     const cur = el.isConnected ? el : chat.current === sid ? $(`#messages .msg.user[data-index="${idx}"]`) : null;
-    if (m && m.role === "user" && cur && attachedAsks.get(key) === my) { m._session = sid; cur.replaceWith(messageEl(m, idx)); railSoon(); } // the window line counts the pictures it was shown
+    if (m && m.role === "user" && cur && attachedAsks.get(key) === my) { m._session = sid; cur.replaceWith(messageEl(m, idx)); syncRegen(); railSoon(); } // the window line counts the pictures it was shown
   } catch { /* the reply goes on; the chat shows them when it's opened again */ }
   liveList(); // its folder, if one was just made for it
 }
@@ -2943,6 +2944,7 @@ function pagesHTML(m, held = "") {
 const PAGE_MAY = "clipboard-write *; web-share *; fullscreen *";
 const inChat = (url) => url + (url.includes("?") ? "&" : "?") + "in=chat"; // with the script the tabs over it need (page-tabs.js)
 async function showAgain(f) { // as it was changed since (_next), with what was set just now
+  lrTook(f); // what's newer under a run comes with it (long-run.js)
   await toolsKept(f.closest(".preview"));
   const to = f._next || f.src;
   f._next = "";
@@ -3343,6 +3345,10 @@ function metaText(m) {
   else if (m.free) bits.push("Free, your own device");
   else if (m.credits) bits.push(`${fmtCredits(m.credits)} credits`);
   return bits.length ? bits.join(". ") + "." : "";
+}
+// fillMeta writes that under a finished reply, and that Hydra left it to one computer (hydra.js).
+function fillMeta(meta, m) {
+  if (m.hydra) meta.innerHTML = `<span>${esc(metaText(m))} ${hydraLine(m)}</span>`; else meta.textContent = metaText(m);
 }
 
 function messageEl(m, idx) {
@@ -4014,7 +4020,7 @@ function fillAssistant(el, m) {
   }
   // A finished reply is drawn once: its pages may be showing in frames that a redraw would reload.
   const key = drawnKey(m);
-  if (!live && (el._drawn === key || $(".code.editing", body))) { meta.textContent = metaText(m); fillRate(el, m); return; }
+  if (!live && (el._drawn === key || $(".code.editing", body))) { fillMeta(meta, m); fillRate(el, m); return; }
   el._drawn = live ? "" : key;
   const held = !live && afterWeb(el, m); // its pages wait for a click (web_guard.go)
   const pics = picOpts(m, live, m._session || chat.current);
@@ -4033,7 +4039,7 @@ function fillAssistant(el, m) {
   citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
   if (live && (m._assets || m._jobs)) meta.innerHTML = esc(runnerLine(m)) + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
-  else meta.textContent = live ? runnerLine(m) : metaText(m);
+  else if (live) meta.textContent = runnerLine(m); else fillMeta(meta, m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
@@ -4270,6 +4276,13 @@ function syncRegen() {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
     if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && !m.long_run && (chat.current || liveUnsaved(el)));
   });
+  // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start).
+  let run = false;
+  for (const el of $$("#messages > .msg").reverse()) {
+    run = run || !!(el._m && el._m.long_run);
+    const b = $('[data-msg-act="edit"]', el);
+    if (b) setProp(b, "hidden", run);
+  }
   syncChange();
 }
 
@@ -4539,6 +4552,7 @@ function renderMessages(sess) {
   drawCompacted(sess);
   liveCited(box); // its citations: a reply is drawn before it's beside the message it answers
   syncRegen();
+  hydraBusy();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
 }
@@ -4653,6 +4667,7 @@ function liveMessage(el) {
   const schedule = painter(el, m, fillAssistant);
   return {
     on(ev) {
+      if (ev.type === "done" && ev.hydra) { m._became = true; return; } // all your computers do it: the chat has a run in its place (hydraTook)
       switch (ev.type) {
         case "started":
           chat.busy = { kind: "gen", id: ev.gen_id };
@@ -4737,6 +4752,7 @@ function liveMessage(el) {
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",
             left_out: ev.left_out, compacted: ev.compacted, prompt_tokens: ev.prompt_tokens || m.prompt_tokens });
           if (ev.local) m.local = true;
+          if (ev.hydra_why) m.hydra = ev.hydra_why; // one computer did it, with Hydra on
           // Chimera's message and the next reply follow it, or the chat's middle was summed up for it
           // (engine_ladder.go): the chat is drawn again, with the summed-up part marked.
           if ((ev.next || ev.compacted) && el.isConnected) {
@@ -4901,9 +4917,9 @@ function slashPick(name) {
 const skillHint = { names: [], for: "", dismissed: new Set(), timer: 0, seq: 0 };
 function suggestSkillSoon() {
   clearTimeout(skillHint.timer);
-  const text = $("#prompt").value.trim(), task = hydraOn();
+  const text = $("#prompt").value.trim();
   if (!text) skillHint.dismissed.clear(); // a new message: earlier "not this one"s are forgotten
-  if (!S || S.settings.skills_auto || task || text.split(/\s+/).length < 3 || draftCalls().length) {
+  if (!S || S.settings.skills_auto || text.split(/\s+/).length < 3 || draftCalls().length) {
     if (skillHint.names.length) { skillHint.names = []; renderCalls(); }
     return;
   }
@@ -4947,18 +4963,11 @@ function renderCalls() {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
     return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x">${CHI_CLOSE}</span></button>`;
   }).join("") + (calls.length ? "" : hintHTML()) + (typeof toolsHintHTML === "function" ? toolsHintHTML() : ""));
-  const task = hydraOn();
-  composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: Hydra takes no styles or skills yet.</span>` : "");
 }
 function composeCalls() {
   if (!skills.loaded && $("#prompt").value.includes("/")) { loadSkills().then(composeCalls); return; }
   renderSlash();
   renderCalls();
-  const has = draftCalls().length > 0;
-  if ($("#composer").classList.contains("has-calls") !== has) {
-    $("#composer").classList.toggle("has-calls", has);
-    if (S && hydraOn()) refreshPickers(); // a /name goes as a chat message: its thinking shows
-  }
   if (!chat.busy) sendFace(false);
 }
 // Takes /name out of the draft where it's a call, with the space after it: the rest, code in it too, stays as typed.
@@ -5379,31 +5388,30 @@ function railSoon(counted) {
 }
 function renderRail(count = true) {
   if (!S || view !== "chat" || !awake()) return; // drawn as the chat is seen again (refreshPickers, onAwake below)
-  const eng = engineFor($("#sel-model").value), task = hydraOn();
+  const eng = engineFor($("#sel-model").value);
   if (count) renderContext(eng); // the ring beside Send follows the chat as it changes, open or not
   syncDocsBadge();
   syncWebBadge();
   const at = chat.current || "new";
   if (rail.chat !== at) { rail.chat = at; $("#rail .rail-body").scrollTop = 0; } // another chat: back to its top
   if (!rail.open) return;
-  railModel(eng, task);
+  railModel(eng);
   railFolder();
   railVMC();
   railFiles();
   railNotes();
   railDocs();
   railWeb();
-  railConnectors(eng, task);
+  railConnectors(eng);
 }
 onAwake((on) => { if (on) railSoon(); }); // a reply may have gone on meanwhile
 // The chat as this page has it: the open chat's messages, the one being written included.
 const railMsgs = () => $$("#messages .msg").map((el) => el._m).filter(Boolean);
 const railSess = () => (chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null);
 
-function railModel(eng, task) {
+function railModel(eng) {
   let h = "";
-  if (task) h = `<b>${esc(pickedModel().model || "Best available")}</b><span class="sub">It cuts the work into pieces${hydraBetter() ? " and reads them together" : ""}. A computer without it uses its biggest model.</span>`;
-  else if (eng) {
+  if (eng) {
     h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
@@ -5698,17 +5706,17 @@ function makesWhat() {
 
 // What the model can reach from this chat: an engine's tools and what readies your files
 // for it, or the Heads and computers a chat through Ollama and the network can use.
-function railConnectors(eng, task) {
-  const local = !eng && !task && typeof toolsEngine === "function" ? toolsEngine() : null; // a model in Ollama with its tools on (tools.js)
+function railConnectors(eng) {
+  const local = !eng && typeof toolsEngine === "function" ? toolsEngine() : null; // a model in Ollama with its tools on (tools.js)
   const began = railSess(), t = S.attach_tools || {};
   // What a chat began with on another engine, or before tools, isn't such a model's: its own go with the next message.
   const s = local && began && began.note_for !== local.id ? { ...began, legacy: false, note_for: "" } : began;
   const row = (on, label, how) => `<li${on ? "" : ' class="off"'}><span class="led ${on ? "ice" : "off"}"></span><span class="nm"><bdi>${label}</bdi></span><span class="how">${how || ""}</span></li>`;
-  let h = !eng && !task && typeof toolsSwitchHTML === "function" ? toolsSwitchHTML() : "";
-  const works = !task && typeof programNames === "function" ? programNames(eng || local) : []; // the tools of the open programs it works in (programs.js)
-  if (typeof programsSwitchHTML === "function") h += programsSwitchHTML(eng, task);
+  let h = !eng && typeof toolsSwitchHTML === "function" ? toolsSwitchHTML() : "";
+  const works = typeof programNames === "function" ? programNames(eng || local) : []; // the tools of the open programs it works in (programs.js)
+  if (typeof programsSwitchHTML === "function") h += programsSwitchHTML(eng);
   if (local) eng = local;
-  if (eng && !task) {
+  if (eng) {
     // Its tools: the set this chat started with (an older chat may have fewer), else the newest.
     let names = eng.tool_names || [], why = "";
     if (s && s.legacy) { names = []; why = "This chat is from before tools: updating it gives them to it."; }
@@ -5789,7 +5797,7 @@ function railConnectors(eng, task) {
         : row(!!t.describe, esc(t.describe || "A vision model"), t.describe ? "describes pictures" : "not here")}</ul>
       ${t.turntables ? "" : `<p class="rail-note">${esc(t.no_turntables || "")}</p>`}</div>`;
   }
-  if (!eng || task || eng.ollama) {
+  if (!eng || eng.ollama) {
     const mine = ((S.profile && S.profile.plugins) || []).filter((p) => p.have);
     const devs = offline() ? [] : lendingDevices().filter((d) => d.id !== S.device.id);
     const theirs = [];
@@ -5801,7 +5809,7 @@ function railConnectors(eng, task) {
     h += `<div class="rail-group"><div class="rail-sub">Computers</div><ul class="rail-list">${comps.join("")}</ul>
       ${offline() ? `<p class="rail-note">Offline: only this computer is used.</p>` : S.network.joined ? "" : `<p class="rail-note">Not in a network: chats run on this computer. Your other computers can help once they join (Network).</p>`}</div>`;
   }
-  if (S.engines && S.engines.length && (!eng || task)) h += `<p class="rail-note">Pick ${esc(S.engines[0].name)} in Model for its file tools.</p>`;
+  if (S.engines && S.engines.length && !eng) h += `<p class="rail-note">Pick ${esc(S.engines[0].name)} in Model for its file tools.</p>`;
   setHTML($("#rail-connectors"), h);
 }
 
@@ -5872,12 +5880,10 @@ function newChat(group = "") {
 
 const SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.25M3.75 7.5L8 3.25l4.25 4.25"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4" y="4" width="8" height="8" rx="1.75"/></svg>';
-// The send button: an arrow; a stop square while a reply is written; with a word while Hydra is
-// on (hydra.js), so it can't be on unnoticed.
+// The send button: an arrow; a stop square while a reply is written, or all your computers are at work here (hydra.js).
 function sendFace(busy) {
-  const b = $("#btn-send"), task = hydraOn() && !draftCalls().length;
-  const label = busy ? "Stop" : task ? "Start" : "Send";
-  b.innerHTML = (busy ? STOP_ICON : SEND_ICON) + (!busy && task ? `<span>${label}</span>` : "");
+  const b = $("#btn-send"), label = busy ? "Stop" : "Send";
+  b.innerHTML = busy ? STOP_ICON : SEND_ICON;
   b.setAttribute("aria-label", label);
   b.title = label;
   b.classList.toggle("primary", !busy);
@@ -5914,7 +5920,7 @@ async function attachStream(url, reply, busy) {
     } else liveMark("open"); // it ended a while ago: the chat has it
   } catch { lost = !ctl.signal.aborted; /* else: left for another chat */ }
   ctl.abort(); // its place in the browser goes to another window
-  if (my === streamSeq) { chat.stream = null; setBusy(false); }
+  if (my === streamSeq) { chat.stream = null; setBusy(false); hydraTook(); }
   liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
@@ -5948,6 +5954,7 @@ function chatBody(extra) {
   if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (twinsOn()) b.twins = true; // Romulus & Remus (twins.js)
+  if (hydraOn()) { b.hydra = true; b.better = hydraBetter(); } // Chimera looks who does it best (hydra.js)
 
   if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; if (newChatEvery()) b.compact_every = newChatEvery(); if (typeof chatTools === "function" && chatTools()) b.tools_on = true; if ((chat.workIn || []).length) b.work_in = chat.workIn; }
   return b;
@@ -5979,7 +5986,7 @@ async function postReply(url, body, reply, base) {
   // Once the reply had started it goes on in Chimera: pick it up again rather than call it lost.
   const started = my === streamSeq && chat.busy && chat.busy.id && chat.busy.id !== "starting";
   if (lost && !started) { reply.fail("Lost the connection to Chimera."); lost = false; }
-  if (my === streamSeq) { chat.stream = null; setBusy(false); }
+  if (my === streamSeq) { chat.stream = null; setBusy(false); hydraTook(); }
   liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
@@ -5997,10 +6004,6 @@ async function send(opts = {}) {
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
-  if (own && hydraOn() && !callsIn(text).length) { // all your computers work on it (hydra.js); it takes no /names
-    if (files.length) toast("Pictures and files don't go with Hydra yet: switch it off to send this one.", true); else await sendHydra(text);
-    return;
-  }
   const eng = attachEngine();
   const up = files.length > 0; // an engine's files, or pictures for any model: copied in first
   if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
@@ -7404,6 +7407,7 @@ async function msgAction(t) {
 async function stopGen() {
   if (chat.uploadCtl) { chat.uploadCtl.abort(); return; }
   const b = chat.busy;
+  if (b && b.kind === "run") { lrStop(b.id); return; } // all your computers are at it (hydra.js)
   if (b && b.id === "starting" && b.kind === "gen") { vmcStopWaiting(chat.current); return; } // still being readied (vmc_chat_brief.go)
   if (!b || b.id === "starting") return;
   const path = b.kind === "task" ? `/api/task/${b.id}/cancel` : `/api/chat/${b.id}/cancel`;
@@ -8453,7 +8457,7 @@ function fitSelect(sel) {
   if (sel.style.width !== w) sel.style.width = w;
 }
 if (document.fonts) document.fonts.ready.then(() => { if (S && view === "chat") refreshPickers(); }); // measured again in their own letters
-const idlePlaceholder = () => hydraOn() ? (innerWidth > 520 ? "What should your computers work on?" : "What's the work?") : `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
+const idlePlaceholder = () => `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
 // Offline uses the model you choose: there's no "best" to fall back on.
 function needsModel() {
   if (!offline() || $("#sel-model").value) return false;
@@ -8466,7 +8470,8 @@ function setMode(mode) {
   netMode = mode === "offline" ? "offline" : "hydra";
   try { localStorage.setItem("chimera.mode", netMode); } catch { /* private mode */ }
   syncMode();
-  hydraChanged(); // not while Offline
+  if (S) refreshPickers();
+  railSoon();
 }
 function syncMode() {
   for (const b of $$(".mode-seg button")) b.setAttribute("aria-pressed", String(b.dataset.mode === netMode));
@@ -8521,7 +8526,7 @@ function refreshPickers() {
   const others = joined && S.settings.auto_join && (S.network.devices || []).some((d) => d.owner && !sameOwner(d.owner, S.device.owner));
   setProp(priv.closest("label"), "hidden", !others || !!eng || offline());
   if (!others) priv.checked = false;
-  syncHydra(); // an engine always runs here, as a plain chat; and who would work on it changes with the network
+  syncHydra(); // not while Offline; and who takes part changes with the network
   if (typeof syncTwins === "function") syncTwins();
   // Thinking: an engine's levels, or an Ollama model's: the levels its Ollama gives, else off
   // and on (gpt-oss, which can't stop, low to high; chat_think.go). Kept per engine or model
@@ -8529,7 +8534,7 @@ function refreshPickers() {
   const om = eng ? null : pickedOllama(selM.value);
   const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);
   const wrapT = $("#think-wrap");
-  setProp(wrapT, "hidden", !levels.length || (hydraOn() && !draftCalls().length)); // Hydra has nobody think: the pieces are small
+  setProp(wrapT, "hidden", !levels.length);
   if (levels.length) {
     const own = !eng && (om.m.think_levels || []).length > 1;
     const key = eng ? (ladderOf(eng) && eng.family ? `ladder:${eng.family}` : eng.id) : `m:${om.m.name}`; // a model's versions share it
@@ -10385,7 +10390,7 @@ $("#composer").addEventListener("submit", (e) => {
 $("#prompt").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!chat.busy) send();
+    if (!chat.busy) send(); else if (chat.busy.kind === "run") hydraWaits();
   }
 });
 $("#prompt").addEventListener("input", autosize);

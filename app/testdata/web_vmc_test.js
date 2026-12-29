@@ -37,7 +37,7 @@ const stubs = {
   setTimeout: (f, ms) => setTimeout(f, ms / 100), // the page's waits, a hundred times as fast
   toast: () => {}, railSoon: () => {}, renderChatHead: () => {}, loadSessions: () => {}, setNote: () => {},
   sessFields: (s) => s, railSess: () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null),
-  fmtBytes: (n) => `${n} bytes`, ago: () => "2h ago", S: { ok: true }, location: { replace() {} },
+  fmtBytes: (n) => `${n} bytes`, ago: () => "2h ago", S: { ok: true }, location: { replace() {} }, lrSaid: () => 0,
 };
 const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("), fn("function livePlace(", live),
   part("// ---------- the visual memory (vmc_chat.go)", "// ---------- a message's files (Save files) ----------"),

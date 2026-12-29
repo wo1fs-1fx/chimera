@@ -88,7 +88,9 @@ type genEvent struct {
 	// chat's folder (permit.go).
 	Ask *Ask `json:"ask,omitempty"`
 	// Hydra, with "done": the reply has become a run of all your computers, which its chat has now (hydra_lead.go).
-	Hydra bool `json:"hydra,omitempty"`
+	// HydraWhy: or one computer wrote it, and why, with the switch on (SessionMessage.Hydra).
+	Hydra    bool   `json:"hydra,omitempty"`
+	HydraWhy string `json:"hydra_why,omitempty"`
 	// Undos are what the reply it's written in place of had changed in files ("started"; SessionMessage.Undos).
 	Undos []fileChange `json:"undos,omitempty"`
 
@@ -1477,6 +1479,7 @@ func (gen *generation) emit(ev genEvent) {
 	switch ev.Type {
 	case "assigned":
 		gen.meta = ev
+		gen.statusMsg, gen.fraction, gen.statusPh = "", 0, "" // what was looked at before is over: a window that comes later said so all the while it was written
 		if gen.run != "" && gen.onStep != nil {
 			gen.onStep(ev)
 		}
@@ -1542,6 +1545,7 @@ func (gen *generation) emit(ev genEvent) {
 			gen.files = append(gen.files, *ev.File)
 		}
 	case "done", "error", "cancelled":
+		ev.HydraWhy = gen.hydra
 		e := ev
 		gen.final = &e
 		gen.status = ev.Type
