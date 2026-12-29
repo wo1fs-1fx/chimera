@@ -1451,6 +1451,41 @@ func TestAnotherProgramsAnswerFromChimerasOwnIsntCutOff(t *testing.T) {
 	})
 }
 
+// Chimera's own gets its number with nobody asked. So a big model that its person keeps to themselves is weighed as well: with more
+// windows than one its longest chat would be half as long, and its tools might be gone. A person's own number stands, and keeps no step
+// of the network away.
+func TestAModelTheyDontShareKeepsItsWindow(t *testing.T) {
+	small := ModelInfo{Name: "small:2b", SizeBytes: 3_100_000_000, KV: 12288, Context: 262144, ParamsB: 2.2, Caps: []string{"completion", "tools"}}
+	mine := ModelInfo{Name: "mine:24b", SizeBytes: 14_300_000_000, KV: 40960, Context: 131072, ParamsB: 24, Caps: []string{"completion", "tools"}}
+	for _, steps := range []int{1, 2, 3} {
+		o := newOwnOllamaApp(t, func(c *Config) { c.MaxSlots, c.Unshared = steps, []string{mine.Name} })
+		o.sys = SysInfo{OS: "macOS", RAMGB: 24}
+		o.b.system = "darwin-arm64"
+		o.ollama.known = []ModelInfo{small, mine}
+		at := ollamaStart{Known: true, By: startedHere, Version: "0.40.21", Set: placesOf(o.b.env())}
+		if m := o.annotateWith([]ModelInfo{mine}, at.gives)[0]; m.CtxMax < 32768 || noTools(m) != "" {
+			t.Errorf("%d steps at once: started with %d places its longest chat is %d tokens, and with tools it %q", steps, at.Set, m.CtxMax, noTools(m))
+		}
+		o.ollama.known = []ModelInfo{small} // without it
+		if n, _ := o.ollama.places.wantOf(true); n != steps {
+			t.Errorf("%d steps at once, with the small one alone: %d", steps, n)
+		}
+	}
+}
+
+func TestAPersonsOwnNumberKeepsNoStepAway(t *testing.T) {
+	o := newOwnOllamaApp(t, func(c *Config) { c.MaxSlots = 2 })
+	t.Setenv(placesVar, "2")
+	o.sys = SysInfo{OS: "macOS", RAMGB: 96}
+	o.packed(t, "99.0.1", nil)
+	go o.ollama.loop()
+	longWait(t, "Chimera's own Ollama", o.ours)
+	askPage(o.App, "/api/settings", `{"max_slots": 4}`)
+	if p := o.ollama.places; p.waits() || !strings.Contains(p.view().Say, "since "+placesVar+" is set to that on this computer") {
+		t.Errorf("it takes no new step: %v, and the page says: %+v", p.waits(), p.view())
+	}
+}
+
 // Should a start not give what it was for, it isn't tried again and again.
 func TestChimerasOwnOllamaIsntStartedForTheSameNumberTwice(t *testing.T) {
 	o := newOwnOllamaApp(t, func(c *Config) { c.MaxSlots = 3 })

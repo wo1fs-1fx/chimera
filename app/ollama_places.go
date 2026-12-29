@@ -365,6 +365,14 @@ func fileSize(path string) int64 {
 // want is how many answers at once Ollama should give here: Steps at once, or as many as this computer's memory holds, and
 // then of which model. 0: that can't be said yet, since what this computer has isn't known.
 func (p *ollamaPlaces) want() (n int, holds string) {
+	_, ours := p.mon.builtin.startedWith()
+	return p.wantOf(ours)
+}
+
+// wantOf is that for Chimera's own Ollama, or for another. Chimera's own gets its number with nobody asked, and every model's window
+// counts that many times, so all the models here are weighed: one that its person keeps to themselves has room for their long chats too.
+// For Ollama's own app they press a button that says so, and only what's shared counts.
+func (p *ollamaPlaces) wantOf(ours bool) (n int, holds string) {
 	sys := p.app.sysInfo()
 	switch n = p.app.config().MaxSlots; {
 	case sys.OS == "":
@@ -373,12 +381,16 @@ func (p *ollamaPlaces) want() (n int, holds string) {
 		return 1, ""
 	}
 	alone := func(bool) int { return 1 } // whatever it gives now: what fits beside one place is the question
-	shared := p.app.node.sharedOf(p.app.annotateWith(p.mon.lastModels(), alone))
+	all := p.app.annotateWith(p.mon.lastModels(), alone)
+	shared := p.app.node.sharedOf(all)
 	if p.engineLeads(shared) {
 		return 1, ""
 	}
+	if !ours {
+		all = shared
+	}
 	usable, _ := usableMemory(sys)
-	for _, m := range shared {
+	for _, m := range all {
 		if k := placesHeld(m, usable, n); k < n {
 			n, holds = k, m.Name
 		}
@@ -496,7 +508,7 @@ func (p *ollamaPlaces) stepsSet(was int) {
 		if err := p.let(); err != nil {
 			log.Printf("ollama: %v", err)
 		}
-	case at.By == startedHere: // it's started again (mind)
+	case at.By == startedHere && theirPlaces(p.app) == 0: // it's started again (mind), unless its person's own number stands
 		p.mu.Lock()
 		p.asked = time.Now()
 		p.mu.Unlock()

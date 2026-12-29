@@ -426,7 +426,7 @@ func (b *builtinOllama) startedWith() (ollamaStart, bool) {
 // otherPlaces is how many answers at once Chimera's own should give, when that's another number than it was started with, 0
 // when it isn't, or can't be said now. It isn't started twice for the same number, should it not have come of the first time.
 func (b *builtinOllama) otherPlaces(p *ownServer) int {
-	want, _ := b.mon.places.want()
+	want, _ := b.mon.places.wantOf(true)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
@@ -1292,7 +1292,7 @@ func (b *builtinOllama) placesWanted() int {
 		return 1
 	}
 	b.waitSysInfo()
-	if n, _ := b.mon.places.want(); n > 0 {
+	if n, _ := b.mon.places.wantOf(true); n > 0 {
 		return n
 	}
 	return steps
