@@ -31,14 +31,15 @@ type App struct {
 	sysMu sync.Mutex
 	sys   SysInfo
 
-	ollama     *OllamaMonitor
-	namesMu    sync.Mutex
-	names      string // the Blender here's names
-	namesOf    string // and which Blender that was
-	node       *Node
-	sessions   *SessionStore
-	gens       *GenManager
-	hydraGoing sync.Map // the chats whose run Chimera leads now (hydra_lead.go)
+	ollama      *OllamaMonitor
+	namesMu     sync.Mutex
+	names       string // the Blender here's names
+	namesOf     string // and which Blender that was
+	node        *Node
+	sessions    *SessionStore
+	gens        *GenManager
+	hydraGoing  sync.Map            // the chats whose run Chimera leads now (hydra_lead.go)
+	hydraPlaces func(ModelInfo) int // how many answers at once a model gives here, as a test wants it; nil: as it is
 	// how long the phases of long runs take (long_run.go)
 	runTimesOnce sync.Once
 	runTimesAll  *runTimes

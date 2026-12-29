@@ -405,32 +405,30 @@ func (g *gameWork) mend() {
 	defer g.l.phaseOver("mend")
 	until := gameUntil(4*g.longest(9000), 6*time.Minute, time.Hour)
 	better := 0
-	jobs := []hydraJob[bool]{}
-	for _, m := range faulty {
-		jobs = append(jobs, hydraJob[bool]{Key: m.key, Do: func(ctx context.Context, on hydraLane) (bool, error) { return g.mended(ctx, on, m) }})
-	}
-	for _, j := range missing {
-		jobs = append(jobs, hydraJob[bool]{Key: j.key, Do: func(ctx context.Context, on hydraLane) (bool, error) {
-			m, err := g.piece(ctx, on, "mend", j, until)
-			if err == nil {
-				g.keep(m)
-			}
-			return err == nil, err
-		}})
-	}
-	for _, ok := range hydraShare(g.l, hydraPool{Tries: 2, Until: until}, jobs) {
-		if ok {
+	jobs := []hydraJob[*gameMade]{}
+	takes := func(m *gameMade) {
+		if m != nil {
+			g.mu.Lock()
+			g.made[m.key] = []*gameMade{m}
+			g.mu.Unlock()
 			better++
 		}
 	}
+	for _, m := range faulty {
+		jobs = append(jobs, hydraJob[*gameMade]{Key: m.key, Done: takes, Do: func(ctx context.Context, on hydraLane) (*gameMade, error) { return g.mended(ctx, on, m) }})
+	}
+	for _, j := range missing {
+		jobs = append(jobs, hydraJob[*gameMade]{Key: j.key, Done: takes, Do: func(ctx context.Context, on hydraLane) (*gameMade, error) { return g.piece(ctx, on, "mend", j, until) }})
+	}
+	hydraShare(g.l, hydraPool{Tries: 2, Until: until}, jobs)
 	if better > 0 && !g.l.stopped() {
 		g.l.phase("mend", 0, "What was mended is played once more")
 		g.join(3, "The finished game")
 	}
 }
 
-// mended shows somebody a piece with what's wrong in it.
-func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (bool, error) {
+// mended shows somebody a piece with what's wrong in it. nil: it came back no better.
+func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (*gameMade, error) {
 	kind, id := gamePieceOf(m.key)
 	how := g.plan.contract(m.key)
 	if kind != "music" && kind != "effects" {
@@ -441,30 +439,25 @@ func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (bool,
 	}
 	said, err := g.l.send(ctx, on, hydraPrompt{Phase: "mend", Title: "Mending: " + g.plan.titleOf(m.key), Doing: "writing", Words: fmt.Sprintf(gameMendWords, how, m.js, faultLines(m.faults, 5)), Most: g.most(on, 4000)})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	now := g.tried(ctx, gameJob{m.key, m.try}, gameCodeOf(said.Text), 2)
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return nil, ctx.Err()
 	}
 	was := m.gameTried
 	if m.brokeJoined() {
 		was.stage = 1 // it can't be in the game as it is
 	}
-	ok := betterTry(was, now.gameTried) && usable(now.gameTried)
-	g.sentBack(ok)
-	if !ok {
+	if !betterTry(was, now.gameTried) || !usable(now.gameTried) {
 		g.l.says(said.Chat, "no better")
-		return false, nil
+		return nil, nil
 	}
 	g.l.says(said.Chat, now.says(0))
 	if now.at != "" {
 		g.shows(said.Chat, g.plan.titleOf(m.key), now.at)
 	}
-	g.mu.Lock()
-	g.made[m.key] = []*gameMade{now}
-	g.mu.Unlock()
-	return true, nil
+	return now, nil
 }
 
 // ---------- the end ----------

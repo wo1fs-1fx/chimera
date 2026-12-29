@@ -33,6 +33,8 @@ import (
 func hydraGameWay() *hydraWay {
 	return &hydraWay{id: "game", name: "A pixel game",
 		when: `a new 2D pixel art action game with several worlds, monsters and weapons, or one that's to be big and rich. Not for a puzzle, a card or board game, a race, a 3D game, or a game that's to be small and simple`,
+		sure: `Which kind of game is asked for above? Answer with one word:
+action (somebody runs, jumps, flies, swims or drives about and fights or dodges), puzzle, board, cards, race, quiz, story, other.`, saysSure: "action",
 		phases: func(l *hydraLead) []RunPhase {
 			return gamePhases(l, "The plan", "The pieces")
 		},
@@ -139,14 +141,14 @@ type gameWork struct {
 
 	mu    sync.Mutex
 	made  map[string][]*gameMade // the versions of each piece that can be used
-	sent  int                    // how often a piece went back
-	kept  int                    // and came back better
 	early int                    // how many versions were begun beside the pieces (ripe)
 	again time.Time              // until when pieces are made a second and a third time
 	lanes []hydraLane            // who is there, as last looked
 	seen  time.Time
 
 	beside  sync.WaitGroup // what goes on beside the pieces
+	tries   sync.WaitGroup // pieces that are being tried: who was called off may still be at it when the pieces are over
+	over    bool           // no more tries: it's being closed
 	joining sync.Mutex     // one version at a time
 	shown   *gameVersion   // the one in the chat
 	last    string         // why the newest one isn't
@@ -190,8 +192,13 @@ func withoutCallsOf(text string, list []Skill) string {
 	return text
 }
 
+// close waits until every hidden Chrome is closed.
 func (g *gameWork) close() {
 	g.beside.Wait()
+	g.mu.Lock()
+	g.over = true
+	g.mu.Unlock()
+	g.tries.Wait()
 	if g.dir != "" {
 		_ = os.RemoveAll(g.dir)
 	}
@@ -432,9 +439,13 @@ func (g *gameWork) names() []string {
 	if g.first != "" {
 		ask = g.first + "\n" + g.goal
 	}
+	ask = fmt.Sprintf(gameNamesWords, ask)
+	if g.old == nil && g.l.before != "" { // it may have been named earlier in the chat
+		ask = g.l.before + "\n" + ask
+	}
 	for i := range n {
 		jobs = append(jobs, hydraJob[[]string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) ([]string, error) {
-			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: fmt.Sprintf(gameNamesWords, ask), Most: time.Minute})
+			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: ask, Most: time.Minute})
 			if err != nil {
 				return nil, err
 			}
@@ -468,7 +479,7 @@ func (g *gameWork) names() []string {
 func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, better func(*gameDraft)) error {
 	ask := ""
 	if g.old == nil {
-		ask = gamePlanAsk(g.goal, g.l.before, g.none, g.want, way)
+		ask = gamePlanAsk(g.goal, g.l.lately, g.none, g.want, way)
 	} else {
 		ask = gameMoreAsk(g.first, g.goal, g.old.plan, g.none, g.want, way)
 	}
@@ -775,28 +786,28 @@ func (g *gameWork) makePieces() {
 
 // make has whoever is free make the next. What's large goes to the quicker ones while one of them is there.
 func (g *gameWork) make(phase string, until time.Time, list []gameJob) {
-	var jobs []hydraJob[bool]
+	var jobs []hydraJob[*gameMade]
 	for _, j := range list {
 		kind, _ := gamePieceOf(j.key)
 		large := slices.Contains([]string{"hero", "world", "boss", "shop"}, kind)
-		jobs = append(jobs, hydraJob[bool]{Key: fmt.Sprint(j.key, " ", j.try),
+		jobs = append(jobs, hydraJob[*gameMade]{Key: fmt.Sprint(j.key, " ", j.try),
 			Fit: func(on hydraLane) bool { return !large || !g.slow(on) },
-			Do: func(ctx context.Context, on hydraLane) (bool, error) {
+			Do: func(ctx context.Context, on hydraLane) (*gameMade, error) {
 				if j.try > 1 && phase == "pieces" { // there's one of it: this is only for a better one
 					if time.Now().After(g.again) {
-						return true, nil
+						return nil, nil
 					}
 					var over context.CancelFunc
 					ctx, over = context.WithDeadline(ctx, g.again.Add(g.longest(6000)))
 					defer over()
 				}
-				m, err := g.piece(ctx, on, phase, j, until)
-				if err != nil {
-					return false, err
+				return g.piece(ctx, on, phase, j, until)
+			},
+			Done: func(m *gameMade) {
+				if m != nil {
+					g.keep(m)
+					g.ripe()
 				}
-				g.keep(m)
-				g.ripe()
-				return true, nil
 			}})
 	}
 	hydraShare(g.l, hydraPool{Until: until}, jobs)
@@ -872,9 +883,6 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 		if m.err != nil && ctx.Err() != nil {
 			break
 		}
-		if best != nil {
-			g.sentBack(betterTry(best.gameTried, m.gameTried))
-		}
 		if best == nil || betterTry(best.gameTried, m.gameTried) {
 			best = m
 		}
@@ -923,14 +931,6 @@ func (g *gameWork) shows(chat, title, file string) {
 	})
 }
 
-func (g *gameWork) sentBack(better bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.sent++; better {
-		g.kept++
-	}
-}
-
 // tried tries a version. Without a Chrome, or when none comes up, it's looked at as text only.
 func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *gameMade {
 	m := &gameMade{key: j.key, js: js, try: j.try}
@@ -938,6 +938,15 @@ func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *g
 		m.gameTried = readPiece(g.plan, j.key, js)
 		return m
 	}
+	g.mu.Lock()
+	if g.over {
+		g.mu.Unlock()
+		m.err = context.Canceled
+		return m
+	}
+	g.tries.Add(1)
+	g.mu.Unlock()
+	defer g.tries.Done()
 	m.gameTried = tryPiece(ctx, g.plan, j.key, js, g.worlds(), look)
 	if m.err != nil && ctx.Err() == nil {
 		log.Printf("hydra: %s couldn't be tried: %v", j.key, m.err)

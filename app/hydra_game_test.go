@@ -160,3 +160,17 @@ func TestAPixelGameHasItsOwnTouch(t *testing.T) {
 		}
 	}
 }
+
+// Whoever changes the kit writes its new sum down: a game that was made with the one before would keep an old kit for good
+// if nobody knew that it's Chimera's own.
+func TestTheKitsSumsAreWrittenDown(t *testing.T) {
+	pixel, err := gamePixel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"frame.js": []byte(gameFile("frame.js")), "pixel.js": pixel} {
+		if sum := gameSum(b); !slices.Contains(gameKits[name], sum) {
+			t.Errorf("gameKits (hydra_game_folder.go) doesn't have this %s: add %q", name, sum)
+		}
+	}
+}

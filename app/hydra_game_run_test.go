@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -470,5 +472,190 @@ func TestAHandInTheGameWhileItIsMade(t *testing.T) {
 	files := readAll(t, r.Folder)
 	if r.State != "done" || r.Made < 2 || !strings.Contains(files["pieces/hero.js"], "#40c060") || files["pieces/boss-alba-giant-a.js"] == "" {
 		t.Errorf("brought %d times, the hero is as it was made", r.Made)
+	}
+}
+
+// The first games lay in one folder without another in it: what's new goes beside the old pieces there, and an old kit
+// nobody has changed gets the newest one.
+func TestMoreForAGameThatLiesFlat(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	files, err := filepath.Glob(filepath.Join(dir, "pieces", "*.js"))
+	if err != nil || len(files) < 10 {
+		t.Fatal(files, err)
+	}
+	for _, f := range files {
+		if err := os.Rename(f, filepath.Join(dir, filepath.Base(f))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "pieces")); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(strings.ReplaceAll(string(page), `"pieces/`, `"`)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	was := gameKits["frame.js"]
+	defer func() { gameKits["frame.js"] = was }()
+	gameKits["frame.js"] = append(slices.Clone(was), gameSum([]byte("// an old one")))
+	if err := os.WriteFile(filepath.Join(dir, "frame.js"), []byte("// an old one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := readAll(t, dir)
+	_, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "One more monster and another weapon."}, nil)
+	after := readAll(t, dir)
+	g, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != "done" || len(g.plan.Monsters) != 4 || len(g.plan.Weapons) != 2 || g.in != "" || after["frame.js"] != gameFile("frame.js") {
+		t.Errorf("%+v: %d monsters, %d weapons, in %q", r, len(g.plan.Monsters), len(g.plan.Weapons), g.in)
+	}
+	fresh := 0
+	for name, b := range after {
+		if strings.Contains(name, "/") {
+			t.Errorf("%s isn't beside the others", name)
+		}
+		switch was, there := before[name]; {
+		case !there:
+			fresh++
+			if !strings.Contains(after["index.html"], `<script src="`+name+`"></script>`) {
+				t.Errorf("the page doesn't load %s", name)
+			}
+		case was != b && !slices.Contains([]string{"frame.js", "plan.js", "tune.js", "index.html"}, name):
+			t.Errorf("%s was changed", name)
+		}
+	}
+	if fresh != 2 {
+		t.Errorf("%d new files", fresh)
+	}
+}
+
+// From the message to the game as the app does it: the question how it's done, the steps' chats, the block, the later
+// message in the same chat.
+func TestAMessageBecomesAPixelGame(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a, o := switchApp(t)
+	stand := &gameStand{}
+	o.answers = func(said string) string {
+		stand.mu.Lock()
+		defer stand.mu.Unlock()
+		_, reply := stand.answer(said, said, 1)
+		return reply
+	}
+	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
+	gen := hydraSends(t, a, chatReq{Message: "Make me a pixel art game with two worlds, three monsters and one weapon."})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if r == nil || r.Kind != "hydra-game" || r.State != "done" || r.Title != "Alba Run" || len(s.Messages) != 2 || len(s.Messages[1].Pages) != 1 || !strings.HasPrefix(s.Messages[1].Content, "**Alba Run** is a pixel art game") {
+		t.Fatalf("%+v: %+v", r, s.Messages)
+	}
+	if real, _ := filepath.EvalSymlinks(s.Folder); !insideRoot(real, r.Folder) || !isGame(r.Folder) {
+		t.Errorf("the game is in %s, the chat's folder is %s", r.Folder, s.Folder)
+	}
+	for _, st := range r.Steps {
+		x, err := a.sessions.Get(st.Chat)
+		if err != nil || len(x.Messages) < 2 || st.Status != "done" || st.Says == "" {
+			t.Errorf("a step: %+v (%v)", st, err)
+		}
+	}
+	if hydraMoreGameWay(a, a.sessions.New()) != nil {
+		t.Error("a chat without a game could have more of it")
+	}
+	// The later message in the chat goes on with that game.
+	o.next(toolsSay(`{"way": "more", "why": "The game gets two weapons more."}`))
+	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Two more weapons, please."})
+	s, now := hydraDone(t, a, s.ID)
+	if now == nil || now.Kind != "hydra-more" || now.State != "done" || now.Folder != r.Folder || len(s.Messages) != 4 || !strings.Contains(s.Messages[3].Content, "**What's new:** 2 weapons (") {
+		t.Fatalf("%+v: %+v", now, s.Messages)
+	}
+	if g, err := readGame(r.Folder); err != nil || len(g.plan.Weapons) != 3 {
+		t.Errorf("%v: %d weapons", err, len(g.plan.Weapons))
+	}
+}
+
+// A new version takes the place of the one before only when it's as good.
+func TestAVersionThatIsWorseStaysOut(t *testing.T) {
+	good, hard, hopeless := &gamePlayed{of: 24, won: 22, past: []float64{.9, .8}}, &gamePlayed{of: 24, won: 9, past: []float64{.9, .4}}, &gamePlayed{of: 24, past: []float64{.9, .1}}
+	three, two := gamePieces{"a": {}, "b": {}, "c": {}}, gamePieces{"a": {}, "b": {}}
+	for _, x := range []struct {
+		what         string
+		old          bool
+		shown        *gameVersion
+		now          *gameVersion
+		faults       []string
+		stays, beats bool
+	}{
+		{what: "the first of a new game, hard as it is", now: &gameVersion{played: hard, pieces: two}},
+		{what: "a page with a fault", now: &gameVersion{played: good, pieces: two}, faults: []string{"it shows nothing"}, stays: true},
+		{what: "nobody could play the first", now: &gameVersion{pieces: two}},
+		{what: "nobody could play the second", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{pieces: three}, stays: true},
+		{what: "nobody could play what was added to a game", old: true, now: &gameVersion{pieces: three}, stays: true},
+		{what: "a game that's there gets a world nobody gets through", old: true, now: &gameVersion{played: hard, pieces: three}, stays: true},
+		{what: "a game that's there gets a good world", old: true, now: &gameVersion{played: good, pieces: three}},
+		{what: "a second one nobody gets through", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{played: hopeless, pieces: three}, stays: true},
+		{what: "a second one with less in it", shown: &gameVersion{played: good, pieces: three}, now: &gameVersion{played: good, pieces: two}, stays: true},
+		{what: "a second one with more in it", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{played: good, pieces: three}},
+	} {
+		g := &gameWork{shown: x.shown}
+		if x.old {
+			g.old = &gameLaid{}
+		}
+		if why := g.worse(x.now, x.faults); (why != "") != x.stays {
+			t.Errorf("%s: %q", x.what, why)
+		}
+	}
+}
+
+// What a model wrote is tried on an origin of its own, and reaches nothing but its folder: not the internet, and not what
+// else runs on this computer.
+func TestAPieceReachesNothingOutside(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	hits := make(chan string, 99)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits <- r.URL.Path
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	page := `<!doctype html><title>x</title><script>
+const at = "` + srv.URL + `", till = (how) => new Promise((ok) => { how(ok); setTimeout(ok, 1500); }), tag = (name, src) => (ok) => { const e = document.createElement(name); e.onload = e.onerror = ok; e.src = src; document.documentElement.append(e); };
+Promise.allSettled([fetch(at + "/fetch"), fetch("own.json").then((r) => r.json()).then((v) => { window.own = v.ok; }), till(tag("img", at + "/image")), till(tag("script", at + "/script")), till(tag("iframe", at + "/frame")),
+  till((ok) => { const s = new WebSocket(at.replace("http", "ws") + "/socket"); s.onerror = s.onopen = ok; }), till(tag("img", "https://cdn.jsdelivr.net/npm/three/package.json"))]).then(() => { window.done = true; });
+</script>`
+	if err := writeGameFiles(dir, map[string][]byte{"index.html": []byte(page), "own.json": []byte(`{"ok": true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	tab, err := gameTabIn(t.Context(), dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tab.close()
+	if err := tab.open("index.html", gameDesk); err != nil {
+		t.Fatal(err)
+	}
+	var seen struct {
+		Done, Own bool
+		Origin    string
+	}
+	for end := time.Now().Add(20 * time.Second); !seen.Done && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err := tab.ask("({ done: !!window.done, own: !!window.own, origin: self.origin })", 5*time.Second, &seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !seen.Done || !seen.Own || seen.Origin != "null" {
+		t.Errorf("%+v", seen)
+	}
+	for {
+		select {
+		case at := <-hits:
+			t.Errorf("it reached %s", at)
+			continue
+		default:
+		}
+		break
 	}
 }

@@ -15,9 +15,10 @@ import (
 
 // hydraJob is one thing to be made by one computer, in one turn or several.
 type hydraJob[T any] struct {
-	Key string                                             // what it's known by in what comes back
-	Fit func(on hydraLane) bool                            // whether a computer may take it; nil: any may
-	Do  func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Key  string                                             // what it's known by in what comes back
+	Fit  func(on hydraLane) bool                            // whether a computer may take it; nil: any may
+	Do   func(ctx context.Context, on hydraLane) (T, error) // ctx is over when somebody else was quicker, or the run was stopped
+	Done func(v T)                                          // told what came of it, once, one job at a time
 }
 
 // hydraPool is how a pile is done.
@@ -36,6 +37,7 @@ var (
 	hydraSecond = 8 * time.Second  // a job is done over once somebody has been at it for this long
 	hydraLate   = 25 * time.Second // and nobody is late before this
 	hydraGone   = 20 * time.Second // a computer that's away for this long doesn't bring its answer any more
+	hydraNobody = 3 * time.Minute  // and when nobody is there who could do what's left, it ends without it after this
 )
 
 const (
@@ -96,17 +98,17 @@ type hydraSharing[T any] struct {
 	took    []time.Duration // what the jobs that are done took
 	got     map[string]T
 	telling sync.Mutex
+	tells   int // jobs that are done and still being told of (Done)
 }
 
-// run has a worker for every lane that's there, and ends when the last job has.
+// run has a worker for every lane that's there, and ends when the last job has. It doesn't wait for whoever was called off.
 func (p *hydraSharing[T]) run() {
-	var wg sync.WaitGroup
 	look := time.NewTicker(hydraLook)
 	defer look.Stop()
-	over := make(chan struct{})
+	over, busy := make(chan struct{}), time.Now() // when somebody was last at one of them
 	go func() {
 		p.mu.Lock()
-		for !p.overLocked() {
+		for !p.overLocked() || p.tells > 0 {
 			p.change.Wait()
 		}
 		p.mu.Unlock()
@@ -118,27 +120,31 @@ func (p *hydraSharing[T]) run() {
 		for _, on := range p.lanes {
 			if k := on.key(); !p.at[k] && !p.overLocked() {
 				p.at[k] = true
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					p.work(on)
-				}()
+				go p.work(on)
 			}
 		}
 		p.lateLocked()
+		if slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool { return len(j.goes) > 0 }) {
+			busy = time.Now()
+		} else if time.Since(busy) > hydraNobody {
+			for _, j := range p.jobs {
+				j.over = true
+			}
+		}
 		p.change.Broadcast()
 		p.mu.Unlock()
 		select {
 		case <-over:
-			wg.Wait()
 			return
 		case <-look.C:
 		case <-p.ctx.Done():
 			p.mu.Lock()
+			for _, j := range p.jobs { // what comes from here on is nobody's any more
+				j.over = true
+			}
 			p.change.Broadcast()
 			p.mu.Unlock()
 			<-over
-			wg.Wait()
 			return
 		}
 	}
@@ -258,6 +264,7 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		won, j.done, j.over = true, true, true
 		p.got[j.Key] = v
 		p.took = append(p.took, time.Since(g.at))
+		p.tells++
 		for _, o := range j.goes {
 			o.stop()
 		}
@@ -275,9 +282,19 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	}
 	p.change.Broadcast()
 	p.mu.Unlock()
-	if won && p.how.Done != nil {
-		p.telling.Lock()
-		defer p.telling.Unlock()
+	if !won {
+		return
+	}
+	p.telling.Lock()
+	if j.Done != nil {
+		j.Done(v)
+	}
+	if p.how.Done != nil {
 		p.how.Done(j.Key)
 	}
+	p.telling.Unlock()
+	p.mu.Lock()
+	p.tells--
+	p.change.Broadcast()
+	p.mu.Unlock()
 }

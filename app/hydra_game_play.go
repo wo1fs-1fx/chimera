@@ -226,7 +226,10 @@ func (r *gameRobot) with(change func(t *gameTune)) string {
 func (r *gameRobot) weapons(*gamePlayed) error {
 	return r.crew.each(len(r.plan.Weapons), func(t *gameTab, i int) error {
 		w := r.plan.Weapons[i]
-		if _, there := r.tune.power[w.ID]; there && !w.isNew {
+		r.mu.Lock()
+		_, there := r.tune.power[w.ID]
+		r.mu.Unlock()
+		if there && !w.isNew {
 			return nil
 		}
 		var m weaponTried

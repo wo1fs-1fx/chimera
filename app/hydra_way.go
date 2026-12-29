@@ -21,6 +21,8 @@ import (
 type hydraWay struct {
 	id, name string // its name is the run's title until there's a better one
 	when     string // what it's right for, for the question
+	sure     string // a second question, for what takes all computers a good while ("": none), and
+	saysSure string // the word its answer has to begin with
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
 }
@@ -49,7 +51,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, histo
 	if way, why := l.alike(ctx, gen); way != nil || ctx.Err() != nil {
 		return way, why
 	}
-	if !mayBeMore(l.goal) {
+	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
 		return nil, "it's one thing, so one computer does it"
 	}
 	return l.askWay(ctx, gen, s, history)
@@ -73,6 +75,10 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "it goes with files"
 	case len(s.WorkIn) > 0:
 		return "it works in an open program"
+	case len(s.Docs) > 0:
+		return "it's answered from your documents"
+	case s.VMC != nil && s.VMC.On:
+		return "this chat has its visual memory on"
 	case len(called) > 0:
 		return "/" + called[0] + " is made in one go"
 	case len(l.lanes()) == 0:
@@ -118,30 +124,44 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, s *Session, his
 		return nil, unsure
 	}
 	need := historyTokens(history) + 2048 // the window the reply itself will have, so the model isn't loaded twice
-	req := submitReq{Model: on.model, Target: on.device, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need + l.app.thinkingRoom(l.req, need),
-		Messages: []ChatMessage{{Role: "user", Content: l.wayQuestion(ways)}}, Options: map[string]any{"num_predict": 200, "temperature": 0}, Purpose: "Hydra: how to do it"}
 	ctx, stop := context.WithTimeout(ctx, hydraWayTime)
 	defer stop()
-	var said strings.Builder
-	ev := l.app.gens.promptOn(ctx, gen, req, on.here, func(ev genEvent) {
-		switch ev.Type {
-		case "queued", "requeued", "replay":
-			said.Reset()
-			said.WriteString(ev.Content)
-		case "delta":
-			said.WriteString(ev.Content)
-		}
-	})
-	if ev.Type != "done" {
+	ask := func(words string, most int) (string, bool) {
+		req := submitReq{Model: on.model, Target: on.device, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need + l.app.thinkingRoom(l.req, need),
+			Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": most, "temperature": 0}, Purpose: "Hydra: how to do it"}
+		var said strings.Builder
+		ev := l.app.gens.promptOn(ctx, gen, req, on.here, func(ev genEvent) {
+			switch ev.Type {
+			case "queued", "requeued", "replay":
+				said.Reset()
+				said.WriteString(ev.Content)
+			case "delta":
+				said.WriteString(ev.Content)
+			}
+		})
+		return said.String(), ev.Type == "done"
+	}
+	said, ok := ask(l.wayQuestion(ways), 200)
+	if !ok {
 		return nil, unsure
 	}
-	id, why := readWay(said.String())
+	id, why := readWay(said)
 	for _, w := range ways {
-		if w.id == id {
-			return w, firstOf(why, "It's many separate things, so all your computers take part.")
+		if w.id != id {
+			continue
 		}
+		if w.sure != "" {
+			if said, ok := ask(truncate(l.goal, 4000)+"\n\n---\n"+w.sure, 20); !ok || !beginsWith(said, w.saysSure) {
+				return nil, unsure
+			}
+		}
+		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
 	return nil, firstOf(why, unsure)
+}
+
+func beginsWith(answer, word string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.Trim(answer, " \n*\"'.")), word)
 }
 
 func (l *hydraLead) wayQuestion(ways []*hydraWay) string {
