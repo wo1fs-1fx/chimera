@@ -825,6 +825,48 @@ func TestThingsThatAreOnlyNames(t *testing.T) {
 	}
 }
 
+// What's said of a pile is longer than a word or two. As long as it's being written it may take its time, and whoever falls
+// silent is left: then the reply goes on without it.
+func TestAnAnswerThatTakesItsTime(t *testing.T) {
+	most, loads := hydraWayTime, hydraWayLoads
+	hydraWayTime, hydraWayLoads = time.Second, time.Second
+	t.Cleanup(func() { hydraWayTime, hydraWayLoads = most, loads })
+	for _, silent := range []bool{false, true} {
+		quickPile(t)
+		o := newPileOllama(t)
+		a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+		a.hydraPlaces = func(ModelInfo) int { return 2 }
+		t.Cleanup(a.engines.StopAll)
+		a.sysMu.Lock()
+		a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+		a.sysMu.Unlock()
+		a.ollama.check()
+		never := make(chan struct{})
+		t.Cleanup(func() { close(never) })
+		o.begins = func(q pileAsked) string {
+			if q.kind != "question" {
+				return ""
+			}
+			time.Sleep(650 * time.Millisecond)
+			return pileYes[:20]
+		}
+		o.waits = func(q pileAsked) chan struct{} {
+			switch {
+			case q.kind != "question":
+				return nil
+			case silent:
+				return never
+			}
+			time.Sleep(650 * time.Millisecond)
+			return nil
+		}
+		gen := alikeSends(t, a, chatReq{Message: pileMails(24), Model: "mid:14b", Here: true})
+		if s, r := hydraDone(t, a, gen.sessionID); (r == nil) != silent || s.Messages[1].Content == "" {
+			t.Errorf("silent after the first words: %v, and a run: %v, %q", silent, r != nil, s.Messages[1].Content)
+		}
+	}
+}
+
 // Kept off the web nobody can look anything up, so the question isn't put.
 func TestAPileKeptOffTheWeb(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")

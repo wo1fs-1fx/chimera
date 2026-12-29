@@ -150,9 +150,9 @@ The request:
 
 const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there, and whatever has to be saved as a file or needs files, a folder or a program on the person's computer. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
 
-// How long the answer may take. It has a few words, so whoever nobody hears from by then is busy with something else. Once a
-// computer has it, it may still have to load the model, which the reply needs as well.
-const (
+// How long nobody may hear anything of the answer: whoever says nothing by then is busy with something else. Once a computer
+// has it, it may still have to load the model, which the reply needs as well.
+var (
 	hydraWayTime  = 45 * time.Second
 	hydraWayLoads = 3 * time.Minute
 )
@@ -194,6 +194,7 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 				said.WriteString(ev.Content)
 			case "delta":
 				said.WriteString(ev.Content)
+				late.Reset(hydraWayTime) // it's at work on it, and what's said of a pile takes longer than a word or two
 			}
 		})
 		return said.String(), ev.Type == "done"
