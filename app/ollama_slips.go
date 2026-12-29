@@ -322,6 +322,9 @@ func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 			out = append(out, cutNote(!words, most, written))
 		}
 	}
+	if l.program.claimsStill(part.content, l.made > 0) {
+		out = append(out, "Nothing in "+l.program.name+" was changed in this reply, whatever "+l.name+" says of it.")
+	}
 	switch l.claimsMore(part.content) {
 	case "":
 	case claimedDone:
@@ -430,7 +433,13 @@ func (l *ollamaLoop) saidItCant(words string) bool {
 		return false
 	}
 	words = cantBegins(words)
-	return l.paints && cantMake.MatchString(words) || l.web && cantFind(cantWeb, words) || l.program.saidItCant(words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
+	if l.program.saidItCant(words) {
+		return true
+	}
+	if l.program.onlyIt() { // it's right: the rest of this computer is closed to it (programs_slips.go)
+		return false
+	}
+	return l.paints && cantMake.MatchString(words) || l.web && cantFind(cantWeb, words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
 }
 
 // cantBegins is the part of a reply where it would say so.
@@ -472,7 +481,7 @@ var cantOf = []struct {
 func (l *ollamaLoop) cantLine(words string, names []string) string {
 	call := l.does.call
 	words = cantBegins(words)
-	if l.program != nil && call == "" && (l.program.alone || l.program.saidItCant(words)) {
+	if call == "" && l.program.saidItCant(words) {
 		return cantMark + ": " + l.program.name + " is open on the person's computer, and your tools work in it. Call " + l.program.looks + " now to see what's there, and then do what they asked.]"
 	}
 	for _, c := range cantOf {
@@ -686,7 +695,7 @@ func (l *ollamaLoop) saysDone(words string) bool {
 
 func (l *ollamaLoop) undoneLine() string {
 	if l.program != nil && l.program.soon != "" {
-		return undoneMark + ": " + l.program.soon + " Call " + l.program.call + " now, and go on from what it gives." + yesFirst(l.program.call) + "]"
+		return l.program.undoneLine()
 	}
 	return undoneMark + ": you haven't called what does it. Now call " + l.does.call + ", and answer from what it gives." + yesFirst(l.does.call) + "]"
 }
@@ -706,6 +715,9 @@ func (l *ollamaLoop) claimLine(verb string, names []string) string {
 	}
 	if verb == claimedDone {
 		return l.undoneLine()
+	}
+	if l.program.onlyIt() {
+		return claimMark + ": this chat works in " + l.program.name + " alone, not on the person's files. Tell them that it isn't done.]"
 	}
 	if movesAway(verb) && !slices.Contains(names, "organize_files") && (l.moves || !l.wants) {
 		return claimMark + ": none of your tools can move, rename or delete a file. Tell the person that it isn't done.]"

@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -68,11 +69,13 @@ type outsideProgram struct {
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
 
 	// For a chat that works in it (programs_chat.go): what Chimera says of its tools, by their names; the one that runs a
-	// script, which stands in its argument "code", and a word every such script has; and what the chat's model is told of
-	// the program, given what the chat calls a tool ("" for one it doesn't have).
+	// script, which stands in its argument "code", and a word every such script has; the things that are made in it; and what
+	// the chat's model is told of the program, given what the chat calls a tool ("" for one it doesn't have).
 	Tools  map[string]programWords
 	Runs   string
 	Script string
+	Things *regexp.Regexp // what people have made in it, and
+	InFile *regexp.Regexp // "in my Blender file": what's open there, not a file somewhere (programs_slips.go)
 	Note   func(called func(tool string) string) string
 }
 
@@ -109,7 +112,7 @@ var ownPrograms = []outsideProgram{{
 	// These open a file in a second Blender, away from the one the person sees.
 	Never: []string{"execute_blender_code_for_cli", "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli",
 		"get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli", "get_blendfile_summary_usage_guess_for_cli"},
-	Tools: blenderWords, Runs: "execute_blender_code", Script: "bpy", Note: blenderNote,
+	Tools: blenderWords, Runs: "execute_blender_code", Script: "bpy", Things: blenderThings, InFile: blenderFile, Note: blenderNote,
 }}
 
 // ProgramStore is those programs on this computer, what the person switched on, and the servers that run.

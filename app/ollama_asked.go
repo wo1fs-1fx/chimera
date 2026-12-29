@@ -62,11 +62,17 @@ func notQuoted(s string) string {
 	})
 }
 
+// askWay is what requests of one kind begin with, what goes on with one, and what holds a whole message back.
+type askWay struct{ begin, next, held *regexp.Regexp }
+
 // plainAsks reads what a message (askText) asks for. todo is what's to be done, each from its verb on; wants are its
 // sentences without their manners, for the questions that something here answers.
-func plainAsks(s string) (todo, wants []string) {
+func plainAsks(s string) (todo, wants []string) { return asksOf(s, askWay{askBegin, askNext, askHeld}) }
+
+// asksOf is plainAsks for requests of another kind: those for an open program's work (programs_slips.go).
+func asksOf(s string, way askWay) (todo, wants []string) {
 	s = strings.NewReplacer(`"`, "", "`", "").Replace(notQuoted(s))
-	held, listed := askHeld.MatchString(s), false
+	held, listed := way.held.MatchString(s), false
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || listed || askItem.MatchString(line) {
@@ -89,8 +95,8 @@ func plainAsks(s string) (todo, wants []string) {
 				continue
 			}
 			wants = append(wants, b)
-			if asked && !held && askBegin.MatchString(b) {
-				todo = append(todo, askParts(b)...)
+			if asked && !held && way.begin.MatchString(b) {
+				todo = append(todo, askParts(b, way.next)...)
 			}
 		}
 	}
@@ -98,10 +104,10 @@ func plainAsks(s string) (todo, wants []string) {
 }
 
 // askParts are the things one sentence asks for, one after the other: "zip up the folder and put it on my desktop".
-func askParts(s string) []string {
+func askParts(s string, next *regexp.Regexp) []string {
 	from := []int{0}
 	till := []int{}
-	for _, m := range askNext.FindAllStringSubmatchIndex(s, 20) {
+	for _, m := range next.FindAllStringSubmatchIndex(s, 20) {
 		if askUnder.MatchString(s[:m[0]]) {
 			break
 		}

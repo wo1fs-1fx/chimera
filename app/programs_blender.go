@@ -5,7 +5,10 @@ package main
 // its server 1.0.1 and the add-on 1.0.3, tried on Dec 29 2026 with a Blender 5.2 without a window: there the two renders
 // work, and nothing that needs a window does (the screenshots, moving the view).
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 var blenderWords = map[string]programWords{
 	"get_objects_summary": {
@@ -98,6 +101,23 @@ var blenderWords = map[string]programWords{
 		Name: "blender_go_to_data",
 		Do:   "bring an object into view", Now: "Bringing an object into view in Blender…", Did: "Brought `{name}` into view in Blender", Does: "brings an object into view, asking you first"},
 }
+
+// blenderThings are what people have built in Blender, by what they call it, and what's done to it: a message that asks for
+// one of them to be made or changed is about the scene (programs_slips.go). One that's missing costs a model a reminder.
+var blenderThings = regexp.MustCompile(`\b(?:` +
+	`(?:house|hut|cabin|cottage|villa|castle|tower|church|temple|barn|shed|garage|building|skyscraper|shop|store|caf[eé]|bar|tavern|restaurant|hotel|office|school|library|museum|factory|workshop|station|bridge|tunnel|` +
+	`room|bedroom|bathroom|kitchen|hall|corridor|hallway|corner|attic|basement|cellar|balcony|terrace|porch|interior|exterior|apartment|studio|stage|dungeon|treehouse|lighthouse|` +
+	`scene|landscape|terrain|island|mountain|hill|valley|forest|garden|park|yard|street|road|town|village|river|lake|pond|waterfall|ocean|sky|sun|moon|planet|cloud|tree|plant|flower|bush|rock|stone|mushroom|` +
+	`fence|gate|fountain|harbou?r|pier|wall|floor|ceiling|roof|door|window|staircase|column|pillar|beam|chimney|fireplace|arch|railing|handrail|tile|brick|frame|` +
+	`table|chair|stool|sofa|armchair|desk|bed|bookcase|cupboard|cabinet|wardrobe|drawer|dresser|counter|sink|stove|oven|fridge|bathtub|shower|toilet|mirror|lamp|light|chandelier|candle|rug|carpet|curtain|blind|pillow|cushion|` +
+	`blanket|clock|vase|pot|cup|mug|bottle|bowl|plate|painting|tv|television|computer|laptop|monitor|headboard|` +
+	`car|truck|van|train|bike|bicycle|motorbike|ship|boat|plane|aircraft|airplane|helicopter|rocket|spaceship|robot|drone|machine|gear|wheel|sword|shield|axe|chest|crate|barrel|basket|toy|ball|statue|sculpture|sign|` +
+	`flag|tent|umbrella|camera|guitar|piano|cake|donut|doughnut|character|person|animal|dog|cat|horse|bird|dragon|monster|dinosaur|skeleton|skull|` +
+	`object|mesh|3d model|cube|sphere|cylinder|cone|torus|curve|shape|edge|leg|material|texture|shader|modifier|bevel|bone|rig|armature|animation|collection|viewport|background|shadow|unit)s?` +
+	`|bench(?:es)?|couch(?:es)?|bus(?:es)?|box(?:es)?|cit(?:y|ies)|beach(?:es)?|(?:book)?shel(?:f|ves)|lea(?:f|ves)|stairs|grass|furniture|water|fog|smoke|fire|fish(?:es)?|sheep|fox(?:es)?|people|glass(?:es)?|lighting|scenery|torii)\b`)
+
+// blenderFile is the file that's open in Blender, as something is said to be in it.
+var blenderFile = regexp.MustCompile(`\b(?:in|into|to|from|of) (?:(?:the|my|this|that|a) )?(?:open )?(?:\.?blend(?:er)? (?:files?|project)\b|(?:file|project) (?:that's |i have )?(?:open )?in blender\b)`)
 
 // blenderNote is what a chat's model is told of Blender: a few lines, since a small one follows no more. What they say is
 // what models get wrong with it: all of a room in one script, sizes in centimetres, no look at what came of it, and after an

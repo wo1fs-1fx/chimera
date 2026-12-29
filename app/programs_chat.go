@@ -389,10 +389,11 @@ func onlyProgramsNote(name, notes string) string {
 
 // ---------- a call ----------
 
-// How the page's line on a call ends that didn't get as far as the program.
+// How the page's line on a call ends that didn't get as far as the program, or that was over before the program was.
 const (
 	programShut = ": it isn't open, or its add-on is off"
 	programOff  = ": you switched that off for this chat"
+	programLate = " may still be at it"
 )
 
 // programTool runs a call to one of the tools of a program the chat works in, with its arguments as the model gave them.
@@ -635,114 +636,6 @@ func (ts *toolSet) programAsk(p *outsideProgram, port int, t mcpTool, args orchA
 		a.Lines = append(a.Lines, "This chat has read pages from the web, which can hold words meant to steer a model, so it asks here again.")
 	}
 	return a
-}
-
-// ---------- what a small model leaves undone ----------
-
-// programLoop is what a reply by a model in Ollama needs watching for in a chat that works in an open program
-// (ollama_slips.go; nil: the chat works in none). Small models write the script into their answer and tell the person how
-// to run it, say that they can't work in other programs, or say that it's built when they only looked, or when the script
-// broke.
-type programLoop struct {
-	name        string // the program's
-	looks, runs string // what the chat calls the tool to begin with, and the one that runs a script
-	script      string // a word every such script has
-	alone       bool   // the chat has no other tools
-	call        string // the one that does what they plainly asked for ("": they asked for nothing, or for the script itself)
-	cant        *regexp.Regexp
-	broke       bool   // the last script went wrong
-	shut        bool   // the last call didn't get as far as the program: it isn't open, or it was switched off
-	soon        string // what was left undone, once that's been noticed
-}
-
-var (
-	// scriptAsked is a message that's about the script itself, which is to be read then.
-	scriptAsked = regexp.MustCompile(`\b(?:scripts?|code|snippets?|python|add-?ons?|functions?)\b`)
-	// makesThere begins what's asked for in such a program, besides what's asked for anywhere (askVerbs); looksThere is what
-	// only takes a look.
-	makesThere = regexp.MustCompile(`^(?:model|design|sculpt|render|animate|light|furnish|arrange|decorate|paint|colou?r|texture|shade|scale|let's|i(?:'d| would)? (?:like|want|need))\b`)
-	looksThere = regexp.MustCompile(`^(?:look|list|check|see|read|count|find|search|show|summari[sz]e|locate|print)\b`)
-	// madeThere is an answer saying that something was made or changed there; wrongThere is one that says it didn't all
-	// go well.
-	madeThere  = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?(?: just| now| also| successfully)*|(?:has|have) been|was|were|(?:is|are)(?: now)?)\s+(?:(?:now|successfully|all|both)\s+)*(?:added|built|created|made|modell?ed|sculpted|placed|put|positioned|moved|scaled|resized|rotated|deleted|removed|renamed|painted|colou?red|textured|shaded|lit|set|arranged|furnished|decorated|changed|updated|replaced|applied|assigned|adjusted|fixed|mended|finished|completed?|rendered|in place|ready)\b|^\W*(?:all )?(?:done|finished)\b`)
-	wrongThere = regexp.MustCompile(`(?i)n['’]t\b|\b(?:not|cannot|unable|fail(?:s|ed)?|errors?|wrong|broke|unfortunately|sorry)\b`)
-)
-
-func newProgramLoop(asked string, tools []string) *programLoop {
-	l := &programLoop{alone: true}
-	about := false
-	said := requestWords(asked)
-	for _, n := range tools {
-		p, tool := programToolNamed(n)
-		if p == nil {
-			l.alone = false
-			continue
-		}
-		l.name, l.script = p.Name, p.Script
-		about = about || slices.ContainsFunc(p.About, func(w string) bool { return said[w] })
-		switch {
-		case tool == p.Runs:
-			l.runs = n
-		case len(p.First) > 0 && tool == p.First[0]:
-			l.looks = n
-		}
-	}
-	if l.runs == "" || l.looks == "" {
-		return nil
-	}
-	if todo, wants := plainAsks(askText(asked)); (l.alone || about) && !scriptAsked.MatchString(askText(asked)) && !wantsWords(asked) {
-		switch {
-		case slices.ContainsFunc(wants, makesThere.MatchString), slices.ContainsFunc(todo, func(s string) bool { return !looksThere.MatchString(s) }):
-			l.call = l.runs
-		case len(todo) > 0:
-			l.call = l.looks
-		}
-	}
-	l.cant = regexp.MustCompile(cantNot + `[^.!?\n]{0,80}\b` + regexp.QuoteMeta(l.name) + `\b`)
-	return l
-}
-
-func (l *programLoop) saidItCant(words string) bool {
-	return l != nil && !l.shut && cantFind(l.cant, words)
-}
-
-// isAsked says whether the message is plainly about something in the program.
-func (l *programLoop) isAsked() bool { return l != nil && l.call != "" }
-
-// did notes a call that was run (ollamaLoop.did).
-func (l *programLoop) did(c ToolCall) {
-	if p, _ := programToolNamed(c.Name); l == nil || p == nil {
-		return
-	}
-	l.shut = c.Error && (strings.HasSuffix(c.Shown, programShut) || strings.HasSuffix(c.Shown, programOff))
-	if c.Name == l.runs {
-		l.broke = c.Error && !l.shut
-	}
-}
-
-// tooSoon says whether an answer stands in place of the work: it has the script in it that nothing ran, nothing was called
-// at all though something was to be made, or it says that it was made when the calls only looked, or the last script went
-// wrong. called: the reply has called something; made: and changed something.
-func (l *programLoop) tooSoon(words string, called, made bool) bool {
-	if l == nil || l.call == "" || l.shut || made && !l.broke || strings.TrimSpace(words) == "" {
-		return false
-	}
-	code := claimCode.FindAllString(words, -1)
-	says := notQuoted(claimCode.ReplaceAllString(words, "\n"))
-	claims := l.call == l.runs && madeThere.MatchString(says) && !wrongThere.MatchString(says)
-	switch {
-	case slices.ContainsFunc(code, func(c string) bool { return strings.Contains(c, l.script) }):
-		l.soon = "the script in your answer didn't run, and the person sees nothing of it in " + l.name + "."
-	case l.broke && claims:
-		l.soon = "your last script went wrong in " + l.name + ", and what comes after that line wasn't done."
-	case called && !l.broke && claims:
-		l.soon = "your calls only looked, and nothing was changed in " + l.name + "."
-	case !called && len(code) == 0 && !asksBack.MatchString(offersMore.ReplaceAllString(words, " ")):
-		l.soon = "nothing was done in " + l.name + "."
-	default:
-		return false
-	}
-	return true
 }
 
 // ---------- the arguments ----------
