@@ -244,6 +244,7 @@ type SessionSummary struct {
 	StepOf  string    `json:"step_of,omitempty"`  // the long run it's a step of (long_run.go)
 	Run     bool      `json:"run,omitempty"`      // or it's a run itself
 	Steps   int       `json:"steps,omitempty"`    // with so many steps so far
+	Hydra   bool      `json:"hydra,omitempty"`    // Chimera led it, for a message of yours (hydra_lead.go)
 }
 
 // ChatGroup is a group of chats in the sidebar.
@@ -472,7 +473,7 @@ func summaryOf(sess *Session) SessionSummary {
 	sum := SessionSummary{ID: sess.ID, Title: sess.Title, Created: sess.Created, Updated: sess.Updated,
 		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder, NoNotes: sess.NoNotes, StepOf: sess.StepOf}
 	if r := longRunOf(sess); r != nil {
-		sum.Run, sum.Steps = true, len(r.Steps)
+		sum.Run, sum.Steps, sum.Hydra = true, len(r.Steps), r.Hydra
 	}
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		if m := sess.Messages[i]; m.Role == "assistant" {

@@ -595,8 +595,8 @@ func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	alive := func(m *SessionMessage) bool {
 		return (m.GenID != "" && a.gens.Get(m.GenID) != nil) || (m.TaskID != "" && a.tasks.Get(m.TaskID) != nil)
 	}
-	if r := longRunOf(sess); r != nil {
-		a.settleRun(r)
+	for _, r := range longRunsOf(sess) {
+		a.settleRun(sess.ID, r)
 	}
 	stale := false
 	var changed []fileChange // in files, by the call that was at it: its Undo shows under the reply

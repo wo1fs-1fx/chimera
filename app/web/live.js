@@ -760,7 +760,7 @@ function liveLeft() {
   const blocks = (q) => $$(q, box).map((b) => ({ i: Number((b.closest(".msg") || { dataset: {} }).dataset.index), n: b.dataset.code, path: b.dataset.pagePath }));
   return {
     at: Date.now(), view, top: document.scrollingElement.scrollTop, focus: a && a.id ? a.id : "",
-    text: p.value, from: p.selectionStart, to: p.selectionEnd, loop: $("#chk-loop").checked,
+    text: p.value, from: p.selectionStart, to: p.selectionEnd,
     chat: at ? { id: at, model: chatModels.get(at) || null } : { fresh: !!chat.fresh, folder: chat.folder, group: chat.group, noNotes: !!chat.noNotes, docs: chat.docs || [], noWeb: !!chat.noWeb, vmcWanted: !!chat.vmcWanted },
     pending: chat.vmcPendingFor || "", picked: chat.selecting ? [...chat.selected] : null, place: at ? place() : null, down: !$("#to-bottom").hidden,
     drafts: [...codeDrafts], runs: [...runsOpen], steps: [...openSteps], checks: [...openChecks],
@@ -795,7 +795,6 @@ function liveGive(left) {
   if (left.picked) { chat.selecting = true; chat.selected = new Set(left.picked); }
   for (const [key, d] of left.drafts || []) codeDrafts.set(key, d);
   for (const [set, list] of [[runsOpen, left.runs], [openSteps, left.steps], [openChecks, left.checks]]) for (const x of list || []) set.add(x);
-  if (left.loop && $("#chk-task").checked) { $("#chk-loop").checked = true; setTaskMode(true); }
   if (left.lib) { lib.status = left.lib.status || ""; (left.lib.open || []).forEach((id) => lib.open.add(id)); }
   if (left.view && left.view !== view && $(`#view-${left.view}`)) setView(left.view);
   else if (view === "library") liveLibrary();
