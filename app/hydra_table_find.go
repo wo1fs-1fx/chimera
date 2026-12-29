@@ -511,7 +511,7 @@ func (r *tableRun) find() ([]*tableThing, error) {
 		things = r.nearest(things, n)
 	}
 	things = r.known(things)
-	things = r.lookOver(things, "")
+	things = r.lookAll(things)
 	if (p.many == 0 || len(things) < p.many) && len(things) > 0 && time.Now().Before(until) {
 		things = r.missing(things, all)
 	}
@@ -973,6 +973,19 @@ func inCapitals(s string) string {
 	return strings.Join(f, " ")
 }
 
+// lookAll has the things looked over, the most named first and a hundred at a time, until none of a hundred stays: what was
+// named that seldom stood on lists of something else, of which one alone may have four hundred rows.
+func (r *tableRun) lookAll(things []*tableThing) (in []*tableThing) {
+	const each = 4 * tableLookEach
+	for i := 0; i < len(things) && !r.l.stopped(); i += each {
+		stay := r.lookOver(slices.Clone(things[i:min(i+each, len(things))]), "")
+		if in = append(in, stay...); len(stay) == 0 && i > 0 {
+			break
+		}
+	}
+	return in
+}
+
 // lookOver has two computers go over the things and takes out what both say can't belong.
 func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThing) {
 	l := r.l
@@ -1035,7 +1048,7 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 					var named []string
 					asked := map[int]bool{}
 					for k, t := range part {
-						if t.backed() && len(named) < 6 {
+						if t.meant() && len(named) < 6 {
 							named, asked[k+1] = append(named, fmt.Sprintf("%d. %s", k+1, t.name)), true
 						}
 					}
@@ -1107,16 +1120,20 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 	return in
 }
 
+// meant is whether a model named a thing, which had the message in mind. A list names whatever it's about.
+func (t *tableThing) meant() bool {
+	for k := range t.by {
+		if strings.HasPrefix(k, "model") {
+			return true
+		}
+	}
+	return false
+}
+
 // backed is whether something speaks for a thing besides its name in one place: an article, a model that named it as belonging,
 // several pages.
 func (t *tableThing) backed() bool {
-	if t.article != "" || t.repo != nil || len(t.by) > 1 {
-		return true
-	}
-	for k := range t.by {
-		return strings.HasPrefix(k, "model")
-	}
-	return false
+	return t.article != "" || t.repo != nil || len(t.by) > 1 || t.meant()
 }
 
 // mayBeOne is whether two names can be one thing when a model says so: they have a word in common and the same figures.

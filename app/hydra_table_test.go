@@ -825,3 +825,39 @@ func TestWhoeverTurnsAllAwayLooksAgain(t *testing.T) {
 		t.Errorf("after %d turns these stay: %v", turns, in)
 	}
 }
+
+// The most named are looked over first, and once none of a hundred stays, the hundreds after it aren't looked at.
+func TestAPageWithFourHundredOtherThings(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	var mu sync.Mutex
+	looked := 0
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		if q.Chat != "" {
+			t.Error("it's asked again about what nobody meant")
+		}
+		var out []string
+		for _, x := range regexp.MustCompile(`(?m)^(\d+)\. (.*)$`).FindAllStringSubmatch(q.Words, -1) {
+			out = append(out, x[1]+": "+map[bool]string{true: "IN", false: "OUT"}[strings.HasPrefix(x[2], "Park")])
+			mu.Lock()
+			looked++
+			mu.Unlock()
+		}
+		return strings.Join(out, "\n"), nil, true
+	}
+	r := l.newTable(&tablePlan{message: "parks", Row: "Each row is one park.", rank: -1})
+	var things []*tableThing
+	for i := range 700 { // parks among the first two hundred, and other things after them
+		name := fmt.Sprintf("Memorial %03d", i)
+		if i < 200 && i%20 == 0 {
+			name = fmt.Sprintf("Park %03d", i)
+		}
+		things = append(things, &tableThing{name: name, by: map[string]bool{"list x": true}, article: "a"})
+	}
+	if in := r.lookAll(things); len(in) != 10 || in[0].name != "Park 000" {
+		t.Errorf("%d stay", len(in))
+	}
+	if looked != 2*3*96 { // two votes on two hundreds with some of them, and on one with none
+		t.Errorf("%d were looked at", looked)
+	}
+}
