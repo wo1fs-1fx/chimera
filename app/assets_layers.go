@@ -6,7 +6,8 @@ package main
 //
 // No picture tool gives a clear background. So a layer is drawn on one strong colour that its words have nothing of, as
 // plants are (assets_cut_key.go), and taken off it by that colour; assets_layers_words.go has the order for it. Where a tool
-// painted a whole scene there, assets_layers_own.go cuts the thing or the land out of that. What still has a backdrop of its own
+// painted a whole scene there, assets_layers_own.go cuts the thing or the land out of that, and where it put a second backdrop
+// behind the thing or round it all, assets_layers_second.go takes that off as well. What still has a backdrop of its own
 // is drawn once more, and then it loses it where that's one even colour, else its upper part fades out.
 //
 // The writer of the page doesn't see its pictures. So it's given the list of layers ready to put in, with what Chimera
@@ -239,9 +240,10 @@ func lowerShare(size float64) string {
 // ---------- cutting it out ----------
 
 // cutLayer is a layer without its backdrop, cropped to what's left: a band keeps its whole width, since it goes from edge
-// to edge. how says by what it was cut: "colour", "clouds" (by its colour as well, but that was a sky's), "even" (another even
-// backdrop), "lifted" (a thing, by what it is), "outline" (land, under a sky of its own) or "fade" (it had one that couldn't be
-// told from it, so its top fades out). find finds things in a picture (nil: nothing here can).
+// to edge. how says by what it was cut: "colour", "second" (by that and a second backdrop's), "clouds" (by its colour as well, but
+// that was a sky's), "even" (another even backdrop), "lifted" (a thing, by what it is), "disc" (it's still in one, or is one),
+// "outline" (land, under a sky of its own) or "fade" (it had one that couldn't be told from it, so its top fades out). find finds
+// things in a picture (nil: nothing here can).
 func cutLayer(data []byte, a assetAsk, find thingsFinder) (img *image.NRGBA, how string, err error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -320,21 +322,32 @@ func cutThing(painting *image.NRGBA, a assetAsk, find thingsFinder) (img *image.
 	w, h := painting.Rect.Dx(), painting.Rect.Dy()
 	img, _ = insideOf(painting, nil, painting.Rect)
 	solid, how = cutFlat(img, a)
-	at, there, more := painting.Rect, []float64(nil), solid == nil // more: there's more in it than the thing
+	at, there, more, disc := painting.Rect, []float64(nil), solid == nil, false // more: there's more in it than the thing
 	if how == "colour" || how == "even" {
 		dropAfloat(solid, w, h)
-		if box, scene := inAScene(painting, solid, boxyThing.MatchString(a.Look)); scene {
+		paper := how == "even" && plain(painting, solid)
+		var own []float64
+		if own, disc = offSecond(img, painting, solid, a, find); own != nil {
+			if solid = own; how == "colour" { // on paper it's painted once more all the same
+				how = "second"
+			}
+		}
+		if box, scene := inAScene(painting, solid, squareThing(a)); scene {
 			if at, more = box, true; clearIn(solid, w, box) > 0.01 { // else what's like the flat colour in there is paint
 				there = solid
 			}
-		} else if how == "colour" || plain(painting, solid) {
+		} else if !disc && (how != "even" || paper) {
 			softEnds(solid, w, h)
 			return img, solid, how
 		}
 	}
 	scene, _ := insideOf(painting, nil, at)
 	cut, left := insideOf(img, there, at)
-	if left = liftedOut(scene, left, severalThings.MatchString(a.Look), find); left != nil {
+	left = liftedOut(scene, left, severalThings.MatchString(a.Look), find)
+	if _, all := insideOf(painting, solid, at); disc && left != nil && mostOf(left, all) { // that's the disc
+		left = nil
+	}
+	if left != nil {
 		unsure := make([]bool, len(left))
 		for i, s := range left {
 			unsure[i] = s < keySure
@@ -345,6 +358,10 @@ func cutThing(painting *image.NRGBA, a assetAsk, find thingsFinder) (img *image.
 	}
 	if more {
 		return nil, nil, ""
+	}
+	if disc {
+		softEnds(solid, w, h)
+		return img, solid, "disc"
 	}
 	softEdge(solid, w, h, true) // clouds go on to its edges, and so may what's left of a calm sky
 	return img, solid, how
@@ -658,30 +675,26 @@ func offEven(img *image.NRGBA, all bool) (solid []float64, behind func(i int) (r
 		}
 		return d
 	}
-	back := make([]bool, w*h)
-	var queue []int
-	for _, i := range edge {
-		if off(i, -1) <= cutTight && !back[i] {
-			back[i], queue = true, append(queue, i)
+	back := reachedFrom(w, h, slices.DeleteFunc(edge, func(i int) bool { return off(i, -1) > cutTight }), func(i, j int) bool {
+		d := off(j, -1)
+		return d <= cutTight || d <= cutShadow && off(j, i) <= cutSmooth
+	})
+	n := 0
+	for _, is := range back {
+		if is {
+			n++
 		}
 	}
-	for q := 0; q < len(queue); q++ {
-		i := queue[q]
-		x, y := i%w, i/w
-		for _, j := range [4]int{i - 1, i + 1, i - w, i + w} {
-			if j == i-1 && x == 0 || j == i+1 && x == w-1 || j == i-w && y == 0 || j == i+w && y == h-1 || back[j] {
-				continue
-			}
-			if d := off(j, -1); d <= cutTight || d <= cutShadow && off(j, i) <= cutSmooth {
-				back[j], queue = true, append(queue, j)
-			}
-		}
-	}
-	if len(queue) < w*h/12 {
+	if n < w*h/12 {
 		return nil, nil
 	}
-	solid = make([]float64, w*h)
-	for i := range solid { // its rim, softened over the points next to it
+	return besideBackdrop(back, w, h), func(int) (r, g, b float64) { return float64(mid[0]), float64(mid[1]), float64(mid[2]) }
+}
+
+// besideBackdrop is what's left beside a backdrop, its rim softened over the points next to it.
+func besideBackdrop(back []bool, w, h int) []float64 {
+	solid := make([]float64, w*h)
+	for i := range solid {
 		n, of := 0, 0
 		for yy := max(0, i/w-1); yy <= min(h-1, i/w+1); yy++ {
 			for xx := max(0, i%w-1); xx <= min(w-1, i%w+1); xx++ {
@@ -694,7 +707,7 @@ func offEven(img *image.NRGBA, all bool) (solid []float64, behind func(i int) (r
 			solid[i] = max(0, 2*float64(n)/float64(of)-1)
 		}
 	}
-	return solid, func(int) (r, g, b float64) { return float64(mid[0]), float64(mid[1]), float64(mid[2]) }
+	return solid
 }
 
 // fadeAbove fades a picture out above from, as a share of its height.
@@ -742,8 +755,10 @@ func layerMade(made assetMade, find thingsFinder) (out assetMade, again bool, er
 		out.Warning = "It was painted with a background of its own, so its upper part fades out."
 	case "clouds":
 		out.Warning = "It was painted with a sky of its own, and some of its clouds may still be there."
+	case "disc":
+		out.Warning = "It may still be in a round patch of the background it was painted with."
 	}
-	return out, how == "even" || how == "clouds" || how == "fade", nil
+	return out, how == "even" || how == "clouds" || how == "fade" || how == "disc", nil
 }
 
 // Lamps are looked for where something in a layer gives light, and in every layer of a painting by night, when windows are lit
@@ -1018,6 +1033,7 @@ func (r *assetRun) layered(j *assetJob, made assetMade) (assetMade, error) {
 
 // cameAs is how a layer came, by what it was cut (cutLayer), for the log: nobody sees the painting itself afterwards.
 var cameAs = map[string]string{"": "whole, as asked", "colour": "on its flat colour, as asked", "even": "on another even backdrop", "clouds": "under clouds in its flat colour",
+	"second": "with a second backdrop, and cut out of both", "disc": "in a disc of its own, or is one, and left in it",
 	"lifted": "in surroundings of its own, and lifted out", "outline": "under a sky of its own, and cut along its outline", "fade": "under a sky of its own, and fades out"}
 
 var errLayerAgain = errors.New("it came with a backdrop of its own")

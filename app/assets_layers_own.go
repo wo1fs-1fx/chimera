@@ -27,11 +27,11 @@ type thingsFinder func(img *image.NRGBA) [][]float64
 // ---------- which paintings have surroundings of their own ----------
 
 // ends is how straight a cut-out ends, as shares of the box it fills: for which part of its height it goes straight down on both
-// sides at once, which part of its width begins in one line at its top, and which ends in one at its foot. ground: it has
-// shoulders, level ones on both sides, below its top.
+// sides at once, which part of its width begins in one line at its top, and which ends in one at its foot. round is how near it is
+// to an ellipse in all of its outline (1: it is one). ground: it has shoulders, level ones on both sides, below its top.
 type ends struct {
-	sides, top, foot float64
-	ground           bool
+	sides, top, foot, round float64
+	ground                  bool
 }
 
 // endsOf is the box that a cut-out's largest piece fills, and how that ends. A word on the wall beside a painting doesn't count.
@@ -70,8 +70,14 @@ func endsOf(solid []float64, w, h int) (box image.Rectangle, e ends) {
 		at := slices.Sorted(slices.Values(first[from : from+(box.Dx()+11)/12]))
 		return at[len(at)*9/10]-at[len(at)/10] <= 2*near && at[len(at)/2]-box.Min.Y > box.Dy()/12
 	}
+	off, rx, ry := 0.0, float64(box.Dx())/2, float64(box.Dy())/2
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		dy := (float64(y-box.Min.Y) + 0.5 - ry) / ry
+		half := rx * math.Sqrt(1-dy*dy)
+		off += math.Abs(float64(from[y]-box.Min.X)-(rx-half)) + math.Abs(float64(to[y]+1-box.Min.X)-(rx+half))
+	}
 	return box, ends{float64(longest) / float64(box.Dy()), float64(top) / float64(box.Dx()), float64(foot) / float64(box.Dx()),
-		level(box.Min.X) && level(box.Max.X-(box.Dx()+11)/12)}
+		1 - off/(math.Pi*rx*ry), level(box.Min.X) && level(box.Max.X-(box.Dx()+11)/12)}
 }
 
 // largestPiece is the largest of a cut-out's pieces, by the points it has.
@@ -102,7 +108,14 @@ func largestPiece(solid []float64, w, h int) (most []int) {
 }
 
 // boxyThing is what has straight sides by nature.
-var boxyThing = regexp.MustCompile(`(?i)\b(?:crates?|box(?:es)?|chests?|containers?|doors?|doorways?|gates?|gateways?|signs?|signboards?|billboards?|posters?|mirrors?|windows?|books?|bookcases?|bookshel(?:f|ves)|shel(?:f|ves)|cabinets?|wardrobes?|cupboards?|fridges?|tvs?|televisions?|screens?|phones?|radios?|kiosks?|booths?|huts?|sheds?|cabins?|cottages?|houses?|barns?|towers?|buildings?|shops?|walls?|monoliths?|obelisks?|pillars?|columns?|altars?|gravestones?|tombstones?|suitcases?|cages?|fireplaces?|stoves?|ovens?|trucks?|lorry|lorries|vans?|bus(?:es)?|trams?|wagons?|carriages?|caravans?|flags?|banners?|stalls?|arch(?:es)?|archways?|bridges?|benches|bench|tables?|desks?|beds?|pianos?|clocks?|temples?|chapels?|church(?:es)?|castles?|thrones?|wells?|fountains?|mills?|garages?|trains?|locomotives?|barges?|rafts?)\b`)
+var boxyThing = regexp.MustCompile(`(?i)\b(?:crates?|box(?:es)?|chests?|containers?|doors?|doorways?|gates?|gateways?|signs?|signboards?|billboards?|posters?|mirrors?|windows?|books?|bookcases?|bookshel(?:f|ves)|shel(?:f|ves)|cabinets?|wardrobes?|cupboards?|fridges?|tvs?|televisions?|screens?|phones?|radios?|kiosks?|booths?|huts?|sheds?|cabins?|cottages?|houses?|barns?|towers?|buildings?|shops?|walls?|monoliths?|obelisks?|pillars?|columns?|altars?|gravestones?|tombstones?|suitcases?|cages?|fireplaces?|stoves?|ovens?|trucks?|lorry|lorries|vans?|bus(?:es)?|trams?|wagons?|carriages?|caravans?|flags?|banners?|stalls?|arch(?:es)?|archways?|bridges?|benches|bench|tables?|desks?|beds?|pianos?|clocks?|temples?|chapels?|church(?:es)?|castles?|thrones?|wells?|fountains?|mills?|garages?|trains?|locomotives?|barges?|rafts?|letter|envelopes?|postcards?|parcels?|picture frames?|blackboards?|laptops?)\b`)
+
+// clothThing is what's flat and square by nature. It goes by what the thing itself is, since a boat may have a square sail.
+var clothThing = regexp.MustCompile(`(?i)\b(?:sails?|tapestr(?:y|ies)|curtains?|blankets?|quilts?|towels?|cloths?|scrolls?|pages?|papers?|cards?|maps?|aquariums?|tanks?)\b`)
+
+func squareThing(a assetAsk) bool {
+	return boxyThing.MatchString(a.Look) || clothThing.MatchString(itself(a))
+}
 
 // inAScene says whether what's left of a thing's painting once its flat colour is off is more than that thing: a picture with
 // surroundings of its own, or a slab of ground or water that the thing is on. It ends straight on both sides then, and at its
