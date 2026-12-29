@@ -59,7 +59,8 @@ func (l *hydraLead) inPieces() hydraEnd {
 	var jobs []hydraJob[string]
 	var cutOff sync.Mutex
 	for _, p := range cut.Pieces {
-		jobs = append(jobs, hydraJob[string]{Key: p.key(), Do: func(ctx context.Context, on hydraLane) (string, error) {
+		takes := estimateTokens(l.pieceWords(cut, p)) + 4096
+		jobs = append(jobs, hydraJob[string]{Key: p.key(), Fit: func(on hydraLane) bool { return on.holds(takes) }, Do: func(ctx context.Context, on hydraLane) (string, error) {
 			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Words: l.pieceWords(cut, p)}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {

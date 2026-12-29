@@ -1,14 +1,137 @@
 package main
 
-// Hydra's way with a table of many things, looked up on the web.
+import (
+	"log"
+	"os"
+	"time"
+)
+
+// Hydra's way with a table of many things, looked up on the web (hydra_way.go): forty cameras with weight and price, the
+// national parks of a country with size and year, open AI models with their license.
+//
+//	hydra_table_plan.go   what's in it: a model says which things its rows are and what each column holds, a program checks
+//	hydra_table_find.go   what there is: names from the models, from lists on Wikipedia and the web, put together
+//	hydra_table_repos.go  and from Hugging Face and GitHub, where the rows are AI models or software
+//	hydra_table_rows.go   a row each: whoever is free reads one thing's pages, a second one what's missing, a third decides
+//	hydra_table_cells.go  what a program checks of every cell, hydra_table_units.go with its figures and what they measure
+//	hydra_table_web.go    how the web is read: politely, hydra_table_lines.go a page as numbered lines
+//	hydra_table_says.go   the few sentences over it, hydra_table_out.go the page, the CSV and the reply
+//
+// A script did this first, in the night to Dec 29 2026: 110 open models, every cell with the words it was taken from, in
+// 19 minutes by five computers, where one model alone made 60 rows in 27 without them.
 
 func hydraTableWay() *hydraWay {
 	return &hydraWay{id: "table", name: "A table",
 		when: `a table or list of many real things of one kind, a dozen or more, with several facts about each that have to be looked up on the web: forty cameras with price and weight, all national parks of a country with size and year, open AI models with their size and license. Not for a comparison of a few, and not for anything that's made up`,
 		phases: func(*hydraLead) []RunPhase {
-			return []RunPhase{{ID: "columns", Name: "What's in it"}, {ID: "find", Name: "What there is"}, {ID: "rows", Name: "A row for each"}, {ID: "page", Name: "The table"}}
+			return []RunPhase{{ID: "columns", Name: "What's in it", Of: 1}, {ID: "find", Name: "What there is"}, {ID: "rows", Name: "A row for each"}, {ID: "page", Name: "The table"}}
 		},
 		work: (*hydraLead).aTable}
 }
 
-func (l *hydraLead) aTable() hydraEnd { return hydraEnd{Why: "that isn't there yet"} }
+// tableTime is how long a table may take: the fewer computers there are the longer, and longer with "Keep improving". What
+// isn't done then stays out, and the reply says so.
+func tableTime(places int, better bool) time.Duration {
+	d := min(max(20*time.Minute+40*time.Minute/time.Duration(max(places, 1)), 24*time.Minute), 45*time.Minute)
+	if better {
+		d += d / 2
+	}
+	return d
+}
+
+func (l *hydraLead) aTable() hydraEnd {
+	if !l.app.webOn() {
+		return hydraEnd{Why: "Web search is switched off in Settings, and a table like this is looked up on the web."}
+	}
+	p, err := l.tablePlanned("")
+	if err != nil {
+		return hydraEnd{Why: "It couldn't be said what goes into the table: " + err.Error()}
+	}
+	l.named(p.Title)
+	r := l.newTable(p)
+	things, err := r.find()
+	if want := max(3, p.many/3); len(things) < want && !l.stopped() && time.Now().Before(r.until(.3)) {
+		// Hardly anything belongs in it: more likely than not the message was taken wrong.
+		log.Printf("hydra: only %d things for %q, so the plan is made once more", len(things), p.Row)
+		if again, bad := l.tablePlanned(tableTooFew(p, things)); bad == nil {
+			o := l.newTable(again)
+			o.began = r.began
+			if more, _ := o.find(); len(more) > len(things) {
+				l.named(again.Title)
+				p, r, things, err = again, o, more, nil
+			}
+		}
+	}
+	l.phaseOver("find")
+	if len(things) == 0 {
+		return hydraEnd{Why: "There's no table: " + firstOf(whyOf(err), "nothing was found that belongs in it") + "."}
+	}
+	defer func() { _ = os.RemoveAll(r.shown.dir) }()
+	if !l.stopped() {
+		r.readAll(r.most(things))
+	}
+	l.phaseOver("rows")
+	return r.finish()
+}
+
+func whyOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func (l *hydraLead) newTable(p *tablePlan) *tableRun {
+	return &tableRun{l: l, p: p, web: newTableWeb(l), began: time.Now(), time: tableTime(len(l.lanes()), l.req.Better), n: map[string]int{}, who: map[string]int{}}
+}
+
+// tableTooFew tells whoever says once more what goes into a table what came of it the first time.
+func tableTooFew(p *tablePlan, things []*tableThing) string {
+	return "\nIt was planned once already, with \"" + p.Row + "\" as what a row is. The whole web was searched for that, and " + countOf(len(things), "thing", "things") +
+		" came up. So the message most likely means something else, or something wider. Read it again word by word, and look at \"belongs\" and \"out\" as well: they may ask for more than the message does.\n"
+}
+
+// most is as many of the things as there's time to read about: with a few to spare where a number was asked for.
+func (r *tableRun) most(things []*tableThing) []*tableThing {
+	n := min(tableThingsMax, int(time.Until(r.until(.85)).Seconds()/9)*max(len(r.l.lanes()), 1))
+	if r.p.many > 0 {
+		spare := max(r.p.many/3, 3)
+		if r.p.rank >= 0 { // which come first is only known once their figures are
+			spare = max(r.p.many/2, 5)
+		}
+		n = min(n, r.p.many+spare)
+	}
+	if len(things) <= n {
+		return things
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.p.many == 0 {
+		for _, t := range things[n:] {
+			r.left = append(r.left, tableLeft{t.name, "there was no time to read about it", t.page()})
+		}
+	}
+	return things[:n]
+}
+
+// finish writes the last version, with a few sentences on what the table shows.
+func (r *tableRun) finish() hydraEnd {
+	l := r.l
+	r.oneColumn()
+	in, out := r.rows()
+	in = r.chosen(in, &out)
+	if len(in) == 0 {
+		return hydraEnd{Why: "There's no table: of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it."}
+	}
+	var says []string
+	if !l.stopped() {
+		l.phase("page", 0, r.p.Row+" "+countOf(len(in), "row", "rows")+".")
+		if _, reply := r.bring(nil, false); reply != "" { // all rows are there while the sentences are being written
+			r.replies(reply)
+		}
+		says = r.says(in)
+	}
+	_, reply := r.bring(says, true)
+	full, all := cellsOf(in)
+	return hydraEnd{Text: reply, Says: r.p.Row + " " + countOf(len(in), "row", "rows") + ", " + countOf(full, "cell", "cells") + " of " + fmtNum(all) + " filled."}
+}

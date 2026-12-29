@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -172,14 +173,13 @@ var (
 )
 
 // hydraWaySoon is when a free computer is asked as well (shorter in a test).
-var hydraWaySoon = 12 * time.Second
+var hydraWaySoon = 15 * time.Second
 
 // asking gives a way to ask short questions of the chat's model, just as the reply will be asked for: of the same model, on the
 // same computer and in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for
-// long and may not even be up, another computer is asked. And when nobody has begun to answer after a moment, since that
-// computer is busy, one that's free is asked as well, and the first answer counts: on Dec 29 2026 a pile of mails waited six
-// minutes for a busy Mac Studio beside two idle computers, and then one computer did it all. nil when nobody is there. over
-// ends it.
+// long and may not even be up, another computer is asked. And when the answer isn't there after a moment, since that computer
+// is busy, one that's free is asked as well, and the first answer counts: on Dec 29 2026 a pile of mails waited six minutes for
+// a busy Mac Studio beside two idle computers, and then one computer did it all. nil when nobody is there. over ends it.
 func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage, need int) (ask func(q submitReq) (string, bool), over func()) {
 	who := l.planners()
 	if len(who) == 0 {
@@ -209,45 +209,54 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 			said string
 			ok   bool
 		}
-		got, soon := make(chan answer, 2), time.NewTimer(hydraWaySoon)
+		got := make(chan answer, 2) // no more than two are at it at a time
+		one := func(r hydraRoute, hears func(genEvent)) {
+			said, ok := l.askOn(ctx, gen, r, q, hears)
+			got <- answer{said, ok}
+		}
+		soon := time.NewTimer(hydraWaySoon)
 		defer soon.Stop()
-		var at atomic.Value // the computer that has it, as far as that's known
+		var at atomic.Value // the computer that has the first one, as far as that's known
+		var loads atomic.Bool
 		at.Store(first.at)
-		go func() {
-			said, ok := l.askOn(ctx, gen, first, q, func(ev genEvent) { // (never waits for anybody: the slower one has to come to its end)
-				switch ev.Type {
-				case "requeued":
-					soon.Reset(hydraWaySoon)
-				case "assigned":
-					if at.Store(ev.Device); !engine && l.onlyLoads(gen, ev) {
-						soon.Stop()
-					}
-				case "delta":
+		go one(first, func(ev genEvent) { // (it waits for nobody: also the slower one has to come to its end)
+			switch ev.Type {
+			case "assigned":
+				at.Store(ev.Device)
+				if loads.Store(!engine && l.onlyLoads(gen, ev)); loads.Load() {
 					soon.Stop()
 				}
-			})
-			got <- answer{said, ok}
-		}()
-		for waits, asked := 1, 1; waits > 0; {
+			case "delta", "requeued":
+				if loads.Swap(false) {
+					soon.Reset(hydraWaySoon)
+				}
+			}
+		})
+		waits, late, asked := 1, false, map[string]bool{}
+		another := func() {
+			asked[at.Load().(string)] = true
+			on, ok := l.freeBeside(asked, max(need, q.NeedCtx))
+			if !ok { // somebody may be free soon
+				soon.Reset(hydraLook)
+				return
+			}
+			log.Printf("hydra: its question isn't answered yet, so %s on %s is asked as well", on.model, on.name)
+			waits, asked[l.idOf(on)] = waits+1, true
+			go one(hydraRoute{model: on.model, target: on.device, here: on.here, at: l.idOf(on), loads: hydraWayTime, need: need, beside: true}, func(genEvent) {})
+		}
+		for waits > 0 {
 			select {
 			case a := <-got:
 				if waits--; a.ok {
 					return a.said, true
 				}
+				if late && ctx.Err() == nil { // that one declined: the next
+					another()
+				}
 			case <-soon.C:
-				if asked == 2 {
-					continue
+				if late = true; waits < 2 {
+					another()
 				}
-				free, ok := l.freeBeside(at.Load().(string))
-				if !ok { // somebody may be soon
-					soon.Reset(hydraLook)
-					continue
-				}
-				waits, asked = waits+1, 2
-				go func() {
-					said, ok := l.askOn(ctx, gen, hydraRoute{model: free.model, target: free.device, here: free.here, loads: hydraWayTime, need: need, beside: true}, q, func(genEvent) {})
-					got <- answer{said, ok}
-				}()
 			}
 		}
 		return "", false
@@ -296,6 +305,9 @@ func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q 
 		}
 		hears(ev)
 	})
+	if ev.Type == "error" {
+		log.Printf("hydra: its question came to nothing with %s: %s", firstOf(r.model, "the best available"), ev.Error)
+	}
 	return said.String(), ev.Type == "done"
 }
 
@@ -306,6 +318,7 @@ func (l *hydraLead) throughTheNetwork(ctx context.Context, gen *generation, r hy
 		if r.here {
 			return l.app.runLocalPrompt(ctx, req, "", hear)
 		}
+		req.alone = true // there or not at all: here it would only wait behind the first
 		return l.app.runPrompt(ctx, req, hear, nil)
 	}
 	return l.app.gens.promptOn(ctx, gen, req, r.here, hear)
@@ -319,26 +332,32 @@ func (l *hydraLead) idOf(on hydraLane) string {
 	return on.device
 }
 
-// onlyLoads is whether the computer that has just taken the question has to load the model for it and has nothing else to do,
+// onlyLoads is whether the computer that has just taken the question has to load its model for it and has nothing else to do,
 // as far as that's known. It's waited for then: the reply needs that model, and a load that's called off, since somebody else
 // was quicker with the answer, would begin anew for it.
 func (l *hydraLead) onlyLoads(gen *generation, ev genEvent) bool {
-	is := func(on hydraLane) bool { return l.idOf(on) == ev.Device && normModel(on.model) == normModel(ev.Model) }
-	lanes := l.lanes()
-	i := slices.IndexFunc(lanes, is)
-	return i >= 0 && !lanes[i].loaded && !(ev.Local && l.app.gens.anyLocalBut(func(x *generation) bool { return x == gen })) &&
-		!slices.ContainsFunc(l.app.node.devices(), func(d DeviceView) bool { return d.ID == ev.Device && (d.Busy > 1 || d.Elsewhere > 0) })
+	models := l.app.ollama.State().Models
+	for _, d := range l.app.node.devices() {
+		if d.ID == ev.Device && (d.Busy > 1 || d.Elsewhere > 0) {
+			return false
+		}
+		if d.ID == ev.Device && !ev.Local {
+			models = d.Models
+		}
+	}
+	i := slices.IndexFunc(models, func(m ModelInfo) bool { return normModel(m.Name) == normModel(ev.Model) })
+	return i >= 0 && !models[i].Loaded && !(ev.Local && l.app.gens.anyLocalBut(func(x *generation) bool { return x == gen }))
 }
 
-// freeBeside is the best computer with nothing to do, other than the one that has the question already, and that needn't start
-// an engine first.
-func (l *hydraLead) freeBeside(at string) (hydraLane, bool) {
-	busy := map[string]bool{at: true}
+// freeBeside is the best computer with nothing to do and room for the question, other than those that were asked (by their
+// ids), and that needn't start an engine for it.
+func (l *hydraLead) freeBeside(asked map[string]bool, need int) (hydraLane, bool) {
+	busy := map[string]bool{}
 	for _, d := range l.app.node.devices() {
-		busy[d.ID] = busy[d.ID] || d.Busy > 0
+		busy[d.ID] = d.Busy > 0
 	}
 	for _, on := range l.planners() {
-		if !on.starts && !busy[l.idOf(on)] {
+		if id := l.idOf(on); !asked[id] && !busy[id] && !on.starts && on.holds(need) {
 			return on, true
 		}
 	}

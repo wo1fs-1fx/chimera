@@ -96,12 +96,15 @@ func TestAChatsEngineIsLeftAlone(t *testing.T) {
 		s, _ := a.sessions.Get(gen.sessionID)
 		return s
 	}
-	s := sends("", "echo Hello.")
+	if lanes := a.newHydraLead("x", chatReq{Model: "engine:one"}, seasons).lanes(); len(lanes) > 0 {
+		t.Errorf("the engine isn't up yet, and %s is to be loaded beside it", lanes[0].model)
+	}
+	s := sends("", "echo "+seasons)
 	server := enginePID(a, "one")
 	if s = sends(s.ID, "echo "+seasons); s.Messages[3].Content != seasons || server == 0 || enginePID(a, "one") != server || loaded() > 0 {
 		t.Errorf("Ollama was asked %d times, the engine was started again: %v, and its reply is %q", loaded(), enginePID(a, "one") != server, s.Messages[3].Content)
 	}
-	for _, status := range []string{"starting", "ready", "stopping", "stopped"} {
+	for _, status := range []string{"starting", "ready", "stopping"} {
 		setStatus(a, "one", status)
 		if lanes := a.newHydraLead(s.ID, chatReq{Model: "engine:one"}, seasons).lanes(); len(lanes) > 0 {
 			t.Errorf("the engine is %s, and %s is to be loaded beside it", status, lanes[0].model)
@@ -115,7 +118,7 @@ func TestAChatsEngineIsLeftAlone(t *testing.T) {
 		where = q.Messages
 		return `{"searches": ["biggest news this week"]}`, true
 	})
-	if !needs || len(where) != 2 || where[0].Content != webQueriesPrompt || !strings.Contains(where[1].Content, "The message before it:\necho Hello.\n\nThe message:\nWrite a paragraph") || loaded() > 0 {
+	if !needs || len(where) != 2 || where[0].Content != webQueriesPrompt || !strings.Contains(where[1].Content, "The message before it:\necho "+seasons+"\n\nThe message:\nWrite a paragraph") || loaded() > 0 {
 		t.Errorf("it needs the web: %v, and Ollama was asked %d times: %.300v", needs, loaded(), where)
 	}
 }
@@ -270,7 +273,8 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 	for _, x := range []struct {
 		what   string
 		only   bool // only my devices
-		has    bool // the studio has taken the question
+		has    bool // the studio has taken the question,
+		writes bool // and begun to answer
 		change func(studio, attic *DeviceView)
 		later  func(studio, attic *DeviceView) // and after a while
 		who    string
@@ -282,6 +286,7 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 		{what: "an engine that's up", only: true, change: func(_, attic *DeviceView) { attic.Models[0].Engine, attic.Models[0].Loaded = true, true }, who: "attic"},
 		{what: "one that's free a little later", only: true, change: func(_, attic *DeviceView) { attic.Busy = 1 }, later: func(_, attic *DeviceView) { attic.Busy = 0 }, who: "attic"},
 		{what: "it only loads its model", has: true},
+		{what: "it has loaded it, and takes long for the answer", has: true, writes: true, who: "attic"},
 		{what: "it loads its model beside other work", has: true, change: func(studio, _ *DeviceView) { studio.Busy = 2 }, who: "attic"},
 		{what: "its model is loaded, and it says nothing", has: true, change: func(studio, _ *DeviceView) { studio.Models[0].Loaded = true }, who: "attic"},
 	} {
@@ -314,7 +319,14 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 				if x.has {
 					hear(genEvent{Type: "assigned", Device: "studio", Model: "chat:30b"})
 				}
-				if takes(ctx, 200*time.Millisecond) != nil {
+				if x.writes {
+					hear(genEvent{Type: "delta", Thinking: "Well."})
+				}
+				answers := 100 * time.Millisecond
+				if x.who != "" { // not before somebody else has
+					answers = 5 * time.Second
+				}
+				if takes(ctx, answers) != nil {
 					for range 9 { // it thinks aloud until it has heard that it's called off
 						hear(genEvent{Type: "delta", Thinking: "Hm."})
 					}

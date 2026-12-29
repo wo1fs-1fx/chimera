@@ -41,14 +41,16 @@ type hydraLane struct {
 	owner               string
 	params, speed       float64 // the model's size, and about how many tokens a second it writes there
 	loaded              bool
+	room                int  // the longest text it takes, in tokens; 0: nobody knows
 	sees                bool // it can be shown pictures
 	here                bool // it isn't lent: it runs here, outside the network
 	busy                bool // all of its places had something to do as last heard
 	starts              bool // its model is an engine that isn't up: that takes minutes
 }
 
-func (l hydraLane) key() string      { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
-func (l hydraLane) computer() string { return fmt.Sprintf("%s %v", l.device, l.here) }
+func (l hydraLane) key() string           { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
+func (l hydraLane) holds(tokens int) bool { return l.room <= 0 || l.room >= tokens }
+func (l hydraLane) computer() string      { return fmt.Sprintf("%s %v", l.device, l.here) }
 
 // hydraLead leads a message's run.
 type hydraLead struct {
@@ -84,6 +86,7 @@ type hydraPrompt struct {
 	Web                 bool          // it may look something up first, as a chat's own messages do, where the chat may
 	Notes               bool          // your notes go with it, as with a chat's own messages: for what you'll read
 	Most                time.Duration // an answer that takes longer is called off; hydraMost when 0
+	Tokens              int           // and one that's longer is cut off there; 0: as long as its window has room
 }
 
 type hydraSaid struct {
@@ -441,7 +444,8 @@ func tooSmallBeside(params, top float64) bool {
 const hydraSeatsMost = 4 // at one computer
 
 func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
-	l.model, l.params, l.speed, l.loaded, l.sees, l.starts = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.HasCap("vision"), m.Engine && !m.Loaded
+	l.model, l.params, l.speed, l.loaded, l.room = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.CtxMax
+	l.sees, l.starts = m.HasCap("vision"), m.Engine && !m.Loaded
 	for i := range clampInt(n, 1, hydraSeatsMost) {
 		l.seat = i
 		seats = append(seats, l)
@@ -515,7 +519,7 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 	}
 	g := l.app.gens
 	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true,
-		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing}}
+		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing, Tokens: q.Tokens}}
 	if q.Think {
 		req.Thinking = "low"
 	}
