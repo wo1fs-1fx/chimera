@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -212,5 +213,43 @@ func TestWhatsGoneFromAPage(t *testing.T) {
 	// And what's only gone once isn't either.
 	if v := compareTried(was, is, func(old bool, _ *triedWalk) *triedWalk { return some(890) }); len(v.Lost) > 0 {
 		t.Errorf("there again the second time: %+v", v.Lost)
+	}
+}
+
+// What's gone, what's still there and what came, as far as that's sure.
+func TestWhatAChangeDidToTheFaults(t *testing.T) {
+	press := func(css string) triedStep { return triedStep{Do: "press", Css: css, Words: css, Sort: "button"} }
+	fault := func(kind, key string, steps ...triedStep) *triedFault {
+		return &triedFault{Kind: kind, Key: key, Steps: steps}
+	}
+	walk := func(of *triedWalk, steps int, found ...string) *triedWalk {
+		w := &triedWalk{of: of, Steps: []triedStep{press("#a"), press("#buy")}[:steps], Marks: make([]triedMarks, steps), Found: found}
+		for range found {
+			w.FoundAt = append(w.FoundAt, steps)
+		}
+		return w
+	}
+	buy := fault("broke", "buy", press("#buy"))
+	was := &triedRound{Walks: []*triedWalk{walk(nil, 2, "buy")}, Faults: []*triedFault{buy}}
+	first := was.Walks[0]
+	for _, c := range []struct {
+		name  string
+		is    *triedRound
+		again []string // what the old page shows when that walk is done on it once more
+		want  string   // gone, still, came, lost, and whether it's kept
+	}{
+		{"mended", &triedRound{Walks: []*triedWalk{walk(first, 2)}}, nil, "1 0 0 0 true"},
+		{"there as before", &triedRound{Walks: []*triedWalk{walk(first, 2, "buy")}, Faults: []*triedFault{buy}}, nil, "0 1 0 0 false"},
+		{"there when it's brought about by itself", &triedRound{Walks: []*triedWalk{walk(&triedWalk{}, 1, "buy"), walk(first, 2)}, Faults: []*triedFault{buy}}, nil, "0 1 0 0 false"},
+		{"never got to again", &triedRound{Walks: []*triedWalk{walk(first, 1)}}, nil, "0 1 0 0 false"},
+		{"another way there broke", &triedRound{Walks: []*triedWalk{walk(first, 2, "sell")}, Faults: []*triedFault{fault("broke", "sell", press("#a"))}}, nil, "1 0 1 0 false"},
+		{"that came now and then before as well", &triedRound{Walks: []*triedWalk{walk(first, 2, "sell")}, Faults: []*triedFault{fault("broke", "sell", press("#a"))}}, []string{"sell"}, "1 1 0 0 true"},
+		{"behind it lies the next", &triedRound{Walks: []*triedWalk{walk(first, 2, "next")}, Faults: []*triedFault{fault("broke", "next", press("#buy"))}}, nil, "0 1 0 0 false"},
+		{"one on new ground", &triedRound{Walks: []*triedWalk{walk(first, 2), walk(nil, 1, "new")}, Faults: []*triedFault{fault("words", "new", press("#a"))}}, nil, "1 1 0 0 true"},
+	} {
+		v := compareTried(was, c.is, func(old bool, w *triedWalk) *triedWalk { return walk(nil, 2, c.again...) })
+		if got := fmt.Sprint(len(v.Gone), len(v.Still), len(v.Came), len(v.Lost), v.kept()); got != c.want {
+			t.Errorf("%s: %s, not %s", c.name, got, c.want)
+		}
 	}
 }

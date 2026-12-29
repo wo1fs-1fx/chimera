@@ -44,6 +44,15 @@ func triedSide(t *testing.T, n int, do func(i int)) {
 	wg.Wait()
 }
 
+// triedAlone tries a page out, and once more when Chrome didn't start on a busy computer.
+func triedAlone(p triedPage) *triedRound {
+	r := tryPage(context.Background(), p, nil)
+	if strings.HasPrefix(r.Why, "Chrome") {
+		r = tryPage(context.Background(), p, nil)
+	}
+	return r
+}
+
 func faultsSaid(r *triedRound) string {
 	var out []string
 	for _, f := range r.Faults {
@@ -99,7 +108,7 @@ func TestWhatBreaksIsFound(t *testing.T) {
 	}
 	triedSide(t, len(pages), func(i int) {
 		c := pages[i]
-		r := tryPage(context.Background(), triedPage{html: c.page}, nil)
+		r := triedAlone(triedPage{html: c.page})
 		if len(r.Faults) != 1 || r.Why != "" {
 			t.Errorf("%s: %d faults: %s", c.name, len(r.Faults), faultsSaid(r))
 			return
@@ -142,13 +151,38 @@ func TestPagesThatWorkArentAccused(t *testing.T) {
 		{"no storage, and it knows", triedHTML("<button id=b>Remember</button><p id=o></p>", "let store = {}; try { store = localStorage; } catch (e) { /* none here */ } "+press+"() => { try { store.setItem('a', 1); } catch (e) { document.getElementById('o').textContent = 'Kept for now.'; } };")},
 	}
 	triedSide(t, len(pages), func(i int) {
-		r := tryPage(context.Background(), triedPage{html: pages[i].page}, nil)
+		r := triedAlone(triedPage{html: pages[i].page})
 		if len(r.Faults) > 0 || r.Why != "" {
 			t.Errorf("%s is accused: %s", pages[i].name, faultsSaid(r))
 		} else if n := r.used(); n == 0 && strings.Contains(pages[i].page, "<button") {
 			t.Errorf("%s: nothing was used", pages[i].name)
 		}
 	})
+}
+
+// A window that opens on the page lies over the rest: what's in it is used first, and then the rest is come back to. It was
+// given up for good (a habit tracker's days, Dec 29 2026).
+func TestWhatLiesUnderAnOpenWindowIsComeBackTo(t *testing.T) {
+	triedChrome(t)
+	r := triedAlone(triedPage{html: triedHTML("<style>#over { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; } #over.on { display: block; } #box { margin: 80px auto; width: 280px; background: #fff; }</style>"+
+		"<button id=add>New habit</button> <a id=set href='#'>Settings</a><div id=list></div><button id=last>Best streak</button><div id=over><div id=box><label>Name <input id=name></label><button id=ok>Add it</button><button id=no>Cancel</button></div></div>",
+		"const $ = (id) => document.getElementById(id), L = ['Run', 'Read'];\nfunction draw() { $('list').innerHTML = L.map((h, i) => '<p>' + h + ' <button class=day data-i=' + i + '>Today</button></p>').join(''); }\n"+
+			"$('add').onclick = $('set').onclick = () => $('over').classList.add('on'); $('no').onclick = () => $('over').classList.remove('on');\n$('ok').onclick = () => { if ($('name').value) L.push($('name').value); $('over').classList.remove('on'); draw(); };\n"+
+			"$('list').onclick = (e) => { if (e.target.matches('.day')) done(e.target.dataset.i); };\n$('last').onclick = () => { best(); };\ndraw();")})
+	var short []string
+	for _, f := range r.Faults {
+		short = append(short, f.Short)
+	}
+	if slices.Sort(short); !slices.Equal(short, []string{"a script error when “Best streak” was pressed", "a script error when “Today” was pressed"}) {
+		t.Errorf("%s", faultsSaid(r))
+	}
+	var said []string
+	for _, s := range r.Walks[0].Steps[:4] {
+		said = append(said, s.said())
+	}
+	if got := strings.Join(said, ", "); got != "“New habit” was pressed, “Add it” was pressed, “New habit” was pressed, “Alex” was typed in “Name”" && !strings.HasPrefix(got, "“New habit” was pressed, “Alex” was typed in “Name”") {
+		t.Errorf("what's in the window comes first: %s", got)
+	}
 }
 
 // The line alone sends a model astray: it's told what the names held just then, on that line and where it was called.
@@ -171,7 +205,7 @@ func TestWhatTheNamesHeldWhereItBroke(t *testing.T) {
 		{"nothing to tell", triedHTML("<button id=b>Go</button>", "document.getElementById('b').onclick = () => { throw new Error('not made yet'); };"), "= () => { throw new Error('not made yet'); };`"},
 	}
 	triedSide(t, len(pages), func(i int) {
-		r := tryPage(context.Background(), triedPage{html: pages[i].page}, nil)
+		r := triedAlone(triedPage{html: pages[i].page})
 		if len(r.Faults) != 1 || !strings.HasSuffix(r.Faults[0].What, pages[i].want) {
 			t.Errorf("%s: %s", pages[i].name, faultsSaid(r))
 		}
@@ -199,11 +233,11 @@ func TestFaultsOfPagesWithFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := tryPage(context.Background(), p, nil)
+	r := triedAlone(p)
 	if len(r.Faults) != 1 || !strings.Contains(r.Faults[0].What, "script error: Uncaught ReferenceError: helper is not defined (`js/app.js`, line 2, column 3). Line 2 of `js/app.js` is `helper.run();`. The page asks for a file it doesn't get: `js/gone.js`: not in the chat's folder (404)") {
 		t.Errorf("%s", faultsSaid(r))
 	}
-	r = tryPage(context.Background(), triedPage{html: triedHTML("<button id=b>Save</button>", "document.getElementById('b').onclick = () => { localStorage.setItem('a', 1); };")}, nil)
+	r = triedAlone(triedPage{html: triedHTML("<button id=b>Save</button>", "document.getElementById('b').onclick = () => { localStorage.setItem('a', 1); };")})
 	if len(r.Faults) != 1 || !strings.Contains(r.Faults[0].What, "A page in the chat has no storage: read and write it inside try and catch") {
 		t.Errorf("storage: %s", faultsSaid(r))
 	}
@@ -215,7 +249,7 @@ func TestAPageThatStopsAnswering(t *testing.T) {
 	call, more := stepCallTime, stuckAgain
 	stepCallTime, stuckAgain = 1500*time.Millisecond, 1500*time.Millisecond
 	defer func() { stepCallTime, stuckAgain = call, more }()
-	r := tryPage(context.Background(), triedPage{html: triedHTML("<button id=a>Sort</button><button id=b>Other</button>", "document.getElementById('a').onclick = () => {\n  let i = 0;\n  while (i < 10) { document.title = 'x'; }\n};\ndocument.getElementById('b').onclick = () => { gone.on(); };")}, nil)
+	r := triedAlone(triedPage{html: triedHTML("<button id=a>Sort</button><button id=b>Other</button>", "document.getElementById('a').onclick = () => {\n  let i = 0;\n  while (i < 10) { document.title = 'x'; }\n};\ndocument.getElementById('b').onclick = () => { gone.on(); };")})
 	kinds := []string{}
 	for _, f := range r.Faults {
 		kinds = append(kinds, f.Kind)
@@ -231,12 +265,12 @@ func TestAPageThatStopsAnswering(t *testing.T) {
 // A page that needs something from the internet which doesn't come isn't judged at all.
 func TestWithoutItsLibraryNothingIsSaid(t *testing.T) {
 	triedChrome(t)
-	r := tryPage(context.Background(), triedPage{html: strings.Replace(triedHTML("<button id=b>Go</button>", "chart.draw();"), "</head>", "<script src=\"http://127.0.0.1:9/chart.js\"></script></head>", 1)}, nil)
+	r := triedAlone(triedPage{html: strings.Replace(triedHTML("<button id=b>Go</button>", "chart.draw();"), "</head>", "<script src=\"http://127.0.0.1:9/chart.js\"></script></head>", 1)})
 	if len(r.Faults) > 0 || r.Why != "something it loads from the internet didn't come" {
 		t.Errorf("%q %s", r.Why, faultsSaid(r))
 	}
 	// Held, since its chat has read the web: a page that asks a site for its numbers isn't blamed for getting none.
-	r = tryPage(context.Background(), triedPage{held: true, html: triedHTML("<p id=o></p><button id=b>Go</button>", "fetch('https://example.com/prices.json').then((r) => r.json()).then((d) => { document.getElementById('o').textContent = d.price; });")}, nil)
+	r = triedAlone(triedPage{held: true, html: triedHTML("<p id=o></p><button id=b>Go</button>", "fetch('https://example.com/prices.json').then((r) => r.json()).then((d) => { document.getElementById('o').textContent = d.price; });")})
 	if len(r.Faults) > 0 || r.Why == "" {
 		t.Errorf("held: %q %s", r.Why, faultsSaid(r))
 	}

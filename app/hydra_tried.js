@@ -145,12 +145,22 @@
     }
     return [];
   };
-  T.controls = () => JSON.stringify({ keys: keys || !!(window.onkeydown || window.onkeyup || document.onkeydown || document.onkeyup), list: things().filter((e) => e.tagName !== "CANVAS" && !off(e) && kind(e) !== "file" && !(kind(e) === "link" && e.protocol !== "javascript:" && (!/^https?:$/.test(e.protocol) || e.host !== location.host))).slice(0, 400).map((e) => {
+  // What lies under a window that's open on the page: nobody gets to it before that's closed.
+  function lies() {
+    const fixed = (e) => { for (let a = e; a && a !== document.body && a !== document.documentElement; a = a.parentElement) if (a.matches(":modal") || getComputedStyle(a).position === "fixed") return a; return null; };
+    const all = [[.5, .5], [.01, .5], [.5, .99]].map(([x, y]) => fixed(document.elementFromPoint(innerWidth * x, innerHeight * y))).some((a) => a && (a.matches(":modal") || (box(a).width > .9 * innerWidth && box(a).height > .9 * innerHeight)));
+    return (e) => {
+      if (all && !fixed(e)) return true;
+      const r = box(e), x = r.left + r.width / 2, y = r.top + r.height / 2; if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+      const on = document.elementFromPoint(x, y), over = on && !e.contains(on) && !on.contains(e) && fixed(on); return !!over && !over.contains(e);
+    };
+  }
+  T.controls = () => { const under = lies(); return JSON.stringify({ keys: keys || !!(window.onkeydown || window.onkeyup || document.onkeydown || document.onkeyup), list: things().filter((e) => e.tagName !== "CANVAS" && !off(e) && kind(e) !== "file" && !(kind(e) === "link" && e.protocol !== "javascript:" && (!/^https?:$/.test(e.protocol) || e.host !== location.host))).slice(0, 400).map((e) => {
     const k = kind(e), n = names(e), sort = like(e), w = cut(plain(tidy(n[0]).toLowerCase()), 24), bare = tidy((n[0] || "").replace(/[^\p{L}\s×✕←]/gu, " "));
-    return { kind: k, sort, sig: `${sort}|${w}`, near: k === "button" ? near(e) : [], css: css(e), words: cut(n[0] || "", 60), called: cut(n.join(" / "), 200), type: (e.type || "").toLowerCase(), empty: e.matches(FIELD) && !tidy(e.value ?? e.innerText), value: cut(String(e.value ?? ""), 80), hint: e.placeholder || "",
+    return { kind: k, sort, sig: `${sort}|${w}`, under: under(e), near: k === "button" ? near(e) : [], css: css(e), words: cut(n[0] || "", 60), called: cut(n.join(" / "), 200), type: (e.type || "").toLowerCase(), empty: e.matches(FIELD) && !tidy(e.value ?? e.innerText), value: cut(String(e.value ?? ""), 80), hint: e.placeholder || "",
       min: e.min || "", max: e.max || "", step: e.step || "", number: e.type === "number" || /decimal|numeric/.test(e.inputMode || ""), lines: e.tagName === "TEXTAREA" || e.isContentEditable, form: !!e.form, leaves: /^(back|close|cancel|reset|clear|clear all|home|delete|remove|restart|start over|new game|log ?out|sign ?out|quit|exit|← .*|×|✕|x)$/i.test(bare) || /reset|start over|delete all|clear all|←/i.test(n[0] || ""),
       options: e.options ? [...e.options].slice(0, 40).map((o) => (o.disabled || (o.value === "" && o.index === 0) ? "" : tidy(o.text))) : null, at: e.selectedIndex ?? -1 };
-  }) });
+  }) }); };
 
   // ---------- a person's hands
   let stood = {}, stirsAt = 0, wordsAt = "", heldAt = ""; // how things stood right before something was done

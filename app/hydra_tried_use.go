@@ -20,6 +20,7 @@ type triedControl struct {
 	Empty                                     bool
 	Value, Hint, Min, Max, Step               string
 	Number, Lines, Form, Leaves               bool
+	Under                                     bool     // a window that's open on the page lies over it
 	Near                                      []string // the fields a button belongs to
 	Options                                   []string
 	At                                        int
@@ -54,10 +55,13 @@ func (u *triedUsing) left(c triedControl) bool {
 	return u.sig[c.Sig] == 0 && u.sort[c.Sort] < most && u.missed[c.Sig] < 2
 }
 
-// next is what's used next: the sort that was used least so far, from top to bottom, and what leads away from here last.
+// next is what's used next: the sort that was used least so far, from top to bottom, then what leads away from here, and last
+// what lies under something that's open.
 func (u *triedUsing) next(list []triedControl) (triedControl, bool) {
 	best, at := triedControl{}, -1
-	rank := func(c triedControl) int { return u.sort[c.Sort]*2 + map[bool]int{true: 1000}[c.Leaves] }
+	rank := func(c triedControl) int {
+		return u.sort[c.Sort] + map[bool]int{true: 1000}[c.Leaves] + map[bool]int{true: 2000}[c.Under]
+	}
 	for i, c := range list {
 		if u.left(c) && !u.now[c.Sig] && (at < 0 || rank(c) < rank(best)) {
 			best, at = c, i

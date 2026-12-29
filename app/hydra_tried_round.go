@@ -553,6 +553,11 @@ func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRou
 	narrow := x.width == triedNarrow
 	u, over := newTriedUsing(), t0.Add(triedTime)
 	if was != nil {
+		for _, f := range was.Faults { // the short way to each thing that was wrong: it has to stay away twice
+			if f.Narrow == narrow && ctx.Err() == nil && !r.failed() {
+				r.keep(r.again(ctx, x, &triedWalk{Narrow: narrow, Steps: f.Steps}))
+			}
+		}
 		again := slices.Clone(was.Walks) // the way to what was wrong first: that has to be gone to
 		slices.SortStableFunc(again, func(a, b *triedWalk) int { return min(1, len(b.Found)) - min(1, len(a.Found)) })
 		until := time.Now().Add(triedAgainTime)
@@ -628,8 +633,9 @@ func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRou
 				}
 				if cant != "" {
 					if i == 0 {
-						u.missed[sig]++
-						u.now[sig] = true
+						if u.now[sig] = true; !slices.ContainsFunc(on.List, func(c triedControl) bool { return c.Sig == sig && c.Under }) {
+							u.missed[sig]++
+						}
 					}
 					break
 				}
@@ -642,6 +648,7 @@ func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRou
 				used++
 				u.sig[sig]++
 				u.sort[steps[0].Sort]++
+				clear(u.now) // what was out of reach may not be any more
 				r.mu.Lock()
 				r.Used[sig] = true
 				r.mu.Unlock()

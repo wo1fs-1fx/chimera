@@ -107,9 +107,16 @@ func compareTried(was, is *triedRound, again func(old bool, walk *triedWalk) *tr
 			v.Gone = slices.Delete(v.Gone, i, i+1)
 			continue
 		}
-		if !slices.ContainsFunc(pairs, func(p triedPair) bool { return slices.Contains(p.is.Found, f.Key) }) {
-			v.Still = append(v.Still, f) // on ground nobody had been on before: it may have been so all along
+		n := slices.IndexFunc(pairs, func(p triedPair) bool { return slices.Contains(p.is.Found, f.Key) })
+		if n < 0 { // on ground nobody had been on before: it may have been so all along
+			v.Still = append(v.Still, f)
 			continue
+		}
+		if again != nil { // it may come now and then: then it isn't the change's doing
+			if w := again(true, pairs[n].was); w != nil && slices.Contains(w.Found, f.Key) {
+				v.Still = append(v.Still, f)
+				continue
+			}
 		}
 		v.Came = append(v.Came, f)
 	}
