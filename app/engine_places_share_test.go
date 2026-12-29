@@ -231,6 +231,24 @@ func TestAShortChatGoesBesideALongOneOnItsVersion(t *testing.T) {
 	}
 }
 
+// Beside the long one it had that one's window to write in. When it has written more than there's room for, it's written anew there,
+// and not on the faster version, whose window it had long outgrown.
+func TestAnAnswerIsWrittenAnewWhereItHadRoom(t *testing.T) {
+	a, logs := versionsApp(t, 3)
+	end := filepath.Join(t.TempDir(), "end")
+	long := begins(a, "fast", strings.Repeat("All work and no play makes a long chat. ", 3000)+"until "+end, nil)
+	long.writes(t)
+	short := begins(a, "fast", "write 60000 every 0", &engineRun{Lent: true})
+	waitUntil(t, "it to stop and wait", func() bool { return strings.Contains(short.says(), "this step is written anew after them…") })
+	os.WriteFile(end, nil, 0o644)
+	if f, g := long.ends(t), short.ends(t); f.Type != "done" || g.Type != "done" || g.DoneReason != "" || short.wrote() != 60000 {
+		t.Errorf("the long one: %+v; the other: %+v with %d pieces; it said %s", f, g, short.wrote(), short.says())
+	}
+	if fast, l := placesLog(t, logs["fast"]), placesLog(t, logs["long"]); len(fast) != 0 || countEvents(l, "start") != 1 || countEvents(l, "begin") != 3 {
+		t.Errorf("%d lines of the fast one; the long one: %d starts, %d began", len(fast), countEvents(l, "start"), countEvents(l, "begin"))
+	}
+}
+
 // Whatever comes, in whatever order, with whatever is stopped: no server ever has more on it than it has places, none is started
 // again or stopped under a reply, no window is ever so full that a server ends what it's writing, and everybody gets an answer.
 func TestManyRepliesOfAllSizes(t *testing.T) {

@@ -4455,7 +4455,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				r := near
 				if place.alone {
 					if climbed(); len(lad) > 0 {
-						r = m.fit(lad, need)
+						r = m.fitHere(lad, id, need)
 					} else {
 						r = rung{ID: id}
 					}

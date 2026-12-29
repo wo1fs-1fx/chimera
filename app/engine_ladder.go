@@ -241,6 +241,17 @@ func (m *EngineManager) fit(lad []rung, need int) rung {
 	return m.fitLocked(lad, need)
 }
 
+// fitHere is fit for a reply that's under way on engine id: it stays there while that's up with a window that holds the request.
+// Its chat is read there, and an answer that others left no room for has all of that window by itself.
+func (m *EngineManager) fitHere(lad []rung, id string, need int) rung {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w := m.runningWindowLocked(id); w >= need && w <= lad[len(lad)-1].Window {
+		return rung{ID: id, Name: m.engines[id].spec.Name, Window: w}
+	}
+	return m.fitLocked(lad, need)
+}
+
 // runningWindowLocked is the window engine id's server is running with, when the ladder may
 // use it as it is (fitLocked); 0 when it isn't running, or is to start again.
 func (m *EngineManager) runningWindowLocked(id string) int {
