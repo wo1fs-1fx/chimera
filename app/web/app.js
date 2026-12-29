@@ -400,7 +400,7 @@ function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
   const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info), away = awayWords(d);
   const models = (d.models || []).filter(canChat);
   const chips = models.slice(0, 4).map((m) =>
-    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama, one reply at a time" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}${speedTip(m)}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
+    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}${speedTip(m)}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
   const more = models.length > 4 ? `<span class="chip more">${models.length - 4} more</span>` : "";
   let slots = "";
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;

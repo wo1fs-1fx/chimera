@@ -56,7 +56,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, s *seat, spec Engine
 	}
 	noted := func() {
 		m.mu.Lock()
-		e.stuck = e.stuck || e.cmd == asked // else it has been started anew since
+		e.stuck = true // nobody has it started anew while this one is still on it
 		m.mu.Unlock()
 	}
 	noted()
@@ -86,9 +86,6 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, s *seat, spec Engine
 		if err == nil {
 			s.at.share(s, room)
 			status("Asking " + spec.Name + " once more…")
-			m.mu.Lock()
-			asked = e.cmd
-			m.mu.Unlock()
 			if part, failed = m.askOnce(ctx, e, s, spec, body, tools, adopted, status, emit, complete); failed == nil || !part.noRoom {
 				return part, failed
 			}

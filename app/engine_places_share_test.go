@@ -289,7 +289,10 @@ func TestManyRepliesOfAllSizes(t *testing.T) {
 func toolChats(t *testing.T, places int, edit func(*EngineSpec)) (a *App, log, folder string, chat func(message string, with func(*chatReq)) *generation) {
 	t.Helper()
 	folder, _ = toolFolder(t)
-	a, log, _ = toolApp(t, edit)
+	a, log, _ = toolApp(t, func(s *EngineSpec) {
+		s.Command = append(s.Command, "{context}") // so that it says its window
+		edit(s)
+	})
 	if err := os.WriteFile(log+".places", []byte(strconv.Itoa(places)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -321,10 +324,7 @@ func savedReply(t *testing.T, a *App, gen *generation) SessionMessage {
 // Chats of this computer's own that use tools go side by side as well, each with its own rounds. One whose rounds outgrow the
 // window has the server started again with a bigger one, once the others are off it, and those go on there.
 func TestChatsWithToolsGoSideBySide(t *testing.T) {
-	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) {
-		s.Context, s.MaxContext = 131072, 196608
-		s.Command = append(s.Command, "{context}")
-	})
+	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) { s.Context, s.MaxContext = 131072, 196608 })
 	first := chat("slow please", nil) // 12 seconds of it, 30,000 tokens kept
 	waitUntil(t, "the first to write", func() bool { c, _, _ := first.Snapshot(); return c != "" })
 	var all []*generation
@@ -379,9 +379,87 @@ func TestChatsWithToolsGoSideBySide(t *testing.T) {
 	}
 }
 
+// A server that dies ends every reply that's on it, one that asks its person something too, or has a tool at work: the question
+// is over with it. One that waited for its turn goes on, with the server started again.
+func TestAServerThatDiesWhileAReplyAsksSomething(t *testing.T) {
+	a, log, _, chat := toolChats(t, 2, func(s *EngineSpec) { s.Context = 131072 })
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "plan.md"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asks := chat("use read_file ~/plan.md", nil)
+	waitUntil(t, "it to ask", func() bool { return len(a.gens.asking()) == 1 })
+	slow := chat("slow please", nil)
+	waitUntil(t, "another to write beside it", func() bool { c, _, _ := slow.Snapshot(); return c != "" })
+	later := chat("which tea is it", nil)
+	said := statusesOf(later)
+	waitUntil(t, "a third to wait", func() bool { return strings.Contains(said(), "Waiting for Fake Flash to finish another reply…") })
+	server, err := os.FindProcess(a.engines.program("fake"))
+	if err != nil || server.Kill() != nil {
+		t.Fatal("couldn't end the stand-in")
+	}
+	for _, g := range []*generation{asks, slow} {
+		if r := savedReply(t, a, g); r.Status != "error" || !strings.Contains(r.Error, "Fake Flash stopped by itself") {
+			t.Errorf("one that was on it: %q %q", r.Status, r.Error)
+		}
+	}
+	if n := len(a.gens.asking()); n != 0 {
+		t.Errorf("%d questions are still open", n)
+	}
+	if r := savedReply(t, a, later); r.Status != "" || r.Content != "Hello there." {
+		t.Errorf("the one that waited: %q %q %q; it said %s", r.Status, r.Error, r.Content, said())
+	}
+	if reqs := requestsIn(t, log); len(reqs) != 3 {
+		t.Errorf("%d requests", len(reqs))
+	}
+}
+
+// A server that had no room to compute is started again by whoever comes next, but not under a reply that's still on it, its
+// tools at work or a question open: that one goes on, and has it started again itself when it comes to that.
+func TestAStuckServerIsntStartedAgainUnderAReply(t *testing.T) {
+	was := freeBesideWait
+	freeBesideWait = 10 * time.Millisecond
+	defer func() { freeBesideWait = was }()
+	a, _, _, chat := toolChats(t, 3, func(s *EngineSpec) { s.Context = 131072 })
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "plan.md"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asks := chat("use read_file ~/plan.md", nil)
+	waitUntil(t, "it to ask", func() bool { return len(a.gens.asking()) == 1 })
+	server := a.engines.program("fake")
+	if r := savedReply(t, a, chat("noroom midway", nil)); r.Status != "error" || !strings.Contains(r.Error, "had no room to compute") {
+		t.Fatalf("one beside it: %q %q", r.Status, r.Error)
+	}
+	later := chat("which tea is it", nil)
+	said := statusesOf(later)
+	waitUntil(t, "the next to wait", func() bool { return strings.Contains(said(), "Waiting for Fake Flash to finish another reply…") })
+	time.Sleep(200 * time.Millisecond)
+	if now := a.engines.program("fake"); now != server || server == 0 {
+		t.Errorf("it was started again while a reply on it asked its person something (%d, then %d)", server, now)
+	}
+	asks.mu.Lock()
+	id := asks.ask.ask.ID
+	asks.mu.Unlock()
+	if err := asks.answer(id, AskAnswer{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if r := savedReply(t, a, asks); r.Status != "" || !strings.Contains(r.Content, "Tool said: [`~/plan.md`") {
+		t.Errorf("the one that asked: %q %q %q", r.Status, r.Error, r.Content)
+	}
+	if r := savedReply(t, a, later); r.Status != "" || r.Content != "Hello there." {
+		t.Errorf("the next: %q %q %q; it said %s", r.Status, r.Error, r.Content, said())
+	}
+	if now := a.engines.program("fake"); now == server {
+		t.Error("it was never started again")
+	}
+}
+
 // A chat whose middle is summed up has its engine to itself for that, and the others wait: before they came, and after.
 func TestASummaryIsWrittenWithNothingBesideIt(t *testing.T) {
-	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) { s.Context = 65536 })
+	a, log, _, chat := toolChats(t, 3, func(s *EngineSpec) { s.Context = 131072 }) // room enough for them all
 	id := ""
 	for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
 		gen := chat(m+" "+strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60), func(r *chatReq) { r.SessionID = id })
@@ -437,8 +515,11 @@ func TestAServerStartedOutsideWithPlaces(t *testing.T) {
 	if l := placesLog(t, log); mostAtOnce(l) != 2 || countEvents(l, "start") != 1 {
 		t.Errorf("%d at once, %d starts", mostAtOnce(l), countEvents(l, "start"))
 	}
-	if v := engineView(t, a, "many"); !v.External || v.Status != "ready" {
+	if v := engineView(t, a, "many"); !v.External || v.Status != "ready" || v.Context != 20480 || v.Places != 2 || !v.Shares { // for all that's known of it, they do
 		t.Errorf("%+v", v)
+	}
+	if l := a.engines.Lent(); len(l) != 1 || l[0].CtxMax != 20480 { // no longer steps are sent to it
+		t.Errorf("the network hears of %+v", l)
 	}
 	a.engines.Stop("many") // it's let go of, and nothing of its word is left
 	a.engines.mu.Lock()
@@ -456,8 +537,10 @@ func TestStepsAtOnceChangeWhileRepliesWait(t *testing.T) {
 	one, two := begins(a, "many", "until "+first, nil), begins(a, "many", "until "+end, nil)
 	one.writes(t)
 	two.writes(t)
-	three, four := begins(a, "many", "until "+end, nil), begins(a, "many", "until "+end, nil)
-	waitUntil(t, "two to wait", func() bool { return three.says() == waitsForMany && four.says() == waitsForMany })
+	three := begins(a, "many", "until "+end, nil)
+	waitUntil(t, "the third to wait", func() bool { return three.says() == waitsForMany })
+	four := begins(a, "many", "until "+end, nil)
+	waitUntil(t, "the fourth to wait", func() bool { return four.says() == waitsForMany })
 	w := httptest.NewRecorder()
 	if a.handleSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"max_slots":3}`))); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -496,15 +579,16 @@ func TestStepsFromTheNetworkGoSideBySide(t *testing.T) {
 			}
 		}()
 	}
-	waitUntil(t, "all three to be written", func() bool { return countEvents(placesLog(t, log), "begin") == 3 })
-	time.Sleep(500 * time.Millisecond) // what they've written goes out
+	waitUntil(t, "the hub to hear of three at once", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return hub.beside == 3
+	})
+	if n := mostAtOnce(placesLog(t, log)); n != 3 {
+		t.Errorf("%d at once", n)
+	}
 	os.WriteFile(end, nil, 0o644)
 	all.Wait()
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	if hub.beside != 3 {
-		t.Errorf("the hub heard of %d at once", hub.beside)
-	}
 }
 
 // Beside a step's words the hub passes on how many replies its engine writes at once.

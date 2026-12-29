@@ -409,7 +409,7 @@ func (m *EngineManager) placesChanged() {
 // says, and no more than this computer takes steps at once.
 func (m *EngineManager) companyLocked(e *engine, wants int) company {
 	c := company{most: 1, pool: e.pool, wants: wants}
-	if m.app != nil && !e.callingOff && !e.stuck {
+	if m.app != nil && !e.callingOff {
 		c.most = min(max(e.slots, 1), m.app.config().MaxSlots)
 	}
 	return c

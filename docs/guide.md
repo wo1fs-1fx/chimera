@@ -598,11 +598,12 @@ Engines that load the same model file are versions of one model. To group versio
 
 ### Several replies at once
 
-llama.cpp's `llama-server` can write several replies side by side. Each comes more slowly then, but together they're done sooner than one after the other: on a Mac Studio one answer came at 67 tokens a second, and two, three and four at once at 106, 137 and 160 in all.
+llama.cpp's `llama-server` can write several replies side by side. Each comes more slowly then, but together they're done sooner than one after the other: on a Mac Studio Qwen 4 35B wrote one answer at 67 tokens a second, and two, three and four at once at 106, 137 and 160 in all.
 
 - **How many** is the smaller of two numbers: the places the server has, and **Settings → Lending → Steps at once** on this computer. Give the server its places in its command (`"-np", "3"`); without that a newer one takes four. Chimera goes by what the server says of itself once it's up. The line beside **Steps at once** and the engine's card (**Models → Advanced**) say what came of it.
 - **They share one window.** With `-np 3` alone such a server gives every chat a third of its window, so Chimera asks it to share all of it instead (`LLAMA_ARG_KV_UNIFIED`; your `engines.json` stays as it is). Where your command says how it's to be (`--kv-unified` or `--no-kv-unified`), or the server is too old to know this, the server's word counts: a chat's window is then the part it gets, on the page and for the pool.
 - **A reply goes beside others when there's room**: for all its chat takes and an answer of about 16,000 tokens, more when it thinks deeply, less when its length is capped. Otherwise it waits for them, and says so. A reply that needs more than the others have left it is written again from where its step began, once they're done; one for another computer ends there, as at any window's end.
+- **So the window has to be big enough.** Two of your chats with their tools take about 60K of it, two steps for other computers about 40K. In one of 32K a second reply mostly waits, but for short ones, such as the small parts of a long task. Then give the engine a bigger `context`, if the computer has the memory.
 - **Your own chats come first.** One of yours goes beside the steps your computer is writing for others, but no such step goes beside yours: that would slow it down.
 - **Starting the server again** (for a longer window, say), moving a chat to another version of its model and summing up a chat's middle are never done under somebody else's reply. Whoever came first goes first.
 - **One at a time**, as before: whatever InferSSD runs (the big models you get with one click too), a pair of computers joined by a cable, and a server that doesn't say how many places it has.

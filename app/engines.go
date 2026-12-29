@@ -3836,8 +3836,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		looked = time.Now()
 		return m.makeWay(rctx, id, status, run.Lent)
 	}
-	// No server is started, stopped or started again under somebody else's reply: this one waits for the others to be off it
-	// first, and then looks at it anew.
+	// No server is started, stopped or started again under somebody else's reply. A reply is let on beside others where none of
+	// that is needed (besides), but for one whose graphics chip had no room to compute: then it waits for them to be off it after
+	// all, and looks at it anew.
 	var started func(want int) error
 	started = func(want int) error {
 		begins := 0 // what it's started with for that: it may give a chat less, as it says then (engine_stretch.go)
@@ -4962,7 +4963,9 @@ func (m *EngineManager) askOnce(ctx context.Context, e *engine, s *seat, spec En
 	}
 	began, over := time.Now(), s.asks()
 	part, failed := m.request(ctx, e, s, spec, body, tools, adopted, status, emit, complete)
-	part.shared = !hardlyHeld(over(), time.Since(began)) // then its speed says nothing of how fast its server is
+	beside := over()
+	part.shared = !hardlyHeld(beside, time.Since(began)) // then its speed says nothing of how fast its server is
+	part.crowded = part.crowded && beside > 0            // a window that's full with one on it is as it always was
 	return part, failed
 }
 

@@ -20,12 +20,12 @@ package main
 //
 // A chat starts each reply on the fastest version that holds it, so a short chat goes back to
 // the fast one. A version that's running with a window that holds the request is used as it is.
-// The versions take turns (one reply at a time across them), and the one a chat leaves is
-// stopped first. Engines are versions of one model when engines.json gives them the same
-// "family", or, with none given, when they load the same model file. Nothing here is particular
-// to one computer: each reads its own engines.json, and an engine lent to the network offers it
-// the window at the top of its lent ladder, so another computer's long chat is sent to it and
-// moves up there (Lent, node.go).
+// The versions take turns: one of them is up at a time, and it's stopped for another, or started
+// again, only when no other reply is on it (engine_places.go). Engines are versions of one model
+// when engines.json gives them the same "family", or, with none given, when they load the same
+// model file. Nothing here is particular to one computer: each reads its own engines.json, and an
+// engine lent to the network offers it the window at the top of its lent ladder, so another
+// computer's long chat is sent to it and moves up there (Lent, node.go).
 
 import (
 	"fmt"

@@ -368,7 +368,7 @@ func TestTheTimeSharedIsCounted(t *testing.T) {
 // its window every reply on it ends, as with the real one. It writes down when each request begins and ends, and how many it
 // was at then. What a request has it do is in its newest message: "write 40 every 5" (pieces, milliseconds), "until <file>"
 // (it writes until that's there), "die <file>" (then it ends by itself), "noroom <file>" (then its chip has no room to compute,
-// for nobody on it, until it's started again).
+// for nobody on it, until it's started again), "full <file>" (then its window has no room, for nobody on it).
 func TestFakePlacesServer(t *testing.T) {
 	args := flag.Args()
 	if len(args) < 7 || args[0] != "fake-places" {
@@ -473,7 +473,7 @@ func TestFakePlacesServer(t *testing.T) {
 		for len(p.fails) > 0 {
 			<-p.fails
 		}
-		p.busy, p.holds, p.wrote = true, prompt, 0
+		p.busy, p.holds, p.wrote = true, 0, 0
 		at++
 		began := at
 		note(map[string]any{"ev": "begin", "at": at, "words": words, "body": string(body)})
@@ -485,7 +485,12 @@ func TestFakePlacesServer(t *testing.T) {
 			}
 			return all
 		}
-		if held() > window && shares {
+		// A real one reads for seconds: what somebody who has just gone held is free before there's no more room.
+		for end := time.Now().Add(2 * time.Second); shares && held()+prompt > window && time.Now().Before(end); mu.Lock() {
+			mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+		}
+		if p.holds = prompt; shares && held() > window {
 			all("Context size has been exceeded.")
 		}
 		if stuck {
@@ -522,7 +527,7 @@ func TestFakePlacesServer(t *testing.T) {
 				pieces = num(i + 1)
 			case "every":
 				every = num(i + 1)
-			case "until", "die", "noroom":
+			case "until", "die", "noroom", "full":
 				if i+1 < len(f) {
 					pieces, every, file = 1<<30, 5, f[i+1]
 				}
@@ -538,6 +543,10 @@ func TestFakePlacesServer(t *testing.T) {
 					mu.Lock()
 					stuck = true
 					all("Compute error.")
+					mu.Unlock()
+				case strings.Contains(words, "full "):
+					mu.Lock()
+					all("Context size has been exceeded.")
 					mu.Unlock()
 				default:
 					pieces = i
@@ -917,7 +926,7 @@ func TestAServerWithNoRoomToComputeUnderSeveral(t *testing.T) {
 	one := begins(a, "many", "one noroom "+now, nil)
 	one.writes(t)
 	// These two read for a while before their first word.
-	two, three := begins(a, "many", "two write 40 every 700", nil), begins(a, "many", "three until "+end+" every 700", nil)
+	two, three := begins(a, "many", "two write 40 every 2000", nil), begins(a, "many", "three until "+end+" every 2000", nil)
 	waitUntil(t, "all three to be on it", func() bool { return countEvents(placesLog(t, log), "begin") == 3 })
 	os.WriteFile(now, nil, 0o644)
 	if f := one.ends(t); f.Type != "error" || !strings.Contains(f.Error, "had no room to compute") || one.wrote() < 1 {
@@ -1039,6 +1048,48 @@ func TestAWindowTheyShareThatIsFull(t *testing.T) {
 	}
 }
 
+// A server that finds its window full ends all it's writing, with these words. Then those here are written anew one after the
+// other, and a step whose words have gone out ends as one by itself does: with what the server said, once.
+func TestAServerThatEndsThemAllForWantOfRoom(t *testing.T) {
+	for name, places := range map[string]int{"two on it": 2, "one on it": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, log := placesApp(t, places, 2, nil)
+			dir := t.TempDir()
+			now, end := filepath.Join(dir, "now"), filepath.Join(dir, "end")
+			step := begins(a, "many", "step full "+now, nil)
+			step.writes(t)
+			mine := begins(a, "many", "mine until "+end+" every 5", &engineRun{MaxTokens: 1000})
+			if places > 1 {
+				mine.writes(t)
+			}
+			os.WriteFile(now, nil, 0o644)
+			if f := step.ends(t); f.Type != "error" || f.Error != "Many: Context size has been exceeded." || step.wrote() < 1 {
+				t.Errorf("the step: %+v with %d pieces", f, step.wrote())
+			}
+			waitUntil(t, "this computer's own to write", func() bool { return countEvents(placesLog(t, log), "begin") == places+1 && mine.wrote() > 0 })
+			os.WriteFile(end, nil, 0o644)
+			if f := mine.ends(t); f.Type != "done" || len(mine.notes) != places-1 {
+				t.Errorf("this computer's own: %+v, its notes %q", f, mine.notes)
+			}
+			if l := placesLog(t, log); countEvents(l, "begin") != places+1 || countEvents(l, "start") != 1 {
+				t.Errorf("%d began, %d starts", countEvents(l, "begin"), countEvents(l, "start"))
+			}
+		})
+	}
+	t.Run("one of this computer's own on it", func(t *testing.T) {
+		t.Parallel()
+		a, log := placesApp(t, 1, 1, nil)
+		now := filepath.Join(t.TempDir(), "now")
+		mine := begins(a, "many", "mine full "+now, &engineRun{MaxTokens: 1000})
+		mine.writes(t)
+		os.WriteFile(now, nil, 0o644)
+		if f := mine.ends(t); f.Type != "error" || f.Error != "Many: Context size has been exceeded." || mine.wrote() < 1 || countEvents(placesLog(t, log), "begin") != 1 {
+			t.Errorf("%+v with %d pieces, %d asked", f, mine.wrote(), countEvents(placesLog(t, log), "begin"))
+		}
+	})
+}
+
 // A text takes more tokens than its length says: a table of figures, one for each. The server says what it holds as the answer
 // begins, and Chimera goes by that: the reply waits, and the server is never so full that it ends them all.
 func TestATextFullOfFiguresCountsAsItsServerCountsIt(t *testing.T) {
@@ -1100,11 +1151,19 @@ func TestASharedSpeedIsntTheComputers(t *testing.T) {
 		t.Fatalf("by itself: %v a second, kept %+v", f.TokPerSec, kept())
 	}
 	var all []*going
+	end := filepath.Join(t.TempDir(), "end")
 	for range 3 {
-		all = append(all, begins(a, "many", "write 60 every 5", nil))
+		all = append(all, begins(a, "many", "until "+end, nil))
 	}
 	for _, g := range all {
-		if f := g.ends(t); f.TokPerSec > 31 || g.beside < 2 {
+		g.writes(t)
+	}
+	for _, g := range all {
+		g.writesOn(t)
+	}
+	os.WriteFile(end, nil, 0o644)
+	for _, g := range all {
+		if f := g.ends(t); f.TokPerSec != 20 || g.beside != 3 {
 			t.Fatalf("one of three: %v a second, one of %d", f.TokPerSec, g.beside)
 		}
 	}
