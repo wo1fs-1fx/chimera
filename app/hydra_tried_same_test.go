@@ -114,6 +114,43 @@ func TestAChangeIsHeldAgainstTheWholePage(t *testing.T) {
 	})
 }
 
+// A page that broke as it opened never got to its first view: both its tabs show, and "Chart" has something left to do. Once
+// it's mended neither is so, and nothing is lost by that. What it holds is missed all the same.
+func TestAMendOfAPageThatBrokeAsItOpened(t *testing.T) {
+	triedChrome(t)
+	page := triedHTML(`<nav><button id="t1">Chart</button> <button id="t2">Orders</button></nav>
+<section id="chart"><h2>Chart</h2><select id="share"><option>ACME</option><option>BOLT</option></select><p>What it was worth in the last thirty days, a line for each of them, and the average below.</p></section>
+<section id="orders"><h2>Orders</h2><p>All you have bought and sold, the newest first. Nothing is kept once you close the page.</p><button id="reset">Reset</button></section>`,
+		`const $ = (id) => document.getElementById(id);
+function show(id) { $("chart").hidden = id !== "chart"; $("orders").hidden = id !== "orders"; }
+$("t1").onclick = () => show("chart"); $("t2").onclick = () => show("orders");
+const save = () => localStorage.setItem("orders", "[]");
+$("reset").onclick = () => { save(); show("chart"); };
+const had = localStorage.getItem("orders");
+show("chart");`)
+	mend := []string{`const save = () => localStorage.setItem("orders", "[]");|||const save = () => { try { localStorage.setItem("orders", "[]"); } catch { /* none here */ } };`,
+		`const had = localStorage.getItem("orders");|||let had = null; try { had = localStorage.getItem("orders"); } catch { /* none here */ }`}
+	was := triedAlone(triedPage{html: page})
+	if len(was.Faults) != 2 || was.Faults[0].Short != "a script error as it opened" {
+		t.Fatalf("the page as it was: %s", faultsSaid(was))
+	}
+	for _, c := range []struct {
+		name string
+		how  []string
+		lost string
+	}{{"mended", mend, ""}, {"with a list that's empty now", append(slices.Clone(mend), `<option>ACME</option><option>BOLT</option>|||`), "list #share"}} {
+		is := tryPage(context.Background(), triedPage{html: changedPage(t, page, c.how...)}, was)
+		v := compareTried(was, is, lookAgain(context.Background(), was, is, nil))
+		var lost []string
+		for _, l := range v.Lost {
+			lost = append(lost, l.key())
+		}
+		if v.kept() != (c.lost == "") || c.lost != "" && !slices.Contains(lost, c.lost) || c.lost == "" && len(lost)+len(v.Still) > 0 {
+			t.Errorf("%s: kept %v, %d gone, %d still, %d came, lost %v", c.name, v.kept(), len(v.Gone), len(v.Still), len(v.Came), lost)
+		}
+	}
+}
+
 // Behind the first thing that breaks lies the next: that's no worse, and no mend yet either.
 func TestBehindAFaultLiesTheNext(t *testing.T) {
 	triedChrome(t)

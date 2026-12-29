@@ -26,6 +26,7 @@ type triedLoss struct {
 	Said string // in words, for the model
 	Walk int    // the walk it was seen on,
 	Step int    // and after how many of its steps
+	View bool   // it's about what shows and what a press does, not about what there is
 }
 
 func (l triedLoss) key() string { return l.Kind + " " + l.At }
@@ -91,8 +92,8 @@ func compareTried(was, is *triedRound, again func(old bool, walk *triedWalk) *tr
 			v.Still = append(v.Still, f)
 		case !at:
 			v.Still = append(v.Still, f)
-			if n, w := f.walkIn(pairs); w != nil && w.Cant != "" {
-				v.Lost = append(v.Lost, cantLoss(w, n))
+			if n, p := f.pairIn(pairs); p.is != nil && p.is.Cant != "" && !p.was.brokeAtOnce() {
+				v.Lost = append(v.Lost, cantLoss(p.is, n))
 			}
 		default:
 			v.Gone = append(v.Gone, f)
@@ -141,14 +142,24 @@ func (is *triedRound) pairs(was *triedRound) (out []triedPair) {
 	return out
 }
 
-// walkIn is the walk that found a fault, done again, and how many steps in that was.
-func (f *triedFault) walkIn(pairs []triedPair) (int, *triedWalk) {
+// pairIn is the walk that found a fault, and the same done again.
+func (f *triedFault) pairIn(pairs []triedPair) (int, triedPair) {
 	for n, p := range pairs {
 		if slices.Contains(p.was.Found, f.Key) {
-			return n, p.is
+			return n, p
 		}
 	}
-	return 0, nil
+	return 0, triedPair{}
+}
+
+// brokeAtOnce says whether the page threw an error as it opened.
+func (w *triedWalk) brokeAtOnce() bool {
+	for i, k := range w.Found {
+		if w.FoundAt[i] == 0 && strings.HasPrefix(k, "broke ") {
+			return true
+		}
+	}
+	return false
 }
 
 // reached says whether the place where a fault was met was got to again.
@@ -175,7 +186,7 @@ func samePlace(a, b *triedFault) bool {
 
 func cantLoss(w *triedWalk, n int) triedLoss {
 	s := w.next
-	return triedLoss{Kind: "cant", At: s.Css, Name: s.Words, Walk: n, Step: len(w.Steps), Said: "“" + firstOf(s.Words, s.Css) + "” can't be used any more: " + w.Cant}
+	return triedLoss{Kind: "cant", View: true, At: s.Css, Name: s.Words, Walk: n, Step: len(w.Steps), Said: "“" + firstOf(s.Words, s.Css) + "” can't be used any more: " + w.Cant}
 }
 
 // lossesOf are what's gone, each once, and only what's gone again when both are looked at once more.
@@ -255,11 +266,14 @@ func lossesOf(was, is *triedRound, pairs []triedPair, again func(bool, *triedWal
 }
 
 // pairLosses are what's gone on one walk. From the step on that had broken the page nothing is alike any more: what a
-// mended button does is news.
+// mended button does is news. And a page that broke as it opened never got to its first view. What it holds may be missed
+// then, but not that a part doesn't show now, or that the tab it opens with has nothing left to do: a mend that was right was
+// taken back for that (Dec 29 2026).
 func pairLosses(p triedPair) (out []triedLoss) {
+	half := p.was.brokeAtOnce()
 	add := func(ls []triedLoss, step int) {
 		for _, l := range ls {
-			if !slices.ContainsFunc(out, func(o triedLoss) bool { return o.key() == l.key() }) {
+			if !(half && l.View) && !slices.ContainsFunc(out, func(o triedLoss) bool { return o.key() == l.key() }) {
 				l.Step = step
 				out = append(out, l)
 			}
@@ -282,7 +296,7 @@ func pairLosses(p triedPair) (out []triedLoss) {
 		}
 		add(lossesAt(p.was.Marks[i], p.is.Marks[i], false), i+1)
 		if s := p.was.Steps[i]; p.was.Marks[i].Did && !p.is.Marks[i].Did && !strings.HasPrefix(s.Sort, triedDrawing) {
-			add([]triedLoss{{Kind: "dead", At: s.Css, Name: s.Words, Said: "nothing happens any more when " + strings.TrimSuffix(s.said(), ".")}}, i+1)
+			add([]triedLoss{{Kind: "dead", View: true, At: s.Css, Name: s.Words, Said: "nothing happens any more when " + strings.TrimSuffix(s.said(), ".")}}, i+1)
 		}
 	}
 	return out
@@ -291,7 +305,7 @@ func pairLosses(p triedPair) (out []triedLoss) {
 // lossesAt are what a page held at one moment and doesn't at the same moment after its change. load: it has just opened.
 func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 	add := func(kind, at, format string, args ...any) {
-		out = append(out, triedLoss{Kind: kind, At: at, Said: fmt.Sprintf(format, args...)})
+		out = append(out, triedLoss{Kind: kind, At: at, Said: fmt.Sprintf(format, args...), View: kind == "uses" || kind == "words" || kind == "stands"})
 	}
 	for _, k := range slices.Sorted(maps.Keys(a.Parts)) {
 		x, y := a.Parts[k], b.Parts[k]
@@ -310,6 +324,7 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 			add("part", k, "`%s` is empty: it held %s", k, holds(x))
 		case x[1] > 0 && y[1] == 0:
 			add("part", k, "`%s` doesn't show any more: it held %s", k, holds(x))
+			out[len(out)-1].View = true
 		case (x[2] >= 6 || x[3] >= 60) && y[2]*2 < x[2]+1 && y[3]*2 < x[3]+1:
 			add("part", k, "`%s` holds %s, where it held %s", k, holds(y), holds(x))
 		}
