@@ -77,7 +77,8 @@ type seat struct {
 	takes int  // what it takes by now, as far as that has been counted (0: its server isn't asked for it)
 	rests bool // its last request is over, and it says what the next one takes before that (keep): it's at its tools, or asks its person something
 
-	say func(short bool) // tells that it waits (join)
+	say   func(short bool) // tells that it waits (join)
+	again func() error     // has its server up again, once others have had that: another version of its model may have been started, or it has died
 
 	// While it stands in line: what the server that's up has for it beside the others, nil for one that has to be alone. Asked
 	// with mu held.
@@ -328,11 +329,23 @@ func (s *seat) setAside(ctx context.Context, takes, most int) error {
 	if s.aside(takes, most) {
 		return nil
 	}
-	if _, err := s.at.solo(ctx, s, nil, s.say); err != nil {
+	stayed, err := s.at.solo(ctx, s, nil, s.say)
+	if err == nil && !stayed && s.again != nil {
+		err = s.again()
+	}
+	if err != nil {
 		return err
 	}
 	s.aside(takes, most)
 	return nil
+}
+
+// notAside is why nothing could be asked aside, for who's told.
+func notAside(ctx context.Context, err error) string {
+	if ctx.Err() != nil {
+		return "it was stopped"
+	}
+	return err.Error()
 }
 
 // asks notes that the server is asked something for s. What it gives back is told when that's over, and says for how long the

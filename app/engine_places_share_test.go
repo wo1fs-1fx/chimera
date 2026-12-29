@@ -249,6 +249,89 @@ func TestAnAnswerIsWrittenAnewWhereItHadRoom(t *testing.T) {
 	}
 }
 
+// A reply that needs its server for something beside its rounds, to sum up its thinking or for Remus to read it over, waits for the
+// others to be off it when they leave too little room. By then that server can be gone: a step for another computer had the other
+// version of the model started, or it died under the other reply. It's up again before it's asked anything.
+func TestWhatsAskedAsideFindsTheServerUp(t *testing.T) {
+	waits := func(g *going, after string) func() bool {
+		return func() bool {
+			s := g.says()
+			i := strings.LastIndex(s, after)
+			select {
+			case <-g.done:
+				return true
+			default:
+				return i >= 0 && strings.Contains(s[i:], "Waiting for")
+			}
+		}
+	}
+	sums := func(t *testing.T, me *going) {
+		t.Helper()
+		if f := me.ends(t); f.Type != "done" || f.DoneReason == "length" || me.wrote() != 40 || strings.Contains(strings.Join(me.notes, " "), "couldn't") {
+			t.Errorf("its reply: %+v with %d pieces of its answer; its notes %q; it said %s", f, me.wrote(), me.notes, me.says())
+		}
+	}
+	const thinks = "think write 14000 every 0"
+	t.Run("another version had it", func(t *testing.T) {
+		a, _ := versionsApp(t, 3)
+		end := filepath.Join(t.TempDir(), "end")
+		other := begins(a, "fast", strings.Repeat("All work and no play makes a long chat. ", 4000)+"until "+end, &engineRun{})
+		other.writes(t)
+		step := begins(a, "fast", "write 3", nil) // it waits: this computer's own are on
+		waitUntil(t, "the step to wait", func() bool { return strings.Contains(step.says(), "Waiting for") })
+		me := begins(a, "fast", thinks, &engineRun{Thinking: "high", MaxTokens: 14000})
+		waitUntil(t, "it to wait for its summary", waits(me, "having it sum up"))
+		os.WriteFile(end, nil, 0o644)
+		if f, g := other.ends(t), step.ends(t); f.Type != "done" || g.Type != "done" {
+			t.Errorf("the others: %+v, %+v", f, g)
+		}
+		sums(t, me)
+	})
+	t.Run("it died", func(t *testing.T) {
+		a, log := placesApp(t, 3, 3, func(s *EngineSpec) { s.Context = 65536 })
+		die := filepath.Join(t.TempDir(), "die")
+		other := begins(a, "many", strings.Repeat("All work and no play makes a long chat. ", 2250)+"die "+die, &engineRun{MaxTokens: 9000})
+		other.writes(t)
+		me := begins(a, "many", thinks, &engineRun{Thinking: "high", MaxTokens: 14000})
+		waitUntil(t, "it to wait for its summary", waits(me, "having it sum up"))
+		os.WriteFile(die, nil, 0o644)
+		if f := other.ends(t); f.Type != "error" {
+			t.Errorf("the other: %+v", f)
+		}
+		sums(t, me)
+		if n := countEvents(placesLog(t, log), "start"); n != 2 {
+			t.Errorf("%d starts", n)
+		}
+	})
+	// And when it doesn't come up for that, the reply goes on without, on one that's tried once more.
+	t.Run("nor does it come up at once", func(t *testing.T) {
+		dir := t.TempDir()
+		die, fails := filepath.Join(dir, "die"), filepath.Join(dir, "fails")
+		a, log := placesApp(t, 3, 3, func(s *EngineSpec) { s.Context, s.Command = 65536, append(s.Command, "fails", fails) })
+		other := begins(a, "many", strings.Repeat("All work and no play makes a long chat. ", 2250)+"die "+die, &engineRun{MaxTokens: 9000})
+		other.writes(t)
+		why := make(chan string, 9)
+		me := begins(a, "many", "write 30", &engineRun{MaxTokens: 9000, Twin: func(ctx context.Context, _ string, rounds []ToolRound, _ string, _ int, self twinOnce) string {
+			if len(rounds) > 0 {
+				return ""
+			}
+			_, _, w := self(ctx, strings.Repeat("Read this over. ", 10000), twinAtOnce, 9000, func(genEvent) {})
+			why <- w
+			return "Say it once more: write 40"
+		}})
+		waitUntil(t, "Remus to wait", waits(me, "Reading your message"))
+		os.WriteFile(fails, nil, 0o644)
+		os.WriteFile(die, nil, 0o644)
+		other.ends(t)
+		if f, w := me.ends(t), <-why; f.Type != "done" || w == "" || w == "it was stopped" || !strings.HasSuffix(me.text, "w39 ") {
+			t.Errorf("its reply: %+v, %q; Remus: %q; its notes %q; it said %s", f, me.text, w, me.notes, me.says())
+		}
+		if n := countEvents(placesLog(t, log), "start"); n != 2 {
+			t.Errorf("%d starts", n)
+		}
+	})
+}
+
 // Whatever comes, in whatever order, with whatever is stopped: no server ever has more on it than it has places, none is started
 // again or stopped under a reply, no window is ever so full that a server ends what it's writing, and everybody gets an answer.
 func TestManyRepliesOfAllSizes(t *testing.T) {

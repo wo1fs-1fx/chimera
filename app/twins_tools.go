@@ -384,7 +384,7 @@ func (m *EngineManager) askAside(e *engine, s *seat, spec EngineSpec, window int
 		}
 		spec.thinkingFields(level, body)
 		if err := s.setAside(ctx, estimateTokens(prompt), min(room, placeAnswer)); err != nil {
-			return 0, "", "it was stopped"
+			return 0, "", notAside(ctx, err)
 		}
 		part, failed := m.ask(ctx, e, s, spec, body, false, adopted, func(string) {}, emit, nil)
 		if failed != nil {

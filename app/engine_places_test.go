@@ -495,12 +495,13 @@ func TestARestingRepliesRoomIsThereForOthers(t *testing.T) {
 // ---------- with a server ----------
 
 // TestFakePlacesServer is not a test: it's a stand-in for llama.cpp's server with several places, run as an engine's command:
-// "… -- fake-places <port> <log> -c <window> -np <places> [old|silent|drafts]". What it says of itself is as llama-server says it (GET
+// "… -- fake-places <port> <log> -c <window> -np <places> [old|silent|drafts|fails <file>]" (it doesn't come up while that's there,
+// which is once). What it says of itself is as llama-server says it (GET
 // /props and /slots of Dec 2026). Its places share its window when LLAMA_ARG_KV_UNIFIED says so, else each has a part ("old":
 // it doesn't know the variable; "silent": it says nothing of its window and places). When what they hold together is more than
 // its window every reply on it ends, as with the real one ("drafts": in the words of one that drafts tokens). It writes down when each request begins and ends, and how many it
 // was at then. What a request has it do is in its newest message: "write 40 every 5" (pieces, milliseconds; "slowly 100": the
-// first hundred take their time), "until <file>"
+// first hundred take their time; "think": it's all thinking), "until <file>"
 // (it writes until that's there), "die <file>" (then it ends by itself), "noroom <file>" (then its chip has no room to compute,
 // for nobody on it, until it's started again), "full <file>" (then its window has no room, once, for nobody on it).
 func TestFakePlacesServer(t *testing.T) {
@@ -509,6 +510,9 @@ func TestFakePlacesServer(t *testing.T) {
 		t.Skip("only runs as an engine for the other tests")
 	}
 	port, logPath, how := args[1], args[2], strings.Join(args[7:], " ")
+	if file, ok := strings.CutPrefix(how, "fails "); ok && os.Remove(file) == nil {
+		os.Exit(1)
+	}
 	window, _ := strconv.Atoi(args[4])
 	n, _ := strconv.Atoi(args[6])
 	shares := os.Getenv("LLAMA_ARG_KV_UNIFIED") == "1" && how != "old"
@@ -601,6 +605,12 @@ func TestFakePlacesServer(t *testing.T) {
 			}
 			if m.Role == "user" {
 				words = asTyped(m.Content)
+				switch {
+				case strings.Contains(m.Content, "Sum up what you had worked out"):
+					words = "write 200"
+				case strings.Contains(m.Content, "Your summary is below"):
+					words = "write 40"
+				}
 			}
 		}
 		if prompt >= each {
@@ -658,7 +668,7 @@ func TestFakePlacesServer(t *testing.T) {
 		send := func(v any) { b, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", b); fl.Flush() }
 		send(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": nil}, "finish_reason": nil}}})
 		f := strings.Fields(words)
-		pieces, every, slowly, file := 3, 1, 0, ""
+		pieces, every, slowly, file, says := 3, 1, 0, "", "content"
 		for i := range f {
 			num := func(k int) int {
 				if k < len(f) {
@@ -674,6 +684,8 @@ func TestFakePlacesServer(t *testing.T) {
 				every = num(i + 1)
 			case "slowly":
 				slowly = num(i + 1)
+			case "think":
+				says = "reasoning_content"
 			case "until", "die", "noroom", "full":
 				if i+1 < len(f) {
 					pieces, every, file = 1<<30, 5, f[i+1]
@@ -727,7 +739,7 @@ func TestFakePlacesServer(t *testing.T) {
 			if tooMuch {
 				continue
 			}
-			send(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": fmt.Sprintf("w%d ", i)}}}})
+			send(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{says: fmt.Sprintf("w%d ", i)}}}})
 			if over {
 				finish = "length"
 				break

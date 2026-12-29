@@ -252,6 +252,23 @@ func (m *EngineManager) fitHere(lad []rung, id string, need int) rung {
 	return m.fitLocked(lad, need)
 }
 
+// fitOwn is that for something that's asked of engine id itself, though another version of its model would do as well.
+func (m *EngineManager) fitOwn(lad []rung, id string, need int) rung {
+	own := rung{ID: id}
+	if len(lad) == 0 {
+		return own
+	}
+	if r := m.fitHere(lad, id, need); r.ID == id {
+		return r
+	}
+	for _, r := range lad {
+		if r.ID == id && own.Window < need {
+			own = r
+		}
+	}
+	return own
+}
+
 // runningWindowLocked is the window engine id's server is running with, when the ladder may
 // use it as it is (fitLocked); 0 when it isn't running, or is to start again.
 func (m *EngineManager) runningWindowLocked(id string) int {

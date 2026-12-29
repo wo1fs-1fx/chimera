@@ -4212,7 +4212,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	)
 	// goOn has the reply go on on r's server, as that is or started again, with all the reply holds: the window there, and
 	// whether it sees, may be others than before.
+	down := false // it couldn't be had up again
 	goOn := func(r rung) error {
+		down = true
 		if r.ID != id {
 			if err := moveTo(r.ID); err != nil {
 				return err
@@ -4263,7 +4265,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			pictureNote()
 		}
+		down = false
 		return nil
+	}
+	place.again = func() error {
+		climbed()
+		return goOn(m.fitOwn(lad, id, window))
 	}
 	// grow takes the reply up its ladder when the window is short of room for its next request,
 	// with used what the window holds now: the engine starts again with a bigger window, or the
@@ -4441,8 +4448,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				answer = answerRoom(maxTok)
 				need   = min(takes+512+reserve, window)
 			)
-			if solo {
+			if solo || down {
 				stayed, err = at.solo(rctx, place, nil, says)
+				stayed = stayed && !down // else it's tried once more: it was wanted for something aside
 			} else {
 				m.mu.Lock()
 				now := m.companyLocked(e, takes+placeSpare+answer)
@@ -4862,7 +4870,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 func (m *EngineManager) askSelf(ctx context.Context, e *engine, s *seat, takes int, spec EngineSpec, sent []map[string]any, toolDefs json.RawMessage,
 	sampling map[string]any, adopted bool, ask string, most int) (string, string) {
 	if err := s.setAside(ctx, takes+estimateTokens(ask), most); err != nil {
-		return "", "it was stopped"
+		return "", notAside(ctx, err)
 	}
 	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": ask}),
 		"stream": true, "max_tokens": most, "stream_options": map[string]any{"include_usage": true}}
