@@ -261,7 +261,7 @@ func lowerShare(size float64) string {
 // ---------- cutting it out ----------
 
 // cutLayer is a layer without its backdrop, cropped to what's left: a band keeps its whole width, since it goes from edge
-// to edge. how says by what it was cut: "colour", "clouds" (by its colour as well, which wasn't flat), "even" (another even
+// to edge. how says by what it was cut: "colour", "clouds" (by its colour as well, but that was a sky's), "even" (another even
 // backdrop) or "fade" (it had none, so its top fades out).
 func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
@@ -280,13 +280,10 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 	key, _ := layerColour(a)
 	if most := paintedOn(img, key); most > 0 {
 		solid, how = unkey(img, key, most), "colour"
+		tinted(solid, w, h, a.Layer == layerThing)
 		if veiled(solid, w, h) > layerVeil {
 			how = "clouds"
-			if a.Layer == layerBand { // they'd hang in the air, cut off straight at the picture's edge
-				for i, f := range fadeAbove(w, h, 1-a.Size) {
-					solid[i] *= f
-				}
-			}
+			softEdge(solid, w, h, a.Layer == layerThing)
 		}
 	} else if solid = offEven(img, a.Layer == layerThing); solid != nil {
 		how = "even"
@@ -296,13 +293,17 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 		solid, how = fadeAbove(w, h, 1-a.Size), "fade"
 	}
 	dropSpecks(solid, w, h)
+	least := keySolid
+	if a.Layer == layerBand && (how == "fade" || how == "clouds") { // cropped where it's a third there, it would end in a line
+		least = 0.02
+	}
 	box, left := image.Rectangle{Min: image.Point{w, h}}, 0
 	for i, s := range solid {
 		img.Pix[4*i+3] = to8(255 * s)
 		if s >= 0.5 {
 			left++
 		}
-		if x, y := i%w, i/w; s >= keySolid {
+		if x, y := i%w, i/w; s >= least {
 			box = image.Rect(min(box.Min.X, x), min(box.Min.Y, y), max(box.Max.X, x+1), max(box.Max.Y, y+1))
 		}
 	}
@@ -310,18 +311,44 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 		return nil, "", errors.New("nothing was left after cutting out the backdrop")
 	}
 	if a.Layer == layerBand {
-		box.Min.X, box.Max.X = 0, w
+		box = bandBox(solid, box, w, h)
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, box.Dx(), box.Dy()))
 	draw.Draw(out, out.Bounds(), img, box.Min, draw.Src)
 	return out, how, nil
 }
 
+// bandBox is the part of a picture that a band takes, of what box says there is in it: all of its width, since it goes from
+// edge to edge. But asked for a cut-out, some tools paint an island, with backdrop left and right of it and under it. That's
+// taken from where it begins to where it ends, and down to where it's whole, or its page would show a gap at its sides and foot.
+func bandBox(solid []float64, box image.Rectangle, w, h int) image.Rectangle {
+	left, right := box.Min.X, w-box.Max.X
+	if min(left, right) < w/100 || max(left, right) > w/4 { // it reaches an edge, or it's no stretch of land at all
+		box.Min.X, box.Max.X = 0, w
+	}
+	if h-box.Max.Y < h/50 {
+		return box
+	}
+	for y := box.Max.Y - 1; y > box.Min.Y+box.Dy()/2; y-- {
+		n := 0
+		for x := box.Min.X; x < box.Max.X; x++ {
+			if solid[y*w+x] >= 0.9 {
+				n++
+			}
+		}
+		if n*100 > box.Dx()*95 {
+			box.Max.Y = y + 1
+			break
+		}
+	}
+	return box
+}
+
 // paintedOn is how much of its colour a picture's flat part has, in the middle, when it was painted on it as asked (0: it
 // wasn't). It goes by that colour alone: a wide green meadow or dark water has more of its own than the magenta above it has
 // room. A part of the picture is enough, since one may look out through an arch. But half of all paintings have a good deal of
-// blue, so that has to be along the top as well: of 900 paintings with skies of their own none is taken for one on magenta or
-// green, and 17 for one on blue.
+// blue, so that has to be along the top as well: of 900 paintings with skies of their own one is taken for one on magenta,
+// and 17 for one on blue.
 func paintedOn(img *image.NRGBA, key *colourKey) float64 {
 	w, n := img.Rect.Dx(), img.Rect.Dx()*img.Rect.Dy()
 	at := func(i int) float64 {
@@ -350,7 +377,7 @@ func paintedOn(img *image.NRGBA, key *colourKey) float64 {
 // was painted where a flat colour was asked for.
 func veiled(solid []float64, w, h int) float64 {
 	const by = 4 // further in than any rim
-	half := func(i int) bool { return solid[i] > 0.05 && solid[i] < 0.9 }
+	half := func(i int) bool { return solid[i] > 0.05 && solid[i] < 0.8 }
 	n := 0
 	for y := by; y < h-by; y++ {
 		for x := by; x < w-by; x++ {
@@ -360,6 +387,36 @@ func veiled(solid []float64, w, h int) float64 {
 		}
 	}
 	return float64(n) / float64(w*h)
+}
+
+// tinted makes a layer whole again that has a little of the backdrop's colour all over, as hills at dusk have on magenta: what
+// is there at its foot, or in the middle of a thing, is all there. Mist isn't, which has more of it than that.
+func tinted(solid []float64, w, h int, thing bool) {
+	var sure []float64
+	for i, s := range solid {
+		if x, y := i%w, i/w; thing && abs(2*x-w) < w/5 && abs(2*y-h) < h/5 || !thing && y >= h*9/10 {
+			sure = append(sure, s)
+		}
+	}
+	slices.Sort(sure)
+	if by := sure[len(sure)/2]; by >= 0.7 {
+		for i, s := range solid {
+			solid[i] = min(1, s/by)
+		}
+	}
+}
+
+// softEdge lets a layer end softly at the upper edge of its picture, or a thing at every edge: the clouds of a painted sky would
+// be cut off there in a straight line.
+func softEdge(solid []float64, w, h int, thing bool) {
+	for i := range solid {
+		x, y := i%w, i/w
+		in := y
+		if thing {
+			in = min(x, y, w-1-x, h-1-y)
+		}
+		solid[i] *= min(1, float64(in)/(float64(h)/8))
+	}
 }
 
 // unkey says how much of each point is the layer's, by how much of the key it has against how much the backdrop has there,
@@ -582,11 +639,11 @@ func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err err
 	if out.Layer == layerBand {
 		out.Facts.Edge = edgeOf(img)
 	}
-	switch {
-	case how == "fade", how == "clouds" && out.Layer == layerBand:
+	switch how {
+	case "fade":
 		out.Warning = "It was painted with a background of its own, so its upper part fades out."
-	case how == "clouds":
-		out.Warning = "It was painted with a background of its own, and some of that may still be round it."
+	case "clouds":
+		out.Warning = "It was painted with a sky of its own, and some of its clouds may still be there."
 	}
 	return out, false, nil
 }

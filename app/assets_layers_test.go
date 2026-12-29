@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -197,6 +198,43 @@ func TestALayerIsCutOutByTheColourItWasAskedForOn(t *testing.T) {
 		t.Errorf("a violet meadow by blue water, under a sky of its own: cut by %q", how)
 	}
 
+	// Hills at dusk that have a little of the violet all over are whole, also far below a backdrop that darkens downwards: it isn't
+	// thought of as gone there. Above them it is.
+	for what, hills := range map[string]color.NRGBA{"grey at the foot": {70, 72, 70, 255}, "dusky all over": {100, 86, 102, 255}} {
+		dusky, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+			if fy := float64(y) / h; fy < .3 {
+				k := 1 - 2.2*fy*fy
+				return color.NRGBA{to8(110 + 85*k), 110, to8(110 + 90*k), 255}
+			} else if fy > .85 {
+				return hills
+			}
+			return color.NRGBA{100, 86, 102, 255}
+		}), band(.7))
+		if err != nil || how != "colour" {
+			t.Errorf("hills at dusk, %s: %q, %v", what, how, err)
+			continue
+		}
+		least := uint8(215)
+		if what == "dusky all over" {
+			least = 255
+		}
+		if at := dusky.NRGBAAt(dusky.Rect.Dx()/2, dusky.Rect.Dy()/2); at.A < least || abs(dusky.Rect.Dy()-(h*7/10-4)) > 1 {
+			t.Errorf("hills at dusk, %s: %v of %v", what, at, dusky.Rect)
+		}
+	}
+
+	for there, want := range map[float64]float64{1: 1, .87: 1, .72: 1, .6: .6, 0: 0} {
+		for _, thing := range []bool{false, true} {
+			all := make([]float64, 90*70)
+			for i := range all {
+				all[i] = there
+			}
+			if tinted(all, 90, 70, thing); all[len(all)/2] != want {
+				t.Errorf("what's %v there all over (a thing: %v) is %v", there, thing, all[len(all)/2])
+			}
+		}
+	}
+
 	// Leaves with gaps of a few points, through which the backdrop is never seen quite clear.
 	leaf := color.NRGBA{70, 120, 50, 255}
 	bush, _, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
@@ -220,6 +258,41 @@ func TestALayerIsCutOutByTheColourItWasAskedForOn(t *testing.T) {
 	}
 	if clear < 1000 {
 		t.Errorf("only %d points between the leaves are seen through", clear)
+	}
+}
+
+// A band that was painted as an island, with backdrop at its sides and under it, is taken from its one end to the other and
+// down to where it's whole. One that only leaves a side free, or its foot, keeps the whole width: a pier on posts, a cliff.
+func TestABandPaintedAsAnIsland(t *testing.T) {
+	const w, h = 480, 270
+	flat, land := litOn(w, h, 187, 118, 195), color.NRGBA{60, 64, 50, 255}
+	cut := func(is func(fx, fy float64) bool) (wide, high int, foot uint8) {
+		t.Helper()
+		img, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+			if is(float64(x)/w, float64(y)/h) {
+				return land
+			}
+			return flat(x, y)
+		}), band(.5))
+		if err != nil || how != "colour" {
+			t.Fatal(how, err)
+		}
+		return img.Rect.Dx(), img.Rect.Dy(), img.NRGBAAt(img.Rect.Dx()/3, img.Rect.Dy()-1).A
+	}
+	all := w - 2*(w/keyFrame)
+	ragged := func(fx float64) float64 { return .8 + .04*math.Sin(fx*40) }
+	if wide, high, foot := cut(func(fx, fy float64) bool { return fx > .1 && fx < .93 && fy > .5 && fy < ragged(fx) }); abs(wide-w*83/100) > 2 || abs(high-h*26/100) > 3 || foot != 255 {
+		t.Errorf("an island is %d x %d, its foot %d", wide, high, foot)
+	}
+	for what, is := range map[string]func(fx, fy float64) bool{
+		"a cliff on the right":    func(fx, fy float64) bool { return fx > .6 && fy > .4 },
+		"land from edge to edge":  func(fx, fy float64) bool { return fy > .5 },
+		"one thing in the middle": func(fx, fy float64) bool { return fx > .4 && fx < .6 && fy > .5 },
+		"a pier on posts":         func(fx, fy float64) bool { return fy > .5 && (fy < .6 || int(fx*30)%3 == 0) },
+	} {
+		if wide, high, _ := cut(is); wide != all || high < h*45/100 {
+			t.Errorf("%s is %d x %d", what, wide, high)
+		}
 	}
 }
 
@@ -268,18 +341,43 @@ func TestALayerWithABackdropOfItsOwn(t *testing.T) {
 			t.Errorf("%s: painted once more: %v %v", c.what, again, err)
 		}
 		m, again, err := layerMade(assetMade{assetAsk: band(.5), Picture: pic}, true)
-		if again || err != nil || m.MIME != "image/png" || strings.Contains(m.Warning, "its upper part fades out") != (c.how != "even") {
+		warn := map[string]string{"even": "", "fade": "its upper part fades out", "clouds": "some of its clouds may still be there"}[c.how]
+		if again || err != nil || m.MIME != "image/png" || !strings.Contains(m.Warning, warn) || (m.Warning == "") != (warn == "") {
 			t.Errorf("%s, the second time: %v %v %s %q", c.what, again, err, m.MIME, m.Warning)
 			continue
 		}
 		img, how, _ := cutLayer(pic, band(.5))
-		if how != c.how || img.NRGBAAt(img.Rect.Dx()/2, img.Rect.Dy()-3).A != 255 || img.NRGBAAt(img.Rect.Dx()/2, 1).A > 110 {
-			t.Errorf("%s: cut by %q: %v above, %v below", c.what, how, img.NRGBAAt(img.Rect.Dx()/2, 1), img.NRGBAAt(img.Rect.Dx()/2, img.Rect.Dy()-3))
+		if how != c.how || img.NRGBAAt(img.Rect.Dx()/2, img.Rect.Dy()-3).A != 255 {
+			t.Errorf("%s: cut by %q: %v below", c.what, how, img.NRGBAAt(img.Rect.Dx()/2, img.Rect.Dy()-3))
+		}
+		for x := 0; x < img.Rect.Dx() && c.how != "even"; x += 7 { // it ends softly, not in a line where it's cropped
+			if at := img.NRGBAAt(x, 0); at.A > 30 {
+				t.Errorf("%s: at %d its upper edge is %v", c.what, x, at)
+				break
+			}
+		}
+		if top := img.Rect.Dy() - (h - 4); c.how == "clouds" { // the hill and its lantern are whole, whatever hangs above them
+			for _, p := range [][2]float64{{.6, .62}, {.215, .33}, {.1, .8}} {
+				if at := img.NRGBAAt(int(p[0]*w)-4, int(p[1]*h)-4+top); at.A != 255 {
+					t.Errorf("%s: at %v it's %v", c.what, p, at)
+				}
+			}
 		}
 	}
 	thing := assetAsk{Name: "boat", Kind: kindPicture, Look: "a boat", Layer: layerThing, Size: .3, Shape: "square"}
 	if _, again, err := layerMade(assetMade{assetAsk: thing, Picture: layerDrawn(t, w, h, dusk, color.NRGBA{9, 9, 9, 255})}, true); again || err == nil {
 		t.Errorf("a thing before clouds: %v %v", again, err)
+	}
+	// The Mac's own cut-out is tried on it before that.
+	run := &assetRun{lift: func(context.Context, []byte) (aLift, error) {
+		return aLift{clear: image.NewNRGBA(image.Rect(0, 0, 90, 70))}, nil
+	}}
+	pic := layerDrawn(t, w, h, dusk, color.NRGBA{9, 9, 9, 255})
+	if _, err := run.layered(&assetJob{}, assetMade{assetAsk: thing, Picture: pic}); !errors.Is(err, errLayerAgain) {
+		t.Errorf("lifted before it's painted once more: %v", err)
+	}
+	if m, err := run.layered(&assetJob{redrawn: true}, assetMade{assetAsk: thing, Picture: pic}); err != nil || m.MIME != "image/png" || m.Facts.Pixels != [2]int{90, 70} {
+		t.Errorf("lifted out by the Mac: %v %s %v", err, m.MIME, m.Facts.Pixels)
 	}
 	if _, _, err := cutLayer([]byte("no picture"), band(.5)); err == nil {
 		t.Error("what's no picture was cut out")
