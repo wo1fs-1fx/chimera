@@ -28,6 +28,8 @@ func TestHydraMakesAPixelGame(t *testing.T) {
 			return "faults"
 		case key == "monster-alba-beast-c" && n == 1:
 			return "breaks"
+		case key == "monster-alba-beast-b" && n <= 2:
+			return "sleeps"
 		}
 		return ""
 	}}
@@ -54,6 +56,9 @@ func TestHydraMakesAPixelGame(t *testing.T) {
 	}
 	if b := stand.of("monster-alba-beast-c"); len(b) < 2 || !strings.Contains(b[1].q.Words, "It breaks in move(): Cannot read properties of undefined") || !strings.Contains(b[1].q.Words, "(line ") || b[1].q.Chat == "" {
 		t.Errorf("the broken monster didn't go back with its line: %+v", b)
+	}
+	if b := stand.of("monster-alba-beast-b"); len(b) < 3 || !strings.Contains(b[1].q.Words, "0 shots: G.shoot was never called in the ") || strings.Contains(b[1].q.Words, "Still so") || !strings.Contains(b[2].q.Words, "- Still so, what was changed didn't help: It should be one whose attack") {
+		t.Errorf("the monster that never shoots wasn't told: %+v", b)
 	}
 	// its folder: everything to go on with, and no robot
 	files := []string{}

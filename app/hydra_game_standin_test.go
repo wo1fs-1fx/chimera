@@ -305,6 +305,9 @@ func standCode(kind, id, text, wrong string) string {
 			go_ = strings.Replace(go_, " } }", " p.dot(9, 9, 'white', 1); } }", 1)
 		}
 		start := map[string]string{"rises": "m.y = G.ground + 40;", "swoops": "m.y = G.ground - 92;"}[mv]
+		if wrong == "sleeps" {
+			start += " m.wait = 99;"
+		}
 		return fmt.Sprintf("monster(%q, {\n  hp: 2, points: 30, colour: %q,\n  art: {\n    moving: { go: %s },\n    sprites: { angry: %s, shot: { size: [10, 10], draw(p) { p.ball(1, 1, 8, 8, 'yellow'); p.box(3, 3, 2, 2, 'white'); } } },\n  },\n  start(m, G) { m.wait = .7; m.next = .3; %s },\n  move(m, dt, G) {\n    m.wait -= dt; %s\n    %s\n  },%s\n});",
 			id, c, go_, standPic(38, 34, "#f0a030", "#ffff80", false), start, does, shoots, end)
 	case "weapon":

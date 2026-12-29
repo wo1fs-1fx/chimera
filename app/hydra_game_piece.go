@@ -550,8 +550,14 @@ func (t *gameTrial) monster(m monsterTried) {
 	shoot := t.at(`G\.shoot\s*\(`)
 	if !attacks[x.Attacks] {
 		shots := fmt.Sprintf("%.0f shots", m.Shots)
-		if m.Shots > 0 {
+		switch {
+		case m.Shots > 0:
 			shots += fmt.Sprintf(", the first %v s after it came, at most %.0f at once", m.FirstShot, m.Burst)
+		case slices.Contains([]string{"touch", "charges", "guards", "explodes"}, x.Attacks):
+		case m.Asked == 0: // (what it waited for began anew each time it vanished, on Dec 29 2026)
+			shots += fmt.Sprintf(": G.shoot was never called in the %v s it could be seen, so what it waits for comes too late or never", m.Secs)
+		default:
+			shots += ": G.shoot was only called when it was out of the picture or already at the hero"
 		}
 		line := shoot
 		if line == 0 || x.Attacks == "charges" || x.Attacks == "guards" {

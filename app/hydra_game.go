@@ -878,6 +878,7 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 		}
 	}()
 	drowned := false
+	var was []gameFault // of the version before
 	for k := 0; ; k++ {
 		m := g.tried(ctx, j, gameCodeOf(said.Text), look)
 		if m.err != nil && ctx.Err() != nil {
@@ -892,7 +893,8 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 			break
 		}
 		drowned = only
-		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameBack, firstOf(faultLines(m.faults, 6), "- It got no better."))
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameBack, firstOf(faultLines(gameStillSo(m.faults, was), 6), "- It got no better."))
+		was = m.faults
 		if said, err = g.l.send(ctx, on, q); err != nil {
 			break
 		}
@@ -908,6 +910,17 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 		return nil, err
 	}
 	return nil, errors.New("nothing came of it")
+}
+
+// gameStillSo marks the faults that the last answer was to mend and didn't.
+func gameStillSo(now, was []gameFault) (out []gameFault) {
+	for _, f := range now {
+		if slices.ContainsFunc(was, func(o gameFault) bool { return o.key == f.key }) {
+			f.text = "Still so, what was changed didn't help: " + f.text
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // shows puts a picture of a piece under the answer that made it: whoever opens its row sees it, before there's a game.
