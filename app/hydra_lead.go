@@ -56,6 +56,7 @@ type hydraLead struct {
 	before string   // the chat so far, in short, for the question how it's done ("" at its start)
 	lately string   // and with its last reply whole, for whoever plans and writes: "make them funnier" is about all of it
 	title  string   // what the run is called, once somebody has said
+	filed  string   // its words with those of its file, where that holds a list (hydra_alike.go)
 	called []string // the skills the message calls by /name
 	noWeb  bool     // the chat's own: nothing of it goes to the web,
 	noNote bool     // nor do your notes go with it
