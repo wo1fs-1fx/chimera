@@ -414,9 +414,11 @@ func standCode(kind, id, text, wrong string) string {
 func gameApp(t *testing.T) *App {
 	t.Helper()
 	a, _ := toolsApp(t, newToolsOllama(t))
-	look, levels, fights, wholes := hydraLook, gameLevels, gameFights, gameWholes
-	hydraLook, gameLevels, gameFights, gameWholes = 20*time.Millisecond, 8, 6, 3
-	t.Cleanup(func() { hydraLook, gameLevels, gameFights, gameWholes = look, levels, fights, wholes })
+	look, rests, levels, fights, wholes := hydraLook, hydraRests, gameLevels, gameFights, gameWholes
+	hydraLook, hydraRests, gameLevels, gameFights, gameWholes = 20*time.Millisecond, 20*time.Millisecond, 8, 6, 3
+	t.Cleanup(func() {
+		hydraLook, hydraRests, gameLevels, gameFights, gameWholes = look, rests, levels, fights, wholes
+	})
 	return a
 }
 
