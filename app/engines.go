@@ -4965,7 +4965,9 @@ func (m *EngineManager) askOnce(ctx context.Context, e *engine, s *seat, spec En
 	part, failed := m.request(ctx, e, s, spec, body, tools, adopted, status, emit, complete)
 	beside := over()
 	part.shared = !hardlyHeld(beside, time.Since(began)) // then its speed says nothing of how fast its server is
-	part.crowded = part.crowded && beside > 0            // a window that's full with one on it is as it always was
+	// A server says that its window is full of one reply too: that's as it always was. But when it was Chimera that stopped this one,
+	// others have the rest, whether or not the server was at them meanwhile: one may be at its tools, or ask its person something.
+	part.crowded = part.crowded && (failed == nil || beside > 0)
 	return part, failed
 }
 

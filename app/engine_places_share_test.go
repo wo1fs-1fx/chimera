@@ -415,6 +415,42 @@ func TestAServerThatDiesWhileAReplyAsksSomething(t *testing.T) {
 	}
 }
 
+// A chat that waits for its person's yes has its part of the window kept, though its server does nothing for it just then. Another
+// that writes a long page beside it comes to the end of what's left. It's written anew once that one is done, and is whole.
+func TestALongPageBesideAReplyThatAsksSomething(t *testing.T) {
+	a, _, folder, chat := toolChats(t, 2, func(s *EngineSpec) { s.Context = 65536 })
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "plan.md"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asks := chat("use read_file ~/plan.md", nil)
+	waitUntil(t, "it to ask", func() bool { return len(a.gens.asking()) == 1 })
+	page := chat("use page 27000", nil)
+	said := statusesOf(page)
+	waitUntil(t, "the page to come to the end of its room, or to its own", func() bool {
+		page.mu.Lock()
+		defer page.mu.Unlock()
+		return page.final != nil || strings.Contains(said(), "this step is written anew after them…")
+	})
+	asks.mu.Lock()
+	id := asks.ask.ask.ID
+	asks.mu.Unlock()
+	if err := asks.answer(id, AskAnswer{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if r := savedReply(t, a, asks); r.Status != "" || !strings.Contains(r.Content, "Tool said: [`~/plan.md`") {
+		t.Errorf("the one that asked: %q %q %q", r.Status, r.Error, r.Content)
+	}
+	r := savedReply(t, a, page)
+	if r.Status != "" || r.Cut || len(r.Rounds) != 1 || !strings.Contains(r.Note, "so Chimera had 1 step of it written anew, by itself.") {
+		t.Errorf("the page: %q %q, cut %v, %d rounds, %.80q, note %q; it said %s", r.Status, r.Error, r.Cut, len(r.Rounds), r.Content, r.Note, said())
+	}
+	if b, err := os.ReadFile(filepath.Join(folder, "page.html")); err != nil || !strings.HasPrefix(string(b), "<!doctype html>p0 p1 ") || !strings.HasSuffix(strings.TrimSpace(string(b)), " p26999") {
+		t.Errorf("its page, %d bytes: %v", len(b), err)
+	}
+}
+
 // A server that had no room to compute is started again by whoever comes next, but not under a reply that's still on it, its
 // tools at work or a question open: that one goes on, and has it started again itself when it comes to that.
 func TestAStuckServerIsntStartedAgainUnderAReply(t *testing.T) {

@@ -435,6 +435,23 @@ func TestFakeEngineServer(t *testing.T) {
 					}
 				}
 			}
+			if f := strings.Fields(words); len(f) == 3 && f[0] == "use" && f[1] == "page" && len(since) == 0 { // "use page <pieces>": it writes a page of so many pieces
+				call := func(tc map[string]any) {
+					send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{tc}}}}})
+				}
+				delta("content", "I'll write the page now.")
+				call(map[string]any{"index": 0, "id": "page", "type": "function", "function": map[string]any{"name": "write_file", "arguments": `{"path": "page.html", "content": "<!doctype html>`}})
+				n, _ := strconv.Atoi(f[2])
+				for i := range n {
+					if r.Context().Err() != nil {
+						return
+					}
+					call(map[string]any{"index": 0, "function": map[string]any{"arguments": fmt.Sprintf("p%d ", i)}})
+				}
+				call(map[string]any{"index": 0, "function": map[string]any{"arguments": `"}`}})
+				stop("tool_calls", n)
+				return
+			}
 			if len(calls) > 0 {
 				delta("content", "Let me look.")
 				for i, c := range calls {
