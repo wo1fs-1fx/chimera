@@ -65,8 +65,8 @@ function setHTML(el, html) {
 const normModel = (s) => { s = String(s || "").trim().toLowerCase(); return s && !s.includes(":") ? s + ":latest" : s; };
 const sameOwner = (a, b) => String(a || "").trim().toLowerCase() !== "" && String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 const canChat = (m) => (m.caps && m.caps.length ? m.caps.includes("completion") : !/embed/i.test(m.name));
-// Hydra 1.0, the helper model, only plans long tasks, reviews them and decides when a Head should run:
-// it's never offered for chats.
+// The small helper, hydra:1.0, only says whether a picture tool or another Head should take a message (headGate), and
+// plans and reviews the long tasks from before Hydra was a switch: it's never offered for chats.
 const isHelper = (m) => /^hydra:/.test(normModel(m.name).split("/").pop());
 const forChat = (m) => canChat(m) && !isHelper(m);
 const fmtGB = (bytes) => { const gb = (bytes || 0) / 1e9; return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`; };
@@ -716,7 +716,7 @@ function renderOwned() {
     const ms = [...o.models].sort((a, b) => (b.size || 0) - (a.size || 0));
     for (const m of ms) {
       const caps = m.caps || [];
-      const kind = isHelper(m) ? "Hydra 1.0: plans and reviews long tasks"
+      const kind = isHelper(m) ? `small helper: ${SMALL_HELPER_DOES}`
         : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat", m.remote ? `runs on ${m.remote}` : ""].filter(Boolean).join(", ")
           : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
       const busy = removing.has(m.name);
@@ -733,7 +733,7 @@ function renderOwned() {
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);
   if (!m || removing.has(name)) return;
-  const extra = isHelper(m) ? "\n\nHydra 1.0 plans and reviews long tasks; without it they use the biggest model." : m.loaded ? "\n\nIt's in memory now, so it's let go first." : "";
+  const extra = isHelper(m) ? `\n\nThis is the small helper, which ${SMALL_HELPER_DOES}. ${SMALL_HELPER_ELSE}` : m.loaded ? "\n\nIt's in memory now, so it's let go first." : "";
   if (!confirm(`Remove ${name} from this computer? Its ${fmtGB(m.size)} on disk is freed for good. You can download it again from Browse.${extra}`)) return;
   removing.add(name); renderOwned();
   try { const r = await api("POST", "/api/ollama/remove", { name }); toast(`Removed ${r.removed}`); } catch (e) { toast(e.message, true); }
@@ -786,15 +786,17 @@ function renderFitPanel() {
     </div>`);
 }
 
-// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy. Where there's
+// The small helper's row comes last, and its button is a quiet one: nobody needs it since the planner in it is retired (the
+// user, Dec 29 2026). It's had from the network's host, not from ollama.com: the host hands out its own copy. Where there's
 // none that has it, it comes from Chimera's page on GitHub: this computer's own download, which every window shows
 // (helper_github.go).
+const SMALL_HELPER_DOES = "decides whether a picture tool should take a message", SMALL_HELPER_ELSE = "Hydra doesn't need it, and without it the quickest model decides.";
 function helperPick() {
   const h = S.helper;
   if (!h) return "";
   const g = h.get || {};
   let mid = `<span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span>`, why = "";
-  const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
+  const what = `The small helper ${SMALL_HELPER_DOES}. ${SMALL_HELPER_ELSE}`;
   const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
@@ -803,18 +805,18 @@ function helperPick() {
   else if (g.state === "running") {
     dl.progress.hydra = hydraFigures(g);
     mid = `<span class="dl pget" data-dl="hydra"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
-    act = `<button class="btn small" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
-  } else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
+    act = `<button class="btn small quiet" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
+  } else if (h.offered) act = `<button class="btn small quiet" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
   else {
     const all = gb(g.total / 1e9), failed = g.state === "failed";
     const others = S.hosting.enabled ? " The other computers in your network can then copy it from this one." : S.network.joined ? " Your network's host doesn't have it: once it does, the other computers can copy it from there." : "";
     const tip = `Downloads it from Chimera's page on GitHub (${all})${g.done ? `, from where it was: ${dlSize(g.done)} of it is here` : ""}. It needs ${gb(g.need_gb)} free while it's set up.${others}`;
     mid = g.done ? `<span class="pget">${dlSize(g.done)} of ${all}</span>` : `<span class="pdate"></span><span class="psize">${all}</span>`;
-    act = `<button class="btn small" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
+    act = `<button class="btn small quiet" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
     if (failed) why = `<span class="fine warn perr">${esc(g.error)}</span>`;
   }
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
+  return `<div class="pick"><span class="role">Small helper</span><span class="pname" title="${esc(what + where)}">${esc(h.model)}<em>${SMALL_HELPER_DOES}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
 }
 
 function hydraFigures(g) {
@@ -829,15 +831,15 @@ async function hydraAsk(what) { // "get" or "stop"
     await api("POST", `/api/helper/${what}`);
     hydraGoing = what === "get"; // it may be over before the page hears that it runs,
     if (hydraGoing && g && S.helper === h) g.state = "running"; // and how an earlier try ended isn't how this one did
-  } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+  } catch (e) { toast(`Small helper: ${e.message}`, true); }
 }
 
 // Its download has ended: said wherever you are.
 let hydraGoing = false;
 function hydraEnded() {
   const h = S.helper || {}, g = h.get || {};
-  if (hydraGoing && h.installed) toast("Hydra 1.0 is set up on this computer");
-  else if (hydraGoing && g.state === "failed") toast(`Hydra 1.0: ${g.error}`, true);
+  if (hydraGoing && h.installed) toast("The small helper is set up on this computer");
+  else if (hydraGoing && g.state === "failed") toast(`Small helper: ${g.error}`, true);
   hydraGoing = g.state === "running";
 }
 
@@ -857,9 +859,9 @@ async function getHelper() {
       } else if (ev.type === "error") failed = ev.error;
     });
     if (failed) throw new Error(failed);
-    toast("Hydra 1.0 is set up on this computer");
+    toast("The small helper is set up on this computer");
   } catch (e) {
-    toast(`Hydra 1.0: ${e.message}`, true);
+    toast(`Small helper: ${e.message}`, true);
   } finally {
     delete dl.progress.helper;
     if (S) render();
@@ -869,21 +871,20 @@ async function getHelper() {
 function renderPicks() {
   const items = S.catalog.items || [], box = $("#picks");
   const isMac = (S.device.info || {}).os === "macOS";
-  setHTML(box, helperPick() + (S.catalog.roles || []).map((r) => {
+  setHTML(box, (S.catalog.roles || []).map((r) => {
     const c = items.find((x) => x.tag === r.tag);
     if (!c) {
       const why = r.role === "images" && !isMac ? "Ollama makes pictures on Macs only. On a PC with an NVIDIA card Z-Image Turbo does: install it above, under Picture and 3D tools, and your whole network can use it."
-        : r.role === "planner" ? "Planning needs a big model. Long tasks plan with Hydra 1.0 when a computer has it, or on the biggest model in the network."
         : "Nothing in the list fits well here.";
       return `<div class="pick none"><span class="role">${esc(r.name)}</span><span class="pname">${esc(why)}</span></div>`;
     }
     const act = c.installed ? `<span class="have"><span class="led ice"></span>Installed</span>` : downloadButton(c.tag);
     const month = releasedMonth(c.released);
     return `<div class="pick"><span class="role">${esc(r.name)}</span><span class="pname" title="${esc(c.blurb)}">${esc(c.label)}<em>${esc(c.tag)}</em></span><span class="pdate"${month ? ` title="Released ${esc(releasedDay(c.released))}"` : ""}>${esc(month)}</span><span class="psize">${gb(c.size_gb)}</span><span class="pact">${act}</span></div>`;
-  }).join(""));
+  }).join("") + helperPick());
 }
 
-const ROLE_WORDS = { planner: "planning", general: "general", coding: "coding", reasoning: "reasoning", vision: "images in", audio: "audio in", fast: "quick replies", embeddings: "search", images: "making images" };
+const ROLE_WORDS = { general: "general", coding: "coding", reasoning: "reasoning", vision: "images in", audio: "audio in", fast: "quick replies", embeddings: "search", images: "making images" };
 
 // ---------- when the catalog's models came out ----------
 // catalog.go gives a model's release as "2026-12-04", or "2026-12" when only the month is
@@ -940,7 +941,7 @@ function setCatalogOrder(o) {
   try { localStorage.setItem("chimera.catalog.order", catalogOrder); } catch { /* private mode */ }
   if (S) renderCatalog();
 }
-// The jobs this computer's picks are for, by model: "qwen4:35b-a3b" → ["planner", "general", …].
+// The jobs this computer's picks are for, by model: "qwen4:35b-a3b" → ["general", "coding", …].
 function pickedRoles(roles) {
   const m = new Map();
   for (const r of roles) if (r.tag) m.set(r.tag, [...(m.get(r.tag) || []), r.role]);
@@ -998,7 +999,7 @@ function renderInstalled() {
     const chatty = canChat(m), f = fitOf(m.fits);
     const bits = [];
     if (chatty) {
-      if (isHelper(m)) bits.push("the network's helper: plans long tasks, reviews them, picks Heads");
+      if (isHelper(m)) bits.push(`the small helper: ${SMALL_HELPER_DOES}`);
       if (m.remote) bits.push(`runs on <b>${esc(m.remote)}</b>, not on this computer`);
       else bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
       if (m.ctx_max && !m.remote) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);

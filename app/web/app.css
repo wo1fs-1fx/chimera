@@ -1262,7 +1262,7 @@ label.sf-main, .sf-run { cursor: pointer; }
 .pick .psize { color: var(--pewter); font-size: 12.5px; text-align: right; }
 .pick .pdate { color: var(--lead); font-size: 12px; text-align: right; white-space: nowrap; }
 .pick .pact { text-align: right; }
-.pick .pget { grid-column: 3 / span 2; justify-self: end; color: var(--pewter); font-size: 12px; white-space: nowrap; } /* Hydra 1.0's download */
+.pick .pget { grid-column: 3 / span 2; justify-self: end; color: var(--pewter); font-size: 12px; white-space: nowrap; } /* the small helper's download */
 .pick .perr { grid-column: 2 / -1; margin: 0; max-width: none; }
 .pick.none { background: transparent; }
 .pick.none .pname { color: var(--lead); font-weight: 400; white-space: normal; grid-column: 2 / -1; }
