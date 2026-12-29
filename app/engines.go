@@ -5184,9 +5184,12 @@ func (m *EngineManager) request(ctx context.Context, e *engine, s *seat, spec En
 			part.circles = part.circles || circles.add(c.Delta.Content)
 		}
 		pieces++
-		part.crowded = part.finish == "" && !s.more(max(pieces, size/6)) // six: some tokens are long words
-		if part.circles || part.crowded {                                // its server stops once nobody listens any more
-			part.finish = "length"
+		wrote := max(pieces, size/6) // six: some tokens are long words
+		part.crowded = part.finish == "" && !s.more(wrote)
+		if part.circles || part.crowded { // its server stops once nobody listens any more
+			if part.finish = "length"; part.crowded {
+				part.completion = wrote // it doesn't get to say
+			}
 			break
 		}
 	}

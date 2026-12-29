@@ -36,7 +36,8 @@ import (
 
 const (
 	// placeAnswer is the least that's kept for an answer, its thinking included, beside others: a page or a story takes about
-	// that. One that's held to less has less kept, and one that thinks deeply more (growRoom).
+	// that. One that's held to less has less kept; one that thinks deeply (growRoom), or whose asker counted on more
+	// (engineRun.Answer), has more.
 	placeAnswer = 16384
 	placeSpare  = 512  // left between what a reply takes, as Chimera counts it, and what's kept for it
 	placeStep   = 2048 // how much more it gets at a time as it writes on

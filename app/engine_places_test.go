@@ -1168,7 +1168,7 @@ func TestAWindowTheyShareThatIsFull(t *testing.T) {
 			second := begins(a, "many", "write 20000 every 0", &run)
 			if run.Stays {
 				f := second.ends(t)
-				if f.Type != "done" || f.DoneReason != "length" || second.wrote() < 14000 || second.wrote() >= 20000 {
+				if f.Type != "done" || f.DoneReason != "length" || second.wrote() < 14000 || second.wrote() >= 20000 || f.Tokens < second.wrote() || f.Tokens > second.wrote()*5/4 {
 					t.Fatalf("it ended as %+v with %d pieces", f, second.wrote())
 				}
 			} else {
