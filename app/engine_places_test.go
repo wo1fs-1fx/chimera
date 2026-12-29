@@ -1458,33 +1458,69 @@ func TestASharedSpeedIsntTheComputers(t *testing.T) {
 	}
 }
 
-// What a reply that's alone sends is what it sent before there were places: the same request, whatever the server has and
-// however many steps this computer does at once.
+// What a reply that's alone asks is what it asked before there were places, to the letter: testdata/engine_asks_1.5.4.json was
+// written by 1.5.4 with this same function. Whatever the server has, and however many steps this computer does at once.
 func TestAReplyByItselfAsksAsItDid(t *testing.T) {
-	var asked []string
-	for _, c := range [][2]int{{1, 1}, {4, 4}} {
-		a, log := placesApp(t, c[0], c[1], nil)
-		for _, words := range []string{"write 3", strings.Repeat("All work and no play makes a long chat. ", 3000) + "write 3"} {
-			for _, run := range []*engineRun{nil, {Lent: true}, {}, {Thinking: "high", Sampling: map[string]any{"temperature": 0.5}}} {
-				if f := begins(a, "many", words, run).ends(t); f.Type != "done" {
-					t.Fatalf("%+v", f)
-				}
+	b, err := os.ReadFile("testdata/engine_asks_1.5.4.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before map[string][]string
+	if err := json.Unmarshal(b, &before); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]int{{0, 1}, {4, 4}, {1, 4}} { // its places (0: it doesn't say), and the steps at once
+		now := asksByItself(t, c[0], c[1])
+		if len(now) != len(before) {
+			t.Errorf("%d kinds of replies, and %d were kept", len(now), len(before))
+		}
+		for what, asks := range before {
+			if !slices.Equal(now[what], asks) {
+				t.Errorf("with %d places and %d steps at once, %s asks\n%s\nit was\n%s", c[0], c[1], what, strings.Join(now[what], "\n"), strings.Join(asks, "\n"))
 			}
 		}
-		var bodies []string
-		for _, e := range placesLog(t, log) {
-			if e.Ev == "begin" {
-				bodies = append(bodies, e.Body)
-			}
-		}
-		if len(bodies) != 8 {
-			t.Fatalf("%d requests", len(bodies))
-		}
-		asked = append(asked, strings.Join(bodies, "\n"))
 	}
-	if asked[0] != asked[1] {
-		t.Error("with several places a reply by itself asks for something else")
+}
+
+// asksByItself has an engine write replies of every kind, one after the other, and gives what its server was asked for each.
+func asksByItself(t *testing.T, places, steps int) map[string][]string {
+	t.Helper()
+	a, log := engineApp(t, func(s *EngineSpec) {
+		s.Context, s.MaxTokens = 65536, 0
+		s.Command = append(s.Command, "{context}") // so that it says its window
+	})
+	if places > 0 {
+		if err := os.WriteFile(log+".places", []byte(strconv.Itoa(places)), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	a.updateConfig(func(c *Config) { c.MaxSlots = steps })
+	long, none, out, seen := strings.Repeat("All work and no play makes a long chat. ", 2000), "", map[string][]string{}, 0
+	for _, r := range []struct {
+		what, words string
+		run         engineRun
+	}{
+		{"a step", "which tea is it", engineRun{Lent: true}},
+		{"a step held to 1,000 tokens", "which tea is it", engineRun{Lent: true, MaxTokens: 1000}},
+		{"a long step in a window it asked for", long + "which tea is it", engineRun{Lent: true, Window: 32768}},
+		{"a reply", "which tea is it", engineRun{Thinking: "off"}},
+		{"a long one", long + "which tea is it", engineRun{Thinking: "off"}},
+		{"one that thinks", "which tea is it", engineRun{Thinking: "high", Sampling: map[string]any{"temperature": 0.5, "top_p": 0.9}}},
+		{"one that thinks its room full", "thinklong about the rooms", engineRun{Thinking: "high"}},
+	} {
+		r.run.Note, r.run.NoTools = &none, true
+		if f := a.engines.RunWith(context.Background(), "fake", []ChatMessage{{Role: "user", Content: r.words}}, r.run, func(genEvent) {}); f.Type != "done" {
+			t.Fatalf("%s: %+v", r.what, f)
+		}
+		asks := requestsIn(t, log)
+		for _, ask := range asks[seen:] {
+			delete(ask, "_at") // the stand-in's own count
+			b, _ := json.Marshal(ask)
+			out[r.what] = append(out[r.what], strings.ReplaceAll(string(b), long, "{long}"))
+		}
+		seen = len(asks)
+	}
+	return out
 }
 
 // An engine that has been idle long enough stops, but not while one of several still writes.

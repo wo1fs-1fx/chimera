@@ -148,7 +148,7 @@ class Side:
             f.write(b'GGUF' + struct.pack('<IQQ', 3, 0, 1))
             for s in ('general.type',): f.write(struct.pack('<Q', len(s)) + s.encode())
             f.write(struct.pack('<I', 8) + struct.pack('<Q', 6) + b'mmproj')
-        run = lambda port, log: [sys.executable, ENGINE, '--port', '{port}', '--log', log, '--start-delay', '0.1']
+        run = lambda port, log: [sys.executable, ENGINE, '--port', '{port}', '--log', log, '--start-delay', '0.1', '--context', '{context}']
         self.logs = [self.work + '/engine1.jsonl', self.work + '/engine2.jsonl']
         both = {'context': 65536, 'max_tokens': 16384, 'thinking': ['off', 'low', 'high'], 'default_thinking': 'off'}
         json.dump([dict(both, id='plain-1', name='Plain One', command=run(self.e1, self.logs[0]), port=self.e1),
@@ -277,7 +277,7 @@ def history(s):
     open(folder + '/src/main.py', 'w').write('print("hello")\n')
     open(folder + '/page.html', 'w').write(PAGE)
     ids = {}
-    s.post('/api/settings', {'auto_join': False})
+    s.post('/api/settings', {'auto_join': False, 'max_slots': 4})  # an engine with places for several may write as many; one alone is as ever
     s.post('/api/memory/entries', {'text': 'I like metric units.'})
     g = s.post('/api/chat-groups', {'name': 'Tea'}); ids['group'] = g['id']
     s.call('PATCH', f"/api/chat-groups/{g['id']}", {'notes': 'Everything here is about tea.'})
