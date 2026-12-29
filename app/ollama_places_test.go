@@ -30,8 +30,8 @@ func init() {
 	launchctl = "/usr/bin/false"
 	whoAnswers = func(int) ollamaStart { return ollamaStart{} }
 	sessionPlaces = func(int, int) error { panic("a test was about to change its person's session") }
-	reopenApp = func(int, string, int) error { panic("a test was about to close its person's Ollama") }
-	appWindowOpen = func(int) bool { return false }
+	reopenApp = func(int, string, int, bool) error { panic("a test was about to close its person's Ollama") }
+	appWindow = func(int) (bool, time.Duration) { return false, 0 }
 }
 
 // theirMac is a Mac with Ollama's own app, as Chimera sees it. The app's server answers at the usual port, and as it's opened
@@ -47,13 +47,18 @@ type theirMac struct {
 	set         int
 	app, server *exec.Cmd // programs that stand for the two
 	http        *http.Server
+	worked      float64 // how long its models' programs have worked, in seconds, as of
+	workedAt    time.Time
 	opened      int      // how often Chimera opened it anew
 	told        []string // what Chimera did to the session
 
 	loaded  atomic.Bool  // a model is in its memory
 	tried   atomic.Int32 // models loaded to see whether it runs any
 	clients atomic.Int32 // other programs that are connected to it
+	works   atomic.Bool  // and it writes for one of them
 	window  atomic.Bool  // its window is open
+	since   atomic.Int64 // and so long it has been running, in nanoseconds
+	shown   atomic.Int32 // how often Chimera opened it with its window
 	at      atomic.Int32 // replies it's writing
 	cut     atomic.Int32 // and how often it was closed in the middle of one
 }
@@ -73,11 +78,21 @@ func newTheirMac(t *testing.T, set int, change ...func(*Config)) *theirMac {
 
 // stands puts it in the place of the real thing.
 func (m *theirMac) stands(t *testing.T) {
-	who, session, reopen, window, clients, idle, look := whoAnswers, sessionPlaces, reopenApp, appWindowOpen, portClients, ownIdle, placesLook
+	who, session, reopen, window, clients, works, idle, look, tick := whoAnswers, sessionPlaces, reopenApp, appWindow, portClients, ollamaWorks, ownIdle, placesLook, placesTick
 	t.Cleanup(func() {
-		whoAnswers, sessionPlaces, reopenApp, appWindowOpen, portClients, ownIdle, placesLook = who, session, reopen, window, clients, idle, look
+		whoAnswers, sessionPlaces, reopenApp, appWindow, portClients, ollamaWorks, ownIdle, placesLook, placesTick = who, session, reopen, window, clients, works, idle, look, tick
 	})
-	ownIdle, placesLook = 300*time.Millisecond, 20*time.Millisecond
+	ownIdle, placesLook, placesTick = 300*time.Millisecond, 20*time.Millisecond, 40*time.Millisecond
+	ollamaWorks = func(int) float64 {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		share, now := 0.004, time.Now() // of a core, at rest
+		if m.works.Load() {
+			share = 0.4
+		}
+		m.worked, m.workedAt = m.worked+share*now.Sub(m.workedAt).Seconds(), now
+		return m.worked
+	}
 	whoAnswers = func(int) ollamaStart {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -97,7 +112,10 @@ func (m *theirMac) stands(t *testing.T) {
 		}
 		return nil
 	}
-	reopenApp = func(app int, at string, n int) error {
+	reopenApp = func(app int, at string, n int, shown bool) error {
+		if shown {
+			m.shown.Add(1)
+		}
 		m.mu.Lock()
 		if app != m.app.Process.Pid || at != "/Applications/Ollama.app" {
 			m.t.Errorf("Chimera closes program %d and opens %s", app, at)
@@ -113,7 +131,7 @@ func (m *theirMac) stands(t *testing.T) {
 		m.open(n)
 		return nil
 	}
-	appWindowOpen = func(int) bool { return m.window.Load() }
+	appWindow = func(int) (bool, time.Duration) { return m.window.Load(), time.Duration(m.since.Load()) }
 	portClients = func(string, int) int { return int(m.clients.Load()) }
 }
 
@@ -178,6 +196,18 @@ func (m *theirMac) watches() {
 	over := make(chan struct{})
 	go func() { defer close(over); m.o.ollama.loop() }()
 	m.t.Cleanup(func() { m.o.Quit(); <-over })
+}
+
+// reopened is its person closing it and opening it with a number of their own, or with the session's (0).
+func (m *theirMac) reopened(n int) {
+	m.t.Helper()
+	m.close()
+	m.open(n)
+	want := max(n, 1)
+	if s := m.session; n == 0 && s != "" {
+		want, _ = strconv.Atoi(s)
+	}
+	m.until("the new one to be looked at", func() bool { return m.gives() == want })
 }
 
 // did is how often it was opened anew, and what was done to the session.
@@ -337,14 +367,28 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 	t.Run("not under somebody's eyes", func(t *testing.T) {
 		m := newTheirMac(t, 0, kept)
 		m.window.Store(true)
+		m.since.Store(int64(time.Hour))
 		m.watches()
 		m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 		m.looks()
 		if opened, _ := m.did(); opened != 0 {
 			t.Fatal("its window was closed")
 		}
-		m.press("/api/ollama/places", "") // asked for, it is
+		m.press("/api/ollama/places", "") // asked for, it is, and is open again after that
 		m.until("it to answer 4 at once", func() bool { return m.gives() == 4 })
+		if m.shown.Load() != 1 {
+			t.Error("its window stays away")
+		}
+	})
+	t.Run("a window that came up with the computer", func(t *testing.T) {
+		m := newTheirMac(t, 0, kept)
+		m.window.Store(true)
+		m.since.Store(int64(20 * time.Second))
+		m.watches()
+		m.until("it to answer 4 at once", func() bool { return m.gives() == 4 })
+		if m.shown.Load() != 1 {
+			t.Error("its window stays away")
+		}
 	})
 	t.Run("not over a number of their own", func(t *testing.T) {
 		m := newTheirMac(t, 2, kept)
@@ -373,10 +417,28 @@ func TestAfterARestartOfTheMacOllamaGetsItsNumberAgain(t *testing.T) {
 		if s := m.says(); !strings.HasPrefix(s, "Ollama was opened anew and came up without it. Ollama answers one at a time now") || !strings.HasSuffix(s, "[Let Ollama answer 4 at once]") {
 			t.Errorf("the page says: %s", s)
 		}
+		// The login may have opened another at the same time, so it's tried again later, but not for ever.
+		later := func() {
+			p := m.o.ollama.places
+			p.mu.Lock()
+			p.failAt = p.failAt.Add(-placesRest - time.Second)
+			p.mu.Unlock()
+			m.looks()
+			m.looks()
+		}
+		for range 5 {
+			later()
+		}
+		if opened, _ := m.did(); opened != placesTries {
+			t.Fatalf("opened anew %d times in all", opened)
+		}
 		m.press("/api/ollama/places", "")
-		m.until("it to be tried once more, asked for", func() bool { opened, _ := m.did(); return opened == 2 && !m.o.ollama.places.opening() })
+		m.until("it to be tried once more, asked for", func() bool {
+			opened, _ := m.did()
+			return opened == placesTries+1 && !m.o.ollama.places.opening()
+		})
 		m.looks()
-		if opened, _ := m.did(); opened != 2 || m.o.ollama.places.waits() {
+		if opened, _ := m.did(); opened != placesTries+1 || m.o.ollama.places.waits() {
 			t.Errorf("opened anew %d times; it keeps steps away: %v", opened, m.o.ollama.places.waits())
 		}
 	})
@@ -407,6 +469,20 @@ func TestOneStepAtATimeTakesItBack(t *testing.T) {
 	if s := m.says(); s != "" {
 		t.Errorf("with one step at a time the page says: %s", s)
 	}
+	// Back at four before anything came of it: it isn't taken back any more.
+	m.reopened(4)
+	ollamaUse.now.Add(1)
+	m.press("/api/settings", `{"max_slots": 4}`)
+	m.press("/api/ollama/places", "")
+	m.press("/api/settings", `{"max_slots": 1}`)
+	m.press("/api/settings", `{"max_slots": 4}`)
+	ollamaUse.now.Add(-1)
+	m.looks()
+	if opened, _ := m.did(); opened != 1 || m.gives() != 4 {
+		t.Errorf("at four again it was opened anew %d times and gives %d", opened, m.gives())
+	}
+	m.press("/api/settings", `{"max_slots": 1}`)
+	m.reopened(0)
 	// Up again: nothing without another press.
 	m.press("/api/settings", `{"max_slots": 3}`)
 	m.looks()
@@ -495,24 +571,33 @@ func TestWhichRepliesOllamaIsStartedAgainAfter(t *testing.T) {
 }
 
 // Another program that works with Ollama isn't cut off either, and this computer goes on with its network's steps meanwhile: an
-// editor can be at it all day. One that's only connected doesn't keep it.
+// editor can be at it all day. One that's only connected, as a second Chimera is, doesn't keep it.
 func TestAnotherProgramsAnswerIsntCutOff(t *testing.T) {
 	m := newTheirMac(t, 0)
 	m.loaded.Store(true)
 	m.clients.Store(1)
+	m.works.Store(true)
 	m.watches()
 	m.until("Ollama to be looked at", func() bool { return m.gives() == 1 })
 	m.press("/api/ollama/places", "")
 	m.until("it to be seen that another program uses it", func() bool { return !m.o.ollama.places.waits() })
 	m.looks()
 	if opened, _ := m.did(); opened != 0 {
-		t.Fatal("it was closed while another program used it")
+		t.Fatal("it was closed while it wrote for another program")
 	}
 	if s := m.says(); !strings.Contains(s, "As soon as nothing uses it") {
 		t.Errorf("the page says: %s", s)
 	}
-	m.loaded.Store(false)
+	m.works.Store(false) // that's done; the model stays loaded, and the program connected
+	since := time.Now()
 	m.until("it to answer 4 at once", func() bool { return m.gives() == 4 })
+	if took := time.Since(since); took < ownIdle/2 {
+		t.Errorf("it was closed %s after that: the program may only have looked at what it got", took)
+	}
+	m.looks()
+	if opened, _ := m.did(); opened != 1 {
+		t.Errorf("opened anew %d times", opened)
+	}
 
 	t.Run("a model it downloads", func(t *testing.T) {
 		m := newTheirMac(t, 0)
@@ -576,7 +661,7 @@ func TestWhatBeginsAtTheLastMomentIsntCutOff(t *testing.T) {
 	time.Sleep(ownIdle + 100*time.Millisecond)
 	m.loaded.Store(true)
 	m.clients.Store(1)
-	closes("another program's", 0)
+	closes("a model that another program has just had loaded", 0)
 	m.clients.Store(0)
 	closes("a model that nobody uses", 1)
 }
@@ -676,7 +761,7 @@ func TestNoOtherOllamaTakesThePortMeanwhile(t *testing.T) {
 	m.o.packed(t, "99.0.1", nil) // Chimera has one of its own to start
 	plain := reopenApp
 	wanted := make(chan error, 1)
-	reopenApp = func(app int, at string, n int) error {
+	reopenApp = func(app int, at string, n int, _ bool) error {
 		m.close()
 		m.o.ollama.check() // something looks just now, and finds none
 		if st := m.o.ollama.State(); st.Status != "starting" {
@@ -751,7 +836,7 @@ func TestFakeChimeraThatOpensOllamaAnew(t *testing.T) {
 		t.Skip("the Chimera that another test kills")
 	}
 	t.Setenv("CHIMERA_DESK_PROGRAMS", os.Getenv("CHIMERA_FAKE_OPENER")) // (no test has any of its own accord)
-	fmt.Println(reopenTheApp(app, "/Applications/Ollama.app", 4))
+	fmt.Println(reopenTheApp(app, "/Applications/Ollama.app", 4, false))
 }
 
 // What can go wrong with it is said in words: an app that's gone already, and one that macOS doesn't open.
@@ -761,13 +846,13 @@ func TestWhyOllamasAppDidntOpenAgain(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("CHIMERA_DESK_PROGRAMS", dir)
-	if err := reopenTheApp(os.Getpid(), "/Applications/Ollama.app", 4); err == nil || !strings.Contains(err.Error(), "left as it is") {
+	if err := reopenTheApp(os.Getpid(), "/Applications/Ollama.app", 4, false); err == nil || !strings.Contains(err.Error(), "left as it is") {
 		t.Fatalf("where nothing opens it again: %v", err) // and this test isn't closed
 	}
-	if err := os.WriteFile(filepath.Join(dir, "open"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "open"), []byte("#!/bin/sh\necho \"$@\" >> '"+dir+"/asked'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopenTheApp(99999999, "/Applications/Ollama.app", 4); err == nil || !strings.Contains(err.Error(), "had just been closed") {
+	if err := reopenTheApp(99999999, "/Applications/Ollama.app", 4, false); err == nil || !strings.Contains(err.Error(), "had just been closed") {
 		t.Errorf("one that's gone: %v", err)
 	}
 	app := exec.Command("/bin/sleep", "600")
@@ -775,8 +860,11 @@ func TestWhyOllamasAppDidntOpenAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = app.Wait() }()
-	if err := reopenTheApp(app.Process.Pid, "/Applications/Ollama.app", 0); err == nil || !strings.Contains(err.Error(), "didn't open it again") {
+	if err := reopenTheApp(app.Process.Pid, "/Applications/Ollama.app", 0, true); err == nil || !strings.Contains(err.Error(), "didn't open it again") {
 		t.Errorf("one that doesn't open: %v", err)
+	}
+	if asked, _ := os.ReadFile(filepath.Join(dir, "asked")); string(asked) != strings.Repeat("-g -a /Applications/Ollama.app\n", 5) { // with its window, which was open
+		t.Errorf("macOS was asked %q", asked)
 	}
 }
 
@@ -874,6 +962,67 @@ func TestReadingWhoAnswers(t *testing.T) {
 		if parent, set, ok := psPlaces(c.line); parent != c.parent || set != c.set || ok != c.ok {
 			t.Errorf("%q: %d %d %v", c.line, parent, set, ok)
 		}
+	}
+}
+
+// Whether Ollama works for somebody else shows in what its models' programs do between two looks. The first look says nothing, nor
+// does one a long time after the last.
+func TestWhetherOllamaWorksForAnother(t *testing.T) {
+	m := newTheirMac(t, 0)
+	p, secs := m.o.ollama.places, 100.0
+	ollamaWorks = func(int) float64 { return secs }
+	at := ollamaStart{PID: 812}
+	look := func(after time.Duration, did float64) (time.Duration, bool) {
+		p.mu.Lock()
+		p.workAt, p.still = p.workAt.Add(-after), p.still.Add(-after)
+		p.mu.Unlock()
+		secs += did
+		return p.rests(at)
+	}
+	if rests, worked := p.rests(at); worked || rests > time.Second {
+		t.Errorf("the first look: %s, %v", rests, worked)
+	}
+	if rests, worked := look(3*time.Second, 0.012); worked || rests < 3*time.Second { // 0.4% is what it has at rest
+		t.Errorf("at rest: %s, %v", rests, worked)
+	}
+	if rests, worked := look(3*time.Second, 1.1); !worked || rests > time.Second {
+		t.Errorf("at work: %s, %v", rests, worked)
+	}
+	if rests, worked := look(3*time.Second, 0.012); worked || rests < 3*time.Second || rests > 5*time.Second {
+		t.Errorf("at rest again: %s, %v", rests, worked)
+	}
+	if rests, worked := look(placesGap, 0.9); worked || rests > time.Second { // three percent of that, but it may have been just now
+		t.Errorf("after a long time without a look: %s, %v", rests, worked)
+	}
+	// What it has done for this Chimera isn't taken for another's, with that one connected all the while.
+	m.loaded.Store(true)
+	m.clients.Store(1)
+	m.o.ollama.check()
+	ollamaUse.now.Add(1)
+	if use := p.inUse(at); use != placesByUs {
+		t.Errorf("in a reply of this Chimera's it's used %q", use)
+	}
+	secs += 60
+	ollamaUse.now.Add(-1)
+	time.Sleep(2 * placesTick)
+	if use := p.inUse(at); use != placesByUs {
+		t.Errorf("just after that it's used %q", use)
+	}
+}
+
+func TestReadingHowMuchOllamaWorks(t *testing.T) {
+	list := "    1   2:03.50\n21614  37:42.54\n21614   0:10.01\n  300 100:00.00\n2161  1:00.00\n21614"
+	if got := psWorked(list, 21614); got < 2272.54 || got > 2272.56 {
+		t.Errorf("a Mac's: %v seconds", got)
+	}
+	if got := psWorked("812 01:02:03\n812 00:00:07", 812); got != 3730 {
+		t.Errorf("Linux's: %v seconds", got)
+	}
+	if got := psWorked("", 812); got != 0 {
+		t.Errorf("none: %v", got)
+	}
+	if got := psSecs(" 4-01:02:03"); got != 4*86400+3723 {
+		t.Errorf("an app that has run for days: %v seconds", got)
 	}
 }
 

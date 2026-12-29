@@ -52,7 +52,18 @@ var (
 	placesWait = 45 * time.Second       // how long Ollama's app may take to answer once it's opened again
 	placesLook = 200 * time.Millisecond // how often it's asked meanwhile
 	placesHold = 10 * time.Minute       // how long this computer takes no new step at most, so that Ollama has a quiet moment
+	placesTick = time.Second            // two looks at how much Ollama works are at least this far apart,
+	placesGap  = 30 * time.Second       // and at most this, or what came between isn't known
+	placesNew  = 3 * time.Minute        // an app that has run for less was opened with the computer, or just now
+	placesRest = 5 * time.Minute        // opened anew by itself for nothing, it's tried again after this
 )
+
+// placesTries is how often in a row that may come to nothing before only the button does it again.
+const placesTries = 3
+
+// placesWorks is the share of its time from which on a program that Ollama runs a model in does something: at rest it had 0.4%
+// of a processor's core on a Mac Studio, writing 40% and all of the graphics chip (Dec 29 2026).
+const placesWorks = 0.03
 
 // Who started the Ollama that answers.
 const (
@@ -98,9 +109,13 @@ type ollamaPlaces struct {
 	asked   time.Time   // the person wants another number soon: since then
 	drop    bool        // they took it back: the app is opened anew without one
 	others  bool        // another program uses Ollama, so that has to wait
+	work    float64     // how long its models' programs had worked at the last look (rests), in seconds,
+	workAt  time.Time   // when that was,
+	still   time.Time   // and since when they have done nothing, as far as it was watched; zero: it isn't
 	anew    bool        // the app is being opened anew now
-	stays   bool        // it came up without the number though Chimera had set it: that isn't tried again by itself
-	trouble string      // why the last time came to nothing
+	failed  int         // so often in a row that has come to nothing,
+	failAt  time.Time   // the last time then,
+	trouble string      // and why
 }
 
 // now is the Ollama here as it was started, Chimera's own already while it comes up.
@@ -445,7 +460,7 @@ func (p *ollamaPlaces) let() error {
 	p.app.updateConfig(func(c *Config) { c.OllamaPlaces = want })
 	log.Printf("ollama: Chimera sees to it from now on that Ollama's own app gives %d answers at once", want)
 	p.mu.Lock()
-	p.drop, p.stays, p.trouble, p.asked = false, false, "", time.Time{}
+	p.drop, p.failed, p.trouble, p.asked = false, 0, "", time.Time{}
 	if less {
 		p.asked = time.Now()
 	}
@@ -468,7 +483,7 @@ func (p *ollamaPlaces) stepsSet(was int) {
 		return
 	}
 	p.mu.Lock()
-	p.stays, p.trouble, p.asked = false, "", time.Time{}
+	p.failed, p.trouble, p.asked, p.drop = 0, "", time.Time{}, false
 	p.mu.Unlock()
 	want, _ := p.want()
 	switch {
@@ -513,12 +528,19 @@ func (p *ollamaPlaces) due() (n int, now bool) {
 	if enough {
 		p.asked = time.Time{}
 	}
-	drop, asked, again := p.drop, !p.asked.IsZero(), at.Set == 0 && !p.stays && !p.loaded
+	drop, asked := p.drop, !p.asked.IsZero()
+	again := at.Set == 0 && !p.loaded && (p.failed == 0 || p.failed < placesTries && time.Since(p.failAt) > placesRest)
 	p.mu.Unlock()
 	switch {
 	case drop:
-	case enough || !asked && (!again || appWindowOpen(at.App)):
+	case enough || !asked && !again:
 		return 0, false
+	case !asked:
+		// Nobody's window is closed unasked, but for one that came up with the computer: macOS opens it again if it was open.
+		if open, since := appWindow(at.App); open && since > placesNew {
+			return 0, false
+		}
+		n = want
 	default:
 		n = want
 	}
@@ -529,10 +551,12 @@ func (p *ollamaPlaces) due() (n int, now bool) {
 	return n, use == ""
 }
 
-// appWindowOpen says whether an app shows more than its icon in the menu bar, as Ollama's does while its window is open. Nobody's
-// window is closed unasked. Tests stand in their own answer.
-var appWindowOpen = func(app int) bool {
-	return strings.Contains(runOut(3*time.Second, "/usr/bin/lsappinfo", "info", "-only", "ApplicationType", "-app", strconv.Itoa(app)), `"Foreground"`)
+// appWindow says whether an app shows more than its icon in the menu bar, as Ollama's does while its window is open, and how
+// long it has been running. Tests stand in their own answer.
+var appWindow = func(app int) (open bool, since time.Duration) {
+	pid := strconv.Itoa(app)
+	open = strings.Contains(runOut(3*time.Second, "/usr/bin/lsappinfo", "info", "-only", "ApplicationType", "-app", pid), `"Foreground"`)
+	return open, time.Duration(psSecs(runOut(3*time.Second, "/bin/ps", "-o", "etime=", "-p", pid)) * float64(time.Second))
 }
 
 const (
@@ -541,16 +565,28 @@ const (
 )
 
 // inUse is who uses Ollama, so that it can't be closed now: this Chimera, for a reply or a step, or another program. One
-// that's only connected to it doesn't use it, if no model is loaded: an answer needs one.
+// that's only connected to it doesn't, as another Chimera is all day: an answer needs a model, and that one's at work then.
 func (p *ollamaPlaces) inUse(at ollamaStart) string {
-	if ollamaIdleFor() <= ownIdle || p.app.node.ollamaSteps() > 0 || p.app.gens.anyLocalBut(p.notOnIt) {
+	idle := ollamaIdleFor()
+	if idle == 0 || p.app.node.ollamaSteps() > 0 || p.app.gens.anyLocalBut(p.notOnIt) {
+		p.mu.Lock()
+		p.still = time.Time{} // what it does now is this Chimera's
+		p.mu.Unlock()
 		return placesByUs
 	}
 	p.mu.Lock()
 	loaded := p.loaded
 	p.mu.Unlock()
 	if loaded && portClients(ollamaPort(), at.PID) > 0 {
-		return placesByOthers
+		switch rests, worked := p.rests(at); {
+		case worked:
+			return placesByOthers
+		case rests <= ownIdle:
+			return placesByUs // it's watched for a while first
+		}
+	}
+	if idle <= ownIdle {
+		return placesByUs
 	}
 	dirs := storeDirs()
 	if d := readOllamaAppSettings().Models; d != "" {
@@ -563,6 +599,69 @@ func (p *ollamaPlaces) inUse(at ollamaStart) string {
 		return placesByOthers
 	}
 	return ""
+}
+
+// rests is for how long Ollama's models have done nothing, as far as that was watched, and whether they did something since the
+// last look. It's asked while this Chimera has nothing to do with them.
+func (p *ollamaPlaces) rests(at ollamaStart) (rests time.Duration, worked bool) {
+	p.mu.Lock()
+	still, was, wasAt, others := p.still, p.work, p.workAt, p.others
+	p.mu.Unlock()
+	now := time.Now()
+	since := now.Sub(wasAt)
+	if !still.IsZero() && since < placesTick { // it was looked at a moment ago
+		return now.Sub(still), others
+	}
+	secs := ollamaWorks(at.PID)
+	worked = !still.IsZero() && since < placesGap && secs-was > placesWorks*since.Seconds()
+	if worked || still.IsZero() || since >= placesGap {
+		still = now
+	}
+	p.mu.Lock()
+	p.still, p.work, p.workAt = still, secs, now
+	p.mu.Unlock()
+	return now.Sub(still), worked
+}
+
+// ollamaWorks is how long the programs that an Ollama runs its models in have worked so far, in seconds: on the processor, which
+// they need to load a model too, and on a Mac's graphics chip. Tests stand in their own.
+var ollamaWorks = func(server int) (secs float64) {
+	secs = psWorked(runOut(5*time.Second, "/bin/ps", "-axo", "ppid=,time="), server)
+	if by, ok := macGPUTimes(); ok {
+		of := procs()
+		for pid, used := range by {
+			if parent, _, known := of(pid); known && parent == server {
+				secs += float64(used) / 1e9
+			}
+		}
+	}
+	return secs
+}
+
+// psWorked adds up the time of a program's children, from ps's list: "21614  37:42.54", or "21614 01:02:03" on Linux.
+func psWorked(list string, parent int) (secs float64) {
+	for _, l := range strings.Split(list, "\n") {
+		f := strings.Fields(l)
+		if len(f) != 2 || f[0] != strconv.Itoa(parent) {
+			continue
+		}
+		secs += psSecs(f[1])
+	}
+	return secs
+}
+
+// psSecs is a time as ps writes it, in seconds: 37:42.54, 01:02:03, or 4-01:02:03 with days.
+func psSecs(t string) (secs float64) {
+	days, rest, ok := strings.Cut(strings.TrimSpace(t), "-")
+	if !ok {
+		days, rest = "0", days
+	}
+	for _, part := range strings.Split(rest, ":") {
+		n, _ := strconv.ParseFloat(part, 64)
+		secs = secs*60 + n
+	}
+	n, _ := strconv.ParseFloat(days, 64)
+	return secs + n*24*3600
 }
 
 // notOnIt says whether a reply that's being written here has nothing to do with Ollama: an engine writes it, or it waits at the
@@ -627,8 +726,12 @@ func (p *ollamaPlaces) openAnew(n int) {
 	case err != nil:
 		p.trouble = sentence(err.Error())
 	case s.Known && s.gives(false) < n:
-		p.stays, p.trouble = true, "Ollama was opened anew and came up without it."
+		p.trouble = "Ollama was opened anew and came up without it."
 	}
+	if p.failed++; p.trouble == "" {
+		p.failed = 0
+	}
+	p.failAt = time.Now()
 	trouble := p.trouble
 	p.mu.Unlock()
 	if trouble == "" && n > 0 {
@@ -662,7 +765,8 @@ func (p *ollamaPlaces) anewWhileIdle(at ollamaStart, n int) (did bool, err error
 	if err := sessionPlaces(n, at.Set); err != nil {
 		return true, fmt.Errorf("macOS didn't take the number for Ollama: %w", err)
 	}
-	if err := reopenApp(at.App, at.At, n); err != nil {
+	shown, _ := appWindow(at.App)
+	if err := reopenApp(at.App, at.At, n, shown); err != nil {
 		return true, err
 	}
 	// (Asked for no more than its version: check has questions that wait for the gate.)
@@ -679,7 +783,10 @@ func (p *ollamaPlaces) usedNow(at ollamaStart) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	loaded, err := p.mon.Client().PS(ctx)
-	return err != nil || len(loaded) > 0 && portClients(ollamaPort(), at.PID) > 0
+	p.mu.Lock()
+	before := p.loaded
+	p.mu.Unlock()
+	return err != nil || len(loaded) > 0 && !before && portClients(ollamaPort(), at.PID) > 0
 }
 
 // launchctl keeps a Mac's session; tests stand in their own.
@@ -715,18 +822,21 @@ var sessionPlaces = func(n, was int) error {
 	return os.Setenv(placesVar, want)
 }
 
-// reopenScript asks Ollama's app ($1, its number) to end and opens it again ($2, where it is), out of sight and with the
-// keyboard left where it is. It's a program of its own that nothing of Chimera's ends: closed, and then not opened since
-// Chimera was quit in that very moment, is what mustn't happen. (By AppleScript the app isn't closed, only hidden. macOS may
-// refuse to open an app that has only just ended.)
+// reopenScript asks Ollama's app ($1, its number) to end and opens it again ($2, where it is, with $3 and how, from $4 on). It's
+// a program of its own that nothing of Chimera's ends: closed, and then not opened since Chimera was quit in that very moment,
+// is what mustn't happen. (By AppleScript the app isn't closed, only hidden. macOS may refuse to open an app that has only
+// just ended.)
 const reopenScript = `kill -s TERM "$1" || exit 3
 i=0
 while kill -s 0 "$1" 2>/dev/null; do i=$((i+1)); [ $i -lt 150 ] || exit 4; sleep 0.2; done
 i=0
-until "$3" -g -j -a "$2"; do i=$((i+1)); [ $i -lt 5 ] || exit 5; sleep 1; done`
+at=$2 open=$3
+shift 3
+until "$open" "$@" -a "$at"; do i=$((i+1)); [ $i -lt 5 ] || exit 5; sleep 1; done`
 
-// reopenApp closes Ollama's own app and opens it again, with n answers at once (0: with no number). Tests stand in their own.
-var reopenApp = func(app int, at string, n int) error {
+// reopenApp closes Ollama's own app and opens it again, with n answers at once (0: with no number), and with its window when that
+// was open (shown). The keyboard stays where it is. Tests stand in their own.
+var reopenApp = func(app int, at string, n int, shown bool) error {
 	opener := deskProgram("darwin", "open")
 	if opener == "" {
 		return errors.New("Nothing here opens an app, so Ollama is left as it is")
@@ -736,7 +846,11 @@ var reopenApp = func(app int, at string, n int) error {
 	if n > 0 {
 		env = append(env, placesVar+"="+strconv.Itoa(n))
 	}
-	cmd := exec.Command("/bin/sh", "-c", reopenScript, "chimera-opens-ollama", strconv.Itoa(app), at, opener)
+	args := []string{"-c", reopenScript, "chimera-opens-ollama", strconv.Itoa(app), at, opener, "-g"}
+	if !shown {
+		args = append(args, "-j")
+	}
+	cmd := exec.Command("/bin/sh", args...)
 	cmd.Env = env
 	detach(cmd)
 	err := cmd.Run()
