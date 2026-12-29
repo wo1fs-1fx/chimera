@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -217,6 +218,10 @@ func TestAnEngineAfterAPainting(t *testing.T) {
 	_, said = send(chatReq{Message: `use make_game [{"name":"crate","kind":"object","look":"a wooden crate","size":1},{"name":"rifle","kind":"weapon","look":"a rifle"},{"name":"sky","kind":"sky","look":"a storm"}]`})
 	if got := said["make_assets"]; !strings.Contains(got, "assets/crate.glb") || !strings.Contains(got, "assets/rifle.glb") || !strings.Contains(got, "360°") {
 		t.Errorf("things for the scene: %s", got)
+	}
+	_, said = send(chatReq{Message: `use make_game [{"name":"boat","kind":"picture","look":"the boat of that painting, with a sail"}]`}) // a scene has no pictures of its own
+	if got := said["asset_status"]; !strings.Contains(got, "depth: 0.6, thing: true, height: 0.4") || !strings.Contains(got, "`boat` takes the place of the one it was made for") {
+		t.Errorf("the painting's boat after a scene: %s %s", said["make_assets"], got)
 	}
 
 	// Written again, a message goes by the skill it went with. Of three it calls the last is left out, and counts for nothing.
@@ -446,6 +451,27 @@ func TestMoreLayersThanAPaintingHas(t *testing.T) {
 	how, _, _ := ts.assetStatus(context.Background(), toolArgs{WaitSeconds: 60})
 	if !strings.Contains(plan, "Left out g and h: more than a message may have made here (7 pictures).") || !strings.Contains(how, "7 of 7 assets ready") || !strings.Contains(how, "{ src: 'assets/f.png', depth: 1,") {
 		t.Errorf("with make_assets: %s\n%s", plan, how)
+	}
+}
+
+// A painting whose sky couldn't be painted is still a whole one: its page is written from what there is, and not changed, since
+// there's none yet.
+func TestAPaintingWithoutItsSky(t *testing.T) {
+	o := newToolsOllama(t)
+	const w, h = 480, 270
+	pic := layerDrawn(t, w, h, litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255})
+	a, send := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
+		if strings.Contains(look, "a night sky") {
+			return nil, errors.New("it broke")
+		}
+		return pic, nil
+	})
+	a.skills.installBuiltins()
+	o.next(toolsSay("These four.\n\n```chimera-assets\n"+layersAsk+"\n```"), toolsSay(paintedPage))
+	sess, _ := send(chatReq{Message: "/parallax a harbor at night", Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil)})
+	by := afterReplies(t, a, sess.ID, 4).Messages[2].Content
+	if !strings.Contains(by, `"sky" couldn't be made`) || !strings.Contains(by, "{ src: 'assets/hills.png', depth: 0.2, top: 0.5") || !strings.Contains(by, "Now write the whole page, as one complete HTML file") || strings.Contains(by, "In the page's own list") {
+		t.Errorf("it's told\n%s", by)
 	}
 }
 
