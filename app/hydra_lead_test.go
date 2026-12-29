@@ -554,6 +554,26 @@ func TestAPieceWithASlipGoesBack(t *testing.T) {
 	}
 }
 
+// Whoever rewrites something the chat has sees all of it, not its first lines.
+func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay("## May\n\n" + strings.Repeat("Blossom. ", 900) + "\n\n## December\n\nThe last line of all."))
+	gen := hydraSends(t, a, chatReq{Message: "Poems, please."})
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	o.answers = func(string) string { return "Funny." }
+	hydraSends(t, a, chatReq{SessionID: gen.sessionID, Message: "Make all of them funnier."})
+	hydraDone(t, a, gen.sessionID)
+	asked, _, _ := o.got()
+	if len(asked) != 5 || strings.Contains(lastOf(asked[0]), "The last line of all.") {
+		t.Fatalf("%d prompts, and the question how it's done has more than it needs", len(asked))
+	}
+	for i, req := range asked[1:] {
+		if !strings.Contains(lastOf(req), "The last line of all.") {
+			t.Errorf("prompt %d doesn't have the end of what's to be changed", i+1)
+		}
+	}
+}
+
 // Each piece writes its titles its own way; put together they look alike.
 func TestThePiecesTitlesLookAlike(t *testing.T) {
 	code := "```sh\n# not a title\n```"

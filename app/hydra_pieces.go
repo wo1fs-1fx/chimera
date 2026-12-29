@@ -131,8 +131,8 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 		return nil, errors.New("no computer is there for it")
 	}
 	before := ""
-	if l.before != "" {
-		before = "\n" + l.before
+	if l.lately != "" {
+		before = "\n" + l.lately
 	}
 	most := clampInt(3*len(l.lanes()), 6, hydraPiecesMost)
 	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
@@ -200,8 +200,8 @@ func pieceFault(m SessionMessage) string {
 
 func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
 	before := ""
-	if l.before != "" {
-		before = l.before + "\n"
+	if l.lately != "" {
+		before = l.lately + "\n"
 	}
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal
