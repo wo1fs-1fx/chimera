@@ -14,7 +14,7 @@ import (
 
 // Hydra, the switch (hydra_lead.go): a message is cut into pieces, whoever is free does them, and a program puts them together.
 
-const threePieces = `{"how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
+const threePieces = `{"title": "Three seasons", "how": "One piece for each season.", "keep": "Two sentences each, no headings.", "pieces": [{"title": "Spring", "ask": "Write about spring."}, {"title": "Summer", "ask": "Write about summer."}, {"title": "Autumn", "ask": "Write about autumn."}]}`
 
 // hydraDone waits until nobody leads the chat's run any more.
 func hydraDone(t *testing.T, a *App, chat string) (*Session, *LongRun) {
@@ -47,7 +47,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	if len(s.Messages) != 2 || s.Messages[0].Content != "Write about spring, summer and autumn." || s.Messages[1].Content != "Buds.\n\nHeat.\n\nLeaves." {
 		t.Errorf("the chat: %+v", s.Messages) // the one that came back empty is asked for again, and stands in its place
 	}
-	if !r.Hydra || r.State != "done" || len(r.Steps) != 5 || r.Says != "One piece for each season." || r.Steps[0].Says != "3 pieces" {
+	if r.Title != "Three seasons" || !r.Hydra || r.State != "done" || len(r.Steps) != 5 || r.Says != "One piece for each season." || r.Steps[0].Says != "3 pieces" {
 		t.Errorf("its run: %+v", r)
 	}
 	if j := r.phase("join"); j.Began == nil || j.Ended == nil {
@@ -74,7 +74,7 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	if _, err := a.startHydra(hydraAsk{chatReq: chatReq{SessionID: id, Message: "And winter?", Model: "eyes:12b", Here: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if s, r = hydraDone(t, a, id); len(s.Messages) != 4 || s.Messages[3].Content != "Snow." || len(r.Steps) != 2 || r.State != "done" || r.Title != "And winter?" {
+	if s, r = hydraDone(t, a, id); len(s.Messages) != 4 || s.Messages[3].Content != "Snow." || len(r.Steps) != 2 || r.State != "done" || r.Title != "Hydra" {
 		t.Errorf("the second: %+v, %+v", s.Messages, r)
 	}
 	if first := s.Messages[1].LongRun; len(first.Steps) != 5 || first.State != "done" {

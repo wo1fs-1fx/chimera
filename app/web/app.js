@@ -5374,7 +5374,7 @@ const railSess = () => (chat.current && chat.sess && chat.sess.loaded && chat.se
 
 function railModel(eng, task) {
   let h = "";
-  if (task) h = `<b>${esc(pickedModel().model || "Best available")}</b><span class="sub">It cuts the work into pieces${hydraBetter() ? " and reads them together" : ""}. A computer that has it does its pieces with it, another with its biggest.</span>`;
+  if (task) h = `<b>${esc(pickedModel().model || "Best available")}</b><span class="sub">It cuts the work into pieces${hydraBetter() ? " and reads them together" : ""}. A computer without it uses its biggest model.</span>`;
   else if (eng) {
     h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
@@ -8396,7 +8396,7 @@ function fitSelect(sel) {
   if (sel.style.width !== w) sel.style.width = w;
 }
 if (document.fonts) document.fonts.ready.then(() => { if (S && view === "chat") refreshPickers(); }); // measured again in their own letters
-const idlePlaceholder = () => hydraOn() ? "What should your computers work on?" : `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
+const idlePlaceholder = () => hydraOn() ? (innerWidth > 520 ? "What should your computers work on?" : "What's the work?") : `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
 // Offline uses the model you choose: there's no "best" to fall back on.
 function needsModel() {
   if (!offline() || $("#sel-model").value) return false;

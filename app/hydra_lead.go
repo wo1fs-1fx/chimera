@@ -59,6 +59,7 @@ type hydraPiece struct {
 }
 
 type hydraCut struct {
+	Title  string        `json:"title"`
 	How    string        `json:"how"`
 	Keep   string        `json:"keep"` // what every piece keeps to
 	Pieces []*hydraPiece `json:"pieces"`
@@ -137,7 +138,7 @@ func (a *App) startHydra(req hydraAsk) (*Session, error) {
 		l.before = strings.TrimSuffix(contextBlock(h), "The task:\n")
 	}
 	now := time.Now()
-	run := &LongRun{Hydra: true, Title: titleFrom(goal), State: "working", Began: now, Phases: []RunPhase{{ID: "cut", Name: "Cut into pieces", Of: 1}, {ID: "pieces", Name: "The pieces"}}}
+	run := &LongRun{Hydra: true, Title: "Hydra", State: "working", Began: now, Phases: []RunPhase{{ID: "cut", Name: "Cut into pieces", Of: 1}, {ID: "pieces", Name: "The pieces"}}}
 	if req.Better {
 		for n := 1; n <= hydraRounds; n++ {
 			run.Phases = append(run.Phases, RunPhase{ID: improvePhase(n), Name: fmt.Sprintf("Improve it, round %d", n)})
@@ -340,7 +341,7 @@ const hydraCutWords = `Several computers are going to work on the request below 
 - "keep" is what makes them fit together: the language, the tone, the form and length of each, the names and numbers they share.
 
 Answer with this JSON and nothing else:
-{"how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
+{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
 %s
 The request:
 %s`
@@ -366,13 +367,16 @@ func (l *hydraLead) cutUp() error {
 		l.cut = hydraCut{Pieces: []*hydraPiece{{}}}
 	}
 	if len(l.cut.Pieces) == 1 { // the request itself, in its own words
-		l.cut.How = "It's best from one hand, so one computer does it."
+		l.cut.How = "One computer does all of it: it's best from one hand."
 		l.cut.Pieces[0].Title, l.cut.Pieces[0].Ask = titleFrom(l.goal), ""
 	}
 	for i, p := range l.cut.Pieces {
 		p.n = i + 1
 	}
 	l.says(chat, countOf(len(l.cut.Pieces), "piece", "pieces"))
+	if title := shortLine(strings.TrimSpace(l.cut.Title), 60); title != "" { // your message stands right above it: its first words again say nothing
+		_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Title = title; return nil })
+	}
 	return nil
 }
 

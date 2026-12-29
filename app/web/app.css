@@ -680,10 +680,12 @@ details.tool-call.err > summary { color: var(--amber); }
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid rgba(147,212,238,.45); background: rgba(147,212,238,.08); color: var(--ice); font-size: 12px;
 }
+.hydra-badge::before, .hydra-more::before { content: none !important; } /* its icon says it */
 .hydra-badge .chi { width: 13px; height: 13px; }
 .hydra-badge[aria-pressed="false"] { border-color: var(--edge-soft); background: none; color: var(--pewter); }
 .hydra-badge[aria-pressed="false"]:hover { color: var(--silver); border-color: var(--edge); }
 .hydra-badge.cant { opacity: .5; }
+#hydra-set .check:has(input:disabled) { opacity: .5; cursor: default; }
 .hydra-more { margin-left: -4px; border-color: transparent; background: none; padding: 4px 6px; }
 .hydra-more:hover { color: var(--silver); }
 .mode-badge { border-color: var(--edge); background: var(--panel-2); color: var(--silver); }

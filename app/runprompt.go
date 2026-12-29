@@ -49,7 +49,7 @@ func (a *App) bestLocalModel(want string, caps []string, prefer, preferModel str
 
 // notOffline is why a message sent Offline can't go to a model that Ollama has run somewhere else.
 func notOffline(m ModelInfo) string {
-	return m.Name + " runs on " + m.Remote + ", not on this computer, so an Offline chat can't use it: pick another model, or Hydra 1.0 in place of Offline (Session, Model)"
+	return m.Name + " runs on " + m.Remote + ", not on this computer, so an Offline chat can't use it: pick another model, or Network in place of Offline (Session, Model)"
 }
 
 func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, preferModel string) (ModelInfo, bool) {

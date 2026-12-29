@@ -15,7 +15,7 @@ function page({ mode = "hydra", pick = "", engines = [], devices = [], own = [m(
   const env = { $, S: { device: { id: "here", name: "Studio", owner: "Alex" }, network: { joined: true, devices } }, offline: () => mode === "offline", engineFor: (v) => engines.find((e) => e.model === v), pickedModel: () => ({ model: pick }),
     normModel: (n) => n, forChat: (x) => !/^hydra:/.test(x.name), lendingDevices: () => devices.filter((d) => d.lending), ollamaModels: () => own, sameOwner: (a, b) => a === b, deviceLabel: (n) => n, shortModel: (n) => n,
     esc: (s) => String(s), plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, setProp: (e, k, v) => { e[k] = v; }, setText: (e, v) => { e.text = v; }, setHTML: (e, v) => { e.html = v; }, toast: (w) => said.push(w), localStorage: { getItem: () => null, setItem: (k, v) => calls.push(["kept", k, v]) },
-    refreshPickers() {}, idlePlaceholder: () => "", composeCalls() {}, railSoon() {}, showRailAt() {}, autosize() {}, keepChatModel() {}, setBusy() {}, renderMessages: () => calls.push(["empty"]), loadSessions: async () => {}, openSession: async (id) => calls.push(["open", id]),
+    refreshPickers() {}, idlePlaceholder: () => "", composeCalls() {}, railSoon() {}, innerWidth: 1300, showRailAt() {}, autosize() {}, keepChatModel() {}, setBusy() {}, renderMessages: () => calls.push(["empty"]), loadSessions: async () => {}, openSession: async (id) => calls.push(["open", id]),
     chat: { files: [], count: 0, current: "" }, chatBody: (x) => ({ session_id: "", model: pick, twins: true, thinking: "high", ...x }), messageEl: (x) => ({ m: x, isConnected: true, remove() { this.gone = true; } }),
     api: async (how, url, body) => { calls.push([how, url, body]); if (body.message === "no") throw new Error("There's no room."); return { id: "c1" }; } };
   $("#chk-hydra").checked = on; $("#chk-better").checked = better; $("#chk-private").checked = priv;
@@ -56,7 +56,7 @@ for (const [what, o] of [["Offline", { mode: "offline" }], ["Big One answers by 
   const [, url, body] = p.calls.find((c) => c[0] === "POST");
   same([url, body], ["/api/hydra", { session_id: "", model: "", message: "Ten short texts", better: true }], "what's sent: no second agent, no thinking");
   const run = p.$("#messages").children[1].m.long_run;
-  same([run.hydra, run.state, run.title, run.phases.map((x) => x.name)], [true, "working", "Ten short texts", ["Cut into pieces", "The pieces", "Improve it, round 1", "Improve it, round 2", "Improve it, round 3", "Put together"]], "its block is there at once");
+  same([run.hydra, run.state, run.title, run.phases.map((x) => x.name)], [true, "working", "Hydra", ["Cut into pieces", "The pieces", "Improve it, round 1", "Improve it, round 2", "Improve it, round 3", "Put together"]], "its block is there at once");
   same(p.calls.pop(), ["open", "c1"], "and then the chat as Chimera has it");
   p = page({ devices: three, on: true });
   p.$("#prompt").value = "no";

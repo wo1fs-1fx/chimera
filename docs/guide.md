@@ -2,7 +2,7 @@
 
 Everything Chimera does. New here? Start with [Get started](../README.md#get-started). What worked and what didn't when we tried it all ourselves is in [What we've tried](what-we-tried.md).
 
-[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
+[How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Hydra](#hydra-all-your-computers-on-one-message) · [Long tasks](#long-tasks) · [Two agents take turns](#two-agents-take-turns-romulus--remus) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
 Chimera is an app for macOS, Windows and Linux that runs AI models on your own computers and links them into one shared **pool**, so that a chat, a big job or a tool can use whichever of them fits it best. One computer is enough to begin with. Friends can join your pool too, and [credits](#credits) keep that fair, much like at [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender. Chimera works in the background, whether its window is open or not.
 
@@ -170,15 +170,14 @@ On **Network**, press **Connect**. Your models are now available to the pool, an
 
 Do 1 to 3 again on each computer. On the same Wi-Fi they find each other within about 20 seconds: one hosts, the rest join. Press **Connect** on each, and they show up on the **Network** tab. For friends on other networks, see [Connecting over the internet](#connecting-over-the-internet).
 
-### 7. Try a long task
+### 7. Have all of them work on one message
 
-In **Chat**, open **Session** on the right and, under **Model**, turn on **Send my messages as long tasks**. Then describe a bigger job and send it. For example:
+In **Chat**, click **Hydra** below the message box, describe some work with many parts, and press **Start**. For example:
 
-- *"Write a Python script that sorts the photos in a folder into subfolders by year."*
-- *"Write a 1,000-word beginner's guide to home networking."*
-- *"Build a Blender scene of a desk with a lamp, a mug and a book, with a camera that shows them all."*
+- *"Write a beginner's guide to home networking in eight chapters."*
+- *"Write a short text for each of these twenty products: …"*
 
-The chat shows the plan, then each step with the computer and model working on it, and finally the combined result. Switch on **Keep going until done** too, and the task card also shows each round and what the checks found. See [Long tasks](#long-tasks).
+The chat shows who does which piece, and under it what came of all of them. See [Hydra](#hydra-all-your-computers-on-one-message).
 
 <p align="center">
   <img src="screenshots/long-task.png" width="860" alt="A long task in progress: four steps running on three different computers, planned by Hydra 1.0">
@@ -214,13 +213,13 @@ Six tabs run along the top.
 | **Thinking** | Appears for a model that can think before it answers: off or on, or how much (more takes longer). For a model on Ollama 0.40.21 or newer it offers the levels Ollama lists for that model (Qwen4: off, low, medium, high, xhigh and max) and starts on the model's own setting; a model that can only think shows none. |
 | The ring | With an engine: how full its context window is. Click it for the details. |
 
-Small tags beside them say when **Offline**, **Long task**, **Romulus & Remus** or **Docs** is on; click one to change it in Session.
+**Hydra** beside them has all your computers work on your messages. Small tags say when **Offline**, **Romulus & Remus** or **Docs** is on; click one to change it in Session.
 
 **Session**, the panel on the right of a chat (the **Session** button shows or hides it), holds the rest:
 
 | Part | What it shows |
 |---|---|
-| **Model** | **Hydra 1.0** or **Offline**. Hydra 1.0 uses your whole network: other computers' models and Heads, and long tasks. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. With Hydra 1.0 picked, **Send my messages as long tasks** and **Keep going until done** are here too (see [Long tasks](#long-tasks)). **Romulus & Remus** has a second agent check each reply (see [Two agents take turns](#two-agents-take-turns-romulus--remus)). |
+| **Model** | **Network** or **Offline**. Network uses all of yours: other computers' models and Heads. Offline keeps everything on this computer: only its own models (you pick one) and its own Heads, and nothing is looked up on the web. Below that, what answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. **Hydra** has all your computers work on a message, with who they are and **Keep improving for a few rounds** below it (see [Hydra](#hydra-all-your-computers-on-one-message)). **Romulus & Remus** has a second agent check each reply (see [Two agents take turns](#two-agents-take-turns-romulus--remus)). |
 | **Context** | What takes up the window, part by part, as a grid of squares: Chimera's note, the tools, your notes, your messages, its replies, its thinking and so on. With an engine, the slider changes its window, or for a model that grows, how far its chats grow (**Grows to**). **Compact** turns the older part of a long chat into a short summary for the model, so there's room for more: one click, and the line beside it says about how many tokens it sums up. The chat's first message goes whole, and so do its newest one or two exchanges while they're small beside the rest. An engine writes the summary itself with its thinking off, taking its turn like a reply; in another model's chat a model in Ollama on your computer does. **Auto compact** does it by itself, before your next message, each time you've sent as many as you set (10 to begin with), if there's enough to sum up (about 1,000 tokens). It's kept with the chat, and new chats start the way you last left it. The whole chat stays on the page: **See it** shows the summary, and **Undo** sends it all again. **What the model is told…** opens the words it gets besides yours: Chimera's note to it (its system prompt, which a chat keeps as it began), what goes along with your newest message, such as the time and which of your computers take jobs, and each of its tools. To tell your chats something yourself, use your memory or a group's notes. |
 | **Folder** | The chat's folder: pages written in the chat load their files from it, an engine's tools read it, and **Save files** writes into it. |
 | **Files it's seen** | The files you attached, what Chimera made of them (turntables, web GLBs), the files the model read, listed, searched, looked at, wrote, ran or checked with its tools, and what it asked your other computers. |
@@ -280,9 +279,25 @@ The computer's **Settings → Your phone** lists each paired phone with the size
 
 It's plain http, so use it on your own Wi-Fi, not a café's: only phones you paired get in, but what they send isn't encrypted. The computer has to be on with Chimera open. Turning the switch off closes the phone's port.
 
+## Hydra: all your computers on one message
+
+One switch, below the message box and in **Session → Model**. Off, one model answers. On, the send button says **Start**, and all your computers that are lending work on your message:
+
+1. **The model you picked cuts it into pieces** that don't need each other, up to twelve, and says what all of them keep to: the language, the form, the length.
+2. **Whoever is free takes the next piece.** A computer that has your model uses it, another its biggest. A piece that comes back empty or broken off goes to another computer once more.
+3. **Chimera puts them together,** in order. No model writes all of it out again, so it takes about as long as the pieces do.
+
+It's for work with many parts: a report, a pile of mails, texts for twenty products. A short question, or a single program, page or picture, comes from one computer, since that's better from one hand.
+
+**Keep improving for a few rounds** has your model read all the pieces together, and those it finds something in are written again, by up to three rounds. It takes longer.
+
+It shows as [a run](#a-long-run-in-one-chat): the steps, each piece with its computer, and the whole log of each. **Stop** keeps the pieces that are done. A chat can hold several, one after another.
+
+What it can't do yet: take pictures, files, styles or skills along, or work with an [engine](#your-own-big-model-and-files). With **Offline** on it's away.
+
 ## Long tasks
 
-Chat is for questions. A **long task** is for jobs too big for one reply: a small web app, a report, a Blender scene. In **Session → Model**, with **Hydra 1.0** picked, turn on **Send my messages as long tasks**, then describe the job.
+A **long task** is the older way to share out a job, from before Hydra was a switch. Those you have stay as they are in their chats, and a script can still start one (`POST /api/task`).
 
 1. **Plan.** A planner splits the job into 2 to 7 steps and says which steps need another step's output. It's the helper model (Hydra 1.0) when a computer has it, otherwise the biggest model in the pool.
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general. When your message holds what the job is about, such as a contract, a table or a pile of mails, every worker gets all of it with its step. The computer you ask on takes steps too, while it's connected and nothing else goes on there, also with a model you don't share or that's too big to lend. When no step waits any more, it also does one that takes much longer on another computer: the step's line says **and here too**, and whichever is done first counts. As soon as you write to a model there, it gives its step to the others.
@@ -399,7 +414,7 @@ A panel under the reply shows whose turn it is. When they're done, **What they f
 - **Offline** keeps both on this computer.
 - **A model with tools, or an engine,** changes its files itself: Remus tries out or reads the files it wrote, and its reply goes on from what he found before you get the answer.
 
-A short answer isn't gone over. A few lines of Python are only run. Long tasks have a review of their own, so the switch is away while **Send my messages as long tasks** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
+A short answer isn't gone over. A few lines of Python are only run. Long tasks have a review of their own, so the switch is away while **Hydra** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
 
 ## Heads
 

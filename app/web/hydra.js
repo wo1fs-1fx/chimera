@@ -40,7 +40,7 @@ function hydraNote(on, who) {
   if (!on) return "One model answers. Switch it on for work with many parts, like a report, a pile of mails or ten short texts.";
   if (!who.length) return "No computer has a model for this yet.";
   if (who[0].alone) return "No computer is lending right now, so this one does the pieces, one after the other.";
-  return `Your model cuts the work into pieces, whoever is free takes the next one, and Chimera puts them together. A single program or page comes from one computer.${who.some((w) => w.here) ? "" : " This computer isn't lending, so it only does the cutting."}`;
+  return `Whoever is free takes the next piece, and Chimera puts them together. A single program or page comes from one computer.${who.some((w) => w.here) ? "" : " This computer isn't lending, so it only does the cutting."}`;
 }
 
 // syncHydra shows the switch as it stands: by the message box, and in Session with its options.
@@ -54,7 +54,7 @@ function syncHydra() {
   badge.classList.toggle("cant", !!cant);
   setProp(badge, "title", cant || (on ? "Hydra is on: all your computers work on your message. Click to switch it off" : "Hydra: have all your computers work on your message"));
   setProp(more, "hidden", !on || !who.length);
-  setText(more, `${plural(who.length, "computer")}${hydraBetter() ? ", a few rounds" : ""}`);
+  setText(more, `${plural(who.length, "computer")}${hydraBetter() && innerWidth > 520 ? ", a few rounds" : ""}`); // a phone: one line
   if (on) setHTML($("#hydra-who"), who.map((w) => `<li><span class="led ice"></span><span class="nm"><bdi>${esc(w.name)}</bdi></span><span class="how" title="${esc(w.model)}">${esc(shortModel(w.model))}</span></li>`).join(""));
 }
 
@@ -74,7 +74,7 @@ function hydraChanged() {
 }
 
 // hydraFirst is a run's block before Chimera has said anything: the message is on its way.
-const hydraFirst = (text, better) => ({ hydra: true, title: text.replace(/\s+/g, " ").slice(0, 60), state: "working", began: new Date().toISOString(), steps: [],
+const hydraFirst = (better) => ({ hydra: true, title: "Hydra", state: "working", began: new Date().toISOString(), steps: [],
   phases: [{ id: "cut", name: "Cut into pieces", of: 1 }, { id: "pieces", name: "The pieces" }, ...(better ? [1, 2, 3].map((n) => ({ id: `improve ${n}`, name: `Improve it, round ${n}` })) : []), { id: "join", name: "Put together" }] });
 
 // sendHydra sends what's in the message box to all your computers. A message that's refused goes back into the box.
@@ -83,7 +83,7 @@ async function sendHydra(text) {
   delete body.twins;
   delete body.thinking;
   if (empty) { box.innerHTML = ""; chat.count = 0; }
-  const mine = messageEl({ role: "user", content: text }, chat.count), el = messageEl({ role: "assistant", content: "", long_run: hydraFirst(text, body.better) }, chat.count + 1);
+  const mine = messageEl({ role: "user", content: text }, chat.count), el = messageEl({ role: "assistant", content: "", long_run: hydraFirst(body.better) }, chat.count + 1);
   box.append(mine, el);
   chat.count += 2;
   box.scrollTop = box.scrollHeight;
