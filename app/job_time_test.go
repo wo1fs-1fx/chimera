@@ -98,7 +98,7 @@ func TestAJobHandsInWhatItHasWhenItsTimeIsUp(t *testing.T) {
 	wasTime, wasWord := jobTime, jobLastWord
 	defer func() { jobTime, jobLastWord = wasTime, wasWord }()
 	jobTime, jobLastWord = 700*time.Millisecond, 10*time.Millisecond
-	long := strings.Repeat("The harbor was calm, and the crew went on with its work. ", 5)
+	long, none := strings.Repeat("The harbor was calm, and the crew went on with its work. ", 5), "list: not done: FX1 hadn't answered after 1 second"
 	for name, c := range map[string]struct {
 		says, file, line string
 		lists            float64
@@ -107,10 +107,10 @@ func TestAJobHandsInWhatItHasWhenItsTimeIsUp(t *testing.T) {
 	}{
 		"a list, half way": {"## Two\n" + long + "\n\n## Three\n" + long + "\nAnd th", "## One\n" + long + "\n\n## Two\n" + long + "\n\n## Three\n" + long,
 			"saved as `list.md` (8 lines); its time was up (1 second) before it had ended, so the end of it is missing: it ends with “…", 100, false, 0},
-		"nothing yet, and slowly":            {"", "", "list: not done: FX1 hadn't answered after 1 second", 100, true, 0},
-		"nothing yet, as quick as it lists":  {"", "", "list: not done: FX1 hadn't answered after 1 second", 40, false, 0},
-		"nothing yet, and it lists no speed": {"", "", "list: not done: FX1 hadn't answered after 1 second", 0, false, 0},
-		"nothing yet, beside another":        {"", "", "list: not done: FX1 hadn't answered after 1 second", 200, false, 2}, // that's not its computer's fault
+		"nothing yet, and slowly":            {"", "", none, 100, true, 0},
+		"nothing yet, as quick as it lists":  {"", "", none, 40, false, 0},
+		"nothing yet, and it lists no speed": {"", "", none, 0, false, 0},
+		"nothing yet, beside another":        {"", "", none, 200, false, 2}, // that's not its computer's fault
 	} {
 		big := j27
 		big.TokS = c.lists
