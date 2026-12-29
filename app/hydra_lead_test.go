@@ -127,6 +127,12 @@ func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	}
 }
 
+func numCtx(req map[string]any) float64 {
+	o, _ := req["options"].(map[string]any)
+	n, _ := o["num_ctx"].(float64)
+	return n
+}
+
 // What one computer does is written as without Hydra, word for word, and most of it without asking anybody.
 func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	a, o := switchApp(t)
@@ -144,7 +150,7 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	}
 	waitSaved(t, a, plain)
 	without, _, _ := o.got()
-	if len(with) != 1 || len(without) != 1 || with[0]["num_ctx"] != without[0]["num_ctx"] || strings.SplitN(lastOf(with[0]), "[Chimera", 2)[0] != strings.SplitN(lastOf(without[0]), "[Chimera", 2)[0] {
+	if len(with) != 1 || len(without) != 1 || numCtx(with[0]) != numCtx(without[0]) || strings.SplitN(lastOf(with[0]), "[Chimera", 2)[0] != strings.SplitN(lastOf(without[0]), "[Chimera", 2)[0] {
 		t.Errorf("with Hydra on %v, without %v", with, without)
 	}
 	// Nothing that can be read, and a way there isn't: one computer.
@@ -153,6 +159,9 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 		gen = hydraSends(t, a, chatReq{Message: seasons})
 		if s, _ = a.sessions.Get(gen.sessionID); s.Messages[1].Content != "Done." || s.Messages[1].LongRun != nil {
 			t.Errorf("%s: %+v", x, s.Messages[1])
+		}
+		if asked, _, _ := o.got(); len(asked) != 2 || numCtx(asked[0]) == 0 || numCtx(asked[0]) != numCtx(asked[1]) || asked[0]["think"] != false {
+			t.Errorf("%s: the question goes with another window than the reply, so the model is loaded twice: %v and %v", x, asked[0]["options"], asked[1]["options"])
 		}
 	}
 }
