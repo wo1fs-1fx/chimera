@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import sys
 import time
 
@@ -30,7 +31,7 @@ class Told(Exception):
     """Something's not to be had, in words for whoever asked."""
 
 
-here = {"folder": "", "name": "scene", "saved": None, "seen": None, "looks": None, "files": {}}
+here = {"folder": "", "name": "scene", "saved": None, "seen": None, "looks": None, "files": {}, "rendered": []}
 
 
 # ---------- how it starts ----------
@@ -65,20 +66,33 @@ class Held:
 
 
 def on_the_processor():
-    """Whatever a script set: EEVEE and Workbench need a window's graphics, and end a Blender without one."""
+    """Whatever a script set, a render goes through Cycles on the processor and stops in time: EEVEE and Workbench need a window's
+    graphics, and end a Blender without one. Gives what to put back afterwards: the scene's own settings are the person's to have."""
+    undo = []
+
+    def hold(of, name, value):
+        if hasattr(of, name) and getattr(of, name) != value:
+            undo.append((of, name, getattr(of, name)))
+            setattr(of, name, value)
     for s in bpy.data.scenes:
-        if s.render.engine != "CYCLES":
-            s.render.engine = "CYCLES"
-        s.cycles.device = "CPU"
+        hold(s.render, "engine", "CYCLES")
+        hold(s.cycles, "device", "CPU")
         if not 0 < s.cycles.time_limit <= RENDER_SECONDS:
-            s.cycles.time_limit = RENDER_SECONDS
-        if hasattr(s.cycles, "denoising_use_gpu"):
-            s.cycles.denoising_use_gpu = False
-        if hasattr(s.render, "compositor_device"):
-            s.render.compositor_device = "CPU"
+            hold(s.cycles, "time_limit", RENDER_SECONDS)
+        hold(s.cycles, "denoising_use_gpu", False)
+        hold(s.render, "compositor_device", "CPU")
         side = max(s.render.resolution_x, s.render.resolution_y) * s.render.resolution_percentage / 100
         if side > RENDER_SIDE:
-            s.render.resolution_percentage = max(1, int(s.render.resolution_percentage * RENDER_SIDE / side))
+            hold(s.render, "resolution_percentage", max(1, int(s.render.resolution_percentage * RENDER_SIDE / side)))
+    return undo
+
+
+def put_back(undo):
+    for of, name, value in reversed(undo or []):
+        try:
+            setattr(of, name, value)
+        except (AttributeError, ReferenceError, TypeError):
+            pass
 
 
 def inside(path):
@@ -103,12 +117,12 @@ def may_write(path):
 
 
 def before_render(kw):
-    on_the_processor()
     if kw.get("animation"):
         raise RuntimeError("An animation takes longer than a script may run here (two minutes). Render single frames: "
                            "scene.frame_set(24), then bpy.ops.render.render(write_still=True).")
+    undo = on_the_processor()
     if not kw.get("write_still"):
-        return None
+        return undo
     scene = bpy.data.scenes.get(kw.get("scene", "")) or bpy.context.scene
     was = scene.render.filepath
     at = os.path.join(here["folder"], was[2:] if was.startswith("//") else was)  # (a scene that isn't saved has no folder for "//")
@@ -123,7 +137,9 @@ def before_render(kw):
                 break
         scene.render.filepath = to
         print("The picture is %s in this chat's folder" % os.path.basename(with_ending(scene, to)) + (": a script can't write to %s." % was if name != "picture" else "."))
-    return scene, was
+    undo.append((scene.render, "filepath", was))
+    here["rendered"].append(with_ending(scene, scene.render.filepath))
+    return undo
 
 
 def with_ending(scene, path):
@@ -135,14 +151,6 @@ def with_ending(scene, path):
     return (root if end.lower() in PICTURES + (".exr", ".tif", ".tiff", ".bmp", ".tga") else path) + right
 
 
-def after_render(kept):
-    if kept:
-        try:
-            kept[0].render.filepath = kept[1]
-        except ReferenceError:
-            pass
-
-
 real_op = bpy.ops._op_create_function
 
 
@@ -150,9 +158,9 @@ def hold_operators():
     def create(module, func):
         op = real_op(module, func)
         if (module, func) == ("render", "render"):
-            return Held(op, before_render, after_render)
+            return Held(op, before_render, put_back)
         if (module, func) in (("object", "bake"), ("object", "bake_image")):
-            return Held(op, lambda kw: on_the_processor())
+            return Held(op, lambda kw: on_the_processor(), put_back)
         if (module, func) in (("render", "opengl"), ("render", "play_rendered_anim")):
             def refused(*args, **kw):
                 raise RuntimeError("bpy.ops.render.%s needs a window, which this Blender doesn't have: use bpy.ops.render.render(write_still=True)" % func)
@@ -317,20 +325,20 @@ def appearance():
 
 
 def pictures_there():
-    """The pictures in the chat's folder and one below, with when they were written."""
-    out = {}
-    top = here["folder"]
+    """The pictures in the chat's folder, with when they were written, and those that were rendered into one below. (What a script
+    paints for its materials it puts below, and nobody asked to see it.)"""
+    top, out = here["folder"], {}
     try:
-        for d in [top] + [e.path for e in os.scandir(top) if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")][:40]:
-            try:
-                for e in os.scandir(d):
-                    if e.name.lower().endswith(PICTURES) and e.is_file(follow_symlinks=False):
-                        st = e.stat(follow_symlinks=False)
-                        out[os.path.relpath(e.path, top)] = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                pass
+        at = [e.path for e in os.scandir(top) if e.name.lower().endswith(PICTURES)]
     except OSError:
-        pass
+        return out
+    for p in at + here["rendered"]:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and inside(p):
+            out[os.path.relpath(os.path.realpath(p), os.path.realpath(top))] = (st.st_mtime_ns, st.st_size)
     return out
 
 
@@ -627,7 +635,9 @@ def named(of, scene):
     if want in ("", "everything", "all", "scene", "the scene", "room", "the room", "whole scene", "entire scene"):
         if not any(o.name.lower() == want for o in scene.objects):
             return None
-    every = list(scene.objects)
+    every, some = list(scene.objects), [p for p in re.split(r"\s*[,;]\s*|\s+and\s+", of.strip()) if p]
+    if len(some) > 1 and not any(o.name.lower() == want for o in every):  # several of them
+        return [o for p in some for o in named(p, scene) or []]
     for test in (lambda o: o.name.lower() == want, lambda o: any(c.name.lower() == want for c in o.users_collection),
                  lambda o: re.sub(r"[\W_]+", " ", o.name.lower()).startswith(re.sub(r"[\W_]+", " ", want)), lambda o: words(want) and words(want) <= words(o.name)):
         got = [o for o in every if test(o)]

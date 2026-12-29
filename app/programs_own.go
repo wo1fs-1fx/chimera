@@ -109,7 +109,7 @@ func ownBlenderNote(called func(tool string) string) string {
 	return strings.Join(append(parts, seen,
 		"When a script goes wrong you're told the line. What stands before it was done, so mend that line and go on from there: all of it once more would make things twice.",
 		"The scene is saved in the chat's folder by itself after each script, and the person gets it with a 3D model of it: don't save or export it yourself. "+
-			"For a finished picture give the scene lamps and a camera and render it to \"//picture.png\". A script has two minutes and no internet, and writes only in the chat's folder."), "\n\n")
+			"For a finished picture give the scene lamps and a camera and render it to \"//picture.png\". A script has two minutes and no internet. It reads and writes only in the chat's folder, where what was there before stays as it is."), "\n\n")
 }
 
 // ownToolNamed is the tool that only a Blender of a chat's own has, by its name in a chat.
