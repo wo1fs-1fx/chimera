@@ -10,6 +10,26 @@ import (
 	"time"
 )
 
+// openPlain opens a file or a folder and waits for nobody: a pipe that nobody writes to would hold whoever opens it for ever.
+func openPlain(full string) (*os.File, error) {
+	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err == nil && !st.Mode().IsRegular() && !st.IsDir() {
+		err = &fs.PathError{Op: "open", Path: full, Err: errNoFile}
+	}
+	if err == nil {
+		err = syscall.SetNonblock(int(f.Fd()), false) // from here on it's like any other
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // setTime gives an open file its date.
 func setTime(f *os.File, at time.Time) {
 	t := syscall.NsecToTimeval(at.UnixNano())

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http/httptest"
 	"os"
@@ -343,6 +344,34 @@ func TestAPipeAmongAPagesFiles(t *testing.T) {
 			t.Errorf("%s %v %v", at, was, err)
 		}
 	})
+}
+
+// Nor one that takes a file's place at the very moment it's opened: whoever looked before saw a file there. A file that's opened
+// so is read like any other.
+func TestAPipeInAFilesPlaceIsntWaitedFor(t *testing.T) {
+	dir := resolved(t.TempDir())
+	pipe := filepath.Join(dir, "picture.png")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skip(err)
+	}
+	pipeless(t, "a picture", dir, func() {
+		if _, err := readReal(pipe); !errors.Is(err, errNoFile) {
+			t.Errorf("a pipe is read: %v", err)
+		}
+	})
+	putFile(t, filepath.Join(dir, "plan.txt"), "Paint the hall.")
+	f, err := openReal(filepath.Join(dir, "plan.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	how, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETFL, 0)
+	if b, err := io.ReadAll(f); err != nil || string(b) != "Paint the hall." || errno != 0 || how&syscall.O_NONBLOCK != 0 {
+		t.Errorf("a file: %q %v, opened with %#x", b, err, how)
+	}
+	if in, err := readDir(dir); err != nil || len(in) != 2 {
+		t.Errorf("a folder: %v %v", in, err)
+	}
 }
 
 // A program that a command leaves behind in a session of its own ends with it, even when it was started with another

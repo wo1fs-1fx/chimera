@@ -12,6 +12,9 @@ import (
 // openedAt: Windows isn't asked. No program of a model's is kept to a folder there, so none has to go round.
 func openedAt(*os.File) (string, bool) { return "", false }
 
+// openPlain: a pipe isn't in a folder on Windows.
+func openPlain(full string) (*os.File, error) { return os.Open(full) }
+
 func renameIn(a *heldFolder, from string, b *heldFolder, to string) error {
 	return renameOver(a.at(from), b.at(to)) // util.go
 }

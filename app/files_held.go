@@ -21,7 +21,10 @@ import (
 	"time"
 )
 
-var errElsewhere = errors.New("the folder it's in leads somewhere else now")
+var (
+	errElsewhere = errors.New("the folder it's in leads somewhere else now")
+	errNoFile    = errors.New("it isn't an ordinary file")
+)
 
 // isAt says whether an open file or folder is the one at a real path, one that no link leads to.
 func isAt(f *os.File, full string) bool {
@@ -53,10 +56,11 @@ func sameSpot(a, b string) bool {
 	return plain(a) == plain(b)
 }
 
-// openReal opens a file or a folder by its real path, and none that a link leads to now.
+// openReal opens a file or a folder by its real path, and none that a link leads to now. What's neither, like a pipe that a
+// program has just put in a file's place, is an error (openPlain).
 func openReal(full string) (*os.File, error) {
 	for range 3 { // a program that saves a file puts a new one in its place, at that very moment too
-		f, err := os.Open(full)
+		f, err := openPlain(full)
 		if err != nil || isAt(f, full) {
 			return f, err
 		}
@@ -317,7 +321,7 @@ func (h *heldFolder) openAs(name string, how int) (*os.File, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() && !st.IsDir() {
-		return nil, &fs.PathError{Op: "open", Path: h.at(name), Err: errors.New("it isn't an ordinary file")}
+		return nil, &fs.PathError{Op: "open", Path: h.at(name), Err: errNoFile}
 	}
 	f, err := h.root.OpenFile(name, how, 0)
 	if err != nil {
