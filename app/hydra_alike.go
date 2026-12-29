@@ -9,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -177,12 +176,16 @@ func (l *hydraLead) lent(model string) string {
 
 // alone is how many parts this computer does at once when there's nobody to hand them to: as many answers as its model
 // gives. 0 while somebody lends.
-func (l *hydraLead) alone() int {
-	lanes := l.lanes()
-	if slices.ContainsFunc(lanes, func(on hydraLane) bool { return !on.here }) {
+func (l *hydraLead) alone() (n int) {
+	if len(l.lenders()) > 0 {
 		return 0
 	}
-	return len(lanes)
+	for _, on := range l.lanes() {
+		if on.here {
+			n++
+		}
+	}
+	return n
 }
 
 // ---------- the list in a file ----------
@@ -240,9 +243,8 @@ func longCells(text string) string {
 	if !long || len(rows) < 2 || len(rows[0]) < 2 {
 		return ""
 	}
-	if slices.ContainsFunc(rows[0], func(s string) bool { // it's a thing already, and names no columns
-		_, err := strconv.ParseFloat(s, 64)
-		return err == nil || strings.Contains(s, "<br>") || len(s) > pileNameMost
+	if slices.ContainsFunc(rows[0], func(s string) bool { // it's a thing already: what names a column is a word or a few, and no number
+		return strings.ContainsAny(s, "0123456789!?") || strings.Contains(s, "<br>") || strings.Count(s, " ") > 3
 	}) {
 		names := make([]string, len(rows[0]))
 		for i := range names {
