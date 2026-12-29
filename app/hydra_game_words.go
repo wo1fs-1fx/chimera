@@ -62,7 +62,7 @@ var gameShown = map[string]string{
 	"boomerang": "every: 0.7; in fire: G.shot({ x, y, vx: 300, vy: 0, damage: 2, pierce: true, life: 2, art: 'bullet', step(b, dt) { b.vx -= 420 * dt; } });",
 	"wave":      "every: 0.3; in fire: G.shot({ x, y, vx: 260, vy: 0, damage: 1, art: 'bullet', step(b, dt) { b.vy = Math.cos(b.t * 12) * 200; } });",
 	"bounces":   "every: 0.4; in fire: G.shot({ x, y, vx: 220, vy: 60, gravity: 600, bounce: true, damage: 1.5, art: 'bullet' });",
-	"splits":    "every: 0.7; in fire: G.shot({ x, y, vx: 240, vy: -60, gravity: 200, burst: 5, damage: 2, art: 'bullet' }); (the frame makes the pieces; with bounce or pierce it never breaks)",
+	"splits":    "every: 0.7; in fire: G.shot({ x, y, vx: 240, vy: -60, gravity: 200, burst: 5, damage: 2, art: 'bullet' }); (the frame makes the pieces; with bounce it never breaks)",
 	"chains":    "every: 0.5; in fire: G.shot({ x, y, vx: 320, vy: 0, chain: 3, damage: 1.2, art: 'bullet' });",
 	"short":     "every: 0.1; in fire: G.shot({ x, y, vx: 300, vy: 0, damage: 0.5, life: 0.25, pierce: true, art: 'bullet' });",
 }
