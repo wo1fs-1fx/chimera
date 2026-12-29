@@ -657,6 +657,19 @@ func TestAMessageBecomesATable(t *testing.T) {
 	if len(s.Messages[1].Pages) != 1 || len(s.Messages[1].Files) != 1 || !strings.Contains(r.Says, "5 rows") {
 		t.Errorf("%+v", s.Messages[1])
 	}
+	// A few words may only be so long: a model that has said them could go on for minutes. And nobody but them is told so.
+	asked, _, _ := o.got()
+	short := 0
+	for _, req := range asked {
+		opts, _ := req["options"].(map[string]any)
+		n, _ := opts["num_predict"].(float64)
+		if strings.Contains(lastOf(req), "One thing that may belong in it is") && n == 250+3*90 {
+			short++
+		}
+	}
+	if short < 5 {
+		t.Errorf("%d readings with a limit of %d prompts", short, len(asked))
+	}
 	// With web search switched off it isn't offered.
 	offers := func() bool {
 		l := a.newHydraLead(s.ID, chatReq{Here: true, Model: "eyes:12b"}, parkMessage)

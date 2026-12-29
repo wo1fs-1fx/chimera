@@ -57,6 +57,7 @@ const (
 	tableColumnsMost = 12
 	tableRepairs     = 2 // how often what a program finds goes back
 	tablePlanTime    = 12 * time.Minute
+	tablePlanTokens  = 2600
 )
 
 const tablePlanWords = `Today is %s. Somebody asks for a table of real things, and several computers are going to fill it in from the web, a row each. Don't fill it in. Say what goes into it, so that readers who each look up one thing and never talk to each other all do the same.
@@ -110,13 +111,13 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 	}
 	l.phase("columns", 1, "")
 	before := again
-	if l.before != "" {
-		before = "\n" + l.before + "\n" + before
+	if chat := firstOf(l.lately, l.before); chat != "" {
+		before = "\n" + chat + "\n" + before
 	}
 	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), truncate(l.goal, 8000), before)
 	job := hydraJob[*tablePlan]{Key: "plan", Fit: func(on hydraLane) bool { return 10*on.params >= 9*best.params }}
 	job.Do = func(ctx context.Context, on hydraLane) (*tablePlan, error) {
-		q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Words: words, Most: answerTime(on, 1500)}
+		q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Words: words, Most: answerTime(on, tablePlanTokens), Tokens: tablePlanTokens}
 		var kept *tablePlan
 		least := 0
 		for turn := 0; ; turn++ {
@@ -588,7 +589,7 @@ func countsIn(message string) (all []int) {
 // frame is what everybody who works on the table is told of it.
 func (p *tablePlan) frame() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\n%s", time.Now().Format("January 2, 2006"), truncate(p.message, 1500), p.Row)
+	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\nMany make it together, and a program puts it together. You do one small part of the work, which comes last here, and nothing else: no table, no page.\n%s", time.Now().Format("January 2, 2006"), truncate(p.message, 1500), p.Row)
 	if len(p.Belongs) > 0 {
 		b.WriteString("\nIt belongs when: " + strings.Join(p.Belongs, "; "))
 	}

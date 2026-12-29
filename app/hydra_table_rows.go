@@ -60,9 +60,9 @@ type tableRead struct {
 	doubts  map[int]string
 	asks    []int // columns for a second reader
 	second  *tableTold
-	looked  int   // how many rounds a second reader has been through
-	differ  []int // columns two differ on, -1 for whether it belongs
-	done    bool
+
+	differ []int // columns two differ on, -1 for whether it belongs
+	done   bool
 }
 
 // tableTold is what a reader said of a thing.
@@ -98,9 +98,7 @@ func (r *tableRun) ask(ctx context.Context, on hydraLane, q hydraPrompt) (hydraS
 const (
 	tableReadChars = 7500 // of a thing's pages that go to a reader; a slow computer gets less
 	tableFactChars = 700  // of what one list says of it
-	// tableAnswerMost is how many tokens an answer about one thing may have, by the time it takes: it has a few words. Somebody
-	// who goes on and on is called off, and another one asked.
-	tableAnswerMost = 900
+
 )
 
 const tableRowWords = `%s
@@ -123,6 +121,8 @@ const tableRowBack = `A program held your answers against the lines. These don't
 %s
 
 Answer only these again, in the same form, each with the number of its line, so that they hold. Where no line says it, write NOT THERE. No remarks and no reasons.`
+
+const tableRowForm = `Give the answer in its form alone now, beginning with the word BELONGS, without remarks or reasons.`
 
 const tableThirdWords = `%s
 
@@ -407,13 +407,21 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		want = append(want, r.p.Columns[k].told(i+1))
 		form = append(form, fmt.Sprintf("%d: the answer [line]", i+1))
 	}
-	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, tableAnswerMost),
+	long := 250 + 90*len(cols) // tokens
+	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, long), Tokens: long,
 		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
 	}
 	belongs, why, answers := readAnswers(said.Text, len(cols))
+	if belongs == nil && len(answers) == 0 || said.Msg.Cut && len(answers) < len(cols) && (belongs == nil || *belongs) { // it thought aloud, and never came to it
+		q.Chat, q.Words = said.Chat, tableRowForm
+		if said, err = r.ask(ctx, on, q); err != nil {
+			return told, err
+		}
+		belongs, why, answers = readAnswers(said.Text, len(cols))
+	}
 	if belongs == nil && len(answers) == 0 {
 		return told, errors.New("it didn't answer in the form")
 	}
@@ -462,7 +470,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 				list = append(list, s)
 			}
 		}
-		if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, tableAnswerMost), Words: fmt.Sprintf(tableRowBack, strings.Join(list, "\n"))}); err == nil {
+		if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, long), Tokens: long, Words: fmt.Sprintf(tableRowBack, strings.Join(list, "\n"))}); err == nil {
 			_, _, answers = readAnswers(again.Text, len(cols))
 			had := map[int]tableCell{}
 			for i := range bad {
@@ -532,15 +540,14 @@ func (r *tableRun) readAll(things []*tableThing) {
 	for i, t := range things {
 		jobs[i] = hydraJob[tableTold]{Key: fmt.Sprint(i),
 			Fit: func(hydraLane) bool { r.mu.Lock(); defer r.mu.Unlock(); return t.got },
-			Do: func(mine context.Context, on hydraLane) (tableTold, error) {
-				told, err := r.readRow(mine, on, t, r.every(), t.name)
-				if err == nil {
-					if cols := r.firstRead(t, told); len(cols) > 0 {
-						looking.Add(1)
-						go func() { defer looking.Done(); r.more(ctx, t, cols) }() // it goes on after this reading
-					}
+			Do: func(ctx context.Context, on hydraLane) (tableTold, error) {
+				return r.readRow(ctx, on, t, r.every(), t.name)
+			},
+			Done: func(told tableTold) {
+				if cols := r.firstRead(t, told); len(cols) > 0 {
+					looking.Add(1)
+					go func() { defer looking.Done(); r.more(ctx, t, cols) }()
 				}
-				return told, err
 			}}
 	}
 	hydraShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
@@ -590,9 +597,6 @@ func (r *tableRun) readAll(things []*tableThing) {
 func (r *tableRun) firstRead(t *tableThing, told tableTold) (look []int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t.read { // somebody else was quicker
-		return nil
-	}
 	t.read, t.first, t.belongs, t.whyNot = true, told.by, told.belongs, told.why
 	if len(told.cells) == 0 && !told.belongs {
 		if told.why != "no page about it was found" {
@@ -680,13 +684,8 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 				defer r.mu.Unlock()
 				return !t.looking && (on.device != t.first || !r.someoneBut(on.device))
 			},
-			Do: func(ctx context.Context, on hydraLane) (tableTold, error) {
-				told, err := r.readRow(ctx, on, t, cols, title)
-				if err == nil {
-					r.secondRead(t, cols, told, round)
-				}
-				return told, err
-			}})
+			Do:   func(ctx context.Context, on hydraLane) (tableTold, error) { return r.readRow(ctx, on, t, cols, title) },
+			Done: func(told tableTold) { r.secondRead(t, cols, told) }})
 		t.asks = nil
 	}
 	r.steps += len(jobs)
@@ -698,13 +697,10 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 }
 
 // secondRead holds a second reader's answers against the first's.
-func (r *tableRun) secondRead(t *tableThing, cols []int, told tableTold, round int) {
+func (r *tableRun) secondRead(t *tableThing, cols []int, told tableTold) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t.looked > round { // done over, and somebody else was quicker
-		return
-	}
-	t.second, t.looked = &told, round+1
+	t.second = &told
 	if told.belongs != t.belongs {
 		if told.why == "no page about it was found" {
 			return
@@ -803,7 +799,7 @@ func (r *tableRun) decide(ctx context.Context, on hydraLane, t *tableThing, diff
 	for i := range differ {
 		form = append(form, fmt.Sprintf("POINT %d: A", i+1))
 	}
-	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, tableAnswerMost),
+	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, 400), Tokens: 400,
 		Words: fmt.Sprintf(tableThirdWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
 	if err != nil {
 		return nil, err

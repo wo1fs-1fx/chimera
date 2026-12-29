@@ -344,10 +344,19 @@ func nameLines(answer string, most int) (out []string) {
 		}
 	}
 	if at := namesHereRe.FindAllStringIndex(answer, -1); at != nil { // before that it may have thought aloud
-		answer = answer[at[len(at)-1][1]:]
-		if end := namesEndRe.FindStringIndex(answer); end != nil {
-			answer = answer[:end[0]]
+		best := ""
+		for i, m := range at { // one who thinks better of it writes them again: the last whole list counts, else the longest
+			part := answer[m[1]:]
+			if i+1 < len(at) {
+				part = answer[m[1]:at[i+1][0]]
+			}
+			if end := namesEndRe.FindStringIndex(part); end != nil {
+				best = part[:end[0]]
+			} else if len(part) > len(best) {
+				best = part
+			}
 		}
+		answer = best
 	}
 	for _, l := range strings.Split(answer, "\n") {
 		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
@@ -389,7 +398,7 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	}
 	var mu sync.Mutex
 	var found []tableFound
-	put := func(f ...tableFound) {
+	put := func(f []tableFound) {
 		mu.Lock()
 		found = append(found, f...)
 		mu.Unlock()
@@ -422,7 +431,7 @@ func (r *tableRun) find() ([]*tableThing, error) {
 		fetching.Add(1)
 		go func() {
 			defer fetching.Done()
-			put(r.findRepos(ctx)...)
+			put(r.findRepos(ctx))
 		}()
 	}
 
@@ -431,35 +440,33 @@ func (r *tableRun) find() ([]*tableThing, error) {
 		names = max(names, 4)
 	}
 	l.phase("find", 0, p.Row)
-	var jobs []hydraJob[int]
+	var jobs []hydraJob[[]tableFound]
 	for i := range names {
 		corner := p.corner(i)
-		jobs = append(jobs, hydraJob[int]{Key: fmt.Sprint("names ", i), Do: func(ctx context.Context, on hydraLane) (int, error) {
-			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "What it knows: " + corner, Doing: "writing", Words: fmt.Sprintf(tableNamesWords, p.frame(), corner, tableNamesEach)})
+		jobs = append(jobs, hydraJob[[]tableFound]{Key: fmt.Sprint("names ", i), Done: put, Do: func(ctx context.Context, on hydraLane) (all []tableFound, err error) {
+			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "What it knows: " + corner, Doing: "writing", Most: answerTime(on, 700), Tokens: 700, Words: fmt.Sprintf(tableNamesWords, p.frame(), corner, tableNamesEach)})
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
 			got := nameLines(said.Text, tableNamesEach)
 			for _, n := range got {
-				put(tableFound{name: n, by: fmt.Sprint("model ", i)})
+				all = append(all, tableFound{name: n, by: fmt.Sprint("model ", i)})
 			}
 			l.says(said.Chat, countOf(len(got), "name", "names"))
-			return len(got), nil
+			return all, nil
 		}})
 	}
 	for i, s := range slots {
-		jobs = append(jobs, hydraJob[int]{Key: fmt.Sprint("page ", i),
+		jobs = append(jobs, hydraJob[[]tableFound]{Key: fmt.Sprint("page ", i), Done: put,
 			Fit: func(hydraLane) bool { mu.Lock(); defer mu.Unlock(); return s.page != nil || s.over },
-			Do: func(ctx context.Context, on hydraLane) (int, error) {
+			Do: func(ctx context.Context, on hydraLane) ([]tableFound, error) {
 				mu.Lock()
 				pg := s.page
 				mu.Unlock()
 				if pg == nil {
-					return 0, nil
+					return nil, nil
 				}
-				got, err := r.namesOn(ctx, on, pg)
-				put(got...)
-				return len(got), err
+				return r.namesOn(ctx, on, pg)
 			}})
 	}
 	hydraShare(l, hydraPool{Until: until, Tries: 2}, jobs)
@@ -658,7 +665,7 @@ func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (fo
 	b.WriteString("\nITS WORDS, parts of them\n")
 	b.WriteString(strings.Join(r.namingLines(pg, 5200), "\n") + "\n")
 	title := firstOf(pg.title, webHost(pg.url)) + " (" + webHost(pg.url) + ")"
-	said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "Names on a page: " + shortLine(siteTitle(title), 90), Doing: "reading", Words: fmt.Sprintf(tablePageWords, r.p.frame(), title, b.String(), tableNamesEach+20)})
+	said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "Names on a page: " + shortLine(siteTitle(title), 90), Doing: "reading", Most: answerTime(on, 900), Tokens: 900, Words: fmt.Sprintf(tablePageWords, r.p.frame(), title, b.String(), tableNamesEach+20)})
 	if err != nil {
 		return nil, err
 	}
@@ -838,7 +845,7 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 			jobs = append(jobs, hydraJob[vote]{Key: fmt.Sprint(i, " ", v), Do: func(ctx context.Context, on hydraLane) (vote, error) {
 				var got vote
 				stay := 0
-				q := hydraPrompt{Phase: "find", Title: title, Doing: "reading", Words: fmt.Sprintf(tableLookWords, r.p.frame(), strings.TrimSpace(b.String()), pick)}
+				q := hydraPrompt{Phase: "find", Title: title, Doing: "reading", Most: answerTime(on, 450), Tokens: 450, Words: fmt.Sprintf(tableLookWords, r.p.frame(), strings.TrimSpace(b.String()), pick)}
 				said, err := r.ask(ctx, on, q)
 				if err != nil {
 					return got, err
@@ -971,7 +978,7 @@ func (r *tableRun) missing(things []*tableThing, found []tableFound) []*tableThi
 	for i := range asks {
 		corner := p.corner(i + 1)
 		jobs = append(jobs, hydraJob[[]string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) ([]string, error) {
-			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "What's missing: " + corner, Doing: "thinking", Words: fmt.Sprintf(tableMoreWords, p.frame(), have, corner, tableNamesEach/2)})
+			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "What's missing: " + corner, Doing: "thinking", Most: answerTime(on, 500), Tokens: 500, Words: fmt.Sprintf(tableMoreWords, p.frame(), have, corner, tableNamesEach/2)})
 			got := nameLines(said.Text, tableNamesEach/2)
 			if err == nil {
 				l.says(said.Chat, countOf(len(got), "name", "names"))

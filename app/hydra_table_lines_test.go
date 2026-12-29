@@ -119,6 +119,10 @@ func TestNamesInAnAnswer(t *testing.T) {
 	if !slices.Equal(got, []string{"Cedar Ridge", "Elk Canyon"}) {
 		t.Errorf("%q", got)
 	}
+	// And one who writes them again and is cut off in the middle, to what was whole.
+	if got = nameLines("NAMES:\nCedar Ridge\nElk Canyon\nEND\nWait, better:\nNAMES:\nCedar", 40); !slices.Equal(got, []string{"Cedar Ridge", "Elk Canyon"}) {
+		t.Errorf("%q", got)
+	}
 }
 
 // Only words of the subject are searched for.
