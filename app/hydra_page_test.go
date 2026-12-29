@@ -54,7 +54,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	}
 	slots := func(n int) func(*DeviceView) { return func(d *DeviceView) { d.Slots = n } }
 	me := func(change func(*DeviceView), up bool) DeviceView {
-		return device("me", "Studio", change, model("eyes:12b", 12, places(3)), model("plain:30b", 30, places(3)), model("big:200b", 200, engine(up)))
+		return device("me", "Studio", change, model("eyes:12b", 12, places(3)), model("plain:30b", 30, places(3)), model("big", 200, engine(up)))
 	}
 	attic := device("attic", "Attic", slots(2), model("mid:14b", 14), model("mid:14b-quick", 14, quick), model("mid:14b-guess", 14, guessed), model(helperModel, 400), model("huge:200b", 200, tooBig), model("faulty:70b", 70, sick), model("far:90b", 90, cloud), model("asked:120b", 120, engine(true), named))
 	laptop := device("laptop", "Laptop", slots(9), model("small:9b", 9), model("own:35b", 35, engine(false)))
@@ -97,7 +97,11 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 		}
 		var who []string
 		n := map[string]int{}
-		lanes := a.hydraLanes(private, name)
+		q := hydraAsker{want: name, private: private, engine: strings.HasPrefix(want, "engine:")}
+		if p := strings.SplitN(want, ":", 3); p[0] == "dev" && len(p) == 3 {
+			q.target = p[1]
+		}
+		lanes := a.hydraLanes(q)
 		for _, l := range lanes {
 			k := l.name + ": " + l.model
 			if n[k]++; n[k] == 1 {
@@ -118,13 +122,19 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	add("one that's only used by its name", "dev:attic:asked:120b", false, false, all...)
 	add("only my devices", "", false, true, all...)
 	add("this one doesn't lend", "", false, false, me(func(d *DeviceView) { d.Lending = false }, false), attic)
-	add("an engine is up here", "engine:big", true, false, me(slots(4), true), attic, laptop)
+	add("the chat's engine is up here", "engine:big", true, false, me(slots(4), true), attic, laptop)
 	add("an engine is up here and isn't lent", "engine:big", true, false, device("me", "Studio", nil, model("eyes:12b", 12)), attic)
 	add("an engine is up here and nobody else is", "engine:big", true, false, device("me", "Studio", nil, model("eyes:12b", 12)))
 	add("an engine is picked and not up", "engine:big", false, false, me(slots(4), false), attic)
 	add("its person needs this one", "", false, false, me(func(d *DeviceView) { d.GivesWay = true }, false), attic)
 	add("its person needs this one and nobody else is there", "", false, false, me(func(d *DeviceView) { d.GivesWay = true }, false))
 	add("Ollama is off here", "", false, false, me(func(d *DeviceView) { d.OllamaOK = false }, false), attic)
+	add("another engine is up here", "here:eyes:12b", true, false, me(slots(4), true), attic, laptop)
+	add("one picked here that isn't shared", "here:tiny:4b", false, false, me(slots(4), false), device("old", "Old", nil, model("mid:9b", 9)))
+	add("a cable pair's layers fill two of them", "", false, false, me(func(d *DeviceView) { d.Pairs = []PairView{{Role: "helper", State: "holding"}} }, false), attic,
+		device("cable", "Cable", func(d *DeviceView) { d.Pairs = []PairView{{Role: "host", State: "ready"}} }, model("mid:14b", 14)))
+	add("small ones beside a big one", "", false, false, me(slots(4), false), device("old", "Old", nil, model("little:9b", 9)), device("other", "Other", nil, model("some:12b", 12)))
+	add("one lent by name only, picked on its computer", "dev:attic:asked:120b", false, false, me(slots(4), false), attic)
 	b, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +143,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	if err := os.WriteFile(f, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Studio: big:200b x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 9: "Attic: mid:14b-quick x2"} {
+	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2"} {
 		if cases[i].Who != want {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
 		}

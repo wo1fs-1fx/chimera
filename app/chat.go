@@ -101,6 +101,7 @@ type generation struct {
 	id, sessionID string
 	run           string         // the long run its chat is a step of (long_run.go)
 	onStep        func(genEvent) // tells it which computer has the step
+	led           bool           // by whoever leads the run, and not something you write on there
 
 	mu        sync.Mutex
 	content   strings.Builder
@@ -249,6 +250,8 @@ type chatReq struct {
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
+	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill.
+	plain bool
 
 	phone bool // it came from a paired phone (phoneOf)
 }
@@ -460,7 +463,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// What the message calls by name (/signal, /kanban-board: skills_command.go).
 	var called []Skill
-	if g.app.skills != nil && kept.By != byChimera {
+	if g.app.skills != nil && kept.By != byChimera && !req.plain {
 		called = calledIn(text, g.app.skills.List())
 	}
 	if why := g.app.noLayersWhy(sess, req, called); why != "" { // /parallax without a picture tool (assets_layers.go)
@@ -771,7 +774,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
 			skills.onto, skills.whole = skills.onto && gen.edit != nil, false // it answers with edits
-		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto:
+		case !req.Regenerate && imgData == nil && gen.edit == nil && g.app.config().SkillsAuto && !req.plain:
 			skills = g.app.skillJobFor(sess, text, req, false)
 		}
 	}
@@ -826,7 +829,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
 	if gen.run = sess.StepOf; req.Step != nil {
-		gen.run = req.Step.Run
+		gen.run, gen.led = req.Step.Run, true
 	}
 	if gen.run != "" {
 		gen.onStep = func(ev genEvent) { go g.app.stepOn(gen.run, sess.ID, ev) }
@@ -875,6 +878,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// soon as it starts (each run checks gen.cancelled as it sets its own cancel).
 	here := req.Here || req.Offline || req.Target == ""
 	giveWay := func() {
+		if req.Step != nil && !here { // a run's step on another computer: nothing begins here
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		gen.mu.Lock()
@@ -948,7 +954,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	go func() {
-		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, text, history) { // all your computers do it (hydra_lead.go)
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: giveWay}) { // all your computers do it (hydra_lead.go)
 			return
 		}
 		write()
@@ -1658,6 +1664,10 @@ func (g *GenManager) Cancel(id string) error {
 	}
 	gen.mu.Lock()
 	gen.cancelled = true
+	if gen.final != nil && gen.final.Hydra { // it has just become a run
+		gen.mu.Unlock()
+		return g.app.stopRun(gen.sessionID)
+	}
 	fn := gen.cancelFn
 	stepID := gen.stepID
 	if gen.stepOver {

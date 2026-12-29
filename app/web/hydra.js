@@ -10,6 +10,7 @@
 const HYDRA_KEY = "chimera.hydra", HYDRA_BETTER = "chimera.hydra.better"; // how the switch and its option were last left
 const HYDRA_BIG = "a game with many worlds, a big table, a pile of mails, a set of texts"; // what goes to all of them
 const HYDRA_SEATS = 4; // answers at once at one computer, at most (hydraSeatsMost)
+const HYDRA_SMALL = 20, HYDRA_SHARE = 0.4; // models under both (billions, and a share of the biggest) don't take part (withoutSmall)
 
 // hydraCant is why nothing can go to all your computers now, "" when it can.
 const hydraCant = () => (offline() ? "Offline keeps everything on this computer. Pick Network to use Hydra." : "");
@@ -21,31 +22,49 @@ const hydraEngineUp = (e) => ["starting", "ready", "stopping"].includes(e.status
 const hydraNeeded = () => (S.network.devices || []).some((d) => d.id === S.device.id && d.gives_way); // this computer, by its person
 
 // hydraWho is the computers that take part now, each with the model it uses and how many answers that gives at once. It's
-// hydraLanes in Go once more, rule for rule: TestThePageKnowsWhoTakesPart holds the two against each other.
+// hydraLanesOf in Go once more, rule for rule: TestThePageKnowsWhoTakesPart holds the two against each other.
 function hydraWho() {
-  const want = normModel(pickedModel().model), only = $("#chk-private").checked, up = (S.engines || []).some(hydraEngineUp), speed = (m) => m.tok_s || m.est_tok_s || 0;
-  const best = (list, takes) => {
-    const can = (list || []).filter((m) => forChat(m) && !m.by_name_only && takes(m) && !m.remote && !m.fault && m.fits !== "too_big"), size = (m) => m.params_b || 0;
-    return can.find((m) => want && normModel(m.name) === want) || can.reduce((a, b) => (!a || size(b) > size(a) || (size(b) === size(a) && speed(b) > speed(a)) ? b : a), null);
+  const pick = pickedModel(), want = normModel(pick.model), only = $("#chk-private").checked, up = (S.engines || []).some(hydraEngineUp), speed = (m) => m.tok_s || m.est_tok_s || 0;
+  const best = (list, takes, named) => {
+    const asked = (m) => want && normModel(m.name) === want, size = (m) => m.params_b || 0;
+    const can = (list || []).filter((m) => forChat(m) && (!m.by_name_only || (named && asked(m))) && takes(m) && !m.remote && !m.fault && m.fits !== "too_big");
+    return can.find(asked) || can.reduce((a, b) => (!a || size(b) > size(a) || (size(b) === size(a) && speed(b) > speed(a)) ? b : a), null);
   };
-  const row = (name, m, n, here) => ({ name, model: m.name, seats: Math.min(Math.max(n || 1, 1), HYDRA_SEATS), here }), out = [];
-  for (const d of lendingDevices()) {
-    if (d.draining || d.gives_way || (only && !sameOwner(d.owner, S.device.owner))) continue;
-    const here = d.id === S.device.id, slots = Math.max(d.slots || 0, 1);
-    const m = best(d.models, here ? (x) => !!x.engine === up && (!x.engine || !!x.loaded) : (x) => x.engine || d.ollama_ok); // here an engine that's up has the graphics chip to itself
-    if (m) out.push(row(deviceLabel(d.name, d.owner), m, m.places > 0 ? Math.min(slots, m.places) : slots, here));
+  const row = (name, m, n, here) => ({ name, model: m.name, seats: Math.min(Math.max(n || 1, 1), HYDRA_SEATS), here, size: m.params_b || 0 });
+  const seats = (d, m, here) => { const slots = Math.max(d.slots || 0, 1); return row(deviceLabel(d.name, d.owner), m, m.places > 0 ? Math.min(slots, m.places) : slots, here); };
+  const layers = (d) => (d.pairs || []).some((p) => ["starting", "ready", "stopping", "holding"].includes(p.state)); // its memory is full of a cable pair's model
+  const takesPart = (d) => d.online && d.lending && !d.draining && !d.gives_way && !layers(d) && (d.ollama_ok || (d.models || []).some((m) => m.engine));
+  const all = hydraReached() ? S.network.devices || [] : [], me = all.find((d) => d.id === S.device.id), out = [];
+  let at = 0; // where this computer stands among them
+  for (const d of all) {
+    if (d === me) { at = out.length; continue; }
+    if (!takesPart(d) || (only && !sameOwner(d.owner, S.device.owner))) continue;
+    const named = pick.target === d.id, m = best(d.models, (x) => x.engine || d.ollama_ok, named);
+    if (!m || (named && normModel(m.name) !== want && (d.models || []).some((x) => normModel(x.name) === want))) continue; // the picked one doesn't take part, and another would push it out there
+    out.push(seats(d, m, false));
   }
-  if (out.some((w) => w.here) || ((up || (S.network.joined && hydraNeeded())) && out.length)) return out;
-  const m = best(ollamaModels(), (x) => !x.engine); // this computer takes part, lending or not
-  if (m) out.push(row(S.device.name || "This computer", m, m.places, true));
-  return out;
+  const own = () => { // this computer: an engine that's up, if it's lent; nothing beside the chat's own engine; else its Ollama, lending or not
+    const lends = me && takesPart(me);
+    if (engineFor($("#sel-model").value) || (me && layers(me))) return null;
+    if (up) { const m = lends && best(me.models, (x) => x.engine && (S.engines || []).some((e) => e.id === x.name && hydraEngineUp(e))); return m ? seats(me, m, true) : null; }
+    if (me && me.gives_way && out.length) return null;
+    const m = best(ollamaModels(), (x) => !x.engine, true);
+    if (!m) return null;
+    const lent = lends && (me.models || []).find((x) => !x.engine && normModel(x.name) === normModel(m.name)); // through the network, whose host then knows that it's busy
+    return lent ? seats(me, lent, true) : row(S.device.name || "This computer", m, m.places, true);
+  };
+  const mine = own();
+  if (mine) out.splice(at, 0, mine);
+  const top = Math.max(0, ...out.map((w) => w.size));
+  return out.filter((w) => w.size >= HYDRA_SHARE * top || w.size >= HYDRA_SMALL);
 }
+const hydraReached = () => !!S.network.joined && !S.network.away; // with the host out of reach nobody gets anything (askHub)
 
 // hydraAbsent is why this computer isn't among them, "" when there's nothing to say.
 function hydraAbsent(who) {
   if (!who.length || who.some((w) => w.here)) return "";
-  const eng = (S.engines || []).find(hydraEngineUp);
-  return eng ? `This computer isn't among them while ${eng.name} is running on it.` : hydraNeeded() ? "This computer isn't among them while another program of yours needs it." : "";
+  const eng = engineFor($("#sel-model").value) || (S.engines || []).find(hydraEngineUp);
+  return eng ? `This computer isn't among them while ${eng.name} ${hydraEngineUp(eng) ? "is running on it" : "has this chat"}.` : hydraNeeded() ? "This computer isn't among them while another program of yours needs it." : "";
 }
 
 // ---------- the switch ----------

@@ -202,24 +202,31 @@ func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 // What only the chat's own computer can do isn't cut up, however many things it is.
 func TestHydraLeavesWhatBelongsToTheChat(t *testing.T) {
 	a, _ := switchApp(t)
-	for want, change := range map[string]func(s *Session, m *SessionMessage, req *chatReq, gen *generation){
-		"": func(*Session, *SessionMessage, *chatReq, *generation) {},
-		"goes with files": func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) {
+	for want, change := range map[string]func(s *Session, m *SessionMessage, l *hydraLead, gen *generation){
+		"": func(*Session, *SessionMessage, *hydraLead, *generation) {},
+		"goes with files": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) {
 			m.Attached = []AttachedFile{{Path: "a.png"}}
 		},
-		"open program":        func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.WorkIn = []string{"blender"} },
-		"from your documents": func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.Docs = []string{"d"} },
-		"visual memory":       func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.VMC = &ChatVMC{On: true} },
-		"change to the page":  func(_ *Session, _ *SessionMessage, _ *chatReq, gen *generation) { gen.edit = &pageEditJob{} },
-		"step of a run":       func(s *Session, _ *SessionMessage, _ *chatReq, _ *generation) { s.StepOf = "r" },
-		"of Chimera's own":    func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) { m.By = byChimera },
-		"/parallax is made in": func(_ *Session, m *SessionMessage, _ *chatReq, _ *generation) {
-			m.Skills = []string{"pixel-art", "parallax"}
+		"open program":             func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.WorkIn = []string{"blender"} },
+		"from your documents":      func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.Docs = []string{"d"} },
+		"visual memory":            func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.VMC = &ChatVMC{On: true} },
+		"change to the page":       func(_ *Session, _ *SessionMessage, _ *hydraLead, gen *generation) { gen.edit = &pageEditJob{} },
+		"which only its own model": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.Folder = "/a/folder/of/yours" },
+		"has files": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) {
+			s.Messages = append([]SessionMessage{{Role: "user", Attached: []AttachedFile{{Path: "a.csv"}}}, {Role: "assistant"}}, s.Messages...)
+		},
+		"a script's run": func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) {
+			s.Messages = append([]SessionMessage{{Role: "user"}, {Role: "assistant", LongRun: &LongRun{State: "working"}}}, s.Messages...)
+		},
+		"step of a run":    func(s *Session, _ *SessionMessage, _ *hydraLead, _ *generation) { s.StepOf = "r" },
+		"of Chimera's own": func(_ *Session, m *SessionMessage, _ *hydraLead, _ *generation) { m.By = byChimera },
+		"/parallax is made in": func(_ *Session, _ *SessionMessage, l *hydraLead, _ *generation) {
+			l.called = []string{"pixel-art", "parallax"}
 		},
 	} {
-		s, req, gen := &Session{Messages: []SessionMessage{{Role: "user", Content: seasons}, {Role: "assistant"}}}, chatReq{Here: true, Model: "eyes:12b"}, &generation{}
-		change(s, &s.Messages[0], &req, gen)
-		l := a.newHydraLead("x", req, seasons)
+		s, gen := &Session{Messages: []SessionMessage{{Role: "user", Content: seasons}, {Role: "assistant"}}}, &generation{}
+		l := a.newHydraLead("x", chatReq{Here: true, Model: "eyes:12b"}, seasons)
+		change(s, &s.Messages[0], l, gen)
 		if got := l.fromOneHand(gen, s); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: %q", want, got)
 		}
@@ -596,16 +603,17 @@ func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
 		ms[i].Caps = []string{"completion"}
 	}
 	for want, name := range map[string]string{"": "mid:14b-quick", "small:4b": "small:4b", "elsewhere:7b": "mid:14b-quick", "huge:200b": "mid:14b-quick"} {
-		if m, ok := hydraModel(ms, want, noEngine); !ok || m.Name != name {
+		if m, ok := hydraModel(ms, want, false, func(m ModelInfo) bool { return !m.Engine }); !ok || m.Name != name {
 			t.Errorf("asked for %q: %q", want, m.Name)
 		}
 	}
-	if m, _ := hydraModel(ms, "", func(ModelInfo) bool { return true }); m.Name != "own:90b" {
+	if m, _ := hydraModel(ms, "", false, func(ModelInfo) bool { return true }); m.Name != "own:90b" {
 		t.Errorf("with engines: %q", m.Name)
 	}
 }
 
-// Who takes part: whoever lends, with an engine as well; here an engine only when it's up, and then nothing beside it.
+// Who takes part: whoever lends, with an engine as well. Here an engine only when it's up, and nothing beside the one that
+// has the chat.
 func TestWhoTakesPartInHydra(t *testing.T) {
 	model := func(name string, size float64, change func(*ModelInfo)) ModelInfo {
 		m := ModelInfo{Name: name, ParamsB: size, Caps: []string{"completion"}}
@@ -614,23 +622,37 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 		}
 		return m
 	}
-	engine := func(up bool) func(*ModelInfo) { return func(m *ModelInfo) { m.Engine, m.Loaded = true, up } }
-	devices := func(up bool) []DeviceView {
-		return []DeviceView{
-			{ID: "me", Name: "Studio", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{model("chat:30b", 30, func(m *ModelInfo) { m.Places = 3 }), model("big:200b", 200, engine(up))}},
-			{ID: "laptop", Name: "Laptop", Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 2, Models: []ModelInfo{model("small:9b", 9, nil), model("own:35b", 35, engine(false))}},
-			{ID: "sam", Name: "Sam's", Owner: "Sam", Online: true, Lending: true, OllamaOK: false, Slots: 1, Models: []ModelInfo{model("gone:70b", 70, nil), model("theirs:20b", 20, engine(true))}},
-			{ID: "off", Name: "Off", Owner: "Alex", Lending: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
-			{ID: "game", Name: "Plays", Owner: "Alex", Online: true, Lending: true, GivesWay: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
-			{ID: "mine", Name: "Doesn't lend", Owner: "Alex", Online: true, OllamaOK: true, Models: []ModelInfo{model("chat:30b", 30, nil)}},
+	engine := func(m *ModelInfo) { m.Engine = true }
+	named := func(m *ModelInfo) { m.Engine, m.ByNameOnly = true, true }
+	chat := model("chat:30b", 30, func(m *ModelInfo) { m.Places = 3 })
+	devices := func(change func(d []DeviceView)) []DeviceView {
+		d := []DeviceView{
+			{ID: "me", Name: "Studio", Owner: "Alex", Slots: 4, Models: []ModelInfo{chat, model("big:200b", 200, engine)}},
+			{ID: "laptop", Name: "Laptop", Owner: "Alex", Slots: 2, Models: []ModelInfo{model("small:9b", 9, nil), model("own:35b", 35, engine), model("asked:120b", 120, named)}},
+			{ID: "sam", Name: "Sam's", Owner: "Sam", Slots: 1, Models: []ModelInfo{model("theirs:20b", 20, engine)}},
+			{ID: "old", Name: "Old", Owner: "Alex", Slots: 1, Models: []ModelInfo{model("little:4b", 4, nil)}},
+			{ID: "off", Name: "Off", Owner: "Alex", Models: []ModelInfo{chat}},
+			{ID: "game", Name: "Plays", Owner: "Alex", GivesWay: true, Models: []ModelInfo{chat}},
+			{ID: "cable", Name: "Holds layers", Owner: "Alex", Models: []ModelInfo{chat}, Pairs: []PairView{{Role: "helper", State: "holding"}}},
+			{ID: "mine", Name: "Doesn't lend", Owner: "Alex", Models: []ModelInfo{chat}},
 		}
+		for i := range d {
+			d[i].Online, d[i].OllamaOK, d[i].Lending = d[i].ID != "off", d[i].ID != "sam", d[i].ID != "mine"
+		}
+		if change != nil {
+			change(d)
+		}
+		return d
 	}
-	who := func(up, private bool, want string) string {
-		lanes, _, _ := hydraLanesOf(devices(up), Config{DeviceID: "me", Owner: "Alex"}, up, private, want)
-		n := map[string]int{}
-		var order []string
-		for _, l := range lanes {
+	local := []ModelInfo{chat, model("mine:70b", 70, func(m *ModelInfo) { m.Places = 2 })} // the second isn't shared
+	who := func(d []DeviceView, up string, q hydraAsker) string {
+		here := hydraHere{up: up != "", runs: func(name string) bool { return name == up }, models: local}
+		n, order := map[string]int{}, []string{}
+		for _, l := range hydraLanesOf(d, Config{DeviceID: "me", DeviceName: "Studio", Owner: "Alex"}, here, q) {
 			k := l.name + " " + l.model
+			if l.here {
+				k = "here " + l.model
+			}
 			if n[k]++; n[k] == 1 {
 				order = append(order, k)
 			}
@@ -640,22 +662,40 @@ func TestWhoTakesPartInHydra(t *testing.T) {
 		}
 		return strings.Join(order, ", ")
 	}
+	at := func(i int, change func(d *DeviceView)) func([]DeviceView) {
+		return func(d []DeviceView) { change(&d[i]) }
+	}
+	const others = "Laptop own:35b ×2, Sam's theirs:20b ×1"
 	for _, x := range []struct {
-		up, private bool
-		want, who   string
+		what, up string
+		change   func([]DeviceView)
+		q        hydraAsker
+		who      string
 	}{
-		{false, false, "", "Studio chat:30b ×3, Laptop own:35b ×2, Sam's theirs:20b ×1"},
-		{false, true, "small:9b", "Studio chat:30b ×3, Laptop small:9b ×2"},
-		{true, false, "", "Studio big:200b ×4, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "the chat's model, picked here", q: hydraAsker{want: "chat:30b"}, who: "Studio chat:30b ×3, " + others}, // little:4b would write most of it
+		{what: "one picked here that isn't shared", q: hydraAsker{want: "mine:70b"}, who: "here mine:70b ×2, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "only my devices", q: hydraAsker{want: "chat:30b", private: true}, who: "Studio chat:30b ×3, Laptop own:35b ×2"},
+		{what: "this one doesn't lend", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.Lending = false }), who: "here chat:30b ×3, " + others},
+		{what: "a lent engine is up here", up: "big:200b", q: hydraAsker{want: "chat:30b"}, who: "Studio big:200b ×4, Laptop own:35b ×2, Sam's theirs:20b ×1"},
+		{what: "an engine that isn't lent is up here", up: "secret:300b", q: hydraAsker{want: "chat:30b"}, who: others},
+		{what: "the chat is an engine's, up or not", q: hydraAsker{want: enginePrefix + "big:200b", engine: true}, who: others},
+		{what: "and it's up", up: "big:200b", q: hydraAsker{want: enginePrefix + "big:200b", engine: true}, who: others},
+		{what: "its person needs this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.GivesWay = true }), who: others},
+		{what: "a cable pair's layers fill this one", q: hydraAsker{want: "chat:30b"}, change: at(0, func(d *DeviceView) { d.Pairs = []PairView{{Role: "helper", State: "holding"}} }), who: others},
+		{what: "one lent by name only, picked on its computer", q: hydraAsker{want: "asked:120b", target: "laptop"}, who: "here mine:70b ×2, Laptop asked:120b ×2, Sam's theirs:20b ×1"},
+		{what: "and picked elsewhere", q: hydraAsker{want: "asked:120b"}, who: "here mine:70b ×2, Laptop own:35b ×2, Sam's theirs:20b ×1"},
 	} {
-		if got := who(x.up, x.private, x.want); got != x.who {
-			t.Errorf("an engine up here %v, only mine %v, %q wanted: %s", x.up, x.private, x.want, got)
+		if got := who(devices(x.change), x.up, x.q); got != x.who {
+			t.Errorf("%s: %s, want %s", x.what, got, x.who)
 		}
 	}
-	d := devices(false)
-	d[0].GivesWay = true
-	if _, mine, needed := hydraLanesOf(d, Config{DeviceID: "me"}, false, false, ""); mine || !needed {
-		t.Errorf("its person needs this computer: %v %v", mine, needed)
+	alone := devices(nil)[:1]
+	alone[0].GivesWay = true
+	if got := who(alone, "", hydraAsker{want: "chat:30b"}); got != "here chat:30b ×3" {
+		t.Errorf("its person needs it, and nobody else is there: %s", got)
+	}
+	if got := who([]DeviceView{{ID: "old", Name: "Old", Online: true, Lending: true, OllamaOK: true, Models: []ModelInfo{model("little:4b", 4, nil)}}}, "x", hydraAsker{}); got != "Old little:4b ×1" {
+		t.Errorf("a small one is all there is: %s", got)
 	}
 }
 

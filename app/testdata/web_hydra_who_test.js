@@ -10,7 +10,7 @@ const cases = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 for (const c of cases) {
   const els = { "#chk-private": { checked: c.private }, "#sel-model": { value: c.want } };
   const who = new Function("S", "$", "offline", "deviceLabel", [line(/^const normModel = .*$/m), line(/^const sameOwner = .*$/m), line(/^const canChat = .*$/m), line(/^const isHelper = .*$/m), line(/^const forChat = .*$/m), line(/^const lendsEngine = .*$/m), line(/^const ollamaModels = .*$/m),
-    cut("lendingDevices"), cut("pickedModel"), read("hydra.js")].join("\n") + "\nreturn hydraWho();")(c.state, (q) => els[q], () => false, (name) => name);
+    cut("lendingDevices"), cut("pickedModel"), line(/^const engineFor = .*$/m), read("hydra.js")].join("\n") + "\nreturn hydraWho();")(c.state, (q) => els[q], () => false, (name) => name);
   const got = who.map((w) => `${w.name}: ${w.model} x${w.seats}`).join(", ");
   if (got !== c.who) { fails++; console.log(`FAIL: ${c.what}: the page says ${got || "nobody"}, Go ${c.who || "nobody"}`); }
 }

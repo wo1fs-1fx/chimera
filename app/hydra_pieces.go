@@ -55,14 +55,15 @@ func (l *hydraLead) inPieces() hydraEnd {
 	var jobs []hydraJob[string]
 	for _, p := range cut.Pieces {
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Do: func(ctx context.Context, on hydraLane) (string, error) {
-			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Words: l.pieceWords(cut, p)}
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: l.pieceWords(cut, p)}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
 				err = errors.New(why)
 			}
 			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
 				q.Chat, q.Words = said.Chat, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
-				if again, err := l.send(ctx, on, q); err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) {
+				again, err := l.send(ctx, on, q)
+				if err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) && 2*len(again.Text) > len(said.Text) { // half may go when it's all there twice, but not nearly all
 					l.says(said.Chat, "mended")
 					return again.Text, nil
 				}
@@ -126,28 +127,35 @@ The request:
 
 func (l *hydraLead) cutUp() (*hydraCut, error) {
 	l.phase("cut", 1, "")
-	on, ok := l.best()
-	if !ok {
-		return nil, errors.New("no computer is there for it")
-	}
 	before := ""
 	if l.lately != "" {
 		before = "\n" + l.lately
 	}
 	most := clampInt(3*len(l.lanes()), 6, hydraPiecesMost)
-	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
-	said, err := l.send(l.ctx, on, q)
-	cut, ok := readCut(said.Text, most)
-	if err == nil && !ok {
-		q.Chat, q.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
-		said, err = l.send(l.ctx, on, q)
-		cut, ok = readCut(said.Text, most)
+	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Notes: true, Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
+	var cut *hydraCut
+	var said hydraSaid
+	for _, on := range firstFew(l.planners(), 3) { // the next one, where one breaks off
+		var err error
+		one := q
+		if said, err = l.send(l.ctx, on, one); err == nil {
+			ok := false
+			if cut, ok = readCut(said.Text, most); !ok {
+				one.Chat, one.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
+				if said, err = l.send(l.ctx, on, one); err == nil {
+					cut, _ = readCut(said.Text, most)
+				}
+			}
+		}
+		if l.stopped() || errors.Is(err, errHydraTold) {
+			return nil, errors.New("it was stopped")
+		}
+		if cut != nil {
+			break
+		}
+		log.Printf("hydra: %s on %s didn't cut it: %v", on.model, on.name, err)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		log.Printf("hydra: %s gave no pieces that can be read, so one computer does all of it", on.model)
+	if cut == nil { // then whoever is free writes all of it
 		cut = &hydraCut{Pieces: []*hydraPiece{{Title: titleFrom(l.goal)}}}
 	}
 	for i, p := range cut.Pieces {
@@ -157,6 +165,8 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 	l.named(cut.Title)
 	return cut, nil
 }
+
+func firstFew(lanes []hydraLane, n int) []hydraLane { return lanes[:min(n, len(lanes))] }
 
 // readCut reads the pieces out of a model's answer, most at most.
 func readCut(answer string, most int) (*hydraCut, bool) {

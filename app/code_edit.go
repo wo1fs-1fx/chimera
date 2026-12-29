@@ -50,7 +50,7 @@ func (a *App) handleEditReply(w http.ResponseWriter, r *http.Request) {
 		}
 		m := &s.Messages[idx]
 		switch {
-		case m.Status == "pending":
+		case m.Status == "pending" || m.LongRun != nil && m.LongRun.State == "working" && a.hydraLeadsRun(id, m.LongRun):
 			refused = "That reply is still being written."
 		case m.Content != req.Before:
 			refused = "That reply has changed since. Open the chat again, then change it."
