@@ -415,7 +415,7 @@ func (g *gameWork) makePlan() error {
 		return errors.New("no plan came that a game can be made of")
 	}
 	g.plan = g.vote(drafts)
-	l.phase("plan", 0, g.plan.Story)
+	l.phase("plan", 0, g.plan.newest())
 	return nil
 }
 
@@ -776,7 +776,7 @@ func (g *gameWork) makePieces() {
 		kind, _ := gamePieceOf(j.key)
 		cost += gameTokens[kind]
 	}
-	g.l.phase("pieces", len(list), g.plan.Story)
+	g.l.phase("pieces", len(list), g.plan.newest())
 	defer g.l.phaseOver("pieces")
 	takes := time.Duration(cost/g.rate()) * time.Second
 	// The limit is for the case that nothing goes on any more. What's made again is over when the time is that was reckoned.

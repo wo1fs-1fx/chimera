@@ -123,6 +123,7 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	change("plan.js", `"name": "Alba Beast A",`, `name: 'Bert, the "first"', // mine`)
 	change("index.html", "background: #07080d", "background: #102030")
 	change("tune.js", `"hearts": 3`, "hearts: 5 /* I need them */")
+	change("plan.js", "A made-up line on how it goes.", "My own words.")
 	before := readAll(t, dir)
 
 	stand := &gameStand{}
@@ -132,7 +133,7 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	if r.State != "done" || r.Made < 1 || r.Folder != dir || len(m.Pages) != 1 || m.Pages[0] != "index.html" || r.Title != "Alba Run, more of it" {
 		t.Fatalf("the run: %+v, pages %v", r, m.Pages)
 	}
-	for _, want := range []string{"**Alba Run** has more in it now", "2 worlds (Brix Place A and Brix Place B)", "a shop between two worlds, The Den", "What was there is as it was", "Between two worlds the arrows and Space buy something"} {
+	for _, want := range []string{"**Alba Run** has more in it now. And then it goes on.\n", "2 worlds (Brix Place A and Brix Place B)", "a shop between two worlds, The Den", "What was there is as it was", "Between two worlds the arrows and Space buy something"} {
 		if !strings.Contains(m.Content, want) {
 			t.Errorf("the reply doesn't say %q", want)
 		}
@@ -163,6 +164,9 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	g, err := readGame(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if g.plan.Story != "My own words." || !slices.Equal(g.plan.Later, []string{"And then it goes on"}) || !strings.HasPrefix(r.Says, "2 worlds, ") || !strings.HasSuffix(r.Says, " more") {
+		t.Errorf("its story: %q, then %q; %q", g.plan.Story, g.plan.Later, r.Says)
 	}
 	worlds, _, _, bosses, wares := g.plan.counts(false)
 	if worlds != 4 || !g.plan.deep() || bosses != 4 || wares < 6 || g.plan.Bosses[1].Name != "Alba Giant A" || len(g.tune.hard) != 4 {

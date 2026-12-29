@@ -504,7 +504,7 @@ func gameLineIn(key, stack string) int {
 // takesOver takes what somebody has changed in the plan of the game that's there since this one was made: names, words,
 // prices.
 func (p *gamePlan) takesOver(now *gamePlan) {
-	p.Title = firstOf(now.Title, p.Title)
+	p.Title, p.Story, p.Look = firstOf(now.Title, p.Title), firstOf(now.Story, p.Story), firstOf(now.Look, p.Look)
 	for i, x := range p.Worlds {
 		if o := now.world(x.ID); o != nil && !x.isNew {
 			p.Worlds[i] = o

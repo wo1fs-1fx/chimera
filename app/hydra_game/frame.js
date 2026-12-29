@@ -8,7 +8,7 @@
 // One point here is one pixel of the picture. It is H points high and as wide as the window allows.
 window.FRAME = (() => {
   const H = 180, GROUND = 150, HX = 62, GRAV = 900, JUMP = 325, SECOND = 270, STEP = 1 / 60, F = { H, GROUND, HX, GRAV, JUMP, SECOND, left: [], breaks: [], pieces: {}, art: {} };
-  const PLAN = window.PLAN || { title: 'A game', story: '', worlds: [], monsters: [], weapons: [], pickups: [], boss: null, hero: null };
+  const PLAN = window.PLAN ||= { title: 'A game', story: '', boss: null, hero: null }; for (const k of ['worlds', 'monsters', 'weapons', 'pickups']) if (!Array.isArray(PLAN[k])) PLAN[k] = []; // nothing to pick up isn't a fault
   const TUNE = F.tune = Object.assign({ speed: 112, faster: 9, gap: 1.25, secs: 30, hearts: 3, hard: [], boss_hp: 60, boss_ease: 1, slow: {}, power: {}, rim: {}, drop: 13, gift: 11 }, window.TUNE || {}); TUNE.boss ||= {}; TUNE.price ||= 1;
   const DEEP = F.DEEP = Array.isArray(PLAN.bosses), BOSSES = F.BOSSES = DEEP ? PLAN.bosses : PLAN.boss && PLAN.worlds.length ? [{ ...PLAN.boss, world: PLAN.worlds[PLAN.worlds.length - 1].id }] : [], WARES = F.WARES = (PLAN.wares || []).slice(0, 8), COINS = DEEP && (WARES.length > 0 || !!PLAN.money);
   // what one can buy: how often, and what it says about it
@@ -106,6 +106,10 @@ window.FRAME = (() => {
   F.weather = (g, W, id, dist, t) => { const a = F.place(id).air.toLowerCase(), k = [['rain', '#9fc4e8', 60, 330, -90, 1, 5], ['snow', '#f4f8ff', 46, 34, -20, 2, 2], ['ember|spark|ash|fire', '#ffb050', 34, -30, -30, 1, 1], ['lea|petal|feather', '#d89a4a', 16, 28, -50, 3, 2], ['bubble', '#bfeaf4', 22, -26, -8, 2, 2], ['dust|sand|pollen|spore|firefl', '#ffe9a8', 26, 6, -34, 1, 1]].find((x) => new RegExp(x[0]).test(a)); if (!k) return;
     g.fillStyle = k[1]; for (let i = 0; i < k[2]; i++) { const r = Pixel.rand(i), q = Pixel.rand(i + 500); g.fillRect(Math.round(((r * 997 + t * k[4] * (.6 + q) - dist * .5) % (W + 20) + W + 20) % (W + 20) - 10), Math.round(((q * 499 + t * k[3] * (.7 + r * .6)) % (H + 10) + H + 10) % (H + 10) - 5), k[5], k[6]); } };
 
+  // How high a foe touches the hero. A boss that rushes across the ground is taller than any jump, and stays for longer than one
+  // lasts: it hurts only as it arrives, and only whoever doesn't jump then.
+  F.tall = (m) => m.kind !== 'boss' || !m.ground ? m.h : m.over > .2 ? 0 : Math.min(m.h, 40);
+
   // ---- one run of the game. step(hands) goes 1/60 s on; draw(g) paints where it stands. hands: { jump, shoot } as held
   F.Run = class {
     constructor(o = {}) {
@@ -187,7 +191,7 @@ window.FRAME = (() => {
         if (![m.x, m.y, m.vx, m.vy].every(Number.isFinite)) { breaks(m.key, new Error(`after move() its ${['x', 'y', 'vx', 'vy'].filter((k) => !Number.isFinite(m[k])).join(', ')} is no number`), 'move()'); m.dead = true; continue; }
         m.vx = clamp(m.vx, -320, 320); m.vy = clamp(m.vy, -420, 420); m.x += m.vx * d2 - (m.kind === 'boss' ? 0 : move); m.y += m.vy * d2; if (!m.air && m.d.where !== 'free' && (m.y < GROUND || m.vy < 0) && !(m.plan.moves === 'rises' && m.y > GROUND)) m.vy += GRAV * d2; if (m.y >= GROUND && !(m.plan.moves === 'rises' && !m.up)) { m.y = GROUND; if (m.vy > 0) m.vy = 0; } if (m.plan.moves === 'rises') { if (m.y <= GROUND) m.up = true; m.y = Math.min(m.y, GROUND + 70); } m.y = Math.max(20, m.y); m.ground = m.y >= GROUND - .5;
         if (m.kind === 'boss') { if (m.t < 1.4 && m.x > this.W - 60) m.x -= 70 * d2; m.x = clamp(m.x, 40, this.W + 70); } if (m.x < this.W) m.seen += dt; if (m.trace) m.trace.push([m.x, m.y, (m.x - x0) / dt + (m.kind === 'boss' ? 0 : sp)]);
-        const buried = m.y - m.h > GROUND - 4 || m.hidden === true; if (!buried && m.x > -30 && Math.abs(m.x - h.x) < (m.w + h.w) / 2 && m.y > h.y - h.h && m.y - m.h < h.y) this.hurt(m.key); if (m.x < -50 || m.t > 30 && m.kind !== 'boss') m.dead = true; if (m.hp <= 0 && !m.dead) this.kill(m);
+        const buried = m.y - m.h > GROUND - 4 || m.hidden === true; m.over = m.kind === 'boss' && m.x - h.x < (m.w + h.w) / 2 ? (m.over || 0) + dt : 0; if (!buried && m.x > -30 && Math.abs(m.x - h.x) < (m.w + h.w) / 2 && m.y > h.y - h.h && m.y - F.tall(m) < h.y) this.hurt(m.key); if (m.x < -50 || m.t > 30 && m.kind !== 'boss') m.dead = true; if (m.hp <= 0 && !m.dead) this.kill(m);
       } this.foes = this.foes.filter((m) => !m.dead);
       for (const s of this.shots) { const d2 = dt * slow; s.t += d2; s.vy += s.g * d2; s.x += s.vx * d2; s.y += s.vy * d2; if (Math.abs(s.x - h.x) < (s.w + h.w) / 2 && s.y + s.h / 2 > h.y - h.h && s.y - s.h / 2 < h.y) { s.gone = true; this.hurt(s.by); } if (s.y > GROUND + 1 || s.x < -20 || s.x > this.W + 80 || s.y < -120 || s.t > 8) { s.gone = true; if (s.y > GROUND) this.burst(s.x, GROUND, '#e8d8b0', 3); } } this.shots = this.shots.filter((s) => !s.gone);
       for (const b of this.bullets) { b.t += dt; if (b.step) try { F.who = b.key; b.step(b, dt, this.G); } catch (e) { breaks(b.key, e, 'step()'); b.gone = true; continue; } finally { F.who = null; } if (![b.x, b.y, b.vx, b.vy].every(Number.isFinite)) { breaks(b.key, new Error('a shot of it is at no number'), 'step()'); b.gone = true; continue; } if (b.home) { const m = this.foes.filter((m) => m.x > b.x - 10 && m.x < this.W).sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x))[0]; if (m) { const want = clamp((m.y - m.h / 2 - b.y) * 6, -260, 260); b.vy += clamp(want - b.vy, -900 * dt, 900 * dt); } }

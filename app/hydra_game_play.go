@@ -407,13 +407,13 @@ func (r *gameRobot) fight(t *gameTab, i int) error {
 		rate = 3
 	}
 	now := gameBossTune{HP: math.Round(max(12, rate*want)), Ease: 1}
-	for k := range 8 {
+	for k := range 11 {
 		m = fightPlayed{}
 		if err := t.ask(r.with(func(t *gameTune) { t.boss[b.ID] = now })+fmt.Sprintf("TRY.bossfight(%d, %d, %s, 1)", i, gameFights, kit), gamePlayTime, &m); err != nil {
 			return err
 		}
 		if m.Won < .88*float64(gameFights) {
-			now = gameBossTune{HP: math.Round(max(8, now.HP*.82)), Ease: round2(max(.5, now.Ease*.91))}
+			now = gameBossTune{HP: math.Round(max(8, now.HP*.9)), Ease: round2(max(.5, now.Ease*.87))} // rather calmer than over at once
 		} else if k < 3 && m.Secs < want*.75 && m.Won == float64(gameFights) {
 			now.HP = math.Round(now.HP * 1.25)
 		} else {

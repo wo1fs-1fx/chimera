@@ -612,7 +612,7 @@ func cutAtWord(s string, n int) string {
 // inWords is the game that's there, as a director has to know it: names, kinds, a line each, no code.
 func (p *gamePlan) inWords() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%q. %s\nThe look: %s\n", p.Title, p.Story, p.Look)
+	fmt.Fprintf(&b, "%q. %s\nThe look: %s\n", p.Title, p.tale(), p.Look)
 	if p.Hero != nil {
 		fmt.Fprintf(&b, "The hero: %s\n", saysWhat(p.Hero.Name, p.Hero.What, 200))
 	}
@@ -674,7 +674,7 @@ func (p *gamePlan) toCompare(more bool) string {
 	if !more {
 		one("title", p.Title)
 	}
-	one("story", p.Story)
+	one("story", p.newest())
 	if !more {
 		one("look", p.Look)
 		if p.Hero != nil {
@@ -838,7 +838,7 @@ func (p *gamePlan) brief(key string, try int) string {
 	case 3:
 		more = "\nTwo others make this piece too, and the best one is taken: make it rich, with more shapes, light and detail than anybody expects.\n"
 	}
-	return fmt.Sprintf(gameHead, p.Title, p.Story, p.Look, shapes, gameSample(kind)) + p.contract(key) + more +
+	return fmt.Sprintf(gameHead, p.Title, p.tale(), p.Look, shapes, gameSample(kind)) + p.contract(key) + more +
 		"\nKeep the id in the first line as it is: " + gameCall(kind, id) + " Send only the code."
 }
 

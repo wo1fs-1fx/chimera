@@ -158,6 +158,9 @@ func standPlan(first, wrong string) map[string]any {
 	name := func(kind string, i int) string { return fmt.Sprintf("%s %s %c", set, kind, 'A'+i) }
 	colours := [][]string{{"#1c2348", "#2c3a64", "#36506c", "#3c3430", "#f0c060"}, {"#d8a070", "#a86a58", "#7a4a4c", "#5a3a34", "#fff0b0"}, {"#0e2a2c", "#1c4a48", "#2c6458", "#28382c", "#a0f0c0"}, {"#401a30", "#5c2840", "#7a3a48", "#38242c", "#ffb0a0"}}
 	p := map[string]any{"title": "Alba Run", "story": "A made-up line on how it goes.", "look": "Boxes and balls.", "hero": map[string]any{"name": "Alba", "what": "a round figure in a red coat"}}
+	if more {
+		p["story"] = "And then it goes on"
+	}
 	var worlds, monsters, weapons, pickups, bosses, wares []any
 	var names, all []string
 	for i := range standCount(order, "worlds?") {

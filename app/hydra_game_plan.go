@@ -20,7 +20,8 @@ import (
 // on the way, and a map.
 type gamePlan struct {
 	Title    string         `json:"title"`
-	Story    string         `json:"story"`
+	Story    string         `json:"story"`           // on the first screen, as long as the game lives
+	Later    []string       `json:"later,omitempty"` // and a line for each time more was put into it
 	Look     string         `json:"look"`
 	Hero     *gameHero      `json:"hero"`
 	Worlds   []*gameWorld   `json:"worlds"`
@@ -1079,11 +1080,25 @@ func (r *gameReader) name(part string, m map[string]any) gameNamed {
 	return gameNamed{Name: n, ID: id, What: gameText(m["what"], 600), isNew: true}
 }
 
+// tale is the story with all that came later, newest its last line.
+func (p *gamePlan) tale() string {
+	return strings.TrimSpace(strings.Join(append([]string{p.Story}, p.Later...), " "))
+}
+
+func (p *gamePlan) newest() string {
+	if n := len(p.Later); n > 0 {
+		return p.Later[n-1]
+	}
+	return p.Story
+}
+
 func (r *gameReader) beginning() {
 	p := r.plan
 	story := gameText(r.raw["story"], 170)
 	if r.old != nil {
-		p.Story = firstOf(story, r.old.Story)
+		if story != "" {
+			p.Later = append(slices.Clone(p.Later), story)
+		}
 		return
 	}
 	p.Title, p.Story, p.Look = gameText(r.raw["title"], 60), story, gameText(r.raw["look"], 400)

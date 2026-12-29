@@ -489,8 +489,20 @@ func (g *gameWork) end(err error) hydraEnd {
 
 // line is what stands under the block's title.
 func (g *gameWork) line(v *gameVersion) string {
-	worlds, monsters, weapons, _, _ := v.plan.counts(g.old != nil)
-	return fmt.Sprintf("%s, %s and %s%s", countOf(worlds, "world", "worlds"), countOf(monsters, "monster", "monsters"), countOf(weapons, "weapon", "weapons"), map[bool]string{true: " more", false: ""}[g.old != nil])
+	worlds, monsters, weapons, bosses, wares := v.plan.counts(g.old != nil)
+	var out []string
+	for _, x := range []struct {
+		n         int
+		one, many string
+	}{{worlds, "world", "worlds"}, {monsters, "monster", "monsters"}, {weapons, "weapon", "weapons"}, {bosses, "boss", "bosses"}, {wares, "thing to buy", "things to buy"}} {
+		if x.n > 0 && len(out) < 3 {
+			out = append(out, countOf(x.n, x.one, x.many))
+		}
+	}
+	if len(out) == 0 {
+		return "It has more in it"
+	}
+	return andList(out) + map[bool]string{true: " more", false: ""}[g.old != nil]
 }
 
 func gameNames[T interface{ called() string }](list []T) string {
@@ -525,7 +537,7 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 		say("**%s** is a pixel art game. %s\n\n", p.Title, sentence(p.Story))
 		say("**What's in it:** %s", sentence(g.inIt(p)))
 	} else {
-		say("**%s** has more in it now. %s\n\n", p.Title, sentence(p.Story))
+		say("**%s** has more in it now. %s\n\n", p.Title, sentence(p.newest()))
 		say("**What's new:** %s What was there is as it was.", sentence(g.inIt(p)))
 	}
 	if left := g.missing(p); left != "" {
