@@ -145,7 +145,7 @@ func (w *triedWork) tried() (t *PageTried, left []string) {
 	}
 	t = &PageTried{Used: n, File: w.page.rel, Secs: time.Since(w.began).Seconds()}
 	for _, f := range w.first.Faults {
-		if !slices.ContainsFunc(w.best.round.Faults, func(o *triedFault) bool { return o.Key == f.Key || o.Kind == f.Kind && samePlace(o, f) }) {
+		if !slices.ContainsFunc(w.best.round.Faults, func(o *triedFault) bool { return o.Key == f.Key || o.Kind == f.Kind && afterTheSame(o, f) }) {
 			t.Mended = append(t.Mended, f.Short)
 		}
 	}

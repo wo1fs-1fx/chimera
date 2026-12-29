@@ -103,7 +103,7 @@ func compareTried(was, is *triedRound, again func(old bool, walk *triedWalk) *tr
 		if had[f.Key] {
 			continue
 		}
-		if i := slices.IndexFunc(v.Gone, func(g *triedFault) bool { return g.Kind == f.Kind && samePlace(g, f) }); i >= 0 {
+		if i := slices.IndexFunc(v.Gone, func(g *triedFault) bool { return g.Kind == f.Kind && afterTheSame(g, f) }); i >= 0 {
 			v.Still, v.On = append(v.Still, f), append(v.On, f)
 			v.Gone = slices.Delete(v.Gone, i, i+1)
 			continue
@@ -172,8 +172,8 @@ func reached(f *triedFault, pairs []triedPair) bool {
 	return false
 }
 
-// samePlace says whether two faults were met after the same thing was done.
-func samePlace(a, b *triedFault) bool {
+// afterTheSame says whether two faults were met after the same thing was done.
+func afterTheSame(a, b *triedFault) bool {
 	last := func(f *triedFault) (s triedStep) {
 		if n := len(f.Steps); n > 0 {
 			s = f.Steps[n-1]
