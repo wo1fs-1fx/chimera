@@ -169,7 +169,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string, waits bool) stri
 		return "[Chimera: this one is to be all in code, so make_assets makes nothing for it: build the models yourself.]"
 	}
 	if ea.layers {
-		return a.layersWords(ea.detail, ea.scope, folder, true)
+		return a.layersWords(ea.detail, ea.scope, folder, true, waits)
 	}
 	if ea.scene {
 		return a.sceneWords(ea.detail, ea.scope, folder, true)

@@ -436,6 +436,13 @@ func TestAPaintingInLayers(t *testing.T) {
 	if how, _, bad := ts.assetStatus(context.Background(), toolArgs{WaitSeconds: 30}); bad || !strings.Contains(how, "{ src: 'assets/boat.png', depth: 0.6, thing: true, height: 0.25") {
 		t.Errorf("asset_status: %s", how)
 	}
+	none := &toolSet{app: a, engine: "x", folder: eng.Folder, set: toolSetVersion}
+	if said, _, _ := none.readSkill(toolArgs{Name: "parallax"}); !strings.Contains(said, layersCant) {
+		t.Errorf("with nothing to ask with: %s", said)
+	}
+	if said := a.layersWords("auto 0 1", pluginScope{}, "", true, true); strings.Contains(said, "asset_status") || !strings.Contains(said, "It comes back with the list of layers") {
+		t.Errorf("where make_assets waits for them: %s", said)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for _, want := range []string{"Oil painting: a night sky", "Oil painting: a fishing boat", "Ink drawing: a night sky", "Ink drawing: a fishing boat"} {

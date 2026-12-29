@@ -590,9 +590,12 @@ func lightsIn(img *image.NRGBA) (out []layerLight) {
 
 // ---------- what the page's writer is told ----------
 
+// layersCant goes with such a skill in a chat whose tools can't have anything painted.
+const layersCant = "[Chimera: nothing can be painted in this chat, so don't build this page here: tell the person to call the skill in a new chat, or with a model in Ollama.]"
+
 // layersWords is what a model is told, after such a skill's notes and template, of the layers it asks for: with a block
-// after which it stops, or with make_assets when it has tools.
-func (a *App) layersWords(detail string, scope pluginScope, folder string, tools bool) string {
+// after which it stops, or with make_assets when it has tools, which with waits comes back once they're there.
+func (a *App) layersWords(detail string, scope pluginScope, folder string, tools, waits bool) string {
 	picture, _, _, names := assetAbilities(a.assetMakers(scope))
 	have := assetsInFolder(folder)
 	if detailOf(detail) == "off" || !picture {
@@ -630,7 +633,9 @@ func (a *App) layersWords(detail string, scope pluginScope, folder string, tools
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera has them painted on %s.", andList(names))
 	}
-	if tools {
+	if waits {
+		s.WriteString("\nIt comes back with the list of layers for the page, once they're there. Then write the page.")
+	} else if tools {
 		s.WriteString("\nThen call asset_status with wait_seconds, which gives you the list of layers for the page, and only then write the page.")
 	}
 	s.WriteString("]")
